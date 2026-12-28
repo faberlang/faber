@@ -626,6 +626,48 @@ fn no_pack_locale(
 }
 
 #[test]
+fn provider_evidence_uses_library_reader_identity_and_rejects_stale_source() {
+    let dir = crate::test_support::test_temp_dir("provider-evidence");
+    let root = dir.path();
+    let path = root.join("probe/src/value.fab");
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let source = "+++ toml\nlocale = \"la\"\n\n+++ faber\n@ publica\nfunctio valor() → signatus {\n    redde 1\n}\n";
+    fs::write(&path, source).unwrap();
+    let resolver = LibraryResolver::new(root);
+    let import = LibraryImportBinding {
+        binding: "alias".to_owned(),
+        selective: false,
+        visibility: radix_module::syntax::Visibility::Public,
+        import_span: radix_module::lexer::Span::default(),
+        module: resolver.resolve("probe:value").unwrap().unwrap(),
+    };
+    // The default consumer config reads English; the library declares Latin.
+    let mut cache =
+        LibraryInterfaceCache::default().with_locale_loader(crate::test_support::test_locale_pack);
+    let evidence = library_cached_provider_evidence(&import, &resolver, &mut cache).unwrap();
+    assert_eq!(evidence.locale_pack.metadata.id, "la");
+    assert_eq!(
+        evidence.source_hash,
+        handroll::sha256_hex(source.as_bytes())
+    );
+    assert_eq!(evidence.identity.package.as_deref(), Some("probe"));
+    assert_eq!(evidence.identity.module_path, ["value"]);
+    let mut alternate_spelling = import.clone();
+    alternate_spelling.module.import_provider = "alternate".to_owned();
+    let alias =
+        library_cached_provider_evidence(&alternate_spelling, &resolver, &mut cache).unwrap();
+    assert_eq!(alias.identity.package.as_deref(), Some("probe"));
+    assert_eq!(alias.source_hash, handroll::sha256_hex(source.as_bytes()));
+    let other_path = root.join("different.fab");
+    fs::write(&other_path, source).unwrap();
+    let mut remapped = import.clone();
+    remapped.module.interface_path = other_path;
+    assert!(library_cached_provider_evidence(&remapped, &resolver, &mut cache).is_err());
+    fs::write(&path, source.replace("redde 1", "redde 2")).unwrap();
+    assert!(library_cached_provider_evidence(&import, &resolver, &mut cache).is_err());
+}
+
+#[test]
 fn interface_with_no_declared_locale_reads_the_product_default_pack() {
     // Its interface must read under `en` from the product callback's pack set:
     // an installed binary has no development `locale/` root beside it, so the

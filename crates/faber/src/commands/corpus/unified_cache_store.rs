@@ -4,21 +4,21 @@
 //! (compact S-expression, BFAB, evidence JSON, and reader locale pack images), enforcing atomic
 //! temp-file commits and digest verification on every read.
 
-use super::{CacheProfile, UNIFIED_CACHE_SCHEMA_VERSION, default_norma_identity, sha256_file};
-use radix::module::file_interface::InterfaceLibraryIdentity;
-use radix::module::hir::HirItemKind;
+use super::{CacheProfile, UNIFIED_CACHE_SCHEMA_VERSION, sha256_file};
 use radix::module::hir::serialize::from_analyzed_with_omitted_providers;
-use radix::module::locale::{LocalePack, workspace_locale_pack_path};
 use radix::program::analyze::analyze_carried_package::{
     LocalPackageSnapshot, capture_local_package_snapshot_with_manifest_identity,
     decode_local_package_snapshot, encode_local_package_snapshot,
     reconstruct_local_package_with_manifest_identity,
 };
 use radix::program::analyze::analyze_carried_package::{
-    QualifiedPackageSnapshot, QualifiedProviderInput, SnapshotEncoding,
-    capture_qualified_package_snapshot, reconstruct_qualified_package,
+    MultiProviderPackageSnapshot, QualifiedProviderEvidence, QualifiedProviderInput,
+    capture_multi_provider_package_snapshot, collect_export_surface,
+    decode_multi_provider_package_snapshot, encode_multi_provider_package_snapshot,
+    reconstruct_multi_provider_package,
 };
 use radix::program::analyze::{self, AnalyzedProgram, IncrementalPackageNode};
+use radix::program::import_graph::{ImportResolution, resolve_import};
 use radix::program::ir_cache::{
     ArtifactTier, BlobReadOutcome, BlobStore, DerivationKey, FileStateDigest, FrontendSkipBaseline,
     FrontendSkipBaselineModule, HirInitMode, ImportBindingKind, InputCaptureContext,
@@ -27,7 +27,8 @@ use radix::program::ir_cache::{
     TRANSPORT_REUSE_SCHEMA_VERSION, TierPolicy, TierProfile, TransportReuseEvidence,
     TransportReuseKey, compute_own_unit_wire_digest, compute_retained_provider_closure_digest,
 };
-use radix::program::library::{LibraryInterfaceCache, library_cached_analysis};
+use radix::program::library::{LibraryInterfaceCache, library_cached_provider_evidence};
+use radix::program::paths::normalize_path;
 use radix_hir_fhir::{encode_canonical_bfab, encode_canonical_sexp_compact, validate_hir_artifact};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -36,12 +37,11 @@ use std::io::Write;
 use std::path::Path;
 
 pub(super) const METADATA_FILE_NAME: &str = "metadata.json";
-const EXPECTED_LOCAL_MODULES: usize = 2;
 
 #[derive(Clone)]
 pub(super) enum CacheSnapshot {
     Local(LocalPackageSnapshot),
-    Qualified(QualifiedPackageSnapshot),
+    Multi(MultiProviderPackageSnapshot),
 }
 
 /// Serde mirror for [`FrontendSkipBaselineModule`] persisted in `metadata.json`.
@@ -146,7 +146,7 @@ pub(super) struct CachedEntryRecord {
     pub(super) target_profile_digest: Sha256Hex,
     pub(super) diagnostic_policy_digest: Sha256Hex,
     pub(super) policy_digest: Sha256Hex,
-    pub(super) provider_digest: String,
+    pub(super) providers: BTreeMap<String, QualifiedProviderEvidence>,
     pub(super) evidence_blob: PayloadDigest,
     compact_blobs: BTreeMap<String, PayloadDigest>,
     bfab_blobs: BTreeMap<String, PayloadDigest>,
@@ -195,31 +195,20 @@ pub(super) fn check_eligible_shape(program: &AnalyzedProgram) -> Result<Option<S
             })
         })
         .collect();
-    if ext_imports.is_empty()
-        && !program.nodes.is_empty()
-        && (program.spec.manifest_backed
-            || (program.spec.explicit_file_input && program.nodes.len() == 1))
-        && program.spec.templates.is_empty()
-    {
-        return Ok(None);
-    }
-    if ext_imports.len() != 1
-        || !program.spec.manifest_backed
-        || program.nodes.len() != EXPECTED_LOCAL_MODULES
+    if program.nodes.is_empty()
+        || (!program.spec.manifest_backed
+            && (!program.spec.explicit_file_input || program.nodes.len() != 1))
+        || !program.spec.templates.is_empty()
     {
         return Err(format!(
-            "unsupported shape: manifest_backed={}, local_modules={}, external_providers={}",
+            "unsupported shape: manifest_backed={}, local_modules={}, external_providers={}, templates={}",
             program.spec.manifest_backed,
             program.nodes.len(),
-            ext_imports.len()
+            ext_imports.len(),
+            program.spec.templates.len()
         ));
     }
     Ok(ext_imports.into_iter().next())
-}
-
-fn resolve_en_locale_pack() -> Result<LocalePack, String> {
-    LocalePack::from_toml_path(workspace_locale_pack_path("en"))
-        .map_err(|err| format!("load en locale pack: {err:?}"))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -236,14 +225,16 @@ pub(super) fn persist_fresh_entry(
     diag_policy_digest: &Sha256Hex,
     policy_digest: &Sha256Hex,
 ) -> Result<Sha256Hex, String> {
-    let ext_specifier = check_eligible_shape(program)?;
+    check_eligible_shape(program)?;
     let observed_imports = collect_observed_imports(program);
     let input_ctx = InputCaptureContext {
         package: pkg_id,
         spec: &program.spec,
         library_resolver: &program.library_resolver,
         include_proba: false,
-        norma_identity: default_norma_identity(),
+        norma_identity: super::super::super::ir_cache_driver::resolve_norma_identity(
+            &program.library_resolver,
+        )?,
         extra_package_files: &[],
         parsed_files: &[],
         observed_imports: &observed_imports,
@@ -256,72 +247,65 @@ pub(super) fn persist_fresh_entry(
         source_hashes.insert(node.path.clone(), sha256_file(&node.path)?);
     }
     let package_name = program.spec.manifest_backed.then(|| pkg_id.name.clone());
-    let snapshot = if let Some(ext_specifier) = ext_specifier {
-        let ext_binding = program
-            .nodes
-            .values()
-            .flat_map(|node| node.expanded_library_imports.iter())
-            .find(|imp| {
-                format!(
-                    "{}:{}",
-                    imp.module.package,
-                    imp.module.module_path.join("/")
-                ) == ext_specifier
-            })
-            .ok_or_else(|| format!("missing library binding for `{ext_specifier}`"))?
-            .clone();
-        let ext_analysis =
-            library_cached_analysis(&ext_binding, &program.library_resolver, lib_cache)
-                .map_err(|diag| format!("load external provider analysis: {}", diag.message))?
-                .clone();
-        let ext_export_names: Vec<String> = ext_analysis
-            .hir
-            .items
-            .iter()
-            .filter_map(|item| {
-                radix::module::semantic::passes::visibility_annotation::hir_item_export_tier(
-                    &item.annotations,
-                    &ext_analysis.interner,
-                )?;
-                let sym = match &item.kind {
-                    HirItemKind::Function(f) => Some(f.name),
-                    HirItemKind::Struct(s) => Some(s.name),
-                    _ => None,
-                }?;
-                Some(ext_analysis.interner.resolve(sym).to_owned())
-            })
-            .collect();
-        let provider_input = QualifiedProviderInput {
-            import_path: ext_specifier,
-            identity: InterfaceLibraryIdentity {
-                provider: "package".to_owned(),
-                package: Some(ext_binding.module.package.clone()),
-                module_path: ext_binding.module.module_path.clone(),
-            },
-            analysis: ext_analysis,
-            source_hash: sha256_file(&ext_binding.module.interface_path)?,
-            locale_pack: program
-                .locale_pack
-                .clone()
-                .map_or_else(resolve_en_locale_pack, Ok)?,
-            export_names: ext_export_names,
-        };
-
-        CacheSnapshot::Qualified(
-            capture_qualified_package_snapshot(
-                program,
-                package_name,
-                &source_hashes,
-                &provider_input,
-            )
-            .map_err(|diags| {
-                diags.first().map_or_else(
-                    || "snapshot capture failed".to_owned(),
-                    |d| d.message.clone(),
-                )
-            })?,
-        )
-    } else {
+    let mut bindings = BTreeMap::new();
+    for (node_id, node) in &program.nodes {
+        for (path, _) in node.analysis.provider_units.iter() {
+            let resolved_module =
+                match resolve_import(&program.spec, &program.library_resolver, &node.path, path) {
+                    ImportResolution::Local(target)
+                    | ImportResolution::Template { path: target, .. } => {
+                        let target = normalize_path(&target);
+                        if !program.imports.local_edges(node_id).iter().any(|(_, id)| {
+                            program
+                                .nodes
+                                .get(id)
+                                .is_some_and(|local| normalize_path(&local.path) == target)
+                        }) {
+                            return Err(format!(
+                                "local provider `{path}` has no matching graph edge"
+                            ));
+                        }
+                        continue;
+                    }
+                    ImportResolution::Library(module) => module,
+                    ImportResolution::Unsupported => {
+                        return Err(format!("missing provider resolution for `{path}`"));
+                    }
+                    ImportResolution::Error(diagnostic) => {
+                        return Err(format!("resolve provider `{path}`: {}", diagnostic.message));
+                    }
+                };
+            let mut resolved = false;
+            for binding in &node.expanded_library_imports {
+                let module = &binding.module;
+                let suffix = module.module_path.join("/");
+                if path != format!("{}:{suffix}", module.import_provider)
+                    && path != format!("{}:{suffix}", module.package)
+                {
+                    continue;
+                }
+                if module.package != resolved_module.package
+                    || module.module_path != resolved_module.module_path
+                    || normalize_path(&module.interface_path)
+                        != normalize_path(&resolved_module.interface_path)
+                {
+                    return Err(format!("provider `{path}` disagrees with live resolution"));
+                }
+                resolved = true;
+                if let Some(previous) = bindings.insert(path.to_owned(), binding.clone())
+                    && (previous.module.package != binding.module.package
+                        || previous.module.module_path != binding.module.module_path
+                        || previous.module.interface_path != binding.module.interface_path)
+                {
+                    return Err(format!("conflicting provider resolution for `{path}`"));
+                }
+            }
+            if !resolved {
+                return Err(format!("missing provider resolution for `{path}`"));
+            }
+        }
+    }
+    let snapshot = if bindings.is_empty() {
         CacheSnapshot::Local(
             capture_local_package_snapshot_with_manifest_identity(
                 program,
@@ -329,12 +313,36 @@ pub(super) fn persist_fresh_entry(
                 &source_hashes,
                 manifest_digest,
             )
-            .map_err(|diags| {
-                diags.first().map_or_else(
-                    || "local snapshot capture failed".to_owned(),
-                    |d| d.message.clone(),
-                )
-            })?,
+            .map_err(|diags| format!("local snapshot capture failed: {diags:?}"))?,
+        )
+    } else {
+        let mut inputs = Vec::new();
+        for (import_path, binding) in bindings {
+            let evidence =
+                library_cached_provider_evidence(&binding, &program.library_resolver, lib_cache)
+                    .map_err(|diag| format!("load external provider analysis: {}", diag.message))?;
+            let analysis = evidence.analysis.clone();
+            let export_names = collect_export_surface(&analysis.hir, &analysis.interner)
+                .into_keys()
+                .collect();
+            inputs.push(QualifiedProviderInput {
+                import_path,
+                identity: evidence.identity.clone(),
+                source_hash: evidence.source_hash.to_owned(),
+                locale_pack: evidence.locale_pack.clone(),
+                analysis,
+                export_names,
+            });
+        }
+        CacheSnapshot::Multi(
+            capture_multi_provider_package_snapshot(
+                program,
+                package_name,
+                &source_hashes,
+                &inputs,
+                manifest_digest,
+            )
+            .map_err(|diags| format!("snapshot capture failed: {diags:?}"))?,
         )
     };
 
@@ -465,33 +473,24 @@ pub(super) fn persist_fresh_entry(
         template_deps: None,
     };
 
-    let (evidence_blob, compact_blobs, bfab_blobs, reader_blobs, provider_digest) = match &snapshot
-    {
-        CacheSnapshot::Qualified(snapshot) => {
-            let (ev, compact, bfab, readers) = publish_snapshot_blobs(blobs, snapshot)?;
-            let digest = match profile.encoding {
-                SnapshotEncoding::CompactSexp => {
-                    snapshot.evidence.external_provider.compact_digest.clone()
-                }
-                SnapshotEncoding::Bfab => snapshot.evidence.external_provider.bfab_digest.clone(),
-            };
-            (ev, compact, bfab, readers, digest)
-        }
-        CacheSnapshot::Local(snapshot) => {
-            let bytes = encode_local_package_snapshot(snapshot)
-                .map_err(|d| format!("encode local snapshot: {d:?}"))?;
-            let (ev, _) = blobs
-                .publish_bytes(&bytes, PayloadEncoding::Bfab)
-                .map_err(|e| e.to_string())?;
-            (
-                ev,
-                BTreeMap::new(),
-                BTreeMap::new(),
-                BTreeMap::new(),
-                String::new(),
-            )
-        }
+    let (bytes, providers) = match &snapshot {
+        CacheSnapshot::Multi(snapshot) => (
+            encode_multi_provider_package_snapshot(snapshot)
+                .map_err(|d| format!("encode snapshot: {d:?}"))?,
+            snapshot.providers.clone(),
+        ),
+        CacheSnapshot::Local(snapshot) => (
+            encode_local_package_snapshot(snapshot)
+                .map_err(|d| format!("encode local snapshot: {d:?}"))?,
+            BTreeMap::new(),
+        ),
     };
+    let (evidence_blob, _) = blobs
+        .publish_bytes(&bytes, PayloadEncoding::Bfab)
+        .map_err(|err| format!("publish snapshot: {err}"))?;
+    let compact_blobs = BTreeMap::new();
+    let bfab_blobs = BTreeMap::new();
+    let reader_blobs = BTreeMap::new();
     let mut record = CachedEntryRecord {
         schema_version: UNIFIED_CACHE_SCHEMA_VERSION,
         package_id: pkg_id.clone(),
@@ -501,7 +500,7 @@ pub(super) fn persist_fresh_entry(
         target_profile_digest: target_profile_digest.clone(),
         diagnostic_policy_digest: diag_policy_digest.clone(),
         policy_digest: policy_digest.clone(),
-        provider_digest,
+        providers,
         evidence_blob,
         compact_blobs,
         bfab_blobs,
@@ -512,46 +511,6 @@ pub(super) fn persist_fresh_entry(
     record.record_digest = record.compute_digest()?;
     write_metadata(entry_dir, meta_path, &record)?;
     Ok(record.record_digest)
-}
-
-fn publish_snapshot_blobs(
-    blobs: &BlobStore,
-    snapshot: &QualifiedPackageSnapshot,
-) -> Result<
-    (
-        PayloadDigest,
-        BTreeMap<String, PayloadDigest>,
-        BTreeMap<String, PayloadDigest>,
-        BTreeMap<String, PayloadDigest>,
-    ),
-    String,
-> {
-    let ev_bytes = serde_json::to_vec(&snapshot.evidence).map_err(|err| err.to_string())?;
-    let (evidence_blob, _) = blobs
-        .publish_bytes(&ev_bytes, PayloadEncoding::Text)
-        .map_err(|err| format!("publish evidence blob: {err}"))?;
-    let mut compact_blobs = BTreeMap::new();
-    for (k, bytes) in &snapshot.compact_payloads {
-        let (digest, _) = blobs
-            .publish_bytes(bytes, PayloadEncoding::Text)
-            .map_err(|err| format!("publish compact blob `{k}`: {err}"))?;
-        compact_blobs.insert(k.clone(), digest);
-    }
-    let mut bfab_blobs = BTreeMap::new();
-    for (k, bytes) in &snapshot.bfab_payloads {
-        let (digest, _) = blobs
-            .publish_bytes(bytes, PayloadEncoding::Bfab)
-            .map_err(|err| format!("publish bfab blob `{k}`: {err}"))?;
-        bfab_blobs.insert(k.clone(), digest);
-    }
-    let mut reader_blobs = BTreeMap::new();
-    for (k, bytes) in &snapshot.reader_images {
-        let (digest, _) = blobs
-            .publish_bytes(bytes, PayloadEncoding::Bfab)
-            .map_err(|err| format!("publish reader blob `{k}`: {err}"))?;
-        reader_blobs.insert(k.clone(), digest);
-    }
-    Ok((evidence_blob, compact_blobs, bfab_blobs, reader_blobs))
 }
 
 fn read_verified_blob(
@@ -573,46 +532,21 @@ pub(super) fn load_snapshot_from_blobs(
     record: &CachedEntryRecord,
 ) -> Result<CacheSnapshot, String> {
     let ev_bytes = read_verified_blob(blobs, &record.evidence_blob, "evidence")?;
-    if record.provider_digest.is_empty() {
-        if !record.compact_blobs.is_empty()
-            || !record.bfab_blobs.is_empty()
-            || !record.reader_blobs.is_empty()
-        {
-            return Err("unexpected local snapshot blob references".to_owned());
-        }
-        return decode_local_package_snapshot(&ev_bytes)
+    if !record.compact_blobs.is_empty()
+        || !record.bfab_blobs.is_empty()
+        || !record.reader_blobs.is_empty()
+    {
+        return Err("unexpected snapshot blob references".to_owned());
+    }
+    if record.providers.is_empty() {
+        decode_local_package_snapshot(&ev_bytes)
             .map(CacheSnapshot::Local)
-            .map_err(|d| format!("decode local snapshot: {d:?}"));
+            .map_err(|d| format!("decode local snapshot: {d:?}"))
+    } else {
+        decode_multi_provider_package_snapshot(&ev_bytes)
+            .map(CacheSnapshot::Multi)
+            .map_err(|d| format!("decode multi-provider snapshot: {d:?}"))
     }
-    let evidence = serde_json::from_slice(&ev_bytes)
-        .map_err(|err| format!("corrupt snapshot evidence JSON: {err}"))?;
-    let mut compact_payloads = BTreeMap::new();
-    for (k, digest) in &record.compact_blobs {
-        compact_payloads.insert(
-            k.clone(),
-            read_verified_blob(blobs, digest, &format!("compact:{k}"))?,
-        );
-    }
-    let mut bfab_payloads = BTreeMap::new();
-    for (k, digest) in &record.bfab_blobs {
-        bfab_payloads.insert(
-            k.clone(),
-            read_verified_blob(blobs, digest, &format!("bfab:{k}"))?,
-        );
-    }
-    let mut reader_images = BTreeMap::new();
-    for (k, digest) in &record.reader_blobs {
-        reader_images.insert(
-            k.clone(),
-            read_verified_blob(blobs, digest, &format!("reader:{k}"))?,
-        );
-    }
-    Ok(CacheSnapshot::Qualified(QualifiedPackageSnapshot {
-        evidence,
-        compact_payloads,
-        bfab_payloads,
-        reader_images,
-    }))
 }
 
 fn expected_manifest_digest(fingerprint: &PackageInputFingerprint) -> Result<Option<&str>, String> {
@@ -631,7 +565,7 @@ pub(super) fn reconstruct_snapshot(
 ) -> Result<AnalyzedProgram, String> {
     let modules = match snapshot {
         CacheSnapshot::Local(snapshot) => &snapshot.local_modules,
-        CacheSnapshot::Qualified(snapshot) => &snapshot.evidence.local_modules,
+        CacheSnapshot::Multi(snapshot) => &snapshot.local_modules,
     };
     if modules.len() != record.baseline.modules.len()
         || modules.iter().any(|module| {
@@ -660,13 +594,20 @@ pub(super) fn reconstruct_snapshot(
                 None,
             )
         }
-        CacheSnapshot::Qualified(snapshot) => reconstruct_qualified_package(
-            snapshot,
-            root,
-            profile.encoding,
-            Some(&record.provider_digest),
-            None,
-        ),
+        CacheSnapshot::Multi(snapshot) => {
+            let expected = expected_manifest_digest(&record.baseline.input_fingerprint)?;
+            if expected.is_none() && snapshot.manifest.is_some() {
+                return Err("standalone snapshot contains a manifest".to_owned());
+            }
+            reconstruct_multi_provider_package(
+                snapshot,
+                root,
+                profile.encoding,
+                &record.providers,
+                expected,
+                None,
+            )
+        }
     };
     result.map_err(|diags| {
         diags.first().map_or_else(
@@ -724,7 +665,7 @@ pub(super) fn splice_and_reconstruct_partial(
             })?;
         let modules = match &mut updated_snapshot {
             CacheSnapshot::Local(snapshot) => &mut snapshot.local_modules,
-            CacheSnapshot::Qualified(snapshot) => &mut snapshot.evidence.local_modules,
+            CacheSnapshot::Multi(snapshot) => &mut snapshot.local_modules,
         };
         let Some((idx, mod_ev)) = modules
             .iter_mut()
@@ -768,19 +709,9 @@ pub(super) fn splice_and_reconstruct_partial(
                 snapshot.compact_payloads.insert(key.clone(), compact);
                 snapshot.bfab_payloads.insert(key, bfab);
             }
-            CacheSnapshot::Qualified(snapshot) => {
-                let (compact_blob, _) = blobs
-                    .publish_bytes(&compact, PayloadEncoding::Text)
-                    .map_err(|err| format!("publish spliced compact blob: {err}"))?;
-                let (bfab_blob, _) = blobs
-                    .publish_bytes(&bfab, PayloadEncoding::Bfab)
-                    .map_err(|err| format!("publish spliced bfab blob: {err}"))?;
+            CacheSnapshot::Multi(snapshot) => {
                 snapshot.compact_payloads.insert(key.clone(), compact);
-                snapshot.bfab_payloads.insert(key.clone(), bfab);
-                updated_record
-                    .compact_blobs
-                    .insert(key.clone(), compact_blob);
-                updated_record.bfab_blobs.insert(key, bfab_blob);
+                snapshot.bfab_payloads.insert(key, bfab);
             }
         }
 
@@ -794,9 +725,8 @@ pub(super) fn splice_and_reconstruct_partial(
 
     let graph = reconstruct_snapshot(&updated_snapshot, package_root, profile, &updated_record)?;
     let ev_bytes = match &updated_snapshot {
-        CacheSnapshot::Qualified(snapshot) => {
-            serde_json::to_vec(&snapshot.evidence).map_err(|err| err.to_string())?
-        }
+        CacheSnapshot::Multi(snapshot) => encode_multi_provider_package_snapshot(snapshot)
+            .map_err(|d| format!("encode snapshot: {d:?}"))?,
         CacheSnapshot::Local(snapshot) => encode_local_package_snapshot(snapshot)
             .map_err(|d| format!("encode local snapshot: {d:?}"))?,
     };
