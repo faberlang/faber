@@ -1,6 +1,7 @@
 use super::*;
 use radix_hir::{HirItemKind, LibraryRegistry};
 use radix_mir::MirCallee;
+use radix_mir::MirCollectionOp;
 use radix_runtime_contract::display_tokens::DisplayTokens;
 use radix_semantic::locale::{LocalePack, workspace_locale_pack_path};
 use radix_semantic::{
@@ -1517,4 +1518,50 @@ fn demo() { for from Wide let p { assert p.x ≡ 1 } }
     let symbols = crate::clif_jit_test::clif_jit_symbols();
     let error = radix_mir_clif::emit_jit_function(&lowered.validated, &lowered.interner, &symbols, None, demo.id);
     assert!(matches!(error, Err(error) if format!("{error:?}").contains("point_wide_axis")));
+}
+
+#[test]
+fn space_map_lowers_dense_values_and_validity_under_membership() {
+    let lowered = lower_source_to_mir(
+        r#"
+space Grid {
+    axis size x ∈ [2, 4, 8]
+    axis size y ∈ [1, 3, 4]
+    without x ≡ 4 and y ≡ 3
+}
+fn observe() → record<values: tensor<signed, [3, 3]>, valid: tensor<bool, [3, 3]>> {
+    return map from Grid at [i, j] let p → signed { return p.x * p.x * p.y }
+}
+"#,
+    );
+    if std::env::var_os("FABER_DUMP_SPACE_MAP_MIR").is_some() {
+        eprintln!("{}", radix_mir::dump_program(lowered.validated.program()));
+    }
+    let function = find_mir_function(&lowered, "observe");
+    let calls: Vec<_> = function
+        .blocks
+        .iter()
+        .flat_map(|block| &block.statements)
+        .filter_map(|stmt| {
+            if let MirStatementKind::RuntimeCall { call, .. } = &stmt.kind {
+                Some(&call.intrinsic)
+            } else {
+                None
+            }
+        })
+        .collect();
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|op| **op == &MirIntrinsic::Collection(MirCollectionOp::TensorCreate))
+            .count(),
+        2
+    );
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|op| **op == &MirIntrinsic::Collection(MirCollectionOp::TensorSet))
+            .count(),
+        2
+    );
 }

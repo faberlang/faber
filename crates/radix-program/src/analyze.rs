@@ -3970,11 +3970,13 @@ impl radix_module::hir::visit::HirVisitor for RustEmitterCapabilityScan {
         if self.found.is_some() {
             return;
         }
-        if matches!(
-            expr.kind,
-            radix_module::hir::HirExpressionKind::MapFields { .. }
-        ) {
-            self.found = Some(("rust_field_map_unsupported_not_yet", expr.span));
+        if let radix_module::hir::HirExpressionKind::MapFields { space_map, .. } = &expr.kind {
+            let issue = if *space_map {
+                "rust_space_map_unsupported_not_yet"
+            } else {
+                "rust_field_map_unsupported_not_yet"
+            };
+            self.found = Some((issue, expr.span));
             return;
         }
         radix_module::hir::visit::walk_expr(self, expr);

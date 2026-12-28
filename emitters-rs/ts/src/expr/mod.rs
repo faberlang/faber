@@ -1670,6 +1670,14 @@ pub fn generate_expr(
                 .transfers
                 .in_iife(|| write_itera_campi_expr(codegen, expr, writer))?;
         }
+        HirExpressionKind::MapFields {
+            space_map: true, ..
+        } => {
+            return Err(CodegenError::not_yet(
+                "space maps are not emitted".to_owned(),
+                vec![DiagnosticArg::new("issue", "ts_space_map_unsupported")],
+            ));
+        }
         HirExpressionKind::MapFields { .. } => {
             // Concrete field maps remain unlowered until their MIR arm exists.
             return Err(CodegenError::not_yet(

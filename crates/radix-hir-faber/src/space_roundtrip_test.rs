@@ -999,3 +999,21 @@ fn unused_space_does_not_block_source_targets() {
         .is_ok()
     );
 }
+
+#[test]
+fn space_map_coordinates_roundtrip_across_core_locales() {
+    let source = r#"
+space Grid { axis size x ∈ [2, 4] axis size y ∈ [1, 3] }
+fn observe() → record<values: tensor<signed, [2, 2]>, valid: tensor<bool, [2, 2]>> {
+    return map from Grid at [i, j] let p → signed { return p.x }
+}
+"#;
+    let (en, _, _) = analyze_and_emit(source, "en", "en", FormatStyle::Common);
+    assert!(en.contains("map from Grid at [i, j] let p"), "{en}");
+    let (la, _, _) = analyze_and_emit(&en, "en", "la", FormatStyle::Common);
+    let (back, _, _) = analyze_and_emit(&la, "la", "en", FormatStyle::Common);
+    assert!(
+        back.contains("map from Grid at [i, j] let p"),
+        "{la}\n{back}"
+    );
+}

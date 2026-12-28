@@ -1762,6 +1762,14 @@ fn generate_slot_expr_control(
         }
         // A concrete field map stays an explicit refusal until its MIR arm
         // exists; the generic `unsupported_expr` fallback must not own it.
+        HirExpressionKind::MapFields {
+            space_map: true, ..
+        } => {
+            return Err(CodegenError::not_yet(
+                "space maps are not emitted".to_owned(),
+                vec![DiagnosticArg::new("issue", "swift_space_map_unsupported")],
+            ));
+        }
         HirExpressionKind::MapFields { .. } => {
             return Err(CodegenError::not_yet(
                 "field map over a record or class is not emitted".to_owned(),

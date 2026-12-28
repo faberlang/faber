@@ -1340,6 +1340,9 @@ impl HirVisitor for DefiniteAssignmentChecker<'_> {
                 binder,
                 additional,
                 name_binding,
+                coordinates,
+                space_map,
+                authored_body,
                 steps,
                 ..
             } => {
@@ -1350,9 +1353,13 @@ impl HirVisitor for DefiniteAssignmentChecker<'_> {
                 for binding in std::iter::once(*binder)
                     .chain(additional.iter().map(|(_, def, _)| *def))
                     .chain(name_binding.iter().map(|(def, _)| *def))
+                    .chain(coordinates.iter().map(|(def, _)| *def))
                 {
                     self.track_binding(binding);
                     self.mark_assigned(binding);
+                }
+                if *space_map {
+                    self.promise_loop(None, true, |checker| checker.visit_block(authored_body));
                 }
                 for step in steps {
                     self.visit_block(&step.body);

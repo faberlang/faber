@@ -846,6 +846,8 @@ impl Builder {
             HirExpressionKind::MapFields {
                 source,
                 additional,
+                space_map,
+                authored_body,
                 steps,
                 ..
             } => {
@@ -853,6 +855,9 @@ impl Builder {
                     .chain(additional.iter().map(|(source, _, _)| Some(source)))
                     .collect();
                 let mut fragment = self.build_operand_chain(&operands)?;
+                if *space_map {
+                    self.add_block_component(authored_body)?;
+                }
                 for step in steps {
                     self.add_block_component(&step.body)?;
                 }
