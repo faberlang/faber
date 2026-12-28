@@ -353,6 +353,10 @@ fn embed_clif_runtime_archive(repo_root: &Path, out_dir: &Path) {
     println!("cargo:rerun-if-changed={}", core_root.display());
     let clif_root = repo_root.join("runtime/clif");
     println!("cargo:rerun-if-changed={}", clif_root.display());
+    let leaf_root = repo_root.join("crates/faber-leaf");
+    println!("cargo:rerun-if-changed={}", leaf_root.display());
+    let wire_root = repo_root.join("crates/faber-channel-wire");
+    println!("cargo:rerun-if-changed={}", wire_root.display());
     let manifest = clif_root.join("Cargo.toml");
     println!("cargo:rerun-if-changed={}", manifest.display());
     let target = env::var("TARGET").expect("TARGET");
@@ -384,6 +388,12 @@ fn embed_clif_runtime_archive(repo_root: &Path, out_dir: &Path) {
     }
     if core_root.is_dir() {
         collect_runtime_files(&core_root, &mut clif_files);
+    }
+    if leaf_root.is_dir() {
+        collect_runtime_files(&leaf_root, &mut clif_files);
+    }
+    if wire_root.is_dir() {
+        collect_runtime_files(&wire_root, &mut clif_files);
     }
     clif_files.sort();
     for file in &clif_files {
@@ -444,7 +454,12 @@ fn embed_clif_runtime_archive(repo_root: &Path, out_dir: &Path) {
 
 /// Repository-relative roots whose files the binary carries. A root absent
 /// from the tree (a checkout without the target runtimes) is not embedded.
-const RUNTIME_ROOTS: &[&str] = &["runtime/rust", "crates/radix-abi", "crates/faber-leaf"];
+const RUNTIME_ROOTS: &[&str] = &[
+    "runtime/rust",
+    "crates/radix-abi",
+    "crates/faber-channel-wire",
+    "crates/faber-leaf",
+];
 
 /// Repository-relative single files the binary carries (Norma manifests the
 /// library resolver reads).
