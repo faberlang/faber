@@ -91,6 +91,8 @@ main {
     assert ¬ lookup(entries, "no")
     assert ¬ lookup(entries, null)
     mut MutCell changed ← MutCell { value ← 7 }
+    if changed.value ≢ null { changed.value ← 9 }
+    if changed.value ≢ null { assert changed.value ≡ 9 }
     if changed.value ≢ null { changed.value ← null }
     assert changed.value ≡ null
     assert item(variant Boxed.Item { value ← 7 }) ≡ 7
@@ -115,6 +117,7 @@ main {
     );
     let hir = String::from_utf8(output.stdout).expect("UTF-8 HIR");
     let code = emit_rust_document(&hir).expect("emit Rust").code;
+    assert!(code.contains(".value.as_mut().unwrap()) = 9"), "{code}");
     assert!(code.contains(".value.unwrap()"), "{code}");
     assert!(code.contains(".value.clone().unwrap()"), "{code}");
     let binary = build_rust_document(&hir).expect("build emitted Rust");

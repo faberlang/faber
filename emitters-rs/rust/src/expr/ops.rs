@@ -4873,6 +4873,10 @@ fn write_assignment_place_with_temps(
             Ok(())
         }
         HirExpressionKind::Field(object, field) => {
+            let narrowed = super::access::field_is_narrowed(emitter, object, *field, target.ty);
+            if narrowed {
+                emitter.writer.write("(*");
+            }
             let shared = super::access::field_is_shared(emitter, object, *field);
             if shared {
                 emitter.writer.write("(*");
@@ -4888,6 +4892,9 @@ fn write_assignment_place_with_temps(
                     .writer
                     .write(&emitter.codegen.rust_field_ident(*field));
                 emitter.writer.write(".borrow_mut())");
+                if narrowed {
+                    emitter.writer.write(".as_mut().unwrap())");
+                }
                 return Ok(());
             }
             let direct_box = matches!(
@@ -4904,6 +4911,9 @@ fn write_assignment_place_with_temps(
                 .write(&emitter.codegen.rust_field_ident(*field));
             if direct_box {
                 emitter.writer.write(")");
+            }
+            if narrowed {
+                emitter.writer.write(".as_mut().unwrap())");
             }
             Ok(())
         }
