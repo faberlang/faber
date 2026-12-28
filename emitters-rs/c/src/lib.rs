@@ -854,6 +854,8 @@ impl CCodegen<'_> {
             temps: 0,
             grid_reduction_seq: 0,
             lane_kernel_seq: 0,
+            lane_exit: None,
+            lane_exit_seq: 0,
             lane_store_log: None,
             lane_slice_views: FxHashMap::default(),
             lane_fault_class: None,
@@ -1032,6 +1034,9 @@ pub(crate) struct Emitter<'a> {
     lane_fault_class: Option<Ty>,
     /// Translation-unit-unique names for synthesized lane-kernel callbacks.
     lane_kernel_seq: u32,
+    /// Active lane body, its unique exit label, and whether that label is used.
+    lane_exit: Option<(*const radix_hir::HirBlock, u32, bool)>,
+    lane_exit_seq: u32,
     /// The concrete fixed-lane vector struct families reached by signatures and expressions.
     pub(crate) vectors: std::collections::BTreeSet<(crate::ty::TensorElem, u8)>,
     /// Vector carrier families whose runner-style display helpers are needed.
@@ -1720,3 +1725,6 @@ mod names_test;
 pub mod in_process;
 /// Static in-process emitter plugin handle for registration in Faber binaries.
 pub static PLUGIN: in_process::Emitter = in_process::Emitter;
+
+#[cfg(test)]
+mod lane_return_test;
