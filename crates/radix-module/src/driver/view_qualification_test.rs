@@ -158,16 +158,54 @@ fn dynamic_size_stays_eagerly_refused_on_neutral_fhir() {
 
 #[test]
 #[cfg(feature = "mir-clif")]
-fn eligible_byte_view_qualifies_and_executes_on_clif_after_reload() {
-    let source = "main {\n    let list<b8> raw ← |00 00 00 2a|\n    let u32 value ← raw.slice<size 4>(0) ↦ u32 via le\n    if value ≡ 0 {}\n}\n";
-    let neutral = analyze(Target::HirFhir, source).expect("neutral FHIR analyzes");
-    let routes = reload_routes(&neutral);
-    for (route, unit) in routes {
-        let compiled = crate::driver::compile_analyzed(&Session::new(config(Target::MirClif)), "view.fab", "", unit);
-        assert!(
-            compiled.output.is_some() && !compiled.diagnostics.iter().any(Diagnostic::is_error),
-            "{route} CLIF compile failed: {:?}",
-            compiled.diagnostics
-        );
+fn eligible_views_qualify_and_execute_on_clif_after_reload() {
+    faber_cli::package::register_clif_runtime();
+    let runtime = crate::installed_clif_runtime()
+        .expect("runtime symbols")
+        .clone();
+    let clif_session = Session::new(config(Target::MirClif).with_clif_engine(crate::ClifEngine::Jit(runtime)));
+    let cases = [
+        (
+            "explicit_bytes",
+            "fn check() → signed ⇥ string {\n    let list<b8> raw ← |00 00 00 2a|\n    let u32 value ← raw.slice<size 4>(0) ↦ u32 via be\n    return value ↦ signed\n}\nmain exit check() ⊥ 0 {}\n",
+            42,
+        ),
+        (
+            "forwarded_bytes",
+            "fn first<size N>(list<b8, [N]> raw, signed off) → u8 ⇥ string {\n    let ref list<b8, [N]> view ← raw.slice<size N>(off)\n    return view[0] ↦ u8\n}\nfn check() → signed {\n    let list<b8, [2]> raw ← |2a 30| ↦ list<b8, [2]>\n    let u8 value ← first<size 2>(raw, 0) ⊥ 0\n    return value ↦ signed\n}\nmain exit check() {}\n",
+            42,
+        ),
+        (
+            "tensor_window",
+            "fn check() → signed {\n    let tf32[2] pair ← [5.5, -6.5] ↦ tensor<f32, [2]>\n    mut tf32[4] sliced ← [0.0, 0.0, 0.0, 0.0] ↦ tensor<f32, [4]>\n    sliced.slice<size 2>(1) ⇇ pair\n    let f32 a ← 0.0\n    let f32 b ← 5.5\n    let f32 c ← -6.5\n    if sliced[[0]] ≡ a and sliced[[1]] ≡ b and sliced[[2]] ≡ c and sliced[[3]] ≡ a {\n        return 24\n    }\n    return 1\n}\nmain exit check() {}\n",
+            24,
+        ),
+    ];
+    for (label, source, expected_status) in cases {
+        let neutral =
+            analyze(Target::HirFhir, source).unwrap_or_else(|e| panic!("{label}: neutral FHIR failed: {e:?}"));
+        for (route, unit) in reload_routes(&neutral) {
+            let compiled = crate::driver::compile_analyzed(&clif_session, "view.fab", "", unit);
+            let Some(crate::Output::ClifJit(output)) = compiled.output else {
+                panic!(
+                    "{label} {route}: expected ClifJit output, got diagnostics: {:?}",
+                    compiled.diagnostics
+                );
+            };
+            let mut status = None;
+            // SAFETY: the host installs a live arena for the lifetime of this JIT call.
+            unsafe {
+                (crate::installed_clif_host_ops()
+                    .expect("clif host ops")
+                    .run_with_arena)(Vec::new(), &mut |arena| {
+                    status = Some((output.program.incipit())(arena.cast_mut()));
+                });
+            }
+            assert_eq!(
+                status,
+                Some(expected_status),
+                "{label} {route}: unexpected CLIF execution result"
+            );
+        }
     }
 }
