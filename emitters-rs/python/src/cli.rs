@@ -675,12 +675,12 @@ fn emit_parse_helpers(options: &[&CliOption], operands: &[&CliOperand], writer: 
 
     let mut emitted = false;
     if needs_integer {
-        writer.writeln("def cli_parse_integer(raw: str) -> int:");
+        writer.writeln("def cli_parse_integer(raw: str, role: str, binding: str) -> int:");
         writer.indented(|writer| {
             writer.writeln("body = raw[1:] if raw[:1] in (\"+\", \"-\") else raw");
             writer.writeln("if not body.isascii() or not body.isdigit():");
             writer.indented(|writer| {
-                writer.writeln("cli_parse_error(\"invalid numeric value '\" + raw + \"'\")");
+                writer.writeln("cli_parse_error(\"invalid signatus value '\" + raw + \"' for \" + role + \" '\" + binding + \"'\")");
             });
             writer.writeln("return int(raw)");
         });
@@ -690,13 +690,13 @@ fn emit_parse_helpers(options: &[&CliOption], operands: &[&CliOperand], writer: 
         if emitted {
             writer.newline();
         }
-        writer.writeln("def cli_parse_float(raw: str) -> float:");
+        writer.writeln("def cli_parse_float(raw: str, role: str, binding: str) -> float:");
         writer.indented(|writer| {
             writer.writeln("try:");
             writer.indented(|writer| writer.writeln("return float(raw)"));
             writer.writeln("except ValueError:");
             writer.indented(|writer| {
-                writer.writeln("cli_parse_error(\"invalid numeric value '\" + raw + \"'\")");
+                writer.writeln("cli_parse_error(\"invalid fractus value '\" + raw + \"' for \" + role + \" '\" + binding + \"'\")");
             });
         });
         emitted = true;
@@ -1151,12 +1151,12 @@ fn generate_option_setter(option: &CliOption, writer: &mut CodeWriter) {
         });
         writer.write(&storage_name(&option.binding));
         writer.write(".append(");
-        write_parse_value("__cli_raw", &option.ty, writer);
+        write_parse_value("__cli_raw", &option.ty, "option", &option.binding, writer);
         writer.writeln(")");
     } else {
         writer.write(&storage_name(&option.binding));
         writer.write(" = ");
-        write_parse_value("__cli_raw", &option.ty, writer);
+        write_parse_value("__cli_raw", &option.ty, "option", &option.binding, writer);
         writer.newline();
     }
     writer.writeln("i += 1");
@@ -1173,7 +1173,13 @@ fn generate_operand_assignment(operands: &[&CliOperand], writer: &mut CodeWriter
         if operand.rest {
             writer.write(&storage_name(&operand.binding));
             writer.write(" = [");
-            write_parse_value("__cli_item", &operand.ty, writer);
+            write_parse_value(
+                "__cli_item",
+                &operand.ty,
+                "operand",
+                &operand.binding,
+                writer,
+            );
             writer.writeln(" for __cli_item in positional[__cli_position:]]");
             writer.writeln("__cli_position = len(positional)");
             continue;
@@ -1184,10 +1190,22 @@ fn generate_operand_assignment(operands: &[&CliOperand], writer: &mut CodeWriter
             writer.write(" = ");
             if is_list(&operand.ty) {
                 writer.write("[");
-                write_parse_value("positional[__cli_position]", &operand.ty, writer);
+                write_parse_value(
+                    "positional[__cli_position]",
+                    &operand.ty,
+                    "operand",
+                    &operand.binding,
+                    writer,
+                );
                 writer.write("]");
             } else {
-                write_parse_value("positional[__cli_position]", &operand.ty, writer);
+                write_parse_value(
+                    "positional[__cli_position]",
+                    &operand.ty,
+                    "operand",
+                    &operand.binding,
+                    writer,
+                );
             }
             writer.newline();
             writer.writeln("__cli_position += 1");
@@ -1216,17 +1234,23 @@ fn generate_operand_assignment(operands: &[&CliOperand], writer: &mut CodeWriter
     }
 }
 
-fn write_parse_value(raw_expr: &str, ty: &CliType, writer: &mut CodeWriter) {
+fn write_parse_value(
+    raw_expr: &str,
+    ty: &CliType,
+    role: &str,
+    binding: &str,
+    writer: &mut CodeWriter,
+) {
     match ty {
         CliType::Int | CliType::IntList => {
             writer.write("cli_parse_integer(");
             writer.write(raw_expr);
-            writer.write(")");
+            writer.write(&format!(", {role:?}, {binding:?})"));
         }
         CliType::Float => {
             writer.write("cli_parse_float(");
             writer.write(raw_expr);
-            writer.write(")");
+            writer.write(&format!(", {role:?}, {binding:?})"));
         }
         CliType::Bool => {
             writer.write("cli_parse_boolean(");
