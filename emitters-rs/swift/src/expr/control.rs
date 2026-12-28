@@ -2139,7 +2139,9 @@ pub(super) fn generate_handled_expr(
     writer.writeln("do {");
     let mut body_result = Ok(());
     writer.indented(|writer| {
-        body_result = codegen.within_handler(|| generate_block_stmts(codegen, body, writer));
+        body_result = codegen.within_typed_handler(catch.binding_ty, || {
+            generate_block_stmts(codegen, body, writer)
+        });
     });
     body_result?;
     writer.writeln("} catch {");
@@ -2344,7 +2346,7 @@ pub(super) fn generate_si_with_cape(
         writer.writeln("do {");
         let mut inner_result = Ok(());
         writer.indented(|writer| {
-            inner_result = codegen.within_handler(|| {
+            inner_result = codegen.within_typed_handler(cape.binding_ty, || {
                 writer.write("if try ");
                 super::generate_expr_paren_if_closure(codegen, cond, writer)?;
                 write_braced_block(codegen, then_block, writer)?;
@@ -2358,7 +2360,7 @@ pub(super) fn generate_si_with_cape(
         writer.writeln("} catch {");
     } else {
         writer.write("do { if try ");
-        codegen.within_handler(|| {
+        codegen.within_typed_handler(cape.binding_ty, || {
             super::generate_expr_paren_if_closure(codegen, cond, writer)?;
             write_braced_block(codegen, then_block, writer)
         })?;
@@ -4940,6 +4942,53 @@ fn write_numeric_source(
     Ok(())
 }
 
+/// Find the built-in conversion fault in the active declared error channel.
+fn text_integer_fault_type(codegen: &SwiftCodegen<'_>) -> Option<String> {
+    fn nominal(codegen: &SwiftCodegen<'_>, mut ty: TypeId) -> Option<String> {
+        while let Type::Alias(_, inner) = codegen.ty(ty) {
+            ty = *inner;
+        }
+        let Type::Enum(def) = codegen.ty(ty) else {
+            return None;
+        };
+        let item = codegen.enum_item(*def)?;
+        if codegen.resolve_symbol(item.name) != "ConversioFault" || !item.commune_fields.is_empty()
+        {
+            return None;
+        }
+        for name in ["Failed", "OutOfRange"] {
+            let variant = item
+                .variants
+                .iter()
+                .find(|v| codegen.resolve_symbol(v.name) == name)?;
+            if variant.fields.len() != 2
+                || !variant
+                    .fields
+                    .iter()
+                    .zip(["from", "to"])
+                    .all(|(field, name)| {
+                        let mut ty = field.ty;
+                        while let Type::Alias(_, inner) = codegen.ty(ty) {
+                            ty = *inner;
+                        }
+                        codegen.resolve_symbol(field.name) == name
+                            && matches!(codegen.ty(ty), Type::Primitive(Primitive::String))
+                    })
+            {
+                return None;
+            }
+        }
+        crate::types::type_to_swift(codegen, ty).ok()
+    }
+    let ty = codegen.conversion_error_type()?;
+    nominal(codegen, ty).or_else(|| {
+        codegen
+            .union_members_for_type(ty)?
+            .into_iter()
+            .find_map(|member| nominal(codegen, member))
+    })
+}
+
 /// Emit a text → number conversion with no recovery: the text parses into
 /// the exact `Int128` carrier first, so a parse failure and an out-of-range
 /// value carry the runner's two distinct words (`text to number
@@ -4953,8 +5002,13 @@ fn write_textus_numerus_parse(
     writer: &mut CodeWriter,
 ) -> Result<(), CodegenError> {
     let can_throw = codegen.can_throw();
+    let fault_type = can_throw
+        .then(|| text_integer_fault_type(codegen))
+        .flatten();
     if can_throw {
-        codegen.uses_runtime_error.set(true);
+        if fault_type.is_none() {
+            codegen.uses_runtime_error.set(true);
+        }
         writer.write("try ");
     } else {
         codegen.uses_trap_helpers.set(true);
@@ -4969,7 +5023,11 @@ fn write_textus_numerus_parse(
     writer.write(wide);
     writer.write(" = Int128(");
     writer.write(text);
-    if can_throw {
+    if let Some(fault) = &fault_type {
+        writer.write(&format!(
+            ") else {{ throw {fault}.Failed(from: \"text\", to: \"integer\") }}; guard "
+        ));
+    } else if can_throw {
         writer.write(") else { throw FaberRuntimeError.error(\"text to integer conversion failed\") }; guard ");
     } else {
         writer.write(") else { faberFail(\"text to integer conversion failed\", 65) }; guard ");
@@ -4981,7 +5039,11 @@ fn write_textus_numerus_parse(
     writer.write(wide);
     writer.write(" <= ");
     writer.write(upper);
-    if can_throw {
+    if let Some(fault) = &fault_type {
+        writer.write(&format!(
+            " else {{ throw {fault}.OutOfRange(from: \"text\", to: \"integer\") }}; return "
+        ));
+    } else if can_throw {
         writer.write(" else { throw FaberRuntimeError.error(\"text to integer conversion out of range\") }; return ");
     } else {
         writer
@@ -5546,3 +5608,7 @@ mod bytes_tensor_emit_test;
 #[cfg(test)]
 #[path = "lockstep_preflight_test.rs"]
 mod lockstep_preflight_test;
+
+#[cfg(test)]
+#[path = "text_integer_fault_test.rs"]
+mod text_integer_fault_test;

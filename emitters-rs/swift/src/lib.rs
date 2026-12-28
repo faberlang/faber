@@ -662,6 +662,7 @@ pub struct SwiftCodegen<'a> {
 
     /// Open `do { } catch { }` handler bodies around the code being emitted.
     handler_depth: Cell<u32>,
+    handler_error_type: Cell<Option<Option<TypeId>>>,
 
     /// Whether to emit library-mode output (public API, no @main).
     output_mode: OutputMode,
@@ -854,6 +855,7 @@ impl<'a> SwiftCodegen<'a> {
             in_call_default: Cell::new(false),
             struct_sink_methods: FxHashMap::default(),
             handler_depth: Cell::new(0),
+            handler_error_type: Cell::new(None),
             output_mode: OutputMode::Application,
             library_exports: false,
             module_name: None,
@@ -3237,6 +3239,27 @@ impl<'a> SwiftCodegen<'a> {
         result
     }
 
+    /// Emit a handler body with its declared error channel, restoring outer handlers.
+    pub(crate) fn within_typed_handler<T>(
+        &self,
+        ty: Option<TypeId>,
+        emit: impl FnOnce() -> T,
+    ) -> T {
+        let previous = self.handler_error_type.replace(Some(ty));
+        let result = self.within_handler(emit);
+        self.handler_error_type.set(previous);
+        result
+    }
+
+    pub(crate) fn conversion_error_type(&self) -> Option<TypeId> {
+        match self.handler_error_type.get() {
+            Some(ty) => ty,
+            None => self
+                .current_callable_def()
+                .and_then(|def| self.function_err_types.get(&def).copied()),
+        }
+    }
+
     /// Runs `emit` inside a throwing closure body (`{ () throws -> ... in ... }`).
     ///
     /// An enclosing `try?` from `call ⊥ default` does not extend across a Swift
@@ -3386,7 +3409,7 @@ impl<'a> SwiftCodegen<'a> {
     }
 
     /// Collect `DefId`s of error types that need `: Error` protocol conformance.
-    pub(crate) fn collect_error_type_defs(&self) {
+    pub(crate) fn collect_error_type_defs(&self, hir: &HirModule) {
         let mut defs = FxHashSet::default();
         for &err_ty in self.function_err_types.values() {
             match self.types.get(err_ty) {
@@ -3399,6 +3422,60 @@ impl<'a> SwiftCodegen<'a> {
                 _ => {}
             }
         }
+        // A union error channel can carry the nominal conversion fault directly.
+        for &ty in self.function_err_types.values() {
+            for mut member in self.union_members_for_type(ty).unwrap_or_else(|| vec![ty]) {
+                while let Type::Alias(_, inner) = self.ty(member) {
+                    member = *inner;
+                }
+                if let Type::Enum(def) = self.ty(member)
+                    && self
+                        .enum_item(*def)
+                        .is_some_and(|item| self.resolve_symbol(item.name) == "ConversioFault")
+                {
+                    defs.insert(*def);
+                }
+            }
+        }
+        struct CatchTypes<'a> {
+            codegen: &'a SwiftCodegen<'a>,
+            defs: &'a mut FxHashSet<DefId>,
+        }
+        impl radix_hir::visit::HirVisitor for CatchTypes<'_> {
+            fn visit_expr(&mut self, expr: &HirExpression) {
+                let catch = match &expr.kind {
+                    HirExpressionKind::Handled { catch, .. } => Some(catch.as_ref()),
+                    HirExpressionKind::If { then_catch, .. } => then_catch.as_deref(),
+                    _ => None,
+                };
+                if let Some(ty) = catch.and_then(|c| c.binding_ty) {
+                    let members = self
+                        .codegen
+                        .union_members_for_type(ty)
+                        .unwrap_or_else(|| vec![ty]);
+                    for mut member in members {
+                        while let Type::Alias(_, inner) = self.codegen.ty(member) {
+                            member = *inner;
+                        }
+                        if let Type::Enum(def) = self.codegen.ty(member)
+                            && self.codegen.enum_item(*def).is_some_and(|item| {
+                                self.codegen.resolve_symbol(item.name) == "ConversioFault"
+                            })
+                        {
+                            self.defs.insert(*def);
+                        }
+                    }
+                }
+                radix_hir::visit::walk_expr(self, expr);
+            }
+        }
+        radix_hir::visit::walk_program(
+            &mut CatchTypes {
+                codegen: self,
+                defs: &mut defs,
+            },
+            hir,
+        );
         *self.error_type_defs.borrow_mut() = defs;
     }
 
@@ -4319,7 +4396,7 @@ impl SwiftCodegen<'_> {
         )?;
         expr::inf::reject_unlowered_inf(self, hir)?;
 
-        self.collect_error_type_defs();
+        self.collect_error_type_defs(hir);
         self.scan_primitive_throws(hir);
         if let Some(program) = cli {
             self.prepare_cli_records(hir, program);
