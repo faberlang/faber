@@ -45,6 +45,7 @@ pub(super) enum TargetPrep {
         stdout: Vec<u8>,
         stderr: Vec<u8>,
         output_dir: Option<PathBuf>,
+        overflow_reports: Vec<String>,
         timed_out: bool,
         elapsed_ms: f64,
     },
@@ -86,6 +87,8 @@ pub(super) trait BackendHooks {
         unit: &AnalyzedModule,
         config: &radix::module::driver::Config,
         widen_host_floats: bool,
+        setup_timeout: Duration,
+        limits: &ResourceLimits,
     ) -> EmitBytesOutcome;
 
     fn build_external(
@@ -97,7 +100,12 @@ pub(super) trait BackendHooks {
         limits: &ResourceLimits,
     ) -> TargetPrep;
 
-    fn emit_isa_object(&self, validated: &radix_mir::ValidatedMir<'_>) -> (EmitBytesOutcome, bool);
+    fn emit_isa_object(
+        &self,
+        validated: &radix_mir::ValidatedMir<'_>,
+        setup_timeout: Duration,
+        limits: &ResourceLimits,
+    ) -> (EmitBytesOutcome, bool);
 
     fn prepare_isa_runnable(
         &self,
@@ -131,6 +139,8 @@ impl BackendHooks for ProductionBackends {
         unit: &AnalyzedModule,
         config: &radix::module::driver::Config,
         widen_host_floats: bool,
+        setup_timeout: Duration,
+        limits: &ResourceLimits,
     ) -> EmitBytesOutcome {
         let entry_str = entry_path.display().to_string();
         if let Some(emitter) = faber_emitter_api::get(target) {
@@ -165,7 +175,14 @@ impl BackendHooks for ProductionBackends {
             Ok(doc) => doc,
             Err(diagnostics) => return classify_diagnostics_emit_error(&diagnostics),
         };
-        invoke_external_plugin(&plugin_path, target, document.text.as_bytes(), &[])
+        invoke_external_plugin(
+            &plugin_path,
+            target,
+            document.text.as_bytes(),
+            &[],
+            setup_timeout,
+            limits,
+        )
     }
 
     fn build_external(
@@ -187,10 +204,15 @@ impl BackendHooks for ProductionBackends {
         }
     }
 
-    fn emit_isa_object(&self, validated: &radix_mir::ValidatedMir<'_>) -> (EmitBytesOutcome, bool) {
+    fn emit_isa_object(
+        &self,
+        validated: &radix_mir::ValidatedMir<'_>,
+        setup_timeout: Duration,
+        limits: &ResourceLimits,
+    ) -> (EmitBytesOutcome, bool) {
         #[cfg(not(feature = "lir"))]
         {
-            let _ = validated;
+            let _ = (validated, setup_timeout, limits);
             return (
                 EmitBytesOutcome::Unavailable(
                     "isa emitter unavailable: built without `lir` feature".to_owned(),
@@ -242,7 +264,14 @@ impl BackendHooks for ProductionBackends {
                 extra_args.push(triple);
             }
             (
-                invoke_external_plugin(&plugin_path, "isa", document.as_bytes(), &extra_args),
+                invoke_external_plugin(
+                    &plugin_path,
+                    "isa",
+                    document.as_bytes(),
+                    &extra_args,
+                    setup_timeout,
+                    limits,
+                ),
                 has_main_entry,
             )
         }
@@ -382,11 +411,15 @@ fn classify_text_emit_error(text: &str) -> EmitBytesOutcome {
     }
 }
 
-fn invoke_external_plugin(
+/// Invoke an external `faber-emit-<target>` plugin with concurrent bounded stdout/stderr
+/// draining, background stdin writing (preventing pipe deadlocks), and a wall-clock deadline.
+pub(super) fn invoke_external_plugin(
     plugin_path: &Path,
     target: &str,
     stdin_bytes: &[u8],
     extra_args: &[String],
+    timeout: Duration,
+    limits: &ResourceLimits,
 ) -> EmitBytesOutcome {
     let mut command = Command::new(plugin_path);
     command.arg("emit").args(extra_args);
@@ -394,6 +427,11 @@ fn invoke_external_plugin(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
     let mut child = match command.spawn() {
         Ok(child) => child,
         Err(error) => {
@@ -403,35 +441,81 @@ fn invoke_external_plugin(
             ));
         }
     };
-    if let Some(mut stdin) = child.stdin.take()
-        && let Err(error) = stdin.write_all(stdin_bytes)
-    {
+    let pid = child.id();
+    let drain = super::stream_drain::StreamPairDrain::spawn(
+        child.stdout.take(),
+        child.stderr.take(),
+        limits.max_stdout_bytes,
+        limits.max_stderr_bytes,
+    );
+    let writer = child.stdin.take().map(|mut stdin| {
+        let payload = stdin_bytes.to_vec();
+        std::thread::spawn(move || {
+            // Ignore BrokenPipe if the plugin closes stdin early or fails before reading EOF.
+            let _ = stdin.write_all(&payload);
+        })
+    });
+
+    let deadline = std::time::Instant::now() + timeout;
+    let mut timed_out = false;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) => {}
+            Err(error) => {
+                let _ = isolation::kill_process_group(pid);
+                let _ = child.wait();
+                let _ = drain.finish(std::time::Instant::now() + Duration::from_millis(500));
+                if let Some(handle) = writer {
+                    drop(handle);
+                }
+                return EmitBytesOutcome::Failed(format!(
+                    "failed waiting for faber-emit-{target}: {error}"
+                ));
+            }
+        }
+        if std::time::Instant::now() >= deadline {
+            timed_out = true;
+            let _ = isolation::kill_process_group(pid);
+            let status = child.wait().ok();
+            break status;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    };
+
+    let capture = drain.finish(std::time::Instant::now() + Duration::from_millis(500));
+    if let Some(handle) = writer {
+        drop(handle);
+    }
+    if timed_out {
         return EmitBytesOutcome::Failed(format!(
-            "failed to write prepared IR to faber-emit-{target}: {error}"
+            "faber-emit-{target} timed out after {}ms",
+            timeout.as_millis()
         ));
     }
-    let output = match child.wait_with_output() {
-        Ok(output) => output,
-        Err(error) => {
-            return EmitBytesOutcome::Failed(format!(
-                "failed waiting for faber-emit-{target}: {error}"
-            ));
-        }
-    };
-    if output.status.success() {
-        return EmitBytesOutcome::Bytes(output.stdout);
+    let overflows = capture.overflow_reports();
+    if !overflows.is_empty() {
+        return EmitBytesOutcome::Failed(format!(
+            "faber-emit-{target} stream overflow: {}",
+            overflows.join("; ")
+        ));
     }
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    if !capture.is_clean_eof() {
+        return EmitBytesOutcome::Failed(format!(
+            "faber-emit-{target} output pipes did not reach clean EOF before drain deadline"
+        ));
+    }
+    if status.is_some_and(|s| s.success()) {
+        return EmitBytesOutcome::Bytes(capture.stdout.bytes);
+    }
+    let stderr = String::from_utf8_lossy(&capture.stderr.bytes).into_owned();
     if let Some((_, class)) = named_capability_refusal(&stderr) {
         EmitBytesOutcome::Refused {
             class,
             diagnostics: stderr,
         }
     } else {
-        EmitBytesOutcome::Failed(format!(
-            "faber-emit-{target} failed ({}): {stderr}",
-            output.status
-        ))
+        EmitBytesOutcome::Failed(format!("faber-emit-{target} failed ({status:?}): {stderr}"))
     }
 }
 
@@ -487,14 +571,30 @@ fn find_on_path(program: &str) -> Option<PathBuf> {
     None
 }
 
-fn prepare_file_output_dir(
+/// Allocate a distinct file-oracle output directory per target so concurrent targets never race
+/// on shared fixture paths.
+pub(super) fn prepare_file_output_dir(
     contract: &TargetContract,
     work_dir: &Path,
 ) -> Result<Option<PathBuf>, String> {
     if contract.files.is_empty() {
         return Ok(None);
     }
-    let output_dir = work_dir.join("files");
+    let target_seg: String = contract
+        .target
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let digest = handroll::sha256_hex(contract.target.as_bytes());
+    let output_dir = work_dir
+        .join("files")
+        .join(format!("{target_seg}-{}", &digest[..8]));
     fs::create_dir_all(&output_dir).map_err(|error| {
         format!(
             "cannot create file-oracle dir {}: {error}",
@@ -791,53 +891,8 @@ fn prepare_clif_jit_inner(
     #[cfg(not(all(feature = "run", feature = "device-runtime")))]
     let (has_kernels, has_tensors) = (false, false);
 
-    // Ordinary host-only programs can link against the embedded runtime archive and run inside
-    // `ResidentSupervisor` + `IsolatedCommandBackend` on every platform, even in multithreaded
-    // test runners.
-    if !has_kernels && !has_tensors && package::clif_build::has_embedded_runtime() {
-        let obj = match radix_mir_clif::emit_object(validated, interner) {
-            Ok(obj) => obj,
-            Err(error) => {
-                let text = format!("{error:?}");
-                return TargetPrep::Refused {
-                    phase: "jit",
-                    class: named_capability_refusal(&text)
-                        .map_or(RefusalClass::Never, |(_, class)| class),
-                    diagnostics: text,
-                };
-            }
-        };
-        let out_dir = work_dir.join("build-clif");
-        let exe_path = match package::clif_build::link_executable_with_linker(
-            &obj.bytes, &out_dir, "main", None,
-        ) {
-            Ok(path) => path,
-            Err(diag) => {
-                return TargetPrep::Failed {
-                    phase: "link",
-                    diagnostics: render_expanded_diagnostics(&[diag]),
-                };
-            }
-        };
-        let output_dir = match prepare_file_output_dir(contract, work_dir) {
-            Ok(dir) => dir,
-            Err(diagnostics) => {
-                return TargetPrep::Failed {
-                    phase: "setup",
-                    diagnostics,
-                };
-            }
-        };
-        let args = contract.resolve_args(output_dir.as_deref());
-        return TargetPrep::Runnable {
-            program: exe_path,
-            args,
-            env: Vec::new(),
-            output_dir,
-        };
-    }
-
-    // Kernel, host-tensor, or archive-less hosts compile via `emit_jit` / `emit_jit_with_device`.
+    // Always compile `clif-jit` through the Cranelift JIT (`emit_jit` / `emit_jit_with_device`),
+    // never substituting linked object code for the requested JIT backend comparison.
     package::register_clif_runtime();
     let mut symbols = package::clif_runtime_symbols();
     #[cfg(all(feature = "run", feature = "device-runtime"))]
@@ -1084,28 +1139,54 @@ fn run_clif_jit_fork_isolated(
         std::thread::sleep(Duration::from_millis(2));
     }
 
-    let stdout = read_capped(&out_path, limits.max_stdout_bytes);
-    let stderr = read_capped(&err_path, limits.max_stderr_bytes);
+    let (stdout, stdout_overflow) =
+        read_capped_with_overflow(&out_path, limits.max_stdout_bytes, "stdout");
+    let (stderr, stderr_overflow) =
+        read_capped_with_overflow(&err_path, limits.max_stderr_bytes, "stderr");
+    let mut overflow_reports = Vec::new();
+    if let Some(msg) = stdout_overflow {
+        overflow_reports.push(msg);
+    }
+    if let Some(msg) = stderr_overflow {
+        overflow_reports.push(msg);
+    }
     TargetPrep::Completed {
         exit_code,
         signal,
         stdout,
         stderr,
         output_dir,
+        overflow_reports,
         timed_out,
         elapsed_ms: started.elapsed().as_secs_f64() * 1000.0,
     }
 }
 
-#[cfg(all(unix, feature = "mir-clif"))]
-fn read_capped(path: &Path, limit: usize) -> Vec<u8> {
+/// Read up to `limit` bytes from `path`, returning an explicit overflow diagnostic if the file
+/// contains additional bytes beyond `limit`.
+#[cfg(any(all(unix, feature = "mir-clif"), test))]
+pub(super) fn read_capped_with_overflow(
+    path: &Path,
+    limit: usize,
+    stream_name: &str,
+) -> (Vec<u8>, Option<String>) {
     use std::io::Read;
     let Ok(mut file) = fs::File::open(path) else {
-        return Vec::new();
+        return (Vec::new(), None);
     };
+    let total_len = file.metadata().map(|m| m.len()).ok();
     let mut buf = Vec::new();
     let _ = (&mut file).take(limit as u64).read_to_end(&mut buf);
-    buf
+    let mut probe = [0_u8; 1];
+    let has_extra = file.read(&mut probe).ok().is_some_and(|n| n > 0);
+    let overflow = if has_extra || total_len.is_some_and(|len| len > limit as u64) {
+        let total = total_len.unwrap_or((buf.len() as u64).saturating_add(1));
+        let discarded = total.saturating_sub(buf.len() as u64).max(1);
+        super::stream_drain::format_overflow(stream_name, buf.len(), discarded, true, limit)
+    } else {
+        None
+    };
+    (buf, overflow)
 }
 
 /// Judge compile/qualify/emit diagnostics against a target's own contract.

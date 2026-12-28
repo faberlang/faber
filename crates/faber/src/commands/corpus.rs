@@ -2889,7 +2889,10 @@ pub(super) fn judge_lower_pass(lowered: &Output) -> (&'static str, Option<String
 
 /// Compare every file oracle against a completed run. The returned reason names the
 /// case-relative output path and expected/observed digest (or `<missing>`).
-pub(super) fn compare_file_oracles(oracles: &[FileOracle], output_dir: &Path) -> Option<String> {
+pub(in crate::commands::corpus) fn compare_file_oracles(
+    oracles: &[FileOracle],
+    output_dir: &Path,
+) -> Option<String> {
     for oracle in oracles {
         let path = output_dir.join(&oracle.path);
         let bytes = match fs::read(&path) {

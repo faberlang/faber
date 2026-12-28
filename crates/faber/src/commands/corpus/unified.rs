@@ -381,6 +381,19 @@ pub(super) fn execute(args: &CorpusRunArgs) {
             "dispatched_reanalyses": summary.total_dispatched_reanalyses,
         })
     );
+    let exit_code = exit_code_for_summary(summary);
+    if exit_code != 0 {
+        std::process::exit(exit_code);
+    }
+}
+
+/// Process exit status matching `corpus.rs`: nonzero when any target failed.
+pub(super) fn exit_code_for_summary(summary: &UnifiedSummary) -> i32 {
+    if summary.failed > 0 {
+        faber_cli::exit_status::FAILURE
+    } else {
+        0
+    }
 }
 
 struct QueuedRun {
@@ -635,6 +648,8 @@ fn run_single_case<H: BackendHooks>(
                     entry_unit,
                     &cfg,
                     widen_host_floats,
+                    contract.setup_timeout,
+                    &config.limits,
                 ) {
                     EmitBytesOutcome::Bytes(bytes) => hooks.build_external(
                         &contract.target,
@@ -706,8 +721,11 @@ fn run_single_case<H: BackendHooks>(
                         let (prep, counts) =
                             analyze::phase_counts::measure(|| match contract.target.as_str() {
                                 "isa" => {
-                                    let (emitted, has_main_entry) =
-                                        hooks.emit_isa_object(validated);
+                                    let (emitted, has_main_entry) = hooks.emit_isa_object(
+                                        validated,
+                                        contract.setup_timeout,
+                                        &config.limits,
+                                    );
                                     match emitted {
                                         EmitBytesOutcome::Bytes(bytes) => hooks
                                             .prepare_isa_runnable(
@@ -958,6 +976,7 @@ fn record_prep(
             stdout,
             stderr,
             output_dir,
+            overflow_reports,
             timed_out,
             elapsed_ms: run_ms,
         } => {
@@ -978,7 +997,7 @@ fn record_prep(
                     &stdout,
                     &stderr,
                     output_dir.as_deref(),
-                    &[],
+                    &overflow_reports,
                 )
             };
             reports.insert(

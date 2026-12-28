@@ -2,10 +2,11 @@ use super::super::manifest::{self, TargetContract};
 use super::super::selection::Selectors;
 use super::super::unified_targets::{
     BackendHooks, EmitBytesOutcome, ProductionBackends, TargetPrep, direct_macho_isa_supported,
-    view_refusals_for_graph,
+    invoke_external_plugin, judge_run_against_contract, prepare_file_output_dir,
+    read_capped_with_overflow, view_refusals_for_graph,
 };
 use super::super::{RefusalClass, SuiteError, single_case};
-use super::{UnifiedConfig, run_manifest};
+use super::{UnifiedConfig, UnifiedSummary, exit_code_for_summary, run_manifest};
 use clap::Parser;
 use radix::module::codegen::Target;
 use radix::module::driver::AnalyzedModule;
@@ -14,6 +15,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 use tempfile::TempDir;
 
 fn must<T>(res: Result<T, SuiteError>, context: &str) -> T {
@@ -126,6 +128,8 @@ impl BackendHooks for MockBackends {
         unit: &AnalyzedModule,
         config: &radix::module::driver::Config,
         _widen_host_floats: bool,
+        _setup_timeout: Duration,
+        _limits: &super::super::isolation::ResourceLimits,
     ) -> EmitBytesOutcome {
         self.hir_emitted.borrow_mut().push(target.to_owned());
         if self.reanalyze_target.as_deref() == Some(target) {
@@ -156,6 +160,8 @@ impl BackendHooks for MockBackends {
     fn emit_isa_object(
         &self,
         _validated: &radix_mir::ValidatedMir<'_>,
+        _setup_timeout: Duration,
+        _limits: &super::super::isolation::ResourceLimits,
     ) -> (EmitBytesOutcome, bool) {
         self.isa_emitted.fetch_add(1, Ordering::Relaxed);
         if let Some(outcome) = &self.fail_isa_emit {
@@ -774,4 +780,208 @@ fn view_refusals_preserve_owning_file_and_target_independence() {
     let (_, go_err) = view_refusals_for_graph(&graph, Target::HirGo).expect_err("go must refuse");
     assert!(go_err.contains("E1256"));
     assert!(go_err.contains("main.fab"));
+}
+
+#[test]
+fn exit_code_for_summary_fails_when_any_target_fails() {
+    let mut summary = UnifiedSummary::default();
+    summary.passed = 3;
+    assert_eq!(exit_code_for_summary(&summary), 0);
+
+    summary.refused_designed = 1;
+    assert_eq!(exit_code_for_summary(&summary), 0);
+
+    summary.failed = 1;
+    assert_ne!(exit_code_for_summary(&summary), 0);
+}
+
+#[test]
+fn file_oracle_directories_are_isolated_per_target() {
+    let dir = TempDir::new().expect("suite dir");
+    let digest = handroll::sha256_hex(b"good-bytes");
+    write_file(
+        &dir.path().join("corpus.toml"),
+        "version = 1\ncases_dir = \"cases\"\n",
+    );
+    write_file(
+        &dir.path().join("cases/out/case.toml"),
+        &format!(
+            "version = 1\ninput = \"main.fab\"\nargs = [\"{{file:out.bin}}\"]\n\n[expect]\nfiles = [{{ path = \"out.bin\", sha256 = \"{digest}\" }}]\n"
+        ),
+    );
+    write_file(
+        &dir.path().join("cases/out/main.fab"),
+        "+++ faber\nmain { }\n",
+    );
+    let targets = four_targets();
+    let target_refs: Vec<&str> = targets.iter().map(String::as_str).collect();
+    let manifest = must(
+        manifest::load_suite_manifest(dir.path(), &target_refs, &Selectors::default()),
+        "manifest",
+    );
+    let case = &manifest.cases[0];
+    let work = TempDir::new().expect("work dir");
+    let mut dirs = std::collections::BTreeSet::new();
+    for target in &targets {
+        let contract = case.target(target).expect("contract");
+        let out_dir = prepare_file_output_dir(contract, work.path())
+            .expect("prepare dir")
+            .expect("must allocate dir");
+        assert!(
+            dirs.insert(out_dir.clone()),
+            "target {target} reused output dir {}",
+            out_dir.display()
+        );
+    }
+
+    // Write matching bytes in c's directory and conflicting bytes in go's directory.
+    let c_contract = case.target("c").expect("c");
+    let go_contract = case.target("go").expect("go");
+    let c_dir = prepare_file_output_dir(c_contract, work.path())
+        .unwrap()
+        .unwrap();
+    let go_dir = prepare_file_output_dir(go_contract, work.path())
+        .unwrap()
+        .unwrap();
+    fs::write(c_dir.join("out.bin"), b"good-bytes").expect("write c file");
+    fs::write(go_dir.join("out.bin"), b"bad-bytes").expect("write go file");
+
+    let (c_status, _, _) =
+        judge_run_against_contract(c_contract, Some(0), None, b"", b"", Some(&c_dir), &[]);
+    let (go_status, _, go_reason) =
+        judge_run_against_contract(go_contract, Some(0), None, b"", b"", Some(&go_dir), &[]);
+    assert_eq!(c_status, "pass");
+    assert_eq!(go_status, "fail");
+    assert!(go_reason.unwrap_or_default().contains("SHA-256 mismatch"));
+}
+
+#[test]
+fn host_only_clif_jit_uses_emit_jit_route_not_linked_object() {
+    let work = TempDir::new().expect("work dir");
+    let input = work.path().join("host.fab");
+    write_file(
+        &input,
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\nimport from \"norma:console\"\n\nmain {\n    console.out ⇇ \"ok\\n\"\n}\n\n+++ text stdout\nok\n",
+    );
+    let targets = vec!["clif-jit".to_owned()];
+    let manifest = must(
+        manifest::load_single_manifest(&input, &["clif-jit"]),
+        "manifest",
+    );
+    let mut hooks = MockBackends::new(work.path().join("scripts"));
+    hooks.delegate_clif_to_prod = true;
+    let work_dir = work.path().join("work");
+    let cfg = UnifiedConfig::new(targets.len(), work_dir.clone());
+    let report = run_manifest(&manifest, &cfg, &hooks);
+    let case = &report.cases[0];
+    assert_eq!(case.frontend_analyses, 1);
+    assert_eq!(case.shared_mir_lowerings, 1);
+    assert_eq!(case.dispatched_reanalyses, 0);
+    // Must NEVER silently substitute a linked object executable (`build-clif`).
+    assert!(
+        !work_dir.join("case-0000/build-clif").exists(),
+        "clif-jit must never fall back to linked object code"
+    );
+    let row = case.target("clif-jit").expect("clif-jit row");
+    assert!(
+        row.status == "pass"
+            || (row.status == "refused"
+                && row
+                    .diagnostics
+                    .as_deref()
+                    .unwrap_or("")
+                    .contains("single-threaded")),
+        "unexpected host-only clif-jit outcome: {row:?}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn invoke_external_plugin_drains_concurrently_and_times_out() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = TempDir::new().expect("plugin dir");
+    let write_plugin = |name: &str, body: &str| {
+        let path = dir.path().join(name);
+        fs::write(&path, format!("#!/bin/sh\n{body}\n")).expect("write plugin");
+        let mut perms = fs::metadata(&path).expect("meta").permissions();
+        perms.set_mode(0o755);
+        fs::set_permissions(&path, perms).expect("chmod");
+        path
+    };
+
+    // 1. Plugin emits >128 KiB before reading stdin (would deadlock without concurrent draining).
+    let chatty = write_plugin(
+        "faber-emit-chatty",
+        "yes 'abcdefghij' | head -c 131072\ncat >/dev/null\n",
+    );
+    let mut limits = super::super::isolation::ResourceLimits::default();
+    limits.max_stdout_bytes = 256 * 1024;
+    limits.max_stderr_bytes = 64 * 1024;
+    let large_stdin = vec![b'x'; 128 * 1024];
+    match invoke_external_plugin(
+        &chatty,
+        "chatty",
+        &large_stdin,
+        &[],
+        Duration::from_secs(5),
+        &limits,
+    ) {
+        EmitBytesOutcome::Bytes(bytes) => assert_eq!(bytes.len(), 131_072),
+        other => panic!("expected chatty plugin success without deadlock, got {other:?}"),
+    }
+
+    // 2. Plugin exceeds max_stdout_bytes: must fail with explicit overflow report.
+    limits.max_stdout_bytes = 1024;
+    match invoke_external_plugin(
+        &chatty,
+        "chatty",
+        b"in",
+        &[],
+        Duration::from_secs(5),
+        &limits,
+    ) {
+        EmitBytesOutcome::Failed(msg) => assert!(msg.contains("overflow"), "{msg}"),
+        other => panic!("expected overflow failure, got {other:?}"),
+    }
+
+    // 3. Plugin sleeps past timeout: must terminate promptly and report timeout.
+    let slow = write_plugin("faber-emit-slow", "sleep 10\n");
+    match invoke_external_plugin(&slow, "slow", b"", &[], Duration::from_millis(150), &limits) {
+        EmitBytesOutcome::Failed(msg) => assert!(msg.contains("timed out"), "{msg}"),
+        other => panic!("expected timeout failure, got {other:?}"),
+    }
+}
+
+#[test]
+fn read_capped_with_overflow_reports_stdout_and_stderr_overflow() {
+    let dir = TempDir::new().expect("tempdir");
+    let exact = dir.path().join("exact.out");
+    fs::write(&exact, b"12345").expect("write exact");
+    let (bytes, overflow) = read_capped_with_overflow(&exact, 5, "stdout");
+    assert_eq!(bytes, b"12345");
+    assert!(overflow.is_none());
+
+    let over = dir.path().join("over.out");
+    fs::write(&over, b"1234567").expect("write over");
+    let (bytes, overflow) = read_capped_with_overflow(&over, 5, "stdout");
+    assert_eq!(bytes, b"12345");
+    let msg = overflow.expect("must report stdout overflow");
+    assert!(msg.contains("stdout overflow"), "{msg}");
+    assert!(msg.contains("2 discarded"), "{msg}");
+
+    let err_over = dir.path().join("over.err");
+    fs::write(&err_over, b"abcdef").expect("write err over");
+    let (_, err_overflow) = read_capped_with_overflow(&err_over, 5, "stderr");
+    let err_msg = err_overflow.expect("must report stderr overflow");
+    assert!(err_msg.contains("stderr overflow"), "{err_msg}");
+
+    // Ensure overflow fails even if the truncated prefix matches the oracle.
+    let input = dir.path().join("ok.fab");
+    write_file(&input, "+++ faber\nmain { }\n\n+++ text stdout\n12345\n");
+    let manifest = must(manifest::load_single_manifest(&input, &["c"]), "manifest");
+    let contract = manifest.cases[0].target("c").expect("c");
+    let (status, _, reason) =
+        judge_run_against_contract(contract, Some(0), None, b"12345", b"", None, &[msg]);
+    assert_eq!(status, "fail");
+    assert!(reason.unwrap_or_default().contains("overflow"));
 }
