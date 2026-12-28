@@ -1191,14 +1191,16 @@ main {
     console.out ⇇ "§\\n"(json.try_parse("1e308") ≢ null and json.stringify(finite).starts_with("[0.0,"))
     let FloatBox nan_box ← FloatBox { val ← 0.0 / 0.0 }
     let FloatBox inf_box ← FloatBox { val ← 1.0 / 0.0 }
+    let FloatBox neg_inf_box ← FloatBox { val ← -1.0 / 0.0 }
     console.out ⇇ "§\\n"(rejects_stringify(nan_box ↦ json))
     console.out ⇇ "§\\n"(rejects_stringify(inf_box ↦ json))
+    console.out ⇇ "§\\n"(rejects_stringify(neg_inf_box ↦ json))
 }
 ''')
     json_hir = run(FABER, "emit", "--target", "hir", json_src).stdout
     json_py = root / "json_shim.py"
     json_py.write_text(run(PLUGIN, "emit", data=json_hir).stdout)
-    assert run("python3", json_py).stdout == '{"k":1}\n' + ('true\n' * 17)
+    assert run("python3", json_py).stdout == '{"k":1}\n' + ('true\n' * 18)
 
     fs_target = root / "sample.txt"
     fs_missing = root / "missing.txt"
