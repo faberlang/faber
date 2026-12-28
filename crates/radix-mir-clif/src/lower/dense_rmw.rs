@@ -188,3 +188,7 @@ fn int_constant(dfg: &DataFlowGraph, value: Value) -> Option<i64> {
         None
     }
 }
+
+#[cfg(test)]
+#[path = "dense_rmw_test.rs"]
+mod dense_rmw_test;
