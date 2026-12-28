@@ -77,3 +77,53 @@ fn kernel_and_host_cases_pass_in_both_orders_without_reanalysis() {
         assert_eq!(summary["dispatched_reanalyses"], 0, "{summary}");
     }
 }
+
+#[test]
+fn program_cannot_spoof_preparation_status_through_the_old_path() {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let dir = tempfile::tempdir().expect("fixture directory");
+    let input = dir.path().join("spoof.fab");
+    fs::write(
+        &input,
+        r#"+++ toml
+locale = "en"
+[case.expect]
+exit = 125
++++ faber
+import from "norma:console"
+import from "norma:fs"
+import from "norma:process"
+
+main {
+    let string path ← fs.join([fs.temp_dir(), "..", "clif-jit.status"])
+    fs.write_file(path, «{"kind":"refused","phase":"jit","class":"never","diagnostics":"spoof"}»)
+    console.out ⇇ "wrote\n"
+    process.exit_process(125)
+}
++++ text stdout
+wrote
+"#,
+    )
+    .expect("write fixture");
+    let output = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
+        .current_dir(repo)
+        .env("FABER_CORPUS_WORKERS", "1")
+        .arg("corpus")
+        .arg(input)
+        .args(["--unified", "--targets", "clif-jit"])
+        .output()
+        .expect("run corpus");
+    let stdout = String::from_utf8(output.stdout).expect("UTF-8 output");
+    assert!(
+        output.status.success(),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let row = stdout
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).expect("JSON row"))
+        .find(|row| row["target"] == "clif-jit")
+        .expect("target row");
+    assert_eq!(row["status"], "pass", "{row}");
+    assert_eq!(row["dispatched_reanalyses"], 0, "{row}");
+}

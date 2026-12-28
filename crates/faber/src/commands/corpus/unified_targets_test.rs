@@ -21,3 +21,43 @@ fn child_setup_status_is_distinct_from_user_exit_and_preserves_refusals() {
         })
     ));
 }
+
+#[test]
+fn status_pipe_drains_large_messages_without_unbounded_capture() {
+    use std::io::Write;
+    use std::os::fd::{AsRawFd, FromRawFd};
+    use std::time::{Duration, Instant};
+
+    let mut descriptors = [0; 2];
+    // SAFETY: the array holds both descriptors returned by pipe.
+    assert_eq!(unsafe { libc::pipe(descriptors.as_mut_ptr()) }, 0);
+    // SAFETY: pipe returned two unique, owned descriptors.
+    let (mut reader, mut writer) = unsafe {
+        (
+            std::fs::File::from_raw_fd(descriptors[0]),
+            std::fs::File::from_raw_fd(descriptors[1]),
+        )
+    };
+    // SAFETY: the reader descriptor is valid for both fcntl operations.
+    let flags = unsafe { libc::fcntl(reader.as_raw_fd(), libc::F_GETFL) };
+    assert!(flags >= 0);
+    assert_eq!(
+        unsafe { libc::fcntl(reader.as_raw_fd(), libc::F_SETFL, flags | libc::O_NONBLOCK) },
+        0
+    );
+    let child = std::thread::spawn(move || writer.write_all(&vec![b'x'; 1024 * 1024 + 1]));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut bytes = Vec::new();
+    let mut overflow = false;
+    let mut error = None;
+    while !child.is_finished() {
+        super::drain_clif_child_status(&mut reader, &mut bytes, &mut overflow, &mut error);
+        assert!(Instant::now() < deadline, "status writer stalled");
+        std::thread::yield_now();
+    }
+    child.join().expect("writer thread").expect("write status");
+    super::drain_clif_child_status(&mut reader, &mut bytes, &mut overflow, &mut error);
+    assert!(error.is_none());
+    assert!(overflow);
+    assert_eq!(bytes.len(), 1024 * 1024);
+}
