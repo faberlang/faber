@@ -142,6 +142,10 @@ pub struct KirEmitterMetrics {
     pub capability_processes: u64,
     pub emit_processes: u64,
     pub emit_batch_sizes: std::collections::BTreeMap<u64, u64>,
+    /// Total serialized request bytes sent to emitters.
+    pub emit_request_bytes: u64,
+    /// Serialized request bytes summed by batch program count.
+    pub emit_request_bytes_by_batch_size: std::collections::BTreeMap<u64, u64>,
 }
 
 impl KirEmitterMetrics {
@@ -149,6 +153,18 @@ impl KirEmitterMetrics {
     pub fn record_batch_size(&mut self, size: usize) {
         let key = u64::try_from(size).unwrap_or(u64::MAX);
         *self.emit_batch_sizes.entry(key).or_default() += 1;
+    }
+
+    /// Record serialized bytes for an emit invocation with this batch size.
+    pub fn record_request_bytes(&mut self, batch_size: usize, bytes: usize) {
+        let size = u64::try_from(batch_size).unwrap_or(u64::MAX);
+        let bytes = u64::try_from(bytes).unwrap_or(u64::MAX);
+        self.emit_request_bytes = self.emit_request_bytes.saturating_add(bytes);
+        let total = self
+            .emit_request_bytes_by_batch_size
+            .entry(size)
+            .or_default();
+        *total = total.saturating_add(bytes);
     }
 
     /// Total emitter wall nanoseconds across the four disjoint emitter phases.

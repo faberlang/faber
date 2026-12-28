@@ -281,6 +281,19 @@ fn replay_metrics_track_single_module_refusal_and_no_emitter_invariants() {
     let p2 = lane_add_program("same", &target);
     let _emitter = enter();
 
+    let single_bytes = format!(
+        "+++ sexp kir\n{}\n",
+        radix_kir::program_codec::encode_program(&single_prog, &target).unwrap()
+    )
+    .len() as u64;
+    let batch = [(p1, target.clone()), (p2, target.clone())];
+    let batch_bytes = format!(
+        "+++ sexp kir\n{}\n",
+        radix_kir::program_codec::encode_programs(&batch).unwrap()
+    )
+    .len() as u64;
+    assert_ne!(single_bytes, batch_bytes);
+
     // Single emit path
     let mut single = crate::receipt::KirEmitterMetrics::default();
     let _ = super::print_with_metrics(&single_prog, &target, &mut single).expect("single replay");
@@ -291,12 +304,15 @@ fn replay_metrics_track_single_module_refusal_and_no_emitter_invariants() {
         single.emit_processes
     );
     assert_eq!(single.emit_batch_sizes.get(&1), Some(&1));
+    assert_eq!(single.emit_request_bytes, single_bytes);
+    assert_eq!(
+        single.emit_request_bytes_by_batch_size.get(&1),
+        Some(&single_bytes)
+    );
 
     // Module emit path
     let mut module_metrics = crate::receipt::KirEmitterMetrics::default();
-    let _ =
-        super::emit_module_with_metrics(&[(p1, target.clone()), (p2, target)], &mut module_metrics)
-            .expect("module replay");
+    let _ = super::emit_module_with_metrics(&batch, &mut module_metrics).expect("module replay");
     assert_eq!(module_metrics.capability_processes, 1);
     assert_eq!(module_metrics.emit_processes, 1);
     assert_eq!(
@@ -304,6 +320,11 @@ fn replay_metrics_track_single_module_refusal_and_no_emitter_invariants() {
         module_metrics.emit_processes
     );
     assert_eq!(module_metrics.emit_batch_sizes.get(&2), Some(&1));
+    assert_eq!(module_metrics.emit_request_bytes, batch_bytes);
+    assert_eq!(
+        module_metrics.emit_request_bytes_by_batch_size.get(&2),
+        Some(&batch_bytes)
+    );
 
     // Local admit refusal path spawns neither capability nor emit subprocesses.
     let f64_target = Target::metal();
