@@ -1,0 +1,63 @@
++++ toml
+locale = "en"
+origin = "issue-3156"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+@ public
+kernel extrema(tensor<i32, [4]> budgets, i32 spent, i32 n, mut tensor<i32, [4]> out) → void {
+    for from out at [q] thread lane {
+        let i32 a ← budgets[[q]] ⊓ (spent + n)
+        let i32 b ← spent + n ⊓ budgets[[q]]
+        let i32 c ← budgets[[q]] ⊔ (spent + n)
+        let i32 d ← spent + n ⊔ budgets[[q]]
+
+        if q ≡ 0 {
+            out[[q]] ← a
+        }
+        elif q ≡ 1 {
+            out[[q]] ← b
+        }
+        elif q ≡ 2 {
+            out[[q]] ← c
+        }
+        else {
+            out[[q]] ← d
+        }
+    }
+}
+
+@ public
+kernel overflow_min(tensor<i32, [4]> budgets, i32 spent, i32 n, mut tensor<i32, [4]> out) → void {
+    for from out at [q] thread lane {
+        let i32 stop ← budgets[[q]] ⊓ (spent + n)
+        out[[q]] ← stop
+    }
+}
+
+main {
+    mut tensor<i32, [4]> budgets ← empty
+
+    for exclusive 4 let i {
+        budgets[[i]] ← 48
+    }
+
+    mut tensor<i32, [4]> out ← empty
+
+    do device {
+        extrema(budgets, 42, 4, mut out)
+    }
+
+    assert out[[0]] ≡ 46
+    assert out[[1]] ≡ 46
+    assert out[[2]] ≡ 48
+    assert out[[3]] ≡ 48
+
+    do device {
+        overflow_min(budgets, 2147483647, 1, mut out)
+    }
+
+    assert out[[0]] ≡ 48
+}

@@ -1529,3 +1529,57 @@ fn probe() → signed {
         assert_eq!(cell[1], 84);
     });
 }
+
+#[test]
+fn widened_extrema_corpus_cases_lower_on_device() {
+    for path in [
+        "../../corpus/behavior/kernel-extremum/widened-operands/main.fab",
+        "../../corpus/behavior/kernel-extremum/widened-maximum-traps/main.fab",
+    ] {
+        let source = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(path))
+            .expect("corpus case exists");
+        let program = source.split_once("+++ faber\n").expect("Faber section").1;
+        with_lowered_case_mode_and_interner(program, "en", true, false, |validated, interner| {
+            use radix_kir::printer::Printer;
+            for function in validated
+                .program()
+                .functions
+                .iter()
+                .filter(|f| f.shader_stage.is_some())
+            {
+                let signature =
+                    radix_mir::abi::MirKernelSignature::storage_buffer_kernel_with_interner_for_target_entry(
+                        function,
+                        validated.validation(),
+                        interner,
+                    )
+                    .expect("kernel ABI");
+                let lane = radix_kir_lower::lane::LaneKernel {
+                    name: "extrema",
+                    function,
+                    signature: &signature,
+                    context: validated.validation(),
+                    domain: Some(0),
+                    rank: 1,
+                    nested_workgroup: None,
+                    functions: &validated.program().functions,
+                    recoverable: &[],
+                    checked_slots: &[],
+                };
+                let target = radix_kir::Target::metal();
+                let kir = radix_kir_lower::lane::lower_lane_kernel(
+                    &lane,
+                    &target,
+                    radix_kir::KernelTier::Default,
+                    radix_kir::Determinism::Bounded,
+                )
+                .expect("Metal KIR");
+                radix_kir::validate(&kir, &target).expect("valid Metal KIR");
+                let printed = faber_emit_metal::kir::MetalPrinter
+                    .print(&kir, &target)
+                    .expect("Metal emission");
+                assert!(!printed.artifact.text().expect("Metal source").is_empty());
+            }
+        });
+    }
+}
