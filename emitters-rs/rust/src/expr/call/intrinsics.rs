@@ -47,6 +47,43 @@ pub(crate) use tensor::{
     write_list_i64_arg, write_shape_dimension_i64, write_shape_dimension_i64_with, write_shape_list,
 };
 
+// Only plain, distinct storage roots establish disjointness. In particular,
+// parameter and alias identities alone do not establish independent storage.
+fn list_extend_disjoint(
+    emitter: &ExprEmitter<'_, '_>,
+    receiver: &HirExpression,
+    source: &HirExpression,
+) -> bool {
+    fn root(expr: &HirExpression) -> Option<radix_hir::DefId> {
+        match &expr.kind {
+            HirExpressionKind::Path(id) => Some(*id),
+            HirExpressionKind::Field(base, _) => root(base),
+            _ => None,
+        }
+    }
+    // Restrict the destination to an unprojected local.
+    let HirExpressionKind::Path(dst) = &receiver.kind else {
+        return false;
+    };
+    let Some(src) = root(source) else {
+        return false;
+    };
+    if *dst == src {
+        return false;
+    }
+    for id in [*dst, src] {
+        if emitter.codegen.binding_param_mode(id).is_some()
+            || emitter.codegen.alias_bind_root(id) != id
+            || emitter.codegen.alias_bind_has_projected_source(id)
+            || emitter.codegen.shared_capture(id).is_some()
+            || emitter.codegen.is_rebound_alias_cell(id)
+        {
+            return false;
+        }
+    }
+    emitter.codegen.resolve_def(*dst) != emitter.codegen.resolve_def(src)
+}
+
 pub(super) fn try_generate_intrinsic_method_call(
     emitter: &mut ExprEmitter<'_, '_>,
     call_id: radix_hir::HirId,
@@ -2457,6 +2494,19 @@ fn generate_list_method(
             let Some(source_ty) = args[0].expr.ty else {
                 return Ok(false);
             };
+            if list_extend_disjoint(emitter, receiver, &args[0].expr) {
+                emitter.generate_narrowed_use_mut(receiver)?;
+                emitter.writer.write(".extend(");
+                emitter.generate_narrowed_use(&args[0].expr)?;
+                if matches!(
+                    type_from_id(source_ty, emitter.types),
+                    Type::BoundedBytes { .. }
+                ) {
+                    emitter.writer.write(".as_bytes()");
+                }
+                emitter.writer.write(".iter().cloned())");
+                return Ok(true);
+            }
             let source = emitter.codegen.temp_name('x', receiver.id.0);
             emitter.writer.write("{ let ");
             emitter.writer.write(&source);
