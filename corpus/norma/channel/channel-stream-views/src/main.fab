@@ -1,0 +1,183 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:channel" let ch
+
+import from "norma:console"
+
+import from "norma:fs"
+
+answer '@acme/stream:echo' (string seed) external → string
+
+answer '@acme/stream:cancel' (string seed) external → string
+
+answer '@acme/stream:fail' (string seed) external → string
+
+answer '@acme/stream:never_replies' (string seed) external → string
+
+fn drain_echo_server() → bool {
+    mut signed in_id ← 0
+    mut list<string> collected ← empty
+    mut bool got_done ← false
+
+    for exclusive 100 while ¬ got_done {
+        let list<ch.Event> evs ← ch.next_events(50, 64)
+
+        for from evs let ev {
+            if ev.kind ≡ "inbound_open" and ev.route ≡ "@acme/stream:echo" {
+                in_id ← ev.in_id
+                let string seed ↤ ev.data ⊥ ""
+                collected.append("open:§"(seed))
+            }
+            elif ev.kind ≡ "inbound_send" and ev.in_id ≡ in_id {
+                let string frame ↤ ev.data ⊥ ""
+                collected.append("send:§"(frame))
+            }
+            elif ev.kind ≡ "inbound_done" and ev.in_id ≡ in_id {
+                got_done ← true
+            }
+        }
+    }
+
+    if ¬ got_done then return false
+
+    for from collected let item {
+        let bool ? ← ch.push_item(in_id, item ↦ value) ⊥ false
+    }
+
+    let void ? ← ch.finish(in_id) ⊥ pass
+    return true
+}
+
+fn probe_bidirectional_stream() → bool {
+    let channel s ← open '@acme/stream:echo' ("seed")
+    let send<string> m ← s.send<string>()
+    m.sink("alpha")
+    m.sink("beta")
+    let status out_st ← m.finish()
+
+    if out_st ≢ status.done then return false
+
+    if ¬ drain_echo_server() then return false
+
+    let receive<string> t ← s.receive<string>()
+    mut list<string> got ← empty
+
+    for from t.iterator() let frame {
+        got.append(frame.data)
+    }
+
+    let status in_st ← t.finish()
+    return in_st ≡ status.done and got.length() ≡ 3 and got[0] ≡ "open:seed" and got[1] ≡ "send:alpha" and got[2] ≡ "send:beta"
+}
+
+fn find_inbound_open(string want_route) → signed {
+    for exclusive 100 {
+        let list<ch.Event> evs ← ch.next_events(50, 64)
+
+        for from evs let ev {
+            if ev.kind ≡ "inbound_open" and ev.route ≡ want_route {
+                return ev.in_id
+            }
+        }
+    }
+
+    return 0
+}
+
+fn wait_inbound_cancel(signed target_in_id) → bool {
+    for exclusive 100 {
+        let list<ch.Event> evs ← ch.next_events(50, 64)
+
+        for from evs let ev {
+            if ev.kind ≡ "inbound_cancel" and ev.in_id ≡ target_in_id {
+                return true
+            }
+        }
+    }
+
+    return false
+}
+
+fn probe_get_and_cancel() → bool {
+    let channel s ← open '@acme/stream:cancel' ("go")
+    let send<string> m ← s.send<string>()
+    let status ? ← m.finish()
+    let signed in_id ← find_inbound_open("@acme/stream:cancel")
+
+    if in_id ≼ 0 then return false
+
+    let bool ? ← ch.push_item(in_id, "first" ↦ value) ⊥ false
+    let bool ? ← ch.push_item(in_id, "second" ↦ value) ⊥ false
+
+    let receive<string> t ← s.receive<string>()
+    let frame<string> ∪ none first ← t.get()
+    let status cancel_st ← t.finish()
+    let bool saw_cancel ← wait_inbound_cancel(in_id)
+    return first?data ⁇ "" ≡ "first" and cancel_st ≡ status.cancel and saw_cancel
+}
+
+fn probe_remote_stream_error() → bool {
+    let channel s ← open '@acme/stream:fail' ("go")
+    let send<string> m ← s.send<string>()
+    let status ? ← m.finish()
+    let signed in_id ← find_inbound_open("@acme/stream:fail")
+
+    if in_id ≼ 0 then return false
+
+    let void ? ← ch.reply_error(in_id, "stream_boom") ⊥ pass
+    let receive<string> t ← s.receive<string>()
+    let frame<string> ∪ none item ← t.get()
+    let status err_st ← t.finish()
+    return item ⊨ none and err_st ≡ status.error
+}
+
+fn probe_finish_receive_before_first_get() → bool {
+    let channel s ← open '@acme/stream:never_replies' ("go")
+    let receive<string> t ← s.receive<string>()
+    let status st ← t.finish()
+    let frame<string> ∪ none after ← t.get()
+    mut signed in_id ← 0
+    mut bool saw_cancel ← false
+
+    for exclusive 100 while ¬ saw_cancel {
+        let list<ch.Event> evs ← ch.next_events(50, 64)
+
+        for from evs let ev {
+            if ev.kind ≡ "inbound_open" and ev.route ≡ "@acme/stream:never_replies" {
+                in_id ← ev.in_id
+            }
+            elif ev.kind ≡ "inbound_cancel" and ev.in_id ≡ in_id and in_id ≻ 0 {
+                saw_cancel ← true
+            }
+        }
+    }
+
+    return st ≡ status.cancel and after ⊨ none and saw_cancel
+}
+
+main {
+    let string dir ← fs.create_temp_dir("", "fch-views-")
+    let string sock ← fs.join([dir, "stream.sock"])
+    assert ch.listen("stream_srv", sock, true)
+    assert ch.connect("stream_srv", sock)
+    ch.set_default_peer("stream_srv")
+
+    assert probe_bidirectional_stream()
+    assert probe_get_and_cancel()
+    assert probe_remote_stream_error()
+    assert probe_finish_receive_before_first_get()
+
+    ch.set_default_peer("")
+    assert ch.disconnect("stream_srv")
+    assert ch.stop_listen("stream_srv")
+    let void ? ← fs.remove_tree(dir) ⊥ pass
+    console.out ⇇ "§\n"("channel-stream-views-ok")
+}
+
++++ text stdout
+channel-stream-views-ok

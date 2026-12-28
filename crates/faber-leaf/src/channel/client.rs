@@ -7,7 +7,7 @@ use super::conn::{
 use super::engine::ChannelEngine;
 use super::types::{
     CONNECT_RETRY_TIMEOUT_MS, CallWaiter, ClientPeer, ClientStreamMeta, ConnectingPeer,
-    KIND_CLIENT_PEER, KIND_CONNECTING_PEER, RetryConnect, make_token,
+    KIND_CLIENT_PEER, KIND_CONNECTING_PEER, RetryConnect, SinkEvent, make_token,
 };
 use faber_channel_wire::protocol::{
     FLAG_END_STREAM, FrameKind, RawFrame, Value, encode_window_update,
@@ -40,6 +40,12 @@ impl ChannelEngine {
         }
         for (_, meta) in peer.streams.drain() {
             self.stream_to_peer.remove(&meta.stream_id);
+            if let Some(sink) = meta.sink {
+                drop(sink.send(SinkEvent::Error(format!(
+                    "peer_disconnected: {}",
+                    peer.name
+                ))));
+            }
         }
         if notify_events {
             self.push_event(
@@ -251,6 +257,7 @@ impl ChannelEngine {
         peer_name: &str,
         route: String,
         payload: &Value,
+        sink: Option<mpsc::Sender<SinkEvent>>,
         tx: &mpsc::Sender<Result<i64, String>>,
     ) {
         let Some(&pid) = self.name_to_peer.get(peer_name) else {
@@ -270,6 +277,8 @@ impl ChannelEngine {
                 stream_id,
                 peer_name: peer.name.clone(),
                 unacked_bytes: 0,
+                send_finished: false,
+                sink,
             },
         );
         self.stream_to_peer.insert(stream_id, (pid, conv_id));
@@ -296,7 +305,45 @@ impl ChannelEngine {
             drop(tx.send(Err(format!("peer_gone: {stream_id}"))));
             return;
         };
+        if peer
+            .streams
+            .get(&conv_id)
+            .is_some_and(|meta| meta.send_finished)
+        {
+            drop(tx.send(Err("send_closed".to_owned())));
+            return;
+        }
         let frame = RawFrame::with_value(FrameKind::Send, 0, 1, conv_id, 0, "", payload);
+        if peer.conn.queue_control_frame(&frame, &mut self.reactor) {
+            drop(tx.send(Ok(())));
+        } else {
+            self.drop_peer(pid, true);
+            drop(tx.send(Err("peer_disconnected".to_owned())));
+        }
+    }
+
+    pub(super) fn cmd_finish_send(
+        &mut self,
+        stream_id: i64,
+        tx: &mpsc::Sender<Result<(), String>>,
+    ) {
+        let Some(&(pid, conv_id)) = self.stream_to_peer.get(&stream_id) else {
+            // Stream already reached a terminal frame or was closed; half-close is a no-op.
+            drop(tx.send(Ok(())));
+            return;
+        };
+        let Some(peer) = self.peers.get_mut(&pid) else {
+            drop(tx.send(Ok(())));
+            return;
+        };
+        if let Some(meta) = peer.streams.get_mut(&conv_id) {
+            if meta.send_finished {
+                drop(tx.send(Ok(())));
+                return;
+            }
+            meta.send_finished = true;
+        }
+        let frame = RawFrame::with_value(FrameKind::Done, 0, 1, conv_id, 0, "", &Value::Nil);
         if peer.conn.queue_control_frame(&frame, &mut self.reactor) {
             drop(tx.send(Ok(())));
         } else {

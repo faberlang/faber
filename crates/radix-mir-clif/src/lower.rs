@@ -92,6 +92,7 @@ mod scalar_wide;
 pub(crate) mod shaped_conversion;
 mod slots;
 mod state;
+mod static_routes;
 mod stepped;
 mod store;
 mod wide;
@@ -202,6 +203,9 @@ pub struct StructMeta {
     pub handler_targets: FxHashMap<String, MirFunctionId>,
     /// MIR handler routes to refuse when no native handler body was resolved.
     pub handler_routes: FxHashSet<String>,
+    /// Uncalled handler bodies declined by capability classification; skipped when emitting
+    /// startup static-route trampolines so unrelated programs stay unaffected.
+    pub excluded_static_routes: FxHashSet<MirFunctionId>,
     /// Capture layouts by program-local environment ID; required by closure operations.
     pub environments: FxHashMap<MirClosureEnvironmentId, MirClosureEnvironment>,
 }
@@ -1176,7 +1180,8 @@ pub(super) fn lower_module(
         None => None,
     };
     drain_pending_lowering(&mut state)?;
-    let incipit = entry_shims::define_entry_shims(&mut state, entry, mode)?;
+    let static_routes = static_routes::compile_static_route_trampolines(&mut state)?;
+    let incipit = entry_shims::define_entry_shims(&mut state, entry, mode, &static_routes)?;
     check_runtime_boundary_with_bindings(
         state.module,
         &state.runtime_addresses,
@@ -1215,7 +1220,8 @@ pub(super) fn lower_module_entries(
         declared.push((*id, func_id, tokens.clone()));
     }
     drain_pending_lowering(&mut state)?;
-    let shims = entry_shims::define_bundle_entry_shims(&mut state, &declared)?;
+    let static_routes = static_routes::compile_static_route_trampolines(&mut state)?;
+    let shims = entry_shims::define_bundle_entry_shims(&mut state, &declared, &static_routes)?;
     check_runtime_boundary_with_bindings(
         state.module,
         &state.runtime_addresses,

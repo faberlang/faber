@@ -11,8 +11,8 @@ use crate::{
     bits_words, cli_entry, complex, dec, dynamic, format_rt, inf, ins, interval, list, map,
     numeric, packed_byte_list, pages, producer, rational, regex_rt, rt_v1, rt_v1_collections,
     rt_v1_containers, rt_v1_instans, rt_v1_lifecycle, rt_v1_numerics, rt_v1_pages, rt_v1_provider,
-    rt_v1_tensor, rt_v1_wide, sermo, tensor, tensor_bytes, tensor_routed, tensor_scaled,
-    tensor_topk, text, values, wide_limbs,
+    rt_v1_tensor, rt_v1_wide, sermo, sermo_static, tensor, tensor_bytes, tensor_routed,
+    tensor_scaled, tensor_topk, text, values, wide_limbs,
 };
 
 macro_rules! sym {
@@ -496,6 +496,7 @@ pub fn runtime_symbols() -> Vec<(&'static str, *const u8)> {
         sym!(sermo, __faber_clif_v1_sermo_open),
         sym!(sermo, __faber_clif_v1_sermo_open_handler),
         sym!(sermo, __faber_clif_v1_sermo_receive),
+        sym!(sermo_static, __faber_clif_v1_sermo_register_static_route),
         sym!(sermo, __faber_clif_v1_sermo_route),
         sym!(sermo, __faber_clif_v1_sermo_id),
         sym!(sermo, __faber_clif_v1_sermo_send),

@@ -17,7 +17,10 @@
 
 use crate::arena::ArenaPointer;
 use std::collections::VecDeque;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
+
+#[path = "sermo_wire.rs"]
+mod sermo_wire;
 
 use faber_leaf::{self as leaf, Arg, LeafError, LeafErrorKind, Reply};
 use radix_runtime_contract::clif_shapes::{
@@ -35,9 +38,17 @@ fn is_echo_route(route: &str) -> bool {
     matches!(route, "faber:echo" | "runtime:echo")
 }
 
+/// Whether `route` is a static-route introspection or invocation builtin.
+fn is_static_route_builtin(route: &str) -> bool {
+    matches!(
+        route,
+        "runtime:has_static_route" | "runtime:invoke_static_route"
+    )
+}
+
 /// Whether the conversation itself serves `route` in-process, without a leaf.
 fn is_builtin_route(route: &str) -> bool {
-    is_exit_route(route) || is_echo_route(route)
+    is_exit_route(route) || is_echo_route(route) || is_static_route_builtin(route)
 }
 
 /// The reply one echo opener value crosses as.
@@ -410,6 +421,13 @@ impl Conversation {
     /// the MIR runner's tier-2 builtin and the Rust runtime's builtin dispatch
     /// do.
     fn open_builtin(&self) -> Option<Reply> {
+        if self.route == "runtime:has_static_route" {
+            let present = match self.opener.first() {
+                Some(Arg::Str(route)) => super::sermo_static::has_static_route(route),
+                _ => false,
+            };
+            return Some(Reply::Bool(present));
+        }
         if is_echo_route(&self.route) {
             if self.echo_list {
                 return Some(Reply::List(self.opener.iter().map(echo_reply).collect()));
@@ -465,6 +483,8 @@ struct Slot {
     /// Outbound `(tag, bits)` frames queued via `meus.sink(...)` / `out ⇇ ...`.
     /// Builtin `runtime:echo` drains these in FIFO order after the opener frame.
     outgoing: VecDeque<(i32, i64)>,
+    /// Live bidirectional wire stream attached when streaming over a default peer.
+    wire_stream: Option<Arc<leaf::channel::ChannelStream>>,
     /// Global table coordinates `(generation, slot_index)` recorded on registration
     /// so `Drop` can tombstone the matching entry before its arena resets or frees.
     registered: Option<(u32, usize)>,
@@ -489,6 +509,7 @@ impl Slot {
             inbound_terminal: None,
             meus_closed: false,
             outgoing: VecDeque::new(),
+            wire_stream: None,
             registered: None,
         }
     }
@@ -507,7 +528,7 @@ impl Slot {
         }
     }
     /// Drop all heap-owned payloads and clear registration so a later arena drop is a no-op.
-    fn release_payload(&mut self) -> Option<i64> {
+    fn release_payload(&mut self) -> (Option<i64>, Option<Arc<leaf::channel::ChannelStream>>) {
         self.closed = true;
         self.conversation.served = None;
         self.conversation.opener = Vec::new();
@@ -518,7 +539,10 @@ impl Slot {
         self.generator_result = None;
         self.close_error = None;
         self.outgoing = VecDeque::new();
-        self.producer.take().map(|(id, _, _)| id)
+        (
+            self.producer.take().map(|(id, _, _)| id),
+            self.wire_stream.take(),
+        )
     }
 }
 
@@ -532,6 +556,9 @@ impl Drop for Slot {
             table.tombstone(generation, index, slot_addr);
         }
         self.closed = true;
+        if let Some(stream) = self.wire_stream.take() {
+            stream.close();
+        }
         if let Some((producer, _, _)) = self.producer.take() {
             // SAFETY: `producer_finish` ignores `_arena`, cancels outside the
             // `CONVERSATIONS` lock, and joins the worker thread before the
@@ -659,6 +686,7 @@ pub(crate) fn reset_conversations() {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .reset();
+    super::sermo_static::reset_static_routes();
 }
 
 /// The slot a run-scoped handle names.
@@ -1652,40 +1680,66 @@ pub extern "C" fn __faber_clif_v1_sermo_set_opener_i64(
 /// point to a well-formed runtime value of its tag.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn __faber_clif_v1_sermo_set_opener_valor(
-    _arena: *const super::Arena,
+    arena: *const super::Arena,
     handle: i64,
     boxed: *const super::Present,
 ) {
+    let invoke_args = {
+        let mut table = CONVERSATIONS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(open) = slot(&mut table, handle) else {
+            return;
+        };
+        if open.conversation.route() == "runtime:invoke_static_route" {
+            super::sermo_static::unpack_invoke_args(arena, boxed)
+        } else {
+            let route = open.conversation.route().to_owned();
+            let normalized = leaf::normalize_route(&route);
+            let is_db = leaf::db::is_route(&normalized);
+            let is_transport = (!leaf::is_route(&route) && route.starts_with('@'))
+                || leaf::channel::is_route(&normalized)
+                || leaf::mesh::is_route(&normalized);
+            let (arguments, echo_list) = match unsafe { boxed.as_ref() } {
+                Some(present) if is_db => (db_opener_arguments(present), false),
+                Some(present) if is_transport => match external_opener_arguments(present) {
+                    Ok(args) => (args, false),
+                    Err(_) => {
+                        reopen_arguments(open, Vec::new(), false);
+                        open.conversation.served =
+                            Some(Err(Fault::closed(LeafErrorKind::InvalidArgument, &route)));
+                        return;
+                    }
+                },
+                Some(present) => (
+                    opener_arguments(present),
+                    matches!(
+                        present.tag,
+                        super::TAG_LIST | super::TAG_PACKED_BYTES | super::values::TAG_MATRIX
+                    ),
+                ),
+                None => (vec![Arg::Nil], false),
+            };
+            reopen_arguments(open, arguments, echo_list);
+            return;
+        }
+    };
+    let map = match invoke_args {
+        Some((route, payload)) => {
+            super::sermo_static::invoke_static_route_map(arena, &route, payload)
+        }
+        None => super::sermo_static::invoke_static_route_map(arena, "", std::ptr::null()),
+    };
     let mut table = CONVERSATIONS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let Some(open) = slot(&mut table, handle) else {
-        return;
-    };
-    let route = open.conversation.route().to_owned();
-    let is_db = leaf::db::is_route(&leaf::normalize_route(&route));
-    let is_external = !leaf::is_route(&route) && route.starts_with('@');
-    let (arguments, echo_list) = match unsafe { boxed.as_ref() } {
-        Some(present) if is_db => (db_opener_arguments(present), false),
-        Some(present) if is_external => match external_opener_arguments(present) {
-            Ok(args) => (args, false),
-            Err(_) => {
-                reopen_arguments(open, Vec::new(), false);
-                open.conversation.served =
-                    Some(Err(Fault::closed(LeafErrorKind::InvalidArgument, &route)));
-                return;
-            }
-        },
-        Some(present) => (
-            opener_arguments(present),
-            matches!(
-                present.tag,
-                super::TAG_LIST | super::TAG_PACKED_BYTES | super::values::TAG_MATRIX
-            ),
-        ),
-        None => (vec![Arg::Nil], false),
-    };
-    reopen_arguments(open, arguments, echo_list);
+    if let Some(open) = slot(&mut table, handle) {
+        open.handler_reply = Some((super::TAG_MAP, map as i64));
+        open.conversation.served = None;
+        open.fault = None;
+        open.handler_error = None;
+        open.received = false;
+    }
 }
 
 /// Reopen conversation `handle` with a `valor` payload the lowering proved is
@@ -2681,7 +2735,7 @@ pub extern "C" fn __faber_clif_v1_sermo_failed(_arena: *const super::Arena, hand
 /// handler instead of running it to completion.
 #[unsafe(no_mangle)]
 pub extern "C" fn __faber_clif_v1_sermo_close(_arena: *const super::Arena, handle: i64) -> i8 {
-    let producer = {
+    let (producer, wire_stream) = {
         let mut table = CONVERSATIONS
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -2694,11 +2748,15 @@ pub extern "C" fn __faber_clif_v1_sermo_close(_arena: *const super::Arena, handl
         }
         open.closed = true;
         let producer = open.producer.take().map(|(id, _, _)| id);
+        let wire_stream = open.wire_stream.take();
         if let Some(message) = open.ending_error() {
             open.close_error = Some(message);
         }
-        producer
+        (producer, wire_stream)
     };
+    if let Some(stream) = wire_stream {
+        stream.close();
+    }
     if let Some(producer) = producer {
         unsafe { super::producer::__faber_clif_v1_producer_finish(_arena, producer) };
     }
@@ -2708,7 +2766,7 @@ pub extern "C" fn __faber_clif_v1_sermo_close(_arena: *const super::Arena, handl
 /// Tombstone a one-shot conversation slot and immediately drop its cached reply and opener.
 #[unsafe(no_mangle)]
 pub extern "C" fn __faber_clif_v1_sermo_release(_arena: *const super::Arena, handle: i64) {
-    let producer = {
+    let (producer, wire_stream) = {
         let mut table = CONVERSATIONS
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -2717,12 +2775,15 @@ pub extern "C" fn __faber_clif_v1_sermo_release(_arena: *const super::Arena, han
         };
         let registered = open.registered.take();
         let slot_addr = std::ptr::from_mut(open) as usize;
-        let producer = open.release_payload();
+        let released = open.release_payload();
         if let Some((generation, index)) = registered {
             table.tombstone(generation, index, slot_addr);
         }
-        producer
+        released
     };
+    if let Some(stream) = wire_stream {
+        stream.close();
+    }
     if let Some(producer) = producer {
         unsafe { super::producer::__faber_clif_v1_producer_finish(_arena, producer) };
     }
@@ -2770,6 +2831,21 @@ pub extern "C" fn __faber_clif_v1_sermo_send(
     tag: i32,
     bits: i64,
 ) -> i8 {
+    let closed_or_missing = {
+        let mut table = CONVERSATIONS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match slot(&mut table, handle) {
+            Some(open) => open.meus_closed,
+            None => true,
+        }
+    };
+    if closed_or_missing {
+        return 0;
+    }
+    if let Some(status) = sermo_wire::wire_send(handle, tag, bits) {
+        return status;
+    }
     let copied_bits = duplicate_reply_value(arena, tag, bits);
     let mut table = CONVERSATIONS
         .lock()
@@ -2813,6 +2889,9 @@ pub extern "C" fn __faber_clif_v1_sermo_receive(
         return std::ptr::null_mut();
     }
     drop(table);
+    if let Some(frame) = sermo_wire::wire_receive(arena, handle) {
+        return frame;
+    }
     if let Some(frame) = generator_next(arena, handle) {
         return frame.map_or(std::ptr::null_mut(), |(tag, bits)| {
             present_for_receive(arena, tag, bits)
@@ -2893,21 +2972,30 @@ pub extern "C" fn __faber_clif_v1_sermo_id(arena: *const super::Arena, handle: i
 /// cancel the inbound producer and discard unread frames. The terminal is shared by aliases.
 #[unsafe(no_mangle)]
 pub extern "C" fn __faber_clif_v1_sermo_finish(_arena: *const super::Arena, handle: i64) -> i32 {
+    if handle < 0
+        && let Some(terminal) = sermo_wire::wire_cancel_inbound(handle)
+    {
+        return terminal;
+    }
     let mut table = CONVERSATIONS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some(open) = slot(&mut table, handle) {
         if handle >= 0 {
             open.meus_closed = true;
+            drop(table);
+            sermo_wire::wire_finish_send(handle);
             return 0;
         }
         if let Some(terminal) = open.inbound_terminal {
             return terminal;
         }
         let producer = open.producer.take().map(|(id, _, _)| id);
+        let wire_stream = open.wire_stream.take();
         // The runner starts a not-yet-consumed leaf on inbound finish. Generator
         // handlers are already installed but remain parked until consumption.
         if producer.is_none()
+            && wire_stream.is_none()
             && !open.generator
             && open.handler_reply.is_none()
             && open.handler_error.is_none()
@@ -2916,7 +3004,7 @@ pub extern "C" fn __faber_clif_v1_sermo_finish(_arena: *const super::Arena, hand
         {
             let _ = record(open, Conversation::reply);
         }
-        let terminal = if producer.is_some() {
+        let terminal = if producer.is_some() || wire_stream.is_some() {
             2
         } else if open.ending_error().is_some() {
             1
@@ -2928,6 +3016,9 @@ pub extern "C" fn __faber_clif_v1_sermo_finish(_arena: *const super::Arena, hand
         open.generator_result = None;
         open.handler_reply = None;
         drop(table);
+        if let Some(stream) = wire_stream {
+            stream.close();
+        }
         if let Some(producer) = producer {
             unsafe { super::producer::__faber_clif_v1_producer_finish(_arena, producer) };
         }
@@ -3030,3 +3121,7 @@ mod sermo_child_test;
 #[cfg(test)]
 #[path = "sermo_fallback_test.rs"]
 mod sermo_fallback_test;
+
+#[cfg(test)]
+#[path = "sermo_stream_test.rs"]
+mod sermo_stream_test;

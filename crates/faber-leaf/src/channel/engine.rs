@@ -102,13 +102,15 @@ impl ChannelEngine {
                 peer_name,
                 route,
                 payload,
+                sink,
                 tx,
-            } => self.cmd_open(&peer_name, route, &payload, &tx),
+            } => self.cmd_open(&peer_name, route, &payload, sink, &tx),
             ChannelCmd::Send {
                 stream_id,
                 payload,
                 tx,
             } => self.cmd_send(stream_id, &payload, &tx),
+            ChannelCmd::FinishSend { stream_id, tx } => self.cmd_finish_send(stream_id, &tx),
             ChannelCmd::Close { stream_id, tx } => self.cmd_close(stream_id, &tx),
             ChannelCmd::GrantCredit { grants } => self.cmd_grant_credit(grants),
             ChannelCmd::Listen {
@@ -126,8 +128,13 @@ impl ChannelEngine {
             ChannelCmd::ReplyError { in_id, message, tx } => {
                 self.cmd_reply_error(in_id, message, &tx);
             }
-            ChannelCmd::PushItem { in_id, payload, tx } => {
-                self.cmd_push_item(in_id, &payload, &tx);
+            ChannelCmd::PushItem {
+                in_id,
+                payload,
+                shed_on_backpressure,
+                tx,
+            } => {
+                self.cmd_push_item(in_id, &payload, shed_on_backpressure, &tx);
             }
             ChannelCmd::Finish { in_id, tx } => self.cmd_finish(in_id, &tx),
             ChannelCmd::Reset { tx } => {

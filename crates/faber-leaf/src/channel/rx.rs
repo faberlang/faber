@@ -3,7 +3,7 @@
 
 use super::conn::{INITIAL_STREAM_WINDOW, WireConn};
 use super::engine::ChannelEngine;
-use super::types::{InboundConv, MAX_READ_BYTES_PER_TURN};
+use super::types::{InboundConv, MAX_READ_BYTES_PER_TURN, SinkEvent};
 use faber_channel_wire::protocol::{
     FLAG_END_STREAM, FrameKind, RawFrame, Value, decode_value, decode_window_update,
 };
@@ -124,9 +124,18 @@ impl ChannelEngine {
         if let Some(meta) = peer.streams.get(&frame.conv_id) {
             let stream_id = meta.stream_id;
             let peer_name = meta.peer_name.clone();
+            let sink = meta.sink.clone();
             if end_stream {
                 peer.streams.remove(&frame.conv_id);
                 self.stream_to_peer.remove(&stream_id);
+            }
+            if let Some(sink) = sink {
+                let credit = if end_stream { 0 } else { payload_len };
+                drop(sink.send(SinkEvent::Item(val, credit)));
+                if end_stream {
+                    drop(sink.send(SinkEvent::Done));
+                }
+                return;
             }
             self.push_event(
                 Value::Map(vec![
@@ -167,6 +176,10 @@ impl ChannelEngine {
         }
         if let Some(meta) = peer.streams.remove(&conv_id) {
             self.stream_to_peer.remove(&meta.stream_id);
+            if let Some(sink) = meta.sink {
+                drop(sink.send(SinkEvent::Done));
+                return;
+            }
             self.push_event(
                 Value::Map(vec![
                     ("kind".to_owned(), Value::Str("done".to_owned())),
@@ -193,6 +206,10 @@ impl ChannelEngine {
         }
         if let Some(meta) = peer.streams.remove(&frame.conv_id) {
             self.stream_to_peer.remove(&meta.stream_id);
+            if let Some(sink) = meta.sink {
+                drop(sink.send(SinkEvent::Error(err_msg)));
+                return;
+            }
             self.push_event(
                 Value::Map(vec![
                     ("kind".to_owned(), Value::Str("error".to_owned())),
@@ -273,6 +290,7 @@ impl ChannelEngine {
             }
             FrameKind::Open => self.handle_inbound_open(scid, frame),
             FrameKind::Send => self.handle_inbound_send(scid, &frame),
+            FrameKind::Done => self.handle_inbound_done(scid, frame.conv_id),
             FrameKind::Cancel => self.handle_inbound_cancel(scid, frame.conv_id),
             FrameKind::WindowUpdate => {
                 if let Some(grant) = decode_window_update(&frame.payload)
@@ -282,7 +300,10 @@ impl ChannelEngine {
                         .and_then(|sc| sc.convs.get(&frame.conv_id).copied())
                     && let Some(conv) = self.inbound_convs.get_mut(&in_id)
                 {
-                    conv.peer_credit = conv.peer_credit.saturating_add(grant);
+                    conv.peer_credit = conv
+                        .peer_credit
+                        .saturating_add(grant)
+                        .min(INITIAL_STREAM_WINDOW);
                 }
             }
             _ => {}
@@ -341,6 +362,25 @@ impl ChannelEngine {
                     ("in_id".to_owned(), Value::Int(in_id)),
                     ("seq".to_owned(), Value::Int(i64::from(frame.seq))),
                     ("data".to_owned(), val),
+                ]),
+                None,
+            );
+        }
+    }
+
+    fn handle_inbound_done(&mut self, scid: u64, conv_id: u32) {
+        let info = self.server_clients.get(&scid).and_then(|sc| {
+            sc.convs
+                .get(&conv_id)
+                .copied()
+                .map(|in_id| (in_id, sc.listener_name.clone()))
+        });
+        if let Some((in_id, listener_name)) = info {
+            self.push_event(
+                Value::Map(vec![
+                    ("kind".to_owned(), Value::Str("inbound_done".to_owned())),
+                    ("listener".to_owned(), Value::Str(listener_name)),
+                    ("in_id".to_owned(), Value::Int(in_id)),
                 ]),
                 None,
             );

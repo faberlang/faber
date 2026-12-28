@@ -171,6 +171,10 @@ fn push_item(signed in_id, value payload) → bool ⇥ fault.IoFault {
     return call 'faber:channel/push_item' ([in_id ↦ value, payload]) ↦ bool
 }
 
+fn push_item_no_shed(signed in_id, value payload) → bool ⇥ fault.IoFault {
+    return call 'faber:channel/push_item' ([in_id ↦ value, payload, false ↦ value]) ↦ bool
+}
+
 # Complete inbound streaming conversation `in_id` normally.
 @ public
 fn finish(signed in_id) → void ⇥ fault.IoFault {
@@ -190,10 +194,37 @@ class Listener {
     @ private
     mut map<string, (value) capture → value ⇥ string> handlers = empty
     @ private
+    mut map<string, bool> static_routes = empty
+    @ private
+    mut map<signed, list<value>> pending_streams = empty
+    @ private
+    mut map<signed, signed> pending_offsets = empty
+    @ private
     mut bool stopped = false
+
+    fn register(string route) → void ⇥ fault.IoFault {
+        let string clean ← route.trim()
+        let bool exists ↤ (call 'runtime:has_static_route' (clean)) ⊥ false
+
+        if ¬ exists then throw variant NotFound { path ← clean }
+
+        let _ prev ← self.handlers.get(clean)
+
+        if prev ⊭ none {
+            self.handlers.delete(clean)
+        }
+
+        self.static_routes[clean] ← true
+    }
 
     fn register_fn<T, R>(string route, (T) capture → R handler) → void {
         let string clean ← route.trim()
+        let _ prev_static ← self.static_routes.get(clean)
+
+        if prev_static ⊭ none {
+            self.static_routes.delete(clean)
+        }
+
         let (value) capture → value ⇥ string wrapped ← fn (value raw) capture → value ⇥ string {
             do {
                 let T input ↤ raw
@@ -210,16 +241,116 @@ class Listener {
 
     fn unregister(string route) → bool {
         let string clean ← route.trim()
-        let _ prev ← self.handlers.get(clean)
+        let _ prev_h ← self.handlers.get(clean)
+        let bool had_h ← prev_h ⊭ none
 
-        if prev ⊨ none then return false
+        if had_h {
+            self.handlers.delete(clean)
+        }
 
-        self.handlers.delete(clean)
+        let _ prev_s ← self.static_routes.get(clean)
+        let bool had_s ← prev_s ⊭ none
+
+        if had_s {
+            self.static_routes.delete(clean)
+        }
+
+        return had_h or had_s
+    }
+
+    @ private
+    fn drop_pending_stream(signed in_id) → void {
+        let _ prev_s ← self.pending_streams.get(in_id)
+
+        if prev_s ⊭ none {
+            self.pending_streams.delete(in_id)
+        }
+
+        let _ prev_o ← self.pending_offsets.get(in_id)
+
+        if prev_o ⊭ none {
+            self.pending_offsets.delete(in_id)
+        }
+    }
+
+    @ private
+    fn flush_stream(signed in_id) → bool {
+        let _ maybe_items ← self.pending_streams.get(in_id)
+
+        if maybe_items ⊨ none then return true
+
+        let list<value> items ← maybe_items
+        let _ maybe_off ← self.pending_offsets.get(in_id)
+        mut signed idx ← maybe_off ⁇ 0
+        let signed total ← items.length()
+
+        for ∞ while idx ≺ total {
+            do {
+                let bool sent ← push_item_no_shed(in_id, items[idx])
+
+                if ¬ sent {
+                    self.pending_offsets[in_id] ← idx
+                    return false
+                }
+
+                idx ← idx + 1
+            }
+            catch err {
+                let _ ? ← err
+                self.drop_pending_stream(in_id)
+                return true
+            }
+        }
+
+        self.drop_pending_stream(in_id)
+        let void ? ← finish(in_id) ⊥ pass
         return true
     }
 
     @ private
+    fn flush_pending_streams() → void {
+        if self.pending_streams.is_empty() then return
+
+        let list<signed> ids ← self.pending_streams.keys()
+
+        for from ids let in_id {
+            let bool ? ← self.flush_stream(in_id)
+        }
+    }
+
+    @ private
+    fn dispatch_static(Event ev) → void {
+        let value res ↤ (call 'runtime:invoke_static_route' ([ev.route ↦ value, ev.data])) ⊥ (null ↦ value)
+        let map<string, value> doc ↤ res ⊥ empty
+
+        if ¬ map_bool(doc, "ok", false) {
+            let string msg ← map_str(doc, "error")
+            let string final_msg ← when msg.is_empty() then "handler_error" else msg
+            let void ? ← reply_error(ev.in_id, final_msg) ⊥ pass
+            return
+        }
+
+        if map_bool(doc, "stream", false) and ¬ ev.single_reply {
+            let value raw_items ← map_val(doc, "data")
+            let list<value> items ↤ raw_items ⊥ empty
+            self.pending_streams[ev.in_id] ← items
+            self.pending_offsets[ev.in_id] ← 0
+            let bool ? ← self.flush_stream(ev.in_id)
+            return
+        }
+
+        let void ? ← reply(ev.in_id, map_val(doc, "data")) ⊥ pass
+    }
+
+    @ private
     fn dispatch_open(Event ev) → void {
+        let _ is_static ← self.static_routes.get(ev.route)
+
+        if is_static ⊭ none {
+            self.dispatch_static(ev)
+            return
+        }
+
         let _ h ← self.handlers.get(ev.route)
 
         if h ⊨ none {
@@ -240,7 +371,9 @@ class Listener {
     fn serve_once(signed timeout_ms coalesce 50, signed max_batch coalesce 64) → bool {
         if self.stopped then return false
 
-        let value raw ↤ (call 'faber:channel/next_events' ([timeout_ms ↦ value, max_batch ↦ value, self.name ↦ value])) ⊥ (null ↦ value)
+        self.flush_pending_streams()
+        let signed poll_ms ← when ¬ self.pending_streams.is_empty() and (timeout_ms ≺ 0 or timeout_ms ≻ 5) then 5 else timeout_ms
+        let value raw ↤ (call 'faber:channel/next_events' ([poll_ms ↦ value, max_batch ↦ value, self.name ↦ value])) ⊥ (null ↦ value)
         let list<value> rows ↤ raw ⊥ empty
 
         for from rows let row {
@@ -251,6 +384,7 @@ class Listener {
             }
         }
 
+        self.flush_pending_streams()
         return ¬ self.stopped
     }
 
@@ -264,6 +398,8 @@ class Listener {
 
     fn stop() → bool {
         self.stopped ← true
+        self.pending_streams ← empty
+        self.pending_offsets ← empty
         return stop_listen(self.name)
     }
 }

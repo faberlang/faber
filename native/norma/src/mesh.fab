@@ -84,6 +84,16 @@ class Node {
         return call 'faber:mesh/remove_route' ([self.handle ↦ value, clean ↦ value]) ↦ bool ⊥ false
     }
 
+    fn register(string route) → void ⇥ fault.IoFault {
+        let string clean ← route.trim()
+        let bool exists ↤ (call 'runtime:has_static_route' (clean)) ⊥ false
+
+        if ¬ exists then throw variant NotFound { path ← clean }
+
+        let bool ? ← self.add_route(clean)
+        self.handlers[clean] ← fn (value raw) capture → value ⇥ string ∴ invoke_static_route(clean, raw)
+    }
+
     fn register_fn<T, R>(string route, (T) capture → R handler) → void ⇥ fault.IoFault {
         let string clean ← route.trim()
         let bool ? ← self.add_route(clean)
@@ -212,6 +222,21 @@ class Node {
         self.stopped ← true
         return call 'faber:mesh/stop_node' (self.handle) ↦ bool ⊥ false
     }
+}
+
+fn invoke_static_route(string route, value raw) → value ⇥ string {
+    let value res ↤ (call 'runtime:invoke_static_route' ([route ↦ value, raw])) ⊥ null
+    let map<string, value> doc ↤ res ⊥ empty
+
+    if ¬ map_bool(doc, "ok", false) {
+        let string msg ← map_str(doc, "error")
+
+        if msg.is_empty() then throw "handler_error"
+
+        throw msg
+    }
+
+    return map_val(doc, "data")
 }
 
 fn map_str(map<string, value> fields, string key) → string {

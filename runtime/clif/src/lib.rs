@@ -89,6 +89,7 @@ pub mod rt_v1_wide;
 // export of its own: `-D warnings` treats an unreachable `pub` item in a
 // private module as dead code.
 pub mod sermo;
+pub mod sermo_static;
 
 pub use rt_v1::*;
 pub use symbols::runtime_symbols;
