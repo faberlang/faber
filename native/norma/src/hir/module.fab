@@ -2988,6 +2988,54 @@ describe "module table decoding" {
         assert result(fixture.replace("(exports)", exports)) ≡ "duplicate library export name"
     }
 
+    test "duplicate library keys and methods" {
+        let string fixture ← hir_fixture()
+        let string identity ← «(identity (builtin "core") (path "x"))»
+        let string binding ← "(binding (def user 0) (def user 1) " + identity + " #nil (methods))"
+        let string method_binding ← "(binding (def user 0) (def user 1) " + identity + « #nil (methods (method "m" "a") (method "m" "b")))»
+        let string item ← "(item (def user 2) (def user 3) " + identity + « "x" function #false #false #nil #false)»
+        let string export ← «(export (def user 0) (names "x"))»
+        let string reexport ← «(reexport (def user 0) "x" "target")»
+        assert result(fixture.replace("(bindings) (items) (exports) (reexports)", "(bindings " + binding + " " + binding + ") (items) (exports) (reexports)")) ≡ "duplicate library binding"
+        assert result(fixture.replace("(bindings) (items) (exports) (reexports)", "(bindings " + method_binding + ") (items) (exports) (reexports)")) ≡ "duplicate library method"
+        assert result(fixture.replace("(items) (exports) (reexports)", "(items " + item + " " + item + ") (exports) (reexports)")) ≡ "duplicate library item"
+        assert result(fixture.replace("(exports)", "(exports " + export + " " + export + ")")) ≡ "duplicate library exports"
+        assert result(fixture.replace("(reexports)", "(reexports " + reexport + " " + reexport + ")")) ≡ "duplicate library reexport"
+    }
+
+    test "generic size and policy witnesses" {
+        let string calls ← «(resolved-generic-calls (call (span 0 0) #nil #nil (bindings (binding "N" inferred (size 7)) (binding "P" explicit (policy (policy "summa"))) (binding "Q" explicit (policy (param "P"))) (binding "R" inferred (policy (infer 3))))))»
+        let string source ← hir_fixture().replace("(resolved-generic-calls)", calls)
+        let sexp.Limits budget ← sexp.Limits { bytes = 16384, nodes = 4096, children = 4096, atom_bytes = 4096, depth = 128 }
+        do {
+            let envelope.Envelope artifact ← envelope.decode(source ↦ list<b8>, envelope.OwnerId { value = 1 }, envelope.Limits { wire = budget, sections = 10 })
+            let module.Module decoded ← module.decode(artifact, 128, 128)
+            let list<module.GenericCallBinding> bindings ← decoded.resolved_generic_calls[0].bindings
+            assert bindings[0].witness_kind ≡ "size" and bindings[0].witness_index ≡ 7
+            assert bindings[1].policy_kind ≡ "policy" and bindings[1].policy_name ≡ "summa"
+            assert bindings[2].policy_kind ≡ "param" and bindings[2].policy_name ≡ "P"
+            assert bindings[3].policy_kind ≡ "infer" and bindings[3].policy_infer_var ≡ 3
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "canonical and legacy library row arities" {
+        let string legacy ← hir_fixture()
+        let string canonical ← legacy.replace("artifact\n  (header 169 8636301201451487047)", "hir\n  (format 1)\n  (requires ())")
+        let string identity ← «(identity (builtin "core") (path "x"))»
+        let string binding ← "(binding (def user 0) (def user 1) " + identity
+        let string item ← "(item (def user 2) (def user 3) " + identity + « "x" function #false #false»
+        let string canonical_rows ← "(bindings " + binding + ")) (items " + item + ")) (exports) (reexports)"
+        let string legacy_rows ← "(bindings " + binding + " #nil (methods))) (items " + item + " #nil #false)) (exports) (reexports)"
+        let string empty_rows ← "(bindings) (items) (exports) (reexports)"
+        assert result(legacy.replace(empty_rows, legacy_rows)) ≡ "ok"
+        assert result(canonical.replace(empty_rows, canonical_rows)) ≡ "ok"
+        assert result(legacy.replace(empty_rows, canonical_rows)) ≢ "ok"
+        assert result(canonical.replace(empty_rows, legacy_rows)) ≢ "ok"
+    }
+
     test "unit item decoders and boundaries" {
         let string iface_item ← "(item 1 (def user 0) (annotations) (interface \"T\" (type-params) (sizes (size (def user 1) (annotations) \"v\" (span 0 0))) (methods (interface-method (def user 2) (availability (not-yet \"c\" \"m\")) \"m\" (parameters) 1 " + "#nil sync-finite (flags " + "#false " + "#false " + "#false " + "#false) (span 0 0)))) (span 0 0))"
         let string struct_item ← "(item 2 (def user 3) (annotations) (struct \"T\" (type-params) (fields (field (def user 4) \"f\" 1 let " + "#false (annotations) " + "#nil (span 0 0))) (methods) (implements (contract (def user 0)))) (span 0 0))"
