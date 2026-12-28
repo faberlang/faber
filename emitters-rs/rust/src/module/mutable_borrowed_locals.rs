@@ -666,6 +666,18 @@ pub(super) fn collect_mutable_borrowed_locals(
             if let Some(types) = self.codegen.types {
                 let mut owner_fields = Vec::new();
                 collect_place_owner_fields(expr, types, &mut owner_fields);
+                // A mutation through an alias also mutates each projected
+                // owner field used to reach that alias.
+                let mut current = def_id;
+                for _ in 0..=self.bind_sources.len() {
+                    if let Some(fields) = self.projected_owner_fields.get(&current) {
+                        owner_fields.extend(fields.iter().copied());
+                    }
+                    match self.bind_sources.get(&current) {
+                        Some(&parent) if parent != current => current = parent,
+                        _ => break,
+                    }
+                }
                 if !owner_fields.is_empty() {
                     self.statement_mutated_fields
                         .entry(self.statement_index)
@@ -1142,7 +1154,11 @@ pub(super) fn collect_mutable_borrowed_locals(
             break;
         }
     }
-    let can_clone_projected_alias = |local: DefId, conflicting_stmts: &[usize]| -> bool {
+    let can_clone_projected_alias = |local: DefId,
+                                     bound_at: usize,
+                                     last_alias_use: usize,
+                                     conflicting_stmts: &[usize]|
+     -> bool {
         let Some(types) = codegen.types else {
             return false;
         };
@@ -1172,28 +1188,30 @@ pub(super) fn collect_mutable_borrowed_locals(
         let Some(owner_fields) = collector.projected_owner_fields.get(&local) else {
             return false;
         };
-        conflicting_stmts.iter().all(|stmt| {
-            let stmt_mutated = collector.statement_mutated_fields.get(stmt);
-            let stmt_escaped = collector.statement_escaped_structs.get(stmt);
-            let stmt_callees = collector.statement_callees.get(stmt);
-            owner_fields.iter().all(|(owner, field)| {
-                if stmt_mutated.is_some_and(|set| set.contains(&(*owner, *field)))
-                    || stmt_escaped.is_some_and(|set| set.contains(owner))
-                {
-                    return false;
-                }
-                !stmt_callees.is_some_and(|callees| {
-                    callees.iter().any(|callee| {
-                        callable_mutated_fields
-                            .get(callee)
-                            .is_some_and(|set| set.contains(&(*owner, *field)))
-                            || callable_escaped_structs
+        (bound_at + 1..=last_alias_use)
+            .chain(conflicting_stmts.iter().copied())
+            .all(|stmt| {
+                let stmt_mutated = collector.statement_mutated_fields.get(&stmt);
+                let stmt_escaped = collector.statement_escaped_structs.get(&stmt);
+                let stmt_callees = collector.statement_callees.get(&stmt);
+                owner_fields.iter().all(|(owner, field)| {
+                    if stmt_mutated.is_some_and(|set| set.contains(&(*owner, *field)))
+                        || stmt_escaped.is_some_and(|set| set.contains(owner))
+                    {
+                        return false;
+                    }
+                    !stmt_callees.is_some_and(|callees| {
+                        callees.iter().any(|callee| {
+                            callable_mutated_fields
                                 .get(callee)
-                                .is_some_and(|set| set.contains(owner))
+                                .is_some_and(|set| set.contains(&(*owner, *field)))
+                                || callable_escaped_structs
+                                    .get(callee)
+                                    .is_some_and(|set| set.contains(owner))
+                        })
                     })
                 })
             })
-        })
     };
     let mut cloned_projected_aliases: FxHashSet<DefId> = FxHashSet::default();
     let unsupported_alias_conflicts: FxHashSet<DefId> = collector
@@ -1306,7 +1324,7 @@ pub(super) fn collect_mutable_borrowed_locals(
             if conflicts
                 && !is_mut_alias
                 && collector.projected_binds.contains(local)
-                && can_clone_projected_alias(**local, &conflicting_stmts)
+                && can_clone_projected_alias(**local, *bound_at, last_alias_use, &conflicting_stmts)
             {
                 cloned_projected_aliases.insert(**local);
                 return false;
