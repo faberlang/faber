@@ -463,10 +463,10 @@ fn register_discard_type_sites(
     }
 }
 
-/// Identify local and imported definitions eligible for a `Named` type-form head.
+/// Identify local, imported, and named saved-AD definitions eligible for a `Named` type-form head.
 ///
-/// Functions and exports lacking a nominal definition are not named type heads.
-/// This is narrower than ordinary definition membership.
+/// Functions, function companions, unnamed saves bundles, and exports lacking a nominal definition
+/// are not named type heads. This is narrower than ordinary definition membership.
 fn collect_named_type_defs(artifact: &HirArtifact) -> FxHashSet<radix_types::DefId> {
     let mut defs = FxHashSet::default();
     for item in &artifact.hir.items {
@@ -496,6 +496,17 @@ fn collect_named_type_defs(artifact: &HirArtifact) -> FxHashSet<radix_types::Def
                 crate::artifact::FileExportSnapshot::Function(_)
                 | crate::artifact::FileExportSnapshot::Type { def_id: None, .. } => {}
             }
+        }
+    }
+    for entry in &artifact.radix_lanes {
+        if let Some(backward) = &entry.backward
+            && let Some(saved) = &backward.forward_saved
+            && saved.saves_type.is_some()
+            && saved.saves_def_id.is_companion()
+            && saved.saves_def_id != backward.companion_def_id
+            && saved.saves_def_id != saved.companion_def_id
+        {
+            defs.insert(saved.saves_def_id);
         }
     }
     defs
