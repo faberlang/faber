@@ -1488,6 +1488,7 @@ impl FunctionLower<'_, '_> {
         symbol: &abi::RuntimeSymbol,
         bytes: &[u8],
         args: &[MirOperand],
+        guard_optional_fields: bool,
     ) -> Lowered<Option<Value>> {
         let data = self.state.string_data(bytes)?;
         let global = self
@@ -1503,7 +1504,9 @@ impl FunctionLower<'_, '_> {
             .call_runtime(&abi::LIST_NEW, &[])?
             .ok_or_else(|| Decline::new("list new result"))?;
         for argument in args {
-            if let Some(value) = self.shape_optional_field_path(argument)? {
+            if guard_optional_fields
+                && let Some(value) = self.shape_optional_field_path(argument)?
+            {
                 let tag = self.builder.ins().iconst(types::I32, abi::TAG_OPT);
                 self.push_list_element(list, tag, value, Rep::Opt)?;
                 continue;
@@ -1557,7 +1560,7 @@ impl FunctionLower<'_, '_> {
         let bytes = crate::abi::encode_shape_size(&expression)
             .ok_or_else(|| Decline::new("field-axis shape size"))?;
         let extent = self
-            .shape_bridge_call(&abi::device::TENSOR_SHAPE_SIZE, &bytes, &args)?
+            .shape_bridge_call(&abi::device::TENSOR_SHAPE_SIZE, &bytes, &args, false)?
             .ok_or_else(|| Decline::new("tensor shape size result"))?;
         match rep_of(self.state.input.types, return_ty)? {
             Rep::Float => {
@@ -1593,7 +1596,7 @@ impl FunctionLower<'_, '_> {
         let bytes = crate::abi::encode_shape_check(&check)
             .ok_or_else(|| Decline::new("field-axis shape check"))?;
         let error = self
-            .shape_bridge_call(&abi::device::TENSOR_SHAPE_CHECK, &bytes, &args)?
+            .shape_bridge_call(&abi::device::TENSOR_SHAPE_CHECK, &bytes, &args, true)?
             .ok_or_else(|| Decline::new("tensor shape check result"))?;
         self.device.shape_error.arm(error);
         Ok(())
