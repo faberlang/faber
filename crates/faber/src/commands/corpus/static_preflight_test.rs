@@ -17,6 +17,47 @@ fn runtime_metadata_snapshot_detects_file_replacement() {
     assert_ne!(before, super::fingerprint(dir.path()).expect("snapshot"));
 }
 
+#[cfg(feature = "mir-clif")]
+#[test]
+fn forked_jit_child_cannot_inherit_checker_pipes() {
+    let _lock = RESIDENT_TEST_LOCK.lock().expect("resident test lock");
+    let (_dir, path) = script("read line");
+    let checker = Resident::spawn(&path).expect("spawn");
+    let descriptors = checker.descriptors();
+    let mut status_pipe = [0; 2];
+    assert_eq!(unsafe { libc::pipe(status_pipe.as_mut_ptr()) }, 0);
+    // The child only performs descriptor operations and _exit.
+    let pid = unsafe { libc::fork() };
+    assert!(pid >= 0);
+    if pid == 0 {
+        super::super::fork_control::close_in_child();
+        let closed = descriptors
+            .iter()
+            .all(|fd| unsafe { libc::fcntl(*fd, libc::F_GETFD) } == -1);
+        let byte = [u8::from(closed)];
+        let written = unsafe { libc::write(status_pipe[1], byte.as_ptr().cast(), 1) };
+        unsafe { libc::_exit(if written == 1 { 0 } else { 1 }) };
+    }
+    let mut byte = [0_u8];
+    assert_eq!(
+        unsafe { libc::read(status_pipe[0], byte.as_mut_ptr().cast(), 1) },
+        1
+    );
+    let mut status = 0;
+    assert_eq!(unsafe { libc::waitpid(pid, &mut status, 0) }, pid);
+    assert_eq!(byte, [1]);
+    assert!(libc::WIFEXITED(status));
+    assert_eq!(libc::WEXITSTATUS(status), 0);
+    for fd in status_pipe {
+        unsafe {
+            libc::close(fd);
+        }
+    }
+    for fd in descriptors {
+        assert!(unsafe { libc::fcntl(fd, libc::F_GETFD) } >= 0);
+    }
+}
+
 #[test]
 fn clang_driver_context_is_read_without_guessing_escaped_arguments() {
     let output = "clang version\n \"clang\" \"-cc1\" \"-triple\" \"arm64-apple-macosx15.0.0\" \"-isysroot\" \"/sdk path\"";

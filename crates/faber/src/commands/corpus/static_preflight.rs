@@ -483,6 +483,11 @@ mod unix {
     }
 
     impl Resident {
+        #[cfg(test)]
+        pub(super) fn descriptors(&self) -> [i32; 2] {
+            [self.input.as_raw_fd(), self.output.as_raw_fd()]
+        }
+
         pub(super) fn spawn(path: &Path) -> Result<Self, String> {
             let mut child = Command::new(path)
                 .process_group(0)
