@@ -5,7 +5,7 @@ use crate::{LowerConfig, lower_program_with_config, sexp, validate};
 use radix_abi::{
     SYMBOL_ARENA_ALLOC, SYMBOL_ARRAY_GET, SYMBOL_ARRAY_LENGTH, SYMBOL_ARRAY_NEW, SYMBOL_ARRAY_PUSH,
     SYMBOL_TENSOR_ARITHMETIC, SYMBOL_TENSOR_DUPLICATE, SYMBOL_TENSOR_EMPTY, SYMBOL_TENSOR_EXTENT,
-    SYMBOL_TENSOR_FLAT_FAILURE, SYMBOL_TENSOR_FLATTEN, SYMBOL_TENSOR_FORMAT,
+    SYMBOL_TENSOR_FILL, SYMBOL_TENSOR_FLAT_FAILURE, SYMBOL_TENSOR_FLATTEN, SYMBOL_TENSOR_FORMAT,
     SYMBOL_TENSOR_FROM_FLAT_CELLS, SYMBOL_TENSOR_GET, SYMBOL_TENSOR_INDEX, SYMBOL_TENSOR_LENGTH,
     SYMBOL_TENSOR_LIFT, SYMBOL_TENSOR_LIMES_BUILTIN, SYMBOL_TENSOR_MAP, SYMBOL_TENSOR_MATMUL,
     SYMBOL_TENSOR_MEAN, SYMBOL_TENSOR_NARROW_CHECKED, SYMBOL_TENSOR_NARROW_FAILURE,
@@ -349,6 +349,27 @@ impl RuntimeHost for TensorMockHost {
             | SYMBOL_TENSOR_LIMES_BUILTIN => {
                 let (kind, shape, data) = self.tensors.get(&i64_at(1)).cloned().unwrap();
                 Ok(Some(Scalar::I64(self.new_tensor(kind, shape, data))))
+            }
+            SYMBOL_TENSOR_FILL => {
+                let handle = i64_at(1);
+                let bits = i64_at(3);
+                let copy = i32_at(4);
+                let (kind, shape, len) = {
+                    let (k, s, d) = self.tensors.get(&handle).unwrap();
+                    (*k, s.clone(), d.len())
+                };
+                if copy != 0 {
+                    Ok(Some(Scalar::I64(self.new_tensor(
+                        kind,
+                        shape,
+                        vec![bits; len],
+                    ))))
+                } else {
+                    if let Some((_, _, d)) = self.tensors.get_mut(&handle) {
+                        d.fill(bits);
+                    }
+                    Ok(Some(Scalar::I64(handle)))
+                }
             }
             SYMBOL_TENSOR_WHOLE_EQ => Ok(Some(Scalar::I8(i8::from(
                 self.tensors.get(&i64_at(1)) == self.tensors.get(&i64_at(2)),
@@ -1247,4 +1268,240 @@ fn tensor_helper_function_receives_threaded_arena_param() {
             .iter()
             .any(|i| i.name == SYMBOL_TENSOR_DUPLICATE)
     );
+}
+
+#[test]
+fn tensor_fill_distinguishes_dropped_temp_mutation_from_bound_copy() {
+    let mut types = TypeTable::new();
+    let i64_ty = types.primitive(Primitive::Int);
+    let f64_ty = types.primitive(Primitive::Float);
+    let four = types.intern_index(IndexExpr::Literal(4));
+    let shape = types.intern_index(IndexExpr::Tuple(vec![four]));
+    let tf64 = MirType::semantic(types.intern(Type::Tensor(f64_ty, shape)));
+    let list_f64 = MirType::semantic(types.intern(Type::Array(f64_ty)));
+    let list_i64 = MirType::semantic(types.intern(Type::Array(i64_ty)));
+
+    let temp_bound = radix_mir::MirTempId(0);
+    let temp_dropped = radix_mir::MirTempId(1);
+    let fill_call = |dst: Option<MirPlace>, recv: u32, val: f64| MirStatement {
+        kind: MirStatementKind::RuntimeCall {
+            destination: dst,
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::Collection(MirCollectionOp::TensorFill),
+                args: vec![loc(recv), MirOperand::Constant(MirConstant::Float(val))],
+                return_ty: tf64,
+            },
+        },
+        span: span(),
+    };
+    let f = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: vec![],
+        locals: vec![
+            local(0, list_f64),
+            local(1, list_i64),
+            local(2, tf64),
+            local(3, tf64),
+        ],
+        temps: vec![
+            radix_mir::MirTemp {
+                id: temp_bound,
+                ty: tf64,
+                span: span(),
+            },
+            radix_mir::MirTemp {
+                id: temp_dropped,
+                ty: tf64,
+                span: span(),
+            },
+        ],
+        return_ty: tf64,
+        error_ty: None,
+        blocks: vec![blk(
+            0,
+            vec![
+                MirStatement {
+                    kind: MirStatementKind::Construct {
+                        destination: MirPlace::local(MirLocalId(0)),
+                        aggregate: MirAggregate {
+                            kind: MirAggregateKind::Array,
+                            ty: list_f64,
+                            fields: MirAggregateFields::Ordered(vec![
+                                MirAggregateItem::Operand(MirOperand::Constant(
+                                    MirConstant::Float(1.0),
+                                )),
+                                MirAggregateItem::Operand(MirOperand::Constant(
+                                    MirConstant::Float(2.0),
+                                )),
+                                MirAggregateItem::Operand(MirOperand::Constant(
+                                    MirConstant::Float(3.0),
+                                )),
+                                MirAggregateItem::Operand(MirOperand::Constant(
+                                    MirConstant::Float(4.0),
+                                )),
+                            ]),
+                        },
+                    },
+                    span: span(),
+                },
+                make_array(1, list_i64, &[4]),
+                MirStatement {
+                    kind: MirStatementKind::Construct {
+                        destination: MirPlace::local(MirLocalId(2)),
+                        aggregate: MirAggregate {
+                            kind: MirAggregateKind::Tensor,
+                            ty: tf64,
+                            fields: MirAggregateFields::Ordered(vec![]),
+                        },
+                    },
+                    span: span(),
+                },
+                rt_call(
+                    Some(2),
+                    MirIntrinsic::Collection(MirCollectionOp::TensorFromFlat),
+                    vec![loc(2), loc(0), loc(1)],
+                    tf64,
+                ),
+                // Bound fill: temp_bound is read into local 3 -> copy must be 1.
+                fill_call(Some(MirPlace::temp(temp_bound)), 2, -2.5),
+                assign_val(
+                    3,
+                    tf64,
+                    MirValueKind::Operand(MirOperand::Place(MirPlace::temp(temp_bound))),
+                ),
+                // Statement fill: temp_dropped is never read -> copy must be 0.
+                fill_call(Some(MirPlace::temp(temp_dropped)), 2, 3.5),
+                // Explicit destinationless fill -> copy must be 0.
+                fill_call(None, 2, 7.0),
+            ],
+            MirTerminator {
+                kind: MirTerminatorKind::Return(Some(loc(3))),
+                span: span(),
+            },
+        )],
+        is_async: false,
+        is_generator: false,
+        is_arena: false,
+        shader_stage: None,
+        span: span(),
+    };
+
+    let lir = lower_and_roundtrip(vec![f], types);
+    let fill_imp = lir
+        .imports
+        .iter()
+        .position(|i| i.name == SYMBOL_TENSOR_FILL)
+        .expect("expected tensor_fill import");
+    let fill_imp_id = radix_lir::ImportId(u32::try_from(fill_imp).unwrap());
+
+    let mut const_i32 = HashMap::new();
+    let mut copy_flags = Vec::new();
+    for inst in lir.functions[0].blocks.iter().flat_map(|b| &b.insts) {
+        if let radix_lir::Op::Const(radix_lir::Constant::I32(v)) = inst.op
+            && let [(val, _)] = inst.results.as_slice()
+        {
+            const_i32.insert(*val, v);
+        }
+        if let radix_lir::Op::CallImport { import, args } = &inst.op
+            && *import == fill_imp_id
+        {
+            let copy_val = args[4];
+            copy_flags.push(const_i32[&copy_val]);
+        }
+    }
+    assert_eq!(
+        copy_flags,
+        vec![1, 0, 0],
+        "expected bound temp -> copy=1, dropped temp -> copy=0, destinationless -> copy=0"
+    );
+
+    let mut host = TensorMockHost::default();
+    let _out = run_with_host(&lir, &mut host);
+    // Tensors created: h=1 (empty construct), h=2 (source from flat), h=3 (bound filled copy).
+    // After statement fills of 3.5 then 7.0, source (h=2) must be 7.0 and filled (h=3) stays -2.5.
+    let neg_2_5 = (-2.5_f64).to_bits() as i64;
+    let pos_7_0 = (7.0_f64).to_bits() as i64;
+    assert_eq!(host.tensors[&2].2, vec![pos_7_0; 4]);
+    assert_eq!(host.tensors[&3].2, vec![neg_2_5; 4]);
+}
+
+#[test]
+fn tensor_fill_mut_param_with_dropped_temp_emits_in_place_copy_zero() {
+    let mut types = TypeTable::new();
+    let f32_ty = types.intern(Type::SizedNumeric(Primitive::Float, NumericWidth::F32));
+    let two = types.intern_index(IndexExpr::Literal(2));
+    let shape = types.intern_index(IndexExpr::Tuple(vec![two, two]));
+    let tf32 = MirType::semantic(types.intern(Type::Tensor(f32_ty, shape)));
+    let void_ty = MirType::semantic(types.primitive(Primitive::Void));
+    let temp_dropped = radix_mir::MirTempId(0);
+
+    let clear_fn = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: vec![radix_mir::MirParam {
+            local: MirLocalId(0),
+            name: None,
+            ty: tf32,
+            mode: radix_mir::MirParamMode::MutRef,
+            span: span(),
+        }],
+        locals: vec![local(0, tf32)],
+        temps: vec![radix_mir::MirTemp {
+            id: temp_dropped,
+            ty: tf32,
+            span: span(),
+        }],
+        return_ty: void_ty,
+        error_ty: None,
+        blocks: vec![blk(
+            0,
+            vec![MirStatement {
+                kind: MirStatementKind::RuntimeCall {
+                    destination: Some(MirPlace::temp(temp_dropped)),
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::Collection(MirCollectionOp::TensorFill),
+                        args: vec![loc(0), MirOperand::Constant(MirConstant::Float(0.0))],
+                        return_ty: tf32,
+                    },
+                },
+                span: span(),
+            }],
+            MirTerminator {
+                kind: MirTerminatorKind::Return(None),
+                span: span(),
+            },
+        )],
+        is_async: false,
+        is_generator: false,
+        is_arena: false,
+        shader_stage: None,
+        span: span(),
+    };
+
+    let lir = lower_and_roundtrip(vec![clear_fn], types);
+    let fill_imp = lir
+        .imports
+        .iter()
+        .position(|i| i.name == SYMBOL_TENSOR_FILL)
+        .expect("expected tensor_fill import");
+    let fill_imp_id = radix_lir::ImportId(u32::try_from(fill_imp).unwrap());
+
+    let mut const_i32 = HashMap::new();
+    let mut copy_flags = Vec::new();
+    for inst in &lir.functions[0].blocks[0].insts {
+        if let radix_lir::Op::Const(radix_lir::Constant::I32(v)) = inst.op
+            && let [(val, _)] = inst.results.as_slice()
+        {
+            const_i32.insert(*val, v);
+        }
+        if let radix_lir::Op::CallImport { import, args } = &inst.op
+            && *import == fill_imp_id
+        {
+            copy_flags.push(const_i32[&args[4]]);
+        }
+    }
+    assert_eq!(copy_flags, vec![0]);
 }
