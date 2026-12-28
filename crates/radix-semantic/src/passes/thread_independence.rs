@@ -3290,8 +3290,8 @@ impl HirVisitor for ThreadReturns {
 /// Returns all structured findings, not a short-circuiting `Result`. An empty vector admits the
 /// checked forms under this pass's rules. Unknown facts and bounded-analysis failure cannot
 /// authorize an access that needs their evidence; unproved effects are refused. Kernel legality
-/// and borrow checks remain separate. `Target::HirFaber` preserves source HIR without lowering,
-/// so it skips only the lowering-pending refusal for correctly placed lane returns; placement
+/// and borrow checks remain separate. Targets supporting lane returns skip only the
+/// lowering-pending refusal for correctly placed lane returns; placement
 /// refusals remain active. Thread-return placement is traversed even when there are no lane proofs
 /// to build. Findings are grouped by traversal: body independence and helper effects first, then
 /// module-wide thread-return placement. This is not a globally span-sorted
@@ -3380,9 +3380,8 @@ pub(crate) fn check_with_resolver(
         scopes.check_body(&[], &FxHashMap::default(), entry, false);
     }
     let mut thread_returns = ThreadReturns {
-        // Faber re-emission preserves analyzed HIR and has no MIR lowering step. Keep all
-        // placement refusals active there; only the lowering-specific refusal is inapplicable.
-        refuse_lowering_pending: !matches!(target, Target::HirFaber),
+        // Placement refusals remain active independently of target support.
+        refuse_lowering_pending: !target.supports_return_thread_lowering(),
         ..ThreadReturns::default()
     };
     thread_returns.visit_program(hir);

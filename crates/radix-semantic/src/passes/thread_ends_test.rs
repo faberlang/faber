@@ -234,6 +234,7 @@ fn thread_return_target_gate_preserves_placement_diagnostics() {
     let valid = lane("itera ab 1 … 4 sit n { redde filum }");
     for (target, accepted) in [
         (Target::HirFaber, true),
+        (Target::HirGo, true),
         (Target::MirClif, false),
         (Target::HirFhir, false),
     ] {
