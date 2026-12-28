@@ -288,6 +288,8 @@ pub(crate) fn run() -> Result<(), String> {
     {
         return Err(std::io::Error::last_os_error().to_string());
     }
+    let _control_fds =
+        super::fork_control::register_worker(in_fd, out_fd).map_err(str::to_owned)?;
     #[cfg(feature = "mir-clif")]
     crate::package::register_clif_runtime();
     serve(&mut input, &mut output, |request, workspace_root| {

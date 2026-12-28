@@ -52,6 +52,8 @@ mod external;
 #[path = "corpus/file_oracle_test.rs"]
 mod file_oracle_test;
 mod fixture;
+#[cfg(unix)]
+mod fork_control;
 #[cfg(test)]
 #[path = "corpus_go_target_diagnostics_test.rs"]
 mod go_target_diagnostics_test;
