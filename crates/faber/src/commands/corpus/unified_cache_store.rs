@@ -5,10 +5,8 @@
 //! temp-file commits and digest verification on every read.
 
 use super::{CacheProfile, UNIFIED_CACHE_SCHEMA_VERSION, default_norma_identity, sha256_file};
-use radix::module::file_interface::InterfaceLibraryIdentity;
 use radix::module::hir::HirItemKind;
 use radix::module::hir::serialize::from_analyzed_with_omitted_providers;
-use radix::module::locale::{LocalePack, workspace_locale_pack_path};
 use radix::program::analyze::analyze_carried_package::{
     LocalPackageSnapshot, capture_local_package_snapshot_with_manifest_identity,
     decode_local_package_snapshot, encode_local_package_snapshot,
@@ -28,7 +26,7 @@ use radix::program::ir_cache::{
     TRANSPORT_REUSE_SCHEMA_VERSION, TierPolicy, TierProfile, TransportReuseEvidence,
     TransportReuseKey, compute_own_unit_wire_digest, compute_retained_provider_closure_digest,
 };
-use radix::program::library::{LibraryInterfaceCache, library_cached_analysis};
+use radix::program::library::{LibraryInterfaceCache, library_cached_provider_evidence};
 use radix_hir_fhir::{encode_canonical_bfab, encode_canonical_sexp_compact, validate_hir_artifact};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -211,11 +209,6 @@ pub(super) fn check_eligible_shape(program: &AnalyzedProgram) -> Result<Option<S
     Ok(ext_imports.into_iter().next())
 }
 
-fn resolve_en_locale_pack() -> Result<LocalePack, String> {
-    LocalePack::from_toml_path(workspace_locale_pack_path("en"))
-        .map_err(|err| format!("load en locale pack: {err:?}"))
-}
-
 #[allow(clippy::too_many_arguments)]
 pub(super) fn persist_fresh_entry(
     entry_dir: &Path,
@@ -250,21 +243,37 @@ pub(super) fn persist_fresh_entry(
         source_hashes.insert(node.path.clone(), sha256_file(&node.path)?);
     }
     let package_name = program.spec.manifest_backed.then(|| pkg_id.name.clone());
-    let bindings: BTreeMap<String, _> = program
-        .nodes
-        .values()
-        .flat_map(|node| node.expanded_library_imports.iter())
-        .map(|binding| {
-            (
-                format!(
-                    "{}:{}",
-                    binding.module.import_provider,
-                    binding.module.module_path.join("/")
-                ),
-                binding.clone(),
-            )
-        })
-        .collect();
+    let mut bindings = BTreeMap::new();
+    for node in program.nodes.values() {
+        for item in &node.analysis.hir.items {
+            let HirItemKind::Import(import) = &item.kind else {
+                continue;
+            };
+            if import.target.is_some() {
+                continue;
+            }
+            let path = node.analysis.interner.resolve(import.path);
+            if node.analysis.provider_units.get(path).is_none() {
+                continue;
+            }
+            for binding in &node.expanded_library_imports {
+                let module = &binding.module;
+                let suffix = module.module_path.join("/");
+                if path != format!("{}:{suffix}", module.import_provider)
+                    && path != format!("{}:{suffix}", module.package)
+                {
+                    continue;
+                }
+                if let Some(previous) = bindings.insert(path.to_owned(), binding.clone())
+                    && (previous.module.package != binding.module.package
+                        || previous.module.module_path != binding.module.module_path
+                        || previous.module.interface_path != binding.module.interface_path)
+                {
+                    return Err(format!("conflicting provider resolution for `{path}`"));
+                }
+            }
+        }
+    }
     let snapshot =
         if bindings.is_empty() {
             CacheSnapshot::Local(
@@ -279,12 +288,13 @@ pub(super) fn persist_fresh_entry(
         } else {
             let mut inputs = Vec::new();
             for (import_path, binding) in bindings {
-                let analysis =
-                    library_cached_analysis(&binding, &program.library_resolver, lib_cache)
-                        .map_err(|diag| {
-                            format!("load external provider analysis: {}", diag.message)
-                        })?
-                        .clone();
+                let evidence = library_cached_provider_evidence(
+                    &binding,
+                    &program.library_resolver,
+                    lib_cache,
+                )
+                .map_err(|diag| format!("load external provider analysis: {}", diag.message))?;
+                let analysis = evidence.analysis.clone();
                 let export_names = analysis.hir.items.iter().filter_map(|item| {
             radix::module::semantic::passes::visibility_annotation::hir_item_export_tier(
                 &item.annotations, &analysis.interner)?;
@@ -302,16 +312,9 @@ pub(super) fn persist_fresh_entry(
         }).collect();
                 inputs.push(QualifiedProviderInput {
                     import_path,
-                    identity: InterfaceLibraryIdentity {
-                        provider: "package".to_owned(),
-                        package: Some(binding.module.package.clone()),
-                        module_path: binding.module.module_path.clone(),
-                    },
-                    source_hash: sha256_file(&binding.module.interface_path)?,
-                    locale_pack: program
-                        .locale_pack
-                        .clone()
-                        .map_or_else(resolve_en_locale_pack, Ok)?,
+                    identity: evidence.identity.clone(),
+                    source_hash: evidence.source_hash.to_owned(),
+                    locale_pack: evidence.locale_pack.clone(),
                     analysis,
                     export_names,
                 });

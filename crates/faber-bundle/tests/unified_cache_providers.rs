@@ -71,12 +71,16 @@ fn native_multiple_providers_reuse_and_recheck_behavior() {
                 "[package]\nname = \"{name}\"\nversion = \"1.0.0\"\nedition = \"balbus\"\n[library]\nprovider = \"{name}\"\n[paths]\nsource = \"src\"\n[build]\nkind = \"lib\"\ntargets = [\"clif\"]\n[locale]\nlocale = \"en\"\n"
             ),
         );
-        write(
-            &library.join("src/lib.fab"),
-            &format!(
+        let source = if name == "first" {
+            format!(
+                "+++ toml\nlocale = \"la\"\n\n+++ faber\n@ publica\nfunctio value() → signatus {{\n    redde {value}\n}}\n"
+            )
+        } else {
+            format!(
                 "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn value() → signed {{\n    return {value}\n}}\n"
-            ),
-        );
+            )
+        };
+        write(&library.join("src/lib.fab"), &source);
         let path = library.display();
         lock.push_str(&format!("[[package]]\nname = \"{name}\"\nversion = \"1.0.0\"\nsource = \"path:{path}\"\npackage_root = \"{path}\"\nkind = \"source\"\ntarget_language = \"\"\ntarget_triple = \"\"\ntarget_manifest = \"\"\ninterface_root = \"{path}/src\"\nartifact = \"\"\ncrate = \"\"\nrustc = \"\"\n"));
     }
@@ -102,6 +106,22 @@ fn native_multiple_providers_reuse_and_recheck_behavior() {
     assert_eq!(cold["frontend_analyses"], 2);
     assert!(cold["cache_baseline_digest"].as_str().is_some());
     assert_eq!(cold["verdicts_reused"], false);
+    let metadata = metadata_in(&cache).expect("cache metadata");
+    let record: serde_json::Value =
+        serde_json::from_slice(&fs::read(&metadata).expect("read metadata"))
+            .expect("metadata JSON");
+    for provider in ["first:lib", "second:lib", "faber:console"] {
+        assert!(
+            record["providers"][provider]["source_hash"]
+                .as_str()
+                .is_some(),
+            "{provider}: {record}"
+        );
+    }
+    assert_ne!(
+        record["providers"]["first:lib"]["reader_digest"],
+        record["providers"]["second:lib"]["reader_digest"]
+    );
 
     let (status, warm) = run(&entry, &home, &cache);
     assert!(status.success(), "warm: {warm}");
@@ -122,7 +142,6 @@ fn native_multiple_providers_reuse_and_recheck_behavior() {
     assert_eq!(edited["verdicts_reused"], false);
 
     write(&leaf, leaf_v1);
-    let metadata = metadata_in(&cache).expect("cache metadata");
     write(&metadata, "{ invalid metadata");
     let (status, repaired) = run(&entry, &home, &cache);
     assert!(status.success(), "repaired: {repaired}");
