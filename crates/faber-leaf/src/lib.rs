@@ -45,6 +45,8 @@ pub mod machine_capability;
 /// Child processes, environment reads, working directory, and program argv for `processus:*`.
 /// Process exit belongs to the host adapter rather than this module's route dispatcher.
 pub mod process;
+/// Non-blocking `kqueue`/`epoll` supervised child-process pool backing `faber:process/pool_*`.
+pub(crate) mod process_pool;
 /// Console byte/text I/O, terminal size/raw/key controls, and terminal/EOF probes for
 /// `consolum:*`, not the `print` statement.
 pub mod stdio;
@@ -189,6 +191,7 @@ pub fn reset_execution_state() {
     entropy::reset_seed();
     process::reset_argv();
     process::reset_script_path();
+    process_pool::reset_pool();
     tcp::reset_handles();
     fs_lock::reset();
     fs::reset_readers();

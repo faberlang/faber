@@ -1,0 +1,989 @@
+//! Non-blocking Unix child-process supervision engine driven by `faber-channel-wire`.
+//!
+//! Each child runs in its own process group (`setpgid(0, 0)`) with non-blocking
+//! stdout/stderr/stdin pipes, a bounded replay ring buffer, optional append-only
+//! log file, crash tombstones, escalating `-pgid` tree teardown, and bounded
+//! event-queue shedding (`lagged` accounting).
+//!
+//! Child exit notification uses `EVFILT_PROC(NOTE_EXIT)` + `EVFILT_SIGNAL(SIGCHLD)`
+//! on macOS/BSD and `pidfd_open` + `epoll` on Linux, calling `waitpid(pid, WNOHANG)`
+//! strictly on pool-owned PIDs so unrelated `std::process::Child` handles in the
+//! same host process are never reaped prematurely.
+
+use crate::value::Reply;
+use faber_channel_wire::reactor::{Event, Reactor};
+use faber_channel_wire::sys::{close_fd, drain_wake, ignore_sigpipe, set_nonblocking};
+
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::fs::{File, OpenOptions};
+use std::io::{self, Read, Write};
+use std::os::unix::io::{AsRawFd, RawFd};
+use std::os::unix::process::CommandExt;
+use std::process::{ChildStderr, ChildStdin, ChildStdout, Command, Stdio};
+use std::sync::{Arc, Condvar, Mutex, mpsc};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+const TOKEN_WAKE: u64 = 0;
+const TOKEN_SIGCHLD: u64 = 1;
+const KIND_SHIFT: u32 = 56;
+const KIND_STDOUT: u64 = 1;
+const KIND_STDERR: u64 = 2;
+const KIND_STDIN: u64 = 3;
+const KIND_PROC_EXIT: u64 = 4;
+
+const EVENT_QUEUE_HIGH_WATER: usize = 1024 * 1024;
+const STDERR_TAIL_CAP: usize = 1024;
+const TIMER_SWEEP_INTERVAL_MS: u64 = 25;
+const PENDING_REAP_POLL_MS: u64 = 5;
+
+const fn make_token(kind: u64, id: u64) -> u64 {
+    (kind << KIND_SHIFT) | (id & ((1u64 << KIND_SHIFT) - 1))
+}
+
+const fn split_token(token: u64) -> (u64, u64) {
+    (token >> KIND_SHIFT, token & ((1u64 << KIND_SHIFT) - 1))
+}
+
+fn now_epoch_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+}
+
+/// Parameters for spawning one supervised child inside the pool.
+pub(super) struct SpawnSpec {
+    pub id: String,
+    pub spec_hash: String,
+    pub argv: Vec<String>,
+    pub cwd: Option<String>,
+    pub env: Vec<(String, String)>,
+    pub timeout_ms: i64,
+    pub ring_bytes: usize,
+    pub tombstone_ms: u64,
+    pub log_path: Option<String>,
+    pub replace_exited: bool,
+}
+
+/// Commands sent from calling threads into the supervisor reactor thread.
+pub(super) enum PoolCmd {
+    Spawn {
+        spec: SpawnSpec,
+        tx: mpsc::Sender<Result<Reply, String>>,
+    },
+    List {
+        tx: mpsc::Sender<Reply>,
+    },
+    Replay {
+        id: String,
+        after_seq: u32,
+        tx: mpsc::Sender<Result<Reply, String>>,
+    },
+    SendStdin {
+        id: String,
+        data: Vec<u8>,
+        tx: mpsc::Sender<Result<(), String>>,
+    },
+    SendEof {
+        id: String,
+        tx: mpsc::Sender<Result<(), String>>,
+    },
+    Signal {
+        id: String,
+        signal: i32,
+        tx: mpsc::Sender<Result<(), String>>,
+    },
+    Cancel {
+        id: String,
+        grace_ms: u64,
+        tx: mpsc::Sender<Result<Reply, String>>,
+    },
+    Ack {
+        id: String,
+        tx: mpsc::Sender<Result<i64, String>>,
+    },
+    Shutdown {
+        kill_children: bool,
+        tx: mpsc::Sender<()>,
+    },
+}
+
+/// Bounded event queue shared between the reactor thread and callers calling `next_events`.
+pub(super) struct EventQueue {
+    items: VecDeque<(Reply, usize)>,
+    queued_bytes: usize,
+}
+
+impl EventQueue {
+    pub(super) fn new() -> Self {
+        Self {
+            items: VecDeque::new(),
+            queued_bytes: 0,
+        }
+    }
+
+    pub(super) fn can_accept_stream(&self) -> bool {
+        self.queued_bytes < EVENT_QUEUE_HIGH_WATER
+    }
+
+    pub(super) fn push(&mut self, item: Reply, approx_bytes: usize) {
+        self.queued_bytes = self.queued_bytes.saturating_add(approx_bytes);
+        self.items.push_back((item, approx_bytes));
+    }
+
+    pub(super) fn pop_batch(&mut self, max_batch: usize) -> Vec<Reply> {
+        let take = max_batch.max(1).min(self.items.len());
+        let mut out = Vec::with_capacity(take);
+        for _ in 0..take {
+            if let Some((item, sz)) = self.items.pop_front() {
+                self.queued_bytes = self.queued_bytes.saturating_sub(sz);
+                out.push(item);
+            }
+        }
+        if self.items.is_empty() && self.items.capacity() > 4096 {
+            self.items.shrink_to(1024);
+        }
+        out
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.items.clear();
+        self.queued_bytes = 0;
+    }
+}
+
+struct RingChunk {
+    seq: u32,
+    stream: &'static str,
+    data: Vec<u8>,
+}
+
+enum ProcState {
+    Running,
+    Cancelling {
+        kill_at: Instant,
+    },
+    Exited {
+        exit_code: i64,
+        signal: i64,
+        exited_ms: i64,
+        tombstone_at: Instant,
+    },
+}
+
+struct ManagedProc {
+    id: String,
+    spec_hash: String,
+    pid: i32,
+    pgid: i32,
+    stdin: Option<ChildStdin>,
+    stdin_queue: VecDeque<u8>,
+    stdin_eof: bool,
+    stdin_write_armed: bool,
+    stdout: Option<ChildStdout>,
+    stderr: Option<ChildStderr>,
+    state: ProcState,
+    was_cancelled: bool,
+    timeout_at: Option<Instant>,
+    tombstone_ms: u64,
+    started_ms: i64,
+    seq_lo: u32,
+    seq_hi: u32,
+    ring: VecDeque<RingChunk>,
+    ring_bytes: usize,
+    ring_limit: usize,
+    dropped_bytes: u64,
+    stderr_tail: VecDeque<u8>,
+    log_file: Option<File>,
+    lagged_bytes: u64,
+    lagged_chunks: u64,
+}
+
+impl ManagedProc {
+    const fn is_exited(&self) -> bool {
+        matches!(self.state, ProcState::Exited { .. })
+    }
+
+    fn summary_reply(&self) -> Reply {
+        let (state_str, exit_code, signal, exited_ms) = match &self.state {
+            ProcState::Running => ("running", -1, 0, 0),
+            ProcState::Cancelling { .. } => ("cancelling", -1, 0, 0),
+            ProcState::Exited {
+                exit_code,
+                signal,
+                exited_ms,
+                ..
+            } => ("exited", *exit_code, *signal, *exited_ms),
+        };
+        let tail_bytes: Vec<u8> = self.stderr_tail.iter().copied().collect();
+        let stderr_tail = String::from_utf8_lossy(&tail_bytes).into_owned();
+        Reply::Map(vec![
+            ("id".to_owned(), Reply::Str(self.id.clone())),
+            ("spec_hash".to_owned(), Reply::Str(self.spec_hash.clone())),
+            ("pid".to_owned(), Reply::Int(i64::from(self.pid))),
+            ("pgid".to_owned(), Reply::Int(i64::from(self.pgid))),
+            ("state".to_owned(), Reply::Str(state_str.to_owned())),
+            ("exit_code".to_owned(), Reply::Int(exit_code)),
+            ("signal".to_owned(), Reply::Int(signal)),
+            ("started_ms".to_owned(), Reply::Int(self.started_ms)),
+            ("exited_ms".to_owned(), Reply::Int(exited_ms)),
+            ("seq_lo".to_owned(), Reply::Int(i64::from(self.seq_lo))),
+            ("seq_hi".to_owned(), Reply::Int(i64::from(self.seq_hi))),
+            (
+                "dropped_bytes".to_owned(),
+                Reply::Int(i64::try_from(self.dropped_bytes).unwrap_or(i64::MAX)),
+            ),
+            ("stderr_tail".to_owned(), Reply::Str(stderr_tail)),
+        ])
+    }
+
+    fn record_chunk(&mut self, stream: &'static str, data: Vec<u8>) -> u32 {
+        self.seq_hi = self.seq_hi.wrapping_add(1);
+        let seq = self.seq_hi;
+        if let Some(ref mut log) = self.log_file {
+            drop(log.write_all(&data));
+        }
+        if stream == "stderr" {
+            for &b in &data {
+                self.stderr_tail.push_back(b);
+            }
+            while self.stderr_tail.len() > STDERR_TAIL_CAP {
+                self.stderr_tail.pop_front();
+            }
+        }
+        self.ring_bytes = self.ring_bytes.saturating_add(data.len());
+        self.ring.push_back(RingChunk { seq, stream, data });
+        while self.ring_bytes > self.ring_limit && self.ring.len() > 1 {
+            if let Some(old) = self.ring.pop_front() {
+                self.ring_bytes = self.ring_bytes.saturating_sub(old.data.len());
+                self.dropped_bytes = self
+                    .dropped_bytes
+                    .saturating_add(u64::try_from(old.data.len()).unwrap_or(0));
+            }
+        }
+        self.seq_lo = self.ring.front().map_or(self.seq_hi, |c| c.seq);
+        seq
+    }
+}
+
+struct PoolEngine {
+    reactor: Reactor,
+    events: Arc<(Mutex<EventQueue>, Condvar)>,
+    procs: HashMap<u64, ManagedProc>,
+    id_to_slot: HashMap<String, u64>,
+    pending_reap: HashSet<u64>,
+    next_slot: u64,
+    cancelling_count: usize,
+    next_sweep_at: Instant,
+}
+
+impl PoolEngine {
+    fn new(wake_rx: RawFd, events: Arc<(Mutex<EventQueue>, Condvar)>) -> io::Result<Self> {
+        let mut reactor = Reactor::new()?;
+        reactor.add_read(wake_rx, TOKEN_WAKE)?;
+        // Best-effort SIGCHLD subscription complements EVFILT_PROC on macOS/BSD.
+        drop(reactor.add_sigchld(TOKEN_SIGCHLD));
+        Ok(Self {
+            reactor,
+            events,
+            procs: HashMap::new(),
+            id_to_slot: HashMap::new(),
+            pending_reap: HashSet::new(),
+            next_slot: 1,
+            cancelling_count: 0,
+            next_sweep_at: Instant::now() + Duration::from_millis(TIMER_SWEEP_INTERVAL_MS),
+        })
+    }
+
+    fn push_control_event(&self, item: Reply) {
+        let (lock, cvar) = &*self.events;
+        let mut guard = match lock.lock() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        guard.push(item, 128);
+        cvar.notify_all();
+    }
+
+    fn emit_stream_chunk(&mut self, slot: u64, stream_name: &'static str, data: Vec<u8>) {
+        let data_len = u64::try_from(data.len()).unwrap_or(0);
+        let data_bytes = data.len();
+        let Some(proc) = self.procs.get_mut(&slot) else {
+            return;
+        };
+        let seq = proc.record_chunk(stream_name, data.clone());
+        let id = proc.id.clone();
+
+        let (lock, cvar) = &*self.events;
+        let mut guard = match lock.lock() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        if !guard.can_accept_stream() {
+            proc.lagged_bytes = proc.lagged_bytes.saturating_add(data_len);
+            proc.lagged_chunks = proc.lagged_chunks.saturating_add(1);
+            return;
+        }
+        if proc.lagged_bytes > 0 {
+            let lag = Reply::Map(vec![
+                ("id".to_owned(), Reply::Str(id.clone())),
+                ("stream".to_owned(), Reply::Str("lagged".to_owned())),
+                ("seq".to_owned(), Reply::Int(i64::from(seq))),
+                (
+                    "dropped_bytes".to_owned(),
+                    Reply::Int(i64::try_from(proc.lagged_bytes).unwrap_or(i64::MAX)),
+                ),
+                (
+                    "dropped_chunks".to_owned(),
+                    Reply::Int(i64::try_from(proc.lagged_chunks).unwrap_or(i64::MAX)),
+                ),
+            ]);
+            guard.push(lag, 128);
+            proc.lagged_bytes = 0;
+            proc.lagged_chunks = 0;
+        }
+        let item = Reply::Map(vec![
+            ("id".to_owned(), Reply::Str(id)),
+            ("stream".to_owned(), Reply::Str(stream_name.to_owned())),
+            ("seq".to_owned(), Reply::Int(i64::from(seq))),
+            ("data".to_owned(), Reply::Bytes(data)),
+        ]);
+        guard.push(item, data_bytes.saturating_add(128));
+        cvar.notify_all();
+    }
+
+    fn spawn_proc(&mut self, spec: SpawnSpec) -> Result<Reply, String> {
+        if spec.id.is_empty() {
+            return Err("empty process id".to_owned());
+        }
+        let Some(program) = spec.argv.first().filter(|p| !p.is_empty()) else {
+            return Err("empty argv".to_owned());
+        };
+        if let Some(&existing_slot) = self.id_to_slot.get(&spec.id) {
+            if let Some(existing) = self.procs.get(&existing_slot) {
+                if !existing.is_exited() {
+                    return Err(format!("already_running: {}", spec.id));
+                }
+                if !spec.replace_exited {
+                    return Err(format!("tombstone_unacked: {}", spec.id));
+                }
+            }
+            self.procs.remove(&existing_slot);
+            self.id_to_slot.remove(&spec.id);
+        }
+
+        let log_file = match &spec.log_path {
+            Some(path) if !path.is_empty() => Some(
+                OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(path)
+                    .map_err(|err| format!("open log_path {path}: {err}"))?,
+            ),
+            _ => None,
+        };
+
+        let mut cmd = Command::new(program);
+        cmd.args(&spec.argv[1..]);
+        cmd.stdin(Stdio::piped());
+        cmd.stdout(Stdio::piped());
+        cmd.stderr(Stdio::piped());
+        if let Some(ref cwd) = spec.cwd
+            && !cwd.is_empty()
+        {
+            cmd.current_dir(cwd);
+        }
+        for (k, v) in &spec.env {
+            cmd.env(k, v);
+        }
+        cmd.process_group(0);
+        #[cfg(target_os = "linux")]
+        // SAFETY: `pre_exec` only calls async-signal-safe `sigemptyset`/`sigaddset`/`sigprocmask`.
+        unsafe {
+            cmd.pre_exec(|| {
+                let mut set: libc::sigset_t = std::mem::zeroed();
+                libc::sigemptyset(&raw mut set);
+                libc::sigaddset(&raw mut set, libc::SIGCHLD);
+                libc::sigprocmask(libc::SIG_UNBLOCK, &raw const set, std::ptr::null_mut());
+                Ok(())
+            });
+        }
+
+        let mut child = cmd
+            .spawn()
+            .map_err(|err| format!("spawn {program}: {err}"))?;
+        let pid = i32::try_from(child.id()).map_err(|_| "pid out of i32 range".to_owned())?;
+        let pgid = pid;
+        let slot = self.next_slot;
+        self.next_slot = self.next_slot.saturating_add(1);
+
+        let stdin = child.stdin.take();
+        let stdout = child.stdout.take();
+        let stderr = child.stderr.take();
+        // Drop wrapper without waiting; `waitpid(pid, WNOHANG)` owns reaping for `slot`.
+        drop(child);
+
+        if let Some(ref f) = stdin {
+            drop(set_nonblocking(f.as_raw_fd()));
+        }
+        if let Some(ref f) = stdout {
+            drop(set_nonblocking(f.as_raw_fd()));
+            drop(
+                self.reactor
+                    .add_read(f.as_raw_fd(), make_token(KIND_STDOUT, slot)),
+            );
+        }
+        if let Some(ref f) = stderr {
+            drop(set_nonblocking(f.as_raw_fd()));
+            drop(
+                self.reactor
+                    .add_read(f.as_raw_fd(), make_token(KIND_STDERR, slot)),
+            );
+        }
+
+        let timeout_at = u64::try_from(spec.timeout_ms)
+            .ok()
+            .map(|ms| Instant::now() + Duration::from_millis(ms));
+
+        let proc = ManagedProc {
+            id: spec.id.clone(),
+            spec_hash: spec.spec_hash,
+            pid,
+            pgid,
+            stdin,
+            stdin_queue: VecDeque::new(),
+            stdin_eof: false,
+            stdin_write_armed: false,
+            stdout,
+            stderr,
+            state: ProcState::Running,
+            was_cancelled: false,
+            timeout_at,
+            tombstone_ms: spec.tombstone_ms,
+            started_ms: now_epoch_ms(),
+            seq_lo: 0,
+            seq_hi: 0,
+            ring: VecDeque::new(),
+            ring_bytes: 0,
+            ring_limit: spec.ring_bytes.max(1024),
+            dropped_bytes: 0,
+            stderr_tail: VecDeque::new(),
+            log_file,
+            lagged_bytes: 0,
+            lagged_chunks: 0,
+        };
+        let reply = proc.summary_reply();
+        self.id_to_slot.insert(spec.id, slot);
+        self.procs.insert(slot, proc);
+
+        if self
+            .reactor
+            .add_proc_exit(pid, make_token(KIND_PROC_EXIT, slot))
+            .is_err()
+        {
+            // Child already exited before registration completed; reap immediately.
+            self.pending_reap.insert(slot);
+            self.reap_pending();
+        }
+        Ok(reply)
+    }
+
+    fn begin_cancel(&mut self, slot: u64, grace_ms: u64) -> Result<Reply, String> {
+        let Some(proc) = self.procs.get_mut(&slot) else {
+            return Err("unknown process".to_owned());
+        };
+        match proc.state {
+            ProcState::Exited { .. } => Ok(proc.summary_reply()),
+            ProcState::Running | ProcState::Cancelling { .. } => {
+                let was_running = matches!(proc.state, ProcState::Running);
+                proc.was_cancelled = true;
+                let sig = if grace_ms == 0 {
+                    libc::SIGKILL
+                } else {
+                    libc::SIGTERM
+                };
+                send_pgid_signal(proc.pgid, proc.pid, sig);
+                proc.state = ProcState::Cancelling {
+                    kill_at: Instant::now() + Duration::from_millis(grace_ms),
+                };
+                if was_running {
+                    self.cancelling_count = self.cancelling_count.saturating_add(1);
+                }
+                Ok(proc.summary_reply())
+            }
+        }
+    }
+
+    fn drain_pipe(&mut self, slot: u64, is_stderr: bool, drain_all: bool) {
+        let mut chunks: Vec<Vec<u8>> = Vec::new();
+        let mut hit_eof = false;
+        {
+            let Some(proc) = self.procs.get_mut(&slot) else {
+                return;
+            };
+            let mut total_read = 0usize;
+            let cap = if drain_all { usize::MAX } else { 64 * 1024 };
+            let mut buf = [0u8; 16 * 1024];
+            while total_read < cap {
+                let res = if is_stderr {
+                    match proc.stderr.as_mut() {
+                        Some(reader) => reader.read(&mut buf),
+                        None => break,
+                    }
+                } else {
+                    match proc.stdout.as_mut() {
+                        Some(reader) => reader.read(&mut buf),
+                        None => break,
+                    }
+                };
+                match res {
+                    Ok(0) => {
+                        hit_eof = true;
+                        break;
+                    }
+                    Ok(n) => {
+                        total_read = total_read.saturating_add(n);
+                        chunks.push(buf[..n].to_vec());
+                    }
+                    Err(err) if err.kind() == io::ErrorKind::WouldBlock => break,
+                    Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
+                    Err(_) => {
+                        hit_eof = true;
+                        break;
+                    }
+                }
+            }
+            if hit_eof {
+                if is_stderr {
+                    if let Some(f) = proc.stderr.take() {
+                        self.reactor.del_read(f.as_raw_fd());
+                    }
+                } else if let Some(f) = proc.stdout.take() {
+                    self.reactor.del_read(f.as_raw_fd());
+                }
+            }
+        }
+        let stream_name = if is_stderr { "stderr" } else { "stdout" };
+        for data in chunks {
+            self.emit_stream_chunk(slot, stream_name, data);
+        }
+    }
+
+    fn flush_stdin(&mut self, slot: u64) {
+        let Some(proc) = self.procs.get_mut(&slot) else {
+            return;
+        };
+        let Some(mut stdin) = proc.stdin.take() else {
+            return;
+        };
+        let fd = stdin.as_raw_fd();
+        let mut closed = false;
+        while !proc.stdin_queue.is_empty() {
+            let (slice, _) = proc.stdin_queue.as_slices();
+            match stdin.write(slice) {
+                Ok(0) => {
+                    closed = true;
+                    break;
+                }
+                Ok(n) => {
+                    proc.stdin_queue.drain(..n);
+                }
+                Err(err) if err.kind() == io::ErrorKind::WouldBlock => break,
+                Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
+                Err(_) => {
+                    closed = true;
+                    break;
+                }
+            }
+        }
+        if closed || (proc.stdin_eof && proc.stdin_queue.is_empty()) {
+            if proc.stdin_write_armed {
+                drop(
+                    self.reactor
+                        .set_write(fd, make_token(KIND_STDIN, slot), false),
+                );
+                proc.stdin_write_armed = false;
+            }
+            drop(stdin);
+        } else {
+            let need_write = !proc.stdin_queue.is_empty();
+            if need_write != proc.stdin_write_armed {
+                drop(
+                    self.reactor
+                        .set_write(fd, make_token(KIND_STDIN, slot), need_write),
+                );
+                proc.stdin_write_armed = need_write;
+            }
+            proc.stdin = Some(stdin);
+        }
+    }
+
+    fn reap_pending(&mut self) {
+        self.reactor.drain_sigchld();
+        if self.pending_reap.is_empty() {
+            return;
+        }
+        let candidates: Vec<u64> = self.pending_reap.iter().copied().collect();
+        for slot in candidates {
+            let Some(pid) = self
+                .procs
+                .get(&slot)
+                .and_then(|p| if p.is_exited() { None } else { Some(p.pid) })
+            else {
+                self.pending_reap.remove(&slot);
+                continue;
+            };
+            let mut raw_status: libc::c_int = 0;
+            // SAFETY: `waitpid` targets the exact pool-owned `pid` with `WNOHANG`.
+            let rc = unsafe { libc::waitpid(pid, &raw mut raw_status, libc::WNOHANG) };
+            if rc == pid {
+                self.pending_reap.remove(&slot);
+                self.reactor.del_proc_exit(pid);
+                let (exit_code, signal) = if libc::WIFEXITED(raw_status) {
+                    (i64::from(libc::WEXITSTATUS(raw_status)), 0)
+                } else if libc::WIFSIGNALED(raw_status) {
+                    (-1, i64::from(libc::WTERMSIG(raw_status)))
+                } else {
+                    (-1, 0)
+                };
+                self.finish_reaped_slot(slot, exit_code, signal);
+            } else if rc < 0 {
+                let err = io::Error::last_os_error();
+                if err.raw_os_error() == Some(libc::ECHILD) {
+                    self.pending_reap.remove(&slot);
+                    self.reactor.del_proc_exit(pid);
+                    self.finish_reaped_slot(slot, -1, 0);
+                }
+            }
+            // If `rc == 0`, XNU delivered NOTE_EXIT before SZOMB: keep in `pending_reap`
+            // so the next SIGCHLD or 5 ms tick reaps it immediately.
+        }
+    }
+
+    fn finish_reaped_slot(&mut self, slot: u64, exit_code: i64, signal: i64) {
+        if self.procs.get(&slot).is_none_or(ManagedProc::is_exited) {
+            return;
+        }
+        self.drain_pipe(slot, false, true);
+        self.drain_pipe(slot, true, true);
+
+        let (id, pid, seq, lagged_bytes, lagged_chunks) = {
+            let Some(proc) = self.procs.get_mut(&slot) else {
+                return;
+            };
+            if proc.was_cancelled {
+                send_pgid_signal(proc.pgid, proc.pid, libc::SIGKILL);
+            }
+            if let Some(f) = proc.stdin.take()
+                && proc.stdin_write_armed
+            {
+                drop(
+                    self.reactor
+                        .set_write(f.as_raw_fd(), make_token(KIND_STDIN, slot), false),
+                );
+                proc.stdin_write_armed = false;
+            }
+            if let Some(f) = proc.stdout.take() {
+                self.reactor.del_read(f.as_raw_fd());
+            }
+            if let Some(f) = proc.stderr.take() {
+                self.reactor.del_read(f.as_raw_fd());
+            }
+            let exited_ms = now_epoch_ms();
+            let tombstone_at = Instant::now() + Duration::from_millis(proc.tombstone_ms);
+            if matches!(proc.state, ProcState::Cancelling { .. }) {
+                self.cancelling_count = self.cancelling_count.saturating_sub(1);
+            }
+            proc.state = ProcState::Exited {
+                exit_code,
+                signal,
+                exited_ms,
+                tombstone_at,
+            };
+            proc.seq_hi = proc.seq_hi.wrapping_add(1);
+            let lb = proc.lagged_bytes;
+            let lc = proc.lagged_chunks;
+            proc.lagged_bytes = 0;
+            proc.lagged_chunks = 0;
+            (proc.id.clone(), proc.pid, proc.seq_hi, lb, lc)
+        };
+
+        if lagged_bytes > 0 {
+            self.push_control_event(Reply::Map(vec![
+                ("id".to_owned(), Reply::Str(id.clone())),
+                ("stream".to_owned(), Reply::Str("lagged".to_owned())),
+                ("seq".to_owned(), Reply::Int(i64::from(seq))),
+                (
+                    "dropped_bytes".to_owned(),
+                    Reply::Int(i64::try_from(lagged_bytes).unwrap_or(i64::MAX)),
+                ),
+                (
+                    "dropped_chunks".to_owned(),
+                    Reply::Int(i64::try_from(lagged_chunks).unwrap_or(i64::MAX)),
+                ),
+            ]));
+        }
+        self.push_control_event(Reply::Map(vec![
+            ("id".to_owned(), Reply::Str(id)),
+            ("stream".to_owned(), Reply::Str("exit".to_owned())),
+            ("seq".to_owned(), Reply::Int(i64::from(seq))),
+            ("exit_code".to_owned(), Reply::Int(exit_code)),
+            ("signal".to_owned(), Reply::Int(signal)),
+            ("pid".to_owned(), Reply::Int(i64::from(pid))),
+        ]));
+    }
+
+    fn sweep_timers(&mut self) {
+        let now = Instant::now();
+        if now < self.next_sweep_at && self.cancelling_count == 0 {
+            return;
+        }
+        self.next_sweep_at = now + Duration::from_millis(TIMER_SWEEP_INTERVAL_MS);
+
+        let mut to_timeout = Vec::new();
+        let mut to_sigkill = Vec::new();
+        let mut expired_tombstones = Vec::new();
+
+        for (&slot, proc) in &self.procs {
+            match proc.state {
+                ProcState::Running => {
+                    if proc.timeout_at.is_some_and(|t| now >= t) {
+                        to_timeout.push(slot);
+                    }
+                }
+                ProcState::Cancelling { kill_at } => {
+                    if now >= kill_at {
+                        to_sigkill.push((slot, proc.pgid, proc.pid));
+                    }
+                }
+                ProcState::Exited { tombstone_at, .. } => {
+                    if now >= tombstone_at {
+                        expired_tombstones.push((slot, proc.id.clone()));
+                    }
+                }
+            }
+        }
+
+        for slot in to_timeout {
+            drop(self.begin_cancel(slot, 150));
+        }
+        for (slot, pgid, pid) in to_sigkill {
+            send_pgid_signal(pgid, pid, libc::SIGKILL);
+            self.pending_reap.insert(slot);
+        }
+        for (slot, id) in expired_tombstones {
+            if self.id_to_slot.get(&id).copied() == Some(slot) {
+                self.id_to_slot.remove(&id);
+            }
+            self.procs.remove(&slot);
+        }
+    }
+
+    fn shutdown_all(&mut self, kill_children: bool) {
+        let slots: Vec<u64> = self.procs.keys().copied().collect();
+        for slot in slots {
+            if let Some(proc) = self.procs.remove(&slot) {
+                self.reactor.del_proc_exit(proc.pid);
+                if kill_children && !proc.is_exited() {
+                    send_pgid_signal(proc.pgid, proc.pid, libc::SIGKILL);
+                    let mut status: libc::c_int = 0;
+                    // SAFETY: reap our own freshly killed pool child synchronously during reset.
+                    unsafe {
+                        libc::waitpid(proc.pid, &raw mut status, 0);
+                    }
+                }
+            }
+        }
+        self.id_to_slot.clear();
+        self.pending_reap.clear();
+        self.cancelling_count = 0;
+        let (lock, cvar) = &*self.events;
+        let mut guard = match lock.lock() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        guard.clear();
+        cvar.notify_all();
+    }
+
+    fn handle_cmd(&mut self, cmd: PoolCmd) {
+        match cmd {
+            PoolCmd::Spawn { spec, tx } => {
+                drop(tx.send(self.spawn_proc(spec)));
+            }
+            PoolCmd::List { tx } => {
+                let mut rows: Vec<(String, Reply)> = self
+                    .procs
+                    .values()
+                    .map(|p| (p.id.clone(), p.summary_reply()))
+                    .collect();
+                rows.sort_by(|a, b| a.0.cmp(&b.0));
+                drop(tx.send(Reply::List(rows.into_iter().map(|(_, r)| r).collect())));
+            }
+            PoolCmd::Replay { id, after_seq, tx } => {
+                let res = self
+                    .id_to_slot
+                    .get(&id)
+                    .and_then(|s| self.procs.get(s))
+                    .map_or_else(
+                        || Err(format!("unknown process: {id}")),
+                        |proc| {
+                            let chunks = proc
+                                .ring
+                                .iter()
+                                .filter(|c| c.seq > after_seq)
+                                .map(|c| {
+                                    Reply::Map(vec![
+                                        ("id".to_owned(), Reply::Str(proc.id.clone())),
+                                        ("stream".to_owned(), Reply::Str(c.stream.to_owned())),
+                                        ("seq".to_owned(), Reply::Int(i64::from(c.seq))),
+                                        ("data".to_owned(), Reply::Bytes(c.data.clone())),
+                                    ])
+                                })
+                                .collect();
+                            Ok(Reply::List(chunks))
+                        },
+                    );
+                drop(tx.send(res));
+            }
+            PoolCmd::SendStdin { id, data, tx } => {
+                let Some(&slot) = self.id_to_slot.get(&id) else {
+                    drop(tx.send(Err(format!("unknown process: {id}"))));
+                    return;
+                };
+                if let Some(proc) = self.procs.get_mut(&slot) {
+                    proc.stdin_queue.extend(data);
+                }
+                self.flush_stdin(slot);
+                drop(tx.send(Ok(())));
+            }
+            PoolCmd::SendEof { id, tx } => {
+                let Some(&slot) = self.id_to_slot.get(&id) else {
+                    drop(tx.send(Err(format!("unknown process: {id}"))));
+                    return;
+                };
+                if let Some(proc) = self.procs.get_mut(&slot) {
+                    proc.stdin_eof = true;
+                }
+                self.flush_stdin(slot);
+                drop(tx.send(Ok(())));
+            }
+            PoolCmd::Signal { id, signal, tx } => {
+                let res = self
+                    .id_to_slot
+                    .get(&id)
+                    .and_then(|s| self.procs.get(s))
+                    .map_or_else(
+                        || Err(format!("unknown process: {id}")),
+                        |proc| {
+                            send_pgid_signal(proc.pgid, proc.pid, signal);
+                            Ok(())
+                        },
+                    );
+                drop(tx.send(res));
+            }
+            PoolCmd::Cancel { id, grace_ms, tx } => {
+                let Some(&slot) = self.id_to_slot.get(&id) else {
+                    drop(tx.send(Err(format!("unknown process: {id}"))));
+                    return;
+                };
+                drop(tx.send(self.begin_cancel(slot, grace_ms)));
+            }
+            PoolCmd::Ack { id, tx } => {
+                let res = self.id_to_slot.get(&id).copied().map_or_else(
+                    || Err(format!("unknown process: {id}")),
+                    |slot| {
+                        let exit_code = match self.procs.get(&slot).map(|p| &p.state) {
+                            Some(ProcState::Exited { exit_code, .. }) => *exit_code,
+                            Some(_) => return Err(format!("still_running: {id}")),
+                            None => return Err(format!("unknown process: {id}")),
+                        };
+                        self.procs.remove(&slot);
+                        self.id_to_slot.remove(&id);
+                        Ok(exit_code)
+                    },
+                );
+                drop(tx.send(res));
+            }
+            PoolCmd::Shutdown { kill_children, tx } => {
+                self.shutdown_all(kill_children);
+                tx.send(()).ok();
+            }
+        }
+    }
+
+    fn run(mut self, wake_rx: RawFd, cmd_rx: &mpsc::Receiver<PoolCmd>) {
+        ignore_sigpipe();
+        let mut os_events: Vec<Event> = Vec::with_capacity(256);
+        loop {
+            while let Ok(cmd) = cmd_rx.try_recv() {
+                self.handle_cmd(cmd);
+            }
+            self.reap_pending();
+            self.sweep_timers();
+
+            let timeout_ms = if !self.pending_reap.is_empty() {
+                Some(PENDING_REAP_POLL_MS)
+            } else if self.cancelling_count > 0 || !self.procs.is_empty() {
+                Some(TIMER_SWEEP_INTERVAL_MS)
+            } else {
+                Some(250)
+            };
+
+            if self.reactor.wait(&mut os_events, timeout_ms).is_err() {
+                continue;
+            }
+            let mut saw_sigchld = false;
+            for ev in &os_events {
+                if ev.token == TOKEN_WAKE {
+                    drain_wake(wake_rx);
+                    continue;
+                }
+                if ev.token == TOKEN_SIGCHLD {
+                    saw_sigchld = true;
+                    continue;
+                }
+                let (kind, slot) = split_token(ev.token);
+                match kind {
+                    KIND_STDOUT => self.drain_pipe(slot, false, false),
+                    KIND_STDERR => self.drain_pipe(slot, true, false),
+                    KIND_STDIN => self.flush_stdin(slot),
+                    KIND_PROC_EXIT => {
+                        self.pending_reap.insert(slot);
+                        saw_sigchld = true;
+                    }
+                    _ => {}
+                }
+            }
+            if saw_sigchld {
+                self.reap_pending();
+            }
+        }
+    }
+}
+
+fn send_pgid_signal(pgid: i32, pid: i32, signal: i32) {
+    // SAFETY: `kill` sends a POSIX signal to the child's process group (falling back to `pid`).
+    unsafe {
+        if pgid > 0 && libc::kill(-pgid, signal) < 0 {
+            libc::kill(pid, signal);
+        } else if pgid <= 0 && pid > 0 {
+            libc::kill(pid, signal);
+        }
+    }
+}
+
+/// Entry point spawned on the background process-pool reactor thread.
+pub(super) fn run_pool_thread(
+    wake_rx: RawFd,
+    cmd_rx: mpsc::Receiver<PoolCmd>,
+    events: Arc<(Mutex<EventQueue>, Condvar)>,
+) {
+    if let Ok(engine) = PoolEngine::new(wake_rx, events) {
+        engine.run(wake_rx, &cmd_rx);
+    }
+    close_fd(wake_rx);
+}

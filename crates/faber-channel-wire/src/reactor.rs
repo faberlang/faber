@@ -208,6 +208,46 @@ mod imp {
             }
         }
 
+        /// Subscribe to exit notification for a specific child PID via `EVFILT_PROC` (`NOTE_EXIT`).
+        ///
+        /// Callers should pair this with [`Self::add_sigchld`] and retry `waitpid(pid, WNOHANG)`
+        /// when XNU delivers `NOTE_EXIT` slightly before the process enters `SZOMB`.
+        ///
+        /// # Errors
+        ///
+        /// Returns any OS error reported by `kevent` (including `ESRCH` if `pid` already exited).
+        pub fn add_proc_exit(&mut self, pid: i32, token: u64) -> io::Result<()> {
+            let ident = libc::uintptr_t::try_from(pid)
+                .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "invalid pid"))?;
+            let udata = usize::try_from(token)
+                .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "token overflow"))?;
+            let ev = libc::kevent {
+                ident,
+                filter: libc::EVFILT_PROC,
+                flags: libc::EV_ADD | libc::EV_ENABLE | libc::EV_ONESHOT,
+                fflags: libc::NOTE_EXIT,
+                data: 0,
+                udata: std::ptr::with_exposed_provenance_mut(udata),
+            };
+            self.apply(ev)
+        }
+
+        /// Remove a pending `EVFILT_PROC` registration for `pid` (best-effort).
+        pub fn del_proc_exit(&mut self, pid: i32) {
+            let Ok(ident) = libc::uintptr_t::try_from(pid) else {
+                return;
+            };
+            let ev = libc::kevent {
+                ident,
+                filter: libc::EVFILT_PROC,
+                flags: libc::EV_DELETE,
+                fflags: 0,
+                data: 0,
+                udata: std::ptr::null_mut(),
+            };
+            drop(self.apply(ev));
+        }
+
         /// Subscribe once to `SIGCHLD` via `EVFILT_SIGNAL`.
         ///
         /// Preserves default `SIG_DFL` disposition so zombies remain reapable by
@@ -273,7 +313,7 @@ mod imp {
                 match ev.filter {
                     libc::EVFILT_READ => out.push(Event::readable(token, hup)),
                     libc::EVFILT_WRITE => out.push(Event::writable(token, hup)),
-                    libc::EVFILT_SIGNAL => out.push(Event::proc_exit(token)),
+                    libc::EVFILT_SIGNAL | libc::EVFILT_PROC => out.push(Event::proc_exit(token)),
                     _ => {}
                 }
             }
@@ -301,6 +341,8 @@ mod imp {
         buf: Vec<libc::epoll_event>,
         fd_masks: HashMap<RawFd, (u64, u32)>,
         sigchld_fd: Option<(RawFd, u64)>,
+        pidfds: HashMap<i32, RawFd>,
+        pidfd_tokens: HashMap<u64, i32>,
     }
 
     impl Reactor {
@@ -320,6 +362,8 @@ mod imp {
                 buf: vec![libc::epoll_event { events: 0, u64: 0 }; 512],
                 fd_masks: HashMap::new(),
                 sigchld_fd: None,
+                pidfds: HashMap::new(),
+                pidfd_tokens: HashMap::new(),
             })
         }
 
@@ -388,6 +432,46 @@ mod imp {
             self.update_fd(fd, token, next)
         }
 
+        /// Subscribe to exit notification for a specific child PID via `pidfd_open(2)`.
+        ///
+        /// # Errors
+        ///
+        /// Returns any OS error reported by `pidfd_open` or `epoll_ctl`.
+        pub fn add_proc_exit(&mut self, pid: i32, token: u64) -> io::Result<()> {
+            // SAFETY: `SYS_pidfd_open` takes `(pid_t, unsigned int flags)` and returns an owned fd.
+            let raw = unsafe {
+                libc::syscall(
+                    libc::SYS_pidfd_open,
+                    libc::pid_t::from(pid),
+                    0 as libc::c_uint,
+                )
+            };
+            if raw < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            let pfd =
+                RawFd::try_from(raw).map_err(|_| io::Error::other("pidfd out of RawFd range"))?;
+            crate::sys::set_nonblocking(pfd)?;
+            if let Err(err) = self.add_read(pfd, token) {
+                crate::sys::close_fd(pfd);
+                return Err(err);
+            }
+            self.pidfds.insert(pid, pfd);
+            self.pidfd_tokens.insert(token, pid);
+            Ok(())
+        }
+
+        /// Remove and close the `pidfd` associated with `pid` (best-effort).
+        pub fn del_proc_exit(&mut self, pid: i32) {
+            if let Some(pfd) = self.pidfds.remove(&pid) {
+                if let Some((tok, _)) = self.fd_masks.get(&pfd).copied() {
+                    self.pidfd_tokens.remove(&tok);
+                }
+                self.del_read(pfd);
+                crate::sys::close_fd(pfd);
+            }
+        }
+
         /// Monitor `SIGCHLD` via `signalfd` (callers spawning children must unblock `SIGCHLD`
         /// in `pre_exec`).
         ///
@@ -454,7 +538,9 @@ mod imp {
             let count = usize::try_from(n).unwrap_or(0);
             for ev in &self.buf[..count] {
                 let token = ev.u64;
-                if self.sigchld_fd.is_some_and(|(_, st)| st == token) {
+                if self.sigchld_fd.is_some_and(|(_, st)| st == token)
+                    || self.pidfd_tokens.contains_key(&token)
+                {
                     out.push(Event::proc_exit(token));
                 } else {
                     let mask = ev.events;
@@ -477,6 +563,9 @@ mod imp {
 
     impl Drop for Reactor {
         fn drop(&mut self) {
+            for (_, pfd) in self.pidfds.drain() {
+                crate::sys::close_fd(pfd);
+            }
             if let Some((sfd, _)) = self.sigchld_fd.take() {
                 crate::sys::close_fd(sfd);
             }
@@ -538,6 +627,21 @@ mod imp {
                 "channel reactor requires a Unix host",
             ))
         }
+
+        /// Non-Unix stub.
+        ///
+        /// # Errors
+        ///
+        /// Always returns [`io::ErrorKind::Unsupported`].
+        pub fn add_proc_exit(&mut self, _pid: i32, _token: u64) -> io::Result<()> {
+            Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "channel reactor requires a Unix host",
+            ))
+        }
+
+        /// Non-Unix stub.
+        pub fn del_proc_exit(&mut self, _pid: i32) {}
 
         /// Non-Unix stub.
         ///
