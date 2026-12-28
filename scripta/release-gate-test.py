@@ -40,6 +40,8 @@ class ReleaseGateProofWiring(unittest.TestCase):
             cargo.chmod(0o755)
 
             env = os.environ.copy()
+            # Non-interactive bash must not run ambient startup hooks that replace PATH.
+            env.pop("BASH_ENV", None)
             env["CALL_LOG"] = str(call_log)
             env["PATH"] = f"{bin_dir}{os.pathsep}{env['PATH']}"
             result = subprocess.run(
