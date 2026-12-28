@@ -187,6 +187,12 @@ fn multi_provider_round_trip_and_reject_invalid_handles() {
     let wire = encode_multi_provider_package_snapshot(&snapshot).expect("encode");
     let decoded = decode_multi_provider_package_snapshot(&wire).expect("decode");
     drop(dir); // All subsequent graph reconstruction must work without fixture sources.
+    let virtual_dir = test_temp_dir("multi-conflicting-virtual-manifest");
+    fs::write(
+        virtual_dir.path().join("faber.toml"),
+        "[package]\nname = \"other\"\nversion = \"9.9.9\"\nedition = \"balbus\"\n",
+    )
+    .expect("conflicting manifest");
     for encoding in [SnapshotEncoding::CompactSexp, SnapshotEncoding::Bfab] {
         let restore = |s: &MultiProviderPackageSnapshot| {
             reconstruct_multi_provider_package(
@@ -220,6 +226,19 @@ fn multi_provider_round_trip_and_reject_invalid_handles() {
         let mut stale_resolution = decoded.clone();
         stale_resolution.resolved_targets.clear();
         assert!(restore(&stale_resolution).is_err());
+        let conflicting_root = reconstruct_multi_provider_package(
+            &decoded,
+            virtual_dir.path(),
+            encoding,
+            &snapshot.providers,
+            None,
+            None,
+        )
+        .expect("reconstruct despite unrelated virtual manifest");
+        for id in conflicting_root.nodes.keys() {
+            assert_eq!(id.package.name, snapshot.package_identity.name);
+            assert_eq!(id.package.version, snapshot.package_identity.version);
+        }
         let graph = restore(&decoded).expect("reconstruct");
         assert_eq!(graph.nodes.len(), 6);
         let identities: BTreeSet<_> = graph

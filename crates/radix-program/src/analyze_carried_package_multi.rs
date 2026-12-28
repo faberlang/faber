@@ -8,6 +8,8 @@ pub struct MultiProviderPackageSnapshot {
     pub version: u8,
     /// Captured package name, if any.
     pub package_name: Option<String>,
+    /// Original analyzed package identity.
+    pub package_identity: SnapshotPackageIdentity,
     /// Package-relative source root; empty means the package root.
     pub source_root: String,
     /// Package-relative entry file.
@@ -82,7 +84,7 @@ fn safe_rel(path: &str, allow_empty: bool) -> bool {
 }
 
 fn validate_local_shape(snapshot: &MultiProviderPackageSnapshot) -> Result<(), Vec<Diagnostic>> {
-    if snapshot.version != 2
+    if snapshot.version != 3
         || snapshot.local_modules.is_empty()
         || (!snapshot.manifest_backed
             && (!snapshot.explicit_file_input || snapshot.local_modules.len() != 1))
@@ -118,6 +120,15 @@ fn validate_local_shape(snapshot: &MultiProviderPackageSnapshot) -> Result<(), V
                 .map_err(|_| pkg_issue("stale_provider_handle", "manifest is not UTF-8"))?;
             let parsed: crate::manifest::FaberManifest = toml::from_str(source)
                 .map_err(|_| pkg_issue("stale_provider_handle", "invalid manifest identity"))?;
+            if snapshot.package_identity.name != parsed.package.name
+                || snapshot.package_identity.version.as_deref()
+                    != Some(parsed.package.version.as_str())
+            {
+                return Err(pkg_issue(
+                    "stale_provider_handle",
+                    "manifest package identity mismatch",
+                ));
+            }
             let manifest_root = if parsed.paths.source == "." {
                 ""
             } else {
@@ -135,7 +146,7 @@ fn validate_local_shape(snapshot: &MultiProviderPackageSnapshot) -> Result<(), V
                 ));
             }
         }
-        (None, false) => {}
+        (None, false) if !snapshot.package_identity.name.is_empty() => {}
         _ => {
             return Err(pkg_issue(
                 "stale_provider_handle",
@@ -232,7 +243,8 @@ pub fn capture_multi_provider_package_snapshot(
         .map(|n| Ok((n.path.clone(), rel_posix_path(&spec.package_root, &n.path)?)))
         .collect::<Result<_, Vec<Diagnostic>>>()?;
     let mut result = MultiProviderPackageSnapshot {
-        version: 2,
+        version: 3,
+        package_identity: capture_package_identity(program)?,
         package_name,
         source_root: rel_posix_path(&spec.package_root, &spec.source_root)?,
         entry_path: rel_posix_path(&spec.package_root, &spec.entry)?,
@@ -718,7 +730,7 @@ pub fn reconstruct_multi_provider_package(
         let reader = load_reader_image(&snapshot.reader_images, &ev.reader_digest, key)?;
         let path = graph::snapshot_provider_path(&spec.entry, key, &spec.source_root);
         let segments = crate::modules::module_segments_for_virtual_file(&spec.source_root, &path);
-        let id = ModuleId::for_spec(&spec, segments.clone());
+        let id = snapshot.package_identity.module_id(segments.clone());
         if !seen_ids.insert(id.clone()) || !seen_paths.insert(path.clone()) {
             return Err(pkg_issue_file(
                 "conflicting_provider_handle",
@@ -794,7 +806,9 @@ pub fn reconstruct_multi_provider_package(
         }
         let reader = load_reader_image(&snapshot.reader_images, &ev.reader_digest, &ev.rel_path)?;
         let path = normalize_path(&root.join(&ev.rel_path));
-        let id = ModuleId::for_spec(&spec, ev.module_segments.clone());
+        let id = snapshot
+            .package_identity
+            .module_id(ev.module_segments.clone());
         if !seen_ids.insert(id.clone()) || !seen_paths.insert(path.clone()) {
             return Err(pkg_issue_file(
                 "conflicting_provider_handle",
@@ -830,6 +844,7 @@ pub fn reconstruct_multi_provider_package(
         &provider_info,
         &info,
         snapshot.package_name.as_ref(),
+        &snapshot.package_identity,
         &mut carried_links,
     )?;
     let mut used_providers = BTreeSet::new();

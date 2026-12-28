@@ -182,7 +182,14 @@ pub(crate) fn expand_carried_provider_nodes(
                     .collect(),
             ];
         }
-        let provider_id = ModuleId::for_spec(ctx.spec, provider_segments.clone());
+        let provider_id = if ctx.provider_path.is_some() {
+            ModuleId {
+                package: parent_id.package.clone(),
+                segments: provider_segments.clone(),
+            }
+        } else {
+            ModuleId::for_spec(ctx.spec, provider_segments.clone())
+        };
         if let Some(real_path) = ctx.real_nodes.get(&provider_id) {
             return Err(vec![
                 crate::package_diagnostic_error(format!(

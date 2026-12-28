@@ -53,6 +53,46 @@ pub const QUALIFIED_PACKAGE_EVIDENCE_VERSION: u8 = 1;
 /// Scoped local module count accepted by this reconstruction path.
 const EXPECTED_LOCAL_MODULES: usize = 2;
 
+/// Package identity used by every module in a captured graph.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SnapshotPackageIdentity {
+    /// Package name chosen during analysis.
+    pub name: String,
+    /// Manifest version, absent for standalone inputs.
+    pub version: Option<String>,
+}
+
+impl SnapshotPackageIdentity {
+    fn module_id(&self, segments: Vec<String>) -> ModuleId {
+        ModuleId {
+            package: crate::artifact_plan::PackageId {
+                name: self.name.clone(),
+                version: self.version.clone(),
+            },
+            segments,
+        }
+    }
+}
+
+fn capture_package_identity(
+    program: &AnalyzedProgram,
+) -> Result<SnapshotPackageIdentity, Vec<Diagnostic>> {
+    let mut ids = program.nodes.keys();
+    let first = ids
+        .next()
+        .ok_or_else(|| pkg_issue("unsupported_package_shape", "missing package identity"))?;
+    if ids.any(|id| id.package != first.package) {
+        return Err(pkg_issue(
+            "conflicting_provider_handle",
+            "local modules have different package identities",
+        ));
+    }
+    Ok(SnapshotPackageIdentity {
+        name: first.package.name.clone(),
+        version: first.package.version.clone(),
+    })
+}
+
 /// Canonical snapshot encoding selected for save/reload parity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

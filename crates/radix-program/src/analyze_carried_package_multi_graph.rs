@@ -27,6 +27,7 @@ fn verify_closure(
     unit: &AnalyzedModule,
     parent_path: &Path,
     spec: &PackageSpec,
+    package_identity: &SnapshotPackageIdentity,
     known: &mut BTreeMap<PathBuf, String>,
     identities: &mut BTreeMap<ModuleId, PathBuf>,
 ) -> Result<(), Vec<Diagnostic>> {
@@ -66,7 +67,7 @@ fn verify_closure(
             continue;
         }
         let segments = crate::modules::module_segments_for_virtual_file(&spec.source_root, &path);
-        let id = ModuleId::for_spec(spec, segments);
+        let id = package_identity.module_id(segments);
         if identities
             .insert(id, path.clone())
             .is_some_and(|previous| previous != path)
@@ -83,7 +84,7 @@ fn verify_closure(
         let child = AnalyzedModule::from_carried_provider(&guard, unit.display_tokens.clone());
         drop(guard);
         known.insert(path.clone(), digest);
-        verify_closure(&child, &path, spec, known, identities)?;
+        verify_closure(&child, &path, spec, package_identity, known, identities)?;
     }
     Ok(())
 }
@@ -93,6 +94,7 @@ pub(super) fn expand_verified_providers(
     provider_info: &BTreeMap<String, NodeInfo>,
     local_info: &BTreeMap<String, NodeInfo>,
     package_name: Option<&String>,
+    package_identity: &SnapshotPackageIdentity,
     carried_links: &mut BTreeMap<PathBuf, BTreeMap<String, PathBuf>>,
 ) -> Result<(), Vec<Diagnostic>> {
     let mut known = BTreeMap::new();
@@ -123,6 +125,7 @@ pub(super) fn expand_verified_providers(
             &node.analysis,
             path,
             &graph.spec,
+            package_identity,
             &mut known,
             &mut identities,
         )?;

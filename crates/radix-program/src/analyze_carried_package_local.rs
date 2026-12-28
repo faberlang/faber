@@ -8,6 +8,8 @@ pub struct LocalPackageSnapshot {
     pub version: u8,
     /// Captured package name, if any.
     pub package_name: Option<String>,
+    /// Original analyzed package identity.
+    pub package_identity: SnapshotPackageIdentity,
     /// Package-relative source root; empty means the package root.
     pub source_root: String,
     /// Package-relative entry file.
@@ -72,7 +74,7 @@ fn validate_local_shape(snapshot: &LocalPackageSnapshot) -> Result<(), Vec<Diagn
             "resolution evidence digest mismatch",
         ));
     }
-    if snapshot.version != 2
+    if snapshot.version != 3
         || snapshot.local_modules.is_empty()
         || (!snapshot.manifest_backed
             && (!snapshot.explicit_file_input || snapshot.local_modules.len() != 1))
@@ -106,6 +108,15 @@ fn validate_local_shape(snapshot: &LocalPackageSnapshot) -> Result<(), Vec<Diagn
                     "manifest package name mismatch",
                 ));
             }
+            if snapshot.package_identity.name != parsed.package.name
+                || snapshot.package_identity.version.as_deref()
+                    != Some(parsed.package.version.as_str())
+            {
+                return Err(pkg_issue(
+                    "stale_provider_handle",
+                    "manifest package identity mismatch",
+                ));
+            }
             let manifest_root = if parsed.paths.source == "." {
                 ""
             } else {
@@ -130,7 +141,7 @@ fn validate_local_shape(snapshot: &LocalPackageSnapshot) -> Result<(), Vec<Diagn
                 }
             }
         }
-        (None, false) => {}
+        (None, false) if !snapshot.package_identity.name.is_empty() => {}
         _ => {
             return Err(pkg_issue(
                 "stale_provider_handle",
@@ -242,7 +253,8 @@ pub fn capture_local_package_snapshot_with_manifest_identity(
         ));
     }
     let mut result = LocalPackageSnapshot {
-        version: 2,
+        version: 3,
+        package_identity: capture_package_identity(program)?,
         package_name,
         source_root: rel_posix_path(&spec.package_root, &spec.source_root)?,
         entry_path: rel_posix_path(&spec.package_root, &spec.entry)?,
@@ -568,7 +580,9 @@ pub fn reconstruct_local_package_with_manifest_identity(
         }
         let reader = load_reader_image(&snapshot.reader_images, &ev.reader_digest, &ev.rel_path)?;
         let path = normalize_path(&root.join(&ev.rel_path));
-        let id = ModuleId::for_spec(&spec, ev.module_segments.clone());
+        let id = snapshot
+            .package_identity
+            .module_id(ev.module_segments.clone());
         let surface = collect_export_surface(&unit.hir, &unit.interner);
         let exports: Vec<_> = surface.keys().cloned().collect();
         if exports != ev.export_names {
