@@ -77,6 +77,8 @@ pub mod cpu_engine;
 
 pub mod amd;
 pub mod element;
+#[cfg(feature = "device-runtime")]
+pub mod handoff_trace;
 pub mod image;
 #[cfg(all(feature = "device", feature = "device-runtime"))]
 pub mod kir_attention;
