@@ -854,6 +854,7 @@ on the CPU device",
     let extents = image.extents;
     let empty_reductions = image.empty_reductions;
     let result_layouts = image.result_layouts;
+    let virtual_point_results = image.virtual_point_results;
     let genus_layouts = image.genus_layouts;
     let resource_sources = image.resource_sources;
     let semantics = image.semantics;
@@ -1053,6 +1054,9 @@ on the CPU device",
         .borrow_mut()
         .set_empty_reductions(empty_reductions);
     dispatcher.borrow_mut().set_result_layouts(result_layouts);
+    dispatcher
+        .borrow_mut()
+        .set_virtual_point_results(virtual_point_results);
     dispatcher.borrow_mut().set_return_shapes(return_shapes);
     dispatcher.borrow_mut().set_write_maps(write_maps);
     dispatcher

@@ -234,10 +234,20 @@ pub(super) fn grouped_key_tensor_reads_are_proven(
     let Some(source_ty) = source.ty.map(|ty| types.peel_access_marker(ty).1) else {
         return false;
     };
-    let Type::Tensor(_, source_shape) = types.get(source_ty) else {
-        return false;
+    let source_axes = match types.get(source_ty) {
+        Type::Tensor(_, source_shape) => shape_axes(types, *source_shape),
+        Type::Space(space_def) => {
+            let Some(domain) = types.space_domain(*space_def) else {
+                return false;
+            };
+            domain
+                .axes
+                .iter()
+                .map(|axis| types.get_index(axis.extent).clone())
+                .collect()
+        }
+        _ => return false,
     };
-    let source_axes = shape_axes(types, *source_shape);
     let mut reads = Reads { types, coordinates, source_axes: &source_axes, safe: true };
     reads.visit_expr(group);
     reads.safe

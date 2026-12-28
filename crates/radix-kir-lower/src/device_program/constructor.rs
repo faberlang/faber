@@ -4899,7 +4899,10 @@ fn lane_grid_plan(
                 (!domain.has_fallback
                     && matches!(
                         filum.op,
-                        radix_mir::MirReduceOp::Min | radix_mir::MirReduceOp::Max
+                        radix_mir::MirReduceOp::Min
+                            | radix_mir::MirReduceOp::Max
+                            | radix_mir::MirReduceOp::ArgMin
+                            | radix_mir::MirReduceOp::ArgMax
                     ))
                 .then(|| "virtual_result_presence".to_owned())
             }),

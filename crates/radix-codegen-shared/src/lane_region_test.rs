@@ -366,6 +366,38 @@ fn grouped_sum_count_max_and_min_are_selected_in_local_and_return_positions() {
         .expect("non-count return scan")
         .is_none()
     );
+
+    for op in [HirReductionOp::ArgMax, HirReductionOp::ArgMin] {
+        let span = Span::new(1, 3);
+        let bound = reduction(52, op, true, span);
+        let bound_block = block(
+            vec![statement(53, HirStatementKind::Return(Some(bound)), span)],
+            None,
+        );
+        let selected = select_lane_region(&bound_block)
+            .expect("bound grouped arg scan")
+            .expect("bound grouped arg region");
+        assert_eq!(selected.expression.id, HirId(52));
+        assert_eq!(selected.kind, LaneRegionKind::Reduction);
+        assert!(selected.filum_authored);
+
+        let mut unbound_arg = reduction(54, op, true, span);
+        if let HirExpressionKind::Reduction { filum, .. } = &mut unbound_arg.kind {
+            *filum = None;
+        }
+        assert!(
+            select_lane_region(&block(
+                vec![statement(
+                    55,
+                    HirStatementKind::Return(Some(unbound_arg)),
+                    span
+                )],
+                None,
+            ))
+            .expect("unbound grouped arg scan")
+            .is_none()
+        );
+    }
 }
 
 #[test]

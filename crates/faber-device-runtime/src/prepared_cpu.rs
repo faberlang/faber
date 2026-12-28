@@ -51,6 +51,7 @@ pub struct PreparedCpuDeviceImage {
     extents: BTreeMap<String, Vec<ExtentArg>>,
     empty_reductions: BTreeMap<String, EmptyReduction>,
     result_layouts: BTreeMap<String, radix_mir::MirKernelResultLayout>,
+    virtual_point_results: BTreeMap<String, crate::device::VirtualPointResult>,
     return_shapes: BTreeMap<MirFunctionId, FunctionReturnShape>,
     write_maps: BTreeMap<MirFunctionId, Vec<radix_mir::abi::LaneWriteMap>>,
     group_full_writes: BTreeMap<MirFunctionId, std::collections::BTreeSet<u32>>,
@@ -127,6 +128,9 @@ impl PreparedCpuDeviceImage {
         dispatcher
             .borrow_mut()
             .set_result_layouts(self.result_layouts.clone());
+        dispatcher
+            .borrow_mut()
+            .set_virtual_point_results(self.virtual_point_results.clone());
         dispatcher
             .borrow_mut()
             .set_return_shapes(self.return_shapes.clone());
@@ -442,6 +446,7 @@ pub fn prepare_cpu_device_image(
         extents: image.extents,
         empty_reductions: image.empty_reductions,
         result_layouts: image.result_layouts,
+        virtual_point_results: image.virtual_point_results,
         return_shapes: image.return_shapes,
         write_maps: image.write_maps,
         group_full_writes: image.group_full_writes,

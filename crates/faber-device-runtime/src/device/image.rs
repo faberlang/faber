@@ -139,6 +139,8 @@ pub struct DeviceImage {
     /// The dispatcher assembles a tuple result's cells from this without a
     /// second layout source.
     pub result_layouts: BTreeMap<String, MirKernelResultLayout>,
+    /// Checked concrete point mappings for virtual whole-space arg results.
+    pub virtual_point_results: BTreeMap<String, super::VirtualPointResult>,
     /// Per entry, genus (struct) parameter byte layouts in ascending binding order. Missing
     /// entries mean no reflected genus parameters; these bindings are outside the data-buffer row.
     pub genus_layouts: BTreeMap<String, Vec<GenusArg>>,
@@ -1061,6 +1063,7 @@ pub fn device_image_for_lowered_in(
                 extents: BTreeMap::new(),
                 empty_reductions: BTreeMap::new(),
                 result_layouts: BTreeMap::new(),
+                virtual_point_results: BTreeMap::new(),
                 genus_layouts: BTreeMap::new(),
                 resource_sources: BTreeMap::new(),
                 fault_sites: BTreeMap::new(),
@@ -1230,10 +1233,20 @@ pub fn device_image_for_lowered_in(
             // `Value` and reject the dispatched tuple. Look through the nullable inner type.
             let inner = match types.get(return_ty) {
                 Type::Tuple(elements) => Some((elements.len(), false)),
+                Type::Point(space) => types
+                    .resolve_space_ref_domain_readonly(space)
+                    .ok()
+                    .flatten()
+                    .map(|domain| (domain.axes.len(), false)),
                 _ => types
                     .nullable_inner(return_ty)
                     .and_then(|inner| match types.get(inner) {
                         Type::Tuple(elements) => Some((elements.len(), true)),
+                        Type::Point(space) => types
+                            .resolve_space_ref_domain_readonly(space)
+                            .ok()
+                            .flatten()
+                            .map(|domain| (domain.axes.len(), true)),
                         _ => None,
                     }),
             };
@@ -1248,6 +1261,7 @@ pub fn device_image_for_lowered_in(
     let validation = lowered.validated.validation();
     let mut empty_reductions: BTreeMap<String, EmptyReduction> = BTreeMap::new();
     let mut result_layouts: BTreeMap<String, MirKernelResultLayout> = BTreeMap::new();
+    let mut virtual_point_results = BTreeMap::new();
     // Record which whole-grid reductions reduce to the plain empty-source
     // store, so the dispatcher can honor an empty source for them.
     for (function, unit) in &kernels {
@@ -1285,6 +1299,35 @@ pub fn device_image_for_lowered_in(
             .iter()
             .find(|item| item.id == *function)
         {
+            if let Some((reduce, _)) = radix_mir::abi::grid_reduce_node(item)
+                && let Some(virtual_domain) = &reduce.virtual_domain
+                && matches!(
+                    reduce.op,
+                    radix_mir::MirReduceOp::ArgMax | radix_mir::MirReduceOp::ArgMin
+                )
+            {
+                let payload = types
+                    .nullable_inner(item.return_ty.semantic_id())
+                    .unwrap_or(item.return_ty.semantic_id());
+                if let Type::Point(space) = types.get(payload) {
+                    let domain = types
+                        .resolve_space_ref_domain_readonly(space)
+                        .map_err(|error| image_failure(format!("virtual point domain: {error:?}")))?
+                        .ok_or_else(|| {
+                            image_failure("virtual point domain is unavailable".to_owned())
+                        })?;
+                    let mapping =
+                        super::VirtualPointResult::new(&domain, types).map_err(|error| {
+                            image_failure(format!("virtual point result: {error:?}"))
+                        })?;
+                    if !mapping.matches_extents(&virtual_domain.extents) {
+                        return Err(image_failure(
+                            "virtual point result domain differs from reduction extents".to_owned(),
+                        ));
+                    }
+                    virtual_point_results.insert(unit.entry.clone(), mapping);
+                }
+            }
             match MirKernelResultLayout::for_grid_reduce(item, validation) {
                 Ok(Some(layout)) => {
                     result_layouts.insert(unit.entry.clone(), layout);
@@ -1342,6 +1385,7 @@ pub fn device_image_for_lowered_in(
             extents,
             empty_reductions,
             result_layouts,
+            virtual_point_results,
             genus_layouts,
             resource_sources,
             fault_sites,

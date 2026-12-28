@@ -222,7 +222,10 @@ impl FunctionBuilder<'_> {
     ) -> Option<MirOperand> {
         let ReductionExpr { op, source, coordinates, binding, filter, body, identity, conversion, expr, .. } =
             reduction;
-        if (!selected_grid && !self.is_lane_region(expr)) || reduction.group.is_some() || !reduction.lockstep.is_empty()
+        if (!selected_grid && !self.is_lane_region(expr))
+            || (reduction.group.is_some()
+                && !matches!(op, radix_hir::HirReductionOp::ArgMax | radix_hir::HirReductionOp::ArgMin))
+            || !reduction.lockstep.is_empty()
         {
             self.errors
                 .push(MirError::not_yet(expr.span, "virtual grid reduction form"));
@@ -271,6 +274,12 @@ impl FunctionBuilder<'_> {
                 .push(MirError::not_yet(expr.span, "virtual grid reduction operator"));
             return None;
         };
+        let (group, group_args) = if let Some(group) = reduction.group {
+            let (group, args) = self.lower_filum_group_keys(group, source, coordinates, result, expr.span)?;
+            (Some(group), args)
+        } else {
+            (None, Vec::new())
+        };
         self.lower_filum_term_function(FilumTermFunction {
             virtual_domain: Some(&descriptor),
             virtual_filter: filter,
@@ -283,8 +292,8 @@ impl FunctionBuilder<'_> {
             body: body?,
             element_ty: self.types.primitive(Primitive::Int),
             args: fallback.into_iter().collect(),
-            group: None,
-            group_args: Vec::new(),
+            group,
+            group_args,
             result_mir_ty: MirType::semantic(payload),
             expr,
         })
