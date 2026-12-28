@@ -180,3 +180,44 @@ fn registered_emitter_precedes_disk_but_not_development_links() {
         dev
     );
 }
+
+#[test]
+fn registered_runtime_assets_reach_build_directory() {
+    use faber_emitter_api::{EmitterError, EmitterPayload, EmitterRequest, InProcessEmitter};
+    struct Fixture;
+    impl InProcessEmitter for Fixture {
+        fn target(&self) -> &'static str {
+            "runtime-assets-fixture"
+        }
+        fn capabilities_json(&self) -> Result<String, EmitterError> {
+            unreachable!()
+        }
+        fn execute(&self, _: EmitterRequest<'_>) -> Result<EmitterPayload, EmitterError> {
+            unreachable!()
+        }
+        fn runtime_assets(&self) -> &'static [(&'static str, &'static str)] {
+            &[
+                ("browser.mjs", "browser"),
+                ("core.mjs", "core"),
+                ("host.mjs", "host"),
+                ("tensor.mjs", "tensor"),
+                ("vector.mjs", "vector"),
+            ]
+        }
+    }
+    faber_emitter_api::register(&Fixture);
+    let dir = TempDir::new("runtime-assets-output");
+    super::super::write_runtime_assets("runtime-assets-fixture", dir.path(), false).unwrap();
+    for (name, contents) in Fixture.runtime_assets() {
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join(name)).unwrap(),
+            *contents
+        );
+    }
+    std::fs::write(dir.path().join("browser.mjs"), "glue").unwrap();
+    super::super::write_runtime_assets("runtime-assets-fixture", dir.path(), true).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("browser.mjs")).unwrap(),
+        "glue"
+    );
+}

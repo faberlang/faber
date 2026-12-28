@@ -2011,3 +2011,30 @@ pub fn plugin_exit_failure_status(code: Option<i32>) -> i32 {
 pub fn child_failure_status(status: std::process::ExitStatus) -> i32 {
     plugin_exit_failure_status(status.code())
 }
+
+/// Write registered in-process runtime modules beside a build artifact.
+/// `browser.mjs` is reserved when browser glue is generated separately.
+pub fn write_runtime_assets(target: &str, dir: &Path, browser_glue: bool) -> std::io::Result<()> {
+    let Some(emitter) = faber_emitter_api::get(target) else {
+        return Ok(());
+    };
+    for &(name, contents) in emitter.runtime_assets() {
+        if browser_glue && name == "browser.mjs" {
+            continue;
+        }
+        let path = Path::new(name);
+        if path.components().count() != 1
+            || !matches!(
+                path.components().next(),
+                Some(std::path::Component::Normal(_))
+            )
+        {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "invalid runtime asset name",
+            ));
+        }
+        std::fs::write(dir.join(path), contents)?;
+    }
+    Ok(())
+}
