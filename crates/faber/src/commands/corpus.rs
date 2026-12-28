@@ -57,6 +57,7 @@ mod fixture;
 mod go_target_diagnostics_test;
 mod isolation;
 mod manifest;
+mod metal_scheduler;
 #[cfg(test)]
 #[path = "corpus/reference_discovery_test.rs"]
 mod reference_discovery_test;
