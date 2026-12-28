@@ -585,6 +585,186 @@ fn unmutated_projected_alias_clones_across_whole_root_mut_call() {
 }
 
 #[test]
+fn earlier_mutable_field_alias_prevents_projected_clone() {
+    let ids = Ids::new();
+    let mut interner = Interner::new();
+    let mut types = TypeTable::new();
+    let int_ty = types.primitive(Primitive::Int);
+    let void_ty = types.primitive(Primitive::Void);
+
+    let bind_struct_def = ids.def();
+    let bind_struct_ty = types.intern(Type::Struct(bind_struct_def));
+    let bindings_list_ty = types.intern(Type::Array(bind_struct_ty));
+    let writer_def = ids.def();
+    let writer_ty = types.intern(Type::Struct(writer_def));
+
+    let s_binding = interner.intern("Binding");
+    let s_value = interner.intern("value");
+    let s_writer = interner.intern("Writer");
+    let s_bindings = interner.intern("bindings");
+    let s_out = interner.intern("out");
+    let s_lower = interner.intern("lower");
+    let s_bind_stmt = interner.intern("bind_stmt");
+    let s_self = interner.intern("ego");
+    let s_v = interner.intern("v");
+    let s_idx = interner.intern("idx");
+    let s_bind = interner.intern("bind");
+
+    let lower_v = ids.def();
+    let lower = simple_method(
+        &ids,
+        s_lower,
+        vec![param(lower_v, s_v, int_ty, HirParamMode::Owned)],
+        void_ty,
+        vec![assign_stmt(
+            &ids,
+            void_ty,
+            field_expr(&ids, path_expr(&ids, writer_def, writer_ty), s_out, int_ty),
+            path_expr(&ids, lower_v, int_ty),
+        )],
+        None,
+    );
+
+    let self_def = ids.def();
+    let idx_def = ids.def();
+    let bind_def = ids.def();
+    let view_def = ids.def();
+    let s_view = interner.intern("view");
+    let mut view = local_stmt(
+        &ids,
+        view_def,
+        s_view,
+        bindings_list_ty,
+        field_expr(
+            &ids,
+            path_expr(&ids, self_def, writer_ty),
+            s_bindings,
+            bindings_list_ty,
+        ),
+    );
+    if let HirStatementKind::Local(local) = &mut view.kind {
+        local.mutable = true;
+    }
+    let init = index_expr(
+        &ids,
+        field_expr(
+            &ids,
+            path_expr(&ids, self_def, writer_ty),
+            s_bindings,
+            bindings_list_ty,
+        ),
+        path_expr(&ids, idx_def, int_ty),
+        bind_struct_ty,
+    );
+    let call_lower = HirStatement {
+        id: ids.hir(),
+        kind: HirStatementKind::Expr(expr(
+            &ids,
+            void_ty,
+            HirExpressionKind::MethodCall(
+                Box::new(path_expr(&ids, self_def, writer_ty)),
+                s_lower,
+                Vec::new(),
+                vec![HirCallArg {
+                    name: None,
+                    spread: false,
+                    marker: None,
+                    expr: field_expr(
+                        &ids,
+                        path_expr(&ids, bind_def, bind_struct_ty),
+                        s_value,
+                        int_ty,
+                    ),
+                    span: span(),
+                }],
+                None,
+            ),
+        )),
+        span: span(),
+    };
+    let bind_stmt = simple_method(
+        &ids,
+        s_bind_stmt,
+        vec![
+            param(self_def, s_self, writer_ty, HirParamMode::Mut),
+            param(idx_def, s_idx, int_ty, HirParamMode::Owned),
+        ],
+        void_ty,
+        vec![
+            view,
+            local_stmt(&ids, bind_def, s_bind, bind_struct_ty, init),
+            assign_stmt(
+                &ids,
+                void_ty,
+                field_expr(
+                    &ids,
+                    index_expr(
+                        &ids,
+                        path_expr(&ids, view_def, bindings_list_ty),
+                        path_expr(&ids, idx_def, int_ty),
+                        bind_struct_ty,
+                    ),
+                    s_value,
+                    int_ty,
+                ),
+                expr(
+                    &ids,
+                    int_ty,
+                    HirExpressionKind::Literal(HirLiteral::Int(99)),
+                ),
+            ),
+            call_lower,
+            assign_stmt(
+                &ids,
+                void_ty,
+                field_expr(&ids, path_expr(&ids, self_def, writer_ty), s_out, int_ty),
+                field_expr(
+                    &ids,
+                    path_expr(&ids, bind_def, bind_struct_ty),
+                    s_value,
+                    int_ty,
+                ),
+            ),
+        ],
+        None,
+    );
+
+    let hir = module_with(vec![
+        struct_item(
+            &ids,
+            bind_struct_def,
+            s_binding,
+            vec![field_decl(&ids, s_value, int_ty, true)],
+            vec![],
+        ),
+        struct_item(
+            &ids,
+            writer_def,
+            s_writer,
+            vec![
+                field_decl(&ids, s_bindings, bindings_list_ty, true),
+                field_decl(&ids, s_out, int_ty, true),
+            ],
+            vec![lower, bind_stmt],
+        ),
+    ]);
+
+    let codegen = RustCodegen::new_with_types(&hir, &interner, &types);
+    let err = codegen
+        .generate(&hir, &types, &interner)
+        .expect_err("mutation through earlier field alias must prevent cloning");
+    assert!(
+        err.args.iter().any(|arg| arg.name == "issue"
+            && arg.value == "rust_projected_alias_conflict_unsupported_not_yet"),
+        "unexpected diagnostic: {err:?}"
+    );
+    assert!(
+        codegen.unsupported_alias_conflict(bind_def),
+        "projected bind must not be cloned"
+    );
+}
+
+#[test]
 fn projected_alias_conflict_ends_before_projected_mutation() {
     let ids = Ids::new();
     let mut interner = Interner::new();
