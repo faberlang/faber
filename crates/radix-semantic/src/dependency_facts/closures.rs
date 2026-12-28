@@ -1,7 +1,7 @@
 //! Closure capture scanning, nested-callable traversal, and conversion-route helpers.
 //!
-//! Extracted from `collector.rs` and `callables.rs` so every file in
-//! `dependency_facts/` stays within the 500-LOC Green tier.
+//! Extracted from `collector.rs` and `callables.rs` to keep closure capture,
+//! nested-callable traversal, and conversion-route logic cohesive.
 
 use super::callables::{CallableIndex, MethodLookupCtx, ResolvedMethodOutcome};
 use super::collector::DirectBodyVisitor;
@@ -287,6 +287,8 @@ impl DirectBodyVisitor<'_, '_, '_, '_> {
     pub(super) fn visit_closure_expr(
         &mut self,
         params: &[HirParam],
+        ret_ty: Option<TypeId>,
+        err_ty: Option<TypeId>,
         body: &HirExpression,
         escapes: bool,
     ) -> DependencyOwner {
@@ -301,6 +303,14 @@ impl DirectBodyVisitor<'_, '_, '_, '_> {
 
         let captured_bindings =
             collect_closure_captures(params, body, &self.declared, self.env.ctx.resolver);
+        for cap_def in &captured_bindings {
+            if let Some(captured_closure) = self.known_closures.get(&cap_def.0)
+                && let Some(row) = self.state.nested_rows.get_mut(captured_closure)
+                && let Some(meta) = &mut row.nested_callable
+            {
+                meta.escapes_immediate_call = true;
+            }
+        }
         let mut child_declared = self.declared.clone();
         for param in params {
             child_declared.insert(param.def_id.0);
@@ -331,6 +341,9 @@ impl DirectBodyVisitor<'_, '_, '_, '_> {
                     });
                 }
             }
+            for ty in [ret_ty, err_ty].into_iter().flatten() {
+                child_visitor.record_type(ty, TypeDemandRole::TypeSignature);
+            }
             // Closures execute when invoked, not inside the creator's failure handler.
             child_visitor.visit_expr(body);
         }
@@ -348,8 +361,9 @@ impl DirectBodyVisitor<'_, '_, '_, '_> {
         err_conv: Option<DefId>,
     ) {
         match &callee.kind {
-            HirExpressionKind::Closure(params, _, _, body) => {
-                let nested_owner = self.visit_closure_expr(params, body, false);
+            HirExpressionKind::Closure(params, ret_ty, err_ty, body) => {
+                self.record_expr_head_types(callee);
+                let nested_owner = self.visit_closure_expr(params, *ret_ty, *err_ty, body, false);
                 let target = self.env.callables.nested_callable_target(&nested_owner);
                 self.record(target, DependencyEdgeKind::ClosureInvoke);
             }

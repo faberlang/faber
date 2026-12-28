@@ -481,4 +481,91 @@ fn recovered_conversion_route_source_contains_route_but_not_opener() {
         assert!(call_prov.outside_handled_region);
         assert!(!call_prov.inside_handled_region);
     }
+
+    // ConversionAssign with recovery mirrors Conversion: route is inside handled region,
+    // opener and recovery remain outside.
+    let assign_caller = DefId(4);
+    let target_local = DefId(5);
+    let r_fs = interner.intern("faber:fs/lege");
+    let assign_expr = HirExpression {
+        id: HirId(20),
+        kind: HirExpressionKind::ConversionAssign {
+            target: Box::new(HirExpression {
+                id: HirId(21),
+                kind: HirExpressionKind::Path(target_local),
+                span: span(),
+                ty: Some(ty_val),
+            }),
+            source: Box::new(HirExpression {
+                id: HirId(22),
+                kind: HirExpressionKind::Route {
+                    route: r_fs,
+                    opener: Some(Box::new(expr(
+                        23,
+                        HirExpressionKind::Call(
+                            Box::new(expr(24, HirExpressionKind::Path(opener_fn))),
+                            vec![],
+                            vec![],
+                            None,
+                        ),
+                    ))),
+                },
+                span: span(),
+                ty: Some(ty_val),
+            }),
+            recovery: Some(Box::new(expr(
+                25,
+                HirExpressionKind::Call(
+                    Box::new(expr(26, HirExpressionKind::Path(fallback_fn))),
+                    vec![],
+                    vec![],
+                    None,
+                ),
+            ))),
+            params: vec![],
+        },
+        span: span(),
+        ty: Some(ty_val),
+    };
+    let assign_table = analyze_hir(
+        vec![
+            fn_item(
+                4,
+                assign_caller.0,
+                interner.intern("assign_caller"),
+                HirBlock::simple(vec![expr_stmt(27, assign_expr)], None, span()),
+            ),
+            fn_item(
+                2,
+                opener_fn.0,
+                interner.intern("opener_fn"),
+                HirBlock::simple(vec![], None, span()),
+            ),
+            fn_item(
+                3,
+                fallback_fn.0,
+                interner.intern("fallback_fn"),
+                HirBlock::simple(vec![], None, span()),
+            ),
+        ],
+        &interner,
+    );
+    let assign_row = assign_table
+        .get(&DependencyOwner::Function(assign_caller))
+        .expect("assign row");
+    assert!(assign_row.is_complete());
+    let (_, fs_prov) = assign_row
+        .iter_routes()
+        .find(|(ev, _)| ev.route.canonical == "faber:fs/lege")
+        .expect("fs route");
+    assert!(fs_prov.inside_handled_region);
+    assert!(!fs_prov.outside_handled_region);
+    for target_def in [opener_fn, fallback_fn] {
+        let (_, call_prov) = assign_row
+            .edges_of_kind(DependencyEdgeKind::DirectCall)
+            .find(|(e, _)| e.target.local_def == Some(target_def))
+            .expect("assign call edge");
+        assert!(call_prov.outside_handled_region);
+        assert!(!call_prov.inside_handled_region);
+    }
 }

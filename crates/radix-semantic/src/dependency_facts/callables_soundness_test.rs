@@ -9,13 +9,15 @@ use crate::qualified_identity::QualifiedIdentityTable;
 use crate::{ConversionPair, Primitive, Resolver, Type, TypeId, TypeTable};
 use radix_hir::{
     DefId, HirBlock, HirConversionRoute, HirConversionTarget, HirExpression, HirExpressionKind,
-    HirFunction, HirId, HirImport, HirImportItem, HirItem, HirItemKind, HirLiteral, HirMethod,
-    HirModule, HirParam, HirParamMode, HirReceiver, HirSpaceDecl, HirSpaceMethod, HirStatement,
-    HirStatementKind, HirStruct, LibraryIdentity, LibraryItem, LibraryItemKind, LibraryProvider,
-    LibraryRegistry,
+    HirFunction, HirId, HirImport, HirImportItem, HirItem, HirItemKind, HirLiteral, HirLocal,
+    HirLocalSize, HirMethod, HirModule, HirParam, HirParamMode, HirReceiver, HirSpaceDecl,
+    HirSpaceMethod, HirStatement, HirStatementKind, HirStruct, LibraryIdentity, LibraryItem,
+    LibraryItemKind, LibraryProvider, LibraryRegistry,
 };
 use radix_lexer::{Interner, Span, Symbol};
 use radix_syntax::{CallablePosture, MemberVisibility, Visibility};
+use radix_types::space::SpaceMemberOrigin;
+use radix_types::{SpaceDomainSpec, SpaceMethodSpec, SpacePredicateExpr, SpaceRef};
 use std::collections::BTreeMap;
 
 fn span() -> Span {
@@ -780,4 +782,296 @@ fn space_methods_reset_type_projector_and_stay_off_space_declaration() {
             f.target.local_def == Some(shared_struct) && f.role == TypeDemandRole::RuntimeLayout
         }));
     }
+}
+
+#[test]
+fn short_circuit_closures_preserve_signature_and_expr_types_and_capture_escape() {
+    let mut interner = Interner::new();
+    let mut types = TypeTable::new();
+    let (p1_d, r1_d, e1_d, f1_d) = (DefId(101), DefId(102), DefId(103), DefId(104));
+    let (p2_d, r2_d, e2_d, f2_d) = (DefId(111), DefId(112), DefId(113), DefId(114));
+    let p1_ty = types.intern(Type::Struct(p1_d));
+    let r1_ty = types.intern(Type::Struct(r1_d));
+    let e1_ty = types.intern(Type::Struct(e1_d));
+    let f1_ty = types.intern(Type::Struct(f1_d));
+    let p2_ty = types.intern(Type::Struct(p2_d));
+    let r2_ty = types.intern(Type::Struct(r2_d));
+    let e2_ty = types.intern(Type::Struct(e2_d));
+    let f2_ty = types.intern(Type::Struct(f2_d));
+
+    let fn_def = DefId(1);
+    let local_f = DefId(20);
+    let x_sym = interner.intern("x");
+    let y_sym = interner.intern("y");
+
+    let make_param = |def_id: DefId, name: Symbol, ty: TypeId| HirParam {
+        def_id,
+        name,
+        ty,
+        mode: HirParamMode::Owned,
+        optional: false,
+        sponte: false,
+        default: None,
+        span: span(),
+    };
+
+    // (1) Immutable local closure binding `let f = (x: P1) -> R1 ? E1 { 1 }`.
+    let local_closure_stmt = HirStatement {
+        id: HirId(10),
+        kind: HirStatementKind::Local(HirLocal {
+            def_id: local_f,
+            name: interner.intern("f"),
+            ty: None,
+            init: Some(expr(
+                11,
+                HirExpressionKind::Closure(
+                    vec![make_param(DefId(21), x_sym, p1_ty)],
+                    Some(r1_ty),
+                    Some(e1_ty),
+                    Box::new(expr(
+                        12,
+                        HirExpressionKind::Literal(HirLiteral::Int(1)),
+                        None,
+                    )),
+                ),
+                Some(f1_ty),
+            )),
+            mutable: false,
+            is_await: false,
+            runtime_provided: false,
+            await_store: None,
+            size: HirLocalSize::None,
+        }),
+        span: span(),
+    };
+
+    // (2) Inner closure capturing `f` must flip `f.nested_callable.escapes_immediate_call`.
+    let capturing_closure_stmt = stmt(
+        20,
+        expr(
+            21,
+            HirExpressionKind::Closure(
+                vec![],
+                None,
+                None,
+                Box::new(expr(22, HirExpressionKind::Path(local_f), None)),
+            ),
+            None,
+        ),
+    );
+
+    // (3) Immediately-invoked closure `((y: P2) -> R2 ? E2 { 2 })()`.
+    let iife_stmt = stmt(
+        30,
+        expr(
+            31,
+            HirExpressionKind::Call(
+                Box::new(expr(
+                    32,
+                    HirExpressionKind::Closure(
+                        vec![make_param(DefId(22), y_sym, p2_ty)],
+                        Some(r2_ty),
+                        Some(e2_ty),
+                        Box::new(expr(
+                            33,
+                            HirExpressionKind::Literal(HirLiteral::Int(2)),
+                            None,
+                        )),
+                    ),
+                    Some(f2_ty),
+                )),
+                vec![],
+                vec![],
+                None,
+            ),
+            None,
+        ),
+    );
+
+    let hir = HirModule {
+        items: vec![fn_item(
+            1,
+            fn_def.0,
+            interner.intern("host"),
+            vec![],
+            Some(block(vec![
+                local_closure_stmt,
+                capturing_closure_stmt,
+                iife_stmt,
+            ])),
+        )],
+        entry: None,
+        entry_annotations: vec![],
+        entry_args_name: None,
+        entry_is_async: false,
+    };
+
+    let table = run(
+        &hir,
+        &types,
+        &Resolver::new(),
+        &LibraryRegistry::default(),
+        &interner,
+    );
+    let host_owner = DependencyOwner::Function(fn_def);
+    let host_row = table.get(&host_owner).expect("host row");
+
+    // Parent keeps both closure expression types (RuntimeLayout) and signatures (TypeSignature).
+    for expected in [f1_d, f2_d] {
+        assert!(
+            host_row.type_demands.iter().any(|f| {
+                f.target.local_def == Some(expected) && f.role == TypeDemandRole::RuntimeLayout
+            }),
+            "missing closure expr.ty {expected:?} on parent"
+        );
+    }
+    for expected in [p1_d, r1_d, e1_d, p2_d, r2_d, e2_d] {
+        assert!(
+            host_row.type_demands.iter().any(|f| {
+                f.target.local_def == Some(expected) && f.role == TypeDemandRole::TypeSignature
+            }),
+            "missing closure signature type {expected:?} on parent"
+        );
+    }
+
+    // Closure 0 (`f`) keeps its full signature and was marked escaping by closure 1's capture.
+    let cl0 = table
+        .get(&DependencyOwner::NestedCallable {
+            parent: Box::new(host_owner.clone()),
+            ordinal: 0,
+        })
+        .expect("closure 0");
+    assert!(
+        cl0.nested_callable
+            .as_ref()
+            .expect("cl0 meta")
+            .escapes_immediate_call,
+        "capturing a known local closure in an inner closure must mark it escaping"
+    );
+    for expected in [p1_d, r1_d, e1_d] {
+        assert!(cl0.type_demands.iter().any(|f| {
+            f.target.local_def == Some(expected) && f.role == TypeDemandRole::TypeSignature
+        }));
+    }
+
+    // Closure 2 (IIFE) keeps its full signature and remains non-escaping.
+    let cl2 = table
+        .get(&DependencyOwner::NestedCallable {
+            parent: Box::new(host_owner),
+            ordinal: 2,
+        })
+        .expect("closure 2");
+    assert!(
+        !cl2.nested_callable
+            .as_ref()
+            .expect("cl2 meta")
+            .escapes_immediate_call
+    );
+    for expected in [p2_d, r2_d, e2_d] {
+        assert!(cl2.type_demands.iter().any(|f| {
+            f.target.local_def == Some(expected) && f.role == TypeDemandRole::TypeSignature
+        }));
+    }
+}
+
+#[test]
+fn imported_point_space_method_preserves_imported_provenance() {
+    let mut interner = Interner::new();
+    let mut types = TypeTable::new();
+    let int_ty = types.intern(Type::Primitive(Primitive::Int));
+    let space_def = DefId(70);
+    let method_def = DefId(71);
+    let area_sym = interner.intern("area");
+    let caller_def = DefId(1);
+
+    types.register_space_domain(
+        space_def,
+        SpaceDomainSpec {
+            space_def_id: space_def,
+            type_param_names: vec![],
+            axes: vec![],
+            methods: vec![SpaceMethodSpec {
+                def_id: method_def,
+                origin: Some(SpaceMemberOrigin {
+                    provider: "builtin:norma".to_owned(),
+                    package: None,
+                    module_path: vec!["geo".to_owned()],
+                    space: "Grid".to_owned(),
+                    member: "area".to_owned(),
+                }),
+                name: area_sym,
+                order: 0,
+                return_ty: int_ty,
+                axis_deps: vec![],
+                size_bindings: vec![],
+            }],
+            predicate: SpacePredicateExpr::bool(true),
+        },
+    );
+    let pt_ty = types.intern(Type::Point(SpaceRef::Named(space_def)));
+
+    let call_stmt = stmt(
+        10,
+        expr(
+            11,
+            HirExpressionKind::MethodCall(
+                Box::new(expr(
+                    12,
+                    HirExpressionKind::Literal(HirLiteral::Int(0)),
+                    Some(pt_ty),
+                )),
+                area_sym,
+                vec![],
+                vec![],
+                None,
+            ),
+            Some(int_ty),
+        ),
+    );
+    let hir = HirModule {
+        items: vec![fn_item(
+            1,
+            caller_def.0,
+            interner.intern("caller"),
+            vec![],
+            Some(block(vec![call_stmt])),
+        )],
+        entry: None,
+        entry_annotations: vec![],
+        entry_args_name: None,
+        entry_is_async: false,
+    };
+
+    let table = run(
+        &hir,
+        &types,
+        &Resolver::new(),
+        &LibraryRegistry::default(),
+        &interner,
+    );
+    let row = table
+        .get(&DependencyOwner::Function(caller_def))
+        .expect("caller row");
+    assert!(row.is_complete());
+
+    let expected_module = DependencyModuleKey::Library {
+        provider: "builtin:norma".to_owned(),
+        package: None,
+        module_path: vec!["geo".to_owned()],
+    };
+    assert!(
+        row.edges_of_kind(DependencyEdgeKind::DirectCall)
+            .any(|(e, _)| {
+                e.target.module == expected_module
+                    && e.target.local_def == Some(method_def)
+                    && e.target.member_name.as_deref() == Some("area")
+                    && e.target.decl_kind.as_deref() == Some("space_method")
+            })
+    );
+    assert!(
+        row.edges_of_kind(DependencyEdgeKind::ImportedMemberUse)
+            .any(|(e, _)| {
+                e.target.module == expected_module && e.target.local_def == Some(method_def)
+            })
+    );
 }

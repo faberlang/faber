@@ -53,6 +53,7 @@ struct ImportedMethodEntry {
 /// Deterministic callable index built once before walking owner bodies.
 pub(super) struct CallableIndex {
     unit_module: DependencyModuleKey,
+    sinking_method_sym: Option<Symbol>,
     local_functions: BTreeSet<u32>,
     local_struct_methods: BTreeMap<(u32, u32), DefId>,
     local_space_methods: BTreeMap<(u32, u32), DefId>,
@@ -69,8 +70,14 @@ impl CallableIndex {
         resolver: &Resolver,
         interner: &Interner,
     ) -> Self {
+        let sinking_method_sym = interner
+            .strings()
+            .iter()
+            .position(|s| s == SINKING_METHOD)
+            .map(|idx| Symbol(crate::ordinal_u32(idx)));
         let mut index = Self {
             unit_module,
+            sinking_method_sym,
             local_functions: BTreeSet::new(),
             local_struct_methods: BTreeMap::new(),
             local_space_methods: BTreeMap::new(),
@@ -204,13 +211,7 @@ impl CallableIndex {
             Some(Type::Struct(def)) => Some(*def),
             _ => None,
         };
-        let Some(method_sym) = ctx
-            .interner
-            .strings()
-            .iter()
-            .position(|s| s == SINKING_METHOD)
-            .map(|idx| Symbol(idx as u32))
-        else {
+        let Some(method_sym) = self.sinking_method_sym else {
             return sink_open(sink_type, "sinking method absent from interner", vec![]);
         };
         let mut visited = BTreeSet::new();
@@ -282,9 +283,41 @@ impl CallableIndex {
                 .and_then(|domain| domain.method(method))
                 .map_or_else(
                     || unresolved(format!("point space has no method '{method_name}'")),
-                    |spec| ResolvedMethodOutcome::Method {
-                        target: self.local_method_target(spec.def_id, method_name, "space_method"),
-                        imported: false,
+                    |spec| {
+                        if let Some(origin) = &spec.origin {
+                            let module = DependencyModuleKey::Library {
+                                provider: origin.provider.clone(),
+                                package: origin.package.clone(),
+                                module_path: origin.module_path.clone(),
+                            };
+                            let portable_key = format!(
+                                "{}::{}::{}",
+                                module.display_key(),
+                                origin.space,
+                                origin.member
+                            );
+                            let target = DependencyTarget {
+                                module,
+                                local_def: Some(spec.def_id),
+                                portable_key: Some(portable_key),
+                                decl_kind: Some("space_method".to_owned()),
+                                member_name: Some(origin.member.clone()),
+                                namespace_binding: None,
+                            };
+                            ResolvedMethodOutcome::Method {
+                                target,
+                                imported: true,
+                            }
+                        } else {
+                            ResolvedMethodOutcome::Method {
+                                target: self.local_method_target(
+                                    spec.def_id,
+                                    method_name,
+                                    "space_method",
+                                ),
+                                imported: false,
+                            }
+                        }
                     },
                 ),
             Type::Interface(iface_def) => {

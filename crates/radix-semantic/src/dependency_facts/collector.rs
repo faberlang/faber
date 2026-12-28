@@ -390,22 +390,26 @@ impl<'env, 'input, 'state, 'row> DirectBodyVisitor<'env, 'input, 'state, 'row> {
             .resolve_namespace_member_target(*def_id, &ns_info, member);
         Some((*def_id, target))
     }
+    pub(super) fn record_expr_head_types(&mut self, expr: &HirExpression) {
+        let role = self.active_type_role();
+        let preds = record_expr_types(
+            &self.env.ctx,
+            &mut self.state.type_cache,
+            &mut self.state.projector,
+            self.row,
+            expr,
+            role,
+            self.in_handled_region,
+        );
+        for pred in preds {
+            self.visit_expr(pred);
+        }
+    }
+
     fn visit_recovered_conversion_source(&mut self, source: &HirExpression) {
         if let HirExpressionKind::Route { route, opener } = &source.kind {
             self.with_handled(true, |v| {
-                let role = v.active_type_role();
-                let preds = record_expr_types(
-                    &v.env.ctx,
-                    &mut v.state.type_cache,
-                    &mut v.state.projector,
-                    v.row,
-                    source,
-                    role,
-                    v.in_handled_region,
-                );
-                for pred in preds {
-                    v.visit_expr(pred);
-                }
+                v.record_expr_head_types(source);
                 record_route_expr(
                     v.row,
                     source.id,
@@ -447,9 +451,10 @@ impl HirVisitor for DirectBodyVisitor<'_, '_, '_, '_> {
         }
         if let Some(init) = &local.init {
             if !local.mutable
-                && let HirExpressionKind::Closure(params, _, _, body) = &init.kind
+                && let HirExpressionKind::Closure(params, ret_ty, err_ty, body) = &init.kind
             {
-                let nested_owner = self.visit_closure_expr(params, body, false);
+                self.record_expr_head_types(init);
+                let nested_owner = self.visit_closure_expr(params, *ret_ty, *err_ty, body, false);
                 self.known_closures.insert(local.def_id.0, nested_owner);
                 return;
             }
@@ -465,19 +470,7 @@ impl HirVisitor for DirectBodyVisitor<'_, '_, '_, '_> {
     }
 
     fn visit_expr(&mut self, expr: &HirExpression) {
-        let role = self.active_type_role();
-        let preds = record_expr_types(
-            &self.env.ctx,
-            &mut self.state.type_cache,
-            &mut self.state.projector,
-            self.row,
-            expr,
-            role,
-            self.in_handled_region,
-        );
-        for pred in preds {
-            self.visit_expr(pred);
-        }
+        self.record_expr_head_types(expr);
         match &expr.kind {
             HirExpressionKind::Path(def_id) => self.record_def_ref(*def_id),
             HirExpressionKind::Field(base, member) => {
@@ -612,7 +605,11 @@ impl HirVisitor for DirectBodyVisitor<'_, '_, '_, '_> {
                 params,
             } => {
                 self.visit_expr(target);
-                self.visit_expr(source);
+                if recovery.is_some() {
+                    self.visit_recovered_conversion_source(source);
+                } else {
+                    self.visit_expr(source);
+                }
                 self.record_conversion_assign_route(
                     expr,
                     target,
@@ -624,8 +621,8 @@ impl HirVisitor for DirectBodyVisitor<'_, '_, '_, '_> {
                     self.visit_expr(recovery);
                 }
             }
-            HirExpressionKind::Closure(params, _, _, body) => {
-                self.visit_closure_expr(params, body, true);
+            HirExpressionKind::Closure(params, ret_ty, err_ty, body) => {
+                self.visit_closure_expr(params, *ret_ty, *err_ty, body, true);
             }
             HirExpressionKind::Route { route, opener } => {
                 record_route_expr(
