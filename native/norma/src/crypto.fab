@@ -848,6 +848,7 @@ fn ed25519_public_key(list<b8> seed) → list<b8> ⇥ string {
     scalar[0] ← scalar[0] - scalar[0] % 8
     scalar[15] ← scalar[15] % 16384 + 16384
     let EdPoint point ← point_double_mul(scalar, ed_base(), fe_zero(), ed_identity())
+
     # z^(p-2) = (z^(2^252-3))^8 * z^3.
     let list<signed> inv ← fe_mul(fe_sqn(fe_pow2523(point.z), 3), fe_mul(fe_sq(point.z), point.z))
     let list<signed> x ← fe_canonical(fe_mul(point.x, inv))
@@ -858,7 +859,9 @@ fn ed25519_public_key(list<b8> seed) → list<b8> ⇥ string {
         out.append((y[i] % 256 ↦ u8 ⊥ 0) ↦ b8)
         mut signed hi ← y[i] / 256
 
-        if i ≡ 15 then hi ← hi + (x[0] % 2) * 128
+        if i ≡ 15 {
+            hi ← hi + (x[0] % 2) * 128
+        }
 
         out.append((hi ↦ u8 ⊥ 0) ↦ b8)
     }
@@ -913,32 +916,9 @@ fn verify_ed25519(list<b8> public_key, list<b8> message, list<b8> signature) →
     return point_eq(lhs, r)
 }
 
-# Exercise field subtraction and canonicalization on the carry boundary.
-@ public
-fn field_subtraction_boundary_test() → bool {
-    let list<signed> a ← [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-    let list<signed> b ← [65534, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535]
-    let list<signed> result ← fe_sub(fe_mul(a, fe_one()), fe_mul(b, fe_one()))
-    let list<signed> expected ← [65481, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 32767]
-    let list<signed> canonical ← fe_canonical(result)
-
-    for exclusive 16 let i {
-        if result[i] ≺ 0 or result[i] ≽ 65536 or canonical[i] ≢ expected[i] {
-            return false
-        }
-    }
-
-    return true
-}
-
 +++ faber test
+# Private field carry-boundary assertions run in scripta/crypto-boundary-test.py.
 import from "./crypto" let crypto
-
-describe "Ed25519 field subtraction" {
-    test "top limb remains unsigned and subtraction stays congruent" {
-        assert crypto.field_subtraction_boundary_test()
-    }
-}
 
 describe "Ed25519 verification" {
     test "verifies RFC 8032 vectors and rejects tampered or non-canonical inputs" {
@@ -951,6 +931,12 @@ describe "Ed25519 verification" {
         let list<b8> msg2 ← |72|
         let list<b8> sig2 ← |92 a0 09 a9 f0 d4 ca b8 72 0e 82 0b 5f 64 25 40 a2 b2 7b 54 16 50 3f 8f b3 76 22 23 eb db 69 da 08 5a c1 e4 3e 15 99 6e 45 8f 36 13 d0 f1 1d 8c 38 7b 2e ae b4 30 2a ee b0 0d 29 16 12 bb 0c 00|
         assert crypto.verify_ed25519(pk2, msg2, sig2)
+
+        # A third RFC vector exercises field arithmetic through the public verifier.
+        let list<b8> pk3 ← |fc 51 cd 8e 62 18 a1 a3 8d a4 7e d0 02 30 f0 58 08 16 ed 13 ba 33 03 ac 5d eb 91 15 48 90 80 25|
+        let list<b8> msg3 ← |af 82|
+        let list<b8> sig3 ← |62 91 d6 57 de ec 24 02 48 27 e6 9c 3a be 01 a3 0c e5 48 a2 84 74 3a 44 5e 36 80 d7 db 5a c3 ac 18 ff 9b 53 8d 16 f2 90 ae 67 f7 60 98 4d c6 59 4a 7c 15 e9 71 6e d2 8d c0 27 be ce ea 1e c4 0a|
+        assert crypto.verify_ed25519(pk3, msg3, sig3)
 
         assert ¬ crypto.verify_ed25519(pk1, msg2, sig1)
         let list<b8> non_canon_pk ← |ed ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff 7f|

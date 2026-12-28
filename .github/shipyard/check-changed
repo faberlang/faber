@@ -163,6 +163,11 @@ fi
 if [ -z "${VIVI_HEAD:-}" ]; then
   printf '%s\n' "$files" | python3 .github/shipyard/check-static.py || exit 1
 fi
+# The private field regression needs the installed Faber CLI, not a public test helper.
+if printf '%s\n' "$files" | grep -Eq '^(native/norma/src/crypto\.fab|scripta/crypto-boundary-test\.py)$'; then
+  echo "check-changed: Ed25519 carry-boundary regression"
+  python3 scripta/crypto-boundary-test.py || exit 1
+fi
 if [ -n "$crates" ]; then
   echo "check-changed: cargo check --locked$pkgs $fargs --all-targets"
   cargo check --locked $pkgs $fargs --all-targets --quiet || { echo "check-changed: cargo check failed"; exit 1; }
