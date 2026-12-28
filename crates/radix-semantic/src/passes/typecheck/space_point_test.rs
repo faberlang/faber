@@ -203,6 +203,23 @@ fn space_reduction_rejects_bad_patterns_and_effects() {
 }
 
 #[test]
+fn grouped_space_arg_extrema_need_exactly_one_unkeyed_axis() {
+    let prefix =
+        "space Cube { axis signed x ∈ [1, 2] axis signed y ∈ [1, 2] axis signed z ∈ [1, 2] }\n";
+    let _ = analyze_ok_en(&format!(
+        "{prefix} fn valid() → tensor<signed ∪ none, [2, 2]> {{ return reduce via argmax from Cube at [i, j, k] per [i, j] let [x, y, z] ∴ x + y + z }}"
+    ));
+    let ambiguous = analyze_source_en(&format!(
+        "{prefix} fn invalid() → tensor<signed ∪ none, [2]> {{ return reduce via argmax from Cube at [i, j, k] per i let [x, y, z] ∴ x + y + z }}"
+    ));
+    expect_error_diag(&ambiguous, DiagnosticId::ReductionGroupOpUnsupported);
+    let no_free_axis = analyze_source_en(
+        "space Line { axis signed x ∈ [1, 2] } fn invalid() → tensor<signed ∪ none, [2]> { return reduce via argmin from Line at [i] per i let p ∴ p.x }",
+    );
+    expect_error_diag(&no_free_axis, DiagnosticId::ReductionGroupOpUnsupported);
+}
+
+#[test]
 fn space_domain_queries_do_not_make_class_names_value_receivers() {
     let prefix = r#"
 genus Tab {

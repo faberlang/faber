@@ -1300,7 +1300,7 @@ pub(super) fn check_reduction_expr(
         }
         if op == HirReductionOp::First
             || (matches!(op, HirReductionOp::ArgMax | HirReductionOp::ArgMin)
-                && (space_domain.is_some()
+                && ((space_domain.is_some() && grouped_arg_axis.is_none())
                     || checker.body.posture.is_device_function()
                     || (rank > 1 && grouped_arg_axis.is_none())))
         {

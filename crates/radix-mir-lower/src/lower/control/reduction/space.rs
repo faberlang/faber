@@ -204,13 +204,10 @@ impl FunctionBuilder<'_> {
         if !reduction.lockstep.is_empty()
             || reduction.filum.is_some()
             || self.is_device_lowering()
-            || (reduction.group.is_some() && matches!(op, Op::ArgMax | Op::ArgMin))
             || matches!(op, Op::Param(_))
         {
-            self.errors.push(MirError::not_yet(
-                expr.span,
-                "grouped arg-extremum, device, or custom space reduction",
-            ));
+            self.errors
+                .push(MirError::not_yet(expr.span, "device or custom space reduction"));
             return None;
         }
         let Type::Space(space) = self.normalized_type(source.ty?).clone() else {
@@ -256,6 +253,21 @@ impl FunctionBuilder<'_> {
         let term_ty = MirType::semantic(term_id);
         let boolean = MirType::semantic(self.types.primitive(Primitive::Bool));
         let integer = MirType::semantic(self.types.primitive(Primitive::Int));
+        let grouped_arg_axis = if reduction.group.is_some() && matches!(op, Op::ArgMax | Op::ArgMin) {
+            let axis = reduction
+                .group
+                .and_then(|group| super::grouped_arg_axis(group, coordinates));
+            if coordinates.len() != descriptor.rank() || axis.is_none() || descriptor.rank() < 2 {
+                self.errors.push(MirError::unsupported(
+                    expr.span,
+                    "grouped_arg_extremum_requires_one_reduced_axis",
+                ));
+                return None;
+            }
+            axis
+        } else {
+            None
+        };
         let group_dims = if reduction.group.is_some() {
             let Type::Tensor(_, shape) = self.normalized_type(expr.ty?) else {
                 return None;
@@ -275,6 +287,7 @@ impl FunctionBuilder<'_> {
         };
         let accumulator_ty = match op {
             Op::All | Op::Any => boolean,
+            Op::ArgMax | Op::ArgMin if grouped_arg_axis.is_some() => integer,
             Op::Max | Op::Min | Op::ArgMax | Op::ArgMin => term_ty,
             Op::Sum | Op::Product if reduction.group.is_some() => {
                 let Type::Tensor(element, _) = self.normalized_type(expr.ty?) else {
@@ -312,7 +325,7 @@ impl FunctionBuilder<'_> {
             accumulator_ty,
             boolean,
             integer,
-            grouped_arg: false,
+            grouped_arg: grouped_arg_axis.is_some(),
             rank: descriptor.rank(),
             span: expr.span,
         });
@@ -321,7 +334,7 @@ impl FunctionBuilder<'_> {
             None => None,
         };
         if descriptor.is_empty() || descriptor.is_constantly_false {
-            if matches!(op, Op::ArgMax | Op::ArgMin) {
+            if matches!(op, Op::ArgMax | Op::ArgMin) && reduction.group.is_none() {
                 return Some(identity.unwrap_or(MirOperand::Constant(MirConstant::Nil)));
             }
             if op == Op::First {
@@ -343,7 +356,13 @@ impl FunctionBuilder<'_> {
             });
         }
         let error_tensor = if reduction.group.is_some() {
-            Some(self.reduction_tensor(&buckets, result_ty, accumulator_ty, &group_dims, expr.span)?)
+            if grouped_arg_axis.is_some() && identity.is_none() {
+                // The bounds sentinel uses the result's optional cell type;
+                // a flat list of bare integers would fail before the walk.
+                Some(self.reduction_optional_buckets(&buckets, result_ty, accumulator_ty, &group_dims, expr.span)?)
+            } else {
+                Some(self.reduction_tensor(&buckets, result_ty, accumulator_ty, &group_dims, expr.span)?)
+            }
         } else {
             None
         };
@@ -566,7 +585,9 @@ impl FunctionBuilder<'_> {
                 term_ty,
                 accumulator_ty,
                 buckets: buckets.clone(),
-                coordinates: positions,
+                coordinates: grouped_arg_axis
+                    .and_then(|axis| positions.get(axis).copied())
+                    .map_or_else(|| positions.clone(), |position| vec![position]),
                 coordinate_ty: integer,
                 group: reduction.group.cloned(),
                 group_dims: group_dims.clone(),
@@ -597,7 +618,7 @@ impl FunctionBuilder<'_> {
         self.space_projection_caches = previous_caches;
         lowered?;
         self.switch_to(after);
-        if matches!(op, Op::ArgMax | Op::ArgMin) {
+        if matches!(op, Op::ArgMax | Op::ArgMin) && reduction.group.is_none() {
             return self.finish_space_arg_extremum(
                 &descriptor,
                 &buckets[0],
