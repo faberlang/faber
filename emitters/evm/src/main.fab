@@ -28,6 +28,7 @@ import from "./assemble"
 import from "./emitter" let evm_emitter
 
 import from "./mir"
+import from "./hir"
 
 import from "./protocol"
 
@@ -113,15 +114,15 @@ main {
         process.exit_process(65)
     }
 
-    let signed hir_schema ← mir.hir_schema_version(htree, htree.root)
+    let signed hir_schema ← hir.hir_schema_version(htree, htree.root)
 
-    if hir_schema ≢ mir.HIR_SCHEMA_VERSION {
-        protocol.write_refusal("refusal", "schema", "evm_hir_schema_unsupported", "hir", "expected HIR schema §, got §"(mir.HIR_SCHEMA_VERSION, hir_schema))
+    if hir_schema ≢ hir.HIR_SCHEMA_VERSION {
+        protocol.write_refusal("refusal", "schema", "evm_hir_schema_unsupported", "hir", "expected HIR schema §, got §"(hir.HIR_SCHEMA_VERSION, hir_schema))
         process.exit_process(65)
     }
 
-    let list<signed> type_nodes ← mir.extract_type_nodes(htree, htree.root)
-    let list<string> interner ← mir.extract_interner(htree, htree.root)
+    let list<signed> type_nodes ← hir.extract_type_nodes(htree, htree.root)
+    let list<string> interner ← hir.extract_interner(htree, htree.root)
 
     mut sexp.Tree mtree ← sexp.Tree { nodes ← [], kids ← [], root ← 0 }
 
