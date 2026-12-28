@@ -592,26 +592,11 @@ impl FunctionBuilder<'_> {
             }
             let cache = self.space_projection_caches.get(&expr.id).copied();
             let cache_join = if let Some(cache) = cache {
-                let integer = MirType::semantic(self.types.primitive(Primitive::Int));
                 let boolean = MirType::semantic(self.types.primitive(Primitive::Bool));
-                let current_key = self.binary_temp(
-                    MirBinOp::Div,
-                    MirOperand::Place(MirPlace::local(cache.index)),
-                    MirOperand::Constant(MirConstant::Int(cache.stride)),
-                    integer,
-                    expr.span,
-                );
-                let same = self.binary_temp(
-                    MirBinOp::Eq,
-                    MirOperand::Place(MirPlace::local(cache.key)),
-                    current_key.clone(),
-                    boolean,
-                    expr.span,
-                );
                 let hit = self.binary_temp(
-                    MirBinOp::And,
-                    MirOperand::Place(MirPlace::local(cache.valid)),
-                    same,
+                    MirBinOp::Lt,
+                    MirOperand::Place(MirPlace::local(cache.index)),
+                    MirOperand::Place(MirPlace::local(cache.end)),
                     boolean,
                     expr.span,
                 );
@@ -625,7 +610,7 @@ impl FunctionBuilder<'_> {
                 self.switch_to(hit_block);
                 self.terminate_current(MirTerminatorKind::Goto(join_block), expr.span);
                 self.switch_to(miss_block);
-                Some((cache, current_key, join_block))
+                Some((cache, join_block))
             } else {
                 None
             };
@@ -664,18 +649,35 @@ impl FunctionBuilder<'_> {
                     self.bindings.remove(&def);
                 }
             }
-            if let Some((cache, key, join_block)) = cache_join {
+            if let Some((cache, join_block)) = cache_join {
                 let value = result?;
                 self.assign(MirPlace::local(cache.value), value, cache.value_ty, expr.span);
+                // WHY: row-major capacity is a multiple of stride and fits i64, so this
+                // exclusive group end cannot overflow. Compute it only after the method
+                // succeeds; the loop index grows monotonically across admitted members.
                 let integer = MirType::semantic(self.types.primitive(Primitive::Int));
-                let boolean = MirType::semantic(self.types.primitive(Primitive::Bool));
-                self.assign(MirPlace::local(cache.key), key, integer, expr.span);
-                self.assign(
-                    MirPlace::local(cache.valid),
-                    MirOperand::Constant(MirConstant::Bool(true)),
-                    boolean,
+                let remainder = self.binary_temp(
+                    MirBinOp::Mod,
+                    MirOperand::Place(MirPlace::local(cache.index)),
+                    MirOperand::Constant(MirConstant::Int(cache.stride)),
+                    integer,
                     expr.span,
                 );
+                let remaining = self.binary_temp(
+                    MirBinOp::Sub,
+                    MirOperand::Constant(MirConstant::Int(cache.stride)),
+                    remainder,
+                    integer,
+                    expr.span,
+                );
+                let end = self.binary_temp(
+                    MirBinOp::Add,
+                    MirOperand::Place(MirPlace::local(cache.index)),
+                    remaining,
+                    integer,
+                    expr.span,
+                );
+                self.assign(MirPlace::local(cache.end), end, integer, expr.span);
                 self.terminate_current(MirTerminatorKind::Goto(join_block), expr.span);
                 self.switch_to(join_block);
                 return Some(MirOperand::Place(MirPlace::local(cache.value)));

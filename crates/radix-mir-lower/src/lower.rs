@@ -4288,8 +4288,7 @@ impl<'a> FunctionBuilder<'a> {
 struct SpaceProjectionCache {
     index: MirLocalId,
     stride: i64,
-    valid: MirLocalId,
-    key: MirLocalId,
+    end: MirLocalId,
     value: MirLocalId,
     value_ty: MirType,
 }

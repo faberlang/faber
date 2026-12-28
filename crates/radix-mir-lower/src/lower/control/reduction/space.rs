@@ -2,14 +2,81 @@
 
 use super::*;
 use crate::lower::space::SpaceLoweringDescriptor;
+use handroll::FxHashMap;
 
-/// Cache only expression-bodied, immutable point reductions whose method depends on a
-/// proper prefix of the row-major axes. Each cache is filled lazily at the callsite.
+fn integer_literal(mut expr: &HirExpression) -> Option<u64> {
+    loop {
+        match &expr.kind {
+            radix_hir::HirExpressionKind::Conversion { source, implicit: Some(_), .. } => expr = source,
+            radix_hir::HirExpressionKind::Widen { operand, .. } => expr = operand,
+            radix_hir::HirExpressionKind::Literal(radix_hir::HirLiteral::Int(value)) => return Some(*value),
+            radix_hir::HirExpressionKind::Literal(radix_hir::HirLiteral::IntText { value, .. }) => return Some(*value),
+            _ => return None,
+        }
+    }
+}
+
+/// Avoid cache lookup overhead for axis reads, add-only expressions and constant factors.
+fn has_reusable_work(body: &HirExpression) -> bool {
+    struct Work(bool);
+    impl HirVisitor for Work {
+        fn visit_expr(&mut self, expr: &HirExpression) {
+            if let radix_hir::HirExpressionKind::Binary(op, lhs, rhs) = &expr.kind {
+                self.0 |= match op {
+                    radix_hir::HirBinOp::Mul => integer_literal(lhs).is_none() && integer_literal(rhs).is_none(),
+                    radix_hir::HirBinOp::Div | radix_hir::HirBinOp::TrueDiv | radix_hir::HirBinOp::Mod => {
+                        integer_literal(rhs).is_none()
+                    }
+                    _ => false,
+                };
+            }
+            radix_hir::visit::walk_expr(self, expr);
+        }
+    }
+    let mut work = Work(false);
+    work.visit_expr(body);
+    work.0
+}
+
+/// Bound compile-time probing and require every nonempty masked group to repeat.
+fn has_repeated_prefix(descriptor: &SpaceLoweringDescriptor, stride: u128) -> bool {
+    if descriptor.is_unconstrained {
+        return stride > 1;
+    }
+    const MASK_PROBE_LIMIT: u128 = 4096;
+    if descriptor.capacity() > MASK_PROBE_LIMIT {
+        return false;
+    }
+    let mut previous = None;
+    let mut repeated = false;
+    for position in 0..descriptor.capacity() {
+        let Ok(point) = descriptor.decode_dense_position(radix_types::DensePosition(position)) else {
+            return false;
+        };
+        if point.is_member {
+            let key = position / stride;
+            if previous == Some(key) {
+                repeated = true;
+            } else {
+                if previous.is_some() && !repeated {
+                    return false;
+                }
+                previous = Some(key);
+                repeated = false;
+            }
+        }
+    }
+    previous.is_some() && repeated
+}
+
+/// Cache expression-bodied, immutable point reductions with reusable work and a provably
+/// repeated dependency-axis prefix. Each cache is filled lazily at the callsite.
 fn projection_candidates(
     body: &HirBlock,
     binding: DefId,
     descriptor: &SpaceLoweringDescriptor,
     types: &radix_types::TypeTable,
+    methods: &FxHashMap<DefId, &radix_hir::HirSpaceMethod>,
 ) -> Vec<(radix_hir::HirId, i64, TypeId)> {
     let [HirStatement { kind: HirStatementKind::Return(Some(term)), .. }] = body.statements.as_slice() else {
         return Vec::new();
@@ -18,16 +85,27 @@ fn projection_candidates(
         binding: DefId,
         descriptor: &'a SpaceLoweringDescriptor,
         types: &'a radix_types::TypeTable,
+        methods: &'a FxHashMap<DefId, &'a radix_hir::HirSpaceMethod>,
+        repeats: FxHashMap<u128, bool>,
         found: Vec<(radix_hir::HirId, i64, TypeId)>,
     }
     impl HirVisitor for Find<'_> {
         fn visit_expr(&mut self, expr: &HirExpression) {
-            if matches!(
-                expr.kind,
-                radix_hir::HirExpressionKind::Closure(..)
-                    | radix_hir::HirExpressionKind::Reduction { .. }
-                    | radix_hir::HirExpressionKind::CarriedReduction { .. }
-            ) {
+            // A call in a conditional arm need not execute for every admitted
+            // member. Only descend through expressions with eager operands.
+            use radix_hir::{HirBinOp, HirExpressionKind};
+            let eager = match &expr.kind {
+                HirExpressionKind::Binary(op, ..) => !matches!(op, HirBinOp::And | HirBinOp::Or | HirBinOp::Coalesce),
+                HirExpressionKind::Unary(..)
+                | HirExpressionKind::Conversion { .. }
+                | HirExpressionKind::Widen { .. }
+                | HirExpressionKind::Field(..)
+                | HirExpressionKind::MethodCall(..)
+                | HirExpressionKind::Path(..)
+                | HirExpressionKind::Literal(..) => true,
+                _ => false,
+            };
+            if !eager {
                 return;
             }
             if let radix_hir::HirExpressionKind::MethodCall(receiver, name, generics, args, _) = &expr.kind
@@ -35,6 +113,10 @@ fn projection_candidates(
                 && generics.is_empty()
                 && args.is_empty()
                 && let Some(spec) = self.descriptor.spec.method(*name)
+                && self
+                    .methods
+                    .get(&spec.def_id)
+                    .is_some_and(|method| has_reusable_work(&method.body))
                 && let Some(ty) = expr.ty
                 && matches!(
                     self.types.get(ty),
@@ -58,17 +140,24 @@ fn projection_candidates(
                     } else {
                         self.descriptor.dense_strides()[count - 1]
                     };
-                    if let Ok(stride) = i64::try_from(stride)
-                        && stride > 1
+                    if let Ok(stride_i64) = i64::try_from(stride)
+                        && stride_i64 > 1
                     {
-                        self.found.push((expr.id, stride, ty));
+                        let descriptor = self.descriptor;
+                        let repeats = *self
+                            .repeats
+                            .entry(stride)
+                            .or_insert_with(|| has_repeated_prefix(descriptor, stride));
+                        if repeats {
+                            self.found.push((expr.id, stride_i64, ty));
+                        }
                     }
                 }
             }
             radix_hir::visit::walk_expr(self, expr);
         }
     }
-    let mut visitor = Find { binding, descriptor, types, found: Vec::new() };
+    let mut visitor = Find { binding, descriptor, types, methods, repeats: FxHashMap::default(), found: Vec::new() };
     visitor.visit_expr(term);
     visitor.found
 }
@@ -229,9 +318,10 @@ impl FunctionBuilder<'_> {
                 .is_some_and(|(prelude, raw)| raw.is_none() && axis_pattern(prelude, binding.0, &descriptor.spec));
         let candidates = if matches!(&expr.kind, radix_hir::HirExpressionKind::Reduction { mutable: false, .. })
             && !matches!(op, Op::First | Op::ArgMax | Op::ArgMin)
+            && filter.is_none()
             && conversion.is_none_or(|(prelude, raw)| prelude.is_empty() && raw.is_none())
         {
-            projection_candidates(body, binding.0, &descriptor, self.types)
+            projection_candidates(body, binding.0, &descriptor, self.types, &self.context.frozen.space_methods)
         } else {
             Vec::new()
         };
@@ -252,8 +342,7 @@ impl FunctionBuilder<'_> {
                 expr.span,
             );
             for (site, stride, ty) in &candidates {
-                let valid = builder.projection_cache_local(boolean, MirConstant::Bool(false), expr.span);
-                let key = builder.projection_cache_local(integer, MirConstant::Int(0), expr.span);
+                let end = builder.projection_cache_local(integer, MirConstant::Int(0), expr.span);
                 let value_ty = MirType::semantic(*ty);
                 let zero = if matches!(builder.types.get(*ty), Type::Primitive(Primitive::Unsigned)) {
                     MirConstant::UInt(0)
@@ -263,7 +352,7 @@ impl FunctionBuilder<'_> {
                 let value = builder.projection_cache_local(value_ty, zero, expr.span);
                 builder.space_projection_caches.insert(
                     *site,
-                    crate::lower::SpaceProjectionCache { index, stride: *stride, valid, key, value, value_ty },
+                    crate::lower::SpaceProjectionCache { index, stride: *stride, end, value, value_ty },
                 );
             }
             let point = builder.next_local_id();

@@ -32,6 +32,12 @@ space Image {
     fn geometry() → size ∴ width * height
     fn varying() → size ∴ width * height + display
 }
+space ComplexImage {
+    axis u8 width ∈ [1, 2, 31, 63, 255]
+    axis u8 height ∈ [1, 2, 3]
+    axis u16 display ∈ [0, 1, 2, 3]
+    fn complex() → size ∴ width * height + 1000000 / (width + height)
+}
 space SafeProjection {
     axis u16 width ∈ [0, 1, 2]
     axis u16 display ∈ [0, 1, 2, 3]
@@ -81,6 +87,7 @@ fn demo() {
     assert float_high.x ≡ 2
     assert float_low.x ≡ 1
     assert (∀ from Image let p ∴ p.geometry() ≡ p.width * p.height)
+    assert (∀ from ComplexImage let p ∴ p.complex() ≡ p.width * p.height + 1000000 / (p.width + p.height))
     assert (∀ from Image let p ∴ p.varying() ≡ p.width * p.height + p.display)
     assert (∀ from SafeProjection let p ∴ p.quotient() ≻ 0)
     assert (∀ from FilteredProjection let p if p.width ≢ 0 ∴ p.quotient() ≻ 0)

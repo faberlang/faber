@@ -590,15 +590,23 @@ main { demo() }
     let baseline = source
         .replace("from Image let p", "from Image mut p")
         .replace("geometry_count ≡ 15", "geometry_count ≡ 60");
-    let optimized = lower_source_to_mir(source);
-    let unoptimized = lower_source_to_mir(&baseline);
-    let optimized_demo = find_mir_function(&optimized, "demo");
-    let unoptimized_demo = find_mir_function(&unoptimized, "demo");
-    assert_eq!(
-        optimized_demo.locals.len(),
-        unoptimized_demo.locals.len() + 3,
-        "one cache uses a validity flag, key and value"
-    );
+    let higher_cost = |text: &str| {
+        text.replace(
+            "axis u16 width ∈ [1, 2, 255, 512, 65535]",
+            "axis u8 width ∈ [1, 2, 31, 63, 255]",
+        )
+        .replace("axis u16 height ∈ [1, 2, 3]", "axis u8 height ∈ [1, 2, 3]")
+        .replace(
+            "fn geometry() → size ∴ width * height",
+            "fn geometry() → size ∴ width * height + 1000000 / (width + height)",
+        )
+        .replace(
+            "p.geometry() ≡ p.width * p.height",
+            "p.geometry() ≡ p.width * p.height + 1000000 / (p.width + p.height)",
+        )
+    };
+    let complex = higher_cost(source);
+    let complex_baseline = higher_cost(&baseline);
     let object_sizes = |unit: &crate::lower::LoweredMirUnit<'_>| {
         use object::{Object, ObjectSection};
         let artifact = radix_mir_clif::emit_object(&unit.validated, &unit.interner).unwrap();
@@ -610,46 +618,119 @@ main { demo() }
             .sum();
         (text, artifact.bytes.len())
     };
-    let optimized_size = object_sizes(&optimized);
-    let unoptimized_size = object_sizes(&unoptimized);
-    for (unit, text, expected_geometry) in [(&optimized, source, 15), (&unoptimized, baseline.as_str(), 60)] {
-        let demo = find_mir_function(unit, "demo");
-        let instrumented = instrument_projection_counts(unit, demo.id, text);
-        let stdout = crate::clif_jit_test::run_clif_jit_function(&instrumented, &unit.interner, demo.id);
-        assert!(stdout.is_empty());
-        eprintln!("measured projection evaluations: geometry={expected_geometry}, varying=60");
-    }
-    eprintln!(
-        "text/object bytes: optimized={optimized_size:?}, baseline={unoptimized_size:?}; cache: 1 bool + 1 signed + 1 unsigned local"
-    );
-    if std::env::var_os("FABER_BENCH_SPACE_REUSE").is_some() {
-        let clean = |text: &str| {
-            text.replace("assert geometry_count ≡ 15", "pass")
-                .replace("assert geometry_count ≡ 60", "pass")
-                .replace("assert varying_count ≡ 60", "pass")
-        };
-        let fast = lower_source_to_mir(&clean(source));
-        let slow = lower_source_to_mir(&clean(&baseline));
-        let measure = |unit: &crate::lower::LoweredMirUnit<'_>| {
+    let clean = |text: &str| {
+        text.replace("assert geometry_count ≡ 15", "pass")
+            .replace("assert geometry_count ≡ 60", "pass")
+            .replace("assert varying_count ≡ 60", "pass")
+            .replace(
+                "p.geometry() ≡ p.width * p.height + 1000000 / (p.width + p.height)",
+                "p.geometry() ≻ 0",
+            )
+            .replace("p.geometry() ≡ p.width * p.height", "p.geometry() ≻ 0")
+    };
+    for (label, optimized_source, baseline_source) in [
+        ("simple", source, baseline.as_str()),
+        ("higher-cost", complex.as_str(), complex_baseline.as_str()),
+    ] {
+        let optimized = lower_source_to_mir(optimized_source);
+        let unoptimized = lower_source_to_mir(baseline_source);
+        assert_eq!(
+            find_mir_function(&optimized, "demo").locals.len(),
+            find_mir_function(&unoptimized, "demo").locals.len() + 2,
+            "one cache uses an exclusive group end and value"
+        );
+        for (unit, text, expected_geometry) in [(&optimized, optimized_source, 15), (&unoptimized, baseline_source, 60)]
+        {
+            let demo = find_mir_function(unit, "demo");
+            let instrumented = instrument_projection_counts(unit, demo.id, text);
+            let stdout = crate::clif_jit_test::run_clif_jit_function(&instrumented, &unit.interner, demo.id);
+            assert!(stdout.is_empty());
+            eprintln!("{label} measured projection evaluations: geometry={expected_geometry}, varying=60");
+        }
+        eprintln!(
+            "{label} text/object bytes: optimized={:?}, baseline={:?}; cache: 1 signed + 1 unsigned local",
+            object_sizes(&optimized),
+            object_sizes(&unoptimized)
+        );
+        if std::env::var_os("FABER_BENCH_SPACE_REUSE").is_none() {
+            continue;
+        }
+        let fast = lower_source_to_mir(&clean(optimized_source));
+        let slow = lower_source_to_mir(&clean(baseline_source));
+        let compile = |unit: &crate::lower::LoweredMirUnit<'_>| {
             let demo = find_mir_function(unit, "demo");
             let symbols = crate::clif_jit_test::clif_jit_symbols();
-            let image =
-                radix_mir_clif::emit_jit_function(&unit.validated, &unit.interner, &symbols, None, demo.id).unwrap();
+            radix_mir_clif::emit_jit_function(&unit.validated, &unit.interner, &symbols, None, demo.id).unwrap()
+        };
+        let fast_image = compile(&fast);
+        let slow_image = compile(&slow);
+        let measure = |image: &radix_mir_clif::JitProgram, iterations: u32| {
             let mut host = crate::clif_jit_test::ClifJitHost::default();
             let entry = image.incipit();
             let start = std::time::Instant::now();
-            for _ in 0..100 {
+            for _ in 0..iterations {
                 // SAFETY: the JIT image and its live host remain owned for every invocation.
                 assert_eq!(unsafe { entry((&raw mut host).cast()) }, 0);
             }
-            start.elapsed().as_nanos() / 100
+            start.elapsed().as_nanos() / u128::from(iterations)
         };
+        let _ = measure(&fast_image, 10);
+        let _ = measure(&slow_image, 10);
+        let mut fast_samples = Vec::new();
+        let mut slow_samples = Vec::new();
+        for round in 0..12 {
+            if round % 2 == 0 {
+                fast_samples.push(measure(&fast_image, 100));
+                slow_samples.push(measure(&slow_image, 100));
+            } else {
+                slow_samples.push(measure(&slow_image, 100));
+                fast_samples.push(measure(&fast_image, 100));
+            }
+        }
+        fast_samples.sort_unstable();
+        slow_samples.sort_unstable();
         eprintln!(
-            "uncontrolled end-to-end ns/run (100 runs): optimized={}, baseline={}",
-            measure(&fast),
-            measure(&slow)
+            "{label} end-to-end ns/run, 12 interleaved 100-run samples: optimized median={}, range={}-{}; baseline median={}, range={}-{}",
+            fast_samples[6], fast_samples[0], fast_samples[11], slow_samples[6], slow_samples[0], slow_samples[11]
         );
     }
+}
+
+#[test]
+fn space_projection_skips_trivial_filtered_and_nonrepeating_cases() {
+    let source = r#"
+space Image {
+    axis u16 width ∈ [1, 2, 3]
+    axis u16 height ∈ [1, 2]
+    axis u16 display ∈ [0, 1, 2, 3]
+    fn axis() → size ∴ width
+    fn cheap() → size ∴ width + height
+    fn trivial_mul() → size ∴ width * 1
+    fn constant_factor() → size ∴ width * 3
+    fn constant_work() → size ∴ width + 2 * 3
+    fn geometry() → size ∴ width * height
+}
+space Unique = Image { with display ≡ 0 }
+space Mixed = Image { with width ≢ 1 or display ≡ 0 }
+fn demo() {
+    assert (∀ from Image let p ∴ p.axis() ≡ p.width)
+    assert (∀ from Image let p ∴ p.cheap() ≡ p.width + p.height)
+    assert (∀ from Image let p ∴ p.trivial_mul() ≡ p.width)
+    assert (∀ from Image let p ∴ p.constant_factor() ≡ p.width * 3)
+    assert (∀ from Image let p ∴ p.constant_work() ≡ p.width + 6)
+    assert (∀ from Unique let p ∴ p.geometry() ≡ p.width * p.height)
+    assert (∀ from Mixed let p ∴ p.geometry() ≡ p.width * p.height)
+    assert (∀ from Image let p if p.display ≡ 0 ∴ p.geometry() ≡ p.width * p.height)
+    assert (∀ from Image let p ∴ when p.display ≡ 0 then p.geometry() ≡ p.width * p.height else true)
+}
+"#;
+    let optimized = lower_source_to_mir(source);
+    let baseline = lower_source_to_mir(&source.replace("let p", "mut p"));
+    let demo = find_mir_function(&optimized, "demo");
+    let other = find_mir_function(&baseline, "demo");
+    assert_eq!(demo.locals.len(), other.locals.len(), "no candidate should allocate a cache");
+    assert_eq!(demo.blocks.len(), other.blocks.len(), "no candidate should add cache branches");
+    assert!(crate::clif_jit_test::run_clif_jit_function(&optimized.validated, &optimized.interner, demo.id).is_empty());
 }
 
 /// Count actual executions immediately before each inlined method multiplication.
