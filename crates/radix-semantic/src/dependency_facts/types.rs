@@ -358,8 +358,11 @@ pub enum IncompleteEvidenceReason {
     IndirectCall,
     /// Method call receiver or method target could not be resolved directly.
     UnresolvedMethodCall,
-    /// Dynamic or non-literal route expression.
+    /// Dynamic, invalid, or unclassified route target whose destination family is unknown.
     DynamicRoute,
+    /// Statically known route whose opener or operand shape could not be fully analyzed
+    /// (for example a non-array transport opener, spread/infer/error operand, or missing slot).
+    UnresolvedRouteOperand,
     /// Imported member reference lacked module/import identity metadata.
     UnresolvedImportMember,
     /// Expression or declaration form skipped or deferred to a later collector.
@@ -488,7 +491,7 @@ impl OwnerDependencyRow {
     }
 
     /// Whether this row is verified empty (`Complete` with zero edges, binding uses,
-    /// routes, type demands, open calls, or address-taken callable values).
+    /// routes, type demands, open calls, intrinsic calls, or address-taken callable values).
     #[must_use]
     pub fn is_verified_empty(&self) -> bool {
         self.is_complete()
@@ -497,6 +500,7 @@ impl OwnerDependencyRow {
             && self.routes.is_empty()
             && self.type_demands.is_empty()
             && self.open_callables.is_empty()
+            && self.intrinsic_calls.is_empty()
             && self.callable_values.is_empty()
     }
 

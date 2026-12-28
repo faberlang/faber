@@ -355,10 +355,6 @@ pub(super) fn record_declaration_item<'item>(
             for constraint in &space.constraints {
                 deferred.push((&constraint.predicate, None));
             }
-            for method in &space.methods {
-                projector.record_type(ctx, cache, row, method.ret_ty, sig, false);
-                deferred.push((&method.body, None));
-            }
         }
         HirItemKind::Function(_) | HirItemKind::Constant(_) | HirItemKind::Import(_) => {}
     }

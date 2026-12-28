@@ -14,16 +14,16 @@
 //!    `faber:mesh/call_async` (transport payload, not dynamic built-in selection).
 //!
 //! Ordinary string literals outside `HirExpressionKind::Route` never produce route
-//! evidence. Unsupported or unestablished `Route` targets and operand forms emit
-//! [`RouteEvidenceKind::Unresolved`] and mark [`IncompleteEvidenceReason::DynamicRoute`].
+//! evidence. Unknown or invalid `Route` targets emit [`RouteEvidenceKind::Unresolved`]
+//! and mark [`IncompleteEvidenceReason::DynamicRoute`]; statically known routes whose
+//! opener/operand shape is unanalyzable emit [`RouteEvidenceKind::Unresolved`] alongside
+//! the recognized route evidence and mark [`IncompleteEvidenceReason::UnresolvedRouteOperand`].
 
 use super::routes_classify::{
     classify_route_expr, legacy_leaf_family, normalize_builtin_route, transport_destination_slots,
 };
 use super::table::DependencyFactTable;
-use super::types::{
-    DependencyEdgeProvenance, DependencyOwner, IncompleteEvidenceReason, OwnerDependencyRow,
-};
+use super::types::{DependencyOwner, OwnerDependencyRow};
 use crate::Resolver;
 use crate::file_interface::RouteHandlerKind;
 use radix_hir::{
@@ -32,7 +32,7 @@ use radix_hir::{
 use radix_lexer::{Interner, Symbol};
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 /// Canonical and authored spelling of a route, plus optional built-in leaf family.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -295,108 +295,22 @@ impl RouteEvidence {
     }
 }
 
-/// Side collector for route evidence discovered inside nested closures.
-#[derive(Default)]
-pub(super) struct NestedRouteBuffer {
-    rows: BTreeMap<DependencyOwner, (BTreeMap<RouteEvidence, DependencyEdgeProvenance>, bool)>,
-}
-
-impl NestedRouteBuffer {
-    pub(super) fn record(
-        &mut self,
-        owner: DependencyOwner,
-        evidence: RouteEvidence,
-        in_handled_region: bool,
-        dynamic_route_incomplete: bool,
-    ) {
-        let entry = self.rows.entry(owner).or_default();
-        entry
-            .0
-            .entry(evidence)
-            .or_default()
-            .record(in_handled_region);
-        if dynamic_route_incomplete {
-            entry.1 = true;
-        }
-    }
-
-    pub(super) fn flush_into(self, table: &mut DependencyFactTable) {
-        for (owner, (routes, dynamic_incomplete)) in self.rows {
-            let row = table.entry_row(owner);
-            // Non-route edges inside closure bodies are currently attributed to `root_owner`.
-            row.mark_incomplete(IncompleteEvidenceReason::UnanalyzedNestedCallable);
-            merge_routes_into_row(row, routes, dynamic_incomplete);
-        }
-    }
-}
-
-/// Active route/closure attribution context shared while walking one owner body.
-pub(super) struct RouteWalkState<'input, 'routes> {
-    pub(super) root_owner: DependencyOwner,
-    pub(super) route_owner: DependencyOwner,
-    interner: &'input Interner,
-    presentation: Option<&'input HirPresentation>,
-    nested_routes: &'routes mut NestedRouteBuffer,
-}
-
-impl<'input, 'routes> RouteWalkState<'input, 'routes> {
-    pub(super) fn new(
-        owner: DependencyOwner,
-        interner: &'input Interner,
-        presentation: Option<&'input HirPresentation>,
-        nested_routes: &'routes mut NestedRouteBuffer,
-    ) -> Self {
-        Self {
-            root_owner: owner.clone(),
-            route_owner: owner,
-            interner,
-            presentation,
-            nested_routes,
-        }
-    }
-
-    pub(super) fn record_route(
-        &mut self,
-        row: &mut OwnerDependencyRow,
-        expr_id: HirId,
-        route: Symbol,
-        opener: Option<&HirExpression>,
-        in_handled_region: bool,
-    ) {
-        let classified =
-            classify_route_expr(expr_id, route, opener, self.interner, self.presentation);
-        if self.route_owner == self.root_owner {
-            for evidence in classified.evidence {
-                row.insert_route(evidence, in_handled_region);
-            }
-            if classified.dynamic_route_incomplete {
-                row.mark_incomplete(IncompleteEvidenceReason::DynamicRoute);
-            }
-        } else {
-            for evidence in classified.evidence {
-                self.nested_routes.record(
-                    self.route_owner.clone(),
-                    evidence,
-                    in_handled_region,
-                    classified.dynamic_route_incomplete,
-                );
-            }
-        }
-    }
-}
-
-fn merge_routes_into_row(
+/// Classify and record one `HirExpressionKind::Route` expression directly into `row`.
+pub(super) fn record_route_expr(
     row: &mut OwnerDependencyRow,
-    routes: BTreeMap<RouteEvidence, DependencyEdgeProvenance>,
-    dynamic_incomplete: bool,
+    expr_id: HirId,
+    route: Symbol,
+    opener: Option<&HirExpression>,
+    interner: &Interner,
+    presentation: Option<&HirPresentation>,
+    in_handled_region: bool,
 ) {
-    for (evidence, prov) in routes {
-        let slot = row.routes.entry(evidence).or_default();
-        slot.outside_handled_region |= prov.outside_handled_region;
-        slot.inside_handled_region |= prov.inside_handled_region;
+    let classified = classify_route_expr(expr_id, route, opener, interner, presentation);
+    for evidence in classified.evidence {
+        row.insert_route(evidence, in_handled_region);
     }
-    if dynamic_incomplete {
-        row.mark_incomplete(IncompleteEvidenceReason::DynamicRoute);
+    if let Some(reason) = classified.incomplete_reason {
+        row.mark_incomplete(reason);
     }
 }
 

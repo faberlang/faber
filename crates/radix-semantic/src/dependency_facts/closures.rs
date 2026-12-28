@@ -5,7 +5,6 @@
 
 use super::callables::{CallableIndex, MethodLookupCtx, ResolvedMethodOutcome};
 use super::collector::DirectBodyVisitor;
-use super::routes::{NestedRouteBuffer, RouteWalkState};
 use super::table::{IntrinsicCallFact, NestedCallableMetadata, OpenCallableKind, OpenCallableSet};
 use super::type_refs::{OwnerTypeProjector, TypeDemandRole};
 use super::types::{
@@ -27,12 +26,32 @@ pub(super) fn open_outcome(
     candidates: Vec<DependencyTarget>,
     ctx: MethodLookupCtx<'_>,
 ) -> ResolvedMethodOutcome {
-    ResolvedMethodOutcome::Open(OpenCallableSet {
-        kind,
-        reason: reason.into(),
-        candidates,
-        inside_handled_region: ctx.in_handled_region,
-    })
+    ResolvedMethodOutcome::Open {
+        set: OpenCallableSet {
+            kind,
+            reason: reason.into(),
+            candidates,
+            inside_handled_region: ctx.in_handled_region,
+        },
+        cyclic: false,
+    }
+}
+
+pub(super) fn cyclic_open_outcome(
+    kind: OpenCallableKind,
+    reason: impl Into<String>,
+    candidates: Vec<DependencyTarget>,
+    ctx: MethodLookupCtx<'_>,
+) -> ResolvedMethodOutcome {
+    ResolvedMethodOutcome::Open {
+        set: OpenCallableSet {
+            kind,
+            reason: reason.into(),
+            candidates,
+            inside_handled_region: ctx.in_handled_region,
+        },
+        cyclic: true,
+    }
 }
 
 pub(super) enum TypePeelError {
@@ -172,10 +191,10 @@ pub(super) fn interner_text(interner: &Interner, sym: Symbol) -> String {
         .unwrap_or_else(|| format!("sym-{}", sym.0))
 }
 
-impl DirectBodyVisitor<'_, '_, '_, '_, '_, '_> {
+impl DirectBodyVisitor<'_, '_, '_, '_> {
     pub(super) fn record_def_ref(&mut self, def_id: DefId) {
         if let Some(nested_owner) = self.known_closures.get(&def_id.0).cloned()
-            && let Some(row) = self.nested_rows.get_mut(&nested_owner)
+            && let Some(row) = self.state.nested_rows.get_mut(&nested_owner)
             && let Some(meta) = &mut row.nested_callable
         {
             meta.escapes_immediate_call = true;
@@ -259,8 +278,8 @@ impl DirectBodyVisitor<'_, '_, '_, '_, '_, '_> {
             ResolvedMethodOutcome::Intrinsic(fact) => {
                 self.row.intrinsic_calls.insert(fact);
             }
-            ResolvedMethodOutcome::Open(open) => {
-                self.mark_open(IncompleteEvidenceReason::UnresolvedMethodCall, open);
+            ResolvedMethodOutcome::Open { set, .. } => {
+                self.mark_open(IncompleteEvidenceReason::UnresolvedMethodCall, set);
             }
         }
     }
@@ -293,36 +312,32 @@ impl DirectBodyVisitor<'_, '_, '_, '_, '_, '_> {
             captured_bindings,
             escapes_immediate_call: escapes,
         });
-        let mut child_projector = OwnerTypeProjector::new();
-        let mut child_nested_routes = NestedRouteBuffer::default();
-        let mut child_routes = RouteWalkState::new(
-            nested_owner.clone(),
-            self.env.interner,
-            self.env.presentation,
-            &mut child_nested_routes,
-        );
-        let mut child_visitor = DirectBodyVisitor::new(
-            self.env,
-            nested_owner.clone(),
-            self.type_cache,
-            &mut child_projector,
-            &mut child_row,
-            &mut child_routes,
-            self.nested_rows,
-            self.phase,
-            child_declared,
-        );
-        for param in params {
-            child_visitor.record_type(param.ty, TypeDemandRole::TypeSignature);
-            if let Some(default) = &param.default {
-                child_visitor.with_role_override(Some(TypeDemandRole::DefaultInit), |v| {
-                    v.visit_expr(default);
-                });
+        let saved_projector =
+            std::mem::replace(&mut self.state.projector, OwnerTypeProjector::new());
+        {
+            let mut child_visitor = DirectBodyVisitor::new(
+                self.env,
+                nested_owner.clone(),
+                self.state,
+                &mut child_row,
+                self.phase,
+                child_declared,
+            );
+            for param in params {
+                child_visitor.record_type(param.ty, TypeDemandRole::TypeSignature);
+                if let Some(default) = &param.default {
+                    child_visitor.with_role_override(Some(TypeDemandRole::DefaultInit), |v| {
+                        v.visit_expr(default);
+                    });
+                }
             }
+            // Closures execute when invoked, not inside the creator's failure handler.
+            child_visitor.visit_expr(body);
         }
-        // Closures execute when invoked, not inside the creator's failure handler.
-        child_visitor.visit_expr(body);
-        self.nested_rows.insert(nested_owner.clone(), child_row);
+        self.state.projector = saved_projector;
+        self.state
+            .nested_rows
+            .insert(nested_owner.clone(), child_row);
         nested_owner
     }
 

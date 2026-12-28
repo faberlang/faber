@@ -5,7 +5,8 @@
 //! `ResolvedUseIndex`, or `callable_discipline`.
 
 use super::closures::{
-    interner_text, lookup_intrinsic_method, nested_owner_key, open_outcome, peel_receiver_type,
+    cyclic_open_outcome, interner_text, lookup_intrinsic_method, nested_owner_key, open_outcome,
+    peel_receiver_type,
 };
 use super::table::{IntrinsicCallFact, OpenCallableKind, OpenCallableSet};
 use super::types::{DependencyModuleKey, DependencyOwner, DependencyTarget};
@@ -35,7 +36,10 @@ pub(super) enum ResolvedMethodOutcome {
     },
     ClosedCandidates(Vec<(DependencyTarget, bool)>),
     Intrinsic(IntrinsicCallFact),
-    Open(OpenCallableSet),
+    Open {
+        set: OpenCallableSet,
+        cyclic: bool,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -211,8 +215,8 @@ impl CallableIndex {
         };
         let mut visited = BTreeSet::new();
         match self.resolve_type_method(raw_ty, method_sym, SINKING_METHOD, ctx, &mut visited) {
-            ResolvedMethodOutcome::Open(open) => {
-                sink_open(sink_type, &open.reason, open.candidates)
+            ResolvedMethodOutcome::Open { set, .. } => {
+                sink_open(sink_type, &set.reason, set.candidates)
             }
             other => other,
         }
@@ -237,7 +241,15 @@ impl CallableIndex {
             Err(err) => return unresolved(err.reason("receiver").to_owned()),
         };
         if !visited.insert(payload_id.0) {
-            return unresolved("cyclic receiver type prevented method resolution".to_owned());
+            let kind = OpenCallableKind::UnresolvedReceiverMethod {
+                method_name: method_name.to_owned(),
+            };
+            return cyclic_open_outcome(
+                kind,
+                "cyclic receiver type prevented method resolution",
+                vec![],
+                ctx,
+            );
         }
         let Some(payload) = ctx.types.types().get(payload_id.0 as usize) else {
             visited.remove(&payload_id.0);
@@ -337,11 +349,9 @@ impl CallableIndex {
                     }
                 }
                 ResolvedMethodOutcome::Intrinsic(_) => saw_intrinsic = true,
-                ResolvedMethodOutcome::Open(set) => {
+                ResolvedMethodOutcome::Open { set, cyclic } => {
                     saw_open = true;
-                    if set.reason.contains("cyclic") {
-                        saw_cycle = true;
-                    }
+                    saw_cycle |= cyclic;
                     for cand in set.candidates {
                         resolved.entry(cand).or_insert(false);
                     }
@@ -364,7 +374,7 @@ impl CallableIndex {
                 method_name: method_name.to_owned(),
             };
             let reason = "cyclic receiver type prevented method resolution";
-            return open_outcome(kind, reason, resolved.into_keys().collect(), ctx);
+            return cyclic_open_outcome(kind, reason, resolved.into_keys().collect(), ctx);
         }
         let shape = if is_intersection {
             "intersection"

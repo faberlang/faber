@@ -10,8 +10,9 @@ use crate::{ConversionPair, Primitive, Resolver, Type, TypeId, TypeTable};
 use radix_hir::{
     DefId, HirBlock, HirConversionRoute, HirConversionTarget, HirExpression, HirExpressionKind,
     HirFunction, HirId, HirImport, HirImportItem, HirItem, HirItemKind, HirLiteral, HirMethod,
-    HirModule, HirParam, HirParamMode, HirReceiver, HirStatement, HirStatementKind, HirStruct,
-    LibraryIdentity, LibraryItem, LibraryItemKind, LibraryProvider, LibraryRegistry,
+    HirModule, HirParam, HirParamMode, HirReceiver, HirSpaceDecl, HirSpaceMethod, HirStatement,
+    HirStatementKind, HirStruct, LibraryIdentity, LibraryItem, LibraryItemKind, LibraryProvider,
+    LibraryRegistry,
 };
 use radix_lexer::{Interner, Span, Symbol};
 use radix_syntax::{CallablePosture, MemberVisibility, Visibility};
@@ -629,4 +630,154 @@ fn imported_conversion_route_marks_import_used_across_all_sites() {
         "live imported conversions must not be unused: {:?}",
         table.unused_imports()
     );
+}
+
+#[test]
+fn intrinsic_only_owner_is_not_verified_empty() {
+    let mut interner = Interner::new();
+    let mut types = TypeTable::new();
+    let int_ty = types.intern(Type::Primitive(Primitive::Int));
+    let list_ty = types.intern(Type::Array(int_ty));
+    let len_sym = interner.intern("longitudo");
+    let fn_def = DefId(1);
+
+    let call = stmt(
+        10,
+        expr(
+            11,
+            HirExpressionKind::MethodCall(
+                Box::new(expr(12, HirExpressionKind::Array(vec![]), Some(list_ty))),
+                len_sym,
+                vec![],
+                vec![],
+                None,
+            ),
+            Some(int_ty),
+        ),
+    );
+    let hir = HirModule {
+        items: vec![fn_item(
+            1,
+            fn_def.0,
+            interner.intern("intrinsic_only"),
+            vec![],
+            Some(block(vec![call])),
+        )],
+        entry: None,
+        entry_annotations: vec![],
+        entry_args_name: None,
+        entry_is_async: false,
+    };
+
+    let table = run(
+        &hir,
+        &types,
+        &Resolver::new(),
+        &LibraryRegistry::default(),
+        &interner,
+    );
+    let owner = DependencyOwner::Function(fn_def);
+    let row = table.get(&owner).expect("owner row");
+    assert!(row.is_complete());
+    assert!(row.edges.is_empty());
+    assert!(row.type_demands.is_empty());
+    assert_eq!(row.intrinsic_calls.len(), 1);
+    assert!(!row.is_verified_empty());
+    assert!(!table.is_verified_empty(&owner));
+}
+
+#[test]
+fn space_methods_reset_type_projector_and_stay_off_space_declaration() {
+    let mut interner = Interner::new();
+    let mut types = TypeTable::new();
+    let shared_struct = DefId(50);
+    let shared_ty = types.intern(Type::Struct(shared_struct));
+    let space_def = DefId(60);
+    let m1_def = DefId(61);
+    let m2_def = DefId(62);
+    let m1_sym = interner.intern("first_metric");
+    let m2_sym = interner.intern("second_metric");
+
+    let space_item = HirItem {
+        id: HirId(1),
+        def_id: space_def,
+        annotations: vec![],
+        kind: HirItemKind::Space(HirSpaceDecl {
+            name: interner.intern("Grid"),
+            type_params: vec![],
+            derived: None,
+            axes: vec![],
+            axis_lookup: Default::default(),
+            constraints: vec![],
+            methods: vec![
+                HirSpaceMethod {
+                    def_id: m1_def,
+                    name: m1_sym,
+                    annotations: vec![],
+                    ret_ty: shared_ty,
+                    body: expr(
+                        10,
+                        HirExpressionKind::Literal(HirLiteral::Int(1)),
+                        Some(shared_ty),
+                    ),
+                    axis_deps: vec![],
+                    span: span(),
+                },
+                HirSpaceMethod {
+                    def_id: m2_def,
+                    name: m2_sym,
+                    annotations: vec![],
+                    ret_ty: shared_ty,
+                    body: expr(
+                        11,
+                        HirExpressionKind::Literal(HirLiteral::Int(2)),
+                        Some(shared_ty),
+                    ),
+                    axis_deps: vec![],
+                    span: span(),
+                },
+            ],
+            method_lookup: [(m1_sym, m1_def), (m2_sym, m2_def)].into_iter().collect(),
+        }),
+        span: span(),
+    };
+    let hir = HirModule {
+        items: vec![space_item],
+        entry: None,
+        entry_annotations: vec![],
+        entry_args_name: None,
+        entry_is_async: false,
+    };
+
+    let table = run(
+        &hir,
+        &types,
+        &Resolver::new(),
+        &LibraryRegistry::default(),
+        &interner,
+    );
+
+    // Space declaration itself must not absorb method return or body type demands.
+    let decl_row = table
+        .get(&DependencyOwner::Declaration(space_def))
+        .expect("space decl row");
+    assert!(decl_row.is_verified_empty());
+
+    // Both space methods must independently record signature and runtime layout demands
+    // for the shared TypeId (proving projector reset between methods).
+    for m_def in [m1_def, m2_def] {
+        let row = table
+            .get(&DependencyOwner::Method {
+                owner_type: space_def,
+                method: m_def,
+            })
+            .expect("space method row");
+        assert!(row.is_complete());
+        assert!(row.type_demands.iter().any(|f| {
+            f.target.local_def == Some(shared_struct) && f.role == TypeDemandRole::TypeSignature
+        }));
+        assert!(row.type_demands.iter().any(|f| {
+            f.target.local_def == Some(shared_struct) && f.role == TypeDemandRole::RuntimeLayout
+        }));
+    }
 }

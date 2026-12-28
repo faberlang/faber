@@ -7,6 +7,7 @@ use super::routes::{
     RouteEvidence, RouteEvidenceKind, RouteIdentity, RouteOperandEvidence, RouteOperandRole,
     RouteOperandValue, StaticHandlerOp,
 };
+use super::types::IncompleteEvidenceReason;
 use crate::passes::routes::{ad_route_is_reserved, ad_route_shape_is_valid, route_is_scoped};
 use radix_hir::{
     HirArrayElement, HirExpression, HirExpressionKind, HirId, HirLiteral, HirPresentation,
@@ -16,7 +17,7 @@ use radix_lexer::{Interner, Symbol};
 /// Output of classifying one `HirExpressionKind::Route` node.
 pub(super) struct RouteClassification {
     pub(super) evidence: Vec<RouteEvidence>,
-    pub(super) dynamic_route_incomplete: bool,
+    pub(super) incomplete_reason: Option<IncompleteEvidenceReason>,
 }
 
 /// Classify a `HirExpressionKind::Route` node without touching ordinary string literals.
@@ -75,7 +76,7 @@ fn unresolved(route: RouteIdentity, reason: &str) -> RouteClassification {
             },
             operands: Vec::new(),
         }],
-        dynamic_route_incomplete: true,
+        incomplete_reason: Some(IncompleteEvidenceReason::DynamicRoute),
     }
 }
 
@@ -90,19 +91,19 @@ fn finish_with_optional_unresolved(
         kind,
         operands,
     }];
-    let dynamic_route_incomplete = if let Some(reason) = extra_unresolved {
+    let incomplete_reason = if let Some(reason) = extra_unresolved {
         evidence.push(RouteEvidence {
             route,
             kind: RouteEvidenceKind::Unresolved { reason },
             operands: Vec::new(),
         });
-        true
+        Some(IncompleteEvidenceReason::UnresolvedRouteOperand)
     } else {
-        false
+        None
     };
     RouteClassification {
         evidence,
-        dynamic_route_incomplete,
+        incomplete_reason,
     }
 }
 

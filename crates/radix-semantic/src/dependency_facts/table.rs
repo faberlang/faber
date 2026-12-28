@@ -319,8 +319,8 @@ impl DependencyFactTable {
     }
 
     /// Return `true` only when `owner` has a present row, `EvidenceStatus::Complete`,
-    /// and zero recorded direct edges, namespace binding uses, routes, or type demands.
-    /// Missing rows return `false`.
+    /// and zero recorded direct edges, namespace binding uses, routes, type demands,
+    /// open calls, intrinsic calls, or callable values. Missing rows return `false`.
     #[must_use]
     pub fn is_verified_empty(&self, owner: &DependencyOwner) -> bool {
         self.rows
