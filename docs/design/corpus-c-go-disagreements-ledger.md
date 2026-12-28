@@ -175,59 +175,59 @@ None of the `78` baseline disagreements were excluded (`0` of `78`). The full co
 
 Every row below failed in both `98a27e25c` and `cb077e50d` after passing C (`libclang`) and Go (`go/types`) static API checks and CLIF-JIT execution, matched identically in the `#2977`/`#2998` shared `four-way` pass, and is linked to an owner-specific regression issue (`id=1239` partially resolved on C via `#2985`, moving from `Both` to `Go-only`):
 
-| ID | Side | C | Go | `C-pin` | `four-way` (`ISA/CLIF/C/Go`) | Owner | Fixture |
+| ID | Side | Baseline (`C` / `Go` / `CLIF`) | Current (`C` / `Go` / `CLIF`) | `C-pin` | `four-way` (`ISA/CLIF/C/Go`) | Owner | Fixture |
 | ---: | --- | --- | --- | :---: | --- | --- | --- |
-| 25 | C | `nonzero` (70) | `pass` | yes | `pass/pass/exit70/pass` | `#3014` | `corpus/behavior/textus/unicode-scalar-escape-prints-the-scalar/main.fab` |
-| 27 | C | `wrong` | `pass` | yes | `pass/pass/wrong/pass` | `#3530` | `corpus/behavior/conversio-runtime/textus-to-regex-produces-a-regex-value/main.fab` |
-| 52 | C | `nonzero` (70) | `pass` | yes | `pass/pass/exit70/pass` | `#3529` | `corpus/behavior/bits-ops/switch-integer-cases/main.fab` |
-| 82 | C | `wrong` | `pass` | yes | `pass/pass/wrong/pass` | `#3528` | `corpus/behavior/copy-with-changes/inherited-shared-fields-copy-independently/main.fab` |
-| 202 | Go | `pass` | `wrong` | yes | `pass/pass/pass/wrong` | `#3532` | `corpus/behavior/host-float-round-once/f32-math-call-computes-in-f64/main.fab` |
-| 212 | C | `wrong` | `pass` | yes | `pass/pass/wrong/pass` | `#3528` | `corpus/behavior/bounded-acquisition/marked-named-spread-accept/main.fab` |
-| 228 | Go | `pass` | `wrong` | yes | `pass/pass/pass/wrong` | `#3532` | `corpus/behavior/host-float-round-once/f32-chain-rounds-once-at-the-store/main.fab` |
-| 329 | Both | `nonzero` (65) | `nonzero` (2) | yes | `pass/pass/exit65/exit2` | `#3533` | `corpus/behavior/conversio-error-sites/scalar-errors-caught/main.fab` |
-| 353 | Go | `pass` | `nonzero` (65) | yes | `pass/pass/pass/exit65` | `#3533` | `corpus/behavior/failable-call/console-conversion-propagation/main.fab` |
-| 372 | Go | `pass` | `wrong` | yes | `pass/pass/pass/wrong` | `#3534` | `corpus/behavior/optional/list-selector-local-forwarding/main.fab` |
-| 374 | Both | `nonzero` (70) | `nonzero` (65) | yes | `pass/pass/exit70/exit65` | `#3535` | `corpus/behavior/json-genus/backslash-wire-key-keeps-one-backslash/main.fab` |
-| 399 | Go | `pass` | `wrong` | yes | `pass/pass/pass/wrong` | `#3532` | `corpus/behavior/d64-wide-carriers/division-keeps-the-exact-product-until-the-store/main.fab` |
-| 423 | Both | `nonzero` (70) | `nonzero` (70) | yes | `pass/pass/exit70/exit70` | `#3535` | `corpus/behavior/sink-into/the-sink-method-reports-a-full-bounded-list/main.fab` |
-| 444 | Go | `pass` | `wrong` | yes | `pass/pass/pass/wrong` | `#3534` | `corpus/behavior/c-hazards/effectful-receiver-then-callback-factory/main.fab` |
-| 448 | C | `nonzero` (70) | `pass` | yes | `pass/pass/exit70/pass` | `#3530` | `corpus/behavior/scriptum-template/empty-template-prints-an-empty-line/main.fab` |
-| 475 | Go | `pass` | `nonzero` (2) | yes | `lir/pass/pass/exit2` | `#3533` | `corpus/behavior/tensor/tensor-slice-out-of-range-reaches-catch/main.fab` |
-| 479 | C | `nonzero` (70) | `pass` | yes | `pass/pass/exit70/pass` | `#3527` | `corpus/behavior/textus/computed-range-window-reads-the-substring/main.fab` |
-| 541 | Go | `pass` | `wrong` | yes | `pass/pass/pass/wrong` | `#3534` | `corpus/behavior/emit-gap-exec/alias-helper-stores-one-argument-into-another/main.fab` |
-| 554 | Go | `pass` | `nonzero` (65) | yes | `pass/pass/pass/exit65` | `#3533` | `corpus/behavior/handled-conversion-recovery/main.fab` |
-| 600 | C | `nonzero` (70) | `pass` | yes | `pass/pass/exit70/pass` | `#3529` | `corpus/behavior/store-policy/plain-wide-wrapping-multiply/main.fab` |
-| 602 | Go | `pass` | `wrong` | yes | `pass/pass/pass/wrong` | `#3534` | `corpus/behavior/alias-index/ascii-alias-indexes-by-character/main.fab` |
-| 664 | Go | `pass` | `nonzero` (65) | yes | `pass/pass/pass/exit65` | `#3533` | `corpus/behavior/json-genus/valor-to-genus-fills-missing-primitives-with-natural-defaults/main.fab` |
-| 759 | C | `wrong` | `pass` | yes | `pass/pass/wrong/pass` | `#3528` | `corpus/behavior/bounded-acquisition/copy-then-own-nested/main.fab` |
-| 770 | Both | `nonzero` (70) | `nonzero` (70) | yes | `pass/pass/exit70/exit70` | `#3535` | `corpus/behavior/ordo/integer-to-enum-failure-propagates-through-the-channel/main.fab` |
-| 773 | C | `wrong` | `pass` | yes | `pass/pass/wrong/pass` | `#3528` | `corpus/behavior/bounded-acquisition/copy-nested-store-independent/main.fab` |
-| 823 | C | `nonzero` (70) | `pass` | yes | `pass/pass/exit70/pass` | `#3527` | `corpus/behavior/reduction/a-sum-below-the-cap-returns/main.fab` |
-| 856 | Go | `pass` | `wrong` | yes | `pass/pass/pass/wrong` | `#3534` | `corpus/behavior/optional/list-reference-recursive-roots/main.fab` |
-| 858 | C | `wrong` | `pass` | yes | `pass/pass/wrong/pass` | `#3528` | `corpus/behavior/optional/list-copied-optional-forwarding/main.fab` |
-| 865 | Go | `pass` | `wrong` | yes | `pass/pass/pass/wrong` | `#3532` | `corpus/behavior/float-slot-constant/an-integer-constant-expression-into-a-float-cell-prints-as-a-float/main.fab` |
-| 871 | Both | `nonzero` (65) | `nonzero` (2) | yes | `pass/pass/exit65/exit2` | `#3533` | `corpus/behavior/conversio-error-sites/text-to-number-failures-at-several-sites-reach-the-catch/main.fab` |
-| 910 | C | `nonzero` (70) | `pass` | yes | `pass/pass/exit70/pass` | `#3527` | `corpus/behavior/exact-integer/bitnot-of-u64-max-overflows/main.fab` |
-| 1058 | C | `wrong` | `pass` | yes | `pass/pass/wrong/pass` | `#3531` | `corpus/behavior/lista-tensor-conversio/declared-error-channel-carries-count-mismatch-to-the-caller/main.fab` |
-| 1064 | C | `wrong` | `pass` | yes | `pass/pass/wrong/pass` | `#3528` | `corpus/behavior/bounded-acquisition/copy-nested-independent/main.fab` |
-| 1065 | C | `wrong` | `pass` | yes | `pass/pass/wrong/pass` | `#3528` | `corpus/behavior/bounded-value/nested-copy-bidirectional/main.fab` |
-| 1085 | C | `nonzero` (70) | `pass` | yes | `pass/pass/exit70/pass` | `#3527` | `corpus/behavior/range-step/ascending-range-with-positive-step-counts-up/main.fab` |
-| 1149 | C | `wrong` | `pass` | yes | `pass/pass/wrong/pass` | `#3528` | `corpus/behavior/bounded-value/nested-copy-with-changes/main.fab` |
-| 1180 | C | `wrong` | `pass` | yes | `pass/pass/wrong/pass` | `#3530` | `corpus/behavior/bits-ops/bits-print-as-hex-at-the-full-width/main.fab` |
-| 1191 | Go | `pass` | `wrong` | yes | `pass/pass/pass/wrong` | `#3532` | `corpus/behavior/tensor-lift/a-wide-scalar-rounds-to-the-element-width-before-the-operation/main.fab` |
-| 1194 | C | `nonzero` (70) | `pass` | yes | `pass/pass/exit70/pass` | `#3527` | `corpus/behavior/range-step/descending-range-with-positive-step-counts-down/main.fab` |
-| 1203 | Go | `pass` | `wrong` | yes | `pass/pass/pass/wrong` | `#3534` | `corpus/behavior/float-int-compare/call-operands-evaluate-in-source-order/main.fab` |
-| 1239 | Go *(was Both)* | `pass` *(was `nonzero`, fixed `#2985`)* | `nonzero` (2) | yes | `pass/pass/pass/exit2` | `#3533` | `corpus/behavior/conversio-runtime/textus-numerus-width-overflow-is-a-catchable-conversio-error/main.fab` |
-| 1265 | C | `nonzero` (70) | `pass` | yes | `pass/pass/exit70/pass` | `#3529` | `corpus/behavior/local-constants/named-fact-store-policy/main.fab` |
-| 1328 | Go | `pass` | `wrong` | yes | `pass/pass/pass/wrong` | `#3533` | `corpus/behavior/handled-loop-control/nested-routes-and-return/main.fab` |
-| 1343 | Both | `wrong` | `wrong` | yes | `exit70/pass/wrong/wrong` | `#3535` | `corpus/behavior/shape-guard/affine-and-division-relations-are-checked-at-run-time/main.fab` |
-| 1387 | C | `wrong` | `pass` | yes | `pass/pass/wrong/pass` | `#3531` | `corpus/behavior/lista-tensor-conversio/runtime-count-mismatch-caught-locally/main.fab` |
-| 1414 | Go | `pass` | `wrong` | yes | `pass/pass/pass/wrong` | `#3532` | `corpus/behavior/host-float-round-once/f32-stores-round-once-at-every-site/main.fab` |
-| 1431 | C | `nonzero` (70, ASLR) | `pass` | yes | `pass/pass/exit70/pass` | `#3527` | `corpus/behavior/template-holes/a-repeated-numbered-hole-reads-one-argument/main.fab` |
-| 1450 | C | `wrong` | `pass` | **no** | `pass/pass/wrong/pass` | `#3530` | `corpus/behavior/regex-conversio-failable/caught-regex-error-text/main.fab` |
-| 1472 | Go | `pass` | `wrong` | yes | `pass/pass/pass/wrong` | `#3534` | `corpus/behavior/membership/range-operands-evaluate-left-to-right-and-once/main.fab` |
-| 1486 | C | `nonzero` (70) | `pass` | yes | `pass/pass/exit70/pass` | `#3529` | `corpus/behavior/d64-wide-carriers/comparison-beyond-the-carrier-dominates-by-sign/main.fab` |
-| 1506 | Go | `pass` | `wrong` | yes | `pass/pass/pass/wrong` | `#3532` | `corpus/behavior/host-no-contraction/f32-computes-wide-and-f64-products-round-before-the-subtract/main.fab` |
-| 1552 | C | `wrong` | `pass` | yes | `pass/pass/wrong/pass` | `#3528` | `corpus/behavior/bounded-value/nested-copy-with-changes-override/main.fab` |
-| 1555 | Go | `pass` | `wrong` | yes | `pass/pass/pass/wrong` | `#3534` | `corpus/behavior/alias-index/text-alias-indexes-by-scalar-value/main.fab` |
-| 1584 | Go | `pass` | `wrong` | yes | `pass/pass/pass/wrong` | `#3532` | `corpus/behavior/host-float-round-once/f32-comparison-compares-the-unrounded-value/main.fab` |
+| 25 | C | `nonzero` (70) / `pass` / `pass` | `nonzero` (70) / `pass` / `pass` | yes | `pass/pass/exit70/pass` | `#3014` | `corpus/behavior/textus/unicode-scalar-escape-prints-the-scalar/main.fab` |
+| 27 | C | `wrong` / `pass` / `pass` | `wrong` / `pass` / `pass` | yes | `pass/pass/wrong/pass` | `#3530` | `corpus/behavior/conversio-runtime/textus-to-regex-produces-a-regex-value/main.fab` |
+| 52 | C | `nonzero` (70) / `pass` / `pass` | `nonzero` (70) / `pass` / `pass` | yes | `pass/pass/exit70/pass` | `#3529` | `corpus/behavior/bits-ops/switch-integer-cases/main.fab` |
+| 82 | C | `wrong` / `pass` / `pass` | `wrong` / `pass` / `pass` | yes | `pass/pass/wrong/pass` | `#3528` | `corpus/behavior/copy-with-changes/inherited-shared-fields-copy-independently/main.fab` |
+| 202 | Go | `pass` / `wrong` / `pass` | `pass` / `wrong` / `pass` | yes | `pass/pass/pass/wrong` | `#3532` | `corpus/behavior/host-float-round-once/f32-math-call-computes-in-f64/main.fab` |
+| 212 | C | `wrong` / `pass` / `pass` | `wrong` / `pass` / `pass` | yes | `pass/pass/wrong/pass` | `#3528` | `corpus/behavior/bounded-acquisition/marked-named-spread-accept/main.fab` |
+| 228 | Go | `pass` / `wrong` / `pass` | `pass` / `wrong` / `pass` | yes | `pass/pass/pass/wrong` | `#3532` | `corpus/behavior/host-float-round-once/f32-chain-rounds-once-at-the-store/main.fab` |
+| 329 | Both | `nonzero` (65) / `nonzero` (2) / `pass` | `nonzero` (65) / `nonzero` (2) / `pass` | yes | `pass/pass/exit65/exit2` | `#3533` | `corpus/behavior/conversio-error-sites/scalar-errors-caught/main.fab` |
+| 353 | Go | `pass` / `nonzero` (65) / `pass` | `pass` / `nonzero` (65) / `pass` | yes | `pass/pass/pass/exit65` | `#3533` | `corpus/behavior/failable-call/console-conversion-propagation/main.fab` |
+| 372 | Go | `pass` / `wrong` / `pass` | `pass` / `wrong` / `pass` | yes | `pass/pass/pass/wrong` | `#3534` | `corpus/behavior/optional/list-selector-local-forwarding/main.fab` |
+| 374 | Both | `nonzero` (70) / `nonzero` (65) / `pass` | `nonzero` (70) / `nonzero` (65) / `pass` | yes | `pass/pass/exit70/exit65` | `#3535` | `corpus/behavior/json-genus/backslash-wire-key-keeps-one-backslash/main.fab` |
+| 399 | Go | `pass` / `wrong` / `pass` | `pass` / `wrong` / `pass` | yes | `pass/pass/pass/wrong` | `#3532` | `corpus/behavior/d64-wide-carriers/division-keeps-the-exact-product-until-the-store/main.fab` |
+| 423 | Both | `nonzero` (70) / `nonzero` (70) / `pass` | `nonzero` (70) / `nonzero` (70) / `pass` | yes | `pass/pass/exit70/exit70` | `#3535` | `corpus/behavior/sink-into/the-sink-method-reports-a-full-bounded-list/main.fab` |
+| 444 | Go | `pass` / `wrong` / `pass` | `pass` / `wrong` / `pass` | yes | `pass/pass/pass/wrong` | `#3534` | `corpus/behavior/c-hazards/effectful-receiver-then-callback-factory/main.fab` |
+| 448 | C | `nonzero` (70) / `pass` / `pass` | `nonzero` (70) / `pass` / `pass` | yes | `pass/pass/exit70/pass` | `#3530` | `corpus/behavior/scriptum-template/empty-template-prints-an-empty-line/main.fab` |
+| 475 | Go | `pass` / `nonzero` (2) / `pass` | `pass` / `nonzero` (2) / `pass` | yes | `lir/pass/pass/exit2` | `#3533` | `corpus/behavior/tensor/tensor-slice-out-of-range-reaches-catch/main.fab` |
+| 479 | C | `nonzero` (70) / `pass` / `pass` | `nonzero` (70) / `pass` / `pass` | yes | `pass/pass/exit70/pass` | `#3527` | `corpus/behavior/textus/computed-range-window-reads-the-substring/main.fab` |
+| 541 | Go | `pass` / `wrong` / `pass` | `pass` / `wrong` / `pass` | yes | `pass/pass/pass/wrong` | `#3534` | `corpus/behavior/emit-gap-exec/alias-helper-stores-one-argument-into-another/main.fab` |
+| 554 | Go | `pass` / `nonzero` (65) / `pass` | `pass` / `nonzero` (65) / `pass` | yes | `pass/pass/pass/exit65` | `#3533` | `corpus/behavior/handled-conversion-recovery/main.fab` |
+| 600 | C | `nonzero` (70) / `pass` / `pass` | `nonzero` (70) / `pass` / `pass` | yes | `pass/pass/exit70/pass` | `#3529` | `corpus/behavior/store-policy/plain-wide-wrapping-multiply/main.fab` |
+| 602 | Go | `pass` / `wrong` / `pass` | `pass` / `wrong` / `pass` | yes | `pass/pass/pass/wrong` | `#3534` | `corpus/behavior/alias-index/ascii-alias-indexes-by-character/main.fab` |
+| 664 | Go | `pass` / `nonzero` (65) / `pass` | `pass` / `nonzero` (65) / `pass` | yes | `pass/pass/pass/exit65` | `#3533` | `corpus/behavior/json-genus/valor-to-genus-fills-missing-primitives-with-natural-defaults/main.fab` |
+| 759 | C | `wrong` / `pass` / `pass` | `wrong` / `pass` / `pass` | yes | `pass/pass/wrong/pass` | `#3528` | `corpus/behavior/bounded-acquisition/copy-then-own-nested/main.fab` |
+| 770 | Both | `nonzero` (70) / `nonzero` (70) / `pass` | `nonzero` (70) / `nonzero` (70) / `pass` | yes | `pass/pass/exit70/exit70` | `#3535` | `corpus/behavior/ordo/integer-to-enum-failure-propagates-through-the-channel/main.fab` |
+| 773 | C | `wrong` / `pass` / `pass` | `wrong` / `pass` / `pass` | yes | `pass/pass/wrong/pass` | `#3528` | `corpus/behavior/bounded-acquisition/copy-nested-store-independent/main.fab` |
+| 823 | C | `nonzero` (70) / `pass` / `pass` | `nonzero` (70) / `pass` / `pass` | yes | `pass/pass/exit70/pass` | `#3527` | `corpus/behavior/reduction/a-sum-below-the-cap-returns/main.fab` |
+| 856 | Go | `pass` / `wrong` / `pass` | `pass` / `wrong` / `pass` | yes | `pass/pass/pass/wrong` | `#3534` | `corpus/behavior/optional/list-reference-recursive-roots/main.fab` |
+| 858 | C | `wrong` / `pass` / `pass` | `wrong` / `pass` / `pass` | yes | `pass/pass/wrong/pass` | `#3528` | `corpus/behavior/optional/list-copied-optional-forwarding/main.fab` |
+| 865 | Go | `pass` / `wrong` / `pass` | `pass` / `wrong` / `pass` | yes | `pass/pass/pass/wrong` | `#3532` | `corpus/behavior/float-slot-constant/an-integer-constant-expression-into-a-float-cell-prints-as-a-float/main.fab` |
+| 871 | Both | `nonzero` (65) / `nonzero` (2) / `pass` | `nonzero` (65) / `nonzero` (2) / `pass` | yes | `pass/pass/exit65/exit2` | `#3533` | `corpus/behavior/conversio-error-sites/text-to-number-failures-at-several-sites-reach-the-catch/main.fab` |
+| 910 | C | `nonzero` (70) / `pass` / `pass` | `nonzero` (70) / `pass` / `pass` | yes | `pass/pass/exit70/pass` | `#3527` | `corpus/behavior/exact-integer/bitnot-of-u64-max-overflows/main.fab` |
+| 1058 | C | `wrong` / `pass` / `pass` | `wrong` / `pass` / `pass` | yes | `pass/pass/wrong/pass` | `#3531` | `corpus/behavior/lista-tensor-conversio/declared-error-channel-carries-count-mismatch-to-the-caller/main.fab` |
+| 1064 | C | `wrong` / `pass` / `pass` | `wrong` / `pass` / `pass` | yes | `pass/pass/wrong/pass` | `#3528` | `corpus/behavior/bounded-acquisition/copy-nested-independent/main.fab` |
+| 1065 | C | `wrong` / `pass` / `pass` | `wrong` / `pass` / `pass` | yes | `pass/pass/wrong/pass` | `#3528` | `corpus/behavior/bounded-value/nested-copy-bidirectional/main.fab` |
+| 1085 | C | `nonzero` (70) / `pass` / `pass` | `nonzero` (70) / `pass` / `pass` | yes | `pass/pass/exit70/pass` | `#3527` | `corpus/behavior/range-step/ascending-range-with-positive-step-counts-up/main.fab` |
+| 1149 | C | `wrong` / `pass` / `pass` | `wrong` / `pass` / `pass` | yes | `pass/pass/wrong/pass` | `#3528` | `corpus/behavior/bounded-value/nested-copy-with-changes/main.fab` |
+| 1180 | C | `wrong` / `pass` / `pass` | `wrong` / `pass` / `pass` | yes | `pass/pass/wrong/pass` | `#3530` | `corpus/behavior/bits-ops/bits-print-as-hex-at-the-full-width/main.fab` |
+| 1191 | Go | `pass` / `wrong` / `pass` | `pass` / `wrong` / `pass` | yes | `pass/pass/pass/wrong` | `#3532` | `corpus/behavior/tensor-lift/a-wide-scalar-rounds-to-the-element-width-before-the-operation/main.fab` |
+| 1194 | C | `nonzero` (70) / `pass` / `pass` | `nonzero` (70) / `pass` / `pass` | yes | `pass/pass/exit70/pass` | `#3527` | `corpus/behavior/range-step/descending-range-with-positive-step-counts-down/main.fab` |
+| 1203 | Go | `pass` / `wrong` / `pass` | `pass` / `wrong` / `pass` | yes | `pass/pass/pass/wrong` | `#3534` | `corpus/behavior/float-int-compare/call-operands-evaluate-in-source-order/main.fab` |
+| 1239 | Go *(was Both)* | `nonzero` / `nonzero` / `pass` | `pass` / `nonzero` (2) / `pass` | yes | `pass/pass/pass/exit2` | `#3533` | `corpus/behavior/conversio-runtime/textus-numerus-width-overflow-is-a-catchable-conversio-error/main.fab` |
+| 1265 | C | `nonzero` (70) / `pass` / `pass` | `nonzero` (70) / `pass` / `pass` | yes | `pass/pass/exit70/pass` | `#3529` | `corpus/behavior/local-constants/named-fact-store-policy/main.fab` |
+| 1328 | Go | `pass` / `wrong` / `pass` | `pass` / `wrong` / `pass` | yes | `pass/pass/pass/wrong` | `#3533` | `corpus/behavior/handled-loop-control/nested-routes-and-return/main.fab` |
+| 1343 | Both | `wrong` / `wrong` / `pass` | `wrong` / `wrong` / `pass` | yes | `exit70/pass/wrong/wrong` | `#3535` | `corpus/behavior/shape-guard/affine-and-division-relations-are-checked-at-run-time/main.fab` |
+| 1387 | C | `wrong` / `pass` / `pass` | `wrong` / `pass` / `pass` | yes | `pass/pass/wrong/pass` | `#3531` | `corpus/behavior/lista-tensor-conversio/runtime-count-mismatch-caught-locally/main.fab` |
+| 1414 | Go | `pass` / `wrong` / `pass` | `pass` / `wrong` / `pass` | yes | `pass/pass/pass/wrong` | `#3532` | `corpus/behavior/host-float-round-once/f32-stores-round-once-at-every-site/main.fab` |
+| 1431 | C | `nonzero` (70, ASLR) / `pass` / `pass` | `nonzero` (70, ASLR) / `pass` / `pass` | yes | `pass/pass/exit70/pass` | `#3527` | `corpus/behavior/template-holes/a-repeated-numbered-hole-reads-one-argument/main.fab` |
+| 1450 | C | `wrong` / `pass` / `pass` | `wrong` / `pass` / `pass` | **no** | `pass/pass/wrong/pass` | `#3530` | `corpus/behavior/regex-conversio-failable/caught-regex-error-text/main.fab` |
+| 1472 | Go | `pass` / `wrong` / `pass` | `pass` / `wrong` / `pass` | yes | `pass/pass/pass/wrong` | `#3534` | `corpus/behavior/membership/range-operands-evaluate-left-to-right-and-once/main.fab` |
+| 1486 | C | `nonzero` (70) / `pass` / `pass` | `nonzero` (70) / `pass` / `pass` | yes | `pass/pass/exit70/pass` | `#3529` | `corpus/behavior/d64-wide-carriers/comparison-beyond-the-carrier-dominates-by-sign/main.fab` |
+| 1506 | Go | `pass` / `wrong` / `pass` | `pass` / `wrong` / `pass` | yes | `pass/pass/pass/wrong` | `#3532` | `corpus/behavior/host-no-contraction/f32-computes-wide-and-f64-products-round-before-the-subtract/main.fab` |
+| 1552 | C | `wrong` / `pass` / `pass` | `wrong` / `pass` / `pass` | yes | `pass/pass/wrong/pass` | `#3528` | `corpus/behavior/bounded-value/nested-copy-with-changes-override/main.fab` |
+| 1555 | Go | `pass` / `wrong` / `pass` | `pass` / `wrong` / `pass` | yes | `pass/pass/pass/wrong` | `#3534` | `corpus/behavior/alias-index/text-alias-indexes-by-scalar-value/main.fab` |
+| 1584 | Go | `pass` / `wrong` / `pass` | `pass` / `wrong` / `pass` | yes | `pass/pass/pass/wrong` | `#3532` | `corpus/behavior/host-float-round-once/f32-comparison-compares-the-unrounded-value/main.fab` |
