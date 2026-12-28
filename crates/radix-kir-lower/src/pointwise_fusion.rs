@@ -24,8 +24,8 @@ use radix_mir::read_analysis::{
     statement_destination, statement_destination_place, statement_read_locals,
 };
 use radix_mir::{
-    MirCollectionOp, MirFunction, MirLocalId, MirOperand, MirPlaceBase, MirStatement,
-    MirStatementKind, MirTerminatorKind, MirType, MirValidationContext, MirValueKind,
+    MirFunction, MirLocalId, MirOperand, MirPlaceBase, MirStatement, MirStatementKind,
+    MirTerminatorKind, MirType, MirValidationContext, MirValueKind,
 };
 use radix_types::{NumericWidth, Primitive, Type};
 
@@ -155,10 +155,21 @@ fn any_pointwise_destination(statement: &MirStatement) -> Option<MirLocalId> {
 }
 
 fn is_supported_f32_pointwise_op(statement: &MirStatement) -> bool {
-    matches!(
-        statement_collection_op(statement),
-        Some(MirCollectionOp::TensorAdd | MirCollectionOp::TensorSub | MirCollectionOp::TensorMul)
-    )
+    match &statement.kind {
+        MirStatementKind::RuntimeCall { .. } => {
+            statement_collection_op(statement).is_some_and(|op| {
+                is_elementwise_collection_op(op)
+                    || crate::device_program_plans::is_pointwise_scalar_math(op)
+            })
+        }
+        MirStatementKind::Assign { value, .. } => match value.kind {
+            MirValueKind::Unary { op, .. } => {
+                crate::device_program_plans::is_admitted_tensor_unary(op)
+            }
+            _ => false,
+        },
+        _ => false,
+    }
 }
 
 fn same_static_f32_layout(

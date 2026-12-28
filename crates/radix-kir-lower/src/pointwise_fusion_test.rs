@@ -197,7 +197,7 @@ fn companion_pointwise_non_f32_shape_mismatch_unsupported_op_and_repeated_operan
     );
     let validation = MirValidationContext::new(&types);
     assert!(
-        analyze_pointwise_fusion(&div_fn, &validation, Optimized)
+        !analyze_pointwise_fusion(&div_fn, &validation, Optimized)
             .forced_boundaries()
             .contains(&1)
     );
@@ -258,4 +258,35 @@ fn companion_pointwise_materialized_boundary_splits_the_pointwise_stage() {
         2,
         "the control gives the producer its own stage"
     );
+}
+
+#[test]
+fn widened_pointwise_chain_obeys_fusion_policy() {
+    let mut types = TypeTable::default();
+    let r2 = rank2_tensor_ty(&mut types, [4, 4]);
+    let function = device_function(
+        &[(0, r2.clone()), (1, r2.clone()), (3, r2.clone())],
+        vec![
+            collection_statement(MirCollectionOp::TensorMul, &[0, 1], 2, r2.clone()),
+            collection_statement(MirCollectionOp::TensorDiv, &[2, 3], 4, r2.clone()),
+            collection_statement(MirCollectionOp::TensorAdd, &[4, 3], 5, r2.clone()),
+        ],
+        Some(5),
+        r2,
+    );
+    let validation = MirValidationContext::new(&types);
+    for (policy, expected) in [(Optimized, 1), (ForceMaterialized, 3)] {
+        let decision = analyze_pointwise_fusion(&function, &validation, policy);
+        let decomposition = decompose_kernel_function_split_with_boundaries(
+            &function,
+            &validation,
+            radix_mir::abi::DEFAULT_STORAGE_BUFFER_LIMIT,
+            false,
+            true,
+            false,
+            &decision.forced_boundaries(),
+        )
+        .expect("the pointwise chain decomposes");
+        assert_eq!(decomposition.subchains.len(), expected, "{policy:?}");
+    }
 }
