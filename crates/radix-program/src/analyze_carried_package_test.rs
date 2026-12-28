@@ -25,7 +25,7 @@ use radix_module::locale::latin_locale_pack;
 use radix_types::DeviceMode;
 
 use super::{
-    QualifiedProviderInput, SnapshotEncoding, VerifiedLinkTarget,
+    QualifiedProviderInput, SnapshotEncoding, VerifiedImportLink, VerifiedLinkTarget,
     capture_qualified_package_snapshot, read_qualified_package_snapshot,
     reconstruct_qualified_package, write_qualified_package_snapshot,
 };
@@ -681,9 +681,9 @@ fn rejects_missing_conflicting_stale_and_wrong_shape_provider_handles() {
     // 3. Conflicting link target pointing to wrong external provider.
     let mut conflicting_link = snapshot.clone();
     for module in &mut conflicting_link.evidence.local_modules {
-        for target in module.links.values_mut() {
-            if matches!(target, VerifiedLinkTarget::ExternalProvider(_)) {
-                *target = VerifiedLinkTarget::ExternalProvider("other:lib".to_owned());
+        for link in module.links.values_mut() {
+            if matches!(link.target, VerifiedLinkTarget::ExternalProvider(_)) {
+                link.target = VerifiedLinkTarget::ExternalProvider("other:lib".to_owned());
             }
         }
     }
@@ -696,6 +696,56 @@ fn rejects_missing_conflicting_stale_and_wrong_shape_provider_handles() {
     )
     .err()
     .expect("conflicting provider link must fail");
+    assert!(has_issue(&err, "conflicting_provider_handle"), "{err:?}");
+
+    // 3b. External import `ext:lib` redirected to local `src/helper.fab` (keeping import_path).
+    let mut redirect_ext_to_helper = snapshot.clone();
+    if let Some(entry) = redirect_ext_to_helper
+        .evidence
+        .local_modules
+        .iter_mut()
+        .find(|m| m.is_entry)
+    {
+        if let Some(link) = entry.links.get_mut("ext") {
+            link.target = VerifiedLinkTarget::Local("src/helper.fab".to_owned());
+        }
+    }
+    let err = reconstruct_qualified_package(
+        &redirect_ext_to_helper,
+        &absent,
+        SnapshotEncoding::CompactSexp,
+        None,
+        None,
+    )
+    .err()
+    .expect("redirecting ext:lib to helper must fail");
+    assert!(has_issue(&err, "conflicting_provider_handle"), "{err:?}");
+
+    // 3c. External import `ext:lib` redirected to local `src/helper.fab` with spoofed import_path.
+    let mut spoof_ext_import_path = snapshot.clone();
+    if let Some(entry) = spoof_ext_import_path
+        .evidence
+        .local_modules
+        .iter_mut()
+        .find(|m| m.is_entry)
+    {
+        entry.links.insert(
+            "ext".to_owned(),
+            VerifiedImportLink {
+                import_path: "./helper".to_owned(),
+                target: VerifiedLinkTarget::Local("src/helper.fab".to_owned()),
+            },
+        );
+    }
+    let err = reconstruct_qualified_package(
+        &spoof_ext_import_path,
+        &absent,
+        SnapshotEncoding::CompactSexp,
+        None,
+        None,
+    )
+    .err()
+    .expect("spoofing import_path for ext binding must fail");
     assert!(has_issue(&err, "conflicting_provider_handle"), "{err:?}");
 
     // 4. Conflicting external provider export surface.
@@ -721,7 +771,10 @@ fn rejects_missing_conflicting_stale_and_wrong_shape_provider_handles() {
     if let Some(module) = extra_link.evidence.local_modules.first_mut() {
         module.links.insert(
             "ghost".to_owned(),
-            VerifiedLinkTarget::ExternalProvider("ext:lib".to_owned()),
+            VerifiedImportLink {
+                import_path: "ext:lib".to_owned(),
+                target: VerifiedLinkTarget::ExternalProvider("ext:lib".to_owned()),
+            },
         );
     }
     let err = reconstruct_qualified_package(
@@ -791,4 +844,118 @@ fn rejects_missing_conflicting_stale_and_wrong_shape_provider_handles() {
             .any(|d| d.diagnostic_id == Some(DiagnosticId::AdRouteDuplicate)),
         "expected AdRouteDuplicate, got {dup_err:?}"
     );
+}
+
+#[test]
+fn capture_rejects_same_exports_replacement_provider() {
+    let orig_dir = test_temp_dir("qualified-pkg-orig-ext");
+    let alt_dir = test_temp_dir("qualified-pkg-alt-ext");
+    let (app_root, _helper_file, _ext_file) = write_fixture_package(orig_dir.path(), HELPER_SRC);
+    let alt_ext_src = EXT_LIB_SRC.replace("return x * 3", "return x * 99");
+    let (_alt_app_root, _alt_helper_file, alt_ext_file) =
+        write_fixture_package(alt_dir.path(), HELPER_SRC);
+    fs::write(&alt_ext_file, &alt_ext_src).expect("write alternate ext lib.fab");
+
+    let cfg_orig = Config::default()
+        .with_target(Target::HirFhir)
+        .with_library_home(orig_dir.path().join("libhome"))
+        .with_device_mode(DeviceMode::Eligible);
+    let (live_program, _) =
+        analyze_package_retaining_library_cache(&cfg_orig, &app_root, &test_analysis_seams())
+            .expect("analyze original package");
+
+    let cfg_alt = Config::default()
+        .with_target(Target::HirFhir)
+        .with_library_home(alt_dir.path().join("libhome"))
+        .with_device_mode(DeviceMode::Eligible);
+    let (alt_program, mut alt_cache) = analyze_package_retaining_library_cache(
+        &cfg_alt,
+        &alt_dir.path().join("app"),
+        &test_analysis_seams(),
+    )
+    .expect("analyze alternate package");
+
+    let alt_binding = alt_program
+        .nodes
+        .values()
+        .flat_map(|node| node.expanded_library_imports.iter())
+        .find(|imp| imp.module.package == "ext")
+        .expect("alt ext binding")
+        .clone();
+    let alt_analysis =
+        library_cached_analysis(&alt_binding, &alt_program.library_resolver, &mut alt_cache)
+            .expect("alt ext analysis")
+            .clone();
+    let ext_pack = radix_module::locale::LocalePack::from_toml_path(
+        radix_module::locale::workspace_locale_pack_path("en"),
+    )
+    .expect("load en pack");
+    let replacement = QualifiedProviderInput {
+        import_path: "ext:lib".to_owned(),
+        identity: InterfaceLibraryIdentity {
+            provider: "package".to_owned(),
+            package: Some("ext".to_owned()),
+            module_path: vec!["lib".to_owned()],
+        },
+        analysis: alt_analysis,
+        source_hash: sha256_file(&alt_ext_file),
+        locale_pack: ext_pack,
+        export_names: vec!["Boxed".to_owned(), "scale".to_owned()],
+    };
+    let mut source_hashes = BTreeMap::new();
+    for node in live_program.nodes.values() {
+        source_hashes.insert(node.path.clone(), sha256_file(&node.path));
+    }
+
+    let err = capture_qualified_package_snapshot(
+        &live_program,
+        Some("app".to_owned()),
+        &source_hashes,
+        &replacement,
+    )
+    .err()
+    .expect("same-exports replacement provider must be rejected");
+    assert!(has_issue(&err, "conflicting_provider_handle"), "{err:?}");
+
+    // Mismatched provider identity must also be rejected even with live content.
+    let mut live_cfg = cfg_orig;
+    live_cfg.keep_authored_constants = true;
+    let (_, mut live_cache) =
+        analyze_package_retaining_library_cache(&live_cfg, &app_root, &test_analysis_seams())
+            .expect("analyze live package");
+    let live_binding = live_program
+        .nodes
+        .values()
+        .flat_map(|node| node.expanded_library_imports.iter())
+        .find(|imp| imp.module.package == "ext")
+        .expect("live ext binding")
+        .clone();
+    let live_ext_analysis = library_cached_analysis(
+        &live_binding,
+        &live_program.library_resolver,
+        &mut live_cache,
+    )
+    .expect("live ext analysis")
+    .clone();
+    let wrong_identity = QualifiedProviderInput {
+        import_path: "ext:lib".to_owned(),
+        identity: InterfaceLibraryIdentity {
+            provider: "package".to_owned(),
+            package: Some("other_ext".to_owned()),
+            module_path: vec!["lib".to_owned()],
+        },
+        analysis: live_ext_analysis,
+        source_hash: replacement.source_hash,
+        locale_pack: replacement.locale_pack,
+        export_names: replacement.export_names,
+    };
+    let err = capture_qualified_package_snapshot(
+        &live_program,
+        Some("app".to_owned()),
+        &source_hashes,
+        &wrong_identity,
+    )
+    .err()
+    .expect("mismatched provider identity must be rejected");
+    assert!(has_issue(&err, "conflicting_provider_handle"), "{err:?}");
 }

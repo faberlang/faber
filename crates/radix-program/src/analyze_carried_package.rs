@@ -25,13 +25,15 @@ use radix_hir_fhir::{
     encode_canonical_bfab, encode_canonical_sexp_compact, validate_hir_artifact,
 };
 use radix_module::diagnostics::Diagnostic;
-use radix_module::driver::{AnalyzedModule, CarriedProviderUnit};
+use radix_module::driver::{AnalyzedModule, CarriedProviderUnit, ProviderUnit, ProviderUnitView};
 use radix_module::file_interface::{FileInterface, InterfaceLibraryIdentity};
 use radix_module::hir::HirItemKind;
 use radix_module::hir::artifact::{
     load_canonical_snapshot, reconstruct_package_unit_with_external_defs,
 };
-use radix_module::hir::serialize::from_analyzed_with_omitted_providers;
+use radix_module::hir::serialize::{
+    from_analyzed_with_omitted_providers, provider_closure_wire_digest,
+};
 use radix_module::locale::LocalePack;
 use radix_module::semantic::passes::visibility_annotation::VisibilityTier;
 use radix_types::DeviceMode;
@@ -79,6 +81,16 @@ pub enum VerifiedLinkTarget {
     ExternalProvider(String),
 }
 
+/// Verified import binding pairing the module's authored import specifier with
+/// its resolved destination kind and target.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct VerifiedImportLink {
+    /// Exact authored import specifier declared in the importing module.
+    pub import_path: String,
+    /// Verified destination kind and target for this binding.
+    pub target: VerifiedLinkTarget,
+}
+
 /// Out-of-band verified evidence for one local module in the snapshot.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QualifiedLocalModuleEvidence {
@@ -98,8 +110,8 @@ pub struct QualifiedLocalModuleEvidence {
     pub reader_digest: String,
     /// Sorted public export names captured from the live module interface.
     pub export_names: Vec<String>,
-    /// Verified binding-name to link-target map for this module's imports.
-    pub links: BTreeMap<String, VerifiedLinkTarget>,
+    /// Verified binding-name to `(import_path, link_target)` map for this module's imports.
+    pub links: BTreeMap<String, VerifiedImportLink>,
 }
 
 /// Out-of-band verified evidence for the single external provider handle.
@@ -214,6 +226,177 @@ fn provider_module_segments(import_path: &str) -> Vec<String> {
         .map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '_' })
         .collect();
     vec![".carried".to_owned(), sanitized]
+}
+
+fn resolve_relative_local_target(
+    package_root: &Path,
+    module_rel: &str,
+    import_path: &str,
+) -> Option<String> {
+    if !import_path.starts_with("./") && !import_path.starts_with("../") {
+        return None;
+    }
+    let module_abs = normalize_path(&package_root.join(module_rel));
+    let base = module_abs.parent()?;
+    let mut target_abs = base.join(import_path);
+    if target_abs.extension().is_none() {
+        target_abs.set_extension("fab");
+    }
+    let normalized = normalize_path(&target_abs);
+    rel_posix_path(package_root, &normalized).ok()
+}
+
+fn single_provider_wire_digest(
+    import_path: &str,
+    carried: &CarriedProviderUnit,
+) -> Result<String, Vec<Diagnostic>> {
+    let mut view = ProviderUnitView::default();
+    view.insert(import_path, carried.clone());
+    provider_closure_wire_digest(&view, None, &mut BTreeMap::new()).map_err(|err| {
+        pkg_issue_file(
+            "conflicting_provider_handle",
+            import_path,
+            format!("failed to hash carried provider `{import_path}`: {err}"),
+        )
+    })
+}
+
+fn provider_input_as_carried(provider: &QualifiedProviderInput) -> CarriedProviderUnit {
+    let unit = &provider.analysis;
+    CarriedProviderUnit::Unit(std::sync::Arc::new(std::sync::Mutex::new(ProviderUnit {
+        hir: unit.hir.clone(),
+        types: unit.types.clone(),
+        interner: unit.interner.clone(),
+        resolver: unit.resolver.clone(),
+        tensor_edge_policies: unit.tensor_edge_policies.clone(),
+        radix_lanes: unit.radix_lanes.clone(),
+        kernel_eligibility: unit.kernel_eligibility.clone(),
+        shape_obligations: unit.shape_obligations.clone(),
+        diagnostics: Vec::new(),
+        nested: unit.provider_units.clone(),
+        local_constant_facts: unit.local_constant_facts.clone(),
+    })))
+}
+
+fn verify_provider_input_matches_live(
+    program: &AnalyzedProgram,
+    provider: &QualifiedProviderInput,
+) -> Result<(), Vec<Diagnostic>> {
+    let mut expected_exports = provider.export_names.clone();
+    expected_exports.sort();
+    expected_exports.dedup();
+    let actual_exports: Vec<String> =
+        collect_export_surface(&provider.analysis.hir, &provider.analysis.interner)
+            .into_keys()
+            .collect();
+    if expected_exports != actual_exports {
+        return Err(pkg_issue_file(
+            "conflicting_provider_handle",
+            &provider.import_path,
+            format!(
+                "external provider `{}` declared exports do not match analyzed export surface",
+                provider.import_path
+            ),
+        ));
+    }
+    if let Some(mod_identity) = &provider.analysis.module_identity
+        && mod_identity != &provider.identity
+    {
+        return Err(pkg_issue_file(
+            "conflicting_provider_handle",
+            &provider.import_path,
+            format!(
+                "external provider `{}` module identity does not match supplied handle identity",
+                provider.import_path
+            ),
+        ));
+    }
+
+    let mut matched_live_identity = false;
+    for imp in program
+        .nodes
+        .values()
+        .flat_map(|node| node.expanded_library_imports.iter())
+    {
+        let specifier = format!(
+            "{}:{}",
+            imp.module.import_provider,
+            imp.module.module_path.join("/")
+        );
+        let canonical_specifier = format!(
+            "{}:{}",
+            imp.module.package,
+            imp.module.module_path.join("/")
+        );
+        if specifier != provider.import_path && canonical_specifier != provider.import_path {
+            continue;
+        }
+        if provider.identity.package.as_deref() != Some(imp.module.package.as_str())
+            || provider.identity.module_path != imp.module.module_path
+        {
+            return Err(pkg_issue_file(
+                "conflicting_provider_handle",
+                &provider.import_path,
+                format!(
+                    "external provider `{}` identity disagrees with resolved library import `{}`",
+                    provider.import_path, canonical_specifier
+                ),
+            ));
+        }
+        matched_live_identity = true;
+    }
+    if !matched_live_identity {
+        return Err(pkg_issue_file(
+            "missing_provider_handle",
+            &provider.import_path,
+            format!(
+                "external provider `{}` is not present in the package's resolved library imports",
+                provider.import_path
+            ),
+        ));
+    }
+
+    let supplied_carried = provider_input_as_carried(provider);
+    let supplied_digest = single_provider_wire_digest(&provider.import_path, &supplied_carried)?;
+    let mut verified_carried_count = 0usize;
+    for node in program.nodes.values() {
+        let Some(live_carried) = node.analysis.provider_units.get(&provider.import_path) else {
+            continue;
+        };
+        if matches!(live_carried, CarriedProviderUnit::Failed { .. }) {
+            return Err(pkg_issue_file(
+                "failed_provider_handle",
+                &provider.import_path,
+                format!(
+                    "live carried provider `{}` failed during analysis",
+                    provider.import_path
+                ),
+            ));
+        }
+        let live_digest = single_provider_wire_digest(&provider.import_path, live_carried)?;
+        if live_digest != supplied_digest {
+            return Err(pkg_issue_file(
+                "conflicting_provider_handle",
+                &provider.import_path,
+                format!(
+                    "external provider `{}` content does not match live carried provider handle",
+                    provider.import_path
+                ),
+            ));
+        }
+        verified_carried_count += 1;
+    }
+    if verified_carried_count == 0 {
+        return Err(pkg_issue_file(
+            "missing_provider_handle",
+            &provider.import_path,
+            format!(
+                "no local module carries live provider `{}` to verify replacement handle",
+                provider.import_path
+            ),
+        ));
+    }
+    Ok(())
 }
 
 fn rel_posix_path(root: &Path, path: &Path) -> Result<String, Vec<Diagnostic>> {
@@ -589,6 +772,7 @@ pub fn capture_qualified_package_snapshot(
             ),
         ));
     }
+    verify_provider_input_matches_live(program, provider)?;
     let path_to_rel: BTreeMap<PathBuf, String> = program
         .nodes
         .values()
@@ -697,11 +881,22 @@ pub fn capture_qualified_package_snapshot(
                                 format!("missing target path for local binding `{binding}`"),
                             )
                         })?;
-                    links.insert(binding, VerifiedLinkTarget::Local(target_rel));
+                    links.insert(
+                        binding,
+                        VerifiedImportLink {
+                            import_path: import_path.to_owned(),
+                            target: VerifiedLinkTarget::Local(target_rel),
+                        },
+                    );
                 } else if import_path == provider.import_path {
                     links.insert(
                         binding,
-                        VerifiedLinkTarget::ExternalProvider(provider.import_path.clone()),
+                        VerifiedImportLink {
+                            import_path: import_path.to_owned(),
+                            target: VerifiedLinkTarget::ExternalProvider(
+                                provider.import_path.clone(),
+                            ),
+                        },
                     );
                 } else {
                     return Err(pkg_issue_file(
@@ -1186,7 +1381,7 @@ pub fn reconstruct_qualified_package(
                     .collect()
             };
             for binding in bindings {
-                let Some(link_target) = module_ev.links.get(&binding) else {
+                let Some(link) = module_ev.links.get(&binding) else {
                     return Err(pkg_issue_file(
                         "missing_provider_handle",
                         &module_ev.rel_path,
@@ -1195,8 +1390,32 @@ pub fn reconstruct_qualified_package(
                         ),
                     ));
                 };
-                match link_target {
+                if link.import_path != import_path {
+                    return Err(pkg_issue_file(
+                        "conflicting_provider_handle",
+                        &module_ev.rel_path,
+                        format!(
+                            "binding `{binding}` declares import `{import_path}`, but verified link recorded `{}`",
+                            link.import_path
+                        ),
+                    ));
+                }
+                match &link.target {
                     VerifiedLinkTarget::Local(target_rel) => {
+                        let expected_local = resolve_relative_local_target(
+                            &package_root,
+                            &module_ev.rel_path,
+                            import_path,
+                        );
+                        if expected_local.as_deref() != Some(target_rel.as_str()) {
+                            return Err(pkg_issue_file(
+                                "conflicting_provider_handle",
+                                &module_ev.rel_path,
+                                format!(
+                                    "binding `{binding}` import `{import_path}` cannot link to local module `{target_rel}`"
+                                ),
+                            ));
+                        }
                         let Some((target_id, target_path, target_exports)) =
                             rel_to_node_info.get(target_rel)
                         else {
