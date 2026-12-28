@@ -2,6 +2,7 @@
 // The TCP leaf connects synchronously through its socket-owning worker; the
 // loopback peer is a separate worker so Atomics.wait never blocks the server.
 import assert from "node:assert/strict";
+import { generateKeyPairSync, sign } from "node:crypto";
 import { once } from "node:events";
 import { Worker } from "node:worker_threads";
 import { test } from "node:test";
@@ -27,6 +28,60 @@ function failure(route: string, opener?: unknown): { kind: string; path: string 
   const result = serve(route, opener);
   assert.equal(result.ok, false, `${route} must fault`);
   return (result as { ok: false; error: { kind: string; path: string } }).error;
+}
+
+// Throwaway TLS material is generated per run: key material must never be
+// tracked in the tree (scripta/check-no-key-material).
+function derLength(length: number): Buffer {
+  if (length < 0x80) return Buffer.from([length]);
+  const bytes: number[] = [];
+  for (let v = length; v > 0; v >>= 8) bytes.unshift(v & 0xff);
+  return Buffer.from([0x80 | bytes.length, ...bytes]);
+}
+
+function der(tag: number, ...parts: Buffer[]): Buffer {
+  const body = Buffer.concat(parts);
+  return Buffer.concat([Buffer.from([tag]), derLength(body.length), body]);
+}
+
+function derOid(hex: string): Buffer {
+  return der(0x06, Buffer.from(hex, "hex"));
+}
+
+function derInt(bytes: Buffer): Buffer {
+  const value = bytes.length === 0
+    ? Buffer.from([0])
+    : bytes[0] & 0x80 ? Buffer.concat([Buffer.from([0]), bytes]) : bytes;
+  return der(0x02, value);
+}
+
+function selfSignedLocalhost(): { key: string; cert: string } {
+  const { publicKey, privateKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+  const sigAlg = der(0x30, derOid("2a8648ce3d040302")); // ecdsa-with-SHA256
+  const cn = der(0x30, derOid("550403"), der(0x0c, Buffer.from("localhost")));
+  const name = der(0x30, der(0x31, cn));
+  const validity = der(
+    0x30,
+    der(0x17, Buffer.from("260101000000Z")),
+    der(0x17, Buffer.from("360101000000Z")),
+  );
+  const tbs = der(
+    0x30,
+    der(0xa0, derInt(Buffer.from([2]))),
+    derInt(Buffer.from([1])),
+    sigAlg,
+    name,
+    validity,
+    name,
+    publicKey.export({ type: "spki", format: "der" }),
+  );
+  const signature = der(0x03, Buffer.concat([Buffer.from([0]), sign("sha256", tbs, privateKey)]));
+  const derCert = der(0x30, tbs, sigAlg, signature);
+  const body = derCert.toString("base64").match(/.{1,64}/g)?.join("\n") ?? "";
+  return {
+    key: privateKey.export({ type: "pkcs8", format: "pem" }).toString(),
+    cert: `-----BEGIN CERTIFICATE-----\n${body}\n-----END CERTIFICATE-----\n`,
+  };
 }
 
 async function silentPeer(): Promise<Peer> {
@@ -91,17 +146,18 @@ test("all TCP client routes and aliases are registered", () => {
 });
 
 test("TLS server name override is sent to the peer", async () => {
+  const { key, cert } = selfSignedLocalhost();
   const source = `
-    const { parentPort } = require('node:worker_threads');
+    const { parentPort, workerData } = require('node:worker_threads');
     const tls = require('node:tls');
-    const server = tls.createServer({ key: ${JSON.stringify('-----BEGIN PRIVATE KEY-----\nMIIEvwIBADANBgkqhkiG9w0BAQEFAASCBKkwggSlAgEAAoIBAQC6BlyXK1854yen\nJ6frG5Rq4GBsY1Hcd171SogzNgmf/BTLzw6kxdgd64ORlnYdF1yfW4FUgIfiUFEG\nZqlHhI9KTPf8nJlXWpE6D5I283cuKDnmP6S5uK45qmfQ1hj+Hq1Blq2RlKZPCM03\nP8A+Yh9TE1YrnQT5JmLim/b4mtm2yA3+evCSnXuqhmiePk4Px3ChtpBi/VcrALHn\nxhp1a1AZs6aqCgpF15zHQQjqMVEHq1IFUWFdZ7+5R8YOCwyc7uoUYsNKOZwX5U60\n7aeC041FPJ6428qD2RnNUbcdYrUCKjgMF9hXyPWiVieHK7j1OwBHyy0zgvluAQPP\nO2Ji9xslAgMBAAECggEAAngApRHyiNRiq5V7ZUOfr95r8SxNQxGDfVpgndte+9RO\n21iTX2zvvg/o1lcKmL69YDEI8ZvmEcMSnDTjFLul4izM0rmqUE43pK9dt6R6Ba8L\ne6qHD17r0wCXsZ4RxVeXYYo0If04ys45WP0b2kgXldTpHRmPnhXcFJlQyQJXFtWh\njP6GJKfnEdguekH1EMYTfcNNzkgr5M5FO76TnC/q11k5PMfFqr+fz63xA+PfvE6S\n5OaSbPjAGWo4F60oyqGSdBlGQedDvT0ZHgfrQ0cCf/yJd/TmzLW03rXKmCm6gtZ+\nRAAbz1TrDHZ99U1xZxL8r5IdGS3eCAfjaIrteApgMQKBgQDcsejsAGJL0CJ5ayc+\nfdKctf0c12xT/M2uOrzClndO/BR6gnqRG3mXfAYgWivIvHbayULH0/ICGUHZWS29\n4gsE0VxXIX4iQoW5oxu2VInRHBqKH5AnoadpSIE0wgoWZCvAj222BlravrUg9Lvv\n4P+l2kQDHC7NUTdnx6TS/bHt1QKBgQDXyJyS1Jc/hwTXmM2HTCgcmI+PxrwnnIcJ\nQ5KMHJvXiS7bgUHIoWok/i+9awqSnazwEVCCRX1fY3Ft4LhgrDanLg9eWLPtp4Et\n3ckGiTtN7rI+1o5NRa2n3EJBLKwWLBWKscGEIRd1NlNq2rnAPm2bwPVFOyyrS9Ti\nw7fRHaUQEQKBgQC6NIWgscY9zxN3PHh1GnYb8NTpg70Ls+3aRgbDa26ovrmMkBBX\n5EWYEXWd0FbG3HSvrkXhEitLqAHOH5cfcdv4KajufvzMbTIk6cDU+sj5HOwrg+v9\n9D+q7hjN6bXXJJdhteJMRVpc27E5aCQ1hbJNPjZKJXo7k33a2zBvMMvyLQKBgQCM\niFDAp8fhTdPvfcrNROISzaEh6DJ+MckYVXPJ4I/2bZegyavIOKfic9Evsdju59XL\ne9tNHGisiR1EjEhIXaAyfSLxNR/ptV/COWFE6nc/KCfaGO4QkUKpwh88RxXEUu2s\nqFv563tVkQ3+13iGJaJJAAA9GG7dGMQK86BxhrcLoQKBgQCOrdpONlPynqBLrrfv\ndz/jnDKW/ZDXvKBNRuHxJVkLnjcvSnS+IclvTKJHN1WZXHgUf5ydgVHlUuv99ibF\nuR0OjtGB3W9xQjhuI2RBPqKSpUY+yq/KCPxVw0TJrJ7+vLp7ijnKC0GdPpOmLr/J\nRW0yfUSHxrkFoZC9uQRim+lxAQ==\n-----END PRIVATE KEY-----\n')}, cert: ${JSON.stringify('-----BEGIN CERTIFICATE-----\nMIIC/jCCAeagAwIBAgIULS09wHT4jZyJJI7WLrH+QQOPf/QwDQYJKoZIhvcNAQEL\nBQAwFDESMBAGA1UEAwwJbG9jYWxob3N0MB4XDTI2MTIyODAwMzczMVoXDTM2MTIy\nNTAwMzczMVowFDESMBAGA1UEAwwJbG9jYWxob3N0MIIBIjANBgkqhkiG9w0BAQEF\nAAOCAQ8AMIIBCgKCAQEAugZclytfOeMnpyen6xuUauBgbGNR3Hde9UqIMzYJn/wU\ny88OpMXYHeuDkZZ2HRdcn1uBVICH4lBRBmapR4SPSkz3/JyZV1qROg+SNvN3Lig5\n5j+kubiuOapn0NYY/h6tQZatkZSmTwjNNz/APmIfUxNWK50E+SZi4pv2+JrZtsgN\n/nrwkp17qoZonj5OD8dwobaQYv1XKwCx58YadWtQGbOmqgoKRdecx0EI6jFRB6tS\nBVFhXWe/uUfGDgsMnO7qFGLDSjmcF+VOtO2ngtONRTyeuNvKg9kZzVG3HWK1Aio4\nDBfYV8j1olYnhyu49TsAR8stM4L5bgEDzztiYvcbJQIDAQABo0gwRjAdBgNVHQ4E\nFgQU0/qjwcQIMenc9Ka8cOQILYdBB9AwDwYDVR0TAQH/BAUwAwEB/zAUBgNVHREE\nDTALgglsb2NhbGhvc3QwDQYJKoZIhvcNAQELBQADggEBAAZPoarYIYbHHPB0mzBd\nWmtSMjWMblmVhfG1qNVvOxqeCjc3qusS+nfg3EYgc/aeWkS2Pl0bxiOqjHgAGuFN\n6lap3wZw+ApwHIa6zvwyGNyfmAmMfe42DJsxEI1cpu+Dqwo+Q85ghoYvBcfn0UUW\nfRO8V2Y8k5yzrPyeICx00cig2hyEx8cAfVM0rHMJvozEvz1axXDKQ1raDC8TqkRc\nBTd8Yoz+4i9G2ej6tcn7+gJHvI3gxuRX+QO6DDcSlHYfXSCMl8zNHUhbLgO+s19j\nhCQDM93ZpO2uO6Tq09Yms6rJ08AnSEZTQxw8JWy3q87l0UDL6MetwtHREWngdbHI\nFIs=\n-----END CERTIFICATE-----\n')} }, (socket) => {
+    const server = tls.createServer({ key: workerData.key, cert: workerData.cert }, (socket) => {
       parentPort.postMessage(socket.servername);
       socket.end();
     });
     server.listen(0, '127.0.0.1', () => parentPort.postMessage(server.address().port));
     parentPort.on('message', () => server.close(() => parentPort.postMessage('stopped')));
   `;
-  const worker = new Worker(source, { eval: true });
+  const worker = new Worker(source, { eval: true, workerData: { key, cert } });
   const [port] = await once(worker, "message");
   const previous = process.env.NODE_TLS_REJECT_UNAUTHORIZED;
   process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0";
