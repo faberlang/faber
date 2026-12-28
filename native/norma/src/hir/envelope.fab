@@ -4684,3 +4684,68 @@ describe "generic_calls, lane_rows, discipline_rows, and trivia_rows" {
         assert result(fixture.replace("(attachments)", "(attachments (attachment 0 (leading (bogus))))")) ≡ "invalid trivia"
     }
 }
+
+fn meta_tree(string source) → sexp.Tree {
+    do { return sexp.parse(source) }
+    catch err { panic "meta parse failed" }
+}
+
+fn meta_result(sexp.Tree tree) → string {
+    do {
+        envelope.validate_meta(tree, tree.root)
+        return "ok"
+    }
+    catch err {
+        match err {
+            case LimitExceeded let reason { return "limit:" + reason }
+            case Malformed let reason, node { return "malformed:" + reason }
+            case _ { return "other" }
+        }
+    }
+}
+
+describe "meta validation" {
+    test "validates boolean fields, malformed entries and duplicates" {
+        let sexp.Tree t ← meta_tree("(meta (future (nested 1)) (is-arena #true))")
+        assert meta_result(t) ≡ "ok"
+        do {
+            assert envelope.read_meta_bool(t, t.root, "is-arena", false)
+            assert envelope.read_meta_bool(t, t.root, "missing", true)
+        }
+        catch err { panic "valid meta rejected" }
+        assert meta_result(meta_tree("(meta (a 1) (a 2))")) ≡ "malformed:duplicate meta tag"
+        assert meta_result(meta_tree("(meta (\"bad\" 1))")) ≡ "malformed:expected bare symbol meta tag"
+        let sexp.Tree invalid ← meta_tree("(meta (is-arena 1))")
+        do {
+            envelope.read_meta_bool(invalid, invalid.root, "is-arena", false)
+            panic "invalid boolean accepted"
+        }
+        catch err {
+            match err {
+                case Malformed let reason, node { assert reason ≡ "expected boolean for meta tag" }
+                case _ { panic "wrong error" }
+            }
+        }
+    }
+
+    test "enforces extension depth and node budgets" {
+        mut string deep ← "1"
+        for range 0 ‥ 80 { deep ← "(x " + deep + ")" }
+        assert meta_result(meta_tree("(meta (deep " + deep + "))")) ≡ "limit:meta extension exceeds depth limit"
+        mut string wide ← "(meta (wide"
+        for range 0 ‥ 65536 { wide ← wide + " x" }
+        wide ← wide + "))"
+        assert meta_result(meta_tree(wide)) ≡ "limit:meta extension exceeds node limit"
+    }
+
+    test "skips canonical meta subtrees without hiding surrounding invalid nodes" {
+        let string canonical ← hir_fixture().replace("artifact\n  (header 169 8636301201451487047)", "hir\n  (format 1)\n  (requires ())")
+        let string extended ← canonical.replace("(local-constant-facts)", "(local-constant-facts)\n  (meta (future (span \"bad\") (def bad) (nested (span \"bad\"))))")
+        let sexp.Limits budget ← sexp.Limits { bytes = 16384, nodes = 4096, children = 4096, atom_bytes = 4096, depth = 128 }
+        let envelope.Limits limits ← envelope.Limits { wire = budget, sections = 10 }
+        assert err_tag_with_opts(extended ↦ list<b8>, limits, false) ≡ "ok"
+        assert err_tag_text_folded(canonical.replace("(local-constant-facts)", "(local-constant-facts)\n  (meta (future (def bad)))"), limits) ≡ "ok"
+        assert err_tag_with_opts(extended.replace("(gpu-builtins)", "(gpu-builtins (builtin (def bogus 0) global-invocation-x))") ↦ list<b8>, limits, false) ≡ "malformed:unknown definition band"
+        assert err_tag_with_opts(canonical.replace("(local-constant-facts)", "(local-constant-facts)\n  (meta (a 1) (a 2))") ↦ list<b8>, limits, false) ≡ "malformed:duplicate meta tag"
+    }
+}
