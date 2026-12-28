@@ -1,0 +1,22 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")"
+mode=$1
+n=$2
+window=$3
+stats="target/tcp/$mode-$n-$window.json"
+if [[ -f "$stats" ]]; then mv "$stats" "$stats.prev"; fi
+target/tcp/client "$mode" "$n" "$window"
+if [[ $mode != cpu ]]; then
+    launches=$n
+    if [[ $mode == batch || $mode == scoped ]]; then launches=$((n / window * ((window + 1023) / 1024))); fi
+    jq -e --argjson expected "$((launches + 1))" '
+      .run.exit == 0 and .kernel_engine == "gpu" and
+      .device.runtime.cpu_launch_count == 0 and
+      .device.runtime.gpu_launch_count == $expected and
+      .device.timed_launches == $expected and
+      .device.gpu_busy_ns > 0
+    ' "$stats" >/dev/null
+    echo "request_launches=$launches startup_launches=1"
+    jq -c '.device|{timed_launches,untimed_launches,gpu_busy_ns,uploads,downloads,cpu:.runtime.cpu_launch_count,submits:.runtime.command_submit_count}' "$stats"
+fi

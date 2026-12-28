@@ -69,7 +69,7 @@ fn write_invalid_package(root: &Path) {
 }
 
 fn faber_cmd(plugin_dir: &Path) -> Command {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_faber"));
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_faber-bare"));
     let paths = [plugin_dir, Path::new("/usr/bin"), Path::new("/bin")];
     cmd.env("HOME", plugin_dir);
     cmd.env("PATH", std::env::join_paths(paths).unwrap());

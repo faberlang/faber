@@ -1,0 +1,9 @@
+[package]
+name = "generic-probe"
+version = "0.1.0"
+
+[locale]
+locale = "en"
+
+[paths]
+entry = "main.fab"

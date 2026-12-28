@@ -618,10 +618,15 @@ fn collect_lane_maps(
                 head_axes,
                 ..
             } if head_axes.is_empty() => {
-                let source = signature
-                    .resources_by_binding()
-                    .filter(|resource| resource.kind == MirKernelResourceKind::StorageBuffer)
-                    .nth(*source_resource)
+                let source = source_resource
+                    .and_then(|index| {
+                        signature
+                            .resources_by_binding()
+                            .filter(|resource| {
+                                resource.kind == MirKernelResourceKind::StorageBuffer
+                            })
+                            .nth(index)
+                    })
                     .and_then(|resource| resource.source_local);
                 if let Some(source) = source {
                     if let Some(maps) = radix_mir::abi::lane_write_maps(

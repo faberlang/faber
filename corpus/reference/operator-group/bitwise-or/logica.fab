@@ -34,7 +34,7 @@ narrows $x$ in the branch it guards.
   \item Combine flag words with \texttt{flags ∨ BIT}, and keep the result an
         integer.
   \item Guard an optional with \texttt{if x ⊭ none \{ ... \}}; use
-        \texttt{x ⊨ int ∪ string} to narrow over a union.
+        \texttt{x ⊨ signed ∪ string} to narrow over a union.
   \item Compare against the null \emph{value} with \texttt{x ≡ null}; the
         type test and the value test are different questions.
 \end{itemize}

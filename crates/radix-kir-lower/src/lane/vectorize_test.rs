@@ -2476,7 +2476,7 @@ fn lower_loop_read_kernel(
         function: &device,
         signature: &signature,
         context: &context,
-        domain: 1,
+        domain: Some(1),
         rank: 1,
         nested_workgroup: None,
         functions: &[],
@@ -2677,5 +2677,195 @@ fn kir_proof_refresh_keeps_var_unproven_when_any_load_is_unproven_or_checked_liv
     assert!(
         !live_reads.is_proven("b0", idx),
         "surviving bounds fault check must never self-prove the following load"
+    );
+}
+
+#[test]
+fn nested_2d_slice_offset_vectorizes_to_w4_and_matches_oracle() {
+    // 2D slice load `src[(row * 16) + (col_base + k)]` requires additive
+    // reassociation into `((row * 16) + col_base) + k`.
+    let stride = 16i128;
+    let col_base = 4i128;
+    let end = 10i128;
+    let mut facts = ReadFacts::default();
+    facts.record("src", &var(16), true);
+
+    let iteration = vec![
+        Stmt::Let {
+            var: VarId(13),
+            value: mul(var(3), i64_lit(stride)),
+        },
+        Stmt::Assign {
+            var: VarId(14),
+            value: var(13),
+        },
+        Stmt::Let {
+            var: VarId(12),
+            value: add(i64_lit(col_base), var(8)),
+        },
+        Stmt::Let {
+            var: VarId(15),
+            value: add(var(14), var(12)),
+        },
+        Stmt::Assign {
+            var: VarId(16),
+            value: var(15),
+        },
+        Stmt::Let {
+            var: VarId(17),
+            value: Expr::Load {
+                from: Place::Buffer {
+                    param: "src".into(),
+                    index: Box::new(var(16)),
+                },
+                width: AccessWidth::W1,
+                align: AlignFact::Element,
+            },
+        },
+        Stmt::Let {
+            var: VarId(18),
+            value: add(var(7), var(17)),
+        },
+        Stmt::Assign {
+            var: VarId(7),
+            value: var(18),
+        },
+        Stmt::Let {
+            var: VarId(20),
+            value: add(var(8), var(10)),
+        },
+        Stmt::Assign {
+            var: VarId(8),
+            value: var(20),
+        },
+    ];
+    let mut before = Vec::new();
+    for (id, ty) in [
+        (3, ScalarType::I64),
+        (7, ScalarType::F32),
+        (8, ScalarType::I64),
+        (9, ScalarType::I64),
+        (10, ScalarType::I64),
+        (11, ScalarType::Bool),
+        (14, ScalarType::I64),
+        (16, ScalarType::I64),
+    ] {
+        before.push(Stmt::Var {
+            var: VarId(id),
+            ty: Type::Scalar(ty),
+        });
+    }
+    before.extend([
+        Stmt::Let {
+            var: VarId(0),
+            value: convert(expr::thread_x(), ScalarType::I64),
+        },
+        Stmt::If {
+            cond: ge(var(0), i64_lit(ROWS as i128)),
+            then_block: vec![Stmt::Return],
+            else_block: Vec::new(),
+        },
+        Stmt::Assign {
+            var: VarId(3),
+            value: var(0),
+        },
+        Stmt::Assign {
+            var: VarId(7),
+            value: Expr::f32(0.0),
+        },
+        Stmt::Assign {
+            var: VarId(8),
+            value: i64_lit(0),
+        },
+        Stmt::Assign {
+            var: VarId(9),
+            value: i64_lit(end),
+        },
+        Stmt::Assign {
+            var: VarId(10),
+            value: i64_lit(1),
+        },
+        Stmt::Loop {
+            body: vec![
+                Stmt::Let {
+                    var: VarId(22),
+                    value: lt(var(8), var(9)),
+                },
+                Stmt::Assign {
+                    var: VarId(11),
+                    value: var(22),
+                },
+                Stmt::If {
+                    cond: var(11),
+                    then_block: iteration,
+                    else_block: vec![Stmt::Break],
+                },
+            ],
+        },
+        Stmt::Store {
+            target: Place::Buffer {
+                param: "out".into(),
+                index: Box::new(var(3)),
+            },
+            value: var(7),
+            width: AccessWidth::W1,
+            policy: StorePolicy::Plain,
+            align: AlignFact::Element,
+        },
+    ]);
+
+    let params = vec![
+        Param::Buffer {
+            name: "src".into(),
+            elem: ElemType::Value(Type::Scalar(ScalarType::F32)),
+            access: Access::Read,
+            align: AlignFact::Element,
+        },
+        Param::Buffer {
+            name: "out".into(),
+            elem: ElemType::Value(Type::Scalar(ScalarType::F32)),
+            access: Access::Write,
+            align: AlignFact::Element,
+        },
+    ];
+    let after = vectorize(before.clone(), &facts, &params);
+    assert_eq!(
+        wide_loads(&after).len(),
+        1,
+        "2D slice `(row * stride) + (col_base + k)` must vectorize to W4"
+    );
+
+    let build = |body: Block| {
+        let stage = Kernel {
+            signature: params.clone(),
+            domain: KernelDomain::Cooperative,
+            name: "nested_2d".into(),
+            params: params.clone(),
+            shared: Vec::new(),
+            private: Vec::new(),
+            assumptions: Vec::new(),
+            body,
+        };
+        let mut builder = radix_kir::build::ProgramBuilder::new(
+            "nested_2d",
+            &Target::metal(),
+            KernelTier::Default,
+        );
+        builder.stage(stage, Launch::linear(Size::lit(ROWS as u64), Size::lit(1)));
+        builder.build()
+    };
+    let input: Vec<f32> = (0..(ROWS * stride as usize))
+        .map(|i| (i as f32) * 0.25 - 7.5)
+        .collect();
+    let mut mem_before = Memory::new()
+        .with_buffer("src", Buffer::from_f32(&input))
+        .with_buffer("out", Buffer::zeroed(ScalarType::F32, ROWS));
+    let mut mem_after = mem_before.clone();
+    radix_kir_oracle::run(&build(before), &mut mem_before).expect("scalar runs");
+    radix_kir_oracle::run(&build(after), &mut mem_after).expect("vectorized runs");
+    assert_eq!(
+        mem_before.buffer("out").unwrap().bytes(),
+        mem_after.buffer("out").unwrap().bytes(),
+        "vectorized 2D slice output must match scalar bit-for-bit"
     );
 }

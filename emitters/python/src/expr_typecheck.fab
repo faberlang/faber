@@ -1,0 +1,84 @@
++++ toml
+locale = "en"
+
++++ faber
+# Runtime type test predicates for the Python emitter.
+
+import from "./hir"
+import from "./state"
+
+@ public
+fn predicate(state.Emitter em, list<signed> parts, string positive) → string ⇥ string {
+    if ¬ ["#true", "#false"].contains(positive) then throw "invalid type test"
+
+    let _ target_ty ← em.type_node(parts[3])
+    let _ target_tag ← em.tag(target_ty)
+    let _ target_name ← em.type_name(hir.parse_int_atom(em.tree, parts[3]))
+    mut string pred ← ""
+
+    if target_name ≡ "none" {
+        pred ← "(_v is None)"
+    }
+    elif target_name ≡ "value" {
+        pred ← "True"
+    }
+    elif target_name ≡ "bool" {
+        pred ← "isinstance(_v, bool)"
+    }
+    elif target_name ≡ "int" {
+        let _ t_kids ← em.kids(target_ty)
+
+        if target_tag ≡ "sized-numeric" and t_kids.length() ≡ 3 and em.atom(t_kids[2]) ≡ "inf" {
+            pred ← "(isinstance(_v, int) and not isinstance(_v, bool))"
+        }
+        else {
+            pred ← "(isinstance(_v, int) and not isinstance(_v, bool) and -(1 << 63) <= _v < (1 << 63))"
+        }
+    }
+    elif ["float", "f16", "bf16", "f32", "f64"].contains(target_name) {
+        pred ← "isinstance(_v, float)"
+    }
+    elif target_name ≡ "d64" {
+        pred ← "isinstance(_v, Decimal)"
+    }
+    elif ["string", "ascii", "char"].contains(target_name) {
+        pred ← "isinstance(_v, str)"
+    }
+    else {
+        return composite(em, parts, target_name, target_tag)
+    }
+
+    return pred
+}
+
+fn composite(state.Emitter em, list<signed> parts, string target_name, string target_tag) → string ⇥ string {
+    mut string pred ← ""
+
+    if target_name ≡ "tensor" {
+        pred ← "False"
+    }
+    elif ["array", "bounded-array", "queue", "stack", "bounded-queue", "bounded-stack"].contains(target_name) {
+        pred ← "isinstance(_v, list)"
+    }
+    elif target_name ≡ "tuple" {
+        pred ← "isinstance(_v, tuple)"
+    }
+    elif target_name ≡ "map" {
+        pred ← "(isinstance(_v, dict) and not isinstance(_v, _Object))"
+    }
+    elif target_name ≡ "set" {
+        pred ← "isinstance(_v, set)"
+    }
+    elif target_name ≡ "struct" or target_tag ≡ "struct" or target_tag ≡ "applied" {
+        let _ owner ← em.object_kind(parts[3])
+        pred ← "_is_kind(_v, §)"(state.literal(owner))
+    }
+    elif target_name ≡ "record" {
+        pred ← "_is_kind(_v, 'record')"
+    }
+    else {
+        throw "unsupported type test target"
+    }
+
+    return pred
+}

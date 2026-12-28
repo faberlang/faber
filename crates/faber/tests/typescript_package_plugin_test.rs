@@ -6,7 +6,8 @@ use std::path::Path;
 use std::process::Command;
 
 fn command(dir: &Path) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_faber"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_faber-bare"));
+    command.env("FABER_BARE_PLUGIN_DIR", dir.join(".faber/emitters"));
     command.env("HOME", dir);
     command.env(
         "PATH",

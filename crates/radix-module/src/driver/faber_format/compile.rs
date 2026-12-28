@@ -1529,6 +1529,11 @@ impl HirVisitor for StructuralOwnerIndex<'_> {
                     );
                 }
             }
+            HirItemKind::Space(space) => {
+                let path = self.interner.resolve(space.name).to_owned();
+                self.owners
+                    .insert(item.def_id, StructuralOwner::Named(path));
+            }
         }
     }
 
@@ -2029,6 +2034,8 @@ fn canonical_type_shape(analysis: &AnalyzedModule, type_id: TypeId, active: &mut
         ),
         Type::Complex(elem) => format!("complex<{}>", canonical_type_shape(analysis, *elem, active)),
         Type::Rational => "rational".to_owned(),
+        Type::Space(def_id) => format!("space<{}>", def_id.0),
+        Type::Point(space) => format!("point<{space:?}>"),
         Type::Error => "error".to_owned(),
     };
     active.remove(&type_id.0);

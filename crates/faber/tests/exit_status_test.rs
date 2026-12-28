@@ -28,7 +28,7 @@ const UNAVAILABLE: i32 = 69;
 const CANT_CREATE: i32 = 73;
 
 fn faber_with_stdin(args: &[&str], stdin: Stdio) -> (Option<i32>, String) {
-    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+    let output = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .args(args)
         .stdin(stdin)
         .output()
@@ -40,7 +40,7 @@ fn faber_with_stdin(args: &[&str], stdin: Stdio) -> (Option<i32>, String) {
 }
 
 fn faber(args: &[&str]) -> (Option<i32>, String) {
-    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+    let output = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .args(args)
         .stdin(Stdio::null())
         .output()
@@ -492,7 +492,7 @@ main {
     let pkg_arg = pkg.to_str().expect("utf8 pkg").to_owned();
 
     // Default emit: bounded determinism (no contraction pragma).
-    let out = Command::new(env!("CARGO_BIN_EXE_faber"))
+    let out = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .args(["emit", "--target", "metal", &pkg_arg])
         .output()
         .expect("run faber emit default");
@@ -506,7 +506,7 @@ main {
     assert!(!bounded.contains("#pragma clang fp contract(off)"));
 
     // CLI `--deterministic` override on emit: disables fp contraction.
-    let out = Command::new(env!("CARGO_BIN_EXE_faber"))
+    let out = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .args(["emit", "--target", "metal", "--deterministic", &pkg_arg])
         .output()
         .expect("run faber emit deterministic");
@@ -525,7 +525,7 @@ main {
         format!("{base_manifest}\n[device]\nsafe = true\ndeterministic = true\n"),
     )
     .expect("write deterministic manifest");
-    let out = Command::new(env!("CARGO_BIN_EXE_faber"))
+    let out = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .args(["emit", "--target", "metal", &pkg_arg])
         .output()
         .expect("run faber emit manifest deterministic");
@@ -966,7 +966,7 @@ fn check_surfaces_base64_section_warnings_across_routes_and_respects_deny_warnin
     let w0006_file = source(dir.path(), "w0006.fab", &w0006_source);
 
     let run_stdin = |args: &[&str], input: &str| -> (Option<i32>, String) {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_faber"))
+        let mut child = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
             .args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

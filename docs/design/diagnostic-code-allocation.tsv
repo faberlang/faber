@@ -2062,3 +2062,58 @@ E1977	SectionAfterSignature	Error	PARSE052	section_after_signature	active
 E1978	SignedDocumentImmutable	Error	PARSE052	signed_document_immutable	active
 E1979	EmitterMissingFeatures	Error			active
 E1980	IntTypeSpellingRetired	Error			active
+E1981	SpaceBodyStart	Error			active
+E1982	SpaceBodyEnd	Error			active
+E1983	SpaceUnexpectedMember	Error			active
+E1984	SpaceAxisMembershipExpected	Error			active
+E1985	SpaceAxisMissingDomain	Error			active
+E1986	SpaceConstraintMissingPredicate	Error			active
+E1987	SpaceMethodParamsNotAllowed	Error			active
+E1988	SpaceMethodReturnTypeRequired	Error			active
+E1989	SpaceMethodThereforeBodyRequired	Error			active
+E1990	SpaceExprExpected	Error			active
+E1991	SpaceExprParenthesisEnd	Error			active
+E1992	SpaceRefinementEmpty	Error			active
+E1993	SpaceRefinementConstraintExpected	Error			active
+E1994	SpaceRefinementEnd	Error			active
+E1995	SpaceUnknown	Error			active
+E1996	SpaceNameNotSpace	Error			active
+E1997	SpaceDuplicateAxis	Error			active
+E1998	SpaceDuplicateMethod	Error			active
+E1999	SpaceDerivedCycle	Error			active
+E2000	SpaceRequiresPointType	Error			active
+E2001	SpaceAxisDuplicateCoordinate	Error			active
+E2002	SpaceAxisDomainUnbounded	Error			active
+E2003	SpaceAxisDomainRuntimeDependent	Error			active
+E2004	SpaceAxisDomainShapeUnsupported	Error			active
+E2005	SpaceAxisRangeRequiresInteger	Error			active
+E2006	SpaceAxisElementTypeMismatch	Error			active
+E2007	SpaceSpecializationInvalid	Error			active
+E2008	SpaceMethodInvalidReturnType	Error			active
+E2009	SpaceMethodReturnTypeMismatch	Error			active
+E2010	SpaceMethodCycle	Error			active
+E2011	SpaceMethodCallDisallowed	Error			active
+E2012	SpaceMethodExternalCapture	Error			active
+E2013	SpaceMethodMutationDisallowed	Error			active
+E2014	SpaceMethodAllocationDisallowed	Error			active
+E2015	SpaceMethodControlFlowDisallowed	Error			active
+E2016	SpaceMethodNotWritableField	Error			active
+E2017	SpacePredicateCallForbidden	Error			active
+E2018	SpacePredicateRuntimeInput	Error			active
+E2019	SpacePredicateMutationForbidden	Error			active
+E2020	SpacePredicateNotBoolean	Error			active
+E2021	SpacePredicateUnsupportedExpr	Error			active
+E2022	SpaceCapacityOverflow	Error			active
+E2023	SpacePointMissingCoordinate	Error			active
+E2024	SpacePointUnknownAxis	Error			active
+E2025	SpacePointDuplicateCoordinate	Error			active
+E2026	SpacePointCoordinateOutOfDomain	Error			active
+E2027	SpacePointExcludedByPredicate	Error			active
+E2028	SpacePointCoordinateImmutable	Error			active
+E2029	SpaceLoopBinderArity	Error			active
+E2030	SpaceSetIncompatible	Error			active
+E2031	SpaceReductionBinderArity	Error			active
+E2032	ApudCoordinateShadowing	Error	SEM010	apud_coordinate_shadowing	active
+E2033	TargetedControlUnknownCoordinate	Error	SEM010	targeted_control_unknown_coordinate	active
+E2034	TargetedControlGroupMismatch	Error	SEM010	targeted_control_group_mismatch	active
+E2035	TargetedControlCrossesBoundary	Error	SEM010	targeted_control_crosses_boundary	active

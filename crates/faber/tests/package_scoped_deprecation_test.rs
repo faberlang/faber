@@ -41,7 +41,7 @@ main {{ print caller() }}
 }
 
 fn run(dir: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_faber"))
+    Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .args(args)
         .arg(dir)
         .output()

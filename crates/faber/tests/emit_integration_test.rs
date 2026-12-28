@@ -11,7 +11,7 @@ mod temp;
 use temp::{TempDir, TempPath};
 
 fn run_faber_emit_faber_stdin(source: &str) -> String {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_faber"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .args(["emit", "-t", "faber", "-"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -70,7 +70,7 @@ fn write_plain_file(label: &str, contents: &str) -> TempPath {
 }
 
 fn run_faber(args: &[&str]) -> (String, String, bool) {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_faber"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .args(args)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -213,7 +213,7 @@ fn path_with_metal_fixture() -> std::ffi::OsString {
 }
 
 fn run_faber_in(dir: &Path, args: &[&str]) -> (String, String, bool) {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_faber"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .env("PATH", path_with_metal_fixture())
         .args(args)
         .current_dir(dir)
@@ -579,7 +579,7 @@ fn emit_metal_text_b32_shift_and_ranged_store_gate_in_both_routes() {
             if let Some(input) = input {
                 args.push(input);
             }
-            let mut child = Command::new(env!("CARGO_BIN_EXE_faber"))
+            let mut child = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
                 .env("PATH", path_with_metal_fixture())
                 .current_dir(&dir)
                 .args(&args)
@@ -682,10 +682,11 @@ fn manifest_declared_rust_build_routes_through_external_emitter_plugin() {
 
     // Plain `faber build <pkg>` with NO `--target` flag must route `[build] target = "rust"`
     // through the external `faber-emit-rust` plugin rather than failing inside radix-program.
-    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+    let output = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .args(["build", "--out-dir"])
         .arg(&out_dir)
         .arg(&pkg)
+        .env("FABER_BARE_PLUGIN_DIR", &emitters)
         .env("HOME", &home)
         .output()
         .expect("run faber build");
@@ -745,10 +746,11 @@ fn manifest_declared_c_build_routes_through_external_emitter_plugin() {
 
     // Plain `faber build <pkg>` with NO `--target` flag must route `[build] target = "c"`
     // through the external `faber-emit-c` plugin rather than failing inside radix-program.
-    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+    let output = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .args(["build", "--out-dir"])
         .arg(&out_dir)
         .arg(&pkg)
+        .env("FABER_BARE_PLUGIN_DIR", &emitters)
         .env("HOME", &home)
         .output()
         .expect("run faber build");
@@ -808,10 +810,11 @@ fn manifest_declared_ts_build_routes_through_external_emitter_plugin() {
 
     // Plain `faber build <pkg>` with NO `--target` flag must route `[build] target = "ts"`
     // through the external `faber-emit-ts` plugin rather than failing inside radix-program.
-    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+    let output = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .args(["build", "--out-dir"])
         .arg(&out_dir)
         .arg(&pkg)
+        .env("FABER_BARE_PLUGIN_DIR", &emitters)
         .env("HOME", &home)
         .output()
         .expect("run faber build");
@@ -871,10 +874,11 @@ fn manifest_declared_go_build_routes_through_external_emitter_plugin() {
 
     // Plain `faber build <pkg>` with NO `--target` flag must route `[build] target = "go"`
     // through the external `faber-emit-go` plugin rather than failing inside radix-program.
-    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+    let output = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .args(["build", "--out-dir"])
         .arg(&out_dir)
         .arg(&pkg)
+        .env("FABER_BARE_PLUGIN_DIR", &emitters)
         .env("HOME", &home)
         .output()
         .expect("run faber build");
@@ -934,10 +938,11 @@ fn manifest_declared_swift_build_routes_through_external_emitter_plugin() {
 
     // Plain `faber build <pkg>` with NO `--target` flag must route `[build] target = "swift"`
     // through the external `faber-emit-swift` plugin rather than failing inside radix-program.
-    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+    let output = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .args(["build", "--out-dir"])
         .arg(&out_dir)
         .arg(&pkg)
+        .env("FABER_BARE_PLUGIN_DIR", &emitters)
         .env("HOME", &home)
         .output()
         .expect("run faber build");
@@ -997,10 +1002,11 @@ fn manifest_declared_python_build_routes_through_external_emitter_plugin() {
 
     // Plain `faber build <pkg>` with NO `--target` flag must route `[build] target = "python"`
     // through the external `faber-emit-python` plugin rather than failing inside radix-program.
-    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+    let output = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .args(["build", "--out-dir"])
         .arg(&out_dir)
         .arg(&pkg)
+        .env("FABER_BARE_PLUGIN_DIR", &emitters)
         .env("HOME", &home)
         .output()
         .expect("run faber build");

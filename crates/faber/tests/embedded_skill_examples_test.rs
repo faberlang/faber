@@ -5,7 +5,7 @@ use std::process::Command;
 
 #[test]
 fn embedded_writing_skill_examples_check_with_same_binary() {
-    let binary = env!("CARGO_BIN_EXE_faber");
+    let binary = env!("CARGO_BIN_EXE_faber-bare");
     let read = Command::new(binary)
         .args(["skill", "read", "faber"])
         .output()
@@ -97,7 +97,7 @@ fn embedded_writing_skill_examples_check_with_same_binary() {
 
 #[test]
 fn release_skill_cli_installs_only_user_guides() {
-    let binary = env!("CARGO_BIN_EXE_faber");
+    let binary = env!("CARGO_BIN_EXE_faber-bare");
     let list = Command::new(binary)
         .args(["skill", "list"])
         .output()

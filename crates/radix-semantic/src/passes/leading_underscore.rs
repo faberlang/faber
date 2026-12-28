@@ -284,6 +284,15 @@ impl Checker<'_> {
             }
             StmtKind::TypeAlias(decl) => self.ident(&decl.name, DeclarationKind::Type),
             StmtKind::Schema(decl) => self.ident(&decl.name, DeclarationKind::Type),
+            StmtKind::Space(decl) => {
+                self.ident(&decl.name, DeclarationKind::Type);
+                for axis in &decl.axes {
+                    self.ident(&axis.name, DeclarationKind::Field);
+                }
+                for method in &decl.methods {
+                    self.ident(&method.name, DeclarationKind::Function);
+                }
+            }
             StmtKind::Enum(decl) => {
                 self.ident(&decl.name, DeclarationKind::Type);
                 for member in &decl.members {

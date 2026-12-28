@@ -119,6 +119,7 @@ impl HirVisitor for TsNeedsWalker<'_> {
             HirItemKind::Function(_)
             | HirItemKind::Struct(_)
             | HirItemKind::Schema(_)
+            | HirItemKind::Space(_)
             | HirItemKind::Import(_) => {}
         }
         walk_item(self, item);
@@ -311,7 +312,9 @@ impl TsNeedsWalker<'_> {
             Type::BoundedString { .. }
             | Type::BoundedAscii { .. }
             | Type::BoundedBytes { .. }
-            | Type::Pages { .. } => Vec::new(),
+            | Type::Pages { .. }
+            | Type::Space(_)
+            | Type::Point(_) => Vec::new(),
         };
 
         for child in child_types {

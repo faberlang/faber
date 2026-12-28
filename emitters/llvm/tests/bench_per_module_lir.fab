@@ -219,7 +219,7 @@ fn discover_faber(string scratch) → string {
         return fs.resolve(env_bin.trim())
     }
 
-    for from ["target/release/faber", "target/debug/faber"] let cand {
+    for from ["target/release/faber-full", "target/debug/faber-full"] let cand {
         if fs.is_regular(cand) then return fs.resolve(cand)
     }
 

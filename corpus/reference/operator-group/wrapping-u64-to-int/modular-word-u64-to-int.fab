@@ -1,12 +1,12 @@
 +++ toml
 embed = true
-term = "wrapping<u64> to int"
+term = "wrapping<u64> to signed"
 kind = "operator-group"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "cast_expr", "conversio_expr", "bitwise_and_expr", "shift_expr", "multiplicative_expr", "expression", "literal", "nota_stmt"]
 category = "arithmetic"
 canonical = true
-summary = "A 64-bit word reduced by a remainder, mask, shift or quotient converts to int exactly."
-syntax = "(<wrapping<u64>> % m) ↦ int"
+summary = "A 64-bit word reduced by a remainder, mask, shift or quotient converts to signed exactly."
+syntax = "(<wrapping<u64>> % m) ↦ signed"
 related = ["wrapping", "int", "↦"]
 locale = "en"
 
@@ -17,15 +17,15 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 # =============================================================================
-# wrapping<u64> to int — reduce first, convert the exact result
+# wrapping<u64> to signed — reduce first, convert the exact result
 # =============================================================================
 #
 # What this teaches:
 #   • A 64-bit word past 2^53 is still an exact value: the expression
 #     `(h % m)` is computed on the full word, and only the final store into
-#     an `int` cell is checked
+#     a `signed` cell is checked
 #   • A remainder, a mask, a right shift and a quotient all bring a large word
-#     into `int` range, so each converts without trapping
+#     into `signed` range, so each converts without trapping
 #
 # Common mistakes:
 #   • Treating the word as a double before the operator runs

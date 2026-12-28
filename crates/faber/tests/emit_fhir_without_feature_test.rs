@@ -15,7 +15,7 @@ fn emit_fhir_without_feature_refuses_by_identity() {
     fs::write(&source, "main { print 1 }\n").expect("write valid source");
 
     for target in ["hir", "fhir"] {
-        let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+        let output = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
             .args(["emit", "-t", target])
             .arg(&source)
             .arg("-o")

@@ -977,6 +977,15 @@ impl<'a> ClifCapability<'a> {
             Type::Tuple(elements) => elements
                 .iter()
                 .find_map(|element| self.type_gap(MirType::semantic(*element))),
+            Type::Point(space_ref) => self.types.space_ref_base_domain(space_ref).map_or_else(
+                || Some(gap_not_yet!("point_domain", "point space domain")),
+                |domain| {
+                    domain
+                        .axes
+                        .iter()
+                        .find_map(|axis| self.type_gap(MirType::semantic(axis.ty)))
+                },
+            ),
             Type::Union(members) => {
                 if let Some(inner) = self.types.nullable_inner(ty.semantic_id()) {
                     if matches!(
@@ -1397,6 +1406,7 @@ impl<'a> ClifCapability<'a> {
             | MirAggregateKind::Vector
             | MirAggregateKind::Matrix
             | MirAggregateKind::Complex
+            | MirAggregateKind::Point
             | MirAggregateKind::Pages => None,
             // A dense tensor construct carries no elements (the interpreter admits
             // only the empty form); the bridge serves it. Sparse empties use

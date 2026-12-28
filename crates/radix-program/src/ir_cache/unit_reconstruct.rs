@@ -540,7 +540,7 @@ pub fn reconstruct_package_unit_from_entry_with_external_providers(
         );
     }
 
-    let unit = match reconstruct_package_unit_with_external_defs(
+    let mut unit = match reconstruct_package_unit_with_external_defs(
         artifact,
         &validated_external_defs.external_defs,
     ) {
@@ -565,6 +565,15 @@ pub fn reconstruct_package_unit_from_entry_with_external_providers(
         Ok(providers) => providers,
         Err(reason) => return UnitReconstructOutcome::FallbackToSource(reason),
     };
+
+    radix_module::hir::artifact::reconstruct_unit_space_domains_with_providers(
+        &unit.hir,
+        &mut unit.types,
+        &mut unit.resolver,
+        &mut unit.interner,
+        &attached_providers,
+        &ctx.request.contract.file_interfaces,
+    );
 
     let source_text = ctx.source_text.unwrap_or("");
     if ctx.source_text.is_some()

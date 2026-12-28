@@ -422,7 +422,7 @@ impl FunctionBuilder<'_> {
     /// The same semantic ordinal names a call argument at `Call`, but a local parameter elsewhere.
     /// Both implicit-receiver offsets and operand bounds are checked before constructing a
     /// reference.
-    pub(super) fn lower_runtime_shape_source(
+    pub(in crate::lower) fn lower_runtime_shape_source(
         &mut self,
         source: RuntimeExtentId,
         arguments: &mut Vec<MirOperand>,
@@ -512,6 +512,19 @@ impl FunctionBuilder<'_> {
                     return Err("runtime shape call-argument field axis is out of range".to_owned());
                 }
                 Ok(MirShapeExpr::TensorFieldAxis { argument, fields, axis })
+            }
+            RuntimeExtentId::ScalarParameter { parameter }
+                if boundary != ShapeRelationBoundary::Call
+                    && self
+                        .signature
+                        .hidden_size_start
+                        .is_some_and(|start| parameter >= start) =>
+            {
+                // Hidden carriers already include the receiver in their MIR ordinal.
+                let source_parameter = parameter
+                    .checked_sub(self.signature.formal_parameter_offset)
+                    .ok_or_else(|| "runtime shape hidden size parameter is out of range".to_owned())?;
+                parameter_shape(self, arguments, source_parameter, None)
             }
             RuntimeExtentId::ScalarParameter { parameter } => parameter_shape(self, arguments, parameter, None),
             RuntimeExtentId::FunctionParameterAxis { parameter, axis } => {

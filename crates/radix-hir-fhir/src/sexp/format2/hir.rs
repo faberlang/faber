@@ -99,6 +99,7 @@ fn item_kind_name(kind: &HirItemKind) -> &'static str {
         HirItemKind::TypeAlias(_) => "type-alias",
         HirItemKind::Schema(_) => "schema",
         HirItemKind::Constant(_) => "constant",
+        HirItemKind::Space(_) => "space",
         HirItemKind::Import(_) => "import",
     }
 }
@@ -112,8 +113,10 @@ fn statement_kind_name(kind: &HirStatementKind) -> &'static str {
         HirStatementKind::ReduceNext(_) => "reduce-next",
         HirStatementKind::ReduceStop => "reduce-stop",
         HirStatementKind::UnsupportedReduceStop => "unsupported-reduce-stop",
-        HirStatementKind::Break => "break",
-        HirStatementKind::Continue => "continue",
+        HirStatementKind::Break(None) => "break",
+        HirStatementKind::Break(Some(_)) => "break-targeted",
+        HirStatementKind::Continue(None) => "continue",
+        HirStatementKind::Continue(Some(_)) => "continue-targeted",
         HirStatementKind::Pass => "pass",
         HirStatementKind::IncDec(_) => "inc-dec",
         HirStatementKind::Guard(_) => "guard",
@@ -167,6 +170,7 @@ fn encode_item(item: &HirItem, interner: &Interner, path: &str) -> Result<Sexp, 
         HirItemKind::Function(function) => {
             encode_function(function, interner, &child(path, "kind/function"))?
         }
+        HirItemKind::Space(space) => encode_space(space, interner, &child(path, "kind/space"))?,
         other => {
             return Err(fail(
                 &child(path, "kind"),
@@ -435,5 +439,311 @@ pub(super) fn encode_argument(
     );
     record.field("span", crate::sexp::encode_span(argument.span));
     record.flag("spread", argument.spread);
+    record.build()
+}
+
+fn encode_space(
+    space: &radix_hir::HirSpaceDecl,
+    interner: &Interner,
+    path: &str,
+) -> Result<Sexp, HirArtifactError> {
+    let mut record = RecordBuilder::new("space-decl", path)?;
+
+    let axes = space
+        .axes
+        .iter()
+        .enumerate()
+        .map(|(index, axis)| {
+            encode_space_axis(
+                axis,
+                interner,
+                &indexed(&child(path, "axes"), "axis", index),
+            )
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    record.opt("axes", list_field(axes));
+
+    let mut axis_lookup: Vec<(Symbol, DefId)> =
+        space.axis_lookup.iter().map(|(k, d)| (*k, *d)).collect();
+    axis_lookup.sort_by(|(la, ld), (ra, rd)| {
+        interner
+            .resolve(*la)
+            .cmp(interner.resolve(*ra))
+            .then(ld.0.cmp(&rd.0))
+    });
+    let axis_lookup_sexps = axis_lookup
+        .iter()
+        .enumerate()
+        .map(|(index, (sym, def))| {
+            encode_space_lookup(
+                *sym,
+                *def,
+                interner,
+                &indexed(&child(path, "axis-lookup"), "entry", index),
+            )
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    record.opt("axis-lookup", list_field(axis_lookup_sexps));
+
+    let constraints = space
+        .constraints
+        .iter()
+        .enumerate()
+        .map(|(index, constraint)| {
+            encode_space_constraint(
+                constraint,
+                interner,
+                &indexed(&child(path, "constraints"), "constraint", index),
+            )
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    record.opt("constraints", list_field(constraints));
+
+    if let Some(derived) = &space.derived {
+        record.field(
+            "derived",
+            encode_space_expr(derived, interner, &child(path, "derived"))?,
+        );
+    }
+
+    let mut method_lookup: Vec<(Symbol, DefId)> =
+        space.method_lookup.iter().map(|(k, d)| (*k, *d)).collect();
+    method_lookup.sort_by(|(la, ld), (ra, rd)| {
+        interner
+            .resolve(*la)
+            .cmp(interner.resolve(*ra))
+            .then(ld.0.cmp(&rd.0))
+    });
+    let method_lookup_sexps = method_lookup
+        .iter()
+        .enumerate()
+        .map(|(index, (sym, def))| {
+            encode_space_lookup(
+                *sym,
+                *def,
+                interner,
+                &indexed(&child(path, "method-lookup"), "entry", index),
+            )
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    record.opt("method-lookup", list_field(method_lookup_sexps));
+
+    let methods = space
+        .methods
+        .iter()
+        .enumerate()
+        .map(|(index, method)| {
+            encode_space_method(
+                method,
+                interner,
+                &indexed(&child(path, "methods"), "method", index),
+            )
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    record.opt("methods", list_field(methods));
+
+    record.field("name", crate::sexp::encode_symbol(space.name, interner));
+
+    let type_params = space
+        .type_params
+        .iter()
+        .map(|param| crate::sexp::encode_hir_type_param(param, interner))
+        .collect::<Result<Vec<_>, _>>()?;
+    record.opt("type-params", list_field(type_params));
+
+    record.build()
+}
+
+fn encode_space_lookup(
+    name: Symbol,
+    def: DefId,
+    interner: &Interner,
+    path: &str,
+) -> Result<Sexp, HirArtifactError> {
+    let mut record = RecordBuilder::new("space-lookup", path)?;
+    record.field("def", def_at(def, &child(path, "def"))?);
+    record.field("name", crate::sexp::encode_symbol(name, interner));
+    record.build()
+}
+
+fn encode_space_annotations(
+    annotations: &[radix_hir::HirAnnotation],
+    interner: &Interner,
+    path: &str,
+) -> Result<Vec<Sexp>, HirArtifactError> {
+    annotations
+        .iter()
+        .enumerate()
+        .map(|(index, annotation)| {
+            let ann_path = indexed(path, "annotation", index);
+            crate::sexp::encode_hir_annotation(annotation, interner, &|expr| {
+                encode_expression(expr, interner, &child(&ann_path, "expr"))
+            })
+        })
+        .collect()
+}
+
+fn encode_space_axis(
+    axis: &radix_hir::HirSpaceAxis,
+    interner: &Interner,
+    path: &str,
+) -> Result<Sexp, HirArtifactError> {
+    let mut record = RecordBuilder::new("space-axis", path)?;
+    let annotations =
+        encode_space_annotations(&axis.annotations, interner, &child(path, "annotations"))?;
+    record.opt("annotations", list_field(annotations));
+    record.field("def", def_at(axis.def_id, &child(path, "def"))?);
+    record.field(
+        "domain",
+        encode_expression(&axis.domain, interner, &child(path, "domain"))?,
+    );
+    record.field("name", crate::sexp::encode_symbol(axis.name, interner));
+    record.field("order", Sexp::Uint(u64::from(axis.order)));
+    record.field("span", crate::sexp::encode_span(axis.span));
+    record.field("ty", encode_type_id(axis.ty));
+    record.build()
+}
+
+fn encode_space_constraint(
+    constraint: &radix_hir::HirSpaceConstraint,
+    interner: &Interner,
+    path: &str,
+) -> Result<Sexp, HirArtifactError> {
+    let mut record = RecordBuilder::new("space-constraint", path)?;
+    let annotations = encode_space_annotations(
+        &constraint.annotations,
+        interner,
+        &child(path, "annotations"),
+    )?;
+    record.opt("annotations", list_field(annotations));
+    record.field(
+        "polarity",
+        crate::sexp::encode_space_constraint_polarity(constraint.polarity),
+    );
+    record.field(
+        "predicate",
+        encode_expression(&constraint.predicate, interner, &child(path, "predicate"))?,
+    );
+    record.field("span", crate::sexp::encode_span(constraint.span));
+    record.build()
+}
+
+fn encode_space_method(
+    method: &radix_hir::HirSpaceMethod,
+    interner: &Interner,
+    path: &str,
+) -> Result<Sexp, HirArtifactError> {
+    let mut record = RecordBuilder::new("space-method", path)?;
+    let annotations =
+        encode_space_annotations(&method.annotations, interner, &child(path, "annotations"))?;
+    record.opt("annotations", list_field(annotations));
+    let deps_path = child(path, "axis-deps");
+    let axis_deps = method
+        .axis_deps
+        .iter()
+        .enumerate()
+        .map(|(index, dep)| def_at(*dep, &indexed(&deps_path, "def", index)))
+        .collect::<Result<Vec<_>, _>>()?;
+    record.opt("axis-deps", list_field(axis_deps));
+    record.field(
+        "body",
+        encode_expression(&method.body, interner, &child(path, "body"))?,
+    );
+    record.field("def", def_at(method.def_id, &child(path, "def"))?);
+    record.field("name", crate::sexp::encode_symbol(method.name, interner));
+    record.field("ret-ty", encode_type_id(method.ret_ty));
+    record.field("span", crate::sexp::encode_span(method.span));
+    record.build()
+}
+
+pub(super) fn encode_space_expr(
+    expr: &radix_hir::HirSpaceExpr,
+    interner: &Interner,
+    path: &str,
+) -> Result<Sexp, HirArtifactError> {
+    use radix_hir::HirSpaceExprKind as K;
+
+    let kind_path = child(path, "kind");
+    let kind = match &expr.kind {
+        K::Named { def_id, path: segs } => {
+            let named_path = child(&kind_path, "space-named");
+            let mut record = RecordBuilder::new("space-named", &named_path)?;
+            if let Some(def) = def_id {
+                record.field("def", def_at(*def, &child(&named_path, "def"))?);
+            }
+            record.field(
+                "path",
+                Sexp::List(
+                    segs.iter()
+                        .map(|sym| crate::sexp::encode_symbol(*sym, interner))
+                        .collect(),
+                ),
+            );
+            record.build()?
+        }
+        K::Paren(inner) => {
+            let paren_path = child(&kind_path, "space-paren");
+            let mut record = RecordBuilder::new("space-paren", &paren_path)?;
+            record.field(
+                "expr",
+                encode_space_expr(inner, interner, &child(&paren_path, "expr"))?,
+            );
+            record.build()?
+        }
+        K::Specialize { base, args } => {
+            let spec_path = child(&kind_path, "space-specialize");
+            let mut record = RecordBuilder::new("space-specialize", &spec_path)?;
+            let encoded_args = args
+                .iter()
+                .map(|arg| crate::sexp::encode_applied_arg(arg, interner))
+                .collect();
+            record.opt("args", list_field(encoded_args));
+            record.field(
+                "base",
+                encode_space_expr(base, interner, &child(&spec_path, "base"))?,
+            );
+            record.build()?
+        }
+        K::Refine { base, constraints } => {
+            let refine_path = child(&kind_path, "space-refine");
+            let mut record = RecordBuilder::new("space-refine", &refine_path)?;
+            record.field(
+                "base",
+                encode_space_expr(base, interner, &child(&refine_path, "base"))?,
+            );
+            let encoded_constraints = constraints
+                .iter()
+                .enumerate()
+                .map(|(index, c)| {
+                    encode_space_constraint(
+                        c,
+                        interner,
+                        &indexed(&child(&refine_path, "constraints"), "constraint", index),
+                    )
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            record.opt("constraints", list_field(encoded_constraints));
+            record.build()?
+        }
+        K::Binary { left, op, right } => {
+            let bin_path = child(&kind_path, "space-binary");
+            let mut record = RecordBuilder::new("space-binary", &bin_path)?;
+            record.field(
+                "left",
+                encode_space_expr(left, interner, &child(&bin_path, "left"))?,
+            );
+            record.field("op", crate::sexp::encode_space_bin_op(*op));
+            record.field(
+                "right",
+                encode_space_expr(right, interner, &child(&bin_path, "right"))?,
+            );
+            record.build()?
+        }
+    };
+
+    let mut record = RecordBuilder::new("space-expr", path)?;
+    record.field("id", Sexp::Uint(u64::from(expr.id.0)));
+    record.field("kind", kind);
+    record.field("span", crate::sexp::encode_span(expr.span));
     record.build()
 }

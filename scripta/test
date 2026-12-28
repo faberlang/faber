@@ -139,7 +139,7 @@
 # Target codegen verification is NOT a ladder stage and not part of this
 # script. It is the corpus verifier, one target per invocation:
 #
-#   target/debug/faber corpus corpus/reference --target <t>
+#   target/debug/faber-full corpus corpus/reference --target <t>
 #   ./scripta/corpus-release            every release target (--release)
 #
 # Host-mutating backend smoke is also not a stage:
@@ -243,7 +243,7 @@ Progressive stages (run with --stage; may combine), cheap-first:
 
 Target verification is a separate surface (NOT a stage, NOT part of this
 script). Use the corpus verifier, one target per invocation:
-  target/debug/faber corpus corpus/reference --target <t>
+  target/debug/faber-full corpus corpus/reference --target <t>
   ./scripta/corpus-release            every release target (one run per target)
 
 Host smoke (NOT a stage — may install toolchains):
@@ -358,19 +358,19 @@ resolve_stage_token() {
     6)
       echo "error: stage 6 (parity) was removed from the ladder" >&2
       echo "target verification is now the separate corpus surface:" >&2
-      echo "  target/debug/faber corpus corpus/reference --target <t>   (e.g. rust)" >&2
+      echo "  target/debug/faber-full corpus corpus/reference --target <t>   (e.g. rust)" >&2
       echo "  ./scripta/corpus-release" >&2
       return 1
       ;;
     matrix|coverage|parity)
       echo "error: $1 is not a stage — the old matrix/parity stages were removed" >&2
       echo "target verification is now the separate corpus surface:" >&2
-      echo "  target/debug/faber corpus corpus/reference --target <t>" >&2
+      echo "  target/debug/faber-full corpus corpus/reference --target <t>" >&2
       return 1
       ;;
     e2e)
       echo "error: e2e is not a progressive stage; the e2e driver is retired" >&2
-      echo "use: target/debug/faber corpus corpus/reference --target <t>  (e.g. rust)" >&2
+      echo "use: target/debug/faber-full corpus corpus/reference --target <t>  (e.g. rust)" >&2
       echo "     ./scripta/corpus-release" >&2
       return 1
       ;;
@@ -693,7 +693,7 @@ run_stage_3_proba() {
   # (`faber run --device interpreter`): stdout oracles are the `+++ text stdout`
   # sections of the entry units; fault/file/planner-oracle cases pin what they
   # have (exit+stderr, known-fail diagnostics, not-applicable reasons).
-  "$ROOT/target/debug/faber" corpus corpus/device --target interpreter
+  "$ROOT/target/debug/faber-bare" corpus corpus/device --target interpreter
 }
 
 run_stage_4a_measure() {
@@ -985,16 +985,16 @@ run_stage_5_grammar() {
   cargo build -p faber --offline
   python3 "$SCRIPTA/grammar-earley-test.py"
   python3 "$SCRIPTA/release-cut-test.py"
-  python3 "$SCRIPTA/grammar-earley.py" --faber "$ROOT/target/debug/faber"
+  python3 "$SCRIPTA/grammar-earley.py" --faber "$ROOT/target/debug/faber-bare"
 }
 
 run_lower_sweep() {
   echo "=== lower · check --lower corpus sweep (fresh in-tree faber) ==="
   # This is a compiler-backed lane, not a static stage-1 gate or stage-2 lint.
-  # Build unconditionally so a stale target/debug/faber cannot silently skip
+  # Build unconditionally so a stale target/debug/faber-bare cannot silently skip
   # newly edited compiler sources.
   cargo build -p faber --offline
-  ./scripta/check-lower-sweep --faber "$ROOT/target/debug/faber"
+  ./scripta/check-lower-sweep --faber "$ROOT/target/debug/faber-bare"
 }
 
 run_smoke() {

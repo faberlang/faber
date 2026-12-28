@@ -1,0 +1,23 @@
++++ toml
+embed = true
+term = "targeted-control-unknown-coord"
+kind = "reject"
+category = "jump"
+grammar = ["rumpe_stmt", "itera_stmt", "apud_clause"]
+canonical = false
+summary = "Targeted jump naming an ordinary local rather than an at coordinate is refused."
+no_expected = "rejects"
+diagnostic = "E2033"
+diagnostics = ["E2033"]
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+main {
+    for range 0 ‥ 2 at [row] {
+        let signed local ← 1
+        break at [local]
+    }
+}

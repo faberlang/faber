@@ -69,8 +69,8 @@ while [[ $# -gt 0 ]]; do
 done
 
 faber_bin() {
-  if [[ -x "$ROOT/target/debug/faber" ]]; then
-    printf '%s\n' "$ROOT/target/debug/faber"
+  if [[ -x "$ROOT/target/debug/faber-bare" ]]; then
+    printf '%s\n' "$ROOT/target/debug/faber-bare"
   else
     printf '%s\n' ""
   fi

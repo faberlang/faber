@@ -220,6 +220,7 @@ pub(super) fn join_loop_aliases(
 /// Transfer sites are computed before checking, while snapshots are captured at
 /// the actual transfer, not at the containing match's normal join.
 pub(crate) struct LoopAliasExits {
+    owner: Option<HirId>,
     sites: FxHashSet<HirId>,
     aliases: Option<FxHashMap<DefId, Vec<LoopAliasGroup>>>,
     entry: FxHashMap<DefId, Vec<LoopAliasGroup>>,
@@ -256,10 +257,10 @@ fn loop_transfer_sites(
         }
         fn visit_stmt(&mut self, stmt: &HirStatement) {
             match stmt.kind {
-                HirStatementKind::Break if self.scope_depth == 0 => {
+                HirStatementKind::Break(_) if self.scope_depth == 0 => {
                     self.sites.insert(stmt.id);
                 }
-                HirStatementKind::Continue => {
+                HirStatementKind::Continue(_) => {
                     self.sites.insert(stmt.id);
                 }
                 _ => radix_hir::visit::walk_stmt(self, stmt),
@@ -338,6 +339,7 @@ fn collect_body_alias_assignments(
                 // the backedge; only discard paths that cannot be resumed.
                 if !exits.has(Exits::NORMAL)
                     && !exits.has(Exits::CONTINUE)
+                    && !exits.has_any_targeted_continue()
                     && !exits.has(Exits::ERROR)
                 {
                     return;
@@ -408,7 +410,9 @@ fn collect_body_alias_assignments(
 impl TypeChecker<'_> {
     pub(super) fn begin_loop_alias_exits(&mut self, block: &HirBlock) {
         let sites = loop_transfer_sites(block, &self.exit_analysis());
+        let owner = self.current_control_owner();
         self.loop_facts.loop_alias_exits.push(LoopAliasExits {
+            owner,
             sites,
             aliases: None,
             entry: self.loop_facts.loop_aliases.clone(),
@@ -416,15 +420,34 @@ impl TypeChecker<'_> {
     }
 
     pub(super) fn record_loop_alias_exit(&mut self, stmt: &HirStatement) {
-        let Some(frame) = self.loop_facts.loop_alias_exits.last_mut() else {
+        let target_owner = match &stmt.kind {
+            HirStatementKind::Break(Some(target)) | HirStatementKind::Continue(Some(target)) => {
+                match target.target_id {
+                    Some(id) => Some(crate::passes::normal_exit::control_target_owner(id)),
+                    None => return,
+                }
+            }
+            _ => None,
+        };
+        let frame = if let Some(owner) = target_owner {
+            self.loop_facts
+                .loop_alias_exits
+                .iter_mut()
+                .rev()
+                .find(|frame| frame.owner == Some(owner))
+        } else {
+            self.loop_facts
+                .loop_alias_exits
+                .last_mut()
+                .filter(|frame| frame.sites.contains(&stmt.id))
+        };
+        let Some(frame) = frame else {
             return;
         };
-        if frame.sites.contains(&stmt.id) {
-            frame.aliases = Some(match frame.aliases.take() {
-                Some(previous) => join_loop_aliases(&previous, &self.loop_facts.loop_aliases),
-                None => self.loop_facts.loop_aliases.clone(),
-            });
-        }
+        frame.aliases = Some(match frame.aliases.take() {
+            Some(previous) => join_loop_aliases(&previous, &self.loop_facts.loop_aliases),
+            None => self.loop_facts.loop_aliases.clone(),
+        });
     }
 
     pub(super) fn end_loop_alias_exits(&mut self, block: &HirBlock) {

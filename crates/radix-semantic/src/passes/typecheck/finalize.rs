@@ -1237,8 +1237,39 @@ impl HirVisitorMut for TypeChecker<'_> {
             HirItemKind::TypeAlias(alias_item) => {
                 self.finalize_non_inferred_policy_slot(&mut alias_item.ty, item.span);
             }
+            HirItemKind::Space(space) => {
+                if let Some(derived) = &mut space.derived {
+                    self.visit_space_expr_mut(derived);
+                }
+                for axis in &mut space.axes {
+                    self.visit_space_axis_mut(axis);
+                }
+                for method in &mut space.methods {
+                    self.visit_space_method_mut(method);
+                }
+                for constraint in &mut space.constraints {
+                    self.visit_space_constraint_mut(constraint);
+                }
+            }
             _ => {}
         }
+    }
+
+    /// Finalize statically declared axis types and domain expressions distinctly from runtime bounds.
+    fn visit_space_axis_mut(&mut self, axis: &mut radix_hir::HirSpaceAxis) {
+        self.finalize_non_inferred_policy_slot(&mut axis.ty, axis.span);
+        self.visit_space_axis_domain_mut(&mut axis.domain);
+    }
+
+    /// Canonicalize expression types inside a statically declared axis domain.
+    fn visit_space_axis_domain_mut(&mut self, domain: &mut HirExpression) {
+        self.visit_expr_mut(domain);
+    }
+
+    /// Finalize a space method's return slot and body expression types.
+    fn visit_space_method_mut(&mut self, method: &mut radix_hir::HirSpaceMethod) {
+        self.finalize_non_inferred_policy_slot(&mut method.ret_ty, method.span);
+        self.visit_expr_mut(&mut method.body);
     }
 
     /// Finalize function return and alternate-exit contracts before body nodes.

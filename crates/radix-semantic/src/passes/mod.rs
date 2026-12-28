@@ -504,6 +504,10 @@ mod return_path_test;
 mod schema_resolve_test;
 
 #[cfg(test)]
+#[path = "space_resolve_test.rs"]
+mod space_resolve_test;
+
+#[cfg(test)]
 #[path = "typecheck_test.rs"]
 mod typecheck_test;
 
@@ -640,3 +644,6 @@ mod contiguous_window_test;
 #[cfg(test)]
 #[path = "text_bytes_view_test.rs"]
 mod text_bytes_view_test;
+
+#[cfg(test)]
+mod targeted_control_test;

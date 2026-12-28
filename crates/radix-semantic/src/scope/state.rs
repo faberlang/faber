@@ -41,6 +41,8 @@ pub(super) struct LexicalScopes {
     /// Nearest visible name -> `DefId` for the current scope chain (O(1) lookup).
     /// Maintained eagerly on bind and restored in LIFO order on `exit_scope`.
     lookup_shadow: FxHashMap<LexSymbol, DefId>,
+    /// Active `apud` coordinate spelling -> owning `ScopeId`, restored in LIFO order on `exit_scope`.
+    apud_shadow: FxHashMap<LexSymbol, ScopeId>,
 }
 
 impl LexicalScopes {
@@ -50,6 +52,7 @@ impl LexicalScopes {
             scopes: vec![global],
             current_scope: ScopeId(0),
             lookup_shadow: FxHashMap::default(),
+            apud_shadow: FxHashMap::default(),
         }
     }
 
@@ -97,7 +100,32 @@ impl LexicalScopes {
                     }
                 }
             }
+            let apud_deltas =
+                std::mem::take(&mut self.scopes[dropped_scope.0 as usize].apud_deltas);
+            for (name, previous) in apud_deltas.into_iter().rev() {
+                match previous {
+                    Some(owner) => {
+                        self.apud_shadow.insert(name, owner);
+                    }
+                    None => {
+                        self.apud_shadow.remove(&name);
+                    }
+                }
+            }
         }
+    }
+
+    pub(super) fn record_apud_coordinate(&mut self, name: LexSymbol) {
+        let previous = self.apud_shadow.insert(name, self.current_scope);
+        self.scopes[self.current_scope.0 as usize]
+            .apud_deltas
+            .push((name, previous));
+    }
+
+    pub(super) fn is_enclosing_apud_coordinate(&self, name: LexSymbol) -> bool {
+        self.apud_shadow
+            .get(&name)
+            .is_some_and(|&owner| owner != self.current_scope)
     }
 
     /// Bind `name` in the active frame, honoring same-frame reader-pack and module replacement rules.
@@ -592,6 +620,10 @@ impl VariantRegistry {
             .copied()
     }
 
+    pub(super) fn parent_of(&self, variant_def_id: DefId) -> Option<DefId> {
+        self.parents.get(&variant_def_id).copied()
+    }
+
     pub(super) fn all_parents(&self) -> Vec<(DefId, DefId)> {
         self.parents
             .iter()
@@ -900,6 +932,23 @@ pub(super) struct LocaleWordTables {
     pub(super) siste_word_symbols: FxHashSet<LexSymbol>,
 }
 
+/// Semantic metadata retained for one computational space (`spatium`) declaration.
+#[derive(Debug, Clone, Default)]
+pub struct SpaceMetadata {
+    /// Declared axes in declaration order (`(DefId, Name)`), empty for derived spaces.
+    pub axes: Vec<(DefId, LexSymbol)>,
+    /// Fast lookup from axis name to its resolved `DefId`.
+    pub axis_lookup: FxHashMap<LexSymbol, DefId>,
+    /// Declared methods in declaration order (`(DefId, Name)`), empty for derived spaces.
+    pub methods: Vec<(DefId, LexSymbol)>,
+    /// Fast lookup from method name to its resolved `DefId`.
+    pub method_lookup: FxHashMap<LexSymbol, DefId>,
+    /// True when the space is defined by a derived domain algebra expression (`= ...`).
+    pub is_derived: bool,
+    /// Direct space `DefId`s referenced by a derived space definition (for cycle detection and axis lookup).
+    pub derived_deps: Vec<DefId>,
+}
+
 /// Declaration-level semantic metadata stored alongside the symbol table.
 #[derive(Clone, Default)]
 pub(super) struct DeclarationMetadata {
@@ -908,6 +957,7 @@ pub(super) struct DeclarationMetadata {
         FxHashMap<DefId, Vec<radix_types::GenericParamDescriptor>>,
     pub(super) commune_fields: FxHashMap<DefId, Vec<CommuneField>>,
     pub(super) schemas: FxHashMap<DefId, crate::SchemaDef>,
+    pub(super) spaces: FxHashMap<DefId, SpaceMetadata>,
     pub(super) conversion_rows: FxHashMap<ConversionPair, Vec<ConversionRow>>,
 }
 

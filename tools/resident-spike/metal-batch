@@ -1,0 +1,20 @@
+#!/bin/bash
+# One process per shard. A process-ending trap is recorded, then resume at the next case.
+set -euo pipefail
+list=$1
+reps=$2
+log="$list.log"
+: > "$log"
+cp "$list" "$list.pending"
+while [[ -s "$list.pending" ]]; do
+    result=0
+    timeout 45 tools/resident-spike/target/debug/metal "$reps" "$list.pending" 2>"$list.part" || result=$?
+    cat "$list.part" >> "$log"
+    if grep -q '^END ' "$list.part"; then break; fi
+    n=$(grep -c '^BEGIN ' "$list.part" || true)
+    [[ $n -gt 0 ]] || exit 2
+    echo "EXIT $(sed -n "${n}p" "$list.pending") status=$result" >> "$log"
+    sed -i "1,${n}d" "$list.pending"
+done
+awk '/^PASS |^FAIL |^EXIT /{sub(/:$/,"",$2); print $2}' "$log" | diff "$list" -
+if grep -qE '^(FAIL|EXIT) ' "$log"; then exit 1; fi

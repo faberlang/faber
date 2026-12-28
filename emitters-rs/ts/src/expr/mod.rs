@@ -322,6 +322,11 @@ pub fn generate_expr(
     writer: &mut CodeWriter,
 ) -> Result<(), CodegenError> {
     match &expr.kind {
+        HirExpressionKind::PointConstruct { .. } => {
+            return Err(radix_codegen_shared::space_loop_unsupported(
+                radix_target::Target::HirTypeScript,
+            ));
+        }
         HirExpressionKind::Path(def_id) => {
             if let Some(narrowed) = codegen.arm_narrow_cast(*def_id) {
                 // A later write in this arm targets the original binding, so the

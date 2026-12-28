@@ -462,6 +462,56 @@ fn open_gpu_cluster_retires_completions_during_launch_stream_exceeding_collectio
 }
 
 #[test]
+fn local_peer_batch_keeps_sources_across_completion_retirement() {
+    if std::env::var_os("FABER_TEST_WORKER_CONFIG").is_some() {
+        return;
+    }
+    let (config, _dir, mut child1, mut child2) = spawn_two_by_four_fake_cuda();
+    let (mut opened, _, nodes) = open_gpu_cluster(config).unwrap();
+    let buf = opened.runtime.alloc_zeroed(128).unwrap();
+    opened.runtime.write(buf.clone(), 0, &[42; 32]).unwrap();
+    opened.runtime.sync().unwrap();
+    {
+        let mut node = nodes[&wire::WorkerId(1)].lock().unwrap();
+        let handle = |partition| DeviceHandle {
+            class: DeviceClass::Backend(DeviceBackend::Cuda),
+            kind: DeviceHandleKind::Buffer { len_bytes: 128 },
+            id: node
+                .allocations
+                .keys()
+                .find(|(p, _)| *p == partition)
+                .unwrap()
+                .1,
+            device: physical_id_for_remote_partition(
+                wire::WorkerId(1),
+                partition,
+                WorkerDeviceKind::FakeCuda,
+            ),
+            partition: VirtualDevicePartitionId::new(u64::from(partition)),
+        };
+        let (src, dst) = (handle(0), handle(1));
+        let source = node.register_peer_source(0, &src, 0, 32).unwrap();
+        // The planner reuses a source across the barrier in a fan-out.
+        node.unretired_completions = COMPLETION_RETIRE_THRESHOLD - 1;
+        for offset in [32, 64, 96] {
+            node.enqueue_local_peer_copy(1, &dst, offset, &source)
+                .unwrap();
+        }
+        node.sync_for_partition(1, false).unwrap();
+        assert!(node.peer_sources.is_empty());
+        assert_eq!(
+            node.read_for_partition(1, dst.id, 32, 96).unwrap(),
+            [42; 96]
+        );
+    }
+    opened.runtime.release(buf).unwrap();
+    drop(nodes);
+    drop(opened);
+    child1.wait_success();
+    child2.wait_success();
+}
+
+#[test]
 fn deferred_alloc_zeroed_worker_budget_fault_preserves_channel_and_recovers() {
     if std::env::var_os("FABER_TEST_WORKER_CONFIG").is_some() {
         return;

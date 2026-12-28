@@ -1,0 +1,17 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")"
+log="target/tcp/$1-$2-$3"
+: >"$log.rss"
+timeout 52 /usr/bin/time -l bash run-loopback "$@" >"$log.run" 2>&1 &
+timer=$!
+while kill -0 "$timer" 2>/dev/null; do
+    sleep 1
+    ids=$(sed -nE '1s/client=([0-9]+) server=([0-9]+).*/\1,\2/p' "$log.run")
+    if [[ -n $ids ]]; then
+        ps -p "$ids" -o pid,rss,time,etime,comm | tail -n +2 >>"$log.rss" || true
+    fi
+done
+wait "$timer" || { tail -20 "$log.run"; exit 1; }
+head -13 "$log.run"
+awk '{if($2>high[$1])high[$1]=$2}END{for(id in high)print id,high[id],"KiB sampled high"}' "$log.rss"

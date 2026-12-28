@@ -123,6 +123,7 @@ fn declaration_kind(kind: &StmtKind) -> Option<&'static str> {
         StmtKind::Interface(_) => Some("interface"),
         StmtKind::TypeAlias(_) => Some("type-alias"),
         StmtKind::Schema(_) => Some("schema"),
+        StmtKind::Space(_) => Some("space"),
         StmtKind::Enum(_) => Some("enum"),
         StmtKind::Union(_) => Some("union"),
         StmtKind::Import(_) => Some("import"),

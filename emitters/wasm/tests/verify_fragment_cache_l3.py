@@ -39,7 +39,7 @@ WASM_DIR = HERE.parent
 RUNTIME_DIR = WASM_DIR / "runtime"
 LANE_ROOT = WASM_DIR.parent.parent
 
-FABER = os.environ.get("FABER", str(LANE_ROOT / "target" / "debug" / "faber"))
+FABER = os.environ.get("FABER", str(LANE_ROOT / "target" / "debug" / "faber-full"))
 PLUGIN = os.environ.get("FABER_EMIT_WASM_BIN", "faber-emit-wasm")
 NODE = os.environ.get("NODE", "node")
 

@@ -1370,6 +1370,19 @@ fn index_module<'a>(
                 let sname = interner.resolve(schema.name).to_owned();
                 local_def_names.insert(item.def_id.0, format!("schema:{sname}"));
             }
+            HirItemKind::Space(space) => {
+                let sname = interner.resolve(space.name).to_owned();
+                local_def_names.insert(item.def_id.0, format!("space:{sname}"));
+                for axis in &space.axes {
+                    let aname = interner.resolve(axis.name);
+                    local_def_names.insert(axis.def_id.0, format!("space-axis:{sname}.{aname}"));
+                }
+                for method in &space.methods {
+                    let mname = interner.resolve(method.name);
+                    local_def_names
+                        .insert(method.def_id.0, format!("space-method:{sname}.{mname}"));
+                }
+            }
         }
     }
 
@@ -3841,8 +3854,10 @@ impl HirVisitor for BodyHashCtx<'_> {
             HirStatementKind::ReduceNext(_) => "reduce_next",
             HirStatementKind::ReduceStop => "reduce_stop",
             HirStatementKind::UnsupportedReduceStop => "unsupported_reduce_stop",
-            HirStatementKind::Break => "break",
-            HirStatementKind::Continue => "continue",
+            HirStatementKind::Break(None) => "break",
+            HirStatementKind::Break(Some(_)) => "break_targeted",
+            HirStatementKind::Continue(None) => "continue",
+            HirStatementKind::Continue(Some(_)) => "continue_targeted",
             HirStatementKind::Pass => "pass",
             HirStatementKind::IncDec(inc_dec) => match inc_dec.op {
                 radix_module::hir::HirIncDecOp::Inc => "inc",
@@ -3852,6 +3867,31 @@ impl HirVisitor for BodyHashCtx<'_> {
         };
         self.tag("stmt_enter");
         self.str(stmt_tag);
+        if let HirStatementKind::Break(Some(target)) | HirStatementKind::Continue(Some(target)) =
+            &stmt.kind
+        {
+            self.usize(target.coordinates.len());
+            for (def_id, sym) in &target.coordinates {
+                self.ref_def(*def_id);
+                self.str(self.analysis.interner.resolve(*sym));
+            }
+            match target.target_id {
+                None => self.tag("target_none"),
+                Some(radix_module::hir::ControlTargetId::Sequential(id, level)) => {
+                    self.tag("target_seq");
+                    self.usize(id.0 as usize);
+                    self.usize(level);
+                }
+                Some(radix_module::hir::ControlTargetId::Lane(id)) => {
+                    self.tag("target_lane");
+                    self.usize(id.0 as usize);
+                }
+                Some(radix_module::hir::ControlTargetId::Breakable(id)) => {
+                    self.tag("target_breakable");
+                    self.usize(id.0 as usize);
+                }
+            }
+        }
         walk_stmt(self, stmt);
         self.tag("stmt_exit");
     }
@@ -4341,6 +4381,11 @@ impl HirVisitor for BodyHashCtx<'_> {
                     self.str(self.analysis.interner.resolve(*param));
                 }
                 self.bool(assign.recovery.is_some());
+            }
+            HirExpressionKind::PointConstruct { target, fields, .. } => {
+                self.str("point_construct");
+                self.ty(*target);
+                self.usize(fields.len());
             }
         }
         walk_expr(self, expr);

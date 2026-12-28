@@ -65,7 +65,7 @@ class BenchBfabVsCompactH6Test(unittest.TestCase):
             self.assertNotIn(h6.EXPERIMENTAL_BFAB_ENV, env_c)
             self.assertEqual(env_c[h6.PHASE_COUNTS_ENV], str(pc))
 
-            env_b = h6.make_mode_env(home, h6.MODE_BY_NAME["bfab_v1"], pc, enable_ir_cache=True)
+            env_b = h6.make_mode_env(home, h6.MODE_BY_NAME["bfab_v1"], pc)
             self.assertEqual(env_b[h6.EXPERIMENTAL_BFAB_ENV], "1")
 
     def test_verify_transport_encoding_accepts_valid_and_rejects_mismatch(self) -> None:
@@ -119,9 +119,15 @@ class BenchBfabVsCompactH6Test(unittest.TestCase):
         with self.assertRaises(AssertionError):
             h6.verify_cold_phase_counts(h6.MODE_BY_NAME["bfab_v1"], bad, 8)
 
+    def test_evaluate_decision_rejects_unverified_or_enabled_cold_cache(self) -> None:
+        for report in ({}, {"cold_ir_cache_mode": "enabled"}, {"cold_ir_cache_mode": None}):
+            with self.subTest(report=report), self.assertRaisesRegex(ValueError, "IR cache disabled"):
+                h6.evaluate_decision(report)
+
     def test_evaluate_decision_ship_revise_stop(self) -> None:
         def mk_report(wall_ratio: float, rss_ratio: float, size_ratio: float, parity: bool = True) -> dict:
             return {
+                "cold_ir_cache_mode": "disabled",
                 "targets": [
                     {
                         "name": "m80-x5-b535",

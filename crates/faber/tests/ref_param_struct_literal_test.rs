@@ -11,7 +11,7 @@ mod temp;
 use temp::TempDir;
 
 fn faber() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_faber"))
+    Command::new(env!("CARGO_BIN_EXE_faber-bare"))
 }
 
 fn write(path: &Path, contents: &str) {

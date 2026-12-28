@@ -901,10 +901,37 @@ fn type_contains_param(
         | Type::Struct(_)
         | Type::Enum(_)
         | Type::Interface(_)
+        | Type::Space(_)
         | Type::Infer(_)
         | Type::InferUnion(_)
         | Type::MarkerHole { .. }
         | Type::Rational
         | Type::Error => false,
+        Type::Point(space) => {
+            fn space_contains(
+                types: &TypeTable,
+                space: &radix_types::SpaceRef,
+                symbol: radix_lexer::Symbol,
+                seen: &mut FxHashSet<TypeId>,
+            ) -> bool {
+                match space {
+                    radix_types::SpaceRef::Named(_) => false,
+                    radix_types::SpaceRef::Specialize { base, args } => {
+                        space_contains(types, base, symbol, seen)
+                            || args.iter().any(|arg| {
+                                matches!(arg, radix_types::AppliedArg::Type(inner) if type_contains_param(types, *inner, symbol, seen))
+                            })
+                    }
+                    radix_types::SpaceRef::Refine { base, .. } => {
+                        space_contains(types, base, symbol, seen)
+                    }
+                    radix_types::SpaceRef::Binary { left, right, .. } => {
+                        space_contains(types, left, symbol, seen)
+                            || space_contains(types, right, symbol, seen)
+                    }
+                }
+            }
+            space_contains(types, space, symbol, seen)
+        }
     }
 }

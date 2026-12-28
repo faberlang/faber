@@ -41,7 +41,9 @@ fn export_def_id(export: &FileExportSnapshot) -> Option<DefId> {
             def_id: Some(def_id),
             ..
         } => Some(*def_id),
-        FileExportSnapshot::Function(_) | FileExportSnapshot::Type { def_id: None, .. } => None,
+        FileExportSnapshot::Function(_)
+        | FileExportSnapshot::Space { .. }
+        | FileExportSnapshot::Type { def_id: None, .. } => None,
     }
 }
 
@@ -391,7 +393,9 @@ pub(crate) fn try_remap_carried_field_type(
             to_types.intern(Type::Applied(base, remapped_args))
         }
         // Fail closed on unmappable generic parameters, inference holes, and error sentinels.
-        Type::Param(_)
+        Type::Space(_)
+        | Type::Point(_)
+        | Type::Param(_)
         | Type::Infer(_)
         | Type::InferUnion(_)
         | Type::MarkerHole { .. }
@@ -703,8 +707,9 @@ fn collect_provider_with_interface(
                         });
                     }
                 }
-                FileExportSnapshot::Function(_) | FileExportSnapshot::Type { def_id: None, .. } => {
-                }
+                FileExportSnapshot::Function(_)
+                | FileExportSnapshot::Space { .. }
+                | FileExportSnapshot::Type { def_id: None, .. } => {}
             }
         }
     }

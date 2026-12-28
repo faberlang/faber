@@ -594,7 +594,7 @@ pub fn lower_kernel_on_tier(
         function: &function,
         signature: &signature,
         context: &context,
-        domain: 0,
+        domain: Some(0),
         rank: 1,
         nested_workgroup: None,
         functions: &[],

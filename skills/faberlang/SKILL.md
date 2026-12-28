@@ -68,7 +68,7 @@ rather than on pull-request iterations.
   ```
 - **Rust verification (lean Cargo):** Format touched Rust files
   (`rustfmt --edition 2024 <files>`), check only touched crates, and run
-  targeted tests by filter. Rebuild `target/debug/faber` only when your change
+  targeted tests by filter. Rebuild `target/debug/faber-bare` only when your change
   modifies compiler/CLI Rust code and needs a live CLI probe:
   ```bash
   cargo check --locked -p <crate> --all-targets
@@ -116,6 +116,11 @@ rather than on pull-request iterations.
   removing temporary or obsolete files.
 
 ### Essential CLI probes
+
+For space declarations and point members, `faber explain space` and
+`faber explain point` use the embedded reference example. IDE workspace
+navigation follows imported axis and method uses to their defining space;
+test selective and qualified imports when changing this path.
 
 ```bash
 faber doctor                           # resolved library home and library availability
@@ -231,7 +236,7 @@ or `rg`; see `references/source-map.md` for first stops per concern.
 | `crates/radix-codegen-shared` | Shared codegen text utilities (`p_`/`l_` binding naming, `for_guards` materialization) |
 | `crates/faber-emitter-api` | Zero-dependency `InProcessEmitter` trait, `EmitterInput::SealedIr`, process-wide registry |
 | `crates/faber-emitter-protocol` | External `faber-emit-*` plugin discovery, capability negotiation, refusal parsing |
-| `crates/faber-bundle` | Composable single-binary CLI linking in-process emitters (`faber-stage1`, `faber-all`) |
+| `crates/faber-bundle` | Composable single-binary CLI linking in-process emitters (`faber-thin`, `faber-full`) |
 
 ### Driver, Package, Target & Bootstrap (7)
 | Crate | Owns |
@@ -379,7 +384,7 @@ Source (.fab) ──► radix-lexer ──► radix-parser ──► radix-synta
      `EmitterInput::SealedIr`).
    - **`emitters-gen/` (5 Stage-2 generated Rust emitter crates):**
      `fortran`, `haskell`, `isa`, `wasm`, `wgsl`, generated from `emitters/*`
-     and linked into `faber-bundle` (`faber-all`). `emitters-gen/isa`
+     and linked into `faber-bundle` (`faber-full`). `emitters-gen/isa`
      (`emit-isa`) uses `faber-lir-bridge` to project `radix_lir::Program`
      directly into generated Norma LIR without S-expression serialization.
 4. **Compiler vs. CLI boundary:** The compiler lowers and serializes artifacts;
@@ -401,17 +406,18 @@ emitters (`emitters-gen/`) build through a deterministic three-stage bootstrap:
    (`default-features = false`). No generated `.rs` files are committed in tree.
    Enforced by `python3 scripta/check-fab-crates` and
    `./scripta/check-target-fab-generated`.
-2. **Stage-1 (`faber-stage1` → `faber-gen-norma` + `emitters-gen/*`):**
-   Build `cargo build --locked -p faber-bundle --bin faber-stage1 --no-default-features --features emit-rust`
+2. **Stage-1 (`faber-thin` → `faber-gen-norma` + `emitters-gen/*`):**
+   Build `cargo build --locked -p faber-bundle --bin faber-thin --no-default-features --features emit-rust`
    (links `faber_cli` + in-process `faber-emit-rust`). Run
-   `./scripta/generate-fab-emitters --faber target/debug/faber-stage1 [TARGET ...]`
+   `./scripta/generate-fab-emitters --faber target/debug/faber-thin [TARGET ...]`
    to emit `faber-gen-norma` and selected `emitters-gen/{fortran,haskell,isa,wasm,wgsl}`
    sources into `target/generated-emitters/` (write-if-changed preserves Cargo
    mtimes).
-3. **Stage-2 (`faber-all`):**
-   Build `faber-bundle --bin faber-all` with the desired emitter feature flags
-   (`all-rs-emitters`, `all-fab-emitters`, `all-emitters`, `emit-isa`,
-   `prebuilt-clif-runtime`) against `FABER_GENERATED_EMITTERS_DIR`.
+3. **Stage-2 (`faber-full`):**
+   Generate all five emitters by omitting the optional target list. Build
+   `cargo build --locked -p faber-bundle --bin faber-full`. The default
+   `all-emitters` feature is required. Missing generated providers fail
+   the full build. The managed `faber` command selects this variant by default.
 
 ## Default-on v2 IR Cache & Out-of-Place IR Docs
 

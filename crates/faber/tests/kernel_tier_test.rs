@@ -26,7 +26,7 @@ fn pack(id: &str) -> radix::module::locale::LocalePack {
 }
 
 fn faber(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_faber"))
+    Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .args(args)
         .stdin(Stdio::null())
         .output()

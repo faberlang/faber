@@ -1,0 +1,59 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+import from "norma:process"
+
+answer '@bench/streams:increment' (signed n) → signed {
+    return n + 1
+}
+
+answer '@bench/streams:child' (signed id) generator → signed {
+    yield id
+    yield id + 1
+}
+
+answer '@bench/streams:parent' (signed id) generator → signed {
+    let channel<signed, signed> child ← open '@bench/streams:child' (id)
+    let receive<signed> rx ← child.receive<signed>()
+
+    for exclusive 2 {
+        let frame<signed> ∪ none item ← rx.get()
+        let signed value ← item?data ⁇ (-1)
+        let signed result ← call '@bench/streams:increment' (value)
+        yield result
+    }
+
+    assert rx.get() ⊨ none
+    assert rx.finish() ≡ status.done
+}
+
+fn verify(channel<signed, signed> stream, signed expected) → void {
+    let frame<signed> ∪ none item ← stream.receive<signed>().get()
+    assert item?data ⁇ (-1) ≡ expected
+}
+
+main {
+    let list<string> args ← process.argv()
+    let signed count ↤ args[0] ⊥ 0
+    assert count ≻ 0
+    mut list<channel<signed, signed>> parents ← []
+
+    for exclusive count let id {
+        parents.append(open '@bench/streams:parent' (id))
+    }
+
+    for from parents at [id] let stream {
+        verify(stream, id + 1)
+    }
+
+    for from parents at [id] let stream {
+        verify(stream, id + 2)
+        let receive<signed> rx ← stream.receive<signed>()
+        assert rx.get() ⊨ none
+        assert rx.finish() ≡ status.done
+    }
+
+    console.out ⇇ "pairs=§\n"(count)
+}

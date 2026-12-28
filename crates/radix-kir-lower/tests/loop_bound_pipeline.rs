@@ -30,7 +30,7 @@ fn immutable_loop_bound_pipeline() {
                     function: &emission.function,
                     signature: &emission.signature,
                     context: lowered.validated.validation(),
-                    domain: 0,
+                    domain: Some(0),
                     rank: 1,
                     nested_workgroup: None,
                     functions: &lowered.validated.program().functions,

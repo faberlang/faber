@@ -153,6 +153,8 @@ pub enum StmtKind {
     TypeAlias(TypeAliasDecl),
     /// Relational schema declaration.
     Schema(SchemaDecl),
+    /// `spatium` computational space declaration.
+    Space(SpaceDecl),
     /// `ordo` enumeration.
     Enum(EnumDecl),
     /// `discretio` tagged union.
@@ -811,6 +813,202 @@ pub struct SchemaColumn {
     pub span: Span,
 }
 
+/// A named computational space declaration (`spatium Name<magnitudo Side> { ... }`
+/// or `spatium Name = space_expr`).
+///
+/// Defined declarations populate `axes`, `constraints`, `methods`, `end_trivia`, and
+/// `opener_comment` with `derived: None`. Derived declarations populate `derived: Some(...)`
+/// with empty member lists.
+#[derive(Debug, Serialize)]
+pub struct SpaceDecl {
+    /// Declared space name, unresolved and scoped by the enclosing declaration.
+    pub name: Ident,
+    /// Generic parameters in declaration order; empty when omitted.
+    pub type_params: Vec<TypeParam>,
+    /// Derived space domain algebra expression (`spatium Name = ...`), when present.
+    pub derived: Option<SpaceExpr>,
+    /// Ordered typed coordinate axes in declaration order.
+    pub axes: Vec<SpaceAxis>,
+    /// Stacked positive (`cum`/`with`) and negative (`sine`/`without`) constraints in order.
+    pub constraints: Vec<SpaceConstraint>,
+    /// Zero-argument expression methods in declaration order.
+    pub methods: Vec<SpaceMethod>,
+    /// Comments and newlines collected immediately before the closing `}`.
+    pub end_trivia: Vec<Trivia>,
+    /// Inline comment after the opening `{`, if any.
+    pub opener_comment: Option<super::CommentLine>,
+}
+
+/// Binary set-algebra operator on computational spaces.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum SpaceBinOp {
+    /// Cartesian product `×` (tightest binary space operator).
+    Product,
+    /// Set intersection `∩`.
+    Intersection,
+    /// Set union `∪`.
+    Union,
+    /// Set difference `∖` (`U+2216`), same precedence as `∪`, left-associative.
+    Difference,
+}
+
+/// Shared body of an inline space refinement (`{ with ... without ... }`) so
+/// [`SpaceExpr`] and [`TypeExpr`] remain `Clone` without cloning `Expr` trees.
+#[derive(Debug, Serialize)]
+pub struct SpaceRefinementBody {
+    /// One or more stacked `cum`/`with` or `sine`/`without` constraints in order.
+    pub constraints: Vec<SpaceConstraint>,
+    /// Inline comment after the opening `{`, if any.
+    pub opener_comment: Option<super::CommentLine>,
+    /// Comments and newlines collected immediately before the closing `}`.
+    pub end_trivia: Vec<Trivia>,
+    /// Source byte span covering `{ ... }`.
+    pub span: Span,
+}
+
+/// Inline constraint refinement block (`{ with ... without ... }`) on a [`SpaceExpr`].
+#[derive(Debug, Clone)]
+pub struct SpaceRefinement(pub std::sync::Arc<SpaceRefinementBody>);
+
+impl SpaceRefinement {
+    /// Construct a new shared space refinement body.
+    #[must_use]
+    pub fn new(
+        constraints: Vec<SpaceConstraint>,
+        opener_comment: Option<super::CommentLine>,
+        end_trivia: Vec<Trivia>,
+        span: Span,
+    ) -> Self {
+        Self(std::sync::Arc::new(SpaceRefinementBody {
+            constraints,
+            opener_comment,
+            end_trivia,
+            span,
+        }))
+    }
+}
+
+impl std::ops::Deref for SpaceRefinement {
+    type Target = SpaceRefinementBody;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl serde::Serialize for SpaceRefinement {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.0.serialize(serializer)
+    }
+}
+
+/// An expression in the computational space domain algebra (`space_expr`).
+#[derive(Debug, Clone, Serialize)]
+pub struct SpaceExpr {
+    /// Syntax node kind.
+    pub kind: SpaceExprKind,
+    /// Source byte span covering this space expression.
+    pub span: Span,
+}
+
+/// Syntax forms of a computational space expression.
+#[derive(Debug, Clone, Serialize)]
+pub enum SpaceExprKind {
+    /// Named or module-qualified space reference (`Patch`, `pkg.Patch`).
+    Named(Vec<Ident>),
+    /// Parenthesized grouping (`(A ∪ B)`).
+    Paren(Box<SpaceExpr>),
+    /// Postfix generic specialization (`Patch<size 8>`, `Patch<16, 3>`).
+    Specialize {
+        /// Base space expression being specialized.
+        base: Box<SpaceExpr>,
+        /// Applied generic arguments in source order.
+        args: Vec<GenericArgExpr>,
+    },
+    /// Postfix inline constraint refinement (`Patches { with edge ≼ 4 }`).
+    Refine {
+        /// Base space expression being refined.
+        base: Box<SpaceExpr>,
+        /// Non-empty inline refinement block.
+        refinement: SpaceRefinement,
+    },
+    /// Binary set-algebra operation (`A × B`, `A ∩ B`, `A ∪ B`, `A ∖ B`).
+    Binary {
+        /// Left operand.
+        left: Box<SpaceExpr>,
+        /// Binary space operator.
+        op: SpaceBinOp,
+        /// Right operand.
+        right: Box<SpaceExpr>,
+    },
+}
+
+/// One ordered typed coordinate axis in a `spatium` declaration.
+#[derive(Debug, Serialize)]
+pub struct SpaceAxis {
+    /// Comments and newlines before this axis, in source order; empty when none attach.
+    pub leading_trivia: Vec<Trivia>,
+    /// Inline comment after this axis on its terminating source line, if any.
+    pub trailing_comment: Option<super::CommentLine>,
+    /// Attached source annotations in order; empty when none were written.
+    pub annotations: Vec<Annotation>,
+    /// Written coordinate type (`magnitudo` / `size` or an ordinary type annotation).
+    pub ty: TypeExpr,
+    /// Declared axis coordinate name.
+    pub name: Ident,
+    /// Finite domain expression after `∈` (for example `[2, 4, 8]`).
+    pub domain: Box<Expr>,
+    /// Source byte span covering this axis declaration.
+    pub span: Span,
+}
+
+/// Polarity of a space constraint predicate (`cum`/`with` vs `sine`/`without`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SpaceConstraintPolarity {
+    /// Positive inclusion constraint (`cum` / en `with`).
+    With,
+    /// Negative exclusion constraint (`sine` / en `without`).
+    Without,
+}
+
+/// One constraint predicate in a `spatium` declaration.
+#[derive(Debug, Serialize)]
+pub struct SpaceConstraint {
+    /// Comments and newlines before this constraint, in source order; empty when none attach.
+    pub leading_trivia: Vec<Trivia>,
+    /// Inline comment after this constraint on its terminating source line, if any.
+    pub trailing_comment: Option<super::CommentLine>,
+    /// Attached source annotations in order; empty when none were written.
+    pub annotations: Vec<Annotation>,
+    /// Whether the constraint is positive (`cum`/`with`) or negative (`sine`/`without`).
+    pub polarity: SpaceConstraintPolarity,
+    /// Source span of the constraint introducer keyword (`cum`/`with` or `sine`/`without`).
+    pub keyword_span: Span,
+    /// Boolean predicate expression for this constraint.
+    pub predicate: Box<Expr>,
+    /// Source byte span covering this constraint (`keyword_span` through `predicate`).
+    pub span: Span,
+}
+
+/// One zero-argument expression method in a `spatium` declaration.
+#[derive(Debug, Serialize)]
+pub struct SpaceMethod {
+    /// Comments and newlines before this method, in source order; empty when none attach.
+    pub leading_trivia: Vec<Trivia>,
+    /// Inline comment after this method on its terminating source line, if any.
+    pub trailing_comment: Option<super::CommentLine>,
+    /// Attached source annotations in order; empty when none were written.
+    pub annotations: Vec<Annotation>,
+    /// Declared method name.
+    pub name: Ident,
+    /// Explicit result type (`magnitudo` / `size` or an ordinary type annotation).
+    pub ret: TypeExpr,
+    /// Expression body after `∴`.
+    pub body: Box<Expr>,
+    /// Source byte span covering this method declaration.
+    pub span: Span,
+}
+
 /// An `ordo` enumeration preserving member order and optional explicit values.
 #[derive(Debug, Serialize)]
 pub struct EnumDecl {
@@ -1449,18 +1647,22 @@ pub struct ReturnThreadStmt {
     pub value: Option<Box<Expr>>,
 }
 
-/// Unlabeled break syntax; an enclosing breakable context is checked later.
-#[derive(Debug, Serialize)]
+/// Unlabeled or coordinate-targeted break syntax; enclosing targets are checked later.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct BreakStmt {
     /// Source byte span covering this construct.
     pub span: Span,
+    /// Optional targeted coordinate group (`break at [...]`); `None` for unlabeled breaks.
+    pub target: Option<Vec<Ident>>,
 }
 
-/// Unlabeled continue syntax; an enclosing loop is checked later.
-#[derive(Debug, Serialize)]
+/// Unlabeled or coordinate-targeted continue syntax; enclosing targets are checked later.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ContinueStmt {
     /// Source byte span covering this construct.
     pub span: Span,
+    /// Optional targeted coordinate group (`continue at [...]`); `None` for unlabeled continues.
+    pub target: Option<Vec<Ident>>,
 }
 
 /// A thrown error value for the enclosing recoverable error channel.
@@ -1842,8 +2044,10 @@ pub struct ReduceExpr {
     pub filum: Option<Ident>,
     /// Binder reassignment policy; parser uses `Immutable` when there is no body.
     pub mutability: AstMutability,
-    /// Optional per-element binder; parser construction pairs it with `body`.
+    /// Optional single-name binder; a body uses this or `binding_pattern`.
     pub binding: Option<Ident>,
+    /// Positional point binder, when written instead of a single name.
+    pub binding_pattern: Option<BindingPattern>,
     /// Additional lockstep binders joined by `with`, in source order after `binding`.
     pub lockstep_bindings: Vec<Ident>,
     /// Conversion tail on the primary binder, or `None` when unwritten.
@@ -2042,7 +2246,7 @@ impl ExprKind {
 /// The lexer normalizes identifier text, and annotation parsing can canonicalize
 /// keyword names; use the span and source for exact authored bytes. Cloning an
 /// identifier does not allocate a new symbol or semantic definition.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Ident {
     /// Name symbol in this tree's associated lexer interner.
     pub name: Symbol,
@@ -3309,6 +3513,8 @@ pub enum TypeExprKind {
         /// Static page-count expression (`1..=65535` or symbolic `size` extent).
         count: Box<ShapeExpr>,
     },
+    /// Typed point in a computational space: `punctum<S>` (en `point<S>`).
+    Point(Box<SpaceExpr>),
 }
 
 /// A written function type with ordered parameter types and separate success/error channels.

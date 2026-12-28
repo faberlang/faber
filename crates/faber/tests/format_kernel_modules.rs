@@ -53,7 +53,7 @@ locale = "{locale}"
 }
 
 fn run_faber(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_faber"))
+    Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .args(args)
         .output()
         .expect("run faber")

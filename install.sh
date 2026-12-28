@@ -3,7 +3,7 @@
 #
 # Installs one released binary under <prefix>/toolchains/<version>/bin/faber,
 # atomically flips <prefix>/current -> toolchains/<version>, and keeps
-# <prefix>/bin/faber pointing through <prefix>/current/bin/faber so PATH stays unchanged.
+# <prefix>/bin/faber pointing through faber-full so PATH stays unchanged.
 # Versions sit side by side; `faber update` stages the next toolchain and flips
 # `current` atomically, and `faber update --version <VERSION>` switches back.
 #
@@ -79,6 +79,14 @@ case "$(uname -s):$(uname -m)" in
         ;;
 esac
 
+full="${PREFIX}/bin/faber-full"
+if [ -e "$full" ] || [ -L "$full" ]; then
+    if [ ! -L "$full" ] || [ "$(readlink "$full")" != "../current/bin/faber" ]; then # radix-self-contained: allow(relative symlink inside installed PREFIX)
+        echo "error: refusing to replace $full" >&2
+        exit 1
+    fi
+fi
+
 archive="faber-v${VERSION}-${TRIPLE}.tar.gz"
 url="${BASE_URL}/faber-v${VERSION}/${archive}"
 tmp="$(mktemp -d)"
@@ -150,11 +158,21 @@ fi
 # Atomically flip <prefix>/current -> toolchains/<version> and keep <prefix>/bin entrypoints stable.
 rm -f "${PREFIX}/.current.link.tmp"
 ln -s "toolchains/${VERSION}" "${PREFIX}/.current.link.tmp"
-mv -f "${PREFIX}/.current.link.tmp" "${PREFIX}/current"
+if mv --version >/dev/null 2>&1; then
+    mv -fT "${PREFIX}/.current.link.tmp" "${PREFIX}/current"
+else
+    mv -fh "${PREFIX}/.current.link.tmp" "${PREFIX}/current"
+fi
 
-rm -f "${PREFIX}/bin/.faber.link.tmp"
-ln -s "../current/bin/faber" "${PREFIX}/bin/.faber.link.tmp" # radix-self-contained: allow(relative symlink inside installed PREFIX)
-mv -f "${PREFIX}/bin/.faber.link.tmp" "${PREFIX}/bin/faber"
+ln -s "../current/bin/faber" "${full}.tmp.$$" # radix-self-contained: allow(relative symlink inside installed PREFIX)
+mv -f "${full}.tmp.$$" "$full"
+case "$(readlink "${PREFIX}/bin/faber" 2>/dev/null || true)" in
+    faber-bare|faber-thin) ;;
+    *)
+        ln -s faber-full "${PREFIX}/bin/.faber.link.$$"
+        mv -f "${PREFIX}/bin/.faber.link.$$" "${PREFIX}/bin/faber"
+        ;;
+esac
 
 if [ ! -e "${PREFIX}/bin/fsh" ] || [ -L "${PREFIX}/bin/fsh" ]; then
     rm -f "${PREFIX}/bin/.fsh.link.tmp"
@@ -165,13 +183,13 @@ fi
 if [ "$INSTALL_DEVICE" = "1" ]; then
     default_prefix="${HOME}/.faber"
     if [ "$PREFIX" = "$default_prefix" ] && [ "$BASE_URL" = "$DEFAULT_BASE_URL" ]; then
-        if "${PREFIX}/bin/faber" library install @faberlang/faber-device-runtime; then
+        if "$full" library install @faberlang/faber-device-runtime; then
             echo "device:    ${TOOLCHAIN_DIR}/devices/faber-device-runtime"
         else
             echo "note: no compatible @faberlang/faber-device-runtime published for faber ${VERSION}; skipping device runtime plugin" >&2
         fi
         if [ "$TRIPLE" = "aarch64-apple-darwin" ] && [ ! -x "${TOOLCHAIN_DIR}/emitters/faber-emit-metal" ]; then
-            if "${PREFIX}/bin/faber" library install @faberlang/faber-emit-metal; then
+            if "$full" library install @faberlang/faber-emit-metal; then
                 echo "emitter:   ${TOOLCHAIN_DIR}/emitters/faber-emit-metal"
             else
                 echo "note: no compatible @faberlang/faber-emit-metal published for faber ${VERSION}; skipping Metal emitter plugin" >&2
@@ -182,10 +200,10 @@ fi
 
 echo "installed ${TOOLCHAIN_DIR}/bin/faber"
 echo "active:    ${PREFIX}/current -> toolchains/${VERSION}"
-echo "binary:    ${PREFIX}/bin/faber -> ${PREFIX}/current/bin/faber"
+echo "binary:    ${PREFIX}/bin/faber -> $(readlink "${PREFIX}/bin/faber")"
 echo "shell:     ${PREFIX}/bin/fsh -> ${PREFIX}/current/bin/fsh"
 case ":${PATH}:" in
     *":${PREFIX}/bin:"*) ;;
     *) echo "add to PATH: export PATH=\"${PREFIX}/bin:\$PATH\"" ;;
 esac
-"${PREFIX}/bin/faber" --version
+"$full" --version

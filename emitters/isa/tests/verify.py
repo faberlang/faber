@@ -1240,8 +1240,8 @@ def find_repo_faber():
         return Path(env_bin)
     repo_root = ROOT.parents[1]
     for candidate in (
-        repo_root / "target" / "release" / "faber",
-        repo_root / "target" / "debug" / "faber",
+        repo_root / "target" / "release" / "faber-full",
+        repo_root / "target" / "debug" / "faber-full",
     ):
         if candidate.is_file():
             return candidate

@@ -339,6 +339,7 @@ fn emit_emitter_package_inner(
 
     for unit in &units {
         radix_codegen_shared::reject_hir_errors(&unit.artifact.hir)?;
+        crate::loaded_adapter::reject_space_types_in_unit(unit)?;
         reject_rust_unsupported_types(&unit.types)?;
     }
 
@@ -1272,7 +1273,7 @@ fn exported_names_for_unit(unit: &LoadedUnit) -> Vec<String> {
             HirItemKind::Interface(i) => Some(i.name),
             HirItemKind::Constant(c) => Some(c.name),
             HirItemKind::TypeAlias(t) => Some(t.name),
-            HirItemKind::Import(_) | HirItemKind::Schema(_) => None,
+            HirItemKind::Import(_) | HirItemKind::Schema(_) | HirItemKind::Space(_) => None,
         };
         if let Some(sym) = sym {
             names.push(unit.interner.resolve(sym).to_owned());

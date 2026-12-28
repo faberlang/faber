@@ -28,7 +28,7 @@ main {
     .expect("write test program");
 
     for command in ["check", "run"] {
-        let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+        let output = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
             .arg(command)
             .arg(&input)
             .current_dir(root.path())
@@ -68,7 +68,7 @@ fn embedded_norma_emit_hir_resolves_transitive_norma_interfaces() {
     let main = hello.join("src/main.fab");
     fs::write(&main, "print \"Salve, munde!\"\n").expect("write main.fab");
 
-    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+    let output = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .args(["emit", "--target", "hir"])
         .arg(&main)
         .current_dir(root.path())

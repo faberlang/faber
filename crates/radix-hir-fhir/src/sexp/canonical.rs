@@ -21,7 +21,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use radix_codegen_shared::emitter_operation::{RequiredFeature, valid_feature_tag};
 use radix_hir::{
     HirExpression, HirField, HirFunction, HirItem, HirItemKind, HirLocal, HirModule, HirParam,
-    HirStatement, LibraryBinding, LibraryItem, LibraryRegistry,
+    HirStatement, HirStatementKind, LibraryBinding, LibraryItem, LibraryRegistry,
     visit::{HirVisitor, walk_expr, walk_field, walk_function, walk_item, walk_local, walk_stmt},
 };
 use radix_lexer::{Interner, Span};
@@ -59,6 +59,10 @@ pub const CANONICAL_FORMAT_VERSION: u32 = 1;
 
 /// Semantic feature tag required whenever a document uses exact arbitrary-precision rationals.
 pub const FEATURE_RATIONAL_V1: &str = "rational-v1";
+
+/// Semantic feature tag required whenever a document uses targeted `break at [...]` or
+/// `continue at [...]` control flow.
+pub const FEATURE_TARGETED_BREAK_V1: &str = "targeted-break-v1";
 
 /// Maximum nesting depth permitted when validating tagged advisory `(meta ...)` entries.
 const MAX_META_DEPTH: usize = 64;
@@ -214,6 +218,15 @@ fn collect_unit_required_features(
         };
         record_feature(found, FEATURE_RATIONAL_V1, span);
     }
+    if let Some(module) = hir
+        && let Some(span) = first_targeted_control_span(module)
+    {
+        record_feature(
+            found,
+            FEATURE_TARGETED_BREAK_V1,
+            include_span.then_some(span),
+        );
+    }
 }
 
 fn collect_provider_required_features(
@@ -269,6 +282,14 @@ impl HirVisitor for RationalSpanFinder<'_> {
             }
             HirItemKind::Constant(constant) => self.check_opt(constant.ty, item.span),
             HirItemKind::TypeAlias(alias) => self.check(alias.ty, item.span),
+            HirItemKind::Space(space) => {
+                for axis in &space.axes {
+                    self.check(axis.ty, axis.span);
+                }
+                for method in &space.methods {
+                    self.check(method.ret_ty, method.span);
+                }
+            }
             HirItemKind::Struct(_)
             | HirItemKind::Enum(_)
             | HirItemKind::Interface(_)
@@ -338,6 +359,32 @@ fn first_rational_span(module: &HirModule, types: &TypeTableSnapshot) -> Option<
         first: None,
         current_span: Span::default(),
     };
+    finder.visit_program(module);
+    finder.first
+}
+
+struct TargetedControlSpanFinder {
+    first: Option<Span>,
+}
+
+impl HirVisitor for TargetedControlSpanFinder {
+    fn visit_stmt(&mut self, stmt: &HirStatement) {
+        if self.first.is_some() {
+            return;
+        }
+        if matches!(
+            stmt.kind,
+            HirStatementKind::Break(Some(_)) | HirStatementKind::Continue(Some(_))
+        ) {
+            self.first = Some(stmt.span);
+            return;
+        }
+        walk_stmt(self, stmt);
+    }
+}
+
+fn first_targeted_control_span(module: &HirModule) -> Option<Span> {
+    let mut finder = TargetedControlSpanFinder { first: None };
     finder.visit_program(module);
     finder.first
 }

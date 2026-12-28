@@ -51,6 +51,7 @@ pub(super) fn exported_nominal_names(interface: &FileInterface) -> BTreeSet<Stri
             }
             FileExportKind::Function(_)
             | FileExportKind::TypeAlias(_)
+            | FileExportKind::Space(_)
             | FileExportKind::Const(..) => None,
         })
         .collect()
@@ -167,6 +168,7 @@ fn fallback_entry_nominal_type(
         InterfaceNominalKind::Struct => SymbolKind::Struct,
         InterfaceNominalKind::Enum => SymbolKind::Enum,
         InterfaceNominalKind::Interface => SymbolKind::Interface,
+        InterfaceNominalKind::Space => SymbolKind::Space,
     };
     let mut found = None;
     for index in 0..entry.types.type_count() {
@@ -174,7 +176,8 @@ fn fallback_entry_nominal_type(
         let def_id = match (kind, entry.types.get(ty)) {
             (InterfaceNominalKind::Struct, Type::Struct(def_id))
             | (InterfaceNominalKind::Enum, Type::Enum(def_id))
-            | (InterfaceNominalKind::Interface, Type::Interface(def_id)) => *def_id,
+            | (InterfaceNominalKind::Interface, Type::Interface(def_id))
+            | (InterfaceNominalKind::Space, Type::Space(def_id)) => *def_id,
             _ => continue,
         };
         let Some(symbol) = entry.resolver.get_symbol(def_id) else {

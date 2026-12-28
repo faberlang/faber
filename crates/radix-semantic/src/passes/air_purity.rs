@@ -361,8 +361,8 @@ impl AirPurityChecker<'_> {
                 }
                 self.check_expr(expr);
             }
-            HirStatementKind::Break
-            | HirStatementKind::Continue
+            HirStatementKind::Break(_)
+            | HirStatementKind::Continue(_)
             | HirStatementKind::ReturnThread(_)
             | HirStatementKind::ReduceNext(_)
             | HirStatementKind::ReduceStop
@@ -407,6 +407,41 @@ impl AirPurityChecker<'_> {
             | HirExpressionKind::Embed(_)
             | HirExpressionKind::Empty
             | HirExpressionKind::Error => {}
+            HirExpressionKind::PointConstruct { space, fields, .. } => {
+                fn check_space(
+                    checker: &mut AirPurityChecker<'_>,
+                    space: &radix_hir::HirSpaceExpr,
+                ) {
+                    match &space.kind {
+                        radix_hir::HirSpaceExprKind::Named { .. } => {}
+                        radix_hir::HirSpaceExprKind::Paren(inner)
+                        | radix_hir::HirSpaceExprKind::Specialize { base: inner, .. } => {
+                            check_space(checker, inner);
+                        }
+                        radix_hir::HirSpaceExprKind::Refine { base, constraints } => {
+                            check_space(checker, base);
+                            for constraint in constraints {
+                                checker.check_expr(&constraint.predicate);
+                            }
+                        }
+                        radix_hir::HirSpaceExprKind::Binary { left, right, .. } => {
+                            check_space(checker, left);
+                            check_space(checker, right);
+                        }
+                    }
+                }
+                check_space(self, space);
+                for field in fields {
+                    if let radix_hir::HirObjectKey::Computed(expr)
+                    | radix_hir::HirObjectKey::Spread(expr) = &field.key
+                    {
+                        self.check_expr(expr);
+                    }
+                    if let Some(value) = &field.value {
+                        self.check_expr(value);
+                    }
+                }
+            }
             HirExpressionKind::Widen { operand, .. } | HirExpressionKind::Unary(_, operand) => {
                 self.check_expr(operand);
             }

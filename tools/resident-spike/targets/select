@@ -1,0 +1,9 @@
+#!/bin/bash
+# Trusted console fixtures with a plain zero-exit stdout oracle. Record C pins separately.
+set -euo pipefail
+bash tools/resident-spike/select | xargs awk '
+FNR==1 {bad=0}
+$0=="+++ faber" {if(!bad)print FILENAME;nextfile}
+/^\[/ && $0!="[case.targets.c]" {bad=1}
+/^diagnostics/ && $0!="diagnostics = [\"E1765\"]" {bad=1}
+' | xargs cksum | LC_ALL=C sort -n | awk '{print $3}'

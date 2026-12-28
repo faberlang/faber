@@ -1320,9 +1320,9 @@ pub fn summary_has_generic_or_default(summary: &DeclarationSummary) -> bool {
                     return true;
                 }
             }
-            SummaryExportKind::Const { .. } => {
-                // Exported constants require compile-time value handling outside the plain
-                // runtime function subset.
+            SummaryExportKind::Const { .. } | SummaryExportKind::Space { .. } => {
+                // Exported constants and computational spaces require live provider facts outside
+                // the plain runtime function subset.
                 return true;
             }
         }

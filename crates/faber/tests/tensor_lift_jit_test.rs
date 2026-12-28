@@ -38,7 +38,7 @@ fn tensor_lifts_match_all_twenty_three_corpus_oracles() {
             .join("corpus/behavior/tensor-lift")
             .join(name)
             .join("main.fab");
-        let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+        let output = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
             .args(["corpus"])
             .arg(case)
             .args(["--target", "clif-jit"])

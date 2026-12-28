@@ -336,45 +336,57 @@ impl ExitMode {
                 .or(Exits::BREAK)
                 .or(Exits::CONTINUE)
                 .or(wrong_destination),
-        )
+        ) && !exits.has_any_targeted_jump()
     }
 }
 
-/// Search the block's statements and tail for syntactically contained breaks.
-///
-/// This is not a jump-target or reachability analysis: a break found in a nested
-/// loop, closure, or unreachable branch also prevents proving outer divergence.
-/// Expression coverage is limited to the forms in `contains_rumpe_expr`.
-pub(super) fn contains_rumpe_block(block: &HirBlock) -> bool {
-    block.statements.iter().any(contains_rumpe_stmt)
-        || block.expr.as_ref().is_some_and(|e| contains_rumpe_expr(e))
+/// Search `block` for breaks that can leave `target_owner` (or any break when
+/// `target_owner` is `None`). Unlabeled breaks stay conservative; targeted
+/// breaks match only their resolved owning expression.
+pub(super) fn contains_rumpe_block_for(block: &HirBlock, target_owner: Option<HirId>) -> bool {
+    block
+        .statements
+        .iter()
+        .any(|stmt| contains_rumpe_stmt_for(stmt, target_owner))
+        || block
+            .expr
+            .as_ref()
+            .is_some_and(|e| contains_rumpe_expr_for(e, target_owner))
 }
 
 /// Inspect statement forms that carry evaluated expressions or nested blocks.
 /// Return operands are not traversed by this search. `Perge` is not a loop exit
 /// and `ReddeFilum` does not supply a normal function result or a loop break.
-pub(super) fn contains_rumpe_stmt(stmt: &HirStatement) -> bool {
+pub(super) fn contains_rumpe_stmt_for(stmt: &HirStatement, target_owner: Option<HirId>) -> bool {
     match &stmt.kind {
-        HirStatementKind::Break => true,
-        HirStatementKind::Continue
+        HirStatementKind::Break(None) => true,
+        HirStatementKind::Break(Some(target)) => match (target_owner, target.target_id) {
+            (Some(owner), Some(id)) => super::normal_exit::control_target_owner(id) == owner,
+            (None, Some(_)) => true,
+            (_, None) => false,
+        },
+        HirStatementKind::Continue(_)
         | HirStatementKind::Pass
         | HirStatementKind::Return(_)
         | HirStatementKind::ReturnThread(_)
         | HirStatementKind::ReduceNext(_)
         | HirStatementKind::ReduceStop
         | HirStatementKind::UnsupportedReduceStop => false,
-        HirStatementKind::Expr(expr) => contains_rumpe_expr(expr),
-        HirStatementKind::Local(local) => local.init.as_ref().is_some_and(contains_rumpe_expr),
-        HirStatementKind::IncDec(inc) => contains_rumpe_expr(&inc.target),
-        HirStatementKind::Guard(custodi) => custodi
-            .clauses
-            .iter()
-            .any(|clause| contains_rumpe_expr(&clause.cond) || contains_rumpe_block(&clause.body)),
+        HirStatementKind::Expr(expr) => contains_rumpe_expr_for(expr, target_owner),
+        HirStatementKind::Local(local) => local
+            .init
+            .as_ref()
+            .is_some_and(|e| contains_rumpe_expr_for(e, target_owner)),
+        HirStatementKind::IncDec(inc) => contains_rumpe_expr_for(&inc.target, target_owner),
+        HirStatementKind::Guard(custodi) => custodi.clauses.iter().any(|clause| {
+            contains_rumpe_expr_for(&clause.cond, target_owner)
+                || contains_rumpe_block_for(&clause.body, target_owner)
+        }),
     }
 }
 
 /// Search selected block-bearing expression forms, not all expression children.
-pub(super) fn contains_rumpe_expr(expr: &HirExpression) -> bool {
+pub(super) fn contains_rumpe_expr_for(expr: &HirExpression, target_owner: Option<HirId>) -> bool {
     use radix_hir::HirExpressionKind;
     // Follow the structural bodies used by lowered control flow. Conditions,
     // scrutinees, call arguments, and other unlisted children are not searched.
@@ -385,26 +397,34 @@ pub(super) fn contains_rumpe_expr(expr: &HirExpression) -> bool {
             else_block,
             ..
         } => {
-            contains_rumpe_block(then_block)
-                || else_block.as_ref().is_some_and(contains_rumpe_block)
+            contains_rumpe_block_for(then_block, target_owner)
+                || else_block
+                    .as_ref()
+                    .is_some_and(|b| contains_rumpe_block_for(b, target_owner))
                 || then_catch
                     .as_ref()
-                    .is_some_and(|c| contains_rumpe_block(&c.body))
+                    .is_some_and(|c| contains_rumpe_block_for(&c.body, target_owner))
         }
-        HirExpressionKind::Match { arms, .. } => {
-            arms.iter().any(|arm| contains_rumpe_expr(&arm.body))
-        }
-        HirExpressionKind::PolicyDispatch { arms, .. } => {
-            arms.iter().any(|arm| contains_rumpe_expr(&arm.body))
-        }
-        HirExpressionKind::For { body, .. } => contains_rumpe_block(body),
+        HirExpressionKind::Match { arms, .. } => arms
+            .iter()
+            .any(|arm| contains_rumpe_expr_for(&arm.body, target_owner)),
+        HirExpressionKind::PolicyDispatch { arms, .. } => arms
+            .iter()
+            .any(|arm| contains_rumpe_expr_for(&arm.body, target_owner)),
+        HirExpressionKind::For { body, .. }
+        | HirExpressionKind::ForLockstep { body, .. }
+        | HirExpressionKind::ForRange { body, .. } => contains_rumpe_block_for(body, target_owner),
+        HirExpressionKind::ForFields { steps, .. } => steps
+            .iter()
+            .any(|step| contains_rumpe_block_for(&step.body, target_owner)),
         HirExpressionKind::Handled { body, catch } => {
-            contains_rumpe_block(body) || contains_rumpe_block(&catch.body)
+            contains_rumpe_block_for(body, target_owner)
+                || contains_rumpe_block_for(&catch.body, target_owner)
         }
-        HirExpressionKind::Block(inner) => contains_rumpe_block(inner),
+        HirExpressionKind::Block(inner) => contains_rumpe_block_for(inner, target_owner),
         // Closure bodies can contain statements, though their jumps belong to
         // a different execution scope; this syntactic search counts them too.
-        HirExpressionKind::Closure(_, _, _, body) => contains_rumpe_expr(body),
+        HirExpressionKind::Closure(_, _, _, body) => contains_rumpe_expr_for(body, target_owner),
         _ => false,
     }
 }

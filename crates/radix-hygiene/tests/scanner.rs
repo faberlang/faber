@@ -546,6 +546,10 @@ fn diagnostic_text_assertion_allowlisted(root: &Path, path: &Path) -> bool {
         // interpolation (flat-code missing-row degradation, localized row resolution).
         || rel == "crates/radix-module/src/diagnostics/render_test.rs"
         || rel == "crates/radix-module/src/locale_test.rs"
+        || rel == "crates/radix-module/src/locale_test/library_test.rs"
+        || rel == "crates/radix-module/src/locale_test/pack_test.rs"
+        || rel == "crates/radix-module/src/locale_test/surface_test.rs"
+        || rel == "crates/radix-module/src/locale_test/translation_test.rs"
         // Renderer contract (locale-pack surface): the queue/stack, list
         // operator, and tensor-permute locale tests render flat [EWI]nnnn
         // templates through the installed en and la packs and pin the localized
@@ -588,7 +592,9 @@ fn diagnostic_text_assertion_allowlisted(root: &Path, path: &Path) -> bool {
         // carries `message` only. Missing field: a stable issue per plan
         // rejection (no kernel plan, binding maximum, conflicting recipes,
         // scalar layout, window exceeded, control flow).
-        || rel == "crates/radix-kir-lower/src/device_program_plans_test.rs"
+        || rel == "crates/radix-kir-lower/src/device_program_plans_test/inference_test.rs"
+        || rel == "crates/radix-kir-lower/src/device_program_plans_test/planning_test.rs"
+        || rel == "crates/radix-kir-lower/src/device_program_plans_test/runtime_test.rs"
         || rel == "crates/radix-kir-lower/src/kernel_decomposition_test.rs"
         // HostError `Display` contract: `{code}: {message}` rendering, pinned
         // in its own file; every other HostError test asserts code and args.

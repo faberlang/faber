@@ -1,0 +1,22 @@
+#!/bin/bash
+# Compare a prepared list of successful behavior fixtures with the same-revision CLI.
+set -euo pipefail
+export LC_ALL=C
+d=target/spike
+bin=tools/resident-spike/target/debug
+mkdir -p "$d/replay"
+cp tools/resident-spike/metal-cases.txt "$d/gpu65"
+test "$(wc -l < "$d/gpu65")" -eq 65
+split -n r/8 -d "$d/gpu65" "$d/replay/s"
+ids=$(sed 's|^corpus/behavior/||' "$d/gpu65"|paste -sd, -)
+TIMEFORMAT='%3R real'
+for n in 1 2 3; do
+    echo "stock $n"
+    time FABER_CORPUS_WORKERS=8 "$bin/control" corpus corpus/behavior --target clif-jit --device metal --case "$ids" >"$d/stock$n.jsonl"
+    tail -1 "$d/stock$n.jsonl"
+    jq -r 'select(.type=="case" and .status=="pass") | "corpus/behavior/" + .case' "$d/stock$n.jsonl" | sort | diff "$d/gpu65" -
+    echo "resident $n"
+    time printf '%s\n' "$d"/replay/s?? | xargs -P8 -n1 bash -c 'bash tools/resident-spike/metal-batch "$1" 1' _
+    cat "$d"/replay/s??.log >"$d/resident$n.log"
+    awk '/^PASS /{print $2}' "$d/resident$n.log" | sort | diff "$d/gpu65" -
+done

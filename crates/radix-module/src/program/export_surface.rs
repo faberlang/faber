@@ -99,6 +99,7 @@ fn declared_name(stmt: &Stmt, interner: &Interner) -> Option<String> {
         StmtKind::Interface(decl) => decl.name.name,
         StmtKind::TypeAlias(decl) => decl.name.name,
         StmtKind::Enum(decl) => decl.name.name,
+        StmtKind::Space(decl) => decl.name.name,
         StmtKind::Union(decl) => decl.name.name,
         StmtKind::Var(decl) => {
             let BindingPattern::Ident(ident) = &decl.binding else {

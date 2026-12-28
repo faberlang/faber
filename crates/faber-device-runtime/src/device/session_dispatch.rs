@@ -2449,14 +2449,18 @@ impl SessionKernelDispatcher {
                         )
                     })
             };
-            let source = shapes.get(*source_resource).ok_or_else(|| {
-                missing_fact(
-                    span,
-                    E_INVALID_ARGS,
-                    format!("kernel `{}`: lane source resource is missing", unit.entry),
-                )
-            })?;
-            let domain = if let Some(outer_axes) = *group_outer_axes {
+            let source = source_resource.and_then(|index| shapes.get(index));
+            let domain = if !head_axes.is_empty() {
+                lane_head_elements(head_axes, &shapes)
+                    .map_err(|error| geometry_refusal(span, &error, E_INVALID_ARGS))?
+            } else if let Some(outer_axes) = *group_outer_axes {
+                let source = source.ok_or_else(|| {
+                    missing_fact(
+                        span,
+                        E_INVALID_ARGS,
+                        format!("kernel `{}`: lane source resource is missing", unit.entry),
+                    )
+                })?;
                 let prefix = source.get(..usize::from(outer_axes)).ok_or_else(|| {
                     missing_fact(
                         span,
@@ -2465,11 +2469,15 @@ impl SessionKernelDispatcher {
                     )
                 })?;
                 product(prefix)?
-            } else if head_axes.is_empty() {
-                product(source)?
             } else {
-                lane_head_elements(head_axes, &shapes)
-                    .map_err(|error| geometry_refusal(span, &error, E_INVALID_ARGS))?
+                let source = source.ok_or_else(|| {
+                    missing_fact(
+                        span,
+                        E_INVALID_ARGS,
+                        format!("kernel `{}`: lane source resource is missing", unit.entry),
+                    )
+                })?;
+                product(source)?
             };
             for (slot, resource) in unit.resources.iter().enumerate() {
                 let domain = if group_outer_axes.is_some()
@@ -2478,6 +2486,13 @@ impl SessionKernelDispatcher {
                         .get(&function)
                         .is_none_or(|writes| writes.contains(&resource.binding.binding))
                 {
+                    let source = source.ok_or_else(|| {
+                        missing_fact(
+                            span,
+                            E_INVALID_ARGS,
+                            format!("kernel `{}`: lane source resource is missing", unit.entry),
+                        )
+                    })?;
                     product(source)?
                 } else {
                     domain

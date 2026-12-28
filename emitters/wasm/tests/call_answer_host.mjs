@@ -26,6 +26,18 @@ function compileFaberToWasm(source) {
   return em.stdout;
 }
 
+// A typed host-route result must describe decimal elements as i32 handles.
+const decimalRouteWasm = compileFaberToWasm(`+++ toml
+locale = "en"
+
++++ faber
+@ public
+fn decimal_route() → list<d64> {
+    return call 'runtime:decimal_list' ("prices") ↦ list<d64>
+}
+`);
+assert.ok(decimalRouteWasm.includes(Buffer.from('{"k":"list","hc":3,"ek":{"k":"any"}}')), "list<d64> route descriptor must use handle kind 3");
+
 const programSource = `+++ toml
 locale = "en"
 

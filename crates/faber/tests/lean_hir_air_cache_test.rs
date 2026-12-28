@@ -61,7 +61,7 @@ fn install_plugin(dir: &Path, name: &str, tiers_json: &str, schema_versions: &st
 }
 
 fn faber(dir: &Path) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_faber"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_faber-bare"));
     let paths = [dir, Path::new("/usr/bin"), Path::new("/bin")];
     command.env("HOME", dir);
     command.env("PATH", std::env::join_paths(paths).unwrap());

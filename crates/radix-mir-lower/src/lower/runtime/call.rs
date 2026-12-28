@@ -276,6 +276,16 @@ impl FunctionBuilder<'_> {
 
     /// Snapshot an explicit copy at argument evaluation, before later arguments run.
     pub(in crate::lower) fn lower_marked_call_arg(&mut self, arg: &HirCallArg) -> Option<MirOperand> {
+        // A refined integer read may materialize a temporary to hold its range.
+        // A mutable argument must instead write back to the original binding.
+        if arg.marker == Some(radix_hir::HirArgMarker::Mut)
+            && let HirExpressionKind::Path(def) = arg.expr.kind
+            && self.bindings.contains_key(&def)
+        {
+            return self
+                .lower_projectable_place(&arg.expr)
+                .map(MirOperand::Place);
+        }
         if arg.marker == Some(radix_hir::HirArgMarker::Mut) && self.is_tensor_window(&arg.expr) {
             let value = self.lower_expr_value(&arg.expr)?;
             let place = match value {
@@ -1113,3 +1123,7 @@ impl FunctionBuilder<'_> {
         self.finish_call_success(ok_block, destination, ty, span)
     }
 }
+
+#[cfg(all(test, feature = "private-tests"))]
+#[path = "call_test.rs"]
+mod tests;

@@ -74,6 +74,7 @@ class WasmEmitter {
     mut list<sexp.Tree> trees
     mut list<ug.UnitInfo> units
     mut signed cur_unit
+
     # Select by index so switching units never copies the HIR arena.
     mut signed tree_idx
     mut list<signed> type_nodes
@@ -114,7 +115,9 @@ class WasmEmitter {
         self.err_shape ← graph.err_shape
         self.err_msg ← graph.err_msg
 
-        if ¬self.has_err() then self.select_unit(0)
+        if ¬ self.has_err() {
+            self.select_unit(0)
+        }
     }
 
     fn select_unit(signed uid) → void {
@@ -185,11 +188,15 @@ class WasmEmitter {
 
         let signed prev_unit ← self.cur_unit
 
-        if uid ≢ prev_unit then self.select_unit(uid)
+        if uid ≢ prev_unit {
+            self.select_unit(uid)
+        }
 
         let signed code ← ed.option_target_code_in(self.trees[self.tree_idx], self.type_nodes, mut self.resolved_types, mut self.type_kinds, ty_id)
 
-        if uid ≢ prev_unit then self.select_unit(prev_unit)
+        if uid ≢ prev_unit {
+            self.select_unit(prev_unit)
+        }
 
         return when code ≻ 0 then code else 0
     }
@@ -244,7 +251,7 @@ class WasmEmitter {
 
     fn refuse_unsupported_kind(string k, string shape) → bool {
         if k ≡ "unsupported" {
-            self.set_err("wasm_unsupported_type_not_yet", shape, «unsupported type kind for faber-emit-wasm: §»(shape))
+            self.set_err("wasm_unsupported_type_not_yet", shape, "unsupported type kind for faber-emit-wasm: §"(shape))
             return true
         }
 
@@ -329,7 +336,7 @@ class WasmEmitter {
         self.policy_values ← []
         self.policy_key ← ""
 
-        if ¬hir.is_nil(self.trees[self.tree_idx], entry_node) {
+        if ¬ hir.is_nil(self.trees[self.tree_idx], entry_node) {
             self.emit_entry_block(entry_node)
 
             if self.has_err() then return
@@ -454,18 +461,7 @@ class WasmEmitter {
     }
 
     fn emit_fn_decls_cached(mut fc.FragmentCache cache) → void {
-        let string sym_ctx_digest ← fc.compute_sym_ctx_digest(
-            self.trees,
-            self.units,
-            self.mod,
-            self.fn_decls,
-            self.const_decls,
-            self.struct_methods,
-            self.iface_impls,
-            self.struct_fn_sidx,
-            self.struct_fn_slot,
-            self.struct_fn_ty_id
-        )
+        let string sym_ctx_digest ← fc.compute_sym_ctx_digest(self.trees, self.units, self.mod, self.fn_decls, self.const_decls, self.struct_methods, self.iface_impls, self.struct_fn_sidx, self.struct_fn_slot, self.struct_fn_ty_id)
         mut list<fc.UnitFragSlot> slots ← ectrl.prepare_frag_slots(mut cache, self.units, self.fn_decls, sym_ctx_digest)
 
         for range 0 ‥ self.fn_decls.length() let i {
@@ -512,24 +508,8 @@ class WasmEmitter {
         let signed closures_before ← self.pending_closures.length()
         let signed tramps_before ← self.pending_trampolines.length()
         let signed structs_before ← self.mod.structs.length()
-        let pe.PairAnalysis pa ← pe.analyze_function_pairs(
-            self.trees[self.tree_idx],
-            self.type_nodes,
-            fd.unit_id,
-            self.units[fd.unit_id].items_node,
-            self.mod.structs,
-            fd.param_defs,
-            fd.body_node
-        )
-        mut es.FnState st ← es.new_fn_state(
-            ec.collect_boxed_defs(self.trees[self.tree_idx], fd.body_node),
-            fd.param_types.length(),
-            fd.ret_wasm_type,
-            fd.ret_ty_id,
-            self.option_target_code(fd.unit_id, fd.ret_ty_id),
-            fd.is_failable,
-            pa
-        )
+        let pe.PairAnalysis pa ← pe.analyze_function_pairs(self.trees[self.tree_idx], self.type_nodes, fd.unit_id, self.units[fd.unit_id].items_node, self.mod.structs, fd.param_defs, fd.body_node)
+        mut es.FnState st ← es.new_fn_state(ec.collect_boxed_defs(self.trees[self.tree_idx], fd.body_node), fd.param_types.length(), fd.ret_wasm_type, fd.ret_ty_id, self.option_target_code(fd.unit_id, fd.ret_ty_id), fd.is_failable, pa)
         st.track_str_relocs ← track_relocs
 
         eso.emit_fn_param_boxing(mut st, self.mod, fd.param_defs, fd.param_types, fd.param_ty_ids, 0)
@@ -577,7 +557,7 @@ class WasmEmitter {
         if bn ≽ 3 {
             let signed tail ← hir.kid_at(self.trees[self.tree_idx], block_node, 2)
 
-            if ¬hir.is_nil(self.trees[self.tree_idx], tail) {
+            if ¬ hir.is_nil(self.trees[self.tree_idx], tail) {
                 self.emit_expr(mut st, tail)
                 st.i32_const(when self.type_kind(self.expr_type(tail)) ≡ "wide" then 1 else 0)
                 st.call(self.mod.imp_set_exit_code)
@@ -610,7 +590,9 @@ class WasmEmitter {
         if bn ≽ 3 {
             let signed tail ← hir.kid_at(self.trees[self.tree_idx], block_node, 2)
 
-            if ¬hir.is_nil(self.trees[self.tree_idx], tail) then self.emit_expr_stmt(mut st, tail)
+            if ¬ hir.is_nil(self.trees[self.tree_idx], tail) {
+                self.emit_expr_stmt(mut st, tail)
+            }
         }
     }
 
@@ -647,7 +629,7 @@ class WasmEmitter {
         if bn ≽ 3 {
             let signed tail ← hir.kid_at(self.trees[self.tree_idx], block_node, 2)
 
-            if ¬hir.is_nil(self.trees[self.tree_idx], tail) {
+            if ¬ hir.is_nil(self.trees[self.tree_idx], tail) {
                 self.emit_expr_join(mut st, tail, expected_ty)
             }
         }
@@ -687,7 +669,7 @@ class WasmEmitter {
                 if pn ≽ 2 {
                     let signed val ← hir.kid_at(self.trees[self.tree_idx], payload, 1)
 
-                    if ¬hir.is_nil(self.trees[self.tree_idx], val) {
+                    if ¬ hir.is_nil(self.trees[self.tree_idx], val) {
                         self.emit_expr_opt(mut st, val, mopt)
 
                         if mopt ≼ 0 {
@@ -712,7 +694,7 @@ class WasmEmitter {
                 if pn ≽ 2 {
                     let signed val ← hir.kid_at(self.trees[self.tree_idx], payload, 1)
 
-                    if ¬hir.is_nil(self.trees[self.tree_idx], val) {
+                    if ¬ hir.is_nil(self.trees[self.tree_idx], val) {
                         self.emit_expr_opt(mut st, val, ropt)
 
                         if ropt ≼ 0 {
@@ -740,7 +722,7 @@ class WasmEmitter {
                 if pn ≽ 2 {
                     let signed val ← hir.kid_at(self.trees[self.tree_idx], payload, 1)
 
-                    if ¬hir.is_nil(self.trees[self.tree_idx], val) {
+                    if ¬ hir.is_nil(self.trees[self.tree_idx], val) {
                         self.emit_expr_opt(mut st, val, s_opt)
 
                         if s_opt ≼ 0 {
@@ -761,7 +743,7 @@ class WasmEmitter {
             if pn ≽ 2 {
                 let signed val ← hir.kid_at(self.trees[self.tree_idx], payload, 1)
 
-                if ¬hir.is_nil(self.trees[self.tree_idx], val) {
+                if ¬ hir.is_nil(self.trees[self.tree_idx], val) {
                     let signed ropt ← st.ret_opt_code
                     self.emit_expr_opt(mut st, val, ropt)
 
@@ -784,9 +766,7 @@ class WasmEmitter {
             return
         }
 
-        if kind ≡ "pass" {
-            return
-        }
+        if kind ≡ "pass" then return
 
         if kind ≡ "guard" {
             self.emit_guard(mut st, payload)
@@ -823,7 +803,7 @@ class WasmEmitter {
             return
         }
 
-        self.set_err("wasm_unsupported_stmt_not_yet", kind, «unsupported statement kind: §»(kind))
+        self.set_err("wasm_unsupported_stmt_not_yet", kind, "unsupported statement kind: §"(kind))
     }
 
     fn emit_local_decl(mut es.FnState st, signed local_node) → void {
@@ -858,7 +838,7 @@ class WasmEmitter {
         let signed ty_id ← hir.parse_int_atom(self.trees[self.tree_idx], hir.kid_at(self.trees[self.tree_idx], local_node, 3))
         let signed init_node ← hir.kid_at(self.trees[self.tree_idx], local_node, 4)
 
-        if self.refuse_unsupported_kind(self.type_kind(ty_id), «local ty §»(ty_id)) then return
+        if self.refuse_unsupported_kind(self.type_kind(ty_id), "local ty §"(ty_id)) then return
 
         let signed wty ← self.wasm_val_type(ty_id)
 
@@ -881,7 +861,7 @@ class WasmEmitter {
         if is_boxed {
             ectrl.emit_local_decl_box_open(mut st, self.mod, def_id, wty)
 
-            if ¬hir.is_nil(self.trees[self.tree_idx], init_node) {
+            if ¬ hir.is_nil(self.trees[self.tree_idx], init_node) {
                 let signed iopt ← self.option_target_code(self.cur_unit, ty_id)
                 self.emit_expr_opt(mut st, init_node, iopt)
 
@@ -901,7 +881,7 @@ class WasmEmitter {
             return
         }
 
-        if ¬hir.is_nil(self.trees[self.tree_idx], init_node) {
+        if ¬ hir.is_nil(self.trees[self.tree_idx], init_node) {
             let signed iopt ← self.option_target_code(self.cur_unit, ty_id)
             self.emit_expr_opt(mut st, init_node, iopt)
 
@@ -911,6 +891,7 @@ class WasmEmitter {
             }
 
             ectrl.emit_f32_round_once_if_needed(self.trees[self.tree_idx], self.type_nodes, mut self.resolved_types, mut st, ty_id)
+
             # Resolve the type before lending the module to avoid a snapshot across cache updates.
             let string local_kind ← self.type_kind(ty_id)
             ev.emit_vec_copy_if_needed(mut st, self.mod, local_kind)
@@ -930,30 +911,34 @@ class WasmEmitter {
         let string kind ← hir.head_sym(self.trees[self.tree_idx], body)
 
         switch kind {
-            case "block" { self.emit_block(mut st, body) }
+            case "block" then self.emit_block(mut st, body)
             case "block-expr" {
                 let list<signed> bks ← hir.kids_or_empty(self.trees[self.tree_idx], body)
 
-                if bks.length() ≽ 2 then self.emit_block(mut st, bks[1])
+                if bks.length() ≽ 2 {
+                    self.emit_block(mut st, bks[1])
+                }
             }
-            case "if" { self.emit_if(mut st, body) }
+            case "if" then self.emit_if(mut st, body)
             case "policy-dispatch" {
                 let signed arm ← self.policy_arm(body)
 
-                if arm ≽ 0 then self.emit_expr_stmt(mut st, arm)
+                if arm ≽ 0 {
+                    self.emit_expr_stmt(mut st, arm)
+                }
             }
-            case "match" { self.emit_match(mut st, body, -1) }
-            case "throw" { self.emit_throw(mut st, body) }
-            case "handled" { self.emit_handled(mut st, body) }
-            case "while" { self.emit_while(mut st, body) }
-            case "for" { self.emit_for(mut st, body) }
-            case "for-lockstep" { self.emit_for_lockstep(mut st, body) }
-            case "for-fields" { self.emit_for_fields(mut st, body) }
-            case "break" { self.emit_break(mut st) }
-            case "continue" { self.emit_continue(mut st) }
-            case "assign" { self.emit_assign(mut st, body, false) }
-            case "sink-into" { self.emit_sink_into(mut st, body) }
-            case "copy-into" { self.emit_sink_into(mut st, body) }
+            case "match" then self.emit_match(mut st, body, -1)
+            case "throw" then self.emit_throw(mut st, body)
+            case "handled" then self.emit_handled(mut st, body)
+            case "while" then self.emit_while(mut st, body)
+            case "for" then self.emit_for(mut st, body)
+            case "for-lockstep" then self.emit_for_lockstep(mut st, body)
+            case "for-fields" then self.emit_for_fields(mut st, body)
+            case "break" then self.emit_break(mut st)
+            case "continue" then self.emit_continue(mut st)
+            case "assign" then self.emit_assign(mut st, body, false)
+            case "sink-into" then self.emit_sink_into(mut st, body)
+            case "copy-into" then self.emit_sink_into(mut st, body)
             default {
                 self.emit_expr(mut st, expr_node)
 
@@ -986,7 +971,7 @@ class WasmEmitter {
         }
 
         if pred ≡ 0 {
-            if else_node ≽ 0 and ¬hir.is_nil(self.trees[self.tree_idx], else_node) {
+            if else_node ≽ 0 and ¬ hir.is_nil(self.trees[self.tree_idx], else_node) {
                 if hir.head_sym(self.trees[self.tree_idx], else_node) ≡ "block" {
                     self.emit_block(mut st, else_node)
                 }
@@ -1004,7 +989,7 @@ class WasmEmitter {
         st.ctrl_depth ← st.ctrl_depth + 1
         self.emit_block(mut st, hir.kid_at(self.trees[self.tree_idx], if_node, 2))
 
-        if else_node ≽ 0 and ¬hir.is_nil(self.trees[self.tree_idx], else_node) {
+        if else_node ≽ 0 and ¬ hir.is_nil(self.trees[self.tree_idx], else_node) {
             st.op(binary.OP_ELSE)
 
             if hir.head_sym(self.trees[self.tree_idx], else_node) ≡ "block" {
@@ -1094,7 +1079,7 @@ class WasmEmitter {
         let ectrl.ForRangePrep fp ← ectrl.prepare_for_range_state(self.trees[self.tree_idx], self.type_nodes, mut self.resolved_types, mut self.type_kinds, mut st, mut ferr, var_def, var_ty, reks[4])
         self.sync_err(ferr)
 
-        if ¬fp.ok then return
+        if ¬ fp.ok then return
 
         if fp.is_inf_range {
             self.emit_for_range_inf(mut st, ks, fp.rks, fp.descending, fp.inclusive, fp.is_inf_end)
@@ -1104,7 +1089,7 @@ class WasmEmitter {
         self.emit_int_operand(mut st, fp.rks[1])
         st.local_set(fp.lower_loc)
 
-        if ¬fp.is_inf_end {
+        if ¬ fp.is_inf_end {
             self.emit_int_operand(mut st, fp.rks[2])
             st.local_set(fp.end_loc)
         }
@@ -1123,14 +1108,7 @@ class WasmEmitter {
         ectrl.emit_for_range_finish(mut st, fp.is_inf_end, fp.inclusive, fp.idx_loc, fp.lower_loc, fp.end_loc, fp.step_loc, fp.asc_loc, fp.done_loc)
     }
 
-    fn emit_for_range_inf(
-        mut es.FnState st,
-        list<signed> ks,
-        list<signed> rks,
-        bool descending,
-        bool inclusive,
-        bool is_inf_end
-    ) → void {
+    fn emit_for_range_inf(mut es.FnState st, list<signed> ks, list<signed> rks, bool descending, bool inclusive, bool is_inf_end) → void {
         if descending and is_inf_end {
             self.set_err("wasm_unsupported_range", "reverse-infinity", "descending ranges require a finite upper bound")
             return
@@ -1141,12 +1119,12 @@ class WasmEmitter {
         self.emit_inf_operand(mut st, rks[1])
         st.local_set(locs[2])
 
-        if ¬is_inf_end {
+        if ¬ is_inf_end {
             self.emit_inf_operand(mut st, rks[2])
             st.local_set(locs[3])
         }
 
-        if rks.length() ≽ 4 and ¬hir.is_nil(self.trees[self.tree_idx], rks[3]) {
+        if rks.length() ≽ 4 and ¬ hir.is_nil(self.trees[self.tree_idx], rks[3]) {
             self.emit_inf_operand(mut st, rks[3])
         }
         else {
@@ -1194,7 +1172,7 @@ class WasmEmitter {
 
         mut es.EmitErr ferr ← es.new_emit_err()
 
-        if ¬ectrl.emit_for_from_check_kind(mut ferr, ikind) {
+        if ¬ ectrl.emit_for_from_check_kind(mut ferr, ikind) {
             self.sync_err(ferr)
             return
         }
@@ -1205,7 +1183,7 @@ class WasmEmitter {
         let signed body_block ← ks[11]
         let string ekind ← self.type_kind(elem_ty)
 
-        if self.refuse_unsupported_kind(ekind, «for-from elem ty §»(elem_ty)) then return
+        if self.refuse_unsupported_kind(ekind, "for-from elem ty §"(elem_ty)) then return
 
         let signed arr_loc ← st.alloc_local(-1, binary.VAL_I32)
         let signed len_loc ← st.alloc_local(-1, binary.VAL_I64)
@@ -1257,7 +1235,9 @@ class WasmEmitter {
     }
 
     fn emit_for_guard(mut es.FnState st, signed guard_node) → void {
-        if hir.is_nil(self.trees[self.tree_idx], guard_node) or hir.head_sym(self.trees[self.tree_idx], guard_node) ≢ "guard" then return
+        if hir.is_nil(self.trees[self.tree_idx], guard_node) or hir.head_sym(self.trees[self.tree_idx], guard_node) ≢ "guard" {
+            return
+        }
 
         let list<signed> gks ← hir.kids_or_empty(self.trees[self.tree_idx], guard_node)
 
@@ -1284,7 +1264,7 @@ class WasmEmitter {
     }
 
     fn emit_range_step_and_dir(mut es.FnState st, list<signed> rks, bool descending, signed step_loc, signed asc_loc) → void {
-        if rks.length() ≽ 4 and ¬hir.is_nil(self.trees[self.tree_idx], rks[3]) {
+        if rks.length() ≽ 4 and ¬ hir.is_nil(self.trees[self.tree_idx], rks[3]) {
             self.emit_int_operand(mut st, rks[3])
         }
         else {
@@ -1353,7 +1333,7 @@ class WasmEmitter {
             return
         }
 
-        self.set_err("wasm_unsupported_assign_not_yet", lkind, «unsupported assignment target: §»(lkind))
+        self.set_err("wasm_unsupported_assign_not_yet", lkind, "unsupported assignment target: §"(lkind))
     }
 
     fn emit_inc_dec(mut es.FnState st, signed target_expr, string op) → void {
@@ -1398,7 +1378,9 @@ class WasmEmitter {
                 st.local_set(map_loc)
                 self.emit_expr(mut st, iks[2])
 
-                if et.is_handle_kind(self.map_key_kind(cty)) then st.op(binary.OP_I64_EXTEND_I32_S)
+                if et.is_handle_kind(self.map_key_kind(cty)) {
+                    st.op(binary.OP_I64_EXTEND_I32_S)
+                }
 
                 let signed key_loc ← st.alloc_local(-1, binary.VAL_I64)
                 el.emit_inc_dec_map_tail_policy(mut st, mut self.mod, map_loc, key_loc, pol, ws[0], ws[1], ww, op, "assignment")
@@ -1406,7 +1388,7 @@ class WasmEmitter {
             }
 
             if ck ≢ "array" {
-                self.set_err("wasm_unsupported_stmt_not_yet", "inc-dec", «unsupported index inc-dec container: §»(ck))
+                self.set_err("wasm_unsupported_stmt_not_yet", "inc-dec", "unsupported index inc-dec container: §"(ck))
                 return
             }
 
@@ -1421,7 +1403,7 @@ class WasmEmitter {
         }
 
         if lk ≢ "path" {
-            self.set_err("wasm_unsupported_stmt_not_yet", "inc-dec", «unsupported inc-dec target: §»(lk))
+            self.set_err("wasm_unsupported_stmt_not_yet", "inc-dec", "unsupported inc-dec target: §"(lk))
             return
         }
 
@@ -1587,18 +1569,20 @@ class WasmEmitter {
                 let signed ety ← self.array_elem_type(sty)
                 let string ekind ← self.type_kind(ety)
 
-                if self.refuse_unsupported_kind(ekind, «lockstep elem ty §»(ety)) then return
+                if self.refuse_unsupported_kind(ekind, "lockstep elem ty §"(ety)) then return
 
                 let signed a_loc ← st.alloc_local(-1, binary.VAL_I32)
                 let signed i_loc ← when b_def ≽ 0 then st.alloc_local(b_def, ed.wty_for_kind(ekind)) else -1
 
-                if b_def ≽ 0 then st.set_local_ty_id(b_def, ety)
+                if b_def ≽ 0 {
+                    st.set_local_ty_id(b_def, ety)
+                }
 
                 self.emit_expr(mut st, sexpr)
                 ectrl.lockstep_finish_array(mut st, self.mod, mut ls, a_loc, i_loc, cur_len_loc, ekind)
             }
             else {
-                self.set_err("wasm_unsupported_for_not_yet", "for-lockstep", «unsupported lockstep source kind: §»(skind))
+                self.set_err("wasm_unsupported_for_not_yet", "for-lockstep", "unsupported lockstep source kind: §"(skind))
                 return
             }
 
@@ -1668,7 +1652,7 @@ class WasmEmitter {
 
         mut es.EmitErr merr ← es.new_emit_err()
 
-        if ¬ectrl.emit_map_fields_validate(self.trees[self.tree_idx], mut merr, node) {
+        if ¬ ectrl.emit_map_fields_validate(self.trees[self.tree_idx], mut merr, node) {
             self.sync_err(merr)
             return
         }
@@ -1731,7 +1715,9 @@ class WasmEmitter {
             let signed res_slot ← es.find_string_idx(res_sm.field_names, fname)
             let signed src_slot ← es.find_string_idx(src_sm.field_names, fname)
 
-            if res_slot ≺ 0 or src_slot ≺ 0 then continue
+            if res_slot ≺ 0 or src_slot ≺ 0 {
+                continue
+            }
 
             el.emit_bind_field_name(mut st, mut self.mod, name_def, fname)
             el.emit_bind_field_val(mut st, self.mod, src_sm, src_loc, src_slot, val_def)
@@ -1751,7 +1737,7 @@ class WasmEmitter {
             let signed sblock ← sks[2]
             let signed sbn ← hir.kid_count(self.trees[self.tree_idx], sblock)
 
-            if sbn ≽ 3 and ¬hir.is_nil(self.trees[self.tree_idx], hir.kid_at(self.trees[self.tree_idx], sblock, 2)) {
+            if sbn ≽ 3 and ¬ hir.is_nil(self.trees[self.tree_idx], hir.kid_at(self.trees[self.tree_idx], sblock, 2)) {
                 self.emit_block_value(mut st, sblock, out_ty_id)
             }
             else {
@@ -1815,7 +1801,7 @@ class WasmEmitter {
         }
 
         if ckind ≢ "array" {
-            self.set_err("wasm_unsupported_assign_not_yet", ckind, «unsupported index assignment target: §»(ckind))
+            self.set_err("wasm_unsupported_assign_not_yet", ckind, "unsupported index assignment target: §"(ckind))
             return
         }
 
@@ -1852,7 +1838,7 @@ class WasmEmitter {
         let signed slot ← es.find_string_idx(sm.field_names, fname)
 
         if slot ≺ 0 {
-            self.set_err("wasm_unknown_field", fname, «unknown struct field: §»(fname))
+            self.set_err("wasm_unknown_field", fname, "unknown struct field: §"(fname))
             return
         }
 
@@ -1893,64 +1879,64 @@ class WasmEmitter {
 
         let signed ty_id ← hir.parse_int_atom(self.trees[self.tree_idx], hir.kid_at(self.trees[self.tree_idx], expr_node, 3))
 
-        if self.refuse_unsupported_kind(self.type_kind(ty_id), «expr ty §»(ty_id)) then return
+        if self.refuse_unsupported_kind(self.type_kind(ty_id), "expr ty §"(ty_id)) then return
 
         let signed body ← hir.kid_at(self.trees[self.tree_idx], expr_node, 4)
         let string kind ← hir.head_sym(self.trees[self.tree_idx], body)
 
         switch kind {
-            case "literal" { self.emit_literal_typed(mut st, body, ty_id) }
-            case "path" { self.emit_path(mut st, body, ty_id) }
-            case "binary" { self.emit_binary(mut st, body, ty_id) }
-            case "unary" { self.emit_unary(mut st, body, ty_id) }
-            case "call" { self.emit_call(mut st, body, ty_id) }
-            case "method-call" { self.emit_method_call(mut st, body, ty_id) }
+            case "literal" then self.emit_literal_typed(mut st, body, ty_id)
+            case "path" then self.emit_path(mut st, body, ty_id)
+            case "binary" then self.emit_binary(mut st, body, ty_id)
+            case "unary" then self.emit_unary(mut st, body, ty_id)
+            case "call" then self.emit_call(mut st, body, ty_id)
+            case "method-call" then self.emit_method_call(mut st, body, ty_id)
             case "format-call" {
                 self.emit_format_call(mut st, body)
                 self.emit_wrap_if_option(mut st, ty_id, "string")
             }
-            case "format" {
-                self.emit_format_expr(mut st, body, ty_id)
-            }
-            case "type-check" {
-                self.emit_type_check(mut st, body, ty_id)
-            }
-            case "assert" { self.emit_assert(mut st, body) }
-            case "non-null" { self.emit_non_null(mut st, body, ty_id) }
-            case "panic" { self.emit_panic(mut st, body) }
-            case "ascribe" { self.emit_ascribe(mut st, body, ty_id) }
-            case "field" { self.emit_field(mut st, body, ty_id) }
-            case "optional-chain" { self.emit_optional_chain(mut st, body, ty_id) }
+            case "format" then self.emit_format_expr(mut st, body, ty_id)
+            case "type-check" then self.emit_type_check(mut st, body, ty_id)
+            case "assert" then self.emit_assert(mut st, body)
+            case "non-null" then self.emit_non_null(mut st, body, ty_id)
+            case "panic" then self.emit_panic(mut st, body)
+            case "ascribe" then self.emit_ascribe(mut st, body, ty_id)
+            case "field" then self.emit_field(mut st, body, ty_id)
+            case "optional-chain" then self.emit_optional_chain(mut st, body, ty_id)
             case "array" {
                 self.emit_array(mut st, body, ty_id)
                 self.emit_wrap_if_option(mut st, ty_id, "array")
             }
-            case "range" { self.emit_range_value(mut st, body) }
-            case "index" { self.emit_index(mut st, body, ty_id) }
-            case "empty" { self.emit_empty(mut st, ty_id) }
-            case "conversion-assign" { self.emit_conversion_assign(mut st, body, ty_id) }
-            case "conversion" { self.emit_conversion(mut st, body, ty_id) }
+            case "range" then self.emit_range_value(mut st, body)
+            case "index" then self.emit_index(mut st, body, ty_id)
+            case "empty" then self.emit_empty(mut st, ty_id)
+            case "conversion-assign" then self.emit_conversion_assign(mut st, body, ty_id)
+            case "conversion" then self.emit_conversion(mut st, body, ty_id)
             case "shaped-conversion" {
                 let signed sc_src ← hir.kid_at(self.trees[self.tree_idx], body, 3)
                 self.emit_expr(mut st, sc_src)
                 self.emit_conversion_cast_mode(mut st, self.expr_type(sc_src), ty_id, -1)
             }
-            case "widen" { self.emit_widen(mut st, body) }
-            case "assign" { self.emit_assign(mut st, body, true) }
-            case "if" { self.emit_if_expr(mut st, body, ty_id) }
-            case "block" { self.emit_block_value(mut st, body, ty_id) }
+            case "widen" then self.emit_widen(mut st, body)
+            case "assign" then self.emit_assign(mut st, body, true)
+            case "if" then self.emit_if_expr(mut st, body, ty_id)
+            case "block" then self.emit_block_value(mut st, body, ty_id)
             case "block-expr" {
                 let list<signed> bks ← hir.kids_or_empty(self.trees[self.tree_idx], body)
 
-                if bks.length() ≽ 2 then self.emit_block_value(mut st, bks[1], ty_id)
+                if bks.length() ≽ 2 {
+                    self.emit_block_value(mut st, bks[1], ty_id)
+                }
             }
-            case "match" { self.emit_match(mut st, body, ty_id) }
-            case "throw" { self.emit_throw(mut st, body) }
-            case "handled" { self.emit_handled(mut st, body) }
+            case "match" then self.emit_match(mut st, body, ty_id)
+            case "throw" then self.emit_throw(mut st, body)
+            case "handled" then self.emit_handled(mut st, body)
             case "policy-dispatch" {
                 let signed arm ← self.policy_arm(body)
 
-                if arm ≽ 0 then self.emit_expr_join(mut st, arm, ty_id)
+                if arm ≽ 0 {
+                    self.emit_expr_join(mut st, arm, ty_id)
+                }
             }
             case "policy-test" {
                 let signed tv ← epol.eval_policy_test(self.trees[self.tree_idx], body, self.policy_names, self.policy_values)
@@ -1962,12 +1948,12 @@ class WasmEmitter {
                     st.i32_const(tv)
                 }
             }
-            case "call-default" { self.emit_call_default(mut st, body, ty_id) }
-            case "closure" { self.emit_closure_expr(mut st, body, ty_id) }
-            case "sort" { self.emit_sort_expr(mut st, body, ty_id) }
-            case "map-fields" { self.emit_map_fields(mut st, body, ty_id) }
-            case "reduction" { self.emit_reduction(mut st, body, ty_id) }
-            case "carried-reduce" { self.emit_carried_reduce(mut st, body, ty_id) }
+            case "call-default" then self.emit_call_default(mut st, body, ty_id)
+            case "closure" then self.emit_closure_expr(mut st, body, ty_id)
+            case "sort" then self.emit_sort_expr(mut st, body, ty_id)
+            case "map-fields" then self.emit_map_fields(mut st, body, ty_id)
+            case "reduction" then self.emit_reduction(mut st, body, ty_id)
+            case "carried-reduce" then self.emit_carried_reduce(mut st, body, ty_id)
             case "tuple" {
                 let list<signed> tks ← hir.kids_or_empty(self.trees[self.tree_idx], body)
                 let signed elems_node ← when tks.length() ≽ 2 then tks[1] else -1
@@ -1975,7 +1961,7 @@ class WasmEmitter {
                 let list<signed> eks ← hir.kids_or_empty(self.trees[self.tree_idx], elems_node)
                 let signed count ← eks.length() - 1
                 let signed tup_loc ← eet.emit_tuple_ctor_prep(mut st, self.mod, when count ≻ 0 then count else 0)
-                let list<signed> tys ← when types_node ≽ 0 and ¬hir.is_nil(self.trees[self.tree_idx], types_node) then hir.kids_or_empty(self.trees[self.tree_idx], types_node) else []
+                let list<signed> tys ← when types_node ≽ 0 and ¬ hir.is_nil(self.trees[self.tree_idx], types_node) then hir.kids_or_empty(self.trees[self.tree_idx], types_node) else []
 
                 for range 1 ‥ eks.length() let i {
                     let signed en ← eks[i]
@@ -2002,21 +1988,23 @@ class WasmEmitter {
             case "ref" {
                 let list<signed> rks ← hir.kids_or_empty(self.trees[self.tree_idx], body)
 
-                if rks.length() ≽ 3 then self.emit_expr(mut st, rks[2])
+                if rks.length() ≽ 3 {
+                    self.emit_expr(mut st, rks[2])
+                }
             }
             case "deref" {
                 let list<signed> dks ← hir.kids_or_empty(self.trees[self.tree_idx], body)
 
-                if dks.length() ≽ 2 then self.emit_expr(mut st, dks[1])
+                if dks.length() ≽ 2 {
+                    self.emit_expr(mut st, dks[1])
+                }
             }
-            case "struct-literal" {
-                self.emit_struct_literal_node(mut st, body, ty_id)
-            }
-            case "carried-reduction" { self.set_err("wasm_unsupported_reduction_not_yet", "carried-reduction", "undesugared carried-reduction node is not yet supported by faber-emit-wasm") }
-            case "scan" { self.set_err("wasm_unsupported_scan_not_yet", "scan", "tensor scan expressions are not yet supported by faber-emit-wasm") }
-            case "read-all" { st.call(self.mod.imp_console_read_all) }
-            case "await" { self.set_err("wasm_unsupported_async_not_yet", "await", "await is not supported by faber-emit-wasm") }
-            default { self.set_err("wasm_unsupported_expr_not_yet", kind, «unsupported expression kind: §»(kind)) }
+            case "struct-literal" then self.emit_struct_literal_node(mut st, body, ty_id)
+            case "carried-reduction" then self.set_err("wasm_unsupported_reduction_not_yet", "carried-reduction", "undesugared carried-reduction node is not yet supported by faber-emit-wasm")
+            case "scan" then self.set_err("wasm_unsupported_scan_not_yet", "scan", "tensor scan expressions are not yet supported by faber-emit-wasm")
+            case "read-all" then st.call(self.mod.imp_console_read_all)
+            case "await" then self.set_err("wasm_unsupported_async_not_yet", "await", "await is not supported by faber-emit-wasm")
+            default then self.set_err("wasm_unsupported_expr_not_yet", kind, "unsupported expression kind: §"(kind))
         }
     }
 
@@ -2042,7 +2030,7 @@ class WasmEmitter {
         }
 
         if pred ≡ 0 {
-            if else_node ≽ 0 and ¬hir.is_nil(self.trees[self.tree_idx], else_node) {
+            if else_node ≽ 0 and ¬ hir.is_nil(self.trees[self.tree_idx], else_node) {
                 if hir.head_sym(self.trees[self.tree_idx], else_node) ≡ "block" {
                     self.emit_block_value(mut st, else_node, ty_id)
                 }
@@ -2067,7 +2055,7 @@ class WasmEmitter {
         st.ctrl_depth ← st.ctrl_depth + 1
         self.emit_block_value(mut st, ks[2], ty_id)
 
-        if else_node ≽ 0 and ¬hir.is_nil(self.trees[self.tree_idx], else_node) {
+        if else_node ≽ 0 and ¬ hir.is_nil(self.trees[self.tree_idx], else_node) {
             st.op(binary.OP_ELSE)
 
             if hir.head_sym(self.trees[self.tree_idx], else_node) ≡ "block" {
@@ -2243,7 +2231,7 @@ class WasmEmitter {
 
         self.emit_expr(mut st, ks[1])
 
-        if ks.length() ≽ 3 and ¬hir.is_nil(self.trees[self.tree_idx], ks[2]) {
+        if ks.length() ≽ 3 and ¬ hir.is_nil(self.trees[self.tree_idx], ks[2]) {
             self.emit_expr(mut st, ks[2])
             st.call(self.mod.imp_assert_message)
             return
@@ -2262,7 +2250,7 @@ class WasmEmitter {
         let bool was_opt ← self.type_kind(oty) ≡ "option"
         let signed inner_ty ← when was_opt then self.option_elem_ty(oty) else oty
 
-        if ¬was_opt {
+        if ¬ was_opt {
             self.emit_expr(mut st, ks[1])
         }
         else {
@@ -2290,7 +2278,7 @@ class WasmEmitter {
                 let signed slot ← es.find_string_idx(sm.field_names, fname)
 
                 if slot ≺ 0 {
-                    self.set_err("wasm_unknown_field", fname, «unknown struct field: §»(fname))
+                    self.set_err("wasm_unknown_field", fname, "unknown struct field: §"(fname))
                     return
                 }
 
@@ -2468,7 +2456,9 @@ class WasmEmitter {
             if op ≡ "neg" and ek ≡ "int" {
                 let signed mw ← self.word_width(ty_id)
 
-                if mw ≻ 0 then es.mask_word(mut st, mw)
+                if mw ≻ 0 {
+                    es.mask_word(mut st, mw)
+                }
             }
 
             let string pkind ← when op ≡ "not" then "bool" else ek
@@ -2476,7 +2466,7 @@ class WasmEmitter {
             return
         }
 
-        self.set_err("wasm_unsupported_unary_not_yet", op, «unsupported unary op: §»(op))
+        self.set_err("wasm_unsupported_unary_not_yet", op, "unsupported unary op: §"(op))
     }
 
     fn emit_short_circuit_bool(mut es.FnState st, string op, signed lhs_node, signed rhs_node) → void {
@@ -2560,11 +2550,15 @@ class WasmEmitter {
                 let bool f32 ← eet.is_cf32(self.trees[self.tree_idx], self.type_nodes, mut self.resolved_types, cty)
                 self.emit_expr(mut st, lhs_node)
 
-                if tk ≡ "float" then ed.emit_float_to_complex_tail(mut st, self.mod, f32)
+                if tk ≡ "float" {
+                    ed.emit_float_to_complex_tail(mut st, self.mod, f32)
+                }
 
                 self.emit_expr(mut st, rhs_node)
 
-                if rtk ≡ "float" then ed.emit_float_to_complex_tail(mut st, self.mod, f32)
+                if rtk ≡ "float" {
+                    ed.emit_float_to_complex_tail(mut st, self.mod, f32)
+                }
 
                 eet.emit_complex_binop_tail(mut st, self.mod, cop)
                 self.emit_wrap_if_option(mut st, res_ty_id, "complex")
@@ -2634,11 +2628,15 @@ class WasmEmitter {
             let bool lf ← tk ≡ "float"
             let bool rf ← rtk ≡ "float"
 
-            if ¬lf then self.emit_expr(mut st, lhs_node)
+            if ¬ lf {
+                self.emit_expr(mut st, lhs_node)
+            }
 
             ed.emit_inf_float_cmp_operand(self.trees[self.tree_idx], self.type_nodes, mut self.resolved_types, mut st, mut self.mod, tk, lhs_node)
 
-            if ¬rf then self.emit_expr(mut st, rhs_node)
+            if ¬ rf {
+                self.emit_expr(mut st, rhs_node)
+            }
 
             ed.emit_inf_float_cmp_operand(self.trees[self.tree_idx], self.type_nodes, mut self.resolved_types, mut st, mut self.mod, rtk, rhs_node)
             mut es.EmitErr err ← es.new_emit_err()
@@ -2730,7 +2728,9 @@ class WasmEmitter {
 
         if self.err_issue.length() ≻ 0 then return
 
-        if op ≡ "not-between" or op ≡ "not-in-range" then st.op(binary.OP_I32_EQZ)
+        if op ≡ "not-between" or op ≡ "not-in-range" {
+            st.op(binary.OP_I32_EQZ)
+        }
 
         self.emit_wrap_if_option(mut st, res_ty_id, "bool")
     }
@@ -2743,7 +2743,7 @@ class WasmEmitter {
         let bool ok ← ecol.check_membership_elem_kind(mut err, op, rkind, ekind)
         self.sync_err(err)
 
-        if ¬ok then return
+        if ¬ ok then return
 
         self.emit_expr(mut st, rhs_node)
         self.emit_expr(mut st, lhs_node)
@@ -2754,7 +2754,7 @@ class WasmEmitter {
         let signed lty ← self.expr_type(lhs_node)
         mut es.EmitErr err ← es.new_emit_err()
 
-        if ¬ed.emit_range_membership_check(self.trees[self.tree_idx], self.type_nodes, mut self.resolved_types, mut self.type_kinds, mut err, op, lty) {
+        if ¬ ed.emit_range_membership_check(self.trees[self.tree_idx], self.type_nodes, mut self.resolved_types, mut self.type_kinds, mut err, op, lty) {
             self.sync_err(err)
             return
         }
@@ -2808,7 +2808,7 @@ class WasmEmitter {
             return
         }
 
-        let bool has_step ← ¬hir.is_nil(self.trees[self.tree_idx], rks[3])
+        let bool has_step ← ¬ hir.is_nil(self.trees[self.tree_idx], rks[3])
         let bool inclusive ← hir.atom_text(self.trees[self.tree_idx], rks[6]) ≡ "inclusive"
         self.emit_int_operand(mut st, rks[1])
         self.emit_int_operand(mut st, rks[2])
@@ -2908,7 +2908,7 @@ class WasmEmitter {
         let string lk ← hir.head_sym(self.trees[self.tree_idx], lb)
         let signed val_wty ← self.wasm_val_type(t_ty)
         let signed val_loc ← when val_wty ≢ 0 then st.alloc_local(-1, val_wty) else -1
-        let bool has_fb ← fb ≽ 0 and ¬hir.is_nil(self.trees[self.tree_idx], fb)
+        let bool has_fb ← fb ≽ 0 and ¬ hir.is_nil(self.trees[self.tree_idx], fb)
         let signed s_ty ← self.expr_type(rhs)
         let string d_opt ← when self.type_kind(t_ty) ≡ "option" and self.type_kind(s_ty) ≢ "option" then self.option_elem_kind(t_ty) else ""
         mut signed obj_loc ← -1
@@ -2958,9 +2958,11 @@ class WasmEmitter {
             st.local_set(key_loc)
         }
 
-        if has_fb then eso.emit_try_catch_open(mut st, self.mod)
+        if has_fb {
+            eso.emit_try_catch_open(mut st, self.mod)
+        }
 
-        if ¬self.try_emit_checked_i64_narrow(mut st, rhs, t_ty, -1) {
+        if ¬ self.try_emit_checked_i64_narrow(mut st, rhs, t_ty, -1) {
             self.emit_expr(mut st, rhs)
             mut es.EmitErr err ← es.new_emit_err()
             ed.emit_conv_assign_tail(self.trees[self.tree_idx], self.units, self.cur_unit, self.type_nodes, mut self.resolved_types, mut self.type_kinds, mut st, mut self.mod, mut err, s_ty, t_ty, params, d_opt)
@@ -3006,13 +3008,13 @@ class WasmEmitter {
         if kn ≽ 5 {
             let signed fb ← hir.kid_at(self.trees[self.tree_idx], conv_node, 4)
 
-            if ¬hir.is_nil(self.trees[self.tree_idx], fb) {
+            if ¬ hir.is_nil(self.trees[self.tree_idx], fb) {
                 self.emit_conversion_with_default(mut st, src_expr, target_ty, fb, conv_node)
                 return
             }
         }
 
-        if ¬self.try_emit_checked_i64_narrow(mut st, src_expr, target_ty, conv_node) {
+        if ¬ self.try_emit_checked_i64_narrow(mut st, src_expr, target_ty, conv_node) {
             if ed.is_int_sum_method_call(self.trees[self.tree_idx], self.type_nodes, mut self.resolved_types, mut self.type_kinds, src_expr) {
                 let signed mc ← hir.kid_at(self.trees[self.tree_idx], src_expr, 4)
                 let signed recv ← hir.kid_at(self.trees[self.tree_idx], mc, 1)
@@ -3034,7 +3036,7 @@ class WasmEmitter {
         let signed res_loc ← when res_wty ≢ 0 then st.alloc_local(-1, res_wty) else -1
         eso.emit_try_catch_open(mut st, self.mod)
 
-        if ¬self.try_emit_checked_i64_narrow(mut st, src_expr, target_ty, conv_node) {
+        if ¬ self.try_emit_checked_i64_narrow(mut st, src_expr, target_ty, conv_node) {
             self.emit_expr(mut st, src_expr)
             self.emit_conversion_cast_mode(mut st, self.expr_type(src_expr), target_ty, conv_node)
         }
@@ -3094,7 +3096,7 @@ class WasmEmitter {
             st.op(binary.OP_I64_EXTEND_I32_S)
         }
         else {
-            self.set_err("wasm_unsupported_route_opener_not_yet", bkind, «unsupported call route opener expression: §»(bkind))
+            self.set_err("wasm_unsupported_route_opener_not_yet", bkind, "unsupported call route opener expression: §"(bkind))
         }
     }
 
@@ -3214,7 +3216,7 @@ class WasmEmitter {
         if local_idx ≽ 0 {
             let es.FnDecl fd ← copy self.fn_decls[local_idx]
 
-            if fd.param_types.length() ≡ 1 and opener_node ≽ 0 and ¬hir.is_nil(self.trees[self.tree_idx], opener_node) {
+            if fd.param_types.length() ≡ 1 and opener_node ≽ 0 and ¬ hir.is_nil(self.trees[self.tree_idx], opener_node) {
                 self.emit_direct_answer_opener(mut st, opener_node)
             }
 
@@ -3229,7 +3231,7 @@ class WasmEmitter {
 
         # Host route call: legacy fast path for simple openers/results, typed JSON descriptor path otherwise.
         let string tk ← self.type_kind(target_ty)
-        let bool has_opener ← opener_node ≽ 0 and ¬hir.is_nil(self.trees[self.tree_idx], opener_node)
+        let bool has_opener ← opener_node ≽ 0 and ¬ hir.is_nil(self.trees[self.tree_idx], opener_node)
         let signed oty ← when has_opener then self.expr_type(opener_node) else -1
         let string ok ← when has_opener then self.type_kind(oty) else "void"
 
@@ -3243,20 +3245,11 @@ class WasmEmitter {
         self.emit_typed_route_call(mut st, route_name, opener_node, has_opener, oty, ok, target_ty, tk)
     }
 
-    fn emit_typed_route_call(
-        mut es.FnState st,
-        string route_name,
-        signed opener_node,
-        bool has_opener,
-        signed oty,
-        string ok,
-        signed target_ty,
-        string tk
-    ) → void {
+    fn emit_typed_route_call(mut es.FnState st, string route_name, signed opener_node, bool has_opener, signed oty, string ok, signed target_ty, string tk) → void {
         es.emit_text_const(mut st, mut self.mod, route_name)
 
-        if ¬has_opener {
-            es.emit_text_const(mut st, mut self.mod, "{\"k\":\"void\"}")
+        if ¬ has_opener {
+            es.emit_text_const(mut st, mut self.mod, «{"k":"void"}»)
             st.i64_const(0)
         }
         elif ok ≡ "unsupported" or ok ≡ "value" {
@@ -3272,7 +3265,7 @@ class WasmEmitter {
                 st.op(binary.OP_I64_EXTEND_I32_S)
             }
             elif bkind ≡ "format" or bkind ≡ "format-call" {
-                es.emit_text_const(mut st, mut self.mod, "{\"k\":\"str\"}")
+                es.emit_text_const(mut st, mut self.mod, «{"k":"str"}»)
                 self.emit_format_call(mut st, body)
                 st.op(binary.OP_I64_EXTEND_I32_S)
             }
@@ -3296,13 +3289,13 @@ class WasmEmitter {
                 let signed def_id ← when ks.length() ≽ 2 then hir.decode_def_id(self.trees[self.tree_idx], ks[1]) else -1
                 let signed lty ← st.find_local_ty_id(def_id)
                 let string lkind ← when lty ≽ 0 then self.type_kind(lty) else "string"
-                let string odesc ← when lty ≽ 0 then ecr.build_route_type_desc(self.mod, self.trees, mut self.units, self.cur_unit, lty, 0) else "{\"k\":\"str\"}"
+                let string odesc ← when lty ≽ 0 then ecr.build_route_type_desc(self.mod, self.trees, mut self.units, self.cur_unit, lty, 0) else «{"k":"str"}»
                 es.emit_text_const(mut st, mut self.mod, odesc)
                 self.emit_path(mut st, body, -1)
                 ecr.emit_opener_bits_for_kind(mut st, lkind)
             }
             else {
-                self.set_err("wasm_unsupported_route_opener_not_yet", bkind, «unsupported call route opener expression: §»(bkind))
+                self.set_err("wasm_unsupported_route_opener_not_yet", bkind, "unsupported call route opener expression: §"(bkind))
                 return
             }
         }
@@ -3333,7 +3326,7 @@ class WasmEmitter {
     }
 
     fn try_emit_checked_i64_narrow(mut es.FnState st, signed src_expr, signed target_ty, signed conv_node) → bool {
-        if ¬self.is_plain_i64_int(target_ty) then return false
+        if ¬ self.is_plain_i64_int(target_ty) then return false
 
         if hir.kid_count(self.trees[self.tree_idx], src_expr) ≺ 5 then return false
 
@@ -3343,16 +3336,22 @@ class WasmEmitter {
 
         let signed body ← hir.kid_at(self.trees[self.tree_idx], src_expr, 4)
 
-        if hir.head_sym(self.trees[self.tree_idx], body) ≢ "binary" or hir.kid_count(self.trees[self.tree_idx], body) ≺ 4 then return false
+        if hir.head_sym(self.trees[self.tree_idx], body) ≢ "binary" or hir.kid_count(self.trees[self.tree_idx], body) ≺ 4 {
+            return false
+        }
 
         let string op ← hir.atom_text(self.trees[self.tree_idx], hir.kid_at(self.trees[self.tree_idx], body, 1))
 
-        if op ≢ "add" and op ≢ "sub" then return false
+        if op ≢ "add" and op ≢ "sub" {
+            return false
+        }
 
         let signed lhs_node ← hir.kid_at(self.trees[self.tree_idx], body, 2)
         let signed rhs_node ← hir.kid_at(self.trees[self.tree_idx], body, 3)
 
-        if ¬self.is_plain_i64_int(self.expr_type(lhs_node)) or ¬self.is_plain_i64_int(self.expr_type(rhs_node)) then return false
+        if ¬ self.is_plain_i64_int(self.expr_type(lhs_node)) or ¬ self.is_plain_i64_int(self.expr_type(rhs_node)) {
+            return false
+        }
 
         let signed lhs_loc ← st.alloc_local(-1, binary.VAL_I64)
         let signed rhs_loc ← st.alloc_local(-1, binary.VAL_I64)
@@ -3440,7 +3439,9 @@ class WasmEmitter {
                 let signed explicit_after ← ecol.count_explicit_args_after(self.trees[self.tree_idx], args_node, i + 1)
                 mut signed rem ← n_params - emitted_params - explicit_after
 
-                if rem ≺ 0 then rem ← 0
+                if rem ≺ 0 {
+                    rem ← 0
+                }
 
                 let signed arr_loc ← st.alloc_local(-1, binary.VAL_I32)
                 self.emit_expr(mut st, hir.kid_at(self.trees[self.tree_idx], arg_node, 4))
@@ -3725,7 +3726,7 @@ class WasmEmitter {
             return
         }
 
-        self.set_err("wasm_unsupported_method_not_yet", mname, «unsupported method '§' on §»(mname, rkind))
+        self.set_err("wasm_unsupported_method_not_yet", mname, "unsupported method '§' on §"(mname, rkind))
     }
 
     fn emit_struct_method_args(mut es.FnState st, mb.StructMeta sm, es.FnDecl callee, string mname, list<signed> aks) → void {
@@ -3773,7 +3774,7 @@ class WasmEmitter {
         let signed sm_idx ← when sidx ≽ 0 then ectrl.find_struct_method_idx(self.struct_methods, sidx, mname) else -1
 
         if sm_idx ≺ 0 or self.struct_methods[sm_idx].fn_decl_idx ≺ 0 {
-            self.set_err("wasm_unsupported_method_not_yet", mname, «unsupported method '§' on struct»(mname))
+            self.set_err("wasm_unsupported_method_not_yet", mname, "unsupported method '§' on struct"(mname))
             return
         }
 
@@ -3790,7 +3791,7 @@ class WasmEmitter {
         let list<signed> impl_fdis ← pair[1]
 
         if impl_fdis.length() ≡ 0 {
-            self.set_err("wasm_unsupported_method_not_yet", mname, «unsupported interface method '§'»(mname))
+            self.set_err("wasm_unsupported_method_not_yet", mname, "unsupported interface method '§'"(mname))
             return
         }
 
@@ -3845,16 +3846,7 @@ class WasmEmitter {
         let signed fn_nid ← self.resolve_type_node(fn_ty_id)
         let ec.ClosureSig sig ← ec.parse_func_type_sig(self.trees[self.tree_idx], fn_nid)
         mut es.EmitErr err ← es.new_emit_err()
-        let signed tidx ← eso.build_indirect_sig_type(
-            self.trees[self.tree_idx],
-            self.type_nodes,
-            mut self.resolved_types,
-            mut self.type_kinds,
-            mut self.mod,
-            mut err,
-            fn_nid,
-            sig
-        )
+        let signed tidx ← eso.build_indirect_sig_type(self.trees[self.tree_idx], self.type_nodes, mut self.resolved_types, mut self.type_kinds, mut self.mod, mut err, fn_nid, sig)
         self.sync_err(err)
 
         if tidx ≺ 0 then return
@@ -3936,18 +3928,7 @@ class WasmEmitter {
             return
         }
 
-        eso.emit_closure_expr_build(
-            self.trees[self.tree_idx],
-            mut st,
-            mut self.mod,
-            mut self.pending_closures,
-            self.cur_unit,
-            self.policy_names,
-            self.policy_values,
-            self.policy_key,
-            closure_node,
-            ty_id
-        )
+        eso.emit_closure_expr_build(self.trees[self.tree_idx], mut st, mut self.mod, mut self.pending_closures, self.cur_unit, self.policy_names, self.policy_values, self.policy_key, closure_node, ty_id)
         self.emit_wrap_if_option(mut st, ty_id, "fn")
     }
 
@@ -3966,7 +3947,7 @@ class WasmEmitter {
 
         let signed raw_ret ← hir.parse_int_atom(self.trees[self.tree_idx], ks[2])
         let signed ret_ty_id ← when raw_ret ≽ 0 then raw_ret else self.expr_type(ks[4])
-        let bool is_failable ← ¬hir.is_nil(self.trees[self.tree_idx], ks[3])
+        let bool is_failable ← ¬ hir.is_nil(self.trees[self.tree_idx], ks[3])
         mut es.EmitErr cerr ← es.new_emit_err()
         let ectrl.ClosureBuild cb ← ectrl.build_pending_closure_state(self.trees[self.tree_idx], self.type_nodes, mut self.resolved_types, mut self.type_kinds, self.units, mut self.mod, mut cerr, pc, ret_ty_id, is_failable)
         self.sync_err(cerr)
@@ -3998,7 +3979,7 @@ class WasmEmitter {
                     }
                 }
 
-                if bn ≽ 3 and ¬hir.is_nil(self.trees[self.tree_idx], hir.kid_at(self.trees[self.tree_idx], blk, 2)) {
+                if bn ≽ 3 and ¬ hir.is_nil(self.trees[self.tree_idx], hir.kid_at(self.trees[self.tree_idx], blk, 2)) {
                     let signed tail ← hir.kid_at(self.trees[self.tree_idx], blk, 2)
                     let signed ropt ← cst.ret_opt_code
                     self.emit_expr_opt(mut cst, tail, ropt)
@@ -4090,7 +4071,9 @@ class WasmEmitter {
             if hir.kid_count(self.trees[self.tree_idx], aks[i]) ≽ 5 {
                 let signed aty ← self.expr_type(hir.kid_at(self.trees[self.tree_idx], aks[i], 4))
 
-                if self.type_kind(aty) ≡ "int" then ed.emit_wide_promote_i64(self.trees[self.tree_idx], self.type_nodes, mut self.resolved_types, mut st, self.mod, aty)
+                if self.type_kind(aty) ≡ "int" {
+                    ed.emit_wide_promote_i64(self.trees[self.tree_idx], self.type_nodes, mut self.resolved_types, mut st, self.mod, aty)
+                }
             }
         }
 
@@ -4202,7 +4185,7 @@ class WasmEmitter {
         let signed fi ← ectrl.find_fn_by_name_key(self.fn_decls, target_uid, mname, pkey)
 
         if fi ≺ 0 {
-            self.set_err("wasm_unknown_callee", mname, «unresolved imported function: §»(mname))
+            self.set_err("wasm_unknown_callee", mname, "unresolved imported function: §"(mname))
             return
         }
 
@@ -4225,7 +4208,7 @@ class WasmEmitter {
 
         mut es.EmitErr err ← es.new_emit_err()
 
-        if ¬ectrl.emit_sync_console_validate(self.trees[self.tree_idx], mut err, mname) {
+        if ¬ ectrl.emit_sync_console_validate(self.trees[self.tree_idx], mut err, mname) {
             self.sync_err(err)
             return
         }
@@ -4322,7 +4305,7 @@ class WasmEmitter {
         let string src_kind ← self.type_kind(src_ty)
 
         if src_kind ≢ "array" and src_kind ≢ "set" and src_kind ≢ "map" {
-            self.set_err("wasm_unsupported_sort_src_not_yet", src_kind, «unsupported sort source kind: §»(src_kind))
+            self.set_err("wasm_unsupported_sort_src_not_yet", src_kind, "unsupported sort source kind: §"(src_kind))
             return
         }
 
@@ -4334,9 +4317,9 @@ class WasmEmitter {
         let signed in_place ← esort.emit_sort_src_convert(mut st, self.mod, src_kind, src_mode)
 
         st.local_set(arr_loc)
-        let bool is_keyed ← kn ≽ 6 and ¬hir.is_nil(self.trees[self.tree_idx], hir.kid_at(self.trees[self.tree_idx], sort_node, 4)) and ¬hir.is_nil(self.trees[self.tree_idx], hir.kid_at(self.trees[self.tree_idx], sort_node, 5))
+        let bool is_keyed ← kn ≽ 6 and ¬ hir.is_nil(self.trees[self.tree_idx], hir.kid_at(self.trees[self.tree_idx], sort_node, 4)) and ¬ hir.is_nil(self.trees[self.tree_idx], hir.kid_at(self.trees[self.tree_idx], sort_node, 5))
 
-        if ¬is_keyed {
+        if ¬ is_keyed {
             mut es.EmitErr uerr ← es.new_emit_err()
             ectrl.emit_sort_unkeyed_or_check(mut st, self.mod, mut uerr, elem_kind, arr_loc, desc, in_place)
             self.sync_err(uerr)
@@ -4347,9 +4330,9 @@ class WasmEmitter {
         let ectrl.SortKeyPrep kp ← ectrl.prepare_sort_expr_keyed(self.trees[self.tree_idx], self.type_nodes, mut self.resolved_types, mut self.type_kinds, mut st, self.mod, mut kerr, sort_node, arr_loc, elem_ty, elem_wty, elem_kind)
         self.sync_err(kerr)
 
-        if ¬kp.ok then return
+        if ¬ kp.ok then return
 
-        if hir.kid_count(self.trees[self.tree_idx], kp.body_node) ≽ 3 and ¬hir.is_nil(self.trees[self.tree_idx], hir.kid_at(self.trees[self.tree_idx], kp.body_node, 2)) {
+        if hir.kid_count(self.trees[self.tree_idx], kp.body_node) ≽ 3 and ¬ hir.is_nil(self.trees[self.tree_idx], hir.kid_at(self.trees[self.tree_idx], kp.body_node, 2)) {
             self.emit_block_value(mut st, kp.body_node, kp.key_ty)
             st.local_set(kp.key_loc)
         }
@@ -4364,13 +4347,13 @@ class WasmEmitter {
         let signed desc ← esort.sort_dir_is_desc(via_dir)
 
         if desc ≺ 0 {
-            self.set_err("wasm_unsupported_sort_dir_not_yet", via_dir, «unsupported sort direction policy: §»(via_dir))
+            self.set_err("wasm_unsupported_sort_dir_not_yet", via_dir, "unsupported sort direction policy: §"(via_dir))
             return
         }
 
         let bool is_copy ← esort.is_sort_copy_method(mname)
         let signed in_place ← when is_copy then 0 else 1
-        let bool drop_result ← ¬is_copy
+        let bool drop_result ← ¬ is_copy
         let signed elem_ty ← self.array_elem_type(recv_ty)
         let string elem_kind ← self.array_elem_kind(recv_ty)
         let signed elem_wty ← self.wasm_val_type(elem_ty)
@@ -4380,7 +4363,7 @@ class WasmEmitter {
             let signed key_code ← esort.sort_key_kind_code(elem_kind)
 
             if key_code ≺ 0 {
-                self.set_err("wasm_unsupported_sort_key_not_yet", elem_kind, «unsupported sort element kind: §»(elem_kind))
+                self.set_err("wasm_unsupported_sort_key_not_yet", elem_kind, "unsupported sort element kind: §"(elem_kind))
                 return
             }
 
@@ -4533,7 +4516,9 @@ class WasmEmitter {
         let list<string> kinds ← eha.format_arg_kinds(self.trees[self.tree_idx], self.type_nodes, mut self.resolved_types, mut self.type_kinds, aks)
         let bool has_idx ← ectrl.template_needs_indexed(tpl)
 
-        if ¬has_idx and self.try_emit_host_format(mut st, tpl, aks, kinds) then return
+        if ¬ has_idx and self.try_emit_host_format(mut st, tpl, aks, kinds) {
+            return
+        }
 
         if has_idx {
             let ectrl.TemplatePlan plan ← ectrl.parse_template_plan(tpl)
@@ -4684,7 +4669,9 @@ class WasmEmitter {
 
         self.emit_expr(mut st, expr_node)
 
-        if self.type_kind(self.expr_type(expr_node)) ≡ "int" then st.op(binary.OP_F64_CONVERT_I64_S)
+        if self.type_kind(self.expr_type(expr_node)) ≡ "int" {
+            st.op(binary.OP_F64_CONVERT_I64_S)
+        }
     }
 
     fn emit_struct_ctor_call(mut es.FnState st, signed sidx, signed fields_node, signed res_ty_id) → void {
@@ -4848,7 +4835,7 @@ class WasmEmitter {
         let signed sidx ← self.resolve_struct_idx(self.cur_unit, self.struct_def_of_type(inner_ty))
 
         if sidx ≺ 0 {
-            self.set_err("wasm_unsupported_call_not_yet", mname, «unsupported optional-chain method call '§'»(mname))
+            self.set_err("wasm_unsupported_call_not_yet", mname, "unsupported optional-chain method call '§'"(mname))
             return
         }
 
@@ -4866,7 +4853,9 @@ class WasmEmitter {
             let signed fn_loc ← ectrl.emit_optional_call_fn_field(mut st, self.mod, recv_loc, fslot)
             self.emit_indirect_sig_call(mut st, fn_loc, fn_ty_id, args_node, res_ty_id)
 
-            if recv_is_opt then eoc.emit_optchain_call_else(mut st, self.mod, res_is_void, kcode)
+            if recv_is_opt {
+                eoc.emit_optchain_call_else(mut st, self.mod, res_is_void, kcode)
+            }
 
             return
         }
@@ -4898,7 +4887,9 @@ class WasmEmitter {
         let bool res_is_void ← self.type_kind(ty_id) ≡ "void"
         let string ekind ← when res_is_void then "void" else self.option_elem_kind(ty_id)
 
-        if ¬res_is_void and false then return
+        if ¬ res_is_void and false {
+            return
+        }
 
         let signed kcode ← when res_is_void then 0 else self.host_kind_code(ekind)
 
@@ -4936,11 +4927,13 @@ class WasmEmitter {
                 ectrl.emit_optchain_index_array(self.trees[self.tree_idx], self.type_nodes, mut self.resolved_types, mut self.type_kinds, mut st, self.mod, inner_ty, recv_loc, idx_loc, kcode)
             }
             else {
-                self.set_err("wasm_unsupported_expr_not_yet", "optional-chain-index", «unsupported optional-chain index on §»(ikind))
+                self.set_err("wasm_unsupported_expr_not_yet", "optional-chain-index", "unsupported optional-chain index on §"(ikind))
                 return
             }
 
-            if recv_is_opt then eoc.emit_optchain_call_else(mut st, self.mod, false, kcode)
+            if recv_is_opt {
+                eoc.emit_optchain_call_else(mut st, self.mod, false, kcode)
+            }
 
             return
         }
@@ -4954,7 +4947,9 @@ class WasmEmitter {
 
             self.emit_indirect_sig_call(mut st, fn_loc, inner_ty, sks[1], ty_id)
 
-            if recv_is_opt then eoc.emit_optchain_call_else(mut st, self.mod, res_is_void, kcode)
+            if recv_is_opt {
+                eoc.emit_optchain_call_else(mut st, self.mod, res_is_void, kcode)
+            }
 
             return
         }
@@ -5121,7 +5116,9 @@ class WasmEmitter {
         st.local_get(h_loc)
         ecol.emit_array_lit_cap_tail(self.trees[self.tree_idx], self.units[self.cur_unit].root_node, self.type_nodes, mut self.resolved_types, mut st, mut self.mod, ty_id)
 
-        if outer ≡ "value" then ed.emit_box_array_to_value(mut st, mut self.mod)
+        if outer ≡ "value" {
+            ed.emit_box_array_to_value(mut st, mut self.mod)
+        }
     }
 
     fn emit_set_from_array_literal(mut es.FnState st, signed arr_node, signed ty_id) → void {
@@ -5213,7 +5210,12 @@ class WasmEmitter {
             let bool r ← eten.is_range_tensor_slice_arg(self.trees[self.tree_idx], self.type_nodes, mut self.resolved_types, mut self.type_kinds, slots[i])
             let signed sl ← st.alloc_local(-1, when r then binary.VAL_I32 else binary.VAL_I64)
 
-            if r { self.emit_expr(mut st, slots[i]) } else { self.emit_int_operand(mut st, slots[i]) }
+            if r {
+                self.emit_expr(mut st, slots[i])
+            }
+            else {
+                self.emit_int_operand(mut st, slots[i])
+            }
 
             st.local_set(sl)
             slocs.append(sl)
@@ -5299,7 +5301,9 @@ class WasmEmitter {
         }
 
         if eten.is_view_or_perm_method(mname) {
-            if aks.length() ≡ 1 and eten.emit_tensor_view_or_permute_typed(self.trees[self.tree_idx], self.units[self.cur_unit].root_node, self.type_nodes, mut self.resolved_types, mut st, self.mod, rl, recv_ty, res_ty, mname) then return
+            if aks.length() ≡ 1 and eten.emit_tensor_view_or_permute_typed(self.trees[self.tree_idx], self.units[self.cur_unit].root_node, self.type_nodes, mut self.resolved_types, mut st, self.mod, rl, recv_ty, res_ty, mname) {
+                return
+            }
 
             if aks.length() ≽ 2 {
                 let signed sl ← self.emit_arg_i32val(mut st, aks[1])
@@ -5342,7 +5346,7 @@ class WasmEmitter {
             return
         }
 
-        self.set_err("wasm_unsupported_method_not_yet", mname, «unsupported method '§' on tensor»(mname))
+        self.set_err("wasm_unsupported_method_not_yet", mname, "unsupported method '§' on tensor"(mname))
     }
 
     fn emit_tensor_slice_method(mut es.FnState st, signed rl, list<signed> aks) → void {
@@ -5441,7 +5445,7 @@ class WasmEmitter {
             return
         }
 
-        self.set_err("wasm_unsupported_method_not_yet", mname, «unsupported method '§' on vector/matrix»(mname))
+        self.set_err("wasm_unsupported_method_not_yet", mname, "unsupported method '§' on vector/matrix"(mname))
     }
 
     fn emit_index_on_loaded(mut es.FnState st, signed cty, signed idx_expr, signed res_ty) → void {
@@ -5514,12 +5518,16 @@ class WasmEmitter {
                         st.local_set(mat_loc)
                         self.emit_expr(mut st, rc[0])
 
-                        if r_is_rng then st.op(binary.OP_I64_EXTEND_I32_U)
+                        if r_is_rng {
+                            st.op(binary.OP_I64_EXTEND_I32_U)
+                        }
 
                         st.local_set(r_loc)
                         self.emit_expr(mut st, rc[1])
 
-                        if c_is_rng then st.op(binary.OP_I64_EXTEND_I32_U)
+                        if c_is_rng {
+                            st.op(binary.OP_I64_EXTEND_I32_U)
+                        }
 
                         st.local_set(c_loc)
                         ev.emit_matrix_slot_slice_tail(mut st, mut self.mod, mat_loc, r_loc, when r_is_rng then 0 else 1, c_loc, when c_is_rng then 0 else 1)
@@ -5556,14 +5564,14 @@ class WasmEmitter {
 
     fn emit_array_ho_method(mut es.FnState st, signed recv, signed recv_ty, string mname, list<signed> aks, signed res_ty) → void {
         if aks.length() ≺ 2 or hir.kid_count(self.trees[self.tree_idx], aks[1]) ≺ 5 {
-            self.set_err("wasm_unsupported_array_method_not_yet", mname, «malformed higher-order list method: §»(mname))
+            self.set_err("wasm_unsupported_array_method_not_yet", mname, "malformed higher-order list method: §"(mname))
             return
         }
 
         let signed elem_ty ← self.array_elem_type(recv_ty)
         let string ekind ← when elem_ty ≺ 0 then "int" else self.type_kind(elem_ty)
 
-        if self.refuse_unsupported_kind(ekind, «list ho elem ty §»(elem_ty)) then return
+        if self.refuse_unsupported_kind(ekind, "list ho elem ty §"(elem_ty)) then return
 
         let signed elem_wty ← ed.wty_for_kind(ekind)
         let signed elem_kcode ← self.host_kind_code(ekind)
@@ -5573,7 +5581,7 @@ class WasmEmitter {
         let ec.ClosureSig sig ← ec.parse_func_type_sig(self.trees[self.tree_idx], sig_node)
 
         if sig.param_ty_ids.length() ≺ 1 or sig.ret_ty_id ≺ 0 {
-            self.set_err("wasm_unsupported_array_method_not_yet", mname, «higher-order list method requires a function argument: §»(mname))
+            self.set_err("wasm_unsupported_array_method_not_yet", mname, "higher-order list method requires a function argument: §"(mname))
             return
         }
 
@@ -5588,7 +5596,7 @@ class WasmEmitter {
 
         if ectrl.emit_is_ho_fold(mname) {
             if aks.length() ≺ 3 or hir.kid_count(self.trees[self.tree_idx], aks[2]) ≺ 5 or sig.param_ty_ids.length() ≺ 2 {
-                self.set_err("wasm_unsupported_array_method_not_yet", mname, «higher-order fold method requires (fn, init): §»(mname))
+                self.set_err("wasm_unsupported_array_method_not_yet", mname, "higher-order fold method requires (fn, init): §"(mname))
                 return
             }
 
@@ -5645,19 +5653,19 @@ class WasmEmitter {
         let ectrl.ReductionPlan rp ← ectrl.prepare_reduction_plan(self.trees[self.tree_idx], self.type_nodes, mut self.resolved_types, mut self.type_kinds, mut st, mut self.mod, mut rerr, ks, op, res_ty)
         self.sync_err(rerr)
 
-        if ¬rp.ok then return
+        if ¬ rp.ok then return
 
         self.emit_int_operand(mut st, rp.rks[1])
         st.local_set(rp.lower_loc)
 
-        if ¬rp.is_inf_end {
+        if ¬ rp.is_inf_end {
             self.emit_int_operand(mut st, rp.rks[2])
             st.local_set(rp.end_loc)
         }
 
         self.emit_range_step_and_dir(mut st, rp.rks, rp.descending, rp.step_loc, rp.asc_loc)
 
-        if ¬hir.is_nil(self.trees[self.tree_idx], ks[11]) and ¬rp.is_opt_op {
+        if ¬ hir.is_nil(self.trees[self.tree_idx], ks[11]) and ¬ rp.is_opt_op {
             self.emit_expr_join(mut st, ks[11], rp.elem_ty)
             st.local_set(rp.acc_loc)
         }
@@ -5668,7 +5676,7 @@ class WasmEmitter {
         let signed break_d ← ectrl.emit_reduction_loop_shell(self.trees[self.tree_idx], mut st, self.mod, rp.is_inf_end, rp.descending, rp.inclusive, rp.wide_var, rp.lower_loc, rp.end_loc, rp.idx_loc, rp.var_loc, rp.done_loc)
         self.emit_for_filter(mut st, ks[9])
         let signed body_block ← ks[10]
-        let bool has_body ← ¬hir.is_nil(self.trees[self.tree_idx], body_block)
+        let bool has_body ← ¬ hir.is_nil(self.trees[self.tree_idx], body_block)
 
         if has_body {
             ectrl.emit_reduction_body_push(mut st, rp.term_loc, rp.term_ty)
@@ -5727,39 +5735,5 @@ class WasmEmitter {
 
 @ public
 fn new_package_emitter() → WasmEmitter {
-    return WasmEmitter {
-        trees ← [],
-        units ← [],
-        cur_unit ← 0,
-        tree_idx ← 0,
-        type_nodes ← [],
-        resolved_types ← [],
-        type_kinds ← [],
-        mod ← mb.new_module(),
-        const_decls ← [],
-        fn_decls ← [],
-        struct_methods ← [],
-        iface_impls ← [],
-        answer_routes ← [],
-        pending_closures ← [],
-        pending_trampolines ← [],
-        trampoline_fn_idxs ← [],
-        trampoline_table_idxs ← [],
-        struct_fn_sidx ← [],
-        struct_fn_slot ← [],
-        struct_fn_ty_id ← [],
-        policy_names ← [],
-        policy_values ← [],
-        policy_key ← "",
-        err_issue ← "",
-        err_shape ← "",
-        err_msg ← "",
-        local_name_defs ← [],
-        local_name_strs ← [],
-        in_entry_block ← false,
-        has_cli_plan ← false,
-        entry_args_name ← "",
-        cli_cmds ← [],
-        fragment_config ← fc.disabled_fragment_config()
-    }
+    return WasmEmitter { trees ← [], units ← [], cur_unit ← 0, tree_idx ← 0, type_nodes ← [], resolved_types ← [], type_kinds ← [], mod ← mb.new_module(), const_decls ← [], fn_decls ← [], struct_methods ← [], iface_impls ← [], answer_routes ← [], pending_closures ← [], pending_trampolines ← [], trampoline_fn_idxs ← [], trampoline_table_idxs ← [], struct_fn_sidx ← [], struct_fn_slot ← [], struct_fn_ty_id ← [], policy_names ← [], policy_values ← [], policy_key ← "", err_issue ← "", err_shape ← "", err_msg ← "", local_name_defs ← [], local_name_strs ← [], in_entry_block ← false, has_cli_plan ← false, entry_args_name ← "", cli_cmds ← [], fragment_config ← fc.disabled_fragment_config() }
 }

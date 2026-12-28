@@ -1,0 +1,19 @@
++++ toml
+diagnostics = ["E2029"]
+
+[case.expect]
+check_only = true
+
++++ faber
+space Grid {
+    axis u32 x ∈ [2, 4, 8]
+    axis bool enabled ∈ [true, false]
+}
+
+fn visit() → void {
+    for from Grid let [x] {
+        pass
+    }
+}
+
+main {}

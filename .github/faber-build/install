@@ -19,6 +19,11 @@ if [ ! -f "$d/ok" ]; then
   tmp=$cache/$kind/.tmp-$sha-$$
   rm -rf "$tmp"; mkdir -p "$tmp"
   cp "$@" "$tmp/"
+  # Keep the cache entry name stable for existing consumers.
+  case "$kind" in
+    full) mv "$tmp/faber-full" "$tmp/faber" ;;
+    lean) mv "$tmp/faber-bare" "$tmp/faber" ;;
+  esac
   printf '{"sha":"%s","commit_epoch":%s,"built_at":"%s","host":"%s","kind":"%s"}\n' \
     "$sha" "$epoch" "$(date -u +%FT%TZ)" "$(hostname -s)" "$kind" > "$tmp/meta.json"
   rm -rf "$d"; mv "$tmp" "$d"; touch "$d/ok"

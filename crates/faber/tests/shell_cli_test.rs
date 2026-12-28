@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 
 fn faber_bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_faber"))
+    PathBuf::from(env!("CARGO_BIN_EXE_faber-bare"))
 }
 
 #[cfg(unix)]

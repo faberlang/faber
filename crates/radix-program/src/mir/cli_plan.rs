@@ -1790,6 +1790,45 @@ pub(super) fn import_semantic_type_with_nominal(
                 .unwrap_or(symbol);
             target.intern(Type::Param(remapped))
         }
+        Type::Space(def) => {
+            let remapped = nominal
+                .and_then(|ctx| ctx.def_remap.get(&def).copied())
+                .unwrap_or(def);
+            target.intern(Type::Space(remapped))
+        }
+        Type::Point(space) => {
+            fn remap_space_ref(
+                space: radix_types::SpaceRef,
+                nominal: Option<&NominalImportContext<'_>>,
+            ) -> radix_types::SpaceRef {
+                match space {
+                    radix_types::SpaceRef::Named(def) => {
+                        let remapped = nominal
+                            .and_then(|ctx| ctx.def_remap.get(&def).copied())
+                            .unwrap_or(def);
+                        radix_types::SpaceRef::Named(remapped)
+                    }
+                    radix_types::SpaceRef::Specialize { base, args } => {
+                        radix_types::SpaceRef::Specialize {
+                            base: Box::new(remap_space_ref(*base, nominal)),
+                            args,
+                        }
+                    }
+                    radix_types::SpaceRef::Refine { base, span } => radix_types::SpaceRef::Refine {
+                        base: Box::new(remap_space_ref(*base, nominal)),
+                        span,
+                    },
+                    radix_types::SpaceRef::Binary { left, op, right } => {
+                        radix_types::SpaceRef::Binary {
+                            left: Box::new(remap_space_ref(*left, nominal)),
+                            op,
+                            right: Box::new(remap_space_ref(*right, nominal)),
+                        }
+                    }
+                }
+            }
+            target.point(remap_space_ref(space, nominal))
+        }
         other @ (Type::Infer(_) | Type::InferUnion(_) | Type::MarkerHole { .. } | Type::Error) => {
             target.intern(other)
         }

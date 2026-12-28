@@ -1107,3 +1107,111 @@ fn shared_metal_context_shares_compiled_pipelines_and_keeps_buffers_isolated() {
         driver.release(module).expect("release module");
     }
 }
+
+/// Query current resident memory (`resident_size`) in bytes via Mach `task_info`.
+fn current_resident_bytes() -> Option<u64> {
+    #[repr(C)]
+    struct MachTaskBasicInfo {
+        virtual_size: u64,
+        resident_size: u64,
+        resident_size_max: u64,
+        user_time_seconds: i32,
+        user_time_microseconds: i32,
+        system_time_seconds: i32,
+        system_time_microseconds: i32,
+        policy: i32,
+        suspend_count: i32,
+    }
+    const MACH_TASK_BASIC_INFO: u32 = 20;
+    const MACH_TASK_BASIC_INFO_COUNT: u32 = 12;
+    const KERN_SUCCESS: i32 = 0;
+
+    const { assert!(std::mem::size_of::<MachTaskBasicInfo>() == 48) };
+
+    unsafe extern "C" {
+        static mach_task_self_: u32;
+        fn task_info(
+            target_task: u32,
+            flavor: u32,
+            task_info_out: *mut i32,
+            task_info_count: *mut u32,
+        ) -> i32;
+    }
+
+    let mut info = std::mem::MaybeUninit::<MachTaskBasicInfo>::zeroed();
+    let mut count = MACH_TASK_BASIC_INFO_COUNT;
+    let status = unsafe {
+        task_info(
+            mach_task_self_,
+            MACH_TASK_BASIC_INFO,
+            info.as_mut_ptr().cast::<i32>(),
+            &mut count,
+        )
+    };
+    if status == KERN_SUCCESS {
+        // SAFETY: `task_info` returned `KERN_SUCCESS` and populated `info`.
+        let info = unsafe { info.assume_init() };
+        Some(info.resident_size)
+    } else {
+        None
+    }
+}
+
+/// Repeated command-buffer commits and encoder scopes must drain Objective-C
+/// autorelease pools rather than leaking `MTLCommandBuffer` or encoder objects
+/// across iterations on worker threads that have no outer pool.
+#[test]
+fn system_driver_autoreleasepool_bounds_rss_across_many_commits() {
+    let devices = crate::system_devices();
+    let Some(device) = devices.first() else {
+        eprintln!("skipping: no Metal device enumerated");
+        return;
+    };
+    let Ok(mut driver) = SystemMetalDriver::open(device.registry_id) else {
+        eprintln!("skipping: Metal device did not open");
+        return;
+    };
+    let module = driver
+        .load_module(BUMP_MSL.as_bytes())
+        .expect("MSL bump kernel compiles");
+    let buffer = driver.alloc(4).expect("4-byte buffer allocates");
+    driver
+        .write(buffer, 0, &0.0f32.to_ne_bytes())
+        .expect("initial value writes");
+    let args = [DriverArg::Buffer(BufferBinding {
+        handle: buffer,
+        offset: 0,
+        span: 4,
+    })];
+
+    const WARMUP_ITERS: usize = 128;
+    const COMMIT_ITERS: usize = 20_000;
+    const MAX_RSS_GROWTH_BYTES: u64 = 32 * 1024 * 1024;
+
+    for i in 0..WARMUP_ITERS {
+        driver.set_gpu_timing(!i.is_multiple_of(2));
+        driver
+            .launch(module, b"bump", &args, [1, 1, 1], [1, 1, 1])
+            .expect("warmup bump launches");
+        driver.sync().expect("warmup step commits");
+    }
+
+    let rss_before = current_resident_bytes().expect("mach task_info succeeds on macOS");
+
+    for i in 0..COMMIT_ITERS {
+        // Exercise both untimed serial-encoder and timed pass-descriptor/blit-resolve paths.
+        driver.set_gpu_timing(i.is_multiple_of(16));
+        driver
+            .launch(module, b"bump", &args, [1, 1, 1], [1, 1, 1])
+            .expect("bump launches");
+        driver.sync().expect("step commits");
+    }
+
+    let rss_after = current_resident_bytes().expect("mach task_info succeeds on macOS");
+    let growth = rss_after.saturating_sub(rss_before);
+    assert!(
+        growth <= MAX_RSS_GROWTH_BYTES,
+        "resident memory grew by {growth} bytes across {COMMIT_ITERS} Metal commits/syncs \
+         (before={rss_before}, after={rss_after}, limit={MAX_RSS_GROWTH_BYTES})"
+    );
+}

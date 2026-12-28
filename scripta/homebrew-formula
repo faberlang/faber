@@ -134,7 +134,9 @@ def formula(
         "\n"
         "  def install\n"
         "    # Homebrew enters the archive's single top-level directory (bin/).\n"
-        '    bin.install File.exist?("bin/faber") ? "bin/faber" : "faber"\n'
+        '    launcher = File.exist?("bin/faber") ? "bin/faber" : "faber"\n'
+        '    bin.install launcher => "faber-full"\n'
+        '    bin.install_symlink "faber-full" => "faber"\n'
         '    bin.install_symlink "faber" => "fsh"\n'
         + device_install
         + metal_install

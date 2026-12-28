@@ -107,7 +107,7 @@ class GenerateNativeTest(unittest.TestCase):
         data = tomllib.loads(BOOTSTRAP.read_text(encoding="utf-8"))
         stage0 = data["stage0"]
         self.assertEqual(stage0["repo"], "faberlang/releases")
-        self.assertEqual(stage0["release"], "faber-edge")
+        self.assertEqual(stage0["release"], f"faber-v{stage0['version']}")
         self.assertEqual(stage0["version"], "1.42.0")
         self.assertRegex(stage0["commit"], COMMIT_RE)
 

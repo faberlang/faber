@@ -118,7 +118,7 @@ def faber_binary(value: str | None) -> Path | str:
     env = os.environ.get("FABER_BIN")
     if env:
         return env
-    debug = ROOT / "target" / "debug" / "faber"
+    debug = ROOT / "target" / "debug" / "faber-bare"
     if debug.is_file():
         return debug
     installed = shutil.which("faber")
@@ -182,7 +182,7 @@ def run_one(
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("paths", nargs="+", help="reject .fab file or corpus directory")
-    parser.add_argument("--faber", help="Faber checker binary (default: FABER_BIN or target/debug/faber)")
+    parser.add_argument("--faber", help="Faber checker binary (default: FABER_BIN or target/debug/faber-bare)")
     parser.add_argument("--grammar-spine", type=Path, default=DEFAULT_SPINE)
     args = parser.parse_args(argv)
 

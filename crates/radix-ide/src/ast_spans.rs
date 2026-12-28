@@ -205,6 +205,12 @@ impl AstSpanFacts {
                 }
             }
             StmtKind::Schema(schema) => self.record_decl_name(stmt.span, schema.name.span),
+            StmtKind::Space(space) => {
+                self.record_decl_name(stmt.span, space.name.span);
+                for tp in &space.type_params {
+                    self.record_decl_name(tp.span, tp.name.span);
+                }
+            }
             StmtKind::Var(var) => {
                 if let BindingPattern::Ident(ident) = &var.binding {
                     self.record_decl_name(stmt.span, ident.span);

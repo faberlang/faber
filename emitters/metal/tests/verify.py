@@ -1902,7 +1902,7 @@ def find_faber_bin() -> str | None:
     faber_bin = os.environ.get("FABER_BIN")
     if faber_bin:
         return faber_bin
-    candidate = REPO_ROOT / "target" / "debug" / "faber"
+    candidate = REPO_ROOT / "target" / "debug" / "faber-full"
     if candidate.is_file():
         return str(candidate)
     return shutil.which("faber")

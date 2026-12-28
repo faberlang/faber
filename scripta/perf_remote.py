@@ -114,7 +114,7 @@ test "$(git -C checkout rev-parse HEAD)" = {shlex.quote(commit)}
 
 
 def _remote_script(work: str, directory: str, options: argparse.Namespace) -> str:
-    argv = ["target/debug/faber", "perf", directory, "--size", options.size]
+    argv = ["target/debug/faber-bare", "perf", directory, "--size", options.size]
     if options.variant:
         argv += ["--variant", options.variant]
     if options.reps:

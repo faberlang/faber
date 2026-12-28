@@ -34,6 +34,10 @@ TEST_EXEMPT_RELS = {
     "crates/radix-module/src/diagnostics/render_test.rs",
     "crates/radix-diagnostics/src/diagnostic_test.rs",
     "crates/radix-module/src/locale_test.rs",
+    "crates/radix-module/src/locale_test/library_test.rs",
+    "crates/radix-module/src/locale_test/pack_test.rs",
+    "crates/radix-module/src/locale_test/surface_test.rs",
+    "crates/radix-module/src/locale_test/translation_test.rs",
     # Renderer-contract (locale-pack surface): flat [EWI]nnnn template rendering
     # through the installed en/la packs — same class as locale_test.rs.
     "crates/radix-semantic/src/passes/typecheck/queue_stack_test.rs",

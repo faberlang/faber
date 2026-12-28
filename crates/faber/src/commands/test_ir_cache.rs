@@ -62,7 +62,15 @@ pub(super) fn test_cache_mode(
     input_path: &Path,
 ) -> Option<CacheControlMode> {
     let mode = cache_mode?;
-    if args.routing.no_package {
+    if args.list || args.routing.no_package {
+        return None;
+    }
+    if !args.routing.package
+        && input_path.is_file()
+        && input_path
+            .file_name()
+            .is_none_or(|name| name != "faber.toml")
+    {
         return None;
     }
     let route = if args.routing.package {

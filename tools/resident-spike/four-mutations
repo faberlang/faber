@@ -1,0 +1,41 @@
+#!/bin/bash
+# Check local invalidation, format isolation and fail-closed replay in scratch.
+set -euo pipefail
+p=tools/resident-spike
+base=$1
+mkdir "$base"
+mkdir "$base/input"
+cp corpus/behavior/bounded-cord-methods/bounded-cord-textus-split-widens-to-textus/main.fab "$base/input/main.fab"
+printf '9\t%s/input/main.fab\n' "$base" >"$base/jobs"
+run() {
+    bash "$p/four-snapshots" "$1" "$base/$2" "$base/jobs" 1 "$base/save"
+}
+pass() {
+    awk -F '\t' 'NR!=1||$3!=0||$5!=4||$6!="pass"||$7!="pass"||$8!="pass"||$9!="pass"{exit 1} END{if(NR!=1)exit 1}' "$base/$1/results.tsv"
+}
+miss() {
+    awk -F '\t' 'NR!=1||$3!=0||$5!=0{exit 1}END{if(NR!=1)exit 1}' "$base/$1/results.tsv"
+    grep -q "$2" "$base/$1/9/prepare.err"
+}
+run save save
+test -s "$base/save/9/key"
+export FOUR_VERIFY_SOURCE=1
+for m in compact bfab; do run "$m" "clean-$m"; pass "clean-$m"; done
+sed -i "s/abcd,fgh/abcd.fgh/" "$base/input/main.fab"
+for m in compact bfab; do run "$m" "stale-$m"; miss "stale-$m" 'source changed'; done
+# Restoring the original bytes makes the old key eligible again. A change in
+# just the embedded oracle also misses under the current whole-file policy.
+sed -i "s/abcd.fgh/abcd,fgh/" "$base/input/main.fab"
+run compact restored; pass restored
+sed -i "s/^2$/3/" "$base/input/main.fab"
+run compact oracle-edit; miss oracle-edit "source changed"
+unset FOUR_VERIFY_SOURCE
+mv "$base/input" "$base/withheld"
+for m in compact bfab; do run "$m" "offline-$m"; pass "offline-$m"; done
+printf 'x' >>"$base/save/9/bfab"
+run bfab binary-bad; miss binary-bad 'snapshot mismatch'
+run compact text-good; pass text-good
+printf 'x' >>"$base/save/9/compact"
+run compact text-bad; miss text-bad 'snapshot mismatch'
+printf 'x' >>"$base/save/9/context"
+for m in compact bfab; do run "$m" "context-$m"; miss "context-$m" 'context'; done

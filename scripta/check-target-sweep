@@ -150,7 +150,7 @@ def main() -> int:
     args = parser.parse_args()
 
     root = args.root.resolve()
-    faber = (args.faber or root / "target" / "debug" / "faber").resolve()
+    faber = (args.faber or root / "target" / "debug" / "faber-full").resolve()
     targets = [name.strip() for name in args.targets.split(",") if name.strip()]
     if not targets:
         print("check-target-sweep: --targets named no target", file=sys.stderr)
@@ -164,10 +164,9 @@ def main() -> int:
             print(path.relative_to(root) if root in path.parents else path)
         return 0
     if not faber.is_file():
-        features = "full-targets"
         print(
             f"check-target-sweep: {faber} not found "
-            f"(build it: cargo build -p faber --features {features})",
+            "(build it with ./scripta/build-faber-full)",
             file=sys.stderr,
         )
         return 2

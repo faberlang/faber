@@ -60,6 +60,7 @@ pub(super) fn scan(
             | HirItemKind::Enum(_)
             | HirItemKind::TypeAlias(_)
             | HirItemKind::Schema(_)
+            | HirItemKind::Space(_)
             | HirItemKind::Constant(_)
             | HirItemKind::Import(_) => {}
         }
@@ -129,6 +130,7 @@ pub(super) fn scan(
             HirItemKind::Enum(_)
             | HirItemKind::TypeAlias(_)
             | HirItemKind::Schema(_)
+            | HirItemKind::Space(_)
             | HirItemKind::Import(_) => {}
         }
     }

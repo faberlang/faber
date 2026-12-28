@@ -668,6 +668,24 @@ impl super::FaberCodegen<'_> {
                     writer.write(")");
                 }
             }
+            HirExpressionKind::PointConstruct { space, fields, .. } => {
+                let inferred = self
+                    .presentation
+                    .expr_surface
+                    .has_flag(expr.id, ExprWitnessFlags::INFERRED_CONSTRUCTOR);
+                if inferred {
+                    writer.write("_");
+                } else {
+                    writer.write(
+                        env.surface
+                            .contextual_keyword(radix_lexer::KeywordId::Punctum),
+                    );
+                    writer.write("<");
+                    self.write_space_expr(space, env.names, env.surface, writer);
+                    writer.write(">");
+                }
+                self.write_braced_constructor_entries(fields, env, writer);
+            }
             HirExpressionKind::Error => writer.write(
                 env.surface
                     .contextual_keyword(radix_lexer::KeywordId::Nulla),

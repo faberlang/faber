@@ -8,13 +8,14 @@ homepage = "https://faberlang.org"
 repository = "https://github.com/faberlang/faber"
 
 [[bin]]
-name = "faber-stage1"
+name = "faber-thin"
 path = "src/stage1.rs"
 required-features = ["emit-rust"]
 
 [[bin]]
-name = "faber-all"
+name = "faber-full"
 path = "src/all.rs"
+required-features = ["all-emitters"]
 
 [dependencies]
 handroll = { path = "../handroll", optional = true }
@@ -36,7 +37,7 @@ faber-gen-wasm = { path = "../../emitters-gen/wasm", optional = true }
 faber-gen-wgsl = { path = "../../emitters-gen/wgsl", optional = true }
 
 [features]
-default = ["all-rs-emitters", "emit-isa"]
+default = ["all-emitters"]
 # Forward the prebuilt CLIF archive toggle to `faber` so release and dev builds
 # can match Stage-1 and Stage-2 feature sets identically for `.rlib` reuse.
 prebuilt-clif-runtime = ["faber/prebuilt-clif-runtime"]
@@ -74,6 +75,10 @@ all-fab-emitters = [
     "emit-wgsl",
 ]
 all-emitters = ["all-rs-emitters", "all-fab-emitters"]
+
+[dev-dependencies]
+serde_json = "1"
+tempfile = "3"
 
 [lints.clippy]
 pedantic = { level = "deny", priority = -1 }

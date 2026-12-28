@@ -58,6 +58,19 @@ fn encode_into(bytes: &mut [[u8; 4]], byte_len: usize, scalar: char) -> usize {
     byte_len + encoded.len()
 }
 
+impl From<char> for TextusN<1> {
+    fn from(scalar: char) -> Self {
+        let mut bytes = [[0; 4]];
+        let byte_len = scalar.encode_utf8(&mut bytes[0]).len();
+        Self {
+            scalars: [scalar],
+            len: 1,
+            bytes,
+            byte_len,
+        }
+    }
+}
+
 impl<const N: usize> PartialEq for TextusN<N> {
     fn eq(&self, other: &Self) -> bool {
         self.as_scalars() == other.as_scalars()

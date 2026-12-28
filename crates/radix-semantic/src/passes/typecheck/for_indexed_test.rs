@@ -238,47 +238,76 @@ functio count() → vacuum {
 }
 
 #[test]
-fn non_thread_range_apud_requires_zero_origin_and_no_step() {
+fn non_thread_range_apud_admits_nonzero_stepped_and_reverse_ranges() {
     for source in [
         r"
-functio nonzero() → vacuum {
+functio nonzero() → signatus {
+    varia signatus total ← 0
     itera ab 1‥4 apud [i] sit x {
-        tacet
+        total ← total + i + x
     }
+    redde total
 }",
         r"
-functio stepped() → vacuum {
+functio stepped() → signatus {
+    varia signatus total ← 0
     itera ab 0‥4 per 2 apud [i] sit x {
-        tacet
+        total ← total + i + x
     }
+    redde total
 }",
         r"
-functio implied_stepped() → vacuum {
+functio implied_stepped() → signatus {
+    varia signatus total ← 0
     itera ante 4 per 2 apud [i] sit x {
-        tacet
+        total ← total + i + x
     }
+    redde total
 }",
         r"
-functio comma_nonzero(lista<signatus> xs) → vacuum {
-    itera ex xs, ab 1‥4 apud [i, j] sit x, k {
-        tacet
+functio descending() → signatus {
+    varia signatus total ← 0
+    itera retro 0…6 per 2 apud [i] sit x {
+        total ← total + i + x
     }
+    redde total
+}",
+        r"
+functio unbounded() → signatus {
+    varia signatus total ← 0
+    itera ab 0‥∞ apud [i] sit x {
+        si i ≡ 3 { rumpe }
+        total ← total + i + x
+    }
+    redde total
+}",
+        r"
+functio comma_nonzero(lista<signatus> xs) → signatus {
+    varia signatus total ← 0
+    itera ex xs, ab 1‥4 apud [i, j] sit x, k {
+        total ← total + i + j + x + k
+    }
+    redde total
+}",
+        r"
+functio comma_two_nonzero_ranges() → signatus {
+    varia signatus total ← 0
+    itera ab 1‥3, ab 10‥12 apud [i, j] sit a, b {
+        total ← total + i + j + a + b
+    }
+    redde total
 }",
     ] {
         let result = test_support::analyze_source_la(source);
         assert!(
-            !result.is_ok(),
-            "expected non-thread range zero-origin rejection, got: {:?}",
+            result.is_ok(),
+            "expected non-thread range apud to pass, got: {:?}\nsource:\n{source}",
             result.diagnostics
         );
-        let err = find_error(&result, DiagnosticId::ForLoopApudRangeRequiresZeroOrigin)
-            .unwrap_or_else(|| {
-                panic!(
-                    "missing ForLoopApudRangeRequiresZeroOrigin in {:?}",
-                    result.diagnostics
-                )
-            });
-        assert_eq!(crate::semantic_spec(err.kind).code, "SEM010");
+        assert!(
+            !result.presentation.loops.range_coordinates.is_empty(),
+            "expected materialized range_coordinates witness for:\n{source}"
+        );
         assert!(
             find_error(&result, DiagnosticId::ForLoopLaneRangeRequiresZeroOrigin).is_none(),
             "non-thread range apud must not emit filum diagnostic: {:?}",
@@ -458,35 +487,105 @@ functio extra_names() → vacuum {
 }
 
 #[test]
-fn comma_head_apud_over_unindexed_clause_rejects_as_not_indexed() {
-    assert_rejects_indexed(
+fn comma_head_apud_over_unindexed_clause_admits_rank1_ordinal() {
+    let result = test_support::analyze_source_la(
         r"
-functio set_and_range(copia<signatus> s) → vacuum {
+functio set_and_range(copia<signatus> s) → signatus {
+    varia signatus total ← 0
     itera ex s, ab 0‥3 apud [i, j] sit x, k {
+        total ← total + i + j + x + k
+    }
+    redde total
+}",
+    );
+    assert!(
+        result.is_ok(),
+        "expected comma-head unindexed clause with rank-1 ordinal to pass, got: {:?}",
+        result.diagnostics
+    );
+    assert_rejects_head_arity(
+        r"
+functio set_and_range_extra(copia<signatus> s) → vacuum {
+    itera ex s, ab 0‥3 apud [i, j, extra] sit x, k {
         tacet
     }
 }",
+        "2",
+        "3",
     );
 }
 
 #[test]
-fn indexed_on_reference_rejects_with_mode_issue() {
-    let result = test_support::analyze_source_la(
+fn indexed_on_reference_admits_same_coordinates_as_from() {
+    for source in [
         r"
-functio indices(lista<signatus> xs) → vacuum {
+functio indices(lista<signatus> xs) → signatus {
+    varia signatus total ← 0
     itera de xs apud [i] sit k {
+        total ← total + i + k
+    }
+    redde total
+}",
+        r"
+functio grid(tensor<f32, [2, 3]> g) → signatus {
+    varia signatus total ← 0
+    itera de g apud [r, c] sit idx {
+        total ← total + r + c + idx
+    }
+    redde total
+}",
+        r"
+functio mat(matrix<f32, [2, 3]> m) → signatus {
+    varia signatus total ← 0
+    itera de m apud [r, c] sit idx {
+        total ← total + r + c + idx
+    }
+    redde total
+}",
+        r"
+functio map_scalar(tabula<textus, signatus> m) → signatus {
+    varia signatus total ← 0
+    itera de m apud [k] sit key {
+        si k ≡ key { total ← total + 1 }
+    }
+    redde total
+}",
+        r"
+functio map_tuple(tabula<iuncta<textus, signatus>, signatus> m) → signatus {
+    varia signatus total ← 0
+    itera de m apud [name, n] sit key {
+        total ← total + n
+    }
+    redde total
+}",
+    ] {
+        let result = test_support::analyze_source_la(source);
+        assert!(
+            result.is_ok(),
+            "expected ref apud to pass, got: {:?}\nsource:\n{source}",
+            result.diagnostics
+        );
+    }
+    assert_rejects_arity(
+        r"
+functio ref_grid_wrong_arity(tensor<f32, [2, 3]> g) → vacuum {
+    itera de g apud [i] sit idx {
         tacet
     }
 }",
+        "2",
+        "1",
     );
-    assert!(
-        !result.is_ok(),
-        "expected mode rejection, got: {:?}",
-        result.diagnostics
+    assert_rejects_arity(
+        r"
+functio ref_tuple_map_wrong_arity(tabula<iuncta<textus, signatus>, signatus> m) → vacuum {
+    itera de m apud [k] sit key {
+        tacet
+    }
+}",
+        "2",
+        "1",
     );
-    let err = find_error(&result, DiagnosticId::ForLoopApudRequiresOwn)
-        .unwrap_or_else(|| panic!("missing ForLoopApudRequiresOwn in {:?}", result.diagnostics));
-    assert_eq!(crate::semantic_spec(err.kind).code, "SEM010");
 }
 
 #[test]
@@ -533,27 +632,164 @@ fn assert_rejects_indexed(source: &str) {
 }
 
 #[test]
-fn indexed_on_set_rejects_as_not_indexed() {
-    assert_rejects_indexed(
+fn indexed_on_unindexed_iterables_admits_single_ordinal_and_rejects_extra_coords() {
+    for source in [
         r"
-functio members(copia<signatus> s) → vacuum {
+functio members(copia<signatus> s) → signatus {
+    varia signatus total ← 0
     itera ex s apud [i] sit x {
-        tacet
+        total ← total + i + x
     }
+    redde total
 }",
-    );
-}
-
-#[test]
-fn indexed_on_cursor_rejects_as_not_indexed() {
-    assert_rejects_indexed(
         r"
-functio stream(cursor<signatus> c) → vacuum {
-    itera ex c apud [i] sit x {
+functio queue_walk(queue<signatus> q) → signatus {
+    varia signatus total ← 0
+    itera ex q apud [i] sit x {
+        total ← total + i + x
+    }
+    redde total
+}",
+        r"
+functio stack_walk(stack<signatus> st) → signatus {
+    varia signatus total ← 0
+    itera ex st apud [i] sit x {
+        total ← total + i + x
+    }
+    redde total
+}",
+        r"
+functio text_walk(textus s) → signatus {
+    varia signatus total ← 0
+    itera ex s apud [i] sit ch {
+        total ← total + i
+    }
+    redde total
+}",
+        r"
+functio ascii_walk(ascii s) → signatus {
+    varia signatus total ← 0
+    itera ex s apud [i] sit ch {
+        total ← total + i
+    }
+    redde total
+}",
+        r"
+functio bounded_list_walk(lista<signatus, magnitudo 4> xs) → signatus {
+    varia signatus total ← 0
+    itera ex xs apud [i] sit x {
+        total ← total + i + x
+    }
+    redde total
+}",
+        r"
+ordo Color { Rubrum, Viride, Caeruleum }
+functio enum_walk() → signatus {
+    varia signatus total ← 0
+    itera ex Color apud [i] sit c {
+        total ← total + i
+    }
+    redde total
+}",
+    ] {
+        let result = test_support::analyze_source_la(source);
+        assert!(
+            result.is_ok(),
+            "expected unindexed apud [i] to pass, got: {:?}\nsource:\n{source}",
+            result.diagnostics
+        );
+    }
+
+    // `cursor` is spelled via the locale pack; test with `la` pack loaded.
+    let la_pack =
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("la"))
+            .expect("la locale pack");
+    let cursor_src = r"
+functio gen() fiunt → signatus {
+    cede 1
+}
+functio stream() → signatus {
+    varia signatus total ← 0
+    itera ex gen() apud [i] sit x {
+        total ← total + i + x
+    }
+    redde total
+}";
+    let lexed = radix_lexer::lex_with_locale_pack(cursor_src, &la_pack);
+    assert!(lexed.errors.is_empty(), "{:?}", lexed.errors);
+    let parsed = radix_parser::parse(lexed);
+    assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
+    let mut interner = parsed.interner;
+    let mut config = crate::PassConfig::for_checking();
+    config.locale_pack = Some(la_pack);
+    let cursor_result = crate::analyze(parsed.program.as_ref().unwrap(), &config, &mut interner);
+    assert!(
+        cursor_result.success(),
+        "expected cursor apud [i] to pass, got: {:?}",
+        cursor_result.diagnostics
+    );
+
+    for source in [
+        r"
+functio members_two(copia<signatus> s) → vacuum {
+    itera ex s apud [i, j] sit x {
         tacet
     }
 }",
-    );
+        r"
+functio text_two(textus s) → vacuum {
+    itera ex s apud [i, j] sit ch {
+        tacet
+    }
+}",
+        r"
+functio queue_two(queue<signatus> q) → vacuum {
+    itera ex q apud [i, j] sit x {
+        tacet
+    }
+}",
+        r"
+functio stack_two(stack<signatus> st) → vacuum {
+    itera ex st apud [i, j] sit x {
+        tacet
+    }
+}",
+    ] {
+        assert_rejects_arity(source, "1", "2");
+    }
+
+    // Two coordinates on a generator cursor must also reject as arity (1 vs 2).
+    let la_pack =
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("la"))
+            .expect("la locale pack");
+    let cursor_two_src = r"
+functio gen() fiunt → signatus {
+    cede 1
+}
+functio stream_two() → vacuum {
+    itera ex gen() apud [i, j] sit x {
+        tacet
+    }
+}";
+    let lexed = radix_lexer::lex_with_locale_pack(cursor_two_src, &la_pack);
+    let parsed = radix_parser::parse(lexed);
+    let mut interner = parsed.interner;
+    let mut config = crate::PassConfig::for_checking();
+    config.locale_pack = Some(la_pack);
+    let cursor_two_result =
+        crate::analyze(parsed.program.as_ref().unwrap(), &config, &mut interner);
+    let err = cursor_two_result
+        .diagnostics
+        .iter()
+        .find(|d| d.is_error() && d.diagnostic_id == Some(DiagnosticId::ForLoopApudArityMismatch))
+        .unwrap_or_else(|| {
+            panic!(
+                "missing ForLoopApudArityMismatch in {:?}",
+                cursor_two_result.diagnostics
+            )
+        });
+    assert_code_and_arg(err, "SEM010", "expected", "1");
+    assert_code_and_arg(err, "SEM010", "actual", "2");
 }
 
 #[test]
@@ -569,16 +805,17 @@ functio sparse(sparsa<f32, [2, 3]> s) → vacuum {
 }
 
 #[test]
-fn comma_head_with_de_clause_and_apud_rejects_with_mode_issue() {
+fn comma_head_with_de_clause_and_apud_is_admitted() {
     // The parser rejects `de` in comma heads, so flip one clause of a lowered
-    // comma head to `HirIteraMode::De` to verify typecheck rejects it explicitly
-    // (both as outer and inner clause) instead of silently omitting its coordinate.
+    // comma head to `HirForMode::Ref` to verify typecheck admits its coordinates
+    // identically to `HirForMode::From` (both as outer and inner clause).
     let cases = [
         (
             r"
 functio outer_de(lista<signatus> xs) → vacuum {
+    varia signatus total ← 0
     itera ex xs, ab 0‥3 apud [i, j] sit x, k {
-        nota i, j, x, k
+        total ← total + i + j + x + k
     }
 }",
             true,
@@ -586,8 +823,9 @@ functio outer_de(lista<signatus> xs) → vacuum {
         (
             r"
 functio inner_de(lista<signatus> xs) → vacuum {
+    varia signatus total ← 0
     itera ab 0‥3, ex xs apud [i, j] sit k, x {
-        nota i, j, k, x
+        total ← total + i + j + k + x
     }
 }",
             false,
@@ -623,7 +861,7 @@ functio inner_de(lista<signatus> xs) → vacuum {
                 _ => None,
             })
             .expect("function body");
-        let radix_hir::HirStatementKind::Expr(outer_expr) = &mut body.statements[0].kind else {
+        let radix_hir::HirStatementKind::Expr(outer_expr) = &mut body.statements[1].kind else {
             panic!("expected outer loop expr");
         };
         let radix_hir::HirExpressionKind::For {
@@ -655,7 +893,7 @@ functio inner_de(lista<signatus> xs) → vacuum {
         let mut tensor_edge_policies = crate::TensorEdgePolicyTable::default();
         let mut dead_call_defaults = Vec::new();
         let mut callable_coercions = Vec::new();
-        let Err(errors) = crate::passes::typecheck::typecheck_with_config(
+        let result = crate::passes::typecheck::typecheck_with_config(
             &mut lowered.hir,
             &resolver,
             &mut types,
@@ -671,18 +909,12 @@ functio inner_de(lista<signatus> xs) → vacuum {
             &mut dead_call_defaults,
             &mut callable_coercions,
             &mut Default::default(),
-        ) else {
-            panic!("expected de comma head with apud to be rejected");
-        };
-        let err = errors
-            .iter()
-            .find(|err| {
-                err.is_error()
-                    && err.diagnostic_id
-                        == Some(radix_diagnostics::DiagnosticId::ForLoopApudRequiresOwn)
-            })
-            .unwrap_or_else(|| panic!("missing itera_apud_requires_ex in {errors:?}"));
-        assert_eq!(crate::semantic_spec(err.kind).code, "SEM010");
+        );
+        assert!(
+            result.is_ok(),
+            "expected de comma head with apud to be admitted, got: {:?}",
+            result.err()
+        );
     }
 }
 

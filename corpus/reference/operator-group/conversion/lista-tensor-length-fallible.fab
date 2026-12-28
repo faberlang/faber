@@ -21,7 +21,7 @@ import from "norma:console"
 # =============================================================================
 #
 # What this teaches:
-#   • Fallible fill — `ys ↦ tensor<int, [4]>` succeeds only when `ys` holds exactly four items. A shorter or longer lista is a failed conversion, never a silent reshape or truncation.
+#   • Fallible fill — `ys ↦ tensor<signed, [4]>` succeeds only when `ys` holds exactly four items. A shorter or longer lista is a failed conversion, never a silent reshape or truncation.
 #   • Three postures — the failure is handled like every other `↦` failure: a `fac { … } cape err { … }` block catches it, a `⇥ string` function hands it to its caller, and `⊥ fallback` supplies a value at the site.
 #
 # Common mistakes:

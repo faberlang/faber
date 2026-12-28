@@ -1176,3 +1176,42 @@ fn wide_vector_loads_assemble_with_ptxas() {
         }
     }
 }
+
+#[test]
+fn tensor_topk_lowers_to_warp_butterfly_shuffle_ptx() {
+    use radix_kir_lower::tensor_topk::{TopkParam, TopkSpec, build};
+
+    let target = nvptx();
+    let spec = TopkSpec {
+        name: "topk_256_8".into(),
+        outer: Size::lit(1),
+        width: 256,
+        inner: Size::lit(1),
+        k: 8,
+        runtime_width: None,
+        descending: true,
+        elem: ScalarType::F32,
+        params: vec![
+            TopkParam::Input("x".into(), ScalarType::F32),
+            TopkParam::ValuesOut("vals".into(), ScalarType::F32),
+            TopkParam::IndicesOut("idxs".into()),
+        ],
+        determinism: Determinism::Bounded,
+    };
+    let program = build(&spec, &target, KernelTier::Default)
+        .expect("topk lowers")
+        .expect("non-empty topk");
+    let ptx = print_and_lint(&program);
+    assert!(
+        ptx.contains("shfl.sync."),
+        "subgroup-parallel topk must emit PTX warp shuffle:\n{ptx}"
+    );
+    assert!(
+        !ptx.contains("bar.sync"),
+        "single-warp topk should stay in warp registers without CTA barriers:\n{ptx}"
+    );
+    assert!(
+        !ptx.contains(".local "),
+        "subgroup-parallel topk must not spill to local memory:\n{ptx}"
+    );
+}

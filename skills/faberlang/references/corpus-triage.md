@@ -10,7 +10,7 @@ rather than making ad-hoc fixes during triage.
 1. Check the build version and commit (via `faber --version --verify`,
    `faber update --edge`, or the pinned `corpus.yml` artifact):
    - Binary: an installed `faber` (`faber-edge` / `faber-danger-zone`) or a
-     local `target/debug/faber`.
+     local `target/debug/faber-full`.
 2. Run the core CPU suites from the repository root, redirecting JSONL output
    to files for parsing (pass `--no-ir-cache` when isolating IR cache issues or
    confirming clean cold behavior):

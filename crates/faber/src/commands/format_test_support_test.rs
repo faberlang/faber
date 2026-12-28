@@ -24,7 +24,7 @@ fn require_option<T>(value: Option<T>, context: &str) -> T {
 
 /// Resolve a fresh `faber` binary for CLI-spawning tests.
 pub(crate) fn faber_binary() -> PathBuf {
-    if let Ok(path) = std::env::var("CARGO_BIN_EXE_faber") {
+    if let Ok(path) = std::env::var("CARGO_BIN_EXE_faber-bare") {
         return PathBuf::from(path);
     }
     static BUILT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
@@ -35,14 +35,14 @@ fn build_faber_binary() -> PathBuf {
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let status = require_result(
         Command::new(cargo)
-            .args(["build", "--quiet", "-p", "faber", "--bin", "faber"])
+            .args(["build", "--quiet", "-p", "faber", "--bin", "faber-bare"])
             .current_dir(env!("CARGO_MANIFEST_DIR"))
             .status(),
-        "spawn `cargo build -p faber --bin faber`",
+        "spawn `cargo build -p faber --bin faber-bare`",
     );
     assert!(
         status.success(),
-        "`cargo build -p faber --bin faber` failed; CLI-spawning tests need a fresh binary"
+        "`cargo build -p faber --bin faber-bare` failed; CLI-spawning tests need a fresh binary"
     );
 
     let exe = require_result(std::env::current_exe(), "current test executable");
@@ -50,7 +50,11 @@ fn build_faber_binary() -> PathBuf {
         exe.parent().and_then(|deps| deps.parent()),
         "test executable lives under <target>/<profile>/deps",
     );
-    let binary = profile_dir.join(if cfg!(windows) { "faber.exe" } else { "faber" });
+    let binary = profile_dir.join(if cfg!(windows) {
+        "faber-bare.exe"
+    } else {
+        "faber-bare"
+    });
     assert!(
         binary.is_file(),
         "built faber binary not found at {}",

@@ -1237,7 +1237,7 @@ fn danger_zone_install_versions_and_uninstall_coexist_with_edge() {
     );
     assert_eq!(
         fs::read_link(bin_dir.join("faber")).expect("faber link"),
-        PathBuf::from("../current/bin/faber") // radix-self-contained: allow(relative symlink inside installed PREFIX)
+        PathBuf::from("faber-full")
     );
     assert_eq!(
         fs::read_link(bin_dir.join(DANGER_ZONE_BINARY_NAME)).expect("danger-zone target link"),
@@ -1625,7 +1625,7 @@ mod phase3_sync_tests {
         );
         assert_eq!(
             fs::read_link(prefix.join("bin/faber")).expect("bin/faber"),
-            PathBuf::from("../current/bin/faber") // radix-self-contained: allow(relative symlink inside installed PREFIX)
+            PathBuf::from("faber-full")
         );
         assert_eq!(
             fs::read_link(prefix.join("toolchains/1.35.0/emitters/faber-emit-rust"))
@@ -2357,7 +2357,7 @@ mod phase3_sync_tests {
         );
         assert_eq!(
             fs::read_link(prefix.join("bin/faber")).expect("faber link"),
-            PathBuf::from("../current/bin/faber") // radix-self-contained: allow(relative symlink inside installed PREFIX)
+            PathBuf::from("faber-full")
         );
         assert_eq!(
             fs::read_link(prefix.join("bin/faber-edge")).expect("edge target link"),

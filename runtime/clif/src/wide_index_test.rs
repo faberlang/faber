@@ -95,3 +95,34 @@ fn wide_index_symbol_resolves_to_production_conversion() {
         .expect("wide index JIT symbol");
     assert_eq!(address, __faber_clif_v1_wide_limbs_index as *const u8);
 }
+
+#[test]
+fn wide_integer_extent_preserves_naturals_and_rejects_invalid_values() {
+    for (text, signed, bits_value, expected) in [
+        ("0", 0, 0, Ok(0)),
+        ("4", 0, 0, Ok(4)),
+        ("18446744073709551615", 0, 0, Ok(u64::MAX)),
+        ("18446744073709551616", 0, 0, Err(WideExtentError::Overflow)),
+        ("-1", 1, 0, Err(WideExtentError::Negative)),
+        ("4", 0, 1, Err(WideExtentError::NotInteger)),
+    ] {
+        let mut wide = [0_u64; 3];
+        // SAFETY: `wide` is a correctly sized 128-bit slot and `text` is live.
+        unsafe {
+            __faber_clif_v1_wide_limbs_from_dec(
+                std::ptr::null(),
+                wide.as_mut_ptr().cast(),
+                text.as_ptr(),
+                text.len() as i64,
+                128,
+                signed,
+                bits_value,
+            );
+            assert_eq!(
+                wide_integer_extent(wide.as_ptr().cast()),
+                expected,
+                "{text}"
+            );
+        }
+    }
+}

@@ -13,7 +13,7 @@ fn run_size_spelling(
         "+++\nlocale = \"en\"\n+++\nfn build(signed rows) → void {{\n    {declaration}\n    let tensor<f32, [R]> values ← tf32[R] {{}}\n    print values\n}}\n\nmain {{\n    build(2)\n}}\n"
     );
     fs::write(&path, source).expect("write size witness source");
-    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+    let output = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .arg("run")
         .arg(&path)
         .output()
@@ -37,7 +37,7 @@ fn let_size_witness_builds_and_prints_on_the_reference_runner() {
 fn run_on_clif(dir: &std::path::Path, file: &str, source: &str) -> (String, String, i32) {
     let path = dir.join(file);
     fs::write(&path, source).expect("write clif size witness source");
-    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+    let output = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .arg("run")
         .arg(&path)
         .output()

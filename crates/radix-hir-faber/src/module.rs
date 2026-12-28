@@ -355,6 +355,14 @@ impl FaberCodegen<'_> {
                         member_only_defs.insert(method.def_id);
                     }
                 }
+                HirItemKind::Space(space) => {
+                    for axis in &space.axes {
+                        member_only_defs.insert(axis.def_id);
+                    }
+                    for method in &space.methods {
+                        member_only_defs.insert(method.def_id);
+                    }
+                }
                 _ => {}
             }
         }
@@ -887,7 +895,8 @@ fn item_top_level_group(item: &HirItem) -> TopLevelGroup {
         | HirItemKind::Struct(_)
         | HirItemKind::Enum(_)
         | HirItemKind::Interface(_)
-        | HirItemKind::Schema(_) => TopLevelGroup::Standalone,
+        | HirItemKind::Schema(_)
+        | HirItemKind::Space(_) => TopLevelGroup::Standalone,
     }
 }
 

@@ -63,6 +63,7 @@ fn local_unit(
         dependencies: deps,
         unknown_body_reads: Vec::new(),
         comptime_reads: None,
+        space_bodies_digest: None,
         export_names: vec!["f".to_owned()],
         namespace_exports: BTreeMap::new(),
     }
@@ -81,6 +82,7 @@ fn ext_unit(module: LogicalModuleId, source_label: &str, semantic_label: &str) -
         dependencies: Vec::new(),
         unknown_body_reads: Vec::new(),
         comptime_reads: None,
+        space_bodies_digest: None,
         export_names: vec!["tag".to_owned()],
         namespace_exports: BTreeMap::new(),
     }
@@ -1381,5 +1383,237 @@ main {
     assert!(
         snap.units[&main_id].comptime_reads.is_some(),
         "expected UnitSnapshot::comptime_reads to carry captured manifest"
+    );
+}
+
+#[test]
+fn space_domain_predicate_and_method_edits_invalidate_consumers_and_noop_hits() {
+    let p = pkg("space-invalidation", "0.1.0", "root");
+    let geom_id = mod_id(&p, "src/geom.fab");
+    let main_id = mod_id(&p, "src/main.fab");
+
+    let write_fixture = |root: &Path,
+                         domain: &str,
+                         predicate: &str,
+                         method_body: &str,
+                         note: &str| {
+        write_file(
+            &root.join("faber.toml"),
+            "[package]\nname = \"space-invalidation\"\nversion = \"0.1.0\"\nedition = \"balbus\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[locale]\nlocale = \"en\"\n",
+        );
+        write_file(
+            &root.join("src/geom.fab"),
+            &format!(
+                "+++ toml\nlocale = \"en\"\n\n+++ faber\n{note}\n@ public\nspace Grid<size N> {{\n    axis size row ∈ {domain}\n    axis size col ∈ [0, 1]\n    {predicate}\n    fn score() → size ∴ {method_body}\n}}\n"
+            ),
+        );
+        write_file(
+            &root.join("src/main.fab"),
+            "+++ toml\nlocale = \"en\"\n\n+++ faber\nimport from \"./geom\" let geom\n\n@ public\nspace Local = geom.Grid<size 8> {\n    with col ≡ 1\n}\n",
+        );
+    };
+
+    // 1. Comment-only edit in provider keeps consumer cache hit.
+    let tmp_noop = TempDir::new().expect("tempdir");
+    let vendor_noop = tmp_noop.path().join("vendor");
+    let dir_noop = tmp_noop.path().join("pkg");
+    write_fixture(&dir_noop, "[0, 1]", "with row ≺ col", "row * 2", "# v1");
+    let (base_snap, base_gt) = analyze_and_capture_declaration_only(
+        &p,
+        &dir_noop,
+        &vendor_noop,
+        ProviderCarriageMode::OmitCarried,
+        None,
+    );
+    write_fixture(
+        &dir_noop,
+        "[0, 1]",
+        "with row ≺ col",
+        "row * 2",
+        "# v2 comment only",
+    );
+    let (noop_snap, noop_gt) = analyze_and_capture_declaration_only(
+        &p,
+        &dir_noop,
+        &vendor_noop,
+        ProviderCarriageMode::OmitCarried,
+        None,
+    );
+    let noop_plan = plan_invalidation(Some(&base_snap), &noop_snap);
+    let noop_report = audit_plan_against_fresh_builds(&noop_plan, &base_gt, &noop_gt);
+    assert_eq!(noop_report.total_false_positives, 0);
+    assert!(!noop_plan.units[&geom_id].frontend_analysis.is_hit());
+    assert!(
+        noop_plan.units[&main_id].frontend_analysis.is_hit(),
+        "comment-only edit on space provider must keep consumer frontend cache hit: {:?}",
+        noop_plan.units[&main_id].frontend_analysis
+    );
+
+    // 2. Imported axis domain edit invalidates consumer.
+    write_fixture(&dir_noop, "[0, 2]", "with row ≺ col", "row * 2", "# v1");
+    let (axis_snap, axis_gt) = analyze_and_capture_declaration_only(
+        &p,
+        &dir_noop,
+        &vendor_noop,
+        ProviderCarriageMode::OmitCarried,
+        None,
+    );
+    let axis_plan = plan_invalidation(Some(&base_snap), &axis_snap);
+    let axis_report = audit_plan_against_fresh_builds(&axis_plan, &base_gt, &axis_gt);
+    assert_eq!(axis_report.total_false_positives, 0);
+    assert!(
+        !axis_plan.units[&main_id].frontend_analysis.is_hit(),
+        "axis domain edit must invalidate downstream consumer"
+    );
+
+    // 3. Imported constraint predicate/polarity edit invalidates consumer.
+    write_fixture(&dir_noop, "[0, 1]", "without row ≺ col", "row * 2", "# v1");
+    let (pred_snap, pred_gt) = analyze_and_capture_declaration_only(
+        &p,
+        &dir_noop,
+        &vendor_noop,
+        ProviderCarriageMode::OmitCarried,
+        None,
+    );
+    let pred_plan = plan_invalidation(Some(&base_snap), &pred_snap);
+    let pred_report = audit_plan_against_fresh_builds(&pred_plan, &base_gt, &pred_gt);
+    assert_eq!(pred_report.total_false_positives, 0);
+    assert!(
+        !pred_plan.units[&main_id].frontend_analysis.is_hit(),
+        "constraint predicate polarity edit must invalidate downstream consumer"
+    );
+
+    // 4. Imported space method body edit invalidates consumer.
+    write_fixture(&dir_noop, "[0, 1]", "with row ≺ col", "row + 1", "# v1");
+    let (meth_snap, meth_gt) = analyze_and_capture_declaration_only(
+        &p,
+        &dir_noop,
+        &vendor_noop,
+        ProviderCarriageMode::OmitCarried,
+        None,
+    );
+    let meth_plan = plan_invalidation(Some(&base_snap), &meth_snap);
+    let meth_report = audit_plan_against_fresh_builds(&meth_plan, &base_gt, &meth_gt);
+    assert_eq!(meth_report.total_false_positives, 0);
+    assert!(
+        !meth_plan.units[&main_id].frontend_analysis.is_hit(),
+        "space method body edit must invalidate downstream consumer"
+    );
+}
+
+#[test]
+fn space_external_library_predicate_and_method_edits_invalidate_consumers_and_noop_hits() {
+    use super::UnitKind;
+
+    let p = pkg("ext-space-invalidation", "0.1.0", "root");
+    let main_id = mod_id(&p, "src/main.fab");
+
+    let write_fixture = |root: &Path,
+                         domain: &str,
+                         predicate: &str,
+                         method_body: &str,
+                         note: &str| {
+        let vendor_home = root.join("vendor");
+        let extlib_dir = vendor_home.join("extlib");
+        let consumer_dir = root.join("consumer");
+
+        write_file(
+            &extlib_dir.join("faber.toml"),
+            "[package]\nname = \"extlib\"\nversion = \"0.1.0\"\n\n[library]\nprovider = \"extlib\"\n\n[paths]\nsource = \"src\"\n\n[build]\nkind = \"lib\"\ntargets = [\"rust\"]\n",
+        );
+        write_file(
+            &extlib_dir.join("src/patch.fab"),
+            &format!(
+                "+++\nlocale = \"en\"\n+++\n\n{note}\n@ public\nspace Patch<size S> {{\n    axis size row ∈ {domain}\n    axis size col ∈ [0, 1]\n    {predicate}\n    fn score() → size ∴ {method_body}\n}}\n"
+            ),
+        );
+        write_file(
+            &consumer_dir.join("faber.toml"),
+            "[package]\nname = \"ext-space-invalidation\"\nversion = \"0.1.0\"\nedition = \"balbus\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[locale]\nlocale = \"en\"\n",
+        );
+        write_file(
+            &consumer_dir.join("src/main.fab"),
+            "+++ toml\nlocale = \"en\"\n\n+++ faber\nimport from \"extlib:patch\" let p\n\n@ public\nspace LargePatch = p.Patch<size 16>\n\n@ public\nspace SmallPatch = p.Patch<size 6>\n",
+        );
+        (vendor_home, consumer_dir)
+    };
+
+    let tmp = TempDir::new().expect("tempdir");
+    let (vendor_dir, consumer_dir) =
+        write_fixture(tmp.path(), "[0, 1]", "with row ≺ col", "row * 2", "# v1");
+    let (base_snap, base_gt) = analyze_and_capture_declaration_only(
+        &p,
+        &consumer_dir,
+        &vendor_dir,
+        ProviderCarriageMode::OmitCarried,
+        None,
+    );
+
+    let ext_unit = base_snap
+        .units
+        .values()
+        .find(|u| u.kind == UnitKind::ExternalLibrary)
+        .expect("external library snapshot unit");
+    assert!(
+        ext_unit.space_bodies_digest.is_some(),
+        "external library unit must capture space_bodies_digest instead of None"
+    );
+
+    // 1. Comment-only edit in external library keeps consumer cache hit.
+    write_fixture(
+        tmp.path(),
+        "[0, 1]",
+        "with row ≺ col",
+        "row * 2",
+        "# v2 comment only",
+    );
+    let (noop_snap, noop_gt) = analyze_and_capture_declaration_only(
+        &p,
+        &consumer_dir,
+        &vendor_dir,
+        ProviderCarriageMode::OmitCarried,
+        None,
+    );
+    let noop_plan = plan_invalidation(Some(&base_snap), &noop_snap);
+    let noop_report = audit_plan_against_fresh_builds(&noop_plan, &base_gt, &noop_gt);
+    assert_eq!(noop_report.total_false_positives, 0);
+    assert!(
+        noop_plan.units[&main_id].frontend_analysis.is_hit(),
+        "comment-only edit on external library space must keep consumer frontend cache hit: {:?}",
+        noop_plan.units[&main_id].frontend_analysis
+    );
+
+    // 2. External library predicate edit invalidates consumer.
+    write_fixture(tmp.path(), "[0, 1]", "with row ≼ col", "row * 2", "# v1");
+    let (pred_snap, pred_gt) = analyze_and_capture_declaration_only(
+        &p,
+        &consumer_dir,
+        &vendor_dir,
+        ProviderCarriageMode::OmitCarried,
+        None,
+    );
+    let pred_plan = plan_invalidation(Some(&base_snap), &pred_snap);
+    let pred_report = audit_plan_against_fresh_builds(&pred_plan, &base_gt, &pred_gt);
+    assert_eq!(pred_report.total_false_positives, 0);
+    assert!(
+        !pred_plan.units[&main_id].frontend_analysis.is_hit(),
+        "external library space predicate edit must invalidate downstream consumer"
+    );
+
+    // 3. External library method body edit invalidates consumer.
+    write_fixture(tmp.path(), "[0, 1]", "with row ≺ col", "row + col", "# v1");
+    let (meth_snap, meth_gt) = analyze_and_capture_declaration_only(
+        &p,
+        &consumer_dir,
+        &vendor_dir,
+        ProviderCarriageMode::OmitCarried,
+        None,
+    );
+    let meth_plan = plan_invalidation(Some(&base_snap), &meth_snap);
+    let meth_report = audit_plan_against_fresh_builds(&meth_plan, &base_gt, &meth_gt);
+    assert_eq!(meth_report.total_false_positives, 0);
+    assert!(
+        !meth_plan.units[&main_id].frontend_analysis.is_hit(),
+        "external library space method body edit must invalidate downstream consumer"
     );
 }

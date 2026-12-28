@@ -4522,7 +4522,7 @@ fn lane_grid_plan_is_selected_for_the_lane_form_shape() {
     assert_eq!(
         kernel.plan,
         CollectionKernelPlan::LaneGrid {
-            source_resource: 1,
+            source_resource: Some(1),
             rank: 2,
             nested_workgroup: None,
             group_outer_axes: None,
@@ -4557,7 +4557,7 @@ fn lane_grid_plan_is_selected_for_the_lane_form_shape() {
     assert_eq!(
         group.kernels[0].plan,
         CollectionKernelPlan::LaneGrid {
-            source_resource: 1,
+            source_resource: Some(1),
             rank: 2,
             nested_workgroup: None,
             group_outer_axes: Some(2),

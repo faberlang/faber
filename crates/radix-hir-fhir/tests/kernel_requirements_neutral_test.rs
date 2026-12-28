@@ -117,9 +117,9 @@ fn sample_artifact(kernel_def: DefId) -> HirArtifact {
 }
 
 #[test]
-fn canonical_kernel_requirements_omit_hardcoded_targets_and_keep_schema_169_shape() {
-    assert_eq!(SCHEMA_VERSION, 169);
-    assert_eq!(wire_shape_hash(), 8_636_301_201_451_487_047);
+fn canonical_kernel_requirements_omit_hardcoded_targets_and_keep_schema_171_shape() {
+    assert_eq!(SCHEMA_VERSION, 171);
+    assert_eq!(wire_shape_hash(), 8_886_903_966_102_475_540);
 
     let kernel_def = DefId(radix_types::USER_DEF_ID_BASE);
     let mut artifact = sample_artifact(kernel_def);

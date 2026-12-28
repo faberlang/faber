@@ -2102,6 +2102,27 @@ impl TypeChecker<'_> {
         let resolved = self.resolve_inferred_type(dispatch_ty);
         let peeled = self.types.peel_access_marker(resolved).1;
         match self.types.get(peeled).clone() {
+            Type::Space(def_id) => {
+                let Some(domain) = self.types.space_domain(def_id) else {
+                    return;
+                };
+                let extents: Vec<_> = domain.axes.iter().map(|axis| axis.extent).collect();
+                if extents.len() != coordinates.len() {
+                    return;
+                }
+                for ((coordinate, _), extent) in coordinates.iter().zip(extents) {
+                    let hi = axis_bound(self.types, &mut self.index_infer, extent)
+                        .map(|key| Endpoint::new(key, true));
+                    self.assume_binder(
+                        *coordinate,
+                        IntRange {
+                            lo: Some(Endpoint::new(BoundKey::Const(0), false)),
+                            hi,
+                            extra_hi: Vec::new(),
+                        },
+                    );
+                }
+            }
             Type::Array(_) | Type::BoundedArray { .. } => {
                 let [(coordinate, _)] = coordinates else {
                     return;

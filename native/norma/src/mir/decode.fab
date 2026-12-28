@@ -2241,6 +2241,15 @@ fn decode_type_arena(sexp.Tree tree, signed id, types.MirLimits limits) → aren
     let signed next_index_var ← w_u32(tree, req_field(fields, "next_index_var", "TypeTableSnapshot"), "next_index_var")
     let string authored_bits ← w_uint_text(tree, req_field(fields, "authored_bits", "TypeTableSnapshot"), "authored_bits")
     let bool authored_page_width ← w_bool(tree, req_field(fields, "authored_page_width", "TypeTableSnapshot"), "authored_page_width")
+    let signed ∪ none over_128_id ← opt_field(fields, "authored_over_128_int")
+
+    if over_128_id ≢ null {
+        let map<string, signed> over_128 ← read_struct_map(tree, over_128_id, ["first"], "authored_over_128_int", limits)
+        let signed first ← req_field(over_128, "first", "authored_over_128_int")
+
+        if ¬ is_nil(tree, first) then validate_numeric_width(tree, first, limits, "authored_over_128_int.first")
+    }
+
     mut list<signed> assoc_indices ← []
     let signed ∪ none assoc_id ← opt_field(fields, "assoc_size_value_indices")
 

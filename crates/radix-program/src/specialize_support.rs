@@ -950,6 +950,8 @@ pub(crate) fn import_semantic_type_basic(
         other @ (Type::Struct(_)
         | Type::Enum(_)
         | Type::Interface(_)
+        | Type::Space(_)
+        | Type::Point(_)
         | Type::Param(_)
         | Type::Infer(_)
         | Type::InferUnion(_)
@@ -1239,6 +1241,8 @@ fn type_contains_symbolic(ty: TypeId, types: &TypeTable, require_concrete_sizes:
         | Type::Struct(_)
         | Type::Enum(_)
         | Type::Interface(_)
+        | Type::Space(_)
+        | Type::Point(_)
         | Type::Rational
         | Type::Error => false,
     }

@@ -1,0 +1,26 @@
++++ toml
+embed = true
+term = "targeted-control-group-order"
+kind = "reject"
+category = "jump"
+grammar = ["perge_stmt", "itera_stmt", "apud_clause", "filum_clause"]
+canonical = false
+summary = "Targeted continue reordering coordinates of an atomic filum lane group is refused."
+no_expected = "rejects"
+diagnostic = "E2034"
+diagnostics = ["E2034"]
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio run(tf32[2, 2] src, varia tf32[2, 2] dst) → vacuum {
+    itera ex src apud [row, col] filum lane sit v {
+        si col ≡ 0 {
+            perge apud [col, row]
+        }
+
+        dst[[row, col]] ← v
+    }
+}

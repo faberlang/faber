@@ -1892,6 +1892,31 @@ fn build_local_unit_host_mir_key_inputs(
     })
 }
 
+// Cache only metadata that can be bound to the key; otherwise retain fresh lowering.
+fn local_imported_params_digest(
+    types: &radix_types::TypeTable,
+    params: &ImportedParams,
+) -> Result<crate::ir_cache::Sha256Hex, crate::ir_cache::HostMirIneligibilityReason> {
+    crate::ir_cache::compute_imported_function_params_digest(types, params)
+        .map_err(|_| crate::ir_cache::HostMirIneligibilityReason::HasImportedFunctionParams)
+}
+
+#[test]
+fn local_imported_params_digest_fails_closed() {
+    let params = std::sync::Arc::new(HashMap::from([(
+        DefId(1),
+        vec![radix_mir_lower::lower::ImportedCallableParam {
+            ty: Some(TypeId(u32::MAX)),
+            optional: true,
+            default: None,
+        }],
+    )]));
+    assert!(matches!(
+        local_imported_params_digest(&radix_types::TypeTable::new(), &params),
+        Err(crate::ir_cache::HostMirIneligibilityReason::HasImportedFunctionParams)
+    ));
+}
+
 #[allow(clippy::too_many_arguments)]
 fn lower_local_unit_with_host_mir_cache<'a>(
     unit: &'a mut AnalyzedProgramNode,
@@ -1929,24 +1954,15 @@ fn lower_local_unit_with_host_mir_cache<'a>(
     let mut eligibility = crate::ir_cache::check_local_unit_host_mir_eligibility(
         &unit.analysis,
         cache_kernel_lowering,
-        false,
         has_air_backward,
         false,
     );
 
-    // Admit plain-host units carrying imported callable parameter metadata by binding its
-    // canonical digest into `HostMirCacheKey`. If canonicalization fails (for example, an
-    // out-of-bounds type id or non-finite default literal), fail closed to ineligible.
     let imported_function_params_digest = if eligibility.is_eligible() {
-        match crate::ir_cache::compute_imported_function_params_digest(
-            &unit.analysis.types,
-            imported_function_params,
-        ) {
+        match local_imported_params_digest(&unit.analysis.types, imported_function_params) {
             Ok(digest) => Some(digest),
-            Err(_) => {
-                eligibility = crate::ir_cache::HostMirEligibility::Ineligible(
-                    crate::ir_cache::HostMirIneligibilityReason::HasImportedFunctionParams,
-                );
+            Err(reason) => {
+                eligibility = crate::ir_cache::HostMirEligibility::Ineligible(reason);
                 None
             }
         }

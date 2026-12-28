@@ -649,7 +649,7 @@ dependencies = [
 
 [[package]]
 name = "faber"
-version = "1.43.0"
+version = "1.44.0"
 dependencies = [
  "cc",
  "clap",
@@ -720,6 +720,8 @@ dependencies = [
  "faber-gen-wasm",
  "faber-gen-wgsl",
  "handroll",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -2199,6 +2201,7 @@ name = "radix-mir-lower"
 version = "0.84.0"
 dependencies = [
  "handroll",
+ "object 0.40.0",
  "radix-codegen-shared",
  "radix-diagnostics",
  "radix-hir",
@@ -2207,6 +2210,9 @@ dependencies = [
  "radix-kir-clif",
  "radix-kir-lower",
  "radix-lexer",
+ "radix-lir",
+ "radix-lir-lower",
+ "radix-lir-oracle",
  "radix-mir",
  "radix-mir-clif",
  "radix-parser",

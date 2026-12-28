@@ -5,11 +5,11 @@ kind = "reject"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "generic_params", "generic_param", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "shape_suffix", "figura", "figura_list", "itera_stmt", "expression", "literal", "nota_stmt"]
 category = "loop"
 canonical = false
-summary = "apud coordinate iteration declines arity mismatch and unindexed iterables with structured issues."
+summary = "apud coordinate iteration declines arity mismatch with structured issues."
 syntax = "for from <iterable> at [coords] let cell { }"
-related = ["apud", "itera", "ex", "tensor", "matrix", "lista", "copia"]
+related = ["apud", "itera", "ex", "tensor", "matrix", "lista"]
 locale = "en"
-diagnostics = ["E0910", "E0914"]
+diagnostics = ["E0910"]
 
 [case.expect]
 check_only = true
@@ -19,7 +19,7 @@ check_only = true
 import from "norma:console"
 
 # =============================================================================
-# apud decline — arity mismatch and unindexed iterables fail closed.
+# apud decline — arity mismatch fails closed.
 # =============================================================================
 #
 # Decline rows (reject reason in each comment):
@@ -30,10 +30,7 @@ import from "norma:console"
 #      (`rows[r]` takes one index): SEM010 itera_apud_arity_mismatch
 #      (expected=1, actual=2). Changed by design note — it was
 #      itera_apud_requires_shaped_iterable while lists had no `at` form.
-#   3. set — a copia has no index to name: SEM010
-#      itera_apud_requires_indexed_iterable (`at` needs a lista, tabula,
-#      tensor, or matrix)
-#   4. generic dims — `size R, size C` dims are admitted: the loop bounds are
+#   3. generic dims — `size R, size C` dims are admitted: the loop bounds are
 #      read from the tensor at run time (an admit row, not a decline; it was a
 #      MIR-lane decline until loops over run-time extents landed)
 #
@@ -46,9 +43,9 @@ import from "norma:console"
 
 # apud reject cases — expected compile failure
 #
-# WHY: documents the arity and indexed-iterable contracts for coordinate
-# iteration. Cases 1–3 must reject under `faber check` with the tokens
-# pinned in apud-decline.expected; case 4 is an admit row kept here beside them.
+# WHY: documents the arity contract for coordinate iteration. Cases 1–2 must
+# reject under `faber check` with E0910; case 3 is an admit row kept here
+# beside them.
 
 fn arity(tensor<f32, [2, 3]> grid) → void {
     for from grid at [i] let cell {
@@ -59,12 +56,6 @@ fn arity(tensor<f32, [2, 3]> grid) → void {
 fn ragged(list<list<f32>> rows) → void {
     for from rows at [r, c] let cell {
         console.out ⇇ "§\n"(cell)
-    }
-}
-
-fn members(set<signed> s) → void {
-    for from s at [i] let member {
-        console.out ⇇ "§\n"(member)
     }
 }
 

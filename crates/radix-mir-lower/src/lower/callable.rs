@@ -1098,6 +1098,8 @@ pub(super) fn runtime_scalar_bindings_in_type(types: &TypeTable, root: TypeId) -
             | Type::Infer(_)
             | Type::InferUnion(_)
             | Type::MarkerHole { .. }
+            | Type::Space(_)
+            | Type::Point(_)
             | Type::Error => {}
         }
     }
