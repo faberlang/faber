@@ -85,11 +85,12 @@ fn prune_runtime_cache(root: &std::path::Path, active: &std::path::Path) {
     }
 }
 
-fn ensure_cached_go_runtime() -> Result<PathBuf, String> {
+pub fn ensure_cached_go_runtime() -> Result<PathBuf, String> {
     static CACHE: OnceLock<Mutex<Option<PathBuf>>> = OnceLock::new();
     let slot = CACHE.get_or_init(|| Mutex::new(None));
     if let Ok(guard) = slot.lock()
         && let Some(dir) = guard.as_ref()
+        && dir.parent() == Some(go_runtime_cache_root().as_path())
         && dir.join("go.mod").is_file()
     {
         let root = go_runtime_cache_root();
@@ -112,13 +113,7 @@ fn ensure_cached_go_runtime() -> Result<PathBuf, String> {
         if fs::rename(&stage_dir, &final_dir).is_err() {
             drop(fs::remove_dir_all(&stage_dir));
             if !final_dir.join("go.mod").is_file() {
-                fs::create_dir_all(&final_dir).map_err(|e| e.to_string())?;
-                for (name, contents) in crate::runtime_files::FILES {
-                    let target = final_dir.join(name);
-                    if !target.is_file() {
-                        fs::write(&target, contents).map_err(|e| e.to_string())?;
-                    }
-                }
+                return Err("could not publish complete Go runtime cache".to_owned());
             }
         }
     }

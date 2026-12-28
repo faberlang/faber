@@ -1189,3 +1189,83 @@ fn json_refusals_classify_and_judge_identically_to_external_judge() {
         "unexpected reason: {reason:?}"
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn unified_cache_provider_uses_pch_retries_and_reuses_go_path() {
+    const PROBE: &str = "FABER_UNIFIED_CACHE_PROBE";
+    if std::env::var_os(PROBE).is_none() {
+        let dir = TempDir::new().expect("tempdir");
+        let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
+            .args(["--exact", "commands::corpus::unified::unified_test::unified_cache_provider_uses_pch_retries_and_reuses_go_path"])
+            .env(PROBE, dir.path())
+            .env("CC", dir.path().join("fake-cc"))
+            .env_remove("FABER_C_RUNTIME_DIR")
+            .env_remove("FABER_GO_RUNTIME_DIR")
+            .output().expect("run isolated test");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+    fn root() -> PathBuf {
+        PathBuf::from(std::env::var_os(PROBE).expect("probe path"))
+    }
+    fn c_cache(
+        _: &Path,
+        _: &mut dyn FnMut(&mut std::process::Command) -> Option<(bool, Vec<u8>, Vec<u8>)>,
+    ) -> Option<(PathBuf, Option<PathBuf>)> {
+        let dir = root().join("cached-c");
+        Some((dir.clone(), Some(dir.join("faber.h"))))
+    }
+    fn invalidate(_: &Path, _: &Path) {
+        fs::write(root().join("invalidated"), "yes").expect("invalidation marker");
+    }
+    fn go_cache() -> Option<PathBuf> {
+        Some(root().join("go-runtime/digest"))
+    }
+    faber_cli::runtime_cache::register(faber_cli::runtime_cache::RuntimeCache {
+        c: c_cache,
+        invalidate_c: invalidate,
+        go: go_cache,
+    });
+    let root = root();
+    fs::create_dir_all(root.join("cached-c")).expect("cache dir");
+    fs::write(root.join("cached-c/faber.h"), "/* header */").expect("header");
+    fs::write(root.join("cached-c/faber.h.gch"), "stale").expect("stale PCH");
+    let compiler = root.join("fake-cc");
+    let script = format!(
+        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'; case \" $* \" in *' -include '*) exit 1;; esac\nexit 0\n",
+        root.join("cc.log").display()
+    );
+    write_file(&compiler, &script);
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(&compiler, fs::Permissions::from_mode(0o755)).expect("chmod");
+    let input = root.join("test.fab");
+    write_file(&input, "+++ faber\nmain { }\n\n+++ text stdout\n\n");
+    let manifest = must(manifest::load_single_manifest(&input, &["c"]), "manifest");
+    let contract = manifest.cases[0].target("c").expect("c contract");
+    let limits = super::super::isolation::ResourceLimits::default();
+    let prep = ProductionBackends.build_external(
+        "c",
+        b"#include \"faber.h\"\nint main(void) { return 0; }\n",
+        contract,
+        &root,
+        &limits,
+    );
+    assert!(matches!(prep, TargetPrep::Runnable { .. }), "{prep:?}");
+    let log = fs::read_to_string(root.join("cc.log")).expect("compiler log");
+    let lines: Vec<_> = log.lines().collect();
+    assert_eq!(lines.len(), 2);
+    assert!(lines[0].contains("-include"));
+    assert!(!lines[1].contains("-include"));
+    assert!(lines[1].contains("include-no-pch"));
+    assert!(!root.join("build-c/include-no-pch/faber.h.gch").exists());
+    assert!(root.join("invalidated").exists());
+    let selected = super::super::unified_targets::resolve_unified_go_runtime().expect("go cache");
+    assert_eq!(selected, go_cache().expect("provider cache"));
+    let go_mod = super::super::unified_targets::format_go_mod(Some(&selected));
+    assert!(go_mod.contains(&root.join("go-runtime/digest").display().to_string()));
+}
