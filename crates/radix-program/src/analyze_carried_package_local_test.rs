@@ -204,7 +204,11 @@ fn rejects_alternate_existing_resolution_candidate() {
     fs::write(root.join("main.fab"), "+++ faber\nimport from \"./helper\" let helper\nimport from \"./helper/main.fab\" let alternate\nmain {\n    assert helper.value() ≡ 1\n    assert alternate.value() ≡ 1\n}\n").expect("entry");
     let module = "+++ faber\n@ public\nfn value() → signed {\n    return 1\n}\n";
     fs::write(root.join("helper.fab"), module).expect("first candidate");
-    fs::write(root.join("helper/main.fab"), module).expect("alternate candidate");
+    fs::write(
+        root.join("helper/main.fab"),
+        "+++ toml\ngroup = \"alternate\"\n\n+++ faber\n@ public\nfn value() → signed {\n    return 1\n}\n",
+    )
+    .expect("alternate candidate");
     let cfg = Config::default().with_target(Target::HirFhir);
     let (program, _) = analyze_package_retaining_library_cache(&cfg, root, &test_analysis_seams())
         .expect("analyze");
@@ -268,7 +272,7 @@ fn self_provider_local_link_replays_without_sources() {
     let dir = test_temp_dir("local-self-provider");
     let root = dir.path().join("local");
     fs::create_dir_all(root.join("src")).expect("source root");
-    fs::write(root.join("faber.toml"), "[package]\nname = \"local\"\n[library]\nprovider = \"local\"\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n[build]\nkind = \"lib\"\n").expect("manifest");
+    fs::write(root.join("faber.toml"), "[package]\nname = \"local\"\n[library]\nprovider = \"local\"\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n[build]\nkind = \"lib\"\ntarget = \"clif\"\ntargets = [\"clif\"]\n").expect("manifest");
     fs::write(root.join("src/main.fab"), "+++ faber\nimport from \"local:helper\" let helper\n@ public\nfn value() → signed {\n    return helper.value()\n}\n").expect("entry");
     fs::write(
         root.join("src/helper.fab"),
