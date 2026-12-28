@@ -20,6 +20,10 @@ fn valid_segment(segment: &str) -> bool {
         && crate::ident::rust_ident(segment) == segment
 }
 
+fn canonical_provider(owner: &str) -> &str {
+    if owner == "faber" { "norma" } else { owner }
+}
+
 fn collect_mounts(
     provider: &LoadedProvider,
     output: Vec<String>,
@@ -27,6 +31,7 @@ fn collect_mounts(
     canonical: Vec<String>,
     mounts: &mut Vec<Mount>,
 ) -> Result<(), CodegenError> {
+    let owner = canonical_provider(owner);
     if owner == "norma"
         && (output.is_empty()
             || canonical.is_empty()
@@ -72,7 +77,7 @@ pub(super) fn plan(
             let Some(carried) = find_carried_provider(&unit.provider_units, spec) else {
                 // Even an unavailable foreign provider must not be replaced by
                 // a different provider occupying the same output path.
-                if spec.provider != "norma" {
+                if canonical_provider(&spec.provider) != "norma" {
                     mounts.push(Mount {
                         output: provider_module_segments(spec, console_module),
                         provider: spec.provider.clone(),
@@ -104,7 +109,7 @@ pub(super) fn plan(
 fn validate_mounts(mounts: &[Mount], local_modules: &[Vec<String>]) -> Result<Plan, CodegenError> {
     let mut plan = Plan::new();
     for mount in mounts {
-        if mount.provider != "norma" {
+        if canonical_provider(&mount.provider) != "norma" {
             continue;
         }
         if local_modules
@@ -120,14 +125,13 @@ fn validate_mounts(mounts: &[Mount], local_modules: &[Vec<String>]) -> Result<Pl
             ));
         }
         for other in mounts {
-            if other.provider == "norma"
-                && other.output == mount.output
-                && other.canonical == mount.canonical
+            let other_is_norma = canonical_provider(&other.provider) == "norma";
+            if other_is_norma && other.output == mount.output && other.canonical == mount.canonical
             {
                 continue;
             }
             if other.output.starts_with(&mount.output) || mount.output.starts_with(&other.output) {
-                let compatible = other.provider == "norma"
+                let compatible = other_is_norma
                     && ((other.output.starts_with(&mount.output)
                         && other.canonical.starts_with(&mount.canonical)
                         && other.output[mount.output.len()..]
