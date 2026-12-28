@@ -723,3 +723,23 @@ fn runtime_bounds(u64 n) {
     assert_eq!(mut_visit.runtime_ranges, 1);
     assert_eq!(mut_visit.runtime_arrays, 1);
 }
+
+#[test]
+fn const_list_axis_domain_reports_unsupported_shape() {
+    let fixture = analyze_source_la(
+        r#"
+fixum lista<signatus> XS = [1, 2]
+spatium S {
+    axis magnitudo x ∈ XS
+}
+"#,
+    );
+    expect_error_diag(&fixture, DiagnosticId::SpaceAxisDomainShapeUnsupported);
+    assert!(
+        !fixture
+            .result
+            .diagnostics
+            .iter()
+            .any(|d| { d.diagnostic_id == Some(DiagnosticId::SpaceAxisDomainRuntimeDependent) })
+    );
+}
