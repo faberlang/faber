@@ -1148,3 +1148,81 @@ fn non_aliasing_copy_and_fresh_caller_keep_independence() {
         assert_eq!(stdout, "90\n1\n2\n2\n2\n", "unexpected stdout for:\n{code}");
     }
 }
+
+#[test]
+fn carrier_return_fixpoint_terminates_when_forwarding_only_non_optional_param() {
+    let mut interner = Interner::new();
+    let mut types = TypeTable::new();
+    let (int_ty, list_ty, opt_list_ty, _fallback_def, project_def, _forward_def, mut items) =
+        make_forward_helpers(&mut interner, &mut types);
+
+    // Function has an optional-list parameter (`ignored_opt`), yet only
+    // forwards its non-optional list parameter (`plain`) through `project`.
+    let wrapper_def = DefId(4);
+    let p_opt = DefId(14);
+    let p_plain = DefId(15);
+    let wrapper_name = interner.intern("forward_plain");
+    let ignored_opt_name = interner.intern("ignored_opt");
+    let plain_name = interner.intern("plain");
+    items.push(make_fn_item(
+        30,
+        wrapper_def,
+        sp(335, 420),
+        wrapper_name,
+        vec![
+            make_param(p_opt, ignored_opt_name, opt_list_ty, sp(340, 360)),
+            make_param(p_plain, plain_name, list_ty, sp(362, 375)),
+        ],
+        list_ty,
+        HirBlock::simple(
+            vec![HirStatement {
+                id: HirId(31),
+                kind: HirStatementKind::Return(Some(expr(
+                    32,
+                    sp(385, 415),
+                    Some(list_ty),
+                    HirExpressionKind::Call(
+                        Box::new(expr(
+                            33,
+                            sp(385, 392),
+                            None,
+                            HirExpressionKind::Path(project_def),
+                        )),
+                        Vec::new(),
+                        vec![
+                            call_arg(expr(
+                                34,
+                                sp(393, 394),
+                                Some(int_ty),
+                                HirExpressionKind::Literal(HirLiteral::Int(0)),
+                            )),
+                            call_arg(expr(
+                                35,
+                                sp(396, 401),
+                                Some(opt_list_ty),
+                                HirExpressionKind::Path(p_plain),
+                            )),
+                        ],
+                        None,
+                    ),
+                ))),
+                span: sp(380, 415),
+            }],
+            None,
+            sp(378, 420),
+        ),
+    ));
+
+    let hir = HirModule {
+        items,
+        entry: None,
+        entry_annotations: Vec::new(),
+        entry_args_name: None,
+        entry_is_async: false,
+    };
+
+    let codegen = GoCodegen::new(&hir, &types, &interner);
+    let plan = super::plan_shared_list_carriers(&codegen, &hir).expect("analysis terminates");
+    assert!(!plan.shared_list_return_fns.contains(&wrapper_def));
+    assert!(plan.shared_list_defs.is_empty());
+}

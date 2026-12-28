@@ -1176,12 +1176,12 @@ fn returning_params(codegen: &GoCodegen<'_>, hir: &HirModule) -> ReturnAnalysis 
                     }
                 }
             }
-            if found.len() > before_found || callees.len() > before_callees {
-                if !found.is_empty() {
+            if !found.is_empty() && (found.len() > before_found || callees.len() > before_callees) {
+                if found.len() > before_found {
                     carrier_return_params.insert(func.def_id, found);
-                    if !callees.is_empty() {
-                        carrier_return_callees.insert(func.def_id, callees);
-                    }
+                }
+                if callees.len() > before_callees {
+                    carrier_return_callees.insert(func.def_id, callees);
                 }
                 grew = true;
             }
