@@ -465,7 +465,6 @@ fn resident_boundary_handles_one_byte_chunks_and_partial_prefixes() {
     }
 
     drop(tx);
-    let mut stream = stream;
     assert!(stream.join_bounded(Instant::now() + Duration::from_secs(2)));
 }
 

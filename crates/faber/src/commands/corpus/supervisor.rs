@@ -41,7 +41,8 @@ mod supervisor_test;
 use super::isolation::{self, ControlReport, JobKey, JobWorkspace, ResourceLimits, RunOutcome};
 use super::manifest::{ManifestCase, TargetContract};
 use super::stream_drain::{
-    BoundedStreamBuffer, DRAIN_CHUNK_BYTES, ThreadDone, format_overflow, join_bounded,
+    BoundedStreamBuffer, CaseDrainResult, DRAIN_CHUNK_BYTES, ResidentStreamPair, StreamBoundary,
+    ThreadDone, format_overflow, join_bounded,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
@@ -78,6 +79,8 @@ pub(super) const DEFAULT_MAX_CONSECUTIVE_SPAWN_FAILURES: usize = 3;
 const MAX_POLL_WAIT: Duration = Duration::from_millis(50);
 /// Bounded wait when reaping a worker whose control pipe already hit EOF.
 const EOF_REAP_GRACE: Duration = Duration::from_millis(250);
+/// Bounded wait when draining resident per-case stream boundaries after control completion.
+const STREAM_DRAIN_GRACE: Duration = Duration::from_secs(2);
 /// Poll interval inside bounded child reaping.
 const REAP_POLL_INTERVAL: Duration = Duration::from_millis(5);
 
@@ -423,6 +426,8 @@ pub(super) enum ControlRequest {
         timeout_ms: u64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         workspace_dir: Option<PathBuf>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stream_boundary: Option<Vec<u8>>,
         payload: Vec<u8>,
     },
     Shutdown {
@@ -854,6 +859,12 @@ pub(super) trait WorkerBackend<P> {
 
     /// Release per-job resources (such as private temporary storage) once a job releases its slot.
     fn release_job(&mut self, _slot: usize, _worker_generation: u64) {}
+
+    /// Return `true` when this worker slot must be replaced before accepting another job
+    /// (for example after stray post-boundary output tainted its resident stream channels).
+    fn needs_replacement(&self, _slot: usize, _worker_generation: u64) -> bool {
+        false
+    }
 
     /// Inspect exit status after a control-channel EOF when the reader thread did not reap.
     fn reap_exit_status(
@@ -1384,7 +1395,14 @@ impl<P, B: WorkerBackend<P>> ResidentSupervisor<P, B> {
                     self.backend
                         .release_job(slot_idx, identity.worker_generation);
                     self.stats.releases_confirmed += 1;
-                    self.slots[slot_idx].state = SlotState::Idle;
+                    if self
+                        .backend
+                        .needs_replacement(slot_idx, identity.worker_generation)
+                    {
+                        self.terminate_slot(slot_idx);
+                    } else {
+                        self.slots[slot_idx].state = SlotState::Idle;
+                    }
                 } else {
                     self.slots[slot_idx].state = SlotState::AwaitingRelease(PendingRelease {
                         identity: release_id,
@@ -1415,7 +1433,14 @@ impl<P, B: WorkerBackend<P>> ResidentSupervisor<P, B> {
                     self.backend
                         .release_job(slot_idx, identity.worker_generation);
                     self.stats.releases_confirmed += 1;
-                    self.slots[slot_idx].state = SlotState::Idle;
+                    if self
+                        .backend
+                        .needs_replacement(slot_idx, identity.worker_generation)
+                    {
+                        self.terminate_slot(slot_idx);
+                    } else {
+                        self.slots[slot_idx].state = SlotState::Idle;
+                    }
                 } else {
                     self.stats.malformed_responses += 1;
                     self.slots[slot_idx].state = SlotState::AwaitingRelease(pending);
@@ -1588,6 +1613,7 @@ struct ProcessWorkerHandle {
     active_workspace: Option<JobWorkspace>,
     writer_tx: Option<SyncSender<WriterCommand>>,
     stderr_buf: Arc<Mutex<BoundedStreamBuffer>>,
+    resident_streams: Option<Arc<ResidentStreamPair>>,
     shutting_down: Arc<AtomicBool>,
     writer_thread: Option<JoinHandle<()>>,
     writer_done: Option<Receiver<()>>,
@@ -1607,6 +1633,7 @@ struct ProcessWorkerHandle {
 pub(super) struct ProcessWorkerBackend {
     config: ProcessWorkerConfig,
     isolation: Option<WorkerIsolationConfig>,
+    independent_channels: bool,
     handles: BTreeMap<usize, ProcessWorkerHandle>,
 }
 
@@ -1616,8 +1643,16 @@ impl ProcessWorkerBackend {
         Self {
             config,
             isolation: None,
+            independent_channels: false,
             handles: BTreeMap::new(),
         }
+    }
+
+    /// Enable independent control, raw `stdout`, and raw `stderr` channels with concurrent
+    /// bounded draining and per-case boundary synchronization.
+    pub(super) fn with_independent_channels(mut self) -> Self {
+        self.independent_channels = true;
+        self
     }
 
     /// Enable per-job private temporary storage and portable resource controls on this backend.
@@ -1664,33 +1699,98 @@ impl WorkerBackend<Vec<u8>> for ProcessWorkerBackend {
         worker_generation: u64,
         events: EventSender,
     ) -> Result<(), String> {
-        let (mut child, controls) = if let Some(iso) = &self.isolation {
-            let mut command = self.build_command();
-            let mut report = ControlReport::default();
-            let (child, failures) =
-                isolation::spawn_with_controls(&mut command, &iso.limits, &mut report)
+        let (
+            pid,
+            child,
+            controls,
+            mut control_writer,
+            mut control_reader,
+            stderr,
+            resident_streams,
+        ): (
+            u32,
+            Child,
+            Option<ControlReport>,
+            Box<dyn Write + Send>,
+            Box<dyn Read + Send>,
+            Option<std::process::ChildStderr>,
+            Option<Arc<ResidentStreamPair>>,
+        ) = if self.independent_channels {
+            #[cfg(unix)]
+            {
+                let mut command = Command::new(&self.config.program);
+                command.args(&self.config.args);
+                let (channels, controls) = if let Some(iso) = &self.isolation {
+                    let mut report = ControlReport::default();
+                    let channels = super::stream_drain::ResidentChannels::spawn_with_isolation(
+                        &mut command,
+                        &iso.limits,
+                        &mut report,
+                    )
                     .map_err(|error| error.to_string())?;
-            isolation::apply_rlimit_report(&iso.limits, &failures, &mut report);
-            (child, Some(report))
+                    (channels, Some(report))
+                } else {
+                    let channels = super::stream_drain::ResidentChannels::spawn(&mut command)
+                        .map_err(|error| error.to_string())?;
+                    (channels, None)
+                };
+                let control_read = channels
+                    .control
+                    .try_clone()
+                    .map_err(|error| format!("clone control socket failed: {error}"))?;
+                let pid = channels.child.id();
+                (
+                    pid,
+                    channels.child,
+                    controls,
+                    Box::new(channels.control),
+                    Box::new(control_read),
+                    None,
+                    Some(Arc::new(channels.streams)),
+                )
+            }
+            #[cfg(not(unix))]
+            {
+                return Err("independent resident channels require Unix".to_owned());
+            }
         } else {
-            let child = self
-                .build_command()
-                .spawn()
-                .map_err(|error| error.to_string())?;
-            (child, None)
+            let (mut child, controls) = if let Some(iso) = &self.isolation {
+                let mut command = self.build_command();
+                let mut report = ControlReport::default();
+                let (child, failures) =
+                    isolation::spawn_with_controls(&mut command, &iso.limits, &mut report)
+                        .map_err(|error| error.to_string())?;
+                isolation::apply_rlimit_report(&iso.limits, &failures, &mut report);
+                (child, Some(report))
+            } else {
+                let child = self
+                    .build_command()
+                    .spawn()
+                    .map_err(|error| error.to_string())?;
+                (child, None)
+            };
+            let pid = child.id();
+            let Some(stdin) = child.stdin.take() else {
+                kill_process_group(pid);
+                drop(child.wait());
+                return Err("worker child missing stdin control pipe".to_owned());
+            };
+            let Some(stdout) = child.stdout.take() else {
+                kill_process_group(pid);
+                drop(child.wait());
+                return Err("worker child missing stdout control pipe".to_owned());
+            };
+            let stderr = child.stderr.take();
+            (
+                pid,
+                child,
+                controls,
+                Box::new(stdin),
+                Box::new(stdout),
+                stderr,
+                None,
+            )
         };
-        let pid = child.id();
-        let Some(mut stdin) = child.stdin.take() else {
-            kill_process_group(pid);
-            drop(child.wait());
-            return Err("worker child missing stdin control pipe".to_owned());
-        };
-        let Some(mut stdout) = child.stdout.take() else {
-            kill_process_group(pid);
-            drop(child.wait());
-            return Err("worker child missing stdout control pipe".to_owned());
-        };
-        let stderr = child.stderr.take();
         let stderr_buf = Arc::new(Mutex::new(BoundedStreamBuffer::new(
             self.config.streams.max_stderr_bytes,
         )));
@@ -1706,7 +1806,10 @@ impl WorkerBackend<Vec<u8>> for ProcessWorkerBackend {
             while let Ok(command) = writer_rx.recv() {
                 match command {
                     WriterCommand::Frame(frame) => {
-                        if let Err(error) = stdin.write_all(&frame).and_then(|()| stdin.flush()) {
+                        if let Err(error) = control_writer
+                            .write_all(&frame)
+                            .and_then(|()| control_writer.flush())
+                        {
                             if !writer_stop.load(Ordering::Acquire) {
                                 let _sent = writer_events.send(WorkerEvent {
                                     slot,
@@ -1714,7 +1817,7 @@ impl WorkerBackend<Vec<u8>> for ProcessWorkerBackend {
                                     kind: WorkerEventKind::Exited {
                                         exit_code: None,
                                         signal: None,
-                                        detail: format!("worker stdin write failed: {error}"),
+                                        detail: format!("worker control write failed: {error}"),
                                     },
                                 });
                             }
@@ -1728,7 +1831,11 @@ impl WorkerBackend<Vec<u8>> for ProcessWorkerBackend {
                             },
                             max_frame_bytes,
                         ) {
-                            drop(stdin.write_all(&shutdown).and_then(|()| stdin.flush()));
+                            drop(
+                                control_writer
+                                    .write_all(&shutdown)
+                                    .and_then(|()| control_writer.flush()),
+                            );
                         }
                         return;
                     }
@@ -1765,10 +1872,11 @@ impl WorkerBackend<Vec<u8>> for ProcessWorkerBackend {
         let max_stdout_bytes = self.config.streams.max_stdout_bytes;
         let stop_flag = Arc::clone(&shutting_down);
         let err_ref = Arc::clone(&stderr_buf);
+        let resident_ref = resident_streams.clone();
         let reader_thread = thread::spawn(move || {
             let _done = ThreadDone(reader_done_tx);
             loop {
-                match read_frame::<_, ControlResponse>(&mut stdout, max_frame_bytes) {
+                match read_frame::<_, ControlResponse>(&mut control_reader, max_frame_bytes) {
                     Ok(Some(response)) => {
                         let event = response_to_event(
                             slot,
@@ -1776,6 +1884,7 @@ impl WorkerBackend<Vec<u8>> for ProcessWorkerBackend {
                             response,
                             max_stdout_bytes,
                             &err_ref,
+                            resident_ref.as_deref(),
                         );
                         if events.send(event).is_err() {
                             return;
@@ -1821,6 +1930,7 @@ impl WorkerBackend<Vec<u8>> for ProcessWorkerBackend {
                 active_workspace: None,
                 writer_tx: Some(writer_tx),
                 stderr_buf,
+                resident_streams,
                 shutting_down,
                 writer_thread: Some(writer_thread),
                 writer_done: Some(writer_done_rx),
@@ -1867,6 +1977,19 @@ impl WorkerBackend<Vec<u8>> for ProcessWorkerBackend {
         } else {
             job.workspace_dir.clone()
         };
+        let stream_boundary = if let Some(streams) = &handle.resident_streams {
+            let boundary = StreamBoundary::new(job.report_index, job.attempt);
+            streams
+                .begin_case(
+                    boundary,
+                    self.config.streams.max_stdout_bytes,
+                    self.config.streams.max_stderr_bytes,
+                )
+                .map_err(|error| error.to_string())?;
+            Some(boundary.as_bytes().to_vec())
+        } else {
+            None
+        };
         let timeout_ms = u64::try_from(job.timeout.as_millis()).unwrap_or(u64::MAX);
         let request = ControlRequest::Run {
             protocol_version: PROTOCOL_VERSION,
@@ -1877,6 +2000,7 @@ impl WorkerBackend<Vec<u8>> for ProcessWorkerBackend {
             worker_generation,
             timeout_ms,
             workspace_dir,
+            stream_boundary,
             payload: job.payload.clone(),
         };
         let frame = encode_frame(&request, self.config.max_frame_bytes)
@@ -1923,6 +2047,16 @@ impl WorkerBackend<Vec<u8>> for ProcessWorkerBackend {
         if let Some(mut workspace) = handle.active_workspace.take() {
             drop(workspace.cleanup());
         }
+    }
+
+    fn needs_replacement(&self, slot: usize, worker_generation: u64) -> bool {
+        self.handles.get(&slot).is_some_and(|handle| {
+            handle.generation == worker_generation
+                && handle
+                    .resident_streams
+                    .as_ref()
+                    .is_some_and(|streams| streams.is_tainted())
+        })
     }
 
     fn terminate(&mut self, slot: usize, worker_generation: u64) {
@@ -1984,6 +2118,9 @@ impl WorkerBackend<Vec<u8>> for ProcessWorkerBackend {
         }
         // Bound joins so a descendant retaining stdout or stderr cannot hang shutdown forever.
         let join_deadline = Instant::now() + EOF_REAP_GRACE;
+        if let Some(streams) = handle.resident_streams.take() {
+            let _joined = streams.join_bounded(join_deadline);
+        }
         join_bounded(
             handle.writer_thread.take(),
             handle.writer_done.take(),
@@ -2008,6 +2145,7 @@ fn response_to_event(
     response: ControlResponse,
     max_stdout_bytes: usize,
     stderr_buf: &Arc<Mutex<BoundedStreamBuffer>>,
+    resident_streams: Option<&ResidentStreamPair>,
 ) -> WorkerEvent {
     let kind = match response {
         ControlResponse::Completed {
@@ -2031,6 +2169,47 @@ fn response_to_event(
                         got: protocol_version,
                     }
                     .to_string(),
+                }
+            } else if let Some(streams) = resident_streams {
+                let drained = streams.finish_case(Instant::now() + STREAM_DRAIN_GRACE);
+                match (drained.stdout, drained.stderr) {
+                    (
+                        CaseDrainResult::Completed {
+                            capture: out_cap, ..
+                        },
+                        CaseDrainResult::Completed {
+                            capture: err_cap, ..
+                        },
+                    ) => WorkerEventKind::Completed {
+                        identity: JobIdentity {
+                            report_index,
+                            case_id,
+                            target,
+                            attempt,
+                            worker_generation: msg_gen,
+                        },
+                        outcome: WorkerOutcome {
+                            exit_code,
+                            streams: CapturedStreams {
+                                stdout: out_cap.bytes,
+                                stderr: err_cap.bytes,
+                                stdout_truncated: out_cap.truncated,
+                                stderr_truncated: err_cap.truncated,
+                                stdout_discarded_bytes: out_cap.discarded_bytes,
+                                stderr_discarded_bytes: err_cap.discarded_bytes,
+                            },
+                        },
+                        released,
+                    },
+                    (out_res, err_res) => WorkerEventKind::Exited {
+                        exit_code: Some(exit_code),
+                        signal: None,
+                        detail: format!(
+                            "resident stream drain incomplete (stdout={}, stderr={})",
+                            describe_incomplete_drain(&out_res),
+                            describe_incomplete_drain(&err_res)
+                        ),
+                    },
                 }
             } else {
                 let mut stdout_discarded_bytes = 0_u64;
@@ -2104,6 +2283,15 @@ fn response_to_event(
         slot,
         worker_generation,
         kind,
+    }
+}
+
+fn describe_incomplete_drain(result: &CaseDrainResult) -> &'static str {
+    match result {
+        CaseDrainResult::Completed { tainted: false, .. } => "ok",
+        CaseDrainResult::Completed { tainted: true, .. } => "tainted",
+        CaseDrainResult::Closed { .. } => "closed",
+        CaseDrainResult::TimedOut { .. } => "timed-out",
     }
 }
 

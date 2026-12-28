@@ -27,6 +27,9 @@
 //!   caller deadline so descendants holding inherited pipes open cannot hang cleanup.
 
 #[cfg(test)]
+#[path = "stream_drain_backend_test.rs"]
+mod stream_drain_backend_test;
+#[cfg(test)]
 #[path = "stream_drain_test.rs"]
 mod stream_drain_test;
 
@@ -457,8 +460,7 @@ struct ResidentStreamState {
 #[cfg_attr(not(test), allow(dead_code))]
 pub(super) struct BoundedResidentStream {
     inner: Arc<(Mutex<ResidentStreamState>, Condvar)>,
-    reader_thread: Option<JoinHandle<()>>,
-    reader_done: Option<Receiver<()>>,
+    reader: Mutex<(Option<JoinHandle<()>>, Option<Receiver<()>>)>,
 }
 
 #[cfg_attr(not(test), allow(dead_code))]
@@ -482,8 +484,7 @@ impl BoundedResidentStream {
         });
         Self {
             inner,
-            reader_thread: Some(reader_thread),
-            reader_done: Some(done_rx),
+            reader: Mutex::new((Some(reader_thread), Some(done_rx))),
         }
     }
 
@@ -590,8 +591,12 @@ impl BoundedResidentStream {
     }
 
     /// Join the background reader thread until `deadline`, detaching if still blocked past grace.
-    pub(super) fn join_bounded(&mut self, deadline: Instant) -> bool {
-        join_bounded(self.reader_thread.take(), self.reader_done.take(), deadline)
+    pub(super) fn join_bounded(&self, deadline: Instant) -> bool {
+        let (handle, done) = match self.reader.lock() {
+            Ok(mut guard) => (guard.0.take(), guard.1.take()),
+            Err(_) => return false,
+        };
+        join_bounded(handle, done, deadline)
     }
 }
 
@@ -803,7 +808,7 @@ impl ResidentStreamPair {
     }
 
     /// Join both background reader threads until a shared `deadline`.
-    pub(super) fn join_bounded(&mut self, deadline: Instant) -> (bool, bool) {
+    pub(super) fn join_bounded(&self, deadline: Instant) -> (bool, bool) {
         let out_joined = self.stdout.join_bounded(deadline);
         let err_joined = self.stderr.join_bounded(deadline);
         (out_joined, err_joined)
@@ -832,6 +837,29 @@ impl ResidentChannels {
     ///
     /// Returns an I/O error if creating the control socket pair or spawning the child fails.
     pub(super) fn spawn(command: &mut std::process::Command) -> io::Result<Self> {
+        Self::spawn_inner(command, None)
+    }
+
+    /// Spawn `command` with independent channels plus portable `setrlimit` isolation controls.
+    ///
+    /// # Errors
+    ///
+    /// Returns an I/O error if creating the control socket pair or spawning the child fails.
+    pub(super) fn spawn_with_isolation(
+        command: &mut std::process::Command,
+        limits: &super::isolation::ResourceLimits,
+        controls: &mut super::isolation::ControlReport,
+    ) -> io::Result<Self> {
+        Self::spawn_inner(command, Some((limits, controls)))
+    }
+
+    fn spawn_inner(
+        command: &mut std::process::Command,
+        isolation: Option<(
+            &super::isolation::ResourceLimits,
+            &mut super::isolation::ControlReport,
+        )>,
+    ) -> io::Result<Self> {
         use std::os::unix::io::AsRawFd;
         use std::os::unix::net::UnixStream;
         use std::os::unix::process::CommandExt;
@@ -868,7 +896,15 @@ impl ResidentChannels {
             });
         }
 
-        let mut child = command.spawn()?;
+        let mut child = if let Some((limits, controls)) = isolation {
+            let (child, failures) =
+                super::isolation::spawn_with_controls(command, limits, controls)
+                    .map_err(|error| io::Error::other(error.to_string()))?;
+            super::isolation::apply_rlimit_report(limits, &failures, controls);
+            child
+        } else {
+            command.spawn()?
+        };
         // Drop the child endpoint immediately so crashes close the control socket cleanly.
         drop(child_control);
 
