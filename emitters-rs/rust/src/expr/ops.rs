@@ -2086,7 +2086,7 @@ fn generate_coalesce_expr_with_emitter(
                 Type::Primitive(Primitive::Value)
             ) && matches!(rhs_ty, Some(Type::Primitive(Primitive::None)))
             {
-                emitter.writer.write(".unwrap_or(faber::Valor::Nihil)");
+                emitter.writer.write(".unwrap_or(faber::Valor::Nihil");
             } else {
                 emitter.writer.write(".unwrap_or(");
                 if coalesce_recovery_needs_payload_type(inner, emitter.types) {
@@ -5832,3 +5832,7 @@ mod inf_interval_membership_test;
 #[cfg(test)]
 #[path = "ops_membership_test.rs"]
 mod ops_membership_test;
+
+#[cfg(test)]
+#[path = "ops_coalesce_test.rs"]
+mod ops_coalesce_test;
