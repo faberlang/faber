@@ -647,3 +647,6 @@ mod text_bytes_view_test;
 
 #[cfg(test)]
 mod targeted_control_test;
+
+#[cfg(test)]
+mod kernel_requirements_narrow_test;
