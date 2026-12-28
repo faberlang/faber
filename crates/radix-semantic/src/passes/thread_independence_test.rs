@@ -84,3 +84,76 @@ fn helper_root_substitution_keeps_unknown_and_view_order() {
         ]
     );
 }
+
+#[test]
+fn space_lane_positions_prove_permuted_shapes_and_reject_collisions() {
+    use crate::PassConfig;
+    use crate::locale::{LocalePack, workspace_locale_pack_path};
+    use crate::test_support::analyze_source_with_config;
+    use radix_diagnostics::DiagnosticId;
+    use radix_target::Target;
+
+    let analyze = |index: &str| {
+        let source = format!(
+            r#"space Pixels {{
+    axis u32 row ∈ [2, 4]
+    axis u32 col ∈ [1, 3, 4]
+}}
+@ public
+kernel pixels(mut tensor<u32, [3, 2]> out) → void {{
+    for from Pixels at [i, j] thread lane let [row, col] {{
+        out[[{index}]] ← row
+    }}
+}}
+"#
+        );
+        let mut config = PassConfig::for_target(Target::MirClif);
+        config.locale_pack =
+            Some(LocalePack::from_toml_path(workspace_locale_pack_path("en")).unwrap());
+        analyze_source_with_config(&source, config)
+    };
+    let independent = analyze("j, i");
+    assert!(independent.success(), "{:?}", independent.diagnostics);
+    let collision = analyze("j, 0");
+    assert!(
+        collision
+            .diagnostics
+            .iter()
+            .any(|e| e.diagnostic_id == Some(DiagnosticId::LaneIndependenceUnproven)),
+        "{:?}",
+        collision.diagnostics
+    );
+}
+
+#[test]
+fn authored_bare_unsigned_inside_space_lane_still_requires_width() {
+    use crate::PassConfig;
+    use crate::locale::{LocalePack, workspace_locale_pack_path};
+    use crate::test_support::analyze_source_with_config;
+    use radix_diagnostics::DiagnosticId;
+    use radix_target::Target;
+
+    let source = r#"space Points {
+    axis size edge ∈ [2, 4]
+}
+@ public
+kernel pixels(mut tensor<u32, [2]> out) → void {
+    for from Points at [i] thread lane let [edge] {
+        let unsigned unrelated ← 1
+        out[[i]] ← edge
+    }
+}
+"#;
+    let mut config = PassConfig::for_target(Target::MirClif);
+    config.locale_pack =
+        Some(LocalePack::from_toml_path(workspace_locale_pack_path("en")).unwrap());
+    let fixture = analyze_source_with_config(source, config);
+    assert!(
+        fixture
+            .diagnostics
+            .iter()
+            .any(|e| e.diagnostic_id == Some(DiagnosticId::KernelNumericWidthRequired)),
+        "{:?}",
+        fixture.diagnostics
+    );
+}
