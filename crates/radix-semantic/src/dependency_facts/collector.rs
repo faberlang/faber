@@ -8,6 +8,10 @@
 use super::imports::DependencyContext;
 use super::routes::{NestedRouteBuffer, RouteWalkState, collect_route_declarations};
 use super::table::DependencyFactTable;
+use super::type_refs::{
+    OwnerTypeProjector, TypeDemandRole, TypeDependencyCache, record_declaration_item,
+    record_expr_types,
+};
 use super::types::{
     DependencyEdge, DependencyEdgeKind, DependencyModuleKey, DependencyOwner, DependencyPhase,
     DependencyTarget, IncompleteEvidenceReason, OwnerDependencyRow,
@@ -15,12 +19,14 @@ use super::types::{
 use crate::analyzed_application::PackageImportIdentities;
 use crate::qualified_identity::QualifiedIdentityTable;
 use crate::{ConversionPair, Resolver, TypeTable};
-use radix_hir::visit::{HirVisitor, walk_expr, walk_pattern};
+use radix_hir::visit::{HirVisitor, walk_cape, walk_expr, walk_local, walk_pattern};
 use radix_hir::{
-    DefId, HirConversionRoute, HirExpression, HirExpressionKind, HirFunction, HirItemKind,
-    HirModule, HirNonNullKind, HirOptionalChainKind, HirPattern, HirPresentation, LibraryRegistry,
+    DefId, HirCatch, HirConversionRoute, HirExpression, HirExpressionKind, HirFunction,
+    HirItemKind, HirLocal, HirModule, HirNonNullKind, HirOptionalChainKind, HirParam, HirPattern,
+    HirPresentation, LibraryRegistry,
 };
 use radix_lexer::{Interner, Symbol};
+use radix_types::TypeId;
 
 /// Borrowed same-analysis inputs consumed by [`super::analyze_dependency_facts`].
 #[derive(Clone, Copy)]
@@ -61,6 +67,8 @@ pub(super) fn collect_dependency_facts_with_presentation(
     let ctx = DependencyContext::build(unit_module, input, &mut table);
     collect_route_declarations(input.hir, input.resolver, input.interner, &mut table);
     let mut nested_routes = NestedRouteBuffer::default();
+    let mut type_cache = TypeDependencyCache::new(input.types);
+    let mut projector = OwnerTypeProjector::new();
 
     for item in &input.hir.items {
         match &item.kind {
@@ -69,9 +77,31 @@ pub(super) fn collect_dependency_facts_with_presentation(
                 let row = table.entry_row(owner.clone());
                 let mut routes =
                     RouteWalkState::new(owner, input.interner, presentation, &mut nested_routes);
-                walk_function_body(&ctx, row, &mut routes, func);
+                walk_function_body(
+                    &ctx,
+                    &mut type_cache,
+                    &mut projector,
+                    row,
+                    &mut routes,
+                    func,
+                );
             }
             HirItemKind::Struct(strukt) => {
+                let mut decl_routes = RouteWalkState::new(
+                    DependencyOwner::Declaration(item.def_id),
+                    input.interner,
+                    presentation,
+                    &mut nested_routes,
+                );
+                record_declaration_item(
+                    &ctx,
+                    &mut type_cache,
+                    &mut projector,
+                    &mut table,
+                    &mut decl_routes,
+                    item,
+                    walk_expr_with_role,
+                );
                 for method in &strukt.methods {
                     let owner = DependencyOwner::Method {
                         owner_type: item.def_id,
@@ -84,12 +114,30 @@ pub(super) fn collect_dependency_facts_with_presentation(
                         presentation,
                         &mut nested_routes,
                     );
-                    walk_function_body(&ctx, row, &mut routes, &method.func);
+                    walk_function_body(
+                        &ctx,
+                        &mut type_cache,
+                        &mut projector,
+                        row,
+                        &mut routes,
+                        &method.func,
+                    );
                 }
             }
             HirItemKind::Constant(konst) => {
+                projector.reset_owner();
                 let owner = DependencyOwner::Constant(item.def_id);
                 let row = table.entry_row(owner.clone());
+                if let Some(ty) = konst.ty {
+                    projector.record_type(
+                        &ctx,
+                        &mut type_cache,
+                        row,
+                        ty,
+                        TypeDemandRole::TypeSignature,
+                        false,
+                    );
+                }
                 let phase = if konst.statica.is_some() {
                     DependencyPhase::CompileTime
                 } else {
@@ -97,7 +145,14 @@ pub(super) fn collect_dependency_facts_with_presentation(
                 };
                 let mut routes =
                     RouteWalkState::new(owner, input.interner, presentation, &mut nested_routes);
-                let mut visitor = DirectBodyVisitor::new(&ctx, row, &mut routes, phase);
+                let mut visitor = DirectBodyVisitor::new(
+                    &ctx,
+                    &mut type_cache,
+                    &mut projector,
+                    row,
+                    &mut routes,
+                    phase,
+                );
                 if let Some(authored) = konst
                     .statica
                     .as_ref()
@@ -111,12 +166,29 @@ pub(super) fn collect_dependency_facts_with_presentation(
             | HirItemKind::Interface(_)
             | HirItemKind::TypeAlias(_)
             | HirItemKind::Schema(_)
-            | HirItemKind::Space(_)
-            | HirItemKind::Import(_) => {}
+            | HirItemKind::Space(_) => {
+                let mut decl_routes = RouteWalkState::new(
+                    DependencyOwner::Declaration(item.def_id),
+                    input.interner,
+                    presentation,
+                    &mut nested_routes,
+                );
+                record_declaration_item(
+                    &ctx,
+                    &mut type_cache,
+                    &mut projector,
+                    &mut table,
+                    &mut decl_routes,
+                    item,
+                    walk_expr_with_role,
+                );
+            }
+            HirItemKind::Import(_) => {}
         }
     }
 
     if let Some(entry) = &input.hir.entry {
+        projector.reset_owner();
         let row = table.entry_row(DependencyOwner::Entry);
         let mut routes = RouteWalkState::new(
             DependencyOwner::Entry,
@@ -124,7 +196,14 @@ pub(super) fn collect_dependency_facts_with_presentation(
             presentation,
             &mut nested_routes,
         );
-        let mut visitor = DirectBodyVisitor::new(&ctx, row, &mut routes, DependencyPhase::Runtime);
+        let mut visitor = DirectBodyVisitor::new(
+            &ctx,
+            &mut type_cache,
+            &mut projector,
+            row,
+            &mut routes,
+            DependencyPhase::Runtime,
+        );
         visitor.visit_block(entry);
     }
 
@@ -132,22 +211,46 @@ pub(super) fn collect_dependency_facts_with_presentation(
     table
 }
 
+fn walk_expr_with_role<'input>(
+    ctx: &DependencyContext<'input>,
+    cache: &mut TypeDependencyCache<'input>,
+    projector: &mut OwnerTypeProjector,
+    row: &mut OwnerDependencyRow,
+    routes: &mut RouteWalkState<'input, '_>,
+    expr: &HirExpression,
+    role_override: Option<TypeDemandRole>,
+) {
+    let mut v =
+        DirectBodyVisitor::new(ctx, cache, projector, row, routes, DependencyPhase::Runtime);
+    v.type_role_override = role_override;
+    v.visit_expr(expr);
+}
+
 fn walk_function_body<'input>(
     ctx: &DependencyContext<'input>,
+    cache: &mut TypeDependencyCache<'input>,
+    projector: &mut OwnerTypeProjector,
     row: &mut OwnerDependencyRow,
     routes: &mut RouteWalkState<'input, '_>,
     func: &HirFunction,
 ) {
-    let mut visitor = DirectBodyVisitor::new(ctx, row, routes, DependencyPhase::Runtime);
+    projector.reset_owner();
+    projector.record_function_signature(ctx, cache, row, func);
+    let mut visitor =
+        DirectBodyVisitor::new(ctx, cache, projector, row, routes, DependencyPhase::Runtime);
     for param in &func.params {
         if let Some(default) = &param.default {
-            visitor.visit_expr(default);
+            visitor.with_role_override(Some(TypeDemandRole::DefaultInit), |v| {
+                v.visit_expr(default);
+            });
         }
     }
     if let Some(cli_args) = &func.cli_args
         && let Some(default) = &cli_args.default
     {
-        visitor.visit_expr(default);
+        visitor.with_role_override(Some(TypeDemandRole::DefaultInit), |v| {
+            v.visit_expr(default);
+        });
     }
     if let Some(body) = &func.body {
         visitor.visit_block(body);
@@ -156,26 +259,59 @@ fn walk_function_body<'input>(
 
 struct DirectBodyVisitor<'ctx, 'input, 'row, 'routes, 'buf> {
     ctx: &'ctx DependencyContext<'input>,
+    type_cache: &'row mut TypeDependencyCache<'input>,
+    projector: &'row mut OwnerTypeProjector,
     row: &'row mut OwnerDependencyRow,
     routes: &'routes mut RouteWalkState<'input, 'buf>,
     phase: DependencyPhase,
+    type_role_override: Option<TypeDemandRole>,
     in_handled_region: bool,
 }
 
 impl<'ctx, 'input, 'row, 'routes, 'buf> DirectBodyVisitor<'ctx, 'input, 'row, 'routes, 'buf> {
     fn new(
         ctx: &'ctx DependencyContext<'input>,
+        type_cache: &'row mut TypeDependencyCache<'input>,
+        projector: &'row mut OwnerTypeProjector,
         row: &'row mut OwnerDependencyRow,
         routes: &'routes mut RouteWalkState<'input, 'buf>,
         phase: DependencyPhase,
     ) -> Self {
         Self {
             ctx,
+            type_cache,
+            projector,
             row,
             routes,
             phase,
+            type_role_override: None,
             in_handled_region: false,
         }
+    }
+
+    fn active_type_role(&self) -> TypeDemandRole {
+        self.type_role_override.unwrap_or(match self.phase {
+            DependencyPhase::CompileTime => TypeDemandRole::CompileTimeType,
+            DependencyPhase::Runtime => TypeDemandRole::RuntimeLayout,
+        })
+    }
+
+    fn record_type(&mut self, ty: TypeId, role: TypeDemandRole) {
+        self.projector.record_type(
+            self.ctx,
+            self.type_cache,
+            self.row,
+            ty,
+            role,
+            self.in_handled_region,
+        );
+    }
+
+    fn with_role_override(&mut self, role: Option<TypeDemandRole>, f: impl FnOnce(&mut Self)) {
+        let prev = self.type_role_override;
+        self.type_role_override = role;
+        f(self);
+        self.type_role_override = prev;
     }
 
     fn record(&mut self, target: DependencyTarget, kind: DependencyEdgeKind) {
@@ -335,7 +471,48 @@ impl<'ctx, 'input, 'row, 'routes, 'buf> DirectBodyVisitor<'ctx, 'input, 'row, 'r
 }
 
 impl HirVisitor for DirectBodyVisitor<'_, '_, '_, '_, '_> {
+    fn visit_param(&mut self, param: &HirParam) {
+        self.record_type(param.ty, TypeDemandRole::TypeSignature);
+        if let Some(default) = &param.default {
+            self.with_role_override(Some(TypeDemandRole::DefaultInit), |v| {
+                v.visit_expr(default);
+            });
+        }
+    }
+
+    fn visit_local(&mut self, local: &HirLocal) {
+        if let Some(ty) = local.ty {
+            self.record_type(ty, self.active_type_role());
+        }
+        walk_local(self, local);
+    }
+
+    fn visit_cape(&mut self, cape: &HirCatch) {
+        if let Some(ty) = cape.binding_ty {
+            self.record_type(ty, self.active_type_role());
+        }
+        walk_cape(self, cape);
+    }
+
     fn visit_expr(&mut self, expr: &HirExpression) {
+        let (role, phase, handled) = (self.active_type_role(), self.phase, self.in_handled_region);
+        let role_override = self.type_role_override;
+        record_expr_types(
+            self.ctx,
+            self.type_cache,
+            self.projector,
+            self.row,
+            self.routes,
+            expr,
+            role,
+            handled,
+            |ctx, cache, proj, row, routes, pred| {
+                let mut v = DirectBodyVisitor::new(ctx, cache, proj, row, routes, phase);
+                v.type_role_override = role_override;
+                v.in_handled_region = handled;
+                v.visit_expr(pred);
+            },
+        );
         match &expr.kind {
             HirExpressionKind::Path(def_id) => self.record_def_ref(*def_id),
             HirExpressionKind::Field(base, member) => {
@@ -394,11 +571,13 @@ impl HirVisitor for DirectBodyVisitor<'_, '_, '_, '_, '_> {
                 }
             }
             HirExpressionKind::Comptime(inner) => {
-                self.with_phase(DependencyPhase::CompileTime, |v| v.visit_expr(inner));
+                self.with_role_override(None, |v| {
+                    v.with_phase(DependencyPhase::CompileTime, |v| v.visit_expr(inner));
+                });
             }
             HirExpressionKind::Handled { body, catch } => {
                 self.with_handled(true, |v| v.visit_block(body));
-                self.visit_block(&catch.body);
+                self.visit_cape(catch);
             }
             HirExpressionKind::Trap(body) => {
                 self.with_handled(true, |v| v.visit_block(body));
@@ -416,7 +595,7 @@ impl HirVisitor for DirectBodyVisitor<'_, '_, '_, '_, '_> {
                 self.visit_expr(cond);
                 if let Some(catch) = then_catch {
                     self.with_handled(true, |v| v.visit_block(then_block));
-                    self.visit_block(&catch.body);
+                    self.visit_cape(catch);
                 } else {
                     self.visit_block(then_block);
                 }
@@ -431,8 +610,6 @@ impl HirVisitor for DirectBodyVisitor<'_, '_, '_, '_, '_> {
                 ..
             } => {
                 if let Some(recovery) = recovery {
-                    // Recovery catches failure of the conversion itself (its route
-                    // function); source runs beforehand under the outer region.
                     if let Some(HirConversionRoute::Function { def_id, .. }) = route {
                         self.with_handled(true, |v| {
                             let resolved = v.ctx.resolve_def_target(*def_id);
@@ -456,7 +633,6 @@ impl HirVisitor for DirectBodyVisitor<'_, '_, '_, '_, '_> {
                 params,
             } => {
                 self.visit_expr(target);
-                // Source evaluation precedes conversion recovery, matching function_facts.
                 self.visit_expr(source);
                 self.record_conversion_assign_route(
                     expr,
@@ -473,9 +649,7 @@ impl HirVisitor for DirectBodyVisitor<'_, '_, '_, '_, '_> {
                 self.row
                     .mark_incomplete(IncompleteEvidenceReason::UnanalyzedNestedCallable);
                 for param in params {
-                    if let Some(default) = &param.default {
-                        self.visit_expr(default);
-                    }
+                    self.visit_param(param);
                 }
                 let prev_owner = self.routes.push_closure();
                 // Closures execute when invoked, not inside the enclosing failure handler.
@@ -505,9 +679,20 @@ impl HirVisitor for DirectBodyVisitor<'_, '_, '_, '_, '_> {
     }
 
     fn visit_pattern(&mut self, pattern: &HirPattern) {
-        if let HirPattern::Variant(def_id, _) = pattern {
-            let resolved = self.ctx.resolve_def_target(*def_id);
-            self.record(resolved.target, DependencyEdgeKind::VariantRef);
+        match pattern {
+            HirPattern::Variant(def_id, _) => {
+                let resolved = self.ctx.resolve_def_target(*def_id);
+                self.record(resolved.target, DependencyEdgeKind::VariantRef);
+            }
+            HirPattern::TypeTest { ty, .. } => {
+                self.record_type(*ty, TypeDemandRole::RuntimeMetadata);
+            }
+            HirPattern::Family {
+                resolved: Some(ty), ..
+            } => {
+                self.record_type(*ty, TypeDemandRole::RuntimeMetadata);
+            }
+            _ => {}
         }
         walk_pattern(self, pattern);
     }

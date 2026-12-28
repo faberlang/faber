@@ -24,6 +24,8 @@ mod imports;
 mod routes;
 mod routes_classify;
 mod table;
+mod type_cache;
+mod type_refs;
 mod types;
 
 #[cfg(test)]
@@ -38,6 +40,12 @@ mod soundness_tests;
 #[cfg(test)]
 #[path = "dependency_facts_test.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "type_refs_soundness_test.rs"]
+mod type_refs_soundness_tests;
+#[cfg(test)]
+#[path = "type_refs_test.rs"]
+mod type_refs_tests;
 
 pub use collector::DependencyAnalysisInput;
 pub use routes::{
@@ -46,6 +54,7 @@ pub use routes::{
     RouteOperandValue, StaticHandlerOp,
 };
 pub use table::{DependencyFactTable, ImportBindingKind, ImportDeclarationFact};
+pub use type_refs::{TypeDemandRole, TypeDependencyFact};
 pub use types::{
     DependencyEdge, DependencyEdgeKind, DependencyEdgeProvenance, DependencyModuleKey,
     DependencyOwner, DependencyPhase, DependencyTarget, EvidenceStatus, IncompleteEvidenceReason,

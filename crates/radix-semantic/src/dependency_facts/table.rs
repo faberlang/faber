@@ -203,7 +203,8 @@ impl DependencyFactTable {
     }
 
     /// Return `true` only when `owner` has a present row, `EvidenceStatus::Complete`,
-    /// and zero recorded direct edges. Missing rows return `false`.
+    /// and zero recorded direct edges, namespace binding uses, routes, or type demands.
+    /// Missing rows return `false`.
     #[must_use]
     pub fn is_verified_empty(&self, owner: &DependencyOwner) -> bool {
         self.rows
@@ -219,7 +220,7 @@ impl DependencyFactTable {
             .is_some_and(OwnerDependencyRow::is_complete)
     }
 
-    /// Return declared imports that no owner references with an `ImportedMemberUse` edge.
+    /// Return declared imports that no owner references via an import-member or type-demand edge.
     ///
     /// Read-only query: does not mutate or prune imports.
     #[must_use]
@@ -239,26 +240,37 @@ impl DependencyFactTable {
                 },
                 |ns_def| row.uses_namespace_binding(ns_def),
             ),
-            ImportBindingKind::Selective => row
-                .edges_of_kind(DependencyEdgeKind::ImportedMemberUse)
-                .any(|(edge, _)| match decl.local_def {
-                    Some(local_def) => edge.target.local_def == Some(local_def),
-                    None => {
-                        decl.portable_key.is_some() && edge.target.portable_key == decl.portable_key
+            ImportBindingKind::Selective => row.iter_edges().any(|(edge, _)| {
+                is_member_or_type_edge(edge.kind)
+                    && match decl.local_def {
+                        Some(local_def) => edge.target.local_def == Some(local_def),
+                        None => {
+                            decl.portable_key.is_some()
+                                && edge.target.portable_key == decl.portable_key
+                        }
                     }
-                }),
+            }),
             ImportBindingKind::Reexport => {
                 let binding_matches = decl
                     .local_def
                     .is_none_or(|ns_def| row.uses_namespace_binding(ns_def));
                 binding_matches
-                    && row
-                        .edges_of_kind(DependencyEdgeKind::ImportedMemberUse)
-                        .any(|(edge, _)| {
-                            edge.target.module == decl.source_module
-                                && edge.target.member_name.as_deref() == Some(&decl.exported_name)
-                        })
+                    && row.iter_edges().any(|(edge, _)| {
+                        is_member_or_type_edge(edge.kind)
+                            && edge.target.module == decl.source_module
+                            && edge.target.member_name.as_deref() == Some(&decl.exported_name)
+                    })
             }
         })
     }
+}
+
+const fn is_member_or_type_edge(kind: DependencyEdgeKind) -> bool {
+    matches!(
+        kind,
+        DependencyEdgeKind::ImportedMemberUse
+            | DependencyEdgeKind::TypeRef
+            | DependencyEdgeKind::TypeLayout
+            | DependencyEdgeKind::TypeMetadata
+    )
 }
