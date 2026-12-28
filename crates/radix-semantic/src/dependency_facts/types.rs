@@ -6,6 +6,7 @@
 //! add rows, edges, or incompleteness reasons without changing table keys.
 
 use super::routes::RouteEvidence;
+use super::type_refs::{TypeDemandRole, TypeDependencyFact};
 use crate::analyzed_application::PackageImportIdentities;
 use crate::file_interface::InterfaceLibraryIdentity;
 use crate::qualified_identity::{QualifiedDeclKind, QualifiedIdentity};
@@ -155,6 +156,8 @@ pub enum DependencyOwner {
         /// Zero-based structural ordinal within `parent`.
         ordinal: u32,
     },
+    /// Type, interface, alias, schema, or space declaration header/fields/defaults.
+    Declaration(DefId),
 }
 
 impl DependencyOwner {
@@ -165,6 +168,7 @@ impl DependencyOwner {
             Self::Constant(_) => 2,
             Self::Entry => 3,
             Self::NestedCallable { .. } => 4,
+            Self::Declaration(_) => 5,
         }
     }
 }
@@ -172,9 +176,9 @@ impl DependencyOwner {
 impl Ord for DependencyOwner {
     fn cmp(&self, other: &Self) -> Ordering {
         match (self, other) {
-            (Self::Function(a), Self::Function(b)) | (Self::Constant(a), Self::Constant(b)) => {
-                a.0.cmp(&b.0)
-            }
+            (Self::Function(a), Self::Function(b))
+            | (Self::Constant(a), Self::Constant(b))
+            | (Self::Declaration(a), Self::Declaration(b)) => a.0.cmp(&b.0),
             (
                 Self::Method {
                     owner_type: a_owner,
@@ -236,6 +240,12 @@ pub enum DependencyEdgeKind {
     StructConstruct,
     /// Registered conversion-route function selected by typecheck.
     ConversionCall,
+    /// Compile-time type signature, alias, bound, or explicit type-argument reference.
+    TypeRef,
+    /// Runtime storage, aggregate layout, or field-default type demand.
+    TypeLayout,
+    /// Runtime type check, tag test, or dynamic type metadata demand.
+    TypeMetadata,
 }
 
 /// Target identity carried by one dependency edge.
@@ -380,6 +390,8 @@ pub struct OwnerDependencyRow {
     pub used_namespace_bindings: BTreeSet<u32>,
     /// Deduplicated direct route evidence with handled-region provenance.
     pub routes: BTreeMap<RouteEvidence, DependencyEdgeProvenance>,
+    /// Deduplicated type-dependency facts preserving role granularity.
+    pub type_demands: BTreeSet<TypeDependencyFact>,
 }
 
 impl OwnerDependencyRow {
@@ -391,6 +403,7 @@ impl OwnerDependencyRow {
             edges: BTreeMap::new(),
             used_namespace_bindings: BTreeSet::new(),
             routes: BTreeMap::new(),
+            type_demands: BTreeSet::new(),
         }
     }
 
@@ -408,6 +421,11 @@ impl OwnerDependencyRow {
             .entry(evidence)
             .or_default()
             .record(in_handled_region);
+    }
+
+    /// Record one type-dependency fact, deduplicating by `(target, role, phase)`.
+    pub fn insert_type_demand(&mut self, fact: TypeDependencyFact) {
+        self.type_demands.insert(fact);
     }
 
     /// Record a use through a specific namespace import binding.
@@ -441,18 +459,32 @@ impl OwnerDependencyRow {
         matches!(self.status, EvidenceStatus::Complete)
     }
 
-    /// Whether this row is verified empty (`Complete` with zero edges, binding uses, or routes).
+    /// Whether this row is verified empty (`Complete` with zero edges, binding uses, routes, or type demands).
     #[must_use]
     pub fn is_verified_empty(&self) -> bool {
         self.is_complete()
             && self.edges.is_empty()
             && self.used_namespace_bindings.is_empty()
             && self.routes.is_empty()
+            && self.type_demands.is_empty()
     }
 
     /// Iterate recorded route evidence in deterministic sorted order.
     pub fn iter_routes(&self) -> impl Iterator<Item = (&RouteEvidence, DependencyEdgeProvenance)> {
         self.routes.iter().map(|(evidence, prov)| (evidence, *prov))
+    }
+
+    /// Iterate recorded type-dependency facts in deterministic sorted order.
+    pub fn iter_type_demands(&self) -> impl Iterator<Item = &TypeDependencyFact> {
+        self.type_demands.iter()
+    }
+
+    /// Iterate only type-dependency facts matching `role`.
+    pub fn type_demands_with_role(
+        &self,
+        role: TypeDemandRole,
+    ) -> impl Iterator<Item = &TypeDependencyFact> {
+        self.type_demands.iter().filter(move |f| f.role == role)
     }
 
     /// Iterate recorded edges in deterministic sorted order.

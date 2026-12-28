@@ -294,8 +294,8 @@ pub use dependency_facts::{
     EvidenceStatus, HostContractFact, HostContractOrigin, ImportBindingKind, ImportDeclarationFact,
     IncompleteEvidenceReason, LocalHandlerDeclaration, LocalHandlerRegistration,
     OwnerDependencyRow, RouteEvidence, RouteEvidenceKind, RouteIdentity, RouteOperandEvidence,
-    RouteOperandRole, RouteOperandValue, StaticHandlerOp, analyze_dependency_facts,
-    analyze_dependency_facts_with_presentation,
+    RouteOperandRole, RouteOperandValue, StaticHandlerOp, TypeDemandRole, TypeDependencyFact,
+    analyze_dependency_facts, analyze_dependency_facts_with_presentation,
 };
 /// Diagnostic taxonomy owned by [`error`]; warnings share the error carrier.
 pub use error::{SemanticError, SemanticErrorKind, WarningKind};
