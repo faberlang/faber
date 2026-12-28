@@ -1,11 +1,13 @@
 //! Route parsing, argument validation, safe `discover` scanning, and command
 //! dispatch bridging `faber_leaf::serve` to `ChannelClient`.
 
-use super::codec::{arg_to_value, unpack_args, value_to_reply};
+use super::codec::{
+    arg_to_value, encode_fallback_payload, transport_call_error, unpack_args, value_to_reply,
+};
 use super::conn::is_unix_socket;
 use super::types::ChannelCmd;
 use super::unix_client::{client, default_peer_name, set_default_peer};
-use crate::error::LeafError;
+use crate::error::{LeafError, LeafErrorKind};
 use crate::value::{Arg, Reply};
 use faber_channel_wire::Value;
 use std::io;
@@ -159,7 +161,7 @@ fn serve_discover(args: &[Arg]) -> Result<Reply, LeafError> {
 fn serve_call(args: &[Arg]) -> Result<Reply, LeafError> {
     const R: &str = "channel:call";
     let peer_name = arg_str(R, args, 0, "peer")?.to_owned();
-    let target_route = arg_str(R, args, 1, "route")?.to_owned();
+    let target_route = arg_str(R, args, 1, "route")?;
     let payload = args.get(2).map_or(Value::Nil, arg_to_value);
     call_peer(R, peer_name, target_route, payload)
 }
@@ -167,22 +169,29 @@ fn serve_call(args: &[Arg]) -> Result<Reply, LeafError> {
 fn call_peer(
     route: &'static str,
     peer_name: String,
-    target_route: String,
+    target_route: &str,
     payload: Value,
 ) -> Result<Reply, LeafError> {
     let ch = client(route)?;
     let (tx, rx) = mpsc::channel();
     ch.send_cmd(ChannelCmd::Call {
         peer_name,
-        route: target_route,
+        route: target_route.to_owned(),
         payload,
         tx,
     })
-    .map_err(|m| LeafError::unavailable(route, m))?;
+    .map_err(|m| {
+        LeafError::with_kind_and_path(LeafErrorKind::Unavailable, route, target_route, m)
+    })?;
     match rx.recv() {
         Ok(Ok(val)) => Ok(value_to_reply(val)),
-        Ok(Err(msg)) => Err(io_err(route, msg)),
-        Err(_) => Err(LeafError::unavailable(route, "channel reactor stopped")),
+        Ok(Err(msg)) => Err(transport_call_error(route, target_route, msg)),
+        Err(_) => Err(LeafError::with_kind_and_path(
+            LeafErrorKind::Unavailable,
+            route,
+            target_route,
+            "channel reactor stopped",
+        )),
     }
 }
 
@@ -372,15 +381,6 @@ pub(super) fn call_default_peer(
         return None;
     }
     let peer_name = default_peer_name()?;
-    let payload = match opener {
-        [] => Value::Nil,
-        [single] => arg_to_value(single),
-        many => Value::List(many.iter().map(arg_to_value).collect()),
-    };
-    Some(call_peer(
-        "channel:call",
-        peer_name,
-        target_route.to_owned(),
-        payload,
-    ))
+    let payload = encode_fallback_payload(opener);
+    Some(call_peer("channel:call", peer_name, target_route, payload))
 }

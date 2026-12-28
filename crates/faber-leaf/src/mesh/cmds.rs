@@ -1,8 +1,8 @@
-//! Local node command handling (`AddLink`, `DropLink`, `CallAsync`, `Reply`,
-//! `ReplyError`, `Routes`, `Stats`, `Stop`) for `NodeState`.
+//! Local node command handling (`AddLink`, `DropLink`, `CallAsync`, `CallSync`,
+//! `Reply`, `ReplyError`, `Routes`, `Stats`, `Stop`) for `NodeState`.
 
 use super::node::NodeState;
-use super::types::{CALL_TTL, NodeCmd, OutboundCall, push_node_event};
+use super::types::{CALL_TTL, NodeCmd, OutboundCall, OutboundReplySink, push_node_event};
 use faber_channel_wire::protocol::{FLAG_END_STREAM, FrameKind, RawFrame, Value, encode_value_vec};
 
 impl NodeState {
@@ -34,7 +34,10 @@ impl NodeState {
                 req_id,
                 route,
                 payload,
-            } => self.cmd_call_async(req_id, route, payload),
+            } => self.cmd_call(OutboundReplySink::Event { req_id }, route, payload),
+            NodeCmd::CallSync { route, payload, tx } => {
+                self.cmd_call(OutboundReplySink::Sync { tx }, route, payload);
+            }
             NodeCmd::Reply { in_id, payload } => self.cmd_reply(in_id, payload),
             NodeCmd::ReplyError { in_id, message } => self.cmd_reply_error(in_id, &message),
             NodeCmd::Routes { tx } => {
@@ -50,6 +53,11 @@ impl NodeState {
                 for cid in cids {
                     self.drop_conn(cid);
                 }
+                let pending_local: Vec<OutboundReplySink> =
+                    self.local_loopback.drain().map(|(_, sink)| sink).collect();
+                for sink in pending_local {
+                    self.deliver_outbound_err(sink, 0, "peer_disconnected");
+                }
                 self.unlink_socket_once();
                 self.stopping = true;
                 tx.send(()).ok();
@@ -57,14 +65,54 @@ impl NodeState {
         }
     }
 
-    fn cmd_call_async(&mut self, req_id: i64, route: String, payload: Value) {
+    pub(super) fn deliver_outbound_ok(&self, sink: OutboundReplySink, hops: u8, data: Value) {
+        match sink {
+            OutboundReplySink::Event { req_id } => {
+                push_node_event(
+                    &self.events,
+                    Value::Map(vec![
+                        ("kind".to_owned(), Value::Str("reply".to_owned())),
+                        ("req_id".to_owned(), Value::Int(req_id)),
+                        ("ok".to_owned(), Value::Bool(true)),
+                        ("hops".to_owned(), Value::Int(i64::from(hops))),
+                        ("data".to_owned(), data),
+                    ]),
+                );
+            }
+            OutboundReplySink::Sync { tx } => {
+                drop(tx.send(Ok(data)));
+            }
+        }
+    }
+
+    pub(super) fn deliver_outbound_err(&self, sink: OutboundReplySink, hops: u8, msg: &str) {
+        match sink {
+            OutboundReplySink::Event { req_id } => {
+                push_node_event(
+                    &self.events,
+                    Value::Map(vec![
+                        ("kind".to_owned(), Value::Str("reply".to_owned())),
+                        ("req_id".to_owned(), Value::Int(req_id)),
+                        ("ok".to_owned(), Value::Bool(false)),
+                        ("hops".to_owned(), Value::Int(i64::from(hops))),
+                        ("error".to_owned(), Value::Str(msg.to_owned())),
+                    ]),
+                );
+            }
+            OutboundReplySink::Sync { tx } => {
+                drop(tx.send(Err(msg.to_owned())));
+            }
+        }
+    }
+
+    fn cmd_call(&mut self, sink: OutboundReplySink, route: String, payload: Value) {
         if !self.best_routes.contains_key(&route) && self.ls_dirty {
             self.flush_ls_updates(true);
         } else {
             self.flush_ls_updates(false);
         }
         let Some(best) = self.best_routes.get(&route).cloned() else {
-            self.push_reply_error(req_id, "no_route");
+            self.deliver_outbound_err(sink, 0, "no_route");
             return;
         };
         match best.next_hop {
@@ -72,7 +120,7 @@ impl NodeState {
                 let in_id = self.next_in_id;
                 self.next_in_id = self.next_in_id.saturating_add(1);
                 self.stats.local_served = self.stats.local_served.saturating_add(1);
-                self.local_loopback.insert(in_id, req_id);
+                self.local_loopback.insert(in_id, sink);
                 push_node_event(
                     &self.events,
                     Value::Map(vec![
@@ -86,7 +134,7 @@ impl NodeState {
             }
             Some(next_peer) => {
                 let Some(&cid) = self.peer_to_conn.get(&next_peer) else {
-                    self.push_reply_error(req_id, "no_route");
+                    self.deliver_outbound_err(sink, 0, "no_route");
                     return;
                 };
                 let Some(conv_id) = self
@@ -94,13 +142,13 @@ impl NodeState {
                     .get_mut(&cid)
                     .map(|c| c.alloc_conv(self.my_id, next_peer))
                 else {
-                    self.push_reply_error(req_id, "no_route");
+                    self.deliver_outbound_err(sink, 0, "no_route");
                     return;
                 };
                 self.outbound_calls.insert(
                     (cid, conv_id),
                     OutboundCall {
-                        req_id,
+                        sink,
                         item: None,
                         hops: 0,
                     },
@@ -124,31 +172,9 @@ impl NodeState {
         }
     }
 
-    fn push_reply_error(&self, req_id: i64, msg: &str) {
-        push_node_event(
-            &self.events,
-            Value::Map(vec![
-                ("kind".to_owned(), Value::Str("reply".to_owned())),
-                ("req_id".to_owned(), Value::Int(req_id)),
-                ("ok".to_owned(), Value::Bool(false)),
-                ("hops".to_owned(), Value::Int(0)),
-                ("error".to_owned(), Value::Str(msg.to_owned())),
-            ]),
-        );
-    }
-
     fn cmd_reply(&mut self, in_id: i64, payload: Value) {
-        if let Some(req_id) = self.local_loopback.remove(&in_id) {
-            push_node_event(
-                &self.events,
-                Value::Map(vec![
-                    ("kind".to_owned(), Value::Str("reply".to_owned())),
-                    ("req_id".to_owned(), Value::Int(req_id)),
-                    ("ok".to_owned(), Value::Bool(true)),
-                    ("hops".to_owned(), Value::Int(0)),
-                    ("data".to_owned(), payload),
-                ]),
-            );
+        if let Some(sink) = self.local_loopback.remove(&in_id) {
+            self.deliver_outbound_ok(sink, 0, payload);
             return;
         }
         if let Some(req) = self.inbound_reqs.remove(&in_id) {
@@ -171,8 +197,8 @@ impl NodeState {
     }
 
     fn cmd_reply_error(&mut self, in_id: i64, message: &str) {
-        if let Some(req_id) = self.local_loopback.remove(&in_id) {
-            self.push_reply_error(req_id, message);
+        if let Some(sink) = self.local_loopback.remove(&in_id) {
+            self.deliver_outbound_err(sink, 0, message);
             return;
         }
         if let Some(req) = self.inbound_reqs.remove(&in_id) {

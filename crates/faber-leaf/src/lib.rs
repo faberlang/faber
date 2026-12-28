@@ -171,19 +171,24 @@ pub fn serve(route: &str, args: &[Arg]) -> Option<Result<Reply, LeafError>> {
 }
 
 /// Whether an unmatched scoped route (`@owner/pkg:...`) currently has an active external
-/// transport fallback (such as a registered `faber:channel` default peer).
+/// transport fallback (either a registered `faber:channel` default peer or an active
+/// `faber:mesh` fallback node).
 #[must_use]
 pub fn has_external_fallback(route: &str) -> bool {
-    route.starts_with('@') && channel::has_default_peer()
+    route.starts_with('@') && (channel::has_default_peer() || mesh::has_fallback_node())
 }
 
 /// Forward an unmatched scoped route (`@owner/pkg:...`) over an active external transport
 /// fallback, returning `None` when no fallback transport is registered.
+///
+/// Precedence: an explicit `faber:channel` default peer is checked first; when none is
+/// registered, the active `faber:mesh` node (explicitly pinned via `mesh:set_default_node`,
+/// or the sole running mesh node) forwards the call synchronously across the mesh.
 pub fn serve_external_fallback(route: &str, args: &[Arg]) -> Option<Result<Reply, LeafError>> {
     if !route.starts_with('@') {
         return None;
     }
-    channel::call_default_peer(route, args)
+    channel::call_default_peer(route, args).or_else(|| mesh::call_external_route(route, args))
 }
 
 #[cfg(test)]

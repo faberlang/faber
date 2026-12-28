@@ -1,11 +1,17 @@
 //! Admin control-plane RPC handlers served over a mesh node's multiplexed UDS socket.
 
+use super::admin::{AdminCmd, admin_client};
 use super::node::NodeState;
 use super::types::{BestRoute, MAX_DIGEST_NODE_COUNT, WirePacket, push_node_event};
+use crate::channel::codec::{arg_to_value, transport_call_error, value_to_reply};
+use crate::error::{LeafError, LeafErrorKind};
+use crate::value::{Arg, Reply};
 use faber_channel_wire::protocol::{
     FLAG_END_STREAM, FrameKind, RawFrame, Value, decode_value, encode_value_vec,
 };
 use faber_channel_wire::sys::current_rss_bytes;
+use std::sync::mpsc;
+use std::time::Duration;
 
 fn parse_u16_csv(csv: &str) -> Vec<u16> {
     csv.split(',')
@@ -210,4 +216,157 @@ impl NodeState {
             }
         }
     }
+}
+
+fn admin_arg_str<'a>(
+    route: &'static str,
+    args: &'a [Arg],
+    idx: usize,
+    name: &str,
+) -> Result<&'a str, LeafError> {
+    match args.get(idx) {
+        Some(Arg::Str(s)) => Ok(s.as_str()),
+        Some(_) => Err(LeafError::invalid_argument(
+            route,
+            format!("{name} must be string"),
+        )),
+        None => Err(LeafError::invalid_argument(
+            route,
+            format!("missing {name}"),
+        )),
+    }
+}
+
+pub(super) fn serve_admin_connect(args: &[Arg]) -> Result<Reply, LeafError> {
+    const R: &str = "mesh:admin_connect";
+    let name = admin_arg_str(R, args, 0, "name")?.to_owned();
+    let sock_path = admin_arg_str(R, args, 1, "sock_path")?.to_owned();
+    let admin = admin_client().map_err(|m| LeafError::unavailable(R, m))?;
+    let (tx, rx) = mpsc::channel();
+    admin
+        .send_cmd(AdminCmd::Connect {
+            name,
+            sock_path: sock_path.clone(),
+            tx,
+        })
+        .map_err(|m| LeafError::unavailable(R, m))?;
+    match rx.recv() {
+        Ok(Ok(ok)) => Ok(Reply::Bool(ok)),
+        Ok(Err(err)) => Err(LeafError::from_io(R, &sock_path, &err)),
+        Err(_) => Err(LeafError::unavailable(R, "mesh admin reactor stopped")),
+    }
+}
+
+pub(super) fn serve_admin_disconnect(args: &[Arg]) -> Result<Reply, LeafError> {
+    const R: &str = "mesh:admin_disconnect";
+    let name = admin_arg_str(R, args, 0, "name")?.to_owned();
+    let admin = admin_client().map_err(|m| LeafError::unavailable(R, m))?;
+    let (tx, rx) = mpsc::channel();
+    admin
+        .send_cmd(AdminCmd::Disconnect { name, tx })
+        .map_err(|m| LeafError::unavailable(R, m))?;
+    Ok(Reply::Bool(rx.recv().unwrap_or(false)))
+}
+
+pub(super) fn serve_admin_call(args: &[Arg]) -> Result<Reply, LeafError> {
+    const R: &str = "mesh:admin_call";
+    let peer_name = admin_arg_str(R, args, 0, "peer")?.to_owned();
+    let target_route = admin_arg_str(R, args, 1, "route")?.to_owned();
+    let payload = args.get(2).map_or(Value::Nil, arg_to_value);
+    let admin = admin_client().map_err(|m| LeafError::unavailable(R, m))?;
+    let (tx, rx) = mpsc::channel();
+    admin
+        .send_cmd(AdminCmd::Call {
+            peer_name,
+            route: target_route.clone(),
+            payload,
+            tx,
+        })
+        .map_err(|m| {
+            LeafError::with_kind_and_path(LeafErrorKind::Unavailable, R, &target_route, m)
+        })?;
+    match rx.recv() {
+        Ok(Ok(val)) => Ok(value_to_reply(val)),
+        Ok(Err(msg)) => Err(transport_call_error(R, &target_route, msg)),
+        Err(_) => Err(LeafError::with_kind_and_path(
+            LeafErrorKind::Unavailable,
+            R,
+            &target_route,
+            "mesh admin reactor stopped",
+        )),
+    }
+}
+
+pub(super) fn serve_admin_call_many(opener: &[Arg]) -> Result<Reply, LeafError> {
+    const R: &str = "mesh:admin_call_many";
+    let admin = admin_client().map_err(|m| LeafError::unavailable(R, m))?;
+    let items: &[Arg] = match opener {
+        [Arg::List(inner)]
+            if inner
+                .first()
+                .is_some_and(|first| matches!(first, Arg::List(_) | Arg::Map(_))) =>
+        {
+            inner.as_slice()
+        }
+        other => other,
+    };
+    let mut receivers = Vec::with_capacity(items.len());
+    for raw_item in items {
+        let item = arg_to_value(raw_item);
+        let (peer_name, target_route, payload) = if let Some(tuple) = item.as_list() {
+            (
+                tuple
+                    .first()
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_owned(),
+                tuple
+                    .get(1)
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_owned(),
+                tuple.get(2).cloned().unwrap_or(Value::Nil),
+            )
+        } else if item.as_map().is_some() {
+            (
+                item.get_str("peer").unwrap_or("").to_owned(),
+                item.get_str("route").unwrap_or("").to_owned(),
+                item.get("payload").cloned().unwrap_or(Value::Nil),
+            )
+        } else {
+            continue;
+        };
+        let (tx, rx) = mpsc::channel();
+        admin
+            .send_cmd(AdminCmd::Call {
+                peer_name: peer_name.clone(),
+                route: target_route,
+                payload,
+                tx,
+            })
+            .map_err(|m| LeafError::unavailable(R, m))?;
+        receivers.push((peer_name, rx));
+    }
+    let mut results = Vec::with_capacity(receivers.len());
+    for (peer_name, rx) in receivers {
+        let row = match rx.recv_timeout(Duration::from_secs(30)) {
+            Ok(Ok(val)) => Reply::Map(vec![
+                ("peer".to_owned(), Reply::Str(peer_name)),
+                ("ok".to_owned(), Reply::Bool(true)),
+                ("data".to_owned(), value_to_reply(val)),
+            ]),
+            Ok(Err(err)) => Reply::Map(vec![
+                ("peer".to_owned(), Reply::Str(peer_name)),
+                ("ok".to_owned(), Reply::Bool(false)),
+                ("error".to_owned(), Reply::Str(err)),
+            ]),
+            Err(_) => Reply::Map(vec![
+                ("peer".to_owned(), Reply::Str(peer_name)),
+                ("ok".to_owned(), Reply::Bool(false)),
+                ("error".to_owned(), Reply::Str("timeout".to_owned())),
+            ]),
+        };
+        results.push(row);
+    }
+    Ok(Reply::List(results))
 }
