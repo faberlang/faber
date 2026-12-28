@@ -90,6 +90,7 @@ pub mod rt_v1_wide;
 // private module as dead code.
 pub mod sermo;
 pub mod sermo_static;
+pub mod services;
 
 pub use rt_v1::*;
 pub use symbols::runtime_symbols;
@@ -384,20 +385,17 @@ pub unsafe fn with_run_arena_with_script_path<R>(
     let _ = CONTEXT.set(Context {
         arguments: arguments.clone(),
     });
-    // One program, one run, one root arena: fresh conversations, fresh
-    // producers, fresh leaf execution state (a prior in-process run's entropy
-    // seed, argv, stream handles and parked producer threads never cross), a
-    // fresh arena installed for the incipit,
-    // and everything released when it hands back the status. A trap path
-    // exits the process, whose kernel reclaims the chunks — the same law the
-    // linked C route runs under. `processus:argumenta` reads the installed
-    // argv, the same crossing the runner's `install_argv` makes.
+    // One program, one run, one root arena: install the full reference service
+    // binding before any reset so conversations, producers, selected leaves,
+    // and process context share one explicit lifecycle boundary.
+    // Downstream #1889 replaces `services::full_binding()` on restricted AOT
+    // entry paths so unselected leaf families are neither linked nor reset.
+    let service_guard = services::ServiceRunGuard::enter(services::full_binding());
     sermo::reset_conversations();
     producer::reset_producers();
-    faber_leaf::reset_execution_state();
+    service_guard.reset_services();
     clear_cli_usage();
-    faber_leaf::process::install_argv(arguments);
-    faber_leaf::process::install_script_path(script_path);
+    service_guard.install_process_context(arguments, script_path);
     let arena = Arena::new();
     let arena_pointer = std::ptr::from_ref(&arena).cast::<std::ffi::c_void>();
     let result = body(arena_pointer);
@@ -406,10 +404,11 @@ pub unsafe fn with_run_arena_with_script_path<R>(
     // close stateful leaves at this same run boundary.
     sermo::reset_conversations();
     producer::reset_producers();
-    faber_leaf::reset_execution_state();
+    service_guard.reset_services();
     clear_cli_usage();
     drop(arena);
     flush();
+    drop(service_guard);
     result
 }
 
