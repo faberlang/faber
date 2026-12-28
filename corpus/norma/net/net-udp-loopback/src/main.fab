@@ -1,0 +1,135 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+import from "norma:fault"
+
+import from "norma:net"
+
+import from "norma:net/endpoint"
+
+import from "norma:net/udp"
+
+# net-udp-loopback: unconnected and connected UDP datagrams over loopback.
+#
+# Routes: caelum:udp_bind (net.bind_udp / udp.bind), caelum:portus (port),
+# caelum:locus (local), caelum:remotus (remote), caelum:udp_send_to (send_to),
+# caelum:udp_recv_from (recv_from), caelum:udp_connect (connect),
+# caelum:udp_send (send), caelum:udp_recv (recv), caelum:udp_set_timeout
+# (set_timeout), caelum:udp_set_broadcast (set_broadcast), and caelum:claude
+# (close).
+fn check_addr_in_use(signed port) → void {
+    mut bool occupied ← false
+
+    do {
+        udp.bind(port, "127.0.0.1")
+        assert false panic "duplicate UDP bind succeeded"
+    }
+    catch err {
+        match err {
+            case fault.AddrInUse let ? then occupied ← true
+            default then assert false panic "duplicate UDP bind fault was not AddrInUse"
+        }
+    }
+
+    assert occupied
+}
+
+fn check_recv_timeout(udp.Socket sock) → void ⇥ fault.IoFault {
+    sock.set_timeout(25)
+    mut bool timed_out ← false
+
+    do {
+        sock.recv_from(64)
+        assert false panic "idle UDP recv_from succeeded"
+    }
+    catch err {
+        match err {
+            case fault.TimedOut let ? then timed_out ← true
+            default then assert false panic "idle UDP recv_from fault was not TimedOut"
+        }
+    }
+
+    assert timed_out
+    sock.set_timeout(0)
+}
+
+fn check_unconnected_exchange(udp.Socket a, udp.Socket b) → void ⇥ fault.IoFault {
+    let signed a_port ← a.port()
+    let signed b_port ← b.port()
+    assert a_port ≻ 0
+    assert b_port ≻ 0
+
+    let endpoint.Endpoint a_local ← a.local()
+    assert a_local.host ≡ "127.0.0.1"
+    assert a_local.port ≡ a_port
+    assert a.remote() ⊨ none
+
+    let list<b8> ping ← |70 69 6e 67|
+    let signed sent ← a.send_to("127.0.0.1", b_port, ping)
+    assert sent ≡ 4
+
+    let udp.Datagram got ← b.recv_from(64)
+    assert got.data ≡ ping
+    assert got.peer.host ≡ "127.0.0.1"
+    assert got.peer.port ≡ a_port
+
+    # Zero-byte datagrams preserve empty payloads and peer identity.
+    let signed zero_sent ← b.send_to("127.0.0.1", a_port, ||)
+    assert zero_sent ≡ 0
+    let udp.Datagram empty_dgram ← a.recv_from(64)
+    assert empty_dgram.data.length() ≡ 0
+    assert empty_dgram.peer.port ≡ b_port
+}
+
+fn check_connected_exchange(udp.Socket a, udp.Socket b) → void ⇥ fault.IoFault {
+    let signed a_port ← a.port()
+    let signed b_port ← b.port()
+    a.connect("127.0.0.1", b_port)
+    b.connect("127.0.0.1", a_port)
+
+    let endpoint.Endpoint ∪ none a_remote ← a.remote()
+    assert a_remote ⊭ none
+
+    if a_remote ⊭ none {
+        assert a_remote.host ≡ "127.0.0.1"
+        assert a_remote.port ≡ b_port
+    }
+
+    let list<b8> msg ← |70 6f 6e 67|
+    assert a.send(msg) ≡ 4
+    assert b.recv(64) ≡ msg
+
+    assert b.send(||) ≡ 0
+    let list<b8> empty_reply ← a.recv(64)
+    assert empty_reply.length() ≡ 0
+}
+
+main {
+    let udp.Socket any_sock ← udp.bind(0)
+    assert any_sock.port() ≻ 0
+    any_sock.close()
+
+    let udp.Socket a ← net.bind_udp(0, "127.0.0.1")
+    let udp.Socket b ← udp.bind(0, "127.0.0.1")
+
+    check_addr_in_use(a.port())
+    a.set_broadcast(true)
+    a.set_broadcast(false)
+
+    check_unconnected_exchange(a, b)
+    check_recv_timeout(a)
+    check_connected_exchange(a, b)
+
+    a.close()
+    b.close()
+    console.out ⇇ "§\n"("net-udp-loopback-ok")
+}
+
++++ text stdout
+net-udp-loopback-ok
