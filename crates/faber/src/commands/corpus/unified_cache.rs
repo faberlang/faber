@@ -487,16 +487,20 @@ pub(super) fn load_or_analyze_case(
                             |d| d.message.clone(),
                         );
                         let reason = CacheMissReason::CorruptEntry { detail };
-                        return fresh_fallback(
-                            &analysis_cfg,
-                            canonical_entry,
-                            seams,
-                            reason,
-                            Some((&entry_dir, &meta_path, &blobs)),
-                            profile,
-                            &target_profile_digest,
-                            &diag_policy_digest,
-                            &policy_digest,
+                        return add_prior_counts(
+                            fresh_fallback(
+                                &analysis_cfg,
+                                canonical_entry,
+                                seams,
+                                reason,
+                                Some((&entry_dir, &meta_path, &blobs)),
+                                profile,
+                                &target_profile_digest,
+                                &diag_policy_digest,
+                                &policy_digest,
+                            ),
+                            inc_counts.modules_analyzed,
+                            inc_counts.library_interfaces_analyzed,
                         );
                     }
                 };
@@ -549,16 +553,20 @@ pub(super) fn load_or_analyze_case(
                             module_ids: changed_ids,
                             detail,
                         };
-                        fresh_fallback(
-                            &analysis_cfg,
-                            canonical_entry,
-                            seams,
-                            reason,
-                            Some((&entry_dir, &meta_path, &blobs)),
-                            profile,
-                            &target_profile_digest,
-                            &diag_policy_digest,
-                            &policy_digest,
+                        add_prior_counts(
+                            fresh_fallback(
+                                &analysis_cfg,
+                                canonical_entry,
+                                seams,
+                                reason,
+                                Some((&entry_dir, &meta_path, &blobs)),
+                                profile,
+                                &target_profile_digest,
+                                &diag_policy_digest,
+                                &policy_digest,
+                            ),
+                            inc_counts.modules_analyzed,
+                            inc_counts.library_interfaces_analyzed,
                         )
                     }
                 }
@@ -568,17 +576,40 @@ pub(super) fn load_or_analyze_case(
             let changed_ids = changed_sources_from_baseline(&record);
             let mapped = map_skip_miss_reason(reason, &changed_ids);
             let can_persist = !matches!(mapped, CacheMissReason::WarningBearingBuild { .. });
-            fresh_fallback(
-                &analysis_cfg,
-                canonical_entry,
-                seams,
-                mapped,
-                can_persist.then_some((&entry_dir, &meta_path, &blobs)),
-                profile,
-                &target_profile_digest,
-                &diag_policy_digest,
-                &policy_digest,
+            add_prior_counts(
+                fresh_fallback(
+                    &analysis_cfg,
+                    canonical_entry,
+                    seams,
+                    mapped,
+                    can_persist.then_some((&entry_dir, &meta_path, &blobs)),
+                    profile,
+                    &target_profile_digest,
+                    &diag_policy_digest,
+                    &policy_digest,
+                ),
+                inc_counts.modules_analyzed,
+                inc_counts.library_interfaces_analyzed,
             )
+        }
+    }
+}
+
+fn add_prior_counts(
+    result: Result<CachedAnalysisOutcome, (Vec<Diagnostic>, CacheTelemetry)>,
+    prior_modules: u64,
+    prior_library_interfaces: u64,
+) -> Result<CachedAnalysisOutcome, (Vec<Diagnostic>, CacheTelemetry)> {
+    match result {
+        Ok(mut outcome) => {
+            outcome.frontend_analyses += prior_modules;
+            outcome.library_interfaces_analyzed += prior_library_interfaces;
+            outcome.telemetry.reanalyzed_modules += prior_modules;
+            Ok(outcome)
+        }
+        Err((diags, mut telemetry)) => {
+            telemetry.reanalyzed_modules += prior_modules;
+            Err((diags, telemetry))
         }
     }
 }

@@ -529,7 +529,8 @@ fn one_leaf_impl_edit_reanalyzes_only_leaf_and_propagates_new_body() {
         s_cache.miss_reason,
         Some(CacheMissReason::ChangedModule { .. })
     ));
-    assert_eq!(sig.cases[0].frontend_analyses, 2);
+    assert_eq!(sig.cases[0].frontend_analyses, 4);
+    assert_eq!(s_cache.reanalyzed_modules, 4);
 }
 
 #[test]
@@ -595,7 +596,8 @@ fn diagnostic_policy_and_warning_only_passes_miss_explicitly() {
         wn_cache.miss_reason,
         Some(CacheMissReason::ChangedModule { .. } | CacheMissReason::WarningBearingBuild { .. })
     ));
-    assert_eq!(warn.cases[0].frontend_analyses, 2);
+    assert_eq!(warn.cases[0].frontend_analyses, 4);
+    assert_eq!(wn_cache.reanalyzed_modules, 4);
     assert!(wn_cache.baseline_digest.is_none());
 }
 
