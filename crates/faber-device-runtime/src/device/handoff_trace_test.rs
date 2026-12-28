@@ -1240,3 +1240,200 @@ fn later_launch_fault_preserves_lowest_launch_lowest_lane_and_never_retries() {
         }
     ));
 }
+
+#[cfg(all(feature = "device", feature = "mir-clif"))]
+#[test]
+fn prepared_cpu_session_installs_semantics_and_traces_kir_launches() {
+    use crate::device::CpuLaneEngine;
+    use crate::prepared_cpu::prepare_cpu_device_image;
+    use crate::session::open_device_session;
+    use crate::system_registry::CpuDeviceShape;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let entry = dir.path().join("kv_prepared_cpu.fab");
+    std::fs::write(
+        &entry,
+        r#"+++ toml
+locale = "en"
++++ faber
+@ public
+kernel sink_append(tensor<i32, [4]> src, mut tensor<i32, [4]> sink) → void {
+    for from src at [i] thread lane { sink[[i]] ← src[[i]] }
+}
+@ public
+kernel ordinary_append(tensor<i32, [4]> sink, mut tensor<i32, [4]> kv) → void {
+    for from sink at [i] thread lane { kv[[i]] ← sink[[i]] + 1 }
+}
+@ public
+kernel block_flush(tensor<i32, [4]> kv, mut tensor<i32, [4]> out) → void {
+    for from kv at [i] thread lane { out[[i]] ← kv[[i]] }
+}
+fn kv_step(tensor<i32, [4]> src, mut tensor<i32, [4]> sink, mut tensor<i32, [4]> kv, mut tensor<i32, [4]> out) → void {
+    sink_append(src, mut sink)
+    ordinary_append(sink, mut kv)
+    block_flush(kv, mut out)
+}
+main {
+    let tensor<i32, [4]> src ← ti32[4] {}
+    mut tensor<i32, [4]> sink ← ti32[4] {}
+    mut tensor<i32, [4]> kv ← ti32[4] {}
+    mut tensor<i32, [4]> out ← ti32[4] {}
+    kv_step(src, mut sink, mut kv, mut out)
+}
+"#,
+    )
+    .expect("write fixture");
+
+    let config = radix::module::driver::Config::default()
+        .with_target(radix::module::codegen::Target::MirClif);
+    crate::test_support::with_check_lowered_package_mir(&config, &entry, |lowered| {
+        let find_fn = |name: &str| {
+            lowered
+                .validated
+                .program()
+                .functions
+                .iter()
+                .find(|function| {
+                    function
+                        .name
+                        .is_some_and(|symbol| lowered.interner.resolve(symbol) == name)
+                })
+                .unwrap_or_else(|| panic!("missing function `{name}`"))
+                .id
+        };
+        let sink_fn = find_fn("sink_append");
+        let ordinary_fn = find_fn("ordinary_append");
+        let flush_fn = find_fn("block_flush");
+        let kv_step = find_fn("kv_step");
+        let main_fn = lowered
+            .validated
+            .program()
+            .functions
+            .iter()
+            .find(|function| function.name.is_none())
+            .expect("main function")
+            .id;
+
+        let prepared = prepare_cpu_device_image(
+            &entry,
+            lowered,
+            &lowered.validated,
+            NonZeroU32::new(1),
+            false,
+            false,
+            &[main_fn],
+        )
+        .expect("prepared CPU image builds");
+
+        let mut registry = DeviceRegistry::new();
+        registry.register(Box::new(CpuRuntime::new(
+            CpuLaneEngine::shared(),
+            NonZeroUsize::new(1).expect("one worker"),
+        )));
+        let admitted = open_device_session(
+            &entry,
+            radix::program::mir::DeviceSelection::Cpu,
+            &mut registry,
+            CpuDeviceShape {
+                workers: NonZeroU32::new(1),
+                partitions: NonZeroU32::MIN,
+            },
+        )
+        .expect("CPU session opens");
+
+        let dispatcher = prepared
+            .build_dispatcher(admitted, &lowered.validated)
+            .expect("dispatcher builds from prepared CPU image");
+        {
+            let guard = dispatcher.borrow();
+            let semantics = guard
+                .device_semantics()
+                .expect("prepared CPU session installs DeviceSemantics");
+            assert!(!semantics.values.is_empty());
+            assert!(!semantics.bindings.is_empty());
+            assert!(!semantics.generations.is_empty());
+            assert!(
+                !guard.prepared_regions().is_empty(),
+                "prepared CPU session installs prepared_regions"
+            );
+            assert!(
+                guard.caller_regions().contains_key(&kv_step),
+                "prepared CPU session installs caller_regions for kv_step"
+            );
+        }
+
+        dispatcher.borrow_mut().enable_handoff_trace();
+
+        let i32_tensor = |values: Vec<i64>| {
+            let len = i64::try_from(values.len()).expect("len fits i64");
+            Value::Tensor(Rc::new(RefCell::new(
+                TensorValue::try_contiguous(
+                    values.into_iter().map(Value::Int).collect(),
+                    vec![len],
+                )
+                .expect("contiguous i32 tensor"),
+            )))
+        };
+        let src = i32_tensor(vec![10, 20, 30, 40]);
+        let sink = i32_tensor(vec![0; 4]);
+        let kv = i32_tensor(vec![0; 4]);
+        let out = i32_tensor(vec![0; 4]);
+
+        let hook: ResidencyHook = dispatcher.clone();
+        hook.borrow_mut()
+            .dispatch(sink_fn, &mut [src, sink.clone()], Span::default())
+            .expect("sink_append KIR dispatch");
+        hook.borrow_mut()
+            .dispatch(ordinary_fn, &mut [sink, kv.clone()], Span::default())
+            .expect("ordinary_append KIR dispatch");
+        hook.borrow_mut()
+            .dispatch(flush_fn, &mut [kv, out.clone()], Span::default())
+            .expect("block_flush KIR dispatch");
+
+        let out_token = {
+            let Value::Tensor(tensor) = &out else {
+                panic!("out tensor");
+            };
+            tensor.borrow().device_residency().expect("resident").0
+        };
+        hook.borrow_mut()
+            .make_host_current(out_token, ElementRange { start: 0, end: 4 })
+            .expect("host readback");
+        dispatcher.borrow_mut().flush().expect("flush");
+
+        let Value::Tensor(tensor) = &out else {
+            panic!("out tensor");
+        };
+        let actual: Vec<i64> = (0..4)
+            .map(|idx| match tensor.borrow().data.get(idx) {
+                Some(Value::Int(value)) => value,
+                other => panic!("expected int, got {other:?}"),
+            })
+            .collect();
+        assert_eq!(actual, vec![11, 21, 31, 41]);
+
+        let guard = dispatcher.borrow();
+        let trace = guard.handoff_trace().expect("handoff trace enabled");
+        assert_eq!(
+            trace.launches.len(),
+            3,
+            "KIR launches: {:#?}",
+            trace.launches
+        );
+        assert_eq!(trace.launches[0].function, sink_fn);
+        assert_eq!(trace.launches[1].function, ordinary_fn);
+        assert_eq!(trace.launches[2].function, flush_fn);
+        for launch in &trace.launches {
+            assert_eq!(
+                launch.buffers.len(),
+                2,
+                "KIR trace must record both bound storage buffers: {launch:#?}"
+            );
+            assert!(launch.buffers.iter().all(|buf| buf.span_bytes == 16));
+        }
+        assert_eq!(trace.observations.len(), 1);
+        assert_eq!(trace.observations[0].after_launch_seq, 3);
+        assert_eq!(trace.observations[0].span_bytes, 16);
+    })
+    .expect("fixture lowers");
+}

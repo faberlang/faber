@@ -888,11 +888,8 @@ pub struct SessionKernelDispatcher {
     /// The placement of every program buffer, from which a buffer is laid out
     /// at first upload. `None` lays every buffer out as a replica.
     placement: Option<span_plan::PlacementPlan>,
-    /// Validated compiler semantic sidecar installed from `DeviceImage`.
-    pub(in crate::device) semantics: Option<radix_kir_lower::device_semantics::DeviceSemantics>,
-    /// Caller-scoped prepared regions installed from `DeviceImage`.
-    pub(in crate::device) caller_regions:
-        BTreeMap<MirFunctionId, Vec<radix_kir_lower::device_program::PreparedRegion>>,
+    /// Validated compiler semantic sidecar and prepared regions installed from `DeviceImage`.
+    pub(in crate::device) semantics_state: super::handoff_trace::InstalledDeviceSemantics,
     /// Optional runtime handoff trace for launch/byte/generation/observation/fault auditing.
     pub(in crate::device) handoff_trace: Option<super::handoff_trace::HandoffTrace>,
     /// Buffers moved to a new handle by a relayout: old token to new token. A
@@ -3145,7 +3142,7 @@ impl SessionKernelDispatcher {
             self.remember_launch(id);
             self.trace_unit_launch(
                 function,
-                entry.as_ref(),
+                entry,
                 id,
                 &unit.resources,
                 &bound,

@@ -535,6 +535,17 @@ pub fn verify_handoff_against_prepared_regions(
     })
 }
 
+/// Validated compiler semantic sidecar and derived prepared regions installed onto
+/// [`SessionKernelDispatcher`](super::session_dispatch::SessionKernelDispatcher)
+/// from [`DeviceImage`](super::image::DeviceImage).
+#[derive(Debug, Default)]
+pub(in crate::device) struct InstalledDeviceSemantics {
+    pub semantics: Option<radix_kir_lower::device_semantics::DeviceSemantics>,
+    pub prepared_regions: Vec<radix_kir_lower::device_program::PreparedRegion>,
+    pub caller_regions:
+        BTreeMap<MirFunctionId, Vec<radix_kir_lower::device_program::PreparedRegion>>,
+}
+
 impl super::session_dispatch::SessionKernelDispatcher {
     /// Install validated [`DeviceSemantics`] and caller-scoped [`PreparedRegion`]s retained
     /// from [`DeviceImage`] construction.
@@ -546,14 +557,36 @@ impl super::session_dispatch::SessionKernelDispatcher {
             Vec<radix_kir_lower::device_program::PreparedRegion>,
         >,
     ) {
-        self.semantics = Some(semantics);
-        self.caller_regions = caller_regions;
+        self.semantics_state.semantics = Some(semantics);
+        self.semantics_state.caller_regions = caller_regions;
+    }
+
+    /// Install validated [`DeviceSemantics`], context-free [`PreparedRegion`]s, and
+    /// caller-scoped [`PreparedRegion`]s retained from [`DeviceImage`] construction.
+    pub fn install_device_semantics(
+        &mut self,
+        semantics: radix_kir_lower::device_semantics::DeviceSemantics,
+        prepared_regions: Vec<radix_kir_lower::device_program::PreparedRegion>,
+        caller_regions: BTreeMap<
+            MirFunctionId,
+            Vec<radix_kir_lower::device_program::PreparedRegion>,
+        >,
+    ) {
+        self.semantics_state.semantics = Some(semantics);
+        self.semantics_state.prepared_regions = prepared_regions;
+        self.semantics_state.caller_regions = caller_regions;
     }
 
     /// Return the installed compiler [`DeviceSemantics`], when wired from [`DeviceImage`].
     #[must_use]
     pub fn device_semantics(&self) -> Option<&radix_kir_lower::device_semantics::DeviceSemantics> {
-        self.semantics.as_ref()
+        self.semantics_state.semantics.as_ref()
+    }
+
+    /// Return the installed context-free prepared regions retained from [`DeviceImage`].
+    #[must_use]
+    pub fn prepared_regions(&self) -> &[radix_kir_lower::device_program::PreparedRegion] {
+        &self.semantics_state.prepared_regions
     }
 
     /// Return the installed caller-scoped prepared regions keyed by host caller function ID.
@@ -561,7 +594,7 @@ impl super::session_dispatch::SessionKernelDispatcher {
     pub fn caller_regions(
         &self,
     ) -> &BTreeMap<MirFunctionId, Vec<radix_kir_lower::device_program::PreparedRegion>> {
-        &self.caller_regions
+        &self.semantics_state.caller_regions
     }
 
     /// Enable runtime handoff tracing (launches, byte ranges, generations, observations, faults).

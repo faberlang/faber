@@ -208,8 +208,7 @@ impl SessionKernelDispatcher {
                 scratch: DispatchScratch::default(),
                 span_audit: span_plan::SpanAudit::default(),
                 placement: None,
-                semantics: None,
-                caller_regions: BTreeMap::new(),
+                semantics_state: crate::device::handoff_trace::InstalledDeviceSemantics::default(),
                 handoff_trace: None,
                 releases: Arc::new(ReleaseQueue::new()),
             })
