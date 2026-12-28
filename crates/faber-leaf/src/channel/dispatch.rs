@@ -281,19 +281,41 @@ fn serve_listen(args: &[Arg]) -> Result<Reply, LeafError> {
         None | Some(Arg::Nil) => true,
         Some(_) => return Err(LeafError::invalid_argument(R, "same_uid_only must be bool")),
     };
+    let managed = match args.get(3) {
+        Some(Arg::Bool(v)) => *v,
+        None | Some(Arg::Nil) => false,
+        Some(_) => return Err(LeafError::invalid_argument(R, "managed must be bool")),
+    };
     let ch = client(R)?;
+    if managed {
+        ch.set_managed_listener(name.clone(), true);
+    }
     let (tx, rx) = mpsc::channel();
-    ch.send_cmd(ChannelCmd::Listen {
-        name,
+    if let Err(m) = ch.send_cmd(ChannelCmd::Listen {
+        name: name.clone(),
         sock_path: sock_path.clone(),
         same_uid_only,
         tx,
-    })
-    .map_err(|m| LeafError::unavailable(R, m))?;
+    }) {
+        if managed {
+            ch.set_managed_listener(name, false);
+        }
+        return Err(LeafError::unavailable(R, m));
+    }
     match rx.recv() {
         Ok(Ok(ok)) => Ok(Reply::Bool(ok)),
-        Ok(Err(err)) => Err(LeafError::from_io(R, &sock_path, &err)),
-        Err(_) => Err(LeafError::unavailable(R, "channel reactor stopped")),
+        Ok(Err(err)) => {
+            if managed {
+                ch.set_managed_listener(name, false);
+            }
+            Err(LeafError::from_io(R, &sock_path, &err))
+        }
+        Err(_) => {
+            if managed {
+                ch.set_managed_listener(name, false);
+            }
+            Err(LeafError::unavailable(R, "channel reactor stopped"))
+        }
     }
 }
 
@@ -302,9 +324,14 @@ fn serve_stop_listen(args: &[Arg]) -> Result<Reply, LeafError> {
     let name = arg_str(R, args, 0, "name")?.to_owned();
     let ch = client(R)?;
     let (tx, rx) = mpsc::channel();
-    ch.send_cmd(ChannelCmd::StopListen { name, tx })
-        .map_err(|m| LeafError::unavailable(R, m))?;
-    Ok(Reply::Bool(rx.recv().unwrap_or(false)))
+    ch.send_cmd(ChannelCmd::StopListen {
+        name: name.clone(),
+        tx,
+    })
+    .map_err(|m| LeafError::unavailable(R, m))?;
+    let stopped = rx.recv().unwrap_or(false);
+    ch.set_managed_listener(name, false);
+    Ok(Reply::Bool(stopped))
 }
 
 fn serve_reply(args: &[Arg]) -> Result<Reply, LeafError> {

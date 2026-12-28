@@ -271,6 +271,6 @@ class Listener {
 # Bind a Unix-domain channel listener and return a typed `Listener` handle.
 @ public
 fn open_listener(string name, string sock_path, bool same_uid_only coalesce true) → Listener ⇥ fault.IoFault {
-    let bool ? ← listen(name, sock_path, same_uid_only)
+    let bool ? ← call 'faber:channel/listen' ([name ↦ value, sock_path ↦ value, same_uid_only ↦ value, true ↦ value]) ↦ bool
     return Listener { name ← name }
 }

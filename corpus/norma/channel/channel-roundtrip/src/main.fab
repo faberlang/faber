@@ -227,6 +227,15 @@ fn probe_two_listeners_and_client_reply(string dir) → bool {
         return false
     }
 
+    # Poll client events before serving either listener: must not steal managed listener opens.
+    let list<channel.Event> pre ← channel.next_events(25, 64)
+
+    for from pre let ev {
+        if ev.kind ≡ "inbound_open" and (ev.listener ≡ "rpc_a" or ev.listener ≡ "rpc_b") {
+            return false
+        }
+    }
+
     # Serve listener A first (must not drop listener B's open), then B (must not drop A's reply).
     let bool ? ← la.serve_once(200, 64)
     let bool ? ← lb.serve_once(200, 64)

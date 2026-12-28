@@ -2,7 +2,7 @@
 
 use super::conn::WireConn;
 use faber_channel_wire::Value;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::io;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
@@ -198,6 +198,7 @@ pub(super) struct QueuedEvent {
 #[derive(Default)]
 pub(super) struct EventInbox {
     items: VecDeque<QueuedEvent>,
+    managed_listeners: HashSet<String>,
 }
 
 impl EventInbox {
@@ -208,12 +209,31 @@ impl EventInbox {
         });
     }
 
-    pub(super) fn is_empty(&self) -> bool {
-        self.items.is_empty()
+    pub(super) fn set_managed_listener(&mut self, name: String, managed: bool) {
+        if managed {
+            self.managed_listeners.insert(name);
+        } else {
+            self.managed_listeners.remove(&name);
+        }
+    }
+
+    fn is_managed_listener_open(&self, ev: &QueuedEvent) -> bool {
+        ev.value.get_str("kind") == Some("inbound_open")
+            && ev
+                .value
+                .get_str("listener")
+                .is_some_and(|name| self.managed_listeners.contains(name))
+    }
+
+    pub(super) fn has_unmanaged_events(&self) -> bool {
+        self.items
+            .iter()
+            .any(|ev| !self.is_managed_listener_open(ev))
     }
 
     pub(super) fn clear(&mut self) {
         self.items.clear();
+        self.managed_listeners.clear();
     }
 
     pub(super) fn has_listener_open(&self, listener_name: &str) -> bool {
@@ -254,19 +274,24 @@ impl EventInbox {
         (out, credits)
     }
 
-    /// Pop up to `max_batch` events and return `(events, credit_grants)`.
+    /// Pop up to `max_batch` unmanaged events and return `(events, credit_grants)`,
+    /// preserving `"inbound_open"` events owned by managed listeners in FIFO order.
     pub(super) fn pop_batch(&mut self, max_batch: usize) -> (Vec<Value>, Vec<(i64, u32)>) {
-        let take = max_batch.max(1).min(self.items.len());
-        let mut out = Vec::with_capacity(take);
+        let limit = max_batch.max(1);
+        let mut out = Vec::new();
         let mut credits = Vec::new();
-        for _ in 0..take {
-            if let Some(ev) = self.items.pop_front() {
+        let mut remaining = VecDeque::with_capacity(self.items.len());
+        while let Some(ev) = self.items.pop_front() {
+            if out.len() < limit && !self.is_managed_listener_open(&ev) {
                 out.push(ev.value);
                 if let Some(credit) = ev.credit_stream_id {
                     credits.push(credit);
                 }
+            } else {
+                remaining.push_back(ev);
             }
         }
+        self.items = remaining;
         if self.items.is_empty() && self.items.capacity() > 4096 {
             self.items.shrink_to(1024);
         }

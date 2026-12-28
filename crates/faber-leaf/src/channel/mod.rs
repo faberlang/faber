@@ -114,6 +114,15 @@ mod unix_client {
             Ok(())
         }
 
+        pub(super) fn set_managed_listener(&self, name: String, managed: bool) {
+            let (lock, _cvar) = &*self.events;
+            let mut guard = match lock.lock() {
+                Ok(g) => g,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            guard.set_managed_listener(name, managed);
+        }
+
         pub(super) fn next_events_filtered(
             &self,
             timeout_ms: i64,
@@ -122,7 +131,7 @@ mod unix_client {
         ) -> Vec<Value> {
             let is_ready = |inbox: &EventInbox| match listener {
                 Some(name) => inbox.has_listener_open(name),
-                None => !inbox.is_empty(),
+                None => inbox.has_unmanaged_events(),
             };
             let (lock, cvar) = &*self.events;
             let mut guard = match lock.lock() {
