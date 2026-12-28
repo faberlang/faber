@@ -140,6 +140,42 @@ fn check_unregister_and_serve(mesh.Node n0, mesh.Node n2, string s2) → bool {
     return done_ev.ok and done_text ≡ "done-7"
 }
 
+fn check_whitespace_and_reply_preservation(mesh.Node n0, mesh.Node n2) → bool {
+    let void ? ← n2.register_fn<signed, signed>("  @acme/math:spaced  ", fn (signed x) capture → signed ∴ x + 5) ⊥ pass
+
+    if ¬ wait_route_state(n0, "@acme/math:spaced", true) then return false
+
+    let mesh.Event sp ← roundtrip_serving(n0, n2, 10, "@acme/math:spaced", 37 ↦ value)
+    let signed sp_out ↤ sp.data ⊥ -1
+
+    if ¬ sp.ok or sp_out ≢ 42 {
+        return false
+    }
+
+    if ¬ n2.unregister("  @acme/math:spaced  ") then return false
+
+    if ¬ wait_route_state(n0, "@acme/math:spaced", false) then return false
+
+    let void ? ← n0.register_fn<signed, signed>("@acme/math:echo_back", fn (signed x) capture → signed ∴ x + 1) ⊥ pass
+
+    if ¬ wait_route_state(n2, "@acme/math:echo_back", true) then return false
+
+    # Queue an outbound reply into n2's inbox, then serve an inbound request on n2.
+    let void ? ← n2.call_async(99, "@acme/math:echo_back", 41 ↦ value) ⊥ pass
+    let bool ? ← n0.serve_once(200, 16) ⊥ false
+    time.sleep(30)
+    let mesh.Event served ← roundtrip_serving(n0, n2, 11, "@acme/math:sum_pair", Pair { a ← 10, b ← 22 } ↦ value)
+    let signed served_out ↤ served.data ⊥ -1
+
+    if ¬ served.ok or served_out ≢ 42 {
+        return false
+    }
+
+    let mesh.Event preserved ← wait_reply(n2, 99)
+    let signed back_out ↤ preserved.data ⊥ -1
+    return preserved.ok and back_out ≡ 42
+}
+
 main {
     let string dir ← fs.create_temp_dir("", "fmesh-reg-")
     let string s0 ← fs.join([dir, "n-0.sock"])
@@ -157,6 +193,7 @@ main {
     assert wait_route_state(n0, "@acme/math:sum_pair", true)
     assert wait_route_state(n0, "@acme/math:double", true)
     assert check_typed_handlers(n0, n1, n2)
+    assert check_whitespace_and_reply_preservation(n0, n2)
     assert check_unregister_and_serve(n0, n2, s2)
     assert n0.stop()
     assert n1.stop()

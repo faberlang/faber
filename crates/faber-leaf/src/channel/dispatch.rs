@@ -261,8 +261,14 @@ fn serve_next_events(args: &[Arg]) -> Result<Reply, LeafError> {
         None | Some(Arg::Nil | Arg::Int(_)) => 64,
         Some(_) => return Err(LeafError::invalid_argument(R, "max_batch must be int")),
     };
+    let listener_filter = match args.get(2) {
+        None | Some(Arg::Nil) => None,
+        Some(Arg::Str(s)) if s.is_empty() => None,
+        Some(Arg::Str(s)) => Some(s.as_str()),
+        Some(_) => return Err(LeafError::invalid_argument(R, "listener must be string")),
+    };
     let ch = client(R)?;
-    let evs = ch.next_events(timeout_ms, max_batch);
+    let evs = ch.next_events_filtered(timeout_ms, max_batch, listener_filter);
     Ok(Reply::List(evs.into_iter().map(value_to_reply).collect()))
 }
 

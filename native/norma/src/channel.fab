@@ -193,6 +193,7 @@ class Listener {
     mut bool stopped = false
 
     fn register_fn<T, R>(string route, (T) capture → R handler) → void {
+        let string clean ← route.trim()
         let (value) capture → value ⇥ string wrapped ← fn (value raw) capture → value ⇥ string {
             do {
                 let T input ↤ raw
@@ -204,15 +205,16 @@ class Listener {
                 throw "invalid_argument"
             }
         }
-        self.handlers[route] ← wrapped
+        self.handlers[clean] ← wrapped
     }
 
     fn unregister(string route) → bool {
-        let _ prev ← self.handlers.get(route)
+        let string clean ← route.trim()
+        let _ prev ← self.handlers.get(clean)
 
         if prev ⊨ none then return false
 
-        self.handlers.delete(route)
+        self.handlers.delete(clean)
         return true
     }
 
@@ -238,9 +240,12 @@ class Listener {
     fn serve_once(signed timeout_ms coalesce 50, signed max_batch coalesce 64) → bool {
         if self.stopped then return false
 
-        let list<Event> evs ← next_events(timeout_ms, max_batch)
+        let value raw ↤ (call 'faber:channel/next_events' ([timeout_ms ↦ value, max_batch ↦ value, self.name ↦ value])) ⊥ (null ↦ value)
+        let list<value> rows ↤ raw ⊥ empty
 
-        for from evs let ev {
+        for from rows let row {
+            let Event ev ← parse_event(row)
+
             if ev.kind ≡ "inbound_open" and ev.listener ≡ self.name {
                 self.dispatch_open(ev)
             }

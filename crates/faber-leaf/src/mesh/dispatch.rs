@@ -430,8 +430,13 @@ fn serve_next_events(args: &[Arg]) -> Result<Reply, LeafError> {
         None | Some(Arg::Nil | Arg::Int(_)) => 128,
         Some(_) => return Err(LeafError::invalid_argument(R, "max_batch must be int")),
     };
+    let server_only = match args.get(3) {
+        None | Some(Arg::Nil) => false,
+        Some(Arg::Bool(v)) => *v,
+        Some(_) => return Err(LeafError::invalid_argument(R, "server_only must be bool")),
+    };
     let node = lookup_node(R, handle_id)?;
-    let evs = node.next_events(timeout_ms, max_batch);
+    let evs = node.next_events_filtered(timeout_ms, max_batch, server_only);
     Ok(Reply::List(evs.into_iter().map(value_to_reply).collect()))
 }
 

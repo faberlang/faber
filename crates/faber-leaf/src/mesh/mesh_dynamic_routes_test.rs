@@ -265,3 +265,100 @@ fn stop_node_wakes_next_events_with_shutdown() {
     super::reset_handles();
     drop(std::fs::remove_dir_all(&dir));
 }
+
+#[cfg(unix)]
+#[test]
+fn server_only_next_events_preserves_outbound_replies() {
+    let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    super::reset_handles();
+
+    let dir = std::env::temp_dir().join(format!(
+        "faber-mesh-filter-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let sock = dir.join("n0.sock").to_string_lossy().into_owned();
+    let handle = match serve(
+        "mesh:start_node",
+        &[
+            Arg::Int(0),
+            Arg::Str(sock),
+            Arg::Strs(vec!["@acme/x:op".to_owned()]),
+        ],
+    )
+    .unwrap()
+    .unwrap()
+    {
+        Reply::Int(id) => id,
+        other => panic!("unexpected start_node reply: {other:?}"),
+    };
+
+    // Call an unknown route first so a `"reply"` error event enters the inbox immediately.
+    serve(
+        "mesh:call_async",
+        &[
+            Arg::Int(handle),
+            Arg::Int(77),
+            Arg::Str("@acme/x:missing".to_owned()),
+            Arg::Int(1),
+        ],
+    )
+    .unwrap()
+    .unwrap();
+    // Call the local route so a `"request"` event enters the inbox behind the reply.
+    serve(
+        "mesh:call_async",
+        &[
+            Arg::Int(handle),
+            Arg::Int(78),
+            Arg::Str("@acme/x:op".to_owned()),
+            Arg::Int(2),
+        ],
+    )
+    .unwrap()
+    .unwrap();
+
+    // `server_only = true` pops only the `"request"`, preserving `"reply"` req_id=77.
+    let server_evs = match serve(
+        "mesh:next_events",
+        &[
+            Arg::Int(handle),
+            Arg::Int(500),
+            Arg::Int(16),
+            Arg::Bool(true),
+        ],
+    )
+    .unwrap()
+    .unwrap()
+    {
+        Reply::List(evs) => evs,
+        other => panic!("unexpected next_events reply: {other:?}"),
+    };
+    assert_eq!(server_evs.len(), 1);
+    assert_eq!(field_str(&server_evs[0], "kind"), Some("request"));
+
+    // Unfiltered `next_events` still sees the preserved `"reply"` req_id=77.
+    let client_evs = match serve(
+        "mesh:next_events",
+        &[Arg::Int(handle), Arg::Int(500), Arg::Int(16)],
+    )
+    .unwrap()
+    .unwrap()
+    {
+        Reply::List(evs) => evs,
+        other => panic!("unexpected next_events reply: {other:?}"),
+    };
+    assert!(
+        client_evs
+            .iter()
+            .any(|ev| field_str(ev, "kind") == Some("reply") && field_i64(ev, "req_id") == Some(77)),
+        "expected preserved reply req_id=77, got {client_evs:?}"
+    );
+
+    super::reset_handles();
+    drop(std::fs::remove_dir_all(&dir));
+}

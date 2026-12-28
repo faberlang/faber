@@ -199,15 +199,32 @@ impl NodeHandle {
         ok
     }
 
+    #[allow(dead_code)]
     pub(super) fn next_events(&self, timeout_ms: i64, max_batch: usize) -> Vec<Value> {
+        self.next_events_filtered(timeout_ms, max_batch, false)
+    }
+
+    pub(super) fn next_events_filtered(
+        &self,
+        timeout_ms: i64,
+        max_batch: usize,
+        server_only: bool,
+    ) -> Vec<Value> {
+        let is_ready = |q: &VecDeque<Value>| {
+            if server_only {
+                q.iter().any(is_server_event)
+            } else {
+                !q.is_empty()
+            }
+        };
         let (lock, cv) = &*self.events;
         let mut guard = match lock.lock() {
             Ok(g) => g,
             Err(poisoned) => poisoned.into_inner(),
         };
-        if guard.is_empty() && timeout_ms != 0 {
+        if !is_ready(&guard) && timeout_ms != 0 {
             if timeout_ms < 0 {
-                while guard.is_empty() {
+                while !is_ready(&guard) {
                     guard = match cv.wait(guard) {
                         Ok(g) => g,
                         Err(poisoned) => poisoned.into_inner(),
@@ -215,7 +232,7 @@ impl NodeHandle {
                 }
             } else if let Ok(ms) = u64::try_from(timeout_ms) {
                 let deadline = Instant::now() + Duration::from_millis(ms);
-                while guard.is_empty() {
+                while !is_ready(&guard) {
                     let Some(rem) = deadline.checked_duration_since(Instant::now()) else {
                         break;
                     };
@@ -233,13 +250,29 @@ impl NodeHandle {
                 }
             }
         }
-        let n = guard.len().min(max_batch.max(1));
-        let mut out = Vec::with_capacity(n);
-        for _ in 0..n {
-            if let Some(ev) = guard.pop_front() {
-                out.push(ev);
+        let limit = max_batch.max(1);
+        let out = if server_only {
+            let mut matched = Vec::new();
+            let mut remaining = VecDeque::with_capacity(guard.len());
+            while let Some(ev) = guard.pop_front() {
+                if matched.len() < limit && is_server_event(&ev) {
+                    matched.push(ev);
+                } else {
+                    remaining.push_back(ev);
+                }
             }
-        }
+            *guard = remaining;
+            matched
+        } else {
+            let n = guard.len().min(limit);
+            let mut batch = Vec::with_capacity(n);
+            for _ in 0..n {
+                if let Some(ev) = guard.pop_front() {
+                    batch.push(ev);
+                }
+            }
+            batch
+        };
         if guard.is_empty() && guard.capacity() > 4096 {
             guard.shrink_to(1024);
         }
@@ -252,6 +285,10 @@ impl NodeHandle {
             rx.recv_timeout(Duration::from_secs(5)).ok();
         }
     }
+}
+
+fn is_server_event(ev: &Value) -> bool {
+    matches!(ev.get_str("kind"), Some("request" | "shutdown"))
 }
 
 pub(super) fn push_node_event(events: &Arc<(Mutex<VecDeque<Value>>, Condvar)>, ev: Value) {

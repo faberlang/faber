@@ -75,15 +75,18 @@ class Node {
     }
 
     fn add_route(string route) → bool ⇥ fault.IoFault {
-        return call 'faber:mesh/add_route' ([self.handle ↦ value, route ↦ value]) ↦ bool
+        let string clean ← route.trim()
+        return call 'faber:mesh/add_route' ([self.handle ↦ value, clean ↦ value]) ↦ bool
     }
 
     fn remove_route(string route) → bool {
-        return call 'faber:mesh/remove_route' ([self.handle ↦ value, route ↦ value]) ↦ bool ⊥ false
+        let string clean ← route.trim()
+        return call 'faber:mesh/remove_route' ([self.handle ↦ value, clean ↦ value]) ↦ bool ⊥ false
     }
 
     fn register_fn<T, R>(string route, (T) capture → R handler) → void ⇥ fault.IoFault {
-        let bool ? ← self.add_route(route)
+        let string clean ← route.trim()
+        let bool ? ← self.add_route(clean)
         let (value) capture → value ⇥ string wrapped ← fn (value raw) capture → value ⇥ string {
             do {
                 let T input ↤ raw
@@ -95,18 +98,19 @@ class Node {
                 throw "invalid_argument"
             }
         }
-        self.handlers[route] ← wrapped
+        self.handlers[clean] ← wrapped
     }
 
     fn unregister(string route) → bool {
-        let _ prev ← self.handlers.get(route)
+        let string clean ← route.trim()
+        let _ prev ← self.handlers.get(clean)
         let bool had_handler ← prev ⊭ none
 
         if had_handler {
-            self.handlers.delete(route)
+            self.handlers.delete(clean)
         }
 
-        let bool removed_route ← self.remove_route(route)
+        let bool removed_route ← self.remove_route(clean)
         return had_handler or removed_route
     }
 
@@ -132,9 +136,12 @@ class Node {
     fn serve_once(signed timeout_ms coalesce 50, signed max_batch coalesce 128) → bool ⇥ fault.IoFault {
         if self.stopped then return false
 
-        let list<Event> evs ← self.next_events(timeout_ms, max_batch)
+        let value raw ↤ call 'faber:mesh/next_events' ([self.handle ↦ value, timeout_ms ↦ value, max_batch ↦ value, true ↦ value])
+        let list<value> rows ↤ raw ⊥ empty
 
-        for from evs let ev {
+        for from rows let row {
+            let Event ev ← parse_event(row)
+
             if ev.kind ≡ "shutdown" then return false
 
             if ev.kind ≡ "request" {

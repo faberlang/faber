@@ -216,6 +216,44 @@ impl EventInbox {
         self.items.clear();
     }
 
+    pub(super) fn has_listener_open(&self, listener_name: &str) -> bool {
+        self.items.iter().any(|ev| {
+            ev.value.get_str("kind") == Some("inbound_open")
+                && ev.value.get_str("listener") == Some(listener_name)
+        })
+    }
+
+    /// Pop up to `max_batch` `"inbound_open"` events belonging to `listener_name`,
+    /// preserving all unrelated listener and client events in FIFO order.
+    pub(super) fn pop_listener_batch(
+        &mut self,
+        listener_name: &str,
+        max_batch: usize,
+    ) -> (Vec<Value>, Vec<(i64, u32)>) {
+        let limit = max_batch.max(1);
+        let mut out = Vec::new();
+        let mut credits = Vec::new();
+        let mut remaining = VecDeque::with_capacity(self.items.len());
+        while let Some(ev) = self.items.pop_front() {
+            let matches = out.len() < limit
+                && ev.value.get_str("kind") == Some("inbound_open")
+                && ev.value.get_str("listener") == Some(listener_name);
+            if matches {
+                out.push(ev.value);
+                if let Some(credit) = ev.credit_stream_id {
+                    credits.push(credit);
+                }
+            } else {
+                remaining.push_back(ev);
+            }
+        }
+        self.items = remaining;
+        if self.items.is_empty() && self.items.capacity() > 4096 {
+            self.items.shrink_to(1024);
+        }
+        (out, credits)
+    }
+
     /// Pop up to `max_batch` events and return `(events, credit_grants)`.
     pub(super) fn pop_batch(&mut self, max_batch: usize) -> (Vec<Value>, Vec<(i64, u32)>) {
         let take = max_batch.max(1).min(self.items.len());
