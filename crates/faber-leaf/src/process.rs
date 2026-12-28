@@ -194,7 +194,7 @@ pub(crate) const ROUTES: &[&str] = &[
 /// `processus:exi` is deliberately absent because the runtime host owns process termination.
 #[must_use]
 pub fn is_route(route: &str) -> bool {
-    ROUTES.contains(&route) || crate::process_pool::ROUTES.contains(&route)
+    ROUTES.contains(&route) || crate::process_pool::static_route(route).is_some()
 }
 
 /// Dispatch one process route; an unknown name returns `None` without effects.
