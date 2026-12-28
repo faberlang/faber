@@ -440,6 +440,9 @@ pub(super) fn compare_package(path: &Path) -> Result<Vec<KernelVerdict>, String>
                 // Domain lanes: the elements of the domain tensor.
                 // The domain is the plan's resource: a position among the
                 // storage buffers (scalar parameters included).
+                let Some(source_resource) = source_resource else {
+                    return Verdict::NotCompared("no domain tensor".into());
+                };
                 let Some(CallParam::Tensor { dims, .. }) = call.params.get(source_resource) else {
                     return Verdict::NotCompared("no domain tensor".into());
                 };

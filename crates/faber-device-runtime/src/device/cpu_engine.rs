@@ -575,9 +575,8 @@ pub fn cpu_kernel(
                         .to_owned(),
                 );
             }
-            let domain = unit
-                .resources
-                .get(*source_resource)
+            let domain = source_resource
+                .and_then(|index| unit.resources.get(index))
                 .map(|resource| resource.binding.binding as usize)
                 .filter(|index| matches!(params.get(*index), Some(CpuParam::Tensor { .. })))
                 .ok_or_else(|| "the lane domain is not a tensor parameter".to_owned())?;

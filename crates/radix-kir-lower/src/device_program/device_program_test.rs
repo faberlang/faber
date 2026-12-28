@@ -590,7 +590,7 @@ fn plan_launch(
 fn group_lane_static_launch_keeps_one_workgroup_per_coordinate() {
     let signature = elementwise_signature(4, 1);
     let group = CollectionKernelPlan::LaneGrid {
-        source_resource: 0,
+        source_resource: Some(0),
         rank: 1,
         nested_workgroup: None,
         group_outer_axes: Some(1),
@@ -603,7 +603,7 @@ fn group_lane_static_launch_keeps_one_workgroup_per_coordinate() {
     );
     assert_eq!(launch.workgroup_count.x, 4);
     let lane = CollectionKernelPlan::LaneGrid {
-        source_resource: 0,
+        source_resource: Some(0),
         rank: 1,
         nested_workgroup: None,
         group_outer_axes: None,

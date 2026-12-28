@@ -340,9 +340,6 @@ impl FunctionBuilder<'_> {
                 .position(|dim| matches!(self.types.get_index(*dim), IndexExpr::Param(size) if *size == name))?;
             Some((param.local, u32::try_from(axis).ok()?))
         })?;
-        if self.device.lane.as_ref()?.source_local.is_none() {
-            self.device.lane.as_mut()?.source_local = Some(local);
-        }
         Some(self.assign_temp(
             MirValueKind::TensorExtent { tensor: MirOperand::Place(MirPlace::local(local)), axis },
             word,
@@ -350,7 +347,13 @@ impl FunctionBuilder<'_> {
         ))
     }
 
-    fn bind_head_value(&mut self, (def, name): (DefId, Symbol), ty: MirType, value: MirOperand, span: Span) {
+    pub(in crate::lower) fn bind_head_value(
+        &mut self,
+        (def, name): (DefId, Symbol),
+        ty: MirType,
+        value: MirOperand,
+        span: Span,
+    ) {
         let local = self.next_local_id();
         self.storage
             .locals

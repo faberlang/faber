@@ -249,10 +249,10 @@ impl SessionKernelDispatcher {
                 source_resource,
                 head_axes,
                 ..
-            } if head_axes.is_empty() => {
-                unit.resources.get(*source_resource).and_then(|resource| {
+            } if head_axes.is_empty() => source_resource.and_then(|source_resource| {
+                unit.resources.get(source_resource).and_then(|resource| {
                     let value = super::resolve_resource_value(
-                        *source_resource,
+                        source_resource,
                         resource,
                         args,
                         sources,
@@ -261,7 +261,7 @@ impl SessionKernelDispatcher {
                     .map(|(_, value)| value);
                     call_shape(value.as_ref(), resource)
                 })
-            }
+            }),
             _ => None,
         };
         let mut shapes = Vec::with_capacity(unit.resources.len());

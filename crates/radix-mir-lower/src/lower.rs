@@ -93,6 +93,7 @@ mod kernel_call_body;
 mod kernel_eligibility;
 /// Device launch-grid lowering for pre-scanned lane loops and whole-grid reductions.
 pub mod lane_form;
+mod virtual_space_lane;
 
 /// Local generic instantiation and concrete shape finalization.
 pub mod monomorphize;

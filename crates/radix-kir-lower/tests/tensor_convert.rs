@@ -239,7 +239,7 @@ fn a_u64_cell_read_as_a_wrapping_word_is_multiplied_in_the_ring_and_stored_back(
         function: &function,
         signature: &signature,
         context: &context,
-        domain: 0,
+        domain: Some(0),
         rank: 1,
         nested_workgroup: None,
         functions: &[],
