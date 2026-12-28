@@ -4394,6 +4394,93 @@ impl TypeTable {
         self.invalidate_assignability_memo();
     }
 
+    /// Rehome interner-local symbols in checked space facts while keeping arena IDs unchanged.
+    /// The caller must also remap symbols in the matching type and index arenas.
+    pub fn remap_space_metadata_symbols(&mut self, mut remap: impl FnMut(LexSymbol) -> LexSymbol) {
+        fn value(value: &mut SpaceAxisValue, remap: &mut impl FnMut(LexSymbol) -> LexSymbol) {
+            if let SpaceAxisValue::Text(symbol) = value {
+                *symbol = remap(*symbol);
+            }
+        }
+        fn predicate(
+            expr: &mut SpacePredicateExpr,
+            remap: &mut impl FnMut(LexSymbol) -> LexSymbol,
+        ) {
+            match expr {
+                SpacePredicateExpr::Value(v) => value(v, remap),
+                SpacePredicateExpr::Axis(_) => {}
+                SpacePredicateExpr::Unary { operand, .. } => predicate(operand, remap),
+                SpacePredicateExpr::Binary { lhs, rhs, .. } => {
+                    predicate(lhs, remap);
+                    predicate(rhs, remap);
+                }
+                SpacePredicateExpr::InRange {
+                    value, start, end, ..
+                } => {
+                    predicate(value, remap);
+                    predicate(start, remap);
+                    predicate(end, remap);
+                }
+                SpacePredicateExpr::InList {
+                    value, elements, ..
+                } => {
+                    predicate(value, remap);
+                    for element in elements {
+                        predicate(element, remap);
+                    }
+                }
+            }
+        }
+        for domain in self.space_domains.values_mut() {
+            for name in &mut domain.type_param_names {
+                *name = remap(*name);
+            }
+            for axis in &mut domain.axes {
+                axis.name = remap(axis.name);
+                match &mut axis.domain {
+                    SpaceAxisDomain::Values(values) => {
+                        for v in values {
+                            value(v, &mut remap);
+                        }
+                    }
+                    SpaceAxisDomain::IntRange { start, end, .. } => {
+                        value(start, &mut remap);
+                        value(end, &mut remap);
+                    }
+                }
+            }
+            for method in &mut domain.methods {
+                method.name = remap(method.name);
+                for (name, _) in &mut method.size_bindings {
+                    *name = remap(*name);
+                }
+            }
+            predicate(&mut domain.predicate, &mut remap);
+        }
+        for refinement in self.space_refinements.values_mut() {
+            predicate(refinement, &mut remap);
+        }
+        self.invalidate_assignability_memo();
+    }
+
+    /// Whether the table carries checked space facts omitted from portable snapshots.
+    #[must_use]
+    pub fn has_space_metadata(&self) -> bool {
+        !self.space_domains.is_empty() || !self.space_refinements.is_empty()
+    }
+
+    /// Iterate checked domains in this table's identity space.
+    pub fn space_domains(&self) -> impl Iterator<Item = (DefId, &SpaceDomainSpec)> {
+        self.space_domains.iter().map(|(&id, domain)| (id, domain))
+    }
+
+    /// Iterate normalized inline refinements in this table's source-span space.
+    pub fn space_refinements(&self) -> impl Iterator<Item = ((u32, u32), &SpacePredicateExpr)> {
+        self.space_refinements
+            .iter()
+            .map(|(&span, predicate)| (span, predicate))
+    }
+
     /// Look up the checked domain specification for `space_def_id`, if registered.
     #[must_use]
     pub fn space_domain(&self, space_def_id: DefId) -> Option<&SpaceDomainSpec> {

@@ -1354,6 +1354,8 @@ pub(super) struct NominalImportContext<'a> {
     /// imported with source-local symbols would fail re-validation with
     /// unknown/missing field diagnostics.
     pub record_field_symbols: &'a HashMap<Symbol, Symbol>,
+    /// Source inline-refinement spans to collision-free destination keys, when rehoming a unit.
+    pub space_refinement_spans: Option<&'a HashMap<(u32, u32), (u32, u32)>>,
 }
 
 /// Pre-intern every `Type::Param` and `IndexExpr::Param` symbol of a source
@@ -1368,6 +1370,28 @@ pub(super) fn intern_param_symbols(
     source_interner: &Interner,
     target_interner: &mut Interner,
 ) -> HashMap<Symbol, Symbol> {
+    fn space_policy_symbols(space: &radix_types::SpaceRef, symbols: &mut Vec<Symbol>) {
+        use radix_types::{AppliedArg, GenericPolicyArg, SpaceRef};
+        match space {
+            SpaceRef::Named(_) => {}
+            SpaceRef::Specialize { base, args } => {
+                space_policy_symbols(base, symbols);
+                for arg in args {
+                    if let AppliedArg::Policy(
+                        GenericPolicyArg::Policy(name) | GenericPolicyArg::Param(name),
+                    ) = arg
+                    {
+                        symbols.push(*name);
+                    }
+                }
+            }
+            SpaceRef::Refine { base, .. } => space_policy_symbols(base, symbols),
+            SpaceRef::Binary { left, right, .. } => {
+                space_policy_symbols(left, symbols);
+                space_policy_symbols(right, symbols);
+            }
+        }
+    }
     let mut map = HashMap::new();
     let mut intern_by_name =
         |symbol: Symbol| -> Symbol { target_interner.intern(source_interner.resolve(symbol)) };
@@ -1388,6 +1412,14 @@ pub(super) fn intern_param_symbols(
                         let remapped = intern_by_name(*symbol);
                         map.insert(*symbol, remapped);
                     }
+                }
+            }
+            Type::Point(space) => {
+                let mut symbols = Vec::new();
+                space_policy_symbols(space, &mut symbols);
+                for symbol in symbols {
+                    let remapped = intern_by_name(symbol);
+                    map.insert(symbol, remapped);
                 }
             }
             _ => {}
@@ -1791,6 +1823,10 @@ pub(super) fn import_semantic_type_with_nominal(
             target.intern(Type::Param(remapped))
         }
         Type::Space(def) => {
+            if let Some(mapped) = nominal.and_then(|ctx| ctx.nominal_map.get(&def)).copied() {
+                imported.insert(ty, mapped);
+                return mapped;
+            }
             let remapped = nominal
                 .and_then(|ctx| ctx.def_remap.get(&def).copied())
                 .unwrap_or(def);
@@ -1798,36 +1834,96 @@ pub(super) fn import_semantic_type_with_nominal(
         }
         Type::Point(space) => {
             fn remap_space_ref(
+                source: &TypeTable,
+                target: &mut TypeTable,
                 space: radix_types::SpaceRef,
+                imported: &mut HashMap<TypeId, TypeId>,
                 nominal: Option<&NominalImportContext<'_>>,
             ) -> radix_types::SpaceRef {
                 match space {
                     radix_types::SpaceRef::Named(def) => {
                         let remapped = nominal
-                            .and_then(|ctx| ctx.def_remap.get(&def).copied())
+                            .and_then(|ctx| ctx.nominal_map.get(&def))
+                            .and_then(|ty| match target.get(*ty) {
+                                Type::Space(mapped) => Some(*mapped),
+                                _ => None,
+                            })
+                            .or_else(|| nominal.and_then(|ctx| ctx.def_remap.get(&def).copied()))
                             .unwrap_or(def);
                         radix_types::SpaceRef::Named(remapped)
                     }
                     radix_types::SpaceRef::Specialize { base, args } => {
                         radix_types::SpaceRef::Specialize {
-                            base: Box::new(remap_space_ref(*base, nominal)),
-                            args,
+                            base: Box::new(remap_space_ref(
+                                source, target, *base, imported, nominal,
+                            )),
+                            args: args
+                                .into_iter()
+                                .map(|arg| match arg {
+                                    radix_types::AppliedArg::Type(ty) => {
+                                        radix_types::AppliedArg::Type(
+                                            import_semantic_type_with_nominal(
+                                                source, target, ty, imported, nominal,
+                                            ),
+                                        )
+                                    }
+                                    radix_types::AppliedArg::Size(index) => {
+                                        radix_types::AppliedArg::Size(
+                                            import_index_expr_with_nominal(
+                                                source, target, index, nominal,
+                                            ),
+                                        )
+                                    }
+                                    radix_types::AppliedArg::Policy(policy) => {
+                                        radix_types::AppliedArg::Policy(match policy {
+                                            radix_types::GenericPolicyArg::Policy(name) => {
+                                                radix_types::GenericPolicyArg::Policy(
+                                                    nominal
+                                                        .and_then(|ctx| {
+                                                            ctx.param_symbols.get(&name).copied()
+                                                        })
+                                                        .unwrap_or(name),
+                                                )
+                                            }
+                                            radix_types::GenericPolicyArg::Param(name) => {
+                                                radix_types::GenericPolicyArg::Param(
+                                                    nominal
+                                                        .and_then(|ctx| {
+                                                            ctx.param_symbols.get(&name).copied()
+                                                        })
+                                                        .unwrap_or(name),
+                                                )
+                                            }
+                                            other => other,
+                                        })
+                                    }
+                                })
+                                .collect(),
                         }
                     }
                     radix_types::SpaceRef::Refine { base, span } => radix_types::SpaceRef::Refine {
-                        base: Box::new(remap_space_ref(*base, nominal)),
-                        span,
+                        base: Box::new(remap_space_ref(source, target, *base, imported, nominal)),
+                        span: nominal
+                            .and_then(|ctx| ctx.space_refinement_spans)
+                            .and_then(|map| map.get(&span))
+                            .copied()
+                            .unwrap_or(span),
                     },
                     radix_types::SpaceRef::Binary { left, op, right } => {
                         radix_types::SpaceRef::Binary {
-                            left: Box::new(remap_space_ref(*left, nominal)),
+                            left: Box::new(remap_space_ref(
+                                source, target, *left, imported, nominal,
+                            )),
                             op,
-                            right: Box::new(remap_space_ref(*right, nominal)),
+                            right: Box::new(remap_space_ref(
+                                source, target, *right, imported, nominal,
+                            )),
                         }
                     }
                 }
             }
-            target.point(remap_space_ref(space, nominal))
+            let space = remap_space_ref(source, target, space, imported, nominal);
+            target.point(space)
         }
         other @ (Type::Infer(_) | Type::InferUnion(_) | Type::MarkerHole { .. } | Type::Error) => {
             target.intern(other)

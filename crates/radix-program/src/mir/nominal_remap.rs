@@ -3,8 +3,7 @@
 //! During package MIR merging, each sibling unit and transitively linked library module brings its
 //! own `TypeTable`, `Resolver`, and `DefId` namespace. Types exported from the same home module
 //! (`InterfaceLibraryIdentity`) must unify to one entry-table `TypeId`, while distinct modules
-//! exporting identically named structs, enums, or interfaces (such as `norma:lir/ir::Inst` and
-//! `norma:isa/ir::Inst`) must remain separate definitions.
+//! exporting identically named nominal declarations must remain separate definitions.
 
 use super::{
     BTreeSet, DefId, HashMap, HirItemKind, InterfaceLibraryIdentity, InterfaceNominalKind,
@@ -18,7 +17,7 @@ use std::collections::HashSet;
 /// Module-qualified key for cross-unit nominal sharing during package MIR linking.
 ///
 /// Including `Option<InterfaceLibraryIdentity>` prevents distinct modules that export same-named
-/// structs, enums, or interfaces from colliding into one merged `DefId`.
+/// structs, enums, interfaces, or spaces from colliding into one merged `DefId`.
 pub(super) type SharedNominalKey = (
     Option<InterfaceLibraryIdentity>,
     InterfaceNominalKind,
@@ -38,7 +37,7 @@ pub(super) struct VariantRemaps {
 
 /// Collect nominal export names for the source-module identity fallback.
 ///
-/// Only struct, enum, and interface exports participate; aliases, functions, and constants do not.
+/// Struct, enum, interface, and space exports participate; aliases, functions, and constants do not.
 /// The sorted, deduplicated names do not themselves prove that an export is declared in this file:
 /// callers combine them with the resolver's per-nominal home identity.
 pub(super) fn exported_nominal_names(interface: &FileInterface) -> BTreeSet<String> {
@@ -46,18 +45,18 @@ pub(super) fn exported_nominal_names(interface: &FileInterface) -> BTreeSet<Stri
         .exports
         .values()
         .filter_map(|export| match &export.kind {
-            FileExportKind::Struct(_) | FileExportKind::Enum(_) | FileExportKind::Interface(_) => {
-                Some(export.name.clone())
-            }
+            FileExportKind::Struct(_)
+            | FileExportKind::Enum(_)
+            | FileExportKind::Interface(_)
+            | FileExportKind::Space(_) => Some(export.name.clone()),
             FileExportKind::Function(_)
             | FileExportKind::TypeAlias(_)
-            | FileExportKind::Space(_)
             | FileExportKind::Const(..) => None,
         })
         .collect()
 }
 
-/// The struct, enum and interface definitions a module declares itself, read from its HIR.
+/// The struct, enum, interface, and space definitions a module declares itself, read from HIR.
 ///
 /// Imported nominals are absent: they have no item in the importing module's HIR.
 pub(super) fn declared_nominal_defs(hir: &HirModule) -> HashSet<DefId> {
@@ -66,7 +65,10 @@ pub(super) fn declared_nominal_defs(hir: &HirModule) -> HashSet<DefId> {
         .filter(|item| {
             matches!(
                 item.kind,
-                HirItemKind::Struct(_) | HirItemKind::Enum(_) | HirItemKind::Interface(_)
+                HirItemKind::Struct(_)
+                    | HirItemKind::Enum(_)
+                    | HirItemKind::Interface(_)
+                    | HirItemKind::Space(_)
             )
         })
         .map(|item| item.def_id)
@@ -149,7 +151,8 @@ fn fallback_entry_nominal_type(
         let cand_def = match (kind, entry.types.get(ty)) {
             (InterfaceNominalKind::Struct, Type::Struct(def_id))
             | (InterfaceNominalKind::Enum, Type::Enum(def_id))
-            | (InterfaceNominalKind::Interface, Type::Interface(def_id)) => Some(*def_id),
+            | (InterfaceNominalKind::Interface, Type::Interface(def_id))
+            | (InterfaceNominalKind::Space, Type::Space(def_id)) => Some(*def_id),
             _ => None,
         };
         if cand_def.is_some_and(|def_id| {
@@ -246,6 +249,7 @@ pub(super) fn build_nominal_remap(
             Type::Struct(def_id) => Some((*def_id, InterfaceNominalKind::Struct)),
             Type::Enum(def_id) => Some((*def_id, InterfaceNominalKind::Enum)),
             Type::Interface(def_id) => Some((*def_id, InterfaceNominalKind::Interface)),
+            Type::Space(def_id) => Some((*def_id, InterfaceNominalKind::Space)),
             _ => None,
         };
         let Some((def_id, kind)) = kind else {
@@ -478,8 +482,8 @@ pub(super) fn record_shared_variants(
 /// Remember imported nominal types by module-qualified key for later source analyses.
 ///
 /// `source_names` and `source_types` describe the same source; rewrite destinations belong to the
-/// shared target table. Only nominals with both a key and a rewrite are recorded. Existing entries
-/// win within each `(home identity, kind, name)` key.
+/// shared target table. Nominals with a key and a rewrite are recorded; space types with an
+/// unchanged imported ID are also recorded. Existing entries win within each key.
 pub(super) fn record_shared_nominals(
     source_names: &HashMap<DefId, SharedNominalKey>,
     source_types: &TypeTable,
@@ -489,22 +493,28 @@ pub(super) fn record_shared_nominals(
     for index in 0..source_types.type_count() {
         let source_ty = TypeId(u32::try_from(index).unwrap_or(u32::MAX));
         let def_id = match source_types.get(source_ty) {
-            Type::Struct(def_id) | Type::Enum(def_id) | Type::Interface(def_id) => *def_id,
+            Type::Struct(def_id)
+            | Type::Enum(def_id)
+            | Type::Interface(def_id)
+            | Type::Space(def_id) => *def_id,
             _ => continue,
         };
         let Some(key) = source_names.get(&def_id) else {
             continue;
         };
-        let Some((_, entry_ty)) = type_rewrites.iter().find(|(from, _)| *from == source_ty) else {
-            continue;
-        };
-        shared.entry(key.clone()).or_insert(*entry_ty);
+        let entry_ty = type_rewrites
+            .iter()
+            .find_map(|(from, to)| (*from == source_ty).then_some(*to))
+            .or_else(|| matches!(source_types.get(source_ty), Type::Space(_)).then_some(source_ty));
+        if let Some(entry_ty) = entry_ty {
+            shared.entry(key.clone()).or_insert(entry_ty);
+        }
     }
 }
 
 /// Collect source nominal definitions with their module-qualified identity, kind, and name.
 ///
-/// All inputs must belong to one analysis. Only struct, enum, and interface rows participate;
+/// All inputs must belong to one analysis. Struct, enum, interface, and space rows participate;
 /// rows without resolver symbols are skipped. The first row for each definition wins, and an
 /// empty map means no named nominal rows were found. Neither arena is mutated.
 ///
@@ -527,6 +537,7 @@ pub(super) fn source_nominal_names(
             Type::Struct(def_id) => (InterfaceNominalKind::Struct, *def_id),
             Type::Enum(def_id) => (InterfaceNominalKind::Enum, *def_id),
             Type::Interface(def_id) => (InterfaceNominalKind::Interface, *def_id),
+            Type::Space(def_id) => (InterfaceNominalKind::Space, *def_id),
             _ => continue,
         };
         let Some(symbol) = source_resolver.get_symbol(def_id) else {
