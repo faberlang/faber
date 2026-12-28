@@ -21,7 +21,7 @@ use crate::memory::{Addr, Space};
 use crate::types::{Class, Ty};
 use crate::{internal, not_yet};
 use radix_kir::printer::PrintError;
-use radix_kir::{Expr, FragId, FragShape, FragmentSpec, Place, Stmt};
+use radix_kir::{Expr, FragEpilogue, FragId, FragShape, FragmentSpec, Place, Stmt};
 use std::collections::BTreeMap;
 
 /// What a fragment is in a multiply: the left operand, the right operand or
@@ -324,7 +324,13 @@ impl KernelPrinter<'_> {
         frag: FragId,
         to: &Place,
         pitch: &Expr,
+        epilogue: Option<&FragEpilogue>,
     ) -> Result<(), PrintError> {
+        let bias = match epilogue {
+            None => None,
+            Some(FragEpilogue::Bias { place }) => Some(place),
+            Some(_) => return Err(not_yet("a fragment store epilogue")),
+        };
         let Some(Fragment::Acc(registers)) = self.frags.get(&frag).cloned() else {
             return Err(internal("a store of a fragment that is not an accumulator"));
         };
@@ -338,11 +344,24 @@ impl KernelPrinter<'_> {
         let rows = [group.clone(), group, group_plus.clone(), group_plus];
         let cols = [even.clone(), odd.clone(), even, odd];
         let base = self.tile_base(to, Ty::F32)?;
+        let bias_base = bias
+            .map(|place| self.tile_base(place, Ty::F32))
+            .transpose()?;
         for (index, register) in registers.iter().enumerate() {
+            let value = if let Some(base) = &bias_base {
+                let address = self.tile_element(base, &cols[index]);
+                let bias = self.reg(Class::Float);
+                self.line(format!("ld.{}.f32 {bias}, [{address}];", base.space.name()));
+                let value = self.reg(Class::Float);
+                self.line(format!("add.f32 {value}, {register}, {bias};"));
+                value
+            } else {
+                register.clone()
+            };
             let offset = self.tile_offset(&rows[index], &cols[index], &pitch, false);
             let address = self.tile_element(&base, &offset);
             self.line(format!(
-                "st.{}.f32 [{address}], {register};",
+                "st.{}.f32 [{address}], {value};",
                 base.space.name()
             ));
         }

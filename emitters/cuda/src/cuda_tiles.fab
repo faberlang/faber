@@ -298,23 +298,24 @@ fn frag_load_narrow(mut cuda_context.KernelPrinter kp, signed frag, signed from_
 fn emit_frag_store(mut cuda_context.KernelPrinter kp, body.Node n) → void ⇥ protocol.EmitError {
     let body.FragMeta fm ← kp.decoded.frags[n.meta]
 
+    mut signed bias_place ← -1
+
     if fm.epilogue ≽ 0 {
         let body.EpilogueMeta em ← kp.decoded.epilogues[fm.epilogue]
 
-        if em.kind ≢ "" and em.kind ≢ "None" {
+        if em.kind ≡ "Bias" {
+            bias_place ← em.place
+        }
+        elif em.kind ≢ "" and em.kind ≢ "None" {
             throw protocol.not_yet("a fragment store epilogue")
         }
     }
 
-    if ¬ kp.frags.has(fm.frag) {
-        throw protocol.internal("a store of a fragment that is not an accumulator")
-    }
+    if ¬ kp.frags.has(fm.frag) then throw protocol.internal("a store of a fragment that is not an accumulator")
 
     let cuda_context.FragmentState st ← kp.frags.get(fm.frag) ⁇ cuda_context.FragmentState { kind ← "", regs ← empty }
 
-    if st.kind ≢ "Acc" {
-        throw protocol.internal("a store of a fragment that is not an accumulator")
-    }
+    if st.kind ≢ "Acc" then throw protocol.internal("a store of a fragment that is not an accumulator")
 
     let string pitch ← eval_pitch(mut kp, n.children[1])
     let string lane ← kp.special("%laneid").reg
@@ -330,11 +331,21 @@ fn emit_frag_store(mut cuda_context.KernelPrinter kp, body.Node n) → void ⇥ 
     for range 0 ‥ st.regs.length() let i {
         let string off ← tile_offset(mut kp, rows[i], cols[i], pitch, false)
         let string addr ← tile_element(mut kp, base, off)
-        kp.line("st.§.f32 [§], §;"(base.space, addr, st.regs[i]))
+        mut string value ← st.regs[i]
+
+        if bias_place ≽ 0 {
+            let cuda_memory.Addr bias_base ← tile_base(mut kp, bias_place, "f32")
+            let string bias_addr ← tile_element(mut kp, bias_base, cols[i])
+            let string bias ← kp.reg(cuda_types.REG_FLOAT)
+            kp.line("ld.§.f32 §, [§];"(bias_base.space, bias, bias_addr))
+            value ← kp.reg(cuda_types.REG_FLOAT)
+            kp.line("add.f32 §, §, §;"(value, st.regs[i], bias))
+        }
+
+        kp.line("st.§.f32 [§], §;"(base.space, addr, value))
     }
 }
 
-@ public {}
 fn emit_tile_mma(mut cuda_context.KernelPrinter kp, body.Node n) → void ⇥ protocol.EmitError {
     let body.FragMeta fm ← kp.decoded.frags[n.meta]
     check_spec(fm)
