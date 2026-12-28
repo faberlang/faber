@@ -114,3 +114,81 @@ fn wire_digest_from_artifact_matches_unit_digest_and_restores_fields() {
         provider_keys_before
     );
 }
+
+#[test]
+fn partial_tuple_element_hole_snapshot_round_trips_and_rejects_illegal_sibling() {
+    use super::from_analyzed;
+    use crate::codegen::Target;
+    use crate::driver::{Config, Session};
+    use crate::hir::artifact::load_canonical_snapshot;
+    use radix_hir::{HirTypeFormHead, HirTypeSlot};
+    use radix_hir_fhir::{
+        HirArtifactError, decode_canonical_bfab, decode_canonical_sexp, encode_canonical_bfab,
+        encode_canonical_sexp_compact, validate_hir_artifact,
+    };
+    use std::path::PathBuf;
+
+    let library_home = crate::import_resolve::in_tree_library_home().expect("<repo>/native exists in the tree");
+    struct LibraryHomeGuard(Option<PathBuf>);
+    impl Drop for LibraryHomeGuard {
+        fn drop(&mut self) {
+            let _ = crate::import_resolve::library_home_test_support::set_thread_library_home(self.0.take());
+        }
+    }
+    let _guard = LibraryHomeGuard(crate::import_resolve::library_home_test_support::set_thread_library_home(Some(
+        library_home,
+    )));
+
+    let fixture_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/behavior/partial-hole-run/a-tuple-with-a-partial-element-hole-indexes-its-string/main.fab");
+    let source = std::fs::read_to_string(&fixture_path).expect("read partial-hole fixture");
+    let path_str = fixture_path.to_str().expect("utf8 fixture path");
+
+    let session = Session::new(Config::default().with_target(Target::HirFaber));
+    let (live, _) = crate::program::compile::analyze_prepared_program_with_contract(&session, path_str, &source, true)
+        .expect("analyze partial-hole fixture");
+
+    let artifact = from_analyzed(&live, "partial-hole-hash", path_str);
+    validate_hir_artifact(&artifact).expect("partial tuple element hole artifact validates");
+
+    let compact = encode_canonical_sexp_compact(&artifact).expect("encode canonical compact");
+    let bfab = encode_canonical_bfab(&artifact).expect("encode canonical bfab");
+
+    let compact_doc = decode_canonical_sexp(&compact).expect("decode canonical compact");
+    let bfab_doc = decode_canonical_bfab(&bfab).expect("decode canonical bfab");
+
+    let reloaded_compact = load_canonical_snapshot(compact_doc).expect("reload compact snapshot");
+    let reloaded_bfab = load_canonical_snapshot(bfab_doc).expect("reload bfab snapshot");
+
+    let find_tuple_hole = |unit: &crate::driver::AnalyzedModule| {
+        unit.presentation
+            .authored_types
+            .iter()
+            .filter(|authored| {
+                matches!(authored.site.slot, HirTypeSlot::TupleTypeArgument(0))
+                    && matches!(authored.form.head, HirTypeFormHead::Infer)
+            })
+            .map(|authored| unit.types.get(authored.form.ty).clone())
+            .collect::<Vec<_>>()
+    };
+
+    let live_holes = find_tuple_hole(&live);
+    assert_eq!(live_holes.len(), 1, "expected one TupleTypeArgument(0) Infer hole");
+    assert_eq!(find_tuple_hole(&reloaded_compact), live_holes);
+    assert_eq!(find_tuple_hole(&reloaded_bfab), live_holes);
+
+    // Invalid sibling record: a UnionHole at TupleTypeArgument(0) must still fail closed.
+    let mut invalid = artifact.clone();
+    let entry = invalid
+        .presentation
+        .authored_types
+        .iter_mut()
+        .find(|authored| matches!(authored.site.slot, HirTypeSlot::TupleTypeArgument(0)))
+        .expect("TupleTypeArgument(0) authored entry");
+    entry.form.head = HirTypeFormHead::UnionHole;
+    let err = validate_hir_artifact(&invalid).expect_err("UnionHole at TupleTypeArgument(0) must fail closed");
+    assert!(
+        matches!(err, HirArtifactError::InvalidPresentation { issue: "hole_in_illegal_slot", .. }),
+        "unexpected validation error: {err:?}"
+    );
+}

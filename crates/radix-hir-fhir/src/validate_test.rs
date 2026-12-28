@@ -1779,6 +1779,55 @@ fn closure_parameter_hole_type_slot_loads() {
 }
 
 #[test]
+fn tuple_type_argument_hole_type_slot_loads_and_union_hole_fails_closed() {
+    let mut artifact = crate::test_support::text_stub_artifact();
+    let types = TypeTable::new();
+    let int_ty = types.primitive(Primitive::Int);
+    let str_ty = types.primitive(Primitive::String);
+    artifact.types = types.snapshot();
+    let tuple_expr = HirExpression {
+        id: HirId(1),
+        kind: HirExpressionKind::Tuple(vec![lit(2, 1), lit(3, 0)], Some(vec![int_ty, str_ty])),
+        ty: None,
+        span: Span::default(),
+    };
+    stub_function(&mut artifact).body = Some(HirBlock::simple(
+        vec![HirStatement {
+            id: HirId(4),
+            kind: HirStatementKind::Expr(tuple_expr),
+            span: Span::default(),
+        }],
+        None,
+        Span::default(),
+    ));
+    artifact.presentation.authored_types = vec![radix_hir::HirAuthoredTypeUse {
+        site: radix_hir::HirTypeSite {
+            owner: radix_hir::HirOwnerRef::Hir(HirId(1)),
+            slot: radix_hir::HirTypeSlot::TupleTypeArgument(0),
+        },
+        form: radix_hir::HirTypeForm {
+            ty: int_ty,
+            head: radix_hir::HirTypeFormHead::Infer,
+            args: Vec::new(),
+            label: None,
+        },
+    }];
+    let bytes = crate::encode_sexp(&artifact).expect("encode artifact");
+    crate::decode_sexp(&bytes).expect("a tuple type-argument hole is a legal authored hole");
+
+    artifact.presentation.authored_types[0].form.head = radix_hir::HirTypeFormHead::UnionHole;
+    let err = crate::decode_sexp(&crate::encode_sexp(&artifact).expect("encode"))
+        .expect_err("union hole on a tuple type argument must fail closed");
+    assert!(matches!(
+        err,
+        crate::error::HirArtifactError::InvalidPresentation {
+            issue: "hole_in_illegal_slot",
+            ..
+        }
+    ));
+}
+
+#[test]
 fn unresolved_named_path_symbol_fails_closed() {
     let mut artifact = authored_type_artifact();
     let radix_hir::HirTypeFormHead::Named { path, .. } =
