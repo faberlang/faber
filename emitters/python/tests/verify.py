@@ -108,6 +108,49 @@ main { console.out ⇇ "§\\n"(greeting()) }
         assert result.returncode == status, (name, result)
         return result.stdout, result.stderr
 
+    # Queue conversion keeps insertion order; stack iteration and removal are LIFO.
+    assert execute("queue_stack", r'''
+main {
+    let list<signed> source ← [1, 2, 3]
+    mut queue<signed> q ← source ↦ queue<signed>
+    mut stack<signed> s ← source ↦ stack<signed>
+    q.append(4)
+    s.append(4)
+    console.out ⇇ "§ §\n"(q.length(), s.length())
+    for from q let item { console.out ⇇ "§ "(item) }
+    console.out ⇇ "\n"
+    for from s let item { console.out ⇇ "§ "(item) }
+    console.out ⇇ "\n"
+    console.out ⇇ "§ §\n"(q.remove_first() coalesce 0, s.remove_last() coalesce 0)
+    console.out ⇇ "§ §\n"(q.length(), s.length())
+    console.out ⇇ "§\n"(source)
+}
+''') == (b"4 4\n1 2 3 4 \n4 3 2 1 \n1 4\n3 3\n[1, 2, 3]\n", b"")
+
+    # Sink pushes at capacity must trap, for either bounded collection kind.
+    for kind in ("queue", "stack"):
+        stdout, stderr = execute("bounded_" + kind, r'''
+main {
+    mut KIND<signed, [2]> values ← empty
+    values ⇇ 1
+    values ⇇ 2
+    console.out ⇇ "§\n"(values.length())
+    values ⇇ 3
+}
+'''.replace("KIND", kind), status=70)
+        assert stdout == b"2\n"
+        assert b"bounded collection push at capacity" in stderr
+
+    assert execute("complex_roundtrip", r'''
+main {
+    let cf32 original ← cf32 { re ← 1.5, im ← -2.25 }
+    let cf64 wide ← original ↦ cf64
+    let cf32 restored ← wide ↦ cf32
+    console.out ⇇ "§\n"(restored)
+    console.out ⇇ "§\n"(restored.conj())
+}
+''') == (b"1.5 - 2.25i\n1.5 + 2.25i\n", b"")
+
     # Exercise real HIR lowerings and compare observable output with clif-jit.
     def parity(name, body, expected, hir_tags):
         generated = execute(name, body)
