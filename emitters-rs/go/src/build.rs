@@ -162,7 +162,7 @@ pub fn build_modules(entry_code: &str, modules: &[(String, String)]) -> Result<V
     )
     .map_err(|e| e.to_string())?;
     let output = Command::new("go")
-        .args(["build", "-o", "artifact", "."])
+        .args(["build", "-o", executable_filename(), "."])
         .current_dir(dir.path())
         .env("GOWORK", "off")
         .env("GOPROXY", "off")
@@ -175,9 +175,17 @@ pub fn build_modules(entry_code: &str, modules: &[(String, String)]) -> Result<V
             String::from_utf8_lossy(&output.stderr)
         ));
     }
-    fs::read(dir.path().join("artifact")).map_err(|e| e.to_string())
+    fs::read(dir.path().join(executable_filename())).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
 #[path = "build_test.rs"]
 mod tests;
+
+fn executable_filename() -> &'static str {
+    if cfg!(windows) {
+        "artifact.exe"
+    } else {
+        "artifact"
+    }
+}

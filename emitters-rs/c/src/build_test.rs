@@ -148,3 +148,11 @@ fn prune_runtime_cache_removes_only_old_digest_slots() {
         assert!(path.exists());
     }
 }
+
+#[test]
+fn executable_filename_matches_platform() {
+    #[cfg(windows)]
+    assert_eq!(executable_filename(), "program.exe");
+    #[cfg(not(windows))]
+    assert_eq!(executable_filename(), "program");
+}
