@@ -74,13 +74,13 @@ test`); `text` fences show ✗/✓ pairs or fragments.
 
 ### console-out-sink-over-print
 
-**Default output uses bare `import from "norma:console"` + `console.out ⇇ "§\n"(x)` (raw, traps on failure, no `⇥`). Use `console.print("…")` (`\n`, `⇥ fault.IoFault`) or `console.out.sink("…")` (raw, `⇥ fault.IoFault`) when handling I/O errors explicitly; never write deprecated bare `print` (`W0064`).**
+**Default output uses bare `import from "faber:console"` + `console.out ⇇ "§\n"(x)` (raw, traps on failure, no `⇥`). Use `console.print("…")` (`\n`, `⇥ fault.IoFault`) or `console.out.sink("…")` (raw, `⇥ fault.IoFault`) when handling I/O errors explicitly; never write deprecated bare `print` (`W0064`).**
 
 canon-violation · Evidence: `native/norma/src/console.fab`, `W0064`, `W0066`
 
 ```fab
-import from "norma:console"
-import from "norma:fault"
+import from "faber:console"
+import from "faber:fault"
 
 fn log_count(unsigned n) → void {
     console.out ⇇ "count=§\n"(n)
@@ -117,7 +117,7 @@ fn total_bytes(unsigned blocks, unsigned block_size) → unsigned {
 non-preferred · Evidence: `SKILL.md`, `references/performance.md` §5
 
 ```fab
-import from "norma:console"
+import from "faber:console"
 
 fn first_byte(string s) → b8 ∪ none {
     ref list<b8> raw ← s.bytes()
@@ -198,7 +198,7 @@ fn is_privileged(string role) → bool {
 canon-violation · Evidence: `SKILL.md`, `grammar/sources/source.fg`
 
 ```fab
-import from "norma:console"
+import from "faber:console"
 
 main {
     mut list<signed> out ← empty
@@ -289,7 +289,7 @@ fn doubled(list<signed> xs) → list<signed> {
 non-preferred · Evidence: `corpus/reference/operator-group/conversion-assign/conversio-assign.fab` (`↤` is right-associative; `⊥` binds to the nearest `↤`; `let _` refuses `↤`, `E0268`)
 
 ```fab
-import from "norma:console"
+import from "faber:console"
 
 main {
     let signed total ↤ "7"
@@ -336,7 +336,7 @@ fn build_mesh() → QuadMesh { … }
 non-preferred · Evidence: `corpus/reference/keyword/genus/inferred-constructor.fab`, `corpus/reference/type/json/json.fab`
 
 ```fab
-import from "norma:console"
+import from "faber:console"
 
 class Config {
     let signed count
@@ -467,7 +467,7 @@ fn choose(signed code) → signed ∪ none {
 non-preferred · Evidence: `corpus/reference/keyword/custodi/custodi.fab`
 
 ```fab
-import from "norma:console"
+import from "faber:console"
 
 main {
     let f32 width ← 4.0
@@ -483,7 +483,7 @@ main {
 non-preferred · Evidence: `grammar/sources/source.fg`
 
 ```fab
-import from "norma:console"
+import from "faber:console"
 
 main {
     let f64 avg ← 7 ÷ 2
@@ -583,7 +583,7 @@ let signed idx ← scores.argmax() coalesce 0
 non-preferred · Evidence: `corpus/reference/operator-group/maximum/minmax-infix.fab`
 
 ```fab
-import from "norma:console"
+import from "faber:console"
 
 main {
     let list<signed> values ← [1, 5, 12]
@@ -598,7 +598,7 @@ main {
 non-preferred · Evidence: `corpus/reference/method/tensor/arithmetic-elementwise.fab`, `corpus/reference/operator-group/middle-dot/glyph-matmul.fab`, `corpus/reference/operator-group/circled-dot/glyph-elementwise.fab`, `corpus/reference/operator-group/circled-times/glyph-outer.fab`, `corpus/reference/operator-group/circled-divide/glyph-hadamard-divide.fab`
 
 ```fab
-import from "norma:console"
+import from "faber:console"
 
 main {
     let vf32[3] a ↤ [1.0, 2.0, 3.0]
@@ -614,7 +614,7 @@ main {
 preferred · Evidence: `corpus/reference/operator-group/transpose/glyph-transpose.fab`
 
 ```fab
-import from "norma:console"
+import from "faber:console"
 
 main {
     let tf32[2, 3] input ← tf32[2, 3] {}
@@ -654,7 +654,7 @@ kernel multiply(tf32[16, 8] a, tf32[8, 16] b, mut tf32[16, 16] out) → void {
 non-preferred · Evidence: `corpus/reference/type/tensor/bracket-access.fab`, `crates/radix-types/src/types.rs` (`is_bounded_buffer` vs `is_bounded_text`), `references/performance.md` §3
 
 ```fab
-import from "norma:console"
+import from "faber:console"
 
 main {
     let tf32[4] input ← tf32[4] {}
@@ -671,7 +671,7 @@ main {
 non-preferred · Evidence: `corpus/reference/type/tensor/index-width.fab`, `idioms.md` §1
 
 ```fab
-import from "norma:console"
+import from "faber:console"
 
 main {
     let list<u8> out ← empty
@@ -687,7 +687,7 @@ main {
 non-preferred · Evidence: `corpus/reference/operator-group/conversion/octeti-endian.fab`, `corpus/reference/conversio/bits/bits-tensor-bytes.fab`, `corpus/reference/concept/extende/methodi-extende-octeti.fab`
 
 ```fab
-import from "norma:console"
+import from "faber:console"
 
 main {
     let list<b8> window ← |de ad be ef|
@@ -706,7 +706,7 @@ main {
 non-preferred · Evidence: `corpus/reference/operator/approx-eq/numeric-value-eq.fab`, `W0065`
 
 ```fab
-import from "norma:console"
+import from "faber:console"
 
 main {
     let u8 port ← 42 ∷ u8
@@ -787,11 +787,11 @@ non-preferred · Evidence: `W0059`, `native/norma/src/http/headers.fab`
 
 ```text
 # ✗ retired trailing alias (W0059)
-import from "norma:json" <mod> as <alias>
+import from "faber:json" <mod> as <alias>
 
 # ✓ bare leaf import (binds `json`) or explicit `let` alias
-import from "norma:json"
-import from "norma:http/headers" let http_headers
+import from "faber:json"
+import from "faber:http/headers" let http_headers
 ```
 
 ### file-header-charter
@@ -802,9 +802,9 @@ non-preferred · Evidence: `W0070`, `W0071`, `native/norma/src/http/headers.fab`
 
 ```text
 # HTTP header map helpers.
-# Public import: import from "norma:http/headers"
+# Public import: import from "faber:http/headers"
 
-import from "norma:text"
+import from "faber:text"
 ```
 
 ### interpolation-slots
@@ -824,7 +824,7 @@ non-preferred · Evidence: `native/norma/exempla/crypta-sha2/src/main.fab`, `fab
 non-preferred · Evidence: `corpus/reference/existing-home/named-holes/named-holes.fab`, `corpus/reference/keyword/scriptum/scriptum.fab`
 
 ```fab
-import from "norma:console"
+import from "faber:console"
 
 main {
     let string name ← "Ada"
@@ -841,7 +841,7 @@ main {
 non-preferred · Evidence: `corpus/reference/type/type-hole-union/type-hole-union.fab`, `SKILL.md`
 
 ```fab
-import from "norma:console"
+import from "faber:console"
 
 class Vec2 {
     let f32 x
@@ -874,7 +874,7 @@ apply(grads.gx, grads.gw)
 non-preferred · Evidence: `corpus/reference/keyword/genus/genus.fab`
 
 ```fab
-import from "norma:console"
+import from "faber:console"
 
 class Metric {
     mut f32 loss

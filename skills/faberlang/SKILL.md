@@ -1,6 +1,6 @@
 ---
 name: "faberlang"
-description: "Build, test and change the code in the Faber repository: the 80-member Rust workspace (Five-IR + norma:isa pipeline, Cranelift/device/cluster runtimes, in-tree emitters-rs/ and Stage-2 emitters-gen/), pure-Faber emitters/ and tools/, Stage-0/1/2 bootstrap, the faber CLI and v2 IR cache, Norma, locale packs, grammar sources, and the corpus. Use when changing this repository itself. For writing, checking or reviewing .fab source, use the faber skill instead."
+description: "Build, test and change the code in the Faber repository: the 80-member Rust workspace (Five-IR + faber:isa pipeline, Cranelift/device/cluster runtimes, in-tree emitters-rs/ and Stage-2 emitters-gen/), pure-Faber emitters/ and tools/, Stage-0/1/2 bootstrap, the faber CLI and v2 IR cache, Norma, locale packs, grammar sources, and the corpus. Use when changing this repository itself. For writing, checking or reviewing .fab source, use the faber skill instead."
 ---
 
 # Faberlang (maintainer)
@@ -247,7 +247,7 @@ or `rg`; see `references/source-map.md` for first stops per concern.
 | `crates/radix-program` | Multi-file package analysis, source selection, default-on `ir_cache` (`V2Store`) |
 | `crates/radix` | Thin library facade over `radix-module` and `radix-program` (no binary) |
 | `crates/faber-gen-norma` | Stage-2 Rust library generated from `native/norma/` (used by `emitters-gen/*`) |
-| `crates/faber-lir-bridge` | Zero-serialization projection from `radix_lir::Program` to `faber_gen_norma::lir` |
+| `crates/faber-lir-bridge` | Zero-serialization projection from `radix_lir::Program` to `faber_gen_faber::lir` |
 
 ### IDE, LSP & MCP (3)
 | Crate | Owns |
@@ -320,9 +320,9 @@ Source (.fab) ──► radix-lexer ──► radix-parser ──► radix-synta
                                                         JIT / AOT)       proven_range)     │
                                                                              │        ┌────┴────┐
                                                                              ▼        ▼         ▼
-                                                                        norma:isa   CPU KIR   GPU KIR
+                                                                        faber:isa   CPU KIR   GPU KIR
                                                                       (30 modules)  (radix-  (metal/cuda/
-                                                                      + norma:object kir-clif) amd/wgsl)
+                                                                      + faber:object kir-clif) amd/wgsl)
                                                                              │
                                                                   isa / llvm / wasm32 /
                                                                   aarch64 / x86_64
@@ -360,7 +360,7 @@ Source (.fab) ──► radix-lexer ──► radix-parser ──► radix-synta
      device-kernel IR (schema `1`) with interval, alignment, and uniformity
      lattices; executes on CPU via `radix-kir-clif` and lowers to Metal, CUDA
      PTX, and AMD LLVM IR / direct gfx942 HSACO.
-   - **`norma:isa` + `norma:object`:** 30 pure-Faber virtual ISA modules
+   - **`faber:isa` + `faber:object`:** 30 pure-Faber virtual ISA modules
      (`native/norma/src/isa.fab` + 29 submodules under `native/norma/src/isa/`)
      paired with zero-dependency Mach-O, ELF, and COFF object writers
      (`native/norma/src/object/{macho,elf,coff}.fab`).
@@ -372,7 +372,7 @@ Source (.fab) ──► radix-lexer ──► radix-parser ──► radix-synta
      `isa`, `llvm`, `wasm`, `wasm32`, `metal`, `cuda`, `wgsl`, `stablehlo`,
      `aarch64`, `x86_64`, `python`, `blood`, `odin`, `basic`, `evm`, `cobol`,
      `pascal`, `fortran`, `haskell`, `sexp`. Standalone pure-Faber plugins
-     consuming canonical S-exp IR via `norma:sexp` / `norma:{hir,air,mir,lir,kir}`,
+     consuming canonical S-exp IR via `faber:sexp` / `faber:{hir,air,mir,lir,kir}`,
      verified by `python3 scripta/check-public-emitters`.
    - **`emitters-rs/` (9 Rust plugins + AMD subcrates + `faber-rt-rust`):**
      `amd`, `c`, `cuda`, `go`, `metal`, `python`, `rust`, `swift`, `ts`. Keep a
@@ -460,7 +460,7 @@ and `--library-home native`):
     with the unified JS host runtime in
     `emitters/wasm/runtime/{core,browser,host,tensor,vector}.mjs`
     (`instantiateFaber`).
-  - **`emitters/wasm32/` (`faber-emit-wasm32`):** Greenfield LIR + `norma:isa`
+  - **`emitters/wasm32/` (`faber-emit-wasm32`):** Greenfield LIR + `faber:isa`
     stack-planned Wasm 1.0 binary emitter with 64 KiB linear memory and Sermo
     `__faber_answer` host dispatch (`emitters/wasm32/README.md`).
 - **Scope & execution:** GPU/device kernel launch is out of scope for Wasm
@@ -516,8 +516,8 @@ positional). Diagnostics and runtime messages retain original Faber names. See
   compiler/IR/emitter namespaces (`air`, `emitter`, `hir`, `ir`, `isa`, `kir`,
   `lir`, `mir`, `object`), and **1** retired `math.fab` (rejected with `E1873`
   on public import and excluded from `faber doc norma`). Imports accept both
-  `norma:*` and the `faber:*` alias, using English module names in every locale;
-  use `faber doc norma` / `faber doc norma:<module>` to inspect live APIs.
+  `faber:<module>` and the `norma:<module>` alias, using English module names in every locale;
+  use `faber doc norma` / `faber doc faber:<module>` to inspect live APIs.
   Native I/O leaves live in `crates/faber-leaf`; proof packages live in
   `corpus/norma/`. Compiler-owned receiver intrinsics live in
   `crates/radix-intrinsics/src/`.

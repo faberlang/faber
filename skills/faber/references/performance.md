@@ -33,7 +33,7 @@ cleanly, not optimization pragmas:
 | --- | --- | --- |
 | `clif` / `clif-jit` *(default)* | Default for `build`, `run`, `test`, `fsh` | Fastest dev compile (`2.60 s` `m36`, `3.91 s` `m80`), lowest build RSS (`281–392 MiB`). |
 | `llvm` *(opt-in: `faber build -t llvm`)* | Production CPU-bound binaries (LLVM 18+) | **2.03×–3.85× faster** runtime than `clif`, **~30% smaller binaries** (`12.1–12.6 MiB` vs `17.4–17.9 MiB`), up to **2.27× lower exec RSS**. |
-| `isa` (`-t isa`) | Zero-LLVM single-file native (`norma:isa`) | Fast single-file emit (`1.21–2.17 s`), `12.1–12.3 MiB` binaries, `9.2 MiB` exec RSS; slower on unoptimized checked-overflow loops. |
+| `isa` (`-t isa`) | Zero-LLVM single-file native (`faber:isa`) | Fast single-file emit (`1.21–2.17 s`), `12.1–12.3 MiB` binaries, `9.2 MiB` exec RSS; slower on unoptimized checked-overflow loops. |
 | `rust` (`-t rust --release`) | Rust interop & plain-slice host tensor loops | External `faber-emit-rust` plugin via `rustc`. |
 
 Phase 5a medians (`docs/design/llvm-benchmark-report.md`, Linux `x86_64`, LLVM
@@ -117,7 +117,7 @@ in `en` and `la`; composes with `pure`/`readonly`; exemplar
 `corpus/reference/modifier/arena/arena.fab`):
 
 ```fab
-import from "norma:console"
+import from "faber:console"
 
 fn summarize(signed seed) pure arena → signed {
     mut list<signed> nums ← []
@@ -246,7 +246,7 @@ main {
   vs `0.032 s`, `24.1×` Rg, `9.6×` contacts):
 
 ```fab
-import from "norma:console"
+import from "faber:console"
 
 main {
     let tf32[2, 2, 2] grid ← tf32[2, 2, 2] {}
@@ -284,7 +284,7 @@ main {
   59.6 s` (in-flight windows) → `57.5 s` (`0.952` GPU util, on-device gauges).
 
 ```fab
-import from "norma:console"
+import from "faber:console"
 
 @ public
 kernel bump(tensor<f32, [4]> src, mut tensor<f32, [4]> dst) → void {

@@ -1023,15 +1023,15 @@ help = "utere nomine campi sustento: `{ex}`, `{visibilitas}`, `{nomen}`, `{ut}`,
 
 [diagnostics.E0163]
 message = "`=` post nomen campi importationis exspectabatur"
-help = "inter campum importationis et valorem eius pone `=`, ut in `{ex} = \"norma:console\"`"
+help = "inter campum importationis et valorem eius pone `=`, ut in `{ex} = \"faber:console\"`"
 
 [diagnostics.E0164]
 message = "uncus claudens post campos tabulae importationis exspectabatur"
-help = "tabulam importationis post campos eius claude, ut in `{importa} {{ {ex} = \"norma:console\" }`"
+help = "tabulam importationis post campos eius claude, ut in `{importa} {{ {ex} = \"faber:console\" }`"
 
 [diagnostics.E0165]
 message = "uncus aperiens pro tabula importationis exspectabatur"
-help = "tabulam importationis per `{{` incipe, ut in `{importa} {{ {ex} = \"norma:console\" }`"
+help = "tabulam importationis per `{{` incipe, ut in `{importa} {{ {ex} = \"faber:console\" }`"
 
 [diagnostics.E0166]
 message = "uncus indicis unam tantum expressionem accipit; coordinatae separatae non sunt singuli loci per axem"
@@ -2391,11 +2391,11 @@ help = "declara variabilem ante usum{?suggestion|; an voluisti |?}"
 
 [diagnostics.E0507]
 message = "`{word}` a `{binding}` ({binding_kind}) obumbratur"
-help = "muta nomen ligaminis; pro nota, aut spatium nominum console importa (`{importa} {ex} \"norma:console\"`, deinde `console.print(...)`)"
+help = "muta nomen ligaminis; pro nota, aut spatium nominum console importa (`{importa} {ex} \"faber:console\"`, deinde `console.print(...)`)"
 
 [diagnostics.E0508]
 message = "identificator ignotus"
-help = "`{spelling}` sententia exitus est, non functio: pro nota spatium nominum console importa (`{importa} {ex} \"norma:console\"`, deinde scribe `console.print(...)`), aut valorem prius liga (`{sit} _ x ← …`, deinde `{spelling} x`)"
+help = "`{spelling}` sententia exitus est, non functio: pro nota spatium nominum console importa (`{importa} {ex} \"faber:console\"`, deinde scribe `console.print(...)`), aut valorem prius liga (`{sit} _ x ← …`, deinde `{spelling} x`)"
 
 [diagnostics.E0509]
 message = "`{name}` est privatum moduli in sectione programmatis ad quam haec sectio probationis pertinet"
@@ -2659,7 +2659,7 @@ help = "utere formula importationis declarata"
 
 [diagnostics.E0574]
 message = "`{path}` ut cognomen globi nominatum importari debet"
-help = "utere importatione nominata velut `{importa} {ex} \"faber:*\" {sit} faber`, non importatione universali aut selectiva"
+help = "utere cognomine globi nominato, non importatione universali aut selectiva"
 
 [diagnostics.E0575]
 message = "importationes globi `{path}` iterum exportari non possunt"
@@ -2667,11 +2667,11 @@ help = "tolle signum `{publica}`"
 
 [diagnostics.E0576]
 message = "{reason}"
-help = "utere importatione hodierna `norma:<modulus>`; superficies importationis nuclei `faber:` retracta est"
+help = "utere importatione hodierna `faber:<modulus>`"
 
 [diagnostics.E0577]
 message = "modulus nuclei faber `{module}` ignotus; vide manifestum hospitis faber"
-help = "utere importatione hodierna `norma:<modulus>`; nulli moduli nuclei `faber:` praesto sunt"
+help = "utere importatione hodierna `faber:<modulus>`"
 
 [diagnostics.E0578]
 message = "importatio selectiva membrum nominat quod modulus non exportat"
@@ -2972,15 +2972,15 @@ help = "valorem exemplari probato liga, deinde in ramo `{si}` proba; litteralia 
 
 [diagnostics.E0653]
 message = "vocationes globales nuclei `faber.<module>.<verb>` adhibere debent"
-help = "spatium nominum nuclei `faber:*` abrogatum est; functionem congruentem ex bibliotheca hodierna `norma:<module>` potius voca"
+help = "functionem congruentem ex bibliotheca hodierna `faber:<module>` potius voca"
 
 [diagnostics.E0654]
 message = "`faber:*` cum alia appellatione nominata importari debet"
-help = "spatium nominum nuclei `faber:*` abrogatum est; importatione hodierna `{importa} {ex} \"norma:<module>\" {sit} <module>` potius utere"
+help = "importatione hodierna `{importa} {ex} \"faber:<module>\" {sit} <module>` potius utere"
 
 [diagnostics.E0655]
 message = "modulus nuclei Faber ignotus `{module}`; vide indicem hospitis Faber"
-help = "spatium nominum nuclei `faber:*` abrogatum est; importatione hodierna `{importa} {ex} \"norma:<module>\" {sit} <module>` potius utere"
+help = "importatione hodierna `{importa} {ex} \"faber:<module>\" {sit} <module>` potius utere"
 
 [diagnostics.E0656]
 message = "argumentum signatum `{label}` in loco vocationis exemplaris tantum licet"
@@ -7873,7 +7873,7 @@ help = "scribe `i32` (vel aliam latitudinem integram expressam)"
 
 [diagnostics.W0064]
 message = "haec forma introitus vel exitus obsoleta est"
-help = "spatium nominum console importa (`{importa} {ex} \"norma:console\"`), deinde adhibe `{replacement}` vel `{each}` semel pro quaque re cum verbum res separatas scribit"
+help = "spatium nominum console importa (`{importa} {ex} \"faber:console\"`), deinde adhibe `{replacement}` vel `{each}` semel pro quaque re cum verbum res separatas scribit"
 
 [diagnostics.W0065]
 message = "praefer `≡` cum ambo typi operandorum iam congruunt"
@@ -8254,7 +8254,7 @@ help = "utere mapa ubi omnes campi generis visibiles sunt"
 
 [diagnostics.E1866]
 message = "importatio selectiva nexum uncinis inclusum requirit"
-help = "scribe `{importa} {ex} \"./eval\" {sit} {{ eval, parse }` (vel `{importa} {ex} \"norma:console\" {sit} {{ print }`)"
+help = "scribe `{importa} {ex} \"./eval\" {sit} {{ eval, parse }` (vel `{importa} {ex} \"faber:console\" {sit} {{ print }`)"
 
 [diagnostics.E1867]
 message = "typus ante nomen venire debet; `:` nomen a typo suo non separat"
