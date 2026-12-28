@@ -1,7 +1,7 @@
 //! Server-side listener lifecycle, safe socket binding, inbound accept, and
 //! reply/stream pushing with credit backpressure and lag accounting.
 
-use super::conn::{INITIAL_STREAM_WINDOW, WireConn, prepare_bind_path};
+use super::conn::{INITIAL_STREAM_WINDOW, WINDOW_UPDATE_THRESHOLD, WireConn, prepare_bind_path};
 use super::engine::ChannelEngine;
 use super::types::{KIND_LISTENER, KIND_SERVER_CLIENT, ListenerEntry, ServerClient, make_token};
 use faber_channel_wire::protocol::{FLAG_END_STREAM, FrameKind, RawFrame, Value, encode_value_vec};
@@ -211,9 +211,13 @@ impl ChannelEngine {
             drop(tx.send(Err("client_disconnected".to_owned())));
             return;
         }
+        // When a stream is otherwise idle, the peer can hold up to `WINDOW_UPDATE_THRESHOLD - 1`
+        // consumed bytes without emitting a `WindowUpdate`, so an oversized item (> window) must
+        // be allowed to make forward progress once outstanding unacknowledged credit is below the
+        // receiver's update threshold.
         let oversized_ready = !shed_on_backpressure
             && payload_len > INITIAL_STREAM_WINDOW
-            && conv.peer_credit >= INITIAL_STREAM_WINDOW
+            && conv.peer_credit > INITIAL_STREAM_WINDOW.saturating_sub(WINDOW_UPDATE_THRESHOLD)
             && sc.conn.pending_bytes() == 0;
         let has_credit = conv.peer_credit >= payload_len || oversized_ready;
         if !sc.conn.can_accept_stream_chunk() || !has_credit {

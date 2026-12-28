@@ -58,6 +58,24 @@ answer '@acme/svc:big_seq' (signed count) generator → string {
     }
 }
 
+answer '@acme/svc:oversized_seq' (signed ?) generator → string {
+    mut string big ← "b"
+
+    for exclusive 20 {
+        big ← big + big
+    }
+
+    mut string extra ← "b"
+
+    for exclusive 18 {
+        extra ← extra + extra
+    }
+
+    yield "small-head"
+    yield "big:§§"(big, extra)
+    yield "small-tail"
+}
+
 fn has_route(mesh.Node node, string target) → bool {
     let list<mesh.RouteEntry> rows ← node.routes() ⊥ empty
 
@@ -285,6 +303,48 @@ fn check_channel_backpressure_stream(ch.Listener listener) → bool {
     return got ≡ total and done ≡ 1 and bad ≡ 0
 }
 
+fn collect_channel_stream_strings(ch.Listener listener, signed sid) → list<string> {
+    mut list<string> items ← empty
+    mut bool done ← false
+
+    for exclusive 200 while ¬ done {
+        let bool ? ← listener.serve_once(5, 64)
+        let list<ch.Event> evs ← ch.next_events(25, 64)
+
+        for from evs let ev {
+            if ev.stream_id ≢ sid then continue
+
+            if ev.kind ≡ "item" {
+                let string chunk ↤ ev.data ⊥ ""
+                items.append(chunk)
+            }
+            elif ev.kind ≡ "done" {
+                done ← true
+            }
+            elif ev.kind ≡ "error" {
+                return empty
+            }
+        }
+    }
+
+    if ¬ done then return empty
+
+    return items
+}
+
+fn check_channel_oversized_stream(ch.Listener listener) → bool {
+    let signed sid ← ch.open_stream("rpc", "@acme/svc:oversized_seq", 0 ↦ value) ⊥ 0
+
+    if sid ≡ 0 then return false
+
+    let list<string> items ← collect_channel_stream_strings(listener, sid)
+    ch.close_stream(sid)
+
+    if items.length() ≢ 3 then return false
+
+    return items[0] ≡ "small-head" and items[1].length() ≡ 1310724 and items[1].starts_with("big:") and items[2] ≡ "small-tail"
+}
+
 fn check_channel_listener_register(string dir) → bool {
     let string sock ← fs.join([dir, "rpc.sock"])
     let ch.Listener ∪ none maybe ← ch.open_listener("rpc", sock, true) ⊥ null
@@ -310,6 +370,7 @@ fn check_channel_listener_register(string dir) → bool {
     let void ? ← listener.register("@acme/svc:checked_double") ⊥ pass
     let void ? ← listener.register("@acme/svc:seq") ⊥ pass
     let void ? ← listener.register("@acme/svc:big_seq") ⊥ pass
+    let void ? ← listener.register("@acme/svc:oversized_seq") ⊥ pass
     let bool connected ← ch.connect("rpc", sock) ⊥ false
 
     if ¬ connected then return false
@@ -325,11 +386,12 @@ fn check_channel_listener_register(string dir) → bool {
     let list<signed> streamed ← collect_channel_stream_ints(listener, sid3)
     ch.close_stream(sid3)
     let bool ok_bp ← check_channel_backpressure_stream(listener)
+    let bool ok_over ← check_channel_oversized_stream(listener)
     let bool ? ← ch.disconnect("rpc")
     let bool ? ← listener.stop()
     let bool ok_rpc ← r1.kind ≡ "item" and v1 ≡ 42 and r2.kind ≡ "error" and r2.error ≡ "negative"
     let bool ok_stream ← streamed.length() ≡ 3 and streamed[0] ≡ 0 and streamed[1] ≡ 10 and streamed[2] ≡ 20
-    return ok_rpc and ok_stream and ok_bp
+    return ok_rpc and ok_stream and ok_bp and ok_over
 }
 
 main {

@@ -279,3 +279,109 @@ fn push_item_non_shedding_retains_on_backpressure_and_completes_after_window_upd
 
     crate::channel::reset_handles();
 }
+
+#[cfg(unix)]
+#[test]
+fn push_item_non_shedding_small_then_oversized_item_completes() {
+    let _guard = TEST_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    crate::channel::reset_handles();
+
+    let dir = tempfile::Builder::new()
+        .prefix("fch-oversized-")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let sock_str = dir.path().join("svc.sock").to_string_lossy().into_owned();
+
+    assert_eq!(
+        serve(
+            "faber:channel/listen",
+            &[
+                Arg::Str("svc".into()),
+                Arg::Str(sock_str.clone()),
+                Arg::Bool(true),
+            ],
+        )
+        .unwrap()
+        .unwrap(),
+        Reply::Bool(true)
+    );
+    assert_eq!(
+        serve(
+            "faber:channel/connect",
+            &[Arg::Str("svc".into()), Arg::Str(sock_str)],
+        )
+        .unwrap()
+        .unwrap(),
+        Reply::Bool(true)
+    );
+    serve("faber:channel/set_default_peer", &[Arg::Str("svc".into())])
+        .unwrap()
+        .unwrap();
+
+    let stream = open_external_stream("@acme/stream:oversized", &[Arg::Nil])
+        .expect("default peer set")
+        .expect("open stream");
+
+    let open_evs = poll_events(1000);
+    let in_id = field_i64(&open_evs[0], "in_id").unwrap();
+
+    // Small item (< WINDOW_UPDATE_THRESHOLD) followed by a >1 MiB oversized item, then a second
+    // small -> oversized -> tail sequence to verify credit recovery across multiple oversized frames.
+    let big_one = format!("big1:{}", "x".repeat(1280 * 1024));
+    let big_two = format!("big2:{}", "y".repeat(1280 * 1024));
+    let expected = vec![
+        "small-head".to_owned(),
+        big_one,
+        "small-mid".to_owned(),
+        big_two,
+        "small-tail".to_owned(),
+    ];
+
+    let to_send = expected.clone();
+    let producer = std::thread::spawn(move || {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let mut idx = 0usize;
+        while idx < to_send.len() && std::time::Instant::now() < deadline {
+            let Reply::Bool(sent) = serve(
+                "faber:channel/push_item",
+                &[
+                    Arg::Int(in_id),
+                    Arg::Str(to_send[idx].clone()),
+                    Arg::Bool(false),
+                ],
+            )
+            .unwrap()
+            .unwrap() else {
+                panic!("expected bool from push_item");
+            };
+            if sent {
+                idx += 1;
+            } else {
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+        }
+        assert_eq!(idx, to_send.len(), "timed out flushing oversized stream");
+        serve("faber:channel/finish", &[Arg::Int(in_id)])
+            .unwrap()
+            .unwrap();
+    });
+
+    let mut received = Vec::new();
+    loop {
+        match stream.recv() {
+            StreamEvent::Item(Reply::Str(s)) => received.push(s),
+            StreamEvent::Item(other) => panic!("unexpected item: {other:?}"),
+            StreamEvent::Done => break,
+            StreamEvent::Error(err) => panic!("unexpected stream error: {err}"),
+        }
+    }
+    producer.join().unwrap();
+    assert_eq!(received.len(), expected.len());
+    for (idx, got) in received.iter().enumerate() {
+        assert_eq!(got, &expected[idx], "mismatch at item {idx}");
+    }
+
+    crate::channel::reset_handles();
+}
