@@ -3747,6 +3747,35 @@ fn external_build_with_options(
         &|tier, request| prepare_external_tier(target, tier, request, library_home),
         runnable,
     )?;
+    if canonical == "wasm" {
+        if let Some(emitter) = in_process_emitter(&in_process_path(canonical)) {
+            for &(name, _) in emitter.runtime_assets() {
+                if browser && name == "browser.mjs" {
+                    continue;
+                }
+                let path = dir.join(name);
+                check_build_collision(&path, Path::new(input))?;
+                if let Some((entry, manifest)) = &browser_source {
+                    check_build_collision(&path, entry)?;
+                    check_build_collision(&path, manifest)?;
+                }
+                if emitted.path.as_ref() == Some(&path) {
+                    return Err(Failure::new(
+                        faber_cli::exit_status::CANT_CREATE,
+                        "runtime asset would overwrite build artifact",
+                    ));
+                }
+            }
+            faber_emitter_protocol::write_runtime_assets(canonical, dir, browser).map_err(
+                |error| {
+                    Failure::new(
+                        faber_cli::exit_status::CANT_CREATE,
+                        format!("cannot write runtime assets: {error}"),
+                    )
+                },
+            )?;
+        }
+    }
     if !browser {
         return Ok(emitted.path);
     }

@@ -14,3 +14,7 @@ Standalone Rust C HIR external emitter and builder plugin for Faber over canonic
 
 - Depends strictly on the public `faberlang/faber` HIR contract crates (`radix-hir`, `radix-hir-fhir`, `radix-types`, `radix-lexer`, `radix-syntax`, `radix-diagnostics`, `radix-intrinsics`, `radix-target`, `radix-codegen-shared`, `radix-runtime-contract`, `handroll`) with zero compiler-frontend, parser, semantic, MIR, KIR, or device-runtime dependencies.
 - Multi-module package coordination resolves local package namespace calls across independent unit arenas, checks export-symbol and translation-unit filename collisions, and enforces package-wide hidden arena ABI agreement across all linked translation units.
+
+## Reference tests
+
+`reference-tests/` preserves historical frontend-dependent tests and copies of some live tests. These files are not compiled; live tests reside under `src/`.

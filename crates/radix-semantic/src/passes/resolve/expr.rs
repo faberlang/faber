@@ -698,7 +698,12 @@ fn resolve_map_expr(
     errors: &mut Vec<SemanticError>,
 ) {
     for source in &map.sources {
-        resolve_expr(resolver, interner, source, errors);
+        let space_source = matches!(&source.kind, ExprKind::Ident(ident)
+            if resolver.lookup(ident.name).and_then(|id| resolver.get_symbol(id))
+                .is_some_and(|symbol| symbol.kind == SymbolKind::Space));
+        if !space_source {
+            resolve_expr(resolver, interner, source, errors);
+        }
     }
     resolver.enter_scope(ScopeKind::Block);
     for ident in map.apud.iter().flatten() {

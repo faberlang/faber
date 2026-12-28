@@ -936,6 +936,43 @@ impl BodyFacts<'_> {
             self.evaluate(object);
             return AbstractRange::exact(value);
         }
+        // A point's field is a coordinate value, whose finite axis domain is
+        // distinct from the zero-based position used to index the output.
+        if let Some(ty) = object.ty
+            && let Type::Point(space) = self.env.types.get(self.env.types.peel_access_marker(ty).1)
+            && let Ok(Some(domain)) = self.env.types.resolve_space_ref_domain_readonly(space)
+            && let Some(axis) = domain.axis(member)
+        {
+            let bounds = match &axis.domain {
+                radix_types::SpaceAxisDomain::Values(values) => {
+                    let values = values
+                        .iter()
+                        .map(|v| v.as_i128(self.env.types))
+                        .collect::<Option<Vec<_>>>();
+                    values.and_then(|values| Some((*values.iter().min()?, *values.iter().max()?)))
+                }
+                radix_types::SpaceAxisDomain::IntRange {
+                    start,
+                    end,
+                    inclusive,
+                    ..
+                } => start
+                    .as_i128(self.env.types)
+                    .zip(end.as_i128(self.env.types))
+                    .and_then(|(lo, hi)| {
+                        Some((lo, if *inclusive { hi } else { hi.checked_sub(1)? }))
+                    }),
+            };
+            if let Some((lo, hi)) = bounds
+                && lo <= hi
+            {
+                self.evaluate(object);
+                return AbstractRange(Some(KernelValueRange {
+                    minimum: KernelRangeExpr::Constant(lo),
+                    maximum: KernelRangeExpr::Constant(hi),
+                }));
+            }
+        }
         walk_expr(self, expr);
         self.declared_range(expr.ty)
     }

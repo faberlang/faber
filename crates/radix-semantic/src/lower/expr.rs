@@ -452,10 +452,40 @@ pub fn lower_expr(lowerer: &mut Lowerer, expr: &Expr) -> HirExpression {
         ExprKind::CarriedReduce(reduction) => lower_carried_reducta(lowerer, reduction, span),
         ExprKind::Scan(scan_expr) => lower_scan(lowerer, scan_expr, id),
         ExprKind::Map(map) => {
+            let space_source = map
+                .sources
+                .first()
+                .is_some_and(|source| match &source.kind {
+                    ExprKind::Ident(ident) => lowerer
+                        .lookup_name(ident.name)
+                        .and_then(|id| lowerer.resolver.get_symbol(id))
+                        .is_some_and(|symbol| symbol.kind == crate::SymbolKind::Space),
+                    ExprKind::Member(member) => {
+                        let ExprKind::Ident(namespace) = &member.object.kind else {
+                            return false;
+                        };
+                        lowerer
+                            .lookup_name(namespace.name)
+                            .and_then(|id| lowerer.resolver.get_symbol(id))
+                            .filter(|symbol| symbol.kind == crate::SymbolKind::Module)
+                            .and_then(|symbol| {
+                                lowerer
+                                    .resolver
+                                    .namespace_file_type_def(symbol.name, member.member.name)
+                            })
+                            .and_then(|id| lowerer.resolver.get_symbol(id))
+                            .is_some_and(|symbol| symbol.kind == crate::SymbolKind::Space)
+                    }
+                    _ => false,
+                });
+            if space_source {
+                lowerer.interner.intern("values");
+                lowerer.interner.intern("valid");
+            }
             // Each source has one value binder; a field name has one coordinate.
             let head_refusal = if map.binders.len() != map.sources.len() {
                 Some(radix_diagnostics::DiagnosticId::MapFieldsRequiresSingleBinder)
-            } else if map.apud.as_ref().is_some_and(|names| names.len() != 1) {
+            } else if map.apud.as_ref().is_some_and(|names| names.len() != 1) && !space_source {
                 Some(radix_diagnostics::DiagnosticId::MapFieldsCoordinatesUnsupported)
             } else {
                 None
@@ -502,6 +532,18 @@ pub fn lower_expr(lowerer: &mut Lowerer, expr: &Expr) -> HirExpression {
                 lowerer.bind_local(names[0].name, def);
                 (def, names[0].name)
             });
+            let coordinates = map
+                .apud
+                .as_ref()
+                .into_iter()
+                .flatten()
+                .skip(1)
+                .map(|name| {
+                    let def = lowerer.next_def_id();
+                    lowerer.bind_local(name.name, def);
+                    (def, name.name)
+                })
+                .collect();
             lowerer.body_frames.push(super::BodyFrame::TermBody);
             let before = lowerer.errors.len();
             let body = lowerer.lower_block(&map.body);
@@ -523,6 +565,8 @@ pub fn lower_expr(lowerer: &mut Lowerer, expr: &Expr) -> HirExpression {
                 binder_name: map.binders[0].name,
                 additional,
                 name_binding,
+                coordinates,
+                space_map: false,
                 conversion,
                 authored_body: Box::new(body),
                 steps: Vec::new(),

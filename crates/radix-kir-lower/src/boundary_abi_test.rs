@@ -706,3 +706,319 @@ fn boundary_abi_rejects_mutation_inside_two_kernel_composition() {
         other => panic!("expected a typed Mutation violation, got {other:?}"),
     }
 }
+
+#[test]
+fn boundary_abi_preserves_repeated_kernel_occurrences_without_dedup() {
+    let mut types = TypeTable::default();
+    let f32_ty = f32(&mut types);
+    let program = MirProgram {
+        functions: vec![
+            kernel(1, vec![param(10, f32_ty)], f32_ty),
+            kernel(3, vec![param(12, f32_ty)], f32_ty),
+            host_with_calls(
+                2,
+                vec![param(20, f32_ty)],
+                vec![local(30, f32_ty), local(31, f32_ty), local(32, f32_ty)],
+                vec![
+                    call_stmt(
+                        1,
+                        Some(30),
+                        vec![MirOperand::Place(MirPlace::local(MirLocalId(20)))],
+                    ),
+                    call_stmt(
+                        3,
+                        Some(31),
+                        vec![MirOperand::Place(MirPlace::local(MirLocalId(30)))],
+                    ),
+                    call_stmt(
+                        1,
+                        Some(32),
+                        vec![MirOperand::Place(MirPlace::local(MirLocalId(31)))],
+                    ),
+                ],
+                f32_ty,
+            ),
+        ],
+    };
+    let context = MirValidationContext::new(&types);
+    let calls = derive_boundary_calls(&program, &[MirFunctionId(1), MirFunctionId(3)]);
+
+    assert_eq!(calls.len(), 1);
+    assert_eq!(
+        calls[0].region.kernels,
+        vec![MirFunctionId(1), MirFunctionId(3), MirFunctionId(1)],
+        "A -> B -> A must preserve all three call occurrences"
+    );
+    assert!(!calls[0].region.is_minimal());
+    validate_boundary_abi(&program, &calls, &context)
+        .expect("A -> B -> A feeding distinct intermediate locals is valid");
+}
+
+#[test]
+fn derive_prepared_launch_regions_preserves_repeated_launches_caller_order_and_observations() {
+    use crate::device_plan_compiler::LibraryOperation;
+    use crate::device_program::{
+        Binding, BufferId, BufferIdentity, BufferLifetime, BufferRole, BufferVersion,
+        DeviceProgram, DeviceProgramError, DeviceProgramLifetime, DeviceResource, KernelLaunchPlan,
+        KernelUnit, LaunchId, LaunchUnit, LoopLaunch, RegionId,
+    };
+    use crate::device_semantics::{
+        DependencyEdge, DeviceEffectBoundaryKind, DeviceEffectFact, DeviceLegalityFacts,
+        DeviceSemantics, InitializationFact, InitializationPolicy, LaunchOrderDependency,
+        ObservationFact, SemanticValue, SemanticValueId, SemanticValueOrigin, ValueBinding,
+        ValueGeneration,
+    };
+    use crate::kernel_plan::CollectionKernelPlan;
+    use radix_mir::abi::{
+        MirKernelDispatchSize, MirKernelResourceAccess, MirKernelWorkgroupCount, MirWorkgroupSize,
+        RUNTIME_SHAPED_ELEMENT_COUNT,
+    };
+    use radix_mir::layout::MirTensorStorageLayout;
+
+    let mut types = TypeTable::default();
+    let f32_ty = f32(&mut types);
+    let mk_resource =
+        |buffer_id: u32, role: BufferRole, binding: u32, access, count: u64| DeviceResource {
+            buffer: BufferIdentity {
+                id: BufferId(buffer_id),
+                name: format!("b{buffer_id}"),
+                role,
+                storage: MirTensorStorageLayout::DeviceHandle,
+                lifetime: BufferLifetime::PerProgram,
+            },
+            version: BufferVersion {
+                version: 1,
+                element_ty: f32_ty,
+                element_count: count,
+                shape: None,
+                reduced_projection: None,
+            },
+            binding: Binding { group: 0, binding },
+            access,
+        };
+    let launch = KernelLaunchPlan {
+        workgroup: MirWorkgroupSize { x: 1, y: 1, z: 1 },
+        dispatch_size: MirKernelDispatchSize { x: 1, y: 1, z: 1 },
+        workgroup_count: MirKernelWorkgroupCount { x: 1, y: 1, z: 1 },
+    };
+
+    // Kernel A (f1) and Kernel B (f3) invoked as A (L1) -> B (L2) -> A (L3) by caller f2.
+    let mut program = DeviceProgram::new(DeviceProgramLifetime::RepeatingStep);
+    program.kernels = vec![
+        KernelUnit {
+            function: MirFunctionId(1),
+            entry: "k_a".to_owned(),
+            library_operation: LibraryOperation::Generated,
+            plan: CollectionKernelPlan::Elementwise,
+            resources: vec![mk_resource(
+                1,
+                BufferRole::InOut,
+                0,
+                MirKernelResourceAccess::ReadWrite,
+                RUNTIME_SHAPED_ELEMENT_COUNT,
+            )],
+            launch,
+        },
+        KernelUnit {
+            function: MirFunctionId(3),
+            entry: "k_b".to_owned(),
+            library_operation: LibraryOperation::Generated,
+            plan: CollectionKernelPlan::Elementwise,
+            resources: vec![
+                mk_resource(1, BufferRole::InOut, 0, MirKernelResourceAccess::Read, 4),
+                mk_resource(2, BufferRole::InOut, 1, MirKernelResourceAccess::Write, 4),
+            ],
+            launch,
+        },
+    ];
+    program.launches = vec![
+        LaunchUnit {
+            id: LaunchId(1),
+            kernel_index: 0,
+        },
+        LaunchUnit {
+            id: LaunchId(2),
+            kernel_index: 1,
+        },
+        LaunchUnit {
+            id: LaunchId(3),
+            kernel_index: 0,
+        },
+    ];
+    // Third launch L3 binds buffer 3 instead of buffer 1 via caller loop_launches override.
+    program.loop_launches.insert(
+        LaunchId(3),
+        LoopLaunch {
+            caller: MirFunctionId(2),
+            block: MirBlockId(0),
+            statement: 2,
+            trace: None,
+            resources: vec![mk_resource(
+                3,
+                BufferRole::InOut,
+                0,
+                MirKernelResourceAccess::ReadWrite,
+                8,
+            )],
+        },
+    );
+
+    let semantics = DeviceSemantics {
+        values: vec![
+            SemanticValue {
+                id: SemanticValueId(0),
+                name: "kv_a".to_owned(),
+                element_ty: f32_ty,
+                element_count: 4,
+                origin: SemanticValueOrigin::Synthetic {
+                    label: "kv_a".to_owned(),
+                },
+            },
+            SemanticValue {
+                id: SemanticValueId(1),
+                name: "kv_b".to_owned(),
+                element_ty: f32_ty,
+                element_count: 4,
+                origin: SemanticValueOrigin::Synthetic {
+                    label: "kv_b".to_owned(),
+                },
+            },
+            SemanticValue {
+                id: SemanticValueId(2),
+                name: "kv_flush".to_owned(),
+                element_ty: f32_ty,
+                element_count: 8,
+                origin: SemanticValueOrigin::Synthetic {
+                    label: "kv_flush".to_owned(),
+                },
+            },
+        ],
+        bindings: vec![
+            ValueBinding {
+                value: SemanticValueId(0),
+                buffer: BufferId(1),
+            },
+            ValueBinding {
+                value: SemanticValueId(1),
+                buffer: BufferId(2),
+            },
+            ValueBinding {
+                value: SemanticValueId(2),
+                buffer: BufferId(3),
+            },
+        ],
+        generations: vec![
+            ValueGeneration {
+                value: SemanticValueId(0),
+                generation: 1,
+                element_ty: f32_ty,
+                element_count: 4,
+                produced_by: LaunchId(1),
+            },
+            ValueGeneration {
+                value: SemanticValueId(1),
+                generation: 1,
+                element_ty: f32_ty,
+                element_count: 4,
+                produced_by: LaunchId(2),
+            },
+            ValueGeneration {
+                value: SemanticValueId(2),
+                generation: 2,
+                element_ty: f32_ty,
+                element_count: 8,
+                produced_by: LaunchId(3),
+            },
+        ],
+        roots: vec![LaunchId(1)],
+        dependencies: vec![
+            DependencyEdge {
+                producer: LaunchId(1),
+                consumer: LaunchId(2),
+                buffer: BufferId(1),
+                version: 1,
+            },
+            DependencyEdge {
+                producer: LaunchId(2),
+                consumer: LaunchId(3),
+                buffer: BufferId(2),
+                version: 1,
+            },
+        ],
+        ordering_dependencies: vec![LaunchOrderDependency {
+            caller: MirFunctionId(2),
+            before: LaunchId(2),
+            after: LaunchId(3),
+        }],
+        initializations: vec![
+            InitializationFact {
+                buffer: BufferId(1),
+                policy: InitializationPolicy::ZeroFill,
+            },
+            InitializationFact {
+                buffer: BufferId(2),
+                policy: InitializationPolicy::ZeroFill,
+            },
+            InitializationFact {
+                buffer: BufferId(3),
+                policy: InitializationPolicy::ZeroFill,
+            },
+        ],
+        observations: vec![ObservationFact {
+            buffer: BufferId(2),
+            version: 1,
+            at_launch: LaunchId(2),
+        }],
+        ..DeviceSemantics::default()
+    };
+
+    let regions = derive_prepared_launch_regions(
+        &program,
+        &semantics,
+        Some(MirFunctionId(2)),
+        &DeviceLegalityFacts::default(),
+    )
+    .expect("prepared launch regions derive cleanly");
+
+    // Observation at L2 splits [L1, L2, L3] into Region 0 [L1, L2] and Region 1 [L3].
+    assert_eq!(regions.len(), 2);
+    assert_eq!(regions[0].id, RegionId(0));
+    assert_eq!(regions[0].launches(), vec![LaunchId(1), LaunchId(2)]);
+    assert_eq!(regions[0].occurrences[0].kernel, MirFunctionId(1));
+    assert_eq!(regions[0].occurrences[0].dynamic_extent_slots, 1);
+    assert_eq!(regions[0].occurrences[0].bindings[0].buffer, 1);
+    assert_eq!(
+        regions[0].occurrences[0].written_generations,
+        vec![(BufferId(1), SemanticValueId(0), 1)]
+    );
+    assert_eq!(regions[0].occurrences[1].kernel, MirFunctionId(3));
+    assert_eq!(
+        regions[0].occurrences[1].observation_boundary,
+        vec![(BufferId(2), 1)]
+    );
+
+    assert_eq!(regions[1].id, RegionId(1));
+    assert_eq!(regions[1].launches(), vec![LaunchId(3)]);
+    assert_eq!(regions[1].occurrences[0].kernel, MirFunctionId(1));
+    assert_eq!(regions[1].occurrences[0].dynamic_extent_slots, 0);
+    assert_eq!(regions[1].occurrences[0].bindings[0].buffer, 3);
+    assert_eq!(regions[1].occurrences[0].bindings[0].element_count, 8);
+    assert_eq!(
+        regions[1].occurrences[0].written_generations,
+        vec![(BufferId(3), SemanticValueId(2), 2)]
+    );
+
+    let hostile = DeviceLegalityFacts {
+        device_effects: vec![DeviceEffectFact {
+            launch: LaunchId(3),
+            kind: DeviceEffectBoundaryKind::Channel,
+        }],
+    };
+    assert!(matches!(
+        derive_prepared_launch_regions(&program, &semantics, Some(MirFunctionId(2)), &hostile),
+        Err(DeviceProgramError::DeviceFunctionHostileEffect {
+            launch: LaunchId(3),
+            kind: DeviceEffectBoundaryKind::Channel,
+        })
+    ));
+}

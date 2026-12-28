@@ -6,11 +6,11 @@ locale = "en"
 
 # net/connection.fab — TCP socket (connected byte stream)
 
-import from "norma:fault"
+import from "faber:fault"
 
-import from "norma:net/endpoint"
+import from "faber:net/endpoint"
 
-import from "norma:value"
+import from "faber:value"
 
 # Boundary row: a leaf failure crosses as the `{kind, path}` record and this
 # `@ conversion` row turns it into the typed `IoFault` at the `⇥` edge.
@@ -55,14 +55,14 @@ class Socket {
 
 fn socket_read(Socket socket, signed ∪ none n coalesce null) → list<b8> ∪ none ⇥ fault.IoFault {
     if n ⊨ none {
-        let list<b8> data ↤ call 'caelum:hauri' (socket.id)
+        let list<b8> data ↤ call 'faber:tcp/hauri' (socket.id)
 
         if data.length() ≡ 0 then return null
 
         return data
     }
 
-    let list<b8> data ↤ call 'caelum:hauri' ([socket.id, n ⁇ 0])
+    let list<b8> data ↤ call 'faber:tcp/hauri' ([socket.id, n ⁇ 0])
 
     if data.length() ≡ 0 then return null
 
@@ -70,19 +70,19 @@ fn socket_read(Socket socket, signed ∪ none n coalesce null) → list<b8> ∪ 
 }
 
 fn socket_write(Socket socket, list<b8> data) → void ⇥ fault.IoFault {
-    return call 'caelum:funde' ([socket.id ↦ value, data ↦ value]) ↦ void
+    return call 'faber:tcp/funde' ([socket.id ↦ value, data ↦ value]) ↦ void
 }
 
 fn socket_close(Socket socket) → void {
-    return call 'caelum:claude' (socket.id) ↦ void
+    return call 'faber:tcp/claude' (socket.id) ↦ void
 }
 
 fn socket_remote(Socket socket) → endpoint.Endpoint {
-    return endpoint_from(call 'caelum:remotus' (socket.id) ↦ value)
+    return endpoint_from(call 'faber:tcp/remotus' (socket.id) ↦ value)
 }
 
 fn socket_local(Socket socket) → endpoint.Endpoint {
-    return endpoint_from(call 'caelum:locus' (socket.id) ↦ value)
+    return endpoint_from(call 'faber:tcp/locus' (socket.id) ↦ value)
 }
 
 fn endpoint_from(value raw) → endpoint.Endpoint {

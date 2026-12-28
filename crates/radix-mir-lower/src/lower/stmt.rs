@@ -164,12 +164,25 @@ impl HirVisitor for FunctionBuilder<'_> {
                 self.emit_device_exits_to(0, stmt.span);
                 self.terminate_current(MirTerminatorKind::Return(None), stmt.span);
             }
-            HirStatementKind::ReturnThread(_) => self.errors.push(MirError {
-                message: "return thread lowering is pending".to_owned(),
-                issue: "return_thread_lowering_pending".to_owned(),
-                span: stmt.span,
-                definition_span: None,
-            }),
+            HirStatementKind::ReturnThread(_) => {
+                let Some(idx) = self
+                    .scopes
+                    .breakables
+                    .iter()
+                    .rposition(|ctx| ctx.lane_exit.is_some())
+                else {
+                    self.errors
+                        .push(MirError::unsupported(stmt.span, "return thread without an enclosing lane"));
+                    return;
+                };
+                let context = &self.scopes.breakables[idx];
+                let exit = context.lane_exit.expect("lane exit");
+                let depth = context.resource_depth;
+                self.emit_inner_resource_scope_releases(depth, stmt.span);
+                self.emit_device_exits_to(idx + 1, stmt.span);
+                self.emit_eligibility_exits_to(idx + 1, stmt.span);
+                self.terminate_current(MirTerminatorKind::Goto(exit), stmt.span);
+            }
             HirStatementKind::ReduceNext(value) => self.lower_reduce_next(value, stmt.span),
             HirStatementKind::ReduceStop => self.lower_reduce_stop(stmt.span),
             HirStatementKind::UnsupportedReduceStop => self

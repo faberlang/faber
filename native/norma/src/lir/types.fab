@@ -6,7 +6,7 @@ locale = "en"
 # resource limits, and codec errors for target-free LIR schema 1.
 #
 # Matches crates/radix-lir/src/types.rs and crates/radix-lir/src/sexp.rs.
-import from "norma:sexp"
+import from "faber:sexp"
 
 @ public
 const signed SCHEMA_VERSION = 1

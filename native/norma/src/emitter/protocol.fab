@@ -11,8 +11,8 @@ locale = "en"
 # Self-contained (Norma-only imports; no relative `./` imports) so external
 # emitter plugins can import `faber:emitter/protocol` directly.
 
-import from "norma:console"
-import from "norma:json" let json_codec
+import from "faber:console"
+import from "faber:json" let json_codec
 
 # =============================================================================
 # CONSTANTS

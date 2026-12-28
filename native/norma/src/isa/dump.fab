@@ -48,11 +48,11 @@ diagnostics, golden snapshot tests, and deterministic replay harnesses.
 #
 # Public import: import from "norma:isa/dump"
 # Depends on: norma:json, norma:isa/{ir,legalize,profile}, norma:lir/types
-import from "norma:json"
-import from "norma:isa/ir"
-import from "norma:isa/legalize"
-import from "norma:isa/profile"
-import from "norma:lir/types"
+import from "faber:json"
+import from "faber:isa/ir"
+import from "faber:isa/legalize"
+import from "faber:isa/profile"
+import from "faber:lir/types"
 
 @ public
 const signed DUMP_VERSION = 1
@@ -540,9 +540,9 @@ fn dump_legalized_func(profile.TargetProfile p, legalize.LegalizedFunc lf) → s
 }
 
 +++ faber test
-import from "norma:isa/dump" let dump
-import from "norma:isa/ir" let ir
-import from "norma:lir/types" let types
+import from "faber:isa/dump" let dump
+import from "faber:isa/ir" let ir
+import from "faber:lir/types" let types
 
 fn test_orig(signed f, signed b, signed i) → ir.Origin {
     return ir.origin(f, b, i, 0)

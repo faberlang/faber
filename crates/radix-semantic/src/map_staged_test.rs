@@ -644,3 +644,82 @@ functio f(ratio<a: signatus> a) → ratio<a: signatus> {
     );
     assert!(result.is_ok(), "{:?}", result.result.diagnostics);
 }
+
+#[test]
+fn space_map_preserves_positions_and_returns_tensor_record() {
+    let mut config = crate::PassConfig::for_checking();
+    config.locale_pack = Some(
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .unwrap(),
+    );
+    let result = crate::test_support::analyze_source_with_config(
+        r#"
+space Grid { axis size x ∈ [2, 4, 8] axis size y ∈ [1, 2] }
+fn observe() → record<values: tensor<signed, [3, 2]>, valid: tensor<bool, [3, 2]>> {
+    return map from Grid at [i, j] let p → signed { return p.x * p.y }
+}
+"#,
+        config,
+    );
+    assert!(result.is_ok(), "{:?}", result.result.diagnostics);
+    let map = find_map(&result).expect("space map");
+    let HirExpressionKind::MapFields {
+        name_binding,
+        coordinates,
+        steps,
+        ..
+    } = &map.kind
+    else {
+        unreachable!()
+    };
+    assert!(name_binding.is_some());
+    assert_eq!(coordinates.len(), 1);
+    assert!(steps.is_empty());
+    assert_eq!(record_field_count(&result.result.types, map.ty), Some(2));
+}
+
+#[test]
+fn space_map_body_checks_uninitialized_reads() {
+    let mut config = crate::PassConfig::for_checking();
+    config.locale_pack = Some(
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .unwrap(),
+    );
+    let result = crate::test_support::analyze_source_with_config(
+        r#"
+space Grid { axis size x ∈ [2, 4] }
+fn observe() → record<values: tensor<signed, [2]>, valid: tensor<bool, [2]>> {
+    return map from Grid at [i] let p → signed { let signed missing return missing }
+}
+"#,
+        config,
+    );
+    assert!(
+        find_id(&result, DiagnosticId::PossiblyUninitialized),
+        "{:?}",
+        result.result.diagnostics
+    );
+}
+
+#[test]
+fn space_map_rejects_unsupported_element_storage() {
+    let mut config = crate::PassConfig::for_checking();
+    config.locale_pack = Some(
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .unwrap(),
+    );
+    let result = crate::test_support::analyze_source_with_config(
+        r#"
+space Grid { axis size x ∈ [2, 4] }
+fn observe() → signed {
+    return map from Grid at [i] let p → string { return "x" }
+}
+"#,
+        config,
+    );
+    assert!(
+        find_id(&result, DiagnosticId::SpaceMapElementUnsupported),
+        "{:?}",
+        result.result.diagnostics
+    );
+}

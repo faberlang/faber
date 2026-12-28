@@ -6,8 +6,8 @@ locale = "en"
 # validator for canonical schema-1 AIR.
 #
 # Matches crates/radix-air-nodes/src/sexp_document.rs (`validate_document`).
-import from "norma:air/types"
-import from "norma:air/ir"
+import from "faber:air/types"
+import from "faber:air/ir"
 
 @ public
 union ValidationError {
@@ -275,6 +275,12 @@ fn validate_match_scope(ir.AirDocument doc, ir.AirFunction func, list<signed> sc
         }
 
         let ir.AirMatchArm arm ← func.arms[arm_idx]
+
+        for from arm.patterns let pattern_idx {
+            if pattern_idx ≺ 0 or pattern_idx ≽ func.patterns.length() {
+                errs.append(variant InvalidArenaRef { func ← func.id, reason ← "pattern index § out of range"(pattern_idx) })
+            }
+        }
 
         if arm.patterns.length() ≢ scrutinees.length() {
             errs.append(variant InvalidMatch { func ← func.id, reason ← "match arm has § patterns for § scrutinees"(arm.patterns.length(), scrutinees.length()) })
@@ -839,5 +845,42 @@ fn format_error(ValidationError err) → string {
         case UnsortedRecordFields let ty, field then return "unsorted record field § in type t§"(field, ty)
         case InvalidNumeric let ?, reason then return reason
         case InvalidArenaRef let ?, reason then return reason
+    }
+}
+
++++ faber test
+import from "./validate" let validator
+import from "./ir" let ir
+import from "./types" let types
+
+fn match_document(list<signed> patterns, list<signed> arms) → ir.AirDocument {
+    let types.Span span ← types.Span { start ← 0, end ← 1 }
+    let types.OriginRole role ← variant types.OriginRole.Primal
+    let ir.AirFunction func ← ir.AirFunction {
+        id ← 0, source ← 1, name ← "f", params ← [ir.AirParam { value ← 0, source ← 2, name ← "x", ty ← 0, mode ← types.ParamMode.Owned, span ← span }],
+        body ← 0, return_ty ← 0, span ← span, origin ← 0, role ← role, device ← false,
+        blocks ← [ir.AirBlock { bindings ← [0], result ← 1, span ← span }, ir.AirBlock { bindings ← [], result ← 0, span ← span }],
+        bindings ← [ir.AirBinding { value ← 1, expr ← 0, ty ← 0, span ← span, origin ← 0, role ← role }],
+        exprs ← [variant ir.AirExpr.Match { scrutinees ← [0], arms ← arms }],
+        arms ← [ir.AirMatchArm { patterns ← patterns, body ← 1, span ← span }],
+        patterns ← [variant ir.AirPattern.Wildcard]
+    }
+    return ir.AirDocument { types ← [variant types.AirType.Exact], origins ← [types.OriginEntry { def_id ← 1, span ← span, role ← role }], functions ← [func], companions ← [] }
+}
+
+describe "air/validate match pattern handles" {
+    test "checks bounds without suppressing match and arm diagnostics" {
+        assert validator.validate(match_document([0], [0])).length() ≡ 0
+        let list<validator.ValidationError> bad ← validator.validate(match_document([-1, 1], [0]))
+        assert bad.length() ≡ 3
+        assert validator.error_name(bad[0]) ≡ "invalid-arena-ref"
+        assert validator.format_error(bad[0]) ≡ "pattern index -1 out of range"
+        assert validator.error_name(bad[1]) ≡ "invalid-arena-ref"
+        assert validator.format_error(bad[1]) ≡ "pattern index 1 out of range"
+        assert validator.error_name(bad[2]) ≡ "invalid-match"
+        let list<validator.ValidationError> bad_arm ← validator.validate(match_document([0], [1]))
+        assert bad_arm.length() ≡ 1
+        assert validator.error_name(bad_arm[0]) ≡ "invalid-arena-ref"
+        assert validator.format_error(bad_arm[0]) ≡ "arm index 1 out of range"
     }
 }

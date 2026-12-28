@@ -1,0 +1,37 @@
+@ public
+space Grid {
+    axis signed x ∈ [2, 4]
+}
+
+@ public
+fn point_x(point<Grid> point) → signed {
+    return point.x
+}
+
+@ public
+fn first_point() → point<Grid> {
+    return point<Grid> { x ← 2 }
+}
+
+@ public
+fn sum_grid() → signed {
+    mut signed sum ← 0
+
+    for from Grid let point {
+        sum ← sum + point.x
+    }
+
+    return sum
+}
+
+@ public
+space Patch<size N> {
+    axis size edge ∈ [0, N]
+
+    fn score() → size ∴ edge
+}
+
+@ public
+fn first_patch() → point<Patch<size 4>> {
+    return point<Patch<size 4>> { edge ← 4 }
+}

@@ -5,11 +5,11 @@ locale = "en"
 # Canonical S-expression decoder for target-free LIR schema 1.
 #
 # Matches crates/radix-lir/src/sexp.rs.
-import from "norma:ir/wire"
-import from "norma:sexp"
-import from "norma:lir/types"
-import from "norma:lir/ir"
-import from "norma:lir/program"
+import from "faber:ir/wire"
+import from "faber:sexp"
+import from "faber:lir/types"
+import from "faber:lir/ir"
+import from "faber:lir/program"
 
 const signed U32_MAX = 4294967295
 const signed I8_MIN = -128
@@ -1468,7 +1468,7 @@ fn decode(string text) → program.Program ⇥ types.CodecError {
 }
 
 +++ faber test
-import from "norma:sexp"
+import from "faber:sexp"
 import from "./decode" let decoder
 import from "./encode" let encoder
 import from "./ir" let ir

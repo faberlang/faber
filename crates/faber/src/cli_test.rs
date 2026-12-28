@@ -1562,7 +1562,7 @@ fn init_scaffold_is_en_surface_so_fresh_package_checks() {
     // untagged sources parse on the en surface, so `faber init` produced a
     // package that failed its own `faber check`.
     // Regression (W0064): the scaffold used the deprecated `print` statement,
-    // so a fresh package warned on every check; it prints through `norma:console`.
+    // so a fresh package warned on every check; it prints through `faber:console`.
     let dir = std::env::temp_dir().join(format!(
         "faber-init-test-{}",
         std::time::SystemTime::now()
@@ -1575,9 +1575,9 @@ fn init_scaffold_is_en_surface_so_fresh_package_checks() {
     crate::commands::init::scaffold(&project, "demo").expect("scaffold");
     let entry = std::fs::read_to_string(project.join("src/main.fab")).expect("read scaffold");
     assert!(
-        entry.starts_with("import from \"norma:console\"")
+        entry.starts_with("import from \"faber:console\"")
             && entry.contains("console.print(\"Hello, world!\")"),
-        "scaffold must be en surface and use norma:console, got: {entry}"
+        "scaffold must be en surface and use faber:console, got: {entry}"
     );
     assert!(
         !entry.contains("print \""),

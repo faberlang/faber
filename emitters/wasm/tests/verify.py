@@ -3541,6 +3541,44 @@ def test_slices_modular_conv():
     print(r.stdout.strip())
 
 
+def test_signed_wrapping_list_conv():
+    """Verify signed wrapping list conversions preserve sign through the real Wasm emitter and host."""
+    src = """+++ toml
+locale = "en"
++++ faber
+import from "norma:console"
+main {
+    let list<i32> a ← [-2147483648, -1, 0, 2147483647]
+    let list<wrapping<i32>> wa ← a ↦ list<wrapping<i32>>
+    let list<i32> ra ← wa ↦ list<i32>
+    let list<i64> b ← [-9223372036854775807, -1, 0, 9223372036854775807]
+    let list<wrapping<i64>> wb ← b ↦ list<wrapping<i64>>
+    let list<i64> rb ← wb ↦ list<i64>
+    console.out ⇇ "§\\n"(wa)
+    console.out ⇇ "§\\n"(ra)
+    console.out ⇇ "§\\n"(wb)
+    console.out ⇇ "§\\n"(rb)
+}
+"""
+    with tempfile.TemporaryDirectory() as tmp:
+        fab = pathlib.Path(tmp) / "signed_wrapping.fab"
+        wasm = pathlib.Path(tmp) / "signed_wrapping.wasm"
+        fab.write_text(src, encoding="utf-8")
+        hir = subprocess.run([FABER, "emit", "--target", "hir", str(fab)], capture_output=True, check=True)
+        em = subprocess.run([PLUGIN, "emit", "-"], input=hir.stdout, capture_output=True)
+        assert em.returncode == 0, f"emit failed: {em.stderr.decode()}"
+        wasm.write_bytes(em.stdout)
+        out = run_node_wasm(RUNTIME_DIR / "host.mjs", wasm)
+        expected = (
+            "[-2147483648, -1, 0, 2147483647]\n"
+            "[-2147483648, -1, 0, 2147483647]\n"
+            "[-9223372036854775807, -1, 0, 9223372036854775807]\n"
+            "[-9223372036854775807, -1, 0, 9223372036854775807]\n"
+        )
+        assert out == expected, out
+    print("[PASS] signed wrapping list conversions")
+
+
 def test_decimal_and_wide():
     """Verify Wave 6 PR 1 exact d64 decimal and unsigned wide-integer semantics."""
     script = WASM_DIR / "tests" / "decimal_and_wide_test.mjs"
@@ -4844,6 +4882,7 @@ if __name__ == "__main__":
     test_cli_and_exit()
     test_ascii_pack_and_numerus()
     test_slices_modular_conv()
+    test_signed_wrapping_list_conv()
     test_decimal_and_wide()
     test_wave6_shifts_divisa_and_bytes_display()
     test_d64_ranged_and_fixes()

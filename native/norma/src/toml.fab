@@ -16,9 +16,9 @@ locale = "en"
 # them from textus). These behaviors come from what the parser produces, not
 # from predicate overrides — norma:value's generic predicates are correct.
 
-import from "norma:toml/solve" let parser
+import from "faber:toml/solve" let parser
 
-import from "norma:toml/serialize" let encoder
+import from "faber:toml/serialize" let encoder
 
 # =========================================================================
 # SERIALIZATION (wire floor)

@@ -2,6 +2,26 @@ use super::*;
 
 #[test]
 fn cached_c_runtime_reuses_headers_and_pch_across_builds() {
+    const PROBE: &str = "FABER_CACHE_TEST_PROBE";
+    if std::env::var_os(PROBE).is_none() {
+        let cache = tempfile::tempdir().unwrap();
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "build::tests::cached_c_runtime_reuses_headers_and_pch_across_builds",
+                "--nocapture",
+            ])
+            .env(PROBE, "1")
+            .env("FABER_CACHE_DIR", cache.path())
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
     let Ok(compiler) = find_compiler() else {
         return;
     };
@@ -97,4 +117,42 @@ fn stale_c_pch_is_invalidated_and_compilation_recovers() {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
+}
+
+#[test]
+fn prune_runtime_cache_removes_only_old_digest_slots() {
+    use std::time::{Duration, SystemTime};
+    let root = tempfile::tempdir().unwrap();
+    let active = root.path().join("a".repeat(32));
+    let old = root.path().join("b".repeat(32));
+    let recent = root.path().join("c".repeat(32));
+    let stage = root.path().join(".stage-test");
+    let other = root.path().join("other");
+    for path in [&active, &old, &recent, &stage, &other] {
+        fs::create_dir(path).unwrap();
+        fs::File::open(path)
+            .unwrap()
+            .set_times(
+                fs::FileTimes::new()
+                    .set_modified(SystemTime::now() - Duration::from_secs(60 * 24 * 60 * 60)),
+            )
+            .unwrap();
+    }
+    fs::File::open(&recent)
+        .unwrap()
+        .set_times(fs::FileTimes::new().set_modified(SystemTime::now()))
+        .unwrap();
+    prune_runtime_cache(root.path(), &active);
+    assert!(!old.exists());
+    for path in [&active, &recent, &stage, &other] {
+        assert!(path.exists());
+    }
+}
+
+#[test]
+fn executable_filename_matches_platform() {
+    #[cfg(windows)]
+    assert_eq!(executable_filename(), "program.exe");
+    #[cfg(not(windows))]
+    assert_eq!(executable_filename(), "program");
 }

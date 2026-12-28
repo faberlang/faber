@@ -79,13 +79,13 @@ and FP register validity; and call stack alignment plus outgoing argument space.
 #
 # Public import: import from "norma:isa/call_abi"
 # Depends on: norma:isa/{ir,profile,calls,reg_plan,reg_validate,frame}, norma:lir/types
-import from "norma:isa/calls"
-import from "norma:isa/frame"
-import from "norma:isa/ir"
-import from "norma:isa/profile"
-import from "norma:isa/reg_plan"
-import from "norma:isa/reg_validate"
-import from "norma:lir/types"
+import from "faber:isa/calls"
+import from "faber:isa/frame"
+import from "faber:isa/ir"
+import from "faber:isa/profile"
+import from "faber:isa/reg_plan"
+import from "faber:isa/reg_validate"
+import from "faber:lir/types"
 
 @ public
 enum AbiArgTy {
@@ -1190,7 +1190,7 @@ import from "./profile"
 import from "./reg_plan"
 import from "./reg_validate"
 import from "./validate"
-import from "norma:lir/types"
+import from "faber:lir/types"
 
 fn orig_at(signed func_id, signed block_id, signed inst_id) → ir.Origin {
     return ir.origin(func_id, block_id, inst_id, 0)

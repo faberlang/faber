@@ -2444,6 +2444,17 @@ impl RuntimeHost for Wave11DHost {
                 self.map_vals.insert(key, val);
                 Ok(Some(Scalar::Ptr(s_ptr(args[1]))))
             }
+            radix_abi::SYMBOL_MAP_CONTAINS => {
+                let key = Self::read_tuple_key(mem, s_i64(args[2]));
+                self.tuple_keys.push(key.clone());
+                Ok(Some(Scalar::I8(i8::from(self.map_vals.contains_key(&key)))))
+            }
+            radix_abi::SYMBOL_MAP_DELETE => {
+                let key = Self::read_tuple_key(mem, s_i64(args[2]));
+                Ok(Some(Scalar::I8(i8::from(
+                    self.map_vals.remove(&key).is_some(),
+                ))))
+            }
             radix_abi::SYMBOL_MAP_GET => {
                 let key = Self::read_tuple_key(mem, s_i64(args[2]));
                 self.tuple_keys.push(key.clone());
@@ -2685,6 +2696,97 @@ fn tuple_key_map_index_and_set_ops_attach_struct_key_desc_and_box_tuple() {
         vec![("east".to_owned(), 2024), ("east".to_owned(), 2024)]
     );
 
+    // Method-style put and contains use the same tuple-key descriptor.
+    let method_prog = MirProgram {
+        functions: vec![simple_fn(
+            0,
+            vec![],
+            vec![local(0, map_t), local(1, tup_t), local(2, bool_t)],
+            bool_t,
+            vec![blk(
+                0,
+                vec![
+                    MirStatement {
+                        kind: MirStatementKind::Construct {
+                            destination: MirPlace::local(MirLocalId(0)),
+                            aggregate: MirAggregate {
+                                kind: MirAggregateKind::Map,
+                                ty: map_t,
+                                fields: MirAggregateFields::Keyed(vec![]),
+                            },
+                        },
+                        span: span(),
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::Construct {
+                            destination: MirPlace::local(MirLocalId(1)),
+                            aggregate: MirAggregate {
+                                kind: MirAggregateKind::Tuple,
+                                ty: tup_t,
+                                fields: MirAggregateFields::Ordered(vec![
+                                    radix_mir::MirAggregateItem::Operand(MirOperand::Constant(
+                                        MirConstant::String(east_sym),
+                                    )),
+                                    radix_mir::MirAggregateItem::Operand(MirOperand::Constant(
+                                        MirConstant::Int(2024),
+                                    )),
+                                ]),
+                            },
+                        },
+                        span: span(),
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::RuntimeCall {
+                            destination: None,
+                            call: MirRuntimeCall {
+                                intrinsic: MirIntrinsic::Collection(MirCollectionOp::Put),
+                                args: vec![
+                                    MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                                    MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                                    MirOperand::Constant(MirConstant::Int(5)),
+                                ],
+                                return_ty: MirType::semantic(types.primitive(Primitive::Void)),
+                            },
+                        },
+                        span: span(),
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::RuntimeCall {
+                            destination: Some(MirPlace::local(MirLocalId(2))),
+                            call: MirRuntimeCall {
+                                intrinsic: MirIntrinsic::Collection(MirCollectionOp::Contains),
+                                args: vec![
+                                    MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                                    MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                                ],
+                                return_ty: bool_t,
+                            },
+                        },
+                        span: span(),
+                    },
+                ],
+                ret(MirOperand::Place(MirPlace::local(MirLocalId(2)))),
+            )],
+        )],
+        ..MirProgram::default()
+    };
+    let mut method_ctx = MirValidationContext::new(&types);
+    method_ctx.interner = MirInterner::Borrowed(&interner);
+    let validated = ValidatedMir::new(method_prog, method_ctx).expect("valid method MIR");
+    let lir = crate::lower_program_with_config(&validated, crate::LowerConfig::canonical())
+        .expect("lower map methods");
+    let decoded = sexp::decode(&sexp::encode(&lir).to_string_pretty()).expect("decode LIR");
+    let checked = validate(&decoded).expect("validate LIR");
+    let mut method_host = Wave11DHost::default();
+    let out = run(&checked, FuncId(0), &[Scalar::Ptr(0)], &mut method_host).expect("oracle run");
+    assert_eq!(out, Outcome::Returned(vec![Scalar::I8(1)]));
+    assert_eq!(method_host.tuple_keys, vec![("east".to_owned(), 2024); 2]);
+    assert_eq!(method_host.key_desc_words, vec![expected_desc.clone(); 3]);
+    assert_eq!(
+        method_host.desc_at_map_put,
+        vec![vec![expected_desc.clone(); 2]]
+    );
+
     // 2. set<tuple<string, i64>>: construct empty, add, has -> true, delete -> true
     let set_prog = MirProgram {
         functions: vec![simple_fn(
@@ -2895,7 +2997,7 @@ fn failing_structural_key_emits_null_key_desc_and_non_structural_keys_emit_none(
     let decoded = sexp::decode(&sexp::encode(&lir).to_string_pretty()).expect("decode LIR");
     validate(&decoded).expect("validate LIR");
 
-    // Map construct (`maybe_attach_key_desc`) and set construct (`maybe_attach_key_desc_ext`)
+    // Map and set construct (`maybe_attach_key_desc_ext`)
     // both emit the call with the null descriptor marker.
     for func_id in [FuncId(0), FuncId(1)] {
         let markers = map_set_key_desc_null_markers(&decoded, func_id);

@@ -8,8 +8,8 @@ locale = "en"
 # crates/radix-mir/src/sexp/serde_codec/metadata.rs,
 # crates/radix-mir/src/layout.rs (MirLayoutSnapshot), and
 # crates/radix-types/src/types.rs (TypeTableSnapshot).
-import from "norma:mir/types"
-import from "norma:mir/ir"
+import from "faber:mir/types"
+import from "faber:mir/ir"
 
 @ public
 class TypeEntry {

@@ -10,13 +10,13 @@ locale = "en"
 #
 # Statement, place, expression, and metadata decoders live in sibling modules;
 # public data types (`Body`, `Node`, `Limits`, side-tables) live in `norma:kir/body`.
-import from "norma:sexp"
-import from "norma:ir/wire"
-import from "norma:kir/target"
-import from "norma:kir/body"
-import from "norma:kir/body_meta" let bm
-import from "norma:kir/body_stmt" let bs
-import from "norma:kir/body_expr" let be
+import from "faber:sexp"
+import from "faber:ir/wire"
+import from "faber:kir/target"
+import from "faber:kir/body"
+import from "faber:kir/body_meta" let bm
+import from "faber:kir/body_stmt" let bs
+import from "faber:kir/body_expr" let be
 
 fn decode_block(sexp.Tree tree, signed id, body.Pending item, mut list<body.Pending> queue) → body.Node ⇥ wire.WireError {
     mut body.NodeDraft d ← body.new_draft("Block", "block")

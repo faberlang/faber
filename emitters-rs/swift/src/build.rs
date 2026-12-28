@@ -297,7 +297,7 @@ fn build(code: String) -> Result<Artifact, BuildError> {
     let root = dir.path();
     let source = root.join("program.swift");
     std::fs::write(&source, code).map_err(|e| BuildError::Io(e.to_string()))?;
-    let artifact = root.join("program");
+    let artifact = root.join(executable_filename());
     let mut cmd = Command::new("swiftc");
     target(&mut cmd);
     cmd.arg(source)
@@ -373,5 +373,48 @@ mod cache_tests {
         let _lease = cache_lease(root.path(), &live).unwrap();
         assert!(!old.exists());
         assert!(live.join(".ready").is_file());
+    }
+}
+
+#[cfg(test)]
+mod readiness_tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn runtime_cache_requires_all_artifacts() {
+        let root = tempfile::tempdir().unwrap();
+        let names = [".ready", "libFaberRuntime.a", "FaberRuntime.swiftmodule"];
+        assert!(!runtime_cache_ready(root.path()));
+        for name in names {
+            fs::write(root.path().join(name), "").unwrap();
+        }
+        assert!(runtime_cache_ready(root.path()));
+        for name in names {
+            fs::remove_file(root.path().join(name)).unwrap();
+            assert!(!runtime_cache_ready(root.path()));
+            fs::write(root.path().join(name), "").unwrap();
+        }
+    }
+}
+
+fn executable_filename() -> &'static str {
+    if cfg!(windows) {
+        "program.exe"
+    } else {
+        "program"
+    }
+}
+
+#[cfg(test)]
+mod filename_tests {
+    use super::executable_filename;
+
+    #[test]
+    fn executable_filename_matches_platform() {
+        #[cfg(windows)]
+        assert_eq!(executable_filename(), "program.exe");
+        #[cfg(not(windows))]
+        assert_eq!(executable_filename(), "program");
     }
 }

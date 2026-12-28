@@ -17,7 +17,7 @@ impl FunctionBuilder<'_> {
             return None;
         };
         let descriptor = match SpaceLoweringDescriptor::from_space_def(space, self.types) {
-            Some(Ok(value)) if !value.requires_membership_guard() => value,
+            Some(Ok(value)) => value,
             _ => {
                 self.errors.push(MirError::not_yet(
                     iter.span,
@@ -74,7 +74,7 @@ impl FunctionBuilder<'_> {
         self.switch_to(exit);
         self.terminate_current(MirTerminatorKind::Return(None), span);
         self.switch_to(entry);
-        if descriptor.is_empty() {
+        if descriptor.is_empty() || descriptor.is_constantly_false {
             self.terminate_current(MirTerminatorKind::Return(None), span);
             self.switch_to(done);
             return Some(MirOperand::Constant(MirConstant::Unit));
@@ -95,6 +95,24 @@ impl FunctionBuilder<'_> {
         let mut values = Vec::with_capacity(extents.len());
         for (index, (axis, position)) in descriptor.spec.axes.iter().zip(&positions).enumerate() {
             values.push(self.lower_virtual_axis_at(axis, position.clone(), extents[index], span)?);
+        }
+        let mut axis_places = Vec::with_capacity(values.len());
+        for (axis, value) in descriptor.spec.axes.iter().zip(&values) {
+            let local = self.alloc_point_coord_local(MirType::semantic(axis.ty), value.clone(), span);
+            axis_places.push(MirPlace::local(local));
+        }
+        if descriptor.requires_membership_guard() {
+            let member =
+                self.lower_space_predicate_bool(&descriptor.spec.predicate, &descriptor.spec, &axis_places, span)?;
+            let admitted = self.fresh_block(span);
+            let excluded = self.fresh_block(span);
+            self.terminate_current(
+                MirTerminatorKind::Branch { condition: member, then_block: admitted, else_block: excluded },
+                span,
+            );
+            self.switch_to(excluded);
+            self.terminate_current(MirTerminatorKind::Return(None), span);
+            self.switch_to(admitted);
         }
         let (prelude, guard, filter) = super::control::loop_guards(expr);
         for statement in body.statements.get(..prelude)? {
@@ -133,6 +151,17 @@ impl FunctionBuilder<'_> {
         }
         impl radix_hir::visit::HirVisitor for PointUse {
             fn visit_expr(&mut self, expr: &HirExpression) {
+                if let HirExpressionKind::Field(subject, _) = &expr.kind
+                    && matches!(subject.kind, HirExpressionKind::Path(id) if id == self.binding)
+                {
+                    return;
+                }
+                if let HirExpressionKind::MethodCall(subject, _, _, args, _) = &expr.kind
+                    && args.is_empty()
+                    && matches!(subject.kind, HirExpressionKind::Path(id) if id == self.binding)
+                {
+                    return;
+                }
                 if matches!(expr.kind, HirExpressionKind::Path(id) if id == self.binding) {
                     self.found = true;
                 }
@@ -153,20 +182,34 @@ impl FunctionBuilder<'_> {
                 .push(MirError::not_yet(expr.span, "virtual space point binder"));
             return None;
         }
+        for (axis, place) in descriptor.spec.axes.iter().zip(&axis_places) {
+            let MirPlaceBase::Local(local) = place.base else {
+                return None;
+            };
+            self.device
+                .lane_point_fields
+                .insert((binding, axis.name), local);
+        }
         let filum = radix_codegen_shared::lane_region::iteration_thread(expr);
         let lowered = self.with_lane_owner(filum, expr.id, |builder, target_id| {
             builder
                 .with_breakable(Some(done), done, None, target_id, |builder| {
+                    if matches!(target_id, Some(radix_hir::ControlTargetId::Lane(_))) {
+                        builder.scopes.breakables.last_mut().unwrap().lane_exit = Some(done);
+                    }
                     builder.lower_guarded_loop_body(&remainder, 0, guard, filter)
                 })
                 .0
         });
+        for axis in &descriptor.spec.axes {
+            self.device.lane_point_fields.remove(&(binding, axis.name));
+        }
         lowered?;
         self.terminate_open_current(MirTerminatorKind::Goto(done), span);
         self.switch_to(done);
         Some(MirOperand::Constant(MirConstant::Unit))
     }
-    fn lower_virtual_axis_at(
+    pub(in crate::lower) fn lower_virtual_axis_at(
         &mut self,
         axis: &radix_types::SpaceAxisSpec,
         position: MirOperand,

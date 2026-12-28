@@ -77,6 +77,16 @@
 # | regen-fab-crates-test.py          | yes (stub faber)  | fixture test for the native/<name> regeneration & --check helper |
 # | generate-native-test.py           | yes (stub faber)  | fixture tests for bootstrap.toml and scripta/generate-native; needs Python 3.11+ |
 # | check-handoff-cache-keys(-test.py)| yes               | every saved workflow handoff cache key carries the run attempt and keeps its restore-keys prefix |
+# | smoke-test-release-archive-test.py | yes | release fixture tests |
+# | package-archive-test.py | yes | release fixture tests |
+# | homebrew-formula-test.py | yes | release fixture tests |
+# | release-doctor-test.py | yes | release fixture tests (offline cargo lockfile and metadata) |
+# | release-gate-test.py | yes | release fixture tests |
+# | validate-release-manifest-test.py | yes | release fixture tests |
+# | generate-release-manifest-test.py | yes | release fixture tests |
+# | prepare-release-branch-test.py | yes | release fixture tests |
+# | launcher-digest-test.py | yes | release fixture tests |
+# | audit-diagnostic-identity-test.py | yes | release fixture tests |
 # | test-gpu-label.py                 | yes               | GPU verification labels inspect a rename's current and previous path |
 #
 # Executable housekeeping checks run in validation step 4b. validation step 1 calls only its
@@ -86,8 +96,9 @@
 #   check-reader-pack-completeness, check-compat-json-freshness —
 #   see check-measurement-gates.
 #
-# The one cargo-backed member allowed here besides the structural metadata
-# enumeration is check-lock-resolution: `cargo metadata --locked` resolves
+# The cargo-backed members allowed here besides structural metadata
+# enumeration are release-doctor-test.py (offline fixture lockfile/metadata) and
+# check-lock-resolution: `cargo metadata --locked` resolves
 # without compiling and fails a stale nested lockfile (runtime/*, acceptance)
 # in about a second. Do not add further cargo test or cargo-backed regen.
 
@@ -225,6 +236,15 @@ gate python3 scripta/check-release-build-parity
 # `rust` target is the external faber-emit-rust plugin); its fixture tests
 # prove that with a stub launcher.
 gate python3 scripta/verify-dev-kit-test.py
+gate python3 scripta/package-archive-test.py
+gate python3 scripta/homebrew-formula-test.py
+gate python3 scripta/release-doctor-test.py
+gate python3 scripta/release-gate-test.py
+gate python3 scripta/validate-release-manifest-test.py
+gate python3 scripta/generate-release-manifest-test.py
+gate python3 scripta/prepare-release-branch-test.py
+gate python3 scripta/launcher-digest-test.py
+gate python3 scripta/audit-diagnostic-identity-test.py --fixture
 # A rerun keeps its run_id and a cache key is immutable, so a handoff cache save keyed by
 # run_id alone is refused on attempt 2 (main-corpus.yml's #5697 fix). Every workflow handoff
 # cache keys by run_id and run_attempt, and its key's prefix stays the restore-keys entry.
@@ -378,6 +398,7 @@ done
   echo "check-static-gates: the budget-ratchet gates need Python 3.11 or newer (none on PATH)" >&2
   exit 2
 }
+gate "$TOML_PY" scripta/smoke-test-release-archive-test.py
 gate "$TOML_PY" scripta/check-planning-hygiene-test.py
 gate "$TOML_PY" scripta/check-planning-hygiene
 # Export module gate: a file the public export keeps never declares (`mod x;`,

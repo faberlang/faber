@@ -6,7 +6,7 @@ locale = "en"
 # for canonical schema-1 AIR.
 #
 # Matches crates/radix-air-nodes/src/nodes.rs and sexp_types.rs.
-import from "norma:sexp"
+import from "faber:sexp"
 
 @ public
 const signed SCHEMA_VERSION = 1

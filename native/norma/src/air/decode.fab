@@ -5,10 +5,10 @@ locale = "en"
 # Canonical S-expression decoder for schema-1 AIR.
 #
 # Matches crates/radix-air-nodes/src/sexp*.rs using handroll profile 1.
-import from "norma:ir/wire"
-import from "norma:sexp"
-import from "norma:air/types"
-import from "norma:air/ir"
+import from "faber:ir/wire"
+import from "faber:sexp"
+import from "faber:air/types"
+import from "faber:air/ir"
 
 const signed U8_MAX = 255
 const signed U32_MAX = 4294967295

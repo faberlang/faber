@@ -8,7 +8,7 @@ locale = "en"
 # Matches crates/radix-mir/src/sexp.rs (SCHEMA_VERSION = 2) and
 # crates/radix-mir/src/sexp/serde_codec/arena_document.rs
 # (ARENA_SCHEMA_VERSION = 4).
-import from "norma:sexp"
+import from "faber:sexp"
 
 @ public
 const signed SCHEMA_VERSION = 2

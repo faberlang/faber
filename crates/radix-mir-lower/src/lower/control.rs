@@ -879,7 +879,7 @@ impl FunctionBuilder<'_> {
                         .ty
                         .is_some_and(|ty| matches!(self.normalized_type(ty), Type::Space(_)))
                 {
-                    self.lower_space_itera(coordinates, binding, name, iter, body, expr, target_id)?;
+                    self.lower_space_itera(coordinates, binding, name, iter, body, expr, target_id, None)?;
                     return Some(MirOperand::Constant(MirConstant::Unit));
                 }
                 let captures =
@@ -1293,6 +1293,7 @@ impl FunctionBuilder<'_> {
             .and_then(|outer| outer.perge_target);
         let resource_depth = self.scopes.resource_scopes.len();
         let context = BreakableContext {
+            lane_exit: None,
             perge_target,
             rumpe_target: exit_id,
             rumpe_used: false,

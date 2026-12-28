@@ -2,8 +2,8 @@
 locale = "en"
 
 +++ faber
-import from "norma:encoding"
-import from "norma:crypto"
+import from "faber:encoding"
+import from "faber:crypto"
 
 # Byte ranges are half-open offsets into the caller's original UTF-8 input.
 # Digests are annotations only; selection does not authenticate content.

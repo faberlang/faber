@@ -385,6 +385,7 @@ fn tensor_walk_records_walk_closed_diagnostic_when_prelude_closes_the_block() {
     let perge = builder.fresh_block(span);
     let after = builder.fresh_block(span);
     builder.scopes.breakables.push(BreakableContext {
+        lane_exit: None,
         perge_target: Some(perge),
         rumpe_target: after,
         rumpe_used: false,

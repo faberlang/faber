@@ -27,7 +27,7 @@
 //! source-to-record adapter.
 
 use crate::boundary_abi::{
-    BoundaryAbiError, BoundaryCall, derive_boundary_calls, validate_boundary_abi,
+    BoundaryAbiError, BoundaryCall, derive_boundary_calls_with_program, validate_boundary_abi,
 };
 use crate::device_program::LaunchId;
 use crate::device_program::{
@@ -300,7 +300,7 @@ pub fn derive_host_partition_with_metadata(
         .filter(|function| !device_kernels.contains(&function.id))
         .map(|function| function.id)
         .collect();
-    let boundary_calls = derive_boundary_calls(program, &device_kernels);
+    let boundary_calls = derive_boundary_calls_with_program(program, &device_program);
 
     // Structural MIR validity does not establish boundary-specific shape, aliasing, lifetime,
     // or observation rules. Check those against the original MIR before exposing the view.

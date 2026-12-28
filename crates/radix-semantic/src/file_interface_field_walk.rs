@@ -213,6 +213,7 @@ fn collect_bound_defs(function: &HirFunction) -> FxHashSet<DefId> {
                     binder,
                     additional,
                     name_binding,
+                    coordinates,
                     ..
                 } => {
                     self.defs.insert(*binder);
@@ -220,6 +221,9 @@ fn collect_bound_defs(function: &HirFunction) -> FxHashSet<DefId> {
                         self.defs.insert(*def);
                     }
                     if let Some((def, _)) = name_binding {
+                        self.defs.insert(*def);
+                    }
+                    for (def, _) in coordinates {
                         self.defs.insert(*def);
                     }
                 }
@@ -687,6 +691,7 @@ fn rewrite_template(
                     binder_name,
                     additional,
                     name_binding,
+                    coordinates,
                     conversion,
                     steps,
                     ..
@@ -699,6 +704,9 @@ fn rewrite_template(
                         self.try_text(name);
                     }
                     if let Some((_, name)) = name_binding {
+                        self.try_text(name);
+                    }
+                    for (_, name) in coordinates {
                         self.try_text(name);
                     }
                     for step in steps {

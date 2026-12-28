@@ -746,3 +746,90 @@ fn regex_compile_null_routes_to_error_channel_or_traps() {
     assert!(val_imports.contains(SYMBOL_VALOR_TEXT));
     assert!(!val_imports.contains(SYMBOL_BOUNDED_ARRAY_TRAP));
 }
+
+#[test]
+fn set_i128_elements_use_the_same_boxing_for_construction_and_methods() {
+    let mut types = TypeTable::new();
+    let interner = Interner::new();
+    let void_t = MirType::semantic(types.primitive(Primitive::Void));
+    let bool_t = MirType::semantic(types.primitive(Primitive::Bool));
+    let elem_t = MirType::semantic(
+        types.sized_numeric(Primitive::Int, radix_types::NumericWidth::SignedBits(128)),
+    );
+    let set_t = MirType::semantic(types.intern(Type::Set(elem_t.semantic_id())));
+    let mut ctx = MirValidationContext::new(&types);
+    ctx.interner = MirInterner::Borrowed(&interner);
+    let item = || MirOperand::Constant(MirConstant::Int(7));
+    let mut statements = vec![stmt(MirStatementKind::Construct {
+        destination: place(0),
+        aggregate: MirAggregate {
+            ty: set_t,
+            kind: MirAggregateKind::Set,
+            fields: MirAggregateFields::Ordered(vec![MirAggregateItem::Operand(item())]),
+        },
+    })];
+    for (op, dest, ty) in [
+        (MirCollectionOp::Append, None, void_t),
+        (MirCollectionOp::Contains, Some(place(1)), bool_t),
+        (MirCollectionOp::Delete, Some(place(1)), bool_t),
+    ] {
+        statements.push(stmt(MirStatementKind::RuntimeCall {
+            destination: dest,
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::Collection(op),
+                args: vec![MirOperand::Place(place(0)), item()],
+                return_ty: ty,
+            },
+        }));
+    }
+    let lir = lower_and_validate(
+        single_fn(vec![local(0, set_t), local(1, bool_t)], statements, void_t),
+        ctx,
+    );
+    let insts: Vec<_> = lir
+        .functions
+        .iter()
+        .flat_map(|f| &f.blocks)
+        .flat_map(|b| &b.insts)
+        .collect();
+    let defs: std::collections::HashMap<_, _> = insts
+        .iter()
+        .flat_map(|i| i.results.iter().map(move |(id, _)| (*id, &i.op)))
+        .collect();
+    let mut calls = Vec::new();
+    for inst in &insts {
+        if let radix_lir::Op::CallImport { import, args } = &inst.op {
+            let name = &lir.import(*import).unwrap().name;
+            if [
+                "__faber_rt_v1_set_add",
+                "__faber_rt_v1_set_contains",
+                "__faber_rt_v1_set_delete",
+            ]
+            .contains(&name.as_str())
+            {
+                let word = args.last().unwrap();
+                let Some(radix_lir::Op::Convert { src: val, .. }) = defs.get(word) else {
+                    panic!("{name} element must be a boxed pointer")
+                };
+                assert!(
+                    matches!(defs.get(val), Some(radix_lir::Op::CallImport { import, .. }) if lir.import(*import).unwrap().name == "__faber_rt_v1_arena_alloc")
+                );
+                assert!(
+                    insts
+                        .iter()
+                        .any(|i| matches!(&i.op, radix_lir::Op::Store { addr, .. } if addr == val))
+                );
+                calls.push(name.as_str());
+            }
+        }
+    }
+    assert_eq!(
+        calls,
+        [
+            "__faber_rt_v1_set_add",
+            "__faber_rt_v1_set_add",
+            "__faber_rt_v1_set_contains",
+            "__faber_rt_v1_set_delete"
+        ]
+    );
+}

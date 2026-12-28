@@ -1,0 +1,50 @@
++++ toml
+embed = true
+term = "optional-nested-record-shape"
+kind = "concept"
+grammar = ["fab_file", "program", "statement", "genus_decl", "field_decl", "functio_decl", "generic_params", "size_param", "param_list", "type_annotation", "incipit_stmt", "call_expr", "argument_list"]
+category = "generic"
+canonical = false
+summary = "A generic record shape check handles absent and present nested optional records."
+related = ["dimension-peer"]
+locale = "en"
+
+[case.targets.c.expect]
+exit_nonzero = true
+stderr_contains = ["generic genus application"]
+
++++ faber
+import from "norma:console"
+
+class Input<size N> {
+    mut tensor<f32, [N]> ∪ none values
+}
+
+class Buffer<size N> {
+    let tensor<f32, [N]> data
+}
+
+class Holder<size N> {
+    mut Input<size N> input
+    mut Buffer<size N> ∪ none buffer
+}
+
+fn visit<size N>(mut Holder<size N> holder) → void {
+    console.out ⇇ "visited\n"
+}
+
+main {
+    let tensor<f32, [4]> values ← tensor<f32, [4]> {}
+    let tensor<f32, [4]> data ← tensor<f32, [4]> {}
+    let Input<size 4> first ← Input<size 4> { values ← values }
+    mut Holder<size 4> absent ← Holder<size 4> { input ← first, buffer ← null }
+    visit(mut absent)
+    let Input<size 4> second ← Input<size 4> { values ← values }
+    let Buffer<size 4> buffer ← Buffer<size 4> { data ← data }
+    mut Holder<size 4> present ← Holder<size 4> { input ← second, buffer ← buffer }
+    visit(mut present)
+}
+
++++ text stdout
+visited
+visited

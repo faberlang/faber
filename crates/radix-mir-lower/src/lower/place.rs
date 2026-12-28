@@ -196,6 +196,11 @@ impl FunctionBuilder<'_> {
         name: radix_lexer::Symbol,
         expr: &HirExpression,
     ) -> Option<MirOperand> {
+        if let HirExpressionKind::Path(binding) = object.kind
+            && let Some(local) = self.device.lane_point_fields.get(&(binding, name))
+        {
+            return Some(MirOperand::Place(MirPlace::local(*local)));
+        }
         if let Some(lanes) = self.vector_coordinate_lanes(object.ty, name) {
             let place = self.lower_projectable_place(object)?;
             let ty = self.expr_ty(expr)?;

@@ -8,11 +8,11 @@ locale = "en"
 # Matches crates/radix-mir/src/sexp.rs and
 # crates/radix-mir/src/sexp/serde_codec/{mod,serialize,deserialize,
 # arena_document,metadata}.rs using handroll profile 1.
-import from "norma:ir/wire"
-import from "norma:sexp"
-import from "norma:mir/types"
-import from "norma:mir/ir"
-import from "norma:mir/arena"
+import from "faber:ir/wire"
+import from "faber:sexp"
+import from "faber:mir/types"
+import from "faber:mir/ir"
+import from "faber:mir/arena"
 
 const signed MAX_ATOM_CHARS = 65536
 const string U64_MAX_TEXT = "18446744073709551615"
@@ -2735,10 +2735,10 @@ fn decode_arena(string text) → arena.ArenaDocument ⇥ types.CodecError {
 
 +++ faber test
 
-import from "norma:mir/arena"
-import from "norma:mir/ir"
-import from "norma:mir/types"
-import from "norma:sexp"
+import from "faber:mir/arena"
+import from "faber:mir/ir"
+import from "faber:mir/types"
+import from "faber:sexp"
 
 describe "schema 4 arena decoding" {
     test "record layout and metadata references retain order" {

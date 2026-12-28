@@ -62,7 +62,10 @@ pub fn print_device_advice(
     let mut failures = Vec::new();
     for unit in crate::package::lowering_units(config, input_path) {
         match crate::package::mir::with_check_lowered_package_mir(config, &unit.path, |lowered| {
-            let rows = faber_device_runtime::device::split_advice(lowered, device, partitions)?;
+            let mut rows = faber_device_runtime::device::split_advice(lowered, device, partitions)?;
+            rows.extend(faber_device_runtime::device::lane_advisories(
+                lowered, device, partitions,
+            )?);
             let syncs = faber_device_runtime::device::span_audit(lowered, device, partitions)?;
             let table = faber_device_runtime::device::placement_table(lowered, device, partitions)?;
             Ok((rows, syncs, table))

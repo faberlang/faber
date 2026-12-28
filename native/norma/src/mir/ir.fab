@@ -7,7 +7,7 @@ locale = "en"
 # Covers functions, params, locals, temps, blocks, statements, terminators,
 # values, operands, places, projections, constants, callees, runtime calls,
 # conversions, and aggregates.
-import from "norma:mir/types"
+import from "faber:mir/types"
 
 @ public
 enum MirParamMode {

@@ -10,6 +10,7 @@ type Request = {
   host?: string;
   port?: number;
   secure?: boolean;
+  serverName?: string;
   timeoutMs?: number;
   caPath?: string;
   id?: bigint;
@@ -54,7 +55,10 @@ function serveConnect(request: Request): void {
       ? undefined
       : [...tls.rootCertificates, fs.readFileSync(request.caPath)];
     // Node rejects explicit TLS server names for IP literals; the host still drives certificate checks.
-    const servername = net.isIP(host) === 0 ? { servername: host } : {};
+    const name = request.serverName ?? host;
+    const servername = net.isIP(name) === 0
+      ? { servername: name }
+      : { checkServerIdentity: (_host: string, cert: unknown) => tls.checkServerIdentity(name, cert) };
     socket = request.secure
       ? tls.connect({ host, port, ...servername, ...(ca === undefined ? {} : { ca }) })
       : net.createConnection({ host, port });

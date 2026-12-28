@@ -19,7 +19,7 @@
 //! (`thread lane`) still refuses a returned value by name: lanes publish
 //! through their stores, and only the one-lane launch has a return target.
 
-use super::{LaneKernel, lower_shaped};
+use super::{LaneKernel, LoweredLaneKernel, lower_shaped_with_advisories};
 use crate::LowerError;
 use radix_kir::{Determinism, KernelTier, Launch, Program, Size, Target};
 
@@ -91,7 +91,31 @@ pub fn lower_single_lane_kernel_with_prelaunch_and_buffer_alignment(
     determinism: Determinism,
     buffer_alignment: u32,
 ) -> Result<Program, LowerError> {
-    lower_shaped(
+    lower_single_lane_kernel_with_prelaunch_and_buffer_alignment_and_advisories(
+        kernel,
+        prelaunch,
+        target,
+        tier,
+        determinism,
+        buffer_alignment,
+    )
+    .map(|lowered| lowered.program)
+}
+
+/// As [`lower_single_lane_kernel_with_prelaunch_and_buffer_alignment`], returning
+/// post-simplify lowering advisories alongside the KIR program.
+///
+/// # Errors
+/// Returns a lowering error as in [`lower_single_lane_kernel_with_prelaunch`].
+pub fn lower_single_lane_kernel_with_prelaunch_and_buffer_alignment_and_advisories(
+    kernel: &LaneKernel<'_>,
+    prelaunch: Option<&radix_mir::MirFunction>,
+    target: &Target,
+    tier: KernelTier,
+    determinism: Determinism,
+    buffer_alignment: u32,
+) -> Result<LoweredLaneKernel, LowerError> {
+    lower_shaped_with_advisories(
         kernel,
         prelaunch,
         target,

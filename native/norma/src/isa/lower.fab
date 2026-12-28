@@ -70,18 +70,18 @@ without dropping back to untyped strings between stages.
 #
 # Public import: import from "norma:isa/lower"
 # Depends on: norma:lir/*, norma:isa/{ir,lower_isa,profile,validate,legalize}
-import from "norma:lir"
-import from "norma:lir/types"
-import from "norma:lir/ir"
-import from "norma:lir/program"
-import from "norma:lir/decode" let decoder
-import from "norma:lir/validate" let validator
-import from "norma:lir/encode" let encoder
-import from "norma:isa/ir" let { BitOp, Block, BlockHint, BlockParam, CmpOp, ConvertOp, Edge, ExportEntry, Func, FuncParam, FuncSig, Inst, IntBinOp, Module, Origin, ScalarConst, ScalarOp, ScalarTy, Term, format_build_error, make_scalar_inst, origin }
-import from "norma:isa/lower_isa"
-import from "norma:isa/profile"
-import from "norma:isa/validate"
-import from "norma:isa/legalize"
+import from "faber:lir"
+import from "faber:lir/types"
+import from "faber:lir/ir"
+import from "faber:lir/program"
+import from "faber:lir/decode" let decoder
+import from "faber:lir/validate" let validator
+import from "faber:lir/encode" let encoder
+import from "faber:isa/ir" let { BitOp, Block, BlockHint, BlockParam, CmpOp, ConvertOp, Edge, ExportEntry, Func, FuncParam, FuncSig, Inst, IntBinOp, Module, Origin, ScalarConst, ScalarOp, ScalarTy, Term, format_build_error, make_scalar_inst, origin }
+import from "faber:isa/lower_isa"
+import from "faber:isa/profile"
+import from "faber:isa/validate"
+import from "faber:isa/legalize"
 
 @ public
 class LowerError {
@@ -727,17 +727,17 @@ fn lower_sexp_for_profile(string lir_text, profile.TargetProfile p) → LoweredM
 }
 
 +++ faber test
-import from "norma:fs"
-import from "norma:lir"
-import from "norma:lir/ir" let lir_ir
-import from "norma:lir/program"
-import from "norma:lir/types"
-import from "norma:lir/validate" let validator
-import from "norma:isa/ir"
-import from "norma:isa/legalize"
-import from "norma:isa/lower"
-import from "norma:isa/profile"
-import from "norma:isa/validate"
+import from "faber:fs"
+import from "faber:lir"
+import from "faber:lir/ir" let lir_ir
+import from "faber:lir/program"
+import from "faber:lir/types"
+import from "faber:lir/validate" let validator
+import from "faber:isa/ir"
+import from "faber:isa/legalize"
+import from "faber:isa/lower"
+import from "faber:isa/profile"
+import from "faber:isa/validate"
 
 fn strip_sexp_header(string doc) → string {
     let string trimmed ← doc.trim()

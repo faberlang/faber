@@ -699,6 +699,7 @@ impl HirVisitor for PurityChecker<'_> {
             source,
             additional,
             name_binding,
+            coordinates,
             binder,
             binder_name,
             authored_body,
@@ -722,6 +723,9 @@ impl HirVisitor for PurityChecker<'_> {
                 self.visit_def(*def, *name);
             }
             if let Some((def, name)) = name_binding {
+                self.visit_def(*def, *name);
+            }
+            for (def, name) in coordinates {
                 self.visit_def(*def, *name);
             }
             let mut body = (**authored_body).clone();

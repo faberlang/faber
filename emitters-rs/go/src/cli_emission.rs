@@ -975,7 +975,7 @@ fn emit_parser_fn(
                         w.writeln("parsed, err := strconv.ParseInt(item, 10, 64)");
                         w.writeln("if err != nil {");
                         w.indented(|w| {
-                            w.writeln("cliParseError(\"invalid numeric value '\" + item + \"'\")");
+                            w.writeln(&format!("cliParseError(\"invalid signatus value '\" + item + \"' for operand '{}'\")", rest.binding));
                         });
                         w.writeln("}");
                         w.writeln(&format!("{field} = append({field}, int(parsed))"));
@@ -989,7 +989,7 @@ fn emit_parser_fn(
                         w.writeln("parsed, err := strconv.ParseFloat(item, 64)");
                         w.writeln("if err != nil {");
                         w.indented(|w| {
-                            w.writeln("cliParseError(\"invalid numeric value '\" + item + \"'\")");
+                            w.writeln(&format!("cliParseError(\"invalid fractus value '\" + item + \"' for operand '{}'\")", rest.binding));
                         });
                         w.writeln("}");
                         w.writeln(&format!("{field} = append({field}, parsed)"));
@@ -1116,7 +1116,12 @@ fn emit_option_setter(option: &CliOption, label: &str, recv: &str, w: &mut CodeW
         CliType::IntList => {
             w.writeln("parsed, err := strconv.ParseInt(raw, 10, 64)");
             w.writeln("if err != nil {");
-            w.indented(|w| w.writeln("cliParseError(\"invalid numeric value '\" + raw + \"'\")"));
+            w.indented(|w| {
+                w.writeln(&format!(
+                    "cliParseError(\"invalid signatus value '\" + raw + \"' for option '{}'\")",
+                    option.binding
+                ))
+            });
             w.writeln("}");
             w.writeln(&format!("if {field} == nil {{ {field} = &[]int{{}} }}"));
             w.writeln(&format!("(*{field}) = append(*{field}, int(parsed))"));
@@ -1128,7 +1133,12 @@ fn emit_option_setter(option: &CliOption, label: &str, recv: &str, w: &mut CodeW
         CliType::Int => {
             w.writeln("parsed, err := strconv.ParseInt(raw, 10, 64)");
             w.writeln("if err != nil {");
-            w.indented(|w| w.writeln("cliParseError(\"invalid numeric value '\" + raw + \"'\")"));
+            w.indented(|w| {
+                w.writeln(&format!(
+                    "cliParseError(\"invalid signatus value '\" + raw + \"' for option '{}'\")",
+                    option.binding
+                ))
+            });
             w.writeln("}");
             if option.default.is_some() {
                 w.writeln(&format!("{field} = int(parsed)"));
@@ -1139,7 +1149,12 @@ fn emit_option_setter(option: &CliOption, label: &str, recv: &str, w: &mut CodeW
         CliType::Float => {
             w.writeln("parsed, err := strconv.ParseFloat(raw, 64)");
             w.writeln("if err != nil {");
-            w.indented(|w| w.writeln("cliParseError(\"invalid numeric value '\" + raw + \"'\")"));
+            w.indented(|w| {
+                w.writeln(&format!(
+                    "cliParseError(\"invalid fractus value '\" + raw + \"' for option '{}'\")",
+                    option.binding
+                ))
+            });
             w.writeln("}");
             if option.default.is_some() {
                 w.writeln(&format!("{field} = parsed"));
@@ -1195,7 +1210,13 @@ fn emit_operand_set(operand: &CliOperand, field: &str, src: &str, w: &mut CodeWr
         w.writeln("if err != nil {");
         w.indented(|w| {
             w.writeln(&format!(
-                "cliParseError(\"invalid numeric value '\" + {src} + \"'\")"
+                "cliParseError(\"invalid {} value '\" + {src} + \"' for operand '{}'\")",
+                if operand.ty == CliType::Int {
+                    "signatus"
+                } else {
+                    "fractus"
+                },
+                operand.binding
             ));
         });
         w.writeln("}");

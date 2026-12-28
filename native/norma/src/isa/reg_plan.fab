@@ -82,9 +82,9 @@ mutating the input \texttt{ir.Func}.
 #
 # Public import: import from "norma:isa/reg_plan"
 # Depends on: norma:isa/{ir,profile,validate}
-import from "norma:isa/ir"
-import from "norma:isa/profile"
-import from "norma:isa/validate"
+import from "faber:isa/ir"
+import from "faber:isa/profile"
+import from "faber:isa/validate"
 
 @ public
 enum RegClass {
@@ -1846,11 +1846,11 @@ fn spill_for_val(RegPlan plan, signed val) → SpillRequest ∪ none {
 }
 
 +++ faber test
-import from "norma:isa/ir" let ir
-import from "norma:isa/profile" let profile
-import from "norma:isa/validate" let validate
-import from "norma:isa/reg_plan" let reg_plan
-import from "norma:lir/types" let types
+import from "faber:isa/ir" let ir
+import from "faber:isa/profile" let profile
+import from "faber:isa/validate" let validate
+import from "faber:isa/reg_plan" let reg_plan
+import from "faber:lir/types" let types
 
 fn tp_param(signed val, ir.ScalarTy ty, signed f, signed b) → ir.FuncParam {
     return ir.FuncParam { val ← val, ty ← ty, origin ← ir.origin(f, b, -1, 0) }

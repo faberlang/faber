@@ -138,3 +138,86 @@ fn canonicalized_symlink_exe_selects_its_own_toolchain_emitters() {
         dev_swift
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn registered_emitter_precedes_disk_but_not_development_links() {
+    use faber_emitter_api::{EmitterError, EmitterPayload, EmitterRequest, InProcessEmitter};
+    const CHILD: &str = "FABER_DISCOVERY_PRECEDENCE_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", std::thread::current().name().unwrap()])
+            .env(CHILD, "1")
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
+    struct Fixture;
+    impl InProcessEmitter for Fixture {
+        fn target(&self) -> &'static str {
+            "discovery-precedence-fixture"
+        }
+        fn capabilities_json(&self) -> Result<String, EmitterError> {
+            unreachable!()
+        }
+        fn execute(&self, _: EmitterRequest<'_>) -> Result<EmitterPayload, EmitterError> {
+            unreachable!()
+        }
+    }
+    let tmp = TempDir::new("registered-precedence");
+    let name = "faber-emit-discovery-precedence-fixture";
+    write_executable(&tmp.path().join(".faber/emitters"), name);
+    // The child process isolates its environment and global registry from other tests.
+    unsafe { std::env::set_var("HOME", tmp.path()) };
+    faber_emitter_api::register(&Fixture);
+    let path = super::discover("discovery-precedence-fixture").unwrap();
+    assert_eq!(path, super::in_process_path("discovery-precedence-fixture"));
+    assert!(!path.exists());
+    let dev = write_executable(&tmp.path().join(".faber/development-links"), name);
+    assert_eq!(
+        super::discover("discovery-precedence-fixture").unwrap(),
+        dev
+    );
+}
+
+#[test]
+fn registered_runtime_assets_reach_build_directory() {
+    use faber_emitter_api::{EmitterError, EmitterPayload, EmitterRequest, InProcessEmitter};
+    struct Fixture;
+    impl InProcessEmitter for Fixture {
+        fn target(&self) -> &'static str {
+            "runtime-assets-fixture"
+        }
+        fn capabilities_json(&self) -> Result<String, EmitterError> {
+            unreachable!()
+        }
+        fn execute(&self, _: EmitterRequest<'_>) -> Result<EmitterPayload, EmitterError> {
+            unreachable!()
+        }
+        fn runtime_assets(&self) -> &'static [(&'static str, &'static str)] {
+            &[
+                ("browser.mjs", "browser"),
+                ("core.mjs", "core"),
+                ("host.mjs", "host"),
+                ("tensor.mjs", "tensor"),
+                ("vector.mjs", "vector"),
+            ]
+        }
+    }
+    faber_emitter_api::register(&Fixture);
+    let dir = TempDir::new("runtime-assets-output");
+    super::super::write_runtime_assets("runtime-assets-fixture", dir.path(), false).unwrap();
+    for (name, contents) in Fixture.runtime_assets() {
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join(name)).unwrap(),
+            *contents
+        );
+    }
+    std::fs::write(dir.path().join("browser.mjs"), "glue").unwrap();
+    super::super::write_runtime_assets("runtime-assets-fixture", dir.path(), true).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("browser.mjs")).unwrap(),
+        "glue"
+    );
+}

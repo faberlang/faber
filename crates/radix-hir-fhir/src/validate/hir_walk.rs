@@ -1079,6 +1079,8 @@ pub(super) fn validate_expr(
             binder_name,
             additional,
             name_binding,
+            coordinates,
+            space_map,
             conversion,
             authored_body,
             steps,
@@ -1092,12 +1094,33 @@ pub(super) fn validate_expr(
                 checks.check_def(*def)?;
                 checks.check_symbol(*name)?;
             }
+            for (def, name) in coordinates {
+                checks.check_def(*def)?;
+                checks.check_symbol(*name)?;
+            }
             checks.check_def(*binder)?;
             checks.check_symbol(*binder_name)?;
             if let Some(ty) = conversion {
                 checks.check_type(*ty)?;
             }
             validate_expr(source, checks)?;
+            if let Some(ty) = source.ty {
+                let is_space = matches!(
+                    checks.types.get(ty.0 as usize),
+                    Some(radix_types::Type::Space(_))
+                );
+                if *space_map != is_space {
+                    return Err(HirArtifactError::MalformedSnapshot {
+                        kind: "hir",
+                        detail: "space map marker must match its source type".to_owned(),
+                    });
+                }
+            } else if *space_map {
+                return Err(HirArtifactError::MalformedSnapshot {
+                    kind: "hir",
+                    detail: "space map source must have a space type".to_owned(),
+                });
+            }
             validate_block(authored_body, checks)?;
             for step in steps {
                 checks.check_symbol(step.name)?;

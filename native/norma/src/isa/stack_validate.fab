@@ -91,11 +91,11 @@ target byte emission occurs.
 #
 # Public import: import from "norma:isa/stack_validate"
 # Depends on: norma:isa/{copies,ir,profile,stack_plan}
-import from "norma:isa/copies"
-import from "norma:isa/ir"
-import from "norma:isa/profile"
-import from "norma:isa/validate"
-import from "norma:isa/stack_plan"
+import from "faber:isa/copies"
+import from "faber:isa/ir"
+import from "faber:isa/profile"
+import from "faber:isa/validate"
+import from "faber:isa/stack_plan"
 
 @ public
 enum StackVerifyErrorKind {

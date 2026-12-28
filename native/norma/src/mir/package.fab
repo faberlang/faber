@@ -7,13 +7,13 @@ locale = "en"
 #
 # Keeps import closure strictly pure: does not import hir, kir, air, lir,
 # emitter, console, or process.
-import from "norma:ir/document"
-import from "norma:ir/package" let pkg
-import from "norma:mir/types"
-import from "norma:mir/ir"
-import from "norma:mir/arena"
-import from "norma:mir/decode" let decoder
-import from "norma:mir/validate" let validator
+import from "faber:ir/document"
+import from "faber:ir/package" let pkg
+import from "faber:mir/types"
+import from "faber:mir/ir"
+import from "faber:mir/arena"
+import from "faber:mir/decode" let decoder
+import from "faber:mir/validate" let validator
 
 @ public
 class MirModuleRef {

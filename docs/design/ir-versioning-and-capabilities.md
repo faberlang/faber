@@ -214,7 +214,7 @@ This contract requires **zero changes** to the [BFAB v1 container specification]
 
 ### Streaming & direct-seek friendliness
 
-With `SECTION_FLAG_ITEM_INDEX` set, [`handroll::bfab`](../../crates/handroll/src/bfab.rs) records every **depth-1 and depth-2** node in strict pre-order inside `item_index` (matching [`bfab-v1-spec.md` §5](bfab-v1-spec.md)). Because the Format-2 header `(format 2 0)` always has three depth-2 children (`format`, `2`, `0`), the prefix indices are fixed:
+With `SECTION_FLAG_ITEM_INDEX` set, [`radix_sexp::bfab`](../../crates/radix-sexp/src/bfab.rs) records every **depth-1 and depth-2** node in strict pre-order inside `item_index` (matching [`bfab-v1-spec.md` §5](bfab-v1-spec.md)). Because the Format-2 header `(format 2 0)` always has three depth-2 children (`format`, `2`, `0`), the prefix indices are fixed:
 
 - `item_index[0]` → tier head symbol (e.g., `hir`, depth 1)
 - `item_index[1]` → `(format 2 0)` (depth 1; cross-checked against packed `TOC[i].tier_schema_version`)

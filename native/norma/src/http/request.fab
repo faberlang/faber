@@ -10,9 +10,9 @@ locale = "en"
 # method / path / query / headers / body. `from_target` splits `path?query`
 # and `query_field` percent-decodes a single query key.
 
-import from "norma:http/headers"
+import from "faber:http/headers"
 
-import from "norma:encoding"
+import from "faber:encoding"
 
 @ public
 class Request {
