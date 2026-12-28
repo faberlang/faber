@@ -35,6 +35,8 @@ use radix_types::{BitsWidth, Primitive, Type, TypeId, TypeTable};
 
 pub(crate) mod access;
 #[cfg(test)]
+mod bits_display_test;
+#[cfg(test)]
 mod bytes_endian_emit_test;
 #[cfg(test)]
 mod bytes_tensor_emit_test;

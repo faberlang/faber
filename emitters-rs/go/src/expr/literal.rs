@@ -156,6 +156,15 @@ fn display_by_receiver_type(
     arg: &HirExpression,
     writer: &mut CodeWriter,
 ) -> Result<(), CodegenError> {
+    if is_byte_buffer_element_expr(codegen, arg) {
+        let mut value = CodeWriter::new();
+        generate_expr(codegen, arg, &mut value)?;
+        writer.write(&types::bits_hex_display(
+            &value.finish(),
+            radix_types::BitsWidth::B8,
+        ));
+        return Ok(());
+    }
     match arg
         .ty
         .map(|ty| display_receiver_type(codegen.types.get(ty), codegen.types))
@@ -282,6 +291,42 @@ fn display_by_receiver_type(
         _ => generate_expr(codegen, arg, writer)?,
     }
     Ok(())
+}
+
+/// Whether `arg` directly indexes one byte from a `list<b8, [N]>` or `bytes`
+/// buffer. Type checking types those element reads as `u8`, while the reference
+/// runner displays them as two-digit lowercase hex in `§` templates. Range slices
+/// return a byte buffer rather than `u8`, and explicit `u8` bindings keep decimal.
+fn is_byte_buffer_element_expr(codegen: &GoCodegen<'_>, arg: &HirExpression) -> bool {
+    let mut inner = arg;
+    while let HirExpressionKind::Marked { expr, .. } = &inner.kind {
+        inner = expr.as_ref();
+    }
+    let HirExpressionKind::Index(object, _) = &inner.kind else {
+        return false;
+    };
+    if !matches!(
+        inner
+            .ty
+            .or(arg.ty)
+            .map(|ty| display_receiver_type(codegen.types.get(ty), codegen.types)),
+        Some(Type::SizedNumeric(
+            Primitive::Int,
+            radix_types::NumericWidth::U8
+        ))
+    ) {
+        return false;
+    }
+    let mut object = object.as_ref();
+    while let HirExpressionKind::Marked { expr, .. } = &object.kind {
+        object = expr.as_ref();
+    }
+    object.ty.is_some_and(|ty| {
+        matches!(
+            display_receiver_type(codegen.types.get(ty), codegen.types),
+            Type::BoundedBytes { .. } | Type::Primitive(Primitive::Bytes)
+        )
+    })
 }
 
 /// The `faberShow<Name>` helper a display of `ty` calls (D2.8), if any.

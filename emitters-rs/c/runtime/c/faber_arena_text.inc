@@ -402,6 +402,23 @@ static inline faber_text faber_int_text(faber_arena *arena, int64_t value) {
     return faber_text_seal(buffer, bytes, (int64_t)bytes);
 }
 
+static inline faber_text faber_bits_text(faber_arena *arena, uint64_t value, int digits) {
+    if (digits < 1) {
+        digits = 1;
+    } else if (digits > 16) {
+        digits = 16;
+    }
+    if (digits < 16) {
+        value &= (UINT64_C(1) << (digits * 4)) - 1;
+    }
+    size_t capacity = (size_t)digits + 3;
+    char *buffer = faber_alloc(arena, sizeof(faber_text_header) + capacity);
+    char *out = buffer + sizeof(faber_text_header);
+    int written = snprintf(out, capacity, "0x%0*" PRIx64, digits, value);
+    size_t bytes = written > 0 ? (size_t)written : 0;
+    return faber_text_seal(buffer, bytes, (int64_t)bytes);
+}
+
 static inline faber_text faber_exact_text(faber_arena *arena, faber_i128 value) {
     char buffer[41];
     const char *text = faber_i128_text(value, buffer);
