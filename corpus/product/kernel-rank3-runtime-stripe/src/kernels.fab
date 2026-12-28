@@ -1,0 +1,47 @@
++++ toml
+locale = "en"
+
++++ faber
+@ public
+kernel two_half_rank3<size Tiles, size Beam>(tensor<u32, [Tiles]> dom, mut tensor<f32, [Tiles, 2, Beam]> buf, mut tensor<f32, [Tiles]> out) unsafe → void {
+    for from dom at [tid] thread lane {
+        for exclusive Beam let bi {
+            buf[[tid, 0, bi]] ← 1.5 ∷ f32
+        }
+
+        for exclusive Beam let bi {
+            buf[[tid, 1, bi]] ← buf[[tid, 0, bi]] + 2.0 ∷ f32
+        }
+
+        mut f32 s ← 0.0 ∷ f32
+
+        for exclusive Beam let bi {
+            s ← s + buf[[tid, 1, bi]]
+        }
+
+        out[[tid]] ← s
+    }
+}
+
+@ public
+kernel shared_extent_rank3<size Tiles, size Beam>(tensor<u32, [Tiles]> dom, mut tensor<u32, [Tiles, Beam]> a, mut tensor<f32, [Tiles, 4, Beam]> b, mut tensor<f32, [Tiles]> out) unsafe → void {
+    for from dom at [tid] thread lane {
+        for exclusive Beam let bi {
+            a[[tid, bi]] ← (tid ↦ u32 ⊥ 0 ∷ u32) + 1 ∷ u32
+        }
+
+        for exclusive 4 let s {
+            for exclusive Beam let bi {
+                b[[tid, s, bi]] ← (a[[tid, bi]] ↦ f32) + (s ↦ f32)
+            }
+        }
+
+        mut f32 total ← 0.0 ∷ f32
+
+        for exclusive Beam let bi {
+            total ← total + b[[tid, 3, bi]]
+        }
+
+        out[[tid]] ← total
+    }
+}

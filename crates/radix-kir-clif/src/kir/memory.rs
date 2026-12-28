@@ -9,6 +9,7 @@ use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{
     InstBuilder, MemFlagsData, StackSlotData, StackSlotKind, Value, types,
 };
+use radix_kir::Size;
 use radix_kir::ir::{Expr, Place, StorePolicy};
 use radix_kir::printer::PrintError;
 use radix_kir::types::{AccessWidth, ScalarType, Type, VectorWidth};
@@ -95,13 +96,21 @@ impl Lane<'_, '_> {
             let none = self.b.ins().icmp(IntCC::Equal, row.scratch, zero);
             let scratch_or_read = self.b.ins().select(none, row.read, row.scratch);
             Ok(self.b.ins().select(in_stripe, scratch_or_read, row.read))
-        } else if let Some(stride_size) = self.runtime_row_stripe_of(place).cloned()
+        } else if let Some(stripe) = self.runtime_row_stripe_of(place).cloned()
             && let Some(lane) = self.linear_lane()
         {
-            let stride_val = self.size(&stride_size)?;
+            let (stride_val, no_wrap) = if stripe.requires_no_wrap {
+                let (val, ok) = self.checked_runtime_stripe(&stripe.stride)?;
+                (val, Some(ok))
+            } else {
+                (self.size(&stripe.stride)?, None)
+            };
             let row_start = self.b.ins().imul(lane, stride_val);
             let rel = self.b.ins().isub(index, row_start);
-            let in_stripe = self.b.ins().icmp(IntCC::UnsignedLessThan, rel, stride_val);
+            let mut in_stripe = self.b.ins().icmp(IntCC::UnsignedLessThan, rel, stride_val);
+            if let Some(no_wrap) = no_wrap {
+                in_stripe = self.b.ins().band(in_stripe, no_wrap);
+            }
             let zero = self.b.ins().iconst(self.pointer, 0);
             let none = self.b.ins().icmp(IntCC::Equal, row.scratch, zero);
             let scratch_or_read = self.b.ins().select(none, row.read, row.scratch);
@@ -109,6 +118,76 @@ impl Lane<'_, '_> {
         } else {
             Ok(row.read)
         }
+    }
+
+    /// Evaluate `size` with unsigned 64-bit overflow detection, returning `(value, ok)`
+    /// where `ok` is an `i8` boolean (`1` iff no multiplication overflowed `u64`).
+    fn checked_stripe_size(&mut self, size: &Size) -> Result<(Value, Value), PrintError> {
+        match size {
+            Size::Literal(value) => {
+                let val = self.b.ins().iconst(types::I64, value.cast_signed());
+                let ok = self.b.ins().iconst(types::I8, 1);
+                Ok((val, ok))
+            }
+            Size::Extent { buffer, axis } => {
+                let val = *self.extents.get(&(buffer.clone(), *axis)).ok_or_else(|| {
+                    internal(format!(
+                        "a size that reads extent {buffer}.{axis}, which the kernel does not declare"
+                    ))
+                })?;
+                let ok = self.b.ins().iconst(types::I8, 1);
+                Ok((val, ok))
+            }
+            Size::Mul(a, b) => {
+                let (av, a_ok) = self.checked_stripe_size(a)?;
+                let (bv, b_ok) = self.checked_stripe_size(b)?;
+                let lo = self.b.ins().imul(av, bv);
+                let hi = self.b.ins().umulhi(av, bv);
+                let zero = self.b.ins().iconst(types::I64, 0);
+                let mul_ok = self.b.ins().icmp(IntCC::Equal, hi, zero);
+                let both_ok = self.b.ins().band(a_ok, b_ok);
+                Ok((lo, self.b.ins().band(both_ok, mul_ok)))
+            }
+            _ => {
+                let val = self.size(size)?;
+                let ok = self.b.ins().iconst(types::I8, 0);
+                Ok((val, ok))
+            }
+        }
+    }
+
+    /// Evaluate a runtime stripe stride and return an `i8` proof flag that `total_lanes * stride`
+    /// fits in `u64` without wrapping (so 64-bit `WrapMul`/`WrapAdd` index arithmetic cannot alias
+    /// across lanes).
+    fn checked_runtime_stripe(&mut self, stride: &Size) -> Result<(Value, Value), PrintError> {
+        let (stride_val, stride_ok) = self.checked_stripe_size(stride)?;
+        let zero = self.b.ins().iconst(types::I64, 0);
+        let grid_x = self.grid_shape[0];
+        let wg_x = self.workgroup_shape[0];
+        let grid_lanes = self.b.ins().imul(grid_x, wg_x);
+        let grid_hi = self.b.ins().umulhi(grid_x, wg_x);
+        let grid_ok = self.b.ins().icmp(IntCC::Equal, grid_hi, zero);
+        let (total_lanes, lanes_ok) = match &self.stage.span {
+            radix_kir::StageSpan::SplitLanes { range, .. } => {
+                if let Some(first) = self
+                    .ranges
+                    .get(range)
+                    .and_then(|r| r.parts.first().copied())
+                {
+                    let (end, carry) = self.b.ins().uadd_overflow(first, grid_lanes);
+                    let zero_i8 = self.b.ins().iconst(types::I8, 0);
+                    let no_carry = self.b.ins().icmp(IntCC::Equal, carry, zero_i8);
+                    (end, self.b.ins().band(grid_ok, no_carry))
+                } else {
+                    (grid_lanes, self.b.ins().iconst(types::I8, 0))
+                }
+            }
+            _ => (grid_lanes, grid_ok),
+        };
+        let total_hi = self.b.ins().umulhi(total_lanes, stride_val);
+        let total_ok = self.b.ins().icmp(IntCC::Equal, total_hi, zero);
+        let ok = self.b.ins().band(stride_ok, lanes_ok);
+        Ok((stride_val, self.b.ins().band(ok, total_ok)))
     }
 
     /// The checked address of `width` consecutive cells from `place`'s index.
