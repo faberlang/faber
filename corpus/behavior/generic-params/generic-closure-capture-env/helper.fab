@@ -60,3 +60,11 @@ fn wrap_typed<T, R>((T) capture → R handler) → (value) capture → value ⇥
         }
     }
 }
+
+@ public
+fn make_nested_adder<T>(T tag, signed base) → () capture → () capture → signed {
+    return fn () capture → () capture → signed {
+        let T ? ← tag
+        return fn () capture → signed ∴ base + 1
+    }
+}

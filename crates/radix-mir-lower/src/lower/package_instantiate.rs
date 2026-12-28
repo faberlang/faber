@@ -25,8 +25,8 @@
 //! thread-local/default budget.
 
 use super::monomorphize::monomorphize_closures::{
-    SyntheticRef, closure_env_contains_param, rewrite_function_closure_envs, rewrite_place_closure_envs,
-    rewrite_synthetic_refs_in_function,
+    SyntheticRef, closure_env_contains_param, place_references_any_env, rewrite_function_closure_envs,
+    rewrite_place_closure_envs, rewrite_synthetic_refs_in_function,
 };
 use super::{
     MirError, MirGenericParam, MirSortDirectionTemplate, MirTensorEdgePolicyMetadata, MirTensorEdgePolicyProvider,
@@ -55,9 +55,19 @@ use radix_semantic::{IndexExpr, IndexId, Primitive, Type, TypeId, TypeTable};
 use radix_types::RuntimeExtentId;
 use std::collections::HashMap;
 
-/// Add source-less callers of eligible helpers until the call graph reaches a fixed point.
+/// Add source-less callers of eligible helpers (and nested closures capturing from an eligible
+/// parent closure's environment) until the dependency graph reaches a fixed point.
+#[cfg(test)]
 pub(super) fn propagate_synthetic_helper_eligibility(
     helpers: &[&MirFunction],
+    eligible: &mut FxHashSet<MirFunctionId>,
+) {
+    propagate_synthetic_helper_eligibility_with_envs(helpers, &[], eligible);
+}
+
+fn propagate_synthetic_helper_eligibility_with_envs(
+    helpers: &[&MirFunction],
+    closure_environments: &[MirClosureEnvironment],
     eligible: &mut FxHashSet<MirFunctionId>,
 ) {
     struct RefChecker<'a> {
@@ -96,12 +106,36 @@ pub(super) fn propagate_synthetic_helper_eligibility(
             radix_mir::visit::walk_operand(self, operand);
         }
     }
+    let owners_by_env: FxHashMap<MirClosureEnvironmentId, MirFunctionId> = closure_environments
+        .iter()
+        .map(|env| (env.id, env.function))
+        .collect();
+    let helper_ids: FxHashSet<MirFunctionId> = helpers.iter().map(|function| function.id).collect();
     loop {
         let mut changed = false;
         for function in helpers {
             let mut checker = RefChecker { eligible, found: false };
             radix_mir::visit::walk_function(&mut checker, function);
             if checker.found && eligible.insert(function.id) {
+                changed = true;
+            }
+        }
+        for env in closure_environments {
+            if !helper_ids.contains(&env.function) || eligible.contains(&env.function) {
+                continue;
+            }
+            let captures_eligible_parent = env.captures.iter().any(|capture| {
+                capture.source_place.projections.iter().any(|proj| {
+                    matches!(
+                        proj,
+                        radix_mir::MirProjection::ClosureCapture { environment, .. }
+                            if owners_by_env
+                                .get(environment)
+                                .is_some_and(|owner| eligible.contains(owner))
+                    )
+                })
+            });
+            if captures_eligible_parent && eligible.insert(env.function) {
                 changed = true;
             }
         }
@@ -661,13 +695,13 @@ pub fn instantiate_merged_generic_calls_with_closure_environments(
             .filter(|env| closure_env_contains_param(&*types, env))
             .map(|env| env.function),
     );
-    propagate_synthetic_helper_eligibility(&helpers, &mut eligible);
+    propagate_synthetic_helper_eligibility_with_envs(&helpers, closure_environments, &mut eligible);
+    let closure_envs = PackageClosureEnvs::from_program(&helpers, closure_environments);
     let synthetic_templates: FxHashMap<MirFunctionId, MirFunction> = helpers
         .into_iter()
         .filter(|function| eligible.contains(&function.id))
         .map(|function| (function.id, function.clone()))
         .collect();
-    let closure_envs = PackageClosureEnvs::from_slice(closure_environments);
     let mut state = PackageInstantiate {
         types,
         type_index: ExistingTypeIndex::default(),
@@ -894,16 +928,22 @@ fn mir_role(_role: InterfaceDeviceRole) -> radix_mir::MirDeviceRole {
 pub struct PackageClosureEnvs {
     templates_by_fn: FxHashMap<MirFunctionId, MirClosureEnvironment>,
     owners_by_id: FxHashMap<MirClosureEnvironmentId, MirFunctionId>,
+    closure_bodies_by_fn: FxHashMap<MirFunctionId, MirFunction>,
     created: Vec<MirClosureEnvironment>,
 }
 
 impl PackageClosureEnvs {
-    fn from_slice(envs: &[MirClosureEnvironment]) -> Self {
-        Self {
-            templates_by_fn: envs.iter().map(|env| (env.function, env.clone())).collect(),
-            owners_by_id: envs.iter().map(|env| (env.id, env.function)).collect(),
-            created: Vec::new(),
-        }
+    fn from_program(helpers: &[&MirFunction], envs: &[MirClosureEnvironment]) -> Self {
+        let templates_by_fn: FxHashMap<MirFunctionId, MirClosureEnvironment> =
+            envs.iter().map(|env| (env.function, env.clone())).collect();
+        let owners_by_id: FxHashMap<MirClosureEnvironmentId, MirFunctionId> =
+            envs.iter().map(|env| (env.id, env.function)).collect();
+        let closure_bodies_by_fn: FxHashMap<MirFunctionId, MirFunction> = helpers
+            .iter()
+            .filter(|function| templates_by_fn.contains_key(&function.id))
+            .map(|function| (function.id, (*function).clone()))
+            .collect();
+        Self { templates_by_fn, owners_by_id, closure_bodies_by_fn, created: Vec::new() }
     }
 }
 
@@ -2565,10 +2605,20 @@ impl PackageInstantiate<'_> {
         if let Some(&id) = specialized.get(&helper) {
             return Some(id);
         }
-        let Some(candidate) = self.synthetic_templates.get(&helper) else {
-            return Some(helper);
-        };
         let old_env = self.closure_envs.templates_by_fn.get(&helper).cloned();
+        let env_references_parent = old_env.as_ref().is_some_and(|env| {
+            env.captures
+                .iter()
+                .any(|capture| place_references_any_env(&capture.source_place, parent_env_remaps))
+        });
+        let candidate = match self.synthetic_templates.get(&helper) {
+            Some(candidate) => candidate,
+            None if env_references_parent => match self.closure_envs.closure_bodies_by_fn.get(&helper) {
+                Some(candidate) => candidate,
+                None => return Some(helper),
+            },
+            None => return Some(helper),
+        };
         let mut clone = candidate.clone();
         let id = self.next_id;
         self.next_id = MirFunctionId(self.next_id.0 + 1);

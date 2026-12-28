@@ -39,6 +39,14 @@ main {
     let value bad ← r.dispatch("@acme/math:double", "wrong" ↦ value) ⊥ (-7 ↦ value)
     let signed bad_code ↤ bad ⊥ 0
     assert bad_code ≡ -7
+
+    let () capture → () capture → signed nested_int ← helper.make_nested_adder<signed>(100, 41)
+    let () capture → signed inner_int ← nested_int()
+    assert inner_int() ≡ 42
+
+    let () capture → () capture → signed nested_str ← helper.make_nested_adder<string>("tag", 99)
+    let () capture → signed inner_str ← nested_str()
+    assert inner_str() ≡ 100
     console.out ⇇ "§\n"("generic-closure-capture-ok")
 }
 

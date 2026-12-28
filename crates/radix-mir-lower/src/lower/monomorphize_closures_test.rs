@@ -238,6 +238,60 @@ fn verify() → void {
     });
 }
 
+fn rewrite_stub_as_generic_call(
+    lowered: &LoweredMirUnit<'_>,
+    template_name: &str,
+    type_args: Vec<MirType>,
+) -> radix_mir::MirFunction {
+    let template = lowered
+        .generic_templates
+        .iter()
+        .find(|f| {
+            f.name
+                .is_some_and(|sym| lowered.interner.resolve(sym) == template_name)
+        })
+        .expect("retained generic template");
+    let template_source = template.source.expect("template source DefId");
+    let mut caller = lowered
+        .validated
+        .program()
+        .functions
+        .iter()
+        .find(|f| {
+            f.name
+                .is_some_and(|sym| lowered.interner.resolve(sym) == "consumer_stub")
+        })
+        .expect("consumer_stub")
+        .clone();
+    caller.id = radix_mir::MirFunctionId(1000);
+    caller.source = None;
+    let dest_temp = radix_mir::MirTempId(0);
+    let args = caller
+        .params
+        .iter()
+        .map(|p| radix_mir::MirOperand::Place(radix_mir::MirPlace::local(p.local)))
+        .collect();
+    caller.temps =
+        vec![radix_mir::MirTemp { id: dest_temp, ty: template.return_ty, span: radix_lexer::Span::default() }];
+    caller.blocks = vec![radix_mir::MirBlock {
+        id: radix_mir::MirBlockId(0),
+        statements: vec![radix_mir::MirStatement {
+            kind: MirStatementKind::Call {
+                destination: Some(radix_mir::MirPlace::temp(dest_temp)),
+                callee: MirCallee::Definition { source: template_source, type_args },
+                args,
+            },
+            span: radix_lexer::Span::default(),
+        }],
+        terminator: radix_mir::MirTerminator {
+            kind: radix_mir::MirTerminatorKind::Return(Some(radix_mir::MirOperand::Temp(dest_temp))),
+            span: radix_lexer::Span::default(),
+        },
+        span: radix_lexer::Span::default(),
+    }];
+    caller
+}
+
 #[test]
 fn package_instantiate_specializes_closure_environment_for_imported_generic_template() {
     let lib_source = r#"
@@ -267,57 +321,10 @@ fn consumer_stub((signed) capture → signed h) → RawHandler {
 }
 "#;
     with_lowered_en_source(lib_source, |lowered| {
-        let template = lowered
-            .generic_templates
-            .iter()
-            .find(|f| {
-                f.name
-                    .is_some_and(|sym| lowered.interner.resolve(sym) == "wrap_typed")
-            })
-            .expect("retained generic template wrap_typed")
-            .clone();
-        let template_source = template.source.expect("template source DefId");
-        let stub = lowered
-            .validated
-            .program()
-            .functions
-            .iter()
-            .find(|f| {
-                f.name
-                    .is_some_and(|sym| lowered.interner.resolve(sym) == "consumer_stub")
-            })
-            .expect("consumer_stub")
-            .clone();
-
         let mut types = radix_types::TypeTable::from_snapshot(lowered.validated.validation().types.snapshot())
             .expect("clone type table");
         let int_ty = MirType::semantic(types.primitive(radix_semantic::Primitive::Int));
-
-        // Rewrite `consumer_stub` into an unresolved cross-module call to `wrap_typed<signed, signed>(h)`.
-        let mut caller = stub;
-        caller.id = radix_mir::MirFunctionId(1000);
-        caller.source = None;
-        let dest_temp = radix_mir::MirTempId(0);
-        caller.temps =
-            vec![radix_mir::MirTemp { id: dest_temp, ty: template.return_ty, span: radix_lexer::Span::default() }];
-        caller.blocks = vec![radix_mir::MirBlock {
-            id: radix_mir::MirBlockId(0),
-            statements: vec![radix_mir::MirStatement {
-                kind: MirStatementKind::Call {
-                    destination: Some(radix_mir::MirPlace::temp(dest_temp)),
-                    callee: MirCallee::Definition { source: template_source, type_args: vec![int_ty, int_ty] },
-                    args: vec![radix_mir::MirOperand::Place(radix_mir::MirPlace::local(
-                        caller.params[0].local,
-                    ))],
-                },
-                span: radix_lexer::Span::default(),
-            }],
-            terminator: radix_mir::MirTerminator {
-                kind: radix_mir::MirTerminatorKind::Return(Some(radix_mir::MirOperand::Temp(dest_temp))),
-                span: radix_lexer::Span::default(),
-            },
-            span: radix_lexer::Span::default(),
-        }];
+        let caller = rewrite_stub_as_generic_call(&lowered, "wrap_typed", vec![int_ty, int_ty]);
 
         let (mut program, prior_context) = lowered.validated.into_parts();
         program.functions.push(caller);
@@ -370,5 +377,90 @@ fn consumer_stub((signed) capture → signed h) → RawHandler {
         context.layouts = radix_mir::MirLayoutTable::from_types(leaked_types);
         ValidatedMir::new(program, context)
             .unwrap_or_else(|errors| panic!("validated MIR failed after package instantiation: {errors:?}"));
+    });
+}
+
+#[test]
+fn package_instantiate_clones_concrete_nested_closure_capturing_remapped_parent_env() {
+    let lib_source = r#"
+@ public
+fn make_nested<T>(T tag, signed base) → () capture → () capture → signed {
+    return fn () capture → () capture → signed {
+        let T ? ← tag
+        return fn () capture → signed ∴ base + 1
+    }
+}
+
+fn consumer_stub(signed tag, signed base) → () capture → () capture → signed {
+    return fn () capture → () capture → signed {
+        let signed ? ← tag
+        return fn () capture → signed ∴ base + 1
+    }
+}
+"#;
+    with_lowered_en_source(lib_source, |lowered| {
+        let mut types = radix_types::TypeTable::from_snapshot(lowered.validated.validation().types.snapshot())
+            .expect("clone type table");
+        let int_ty = MirType::semantic(types.primitive(radix_semantic::Primitive::Int));
+        let caller = rewrite_stub_as_generic_call(&lowered, "make_nested", vec![int_ty]);
+
+        let (mut program, prior_context) = lowered.validated.into_parts();
+        program.functions.push(caller);
+        let mut closure_environments = lowered.closure_environments;
+        let prior_env_ids: HashSet<radix_mir::MirClosureEnvironmentId> =
+            closure_environments.iter().map(|env| env.id).collect();
+        let mut device_meta = lowered.device_function_metadata;
+        let imported = ImportedDeviceIndex::from_routes([]);
+        let (instances, _) = instantiate_merged_generic_calls_with_closure_environments(
+            &mut program,
+            &lowered.generic_templates,
+            &lowered.generic_params,
+            &mut types,
+            &lowered.interner,
+            None,
+            &mut device_meta,
+            &imported,
+            &HashMap::new(),
+            &HashSet::new(),
+            &lowered.tensor_edge_policy_metadata,
+            false,
+            &[],
+            &mut closure_environments,
+        )
+        .unwrap_or_else(|errors| panic!("nested package instantiation failed: {errors:?}"));
+
+        assert_eq!(instances.len(), 1, "one concrete make_nested<signed> instance");
+        let new_envs: Vec<_> = closure_environments
+            .iter()
+            .filter(|env| !prior_env_ids.contains(&env.id))
+            .collect();
+        assert_eq!(
+            new_envs.len(),
+            2,
+            "both outer generic closure and inner concrete nested closure must be cloned: {new_envs:?}"
+        );
+        let new_env_ids: HashSet<_> = new_envs.iter().map(|env| env.id).collect();
+        for env in &new_envs {
+            for capture in &env.captures {
+                for projection in &capture.source_place.projections {
+                    if let radix_mir::MirProjection::ClosureCapture { environment, .. } = projection {
+                        assert!(
+                            new_env_ids.contains(environment),
+                            "cloned nested closure capture must reference cloned parent env, not stale {environment:?}"
+                        );
+                    }
+                }
+            }
+        }
+
+        let leaked_types: &'static radix_types::TypeTable = Box::leak(Box::new(types));
+        let mut context = prior_context.with_types(leaked_types);
+        context.closure_environments = closure_environments
+            .into_iter()
+            .map(|env| (env.id, env))
+            .collect();
+        context.layouts = radix_mir::MirLayoutTable::from_types(leaked_types);
+        ValidatedMir::new(program, context)
+            .unwrap_or_else(|errors| panic!("validated MIR failed after nested instantiation: {errors:?}"));
     });
 }
