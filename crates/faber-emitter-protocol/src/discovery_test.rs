@@ -138,3 +138,45 @@ fn canonicalized_symlink_exe_selects_its_own_toolchain_emitters() {
         dev_swift
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn registered_emitter_precedes_disk_but_not_development_links() {
+    use faber_emitter_api::{EmitterError, EmitterPayload, EmitterRequest, InProcessEmitter};
+    const CHILD: &str = "FABER_DISCOVERY_PRECEDENCE_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", std::thread::current().name().unwrap()])
+            .env(CHILD, "1")
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
+    struct Fixture;
+    impl InProcessEmitter for Fixture {
+        fn target(&self) -> &'static str {
+            "discovery-precedence-fixture"
+        }
+        fn capabilities_json(&self) -> Result<String, EmitterError> {
+            unreachable!()
+        }
+        fn execute(&self, _: EmitterRequest<'_>) -> Result<EmitterPayload, EmitterError> {
+            unreachable!()
+        }
+    }
+    let tmp = TempDir::new("registered-precedence");
+    let name = "faber-emit-discovery-precedence-fixture";
+    write_executable(&tmp.path().join(".faber/emitters"), name);
+    // The child process isolates its environment and global registry from other tests.
+    unsafe { std::env::set_var("HOME", tmp.path()) };
+    faber_emitter_api::register(&Fixture);
+    let path = super::discover("discovery-precedence-fixture").unwrap();
+    assert_eq!(path, super::in_process_path("discovery-precedence-fixture"));
+    assert!(!path.exists());
+    let dev = write_executable(&tmp.path().join(".faber/development-links"), name);
+    assert_eq!(
+        super::discover("discovery-precedence-fixture").unwrap(),
+        dev
+    );
+}
