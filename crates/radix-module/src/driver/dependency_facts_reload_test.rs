@@ -10,8 +10,8 @@ use crate::program::interface_snapshot::extract_file_interface_with_identity;
 use crate::semantic::DefId;
 use crate::semantic::dependency_facts::{
     DependencyEdgeKind, DependencyEvidenceOrigin, DependencyFactInvalidation, DependencyFactTable, DependencyModuleKey,
-    DependencyOwner, GAP_IMPORTED_AD_ROUTES, GAP_LOSSY_RESOLVER_SYMBOLS, HostContractOrigin, LocalHandlerRegistration,
-    ValidatedDependencyFacts, remap_dependency_facts,
+    DependencyOwner, GAP_IMPORTED_AD_ROUTES, GAP_LOSSY_RESOLVER_SYMBOLS, GAP_MISSING_PRESENTATION, HostContractOrigin,
+    LocalHandlerRegistration, ValidatedDependencyFacts, remap_dependency_facts,
 };
 use crate::semantic::passes::visibility_annotation::VisibilityTier;
 use std::collections::{BTreeMap, BTreeSet};
@@ -357,6 +357,14 @@ fn live_legacy_compact_and_bfab_reload_parity_and_irrecoverable_gaps() {
             DependencyEvidenceOrigin::ReloadedSnapshot,
             "{label} must record ReloadedSnapshot origin"
         );
+        assert_eq!(
+            reloaded_facts.provenance.module_revision, live_facts.provenance.module_revision,
+            "{label} module_revision must match live"
+        );
+        assert_eq!(
+            reloaded_facts.provenance.type_arena_revision, live_facts.provenance.type_arena_revision,
+            "{label} type_arena_revision must match live"
+        );
         assert!(
             reloaded_facts.provenance.presentation_attached,
             "{label} preserves presentation route-text spellings"
@@ -439,6 +447,11 @@ fn provider_change_mutation_discard_and_default_table_invalidate_safely() {
 
     // Qualify-for-target preserves diagnostics across live and reloaded units
     // and invalidates cached dependency facts on non-authored-form targets.
+    let artifact_v2 = from_analyzed(
+        &consumer_v2,
+        "0000000000000000000000000000000000000000000000000000000000000000",
+        "consumer.fab",
+    );
     consumer_v2.refresh_dependency_facts();
     assert!(consumer_v2.cached_dependency_facts().is_some());
     let qualify_cfg = Config::default()
@@ -452,11 +465,6 @@ fn provider_change_mutation_discard_and_default_table_invalidate_safely() {
     assert!(
         consumer_v2.cached_dependency_facts().is_none(),
         "qualify_for_target must invalidate cached dependency facts"
-    );
-    let artifact_v2 = from_analyzed(
-        &consumer_v1,
-        "0000000000000000000000000000000000000000000000000000000000000000",
-        "consumer.fab",
     );
     let mut reloaded_v2 = load_canonical_snapshot(
         radix_hir_fhir::decode_canonical_bfab(
@@ -502,14 +510,11 @@ fn provider_change_mutation_discard_and_default_table_invalidate_safely() {
     let fn_owner = find_fn_owner(&consumer_v1, "verified_empty");
     assert!(!default_table.can_authorize_omission(&fn_owner, &live_prov));
 
-    // Remapping colliding DefIds keeps cross-module identities isolated and deterministic.
+    // Remapping unit-local DefIds preserves cross-module isolation and unused_imports.
     let remapped = remap_dependency_facts(
         &after_discard.table,
         DependencyModuleKey::Package { product: "demo".to_owned(), module_path: vec!["consumer".to_owned()] },
-        |module, id| match module {
-            DependencyModuleKey::LocalUnit => DefId(id.0 + 10_000),
-            _ => DefId(id.0 + 20_000),
-        },
+        |id| DefId(id.0 + 10_000),
     );
     let old_def = match fn_owner {
         DependencyOwner::Function(id) => id,
@@ -541,5 +546,73 @@ fn provider_change_mutation_discard_and_default_table_invalidate_safely() {
         remapped
             .get(&DependencyOwner::Function(DefId(old_def.0 + 10_000)))
             .is_some()
+    );
+}
+
+#[test]
+fn diamond_provider_revision_is_deterministic_and_from_loaded_tracks_presentation() {
+    use crate::driver::{CarriedProviderUnit, ProviderUnit, ProviderUnitView};
+    use std::sync::{Arc, Mutex};
+
+    let (provider, iface) = analyze_provider(PROVIDER_V1);
+
+    let make_carried = || {
+        let leaf = Arc::new(Mutex::new(ProviderUnit {
+            hir: provider.hir.clone(),
+            types: provider.types.clone(),
+            interner: provider.interner.clone(),
+            resolver: provider.resolver.clone(),
+            tensor_edge_policies: provider.tensor_edge_policies.clone(),
+            radix_lanes: provider.radix_lanes.clone(),
+            kernel_eligibility: provider.kernel_eligibility.clone(),
+            shape_obligations: provider.shape_obligations.clone(),
+            diagnostics: Vec::new(),
+            nested: ProviderUnitView::default(),
+            local_constant_facts: provider.local_constant_facts.clone(),
+        }));
+        let mut view = ProviderUnitView::default();
+        view.insert("./left", CarriedProviderUnit::Unit(Arc::clone(&leaf)));
+        view.insert("./right", CarriedProviderUnit::Unit(leaf));
+        view
+    };
+
+    let mut unit_a = analyze_consumer(&iface, CONSUMER_SOURCE);
+    unit_a.provider_units = make_carried();
+    let mut unit_b = unit_a.clone();
+    unit_b.provider_units = make_carried();
+
+    assert_eq!(
+        unit_a.dependency_facts_provenance().provider_revision,
+        unit_b.dependency_facts_provenance().provider_revision,
+        "diamond provider revision must not depend on Arc heap addresses"
+    );
+
+    let no_pres = AnalyzedModule::from_loaded(
+        unit_a.analysis_stamp,
+        unit_a.interner.clone(),
+        unit_a.types.clone(),
+        unit_a.resolver.clone(),
+        unit_a.hir.clone(),
+        None,
+        unit_a.libraries.clone(),
+        unit_a.annotation_contracts.clone(),
+        unit_a.function_facts.clone(),
+        unit_a.resolved_uses.clone(),
+        unit_a.qualified_identities.clone(),
+        unit_a.provenance.clone(),
+        unit_a.radix_lanes.clone(),
+        unit_a.gpu_builtins.clone(),
+        unit_a.tensor_edge_policies.clone(),
+        unit_a.kernel_eligibility.clone(),
+        #[cfg(feature = "mir-core")]
+        unit_a.graphics_source.clone(),
+        Vec::new(),
+    );
+    let no_pres_prov = no_pres.dependency_facts_provenance();
+    assert!(!no_pres_prov.presentation_attached);
+    assert!(
+        no_pres_prov
+            .irrecoverable_gaps
+            .contains(GAP_MISSING_PRESENTATION)
     );
 }

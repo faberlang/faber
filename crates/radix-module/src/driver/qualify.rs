@@ -691,7 +691,7 @@ pub fn qualify_for_target_with_demand(
     body: &str,
     demand: &PackageFloatDemand,
 ) -> Result<device_helper_specialize::DeviceHelperSpecialization, Vec<Diagnostic>> {
-    let spec = qualify_unit_pipeline(
+    let spec = match qualify_unit_pipeline(
         &mut QualifyUnit {
             hir: &mut unit.hir,
             presentation: Some(&mut unit.presentation),
@@ -711,7 +711,13 @@ pub fn qualify_for_target_with_demand(
         name,
         body,
         demand,
-    )?;
+    ) {
+        Ok(spec) => spec,
+        Err(errors) => {
+            unit.invalidate_dependency_facts();
+            return Err(errors);
+        }
+    };
     // Numeric specialization can synthesize named callables after the
     // original proof pass. Their missing analysis is not a positive proof.
     unit.kernel_eligibility.cover_synthesized(&unit.hir);

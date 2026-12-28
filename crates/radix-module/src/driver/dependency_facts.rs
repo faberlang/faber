@@ -11,10 +11,10 @@ use crate::hir::{HirItemKind, LibraryRegistry};
 use crate::semantic::dependency_facts::{
     DependencyAnalysisInput, DependencyEvidenceOrigin, DependencyFactInvalidation, DependencyFactProvenance,
     DependencyModuleKey, GAP_DEFAULT_OR_EMPTY, GAP_IMPORTED_AD_ROUTES, GAP_LOSSY_RESOLVER_SYMBOLS,
-    GAP_MISSING_PACKAGE_IDENTITIES, GAP_REDUCED_PROVIDER_UNIT, ValidatedDependencyFacts, compute_module_revision,
-    compute_type_arena_revision, hash_provider_revisions,
+    GAP_MISSING_PACKAGE_IDENTITIES, GAP_MISSING_PRESENTATION, GAP_REDUCED_PROVIDER_UNIT, ValidatedDependencyFacts,
+    compute_module_revision, compute_type_arena_revision, hash_provider_revisions,
 };
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 impl AnalyzedModule {
     /// Compute the live [`DependencyFactProvenance`] stamp for this module's current state.
@@ -24,8 +24,8 @@ impl AnalyzedModule {
             .package_import_identities
             .as_ref()
             .map_or(DependencyModuleKey::LocalUnit, DependencyModuleKey::from_package_unit);
-        let module_revision =
-            compute_module_revision(&self.hir, &self.libraries, &self.interner, Some(&self.presentation));
+        let presentation = self.presentation_attached.then_some(&self.presentation);
+        let module_revision = compute_module_revision(&self.hir, &self.libraries, &self.interner, presentation);
         let type_arena_revision = compute_type_arena_revision(&self.types);
         let provider_revision = compute_provider_revision(self);
 
@@ -46,6 +46,10 @@ impl AnalyzedModule {
             }
         }
 
+        if !self.presentation_attached {
+            irrecoverable_gaps.insert(GAP_MISSING_PRESENTATION.to_owned());
+        }
+
         if self.package_import_identities.is_none() && has_non_library_import(self) {
             irrecoverable_gaps.insert(GAP_MISSING_PACKAGE_IDENTITIES.to_owned());
         }
@@ -57,12 +61,12 @@ impl AnalyzedModule {
             provider_revision,
             type_arena_revision,
             origin: self.dependency_facts_origin,
-            presentation_attached: true,
+            presentation_attached: self.presentation_attached,
             irrecoverable_gaps,
         }
     }
 
-    /// Analyze direct dependency facts with `presentation` and bind them to live provenance.
+    /// Analyze direct dependency facts with `presentation` (when attached) and bind them to live provenance.
     #[must_use]
     pub fn dependency_facts(&self) -> ValidatedDependencyFacts {
         let provenance = self.dependency_facts_provenance();
@@ -75,7 +79,8 @@ impl AnalyzedModule {
             package_import_identities: self.package_import_identities.as_ref(),
             interner: &self.interner,
         };
-        ValidatedDependencyFacts::analyze(&input, Some(&self.presentation), provenance)
+        let presentation = self.presentation_attached.then_some(&self.presentation);
+        ValidatedDependencyFacts::analyze(&input, presentation, provenance)
     }
 
     /// Rebuild and cache provenance-bound dependency facts on this module.
@@ -126,13 +131,68 @@ fn has_non_library_import(unit: &AnalyzedModule) -> bool {
     })
 }
 
-fn compute_provider_revision(unit: &AnalyzedModule) -> String {
+#[cfg(feature = "hir-fhir")]
+struct Sha256Flavor(handroll::Sha256);
+
+#[cfg(feature = "hir-fhir")]
+impl postcard::ser_flavors::Flavor for Sha256Flavor {
+    type Output = String;
+
+    #[inline]
+    fn try_extend(&mut self, data: &[u8]) -> postcard::Result<()> {
+        self.0.update(data);
+        Ok(())
+    }
+
+    #[inline]
+    fn try_push(&mut self, data: u8) -> postcard::Result<()> {
+        self.0.update(&[data]);
+        Ok(())
+    }
+
+    fn finalize(self) -> postcard::Result<Self::Output> {
+        Ok(self.0.finalize_hex())
+    }
+}
+
+#[cfg(feature = "hir-fhir")]
+fn resolver_snapshot_digest(resolver: &crate::semantic::Resolver) -> Option<String> {
+    let snapshot = resolver.to_snapshot();
+    let mut hasher = handroll::Sha256::new();
+    hasher.update(b"faber.dependency-facts.resolver-snapshot.v1\0");
+    postcard::serialize_with_flavor(&snapshot, Sha256Flavor(hasher)).ok()
+}
+
+pub(super) fn compute_provider_revision(unit: &AnalyzedModule) -> String {
     let mut entries = Vec::new();
-    let mut visited = BTreeSet::new();
+    let mut visited: BTreeMap<usize, String> = BTreeMap::new();
     collect_provider_view_entries(&unit.provider_units, "carried", &mut visited, &mut entries);
 
-    // Include resolver-visible imported nominal identities, methods, and @ ad routes
-    // so provider interface changes invalidate cached evidence even when provider_units is empty.
+    // Include qualified identities sorted deterministically.
+    let mut qids: Vec<(u32, String, String)> = unit
+        .qualified_identities
+        .iter()
+        .map(|(def_id, qid)| (def_id.0, qid.display_key(), format!("{:?}", qid.kind)))
+        .collect();
+    qids.sort();
+    for (idx, (def_id, key, kind)) in qids.into_iter().enumerate() {
+        entries.push((format!("qid:{idx}"), format!("{def_id}:{kind}:{key}")));
+    }
+
+    // Include full resolver snapshot when `hir-fhir` is enabled so conversion rows,
+    // canonical names, type_params bounds/defaults, module bindings, and nominal maps
+    // all participate in invalidation.
+    #[cfg(feature = "hir-fhir")]
+    {
+        let Some(digest) = resolver_snapshot_digest(&unit.resolver) else {
+            return String::new();
+        };
+        entries.push(("resolver_snapshot".to_owned(), digest));
+    }
+
+    // Include resolver-visible imported nominal identities, methods, function exports,
+    // and @ ad routes (covers non-`hir-fhir` builds and live `imported_ad_routes`,
+    // which are omitted from `ResolverSnapshot`).
     let mut nominals: Vec<String> = unit
         .resolver
         .imported_nominal_identities()
@@ -208,9 +268,9 @@ fn compute_provider_revision(unit: &AnalyzedModule) -> String {
                 .into_iter()
                 .map(|(m, sig)| {
                     format!(
-                        "{}:tp{}:p{:?}:r{:?}:e{:?}:a{}:g{}",
+                        "{}:tp{:?}:p{:?}:r{:?}:e{:?}:a{}:g{}",
                         unit.interner.resolve(m),
-                        sig.type_params.len(),
+                        sig.type_params,
                         sig.params,
                         sig.ret,
                         sig.err,
@@ -248,7 +308,7 @@ fn compute_provider_revision(unit: &AnalyzedModule) -> String {
 fn collect_provider_view_entries(
     view: &ProviderUnitView,
     prefix: &str,
-    visited: &mut BTreeSet<usize>,
+    visited: &mut BTreeMap<usize, String>,
     out: &mut Vec<(String, String)>,
 ) {
     let empty_libs = LibraryRegistry::default();
@@ -260,16 +320,21 @@ fn collect_provider_view_entries(
             }
             CarriedProviderUnit::Unit(shared) => {
                 let ptr = std::sync::Arc::as_ptr(shared) as usize;
-                if !visited.insert(ptr) {
-                    out.push((key, format!("cycle:{ptr}")));
+                if let Some(first_key) = visited.get(&ptr) {
+                    out.push((key, format!("cycle:{first_key}")));
                     continue;
                 }
+                visited.insert(ptr, key.clone());
                 let guard = shared
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
                 let mod_rev = compute_module_revision(&guard.hir, &empty_libs, &guard.interner, None);
                 let ty_rev = compute_type_arena_revision(&guard.types);
-                out.push((key.clone(), format!("unit:{mod_rev}:{ty_rev}")));
+                #[cfg(feature = "hir-fhir")]
+                let res_rev = resolver_snapshot_digest(&guard.resolver).unwrap_or_default();
+                #[cfg(not(feature = "hir-fhir"))]
+                let res_rev = String::new();
+                out.push((key.clone(), format!("unit:{mod_rev}:{ty_rev}:{res_rev}")));
                 collect_provider_view_entries(&guard.nested, &key, visited, out);
             }
         }

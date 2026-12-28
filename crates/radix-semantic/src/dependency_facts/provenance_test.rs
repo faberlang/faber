@@ -343,12 +343,7 @@ fn remap_preserves_colliding_cross_module_def_ids_and_rewrites_nested_keys() {
         has_error_channel: false,
     });
 
-    let remapped = remap_dependency_facts(&table, new_unit.clone(), |module, id| match module {
-        DependencyModuleKey::LocalUnit => DefId(id.0 + 100),
-        m if m == &mod_a => DefId(id.0 + 200),
-        m if m == &mod_b => DefId(id.0 + 300),
-        _ => id,
-    });
+    let remapped = remap_dependency_facts(&table, new_unit.clone(), |id| DefId(id.0 + 100));
 
     let new_fn = DependencyOwner::Function(DefId(107));
     let new_nested = DependencyOwner::NestedCallable {
@@ -367,8 +362,8 @@ fn remap_preserves_colliding_cross_module_def_ids_and_rewrites_nested_keys() {
         .collect();
     assert_eq!(locals.len(), 3);
     assert!(locals.contains(&(new_unit, DefId(107))));
-    assert!(locals.contains(&(mod_a.clone(), DefId(207))));
-    assert!(locals.contains(&(mod_b, DefId(307))));
+    assert!(locals.contains(&(mod_a.clone(), DefId(107))));
+    assert!(locals.contains(&(mod_b, DefId(107))));
 
     assert!(r_row.edges.keys().any(|e| {
         e.kind == DependencyEdgeKind::ClosureConstruct
@@ -386,7 +381,7 @@ fn remap_preserves_colliding_cross_module_def_ids_and_rewrites_nested_keys() {
         r_row
             .type_demands
             .iter()
-            .any(|d| { d.target.module == mod_a && d.target.local_def == Some(DefId(207)) })
+            .any(|d| { d.target.module == mod_a && d.target.local_def == Some(DefId(107)) })
     );
 
     let r_nested = remapped.get(&new_nested).expect("remapped nested row");
@@ -394,12 +389,6 @@ fn remap_preserves_colliding_cross_module_def_ids_and_rewrites_nested_keys() {
     assert_eq!(meta.parent, new_fn);
     assert_eq!(meta.captured_bindings, vec![DefId(107)]);
 
-    assert!(
-        remapped
-            .imports
-            .iter()
-            .any(|i| i.local_def == Some(DefId(207)) || i.local_def == Some(DefId(107)))
-    );
     assert!(
         remapped
             .imports
@@ -418,6 +407,78 @@ fn remap_preserves_colliding_cross_module_def_ids_and_rewrites_nested_keys() {
             .iter()
             .any(|h| h.declaring_def == Some(DefId(107)))
     );
+}
+
+#[test]
+fn remap_preserves_unused_imports_for_selective_and_namespace_bindings() {
+    let mod_a = DependencyModuleKey::Package {
+        product: "app".to_owned(),
+        module_path: vec!["a".to_owned()],
+    };
+    let mut table = DependencyFactTable::new(DependencyModuleKey::LocalUnit);
+    table.imports.insert(ImportDeclarationFact {
+        source_module: mod_a.clone(),
+        specifier: "./a".to_owned(),
+        binding_kind: ImportBindingKind::Selective,
+        local_def: Some(DefId(10)),
+        exported_name: "used_fn".to_owned(),
+        local_alias: Some("u".to_owned()),
+        portable_key: Some("package::app::a::used_fn".to_owned()),
+        target_native: None,
+    });
+    table.imports.insert(ImportDeclarationFact {
+        source_module: mod_a.clone(),
+        specifier: "./a".to_owned(),
+        binding_kind: ImportBindingKind::Selective,
+        local_def: Some(DefId(11)),
+        exported_name: "unused_fn".to_owned(),
+        local_alias: None,
+        portable_key: Some("package::app::a::unused_fn".to_owned()),
+        target_native: None,
+    });
+    table.imports.insert(ImportDeclarationFact {
+        source_module: mod_a.clone(),
+        specifier: "./a".to_owned(),
+        binding_kind: ImportBindingKind::Namespace,
+        local_def: Some(DefId(12)),
+        exported_name: "ns".to_owned(),
+        local_alias: None,
+        portable_key: None,
+        target_native: None,
+    });
+    let row = table.entry_row(DependencyOwner::Function(DefId(1)));
+    row.record_namespace_binding_use(DefId(12));
+    row.insert_edge(
+        DependencyEdge {
+            target: DependencyTarget {
+                module: mod_a,
+                local_def: Some(DefId(10)),
+                portable_key: Some("package::app::a::used_fn".to_owned()),
+                decl_kind: None,
+                member_name: Some("used_fn".to_owned()),
+                namespace_binding: None,
+            },
+            kind: DependencyEdgeKind::ImportedMemberUse,
+            phase: DependencyPhase::Runtime,
+        },
+        false,
+    );
+    let unused_before: Vec<_> = table
+        .unused_imports()
+        .into_iter()
+        .map(|d| d.exported_name.clone())
+        .collect();
+    assert_eq!(unused_before, vec!["unused_fn".to_owned()]);
+
+    let remapped = remap_dependency_facts(&table, DependencyModuleKey::LocalUnit, |id| {
+        DefId(id.0 + 500)
+    });
+    let unused_after: Vec<_> = remapped
+        .unused_imports()
+        .into_iter()
+        .map(|d| d.exported_name.clone())
+        .collect();
+    assert_eq!(unused_after, unused_before);
 }
 
 #[test]
@@ -465,7 +526,7 @@ fn remap_marks_owner_and_target_collisions_incomplete() {
             true,
         );
 
-    let collided = remap_dependency_facts(&table, unit, |_m, id| match id.0 {
+    let collided = remap_dependency_facts(&table, unit.clone(), |id| match id.0 {
         1 | 2 => DefId(99),
         10 | 11 => DefId(500),
         other => DefId(other),
@@ -486,4 +547,34 @@ fn remap_marks_owner_and_target_collisions_incomplete() {
         EvidenceStatus::Complete => panic!("collided remap must never remain Complete"),
     }
     assert_eq!(merged.edges.len(), 2);
+
+    // Colliding used_namespace_bindings and captured_bindings must also mark incomplete.
+    let mut ns_table = DependencyFactTable::new(unit.clone());
+    let ns_owner = DependencyOwner::NestedCallable {
+        parent: Box::new(DependencyOwner::Function(DefId(5))),
+        ordinal: 0,
+    };
+    let ns_row = ns_table.entry_row(ns_owner.clone());
+    ns_row.record_namespace_binding_use(DefId(20));
+    ns_row.record_namespace_binding_use(DefId(21));
+    ns_row.nested_callable = Some(NestedCallableMetadata {
+        parent: DependencyOwner::Function(DefId(5)),
+        ordinal: 0,
+        captured_bindings: vec![DefId(30), DefId(31)],
+        escapes_immediate_call: false,
+    });
+    let ns_collided = remap_dependency_facts(&ns_table, unit, |id| match id.0 {
+        20 | 21 => DefId(200),
+        30 | 31 => DefId(300),
+        other => DefId(other),
+    });
+    let remapped_ns = ns_collided.get(&ns_owner).expect("remapped nested row");
+    match &remapped_ns.status {
+        EvidenceStatus::Incomplete(reasons) => {
+            assert!(reasons.contains(&IncompleteEvidenceReason::SkippedForm(
+                REMAP_TARGET_COLLISION_REASON.to_owned()
+            )));
+        }
+        EvidenceStatus::Complete => panic!("colliding namespace/capture remap must fail closed"),
+    }
 }

@@ -382,6 +382,7 @@ pub fn compute_module_revision(
     for (def_id, item) in items {
         hasher.update(&def_id.0.to_be_bytes());
         hash_len_prefixed(&mut hasher, item.exported_name.as_bytes());
+        hasher.update(&[u8::from(item.is_failable), u8::from(item.is_async)]);
         let Ok(hex) = postcard::serialize_with_flavor(
             &(&item.identity, &item.kind),
             Sha256Flavor::new(MODULE_REV_DOMAIN),
@@ -417,15 +418,25 @@ pub fn compute_module_revision(
                 .map(|r| {
                     (
                         r.expr.0,
-                        strings.get(r.text.0 as usize).map_or("", String::as_str),
+                        r.text.0,
+                        strings.get(r.text.0 as usize).map(String::as_str),
                     )
                 })
                 .collect();
             routes.sort_unstable();
             hasher.update(&(routes.len() as u64).to_be_bytes());
-            for (expr_id, text) in routes {
+            for (expr_id, sym_id, text) in routes {
                 hasher.update(&expr_id.to_be_bytes());
-                hash_len_prefixed(&mut hasher, text.as_bytes());
+                hasher.update(&sym_id.to_be_bytes());
+                match text {
+                    Some(s) => {
+                        hasher.update(&[1]);
+                        hash_len_prefixed(&mut hasher, s.as_bytes());
+                    }
+                    None => {
+                        hasher.update(&[0]);
+                    }
+                }
             }
         }
         None => {

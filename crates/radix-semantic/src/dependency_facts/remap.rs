@@ -24,20 +24,23 @@ pub const REMAP_OWNER_COLLISION_REASON: &str = "def_id_remap_owner_collision";
 /// Explicit reason attached when two distinct targets collapse during `DefId` remapping.
 pub const REMAP_TARGET_COLLISION_REASON: &str = "def_id_remap_target_collision";
 
-/// Remap local and per-module [`DefId`]s and unit identity in `table`.
+/// Remap consumer-unit-local [`DefId`]s and unit identity in `table`.
 ///
-/// `map_def(module, def_id)` receives the owning module key of each definition
-/// so colliding numeric IDs in distinct modules can be mapped independently.
-/// Any collision between two distinct old owners or targets is merged
-/// conservatively and marked incomplete so it can never authorize omission.
+/// Every [`DefId`] stored inside a unit's [`DependencyFactTable`] (including
+/// [`DependencyTarget::local_def`], [`DependencyTarget::namespace_binding`],
+/// [`ImportDeclarationFact::local_def`], and owner keys) lives in that unit's
+/// local `DefId` namespace. Cross-module targets remain distinct via their
+/// owning [`DependencyModuleKey`] and `portable_key`, so colliding numeric IDs
+/// in distinct modules never merge. Any collision between two distinct old
+/// owners or targets under `map_local_def` merges conservatively and marks the
+/// row incomplete so it can never authorize omission.
 #[must_use]
 pub fn remap_dependency_facts(
     table: &DependencyFactTable,
     new_unit_module: DependencyModuleKey,
-    map_def: impl Fn(&DependencyModuleKey, DefId) -> DefId,
+    map_local_def: impl Fn(DefId) -> DefId,
 ) -> DependencyFactTable {
     let old_unit = &table.unit_module;
-    let map_unit_def = |id: DefId| map_def(old_unit, id);
     let map_module = |module: &DependencyModuleKey| {
         if module == old_unit {
             new_unit_module.clone()
@@ -47,13 +50,10 @@ pub fn remap_dependency_facts(
     };
 
     let mut remapped = DependencyFactTable::new(new_unit_module.clone());
-    let mut owner_sources: BTreeMap<DependencyOwner, usize> = BTreeMap::new();
 
     for (owner, row) in &table.rows {
-        let new_owner = remap_owner(owner, &map_unit_def);
-        let new_row = remap_row(row, old_unit, &new_unit_module, &map_def);
-        let count = owner_sources.entry(new_owner.clone()).or_insert(0);
-        *count += 1;
+        let new_owner = remap_owner(owner, &map_local_def);
+        let new_row = remap_row(row, old_unit, &new_unit_module, &map_local_def);
         if let Some(existing) = remapped.rows.get_mut(&new_owner) {
             merge_rows_conservatively(existing, new_row);
             existing.mark_incomplete(IncompleteEvidenceReason::SkippedForm(
@@ -70,7 +70,7 @@ pub fn remap_dependency_facts(
             source_module: new_source,
             specifier: decl.specifier.clone(),
             binding_kind: decl.binding_kind,
-            local_def: decl.local_def.map(map_unit_def),
+            local_def: decl.local_def.map(&map_local_def),
             exported_name: decl.exported_name.clone(),
             local_alias: decl.local_alias.clone(),
             portable_key: decl.portable_key.clone(),
@@ -80,8 +80,8 @@ pub fn remap_dependency_facts(
 
     for handler in &table.local_handlers {
         remapped.local_handlers.insert(LocalHandlerDeclaration {
-            owner: remap_owner(&handler.owner, &map_unit_def),
-            def_id: map_unit_def(handler.def_id),
+            owner: remap_owner(&handler.owner, &map_local_def),
+            def_id: map_local_def(handler.def_id),
             route: handler.route.clone(),
             registration: handler.registration,
             head_form: handler.head_form,
@@ -96,7 +96,7 @@ pub fn remap_dependency_facts(
         remapped.host_contracts.insert(HostContractFact {
             route: contract.route.clone(),
             origin: contract.origin,
-            declaring_def: contract.declaring_def.map(map_unit_def),
+            declaring_def: contract.declaring_def.map(&map_local_def),
             overridden_locally: contract.overridden_locally,
             is_async: contract.is_async,
             is_generator: contract.is_generator,
@@ -128,22 +128,23 @@ fn remap_target(
     target: &DependencyTarget,
     old_unit: &DependencyModuleKey,
     new_unit: &DependencyModuleKey,
-    map_def: &impl Fn(&DependencyModuleKey, DefId) -> DefId,
+    map_local_def: &impl Fn(DefId) -> DefId,
 ) -> DependencyTarget {
     let new_module = if &target.module == old_unit {
         new_unit.clone()
     } else {
         target.module.clone()
     };
-    let local_def = target.local_def.map(|id| map_def(&target.module, id));
-    let namespace_binding = target.namespace_binding.map(|id| map_def(old_unit, id));
+    // `local_def` and `namespace_binding` are always consumer-unit-local DefIds,
+    // matching `ImportDeclarationFact::local_def`.
+    let local_def = target.local_def.map(map_local_def);
+    let namespace_binding = target.namespace_binding.map(map_local_def);
     let portable_key =
         if target.decl_kind.as_deref() == Some("nested_callable") && &target.module == old_unit {
-            let map_unit_def = |id: DefId| map_def(old_unit, id);
             target
                 .portable_key
                 .as_deref()
-                .map(|key| remap_nested_owner_key(key, &map_unit_def))
+                .map(|key| remap_nested_owner_key(key, map_local_def))
         } else {
             target.portable_key.clone()
         };
@@ -212,9 +213,9 @@ fn remap_row(
     row: &OwnerDependencyRow,
     old_unit: &DependencyModuleKey,
     new_unit: &DependencyModuleKey,
-    map_def: &impl Fn(&DependencyModuleKey, DefId) -> DefId,
+    map_local_def: &impl Fn(DefId) -> DefId,
 ) -> OwnerDependencyRow {
-    let map_unit_def = |id: DefId| map_def(old_unit, id);
+    let mut captured_collided = false;
     let mut out = OwnerDependencyRow {
         status: row.status.clone(),
         edges: BTreeMap::new(),
@@ -224,15 +225,19 @@ fn remap_row(
         open_callables: BTreeSet::new(),
         intrinsic_calls: row.intrinsic_calls.clone(),
         nested_callable: row.nested_callable.as_ref().map(|meta| {
+            let orig_len = meta.captured_bindings.len();
             let mut captured: Vec<DefId> = meta
                 .captured_bindings
                 .iter()
-                .map(|id| map_unit_def(*id))
+                .map(|id| map_local_def(*id))
                 .collect();
             captured.sort_by_key(|d| d.0);
             captured.dedup();
+            if captured.len() < orig_len {
+                captured_collided = true;
+            }
             NestedCallableMetadata {
-                parent: remap_owner(&meta.parent, &map_unit_def),
+                parent: remap_owner(&meta.parent, map_local_def),
                 ordinal: meta.ordinal,
                 captured_bindings: captured,
                 escapes_immediate_call: meta.escapes_immediate_call,
@@ -240,10 +245,15 @@ fn remap_row(
         }),
         callable_values: BTreeMap::new(),
     };
+    if captured_collided {
+        out.mark_incomplete(IncompleteEvidenceReason::SkippedForm(
+            REMAP_TARGET_COLLISION_REASON.to_owned(),
+        ));
+    }
 
     for (edge, prov) in &row.edges {
         let new_edge = DependencyEdge {
-            target: remap_target(&edge.target, old_unit, new_unit, map_def),
+            target: remap_target(&edge.target, old_unit, new_unit, map_local_def),
             kind: edge.kind,
             phase: edge.phase,
         };
@@ -259,7 +269,12 @@ fn remap_row(
 
     for ns_raw in &row.used_namespace_bindings {
         out.used_namespace_bindings
-            .insert(map_unit_def(DefId(*ns_raw)).0);
+            .insert(map_local_def(DefId(*ns_raw)).0);
+    }
+    if out.used_namespace_bindings.len() < row.used_namespace_bindings.len() {
+        out.mark_incomplete(IncompleteEvidenceReason::SkippedForm(
+            REMAP_TARGET_COLLISION_REASON.to_owned(),
+        ));
     }
 
     for (route, prov) in &row.routes {
@@ -276,7 +291,7 @@ fn remap_row(
 
     for fact in &row.type_demands {
         out.type_demands.insert(TypeDependencyFact {
-            target: remap_target(&fact.target, old_unit, new_unit, map_def),
+            target: remap_target(&fact.target, old_unit, new_unit, map_local_def),
             role: fact.role,
             phase: fact.phase,
         });
@@ -293,7 +308,7 @@ fn remap_row(
                 interface_def,
                 method_name,
             } => OpenCallableKind::InterfaceDispatch {
-                interface_def: map_unit_def(*interface_def),
+                interface_def: map_local_def(*interface_def),
                 method_name: method_name.clone(),
             },
             OpenCallableKind::AggregateReceiverDispatch { shape, method_name } => {
@@ -316,21 +331,21 @@ fn remap_row(
             }
             OpenCallableKind::DynamicFunctionValue { binding } => {
                 OpenCallableKind::DynamicFunctionValue {
-                    binding: binding.map(map_unit_def),
+                    binding: binding.map(map_local_def),
                 }
             }
             OpenCallableKind::UnresolvedSinkMethod {
                 sink_type,
                 method_name,
             } => OpenCallableKind::UnresolvedSinkMethod {
-                sink_type: sink_type.map(map_unit_def),
+                sink_type: sink_type.map(map_local_def),
                 method_name: method_name.clone(),
             },
         };
         let candidates = open
             .candidates
             .iter()
-            .map(|c| remap_target(c, old_unit, new_unit, map_def))
+            .map(|c| remap_target(c, old_unit, new_unit, map_local_def))
             .collect();
         out.open_callables.insert(OpenCallableSet {
             kind,
@@ -339,9 +354,14 @@ fn remap_row(
             inside_handled_region: open.inside_handled_region,
         });
     }
+    if out.open_callables.len() < row.open_callables.len() {
+        out.mark_incomplete(IncompleteEvidenceReason::SkippedForm(
+            REMAP_TARGET_COLLISION_REASON.to_owned(),
+        ));
+    }
 
     for (target, prov) in &row.callable_values {
-        let new_target = remap_target(target, old_unit, new_unit, map_def);
+        let new_target = remap_target(target, old_unit, new_unit, map_local_def);
         if let Some(existing) = out.callable_values.get_mut(&new_target) {
             merge_provenance(existing, *prov);
             out.mark_incomplete(IncompleteEvidenceReason::SkippedForm(
