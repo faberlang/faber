@@ -292,10 +292,11 @@ pub use dependency_facts::{
     DependencyAnalysisInput, DependencyEdge, DependencyEdgeKind, DependencyEdgeProvenance,
     DependencyFactTable, DependencyModuleKey, DependencyOwner, DependencyPhase, DependencyTarget,
     EvidenceStatus, HostContractFact, HostContractOrigin, ImportBindingKind, ImportDeclarationFact,
-    IncompleteEvidenceReason, LocalHandlerDeclaration, LocalHandlerRegistration,
-    OwnerDependencyRow, RouteEvidence, RouteEvidenceKind, RouteIdentity, RouteOperandEvidence,
-    RouteOperandRole, RouteOperandValue, StaticHandlerOp, TypeDemandRole, TypeDependencyFact,
-    analyze_dependency_facts, analyze_dependency_facts_with_presentation,
+    IncompleteEvidenceReason, IntrinsicCallFact, LocalHandlerDeclaration, LocalHandlerRegistration,
+    NestedCallableMetadata, OpenCallableKind, OpenCallableSet, OwnerDependencyRow, RouteEvidence,
+    RouteEvidenceKind, RouteIdentity, RouteOperandEvidence, RouteOperandRole, RouteOperandValue,
+    StaticHandlerOp, TypeDemandRole, TypeDependencyFact, analyze_dependency_facts,
+    analyze_dependency_facts_with_presentation,
 };
 /// Diagnostic taxonomy owned by [`error`]; warnings share the error carrier.
 pub use error::{SemanticError, SemanticErrorKind, WarningKind};

@@ -6,6 +6,7 @@
 //! add rows, edges, or incompleteness reasons without changing table keys.
 
 use super::routes::RouteEvidence;
+use super::table::{IntrinsicCallFact, NestedCallableMetadata, OpenCallableSet};
 use super::type_refs::{TypeDemandRole, TypeDependencyFact};
 use crate::analyzed_application::PackageImportIdentities;
 use crate::file_interface::InterfaceLibraryIdentity;
@@ -246,6 +247,12 @@ pub enum DependencyEdgeKind {
     TypeLayout,
     /// Runtime type check, tag test, or dynamic type metadata demand.
     TypeMetadata,
+    /// Implicit `sink` method call lowered from `SinkInto`.
+    ImplicitSinkCall,
+    /// Construction of a nested closure value (environment creation without invocation).
+    ClosureConstruct,
+    /// Invocation of a known nested closure owner.
+    ClosureInvoke,
 }
 
 /// Target identity carried by one dependency edge.
@@ -392,6 +399,15 @@ pub struct OwnerDependencyRow {
     pub routes: BTreeMap<RouteEvidence, DependencyEdgeProvenance>,
     /// Deduplicated type-dependency facts preserving role granularity.
     pub type_demands: BTreeSet<TypeDependencyFact>,
+    /// Open or partially resolved call sites owned by this body.
+    pub open_callables: BTreeSet<OpenCallableSet>,
+    /// Resolved built-in receiver intrinsics (separate from user method edges).
+    pub intrinsic_calls: BTreeSet<IntrinsicCallFact>,
+    /// Metadata present when this row belongs to a `DependencyOwner::NestedCallable`.
+    pub nested_callable: Option<NestedCallableMetadata>,
+    /// Declared functions/methods referenced as values (address-taken / callback),
+    /// kept distinct from `DirectCall` and preserving F01 `ValueRef` edge counts.
+    pub callable_values: BTreeMap<DependencyTarget, DependencyEdgeProvenance>,
 }
 
 impl OwnerDependencyRow {
@@ -404,7 +420,19 @@ impl OwnerDependencyRow {
             used_namespace_bindings: BTreeSet::new(),
             routes: BTreeMap::new(),
             type_demands: BTreeSet::new(),
+            open_callables: BTreeSet::new(),
+            intrinsic_calls: BTreeSet::new(),
+            nested_callable: None,
+            callable_values: BTreeMap::new(),
         }
+    }
+
+    /// Record an address-taken / callback callable value reference.
+    pub fn record_callable_value(&mut self, target: DependencyTarget, in_handled_region: bool) {
+        self.callable_values
+            .entry(target)
+            .or_default()
+            .record(in_handled_region);
     }
 
     /// Record one edge observation, deduplicating by `(target, kind, phase)`.
@@ -459,7 +487,8 @@ impl OwnerDependencyRow {
         matches!(self.status, EvidenceStatus::Complete)
     }
 
-    /// Whether this row is verified empty (`Complete` with zero edges, binding uses, routes, or type demands).
+    /// Whether this row is verified empty (`Complete` with zero edges, binding uses,
+    /// routes, type demands, open calls, or address-taken callable values).
     #[must_use]
     pub fn is_verified_empty(&self) -> bool {
         self.is_complete()
@@ -467,6 +496,8 @@ impl OwnerDependencyRow {
             && self.used_namespace_bindings.is_empty()
             && self.routes.is_empty()
             && self.type_demands.is_empty()
+            && self.open_callables.is_empty()
+            && self.callable_values.is_empty()
     }
 
     /// Iterate recorded route evidence in deterministic sorted order.

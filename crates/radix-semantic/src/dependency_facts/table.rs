@@ -6,12 +6,128 @@
 use super::routes::{HostContractFact, LocalHandlerDeclaration, RouteEvidence};
 use super::types::{
     DependencyEdgeKind, DependencyEdgeProvenance, DependencyModuleKey, DependencyOwner,
-    OwnerDependencyRow,
+    DependencyTarget, OwnerDependencyRow,
 };
 use radix_hir::DefId;
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
+
+/// Structured classification of an open or partially resolved callable target.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum OpenCallableKind {
+    /// Method dispatch through an interface receiver (`Type::Interface`).
+    InterfaceDispatch {
+        /// Definition ID of the interface type.
+        interface_def: DefId,
+        /// Requested method name.
+        method_name: String,
+    },
+    /// Method dispatch through a union or intersection receiver type.
+    AggregateReceiverDispatch {
+        /// Receiver shape label (`"union"` or `"intersection"`).
+        shape: String,
+        /// Requested method name.
+        method_name: String,
+    },
+    /// Method dispatch through an unsubstituted generic type parameter.
+    TypeParamDispatch {
+        /// Generic parameter spelling.
+        param_name: String,
+        /// Requested method name.
+        method_name: String,
+    },
+    /// Method dispatch whose receiver type was missing, inferred, or unmatched.
+    UnresolvedReceiverMethod {
+        /// Requested method name.
+        method_name: String,
+    },
+    /// Call through a local binding, parameter, or dynamic expression.
+    DynamicFunctionValue {
+        /// Local binding ID when the callee is a direct `Path(def_id)`.
+        binding: Option<DefId>,
+    },
+    /// Implicit `SinkInto` whose sink receiver type or method could not be resolved.
+    UnresolvedSinkMethod {
+        /// Sink nominal `DefId`, when known.
+        sink_type: Option<DefId>,
+        /// Expected sinking method name (`radix_contract::SINKING_METHOD`).
+        method_name: String,
+    },
+}
+
+impl OpenCallableKind {
+    fn sort_key(&self) -> (u8, Option<u32>, &str, &str) {
+        match self {
+            Self::InterfaceDispatch {
+                interface_def,
+                method_name,
+            } => (0, Some(interface_def.0), method_name, ""),
+            Self::AggregateReceiverDispatch { shape, method_name } => (1, None, shape, method_name),
+            Self::TypeParamDispatch {
+                param_name,
+                method_name,
+            } => (2, None, param_name, method_name),
+            Self::UnresolvedReceiverMethod { method_name } => (3, None, method_name, ""),
+            Self::DynamicFunctionValue { binding } => (4, binding.map(|d| d.0), "", ""),
+            Self::UnresolvedSinkMethod {
+                sink_type,
+                method_name,
+            } => (5, sink_type.map(|d| d.0), method_name, ""),
+        }
+    }
+}
+
+impl Ord for OpenCallableKind {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.sort_key().cmp(&other.sort_key())
+    }
+}
+
+impl PartialOrd for OpenCallableKind {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+/// Explicit record of a call site whose full target set remains open or uncertain.
+///
+/// Specifies which callable set remains open, why it cannot be closed, and any
+/// finite candidate targets discovered from typed structure.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct OpenCallableSet {
+    /// Kind of open callable dispatch.
+    pub kind: OpenCallableKind,
+    /// Human-readable reason the target set cannot be closed.
+    pub reason: String,
+    /// Finite candidate targets discovered from typed structure, when any.
+    pub candidates: Vec<DependencyTarget>,
+    /// Whether the call site appeared inside a failure-containment region.
+    pub inside_handled_region: bool,
+}
+
+/// Metadata for a nested closure callable owner (`DependencyOwner::NestedCallable`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NestedCallableMetadata {
+    /// Enclosing owner that constructs this nested callable.
+    pub parent: DependencyOwner,
+    /// Zero-based deterministic ordinal within `parent`.
+    pub ordinal: u32,
+    /// Enclosing local, parameter, or loop bindings captured by the closure environment,
+    /// sorted by `DefId`. Excludes module-level items and closure-local binders.
+    pub captured_bindings: Vec<DefId>,
+    /// Whether the closure value escapes immediate invocation.
+    pub escapes_immediate_call: bool,
+}
+
+/// Record of a resolved built-in receiver intrinsic call (not a user method edge).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct IntrinsicCallFact {
+    /// Canonical intrinsic receiver family name.
+    pub family: String,
+    /// Canonical intrinsic method name.
+    pub method_name: String,
+}
 
 /// How an import declaration introduces names into a module.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
