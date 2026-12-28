@@ -70,6 +70,9 @@ mod clif_host;
 #[cfg(all(feature = "mir-clif", feature = "run"))]
 mod clif_jit;
 #[cfg(feature = "mir-clif")]
+#[doc(hidden)]
+pub use clif_host::clif_runtime_symbols;
+#[cfg(feature = "mir-clif")]
 /// CLIF runtime registration for build-time `praefixum` evaluation, owned by `clif_host`.
 pub use clif_host::register_clif_runtime;
 #[cfg(all(feature = "mir-clif", feature = "run"))]
