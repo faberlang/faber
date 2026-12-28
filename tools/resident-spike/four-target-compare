@@ -1,0 +1,35 @@
+#!/bin/bash
+# Compare each independent target only with its matching unified row.
+set -euo pipefail
+if [[ $# != 5 ]]; then
+  echo 'usage: four-target-compare ISA CLIF C GO UNIFIED (JSONL files)' >&2
+  exit 2
+fi
+jq -n --slurpfile isa "$1" --slurpfile clif "$2" --slurpfile c "$3" --slurpfile go "$4" --slurpfile unified "$5" '
+  def rows: map(select(.type != "summary"));
+  def valid($targets):
+    all(.[]; (.case | type == "string" and length > 0) and
+      (.target as $t | $targets | index($t) != null) and
+      (.status as $s | ["pass","fail","refused","not-applicable"] | index($s) != null) and
+      (if .status == "refused" then (.refusal | type == "string" and length > 0) else true end)) and
+    (group_by([.case,.target]) | all(.[]; length == 1));
+  def verdict: {case,target,status,refusal:(.refusal // null)};
+  [$isa,$clif,$c,$go] as $inputs |
+  ["isa","clif-jit","c","go"] as $targets |
+  ($inputs | map(rows) | add) as $independent |
+  ($unified | rows) as $unified_rows |
+  if ([$inputs[], $unified | .. | objects | to_entries[] |
+       select((.key == "worker_loss" or .key == "worker_losses" or .key == "lost_workers") and
+              (.value | type == "number") and .value > 0)] | length > 0) then error("reported worker loss")
+  elif ([$inputs[] | map(select(.type == "summary")) | length] != [1,1,1,1]) or
+     ([$unified[] | select(.type == "summary")] | length != 1) then error("missing or duplicate summary")
+  elif ([$inputs[] | map(select(.type == "summary"))[0].cases] != [$inputs[] | rows | length]) or
+       ([$unified[] | select(.type == "summary")][0].target_runs != ($unified_rows | length)) or
+       ([$unified[] | select(.type == "summary")][0].cases * 4 != ($unified_rows | length)) then error("summary count mismatch or worker loss")
+  elif ([$inputs[] | rows | length] | any(. == 0)) then error("empty independent run")
+  elif ([$inputs | to_entries[] | .key as $i | .value | rows | valid([$targets[$i]])] | all) | not then error("invalid or duplicate independent row")
+  elif ($unified_rows | valid($targets) | not) then error("invalid or duplicate unified row")
+  elif ($independent | map(verdict) | sort_by([.case,.target])) != ($unified_rows | map(verdict) | sort_by([.case,.target])) then error("missing or different verdict")
+  elif ([$inputs[] | rows | map(.case) | sort] | unique | length) != 1 then error("independent case sets differ")
+  else {status:"match",rows:($unified_rows | length),cases:($unified_rows | map(.case) | unique | length)} end
+'

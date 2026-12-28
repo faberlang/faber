@@ -6,12 +6,27 @@
 //! exactly that phase — it resolves no recipe and needs no toolchain — so completing it for a
 //! target proves the walk that aborted the suite now reaches every case for that target.
 
-use super::{discover_suite, load_suite};
+use super::{discover_suite, load_suite, order_case_paths};
 use std::path::{Path, PathBuf};
 
 /// The repository root holding `corpus/`: this crate's manifest directory, two levels down.
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+#[test]
+fn benchmark_order_is_opt_in_and_reverses_the_sorted_paths() {
+    let mut paths = [PathBuf::from("c"), PathBuf::from("a"), PathBuf::from("b")];
+    order_case_paths(&mut paths, false);
+    assert_eq!(
+        paths,
+        [PathBuf::from("a"), PathBuf::from("b"), PathBuf::from("c")]
+    );
+    order_case_paths(&mut paths, true);
+    assert_eq!(
+        paths,
+        [PathBuf::from("c"), PathBuf::from("b"), PathBuf::from("a")]
+    );
 }
 
 #[test]

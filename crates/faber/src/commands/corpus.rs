@@ -1493,7 +1493,10 @@ fn collect_suite_specs(root: &Path, suite: SuiteManifest) -> Result<DiscoveredSp
     }
     // Directory order is filesystem order; sorting by path makes both the case
     // list and the JSONL stream deterministic across machines and runs.
-    case_paths.sort();
+    order_case_paths(
+        &mut case_paths,
+        std::env::var_os("FABER_CORPUS_REVERSE").as_deref() == Some(std::ffi::OsStr::new("1")),
+    );
     if case_paths.is_empty() {
         return Err(format!("no cases under {}", cases_root.display()).into());
     }
@@ -1537,6 +1540,14 @@ fn collect_suite_specs(root: &Path, suite: SuiteManifest) -> Result<DiscoveredSp
         specs,
         domains,
     })
+}
+
+// Opt-in ordering for paired corpus measurements; the default remains deterministic ascending.
+fn order_case_paths(paths: &mut [PathBuf], reverse: bool) {
+    paths.sort();
+    if reverse {
+        paths.reverse();
+    }
 }
 
 fn discover_suite(root: &Path, target: &str) -> Result<DiscoveredSuite, SuiteError> {
