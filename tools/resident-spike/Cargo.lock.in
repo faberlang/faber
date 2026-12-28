@@ -622,7 +622,7 @@ dependencies = [
 
 [[package]]
 name = "faber"
-version = "1.44.0"
+version = "1.45.0"
 dependencies = [
  "cc",
  "clap",
@@ -665,6 +665,13 @@ dependencies = [
  "unicode-ident",
  "zip",
  "zstd",
+]
+
+[[package]]
+name = "faber-channel-wire"
+version = "0.1.0"
+dependencies = [
+ "libc",
 ]
 
 [[package]]
@@ -830,6 +837,7 @@ dependencies = [
 name = "faber-leaf"
 version = "0.1.0"
 dependencies = [
+ "faber-channel-wire",
  "httparse",
  "libc",
  "rusqlite",
@@ -1461,6 +1469,7 @@ dependencies = [
  "radix-intrinsics",
  "radix-lexer",
  "radix-runtime-contract",
+ "radix-sexp",
  "radix-target",
  "radix-types",
 ]
