@@ -3,6 +3,7 @@
 - **Tracking**: `#617` (IR cache Track N, N4; follows Tracks K, L, M, N1–N3, and P)
 - **Tested revision**: `8932c080cf64af5fdd59f79f4d953df104312543` (`feat(ir-cache): wire G3 device demand and G5 combined eligibility gate (#603) (#705)`)
 - **Date**: `2026-12-20`
+- **Status**: **Superseded** by [IR Cache v2 Release Gate S2 §6](ir-cache-v2-release-gate-s2.md#6-reconciliation-of-n4-7-ir-cache-default-on-gate-n4md200-215). The current maintenance interface is `faber cache status|doctor|gc|clean`, implemented in `crates/faber/src/commands/cache.rs`; the audit below preserves the tested revision.
 - **Binary profile**: **Debug** (`target/debug/faber`, `faber 1.40.0`, default features `["run", "prebuilt-clif-runtime", "hir-faber", "hir-fhir"]`, SHA-256 `4b1578c73af37cd000b9647b66dee1b4ca710dad1ba43b50a7315be883ee5827`)
 - **Matched Wasm emitter plugin**: In-tree `emitters/wasm` built outside the repo with the matched debug `faber` binary (SHA-256 `db41c73581e0d00d767e52e8c8656e0a516e8df54ea35cbe74f7654c2c068622`; protocol `1`, HIR schema `169`, `package_omit_local_providers: true`, `package_compact_hir: true`, `package_bfab_versions: [1]`, `package_module_digests: true`)
 - **Host / Runtimes**: `Darwin`, `arm64`, Python `3.13.18`, Node `v24.22.1`
@@ -148,7 +149,9 @@ Ran 20 consecutive distinct edits to `leaf.fab` on `m8-x2-b16` with caching enab
 
 Linear growth on `m8-x2-b16` is ~`634 KB/edit` (~`608 KB` HIR blobs, `13.2 KB` generation manifest, `12.5 KB` `.fwlf` fragment, `1.05 KB` L1 output index/blob), well under the `256 MiB` default budget. Bounded opportunistic GC eviction under tight `StorageBudget` is verified by `ir_cache_maintenance_test::opportunistic_gc_keeps_store_bounded_and_fails_open_on_readonly_root` (passed in §6).
 
-### `faber clean --ir-cache` Audit *(Operational Gap Found)*
+### `faber clean --ir-cache` Audit *(Historical Operational Gap)*
+
+This command was retired in #733/#859 and replaced by `faber cache clean`; the results below describe the retired command, not its replacement. See the successor report for reconciliation.
 
 After populating `check/` and `test/` subtrees on the same package and restoring `leaf.fab`, ran `faber clean --ir-cache <pkg>`:
 
@@ -166,7 +169,7 @@ After populating `check/` and `test/` subtrees on the same package and restoring
 | **`test/`** | **`2,070,497`** | **`2,070,497`** | **LEFT BEHIND** |
 | **Total** | **`16,850,593`** | **`4,391,736`** | **`26.1%` retained** |
 
-In addition, two automatic GC gaps were observed in code inspection:
+At the tested revision, the following gaps were observed in code inspection. The retired `crates/faber/src/commands/clean.rs` has been replaced by `crates/faber/src/commands/cache.rs` (`clean_ir_cache_at`); `publish_emitted_output` no longer calls `collect_garbage`, and v2 GC lives in `V2Store` (`crates/radix-program/src/ir_cache/store_v2.rs`). See the successor report for current status:
 1. `crates/faber/src/commands/clean.rs` (`clean_ir_cache_at`) hooks only `outputs/` and does not sweep `wasm-fragments/`, `check/`, or `test/`.
 2. `crates/faber/src/commands/ir_cache_output.rs` (`publish_emitted_output`) calls `collect_garbage` only on the IR store (`blobs/`/`generations/`) when `ir_bytes + out_bytes + incoming_bytes > budget.max_bytes`; it does not evict stale `outputs/` blobs or `wasm-fragments/` files.
 3. `StorageBudget::default()` (`256 MiB`) has no CLI flag or environment variable override for CI or constrained disks.
@@ -204,14 +207,14 @@ Result: **`56 passed; 8 failed; 0 ignored`** (`23.88s`, **0 false hits**). Every
 
 **Verdict: `CONDITIONAL GO`.** Correctness and fail-closed safety are verified (`0` false hits across G5, N4 multi-command matrix, signed inputs, concurrency, sustained edits, and fault injection). The following checklist records the recommendation at the tested revision; default-on has since landed:
 
-- [ ] **Extend `faber clean --ir-cache` to clean all store subtrees** (`wasm-fragments/`, `check/`, `test/`) under lock while respecting active pins and symlinks.
+- [ ] **Ensure `faber cache clean` cleans all store subtrees** (`wasm-fragments/`, `check/`, `test/`) under lock while respecting active pins and symlinks.
 - [ ] **Bound `outputs/` and `wasm-fragments/` under automatic GC** so sustained builds of large packages cannot exhaust disk or starve output caching at the `256 MiB` ceiling.
 - [ ] **Expose configurable `StorageBudget`** (env var and/or CLI flag) for CI runners and monorepo hosts.
 - [ ] **Reconcile the 8 failing `faber --test integration` tests on `main`**:
   - Update the 2 pre-L1 assertions in `ir_cache_exact_hit_test` (and keep a separate `no_outputs` tamper test).
   - Restore `frontend-skip` library facts on the `package_module_digests` path (4 tests) or confirm intended fallback.
   - Investigate why `faber test` skipped publication in the 2 `ir_cache_run_and_test` cases (warnings + local library).
-- [ ] **Re-run the N4 gate on a matched release binary** (and note `emit --target lir` with `--features lir`) and confirm `0` false hits, `0` leftover bytes after `faber clean --ir-cache`, and green integration tests.
+- [ ] **Re-run the N4 gate on a matched release binary** (and note `emit --target lir` with `--features lir`) and confirm `0` false hits, `0` leftover bytes after `faber cache clean`, and green integration tests.
 - [x] **Default-on landed**; `--no-ir-cache` remains the opt-out.
 - [ ] **Keep Track O (BFAB v1) excluded** from default-on until `#645` and H6 re-entry pass.
 
