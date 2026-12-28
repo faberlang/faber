@@ -3385,3 +3385,140 @@ fn ad_saved_intermediates_canonical_replay_and_invalid_sibling() {
     assert_eq!(compact_mir, live_mir, "compact MIR lowering verdict mismatch");
     assert_eq!(bfab_mir, live_mir, "bfab MIR lowering verdict mismatch");
 }
+
+#[test]
+fn recursive_sgd_canonical_replay_and_invalid_sibling() {
+    use crate::codegen::{Target, generate_from_analyzed};
+    use crate::driver::{Config, Session, qualify_for_target};
+    use crate::hir::serialize::from_analyzed;
+    use radix_hir::visit::{HirVisitorMut, walk_expr_mut};
+    use radix_hir::{HirExpression, HirExpressionKind, HirPattern};
+
+    let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let fixture_path = repo_root.join("corpus/behavior/map-fields/recursive-sgd/main.fab");
+    let source = std::fs::read_to_string(&fixture_path).expect("read recursive-sgd fixture");
+    let en = crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+        .expect("load English locale pack");
+    let session = Session::new(
+        Config::default()
+            .with_dev_locale_root()
+            .with_resolved_locale_pack(en.clone())
+            .with_target(Target::HirFhir),
+    );
+    let live = crate::program::analyze_prepared_program_path(&session, &fixture_path, &source)
+        .expect("recursive-sgd fixture analyzes");
+
+    let mut artifact = from_analyzed(&live, "recursive-sgd", "corpus/behavior/map-fields/recursive-sgd/main.fab");
+    artifact.analysis_stamp = 0;
+
+    radix_hir_fhir::validate_hir_artifact(&artifact).expect("recursive-sgd artifact validates");
+
+    // Invalid sibling record: dropping resolved member evidence inside a checked
+    // MapFields step must still fail closed.
+    struct ClearStepFamilyResolved(bool);
+    impl HirVisitorMut for ClearStepFamilyResolved {
+        fn visit_pattern_mut(&mut self, pattern: &mut HirPattern) {
+            if !self.0
+                && let HirPattern::Family { resolved, .. } = pattern
+                && resolved.is_some()
+            {
+                *resolved = None;
+                self.0 = true;
+            }
+            radix_hir::visit::walk_pattern_mut(self, pattern);
+        }
+
+        fn visit_expr_mut(&mut self, expr: &mut HirExpression) {
+            if let HirExpressionKind::MapFields { steps, .. } = &mut expr.kind {
+                for step in steps {
+                    self.visit_block_mut(&mut step.body);
+                }
+                return;
+            }
+            walk_expr_mut(self, expr);
+        }
+    }
+
+    let mut bad_step = artifact.clone();
+    let mut cleared = ClearStepFamilyResolved(false);
+    cleared.visit_program_mut(&mut bad_step.hir);
+    assert!(
+        cleared.0,
+        "fixture must contain a resolved family pattern inside a checked MapFields step"
+    );
+    assert!(
+        matches!(
+            radix_hir_fhir::validate_hir_artifact(&bad_step),
+            Err(HirArtifactError::MalformedSnapshot { kind: "family pattern", .. })
+        ),
+        "unresolved family pattern inside a checked MapFields step must fail closed"
+    );
+
+    let compact = radix_hir_fhir::encode_canonical_sexp_compact(&artifact).expect("encode canonical compact sexp");
+    let bfab = radix_hir_fhir::encode_canonical_bfab(&artifact).expect("encode canonical bfab");
+
+    let doc_compact = radix_hir_fhir::decode_canonical_sexp(&compact).expect("decode canonical compact sexp");
+    let doc_bfab = radix_hir_fhir::decode_canonical_bfab(&bfab).expect("decode canonical bfab");
+
+    let from_compact = load_canonical_snapshot(doc_compact).expect("reload compact snapshot");
+    let from_bfab = load_canonical_snapshot(doc_bfab).expect("reload bfab snapshot");
+
+    let qualify_verdict = |unit: &crate::driver::AnalyzedModule, target: Target| {
+        let mut cloned = unit.clone();
+        let cfg = Config::default()
+            .with_dev_locale_root()
+            .with_resolved_locale_pack(en.clone())
+            .with_target(target);
+        qualify_for_target(&mut cloned, &cfg, "main.fab", &source).map_err(|diags| {
+            diags
+                .into_iter()
+                .map(|d| d.code.clone())
+                .collect::<Vec<_>>()
+        })
+    };
+
+    for target in [
+        Target::HirFaber,
+        Target::HirRust,
+        Target::HirC,
+        Target::HirGo,
+        Target::HirTypeScript,
+        Target::HirPython,
+        Target::HirSwift,
+    ] {
+        let live_verdict = qualify_verdict(&live, target);
+        let compact_verdict = qualify_verdict(&from_compact, target);
+        let bfab_verdict = qualify_verdict(&from_bfab, target);
+        assert_eq!(compact_verdict, live_verdict, "compact qualify verdict mismatch for {target:?}");
+        assert_eq!(bfab_verdict, live_verdict, "bfab qualify verdict mismatch for {target:?}");
+    }
+
+    let surface = crate::locale::KeywordSurface::new(&en);
+    for target in [Target::HirFaber, Target::HirRust, Target::HirC, Target::HirGo] {
+        let live_verdict = generate_from_analyzed(target, &live, &surface)
+            .map(|_| ())
+            .map_err(|e| format!("{e:?}"));
+        let compact_verdict = generate_from_analyzed(target, &from_compact, &surface)
+            .map(|_| ())
+            .map_err(|e| format!("{e:?}"));
+        let bfab_verdict = generate_from_analyzed(target, &from_bfab, &surface)
+            .map(|_| ())
+            .map_err(|e| format!("{e:?}"));
+        assert_eq!(compact_verdict, live_verdict, "compact codegen verdict mismatch for {target:?}");
+        assert_eq!(bfab_verdict, live_verdict, "bfab codegen verdict mismatch for {target:?}");
+    }
+
+    let live_mir = crate::mir::lower_analyzed_unit(live.application_view(), crate::mir::MirLoweringOptions::default())
+        .map(|_| ())
+        .map_err(|e| format!("{e:?}"));
+    let compact_mir =
+        crate::mir::lower_analyzed_unit(from_compact.application_view(), crate::mir::MirLoweringOptions::default())
+            .map(|_| ())
+            .map_err(|e| format!("{e:?}"));
+    let bfab_mir =
+        crate::mir::lower_analyzed_unit(from_bfab.application_view(), crate::mir::MirLoweringOptions::default())
+            .map(|_| ())
+            .map_err(|e| format!("{e:?}"));
+    assert_eq!(compact_mir, live_mir, "compact MIR lowering verdict mismatch");
+    assert_eq!(bfab_mir, live_mir, "bfab MIR lowering verdict mismatch");
+}

@@ -1067,7 +1067,7 @@ pub(super) fn validate_expr(
             if let Some(filter) = filter {
                 validate_expr(filter, checks)?;
             }
-            validate_block(authored_body, checks)?;
+            checks.with_unresolved_family_patterns(|| validate_block(authored_body, checks))?;
             for step in steps {
                 checks.check_symbol(step.name)?;
                 validate_block(&step.body, checks)?;
@@ -1121,7 +1121,11 @@ pub(super) fn validate_expr(
                     detail: "space map source must have a space type".to_owned(),
                 });
             }
-            validate_block(authored_body, checks)?;
+            if *space_map {
+                validate_block(authored_body, checks)?;
+            } else {
+                checks.with_unresolved_family_patterns(|| validate_block(authored_body, checks))?;
+            }
             for step in steps {
                 checks.check_symbol(step.name)?;
                 validate_block(&step.body, checks)?;
@@ -1457,17 +1461,18 @@ pub(super) fn validate_pattern(
             resolved,
             binding,
         } => {
-            let Some(ty) = resolved else {
+            if let Some(ty) = resolved {
+                checks.check_type(*ty)?;
+                if !family_pattern_type_matches(checks.types, *ty, *family) {
+                    return Err(HirArtifactError::MalformedSnapshot {
+                        kind: "family pattern",
+                        detail: "resolved type does not belong to the recorded family".to_owned(),
+                    });
+                }
+            } else if !checks.allow_unresolved_family_patterns.get() {
                 return Err(HirArtifactError::MalformedSnapshot {
                     kind: "family pattern",
                     detail: "family pattern has no resolved closed-set member".to_owned(),
-                });
-            };
-            checks.check_type(*ty)?;
-            if !family_pattern_type_matches(checks.types, *ty, *family) {
-                return Err(HirArtifactError::MalformedSnapshot {
-                    kind: "family pattern",
-                    detail: "resolved type does not belong to the recorded family".to_owned(),
                 });
             }
             if let Some((def_id, sym)) = binding {

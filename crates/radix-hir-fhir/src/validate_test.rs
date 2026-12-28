@@ -3733,3 +3733,201 @@ fn validate_rejects_targeted_jump_with_empty_coordinates() {
         crate::error::HirArtifactError::MalformedSnapshot { kind: "hir", .. }
     ));
 }
+
+#[test]
+fn validate_allows_unresolved_family_pattern_only_in_non_executable_authored_body() {
+    use radix_hir::{
+        HirExpression, HirExpressionKind, HirFieldStep, HirMatchArm, HirPattern, HirPatternFamily,
+    };
+
+    let mut artifact = crate::test_support::text_stub_artifact();
+    let mut types = radix_types::TypeTable::new();
+    let record_ty = types.record(Vec::new());
+    let f32_ty = types.sized_numeric(Primitive::Float, NumericWidth::F32);
+    let dim_two = types.intern_index(IndexExpr::Literal(2));
+    let shape = types.intern_index(IndexExpr::Tuple(vec![dim_two]));
+    let tensor_ty = types.tensor_with_shape(f32_ty, shape);
+    let space_def = DefId(USER_DEF_ID_BASE + 10);
+    let space_ty = types.space(space_def);
+    artifact.types = types.snapshot();
+    artifact.hir.items.push(radix_hir::HirItem {
+        annotations: Vec::new(),
+        id: HirId(20),
+        def_id: space_def,
+        kind: HirItemKind::Space(radix_hir::HirSpaceDecl {
+            name: radix_lexer::Symbol(0),
+            type_params: Vec::new(),
+            derived: None,
+            axes: Vec::new(),
+            axis_lookup: Default::default(),
+            constraints: Vec::new(),
+            methods: Vec::new(),
+            method_lookup: Default::default(),
+        }),
+        span: Span::default(),
+    });
+
+    let family_block = |id_base: u32, resolved: Option<radix_types::TypeId>| {
+        HirBlock::simple(
+            vec![HirStatement {
+                id: HirId(id_base),
+                kind: HirStatementKind::Expr(HirExpression {
+                    id: HirId(id_base + 1),
+                    kind: HirExpressionKind::Match {
+                        scrutinees: vec![lit(id_base + 2, 0)],
+                        arms: vec![HirMatchArm {
+                            patterns: vec![HirPattern::Family {
+                                family: HirPatternFamily::Record,
+                                binding: None,
+                                resolved,
+                            }],
+                            body: lit(id_base + 3, 1),
+                            span: Span::default(),
+                        }],
+                        exhaustive: false,
+                    },
+                    ty: None,
+                    span: Span::default(),
+                }),
+                span: Span::default(),
+            }],
+            None,
+            Span::default(),
+        )
+    };
+
+    let map_expr = |space_map: bool,
+                    source_ty: radix_types::TypeId,
+                    authored_resolved: Option<radix_types::TypeId>,
+                    step_resolved: Option<radix_types::TypeId>| {
+        HirExpression {
+            id: HirId(30),
+            kind: HirExpressionKind::MapFields {
+                source: Box::new(HirExpression {
+                    id: HirId(31),
+                    kind: HirExpressionKind::Literal(HirLiteral::Int(0)),
+                    ty: Some(source_ty),
+                    span: Span::default(),
+                }),
+                binder: radix_types::DefId(11),
+                binder_name: radix_lexer::Symbol(0),
+                additional: Vec::new(),
+                name_binding: None,
+                coordinates: Vec::new(),
+                space_map,
+                conversion: None,
+                authored_body: Box::new(family_block(40, authored_resolved)),
+                steps: if space_map {
+                    Vec::new()
+                } else {
+                    vec![HirFieldStep {
+                        name: radix_lexer::Symbol(0),
+                        body: Box::new(family_block(50, step_resolved)),
+                    }]
+                },
+            },
+            ty: Some(source_ty),
+            span: Span::default(),
+        }
+    };
+
+    let set_body = |artifact: &mut crate::HirArtifact, expr: HirExpression| {
+        stub_function(artifact).body = Some(HirBlock::simple(
+            vec![HirStatement {
+                id: HirId(29),
+                kind: HirStatementKind::Expr(expr),
+                span: Span::default(),
+            }],
+            None,
+            Span::default(),
+        ));
+    };
+
+    // Valid: unresolved family pattern in non-space authored body, resolved in step.
+    set_body(
+        &mut artifact,
+        map_expr(false, record_ty, None, Some(record_ty)),
+    );
+    crate::validate_hir_artifact(&artifact)
+        .expect("non-executable MapFields authored body may retain unresolved family pattern");
+
+    // Invalid: unresolved family pattern inside checked MapFields step.
+    set_body(&mut artifact, map_expr(false, record_ty, None, None));
+    assert!(matches!(
+        crate::validate_hir_artifact(&artifact),
+        Err(crate::error::HirArtifactError::MalformedSnapshot {
+            kind: "family pattern",
+            ..
+        })
+    ));
+
+    // Invalid: wrong-family resolved member even in authored body.
+    set_body(
+        &mut artifact,
+        map_expr(false, record_ty, Some(tensor_ty), Some(record_ty)),
+    );
+    assert!(matches!(
+        crate::validate_hir_artifact(&artifact),
+        Err(crate::error::HirArtifactError::MalformedSnapshot {
+            kind: "family pattern",
+            ..
+        })
+    ));
+
+    // Invalid: space_map executes authored_body directly, so unresolved must fail closed.
+    set_body(&mut artifact, map_expr(true, space_ty, None, None));
+    assert!(matches!(
+        crate::validate_hir_artifact(&artifact),
+        Err(crate::error::HirArtifactError::MalformedSnapshot {
+            kind: "family pattern",
+            ..
+        })
+    ));
+
+    // Valid/Invalid pair for ForFields.
+    let for_expr = |authored_resolved, step_resolved| HirExpression {
+        id: HirId(30),
+        kind: HirExpressionKind::ForFields {
+            source: Box::new(HirExpression {
+                id: HirId(31),
+                kind: HirExpressionKind::Literal(HirLiteral::Int(0)),
+                ty: Some(record_ty),
+                span: Span::default(),
+            }),
+            name_binding: radix_types::DefId(11),
+            name_binding_name: radix_lexer::Symbol(0),
+            value_binding: radix_types::DefId(12),
+            value_binding_name: radix_lexer::Symbol(0),
+            guard: None,
+            filter: None,
+            authored_body: Box::new(family_block(40, authored_resolved)),
+            steps: vec![HirFieldStep {
+                name: radix_lexer::Symbol(0),
+                body: Box::new(family_block(50, step_resolved)),
+            }],
+        },
+        ty: None,
+        span: Span::default(),
+    };
+    set_body(&mut artifact, for_expr(None, Some(record_ty)));
+    crate::validate_hir_artifact(&artifact)
+        .expect("non-executable ForFields authored body may retain unresolved family pattern");
+    set_body(&mut artifact, for_expr(None, None));
+    assert!(matches!(
+        crate::validate_hir_artifact(&artifact),
+        Err(crate::error::HirArtifactError::MalformedSnapshot {
+            kind: "family pattern",
+            ..
+        })
+    ));
+
+    // Invalid: ordinary match outside field-walk authored bodies must still fail closed.
+    stub_function(&mut artifact).body = Some(family_block(60, None));
+    assert!(matches!(
+        crate::validate_hir_artifact(&artifact),
+        Err(crate::error::HirArtifactError::MalformedSnapshot {
+            kind: "family pattern",
+            ..
+        })
+    ));
+}
