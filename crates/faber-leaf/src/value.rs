@@ -44,14 +44,36 @@ pub enum Arg {
     /// Ordered text elements supplied as one argument, such as a child command's argv.
     /// Empty lists are representable; a command route can reject them for lacking an executable.
     Strs(Vec<String>),
-    /// Text-keyed, text-valued entries, such as one HTTP header row; no uniqueness check is made.
-    /// Values cannot carry arbitrary nested data; use `List` to combine structured rows. This is
-    /// narrower than `Reply::Map`, whose values can be any reply variant.
-    Map(Vec<(String, String)>),
+    /// Recursive text-keyed entries; no uniqueness check is made.
+    /// Entry order is retained and values can carry any `Arg` variant, matching `Reply::Map`.
+    /// Callers requiring flat string-valued maps (such as HTTP headers or process env) validate
+    /// via [`Arg::as_string_map`].
+    Map(Vec<(String, Arg)>),
     /// Recursive ordered values, including header rows and database bindings; may be empty.
     /// Unlike `Strs` and `Bytes`, elements need not share a variant. Whether a route accepts that
     /// heterogeneity is a separate validation decision.
     List(Vec<Arg>),
+}
+
+impl Arg {
+    /// Extract flat string-valued map entries when `self` is [`Arg::Map`] and every value is
+    /// [`Arg::Str`].
+    ///
+    /// Preserves entry order and duplicate keys. Returns `None` if `self` is not a map or if any
+    /// entry carries a non-string value.
+    #[must_use]
+    pub fn as_string_map(&self) -> Option<Vec<(String, String)>> {
+        let Self::Map(entries) = self else {
+            return None;
+        };
+        entries
+            .iter()
+            .map(|(key, value)| match value {
+                Self::Str(text) => Some((key.clone(), text.clone())),
+                _ => None,
+            })
+            .collect()
+    }
 }
 
 /// Successful owned result for conversion back to the host runtime.
@@ -95,3 +117,7 @@ pub enum Reply {
     /// An empty vector is an empty list item, unlike the empty response sequence from `Strs`.
     List(Vec<Reply>),
 }
+
+#[cfg(test)]
+#[path = "value_test.rs"]
+mod tests;

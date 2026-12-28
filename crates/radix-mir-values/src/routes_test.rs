@@ -192,3 +192,122 @@ fn faber_db_routes_use_strict_opener_and_cleanup() {
     );
     let _ = serve("faber:db/close", &Value::Int(*id));
 }
+
+fn arg_to_reply(arg: &Arg) -> Reply {
+    match arg {
+        Arg::Nil => Reply::Nil,
+        Arg::Str(value) => Reply::Str(value.clone()),
+        Arg::Int(value) => Reply::Int(*value),
+        Arg::Float(value) => Reply::Float(*value),
+        Arg::Bool(value) => Reply::Bool(*value),
+        Arg::Bytes(value) => Reply::Bytes(value.clone()),
+        Arg::Strs(value) => Reply::Strs(value.clone()),
+        Arg::Map(rows) => Reply::Map(
+            rows.iter()
+                .map(|(k, v)| (k.clone(), arg_to_reply(v)))
+                .collect(),
+        ),
+        Arg::List(items) => Reply::List(items.iter().map(arg_to_reply).collect()),
+    }
+}
+
+fn assert_recursive_map_entries(entries: &[(String, Arg)]) {
+    let find = |rows: &[(String, Arg)], key: &str| -> Arg {
+        rows.iter()
+            .find(|(k, _)| k == key)
+            .map_or_else(|| panic!("missing key {key}"), |(_, v)| v.clone())
+    };
+    assert_eq!(entries.len(), 9);
+    assert_eq!(find(entries, "str"), Arg::Str("hello".to_owned()));
+    assert_eq!(find(entries, "int"), Arg::Int(-42));
+    assert_eq!(find(entries, "float"), Arg::Float(3.25));
+    assert_eq!(find(entries, "bool"), Arg::Bool(true));
+    assert_eq!(find(entries, "nil"), Arg::Nil);
+    assert_eq!(find(entries, "bytes"), Arg::Bytes(vec![0x00, 0x7f, 0xff]));
+    assert_eq!(
+        find(entries, "strs"),
+        Arg::Strs(vec!["alpha".to_owned(), "beta".to_owned()])
+    );
+    assert_eq!(
+        find(entries, "list"),
+        Arg::List(vec![
+            Arg::Int(1024),
+            Arg::Str("elem".to_owned()),
+            Arg::Bool(false),
+            Arg::Nil,
+            Arg::Map(vec![("ok".to_owned(), Arg::Bool(true))]),
+        ])
+    );
+    let Arg::Map(nested_entries) = find(entries, "nested") else {
+        panic!("expected nested Arg::Map");
+    };
+    assert_eq!(find(&nested_entries, "count"), Arg::Int(99));
+    assert_eq!(find(&nested_entries, "empty"), Arg::Nil);
+    assert_eq!(find(&nested_entries, "label"), Arg::Str("inner".to_owned()));
+}
+
+#[test]
+fn map_and_ledger_encode_recursive_mixed_values_losslessly() {
+    let mut inner_map = FxHashMap::default();
+    inner_map.insert(MapKey::Str("count".to_owned()), Value::Int(99));
+    inner_map.insert(MapKey::Str("empty".to_owned()), Value::Nil);
+    inner_map.insert(MapKey::Str("label".to_owned()), Value::Str("inner".into()));
+
+    let mut list_map = FxHashMap::default();
+    list_map.insert(MapKey::Str("ok".to_owned()), Value::Bool(true));
+
+    let mut ledger = LedgerValue::new();
+    ledger.insert(MapKey::Str("str".to_owned()), Value::Str("hello".into()));
+    ledger.insert(MapKey::Str("int".to_owned()), Value::Int(-42));
+    ledger.insert(MapKey::Str("float".to_owned()), Value::Float(3.25));
+    ledger.insert(MapKey::Str("bool".to_owned()), Value::Bool(true));
+    ledger.insert(MapKey::Str("nil".to_owned()), Value::Nil);
+    ledger.insert(
+        MapKey::Str("bytes".to_owned()),
+        Value::Bytes(vec![0x00, 0x7f, 0xff].into()),
+    );
+    ledger.insert(
+        MapKey::Str("strs".to_owned()),
+        list(vec![Value::Str("alpha".into()), Value::Str("beta".into())]),
+    );
+    ledger.insert(
+        MapKey::Str("list".to_owned()),
+        list(vec![
+            Value::Int(1024),
+            Value::Str("elem".into()),
+            Value::Bool(false),
+            Value::Nil,
+            Value::Map(Rc::new(RefCell::new(list_map))),
+        ]),
+    );
+    ledger.insert(
+        MapKey::Str("nested".to_owned()),
+        Value::Map(Rc::new(RefCell::new(inner_map))),
+    );
+    // Non-string keys are skipped cleanly without dropping valid entries.
+    ledger.insert(MapKey::Int(7), Value::Int(8));
+
+    let ledger_arg = value_to_arg(&Value::Ledger(Rc::new(RefCell::new(ledger))))
+        .expect("ledger must convert to Arg::Map");
+    let Arg::Map(entries) = &ledger_arg else {
+        panic!("expected Arg::Map, got {ledger_arg:?}");
+    };
+    let keys: Vec<&str> = entries.iter().map(|(k, _)| k.as_str()).collect();
+    assert_eq!(
+        keys,
+        [
+            "str", "int", "float", "bool", "nil", "bytes", "strs", "list", "nested"
+        ]
+    );
+    assert_recursive_map_entries(entries);
+
+    // Round-trip through reply_to_value -> Value::Map -> value_to_arg.
+    let round_tripped_val =
+        reply_to_value(arg_to_reply(&ledger_arg)).expect("reply_to_value produces Value::Map");
+    let round_tripped_arg =
+        value_to_arg(&round_tripped_val).expect("round-tripped Value::Map converts to Arg::Map");
+    let Arg::Map(rt_entries) = round_tripped_arg else {
+        panic!("expected round-tripped Arg::Map");
+    };
+    assert_recursive_map_entries(&rt_entries);
+}
