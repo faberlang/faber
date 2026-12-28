@@ -206,14 +206,17 @@ fn crux_rows_carries_the_parameterized_bindings_tier_and_determinism() {
 #[test]
 fn crux_rows_batch_mean_avoids_overflow() {
     let logits = [f32::MAX, -f32::MAX, f32::MAX, f32::MAX, -f32::MAX, f32::MAX];
-    let program = crux_rows::build(&spec(), 2, 3, &Target::cranelift()).unwrap();
-    for targets in [
-        [0.5, 0.5, 0.0, 0.5, 0.5, 0.0],
-        [0.0, 1.0, 0.0, 1.0, 0.0, 0.0],
-    ] {
-        let mut mem = memory(&logits, &targets);
-        run(&program, &mut mem).unwrap();
-        assert_eq!(mem.buffer("output").unwrap().f32s()[0], f32::MAX);
+    for target in [Target::cranelift(), Target::metal()] {
+        let program = crux_rows::build(&spec(), 2, 3, &target).unwrap();
+        validate(&program, &target).unwrap();
+        for targets in [
+            [0.5, 0.5, 0.0, 0.5, 0.5, 0.0],
+            [0.0, 1.0, 0.0, 1.0, 0.0, 0.0],
+        ] {
+            let mut mem = memory(&logits, &targets);
+            run(&program, &mut mem).unwrap();
+            assert_eq!(mem.buffer("output").unwrap().f32s()[0], f32::MAX);
+        }
     }
 }
 
@@ -347,12 +350,42 @@ fn crux_rows_batch_mean_preserves_subnormal_contributions() {
     let rows = 256;
     let logits = [100.0_f32, 0.0].repeat(rows);
     let targets = [1.0_f32, f32::from_bits(1)].repeat(rows);
-    let program = crux_rows::build(&spec(), rows as u32, 2, &Target::cranelift()).unwrap();
-    let mut mem = memory(&logits, &targets);
-    run(&program, &mut mem).unwrap();
     // The confident-class log-softmax tail also contributes exp(-100).
     let expected = ((-100.0_f64).exp().ln_1p() + 100.0 * f64::from(f32::from_bits(1))) as f32;
-    assert_eq!(mem.buffer("output").unwrap().f32s()[0], expected);
+    for target in [Target::cranelift(), Target::metal()] {
+        let program = crux_rows::build(&spec(), rows as u32, 2, &target).unwrap();
+        validate(&program, &target).unwrap();
+        let mut mem = memory(&logits, &targets);
+        run(&program, &mut mem).unwrap();
+        assert_eq!(
+            mem.buffer("output").unwrap().f32s()[0].to_bits(),
+            expected.to_bits(),
+            "{target:?}"
+        );
+    }
+}
+
+#[test]
+fn crux_rows_metal_handles_large_and_mixed_tail_cases() {
+    let target = Target::metal();
+    // Matches `large_loss` in `corpus/behavior/cross-entropy-batch-precision/main.fab`.
+    let program = crux_rows::build(&spec(), 2, 2, &target).unwrap();
+    validate(&program, &target).unwrap();
+    let mut mem = memory(&[3.0e38, 0.0, 3.0e38, 0.0], &[0.0, 1.0, 0.0, 1.0]);
+    run(&program, &mut mem).unwrap();
+    assert_eq!(mem.buffer("output").unwrap().f32s()[0], 3.0e38);
+
+    // Mixed normal/subnormal exponentials around the -80 cutoff.
+    let program = crux_rows::build(&spec(), 1, 3, &target).unwrap();
+    validate(&program, &target).unwrap();
+    let mut mem = memory(&[0.0, -80.0, -90.0], &[1.0, 0.0, 0.0]);
+    run(&program, &mut mem).unwrap();
+    let actual = f64::from(mem.buffer("output").unwrap().f32s()[0]);
+    let expected = ((-80.0_f64).exp() + (-90.0_f64).exp()).ln_1p();
+    assert!(
+        (actual - expected).abs() / expected < 1e-6,
+        "{actual:e} vs {expected:e}"
+    );
 }
 
 #[test]
