@@ -35,8 +35,26 @@ fn snapshot(chain: bool) -> LocalPackageSnapshot {
             )
         })
         .collect();
-    capture_local_package_snapshot(&program, chain.then(|| "local".to_owned()), &hashes)
-        .expect("capture")
+    let manifest_digest =
+        chain.then(|| sha256_hex(&fs::read(root.join("faber.toml")).expect("manifest")));
+    if chain {
+        assert!(
+            capture_local_package_snapshot_with_manifest_identity(
+                &program,
+                Some("local".to_owned()),
+                &hashes,
+                Some("stale")
+            )
+            .is_err()
+        );
+    }
+    capture_local_package_snapshot_with_manifest_identity(
+        &program,
+        chain.then(|| "local".to_owned()),
+        &hashes,
+        manifest_digest.as_deref(),
+    )
+    .expect("capture")
 }
 
 #[test]
@@ -134,5 +152,146 @@ fn local_graphs_round_trip_from_bytes_and_reject_damage() {
                 );
             }
         }
+    }
+}
+
+#[test]
+fn rejects_stale_manifest_identity() {
+    let captured = snapshot(true);
+    let digest = captured.manifest.as_ref().expect("manifest").digest.clone();
+    for encoding in [SnapshotEncoding::CompactSexp, SnapshotEncoding::Bfab] {
+        assert!(
+            reconstruct_local_package_with_manifest_identity(
+                &captured,
+                Path::new("/virtual/local"),
+                encoding,
+                Some(&digest),
+                None
+            )
+            .is_ok()
+        );
+        assert!(
+            reconstruct_local_package_with_manifest_identity(
+                &captured,
+                Path::new("/virtual/local"),
+                encoding,
+                Some("stale"),
+                None
+            )
+            .is_err()
+        );
+        let mut tampered = captured.clone();
+        tampered
+            .manifest
+            .as_mut()
+            .expect("manifest")
+            .bytes
+            .push(b' ');
+        assert!(
+            reconstruct_local_package(&tampered, Path::new("/virtual/local"), encoding, None)
+                .is_err()
+        );
+    }
+    assert!(snapshot(false).manifest.is_none());
+}
+
+#[test]
+fn rejects_alternate_existing_resolution_candidate() {
+    let dir = test_temp_dir("local-precedence");
+    let root = dir.path();
+    fs::write(root.join("faber.toml"), "[package]\nname = \"local\"\n[paths]\nsource = \".\"\nentry = \"main.fab\"\n[build]\nkind = \"bin\"\n").expect("manifest");
+    fs::create_dir_all(root.join("helper")).expect("helper directory");
+    fs::write(root.join("main.fab"), "+++ faber\nimport from \"./helper\" let helper\nmain {\n    assert helper.value() ≡ 1\n}\n").expect("entry");
+    let module = "+++ faber\n@ public\nfn value() → signed {\n    return 1\n}\n";
+    fs::write(root.join("helper.fab"), module).expect("first candidate");
+    fs::write(root.join("helper/main.fab"), module).expect("alternate candidate");
+    let cfg = Config::default().with_target(Target::HirFhir);
+    let (program, _) = analyze_package_retaining_library_cache(&cfg, root, &test_analysis_seams())
+        .expect("analyze");
+    let hashes = program
+        .nodes
+        .values()
+        .map(|n| {
+            (
+                n.path.clone(),
+                sha256_hex(&fs::read(&n.path).expect("source")),
+            )
+        })
+        .collect();
+    let captured = capture_local_package_snapshot(&program, Some("local".to_owned()), &hashes)
+        .expect("capture");
+    assert!(
+        captured
+            .local_modules
+            .iter()
+            .any(|m| m.rel_path == "helper/main.fab")
+    );
+    drop(dir);
+    for encoding in [SnapshotEncoding::CompactSexp, SnapshotEncoding::Bfab] {
+        let bytes = encode_local_package_snapshot(&captured).expect("encode");
+        let mut decoded = decode_local_package_snapshot(&bytes).expect("decode");
+        assert!(
+            reconstruct_local_package(&decoded, Path::new("/virtual/local"), encoding, None)
+                .is_ok()
+        );
+        let entry = decoded
+            .local_modules
+            .iter_mut()
+            .find(|m| m.is_entry)
+            .expect("entry");
+        entry.links.get_mut("helper").expect("link").target =
+            VerifiedLinkTarget::Local("helper/main.fab".to_owned());
+        assert!(
+            reconstruct_local_package(&decoded, Path::new("/virtual/local"), encoding, None)
+                .is_err()
+        );
+    }
+}
+
+#[test]
+fn self_provider_local_link_replays_without_sources() {
+    let dir = test_temp_dir("local-self-provider");
+    let root = dir.path().join("local");
+    fs::create_dir_all(root.join("src")).expect("source root");
+    fs::write(root.join("faber.toml"), "[package]\nname = \"local\"\n[library]\nprovider = \"local\"\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n[build]\nkind = \"lib\"\n").expect("manifest");
+    fs::write(root.join("src/main.fab"), "+++ faber\nimport from \"local:helper\" let helper\n@ public\nfn value() → signed {\n    return helper.value()\n}\n").expect("entry");
+    fs::write(
+        root.join("src/helper.fab"),
+        "+++ faber\n@ public\nfn value() → signed {\n    return 1\n}\n",
+    )
+    .expect("helper");
+    let cfg = Config::default()
+        .with_target(Target::HirFhir)
+        .with_library_home(dir.path().to_path_buf());
+    let (program, _) = analyze_package_retaining_library_cache(
+        &cfg,
+        &root.join("src/main.fab"),
+        &test_analysis_seams(),
+    )
+    .expect("analyze");
+    let hashes = program
+        .nodes
+        .values()
+        .map(|n| {
+            (
+                n.path.clone(),
+                sha256_hex(&fs::read(&n.path).expect("source")),
+            )
+        })
+        .collect();
+    let captured = capture_local_package_snapshot(&program, Some("local".to_owned()), &hashes)
+        .expect("capture");
+    let bytes = encode_local_package_snapshot(&captured).expect("encode");
+    drop(dir);
+    for encoding in [SnapshotEncoding::CompactSexp, SnapshotEncoding::Bfab] {
+        let decoded = decode_local_package_snapshot(&bytes).expect("decode");
+        let restored =
+            reconstruct_local_package(&decoded, Path::new("/virtual/local"), encoding, None)
+                .expect("reconstruct");
+        assert_eq!(
+            restored.carried_links.as_ref().expect("links")
+                [Path::new("/virtual/local/src/main.fab")]["helper"],
+            Path::new("/virtual/local/src/helper.fab")
+        );
     }
 }

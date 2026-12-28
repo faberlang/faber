@@ -14,6 +14,8 @@ pub struct LocalPackageSnapshot {
     pub entry_path: String,
     /// Whether discovery used a manifest.
     pub manifest_backed: bool,
+    /// Real manifest bytes and digest, absent for standalone input.
+    pub manifest: Option<LocalManifestIdentity>,
     /// Whether discovery was given an explicit file.
     pub explicit_file_input: bool,
     /// Optional package-relative entry import directory.
@@ -26,12 +28,27 @@ pub struct LocalPackageSnapshot {
     pub package_reader_digest: Option<String>,
     /// Per-module evidence in payload order.
     pub local_modules: Vec<QualifiedLocalModuleEvidence>,
+    /// Cold-resolved import targets, keyed by importer path and authored import.
+    pub resolved_targets: BTreeMap<String, BTreeMap<String, String>>,
+    /// Digest of the cold-resolved target table.
+    pub resolution_digest: String,
     /// Content-addressed resolved readers.
     pub reader_images: BTreeMap<String, Vec<u8>>,
     /// Compact canonical payloads by module index.
     pub compact_payloads: BTreeMap<String, Vec<u8>>,
     /// BFAB canonical payloads by module index.
     pub bfab_payloads: BTreeMap<String, Vec<u8>>,
+}
+
+/// Captured manifest identity; its bytes are retained to verify the digest offline.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LocalManifestIdentity {
+    /// Package-relative manifest path.
+    pub path: String,
+    /// SHA-256 digest of the exact manifest bytes.
+    pub digest: String,
+    /// Exact bytes used to identify the manifest.
+    pub bytes: Vec<u8>,
 }
 
 fn safe_rel(path: &str, allow_empty: bool) -> bool {
@@ -42,37 +59,20 @@ fn safe_rel(path: &str, allow_empty: bool) -> bool {
             }))
 }
 
-fn local_target_matches(spec: &PackageSpec, from: &Path, import: &str, target: &Path) -> bool {
-    let base = if import.starts_with('.') {
-        let parent = if from == spec.entry {
-            spec.entry_import_dir.as_deref().or_else(|| from.parent())
-        } else {
-            from.parent()
-        };
-        let Some(parent) = parent else { return false };
-        parent.join(import)
-    } else {
-        if import.contains(':') || import.starts_with('@') || import.starts_with('§') {
-            return false;
-        }
-        spec.source_root.join(import)
-    };
-    let candidates = if base.extension().is_some() {
-        vec![base]
-    } else {
-        vec![
-            base.with_extension("fab"),
-            base.join("main.fab"),
-            base.join("mod.fab"),
-        ]
-    };
-    candidates
-        .iter()
-        .any(|candidate| normalize_path(candidate) == target)
-}
-
 fn validate_local_shape(snapshot: &LocalPackageSnapshot) -> Result<(), Vec<Diagnostic>> {
-    if snapshot.version != 1
+    let resolution_bytes = postcard::to_allocvec(&snapshot.resolved_targets).map_err(|err| {
+        pkg_issue(
+            "qualified_snapshot_invalid",
+            format!("invalid resolution evidence: {err}"),
+        )
+    })?;
+    if sha256_hex(&resolution_bytes) != snapshot.resolution_digest {
+        return Err(pkg_issue(
+            "stale_provider_handle",
+            "resolution evidence digest mismatch",
+        ));
+    }
+    if snapshot.version != 2
         || snapshot.local_modules.is_empty()
         || (!snapshot.manifest_backed
             && (!snapshot.explicit_file_input || snapshot.local_modules.len() != 1))
@@ -87,6 +87,56 @@ fn validate_local_shape(snapshot: &LocalPackageSnapshot) -> Result<(), Vec<Diagn
             "unsupported_package_shape",
             "invalid local package identity",
         ));
+    }
+    match (&snapshot.manifest, snapshot.manifest_backed) {
+        (Some(manifest), true)
+            if manifest.path == "faber.toml" && sha256_hex(&manifest.bytes) == manifest.digest =>
+        {
+            let source = std::str::from_utf8(&manifest.bytes)
+                .map_err(|_| pkg_issue("stale_provider_handle", "manifest is not UTF-8"))?;
+            let parsed: crate::manifest::FaberManifest = toml::from_str(source)
+                .map_err(|_| pkg_issue("stale_provider_handle", "manifest identity is invalid"))?;
+            if snapshot
+                .package_name
+                .as_deref()
+                .is_some_and(|name| name != parsed.package.name)
+            {
+                return Err(pkg_issue(
+                    "stale_provider_handle",
+                    "manifest package name mismatch",
+                ));
+            }
+            let manifest_root = if parsed.paths.source == "." {
+                ""
+            } else {
+                parsed.paths.source.as_str()
+            };
+            if snapshot.source_root != manifest_root {
+                return Err(pkg_issue(
+                    "stale_provider_handle",
+                    "manifest source root mismatch",
+                ));
+            }
+            if !snapshot.explicit_file_input
+                && let Some(entry) = &parsed.paths.entry
+            {
+                let root = Path::new("snapshot");
+                let expected = normalize_path(&root.join(manifest_root).join(entry));
+                if rel_posix_path(root, &expected)? != snapshot.entry_path {
+                    return Err(pkg_issue(
+                        "stale_provider_handle",
+                        "manifest entry mismatch",
+                    ));
+                }
+            }
+        }
+        (None, false) => {}
+        _ => {
+            return Err(pkg_issue(
+                "stale_provider_handle",
+                "manifest identity mismatch",
+            ));
+        }
     }
     let mut paths = BTreeSet::new();
     let mut segments = BTreeSet::new();
@@ -111,7 +161,13 @@ fn validate_local_shape(snapshot: &LocalPackageSnapshot) -> Result<(), Vec<Diagn
             }
         }
     }
-    if entries != 1 {
+    if entries != 1
+        || snapshot.resolved_targets.len() != snapshot.local_modules.len()
+        || snapshot
+            .resolved_targets
+            .keys()
+            .any(|path| !paths.contains(path))
+    {
         return Err(pkg_issue(
             "unsupported_package_shape",
             "expected exactly one entry",
@@ -129,6 +185,24 @@ pub fn capture_local_package_snapshot(
     package_name: Option<String>,
     source_hashes: &BTreeMap<PathBuf, String>,
 ) -> Result<LocalPackageSnapshot, Vec<Diagnostic>> {
+    capture_local_package_snapshot_with_manifest_identity(
+        program,
+        package_name,
+        source_hashes,
+        None,
+    )
+}
+
+/// Capture while comparing the manifest digest observed by the cold-analysis caller.
+///
+/// # Errors
+/// Rejects a changed manifest and the failures documented by [`capture_local_package_snapshot`].
+pub fn capture_local_package_snapshot_with_manifest_identity(
+    program: &AnalyzedProgram,
+    package_name: Option<String>,
+    source_hashes: &BTreeMap<PathBuf, String>,
+    expected_manifest_digest: Option<&str>,
+) -> Result<LocalPackageSnapshot, Vec<Diagnostic>> {
     let spec = &program.spec;
     if program.nodes.is_empty()
         || (!spec.manifest_backed && (!spec.explicit_file_input || program.nodes.len() != 1))
@@ -144,12 +218,36 @@ pub fn capture_local_package_snapshot(
         .values()
         .map(|n| Ok((n.path.clone(), rel_posix_path(&spec.package_root, &n.path)?)))
         .collect::<Result<_, Vec<Diagnostic>>>()?;
+    let manifest = if spec.manifest_backed {
+        let bytes = std::fs::read(spec.package_root.join("faber.toml")).map_err(|err| {
+            pkg_issue(
+                "missing_provider_handle",
+                format!("cannot read manifest identity: {err}"),
+            )
+        })?;
+        Some(LocalManifestIdentity {
+            path: "faber.toml".to_owned(),
+            digest: sha256_hex(&bytes),
+            bytes,
+        })
+    } else {
+        None
+    };
+    if let Some(expected) = expected_manifest_digest
+        && manifest.as_ref().map(|m| m.digest.as_str()) != Some(expected)
+    {
+        return Err(pkg_issue(
+            "stale_provider_handle",
+            "manifest changed since cold analysis",
+        ));
+    }
     let mut result = LocalPackageSnapshot {
-        version: 1,
+        version: 2,
         package_name,
         source_root: rel_posix_path(&spec.package_root, &spec.source_root)?,
         entry_path: rel_posix_path(&spec.package_root, &spec.entry)?,
         manifest_backed: spec.manifest_backed,
+        manifest,
         explicit_file_input: spec.explicit_file_input,
         entry_import_dir: spec
             .entry_import_dir
@@ -160,6 +258,8 @@ pub fn capture_local_package_snapshot(
         keep_authored_constants: program.keep_authored_constants,
         package_reader_digest: None,
         local_modules: Vec::new(),
+        resolved_targets: BTreeMap::new(),
+        resolution_digest: String::new(),
         reader_images: BTreeMap::new(),
         compact_payloads: BTreeMap::new(),
         bfab_payloads: BTreeMap::new(),
@@ -189,6 +289,7 @@ pub fn capture_local_package_snapshot(
         let reader_digest = store_reader_image(&mut result.reader_images, pack)?;
         let edges: BTreeMap<_, _> = program.imports.local_edges(id).iter().cloned().collect();
         let mut links = BTreeMap::new();
+        let mut resolutions = BTreeMap::new();
         for item in &node.analysis.hir.items {
             let HirItemKind::Import(import) = &item.kind else {
                 continue;
@@ -219,11 +320,35 @@ pub fn capture_local_package_snapshot(
                             format!("missing local edge for `{binding}`"),
                         )
                     })?;
-                if !local_target_matches(spec, &node.path, path, &spec.package_root.join(target)) {
+                let resolved = crate::import_graph::resolve_import(
+                    spec,
+                    &program.library_resolver,
+                    &node.path,
+                    path,
+                );
+                let crate::import_graph::ImportResolution::Local(resolved_path) = resolved else {
+                    return Err(pkg_issue_file(
+                        "unsupported_package_shape",
+                        rel,
+                        "import does not resolve to a local module",
+                    ));
+                };
+                if normalize_path(&resolved_path) != normalize_path(&spec.package_root.join(target))
+                {
                     return Err(pkg_issue_file(
                         "conflicting_provider_handle",
                         rel,
                         "local edge disagrees with import",
+                    ));
+                }
+                if resolutions
+                    .insert(path.to_owned(), target.clone())
+                    .is_some_and(|prior| prior != *target)
+                {
+                    return Err(pkg_issue_file(
+                        "conflicting_provider_handle",
+                        rel,
+                        "inconsistent resolution",
                     ));
                 }
                 if links
@@ -251,6 +376,7 @@ pub fn capture_local_package_snapshot(
                 "unmatched local edge",
             ));
         }
+        result.resolved_targets.insert(rel.clone(), resolutions);
         let mut omitted = BTreeSet::new();
         for (path, unit) in node.analysis.provider_units.iter() {
             if !links.values().any(|link| link.import_path == path)
@@ -284,6 +410,13 @@ pub fn capture_local_package_snapshot(
             links,
         });
     }
+    let resolution_bytes = postcard::to_allocvec(&result.resolved_targets).map_err(|err| {
+        pkg_issue(
+            "qualified_snapshot_encode_failed",
+            format!("resolution evidence encoding failed: {err}"),
+        )
+    })?;
+    result.resolution_digest = sha256_hex(&resolution_bytes);
     validate_local_shape(&result)?;
     Ok(result)
 }
@@ -349,7 +482,35 @@ pub fn reconstruct_local_package(
     encoding: SnapshotEncoding,
     external_defs: Option<&ExternalDefinitionMap>,
 ) -> Result<AnalyzedProgram, Vec<Diagnostic>> {
+    reconstruct_local_package_with_manifest_identity(
+        snapshot,
+        virtual_root,
+        encoding,
+        None,
+        external_defs,
+    )
+}
+
+/// Reconstruct while comparing an expected manifest digest supplied by the caller.
+///
+/// # Errors
+/// Rejects a stale manifest identity or any invalid snapshot content.
+pub fn reconstruct_local_package_with_manifest_identity(
+    snapshot: &LocalPackageSnapshot,
+    virtual_root: &Path,
+    encoding: SnapshotEncoding,
+    expected_manifest_digest: Option<&str>,
+    external_defs: Option<&ExternalDefinitionMap>,
+) -> Result<AnalyzedProgram, Vec<Diagnostic>> {
     validate_local_shape(snapshot)?;
+    if let Some(expected) = expected_manifest_digest
+        && snapshot.manifest.as_ref().map(|m| m.digest.as_str()) != Some(expected)
+    {
+        return Err(pkg_issue(
+            "stale_provider_handle",
+            "manifest digest differs from expected identity",
+        ));
+    }
     let root = normalize_path(virtual_root);
     let spec = PackageSpec {
         package_root: root.clone(),
@@ -434,6 +595,14 @@ pub fn reconstruct_local_package(
     for (ev, id, path, unit, reader, exports, interface) in pending {
         let mut links = BTreeMap::new();
         let mut namespace_exports = BTreeMap::new();
+        let resolutions = snapshot.resolved_targets.get(&ev.rel_path).ok_or_else(|| {
+            pkg_issue_file(
+                "missing_provider_handle",
+                &ev.rel_path,
+                "missing resolution evidence",
+            )
+        })?;
+        let mut used_resolutions = BTreeSet::new();
         for item in &unit.hir.items {
             let HirItemKind::Import(import) = &item.kind else {
                 continue;
@@ -467,15 +636,14 @@ pub fn reconstruct_local_package(
                         "external link in local graph",
                     ));
                 };
-                if link.import_path != import_path
-                    || !local_target_matches(&spec, &path, import_path, &root.join(target))
-                {
+                if link.import_path != import_path || resolutions.get(import_path) != Some(target) {
                     return Err(pkg_issue_file(
                         "conflicting_provider_handle",
                         &ev.rel_path,
                         "link disagrees with import",
                     ));
                 }
+                used_resolutions.insert(import_path.to_owned());
                 let (target_id, target_path, target_exports) =
                     info.get(target).ok_or_else(|| {
                         pkg_issue_file(
@@ -498,7 +666,7 @@ pub fn reconstruct_local_package(
                     .insert_local(id.clone(), binding, target_id.clone());
             }
         }
-        if links.len() != ev.links.len() {
+        if links.len() != ev.links.len() || used_resolutions.len() != resolutions.len() {
             return Err(pkg_issue_file(
                 "conflicting_provider_handle",
                 &ev.rel_path,
