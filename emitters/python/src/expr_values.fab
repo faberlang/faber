@@ -287,6 +287,16 @@ fn mat_dims(state.Emitter em, signed type_atom) → list<signed> ⇥ string {
 
 @ public
 fn elem_zero(string el) → string {
+    if el.starts_with("vector:") {
+        let _ parts ← el.split(":")
+        return "[§] * §"(elem_zero(parts[2 ‥ parts.length()].join(":")), parts[1])
+    }
+
+    if el.starts_with("matrix:") {
+        let _ parts ← el.split(":")
+        return "[[§] * § for _ in range(§)]"(elem_zero(parts[3 ‥ parts.length()].join(":")), parts[2], parts[1])
+    }
+
     if el ≡ "f16" then return "_f16(0.0)"
 
     if el ≡ "bf16" then return "_bf16(0.0)"

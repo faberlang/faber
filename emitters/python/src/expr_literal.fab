@@ -197,6 +197,11 @@ fn empty(state.Emitter em, signed node, list<signed> ks) → string ⇥ string {
     if em.expr_type(node) ≡ "tensor" {
         let _ el ← expr_values.tensor_elem(em, ks[3])
         let _ sh ← expr_values.tensor_shape_str(em, ks[3])
+
+        if el.starts_with("vector:") or el.starts_with("matrix:") {
+            return "[§ for _ in range(math.prod(§))]"(expr_values.elem_zero(el), sh)
+        }
+
         return "[§] * math.prod(§)"(expr_values.elem_zero(el), sh)
     }
 
