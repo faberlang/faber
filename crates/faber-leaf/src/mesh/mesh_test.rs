@@ -7,6 +7,8 @@ use crate::{Arg, Reply, TEST_LOCK, serve};
 #[cfg(unix)]
 use faber_channel_wire::Value;
 #[cfg(unix)]
+use faber_channel_wire::routing::fnv1a_64;
+#[cfg(unix)]
 use std::sync::{Arc, mpsc};
 #[cfg(unix)]
 use std::time::{Duration, Instant};
@@ -50,18 +52,37 @@ pub(super) fn add_bidirectional_link(
     a: usize,
     b: usize,
 ) {
+    add_bidirectional_link_ids(
+        &nodes[a],
+        u16::try_from(a).unwrap(),
+        &socks[a],
+        &nodes[b],
+        u16::try_from(b).unwrap(),
+        &socks[b],
+    );
+}
+
+#[cfg(unix)]
+pub(super) fn add_bidirectional_link_ids(
+    node_a: &Arc<NodeHandle>,
+    id_a: u16,
+    sock_a: &str,
+    node_b: &Arc<NodeHandle>,
+    id_b: u16,
+    sock_b: &str,
+) {
     let (tx_a, rx_a) = mpsc::channel();
-    assert!(nodes[a].send_cmd(NodeCmd::AddLink {
-        peer_id: u16::try_from(b).unwrap(),
-        sock_path: socks[b].clone(),
+    assert!(node_a.send_cmd(NodeCmd::AddLink {
+        peer_id: id_b,
+        sock_path: sock_b.to_owned(),
         tx: tx_a,
     }));
     assert!(rx_a.recv().unwrap().unwrap());
 
     let (tx_b, rx_b) = mpsc::channel();
-    assert!(nodes[b].send_cmd(NodeCmd::AddLink {
-        peer_id: u16::try_from(a).unwrap(),
-        sock_path: socks[a].clone(),
+    assert!(node_b.send_cmd(NodeCmd::AddLink {
+        peer_id: id_a,
+        sock_path: sock_a.to_owned(),
         tx: tx_b,
     }));
     assert!(rx_b.recv().unwrap().unwrap());
@@ -108,6 +129,46 @@ pub(super) fn find_route_entry<'a>(routes_val: &'a Value, route: &str) -> Option
 }
 
 #[cfg(unix)]
+fn expected_chain_digest(node_id: usize, n: usize) -> (i64, i64, i64, i64, i64) {
+    let mut rows: Vec<(String, i64, i64)> = (0..n)
+        .map(|dst| {
+            let hops = i64::try_from(node_id.abs_diff(dst)).unwrap();
+            let orig = i64::try_from(dst).unwrap();
+            (format!("@mesh/n-{dst}:compute"), hops, orig)
+        })
+        .collect();
+    rows.sort_by(|a, b| a.0.cmp(&b.0));
+
+    let mut table_hash: i64 = 23;
+    for (route, hops, orig) in &rows {
+        let rhash = i64::try_from(fnv1a_64(route) % 1_000_000_007).unwrap();
+        table_hash = (table_hash * 131 + rhash + hops * 17 + orig) % 1_000_000_007;
+    }
+
+    let mut h1: i64 = 17;
+    let mut h2: i64 = 31;
+    for dst in 0..n {
+        let h = i64::try_from(node_id.abs_diff(dst)).unwrap();
+        h1 = (h1 * 131 + (h + 2)) % 1_000_000_007;
+        h2 = (h2 * 137 + (h + 3)) % 1_000_000_009;
+    }
+
+    let mut links = Vec::new();
+    if node_id > 0 {
+        links.push(node_id - 1);
+    }
+    if node_id + 1 < n {
+        links.push(node_id + 1);
+    }
+    let mut lh1: i64 = 19;
+    for p in &links {
+        lh1 = (lh1 * 1009 + (i64::try_from(*p).unwrap() + 1)) % 1_000_000_007;
+    }
+    let links_count = i64::try_from(links.len()).unwrap();
+    (table_hash, h1, h2, lh1, links_count)
+}
+
+#[cfg(unix)]
 #[test]
 fn four_node_chain_converges_and_zero_copy_splices_large_payload() {
     let _guard = TEST_LOCK
@@ -134,28 +195,32 @@ fn four_node_chain_converges_and_zero_copy_splices_large_payload() {
         socks.push(sock);
     }
 
-    // Wire a 4-node linear chain: n0 -- n1 -- n2 -- n3.
     add_bidirectional_link(&nodes, &socks, 0, 1);
     add_bidirectional_link(&nodes, &socks, 1, 2);
     add_bidirectional_link(&nodes, &socks, 2, 3);
 
-    // Wait for OSPF-lite Link-State + DBD convergence across all 4 nodes.
+    // Wait for all 4 nodes to converge to exact chain topology.
     let deadline = Instant::now() + Duration::from_secs(5);
     let mut converged = false;
     while Instant::now() < deadline {
-        let r0 = query_routes(&nodes[0]);
-        let r3 = query_routes(&nodes[3]);
-        let h03 = find_route_entry(&r0, "@mesh/n-3:compute").and_then(|e| e.get_i64("hops"));
-        let h30 = find_route_entry(&r3, "@mesh/n-0:compute").and_then(|e| e.get_i64("hops"));
-        if h03 == Some(3) && h30 == Some(3) {
+        let all_ready = (0..4).all(|id| {
+            let r = query_routes(&nodes[id]);
+            (0..4).all(|dst| {
+                let want = i64::try_from(id.abs_diff(dst)).unwrap();
+                find_route_entry(&r, &format!("@mesh/n-{dst}:compute"))
+                    .and_then(|e| e.get_i64("hops"))
+                    == Some(want)
+            })
+        });
+        if all_ready {
             converged = true;
             break;
         }
         std::thread::sleep(Duration::from_millis(20));
     }
-    assert!(converged, "4-node chain failed to converge to 3-hop paths");
+    assert!(converged, "4-node chain failed to converge");
 
-    // Verify parallel admin_call_many route_digest parity across all 4 nodes.
+    // Verify exact route_digest parity against independently computed chain geometry hashes.
     for (id, sock) in socks.iter().enumerate() {
         assert_eq!(
             serve(
@@ -183,10 +248,25 @@ fn four_node_chain_converges_and_zero_copy_splices_large_payload() {
         panic!("expected Reply::List from admin_call_many");
     };
     assert_eq!(digests.len(), 4);
-    for row in &digests {
+    for (id, row) in digests.iter().enumerate() {
         assert_eq!(field_bool(row, "ok"), Some(true));
         let data = field(row, "data").unwrap();
+        let (
+            expected_table,
+            expected_primary,
+            expected_secondary,
+            expected_links_hash,
+            expected_links,
+        ) = expected_chain_digest(id, 4);
+        assert_eq!(field_i64(data, "node_id"), Some(i64::try_from(id).unwrap()));
         assert_eq!(field_i64(data, "routes_count"), Some(4));
+        assert_eq!(field_i64(data, "links_count"), Some(expected_links));
+        assert_eq!(field_i64(data, "table_hash"), Some(expected_table));
+        assert_eq!(field_i64(data, "h1"), Some(expected_primary));
+        assert_eq!(field_i64(data, "h2"), Some(expected_secondary));
+        assert_eq!(field_i64(data, "lh1"), Some(expected_links_hash));
+        assert_eq!(field_i64(data, "any_hops"), Some(-1));
+        assert_eq!(field_i64(data, "any_orig"), Some(-1));
     }
 
     // Send a 128 KiB binary payload from n0 -> n3 across transit routers n1 and n2.
@@ -199,7 +279,6 @@ fn four_node_chain_converges_and_zero_copy_splices_large_payload() {
         payload: Value::Bytes(blob.clone()),
     }));
 
-    // Serve request on n3 and collect reply on n0.
     let mut served = false;
     let mut got_reply = None;
     let rpc_deadline = Instant::now() + Duration::from_secs(5);
@@ -228,7 +307,6 @@ fn four_node_chain_converges_and_zero_copy_splices_large_payload() {
     assert_eq!(reply.get_i64("hops"), Some(3));
     assert_eq!(reply.get("data"), Some(&Value::Bytes(blob)));
 
-    // Verify transit nodes n1 & n2 spliced without waking their event queues or leaking splices.
     assert_eq!(nodes[1].next_events(0, 16), []);
     assert_eq!(nodes[2].next_events(0, 16), []);
     let s1 = query_stats(&nodes[1]);
@@ -248,6 +326,70 @@ fn four_node_chain_converges_and_zero_copy_splices_large_payload() {
 
 #[cfg(unix)]
 #[test]
+fn zero_copy_transit_mutates_header_in_place_without_copying_payload() {
+    use super::wire::{MeshConn, WirePacket};
+    use faber_channel_wire::protocol::{FLAG_END_STREAM, FrameKind, RawFrame};
+    use faber_channel_wire::reactor::Reactor;
+    use faber_channel_wire::sys::{set_nonblocking, tune_socket_buffers};
+    use std::os::unix::io::AsRawFd;
+    use std::os::unix::net::UnixStream;
+
+    let (writer, _reader) = UnixStream::pair().unwrap();
+    set_nonblocking(writer.as_raw_fd()).unwrap();
+    tune_socket_buffers(writer.as_raw_fd(), 4096);
+    let mut reactor = Reactor::new().unwrap();
+    let mut conn = MeshConn::new(7, writer);
+
+    // Fill socket buffer so the next queued transit packet remains in `outbound` for pointer check.
+    let filler = RawFrame {
+        kind: FrameKind::Item,
+        flags: 0,
+        ttl: 1,
+        hops: 0,
+        conv_id: 1,
+        seq: 0,
+        deadline_ms: 0,
+        route: String::new(),
+        payload: vec![0xAA; 64 * 1024],
+    };
+    while conn.pending_bytes() == 0 {
+        assert!(conn.queue_frame(&filler, &mut reactor));
+    }
+
+    // Build an owned transit packet carrying non-Value raw payload bytes.
+    let raw_payload = vec![0xFF, 0xFE, 0xFD, 0xFC, 0x01, 0x02, 0x03, 0x04];
+    let open = RawFrame {
+        kind: FrameKind::Open,
+        flags: FLAG_END_STREAM,
+        ttl: 16,
+        hops: 1,
+        conv_id: 11,
+        seq: 0,
+        deadline_ms: 0,
+        route: "@mesh/n-9:raw".to_owned(),
+        payload: raw_payload.clone(),
+    };
+    let mut pkt = WirePacket::from_raw_frame(&open).unwrap();
+    let ptr_before = pkt.buffer_ptr();
+    pkt.set_conv_id(42);
+    pkt.set_ttl(15);
+    pkt.set_hops(2);
+    assert_eq!(pkt.conv_id(), 42);
+    assert_eq!(pkt.ttl(), 15);
+    assert_eq!(pkt.hops(), 2);
+    assert_eq!(pkt.payload(), raw_payload.as_slice());
+    assert_eq!(pkt.buffer_ptr(), ptr_before);
+
+    assert!(conn.queue_packet(pkt.into_bytes(), &mut reactor));
+    assert_eq!(
+        conn.peek_back_packet_ptr(),
+        Some(ptr_before),
+        "transit packet bytes must move into outbound queue without reallocation or copy"
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn anycast_selects_shortest_path_and_deterministic_lowest_origin_tiebreak() {
     let _guard = TEST_LOCK
         .lock()
@@ -258,9 +400,6 @@ fn anycast_selects_shortest_path_and_deterministic_lowest_origin_tiebreak() {
         .prefix("fmesh-any-")
         .tempdir_in("/tmp")
         .unwrap();
-    // Topology: n1 (anycast) -- n0 (caller) -- n2 (anycast)
-    // Both n1 and n2 are 1 hop from n0 -> deterministic tie-break selects lowest origin (n1).
-    // Also n3 -- n2 -> n3 is 1 hop from n2 and 3 hops from n1 -> n3 selects nearest (n2).
     let mut nodes = Vec::new();
     let mut socks = Vec::new();
     for id in 0..4usize {

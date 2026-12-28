@@ -25,7 +25,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 pub(super) struct NodeState {
     pub(super) my_id: u16,
     pub(super) my_uid: u32,
-    pub(super) sock_path: String,
+    pub(super) sock_path: Option<String>,
     pub(super) reactor: Reactor,
     pub(super) listener: UnixListener,
     pub(super) next_conn_id: u64,
@@ -46,8 +46,8 @@ pub(super) struct NodeState {
     pub(super) my_lsa_dirty_since: Option<Instant>,
     pub(super) last_spf: Instant,
     pub(super) route_gen: u64,
-    pub(super) bfs_dist: Vec<u16>,
-    pub(super) bfs_fh: Vec<u16>,
+    pub(super) bfs_dist: Vec<u32>,
+    pub(super) bfs_fh: Vec<u32>,
     pub(super) bfs_visited: Vec<u16>,
     pub(super) bfs_queue: VecDeque<u16>,
 
@@ -146,7 +146,7 @@ impl NodeState {
         Ok(Self {
             my_id,
             my_uid: current_uid(),
-            sock_path,
+            sock_path: Some(sock_path),
             reactor,
             listener,
             next_conn_id: FIRST_CONN_TOKEN,
@@ -180,6 +180,26 @@ impl NodeState {
             more_reads_pending: false,
             stopping: false,
         })
+    }
+
+    pub(super) fn unlink_socket_once(&mut self) {
+        if let Some(path) = self.sock_path.take() {
+            drop(std::fs::remove_file(path));
+        }
+    }
+
+    pub(super) fn send_packet_to_cid(&mut self, cid: u64, bytes: Vec<u8>) {
+        let ok = if let Some(conn) = self.conns.get_mut(&cid) {
+            if conn.raw.closing {
+                return;
+            }
+            conn.raw.queue_packet(bytes, &mut self.reactor)
+        } else {
+            return;
+        };
+        if !ok {
+            self.pending_drops.push(cid);
+        }
     }
 
     pub(super) fn send_frame_to_cid(&mut self, cid: u64, frame: &RawFrame) {
@@ -404,7 +424,7 @@ impl NodeState {
                 self.flush_ls_updates(false);
             }
         }
-        drop(std::fs::remove_file(&self.sock_path));
+        self.unlink_socket_once();
         close_fd(wake_rx);
     }
 }
@@ -428,7 +448,7 @@ pub(super) fn spawn_node_instance(
             let state = match NodeState::new(my_id, sock_path, local_routes, ev_clone) {
                 Ok(mut s) => {
                     if let Err(err) = s.reactor.add_read(wake_rx, TOKEN_WAKE) {
-                        drop(std::fs::remove_file(&s.sock_path));
+                        s.unlink_socket_once();
                         close_fd(wake_rx);
                         drop(ready_tx.send(Err(err)));
                         return;

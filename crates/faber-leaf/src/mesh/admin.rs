@@ -373,7 +373,7 @@ impl AdminEngine {
                         break;
                     }
                     Ok(n) => {
-                        peer.raw.decoder.push(&self.read_scratch[..n]);
+                        peer.raw.push_rx(&self.read_scratch[..n]);
                         bytes_read = bytes_read.saturating_add(n);
                         break;
                     }
@@ -389,26 +389,27 @@ impl AdminEngine {
                 }
             }
             while !should_drop {
-                match peer.raw.decoder.next_frame() {
-                    Ok(Some(f)) => match f.kind {
+                match peer.raw.next_packet() {
+                    Ok(Some(pkt)) => match pkt.kind() {
                         FrameKind::Item => {
-                            let val = decode_value(&f.payload).unwrap_or(Value::Nil);
-                            if (f.flags & FLAG_END_STREAM) != 0 {
-                                if let Some(w) = peer.calls.remove(&f.conv_id) {
+                            let val = decode_value(pkt.payload()).unwrap_or(Value::Nil);
+                            let conv_id = pkt.conv_id();
+                            if (pkt.flags() & FLAG_END_STREAM) != 0 {
+                                if let Some(w) = peer.calls.remove(&conv_id) {
                                     drop(w.tx.send(Ok(val)));
                                 }
-                            } else if let Some(w) = peer.calls.get_mut(&f.conv_id) {
+                            } else if let Some(w) = peer.calls.get_mut(&conv_id) {
                                 w.item = Some(val);
                             }
                         }
                         FrameKind::Done => {
-                            if let Some(w) = peer.calls.remove(&f.conv_id) {
+                            if let Some(w) = peer.calls.remove(&pkt.conv_id()) {
                                 drop(w.tx.send(Ok(w.item.unwrap_or(Value::Nil))));
                             }
                         }
                         FrameKind::Error => {
-                            if let Some(w) = peer.calls.remove(&f.conv_id) {
-                                let msg = decode_value(&f.payload)
+                            if let Some(w) = peer.calls.remove(&pkt.conv_id()) {
+                                let msg = decode_value(pkt.payload())
                                     .ok()
                                     .and_then(|v| v.as_str().map(str::to_owned))
                                     .unwrap_or_else(|| "remote_error".to_owned());

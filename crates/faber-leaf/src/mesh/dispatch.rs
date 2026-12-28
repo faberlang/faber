@@ -1,4 +1,4 @@
-//! Route argument parsing and command dispatch for `faber:mesh/*` (`mesh:*`).
+//! Multi-node handle registry, argument validation, and command dispatch for `faber:mesh/*`.
 
 use super::admin::{AdminCmd, admin_client};
 use super::node::spawn_node_instance;
@@ -7,40 +7,71 @@ use crate::channel::codec::{arg_to_value, unpack_args, value_to_reply};
 use crate::error::LeafError;
 use crate::value::{Arg, Reply};
 use faber_channel_wire::Value;
+use std::collections::HashMap;
 use std::io;
 use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::time::Duration;
 
-static NODE: OnceLock<Mutex<Option<Arc<NodeHandle>>>> = OnceLock::new();
-
-fn node_slot() -> &'static Mutex<Option<Arc<NodeHandle>>> {
-    NODE.get_or_init(|| Mutex::new(None))
+struct NodeRegistry {
+    next_id: i64,
+    nodes: HashMap<i64, Arc<NodeHandle>>,
 }
 
-fn active_node(route: &'static str) -> Result<Arc<NodeHandle>, LeafError> {
-    let guard = match node_slot().lock() {
+impl Default for NodeRegistry {
+    fn default() -> Self {
+        Self {
+            next_id: 1,
+            nodes: HashMap::new(),
+        }
+    }
+}
+
+static NODES: OnceLock<Mutex<NodeRegistry>> = OnceLock::new();
+
+fn registry() -> &'static Mutex<NodeRegistry> {
+    NODES.get_or_init(|| Mutex::new(NodeRegistry::default()))
+}
+
+fn lookup_node(route: &'static str, handle_id: i64) -> Result<Arc<NodeHandle>, LeafError> {
+    let guard = match registry().lock() {
         Ok(g) => g,
         Err(poisoned) => poisoned.into_inner(),
     };
-    guard
-        .clone()
-        .ok_or_else(|| LeafError::unavailable(route, "mesh node not started"))
+    guard.nodes.get(&handle_id).cloned().ok_or_else(|| {
+        LeafError::unavailable(route, format!("unknown mesh node handle {handle_id}"))
+    })
 }
 
-pub(super) fn stop_active_node() -> bool {
-    let Some(slot) = NODE.get() else {
+fn stop_one_node(handle_id: i64) -> bool {
+    let Some(reg) = NODES.get() else {
         return false;
     };
-    let mut guard = match slot.lock() {
+    let mut guard = match reg.lock() {
         Ok(g) => g,
         Err(poisoned) => poisoned.into_inner(),
     };
-    if let Some(handle) = guard.take() {
+    if let Some(handle) = guard.nodes.remove(&handle_id) {
         drop(guard);
         handle.stop();
         true
     } else {
         false
+    }
+}
+
+pub(super) fn stop_all_nodes() {
+    let Some(reg) = NODES.get() else {
+        return;
+    };
+    let handles: Vec<Arc<NodeHandle>> = {
+        let mut guard = match reg.lock() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        guard.nodes.drain().map(|(_, h)| h).collect()
+    };
+    for handle in handles {
+        handle.stop();
     }
 }
 
@@ -98,15 +129,15 @@ pub(super) fn serve(route: &str, opener: &[Arg]) -> Option<Result<Reply, LeafErr
     let args = unpack_args(opener);
     let res = match route {
         "mesh:start_node" => serve_start_node(&args),
-        "mesh:stop_node" => Ok(Reply::Bool(stop_active_node())),
+        "mesh:stop_node" => serve_stop_node(&args),
         "mesh:add_link" => serve_add_link(&args),
         "mesh:drop_link" => serve_drop_link(&args),
         "mesh:call_async" => serve_call_async(&args),
         "mesh:reply" => serve_reply(&args),
         "mesh:reply_error" => serve_reply_error(&args),
         "mesh:next_events" => serve_next_events(&args),
-        "mesh:routes" => serve_routes(),
-        "mesh:stats" => serve_stats(),
+        "mesh:routes" => serve_routes(&args),
+        "mesh:stats" => serve_stats(&args),
         "mesh:admin_connect" => serve_admin_connect(&args),
         "mesh:admin_disconnect" => serve_admin_disconnect(&args),
         "mesh:admin_call" => serve_admin_call(&args),
@@ -142,28 +173,30 @@ fn serve_start_node(args: &[Arg]) -> Result<Reply, LeafError> {
             ));
         }
     };
-    let mut guard = match node_slot().lock() {
+    let handle = spawn_node_instance(node_id, sock_path.clone(), routes)
+        .map_err(|err| LeafError::from_io(R, &sock_path, &err))?;
+    let mut guard = match registry().lock() {
         Ok(g) => g,
         Err(poisoned) => poisoned.into_inner(),
     };
-    if guard.is_some() {
-        return Err(LeafError::from_io(
-            R,
-            &sock_path,
-            &io::Error::new(io::ErrorKind::AlreadyExists, "mesh node already started"),
-        ));
-    }
-    let handle = spawn_node_instance(node_id, sock_path.clone(), routes)
-        .map_err(|err| LeafError::from_io(R, &sock_path, &err))?;
-    *guard = Some(handle);
-    Ok(Reply::Bool(true))
+    let handle_id = guard.next_id;
+    guard.next_id = guard.next_id.saturating_add(1);
+    guard.nodes.insert(handle_id, handle);
+    Ok(Reply::Int(handle_id))
+}
+
+fn serve_stop_node(args: &[Arg]) -> Result<Reply, LeafError> {
+    const R: &str = "mesh:stop_node";
+    let handle_id = arg_int(R, args, 0, "handle")?;
+    Ok(Reply::Bool(stop_one_node(handle_id)))
 }
 
 fn serve_add_link(args: &[Arg]) -> Result<Reply, LeafError> {
     const R: &str = "mesh:add_link";
-    let peer_id = arg_u16(R, args, 0, "peer_id")?;
-    let sock_path = arg_str(R, args, 1, "sock_path")?.to_owned();
-    let node = active_node(R)?;
+    let handle_id = arg_int(R, args, 0, "handle")?;
+    let peer_id = arg_u16(R, args, 1, "peer_id")?;
+    let sock_path = arg_str(R, args, 2, "sock_path")?.to_owned();
+    let node = lookup_node(R, handle_id)?;
     let (tx, rx) = mpsc::channel();
     if !node.send_cmd(NodeCmd::AddLink {
         peer_id,
@@ -181,8 +214,9 @@ fn serve_add_link(args: &[Arg]) -> Result<Reply, LeafError> {
 
 fn serve_drop_link(args: &[Arg]) -> Result<Reply, LeafError> {
     const R: &str = "mesh:drop_link";
-    let peer_id = arg_u16(R, args, 0, "peer_id")?;
-    let node = active_node(R)?;
+    let handle_id = arg_int(R, args, 0, "handle")?;
+    let peer_id = arg_u16(R, args, 1, "peer_id")?;
+    let node = lookup_node(R, handle_id)?;
     let (tx, rx) = mpsc::channel();
     if !node.send_cmd(NodeCmd::DropLink { peer_id, tx }) {
         return Err(LeafError::unavailable(R, "mesh node stopped"));
@@ -192,10 +226,11 @@ fn serve_drop_link(args: &[Arg]) -> Result<Reply, LeafError> {
 
 fn serve_call_async(args: &[Arg]) -> Result<Reply, LeafError> {
     const R: &str = "mesh:call_async";
-    let req_id = arg_int(R, args, 0, "req_id")?;
-    let target_route = arg_str(R, args, 1, "route")?.to_owned();
-    let payload = args.get(2).map_or(Value::Nil, arg_to_value);
-    let node = active_node(R)?;
+    let handle_id = arg_int(R, args, 0, "handle")?;
+    let req_id = arg_int(R, args, 1, "req_id")?;
+    let target_route = arg_str(R, args, 2, "route")?.to_owned();
+    let payload = args.get(3).map_or(Value::Nil, arg_to_value);
+    let node = lookup_node(R, handle_id)?;
     if !node.send_cmd(NodeCmd::CallAsync {
         req_id,
         route: target_route,
@@ -208,9 +243,10 @@ fn serve_call_async(args: &[Arg]) -> Result<Reply, LeafError> {
 
 fn serve_reply(args: &[Arg]) -> Result<Reply, LeafError> {
     const R: &str = "mesh:reply";
-    let in_id = arg_int(R, args, 0, "in_id")?;
-    let payload = args.get(1).map_or(Value::Nil, arg_to_value);
-    let node = active_node(R)?;
+    let handle_id = arg_int(R, args, 0, "handle")?;
+    let in_id = arg_int(R, args, 1, "in_id")?;
+    let payload = args.get(2).map_or(Value::Nil, arg_to_value);
+    let node = lookup_node(R, handle_id)?;
     if !node.send_cmd(NodeCmd::Reply { in_id, payload }) {
         return Err(LeafError::unavailable(R, "mesh node stopped"));
     }
@@ -219,9 +255,10 @@ fn serve_reply(args: &[Arg]) -> Result<Reply, LeafError> {
 
 fn serve_reply_error(args: &[Arg]) -> Result<Reply, LeafError> {
     const R: &str = "mesh:reply_error";
-    let in_id = arg_int(R, args, 0, "in_id")?;
-    let message = arg_str(R, args, 1, "message")?.to_owned();
-    let node = active_node(R)?;
+    let handle_id = arg_int(R, args, 0, "handle")?;
+    let in_id = arg_int(R, args, 1, "in_id")?;
+    let message = arg_str(R, args, 2, "message")?.to_owned();
+    let node = lookup_node(R, handle_id)?;
     if !node.send_cmd(NodeCmd::ReplyError { in_id, message }) {
         return Err(LeafError::unavailable(R, "mesh node stopped"));
     }
@@ -230,24 +267,26 @@ fn serve_reply_error(args: &[Arg]) -> Result<Reply, LeafError> {
 
 fn serve_next_events(args: &[Arg]) -> Result<Reply, LeafError> {
     const R: &str = "mesh:next_events";
-    let timeout_ms = match args.first() {
+    let handle_id = arg_int(R, args, 0, "handle")?;
+    let timeout_ms = match args.get(1) {
         Some(Arg::Int(v)) => *v,
         None | Some(Arg::Nil) => 50,
         Some(_) => return Err(LeafError::invalid_argument(R, "timeout_ms must be int")),
     };
-    let max_batch = match args.get(1) {
+    let max_batch = match args.get(2) {
         Some(Arg::Int(v)) if *v > 0 => usize::try_from(*v).unwrap_or(128),
         None | Some(Arg::Nil | Arg::Int(_)) => 128,
         Some(_) => return Err(LeafError::invalid_argument(R, "max_batch must be int")),
     };
-    let node = active_node(R)?;
+    let node = lookup_node(R, handle_id)?;
     let evs = node.next_events(timeout_ms, max_batch);
     Ok(Reply::List(evs.into_iter().map(value_to_reply).collect()))
 }
 
-fn serve_routes() -> Result<Reply, LeafError> {
+fn serve_routes(args: &[Arg]) -> Result<Reply, LeafError> {
     const R: &str = "mesh:routes";
-    let node = active_node(R)?;
+    let handle_id = arg_int(R, args, 0, "handle")?;
+    let node = lookup_node(R, handle_id)?;
     let (tx, rx) = mpsc::channel();
     if !node.send_cmd(NodeCmd::Routes { tx }) {
         return Err(LeafError::unavailable(R, "mesh node stopped"));
@@ -257,9 +296,10 @@ fn serve_routes() -> Result<Reply, LeafError> {
         .map_err(|_| LeafError::unavailable(R, "mesh node stopped"))
 }
 
-fn serve_stats() -> Result<Reply, LeafError> {
+fn serve_stats(args: &[Arg]) -> Result<Reply, LeafError> {
     const R: &str = "mesh:stats";
-    let node = active_node(R)?;
+    let handle_id = arg_int(R, args, 0, "handle")?;
+    let node = lookup_node(R, handle_id)?;
     let (tx, rx) = mpsc::channel();
     if !node.send_cmd(NodeCmd::Stats { tx }) {
         return Err(LeafError::unavailable(R, "mesh node stopped"));

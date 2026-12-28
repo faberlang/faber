@@ -50,7 +50,7 @@ impl NodeState {
                 for cid in cids {
                     self.drop_conn(cid);
                 }
-                drop(std::fs::remove_file(&self.sock_path));
+                self.unlink_socket_once();
                 self.stopping = true;
                 tx.send(()).ok();
             }

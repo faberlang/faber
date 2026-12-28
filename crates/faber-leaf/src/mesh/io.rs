@@ -127,7 +127,7 @@ impl NodeState {
     pub(super) fn read_conn(&mut self, cid: u64) {
         let mut bytes_read = 0usize;
         let mut should_drop = false;
-        let mut frames = Vec::new();
+        let mut packets = Vec::new();
 
         while bytes_read < MAX_READ_BYTES_PER_TURN {
             let mut hit_would_block = false;
@@ -142,7 +142,7 @@ impl NodeState {
                             break;
                         }
                         Ok(n) => {
-                            conn.raw.decoder.push(&self.read_scratch[..n]);
+                            conn.raw.push_rx(&self.read_scratch[..n]);
                             bytes_read = bytes_read.saturating_add(n);
                             break;
                         }
@@ -158,8 +158,8 @@ impl NodeState {
                     }
                 }
                 while !should_drop {
-                    match conn.raw.decoder.next_frame() {
-                        Ok(Some(f)) => frames.push(f),
+                    match conn.raw.next_packet() {
+                        Ok(Some(pkt)) => packets.push(pkt),
                         Ok(None) => break,
                         Err(_) => {
                             should_drop = true;
@@ -168,11 +168,11 @@ impl NodeState {
                     }
                 }
             }
-            for frame in frames.drain(..) {
+            for pkt in packets.drain(..) {
                 if !self.conns.contains_key(&cid) {
                     return;
                 }
-                self.handle_frame(cid, frame);
+                self.handle_packet(cid, pkt);
                 self.drain_pending_drops();
             }
             if should_drop || hit_would_block {

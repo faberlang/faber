@@ -24,7 +24,12 @@ mod router;
 mod splice;
 #[cfg(unix)]
 mod types;
+#[cfg(unix)]
+mod wire;
 
+#[cfg(test)]
+#[path = "mesh_edge_test.rs"]
+mod edge_tests;
 #[cfg(test)]
 #[path = "mesh_healing_test.rs"]
 mod healing_tests;
@@ -78,10 +83,10 @@ pub fn serve(route: &str, _args: &[Arg]) -> Option<Result<Reply, LeafError>> {
     }
 }
 
-/// Stop any active local mesh node and disconnect admin clients between execution runs.
+/// Stop all active local mesh nodes and disconnect admin clients between execution runs.
 #[cfg(unix)]
 pub fn reset_handles() {
-    dispatch::stop_active_node();
+    dispatch::stop_all_nodes();
     admin::reset_admin_handles();
 }
 

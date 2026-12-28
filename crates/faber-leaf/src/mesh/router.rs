@@ -2,7 +2,7 @@
 //! validation, zero-alloc reusable BFS SPF, coalescing timers, and route digest.
 
 use super::node::NodeState;
-use super::types::{BestRoute, LSA_COALESCE_MS, LsaEntry, SPF_COALESCE_MS};
+use super::types::{BestRoute, LSA_COALESCE_MS, LsaEntry, MAX_DIGEST_NODE_COUNT, SPF_COALESCE_MS};
 use faber_channel_wire::protocol::{FrameKind, RawFrame, Value};
 use faber_channel_wire::routing::{
     decode_dbd_summary, decode_lsa, encode_dbd_summary, encode_lsa, fnv1a_64,
@@ -10,6 +10,11 @@ use faber_channel_wire::routing::{
 use faber_channel_wire::sys::current_rss_bytes;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
+
+/// Sentinel for unvisited nodes in `bfs_dist` (disjoint from all `u16` hop counts).
+pub(super) const BFS_UNVISITED: u32 = u32::MAX;
+/// Sentinel for "no first hop yet" in `bfs_fh` (disjoint from all valid `u16` node IDs `0..=65535`).
+pub(super) const BFS_NO_FIRST_HOP: u32 = u32::MAX;
 
 impl NodeState {
     pub(super) fn active_mesh_peers(&self) -> Vec<(u16, u64)> {
@@ -190,7 +195,8 @@ impl NodeState {
         }
     }
 
-    /// Recompute shortest-path next hops in-place using reusable flat-`Vec` BFS scratch buffers.
+    /// Recompute shortest-path next hops in-place using reusable flat-`Vec<u32>` BFS scratch buffers.
+    /// Uses `u32::MAX` sentinels so all `u16` node IDs (`0..=65535`) remain valid transit routers.
     pub(super) fn recompute_ls_routes(&mut self) {
         self.ls_dirty = false;
         self.last_spf = Instant::now();
@@ -205,16 +211,16 @@ impl NodeState {
         );
         let cap = max_id + 1;
         if self.bfs_dist.len() < cap {
-            self.bfs_dist.resize(cap, u16::MAX);
-            self.bfs_fh.resize(cap, u16::MAX);
+            self.bfs_dist.resize(cap, BFS_UNVISITED);
+            self.bfs_fh.resize(cap, BFS_NO_FIRST_HOP);
         }
 
         // Clear only previously visited slots in O(visited).
         for &v in &self.bfs_visited {
             let idx = usize::from(v);
             if idx < self.bfs_dist.len() {
-                self.bfs_dist[idx] = u16::MAX;
-                self.bfs_fh[idx] = u16::MAX;
+                self.bfs_dist[idx] = BFS_UNVISITED;
+                self.bfs_fh[idx] = BFS_NO_FIRST_HOP;
             }
         }
         self.bfs_visited.clear();
@@ -222,7 +228,7 @@ impl NodeState {
 
         let me = usize::from(self.my_id);
         self.bfs_dist[me] = 0;
-        self.bfs_fh[me] = u16::MAX;
+        self.bfs_fh[me] = BFS_NO_FIRST_HOP;
         self.bfs_visited.push(self.my_id);
         self.bfs_queue.push_back(self.my_id);
 
@@ -235,7 +241,7 @@ impl NodeState {
             };
             for &v in &lsa_u.neighbors {
                 let v_idx = usize::from(v);
-                if v_idx >= self.bfs_dist.len() || self.bfs_dist[v_idx] != u16::MAX {
+                if v_idx >= self.bfs_dist.len() || self.bfs_dist[v_idx] != BFS_UNVISITED {
                     continue;
                 }
                 if u == self.my_id && !self.peer_to_conn.contains_key(&v) {
@@ -249,7 +255,11 @@ impl NodeState {
                     continue;
                 }
                 self.bfs_dist[v_idx] = d.saturating_add(1);
-                self.bfs_fh[v_idx] = if fh == u16::MAX { v } else { fh };
+                self.bfs_fh[v_idx] = if fh == BFS_NO_FIRST_HOP {
+                    u32::from(v)
+                } else {
+                    fh
+                };
                 self.bfs_visited.push(v);
                 self.bfs_queue.push_back(v);
             }
@@ -280,18 +290,23 @@ impl NodeState {
         }
 
         // Sort visited remote nodes by `(dist, origin_id)` for deterministic anycast tie-breaks.
-        let mut nodes: Vec<(u16, u16, u16)> = Vec::with_capacity(self.bfs_visited.len());
+        let mut nodes: Vec<(u16, u16, u32)> = Vec::with_capacity(self.bfs_visited.len());
         for &v in &self.bfs_visited {
             if v != self.my_id {
                 let idx = usize::from(v);
-                nodes.push((self.bfs_dist[idx], v, self.bfs_fh[idx]));
+                let hops = u16::try_from(self.bfs_dist[idx]).unwrap_or(u16::MAX);
+                nodes.push((hops, v, self.bfs_fh[idx]));
             }
         }
         nodes.sort_unstable_by_key(|&(d, v, _)| (d, v));
 
         for (d, v, fh) in nodes {
             if let Some(lsa) = self.lsdb.get(&v) {
-                let nh = if fh == u16::MAX { None } else { Some(fh) };
+                let nh = if fh == BFS_NO_FIRST_HOP {
+                    None
+                } else {
+                    u16::try_from(fh).ok()
+                };
                 for r in &lsa.routes {
                     if let Some(existing) = self.best_routes.get_mut(r) {
                         if existing.route_gen != cur_gen {
@@ -319,10 +334,10 @@ impl NodeState {
     }
 
     pub(super) fn flush_ls_updates(&mut self, force: bool) {
-        if let Some(since) = self.my_lsa_dirty_since {
-            if force || since.elapsed() >= Duration::from_millis(LSA_COALESCE_MS) {
-                self.originate_my_lsa(None);
-            }
+        if let Some(since) = self.my_lsa_dirty_since
+            && (force || since.elapsed() >= Duration::from_millis(LSA_COALESCE_MS))
+        {
+            self.originate_my_lsa(None);
         }
         if self.ls_dirty {
             let spf_ready =
@@ -336,7 +351,8 @@ impl NodeState {
     /// Build a compact deterministic parity digest over this node's routing table and links.
     pub(super) fn build_route_digest(&mut self, node_count: usize) -> Value {
         self.flush_ls_updates(true);
-        let mut hops_by_id = vec![-1i64; node_count];
+        let bounded = node_count.min(MAX_DIGEST_NODE_COUNT);
+        let mut hops_by_id = vec![-1i64; bounded];
         let mut any_hops = -1i64;
         let mut any_orig = -1i64;
 
@@ -355,7 +371,7 @@ impl NodeState {
             } else if let Some(rest) = route.strip_prefix("@mesh/n-")
                 && let Some(id_str) = rest.strip_suffix(":compute")
                 && let Ok(dst) = id_str.parse::<usize>()
-                && dst < node_count
+                && dst < bounded
             {
                 hops_by_id[dst] = i64::from(best.hops);
             }

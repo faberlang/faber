@@ -187,26 +187,27 @@ fn leaf_dispatch_roundtrip_and_safe_socket_bind() {
     assert_eq!(err.kind(), LeafErrorKind::AlreadyExists);
     assert_eq!(std::fs::read(&regular).unwrap(), b"do-not-delete");
 
-    // Start local node via leaf routes and verify loopback + reply + reply_error + stats + admin.
+    // Start local node via handle-based leaf routes and verify loopback + reply + reply_error + stats + admin.
     let sock = dir.path().join("node0.sock");
     let sock_str = sock.to_string_lossy().into_owned();
-    assert_eq!(
-        serve(
-            "faber:mesh/start_node",
-            &[
-                Arg::Int(0),
-                Arg::Str(sock_str.clone()),
-                Arg::Str("@mesh/local:echo,@mesh/local:fail".into()),
-            ],
-        )
-        .unwrap()
-        .unwrap(),
-        Reply::Bool(true)
-    );
+    let Reply::Int(handle) = serve(
+        "faber:mesh/start_node",
+        &[
+            Arg::Int(0),
+            Arg::Str(sock_str.clone()),
+            Arg::Str("@mesh/local:echo,@mesh/local:fail".into()),
+        ],
+    )
+    .unwrap()
+    .unwrap() else {
+        panic!("expected Reply::Int handle from start_node");
+    };
+    assert!(handle > 0);
 
     serve(
         "faber:mesh/call_async",
         &[
+            Arg::Int(handle),
             Arg::Int(1),
             Arg::Str("@mesh/local:echo".into()),
             Arg::Str("ping".into()),
@@ -216,7 +217,12 @@ fn leaf_dispatch_roundtrip_and_safe_socket_bind() {
     .unwrap();
     serve(
         "faber:mesh/call_async",
-        &[Arg::Int(2), Arg::Str("@mesh/local:fail".into()), Arg::Nil],
+        &[
+            Arg::Int(handle),
+            Arg::Int(2),
+            Arg::Str("@mesh/local:fail".into()),
+            Arg::Nil,
+        ],
     )
     .unwrap()
     .unwrap();
@@ -225,10 +231,12 @@ fn leaf_dispatch_roundtrip_and_safe_socket_bind() {
     let mut saw_err = false;
     let deadline = Instant::now() + Duration::from_secs(3);
     while (!saw_ok || !saw_err) && Instant::now() < deadline {
-        let Reply::List(evs) = serve("faber:mesh/next_events", &[Arg::Int(50), Arg::Int(32)])
-            .unwrap()
-            .unwrap()
-        else {
+        let Reply::List(evs) = serve(
+            "faber:mesh/next_events",
+            &[Arg::Int(handle), Arg::Int(50), Arg::Int(32)],
+        )
+        .unwrap()
+        .unwrap() else {
             panic!("expected list");
         };
         for ev in evs {
@@ -238,14 +246,14 @@ fn leaf_dispatch_roundtrip_and_safe_socket_bind() {
                     if field_str(&ev, "route") == Some("@mesh/local:echo") {
                         serve(
                             "faber:mesh/reply",
-                            &[Arg::Int(in_id), Arg::Str("pong".into())],
+                            &[Arg::Int(handle), Arg::Int(in_id), Arg::Str("pong".into())],
                         )
                         .unwrap()
                         .unwrap();
                     } else {
                         serve(
                             "faber:mesh/reply_error",
-                            &[Arg::Int(in_id), Arg::Str("boom".into())],
+                            &[Arg::Int(handle), Arg::Int(in_id), Arg::Str("boom".into())],
                         )
                         .unwrap()
                         .unwrap();
@@ -293,7 +301,9 @@ fn leaf_dispatch_roundtrip_and_safe_socket_bind() {
         Reply::Bool(true)
     );
     assert_eq!(
-        serve("faber:mesh/stop_node", &[]).unwrap().unwrap(),
+        serve("faber:mesh/stop_node", &[Arg::Int(handle)])
+            .unwrap()
+            .unwrap(),
         Reply::Bool(true)
     );
     assert!(!sock.exists());

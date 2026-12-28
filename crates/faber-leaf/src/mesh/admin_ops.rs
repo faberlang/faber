@@ -1,7 +1,7 @@
 //! Admin control-plane RPC handlers served over a mesh node's multiplexed UDS socket.
 
 use super::node::NodeState;
-use super::types::{BestRoute, push_node_event};
+use super::types::{BestRoute, MAX_DIGEST_NODE_COUNT, WirePacket, push_node_event};
 use faber_channel_wire::protocol::{
     FLAG_END_STREAM, FrameKind, RawFrame, Value, decode_value, encode_value_vec,
 };
@@ -113,10 +113,10 @@ impl NodeState {
         ])
     }
 
-    pub(super) fn handle_admin_open(&mut self, cid: u64, frame: &RawFrame) {
-        let conv_id = frame.conv_id;
-        let payload = decode_value(&frame.payload).unwrap_or(Value::Nil);
-        match frame.route.as_str() {
+    pub(super) fn handle_admin_open(&mut self, cid: u64, packet: &WirePacket) {
+        let conv_id = packet.conv_id();
+        let payload = decode_value(packet.payload()).unwrap_or(Value::Nil);
+        match packet.route() {
             "admin:info" | "admin:stats" => {
                 let val = self.build_stats_value();
                 self.send_admin_reply(cid, conv_id, &val);
@@ -126,10 +126,15 @@ impl NodeState {
                 self.send_admin_reply(cid, conv_id, &val);
             }
             "admin:route_digest" => {
-                let n = payload
-                    .get_i64("node_count")
-                    .and_then(|v| usize::try_from(v).ok())
-                    .unwrap_or(0);
+                let raw_count = payload.get_i64("node_count").unwrap_or(0);
+                let Ok(n) = usize::try_from(raw_count) else {
+                    self.send_error_frame(cid, conv_id, 0, "node_count out of range");
+                    return;
+                };
+                if n > MAX_DIGEST_NODE_COUNT {
+                    self.send_error_frame(cid, conv_id, 0, "node_count out of range");
+                    return;
+                }
                 let val = self.build_route_digest(n);
                 self.send_admin_reply(cid, conv_id, &val);
             }
