@@ -653,16 +653,17 @@ impl FunctionBuilder<'_> {
         ))
     }
 
-    /// Lower argument `index` (receiver excluded) of a collection runtime call. The text operands
-    /// the MIR validator requires to be exactly `textus` (`starts_with`/`ends_with`/`split`
+    /// Lower argument `index` (receiver excluded) of a collection runtime call. Explicit
+    /// `copy` argument markers duplicate before any text widening; the text operands the
+    /// MIR validator requires to be exactly `textus` (`starts_with`/`ends_with`/`split`
     /// separator, `replace` pair) widen from the ASCII family first.
     pub(crate) fn lower_collection_call_arg(
         &mut self,
         op: MirCollectionOp,
         index: usize,
-        arg: &HirExpression,
+        arg: &radix_hir::HirCallArg,
     ) -> Option<MirOperand> {
-        let lowered = self.lower_call_arg_value(arg)?;
+        let lowered = self.lower_marked_call_arg(arg)?;
         let text_operand = match op {
             MirCollectionOp::StartsWith
             | MirCollectionOp::EndsWith
@@ -673,7 +674,7 @@ impl FunctionBuilder<'_> {
             _ => false,
         };
         if text_operand {
-            self.widen_text_argument(lowered, arg)
+            self.widen_text_argument(lowered, &arg.expr)
         } else {
             Some(lowered)
         }

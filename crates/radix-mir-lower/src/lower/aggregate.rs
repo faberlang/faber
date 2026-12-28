@@ -703,7 +703,7 @@ impl FunctionBuilder<'_> {
                 }
                 let mut lowered_args = Vec::with_capacity(args.len());
                 for arg in args {
-                    lowered_args.push(self.lower_expr_value(&arg.expr)?);
+                    lowered_args.push(self.lower_marked_call_arg(arg)?);
                 }
                 let fields = self.variant_payload(*def_id, lowered_args, expr.span);
                 // A generic enum written bare (`∷ Cista`) carries the raw head in `target`;

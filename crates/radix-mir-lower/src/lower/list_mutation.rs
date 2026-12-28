@@ -31,9 +31,9 @@ impl FunctionBuilder<'_> {
         let index_ty = self.expr_ty(&args[0].expr)?;
         let mut second_ty = self.expr_ty(&args[1].expr)?;
         let result_ty = self.expr_ty(expr)?;
-        let index = self.lower_call_arg_value(&args[0].expr)?;
+        let index = self.lower_marked_call_arg(&args[0])?;
         let index = self.assign_temp(MirValueKind::Operand(index), index_ty, args[0].expr.span);
-        let second = self.lower_call_arg_value(&args[1].expr)?;
+        let second = self.lower_marked_call_arg(&args[1])?;
         // Contextual typing can describe the destination rather than the value returned by
         // a call or projection. Preserve the actual carrier before snapshotting and widening.
         if insert && let Some(storage_ty) = self.operand_storage_ty(&second) {

@@ -1,0 +1,12 @@
++++ toml
+locale = "en"
+diagnostics = ["E0739"]
+
+[case.expect]
+check_only = true
+
++++ faber
+main {
+    mut list<signed> xs ← []
+    xs.append(copy 42)
+}
