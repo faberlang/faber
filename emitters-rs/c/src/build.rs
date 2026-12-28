@@ -254,14 +254,17 @@ fn fnv1a_pair(chunks: &[&[u8]]) -> String {
     format!("{h1:016x}{h2:016x}")
 }
 
-fn compiler_version_and_flavor(compiler: &Path) -> (String, PchFlavor) {
-    let output = Command::new(compiler).arg("--version").output().ok();
+fn compiler_version_and_flavor(
+    compiler: &Path,
+    run: &mut dyn FnMut(&mut Command) -> Option<(bool, Vec<u8>, Vec<u8>)>,
+) -> (String, PchFlavor) {
+    let output = run(Command::new(compiler).arg("--version"));
     let text = output
-        .filter(|out| out.status.success())
+        .filter(|out| out.0)
         .map(|out| {
-            let mut s = String::from_utf8_lossy(&out.stdout).into_owned();
+            let mut s = String::from_utf8_lossy(&out.1).into_owned();
             if s.trim().is_empty() {
-                s = String::from_utf8_lossy(&out.stderr).into_owned();
+                s = String::from_utf8_lossy(&out.2).into_owned();
             }
             s
         })
@@ -411,6 +414,17 @@ fn prune_runtime_cache(root: &std::path::Path, active: &std::path::Path) {
 }
 
 fn ensure_cached_c_runtime(compiler: &Path) -> Result<CachedCRuntime, BuildError> {
+    ensure_cached_c_runtime_with(compiler, &mut |cmd| {
+        cmd.output()
+            .ok()
+            .map(|out| (out.status.success(), out.stdout, out.stderr))
+    })
+}
+
+fn ensure_cached_c_runtime_with(
+    compiler: &Path,
+    run: &mut dyn FnMut(&mut Command) -> Option<(bool, Vec<u8>, Vec<u8>)>,
+) -> Result<CachedCRuntime, BuildError> {
     let map = c_runtime_mem_cache();
     if let Ok(guard) = map.lock()
         && let Some(hit) = guard.get(compiler)
@@ -460,14 +474,9 @@ fn ensure_cached_c_runtime(compiler: &Path) -> Result<CachedCRuntime, BuildError
         if fs::rename(&stage_dir, &slot_dir).is_err() {
             drop(fs::remove_dir_all(&stage_dir));
             if !header_path.is_file() {
-                fs::create_dir_all(&include_dir).map_err(|err| BuildError::Io(err.to_string()))?;
-                for (name, content) in RUNTIME {
-                    let target = include_dir.join(name);
-                    if !target.is_file() {
-                        fs::write(&target, content)
-                            .map_err(|err| BuildError::Io(err.to_string()))?;
-                    }
-                }
+                return Err(BuildError::Io(
+                    "could not publish complete C runtime cache".to_owned(),
+                ));
             }
         }
     }
@@ -475,14 +484,14 @@ fn ensure_cached_c_runtime(compiler: &Path) -> Result<CachedCRuntime, BuildError
     // 2. Cold path only: probe compiler flavor once and build a precompiled header
     // directly against the final `faber.h` path so Clang/GCC record the canonical
     // header path, then rename atomically into place.
-    let (_version, flavor) = compiler_version_and_flavor(compiler);
+    let (_version, flavor) = compiler_version_and_flavor(compiler, run);
     let pch_header = if let Some(ext) = flavor.extension() {
         let pch_path = include_dir.join(format!("faber.h.{ext}"));
         if pch_path.is_file() {
             Some(header_path)
         } else {
             let tmp_pch = include_dir.join(format!(".faber.h.{ext}.tmp.{}", unique_suffix()));
-            let ok = Command::new(compiler)
+            let ok = run(Command::new(compiler)
                 .arg("-x")
                 .arg("c-header")
                 .arg("-O0")
@@ -491,9 +500,8 @@ fn ensure_cached_c_runtime(compiler: &Path) -> Result<CachedCRuntime, BuildError
                 .arg(&include_dir)
                 .arg(&header_path)
                 .arg("-o")
-                .arg(&tmp_pch)
-                .output()
-                .is_ok_and(|out| out.status.success() && tmp_pch.is_file());
+                .arg(&tmp_pch))
+            .is_some_and(|out| out.0 && tmp_pch.is_file());
             if ok {
                 if fs::rename(&tmp_pch, &pch_path).is_err() {
                     drop(fs::remove_file(&tmp_pch));
@@ -650,4 +658,19 @@ fn executable_filename() -> &'static str {
     } else {
         "program"
     }
+}
+
+/// Expose the same cached headers used by the emitter builder to bundled corpus builds.
+pub fn corpus_cached_runtime(
+    compiler: &Path,
+    run: &mut dyn FnMut(&mut Command) -> Option<(bool, Vec<u8>, Vec<u8>)>,
+) -> Option<(PathBuf, Option<PathBuf>)> {
+    ensure_cached_c_runtime_with(compiler, run)
+        .ok()
+        .map(|cached| (cached.include_dir, cached.pch_header))
+}
+
+/// Invalidate a cached PCH after a successful compilation without it.
+pub fn corpus_invalidate_pch(compiler: &Path, include_dir: &Path) {
+    invalidate_cached_c_pch(compiler, include_dir);
 }

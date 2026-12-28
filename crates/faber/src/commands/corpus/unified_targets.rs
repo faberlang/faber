@@ -575,11 +575,16 @@ pub(super) fn invoke_external_plugin(
 
 fn resolve_c_compiler() -> Option<PathBuf> {
     if let Some(cc) = std::env::var_os("CC").filter(|v| !v.is_empty()) {
-        return Some(PathBuf::from(cc));
+        let path = PathBuf::from(&cc);
+        return Some(if path.components().count() == 1 {
+            find_on_path(&path.to_string_lossy()).unwrap_or(path)
+        } else {
+            path
+        });
     }
     for candidate in ["clang", "cc", "gcc"] {
-        if find_on_path(candidate).is_some() {
-            return Some(PathBuf::from(candidate));
+        if let Some(path) = find_on_path(candidate) {
+            return Some(path);
         }
     }
     None
@@ -623,7 +628,17 @@ fn resolve_go_runtime_dir() -> Option<PathBuf> {
     None
 }
 
-fn format_go_mod(runtime_dir: Option<&Path>) -> String {
+pub(super) fn resolve_unified_go_runtime() -> Option<PathBuf> {
+    if std::env::var_os("FABER_GO_RUNTIME_DIR").is_none_or(|v| v.is_empty()) {
+        faber_cli::runtime_cache::provider()
+            .and_then(|p| (p.go)())
+            .or_else(resolve_go_runtime_dir)
+    } else {
+        resolve_go_runtime_dir()
+    }
+}
+
+pub(super) fn format_go_mod(runtime_dir: Option<&Path>) -> String {
     let mut out = String::from("module unifiedcase\n\ngo 1.22\n");
     if let Some(rt_dir) = runtime_dir {
         let raw = rt_dir.display().to_string();
@@ -729,7 +744,39 @@ fn build_c_executable(
                 .to_owned(),
         };
     };
-    let Some(runtime_dir) = resolve_c_runtime_dir() else {
+    let cached = if std::env::var_os("FABER_C_RUNTIME_DIR").is_none_or(|v| v.is_empty()) {
+        let mut cache_limits = limits.clone();
+        cache_limits.wall_timeout = contract.setup_timeout;
+        cache_limits.max_file_bytes = None;
+        cache_limits.preserve_cwd = true;
+        let key = isolation::JobKey::new("build-cache", "c", 0);
+        faber_cli::runtime_cache::provider()
+            .and_then(|p| {
+                (p.c)(&cc, &mut |cmd| {
+                    isolation::run_isolated(work_dir, &key, &cache_limits, cmd)
+                        .ok()
+                        .map(|run| {
+                            (
+                                matches!(run.outcome, isolation::RunOutcome::Exited { code: 0 }),
+                                run.stdout,
+                                run.stderr,
+                            )
+                        })
+                })
+            })
+            .map(|(dir, header)| {
+                let dir = fs::canonicalize(&dir).unwrap_or(dir);
+                let header = header.map(|path| fs::canonicalize(&path).unwrap_or(path));
+                (dir, header)
+            })
+    } else {
+        None
+    };
+    let runtime_dir = cached
+        .as_ref()
+        .map(|(dir, _)| dir.clone())
+        .or_else(resolve_c_runtime_dir);
+    let Some(runtime_dir) = runtime_dir else {
         return TargetPrep::Refused {
             phase: "build",
             class: RefusalClass::Never,
@@ -752,22 +799,74 @@ fn build_c_executable(
             diagnostics: format!("cannot write {}: {error}", src_path.display()),
         };
     }
-    let mut command = Command::new(cc);
-    command
-        .arg("-O0")
-        .arg("-pthread")
-        .arg("-I")
-        .arg(&runtime_dir)
-        .arg(&src_path)
-        .arg("-lm")
-        .arg("-o")
-        .arg(&exe_path);
     let mut build_limits = limits.clone();
     build_limits.wall_timeout = contract.setup_timeout;
     // Compilation legitimately writes object files and binaries larger than the 4 MiB runtime cap.
     build_limits.max_file_bytes = None;
     let key = isolation::JobKey::new("build", "c", 0);
-    match isolation::run_isolated(work_dir, &key, &build_limits, &mut command) {
+    let pch = cached
+        .as_ref()
+        .and_then(|(_, pch)| pch.as_deref())
+        .filter(|_| {
+            source_bytes
+                .windows(b"#include \"faber.h\"".len())
+                .any(|w| w == b"#include \"faber.h\"")
+        });
+    let run_compile = |include_dir: &Path, pch: Option<&Path>| {
+        let mut command = Command::new(&cc);
+        command
+            .arg("-O0")
+            .arg("-pthread")
+            .arg("-I")
+            .arg(include_dir);
+        if let Some(header) = pch {
+            command.arg("-include").arg(header);
+        }
+        command.arg(&src_path).arg("-lm").arg("-o").arg(&exe_path);
+        isolation::run_isolated(work_dir, &key, &build_limits, &mut command)
+    };
+    let first = run_compile(&runtime_dir, pch);
+    let result = match first {
+        Ok(ref run)
+            if pch.is_some()
+                && matches!(run.outcome, isolation::RunOutcome::Exited { code } if code != 0) =>
+        {
+            // GCC can implicitly load a .gch adjacent to an included header even
+            // without -include. Retry from a private header-only copy instead.
+            let fallback_dir = build_dir.join("include-no-pch");
+            let copied = fs::create_dir_all(&fallback_dir).and_then(|()| {
+                for entry in fs::read_dir(&runtime_dir)? {
+                    let entry = entry?;
+                    let path = entry.path();
+                    if entry.file_type()?.is_file()
+                        && matches!(
+                            path.extension().and_then(|ext| ext.to_str()),
+                            Some("h" | "inc")
+                        )
+                    {
+                        fs::copy(&path, fallback_dir.join(entry.file_name()))?;
+                    }
+                }
+                Ok(())
+            });
+            let retry = if copied.is_ok() {
+                Some(run_compile(&fallback_dir, None))
+            } else {
+                None
+            };
+            if matches!(&retry, Some(Ok(run)) if matches!(run.outcome, isolation::RunOutcome::Exited { code: 0 }))
+            {
+                if let Some(provider) = faber_cli::runtime_cache::provider() {
+                    (provider.invalidate_c)(&cc, &runtime_dir);
+                }
+            }
+            // When fallback also fails, report its diagnostics: these are the
+            // errors from compiling without the rejected PCH.
+            retry.unwrap_or(first)
+        }
+        _ => first,
+    };
+    match result {
         Ok(run) if matches!(run.outcome, isolation::RunOutcome::Exited { code: 0 }) => {
             let output_dir = match prepare_file_output_dir(contract, work_dir) {
                 Ok(dir) => dir,
@@ -820,7 +919,7 @@ fn build_go_executable(
     };
     let src_text = String::from_utf8_lossy(source_bytes);
     let imports_rt = src_text.contains("\"faber/rt\"") || src_text.contains("\"faber/rt/");
-    let runtime_dir = resolve_go_runtime_dir();
+    let runtime_dir = resolve_unified_go_runtime();
     if imports_rt && runtime_dir.is_none() {
         return TargetPrep::Refused {
             phase: "build",
