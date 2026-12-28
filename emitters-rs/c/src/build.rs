@@ -529,7 +529,7 @@ fn compile_and_link_units(units: &[CPackageUnitSource]) -> Result<BuiltArtifact,
     fs::create_dir_all(&src_dir).map_err(|err| BuildError::Io(err.to_string()))?;
     fs::create_dir_all(&obj_dir).map_err(|err| BuildError::Io(err.to_string()))?;
 
-    let executable = dir.path().join("program");
+    let executable = dir.path().join(executable_filename());
     if units.len() == 1 {
         let source_path = src_dir.join(&units[0].file);
         fs::write(&source_path, &units[0].code).map_err(|err| BuildError::Io(err.to_string()))?;
@@ -643,3 +643,11 @@ fn compile_and_link_units(units: &[CPackageUnitSource]) -> Result<BuiltArtifact,
 #[cfg(test)]
 #[path = "build_test.rs"]
 mod tests;
+
+fn executable_filename() -> &'static str {
+    if cfg!(windows) {
+        "program.exe"
+    } else {
+        "program"
+    }
+}
