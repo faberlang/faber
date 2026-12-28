@@ -196,6 +196,7 @@ faber-device-tests	--test integration	clif_jit_device_test::strict_jit_stats_rep
 faber-host-clif	--lib	sermo::sermo_test::a_map_reply_materializes_as_open_data
 faber-host-clif	--lib	tensor::gather_trap_test::gather_non_integer_id_traps_with_english_text
 faber-host-clif	--test restricted_startup_link	restricted_startup_dead_strips_unused_db_sqlite_and_leaves
+faber-host-clif	--test restricted_sermo_link	restricted_console_consumer_omits_websocket_and_db_symbols
 faber-leaf	--lib	process::tests::both_exec_routes_decode_invalid_and_mixed_utf8_like_go_leaf
 faber-leaf	--lib	process::tests::capture_accepts_flattened_argv
 faber-leaf	--lib	process::tests::capture_decodes_invalid_and_mixed_utf8_like_go_leaf

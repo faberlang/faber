@@ -1,29 +1,81 @@
-//! Live wire-backed `faber:channel` streaming bridge for CLIF `sermo` send/receive views.
+//! Live wire-backed bidirectional streaming bridge for CLIF `sermo` send/receive views.
 //!
 //! Included as a submodule of [`super`] (`sermo.rs`) so wire-stream operations
 //! never hold the global `CONVERSATIONS` mutex across blocking channel I/O.
+//!
+//! # Linker constraint
+//!
+//! [`Slot`] stores a type-erased [`WireStreamHandle`] trait object and all generic
+//! helpers accept `Option<WireStreamHooks>`. Only [`channel_wire_hooks`] references
+//! `faber_leaf::channel::*`, and only the isolated full-service wrappers call it.
+//! Restricted builds pass `None`, so dead-stripping omits `faber_leaf::channel`
+//! completely when channel transport is not selected.
 
 use std::sync::Arc;
 
-use faber_leaf::channel::{
-    ChannelStream, StreamEvent, has_default_peer, open_external_stream, stream_error,
-};
-use faber_leaf::{self as leaf, LeafErrorKind};
+use faber_leaf::{Arg, LeafError, LeafErrorKind, Reply};
 
 use super::{CONVERSATIONS, Fault, external_element_arg, reply_element, slot};
 use crate::arena::ArenaPointer;
+use crate::services::ServiceBinding;
 
-/// Whether `route` is a scoped external route eligible for wire-backed streaming.
-pub(super) fn is_wire_stream_route(route: &str) -> bool {
-    route.starts_with('@') && !leaf::is_route(route)
+/// Next inbound event delivered by a type-erased [`WireStreamHandle`].
+pub(super) enum WireStreamEvent {
+    /// One decoded item frame pushed by the remote peer.
+    Item(Reply),
+    /// Normal end-of-stream completion from the remote peer.
+    Done,
+    /// Fault or transport disconnect reported by the remote peer or reactor.
+    Error(String),
 }
 
-/// Lazily attach a live [`ChannelStream`] to conversation `handle` when it targets an
-/// external scoped route and a default `faber:channel` peer is active.
+/// Type-erased handle for an optional live bidirectional wire stream.
+///
+/// Restricted builds never construct a concrete implementation, keeping `Slot`,
+/// `Slot::drop`, `close`, `release`, and `reset_conversations` free of relocations
+/// to `faber_leaf::channel::*`.
+pub(super) trait WireStreamHandle: Send + Sync {
+    /// Scoped route targeted by this stream.
+    fn target_route(&self) -> &str;
+    /// Send one outbound payload frame.
+    fn send(&self, arg: &Arg) -> Result<(), LeafError>;
+    /// Half-close the outbound send side.
+    fn finish_send(&self) -> Result<(), LeafError>;
+    /// Block until the next inbound event arrives.
+    fn recv(&self) -> WireStreamEvent;
+    /// Explicitly cancel/close the remote stream.
+    fn close(&self);
+}
+
+/// Function-pointer table supplying optional live wire-stream transport operations.
+#[derive(Copy, Clone)]
+pub struct WireStreamHooks {
+    pub(super) has_default_peer: fn() -> bool,
+    pub(super) open_external_stream:
+        fn(&str, &[Arg]) -> Option<Result<Arc<dyn WireStreamHandle>, LeafError>>,
+    pub(super) stream_error: fn(&str, String) -> LeafError,
+}
+
+/// Whether `route` is a scoped external route eligible for wire-backed streaming
+/// under `binding`.
+pub(super) fn is_wire_stream_route(binding: ServiceBinding, route: &str) -> bool {
+    binding.wire_stream_enabled()
+        && binding.allows_scoped_external()
+        && route.starts_with('@')
+        && !binding.is_leaf_route(route)
+}
+
+/// Lazily attach a live [`WireStreamHandle`] to conversation `handle` when it targets an
+/// external scoped route and a default transport peer is active.
 ///
 /// Returns `None` when `handle` should keep in-process conversation semantics,
 /// `Some(Ok(stream))` when wired, or `Some(Err(()))` after recording an open fault.
-pub(super) fn ensure_wire_stream(handle: i64) -> Option<Result<Arc<ChannelStream>, ()>> {
+fn ensure_wire_stream(
+    handle: i64,
+    binding: ServiceBinding,
+    hooks: Option<WireStreamHooks>,
+) -> Option<Result<Arc<dyn WireStreamHandle>, ()>> {
+    let hooks = hooks?;
     let (route, opener) = {
         let mut table = CONVERSATIONS
             .lock()
@@ -32,14 +84,14 @@ pub(super) fn ensure_wire_stream(handle: i64) -> Option<Result<Arc<ChannelStream
         if let Some(stream) = &open.wire_stream {
             return Some(Ok(Arc::clone(stream)));
         }
-        if !is_wire_stream_route(open.conversation.route())
+        if !is_wire_stream_route(binding, open.conversation.route())
             || open.closed
             || open.generator
             || open.handler_reply.is_some()
             || open.handler_error.is_some()
             || open.conversation.served.is_some()
             || open.inbound_terminal.is_some()
-            || !has_default_peer()
+            || !(hooks.has_default_peer)()
         {
             return None;
         }
@@ -49,10 +101,9 @@ pub(super) fn ensure_wire_stream(handle: i64) -> Option<Result<Arc<ChannelStream
         )
     };
 
-    let opened = open_external_stream(&route, &opener)?;
+    let opened = (hooks.open_external_stream)(&route, &opener)?;
     match opened {
         Ok(stream) => {
-            let stream = Arc::new(stream);
             let (chosen, need_finish, stale) = {
                 let mut table = CONVERSATIONS
                     .lock()
@@ -94,10 +145,16 @@ pub(super) fn ensure_wire_stream(handle: i64) -> Option<Result<Arc<ChannelStream
     }
 }
 
-/// Forward one outbound `sermo_send` payload over an attached [`ChannelStream`],
+/// Forward one outbound `sermo_send` payload over an attached [`WireStreamHandle`],
 /// returning `None` if `handle` uses in-process queuing instead.
-pub(super) fn wire_send(handle: i64, tag: i32, bits: i64) -> Option<i8> {
-    let stream = match ensure_wire_stream(handle)? {
+pub(super) fn wire_send(
+    handle: i64,
+    tag: i32,
+    bits: i64,
+    binding: ServiceBinding,
+    hooks: Option<WireStreamHooks>,
+) -> Option<i8> {
+    let stream = match ensure_wire_stream(handle, binding, hooks)? {
         Ok(stream) => stream,
         Err(()) => return Some(0),
     };
@@ -129,8 +186,12 @@ pub(super) fn wire_send(handle: i64, tag: i32, bits: i64) -> Option<i8> {
 }
 
 /// Half-close the outbound wire side for `sermo_finish` on a positive handle.
-pub(super) fn wire_finish_send(handle: i64) {
-    if let Some(Ok(stream)) = ensure_wire_stream(handle)
+pub(super) fn wire_finish_send(
+    handle: i64,
+    binding: ServiceBinding,
+    hooks: Option<WireStreamHooks>,
+) {
+    if let Some(Ok(stream)) = ensure_wire_stream(handle, binding, hooks)
         && let Err(err) = stream.finish_send()
     {
         let mut table = CONVERSATIONS
@@ -143,16 +204,20 @@ pub(super) fn wire_finish_send(handle: i64) {
 }
 
 /// Cancel the inbound receive view of a wire-backed conversation (whether its
-/// [`ChannelStream`] is already attached or still unopened) without ever calling
+/// [`WireStreamHandle`] is already attached or still unopened) without ever calling
 /// `Conversation::reply` or blocking on a remote response.
 ///
 /// Returns `None` when `handle` is not a wire-stream candidate so in-process
 /// conversations retain their normal inbound-finish behavior.
-pub(super) fn wire_cancel_inbound(handle: i64) -> Option<i32> {
+pub(super) fn wire_cancel_inbound(
+    handle: i64,
+    binding: ServiceBinding,
+    hooks: Option<WireStreamHooks>,
+) -> Option<i32> {
     enum CancelAction {
         AlreadyTerminal(i32),
-        CloseExisting(Arc<ChannelStream>),
-        OpenAndCancel(String, Vec<leaf::Arg>),
+        CloseExisting(Arc<dyn WireStreamHandle>),
+        OpenAndCancel(String, Vec<Arg>, WireStreamHooks),
     }
     let action = {
         let mut table = CONVERSATIONS
@@ -167,14 +232,15 @@ pub(super) fn wire_cancel_inbound(handle: i64) -> Option<i32> {
             open.generator_result = None;
             open.handler_reply = None;
             CancelAction::CloseExisting(stream)
-        } else if is_wire_stream_route(open.conversation.route())
+        } else if let Some(active_hooks) = hooks
+            && is_wire_stream_route(binding, open.conversation.route())
             && !open.closed
             && !open.generator
             && open.handler_reply.is_none()
             && open.handler_error.is_none()
             && open.conversation.served.is_none()
             && !open.received
-            && has_default_peer()
+            && (active_hooks.has_default_peer)()
         {
             let route = open.conversation.route().to_owned();
             let opener = open.conversation.opener_arguments().to_vec();
@@ -182,7 +248,7 @@ pub(super) fn wire_cancel_inbound(handle: i64) -> Option<i32> {
             open.received = true;
             open.generator_result = None;
             open.handler_reply = None;
-            CancelAction::OpenAndCancel(route, opener)
+            CancelAction::OpenAndCancel(route, opener, active_hooks)
         } else {
             return None;
         }
@@ -193,8 +259,8 @@ pub(super) fn wire_cancel_inbound(handle: i64) -> Option<i32> {
             stream.close();
             Some(2)
         }
-        CancelAction::OpenAndCancel(route, opener) => {
-            if let Some(Ok(stream)) = open_external_stream(&route, &opener) {
+        CancelAction::OpenAndCancel(route, opener, active_hooks) => {
+            if let Some(Ok(stream)) = (active_hooks.open_external_stream)(&route, &opener) {
                 stream.close();
             }
             Some(2)
@@ -205,19 +271,25 @@ pub(super) fn wire_cancel_inbound(handle: i64) -> Option<i32> {
 /// Receive the next inbound wire frame without holding `CONVERSATIONS` across blocking I/O.
 ///
 /// Returns `None` if `handle` is not a wire-backed stream.
-pub(super) fn wire_receive(arena: *const crate::Arena, handle: i64) -> Option<*mut crate::Present> {
-    let stream = match ensure_wire_stream(handle)? {
+pub(super) fn wire_receive(
+    arena: *const crate::Arena,
+    handle: i64,
+    binding: ServiceBinding,
+    hooks: Option<WireStreamHooks>,
+) -> Option<*mut crate::Present> {
+    let active_hooks = hooks?;
+    let stream = match ensure_wire_stream(handle, binding, Some(active_hooks))? {
         Ok(stream) => stream,
         Err(()) => return Some(std::ptr::null_mut()),
     };
     loop {
         match stream.recv() {
-            StreamEvent::Item(reply) => {
+            WireStreamEvent::Item(reply) => {
                 if let Some((tag, bits)) = reply_element(arena, &reply) {
                     return Some(arena.put(crate::Present { tag, bits }));
                 }
             }
-            StreamEvent::Done => {
+            WireStreamEvent::Done => {
                 let mut table = CONVERSATIONS
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -228,8 +300,8 @@ pub(super) fn wire_receive(arena: *const crate::Arena, handle: i64) -> Option<*m
                 }
                 return Some(std::ptr::null_mut());
             }
-            StreamEvent::Error(msg) => {
-                let err = stream_error(stream.target_route(), msg.clone());
+            WireStreamEvent::Error(msg) => {
+                let err = (active_hooks.stream_error)(stream.target_route(), msg.clone());
                 let mut table = CONVERSATIONS
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -244,4 +316,72 @@ pub(super) fn wire_receive(arena: *const crate::Arena, handle: i64) -> Option<*m
             }
         }
     }
+}
+
+/// Isolated `faber:channel` adapter reachable only via [`channel_wire_hooks`].
+mod channel_wire {
+    use std::sync::Arc;
+
+    use faber_leaf::channel::{
+        ChannelStream, StreamEvent, has_default_peer, open_external_stream, stream_error,
+    };
+    use faber_leaf::{Arg, LeafError};
+
+    use super::{WireStreamEvent, WireStreamHandle, WireStreamHooks};
+
+    struct ChannelStreamAdapter(ChannelStream);
+
+    impl WireStreamHandle for ChannelStreamAdapter {
+        fn target_route(&self) -> &str {
+            self.0.target_route()
+        }
+
+        fn send(&self, arg: &Arg) -> Result<(), LeafError> {
+            self.0.send(arg)
+        }
+
+        fn finish_send(&self) -> Result<(), LeafError> {
+            self.0.finish_send()
+        }
+
+        fn recv(&self) -> WireStreamEvent {
+            match self.0.recv() {
+                StreamEvent::Item(reply) => WireStreamEvent::Item(reply),
+                StreamEvent::Done => WireStreamEvent::Done,
+                StreamEvent::Error(msg) => WireStreamEvent::Error(msg),
+            }
+        }
+
+        fn close(&self) {
+            self.0.close();
+        }
+    }
+
+    fn open_stream(
+        route: &str,
+        opener: &[Arg],
+    ) -> Option<Result<Arc<dyn WireStreamHandle>, LeafError>> {
+        let opened = open_external_stream(route, opener)?;
+        Some(
+            opened
+                .map(|stream| Arc::new(ChannelStreamAdapter(stream)) as Arc<dyn WireStreamHandle>),
+        )
+    }
+
+    pub(super) const HOOKS: WireStreamHooks = WireStreamHooks {
+        has_default_peer,
+        open_external_stream: open_stream,
+        stream_error,
+    };
+}
+
+/// Full `faber:channel` wire-stream hooks.
+///
+/// Referenced only by the isolated full-service `__faber_clif_v1_sermo_*` wrappers
+/// and by channel-enabled restricted consumers that explicitly opt in via
+/// `sermo::restricted::*_with_wire`. Restricted `{send, receive, finish}` pass
+/// `None` so dead-stripping drops `faber_leaf::channel` when unused.
+#[must_use]
+pub fn channel_wire_hooks() -> WireStreamHooks {
+    channel_wire::HOOKS
 }
