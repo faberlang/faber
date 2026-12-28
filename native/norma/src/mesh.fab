@@ -2,13 +2,25 @@
 locale = "en"
 
 +++ faber
-# mesh.fab — Autonomous OSPF-lite Link-State + zero-copy multi-hop routing mesh.
+# mesh.fab — Autonomous OSPF-lite Link-State + zero-copy multi-hop routing mesh
+# over Unix domain sockets, TCP, and TLS 1.3 / mTLS.
 
 import from "faber:fault"
 
 @ conversion
 fn io_fault(value raw) → fault.IoFault {
     return fault.io_fault_from(raw)
+}
+
+# TLS 1.3 / mTLS credentials for `tls://` mesh nodes and peer links.
+# `cert`, `key`, and `ca` accept either a filesystem path or inline PEM text.
+@ public
+class TlsConfig {
+    mut string cert = ""
+    mut string key = ""
+    mut string ca = ""
+    mut string server_name = ""
+    mut list<string> pinned_peers = empty
 }
 
 # One event drained from `next_events`: `"request"`, `"reply"`, or `"shutdown"`.
@@ -48,15 +60,6 @@ class NodeStats {
     mut signed active_splices = 0
 }
 
-# One reply row returned by `admin_call_many`.
-@ public
-class AdminReply {
-    mut string peer = ""
-    mut bool ok = false
-    mut string error = ""
-    mut value data = null
-}
-
 # Handle to a running local mesh node reactor.
 @ public
 class Node {
@@ -66,8 +69,16 @@ class Node {
     @ private
     mut bool stopped = false
 
-    fn add_link(signed peer_id, string sock_path) → bool ⇥ fault.IoFault {
-        return call 'faber:mesh/add_link' ([self.handle ↦ value, peer_id ↦ value, sock_path ↦ value]) ↦ bool
+    fn addr() → string {
+        return addr(self.handle)
+    }
+
+    fn add_link(signed peer_id, string endpoint) → bool ⇥ fault.IoFault {
+        return call 'faber:mesh/add_link' ([self.handle ↦ value, peer_id ↦ value, endpoint ↦ value]) ↦ bool
+    }
+
+    fn add_link_tls(signed peer_id, string endpoint, TlsConfig tls) → bool ⇥ fault.IoFault {
+        return call 'faber:mesh/add_link' ([self.handle ↦ value, peer_id ↦ value, endpoint ↦ value, tls_to_value(tls)]) ↦ bool
     }
 
     fn drop_link(signed peer_id) → bool {
@@ -198,6 +209,11 @@ class Node {
         return call 'faber:mesh/set_default_node' (self.handle) ↦ void
     }
 
+    # Request `serve()` / `serve_once()` to exit cleanly after the current dispatch completes.
+    fn stop_serving() → void {
+        self.stopped ← true
+    }
+
     fn stop() → bool {
         self.stopped ← true
         return call 'faber:mesh/stop_node' (self.handle) ↦ bool ⊥ false
@@ -264,16 +280,31 @@ fn parse_route_entry(value raw) → RouteEntry {
     return RouteEntry { route ← map_str(f, "route"), hops ← map_int(f, "hops", 0), next_hop ← map_int(f, "next_hop", -1), origin ← map_int(f, "origin", 0) }
 }
 
-fn parse_admin_reply(value raw) → AdminReply {
-    let map<string, value> f ↤ raw ⊥ empty
-    return AdminReply { peer ← map_str(f, "peer"), ok ← map_bool(f, "ok", false), error ← map_str(f, "error"), data ← map_val(f, "data") }
+fn tls_to_value(TlsConfig ∪ none tls) → value {
+    if tls ⊨ none then return null ↦ value
+
+    let TlsConfig cfg ← tls
+    mut map<string, value> doc ← empty
+    doc["cert"] ↤ cfg.cert
+    doc["key"] ↤ cfg.key
+    doc["ca"] ↤ cfg.ca
+    doc["server_name"] ↤ cfg.server_name
+    doc["pinned_peers"] ↤ cfg.pinned_peers
+    return doc ↦ value
 }
 
-# Start a mesh node reactor bound at `sock_path`, advertising `local_routes`.
+# Start a mesh node reactor bound at `endpoint` (`tcp://`, `tls://`, `unix://`, or bare path),
+# advertising `local_routes`. For `tls://` nodes, `tls` configures both inbound and outbound links.
 @ public
-fn start_node(signed node_id, string sock_path, list<string> local_routes coalesce empty) → Node ⇥ fault.IoFault {
-    let signed h ↤ call 'faber:mesh/start_node' ([node_id ↦ value, sock_path ↦ value, local_routes ↦ value])
+fn start_node(signed node_id, string endpoint, list<string> local_routes coalesce empty, TlsConfig ∪ none tls coalesce null) → Node ⇥ fault.IoFault {
+    let signed h ↤ call 'faber:mesh/start_node' ([node_id ↦ value, endpoint ↦ value, local_routes ↦ value, tls_to_value(tls)])
     return Node { handle ← h }
+}
+
+# Return the canonical bound address for node `handle` (resolving `:0` ephemeral TCP/TLS ports), safe inside `arena`.
+@ public
+fn addr(signed handle) → string {
+    return call 'faber:mesh/addr' (handle) ↦ string ⊥ ""
 }
 
 # Send an asynchronous mesh RPC from node `handle` (safe inside scoped `arena` functions).
@@ -336,36 +367,4 @@ fn stats(signed handle) → NodeStats ⇥ fault.IoFault {
 @ public
 fn clear_default_node() → void ⇥ fault.IoFault {
     return call 'faber:mesh/set_default_node' (0) ↦ void
-}
-
-# Connect the persistent admin client to mesh node `name` at `sock_path`.
-@ public
-fn admin_connect(string name, string sock_path) → bool ⇥ fault.IoFault {
-    return call 'faber:mesh/admin_connect' ([name ↦ value, sock_path ↦ value]) ↦ bool
-}
-
-# Disconnect the admin client from mesh node `name`.
-@ public
-fn admin_disconnect(string name) → bool {
-    return call 'faber:mesh/admin_disconnect' (name) ↦ bool ⊥ false
-}
-
-# Send one admin control RPC (`admin:info`, `admin:routes`, `admin:route_digest`, etc.).
-@ public
-fn admin_call(string peer, string route, value payload coalesce null) → value ⇥ fault.IoFault {
-    return call 'faber:mesh/admin_call' ([peer ↦ value, route ↦ value, payload]) ↦ value
-}
-
-# Pipeline a batch of `[peer, route, payload]` admin RPCs in parallel across connected nodes.
-@ public
-fn admin_call_many(list<value> reqs) → list<AdminReply> ⇥ fault.IoFault {
-    let value raw ↤ call 'faber:mesh/admin_call_many' (reqs)
-    let list<value> rows ↤ raw ⊥ empty
-    mut list<AdminReply> out ← empty
-
-    for from rows let row {
-        out.append(parse_admin_reply(row))
-    }
-
-    return out
 }

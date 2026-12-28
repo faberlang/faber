@@ -1,11 +1,12 @@
 //! Internal routing, splice, command, and event-inbox state types for `faber:mesh`.
 
 pub(super) use super::wire::{MeshConn, WirePacket};
+use crate::channel::tls::TlsClientBundle;
+use crate::channel::transport::{ResolvedEndpoint, TransportStream};
 use faber_channel_wire::protocol::{DECODER_SHRINK_THRESHOLD, DEFAULT_TTL, Value};
 use faber_channel_wire::sys::trigger_wake;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::os::unix::io::RawFd;
-use std::os::unix::net::UnixStream;
 use std::sync::{Arc, Condvar, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
@@ -18,13 +19,18 @@ pub(super) const MAX_OUTBOUND_HARD: usize = 16 * 1024 * 1024;
 pub(super) const MAX_READ_BYTES_PER_TURN: usize = 256 * 1024;
 pub(super) const LSA_COALESCE_MS: u64 = 5;
 pub(super) const SPF_COALESCE_MS: u64 = 15;
-pub(super) const MAX_DIGEST_NODE_COUNT: usize = 65_536;
+
+/// Desired outbound peer endpoint and optional per-link TLS client override.
+#[derive(Clone)]
+pub(super) struct DesiredPeer {
+    pub target: ResolvedEndpoint,
+    pub tls: Option<TlsClientBundle>,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum NodeConnRole {
     PendingAccept,
-    ConnectingMesh { peer_id: u16 },
-    Admin,
+    ConnectingMesh { peer_id: u16, addr_idx: usize },
     Mesh { peer_id: u16, handshake_done: bool },
 }
 
@@ -38,7 +44,7 @@ pub(super) struct NodeConn {
 }
 
 impl NodeConn {
-    pub(super) fn new(id: u64, stream: UnixStream, role: NodeConnRole) -> Self {
+    pub(super) fn new(id: u64, stream: TransportStream, role: NodeConnRole) -> Self {
         Self {
             raw: MeshConn::new(id, stream),
             role,
@@ -123,7 +129,8 @@ pub(super) struct NodeStats {
 pub(super) enum NodeCmd {
     AddLink {
         peer_id: u16,
-        sock_path: String,
+        target: ResolvedEndpoint,
+        tls: Option<TlsClientBundle>,
         tx: mpsc::Sender<Result<bool, String>>,
     },
     DropLink {
@@ -171,6 +178,8 @@ pub(super) struct NodeHandle {
     cmd_tx: Mutex<mpsc::Sender<NodeCmd>>,
     wake_tx: RawFd,
     events: Arc<(Mutex<VecDeque<Value>>, Condvar)>,
+    bound_addr: String,
+    has_tls_client: bool,
 }
 
 impl NodeHandle {
@@ -178,12 +187,24 @@ impl NodeHandle {
         cmd_tx: mpsc::Sender<NodeCmd>,
         wake_tx: RawFd,
         events: Arc<(Mutex<VecDeque<Value>>, Condvar)>,
+        bound_addr: String,
+        has_tls_client: bool,
     ) -> Self {
         Self {
             cmd_tx: Mutex::new(cmd_tx),
             wake_tx,
             events,
+            bound_addr,
+            has_tls_client,
         }
+    }
+
+    pub(super) fn bound_addr(&self) -> &str {
+        &self.bound_addr
+    }
+
+    pub(super) const fn has_tls_client(&self) -> bool {
+        self.has_tls_client
     }
 
     pub(super) fn send_cmd(&self, cmd: NodeCmd) -> bool {

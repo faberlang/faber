@@ -1,11 +1,11 @@
 //! Shared internal state types, commands, token packing, and event inbox for `faber:channel`.
 
 use super::conn::WireConn;
+use super::tls::{TlsClientBundle, TlsServerBundle};
+use super::transport::{Endpoint, ResolvedEndpoint, TransportListener, TransportStream};
 use faber_channel_wire::Value;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io;
-use std::os::unix::net::{UnixListener, UnixStream};
-use std::path::PathBuf;
 use std::sync::mpsc;
 use std::time::Instant;
 
@@ -13,11 +13,11 @@ use std::time::Instant;
 pub(super) const TOKEN_WAKE: u64 = 0;
 /// Token kind for established outbound client peers.
 pub(super) const KIND_CLIENT_PEER: u64 = 1;
-/// Token kind for inbound Unix socket listeners.
+/// Token kind for inbound listeners.
 pub(super) const KIND_LISTENER: u64 = 2;
 /// Token kind for accepted inbound server client connections.
 pub(super) const KIND_SERVER_CLIENT: u64 = 3;
-/// Token kind for in-progress non-blocking outbound `connect()` sockets.
+/// Token kind for in-progress non-blocking outbound `connect()` / TLS handshake sockets.
 pub(super) const KIND_CONNECTING_PEER: u64 = 4;
 
 /// Maximum bytes read from a single socket per reactor wake to guarantee fairness.
@@ -47,7 +47,9 @@ pub(super) enum SinkEvent {
 pub(super) enum ChannelCmd {
     Connect {
         name: String,
-        sock_path: String,
+        endpoint: String,
+        target: ResolvedEndpoint,
+        tls: Option<TlsClientBundle>,
         tx: mpsc::Sender<io::Result<bool>>,
     },
     Disconnect {
@@ -85,10 +87,15 @@ pub(super) enum ChannelCmd {
     },
     Listen {
         name: String,
-        sock_path: String,
+        endpoint: Endpoint,
         same_uid_only: bool,
         managed: bool,
+        tls: Option<TlsServerBundle>,
         tx: mpsc::Sender<io::Result<bool>>,
+    },
+    ListenerAddr {
+        name: String,
+        tx: mpsc::Sender<Option<String>>,
     },
     StopListen {
         name: String,
@@ -137,7 +144,7 @@ pub(super) struct ClientStreamMeta {
 /// Connected outbound client peer managed by the reactor.
 pub(super) struct ClientPeer {
     pub name: String,
-    pub sock_path: String,
+    pub endpoint: String,
     pub conn: WireConn,
     next_conv_id: u32,
     pub calls: HashMap<u32, CallWaiter>,
@@ -145,10 +152,10 @@ pub(super) struct ClientPeer {
 }
 
 impl ClientPeer {
-    pub(super) fn new(id: u64, name: String, sock_path: String, stream: UnixStream) -> Self {
+    pub(super) fn new(id: u64, name: String, endpoint: String, stream: TransportStream) -> Self {
         Self {
             name,
-            sock_path,
+            endpoint,
             conn: WireConn::new(make_token(KIND_CLIENT_PEER, id), stream),
             next_conv_id: 1,
             calls: HashMap::new(),
@@ -164,28 +171,45 @@ impl ClientPeer {
     }
 }
 
-/// In-progress non-blocking outbound `connect()` awaiting reactor writability.
+/// Stage of an in-progress non-blocking outbound peer connection.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ConnectStage {
+    /// Awaiting non-blocking `connect(2)` completion via `SO_ERROR`.
+    SocketConnect,
+    /// Socket connected; driving non-blocking TLS 1.3 / mTLS handshake + cert pinning.
+    TlsHandshake,
+}
+
+/// In-progress non-blocking outbound `connect()` or TLS handshake awaiting reactor readiness.
 pub(super) struct ConnectingPeer {
     pub name: String,
-    pub sock_path: String,
-    pub stream: UnixStream,
+    pub endpoint: String,
+    pub target: ResolvedEndpoint,
+    pub addr_idx: usize,
+    pub tls: Option<TlsClientBundle>,
+    pub stage: ConnectStage,
+    pub stream: TransportStream,
+    pub read_armed: bool,
+    pub write_armed: bool,
     pub tx: mpsc::Sender<io::Result<bool>>,
 }
 
 /// Outbound `connect()` deferred after `EAGAIN` (saturated listener backlog).
 pub(super) struct RetryConnect {
     pub name: String,
-    pub sock_path: String,
+    pub endpoint: String,
+    pub target: ResolvedEndpoint,
+    pub addr_idx: usize,
+    pub tls: Option<TlsClientBundle>,
     pub deadline: Instant,
     pub tx: mpsc::Sender<io::Result<bool>>,
 }
 
-/// Bound Unix domain socket listener managed by the reactor.
+/// Bound transport listener managed by the reactor.
 pub(super) struct ListenerEntry {
     pub name: String,
-    pub sock_path: PathBuf,
     pub same_uid_only: bool,
-    pub listener: UnixListener,
+    pub listener: TransportListener,
 }
 
 /// One active inbound server conversation awaiting replies or stream pushes.

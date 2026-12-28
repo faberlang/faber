@@ -6,7 +6,7 @@ use crate::{Arg, LeafErrorKind, Reply, TEST_LOCK, serve};
 #[cfg(unix)]
 #[test]
 fn control_frame_overtakes_queued_stream_frames_under_backpressure() {
-    use super::conn::WireConn;
+    use super::conn::{TransportStream, WireConn};
     use faber_channel_wire::protocol::{FrameDecoder, FrameKind, RawFrame, Value};
     use faber_channel_wire::reactor::Reactor;
     use faber_channel_wire::sys::{set_nonblocking, tune_socket_buffers};
@@ -21,7 +21,7 @@ fn control_frame_overtakes_queued_stream_frames_under_backpressure() {
     tune_socket_buffers(reader.as_raw_fd(), 4096);
 
     let mut reactor = Reactor::new().unwrap();
-    let mut conn = WireConn::new(42, writer);
+    let mut conn = WireConn::new(42, TransportStream::Unix(writer));
 
     // Push 16 KiB stream frames until the kernel socket buffer blocks and frames queue in `data_queue`.
     let big = Value::Bytes(vec![0xAB; 16 * 1024]);
@@ -84,7 +84,7 @@ fn control_frame_overtakes_queued_stream_frames_under_backpressure() {
 #[cfg(unix)]
 #[test]
 fn finish_preserves_item_before_done_order_under_socket_backpressure() {
-    use super::conn::WireConn;
+    use super::conn::{TransportStream, WireConn};
     use faber_channel_wire::protocol::{FrameDecoder, FrameKind, RawFrame, Value};
     use faber_channel_wire::reactor::Reactor;
     use faber_channel_wire::sys::{set_nonblocking, tune_socket_buffers};
@@ -99,7 +99,7 @@ fn finish_preserves_item_before_done_order_under_socket_backpressure() {
     tune_socket_buffers(reader.as_raw_fd(), 4096);
 
     let mut reactor = Reactor::new().unwrap();
-    let mut conn = WireConn::new(43, writer);
+    let mut conn = WireConn::new(43, TransportStream::Unix(writer));
 
     // Fill kernel buffer so stream items for conv 10 queue in `data_queue`.
     let big = Value::Bytes(vec![0x55; 16 * 1024]);
@@ -175,9 +175,9 @@ fn finish_preserves_item_before_done_order_under_socket_backpressure() {
 #[cfg(unix)]
 #[test]
 fn nonblocking_connect_does_not_stall_reactor_under_saturated_backlog() {
-    use super::conn::{NonBlockingConnect, start_nonblocking_connect};
+    use super::conn::{NonBlockingConnect, TransportStream, start_nonblocking_connect};
     use std::os::unix::io::FromRawFd;
-    use std::os::unix::net::{UnixListener, UnixStream};
+    use std::os::unix::net::UnixListener;
 
     let _guard = TEST_LOCK
         .lock()
@@ -218,7 +218,7 @@ fn nonblocking_connect_does_not_stall_reactor_under_saturated_backlog() {
         unsafe { UnixListener::from_raw_fd(fd) }
     };
 
-    let mut held: Vec<UnixStream> = Vec::new();
+    let mut held: Vec<TransportStream> = Vec::new();
     let mut saturated = false;
     for _ in 0..256 {
         match start_nonblocking_connect(&sat_str) {

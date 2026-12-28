@@ -1,15 +1,12 @@
 //! Autonomous OSPF-lite Link-State + zero-copy multi-hop routing mesh (`faber:mesh/*`).
 //!
-//! Each node binds one Unix domain socket multiplexing peer links (`Hello { kind: "mesh" }`)
-//! and admin control (`Hello { kind: "admin" }`), propagates Link-State Advertisements
-//! (`Lsa`) with compact Database Description (`Dbd`) link-up sync, computes loop-free
-//! shortest paths with zero-alloc reusable BFS buffers, and zero-copy splices transit
-//! multi-hop conversations without decoding payload bytes or waking the host thread.
+//! Each node binds one Unix domain socket, TCP socket, or TLS 1.3 / mTLS listener
+//! speaking `Hello { kind: "mesh", node_id }` peer links, propagates Link-State
+//! Advertisements (`Lsa`) with compact Database Description (`Dbd`) link-up sync,
+//! computes loop-free shortest paths with zero-alloc reusable BFS buffers, and
+//! zero-copy splices transit multi-hop conversations without decoding payload bytes
+//! or waking the host thread.
 
-#[cfg(unix)]
-mod admin;
-#[cfg(unix)]
-mod admin_ops;
 #[cfg(unix)]
 mod cmds;
 #[cfg(unix)]
@@ -42,6 +39,9 @@ mod healing_tests;
 #[cfg(test)]
 #[path = "mesh_test.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "mesh_transport_test.rs"]
+mod transport_tests;
 
 use crate::error::LeafError;
 use crate::value::{Arg, Reply};
@@ -50,6 +50,7 @@ use crate::value::{Arg, Reply};
 pub(crate) const ROUTES: &[&str] = &[
     "mesh:start_node",
     "mesh:stop_node",
+    "mesh:addr",
     "mesh:set_default_node",
     "mesh:add_link",
     "mesh:drop_link",
@@ -61,10 +62,6 @@ pub(crate) const ROUTES: &[&str] = &[
     "mesh:next_events",
     "mesh:routes",
     "mesh:stats",
-    "mesh:admin_connect",
-    "mesh:admin_disconnect",
-    "mesh:admin_call",
-    "mesh:admin_call_many",
 ];
 
 /// Whether `route` belongs to the mesh routing leaf.
@@ -85,7 +82,7 @@ pub fn serve(route: &str, _args: &[Arg]) -> Option<Result<Reply, LeafError>> {
     if is_route(route) {
         Some(Err(LeafError::unavailable(
             route,
-            "mesh UDS transport requires Unix",
+            "mesh transport requires Unix",
         )))
     } else {
         None
@@ -124,11 +121,10 @@ pub(crate) fn call_external_route(
     None
 }
 
-/// Stop all active local mesh nodes and disconnect admin clients between execution runs.
+/// Stop all active local mesh nodes between execution runs.
 #[cfg(unix)]
 pub fn reset_handles() {
     dispatch::stop_all_nodes();
-    admin::reset_admin_handles();
 }
 
 /// Non-Unix no-op reset stub.

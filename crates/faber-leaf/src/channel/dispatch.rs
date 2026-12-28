@@ -5,6 +5,8 @@ use super::codec::{
     arg_to_value, encode_fallback_payload, transport_call_error, unpack_args, value_to_reply,
 };
 use super::conn::is_unix_socket;
+use super::tls::{TlsClientBundle, build_client_bundle, build_server_bundle, parse_tls_options};
+use super::transport::{ResolvedEndpoint, parse_endpoint, resolve_endpoint};
 use super::types::ChannelCmd;
 use super::unix_client::{client, default_peer_name, set_default_peer};
 use crate::error::{LeafError, LeafErrorKind};
@@ -53,13 +55,17 @@ fn arg_int(route: &'static str, args: &[Arg], idx: usize, name: &str) -> Result<
 fn connect_raw(
     route: &'static str,
     name: String,
-    sock_path: String,
+    endpoint: String,
+    target: ResolvedEndpoint,
+    tls: Option<TlsClientBundle>,
 ) -> Result<io::Result<bool>, LeafError> {
     let ch = client(route)?;
     let (tx, rx) = mpsc::channel();
     ch.send_cmd(ChannelCmd::Connect {
         name,
-        sock_path,
+        endpoint,
+        target,
+        tls,
         tx,
     })
     .map_err(|m| LeafError::unavailable(route, m))?;
@@ -84,7 +90,8 @@ fn discover_dir(dir: &str) -> Result<Reply, LeafError> {
             continue;
         };
         let sock_str = path.to_string_lossy().into_owned();
-        match connect_raw(ROUTE, stem.to_owned(), sock_str.clone())? {
+        let target = ResolvedEndpoint::Unix(sock_str.clone());
+        match connect_raw(ROUTE, stem.to_owned(), sock_str.clone(), target, None)? {
             Ok(_) => {
                 live.push(Reply::Map(vec![
                     ("peer".to_owned(), Reply::Str(stem.to_owned())),
@@ -121,6 +128,7 @@ pub(super) fn serve(route: &str, opener: &[Arg]) -> Option<Result<Reply, LeafErr
         "channel:close" => serve_close(&args),
         "channel:next_events" => serve_next_events(&args),
         "channel:listen" => serve_listen(&args),
+        "channel:listener_addr" => serve_listener_addr(&args),
         "channel:stop_listen" => serve_stop_listen(&args),
         "channel:reply" => serve_reply(&args),
         "channel:reply_error" => serve_reply_error(&args),
@@ -135,10 +143,30 @@ pub(super) fn serve(route: &str, opener: &[Arg]) -> Option<Result<Reply, LeafErr
 fn serve_connect(args: &[Arg]) -> Result<Reply, LeafError> {
     const R: &str = "channel:connect";
     let name = arg_str(R, args, 0, "peer")?.to_owned();
-    let sock = arg_str(R, args, 1, "sock")?.to_owned();
-    match connect_raw(R, name, sock.clone())? {
+    let endpoint = arg_str(R, args, 1, "endpoint")?.to_owned();
+    let tls_opts = parse_tls_options(R, args.get(2))?;
+    let target = resolve_endpoint(&endpoint).map_err(|err| {
+        if err.kind() == io::ErrorKind::InvalidInput {
+            LeafError::invalid_argument(R, err.to_string())
+        } else {
+            LeafError::from_io(R, &endpoint, &err)
+        }
+    })?;
+    let is_tls = matches!(target, ResolvedEndpoint::Tcp { tls: true, .. });
+    if !is_tls && tls_opts.is_some() {
+        return Err(LeafError::invalid_argument(
+            R,
+            "tls config requires a tls:// endpoint",
+        ));
+    }
+    let tls = if is_tls {
+        Some(build_client_bundle(R, tls_opts.as_ref())?)
+    } else {
+        None
+    };
+    match connect_raw(R, name, endpoint.clone(), target, tls)? {
         Ok(ok) => Ok(Reply::Bool(ok)),
-        Err(err) => Err(LeafError::from_io(R, &sock, &err)),
+        Err(err) => Err(LeafError::from_io(R, &endpoint, &err)),
     }
 }
 
@@ -276,7 +304,7 @@ fn serve_next_events(args: &[Arg]) -> Result<Reply, LeafError> {
 fn serve_listen(args: &[Arg]) -> Result<Reply, LeafError> {
     const R: &str = "channel:listen";
     let name = arg_str(R, args, 0, "name")?.to_owned();
-    let sock_path = arg_str(R, args, 1, "sock")?.to_owned();
+    let raw_endpoint = arg_str(R, args, 1, "endpoint")?.to_owned();
     let same_uid_only = match args.get(2) {
         Some(Arg::Bool(v)) => *v,
         None | Some(Arg::Nil) => true,
@@ -287,19 +315,59 @@ fn serve_listen(args: &[Arg]) -> Result<Reply, LeafError> {
         None | Some(Arg::Nil) => false,
         Some(_) => return Err(LeafError::invalid_argument(R, "managed must be bool")),
     };
+    let tls_opts = parse_tls_options(R, args.get(4))?;
+    let endpoint = parse_endpoint(&raw_endpoint)
+        .map_err(|err| LeafError::invalid_argument(R, err.to_string()))?;
+    if !endpoint.is_tls() && tls_opts.is_some() {
+        return Err(LeafError::invalid_argument(
+            R,
+            "tls config requires a tls:// endpoint",
+        ));
+    }
+    let tls = if endpoint.is_tls() {
+        let opts = tls_opts.ok_or_else(|| {
+            LeafError::invalid_argument(R, "tls:// listener requires TlsConfig with cert and key")
+        })?;
+        Some(build_server_bundle(R, &opts)?)
+    } else {
+        None
+    };
     let ch = client(R)?;
     let (tx, rx) = mpsc::channel();
     ch.send_cmd(ChannelCmd::Listen {
         name,
-        sock_path: sock_path.clone(),
+        endpoint,
         same_uid_only,
         managed,
+        tls,
         tx,
     })
     .map_err(|m| LeafError::unavailable(R, m))?;
     match rx.recv() {
         Ok(Ok(ok)) => Ok(Reply::Bool(ok)),
-        Ok(Err(err)) => Err(LeafError::from_io(R, &sock_path, &err)),
+        Ok(Err(err)) => Err(LeafError::from_io(R, &raw_endpoint, &err)),
+        Err(_) => Err(LeafError::unavailable(R, "channel reactor stopped")),
+    }
+}
+
+fn serve_listener_addr(args: &[Arg]) -> Result<Reply, LeafError> {
+    const R: &str = "channel:listener_addr";
+    let name = arg_str(R, args, 0, "name")?.to_owned();
+    let ch = client(R)?;
+    let (tx, rx) = mpsc::channel();
+    ch.send_cmd(ChannelCmd::ListenerAddr {
+        name: name.clone(),
+        tx,
+    })
+    .map_err(|m| LeafError::unavailable(R, m))?;
+    match rx.recv() {
+        Ok(Some(addr)) => Ok(Reply::Str(addr)),
+        Ok(None) => Err(LeafError::with_kind_and_path(
+            LeafErrorKind::NotFound,
+            R,
+            &name,
+            format!("unknown listener: {name}"),
+        )),
         Err(_) => Err(LeafError::unavailable(R, "channel reactor stopped")),
     }
 }

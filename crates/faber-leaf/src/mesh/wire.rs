@@ -1,12 +1,13 @@
-//! Owned zero-copy `FCH1` wire packet buffer and non-blocking socket connection
-//! wrapper shared by mesh node links and the persistent admin client.
+//! Owned zero-copy `FCH1` wire packet buffer and non-blocking transport connection
+//! wrapper for mesh node links over Unix, TCP, and TLS 1.3 / mTLS.
 //!
 //! Each incoming frame reads its 28-byte header first and then reads its exact
-//! route + payload bytes directly from the kernel socket into one owned `Vec<u8>`,
-//! so even coalesced frames never copy payload bytes in userspace from receive
-//! through in-place header mutation (`conv_id`, `ttl`, `hops`) to outbound write.
+//! route + payload bytes directly into one owned `Vec<u8>`, so even coalesced frames
+//! never copy payload bytes in userspace from receive through in-place header mutation
+//! (`conv_id`, `ttl`, `hops`) to outbound write.
 
 use super::types::{MAX_OUTBOUND_HARD, OUTBOUND_SHRINK_TARGET};
+use crate::channel::transport::TransportStream;
 use faber_channel_wire::protocol::{
     FrameKind, HEADER_LEN, MAGIC, MAX_PAYLOAD_BYTES, MAX_ROUTE_BYTES, ProtoError, RawFrame,
     encode_raw_frame,
@@ -14,8 +15,6 @@ use faber_channel_wire::protocol::{
 use faber_channel_wire::reactor::Reactor;
 use std::collections::VecDeque;
 use std::io::{self, Read, Write};
-use std::os::unix::io::AsRawFd;
-use std::os::unix::net::UnixStream;
 
 /// Owned raw `FCH1` wire frame buffer allowing in-place header mutation (`conv_id`, `ttl`, `hops`)
 /// without copying, decoding, or re-encoding payload bytes on transit hops.
@@ -136,10 +135,10 @@ enum RxState {
     },
 }
 
-/// Non-blocking `UnixStream` with exact-frame zero-copy reading and shrinking outbound queue.
+/// Non-blocking [`TransportStream`] with exact-frame zero-copy reading and shrinking outbound queue.
 pub(super) struct MeshConn {
     pub id: u64,
-    pub stream: UnixStream,
+    pub stream: TransportStream,
     rx: RxState,
     active_write: Vec<u8>,
     active_head: usize,
@@ -150,7 +149,7 @@ pub(super) struct MeshConn {
 }
 
 impl MeshConn {
-    pub(super) fn new(id: u64, stream: UnixStream) -> Self {
+    pub(super) fn new(id: u64, stream: TransportStream) -> Self {
         Self {
             id,
             stream,
@@ -265,6 +264,10 @@ impl MeshConn {
             .saturating_add(self.queued_bytes)
     }
 
+    pub(super) fn needs_flush(&self) -> bool {
+        self.stream.wants_write() || (self.pending_bytes() > 0 && self.stream.is_ready())
+    }
+
     /// Queue already-framed wire bytes without copying or re-encoding payload bytes.
     pub(super) fn queue_packet(&mut self, bytes: Vec<u8>, reactor: &mut Reactor) -> bool {
         if self.closing || self.pending_bytes() > MAX_OUTBOUND_HARD {
@@ -304,6 +307,10 @@ impl MeshConn {
     }
 
     pub(super) fn flush_nonblocking(&mut self, reactor: &mut Reactor) -> bool {
+        if self.stream.drive_write().is_err() {
+            self.closing = true;
+            return false;
+        }
         while self.promote_next_packet() {
             match self.stream.write(&self.active_write[self.active_head..]) {
                 Ok(0) => {
@@ -319,7 +326,8 @@ impl MeshConn {
                 }
             }
         }
-        if self.pending_bytes() == 0 {
+        let pending = self.pending_bytes();
+        if pending == 0 {
             self.active_write.clear();
             self.active_head = 0;
             if self.active_write.capacity() > OUTBOUND_SHRINK_TARGET {
@@ -328,11 +336,12 @@ impl MeshConn {
             if self.outbound.capacity() > 256 {
                 self.outbound.shrink_to(64);
             }
-            if self.write_armed {
-                drop(reactor.set_write(self.stream.as_raw_fd(), self.id, false));
-                self.write_armed = false;
-            }
-        } else if !self.write_armed {
+        }
+        let want_write = self.stream.should_arm_write(pending > 0);
+        if !want_write && self.write_armed {
+            drop(reactor.set_write(self.stream.as_raw_fd(), self.id, false));
+            self.write_armed = false;
+        } else if want_write && !self.write_armed {
             drop(reactor.set_write(self.stream.as_raw_fd(), self.id, true));
             self.write_armed = true;
         }
@@ -340,7 +349,7 @@ impl MeshConn {
     }
 }
 
-fn read_nonblocking(stream: &mut UnixStream, dst: &mut [u8]) -> Result<Option<usize>, ()> {
+fn read_nonblocking(stream: &mut TransportStream, dst: &mut [u8]) -> Result<Option<usize>, ()> {
     loop {
         match stream.read(dst) {
             Ok(n) => return Ok(Some(n)),

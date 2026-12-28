@@ -1,8 +1,8 @@
 //! OSPF-lite Link-State control plane (`LSA` + `DBD` sync), symmetric adjacency
-//! validation, zero-alloc reusable BFS SPF, coalescing timers, and route digest.
+//! validation, zero-alloc reusable BFS SPF, coalescing timers, and live snapshots.
 
 use super::node::NodeState;
-use super::types::{BestRoute, LSA_COALESCE_MS, LsaEntry, MAX_DIGEST_NODE_COUNT, SPF_COALESCE_MS};
+use super::types::{BestRoute, LSA_COALESCE_MS, LsaEntry, SPF_COALESCE_MS};
 use faber_channel_wire::protocol::{FrameKind, RawFrame, Value};
 use faber_channel_wire::routing::{
     decode_dbd_summary, decode_lsa, encode_dbd_summary, encode_lsa, fnv1a_64,
@@ -348,63 +348,32 @@ impl NodeState {
         }
     }
 
-    /// Build a compact deterministic parity digest over this node's routing table and links.
-    pub(super) fn build_route_digest(&mut self, node_count: usize) -> Value {
+    /// Build a live node statistics snapshot returned by `faber:mesh/stats`.
+    pub(super) fn build_stats_value(&mut self) -> Value {
         self.flush_ls_updates(true);
-        let bounded = node_count.min(MAX_DIGEST_NODE_COUNT);
-        let mut hops_by_id = vec![-1i64; bounded];
-        let mut any_hops = -1i64;
-        let mut any_orig = -1i64;
-
-        let mut sorted_routes: Vec<(&String, &BestRoute)> = self.best_routes.iter().collect();
-        sorted_routes.sort_by(|a, b| a.0.cmp(b.0));
-
-        let mut table_hash: i64 = 23;
-        for (route, best) in sorted_routes {
-            let rhash = i64::try_from(fnv1a_64(route) % 1_000_000_007).unwrap_or(0);
-            table_hash =
-                (table_hash * 131 + rhash + i64::from(best.hops) * 17 + i64::from(best.origin))
-                    % 1_000_000_007;
-            if route == "@mesh/pool:work" {
-                any_hops = i64::from(best.hops);
-                any_orig = i64::from(best.origin);
-            } else if let Some(rest) = route.strip_prefix("@mesh/n-")
-                && let Some(id_str) = rest.strip_suffix(":compute")
-                && let Ok(dst) = id_str.parse::<usize>()
-                && dst < bounded
-            {
-                hops_by_id[dst] = i64::from(best.hops);
-            }
-        }
-
-        let mut h1: i64 = 17;
-        let mut h2: i64 = 31;
-        for h in hops_by_id {
-            h1 = (h1 * 131 + (h + 2)) % 1_000_000_007;
-            h2 = (h2 * 137 + (h + 3)) % 1_000_000_009;
-        }
         let mut links: Vec<u16> = self.peer_to_conn.keys().copied().collect();
         links.sort_unstable();
-        let mut lh1: i64 = 19;
-        for p in &links {
-            lh1 = (lh1 * 1009 + (i64::from(*p) + 1)) % 1_000_000_007;
-        }
+        let link_vals: Vec<Value> = links.iter().map(|&p| Value::Int(i64::from(p))).collect();
         Value::Map(vec![
             ("node_id".to_owned(), Value::Int(i64::from(self.my_id))),
             (
-                "links_count".to_owned(),
+                "addr".to_owned(),
+                Value::Str(self.listener.bound_addr().to_owned()),
+            ),
+            ("pid".to_owned(), Value::Int(i64::from(std::process::id()))),
+            ("links".to_owned(), Value::List(link_vals)),
+            (
+                "link_count".to_owned(),
                 Value::Int(i64::try_from(links.len()).unwrap_or(i64::MAX)),
+            ),
+            (
+                "desired_count".to_owned(),
+                Value::Int(i64::try_from(self.desired_peers.len()).unwrap_or(i64::MAX)),
             ),
             (
                 "routes_count".to_owned(),
                 Value::Int(i64::try_from(self.best_routes.len()).unwrap_or(i64::MAX)),
             ),
-            ("table_hash".to_owned(), Value::Int(table_hash)),
-            ("h1".to_owned(), Value::Int(h1)),
-            ("h2".to_owned(), Value::Int(h2)),
-            ("lh1".to_owned(), Value::Int(lh1)),
-            ("any_hops".to_owned(), Value::Int(any_hops)),
-            ("any_orig".to_owned(), Value::Int(any_orig)),
             (
                 "gossip_tx".to_owned(),
                 Value::Int(i64::try_from(self.stats.gossip_tx).unwrap_or(i64::MAX)),
@@ -418,10 +387,54 @@ impl NodeState {
                 Value::Int(i64::try_from(self.stats.transit_forwarded).unwrap_or(i64::MAX)),
             ),
             (
+                "ttl_exceeded".to_owned(),
+                Value::Int(i64::try_from(self.stats.ttl_exceeded).unwrap_or(i64::MAX)),
+            ),
+            (
+                "local_served".to_owned(),
+                Value::Int(i64::try_from(self.stats.local_served).unwrap_or(i64::MAX)),
+            ),
+            (
                 "active_splices".to_owned(),
                 Value::Int(i64::try_from(self.splices.len() / 2).unwrap_or(i64::MAX)),
             ),
             ("rss_bytes".to_owned(), Value::Int(current_rss_bytes())),
+        ])
+    }
+
+    /// Build a live routing-table snapshot returned by `faber:mesh/routes`.
+    pub(super) fn build_routes_value(&mut self) -> Value {
+        self.flush_ls_updates(true);
+        let mut rows: Vec<(&String, &BestRoute)> = self.best_routes.iter().collect();
+        rows.sort_by(|a, b| a.0.cmp(b.0));
+        let mut list = Vec::with_capacity(rows.len());
+        for (route, best) in rows {
+            let nh = best.next_hop.map_or(-1i64, i64::from);
+            list.push(Value::Map(vec![
+                ("route".to_owned(), Value::Str(route.clone())),
+                ("hops".to_owned(), Value::Int(i64::from(best.hops))),
+                ("next_hop".to_owned(), Value::Int(nh)),
+                ("origin".to_owned(), Value::Int(i64::from(best.origin))),
+            ]));
+        }
+        let mut links: Vec<u16> = self.peer_to_conn.keys().copied().collect();
+        links.sort_unstable();
+        let link_vals: Vec<Value> = links
+            .into_iter()
+            .map(|p| Value::Int(i64::from(p)))
+            .collect();
+        Value::Map(vec![
+            ("node_id".to_owned(), Value::Int(i64::from(self.my_id))),
+            ("links".to_owned(), Value::List(link_vals)),
+            ("routes".to_owned(), Value::List(list)),
+            (
+                "gossip_tx".to_owned(),
+                Value::Int(i64::try_from(self.stats.gossip_tx).unwrap_or(i64::MAX)),
+            ),
+            (
+                "gossip_rx".to_owned(),
+                Value::Int(i64::try_from(self.stats.gossip_rx).unwrap_or(i64::MAX)),
+            ),
         ])
     }
 }

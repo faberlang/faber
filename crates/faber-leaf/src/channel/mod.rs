@@ -1,10 +1,12 @@
-//! Non-blocking Unix-domain multiplexed client & server channels (`faber:channel/*`).
+//! Non-blocking Unix-domain, TCP, and TLS 1.3 / mTLS multiplexed client & server
+//! channels (`faber:channel/*`).
 //!
 //! Speaks the canonical `FCH1` wire format (`crates/faber-channel-wire`) over
 //! one lazily started `kqueue`/`epoll` background reactor thread. Supports both
 //! outbound peer connections (`connect`, `discover`, `call`, `open`, `send`, `close`)
-//! and inbound UDS listeners (`listen`, `stop_listen`, `reply`, `reply_error`,
-//! `push_item`, `finish`) with peer-UID verification and credit-paced flow control.
+//! and inbound listeners (`listen`, `listener_addr`, `stop_listen`, `reply`,
+//! `reply_error`, `push_item`, `finish`) with peer-UID verification on Unix sockets,
+//! optional TLS 1.3 / mTLS with SHA-256 certificate pinning, and credit-paced flow control.
 
 #[cfg(unix)]
 mod client;
@@ -21,6 +23,10 @@ mod rx;
 mod server;
 mod stream;
 #[cfg(unix)]
+pub(crate) mod tls;
+#[cfg(unix)]
+pub(crate) mod transport;
+#[cfg(unix)]
 mod types;
 
 #[cfg(test)]
@@ -35,6 +41,9 @@ mod stream_tests;
 #[cfg(test)]
 #[path = "channel_test.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "transport_test.rs"]
+pub(crate) mod transport_tests;
 
 pub use stream::{ChannelStream, StreamEvent, open_external_stream, stream_error};
 
@@ -52,6 +61,7 @@ pub(crate) const ROUTES: &[&str] = &[
     "channel:close",
     "channel:next_events",
     "channel:listen",
+    "channel:listener_addr",
     "channel:stop_listen",
     "channel:reply",
     "channel:reply_error",

@@ -1,14 +1,13 @@
 //! Multi-node handle registry, default-node fallback selection, argument validation,
 //! and command dispatch for `faber:mesh/*`.
 
-use super::admin_ops::{
-    serve_admin_call, serve_admin_call_many, serve_admin_connect, serve_admin_disconnect,
-};
 use super::node::spawn_node_instance;
 use super::types::{NodeCmd, NodeHandle};
 use crate::channel::codec::{
     arg_to_value, encode_fallback_payload, transport_call_error, unpack_args, value_to_reply,
 };
+use crate::channel::tls::{build_client_bundle, build_server_bundle, parse_tls_options};
+use crate::channel::transport::{ResolvedEndpoint, parse_endpoint, resolve_endpoint};
 use crate::error::{LeafError, LeafErrorKind};
 use crate::value::{Arg, Reply};
 use faber_channel_wire::Value;
@@ -209,13 +208,11 @@ pub(super) fn serve(route: &str, opener: &[Arg]) -> Option<Result<Reply, LeafErr
     if !super::is_route(route) {
         return None;
     }
-    if route == "mesh:admin_call_many" {
-        return Some(serve_admin_call_many(opener));
-    }
     let args = unpack_args(opener);
     let res = match route {
         "mesh:start_node" => serve_start_node(&args),
         "mesh:stop_node" => serve_stop_node(&args),
+        "mesh:addr" => serve_addr(&args),
         "mesh:set_default_node" => serve_set_default_node(&args),
         "mesh:add_link" => serve_add_link(&args),
         "mesh:drop_link" => serve_drop_link(&args),
@@ -227,9 +224,6 @@ pub(super) fn serve(route: &str, opener: &[Arg]) -> Option<Result<Reply, LeafErr
         "mesh:next_events" => serve_next_events(&args),
         "mesh:routes" => serve_routes(&args),
         "mesh:stats" => serve_stats(&args),
-        "mesh:admin_connect" => serve_admin_connect(&args),
-        "mesh:admin_disconnect" => serve_admin_disconnect(&args),
-        "mesh:admin_call" => serve_admin_call(&args),
         _ => return None,
     };
     Some(res)
@@ -238,7 +232,7 @@ pub(super) fn serve(route: &str, opener: &[Arg]) -> Option<Result<Reply, LeafErr
 fn serve_start_node(args: &[Arg]) -> Result<Reply, LeafError> {
     const R: &str = "mesh:start_node";
     let node_id = arg_u16(R, args, 0, "node_id")?;
-    let sock_path = arg_str(R, args, 1, "sock_path")?.to_owned();
+    let raw_endpoint = arg_str(R, args, 1, "endpoint")?.to_owned();
     let routes = match args.get(2) {
         None | Some(Arg::Nil) => Vec::new(),
         Some(Arg::Str(csv)) => csv
@@ -262,8 +256,28 @@ fn serve_start_node(args: &[Arg]) -> Result<Reply, LeafError> {
             ));
         }
     };
-    let handle = spawn_node_instance(node_id, sock_path.clone(), routes)
-        .map_err(|err| LeafError::from_io(R, &sock_path, &err))?;
+    let tls_opts = parse_tls_options(R, args.get(3))?;
+    let endpoint = parse_endpoint(&raw_endpoint)
+        .map_err(|err| LeafError::invalid_argument(R, err.to_string()))?;
+    if !endpoint.is_tls() && tls_opts.is_some() {
+        return Err(LeafError::invalid_argument(
+            R,
+            "tls config requires a tls:// endpoint",
+        ));
+    }
+    let (tls_server, tls_client) = if endpoint.is_tls() {
+        let opts = tls_opts.ok_or_else(|| {
+            LeafError::invalid_argument(R, "tls:// mesh node requires TlsConfig with cert and key")
+        })?;
+        (
+            Some(build_server_bundle(R, &opts)?),
+            Some(build_client_bundle(R, Some(&opts))?),
+        )
+    } else {
+        (None, None)
+    };
+    let handle = spawn_node_instance(node_id, endpoint, routes, tls_server, tls_client)
+        .map_err(|err| LeafError::from_io(R, &raw_endpoint, &err))?;
     let mut guard = match registry().lock() {
         Ok(g) => g,
         Err(poisoned) => poisoned.into_inner(),
@@ -281,6 +295,13 @@ fn serve_stop_node(args: &[Arg]) -> Result<Reply, LeafError> {
     const R: &str = "mesh:stop_node";
     let handle_id = arg_int(R, args, 0, "handle")?;
     Ok(Reply::Bool(stop_one_node(handle_id)))
+}
+
+fn serve_addr(args: &[Arg]) -> Result<Reply, LeafError> {
+    const R: &str = "mesh:addr";
+    let handle_id = arg_int(R, args, 0, "handle")?;
+    let node = lookup_node(R, handle_id)?;
+    Ok(Reply::Str(node.bound_addr().to_owned()))
 }
 
 fn serve_set_default_node(args: &[Arg]) -> Result<Reply, LeafError> {
@@ -315,12 +336,39 @@ fn serve_add_link(args: &[Arg]) -> Result<Reply, LeafError> {
     const R: &str = "mesh:add_link";
     let handle_id = arg_int(R, args, 0, "handle")?;
     let peer_id = arg_u16(R, args, 1, "peer_id")?;
-    let sock_path = arg_str(R, args, 2, "sock_path")?.to_owned();
+    let raw_endpoint = arg_str(R, args, 2, "endpoint")?.to_owned();
+    let tls_opts = parse_tls_options(R, args.get(3))?;
+    let target = resolve_endpoint(&raw_endpoint).map_err(|err| {
+        if err.kind() == io::ErrorKind::InvalidInput {
+            LeafError::invalid_argument(R, err.to_string())
+        } else {
+            LeafError::from_io(R, &raw_endpoint, &err)
+        }
+    })?;
+    let is_tls = matches!(target, ResolvedEndpoint::Tcp { tls: true, .. });
+    if !is_tls && tls_opts.is_some() {
+        return Err(LeafError::invalid_argument(
+            R,
+            "tls config requires a tls:// endpoint",
+        ));
+    }
     let node = lookup_node(R, handle_id)?;
+    let tls = if is_tls {
+        if let Some(opts) = tls_opts.as_ref() {
+            Some(build_client_bundle(R, Some(opts))?)
+        } else if node.has_tls_client() {
+            None
+        } else {
+            Some(build_client_bundle(R, None)?)
+        }
+    } else {
+        None
+    };
     let (tx, rx) = mpsc::channel();
     if !node.send_cmd(NodeCmd::AddLink {
         peer_id,
-        sock_path,
+        target,
+        tls,
         tx,
     }) {
         return Err(LeafError::unavailable(R, "mesh node stopped"));

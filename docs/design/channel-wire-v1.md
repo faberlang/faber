@@ -1,7 +1,7 @@
 # Faber Channel Wire v1 (`FCH1`) Specification
 
 Status: Canonical wire framing for `faber:channel`, `faber:mesh`, and external
-peers interoperating with Faber over Unix domain sockets or stream transports.
+peers interoperating with Faber over Unix domain sockets, TCP, or TLS 1.3 / mTLS.
 
 Implementation authority: `crates/faber-channel-wire`.
 
@@ -50,7 +50,7 @@ Every frame is a contiguous sequence of `28 + route_len + payload_len` bytes:
 
 | Value | Name | Payload Format | Meaning |
 | ---: | --- | --- | --- |
-| 1 | `Hello` | Binary `Value` map | Peer role/identity handshake (`kind`: `"peer"` / `"mesh"` / `"admin"`, optional `node_id`) |
+| 1 | `Hello` | Binary `Value` map | Mesh peer identity handshake (`kind`: `"mesh"`, `node_id`) |
 | 2 | `Lsa` | Compact binary LSA | Link-State Advertisement (`origin`, `incarnation`, `seq`, neighbor list, local routes) |
 | 3 | `Dbd` | Compact binary DBD | Link-State Database Description summary exchanged on link-up |
 | 4 | `Open` | Binary `Value` | Opens a conversation on `route`; `FLAG_END_STREAM` marks a single-turn RPC |

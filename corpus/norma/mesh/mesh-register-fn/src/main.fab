@@ -100,7 +100,7 @@ fn check_typed_handlers(mesh.Node n0, mesh.Node n1, mesh.Node n2) → bool {
     return st1.transit_forwarded ≽ 6 and st1.local_served ≡ 0
 }
 
-fn check_unregister_and_serve(mesh.Node n0, mesh.Node n2, string s2) → bool {
+fn check_unregister_and_serve(mesh.Node n0, mesh.Node n2) → bool {
     let bool added ← n2.add_route("@acme/math:temp") ⊥ false
 
     if ¬ added then return false
@@ -121,12 +121,8 @@ fn check_unregister_and_serve(mesh.Node n0, mesh.Node n2, string s2) → bool {
         return false
     }
 
-    let bool connected ← mesh.admin_connect("n2", s2) ⊥ false
-
-    if ¬ connected then return false
-
     let void ? ← n2.register_fn<signed, string>("@acme/math:finish", fn (signed x) capture → string {
-        let value ? ← mesh.admin_call("n2", "admin:shutdown", null) ⊥ null
+        n2.stop_serving()
         return "done-§"(x)
     }) ⊥ pass
 
@@ -136,7 +132,6 @@ fn check_unregister_and_serve(mesh.Node n0, mesh.Node n2, string s2) → bool {
     let void ? ← n2.serve(25) ⊥ pass
     let mesh.Event done_ev ← wait_reply(n0, 5)
     let string done_text ↤ done_ev.data ⊥ ""
-    let bool ? ← mesh.admin_disconnect("n2")
     return done_ev.ok and done_text ≡ "done-7"
 }
 
@@ -194,7 +189,7 @@ main {
     assert wait_route_state(n0, "@acme/math:double", true)
     assert check_typed_handlers(n0, n1, n2)
     assert check_whitespace_and_reply_preservation(n0, n2)
-    assert check_unregister_and_serve(n0, n2, s2)
+    assert check_unregister_and_serve(n0, n2)
     assert n0.stop()
     assert n1.stop()
     assert n2.stop()
