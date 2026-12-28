@@ -219,6 +219,8 @@ pub(super) fn serve(route: &str, opener: &[Arg]) -> Option<Result<Reply, LeafErr
         "mesh:set_default_node" => serve_set_default_node(&args),
         "mesh:add_link" => serve_add_link(&args),
         "mesh:drop_link" => serve_drop_link(&args),
+        "mesh:add_route" => serve_add_route(&args),
+        "mesh:remove_route" => serve_remove_route(&args),
         "mesh:call_async" => serve_call_async(&args),
         "mesh:reply" => serve_reply(&args),
         "mesh:reply_error" => serve_reply_error(&args),
@@ -342,6 +344,38 @@ fn serve_drop_link(args: &[Arg]) -> Result<Reply, LeafError> {
     Ok(Reply::Bool(rx.recv().unwrap_or(false)))
 }
 
+fn serve_add_route(args: &[Arg]) -> Result<Reply, LeafError> {
+    const R: &str = "mesh:add_route";
+    let handle_id = arg_int(R, args, 0, "handle")?;
+    let route = arg_str(R, args, 1, "route")?.trim().to_owned();
+    if route.is_empty() {
+        return Err(LeafError::invalid_argument(R, "route must be non-empty"));
+    }
+    let node = lookup_node(R, handle_id)?;
+    let (tx, rx) = mpsc::channel();
+    if !node.send_cmd(NodeCmd::AddRoute { route, tx }) {
+        return Err(LeafError::unavailable(R, "mesh node stopped"));
+    }
+    rx.recv()
+        .map(Reply::Bool)
+        .map_err(|_| LeafError::unavailable(R, "mesh node stopped"))
+}
+
+fn serve_remove_route(args: &[Arg]) -> Result<Reply, LeafError> {
+    const R: &str = "mesh:remove_route";
+    let handle_id = arg_int(R, args, 0, "handle")?;
+    let route = arg_str(R, args, 1, "route")?.trim().to_owned();
+    if route.is_empty() {
+        return Err(LeafError::invalid_argument(R, "route must be non-empty"));
+    }
+    let node = lookup_node(R, handle_id)?;
+    let (tx, rx) = mpsc::channel();
+    if !node.send_cmd(NodeCmd::RemoveRoute { route, tx }) {
+        return Err(LeafError::unavailable(R, "mesh node stopped"));
+    }
+    Ok(Reply::Bool(rx.recv().unwrap_or(false)))
+}
+
 fn serve_call_async(args: &[Arg]) -> Result<Reply, LeafError> {
     const R: &str = "mesh:call_async";
     let handle_id = arg_int(R, args, 0, "handle")?;
@@ -396,8 +430,13 @@ fn serve_next_events(args: &[Arg]) -> Result<Reply, LeafError> {
         None | Some(Arg::Nil | Arg::Int(_)) => 128,
         Some(_) => return Err(LeafError::invalid_argument(R, "max_batch must be int")),
     };
+    let server_only = match args.get(3) {
+        None | Some(Arg::Nil) => false,
+        Some(Arg::Bool(v)) => *v,
+        Some(_) => return Err(LeafError::invalid_argument(R, "server_only must be bool")),
+    };
     let node = lookup_node(R, handle_id)?;
-    let evs = node.next_events(timeout_ms, max_batch);
+    let evs = node.next_events_filtered(timeout_ms, max_batch, server_only);
     Ok(Reply::List(evs.into_iter().map(value_to_reply).collect()))
 }
 

@@ -39,11 +39,22 @@ impl ChannelEngine {
         }
     }
 
+    fn set_managed_listener(&self, name: String, managed: bool) {
+        let (lock, cvar) = &*self.events;
+        let mut guard = match lock.lock() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        guard.set_managed_listener(name, managed);
+        cvar.notify_all();
+    }
+
     pub(super) fn cmd_listen(
         &mut self,
         name: String,
         sock_path: &str,
         same_uid_only: bool,
+        managed: bool,
         tx: &mpsc::Sender<io::Result<bool>>,
     ) {
         if self.name_to_listener.contains_key(&name) {
@@ -86,6 +97,7 @@ impl ChannelEngine {
             return;
         }
         self.name_to_listener.insert(name.clone(), lid);
+        self.set_managed_listener(name.clone(), managed);
         self.listeners.insert(
             lid,
             ListenerEntry {
@@ -99,6 +111,7 @@ impl ChannelEngine {
     }
 
     pub(super) fn stop_listener_by_name(&mut self, name: &str) -> bool {
+        self.set_managed_listener(name.to_owned(), false);
         let Some(lid) = self.name_to_listener.remove(name) else {
             return false;
         };

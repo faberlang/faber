@@ -117,6 +117,138 @@ fn probe_single_reply() → bool {
     return false
 }
 
+fn wait_listener_int(channel.Listener listener, signed sid, bool pump) → signed {
+    for exclusive 50 {
+        if pump {
+            let bool ? ← listener.serve_once(20, 64)
+        }
+
+        let list<channel.Event> evs ← channel.next_events(20, 64)
+
+        for from evs let ev {
+            if ev.kind ≡ "item" and ev.stream_id ≡ sid {
+                let signed out ↤ ev.data ⊥ 0
+                return out
+            }
+        }
+    }
+
+    return -1
+}
+
+fn probe_listener_dispatch(string dir) → bool {
+    let string rpc_sock ← fs.join([dir, "rpc.sock"])
+    let channel.Listener ∪ none maybe ← channel.open_listener("rpc", rpc_sock, true) ⊥ null
+
+    if maybe ⊨ none then return false
+
+    let channel.Listener listener ← maybe
+    let bool connected ← channel.connect("rpc", rpc_sock) ⊥ false
+
+    if ¬ connected {
+        let bool ? ← listener.stop()
+        return false
+    }
+
+    let signed bonus ← 3
+    listener.register_fn<signed, signed>("@acme/ch:add_bonus", fn (signed x) capture → signed ∴ x + bonus)
+    listener.register_fn<signed, signed>("@acme/ch:finish", fn (signed x) capture → signed {
+        let bool ? ← listener.stop()
+        return x * 2
+    })
+
+    let signed sid1 ← channel.open_stream("rpc", "@acme/ch:add_bonus", 39 ↦ value) ⊥ 0
+
+    if sid1 ≼ 0 then return false
+
+    let signed out1 ← wait_listener_int(listener, sid1, true)
+    channel.close_stream(sid1)
+
+    if out1 ≢ 42 then return false
+
+    if ¬ listener.unregister("@acme/ch:add_bonus") then return false
+
+    let signed sid2 ← channel.open_stream("rpc", "@acme/ch:finish", 21 ↦ value) ⊥ 0
+
+    if sid2 ≼ 0 then return false
+
+    listener.serve(25)
+    let signed out2 ← wait_listener_int(listener, sid2, false)
+    channel.close_stream(sid2)
+    let bool ? ← channel.disconnect("rpc")
+    return out2 ≡ 42
+}
+
+fn collect_two_stream_ints(signed sid_a, signed sid_b) → bool {
+    mut signed got_a ← -1
+    mut signed got_b ← -1
+
+    for exclusive 50 while got_a ≺ 0 or got_b ≺ 0 {
+        let list<channel.Event> evs ← channel.next_events(25, 64)
+
+        for from evs let ev {
+            if ev.kind ≡ "item" and ev.stream_id ≡ sid_a {
+                got_a ↤ ev.data ⊥ -1
+            }
+            elif ev.kind ≡ "item" and ev.stream_id ≡ sid_b {
+                got_b ↤ ev.data ⊥ -1
+            }
+        }
+    }
+
+    return got_a ≡ 42 and got_b ≡ 99
+}
+
+fn probe_two_listeners_and_client_reply(string dir) → bool {
+    let string sock_a ← fs.join([dir, "rpc-a.sock"])
+    let string sock_b ← fs.join([dir, "rpc-b.sock"])
+    let channel.Listener ∪ none maybe_a ← channel.open_listener("rpc_a", sock_a, true) ⊥ null
+    let channel.Listener ∪ none maybe_b ← channel.open_listener("rpc_b", sock_b, true) ⊥ null
+
+    if maybe_a ⊨ none or maybe_b ⊨ none {
+        return false
+    }
+
+    let channel.Listener la ← maybe_a
+    let channel.Listener lb ← maybe_b
+    let bool ca ← channel.connect("rpc_a", sock_a) ⊥ false
+    let bool cb ← channel.connect("rpc_b", sock_b) ⊥ false
+
+    if ¬ (ca and cb) {
+        return false
+    }
+
+    la.register_fn<signed, signed>("@acme/ch:a", fn (signed x) capture → signed ∴ x + 2)
+    lb.register_fn<signed, signed>("@acme/ch:b", fn (signed x) capture → signed ∴ x * 3)
+    let signed sid_a ← channel.open_stream("rpc_a", "@acme/ch:a", 40 ↦ value) ⊥ 0
+    let signed sid_b ← channel.open_stream("rpc_b", "@acme/ch:b", 33 ↦ value) ⊥ 0
+
+    if sid_a ≼ 0 or sid_b ≼ 0 {
+        return false
+    }
+
+    # Poll client events before serving either listener: must not steal managed listener opens.
+    let list<channel.Event> pre ← channel.next_events(25, 64)
+
+    for from pre let ev {
+        if ev.kind ≡ "inbound_open" and (ev.listener ≡ "rpc_a" or ev.listener ≡ "rpc_b") {
+            return false
+        }
+    }
+
+    # Serve listener A first (must not drop listener B's open), then B (must not drop A's reply).
+    let bool ? ← la.serve_once(200, 64)
+    let bool ? ← lb.serve_once(200, 64)
+    let bool ok ← collect_two_stream_ints(sid_a, sid_b)
+    channel.close_stream(sid_a)
+    channel.close_stream(sid_b)
+    let bool ? ← channel.disconnect("rpc_a")
+    let bool ? ← channel.disconnect("rpc_b")
+    let bool ? ← la.stop()
+    let bool ? ← lb.stop()
+    return ok
+}
+
 main {
     let string dir ← fs.create_temp_dir("", "fch-")
     let string sock ← fs.join([dir, "echo.sock"])
@@ -126,6 +258,8 @@ main {
     assert probe_single_reply()
     let bool ? ← channel.disconnect("echo")
     let bool ? ← channel.stop_listen("echo")
+    assert probe_listener_dispatch(dir)
+    assert probe_two_listeners_and_client_reply(dir)
     let void ? ← fs.remove_tree(dir) ⊥ pass
     console.out ⇇ "§\n"("channel-roundtrip-ok")
 }

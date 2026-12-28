@@ -114,15 +114,24 @@ mod unix_client {
             Ok(())
         }
 
-        pub(super) fn next_events(&self, timeout_ms: i64, max_batch: usize) -> Vec<Value> {
+        pub(super) fn next_events_filtered(
+            &self,
+            timeout_ms: i64,
+            max_batch: usize,
+            listener: Option<&str>,
+        ) -> Vec<Value> {
+            let is_ready = |inbox: &EventInbox| match listener {
+                Some(name) => inbox.has_listener_open(name),
+                None => inbox.has_unmanaged_events(),
+            };
             let (lock, cvar) = &*self.events;
             let mut guard = match lock.lock() {
                 Ok(g) => g,
                 Err(poisoned) => poisoned.into_inner(),
             };
-            if guard.is_empty() && timeout_ms != 0 {
+            if !is_ready(&guard) && timeout_ms != 0 {
                 if timeout_ms < 0 {
-                    while guard.is_empty() {
+                    while !is_ready(&guard) {
                         guard = match cvar.wait(guard) {
                             Ok(g) => g,
                             Err(poisoned) => poisoned.into_inner(),
@@ -130,7 +139,7 @@ mod unix_client {
                     }
                 } else if let Ok(ms) = u64::try_from(timeout_ms) {
                     let deadline = Instant::now() + Duration::from_millis(ms);
-                    while guard.is_empty() {
+                    while !is_ready(&guard) {
                         let Some(rem) = deadline.checked_duration_since(Instant::now()) else {
                             break;
                         };
@@ -148,7 +157,10 @@ mod unix_client {
                     }
                 }
             }
-            let (out, grants) = guard.pop_batch(max_batch);
+            let (out, grants) = match listener {
+                Some(name) => guard.pop_listener_batch(name, max_batch),
+                None => guard.pop_batch(max_batch),
+            };
             drop(guard);
             if !grants.is_empty() {
                 drop(self.send_cmd(ChannelCmd::GrantCredit { grants }));

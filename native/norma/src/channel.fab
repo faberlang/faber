@@ -182,3 +182,95 @@ fn finish(signed in_id) → void ⇥ fault.IoFault {
 fn set_default_peer(string peer coalesce "") → void ⇥ fault.IoFault {
     return call 'faber:channel/set_default_peer' (peer) ↦ void
 }
+
+# Handle to a bound Unix-domain channel listener with typed route registration.
+@ public
+class Listener {
+    mut string name = ""
+    @ private
+    mut map<string, (value) capture → value ⇥ string> handlers = empty
+    @ private
+    mut bool stopped = false
+
+    fn register_fn<T, R>(string route, (T) capture → R handler) → void {
+        let string clean ← route.trim()
+        let (value) capture → value ⇥ string wrapped ← fn (value raw) capture → value ⇥ string {
+            do {
+                let T input ↤ raw
+                let R out ← handler(input)
+                return out ↦ value
+            }
+            catch err {
+                let _ ? ← err
+                throw "invalid_argument"
+            }
+        }
+        self.handlers[clean] ← wrapped
+    }
+
+    fn unregister(string route) → bool {
+        let string clean ← route.trim()
+        let _ prev ← self.handlers.get(clean)
+
+        if prev ⊨ none then return false
+
+        self.handlers.delete(clean)
+        return true
+    }
+
+    @ private
+    fn dispatch_open(Event ev) → void {
+        let _ h ← self.handlers.get(ev.route)
+
+        if h ⊨ none {
+            let void ? ← reply_error(ev.in_id, "no_route") ⊥ pass
+            return
+        }
+
+        do {
+            let value out ← h(ev.data)
+            let void ? ← reply(ev.in_id, out) ⊥ pass
+        }
+        catch err {
+            let string msg ← err
+            let void ? ← reply_error(ev.in_id, msg) ⊥ pass
+        }
+    }
+
+    fn serve_once(signed timeout_ms coalesce 50, signed max_batch coalesce 64) → bool {
+        if self.stopped then return false
+
+        let value raw ↤ (call 'faber:channel/next_events' ([timeout_ms ↦ value, max_batch ↦ value, self.name ↦ value])) ⊥ (null ↦ value)
+        let list<value> rows ↤ raw ⊥ empty
+
+        for from rows let row {
+            let Event ev ← parse_event(row)
+
+            if ev.kind ≡ "inbound_open" and ev.listener ≡ self.name {
+                self.dispatch_open(ev)
+            }
+        }
+
+        return ¬ self.stopped
+    }
+
+    fn serve(signed poll_ms coalesce 50) → void {
+        for ∞ {
+            let bool keep_going ← self.serve_once(poll_ms, 64)
+
+            if ¬ keep_going then return
+        }
+    }
+
+    fn stop() → bool {
+        self.stopped ← true
+        return stop_listen(self.name)
+    }
+}
+
+# Bind a Unix-domain channel listener and return a typed `Listener` handle.
+@ public
+fn open_listener(string name, string sock_path, bool same_uid_only coalesce true) → Listener ⇥ fault.IoFault {
+    let bool ? ← call 'faber:channel/listen' ([name ↦ value, sock_path ↦ value, same_uid_only ↦ value, true ↦ value]) ↦ bool
+    return Listener { name ← name }
+}

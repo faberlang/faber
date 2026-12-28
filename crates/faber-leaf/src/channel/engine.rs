@@ -17,7 +17,7 @@ use std::sync::{Arc, Condvar, Mutex, mpsc};
 /// Reactor state owned exclusively by the `faber-channel` background thread.
 pub(super) struct ChannelEngine {
     pub(super) reactor: Reactor,
-    events: Arc<(Mutex<EventInbox>, Condvar)>,
+    pub(super) events: Arc<(Mutex<EventInbox>, Condvar)>,
     pub(super) my_uid: u32,
     // Client side
     pub(super) peers: HashMap<u64, ClientPeer>,
@@ -115,8 +115,9 @@ impl ChannelEngine {
                 name,
                 sock_path,
                 same_uid_only,
+                managed,
                 tx,
-            } => self.cmd_listen(name, &sock_path, same_uid_only, &tx),
+            } => self.cmd_listen(name, &sock_path, same_uid_only, managed, &tx),
             ChannelCmd::StopListen { name, tx } => {
                 let stopped = self.stop_listener_by_name(&name);
                 tx.send(stopped).ok();
