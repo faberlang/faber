@@ -485,13 +485,22 @@ fn unavailable_sessions_use_serial_target_backend() {
     config.static_preflight_helper = Some(root.path().join("missing-helper"));
     let hooks = super::super::unified_test::MockBackends::new(root.path().join("scripts"));
     let mut reports = Vec::new();
+    let mut bytes = Vec::new();
+    let mut output = super::super::CaseOutput::new(&mut bytes, &manifest.targets);
     let (stats, error) = run_ordered_with_support(
         &manifest,
         &config,
-        &mut |case| reports.push(case),
+        &mut |case| {
+            output.record(&case);
+            reports.push(case);
+        },
         false,
         &hooks,
     );
+    assert!(output.error.is_none());
+    assert_eq!(output.summary.cases, 2);
+    drop(output);
+    assert_eq!(bytes.iter().filter(|byte| **byte == b'\n').count(), 2);
     assert!(stats.is_none());
     assert!(error.is_none());
     assert_eq!(reports.len(), 2);
@@ -623,4 +632,221 @@ fn unavailable_sessions_run_check_only_case_without_spawning_worker() {
     assert!(error.is_none());
     assert_eq!(reports[0].targets["clif-jit"].status, "pass");
     assert_eq!(reports[0].targets["clif-jit"].phase, "lower");
+}
+
+// A separate worker fixture makes the completion order and the first flush observable
+// without relying on timing or on a compiler binary.
+#[cfg(unix)]
+#[test]
+fn streaming_worker_entry() {
+    use super::super::super::supervisor::{
+        ControlRequest, ControlResponse, PROTOCOL_VERSION, encode_frame, read_frame,
+    };
+    use std::io::{Read, Write};
+    use std::os::fd::FromRawFd;
+    use std::os::unix::net::UnixStream;
+    let Some(socket) = std::env::var_os("FABER_TEST_STREAM_SOCKET") else {
+        return;
+    };
+    let mut input = std::io::stdin().lock();
+    let mut output = unsafe { std::fs::File::from_raw_fd(3) };
+    while let Some(ControlRequest::Run {
+        report_index,
+        case_id,
+        target,
+        attempt,
+        worker_generation,
+        payload,
+        ..
+    }) =
+        read_frame::<_, ControlRequest>(&mut input, DEFAULT_MAX_FRAME_BYTES).expect("request")
+    {
+        let request: CaseRequest = serde_json::from_slice(&payload).expect("decode");
+        let mut gate = UnixStream::connect(&socket).expect("gate");
+        gate.write_all(&[report_index as u8]).expect("identify");
+        let mut release = [0];
+        gate.read_exact(&mut release).expect("release");
+        let mut report = failed_case(&request.case, &request.targets, "fixture");
+        if report_index != 1 {
+            for row in report.targets.values_mut() {
+                row.status = "pass";
+                row.reason = None;
+            }
+        }
+        let response = ControlResponse::Completed {
+            protocol_version: PROTOCOL_VERSION,
+            report_index,
+            case_id,
+            target,
+            attempt,
+            worker_generation,
+            exit_code: 0,
+            stdout: serde_json::to_vec(&report).expect("encode"),
+            stderr: Vec::new(),
+            stdout_truncated: false,
+            stderr_truncated: false,
+            released: true,
+        };
+        output
+            .write_all(&encode_frame(&response, DEFAULT_MAX_FRAME_BYTES).expect("frame"))
+            .expect("write");
+        output.flush().expect("flush");
+        if report_index == 1 {
+            UnixStream::connect(&socket)
+                .expect("completed")
+                .write_all(&[3])
+                .expect("notify");
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn streams_ordered_prefix_before_last_worker_finishes() {
+    use std::io::{Read, Write};
+    use std::os::unix::net::UnixListener;
+    let mut manifest = fixture();
+    let original = manifest.cases[0].clone();
+    let temp = tempfile::tempdir().expect("workspace");
+    manifest.cases = (0..3)
+        .map(|index| {
+            let mut case = original.clone();
+            case.index = index;
+            case.id = format!("case-{index}");
+            case
+        })
+        .collect();
+    let listener = UnixListener::bind(temp.path().join("gate.sock")).expect("listen");
+    let (flushed_tx, flushed_rx) = std::sync::mpsc::channel();
+    let controller = std::thread::spawn(move || {
+        let mut gates = std::collections::BTreeMap::new();
+        while gates.len() < 2 {
+            let (mut stream, _) = listener.accept().expect("accept");
+            let mut id = [0];
+            stream.read_exact(&mut id).expect("id");
+            gates.insert(id[0], stream);
+        }
+        gates
+            .get_mut(&1)
+            .expect("worker 1")
+            .write_all(&[1])
+            .expect("release 1");
+        let (mut done, _) = listener.accept().expect("completion");
+        let mut id = [0];
+        done.read_exact(&mut id).expect("completion id");
+        assert_eq!(id[0], 3);
+        let (mut last, _) = listener.accept().expect("last worker");
+        last.read_exact(&mut id).expect("last id");
+        assert_eq!(id[0], 2);
+        gates
+            .get_mut(&0)
+            .expect("worker 0")
+            .write_all(&[1])
+            .expect("release 0");
+        flushed_rx
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("first case flushed before releasing last");
+        last.write_all(&[1]).expect("release last");
+    });
+    let mut config = UnifiedConfig::new(3, temp.path().join("work"));
+    config.max_workers = 2;
+    let exe = std::env::current_exe().expect("test executable");
+    let args = vec!["-c".into(), "exec 3>&1; exec 1>/dev/null; FABER_TEST_STREAM_SOCKET=\"$2\" exec \"$1\" --nocapture streaming_worker_entry".into(), "worker".into(), exe.to_string_lossy().into_owned(), temp.path().join("gate.sock").to_string_lossy().into_owned()];
+    let mut bytes = Vec::new();
+    let mut output = super::super::CaseOutput::new(&mut bytes, &manifest.targets);
+    let mut reports = Vec::new();
+    let (stats, scheduling_error) = run_with_worker(
+        &manifest,
+        &config,
+        &mut |report| {
+            output.record(&report);
+            if report.index == 0 {
+                flushed_tx.send(()).expect("signal flush");
+            }
+            reports.push(report);
+        },
+        "/bin/sh".into(),
+        args,
+        Some(std::time::Duration::from_secs(10)),
+    );
+    assert!(output.error.is_none());
+    let streamed_summary = output.summary.clone();
+    let exit = super::super::exit_code_for_summary(&output.summary);
+    drop(output);
+    controller.join().expect("controller");
+    assert_eq!(
+        reports.iter().map(|r| r.index).collect::<Vec<_>>(),
+        vec![0, 1, 2]
+    );
+    let buffered = super::super::summarize_cases(reports.clone(), stats, scheduling_error);
+    assert_eq!(
+        super::super::summary_json(
+            &streamed_summary,
+            &manifest.targets,
+            buffered.scheduler.as_ref(),
+            buffered.scheduling_error.as_deref(),
+            false
+        ),
+        super::super::summary_json(
+            &buffered.summary,
+            &manifest.targets,
+            buffered.scheduler.as_ref(),
+            buffered.scheduling_error.as_deref(),
+            false
+        )
+    );
+    assert_eq!(exit, super::super::exit_code_for_summary(&buffered.summary));
+    assert_ne!(exit, 0);
+    let mut expected = Vec::new();
+    for report in &buffered.cases {
+        super::super::write_case(&mut expected, report, &manifest.targets).expect("write buffered");
+    }
+    assert_eq!(bytes, expected);
+}
+
+#[test]
+fn streaming_reducer_matches_buffered_success_and_failure_and_stops_writing_on_error() {
+    struct Broken;
+    impl std::io::Write for Broken {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            Err(std::io::Error::from(std::io::ErrorKind::BrokenPipe))
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let manifest = fixture();
+    for fail in [false, true] {
+        let mut report = failed_case(&manifest.cases[0], &manifest.targets, "fixture");
+        if !fail {
+            for row in report.targets.values_mut() {
+                row.status = "pass";
+            }
+        }
+        let buffered = super::super::summarize_cases(vec![report.clone()], None, None);
+        let mut bytes = Vec::new();
+        let mut streamed = super::super::CaseOutput::new(&mut bytes, &manifest.targets);
+        streamed.record(&report);
+        assert_eq!(
+            super::super::summary_json(&streamed.summary, &manifest.targets, None, None, false),
+            super::super::summary_json(&buffered.summary, &manifest.targets, None, None, false)
+        );
+        assert_eq!(
+            super::super::exit_code_for_summary(&streamed.summary),
+            if fail {
+                faber_cli::exit_status::FAILURE
+            } else {
+                0
+            }
+        );
+        let mut broken = Broken;
+        let mut output = super::super::CaseOutput::new(&mut broken, &manifest.targets);
+        output.record(&report);
+        output.record(&report);
+        assert_eq!(
+            output.error.as_ref().map(std::io::Error::kind),
+            Some(std::io::ErrorKind::BrokenPipe)
+        );
+        assert_eq!(output.summary.cases, 2);
+    }
 }
