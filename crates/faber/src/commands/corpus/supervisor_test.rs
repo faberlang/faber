@@ -1,10 +1,10 @@
 use super::super::manifest::load_single_manifest;
 use super::{
-    CapturedStreams, ControlRequest, ControlResponse, DispatchPolicy, FrameError, JobIdentity,
-    JobSpec, PROTOCOL_VERSION, ProcessWorkerBackend, ProcessWorkerConfig, ResidentSupervisor,
-    StreamPolicy, SupervisorConfig, SupervisorError, TerminalResult, TerminalStatus, TimeoutPhase,
-    WorkerBackend, WorkerConcurrencyMode, WorkerEvent, WorkerEventKind, WorkerFailure,
-    WorkerOutcome, encode_frame, read_frame,
+    CapturedStreams, ControlRequest, ControlResponse, DispatchPolicy, EventHub, EventSender,
+    FrameError, HubWait, JobIdentity, JobSpec, PROTOCOL_VERSION, ProcessWorkerBackend,
+    ProcessWorkerConfig, ResidentSupervisor, StreamPolicy, SupervisorConfig, SupervisorError,
+    TerminalResult, TerminalStatus, TimeoutPhase, WorkerBackend, WorkerConcurrencyMode,
+    WorkerEvent, WorkerEventKind, WorkerFailure, WorkerOutcome, encode_frame, read_frame,
 };
 use std::collections::{BTreeMap, VecDeque};
 use std::io::Cursor;
@@ -72,16 +72,7 @@ enum ScriptedAction {
     /// Worker stalls past the timeout; records `(sender, generation, identity)` so the test can
     /// inject a late reply after replacement.
     HangAndRecordLate {
-        late_store: Arc<
-            Mutex<
-                Vec<(
-                    usize,
-                    u64,
-                    JobIdentity,
-                    std::sync::mpsc::Sender<WorkerEvent>,
-                )>,
-            >,
-        >,
+        late_store: Arc<Mutex<Vec<(usize, u64, JobIdentity, EventSender)>>>,
     },
     /// Worker emits a corrupt protocol frame event.
     MalformedFrame { delay: Duration, detail: String },
@@ -113,7 +104,7 @@ impl MockWorkerState {
 }
 
 struct ScriptedBackend {
-    senders: BTreeMap<(usize, u64), std::sync::mpsc::Sender<WorkerEvent>>,
+    senders: BTreeMap<(usize, u64), EventSender>,
     state: Arc<Mutex<MockWorkerState>>,
     threads: Vec<thread::JoinHandle<()>>,
 }
@@ -143,7 +134,7 @@ impl WorkerBackend<ScriptedAction> for ScriptedBackend {
         &mut self,
         slot: usize,
         worker_generation: u64,
-        events: std::sync::mpsc::Sender<WorkerEvent>,
+        events: EventSender,
     ) -> Result<(), String> {
         self.senders.insert((slot, worker_generation), events);
         let mut guard = self.state.lock().expect("lock mock state");
@@ -189,7 +180,7 @@ impl WorkerBackend<ScriptedAction> for ScriptedBackend {
                 {
                     *count = count.saturating_sub(1);
                 }
-                drop(tx.send(WorkerEvent {
+                let _sent = tx.send(WorkerEvent {
                     slot,
                     worker_generation,
                     kind: WorkerEventKind::Completed {
@@ -197,7 +188,7 @@ impl WorkerBackend<ScriptedAction> for ScriptedBackend {
                         outcome: ok_outcome(&stdout),
                         released: true,
                     },
-                }));
+                });
             }
             ScriptedAction::CompleteThenRelease {
                 delay,
@@ -207,7 +198,7 @@ impl WorkerBackend<ScriptedAction> for ScriptedBackend {
                 if !delay.is_zero() {
                     thread::sleep(delay);
                 }
-                drop(tx.send(WorkerEvent {
+                let _sent = tx.send(WorkerEvent {
                     slot,
                     worker_generation,
                     kind: WorkerEventKind::Completed {
@@ -215,24 +206,24 @@ impl WorkerBackend<ScriptedAction> for ScriptedBackend {
                         outcome: ok_outcome(&stdout),
                         released: false,
                     },
-                }));
+                });
                 thread::sleep(release_delay);
                 if let Ok(mut guard) = state.lock()
                     && let Some(count) = guard.active_per_worker.get_mut(&(slot, worker_generation))
                 {
                     *count = count.saturating_sub(1);
                 }
-                drop(tx.send(WorkerEvent {
+                let _sent = tx.send(WorkerEvent {
                     slot,
                     worker_generation,
                     kind: WorkerEventKind::Released { identity: id },
-                }));
+                });
             }
             ScriptedAction::CompleteWithoutRelease { delay, stdout } => {
                 if !delay.is_zero() {
                     thread::sleep(delay);
                 }
-                drop(tx.send(WorkerEvent {
+                let _sent = tx.send(WorkerEvent {
                     slot,
                     worker_generation,
                     kind: WorkerEventKind::Completed {
@@ -240,17 +231,17 @@ impl WorkerBackend<ScriptedAction> for ScriptedBackend {
                         outcome: ok_outcome(&stdout),
                         released: false,
                     },
-                }));
+                });
             }
             ScriptedAction::ReleaseWithoutComplete { delay } => {
                 if !delay.is_zero() {
                     thread::sleep(delay);
                 }
-                drop(tx.send(WorkerEvent {
+                let _sent = tx.send(WorkerEvent {
                     slot,
                     worker_generation,
                     kind: WorkerEventKind::Released { identity: id },
-                }));
+                });
             }
             ScriptedAction::Trap {
                 delay,
@@ -260,7 +251,7 @@ impl WorkerBackend<ScriptedAction> for ScriptedBackend {
                 if !delay.is_zero() {
                     thread::sleep(delay);
                 }
-                drop(tx.send(WorkerEvent {
+                let _sent = tx.send(WorkerEvent {
                     slot,
                     worker_generation,
                     kind: WorkerEventKind::Exited {
@@ -268,7 +259,7 @@ impl WorkerBackend<ScriptedAction> for ScriptedBackend {
                         signal,
                         detail: "injected trap".to_owned(),
                     },
-                }));
+                });
             }
             ScriptedAction::HangAndRecordLate { late_store } => {
                 late_store
@@ -280,11 +271,11 @@ impl WorkerBackend<ScriptedAction> for ScriptedBackend {
                 if !delay.is_zero() {
                     thread::sleep(delay);
                 }
-                drop(tx.send(WorkerEvent {
+                let _sent = tx.send(WorkerEvent {
                     slot,
                     worker_generation,
                     kind: WorkerEventKind::Malformed { detail },
-                }));
+                });
             }
             ScriptedAction::MismatchedIdentity { delay } => {
                 if !delay.is_zero() {
@@ -293,7 +284,7 @@ impl WorkerBackend<ScriptedAction> for ScriptedBackend {
                 let mut wrong = id;
                 wrong.case_id.push_str("-wrong");
                 wrong.attempt += 99;
-                drop(tx.send(WorkerEvent {
+                let _sent = tx.send(WorkerEvent {
                     slot,
                     worker_generation,
                     kind: WorkerEventKind::Completed {
@@ -301,7 +292,7 @@ impl WorkerBackend<ScriptedAction> for ScriptedBackend {
                         outcome: ok_outcome("wrong-case"),
                         released: true,
                     },
-                }));
+                });
             }
         });
         self.threads.push(handle);
@@ -350,6 +341,10 @@ fn config_rejects_invalid_bounds_and_multithreaded_fork_safe_mode() {
 
     let mut cfg = SupervisorConfig::isolated(2);
     cfg.max_frame_bytes = 0;
+    assert!(cfg.validate().is_err());
+
+    let mut cfg = SupervisorConfig::isolated(2);
+    cfg.max_events_per_slot = 0;
     assert!(cfg.validate().is_err());
 
     let mut cfg = SupervisorConfig::isolated(2);
@@ -607,14 +602,18 @@ fn injects_trap_timeout_malformed_mismatch_and_late_reply_from_replaced_worker()
     ];
 
     // Verify late reply fencing *while* the replacement worker is actively running a later case.
-    let (event_tx, event_rx) = std::sync::mpsc::channel();
+    let hub = EventHub::new(
+        supervisor.slots.len(),
+        supervisor.config.max_events_per_slot,
+    );
+    let event_tx = hub.sender();
     let mut iter = jobs.into_iter();
     let mut input_exhausted = false;
     let mut expected_index = 0_usize;
     let mut policy = super::FifoDispatch;
     let mut injected_late = false;
     loop {
-        supervisor.drain_events(&event_rx);
+        supervisor.drain_events(&hub);
         supervisor.check_deadlines(Instant::now());
         supervisor.drain_ready(&mut |result| results.push(result));
         if !injected_late
@@ -624,7 +623,7 @@ fn injects_trap_timeout_malformed_mismatch_and_late_reply_from_replaced_worker()
         {
             // Inject a late reply from the replaced worker generation targeting both the timed-out
             // case 2 AND a forged reply for the currently active case.
-            drop(event_tx.send(WorkerEvent {
+            let _sent = event_tx.send(WorkerEvent {
                 slot,
                 worker_generation: old_gen,
                 kind: WorkerEventKind::Completed {
@@ -632,8 +631,8 @@ fn injects_trap_timeout_malformed_mismatch_and_late_reply_from_replaced_worker()
                     outcome: ok_outcome("stale-overwrite"),
                     released: true,
                 },
-            }));
-            drop(event_tx.send(WorkerEvent {
+            });
+            let _sent = event_tx.send(WorkerEvent {
                 slot,
                 worker_generation: old_gen,
                 kind: WorkerEventKind::Completed {
@@ -647,7 +646,7 @@ fn injects_trap_timeout_malformed_mismatch_and_late_reply_from_replaced_worker()
                     outcome: ok_outcome("stale-adjacent"),
                     released: true,
                 },
-            }));
+            });
             injected_late = true;
         }
         loop {
@@ -655,7 +654,7 @@ fn injects_trap_timeout_malformed_mismatch_and_late_reply_from_replaced_worker()
                 .refill_pending(&mut iter, &mut input_exhausted, &mut expected_index)
                 .expect("refill");
             let dispatched = supervisor
-                .dispatch_ready_slots(&event_tx, &mut policy)
+                .dispatch_ready_slots(&hub, &mut policy)
                 .expect("dispatch");
             supervisor.record_peaks();
             if !pulled && !dispatched {
@@ -672,10 +671,15 @@ fn injects_trap_timeout_malformed_mismatch_and_late_reply_from_replaced_worker()
             break;
         }
         let wait = supervisor.next_wait_duration(Instant::now());
-        if let Ok(event) = event_rx.recv_timeout(wait) {
-            supervisor.handle_event(event);
+        match hub.wait_for(wait) {
+            HubWait::Item(item) => supervisor.handle_hub_item(item),
+            HubWait::StaleObserved => {
+                supervisor.stats.late_replies_ignored += hub.take_stale_dropped();
+            }
+            HubWait::Timeout | HubWait::Disconnected => {}
         }
     }
+    supervisor.stats.late_replies_ignored += hub.take_stale_dropped();
     supervisor.shutdown_all();
     supervisor.backend.join_all();
 
@@ -752,7 +756,7 @@ fn bounded_window_memory_holds_live_payloads_within_window_across_large_stream()
             &mut self,
             slot: usize,
             worker_generation: u64,
-            events: std::sync::mpsc::Sender<WorkerEvent>,
+            events: EventSender,
         ) -> Result<(), String> {
             self.inner.spawn(slot, worker_generation, events)
         }
@@ -1005,7 +1009,7 @@ fn dispatch_policy_seam_and_error_guards_work() {
             &mut self,
             _slot: usize,
             _worker_generation: u64,
-            _events: std::sync::mpsc::Sender<WorkerEvent>,
+            _events: EventSender,
         ) -> Result<(), String> {
             Err("boom".to_owned())
         }
@@ -1119,4 +1123,317 @@ fn process_worker_backend_isolates_real_trap_timeout_and_malformed_children() {
         malformed_res.status,
         TerminalStatus::Failed(WorkerFailure::MalformedResponse { .. })
     ));
+}
+
+#[cfg(unix)]
+#[test]
+fn process_worker_backend_times_out_when_worker_stops_reading_large_request() {
+    struct MixedBackend {
+        stalled: ProcessWorkerBackend,
+        healthy_senders: BTreeMap<(usize, u64), EventSender>,
+        healthy_threads: Vec<thread::JoinHandle<()>>,
+    }
+
+    impl WorkerBackend<Vec<u8>> for MixedBackend {
+        fn spawn(
+            &mut self,
+            slot: usize,
+            worker_generation: u64,
+            events: EventSender,
+        ) -> Result<(), String> {
+            if slot == 0 {
+                self.stalled.spawn(slot, worker_generation, events)
+            } else {
+                self.healthy_senders
+                    .insert((slot, worker_generation), events);
+                Ok(())
+            }
+        }
+
+        fn submit(
+            &mut self,
+            slot: usize,
+            worker_generation: u64,
+            job: &JobSpec<Vec<u8>>,
+        ) -> Result<(), String> {
+            if slot == 0 {
+                return self.stalled.submit(slot, worker_generation, job);
+            }
+            let tx = self
+                .healthy_senders
+                .get(&(slot, worker_generation))
+                .cloned()
+                .ok_or_else(|| "missing healthy sender".to_owned())?;
+            let id = identity_for(job, worker_generation);
+            self.healthy_threads.push(thread::spawn(move || {
+                let _sent = tx.send(WorkerEvent {
+                    slot,
+                    worker_generation,
+                    kind: WorkerEventKind::Completed {
+                        identity: id,
+                        outcome: ok_outcome("adjacent-ok"),
+                        released: true,
+                    },
+                });
+            }));
+            Ok(())
+        }
+
+        fn terminate(&mut self, slot: usize, worker_generation: u64) {
+            if slot == 0 {
+                self.stalled.terminate(slot, worker_generation);
+            } else {
+                self.healthy_senders.remove(&(slot, worker_generation));
+            }
+        }
+
+        fn shutdown(&mut self, slot: usize, worker_generation: u64) {
+            if slot == 0 {
+                self.stalled.shutdown(slot, worker_generation);
+            } else {
+                self.healthy_senders.remove(&(slot, worker_generation));
+            }
+        }
+    }
+
+    let backend = MixedBackend {
+        stalled: ProcessWorkerBackend::new(ProcessWorkerConfig {
+            program: PathBuf::from("/bin/sh"),
+            args: vec!["-c".to_owned(), "sleep 30".to_owned()],
+            max_frame_bytes: 4 * 1024 * 1024,
+            streams: StreamPolicy::default(),
+        }),
+        healthy_senders: BTreeMap::new(),
+        healthy_threads: Vec::new(),
+    };
+    let cfg = SupervisorConfig {
+        max_workers: 2,
+        max_pending: 2,
+        max_window: 4,
+        max_frame_bytes: 4 * 1024 * 1024,
+        ..SupervisorConfig::isolated(2)
+    };
+    let mut supervisor = ResidentSupervisor::new(cfg, backend).expect("create supervisor");
+    // 512 KiB payload (~2 MiB JSON frame) far exceeds OS pipe buffer capacity (~64 KiB) while
+    // staying below `max_frame_bytes` (4 MiB), so the writer thread blocks inside `write_all`.
+    let jobs = vec![
+        make_job(0, vec![b'x'; 512 * 1024], Duration::from_millis(120)),
+        make_job(1, b"small".to_vec(), Duration::from_secs(2)),
+    ];
+    let started = Instant::now();
+    let mut results = Vec::new();
+    let stats = supervisor
+        .run(jobs, &mut |result| results.push(result))
+        .expect("run stalled-stdin supervisor");
+    for handle in supervisor.backend.healthy_threads.drain(..) {
+        drop(handle.join());
+    }
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "supervisor stalled waiting on non-reading worker: {:?}",
+        started.elapsed()
+    );
+    assert_eq!(stats.emitted, 2);
+    assert_eq!(
+        stats.timeouts, 1,
+        "expected timeout on stalled-stdin case, got {:?}",
+        results[0].status
+    );
+    assert_eq!(stats.completed, 1);
+    assert_eq!(stats.workers_replaced, 1);
+    assert!(matches!(
+        results[0].status,
+        TerminalStatus::Failed(WorkerFailure::Timeout {
+            phase: TimeoutPhase::Execution,
+            ..
+        })
+    ));
+    assert!(matches!(
+        &results[1].status,
+        TerminalStatus::Completed(out) if out.streams.stdout == b"adjacent-ok"
+    ));
+}
+
+#[cfg(unix)]
+#[test]
+fn process_worker_backend_shutdown_does_not_hang_on_descendant_holding_pipes() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let pid_file = dir.path().join("descendant.pid");
+    // Worker spawns a background child inheriting stdout & stderr, writes its PID, then exits 0.
+    let script = format!(
+        "sleep 30 </dev/null & echo $! > '{}' ; exit 0",
+        pid_file.display()
+    );
+    let mut backend = ProcessWorkerBackend::new(ProcessWorkerConfig {
+        program: PathBuf::from("/bin/sh"),
+        args: vec!["-c".to_owned(), script],
+        max_frame_bytes: 1024 * 1024,
+        streams: StreamPolicy::default(),
+    });
+    let hub = EventHub::new(1, 4);
+    backend.spawn(0, 1, hub.sender()).expect("spawn worker");
+    // Wait until the descendant PID file is written and the worker has exited.
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while !pid_file.exists() && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(10));
+    }
+    thread::sleep(Duration::from_millis(40));
+
+    let started = Instant::now();
+    backend.shutdown(0, 1);
+    let elapsed = started.elapsed();
+
+    // Clean up the test's background `sleep 30` descendant before asserting.
+    if let Ok(raw_pid) = std::fs::read_to_string(&pid_file)
+        && let Ok(pid) = raw_pid.trim().parse::<u32>()
+    {
+        super::kill_process_group(pid);
+    }
+
+    assert!(
+        elapsed < Duration::from_secs(5),
+        "shutdown hung waiting on descendant holding stdout/stderr open: {elapsed:?}"
+    );
+}
+
+#[test]
+fn flooding_worker_is_bounded_and_does_not_starve_adjacent_timeout() {
+    struct FloodBackend {
+        senders: BTreeMap<(usize, u64), EventSender>,
+        threads: Vec<thread::JoinHandle<()>>,
+        flood_errors: Arc<AtomicUsize>,
+    }
+
+    impl WorkerBackend<u8> for FloodBackend {
+        fn spawn(
+            &mut self,
+            slot: usize,
+            worker_generation: u64,
+            events: EventSender,
+        ) -> Result<(), String> {
+            self.senders.insert((slot, worker_generation), events);
+            Ok(())
+        }
+
+        fn submit(
+            &mut self,
+            slot: usize,
+            worker_generation: u64,
+            job: &JobSpec<u8>,
+        ) -> Result<(), String> {
+            let tx = self
+                .senders
+                .get(&(slot, worker_generation))
+                .cloned()
+                .ok_or_else(|| "missing sender".to_owned())?;
+            let id = identity_for(job, worker_generation);
+            let mode = job.payload;
+            let flood_errors = Arc::clone(&self.flood_errors);
+            if mode == 1 {
+                // Flood 10,000 valid `Completed` frames in a tight loop on slot 0.
+                self.threads.push(thread::spawn(move || {
+                    for _ in 0..10_000 {
+                        if tx
+                            .send(WorkerEvent {
+                                slot,
+                                worker_generation,
+                                kind: WorkerEventKind::Completed {
+                                    identity: id.clone(),
+                                    outcome: ok_outcome("flood"),
+                                    released: true,
+                                },
+                            })
+                            .is_err()
+                        {
+                            flood_errors.fetch_add(1, Ordering::AcqRel);
+                            return;
+                        }
+                    }
+                }));
+            } else if mode == 2 {
+                // Complete normally (used for adjacent recovery case 2).
+                self.threads.push(thread::spawn(move || {
+                    let _sent = tx.send(WorkerEvent {
+                        slot,
+                        worker_generation,
+                        kind: WorkerEventKind::Completed {
+                            identity: id,
+                            outcome: ok_outcome("recovered"),
+                            released: true,
+                        },
+                    });
+                }));
+            }
+            // mode == 0 hangs until timeout.
+            Ok(())
+        }
+
+        fn terminate(&mut self, slot: usize, worker_generation: u64) {
+            self.senders.remove(&(slot, worker_generation));
+        }
+
+        fn shutdown(&mut self, slot: usize, worker_generation: u64) {
+            self.senders.remove(&(slot, worker_generation));
+        }
+    }
+
+    const MAX_WORKERS: usize = 2;
+    const MAX_EVENTS_PER_SLOT: usize = 4;
+    let flood_errors = Arc::new(AtomicUsize::new(0));
+    let backend = FloodBackend {
+        senders: BTreeMap::new(),
+        threads: Vec::new(),
+        flood_errors: Arc::clone(&flood_errors),
+    };
+    let cfg = SupervisorConfig {
+        max_workers: MAX_WORKERS,
+        max_pending: 2,
+        max_window: 4,
+        max_events_per_slot: MAX_EVENTS_PER_SLOT,
+        ..SupervisorConfig::isolated(MAX_WORKERS)
+    };
+    let mut supervisor = ResidentSupervisor::new(cfg, backend).expect("create supervisor");
+    let jobs = vec![
+        make_job(0, 1_u8, Duration::from_secs(2)),
+        make_job(1, 0_u8, Duration::from_millis(60)),
+        make_job(2, 2_u8, Duration::from_secs(2)),
+    ];
+    let started = Instant::now();
+    let mut results = Vec::new();
+    let stats = supervisor
+        .run(jobs, &mut |result| results.push(result))
+        .expect("run flood supervisor");
+    for handle in supervisor.backend.threads.drain(..) {
+        drop(handle.join());
+    }
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "flooding worker starved timeout processing: {:?}",
+        started.elapsed()
+    );
+    assert!(
+        stats.peak_event_queue <= MAX_WORKERS * MAX_EVENTS_PER_SLOT,
+        "event queue exceeded bound: {}",
+        stats.peak_event_queue
+    );
+    assert_eq!(stats.emitted, 3);
+    assert_eq!(stats.timeouts, 1);
+    assert!(stats.workers_replaced >= 2);
+    let indices: Vec<usize> = results.iter().map(|item| item.report_index).collect();
+    assert_eq!(indices, vec![0, 1, 2]);
+    assert!(matches!(
+        results[1].status,
+        TerminalStatus::Failed(WorkerFailure::Timeout {
+            phase: TimeoutPhase::Execution,
+            ..
+        })
+    ));
+    assert!(matches!(
+        &results[2].status,
+        TerminalStatus::Completed(out) if out.streams.stdout == b"recovered"
+    ));
+    assert!(
+        flood_errors.load(Ordering::Acquire) >= 1 || stats.late_replies_ignored >= 1,
+        "expected flood backpressure or stale-reply fencing to engage"
+    );
 }

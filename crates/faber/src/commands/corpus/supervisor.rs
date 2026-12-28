@@ -44,10 +44,10 @@ use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
-use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -65,6 +65,9 @@ pub(super) const DEFAULT_MAX_STDOUT_BYTES: usize = 4 * 1024 * 1024;
 pub(super) const DEFAULT_MAX_STDERR_BYTES: usize = 4 * 1024 * 1024;
 /// Default grace window for a worker to release a completed job before replacement.
 pub(super) const DEFAULT_RELEASE_TIMEOUT: Duration = Duration::from_secs(5);
+/// Default cap on queued asynchronous events per worker slot.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(super) const DEFAULT_MAX_EVENTS_PER_SLOT: usize = 4;
 /// Default consecutive spawn failures tolerated on a slot before failing the pool.
 pub(super) const DEFAULT_MAX_CONSECUTIVE_SPAWN_FAILURES: usize = 3;
 /// Maximum poll sleep inside the supervisor event loop.
@@ -113,6 +116,7 @@ pub(super) struct SupervisorConfig {
     pub(super) concurrency: WorkerConcurrencyMode,
     pub(super) release_timeout: Duration,
     pub(super) max_frame_bytes: usize,
+    pub(super) max_events_per_slot: usize,
     pub(super) streams: StreamPolicy,
     pub(super) max_consecutive_spawn_failures: usize,
 }
@@ -129,6 +133,7 @@ impl SupervisorConfig {
             concurrency: WorkerConcurrencyMode::MultiProcessIsolated,
             release_timeout: DEFAULT_RELEASE_TIMEOUT,
             max_frame_bytes: DEFAULT_MAX_FRAME_BYTES,
+            max_events_per_slot: DEFAULT_MAX_EVENTS_PER_SLOT,
             streams: StreamPolicy::default(),
             max_consecutive_spawn_failures: DEFAULT_MAX_CONSECUTIVE_SPAWN_FAILURES,
         }
@@ -143,6 +148,7 @@ impl SupervisorConfig {
             concurrency: WorkerConcurrencyMode::SingleThreadedForkSafe,
             release_timeout: DEFAULT_RELEASE_TIMEOUT,
             max_frame_bytes: DEFAULT_MAX_FRAME_BYTES,
+            max_events_per_slot: DEFAULT_MAX_EVENTS_PER_SLOT,
             streams: StreamPolicy::default(),
             max_consecutive_spawn_failures: DEFAULT_MAX_CONSECUTIVE_SPAWN_FAILURES,
         }
@@ -187,6 +193,11 @@ impl SupervisorConfig {
         if self.max_frame_bytes == 0 {
             return Err(SupervisorError::InvalidConfig(
                 "max_frame_bytes must be greater than zero".to_owned(),
+            ));
+        }
+        if self.max_events_per_slot == 0 {
+            return Err(SupervisorError::InvalidConfig(
+                "max_events_per_slot must be at least 1".to_owned(),
             ));
         }
         if self.max_consecutive_spawn_failures == 0 {
@@ -336,6 +347,7 @@ pub(super) struct SupervisorStats {
     pub(super) peak_active: usize,
     pub(super) peak_completed_buffered: usize,
     pub(super) peak_in_window: usize,
+    pub(super) peak_event_queue: usize,
 }
 
 /// Supervisor-level configuration, input-ordering, or fatal backend errors.
@@ -476,26 +488,6 @@ pub(super) fn encode_frame<T: Serialize>(
     Ok(frame)
 }
 
-/// Write one framed control message to `writer` and flush it.
-///
-/// # Errors
-///
-/// Returns [`FrameError`] on serialization overflow or I/O failure.
-#[cfg_attr(not(test), allow(dead_code))]
-pub(super) fn write_frame<W: Write, T: Serialize>(
-    writer: &mut W,
-    message: &T,
-    max_frame_bytes: usize,
-) -> Result<(), FrameError> {
-    let frame = encode_frame(message, max_frame_bytes)?;
-    writer
-        .write_all(&frame)
-        .map_err(|error| FrameError::Io(error.to_string()))?;
-    writer
-        .flush()
-        .map_err(|error| FrameError::Io(error.to_string()))
-}
-
 /// Read one framed control message from `reader`, returning `Ok(None)` on clean EOF at a boundary.
 ///
 /// # Errors
@@ -574,6 +566,223 @@ pub(super) enum WorkerEventKind {
     },
 }
 
+/// Error returned when sending a worker event into the bounded per-slot [`EventHub`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(test), allow(dead_code))]
+pub(super) enum EventSendError {
+    /// The slot reached its per-slot queue cap and was flagged as flooded.
+    Flooded,
+    /// The supervisor has shut down and closed the event hub.
+    Disconnected,
+}
+
+enum HubItem {
+    Event(WorkerEvent),
+    Flooded { slot: usize, worker_generation: u64 },
+}
+
+enum HubWait {
+    Item(HubItem),
+    StaleObserved,
+    Timeout,
+    Disconnected,
+}
+
+struct EventHubInner {
+    current_generations: Vec<u64>,
+    queues: Vec<VecDeque<WorkerEvent>>,
+    flooded: Vec<Option<u64>>,
+    max_per_slot: usize,
+    total_queued: usize,
+    peak_queued: usize,
+    stale_dropped: usize,
+    next_poll_slot: usize,
+    closed: bool,
+}
+
+impl EventHubInner {
+    fn pop_next(&mut self) -> Option<HubItem> {
+        let len = self.queues.len();
+        for offset in 0..len {
+            let slot = (self.next_poll_slot + offset) % len;
+            if let Some(worker_generation) = self.flooded[slot].take() {
+                self.next_poll_slot = (slot + 1) % len;
+                return Some(HubItem::Flooded {
+                    slot,
+                    worker_generation,
+                });
+            }
+        }
+        for offset in 0..len {
+            let slot = (self.next_poll_slot + offset) % len;
+            if let Some(event) = self.queues[slot].pop_front() {
+                self.total_queued = self.total_queued.saturating_sub(1);
+                self.next_poll_slot = (slot + 1) % len;
+                return Some(HubItem::Event(event));
+            }
+        }
+        None
+    }
+}
+
+/// Bounded per-slot, round-robin event queue preventing worker floods from exhausting memory or
+/// starving deadline processing on healthy slots.
+struct EventHub {
+    inner: Arc<(Mutex<EventHubInner>, Condvar)>,
+}
+
+impl EventHub {
+    fn new(slots: usize, max_per_slot: usize) -> Self {
+        let inner = EventHubInner {
+            current_generations: vec![0; slots],
+            queues: (0..slots).map(|_| VecDeque::new()).collect(),
+            flooded: vec![None; slots],
+            max_per_slot,
+            total_queued: 0,
+            peak_queued: 0,
+            stale_dropped: 0,
+            next_poll_slot: 0,
+            closed: false,
+        };
+        Self {
+            inner: Arc::new((Mutex::new(inner), Condvar::new())),
+        }
+    }
+
+    fn sender(&self) -> EventSender {
+        EventSender {
+            inner: Arc::clone(&self.inner),
+        }
+    }
+
+    fn set_slot_generation(&self, slot: usize, generation: u64) {
+        if let Ok(mut guard) = self.inner.0.lock()
+            && slot < guard.current_generations.len()
+        {
+            guard.current_generations[slot] = generation;
+            guard.flooded[slot] = None;
+        }
+    }
+
+    fn try_pop(&self) -> Option<HubItem> {
+        let mut guard = self.inner.0.lock().ok()?;
+        guard.pop_next()
+    }
+
+    fn take_stale_dropped(&self) -> usize {
+        self.inner
+            .0
+            .lock()
+            .map_or(0, |mut guard| std::mem::take(&mut guard.stale_dropped))
+    }
+
+    fn peak_queued(&self) -> usize {
+        self.inner.0.lock().map_or(0, |guard| guard.peak_queued)
+    }
+
+    fn wait_for(&self, timeout: Duration) -> HubWait {
+        let (lock, cvar) = &*self.inner;
+        let Ok(mut guard) = lock.lock() else {
+            return HubWait::Disconnected;
+        };
+        let deadline = Instant::now() + timeout;
+        loop {
+            if let Some(item) = guard.pop_next() {
+                return HubWait::Item(item);
+            }
+            if guard.stale_dropped > 0 {
+                return HubWait::StaleObserved;
+            }
+            if guard.closed {
+                return HubWait::Disconnected;
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return HubWait::Timeout;
+            }
+            let Ok((next_guard, wait_result)) = cvar.wait_timeout(guard, remaining) else {
+                return HubWait::Disconnected;
+            };
+            guard = next_guard;
+            if wait_result.timed_out() {
+                if let Some(item) = guard.pop_next() {
+                    return HubWait::Item(item);
+                }
+                if guard.stale_dropped > 0 {
+                    return HubWait::StaleObserved;
+                }
+                return HubWait::Timeout;
+            }
+        }
+    }
+}
+
+impl Drop for EventHub {
+    fn drop(&mut self) {
+        let (lock, cvar) = &*self.inner;
+        if let Ok(mut guard) = lock.lock() {
+            guard.closed = true;
+            cvar.notify_all();
+        }
+    }
+}
+
+/// Cloneable non-blocking handle for delivering worker events into the bounded [`EventHub`].
+#[derive(Clone)]
+#[cfg_attr(not(test), allow(dead_code))]
+pub(super) struct EventSender {
+    inner: Arc<(Mutex<EventHubInner>, Condvar)>,
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+impl EventSender {
+    /// Enqueue `event` without blocking.
+    ///
+    /// Stale replies from replaced generations are dropped once the slot queue is full without
+    /// faulting the active replacement worker. Overflow from the active generation flags that slot
+    /// as flooded and returns [`EventSendError::Flooded`] so the reader stops immediately.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EventSendError::Flooded`] when the active generation overflows its slot bound,
+    /// or [`EventSendError::Disconnected`] after the supervisor has closed the hub.
+    pub(super) fn send(&self, event: WorkerEvent) -> Result<(), EventSendError> {
+        let (lock, cvar) = &*self.inner;
+        let Ok(mut guard) = lock.lock() else {
+            return Err(EventSendError::Disconnected);
+        };
+        if guard.closed {
+            return Err(EventSendError::Disconnected);
+        }
+        let Some(current_gen) = guard.current_generations.get(event.slot).copied() else {
+            guard.stale_dropped += 1;
+            cvar.notify_one();
+            return Ok(());
+        };
+        if event.worker_generation < current_gen {
+            if guard.queues[event.slot].len() < guard.max_per_slot {
+                guard.queues[event.slot].push_back(event);
+                guard.total_queued += 1;
+                guard.peak_queued = guard.peak_queued.max(guard.total_queued);
+            } else {
+                guard.stale_dropped += 1;
+            }
+            cvar.notify_one();
+            return Ok(());
+        }
+        if guard.queues[event.slot].len() >= guard.max_per_slot {
+            guard.flooded[event.slot].get_or_insert(event.worker_generation);
+            cvar.notify_one();
+            return Err(EventSendError::Flooded);
+        }
+        guard.queues[event.slot].push_back(event);
+        guard.total_queued += 1;
+        guard.peak_queued = guard.peak_queued.max(guard.total_queued);
+        cvar.notify_one();
+        Ok(())
+    }
+}
+
 /// Abstraction over resident worker lifecycle so tests can inject faults deterministically.
 #[cfg_attr(not(test), allow(dead_code))]
 pub(super) trait WorkerBackend<P> {
@@ -586,7 +795,7 @@ pub(super) trait WorkerBackend<P> {
         &mut self,
         slot: usize,
         worker_generation: u64,
-        events: Sender<WorkerEvent>,
+        events: EventSender,
     ) -> Result<(), String>;
 
     /// Hand exactly one job to the currently idle worker occupying `slot`.
@@ -781,7 +990,7 @@ impl<P, B: WorkerBackend<P>> ResidentSupervisor<P, B> {
         D: DispatchPolicy<P>,
         F: FnMut(TerminalResult),
     {
-        let (event_tx, event_rx) = mpsc::channel();
+        let hub = EventHub::new(self.slots.len(), self.config.max_events_per_slot);
         let mut iter = jobs.into_iter();
         let mut input_exhausted = false;
         let mut expected_report_index = 0_usize;
@@ -790,11 +999,12 @@ impl<P, B: WorkerBackend<P>> ResidentSupervisor<P, B> {
             &mut iter,
             &mut input_exhausted,
             &mut expected_report_index,
-            &event_tx,
-            &event_rx,
+            &hub,
             policy,
             on_result,
         );
+        self.stats.late_replies_ignored += hub.take_stale_dropped();
+        self.stats.peak_event_queue = self.stats.peak_event_queue.max(hub.peak_queued());
         self.shutdown_all();
         run_result.map(|()| self.stats.clone())
     }
@@ -805,8 +1015,7 @@ impl<P, B: WorkerBackend<P>> ResidentSupervisor<P, B> {
         iter: &mut I,
         input_exhausted: &mut bool,
         expected_report_index: &mut usize,
-        event_tx: &Sender<WorkerEvent>,
-        event_rx: &Receiver<WorkerEvent>,
+        hub: &EventHub,
         policy: &mut D,
         on_result: &mut F,
     ) -> Result<(), SupervisorError>
@@ -816,19 +1025,20 @@ impl<P, B: WorkerBackend<P>> ResidentSupervisor<P, B> {
         F: FnMut(TerminalResult),
     {
         loop {
-            self.drain_events(event_rx);
+            self.drain_events(hub);
             self.check_deadlines(Instant::now());
             self.drain_ready(on_result);
 
             loop {
                 let pulled = self.refill_pending(iter, input_exhausted, expected_report_index)?;
-                let dispatched = self.dispatch_ready_slots(event_tx, policy)?;
+                let dispatched = self.dispatch_ready_slots(hub, policy)?;
                 self.record_peaks();
                 if !pulled && !dispatched {
                     break;
                 }
             }
             self.drain_ready(on_result);
+            self.stats.peak_event_queue = self.stats.peak_event_queue.max(hub.peak_queued());
 
             if *input_exhausted
                 && self.pending.is_empty()
@@ -840,10 +1050,13 @@ impl<P, B: WorkerBackend<P>> ResidentSupervisor<P, B> {
             }
 
             let wait = self.next_wait_duration(Instant::now());
-            match event_rx.recv_timeout(wait) {
-                Ok(event) => self.handle_event(event),
-                Err(mpsc::RecvTimeoutError::Timeout) => {}
-                Err(mpsc::RecvTimeoutError::Disconnected) => {
+            match hub.wait_for(wait) {
+                HubWait::Item(item) => self.handle_hub_item(item),
+                HubWait::StaleObserved => {
+                    self.stats.late_replies_ignored += hub.take_stale_dropped();
+                }
+                HubWait::Timeout => {}
+                HubWait::Disconnected => {
                     return Err(SupervisorError::EventChannelDisconnected);
                 }
             }
@@ -916,7 +1129,7 @@ impl<P, B: WorkerBackend<P>> ResidentSupervisor<P, B> {
 
     fn dispatch_ready_slots<D: DispatchPolicy<P>>(
         &mut self,
-        event_tx: &Sender<WorkerEvent>,
+        hub: &EventHub,
         policy: &mut D,
     ) -> Result<bool, SupervisorError> {
         let mut dispatched_any = false;
@@ -925,7 +1138,7 @@ impl<P, B: WorkerBackend<P>> ResidentSupervisor<P, B> {
                 break;
             }
             if matches!(self.slots[slot_idx].state, SlotState::Dead) {
-                self.spawn_slot(slot_idx, event_tx)?;
+                self.spawn_slot(slot_idx, hub)?;
             }
             if !matches!(self.slots[slot_idx].state, SlotState::Idle) {
                 continue;
@@ -975,14 +1188,11 @@ impl<P, B: WorkerBackend<P>> ResidentSupervisor<P, B> {
         Ok(dispatched_any)
     }
 
-    fn spawn_slot(
-        &mut self,
-        slot_idx: usize,
-        event_tx: &Sender<WorkerEvent>,
-    ) -> Result<(), SupervisorError> {
+    fn spawn_slot(&mut self, slot_idx: usize, hub: &EventHub) -> Result<(), SupervisorError> {
         let generation = self.next_generation;
         self.next_generation += 1;
-        match self.backend.spawn(slot_idx, generation, event_tx.clone()) {
+        hub.set_slot_generation(slot_idx, generation);
+        match self.backend.spawn(slot_idx, generation, hub.sender()) {
             Ok(()) => {
                 let slot = &mut self.slots[slot_idx];
                 slot.generation = generation;
@@ -1026,9 +1236,36 @@ impl<P, B: WorkerBackend<P>> ResidentSupervisor<P, B> {
         }
     }
 
-    fn drain_events(&mut self, event_rx: &Receiver<WorkerEvent>) {
-        while let Ok(event) = event_rx.try_recv() {
-            self.handle_event(event);
+    fn drain_events(&mut self, hub: &EventHub) {
+        self.stats.late_replies_ignored += hub.take_stale_dropped();
+        let max_batch = self
+            .slots
+            .len()
+            .saturating_mul(self.config.max_events_per_slot)
+            .max(1);
+        for _ in 0..max_batch {
+            let Some(item) = hub.try_pop() else {
+                break;
+            };
+            self.handle_hub_item(item);
+        }
+        self.stats.late_replies_ignored += hub.take_stale_dropped();
+        self.stats.peak_event_queue = self.stats.peak_event_queue.max(hub.peak_queued());
+    }
+
+    fn handle_hub_item(&mut self, item: HubItem) {
+        match item {
+            HubItem::Event(event) => self.handle_event(event),
+            HubItem::Flooded {
+                slot,
+                worker_generation,
+            } => self.handle_event(WorkerEvent {
+                slot,
+                worker_generation,
+                kind: WorkerEventKind::Malformed {
+                    detail: "worker flooded control event queue".to_owned(),
+                },
+            }),
         }
     }
 
@@ -1318,15 +1555,47 @@ impl BoundedStderrBuffer {
     }
 }
 
+enum WriterCommand {
+    Frame(Vec<u8>),
+    Shutdown,
+}
+
+struct ThreadDone(SyncSender<()>);
+
+impl Drop for ThreadDone {
+    fn drop(&mut self) {
+        let _notified = self.0.try_send(());
+    }
+}
+
+fn join_bounded(handle: Option<JoinHandle<()>>, done: Option<Receiver<()>>, deadline: Instant) {
+    let Some(handle) = handle else {
+        return;
+    };
+    if let Some(done) = done {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if done.recv_timeout(remaining).is_ok() {
+            drop(handle.join());
+            return;
+        }
+    }
+    // Detach if a descendant still holds a pipe open past the grace deadline.
+    drop(handle);
+}
+
 struct ProcessWorkerHandle {
     generation: u64,
     pid: u32,
     child: Child,
-    stdin: Option<ChildStdin>,
+    writer_tx: Option<SyncSender<WriterCommand>>,
     stderr_buf: Arc<Mutex<BoundedStderrBuffer>>,
     shutting_down: Arc<AtomicBool>,
+    writer_thread: Option<JoinHandle<()>>,
+    writer_done: Option<Receiver<()>>,
     reader_thread: Option<JoinHandle<()>>,
+    reader_done: Option<Receiver<()>>,
     stderr_thread: Option<JoinHandle<()>>,
+    stderr_done: Option<Receiver<()>>,
 }
 
 /// Real child-process [`WorkerBackend`] using `FWR1`-framed stdin/stdout control IPC.
@@ -1380,14 +1649,18 @@ impl WorkerBackend<Vec<u8>> for ProcessWorkerBackend {
         &mut self,
         slot: usize,
         worker_generation: u64,
-        events: Sender<WorkerEvent>,
+        events: EventSender,
     ) -> Result<(), String> {
         let mut child = self
             .build_command()
             .spawn()
             .map_err(|error| error.to_string())?;
         let pid = child.id();
-        let stdin = child.stdin.take();
+        let Some(mut stdin) = child.stdin.take() else {
+            kill_process_group(pid);
+            drop(child.wait());
+            return Err("worker child missing stdin control pipe".to_owned());
+        };
         let Some(mut stdout) = child.stdout.take() else {
             kill_process_group(pid);
             drop(child.wait());
@@ -1399,28 +1672,75 @@ impl WorkerBackend<Vec<u8>> for ProcessWorkerBackend {
         )));
         let shutting_down = Arc::new(AtomicBool::new(false));
 
-        let stderr_thread = stderr.map(|mut pipe| {
-            let buffer = Arc::clone(&stderr_buf);
-            thread::spawn(move || {
-                let mut chunk = [0_u8; DRAIN_CHUNK_BYTES];
-                loop {
-                    match pipe.read(&mut chunk) {
-                        Ok(0) | Err(_) => break,
-                        Ok(n) => {
-                            if let Ok(mut guard) = buffer.lock() {
-                                guard.append(&chunk[..n]);
+        let (writer_tx, writer_rx) = mpsc::sync_channel::<WriterCommand>(1);
+        let (writer_done_tx, writer_done_rx) = mpsc::sync_channel(1);
+        let writer_stop = Arc::clone(&shutting_down);
+        let writer_events = events.clone();
+        let max_frame_bytes = self.config.max_frame_bytes;
+        let writer_thread = thread::spawn(move || {
+            let _done = ThreadDone(writer_done_tx);
+            while let Ok(command) = writer_rx.recv() {
+                match command {
+                    WriterCommand::Frame(frame) => {
+                        if let Err(error) = stdin.write_all(&frame).and_then(|()| stdin.flush()) {
+                            if !writer_stop.load(Ordering::Acquire) {
+                                let _sent = writer_events.send(WorkerEvent {
+                                    slot,
+                                    worker_generation,
+                                    kind: WorkerEventKind::Exited {
+                                        exit_code: None,
+                                        signal: None,
+                                        detail: format!("worker stdin write failed: {error}"),
+                                    },
+                                });
+                            }
+                            return;
+                        }
+                    }
+                    WriterCommand::Shutdown => {
+                        if let Ok(shutdown) = encode_frame(
+                            &ControlRequest::Shutdown {
+                                protocol_version: PROTOCOL_VERSION,
+                            },
+                            max_frame_bytes,
+                        ) {
+                            drop(stdin.write_all(&shutdown).and_then(|()| stdin.flush()));
+                        }
+                        return;
+                    }
+                }
+            }
+        });
+
+        let (stderr_thread, stderr_done) = match stderr {
+            Some(mut pipe) => {
+                let (done_tx, done_rx) = mpsc::sync_channel(1);
+                let buffer = Arc::clone(&stderr_buf);
+                let handle = thread::spawn(move || {
+                    let _done = ThreadDone(done_tx);
+                    let mut chunk = [0_u8; DRAIN_CHUNK_BYTES];
+                    loop {
+                        match pipe.read(&mut chunk) {
+                            Ok(0) | Err(_) => break,
+                            Ok(n) => {
+                                if let Ok(mut guard) = buffer.lock() {
+                                    guard.append(&chunk[..n]);
+                                }
                             }
                         }
                     }
-                }
-            })
-        });
+                });
+                (Some(handle), Some(done_rx))
+            }
+            None => (None, None),
+        };
 
-        let max_frame_bytes = self.config.max_frame_bytes;
+        let (reader_done_tx, reader_done_rx) = mpsc::sync_channel(1);
         let max_stdout_bytes = self.config.streams.max_stdout_bytes;
         let stop_flag = Arc::clone(&shutting_down);
         let err_ref = Arc::clone(&stderr_buf);
         let reader_thread = thread::spawn(move || {
+            let _done = ThreadDone(reader_done_tx);
             loop {
                 match read_frame::<_, ControlResponse>(&mut stdout, max_frame_bytes) {
                     Ok(Some(response)) => {
@@ -1437,7 +1757,7 @@ impl WorkerBackend<Vec<u8>> for ProcessWorkerBackend {
                     }
                     Ok(None) => {
                         if !stop_flag.load(Ordering::Acquire) {
-                            drop(events.send(WorkerEvent {
+                            let _sent = events.send(WorkerEvent {
                                 slot,
                                 worker_generation,
                                 kind: WorkerEventKind::Exited {
@@ -1445,19 +1765,19 @@ impl WorkerBackend<Vec<u8>> for ProcessWorkerBackend {
                                     signal: None,
                                     detail: "worker closed control pipe".to_owned(),
                                 },
-                            }));
+                            });
                         }
                         return;
                     }
                     Err(error) => {
                         if !stop_flag.load(Ordering::Acquire) {
-                            drop(events.send(WorkerEvent {
+                            let _sent = events.send(WorkerEvent {
                                 slot,
                                 worker_generation,
                                 kind: WorkerEventKind::Malformed {
                                     detail: error.to_string(),
                                 },
-                            }));
+                            });
                         }
                         return;
                     }
@@ -1471,11 +1791,15 @@ impl WorkerBackend<Vec<u8>> for ProcessWorkerBackend {
                 generation: worker_generation,
                 pid,
                 child,
-                stdin,
+                writer_tx: Some(writer_tx),
                 stderr_buf,
                 shutting_down,
+                writer_thread: Some(writer_thread),
+                writer_done: Some(writer_done_rx),
                 reader_thread: Some(reader_thread),
+                reader_done: Some(reader_done_rx),
                 stderr_thread,
+                stderr_done,
             },
         );
         Ok(())
@@ -1499,8 +1823,8 @@ impl WorkerBackend<Vec<u8>> for ProcessWorkerBackend {
         if let Ok(mut guard) = handle.stderr_buf.lock() {
             drop(guard.drain());
         }
-        let Some(stdin) = handle.stdin.as_mut() else {
-            return Err("worker stdin pipe already closed".to_owned());
+        let Some(writer_tx) = handle.writer_tx.as_ref() else {
+            return Err("worker stdin writer already closed".to_owned());
         };
         let timeout_ms = u64::try_from(job.timeout.as_millis()).unwrap_or(u64::MAX);
         let request = ControlRequest::Run {
@@ -1513,7 +1837,17 @@ impl WorkerBackend<Vec<u8>> for ProcessWorkerBackend {
             timeout_ms,
             payload: job.payload.clone(),
         };
-        write_frame(stdin, &request, self.config.max_frame_bytes).map_err(|error| error.to_string())
+        let frame = encode_frame(&request, self.config.max_frame_bytes)
+            .map_err(|error| error.to_string())?;
+        // Hand the encoded frame to the dedicated writer thread without blocking so a worker that
+        // stops reading a request larger than the pipe capacity cannot stall deadline enforcement.
+        match writer_tx.try_send(WriterCommand::Frame(frame)) {
+            Ok(()) => Ok(()),
+            Err(TrySendError::Full(_)) => Err("worker stdin writer busy".to_owned()),
+            Err(TrySendError::Disconnected(_)) => {
+                Err("worker stdin writer disconnected".to_owned())
+            }
+        }
     }
 
     fn reap_exit_status(
@@ -1549,12 +1883,13 @@ impl WorkerBackend<Vec<u8>> for ProcessWorkerBackend {
             return;
         };
         handle.shutting_down.store(true, Ordering::Release);
-        drop(handle.stdin.take());
+        drop(handle.writer_tx.take());
         kill_process_group(handle.pid);
         drop(handle.child.kill());
         drop(handle.child.wait());
-        // Detach reader/stderr threads so a descendant holding an inherited pipe cannot block
-        // replacement; late frames carry the retired generation and are ignored.
+        // Detach worker threads so a descendant holding a pipe open cannot block replacement;
+        // late frames carry the retired generation and are ignored.
+        drop(handle.writer_thread.take());
         drop(handle.reader_thread.take());
         drop(handle.stderr_thread.take());
     }
@@ -1571,15 +1906,8 @@ impl WorkerBackend<Vec<u8>> for ProcessWorkerBackend {
             return;
         };
         handle.shutting_down.store(true, Ordering::Release);
-        if let Some(mut stdin) = handle.stdin.take() {
-            let shutdown = ControlRequest::Shutdown {
-                protocol_version: PROTOCOL_VERSION,
-            };
-            drop(write_frame(
-                &mut stdin,
-                &shutdown,
-                self.config.max_frame_bytes,
-            ));
+        if let Some(writer_tx) = handle.writer_tx.take() {
+            drop(writer_tx.try_send(WriterCommand::Shutdown));
         }
         let deadline = Instant::now() + EOF_REAP_GRACE;
         let reaped = loop {
@@ -1594,12 +1922,23 @@ impl WorkerBackend<Vec<u8>> for ProcessWorkerBackend {
             drop(handle.child.kill());
             drop(handle.child.wait());
         }
-        if let Some(reader) = handle.reader_thread.take() {
-            drop(reader.join());
-        }
-        if let Some(stderr_reader) = handle.stderr_thread.take() {
-            drop(stderr_reader.join());
-        }
+        // Bound joins so a descendant retaining stdout or stderr cannot hang shutdown forever.
+        let join_deadline = Instant::now() + EOF_REAP_GRACE;
+        join_bounded(
+            handle.writer_thread.take(),
+            handle.writer_done.take(),
+            join_deadline,
+        );
+        join_bounded(
+            handle.reader_thread.take(),
+            handle.reader_done.take(),
+            join_deadline,
+        );
+        join_bounded(
+            handle.stderr_thread.take(),
+            handle.stderr_done.take(),
+            join_deadline,
+        );
     }
 }
 
