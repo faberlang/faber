@@ -1453,6 +1453,20 @@ impl Facts {
             }
             return basic;
         }
+        if matches!(op, ArithOp::WrapAdd | ArithOp::WrapSub | ArithOp::WrapMul) {
+            return if expr_is_u64(a, 0) || expr_is_u64(b, 0) {
+                (Some(0), Some(i128::from(u64::MAX)))
+            } else {
+                WORD
+            };
+        }
+        if op == ArithOp::WrapShl {
+            return if expr_is_u64(a, 0) {
+                (Some(0), Some(i128::from(u64::MAX)))
+            } else {
+                WORD
+            };
+        }
         let (a, b) = (self.range(a), self.range(b));
         match op {
             ArithOp::Add => (
@@ -1658,12 +1672,22 @@ impl Facts {
         let (a, b) = if kind.is_some() {
             (self.range(then), self.range(otherwise))
         } else {
-            let mark = self.push_flow_guard(cond, true);
-            let a = self.range(then);
-            self.pop_guards(mark);
-            let mark = self.push_flow_guard(cond, false);
-            let b = self.range(otherwise);
-            self.pop_guards(mark);
+            let a = if matches!(then, Expr::Const(_)) {
+                self.range(then)
+            } else {
+                let mark = self.push_flow_guard(cond, true);
+                let a = self.range(then);
+                self.pop_guards(mark);
+                a
+            };
+            let b = if matches!(otherwise, Expr::Const(_)) {
+                self.range(otherwise)
+            } else {
+                let mark = self.push_flow_guard(cond, false);
+                let b = self.range(otherwise);
+                self.pop_guards(mark);
+                b
+            };
             (a, b)
         };
         match kind {
@@ -3625,6 +3649,27 @@ fn static_value_range_inner(expr: &Expr, depth: usize) -> Option<(i128, i128)> {
                 StorePolicyKind::Wrapping => Some((lo, hi)),
             }
         }
+        Expr::Arith(ArithOp::Add, a, b) => {
+            let (a_lo, a_hi) = static_value_range_inner(a, depth + 1)?;
+            let (b_lo, b_hi) = static_value_range_inner(b, depth + 1)?;
+            Some((a_lo.checked_add(b_lo)?, a_hi.checked_add(b_hi)?))
+        }
+        Expr::Arith(ArithOp::Sub, a, b) => {
+            let (a_lo, a_hi) = static_value_range_inner(a, depth + 1)?;
+            let (b_lo, b_hi) = static_value_range_inner(b, depth + 1)?;
+            Some((a_lo.checked_sub(b_hi)?, a_hi.checked_sub(b_lo)?))
+        }
+        Expr::Arith(ArithOp::Mul, a, b) => {
+            let (a_lo, a_hi) = static_value_range_inner(a, depth + 1)?;
+            let (b_lo, b_hi) = static_value_range_inner(b, depth + 1)?;
+            let products = [
+                a_lo.checked_mul(b_lo)?,
+                a_lo.checked_mul(b_hi)?,
+                a_hi.checked_mul(b_lo)?,
+                a_hi.checked_mul(b_hi)?,
+            ];
+            Some((*products.iter().min()?, *products.iter().max()?))
+        }
         Expr::Arith(ArithOp::Div, a, b) => {
             let (a_lo, a_hi) = static_value_range_inner(a, depth + 1)?;
             let (b_lo, b_hi) = static_value_range_inner(b, depth + 1)?;
@@ -3642,7 +3687,36 @@ fn static_value_range_inner(expr: &Expr, depth: usize) -> Option<(i128, i128)> {
                 None
             }
         }
+        Expr::Select {
+            then, otherwise, ..
+        } => {
+            let (a_lo, a_hi) = static_value_range_inner(then, depth + 1)?;
+            let (b_lo, b_hi) = static_value_range_inner(otherwise, depth + 1)?;
+            Some((a_lo.min(b_lo), a_hi.max(b_hi)))
+        }
         _ => None,
+    }
+}
+
+/// Whether `expr` is syntactically guaranteed to have `u64` carrier type.
+fn expr_is_u64(expr: &Expr, depth: usize) -> bool {
+    if depth >= 8 {
+        return false;
+    }
+    match expr {
+        Expr::Const(Constant::Int {
+            ty: ScalarType::U64,
+            ..
+        })
+        | Expr::Convert {
+            to: ScalarType::U64,
+            ..
+        } => true,
+        Expr::Arith(ArithOp::WrapAdd | ArithOp::WrapSub | ArithOp::WrapMul, a, b) => {
+            expr_is_u64(a, depth + 1) || expr_is_u64(b, depth + 1)
+        }
+        Expr::Arith(ArithOp::WrapShl, a, _) => expr_is_u64(a, depth + 1),
+        _ => false,
     }
 }
 

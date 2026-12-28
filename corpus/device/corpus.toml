@@ -112,4 +112,5 @@ cases = [
     "training-sources",
     "training-sources-lockstep",
     "unchecked-index",
+    "virtual-space-parity",
 ]

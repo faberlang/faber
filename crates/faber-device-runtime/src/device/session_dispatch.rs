@@ -291,6 +291,20 @@ fn param_name(binding: &radix_kir::Binding) -> &str {
     }
 }
 
+fn virtual_presence_bytes(plan: &CollectionKernelPlan) -> Option<u64> {
+    let cells = match plan {
+        CollectionKernelPlan::GridReduce {
+            virtual_extents: Some(_),
+            group_shape: Some(shape),
+            ..
+        } => shape
+            .iter()
+            .try_fold(1u64, |n, extent| n.checked_mul(*extent))?,
+        _ => 1,
+    };
+    cells.checked_mul(4)
+}
+
 fn is_presence_binding(binding: &radix_kir::Binding, expected: &str) -> bool {
     use radix_kir::{Access, BindingSource, BoundParam, ElemType, ScalarType, Type};
     matches!(
@@ -4525,21 +4539,7 @@ impl SessionKernelDispatcher {
                     "result presence `{name}` is not a writable u32 buffer in the final stage"
                 )));
             }
-            let presence_cells = match &unit.plan {
-                CollectionKernelPlan::GridReduce {
-                    virtual_extents: Some(_),
-                    group_shape: Some(shape),
-                    ..
-                } => shape
-                    .iter()
-                    .try_fold(1u64, |n, extent| n.checked_mul(*extent))
-                    .ok_or_else(|| {
-                        refusals.impossible("grouped presence size overflow".to_owned())
-                    })?,
-                _ => 1,
-            };
-            let presence_bytes = presence_cells
-                .checked_mul(4)
+            let presence_bytes = virtual_presence_bytes(&unit.plan)
                 .ok_or_else(|| refusals.impossible("grouped presence size overflow".to_owned()))?;
             let (handle, _) = grown_buffer(
                 &mut self.session,
@@ -4846,10 +4846,13 @@ impl SessionKernelDispatcher {
                         && is_presence_binding(binding, name)
                         && let Some(handle) = self.kir_result_presence
                     {
+                        let span_bytes = virtual_presence_bytes(&unit.plan).ok_or_else(|| {
+                            refusals.impossible("grouped presence size overflow".to_owned())
+                        })?;
                         self.scratch.kir_slots.push(LaunchSlot::Buffer {
                             id: handle.id(),
                             offset: 0,
-                            span_bytes: 4,
+                            span_bytes,
                         });
                         continue;
                     }

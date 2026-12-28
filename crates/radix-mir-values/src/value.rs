@@ -700,6 +700,9 @@ pub struct TensorValue {
     pub edge_ops: Vec<TensorEdgeOp>,
     /// Device residency of the shared backing; absent unless a dispatcher set it.
     residency: ResidencySlot,
+    /// Whether this tensor holds optional (`T ∪ none`) elements represented flatly as `Value::Nil`
+    /// or a bare inner `Value`, so host bridges re-box present cells into `Rep::Opt` on read.
+    pub optional_elements: bool,
 }
 
 /// Original affine layout retained while later tensor operations remain lazy.
@@ -777,6 +780,7 @@ impl TensorValue {
             edge_base: None,
             edge_ops: Vec::new(),
             residency: ResidencySlot::default(),
+            optional_elements: false,
         }
     }
 
@@ -805,6 +809,7 @@ impl TensorValue {
             edge_base: None,
             edge_ops: Vec::new(),
             residency: ResidencySlot::default(),
+            optional_elements: false,
         })
     }
 
@@ -825,6 +830,7 @@ impl TensorValue {
             edge_base: None,
             edge_ops: Vec::new(),
             residency: ResidencySlot::default(),
+            optional_elements: false,
         })
     }
 
@@ -894,6 +900,7 @@ impl TensorValue {
             edge_base: self.edge_base.clone(),
             edge_ops: self.edge_ops.clone(),
             residency: self.residency.clone(),
+            optional_elements: self.optional_elements,
         })
     }
 
@@ -923,6 +930,7 @@ impl TensorValue {
             edge_base: self.edge_base.clone(),
             edge_ops: self.edge_ops.clone(),
             residency: self.residency.clone(),
+            optional_elements: self.optional_elements,
         })
     }
 
