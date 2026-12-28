@@ -425,6 +425,10 @@ pub struct RustCodegen<'a> {
     /// definition, so the local facts decide it.
     local_function_defs: FxHashSet<DefId>,
     size_param_defs: FxHashSet<DefId>,
+    #[cfg(test)]
+    pub(crate) linear_size_param_lookup: Cell<bool>,
+    #[cfg(test)]
+    pub(crate) size_param_item_visits: Cell<usize>,
     /// Top-level function payloads, retaining the first item for each definition.
     hir_functions: FxHashMap<DefId, &'a HirFunction>,
     #[cfg(test)]
