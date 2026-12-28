@@ -29,10 +29,10 @@ pub(super) struct TestRun {
 }
 
 /// Arguments after the `faber` executable for a case's test step.
-fn test_args(case: &Case) -> Vec<String> {
+fn test_args(input: &Path) -> Vec<String> {
     vec![
         "test".to_owned(),
-        case.input.display().to_string(),
+        input.display().to_string(),
         "--json".to_owned(),
         "--forbid-only".to_owned(),
         "--device".to_owned(),
@@ -53,13 +53,23 @@ pub(super) fn run(
     faber: &Path,
     library_home: Option<&Path>,
 ) -> Result<TestRun, String> {
-    let mut args = test_args(case);
+    run_input(&case.input, &case.dir, case.timeout, faber, library_home)
+}
+
+pub(super) fn run_input(
+    input: &Path,
+    dir: &Path,
+    timeout: std::time::Duration,
+    faber: &Path,
+    library_home: Option<&Path>,
+) -> Result<TestRun, String> {
+    let mut args = test_args(input);
     super::append_library_home_args(&mut args, library_home);
     let mut argv = vec![faber.display().to_string()];
     argv.extend(args.iter().cloned());
     let mut command = Command::new(faber);
-    command.args(&args).current_dir(&case.dir);
-    let output = run_bounded(&mut command, Stdio::null(), case.timeout)
+    command.args(&args).current_dir(dir);
+    let output = run_bounded(&mut command, Stdio::null(), timeout)
         .map_err(|error| error.describe("faber test"))?;
     let report: Value = serde_json::from_slice(&output.stdout).map_err(|_| {
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -138,3 +148,7 @@ pub(super) fn fold(row: &mut Value, run: Result<TestRun, String>) {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "test_section_contract_test.rs"]
+mod contract_tests;
