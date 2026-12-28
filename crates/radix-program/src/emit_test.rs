@@ -381,3 +381,29 @@ fn compile_package_wasm_reports_external_plugin_unavailable() {
     );
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[cfg(feature = "mir-clif")]
+#[test]
+fn clif_retention_fixtures_compile() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let config = Config::default()
+        .with_target(Target::MirClif)
+        .with_library_home(root.join("../../native"));
+    let seams = crate::test_support::test_mir_seams();
+    for name in ["empty", "arithmetic", "console", "unused", "live"] {
+        let path = root
+            .join("src/retention_fixtures")
+            .join(format!("{name}.fab"));
+        let result = compile_package_clif(&config, &path, &seams);
+        assert!(
+            !result.diagnostics.iter().any(Diagnostic::is_error),
+            "{name}: {:?}",
+            result.diagnostics
+        );
+        assert!(
+            matches!(result.output, Some(radix_module::Output::ClifObject(_))),
+            "{name}: {:?}",
+            result.diagnostics
+        );
+    }
+}

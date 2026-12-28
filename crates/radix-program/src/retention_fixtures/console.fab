@@ -1,0 +1,6 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+main { console.print("hello") }

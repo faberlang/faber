@@ -1,0 +1,6 @@
++++ toml
+locale = "en"
+
++++ faber
+fn retention_helper() → string { return "retention_unique_1884_literal" }
+main { }
