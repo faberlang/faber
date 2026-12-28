@@ -396,6 +396,23 @@ pub enum SpaceSetError {
     IncompatibleMethods,
 }
 
+/// Relation between two compatible spaces.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpaceRelation {
+    /// Equal members.
+    Equal,
+    /// Unequal members.
+    NotEqual,
+    /// Proper subset.
+    Subset,
+    /// Subset or equal.
+    SubsetEq,
+    /// Proper superset.
+    Superset,
+    /// Superset or equal.
+    SupersetEq,
+}
+
 /// Unary operator in a normalized static `spatium` membership predicate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum SpacePredicateUnOp {
@@ -4269,9 +4286,112 @@ fn index_expr_references_subst(
 }
 
 impl TypeTable {
+    /// Evaluate a static space relation; `None` means it cannot be proven within the budget.
+    #[must_use]
+    pub fn space_ref_relation(
+        &self,
+        left: &SpaceRef,
+        right: &SpaceRef,
+        relation: SpaceRelation,
+    ) -> Option<bool> {
+        if relation == SpaceRelation::SubsetEq {
+            return self.space_ref_subset(left, right);
+        }
+        if relation == SpaceRelation::SupersetEq {
+            return self.space_ref_subset(right, left);
+        }
+        let ab = self.space_ref_subset(left, right);
+        let ba = self.space_ref_subset(right, left);
+        match relation {
+            SpaceRelation::SubsetEq => ab,
+            SpaceRelation::SupersetEq => ba,
+            SpaceRelation::Equal => match (ab, ba) {
+                (Some(false), _) | (_, Some(false)) => Some(false),
+                (Some(true), Some(true)) => Some(true),
+                _ => None,
+            },
+            SpaceRelation::NotEqual => match (ab, ba) {
+                (Some(false), _) | (_, Some(false)) => Some(true),
+                (Some(true), Some(true)) => Some(false),
+                _ => None,
+            },
+            SpaceRelation::Subset => match (ab, ba) {
+                (Some(false), _) | (_, Some(true)) => Some(false),
+                (Some(true), Some(false)) => Some(true),
+                _ => None,
+            },
+            SpaceRelation::Superset => match (ab, ba) {
+                (_, Some(false)) | (Some(true), _) => Some(false),
+                (Some(false), Some(true)) => Some(true),
+                _ => None,
+            },
+        }
+    }
+
+    /// Prove whether every member of `source` is also a member of `destination`.
+    /// Unknown or incompatible domains return `None` rather than granting containment.
+    #[must_use]
+    pub fn space_ref_subset(&self, source: &SpaceRef, destination: &SpaceRef) -> Option<bool> {
+        if self.space_refs_equal(source, destination) {
+            return Some(true);
+        }
+        if !self.space_ref_refinements_known(source)
+            || !self.space_ref_refinements_known(destination)
+        {
+            return None;
+        }
+        let source = self.resolve_space_ref_domain_readonly(source).ok()??;
+        let destination = self.resolve_space_ref_domain_readonly(destination).ok()??;
+        let difference = source
+            .set_operation(&destination, radix_syntax::SpaceBinOp::Difference, self)
+            .ok()?;
+        if matches!(
+            destination.predicate,
+            SpacePredicateExpr::Value(SpaceAxisValue::Bool(true))
+        ) || matches!(
+            source.predicate,
+            SpacePredicateExpr::Value(SpaceAxisValue::Bool(false))
+        ) || predicate_has_conjunct(&source.predicate, &destination.predicate)
+        {
+            return Some(true);
+        }
+        match difference.metrics(self).ok()?.cardinality {
+            SpaceCardinality::Exact(count) => Some(count == 0),
+            SpaceCardinality::Unknown { .. } => None,
+        }
+    }
+
+    fn space_ref_refinements_known(&self, space: &SpaceRef) -> bool {
+        match space {
+            SpaceRef::Named(_) => true,
+            SpaceRef::Specialize { base, .. } => self.space_ref_refinements_known(base),
+            SpaceRef::Refine { base, span } => {
+                self.space_refinement(*span).is_some() && self.space_ref_refinements_known(base)
+            }
+            SpaceRef::Binary { left, right, .. } => {
+                self.space_ref_refinements_known(left) && self.space_ref_refinements_known(right)
+            }
+        }
+    }
+
     /// Register checked declaration-ordered axis domains for `space_def_id`.
     pub fn register_space_domain(&mut self, space_def_id: DefId, spec: SpaceDomainSpec) {
         self.space_domains.insert(space_def_id, spec);
+        self.invalidate_assignability_memo();
+    }
+
+    /// Remove a checked domain, invalidating cached directional type relations.
+    pub fn remove_space_domain(&mut self, space_def_id: DefId) -> Option<SpaceDomainSpec> {
+        let removed = self.space_domains.remove(&space_def_id);
+        self.invalidate_assignability_memo();
+        removed
+    }
+
+    /// Copy transient checked space facts from another type table sharing the same arena IDs.
+    pub fn copy_space_metadata_from(&mut self, other: &Self) {
+        self.space_domains.clone_from(&other.space_domains);
+        self.space_refinements.clone_from(&other.space_refinements);
+        self.invalidate_assignability_memo();
     }
 
     /// Look up the checked domain specification for `space_def_id`, if registered.
@@ -4283,6 +4403,7 @@ impl TypeTable {
     /// Register a normalized static membership predicate for a [`SpaceRef::Refine`] span.
     pub fn register_space_refinement(&mut self, span: (u32, u32), predicate: SpacePredicateExpr) {
         self.space_refinements.insert(span, predicate);
+        self.invalidate_assignability_memo();
     }
 
     /// Look up the normalized predicate recorded for a [`SpaceRef::Refine`] span, if any.
@@ -4417,5 +4538,19 @@ impl TypeTable {
         self.space_domains
             .get(&space_def_id)
             .map(|spec| spec.metrics_with_budget(self, budget))
+    }
+}
+
+fn predicate_has_conjunct(source: &SpacePredicateExpr, target: &SpacePredicateExpr) -> bool {
+    if source == target {
+        return true;
+    }
+    match source {
+        SpacePredicateExpr::Binary {
+            op: SpacePredicateBinOp::And,
+            lhs,
+            rhs,
+        } => predicate_has_conjunct(lhs, target) || predicate_has_conjunct(rhs, target),
+        _ => false,
     }
 }

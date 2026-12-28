@@ -788,6 +788,8 @@ pub enum PlanValidationError {
     },
     /// A lane-grid plan combines an authored group launch with a nested cooperative site.
     LaneGridGroupWithNestedWorkgroup,
+    /// A source-free lane plan lacks one explicit factor per axis, or requests a cooperative form.
+    LaneGridVirtualDomainInvalid,
     /// Reduction partial-slot count disagrees with the canonical number of workgroups. It does
     /// not identify conflicting store instructions; store exclusivity follows the recipe law.
     OutputWriteExclusivity {
@@ -1006,6 +1008,10 @@ impl fmt::Display for PlanValidationError {
             Self::LaneGridGroupWithNestedWorkgroup => write!(
                 f,
                 "a lane-grid plan cannot combine a group launch with a nested workgroup site"
+            ),
+            Self::LaneGridVirtualDomainInvalid => write!(
+                f,
+                "source-free lane grid requires explicit axes and no cooperative launch"
             ),
             Self::OutputWriteExclusivity {
                 output_slots,

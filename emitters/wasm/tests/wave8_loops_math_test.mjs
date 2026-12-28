@@ -316,12 +316,21 @@ main {
     console.out ⇇ "§\\n"(items.contains(Item { number ← 3 }))
     let list<Item> empty ← []
     console.out ⇇ "§\\n"(empty.contains(Item { number ← 1 }))
+    let list<tuple<signed, string>> pairs ← [tuple<signed, string> [1, "one"], tuple<signed, string> [2, "two"]]
+    console.out ⇇ "§\\n"(pairs.contains(tuple<signed, string> [2, "two"]))
+    console.out ⇇ "§\\n"(pairs.contains(tuple<signed, string> [2, "other"]))
+    let list<string> words ← ["one", "two"]
+    console.out ⇇ "§\\n"(words.contains("two"))
+    console.out ⇇ "§\\n"(words.contains("other"))
+    let list<bool> flags ← [true]
+    console.out ⇇ "§\\n"(flags.contains(true))
+    console.out ⇇ "§\\n"(flags.contains(false))
     let list<float> floats ← [1.5, 2.5]
     console.out ⇇ "§\\n"(floats.contains(2.5))
 }
 `);
   assert.equal(res.status, 0, `stderr=${res.stderr}`);
-  assert.equal(res.stdout, "true\nfalse\nfalse\ntrue\n");
+  assert.equal(res.stdout, "true\nfalse\nfalse\ntrue\nfalse\ntrue\nfalse\ntrue\nfalse\ntrue\n");
 }
 
 testF64ToF32StoreRounding();

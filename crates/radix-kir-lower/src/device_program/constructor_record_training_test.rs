@@ -626,7 +626,7 @@ fn nested_record_carried_fold_wires_real_record_assembly() {
                 function: &emission.function,
                 signature: &emission.signature,
                 context: context.as_ref().unwrap_or_else(|| validated.validation()),
-                domain: 0,
+                domain: Some(0),
                 rank: 1,
                 nested_workgroup: None,
                 functions: &[],

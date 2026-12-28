@@ -78,13 +78,13 @@ fn normalize_rust_c_ty(tok: &str) -> &'static str {
     let t = tok.trim();
     if t.starts_with('*') || t == "Incipit" {
         "ptr"
-    } else if t == "i8" {
+    } else if t == "i8" || t == "u8" {
         "i8"
-    } else if t == "i16" {
+    } else if t == "i16" || t == "u16" {
         "i16"
-    } else if t == "i32" {
+    } else if t == "i32" || t == "u32" {
         "i32"
-    } else if t == "i64" {
+    } else if t == "i64" || t == "u64" {
         "i64"
     } else if t == "f32" {
         "f32"
@@ -99,47 +99,88 @@ fn parse_import_table_signatures(
     repo_root: &Path,
 ) -> BTreeMap<String, (Vec<&'static str>, Option<&'static str>)> {
     let abi_map = load_abi_symbol_map(repo_root);
-    let src = std::fs::read_to_string(repo_root.join("crates/radix-lir-lower/src/layout.rs"))
-        .expect("read layout.rs");
-    let start = src.find("impl ImportTable").expect("impl ImportTable");
-    let rest = &src[start..];
-    let end = rest.find("\n}\n").expect("end of impl ImportTable");
-    let body = &rest[..end];
-
-    let mut result = BTreeMap::new();
-    let mut cursor = 0;
-    while let Some(pos) = body[cursor..].find("self.intern(") {
-        let abs = cursor + pos + "self.intern(".len();
-        let close = body[abs..]
-            .find(')')
-            .expect("closing paren for self.intern");
-        let call = &body[abs..abs + close];
-        cursor = abs + close + 1;
-
-        let compact: String = call.chars().filter(|c| !c.is_whitespace()).collect();
-        let Some((sym_const, after_sym)) = compact.split_once(",vec![") else {
-            continue;
-        };
-        let Some((params_raw, after_params)) = after_sym.split_once("],vec![") else {
-            panic!("unexpected self.intern format: {call}");
-        };
-        let rets_raw = after_params.trim_end_matches("],").trim_end_matches(']');
-
-        let sym_name = abi_map
-            .get(sym_const)
-            .unwrap_or_else(|| panic!("unknown symbol const {sym_const}"));
-        let mut params = vec!["ptr"]; // leading canonical `arena: *const Arena`
-        if !params_raw.is_empty() {
-            for p in params_raw.split(',').filter(|s| !s.is_empty()) {
-                params.push(normalize_lir_ty(p));
+    let mut files = vec![repo_root.join("crates/radix-lir-lower/src")];
+    let mut bodies = Vec::new();
+    while let Some(path) = files.pop() {
+        if path.is_dir() {
+            files.extend(
+                std::fs::read_dir(&path)
+                    .expect("read lower source directory")
+                    .map(|entry| entry.expect("read lower source entry").path()),
+            );
+        } else if path.extension().is_some_and(|ext| ext == "rs") {
+            let src = std::fs::read_to_string(&path).expect("read lower source");
+            let mut lines = src.lines();
+            while let Some(line) = lines.next() {
+                let trimmed = line.trim();
+                if !trimmed.starts_with("impl ImportTable {")
+                    && !trimmed.starts_with("impl crate::layout::ImportTable {")
+                {
+                    continue;
+                }
+                let mut depth = 1_usize;
+                let mut body = String::new();
+                for line in lines.by_ref() {
+                    depth += line.chars().filter(|&c| c == '{').count();
+                    depth -= line.chars().filter(|&c| c == '}').count();
+                    if depth == 0 {
+                        break;
+                    }
+                    body.push_str(line);
+                    body.push('\n');
+                }
+                assert_eq!(
+                    depth,
+                    0,
+                    "unterminated ImportTable impl in {}",
+                    path.display()
+                );
+                bodies.push(body);
             }
         }
-        let ret = if rets_raw.is_empty() {
-            None
-        } else {
-            Some(normalize_lir_ty(rets_raw))
-        };
-        result.insert(sym_name.clone(), (params, ret));
+    }
+
+    let mut result = BTreeMap::new();
+    for body in &bodies {
+        let mut cursor = 0;
+        while let Some(pos) = body[cursor..].find("self.intern(") {
+            let abs = cursor + pos + "self.intern(".len();
+            let close = body[abs..]
+                .find(')')
+                .expect("closing paren for self.intern");
+            let call = &body[abs..abs + close];
+            cursor = abs + close + 1;
+
+            // Macro definitions use metavariables rather than concrete signatures.
+            if call.trim_start().starts_with('$') {
+                continue;
+            }
+            let compact: String = call.chars().filter(|c| !c.is_whitespace()).collect();
+            let Some((sym_const, after_sym)) = compact.split_once(",vec![") else {
+                continue;
+            };
+            let Some((params_raw, after_params)) = after_sym.split_once("],vec![") else {
+                panic!("unexpected self.intern format: {call}");
+            };
+            let rets_raw = after_params.trim_end_matches("],").trim_end_matches(']');
+
+            let sym_const = sym_const.strip_prefix("radix_abi::").unwrap_or(sym_const);
+            let sym_name = abi_map
+                .get(sym_const)
+                .unwrap_or_else(|| panic!("unknown symbol const {sym_const}"));
+            let mut params = vec!["ptr"]; // leading canonical `arena: *const Arena`
+            if !params_raw.is_empty() {
+                for p in params_raw.split(',').filter(|s| !s.is_empty()) {
+                    params.push(normalize_lir_ty(p));
+                }
+            }
+            let ret = if rets_raw.is_empty() {
+                None
+            } else {
+                Some(normalize_lir_ty(rets_raw))
+            };
+            result.insert(sym_name.clone(), (params, ret));
+        }
     }
     result
 }
@@ -152,7 +193,10 @@ fn parse_rt_v1_signatures(
         "runtime/clif/src/rt_v1.rs",
         "runtime/clif/src/rt_v1_collections.rs",
         "runtime/clif/src/rt_v1_provider.rs",
-        "runtime/clif/src/rt_v1_collections.rs",
+        "runtime/clif/src/rt_v1_numerics.rs",
+        "runtime/clif/src/rt_v1_instans.rs",
+        "runtime/clif/src/rt_v1_tensor.rs",
+        "runtime/clif/src/rt_v1_pages.rs",
         "runtime/clif/src/rt_v1_containers.rs",
         "runtime/clif/src/rt_v1_wide.rs",
         "runtime/clif/src/rt_v1_lifecycle.rs",
@@ -227,6 +271,14 @@ fn rt_v1_signatures_match_radix_lir_lower_import_table() {
         "expected ImportTable to expose at least 30 symbols, found {}",
         imports.len()
     );
+    for symbol in [
+        "SYMBOL_SERMO_SEND",
+        "SYMBOL_SERMO_RECEIVE",
+        "SYMBOL_CHAR_CODE",
+    ] {
+        let name = &load_abi_symbol_map(repo_root)[symbol];
+        assert!(imports.contains_key(name), "missing import {symbol}");
+    }
     for (name, expected_sig) in &imports {
         let actual_sig = exports
             .get(name)

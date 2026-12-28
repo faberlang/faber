@@ -893,7 +893,7 @@ fn emit_array_method_call(
             case "longitudo", "length" { st.call(mod.imp_array_length) }
             case "inanis", "vacua", "is_empty" { st.call(mod.imp_array_is_empty) }
             case "continet", "contains" {
-                if et.is_handle_kind(ekind) and ekind ≢ "string" and ekind ≢ "cursor-string" and ekind ≢ "bool" {
+                if et.is_handle_kind(ekind) {
                     emit_array_contains_aggregate(mut st, mod)
                 }
                 else {

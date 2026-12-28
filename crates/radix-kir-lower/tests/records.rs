@@ -577,7 +577,7 @@ fn flattened_class_kernel_lowers_tensors_vectors_and_strips_dead_fields() {
         function: &function,
         signature: &signature,
         context: &ctx,
-        domain: 1, // `dst` is the second storage buffer (index 1)
+        domain: Some(1), // `dst` is the second storage buffer (index 1)
         rank: 1,
         nested_workgroup: None,
         functions: &[],
@@ -1007,7 +1007,7 @@ fn a_flattened_class_kernel_lowers_nested_scalar_and_vector_fields_to_flat_reads
         function: &function,
         signature: &signature,
         context: &ctx,
-        domain: 1, // `dst` is the second storage buffer
+        domain: Some(1), // `dst` is the second storage buffer
         rank: 1,
         nested_workgroup: None,
         functions: &[],
@@ -1263,7 +1263,7 @@ fn a_structural_record_field_of_a_class_parameter_is_refused_by_name() {
         function: &function,
         signature: &signature,
         context: &ctx,
-        domain: 0,
+        domain: Some(0),
         rank: 1,
         nested_workgroup: None,
         functions: &[],

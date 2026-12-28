@@ -262,3 +262,84 @@ fn imported_owner_private_field_remains_inaccessible() {
         "private field read must remain inaccessible: {diagnostics:?}"
     );
 }
+
+#[cfg(feature = "mir-clif")]
+#[test]
+fn space_domains_survive_package_generic_specialization() {
+    let input = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/behavior/typecheck/space-loop-generic/main.fab");
+    let input = fs::canonicalize(input).unwrap();
+    let path = PathBuf::from(format!("{}::test", input.display()));
+    let config = Config::default();
+    let mut package = crate::analyze::analyze_package_for_tests(
+        &config,
+        &input,
+        None,
+        &crate::test_support::test_analysis_seams(),
+    )
+    .expect("analyze fixture");
+    let (id, unit) = package.node_by_path(&path).expect("test unit");
+    let cases = proba::inventory_cases(&unit.analysis.hir, &unit.analysis.interner);
+    assert_eq!(cases.len(), 2);
+    let id = id.clone();
+    let included = package.imports.local_closure(std::iter::once(&id));
+    package.nodes.retain(|key, _| included.contains(key));
+    package.entry = Some(id.clone());
+    package.roots = vec![id];
+    let scope = TestPackageScope::for_program(
+        &package,
+        cases
+            .iter()
+            .map(|case| (path.clone(), case.def_id))
+            .collect(),
+    );
+    with_linked_test_package_lowered_mir(
+        package,
+        &scope,
+        &config,
+        &crate::test_support::test_mir_seams(),
+        |lowered, ids| {
+            let session = faber_cli::package::CaseDeviceSession::Absent;
+            let mut executor = faber_cli::package::JitCaseExecutor::new(
+                |case| ids.get(&(path.clone(), case.def_id)).copied(),
+                |id| {
+                    faber_cli::package::run_test_case(
+                        &lowered.validated,
+                        &lowered.interner,
+                        id,
+                        &session,
+                    )
+                },
+            );
+            for case in &cases {
+                let attempt = proba::CaseExecutor::run_attempt(
+                    &mut executor,
+                    case,
+                    Some(std::time::Duration::from_secs(20)),
+                );
+                assert!(
+                    matches!(attempt.verdict, proba::AttemptVerdict::Completed),
+                    "{}: {attempt:?}",
+                    case.name
+                );
+            }
+        },
+    )
+    .expect("link fixture");
+}
+
+#[test]
+fn space_domains_survive_bound_package_route() {
+    let input = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/behavior/typecheck/space-loop-binders/main.fab");
+    let input = fs::canonicalize(input).unwrap();
+    let mut host = radix_mir_values::BufferHost::default();
+    with_interpreted_bound_package_mir(
+        &Config::default(),
+        &input,
+        &mut host,
+        &crate::test_support::test_mir_seams(),
+        |_, _, _, _| Ok(()),
+    )
+    .expect("bind and validate space loop");
+}

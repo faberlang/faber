@@ -31,11 +31,11 @@ may carry a recovery, \texttt{p ↤ e ⊥ fallback}, which attaches to the neare
 associate to the right, so \texttt{a ↤ (b ↤ "42")} converts into \texttt{b}'s
 type and stores it, then converts that value into \texttt{a}'s type and stores
 that too. In declarations the same arrow initializes a typed binding:
-\texttt{let int n ↤ "7"} (Latin \texttt{sit numerus n ↤ "7"}).
+\texttt{let signed n ↤ "7"}.
 
 \subsection*{Recommended Patterns}
 \begin{itemize}
-  \item Prefer \texttt{let int n ↤ "42"} over \texttt{let int n ← "42" ↦ int}
+  \item Prefer \texttt{let signed n ↤ "42"} over \texttt{let signed n ← "42" ↦ signed}
         whenever the destination already fixes the type.
   \item Attach a default with \texttt{count ↤ text ⊥ 0}; the fallback is
         stored only on failure.

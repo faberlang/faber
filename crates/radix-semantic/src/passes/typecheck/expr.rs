@@ -431,14 +431,19 @@ impl TypeChecker<'_> {
         self.types.array(coordinate);
         self.types.array(number);
         let peeled = self.types.peel_access_marker(dispatch_ty).1;
-        let shape = match self.types.get(peeled) {
-            Type::Tensor(_, shape) | Type::Matrix(_, shape) => *shape,
+        let dims: Vec<IndexId> = match self.types.get(peeled) {
+            Type::Space(def_id) => {
+                let Some(domain) = self.types.space_domain(*def_id) else {
+                    return;
+                };
+                domain.axes.iter().map(|axis| axis.extent).collect()
+            }
+            Type::Tensor(_, shape) | Type::Matrix(_, shape) => match self.types.get_index(*shape) {
+                IndexExpr::Tuple(parts) => parts.clone(),
+                IndexExpr::Infer(_) | IndexExpr::Unspecified => return,
+                _ => vec![*shape],
+            },
             _ => return,
-        };
-        let dims: Vec<IndexId> = match self.types.get_index(shape) {
-            IndexExpr::Tuple(parts) => parts.clone(),
-            IndexExpr::Infer(_) | IndexExpr::Unspecified => return,
-            _ => vec![shape],
         };
         if dims.len() != coordinate_types.len() {
             // A strict-prefix group head or its suffix lane head binds part of
@@ -2644,8 +2649,11 @@ impl TypeChecker<'_> {
         self.vacuum_type()
     }
 
-    /// Resolve a bare or module-qualified space iteration source without treating it as a value.
-    fn space_iteration_source_type(&mut self, iter: &HirExpression) -> Option<TypeId> {
+    /// Resolve a bare or module-qualified space source or relation operand without treating it as a value.
+    pub(in crate::passes::typecheck) fn space_iteration_source_type(
+        &mut self,
+        iter: &HirExpression,
+    ) -> Option<TypeId> {
         let def_id = match &iter.kind {
             HirExpressionKind::Path(def_id) => *def_id,
             HirExpressionKind::Field(base, member) => {

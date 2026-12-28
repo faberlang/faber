@@ -84,12 +84,15 @@ pub fn with_interpreted_bound_package_mir_with_timing<R, H: Host + ?Sized>(
     let argumenta = host_argumenta(input, host)?;
     with_prepared_package_mir(config, input, &argumenta, seams, |prepared, lowered| {
         let (type_snapshot, interner_strings) = super::image::snapshot_context(lowered);
-        let types = super::TypeTable::from_snapshot(type_snapshot).map_err(|error| {
+        let mut types = super::TypeTable::from_snapshot(type_snapshot).map_err(|error| {
             vec![mir_diag(
                 &prepared.entry_path,
                 format!("could not load type metadata: {error}"),
             )]
         })?;
+        // This in-memory binding clone uses the same type and symbol identities as the source.
+        // Portable snapshots intentionally do not contain checked space metadata.
+        types.copy_space_metadata_from(&lowered.validated.validation().types);
         let interner = super::Interner::from_strings(interner_strings);
         let program = lowered.validated.program().clone();
         let mut validation = radix_mir::MirValidationContext::new(&types);
