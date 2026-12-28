@@ -243,3 +243,124 @@ fn narrowed_optional_list_index_emits_unwrap_before_cast() {
         );
     }
 }
+
+#[test]
+fn nested_shared_list_selector_is_hoisted() {
+    let ids = Ids::new();
+    let mut interner = Interner::new();
+    let mut types = TypeTable::new();
+    let int = types.primitive(Primitive::Int);
+    let void = types.primitive(Primitive::Void);
+    let list = types.intern(Type::Array(int));
+    let rows_ty = types.intern(Type::Array(list));
+    let def = ids.def();
+    let holder = types.intern(Type::Struct(def));
+    let holders = types.intern(Type::Array(holder));
+    let range = types.intervallum(int);
+    let name = interner.intern("Holder");
+    let rows_name = interner.intern("rows");
+    let h = ids.def();
+    let hname = interner.intern("h");
+    let hs = ids.def();
+    let hsname = interner.intern("hs");
+    let fun = interner.intern("demo");
+    let zero = || expr(&ids, int, HirExpressionKind::Literal(HirLiteral::Int(0)));
+    let rows = || field_expr(&ids, path_expr(&ids, h, holder), rows_name, rows_ty);
+    let selector = index_expr(&ids, index_expr(&ids, rows(), zero(), list), zero(), int);
+    let target = index_expr(&ids, index_expr(&ids, rows(), selector, list), zero(), int);
+    let marker = HirStatement {
+        id: ids.hir(),
+        kind: HirStatementKind::Expr(index_expr(
+            &ids,
+            path_expr(&ids, hs, holders),
+            expr(&ids, range, HirExpressionKind::Literal(HirLiteral::Int(0))),
+            holders,
+        )),
+        span: span(),
+    };
+    let hir = module_with(vec![
+        struct_item(
+            &ids,
+            def,
+            name,
+            vec![field_decl(&ids, rows_name, rows_ty, true)],
+            vec![],
+        ),
+        HirItem {
+            annotations: vec![],
+            id: ids.hir(),
+            def_id: ids.def(),
+            kind: HirItemKind::Function(Box::new(simple_func(
+                fun,
+                vec![
+                    param(h, hname, holder, HirParamMode::Owned),
+                    param(hs, hsname, holders, HirParamMode::Owned),
+                ],
+                void,
+                vec![
+                    marker,
+                    assign_stmt(
+                        &ids,
+                        void,
+                        target,
+                        expr(&ids, int, HirExpressionKind::Literal(HirLiteral::Int(42))),
+                    ),
+                ],
+                None,
+            ))),
+            span: span(),
+        },
+    ]);
+    let code = RustCodegen::new_with_types(&hir, &interner, &types)
+        .generate(&hir, &types, &interner)
+        .unwrap()
+        .code;
+    let store = code
+        .lines()
+        .find(|line| line.contains(".borrow_mut()"))
+        .unwrap();
+    assert!(
+        store.find("let ").unwrap() < store.find(".borrow_mut()").unwrap(),
+        "{store}"
+    );
+    let harness = format!(
+        r#"
+mod faber {{
+    #[derive(Debug)] pub enum Trap {{ ListaIndex }}
+    pub mod trap {{ pub fn some<T>(x: Option<T>, _: super::Trap) -> T {{ x.expect("list index") }} }}
+}}
+struct Holder {{ rows: std::cell::RefCell<Vec<Vec<i64>>> }}
+fn store(p_h: &Holder) {{ {store} }}
+fn main() {{
+    let h = Holder {{ rows: std::cell::RefCell::new(vec![vec![1], vec![0]]) }};
+    store(&h); assert_eq!(h.rows.borrow()[1][0], 42);
+    for i in [-1, 2] {{
+        h.rows.borrow_mut()[0][0] = i;
+        assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| store(&h))).is_err());
+    }}
+}}
+"#
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("probe.rs");
+    let binary = dir.path().join("probe");
+    std::fs::write(&input, harness).unwrap();
+    let output = std::process::Command::new("rustc")
+        .args(["--edition=2024", "-Awarnings"])
+        .arg(&input)
+        .arg("-o")
+        .arg(&binary)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}\n{code}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let output = std::process::Command::new(binary).output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}

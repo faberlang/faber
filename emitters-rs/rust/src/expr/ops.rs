@@ -4475,22 +4475,23 @@ pub(super) fn generate_assign_expr_with_emitter(
         return Ok(());
     }
 
-    // Evaluate a list selector before borrowing its receiver mutably.  In
-    // particular, a selector may itself read from the receiver's RefCell.
-    if let HirExpressionKind::Index(object, index) = &target.kind
-        && matches!(
-            peeled_index_object_type(emitter, object),
-            Some(Type::Array(_) | Type::BoundedArray { .. } | Type::RangedArray { .. })
-        )
-        && !matches!(index.kind, HirExpressionKind::Literal(_))
-    {
-        let temp = emitter.codegen.temp_name('i', index.id.0);
-        emitter.writer.write(&format!("{{ let {temp} = "));
-        if !super::access::try_write_wide_list_index(emitter, index)? {
-            write_index_value(emitter, index)?;
+    // Evaluate list selectors from the innermost projection outward before
+    // any receiver is borrowed mutably.
+    let mut selectors = Vec::new();
+    collect_list_place_selectors(emitter, target, &mut selectors);
+    if !selectors.is_empty() {
+        emitter.writer.write("{ ");
+        let mut temps = Vec::new();
+        for index in selectors {
+            let temp = emitter.codegen.temp_name('i', index.id.0);
+            emitter.writer.write(&format!("let {temp} = "));
+            if !super::access::try_write_wide_list_index(emitter, index)? {
+                write_index_value(emitter, index)?;
+            }
+            emitter.writer.write("; ");
+            temps.push((index.id, temp));
         }
-        emitter.writer.write("; ");
-        write_assignment_place_with_temps(emitter, target, &[(index.id, temp)])?;
+        write_assignment_place_with_temps(emitter, target, &temps)?;
         emitter.writer.write(" = ");
         write_assignment_value(emitter, target_ty, value)?;
         emitter.writer.write("; }");
@@ -5008,6 +5009,29 @@ fn write_assignment_place_with_temps(
             // Fallback: previous expr path (may still fail closed at rustc).
             emitter.expr(target)
         }
+    }
+}
+
+fn collect_list_place_selectors<'a>(
+    emitter: &ExprEmitter<'_, '_>,
+    place: &'a HirExpression,
+    selectors: &mut Vec<&'a HirExpression>,
+) {
+    match &place.kind {
+        HirExpressionKind::Index(object, index) => {
+            collect_list_place_selectors(emitter, object, selectors);
+            if matches!(
+                peeled_index_object_type(emitter, object),
+                Some(Type::Array(_) | Type::BoundedArray { .. } | Type::RangedArray { .. })
+            ) && !matches!(index.kind, HirExpressionKind::Literal(_))
+            {
+                selectors.push(index);
+            }
+        }
+        HirExpressionKind::Field(object, _) | HirExpressionKind::NonNull(object, _) => {
+            collect_list_place_selectors(emitter, object, selectors);
+        }
+        _ => {}
     }
 }
 
