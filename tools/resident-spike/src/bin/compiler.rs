@@ -8,29 +8,33 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
     time::Instant,
 };
+
 static MIR: AtomicU64 = AtomicU64::new(0);
 static LIR: AtomicU64 = AtomicU64::new(0);
 static ISA: AtomicU64 = AtomicU64::new(0);
+
 fn compile(path: &str) -> Result<(Vec<u8>, String), String> {
     let t = Instant::now();
-    let p = std::fs::canonicalize(Path::new(path)).unwrap();
+    let p = std::fs::canonicalize(Path::new(path)).map_err(|e| format!("IO {e}"))?;
     let config =
         package::product_locale_base().with_target(radix::module::codegen::Target::MirClif);
     let config = package::KernelPolicy::default().apply(config, Some(&p));
     let mut diagnostics = String::new();
     let prog =
         package::with_native_lowered_package_mir_and_help(&config, &p, |unit, help, warnings| {
-            for d in warnings {
+            if !warnings.is_empty() {
                 let pack = package::load_locale_pack_for_input(&p, None).ok().flatten();
-                diagnostics.push_str(
-                    &pack
-                        .as_ref()
-                        .and_then(|pk| {
-                            radix::module::diagnostics::render_plain_with_pack(d, pk).ok()
-                        })
-                        .unwrap_or_else(|| radix::module::diagnostics::render_plain(d)),
-                );
-                diagnostics.push('\n');
+                for d in warnings {
+                    diagnostics.push_str(
+                        &pack
+                            .as_ref()
+                            .and_then(|pk| {
+                                radix::module::diagnostics::render_plain_with_pack(d, pk).ok()
+                            })
+                            .unwrap_or_else(|| radix::module::diagnostics::render_plain(d)),
+                    );
+                    diagnostics.push('\n');
+                }
             }
             MIR.fetch_add(t.elapsed().as_micros() as u64, Ordering::Relaxed);
             let l = Instant::now();
@@ -68,22 +72,28 @@ fn compile(path: &str) -> Result<(Vec<u8>, String), String> {
             base.with_extension("lir"),
             radix_lir::sexp::encode(&prog).to_string_pretty(),
         )
-        .unwrap();
+        .map_err(|e| format!("DUMP {e}"))?;
         if let Ok(obj) = &r {
-            std::fs::write(base.with_extension("o"), &obj.bytes).unwrap();
+            std::fs::write(base.with_extension("o"), &obj.bytes)
+                .map_err(|e| format!("DUMP {e}"))?;
         }
     }
     ISA.fetch_add(start.elapsed().as_micros() as u64, Ordering::Relaxed);
     r.map(|p| (p.bytes, diagnostics))
         .map_err(|e| format!("ISA {}", String::from_utf8_lossy(&e.to_stderr_bytes())))
 }
+
+fn compile_safe(path: &str) -> Result<(Vec<u8>, String), String> {
+    std::panic::catch_unwind(|| compile(path)).unwrap_or_else(|_| Err("compiler panic".into()))
+}
+
 fn main() {
     let t = Instant::now();
     let a: Vec<_> = std::env::args().collect();
     let jobs: usize = a[1].parse().unwrap();
     assert!(jobs > 0, "expected a positive compiler thread count");
     let list = std::fs::read_to_string(&a[2]).unwrap();
-    let paths: Vec<_> = list.lines().collect();
+    let paths: Vec<_> = list.lines().filter(|l| !l.is_empty()).collect();
     assert_eq!(
         paths.iter().collect::<std::collections::HashSet<_>>().len(),
         paths.len()
@@ -96,7 +106,7 @@ fn main() {
     for &p in &paths {
         let src = std::fs::read_to_string(p).unwrap();
         if src.contains("comptime") || src.contains("praefixum") {
-            early.insert(p, compile(p));
+            early.insert(p, compile_safe(p));
         }
     }
     rayon::ThreadPoolBuilder::new()
@@ -113,8 +123,7 @@ fn main() {
                 if let Some(result) = early.get(p) {
                     return result.clone();
                 }
-                std::panic::catch_unwind(|| compile(p))
-                    .unwrap_or_else(|_| Err("compiler panic".into()))
+                compile_safe(p)
             })
             .collect();
         for (path, result) in chunk.iter().zip(results) {

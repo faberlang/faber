@@ -9,7 +9,7 @@ use faber_emitter_api::{EmitterRequest, InProcessEmitter};
 use radix::module::semantic::view_qualification::ViewRequirements;
 use radix::module::{
     codegen::{input::CodegenAnalysis, Target},
-    driver::normalize_section_text,
+    driver::{normalize_section_text, split_frontmatter, SectionFormat, SectionStream},
 };
 use radix::program::{analyze, qualify};
 use std::{
@@ -125,6 +125,7 @@ impl Case {
                 }
             };
             let _ = std::io::stdout().flush();
+            let _ = std::io::stderr().flush();
             unsafe { libc::_exit(status) }
         }
         self.jobs.push(Job {
@@ -529,7 +530,11 @@ fn main() {
     let worker = root.join(format!("worker-{}", std::process::id()));
     fs::create_dir(&worker).unwrap();
     package::register_clif_runtime();
-    for line in fs::read_to_string(&args[2]).unwrap().lines() {
+    for line in fs::read_to_string(&args[2])
+        .unwrap()
+        .lines()
+        .filter(|l| !l.is_empty())
+    {
         let (id, path) = line.split_once('\t').unwrap();
         let t = Instant::now();
         let dir = root.join(id);
@@ -547,7 +552,14 @@ fn main() {
         let want = if replay {
             fs::read_to_string(saved.join("oracle")).unwrap()
         } else {
-            normalize_section_text(src.split_once("+++ text stdout\n").unwrap().1)
+            let split = split_frontmatter(&src).unwrap();
+            let text = split
+                .stream_sections()
+                .into_iter()
+                .find(|s| s.stream == SectionStream::Stdout && s.format == SectionFormat::Text)
+                .map(|s| s.content)
+                .expect("missing +++ text stdout section");
+            normalize_section_text(text)
         };
         if mode == "save" {
             fs::write(saved.join("oracle"), &want).unwrap();

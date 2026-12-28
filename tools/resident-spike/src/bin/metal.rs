@@ -4,6 +4,9 @@ use faber_cli::{
     package,
 };
 use faber_device_runtime::session::DeviceRegistry;
+use radix::module::driver::{
+    normalize_section_text, split_frontmatter, SectionFormat, SectionStream,
+};
 use radix::program::mir::DeviceSelection;
 use radix_device_metal::{MetalRuntime, SharedMetalContext, SystemMetalDriver};
 use std::{
@@ -16,6 +19,7 @@ use std::{
     path::Path,
     time::Instant,
 };
+
 // Write each diagnostic in one operation when workers share a redirected log.
 macro_rules! receipt {
     ($($arg:tt)*) => {{
@@ -23,6 +27,21 @@ macro_rules! receipt {
         line.push(char::from(10));
         std::io::stderr().write_all(line.as_bytes()).unwrap();
     }};
+}
+
+fn drain_stream(capture: &mut UnixStream) -> String {
+    let mut bytes = Vec::new();
+    let mut chunk = [0_u8; 8192];
+    loop {
+        match capture.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => bytes.extend_from_slice(&chunk[..n]),
+            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+            Err(e) if e.kind() == ErrorKind::WouldBlock => break,
+            Err(_) => break,
+        }
+    }
+    String::from_utf8_lossy(&bytes).into_owned()
 }
 
 fn run(
@@ -33,9 +52,15 @@ fn run(
     capture: &mut UnixStream,
 ) -> Result<(), String> {
     let started = Instant::now();
-    let src = fs::read_to_string(p).unwrap();
-    let want = src.split_once("+++ text stdout\n").unwrap().1;
-    let path = fs::canonicalize(p).unwrap();
+    let src = fs::read_to_string(p).map_err(|e| e.to_string())?;
+    let split = split_frontmatter(&src).map_err(|e| e.to_string())?;
+    let want = split
+        .stream_sections()
+        .into_iter()
+        .find(|s| s.stream == SectionStream::Stdout && s.format == SectionFormat::Text)
+        .map(|s| s.content.to_owned())
+        .ok_or_else(|| "missing +++ text stdout section".to_owned())?;
+    let path = fs::canonicalize(p).map_err(|e| e.to_string())?;
     let cfg = package::product_locale_base().with_target(radix::module::codegen::Target::MirClif);
     let cfg = package::KernelPolicy::default().apply(cfg, Some(&path));
     let mut host = radix_mir_values::BufferHost::default();
@@ -77,6 +102,8 @@ fn run(
         let mut before = d.borrow().runtime_stats();
         let mut initial_buffers = 0;
         for i in 0..reps {
+            let _ = std::io::stdout().flush();
+            let _ = drain_stream(capture);
             let t = Instant::now();
             let specs = package::host_bridge::build_dispatch_value_specs(
                 v,
@@ -89,21 +116,16 @@ fn run(
                 faber_rt_clif::run_program(vec![], program.incipit())
             });
             bridge::teardown_device_bridge();
+            let _ = std::io::stdout().flush();
             let us = t.elapsed().as_micros();
             if i == 0 {
                 cold = us;
             } else {
                 warm += us;
             }
-            let mut out = String::new();
-            if let Err(e) = capture.read_to_string(&mut out) {
-                assert_eq!(e.kind(), ErrorKind::WouldBlock);
-            }
+            let out = drain_stream(capture);
             let stats = d.borrow().runtime_stats();
-            if code != 0
-                || radix::module::driver::normalize_section_text(want)
-                    != radix::module::driver::normalize_section_text(&out)
-            {
+            if code != 0 || normalize_section_text(&want) != normalize_section_text(&out) {
                 return Ok(Err(format!(
                     "attempt={i} status={code} got={out:?} expected={want:?}"
                 )));
@@ -123,17 +145,28 @@ fn run(
             }
             before = stats;
         }
-        receipt!("PASS {} prepare_us={} first_us={cold} warm_us={warm} gpu={} cpu={} submits={} timed={} busy_ns={} buffers={initial_buffers}->{}",p.display(),prepared.as_micros(),before.gpu_launch_count,before.cpu_launch_count,before.command_submit_count,before.timed_launch_count,before.gpu_busy_ns,before.live_buffers);
+        receipt!(
+            "PASS {} prepare_us={} first_us={cold} warm_us={warm} gpu={} cpu={} submits={} timed={} busy_ns={} buffers={initial_buffers}->{}",
+            p.display(),
+            prepared.as_micros(),
+            before.gpu_launch_count,
+            before.cpu_launch_count,
+            before.command_submit_count,
+            before.timed_launch_count,
+            before.gpu_busy_ns,
+            before.live_buffers
+        );
         Ok(Ok(()))
     });
     result.map_err(|ds| radix::module::diagnostics::render_expanded_diagnostics(&ds))?
 }
+
 fn main() {
     let args: Vec<_> = std::env::args().collect();
     let reps: usize = args[1].parse().unwrap();
     assert!(reps > 0);
     let list = fs::read_to_string(&args[2]).unwrap();
-    let files: Vec<_> = list.lines().collect();
+    let files: Vec<_> = list.lines().filter(|l| !l.is_empty()).collect();
     assert!(!files.is_empty());
     assert_eq!(
         files.iter().collect::<std::collections::HashSet<_>>().len(),

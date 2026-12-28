@@ -8,8 +8,8 @@ $0=="+++ faber" && part==1 {part=2;next}
 $0=="+++ text stdout" && part==2 {part=3;next}
 /^\+\+\+/ {bad=1}
 part==1 && /^(args|target|threads|engine|no_expected|work|check_only) *=|^\[case.targets.(clif-jit|isa)/ {bad=1}
-part==2 && /import/ {if(/"norma:console"/)console=1;else bad=1}
-part==2 && /(@ *(kernel|external|externa|thread)|praefixum|console\.in|process\.|fs\.|net\.|thread |\bunsafe\b)/ {bad=1}
+part==2 && /^(import|importa)[[:space:]]/ {if(/"(norma|faber):console"/)console=1;else bad=1}
+part==2 && /(^(kernel|nucleum)[[:space:]]|@ *(kernel|external|externa|thread)|(^|[^A-Za-z0-9_])(comptime|praefixum|unsafe)([^A-Za-z0-9_]|$)|console\.in|process\.|fs\.|net\.|thread )/ {bad=1}
 part==3 {lines+=length($0)+1}
 ENDFILE {if (!bad && part==3 && console && lines<4096) print FILENAME}
 '
