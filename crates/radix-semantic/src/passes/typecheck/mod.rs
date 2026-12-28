@@ -175,6 +175,8 @@ mod generic_policy_test;
 #[cfg(test)]
 #[path = "group_prefix_test.rs"]
 mod group_prefix_test;
+/// Normalization and validation of call-site markers on compiler-owned intrinsic calls.
+mod intrinsic_arg_markers;
 #[cfg(test)]
 #[path = "list_element_witness_test.rs"]
 mod list_element_witness_test;

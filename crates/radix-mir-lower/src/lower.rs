@@ -4543,6 +4543,10 @@ mod never_call_test;
 mod failable_copy_test;
 
 #[cfg(test)]
+#[path = "lower/intrinsic_copy_arg_test.rs"]
+mod intrinsic_copy_arg_test;
+
+#[cfg(test)]
 #[path = "lower/byte_slice_view_jit_test.rs"]
 mod byte_slice_view_jit_test;
 #[cfg(test)]

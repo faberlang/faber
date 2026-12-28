@@ -1822,17 +1822,20 @@ impl TypeChecker<'_> {
                 );
                 Some(self.error_type)
             }
-            (DirectionalViewKind::Meus, _, "sink") => Some(self.check_known_method_args(
-                args,
-                vec![ParamType {
-                    ty: payload_ty,
-                    mode: SemanticParamMode::Move,
-                    optional: false,
-                    sponte: false,
-                }],
-                vacuum_ty,
-                span,
-            )),
+            (DirectionalViewKind::Meus, _, "sink") => {
+                super::intrinsic_arg_markers::normalize_intrinsic_call_arg_markers(self, args);
+                Some(self.check_known_method_args(
+                    args,
+                    vec![ParamType {
+                        ty: payload_ty,
+                        mode: SemanticParamMode::Move,
+                        optional: false,
+                        sponte: false,
+                    }],
+                    vacuum_ty,
+                    span,
+                ))
+            }
             (DirectionalViewKind::Meus, _, "flush") => {
                 if self.reject_view_method_args(args, span, "meus.flush") {
                     return Some(self.error_type);

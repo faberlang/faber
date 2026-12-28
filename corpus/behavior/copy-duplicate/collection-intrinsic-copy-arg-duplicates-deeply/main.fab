@@ -1,0 +1,91 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "faber:console"
+
+class Holder {
+    mut list<signed> items
+}
+
+fn push_copy(mut list<list<signed>> dst, copy list<signed> xs) → void {
+    dst.append(xs)
+}
+
+fn append_from_ref(mut list<list<signed>> dst, ref list<signed> src) → void {
+    dst.append(copy src)
+}
+
+fn extend_nested(mut list<list<signed>> orig) → signed {
+    let list<list<signed>> rows ← orig
+    mut list<list<signed>> dst ← []
+    dst.extend(copy rows)
+    orig[0].append(99)
+    return dst[0].length()
+}
+
+fn reduce_with_copy(mut list<signed> seed) → signed {
+    let list<signed> empty_nums ← []
+    let list<signed> out ← empty_nums.reduce(fn (list<signed> acc, signed v) capture → list<signed> {
+        mut list<signed> next ← copy acc
+        next.append(v)
+        return next
+    }, copy seed)
+    seed.append(99)
+    return out.length()
+}
+
+main {
+    mut list<signed> orig ← [1, 2]
+    mut list<signed> empty_orig ← []
+    mut list<list<signed>> box1 ← []
+    mut list<list<signed>> box2 ← []
+    mut list<list<signed>> box_ref ← []
+    mut list<list<signed> ∪ none> box_opt ← []
+    mut queue<list<signed>> q ← empty
+    mut stack<list<signed>> s ← empty
+    mut map<string, list<signed>> m ← empty
+    mut Holder holder ← Holder { items ← [10, 20] }
+    mut list<Holder> holders ← []
+    mut list<list<signed>> ext_rows ← [[1, 2]]
+    mut list<signed> red_seed ← [1, 2]
+
+    box1.append(copy orig)
+    box1.insert(0, copy orig) ⊥ pass
+    box1.append(copy empty_orig)
+    box1.insert(0, copy empty_orig) ⊥ pass
+    let list<list<signed>> added_list ← box2.added(copy orig)
+    push_copy(mut box2, copy orig)
+    append_from_ref(mut box_ref, orig)
+    box_opt.append(copy orig)
+    box_opt.insert(0, copy orig) ⊥ pass
+    q.append(copy orig)
+    q.append(copy empty_orig)
+    s.append(copy orig)
+    s.append(copy empty_orig)
+    m.put("put", copy orig)
+    m["idx"] ← copy orig
+    holders.append(copy holder)
+    holders.insert(0, copy holder) ⊥ pass
+
+    let signed ext_len ← extend_nested(mut ext_rows)
+    let signed red_len ← reduce_with_copy(mut red_seed)
+
+    orig.append(99)
+    empty_orig.append(7)
+    holder.items.append(99)
+
+    let signed q_first_len ← q.remove_first()!length()
+    let signed q_empty_len ← q.remove_first()!length()
+    let signed s_empty_len ← s.remove_last()!length()
+    let signed s_first_len ← s.remove_last()!length()
+    let signed opt0_len ← box_opt[0]!length()
+    let signed opt1_len ← box_opt[1]!length()
+
+    console.out ⇇ "orig=§ empty=§ append=§ insert=§ append_e=§ insert_e=§ added=§ fn=§ ref=§\n"(orig.length(), empty_orig.length(), box1[2].length(), box1[1].length(), box1[3].length(), box1[0].length(), added_list[0].length(), box2[0].length(), box_ref[0].length())
+    console.out ⇇ "q=§ qe=§ s=§ se=§ mput=§ midx=§ cls=§ clsi=§ opt=§ opti=§ ext=§ red=§\n"(q_first_len, q_empty_len, s_first_len, s_empty_len, m["put"].length(), m["idx"].length(), holders[1].items.length(), holders[0].items.length(), opt1_len, opt0_len, ext_len, red_len)
+}
+
++++ text stdout
+orig=3 empty=1 append=2 insert=2 append_e=0 insert_e=0 added=2 fn=2 ref=2
+q=2 qe=0 s=2 se=0 mput=2 midx=2 cls=2 clsi=2 opt=2 opti=2 ext=2 red=2

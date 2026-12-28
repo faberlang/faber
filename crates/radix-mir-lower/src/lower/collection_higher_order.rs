@@ -405,7 +405,7 @@ impl FunctionBuilder<'_> {
         &mut self,
         receiver: &HirExpression,
         reducer: &HirExpression,
-        initial: &HirExpression,
+        initial: &radix_hir::HirCallArg,
         expr: &HirExpression,
     ) -> Option<MirOperand> {
         let Some(receiver_ty) = receiver.ty else {
@@ -450,7 +450,7 @@ impl FunctionBuilder<'_> {
         &mut self,
         receiver: &HirExpression,
         reducer: &HirExpression,
-        initial: &HirExpression,
+        initial: &radix_hir::HirCallArg,
         expr: &HirExpression,
     ) -> Option<MirOperand> {
         let Some(receiver_ty) = receiver.ty else {
@@ -497,10 +497,10 @@ impl FunctionBuilder<'_> {
     pub(super) fn lower_extende(
         &mut self,
         receiver: &HirExpression,
-        source: &HirExpression,
+        source: &radix_hir::HirCallArg,
         expr: &HirExpression,
     ) -> Option<MirOperand> {
-        let (Some(receiver_ty), Some(source_ty)) = (receiver.ty, source.ty) else {
+        let (Some(receiver_ty), Some(source_ty)) = (receiver.ty, source.expr.ty) else {
             self.errors
                 .push(MirError::missing_type(expr.span, "collection extend operands"));
             return None;
@@ -525,7 +525,7 @@ impl FunctionBuilder<'_> {
         let bivalens = MirType::semantic(self.types.primitive(Primitive::Bool));
 
         let target = self.lower_expr_value(receiver)?;
-        let mut source_value = self.lower_expr_value(source)?;
+        let mut source_value = self.lower_marked_call_arg(source)?;
         let mut source_ty = self.types.peel_access_marker(source_ty).1;
         if matches!(self.normalized_type(source_ty), Type::BoundedBytes { .. }) {
             // A bounded byte buffer carries no per-element MIR place, so it
@@ -554,11 +554,11 @@ impl FunctionBuilder<'_> {
                 }),
                 vec![source_value],
                 list_mir_ty,
-                source.span,
+                source.expr.span,
             );
             source_ty = list_ty;
         }
-        let source_place = self.materialize_operand_place(source_value, MirType::semantic(source_ty), source.span);
+        let source_place = self.materialize_operand_place(source_value, MirType::semantic(source_ty), source.expr.span);
 
         let index = self.next_local_id();
         self.storage
@@ -1333,7 +1333,7 @@ impl FunctionBuilder<'_> {
         receiver: &HirExpression,
         receiver_ty: TypeId,
         reducer: MirCallee,
-        initial: &HirExpression,
+        initial: &radix_hir::HirCallArg,
         result_ty: MirType,
         expr: &HirExpression,
     ) -> Option<MirOperand> {
@@ -1346,9 +1346,9 @@ impl FunctionBuilder<'_> {
         // WHY: the fold rewrites the accumulator every step, so it must be a
         // fresh cell. `materialize_operand_place` would return the initial's
         // own place (a caller local or field) and the fold would overwrite it.
-        let accumulator = self.lower_expr_value(initial)?;
-        let accumulator_temp = self.push_temp(result_ty, initial.span);
-        self.assign(MirPlace::temp(accumulator_temp), accumulator, result_ty, initial.span);
+        let accumulator = self.lower_marked_call_arg(initial)?;
+        let accumulator_temp = self.push_temp(result_ty, initial.expr.span);
+        self.assign(MirPlace::temp(accumulator_temp), accumulator, result_ty, initial.expr.span);
         let accumulator = MirPlace::temp(accumulator_temp);
 
         let index = self.next_local_id();
@@ -1434,7 +1434,7 @@ impl FunctionBuilder<'_> {
         receiver: &HirExpression,
         receiver_ty: TypeId,
         reducer: MirCallee,
-        initial: &HirExpression,
+        initial: &radix_hir::HirCallArg,
         result_ty: MirType,
         accumulator_ty: MirType,
         expr: &HirExpression,
@@ -1449,9 +1449,9 @@ impl FunctionBuilder<'_> {
         // WHY: each scan step rewrites the accumulator, so it must be a
         // fresh cell. Materializing the initial value could return a caller
         // local or field and let the scan overwrite it.
-        let accumulator = self.lower_expr_value(initial)?;
-        let accumulator_temp = self.push_temp(accumulator_ty, initial.span);
-        self.assign(MirPlace::temp(accumulator_temp), accumulator, accumulator_ty, initial.span);
+        let accumulator = self.lower_marked_call_arg(initial)?;
+        let accumulator_temp = self.push_temp(accumulator_ty, initial.expr.span);
+        self.assign(MirPlace::temp(accumulator_temp), accumulator, accumulator_ty, initial.expr.span);
         let accumulator = MirPlace::temp(accumulator_temp);
         let result = self.construct_temp(
             MirAggregateKind::Array,
