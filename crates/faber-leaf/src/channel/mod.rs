@@ -19,6 +19,7 @@ mod engine;
 mod rx;
 #[cfg(unix)]
 mod server;
+mod stream;
 #[cfg(unix)]
 mod types;
 
@@ -29,8 +30,13 @@ mod backpressure_tests;
 #[path = "channel_recovery_test.rs"]
 mod recovery_tests;
 #[cfg(test)]
+#[path = "stream_test.rs"]
+mod stream_tests;
+#[cfg(test)]
 #[path = "channel_test.rs"]
 mod tests;
+
+pub use stream::{ChannelStream, StreamEvent, open_external_stream, stream_error};
 
 use crate::error::LeafError;
 use crate::value::{Arg, Reply};

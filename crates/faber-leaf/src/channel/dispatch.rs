@@ -206,6 +206,7 @@ fn serve_open(args: &[Arg]) -> Result<Reply, LeafError> {
         peer_name,
         route: target_route,
         payload,
+        sink: None,
         tx,
     })
     .map_err(|m| LeafError::unavailable(R, m))?;

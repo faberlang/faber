@@ -35,6 +35,14 @@ pub(super) const fn split_token(token: u64) -> (u64, u64) {
     (token >> 56, token & 0x00ff_ffff_ffff_ffff)
 }
 
+/// Dedicated per-stream delivery item routed directly to a [`super::ChannelStream`]
+/// instead of the shared [`EventInbox`].
+pub(super) enum SinkEvent {
+    Item(Value, u32),
+    Done,
+    Error(String),
+}
+
 /// Commands dispatched from callers to the background `faber-channel` reactor thread.
 pub(super) enum ChannelCmd {
     Connect {
@@ -56,11 +64,16 @@ pub(super) enum ChannelCmd {
         peer_name: String,
         route: String,
         payload: Value,
+        sink: Option<mpsc::Sender<SinkEvent>>,
         tx: mpsc::Sender<Result<i64, String>>,
     },
     Send {
         stream_id: i64,
         payload: Value,
+        tx: mpsc::Sender<Result<(), String>>,
+    },
+    FinishSend {
+        stream_id: i64,
         tx: mpsc::Sender<Result<(), String>>,
     },
     Close {
@@ -116,6 +129,8 @@ pub(super) struct ClientStreamMeta {
     pub stream_id: i64,
     pub peer_name: String,
     pub unacked_bytes: u32,
+    pub send_finished: bool,
+    pub sink: Option<mpsc::Sender<SinkEvent>>,
 }
 
 /// Connected outbound client peer managed by the reactor.

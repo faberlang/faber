@@ -3118,6 +3118,13 @@ pub const SERMO_RECEIVE: RuntimeSymbol = RuntimeSymbol {
     params: &[I64],
     ret: Some(Ptr),
 };
+/// Register one compiled `answer` route trampoline in the process-global table:
+/// `(route_ptr, route_len, trampoline_fn_ptr) -> void`.
+pub const SERMO_REGISTER_STATIC_ROUTE: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_sermo_register_static_route",
+    params: &[Ptr, I64, Ptr],
+    ret: None,
+};
 /// The raw route of a conversation as a text handle; an unknown handle answers empty text.
 pub const SERMO_ROUTE: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_sermo_route",
@@ -4991,6 +4998,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     FORMAT_INS,
     SERMO_OPEN,
     SERMO_OPEN_HANDLER,
+    SERMO_REGISTER_STATIC_ROUTE,
     SERMO_TEXT,
     SERMO_SET_HANDLER_REPLY,
     SERMO_SET_HANDLER_ERROR,

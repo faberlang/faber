@@ -24,8 +24,37 @@ use radix_mir::MirFunctionId;
 use super::{
     AbiParam, DataId, Decline, EntryMode, FuncId, FunctionBuilder, FunctionBuilderContext,
     FunctionLower, InstBuilder, IntCC, Linkage, Lowered, MemFlagsData, ModuleState, Rep, TrapCode,
-    abi, cranelift_error, rep_of, types,
+    Value, abi, cranelift_error, rep_of, types,
 };
+
+fn emit_static_route_registrations(
+    state: &mut ModuleState<'_>,
+    builder: &mut FunctionBuilder<'_>,
+    arena: Value,
+    static_routes: &[(String, FuncId)],
+) -> Lowered<()> {
+    if static_routes.is_empty() {
+        return Ok(());
+    }
+    let register_id = state.runtime_id(&abi::SERMO_REGISTER_STATIC_ROUTE)?;
+    let register_ref = state.module.declare_func_in_func(register_id, builder.func);
+    for (route, trampoline_id) in static_routes {
+        let route_data = state.string_data(route.as_bytes())?;
+        let route_global = state.module.declare_data_in_func(route_data, builder.func);
+        let route_ptr = builder.ins().symbol_value(state.pointer, route_global);
+        let route_len = builder
+            .ins()
+            .iconst(types::I64, i64::try_from(route.len()).unwrap_or(0));
+        let tramp_ref = state
+            .module
+            .declare_func_in_func(*trampoline_id, builder.func);
+        let tramp_addr = builder.ins().func_addr(state.pointer, tramp_ref);
+        builder
+            .ins()
+            .call(register_ref, &[arena, route_ptr, route_len, tramp_addr]);
+    }
+    Ok(())
+}
 
 /// Define the incipit and, in process mode, C `main`; return the incipit's module-local ID.
 ///
@@ -45,6 +74,7 @@ pub(super) fn define_entry_shims(
     state: &mut ModuleState<'_>,
     entry: Option<FuncId>,
     mode: EntryMode,
+    static_routes: &[(String, FuncId)],
 ) -> Lowered<FuncId> {
     let tokens = state.input.tokens.clone();
     // Only a process entry honors a help request; an in-process host owns its own arguments.
@@ -69,7 +99,7 @@ pub(super) fn define_entry_shims(
             .map(|token| state.string_data(token.as_bytes()))
             .collect::<Lowered<_>>()?;
         let set_tokens = state.runtime_id(&abi::SET_DISPLAY_TOKENS)?;
-        return define_value_shim(state, entry, &token_data, set_tokens);
+        return define_value_shim(state, entry, &token_data, set_tokens, static_routes);
     }
 
     let incipit_id = define_incipit_shim(
@@ -79,6 +109,7 @@ pub(super) fn define_entry_shims(
         entry,
         &tokens,
         help.as_deref(),
+        static_routes,
     )?;
 
     if mode == EntryMode::InProcess {
@@ -132,12 +163,20 @@ pub(super) fn define_entry_shims(
 pub(super) fn define_bundle_entry_shims(
     state: &mut ModuleState<'_>,
     entries: &[(MirFunctionId, FuncId, [String; 4])],
+    static_routes: &[(String, FuncId)],
 ) -> Lowered<FxHashMap<MirFunctionId, FuncId>> {
     let mut shims = FxHashMap::default();
     for (index, (mir_id, func_id, tokens)) in entries.iter().enumerate() {
         let symbol = format!("{}_case_{index}", abi::PROGRAM_INCIPIT);
-        let shim_id =
-            define_incipit_shim(state, &symbol, Some(*mir_id), Some(*func_id), tokens, None)?;
+        let shim_id = define_incipit_shim(
+            state,
+            &symbol,
+            Some(*mir_id),
+            Some(*func_id),
+            tokens,
+            None,
+            static_routes,
+        )?;
         shims.insert(*mir_id, shim_id);
     }
     Ok(shims)
@@ -151,6 +190,7 @@ fn define_incipit_shim(
     entry: Option<FuncId>,
     tokens: &[String; 4],
     help: Option<&str>,
+    static_routes: &[(String, FuncId)],
 ) -> Lowered<FuncId> {
     if mir_entry
         .and_then(|id| state.input.program.functions.iter().find(|f| f.id == id))
@@ -217,6 +257,7 @@ fn define_incipit_shim(
             builder.ins().jump(run, &[]);
         }
         builder.switch_to_block(run);
+        emit_static_route_registrations(state, &mut builder, arena, static_routes)?;
         let mut status = builder.ins().iconst(types::I32, 0);
         if let Some(entry) = entry {
             let entry_wide_bits = mir_entry
@@ -309,6 +350,7 @@ fn define_value_shim(
     entry: Option<FuncId>,
     token_data: &[DataId],
     set_tokens: FuncId,
+    static_routes: &[(String, FuncId)],
 ) -> Lowered<FuncId> {
     let entry = entry.ok_or_else(|| Decline::new("value image without an entry"))?;
     let function = state
@@ -359,6 +401,7 @@ fn define_value_shim(
         }
         let set_ref = state.module.declare_func_in_func(set_tokens, builder.func);
         builder.ins().call(set_ref, &args);
+        emit_static_route_registrations(state, &mut builder, arena, static_routes)?;
         let entry_ref = state.module.declare_func_in_func(entry, builder.func);
         let bits = if let Some(width_bits) = super::wide_limbs::wide_rep_bits(rep) {
             let limb_count = handroll::wide_limbs::limb_count(width_bits);

@@ -102,13 +102,15 @@ impl ChannelEngine {
                 peer_name,
                 route,
                 payload,
+                sink,
                 tx,
-            } => self.cmd_open(&peer_name, route, &payload, &tx),
+            } => self.cmd_open(&peer_name, route, &payload, sink, &tx),
             ChannelCmd::Send {
                 stream_id,
                 payload,
                 tx,
             } => self.cmd_send(stream_id, &payload, &tx),
+            ChannelCmd::FinishSend { stream_id, tx } => self.cmd_finish_send(stream_id, &tx),
             ChannelCmd::Close { stream_id, tx } => self.cmd_close(stream_id, &tx),
             ChannelCmd::GrantCredit { grants } => self.cmd_grant_credit(grants),
             ChannelCmd::Listen {
