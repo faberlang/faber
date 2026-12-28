@@ -1443,11 +1443,22 @@ fn matrix_implementation_signature_and_provider_body_edits() {
         }
     }
 
-    // Breaking public return type change: fresh and incremental agree on caller error diagnostic.
+    // Breaking public return type change: fresh and baseline-backed incremental agree on caller error diagnostics.
     let tmp = test_temp_dir("matrix-breaking-sig");
     let (libhome, app_root, _) =
         write_matrix_package(tmp.path(), HELPER_EN_V1, MAIN_THREE_MOD_V1, true);
     let cfg = fhir_cfg(&libhome);
+    let breaking_policy_digest = baseline_policy(WASM_TARGET_NAME, "en")
+        .compute_digest()
+        .expect("breaking baseline policy digest");
+    let breaking_baseline = build_frontend_skip_baseline(
+        &pkg,
+        &app_root,
+        &cfg,
+        ProviderCarriageMode::OmitCarried,
+        &breaking_policy_digest,
+    )
+    .expect("breaking fixture must be eligible for baseline capture");
     let broken_helper = HELPER_EN_V1.replace(
         "fn compute(signed x) → signed {\n    return ext.scale(x) + 1\n}",
         "fn compute(signed x) → bool {\n    return x ≻ 0\n}",
@@ -1457,11 +1468,23 @@ fn matrix_implementation_signature_and_provider_body_edits() {
         Ok(prog) => prog.diagnostics,
         Err(diags) => diags,
     };
-    let inc_diags =
-        match analyze_package_retaining_library_cache(&cfg, &app_root, &test_analysis_seams()) {
-            Ok((prog, _)) => prog.diagnostics,
-            Err(diags) => diags,
-        };
+    let inc_diags = match analyze_package_with_frontend_skip(
+        &cfg,
+        &app_root,
+        &test_analysis_seams(),
+        &pkg,
+        &breaking_baseline.baseline,
+        default_norma(),
+    ) {
+        Ok(FrontendSkipAttempt::Incremental(inc_prog)) => inc_prog.diagnostics,
+        Ok(FrontendSkipAttempt::Fallback { .. }) => {
+            match analyze_package_retaining_library_cache(&cfg, &app_root, &test_analysis_seams()) {
+                Ok((prog, _)) => prog.diagnostics,
+                Err(diags) => diags,
+            }
+        }
+        Err(diags) => diags,
+    };
     let fresh_err_ids: Vec<_> = fresh_diags
         .iter()
         .filter(|d| d.is_error())
