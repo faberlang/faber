@@ -1035,6 +1035,27 @@ fn record_prep(
             env,
             output_dir,
         } => {
+            if let Some((status, reason, refusal_class)) =
+                super::judge_reject_diagnostic_tokens(&contract.reject_tokens, true, "")
+            {
+                reports.insert(
+                    contract.target.clone(),
+                    TargetReport {
+                        target: contract.target.clone(),
+                        status,
+                        phase: "build",
+                        refusal_class,
+                        reason,
+                        diagnostics: None,
+                        exit_code: None,
+                        reanalyses: 0,
+                        elapsed_ms,
+                        controls: None,
+                        cleanup: None,
+                    },
+                );
+                return;
+            }
             let report_index = queued.len();
             let job = JobSpec::from_manifest(
                 report_index,

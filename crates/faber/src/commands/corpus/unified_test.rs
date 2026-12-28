@@ -215,6 +215,69 @@ fn four_targets() -> Vec<String> {
     ]
 }
 
+#[cfg(unix)]
+#[test]
+fn successful_build_with_reject_oracle_is_not_queued() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let work = TempDir::new().expect("tempdir");
+    let input = work.path().join("main.fab");
+    write_file(&input, "+++ toml\nlocale = \"en\"\n\n+++ faber\nmain {}\n");
+    let manifest = must(manifest::load_single_manifest(&input, &["go"]), "manifest");
+    let entry = &manifest.cases[0];
+    let mut contract = entry.target("go").expect("go contract").clone();
+    let sentinel = work.path().join("sentinel");
+    let script = work.path().join("run.sh");
+    write_file(
+        &script,
+        "#!/bin/sh\ntouch \"$1\"\necho 'runtime failure' >&2\nexit 7\n",
+    );
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).expect("chmod");
+    let prep = || TargetPrep::Runnable {
+        program: script.clone(),
+        args: vec![sentinel.to_string_lossy().into_owned()],
+        env: Vec::new(),
+        output_dir: None,
+    };
+    contract.reject_tokens = vec!["E1765".to_owned()];
+    let mut queued = Vec::new();
+    let mut reports = BTreeMap::new();
+    super::record_prep(entry, &contract, prep(), 0, 0.0, &mut queued, &mut reports);
+    assert!(queued.is_empty());
+    let report = reports.get("go").expect("build report");
+    assert_eq!((report.status, report.phase), ("fail", "build"));
+    assert_eq!(
+        report.reason.as_deref(),
+        Some("diagnostics oracle expected a rejection, but compilation succeeded")
+    );
+    assert!(!sentinel.exists());
+
+    contract.reject_tokens.clear();
+    contract.exit = manifest::ExitExpectation::NonZero;
+    contract.stderr_contains = vec!["runtime failure".to_owned()];
+    reports.clear();
+    super::record_prep(entry, &contract, prep(), 0, 0.0, &mut queued, &mut reports);
+    assert_eq!(queued.len(), 1);
+    assert!(reports.is_empty());
+    let job = &queued[0].job.payload;
+    let output = std::process::Command::new(&job.program)
+        .args(&job.args)
+        .output()
+        .expect("run control");
+    assert_eq!(output.status.code(), Some(7));
+    let verdict = judge_run_against_contract(
+        &contract,
+        output.status.code(),
+        None,
+        &output.stdout,
+        &output.stderr,
+        None,
+        &[],
+    );
+    assert_eq!(verdict.0, "pass", "{verdict:?}");
+    assert!(sentinel.exists());
+}
+
 #[test]
 fn single_analysis_and_shared_mir_across_four_targets() {
     let input = fixture_path(

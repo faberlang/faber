@@ -4,7 +4,7 @@ use crate::{
     GoOutput, deduplicate_builtin_types,
     document::{DocumentError, EmitError, select_hir_section},
     go_import_binding_name,
-    loaded_adapter::{EmitOptions, emit_loaded_unit},
+    loaded_adapter::{EmitOptions, emit_loaded_unit, unsupported},
     merge_package_modules,
 };
 use radix_hir_fhir::emitter_package::{EmitterPackage, load_units};
@@ -288,8 +288,8 @@ pub fn emit_package_plan_units(
             .iter()
             .any(|p| p.provider != "norma" || p.module != ["console"])
         {
-            return Err(DocumentError::Codec(
-                "Go carried external library provider assembly is not yet implemented".into(),
+            return Err(unsupported(
+                "Go carried external library provider assembly is not yet implemented",
             )
             .into());
         }
@@ -388,6 +388,10 @@ pub fn emit_package_plan_units(
         modules: module_files,
     })
 }
+
+#[cfg(test)]
+#[path = "package_test.rs"]
+mod refusal_tests;
 
 /// Emit a validated `EmitterPackage` directory folded into one single-stream Go file.
 pub fn emit_package(dir: &Path) -> Result<GoOutput, EmitError> {
