@@ -36,21 +36,6 @@ class Event {
     mut value data = null
 }
 
-fn invoke_static_route(string route, value raw) → value ⇥ string {
-    let value res ↤ (call 'runtime:invoke_static_route' ([route ↦ value, raw])) ⊥ (null ↦ value)
-    let map<string, value> doc ↤ res ⊥ empty
-
-    if ¬ map_bool(doc, "ok", false) {
-        let string msg ← map_str(doc, "error")
-
-        if msg.is_empty() then throw "handler_error"
-
-        throw msg
-    }
-
-    return map_val(doc, "data")
-}
-
 fn map_str(map<string, value> fields, string key) → string {
     let value ∪ none raw ← fields.get(key)
 
@@ -205,6 +190,8 @@ class Listener {
     @ private
     mut map<string, (value) capture → value ⇥ string> handlers = empty
     @ private
+    mut map<string, bool> static_routes = empty
+    @ private
     mut bool stopped = false
 
     fn register(string route) → void ⇥ fault.IoFault {
@@ -213,11 +200,23 @@ class Listener {
 
         if ¬ exists then throw variant NotFound { path ← clean }
 
-        self.handlers[clean] ← fn (value raw) capture → value ⇥ string ∴ invoke_static_route(clean, raw)
+        let _ prev ← self.handlers.get(clean)
+
+        if prev ⊭ none {
+            self.handlers.delete(clean)
+        }
+
+        self.static_routes[clean] ← true
     }
 
     fn register_fn<T, R>(string route, (T) capture → R handler) → void {
         let string clean ← route.trim()
+        let _ prev_static ← self.static_routes.get(clean)
+
+        if prev_static ⊭ none {
+            self.static_routes.delete(clean)
+        }
+
         let (value) capture → value ⇥ string wrapped ← fn (value raw) capture → value ⇥ string {
             do {
                 let T input ↤ raw
@@ -234,16 +233,59 @@ class Listener {
 
     fn unregister(string route) → bool {
         let string clean ← route.trim()
-        let _ prev ← self.handlers.get(clean)
+        let _ prev_h ← self.handlers.get(clean)
+        let bool had_h ← prev_h ⊭ none
 
-        if prev ⊨ none then return false
+        if had_h {
+            self.handlers.delete(clean)
+        }
 
-        self.handlers.delete(clean)
-        return true
+        let _ prev_s ← self.static_routes.get(clean)
+        let bool had_s ← prev_s ⊭ none
+
+        if had_s {
+            self.static_routes.delete(clean)
+        }
+
+        return had_h or had_s
+    }
+
+    @ private
+    fn dispatch_static(Event ev) → void {
+        let value res ↤ (call 'runtime:invoke_static_route' ([ev.route ↦ value, ev.data])) ⊥ (null ↦ value)
+        let map<string, value> doc ↤ res ⊥ empty
+
+        if ¬ map_bool(doc, "ok", false) {
+            let string msg ← map_str(doc, "error")
+            let string final_msg ← when msg.is_empty() then "handler_error" else msg
+            let void ? ← reply_error(ev.in_id, final_msg) ⊥ pass
+            return
+        }
+
+        if map_bool(doc, "stream", false) and ¬ ev.single_reply {
+            let value raw_items ← map_val(doc, "data")
+            let list<value> items ↤ raw_items ⊥ empty
+
+            for from items let item {
+                let bool ? ← push_item(ev.in_id, item) ⊥ false
+            }
+
+            let void ? ← finish(ev.in_id) ⊥ pass
+            return
+        }
+
+        let void ? ← reply(ev.in_id, map_val(doc, "data")) ⊥ pass
     }
 
     @ private
     fn dispatch_open(Event ev) → void {
+        let _ is_static ← self.static_routes.get(ev.route)
+
+        if is_static ⊭ none {
+            self.dispatch_static(ev)
+            return
+        }
+
         let _ h ← self.handlers.get(ev.route)
 
         if h ⊨ none {

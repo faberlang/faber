@@ -171,11 +171,57 @@ fn static_route_register_has_and_invoke_builtins() {
     let err_res = __faber_clif_v1_sermo_materialize_valor(arena, h_err, std::ptr::null_mut());
     let err_map = unsafe { (*err_res).bits as *const Map };
     assert_eq!(read_map_entry(err_map, "ok"), Some((TAG_BOOL, 0)));
+    assert_eq!(read_map_entry(err_map, "stream"), Some((TAG_BOOL, 0)));
     let (et, eb) = read_map_entry(err_map, "error").unwrap();
     assert_eq!(et, TAG_TEXT);
     assert_eq!(
         unsafe { crate::text_str(crate::text_bytes(eb as *const u8)) },
         "negative"
+    );
+
+    // Generator trampoline returning status 2 surfaces {"ok": true, "stream": true, "data": [...]}.
+    unsafe extern "C" fn seq_trampoline(
+        arena: *const Arena,
+        _raw_opener: *const Present,
+        out_reply: *mut i64,
+    ) -> i32 {
+        let items = crate::list_new_from(arena, &[(TAG_INT, 10), (TAG_INT, 20)]);
+        let boxed = arena.put(Present {
+            tag: TAG_LIST,
+            bits: items as i64,
+        });
+        unsafe { *out_reply = boxed as i64 };
+        2
+    }
+    let gen_route = "@acme/math:seq";
+    unsafe {
+        __faber_clif_v1_sermo_register_static_route(
+            arena,
+            gen_route.as_ptr(),
+            i64::try_from(gen_route.len()).unwrap(),
+            Some(seq_trampoline),
+        );
+    }
+    let h_gen = open_route(arena, "runtime:invoke_static_route");
+    let gen_list = crate::list_new_from(
+        arena,
+        &[(
+            TAG_TEXT,
+            crate::text_new(arena, gen_route.as_bytes()) as i64,
+        )],
+    );
+    let gen_arg = Present {
+        tag: TAG_LIST,
+        bits: gen_list as i64,
+    };
+    unsafe { __faber_clif_v1_sermo_set_opener_valor(arena, h_gen, &raw const gen_arg) };
+    let gen_res = __faber_clif_v1_sermo_materialize_valor(arena, h_gen, std::ptr::null_mut());
+    let gen_map = unsafe { (*gen_res).bits as *const Map };
+    assert_eq!(read_map_entry(gen_map, "ok"), Some((TAG_BOOL, 1)));
+    assert_eq!(read_map_entry(gen_map, "stream"), Some((TAG_BOOL, 1)));
+    assert_eq!(
+        read_map_entry(gen_map, "data").map(|(t, _)| t),
+        Some(TAG_LIST)
     );
 
     reset_conversations();
@@ -348,6 +394,51 @@ fn sermo_send_finish_receive_views_stream_over_default_channel_peer() {
         unsafe { crate::text_str(crate::text_bytes(msg_ptr)) },
         "stream_failed"
     );
+
+    // Finishing the receive view BEFORE the first receive/send cancels immediately without
+    // blocking on any remote reply, and notifies the server with `inbound_open` + `inbound_cancel`.
+    let early_conv = open_route(arena, "@acme/stream:never_replies");
+    unsafe { __faber_clif_v1_sermo_set_opener_valor(arena, early_conv, &raw const opener) };
+    assert_eq!(__faber_clif_v1_sermo_finish(arena, -early_conv), 2);
+    assert_eq!(__faber_clif_v1_sermo_failed(arena, early_conv), 1);
+    assert!(__faber_clif_v1_sermo_receive(arena, -early_conv).is_null());
+    let mut saw_open = false;
+    let mut saw_cancel = false;
+    let mut early_in_id = 0i64;
+    while !(saw_open && saw_cancel) {
+        let Reply::List(evs) =
+            faber_leaf::serve("faber:channel/next_events", &[Arg::Int(1000), Arg::Int(32)])
+                .unwrap()
+                .unwrap()
+        else {
+            panic!("expected events");
+        };
+        for ev in evs {
+            let Reply::Map(rows) = ev else { continue };
+            let get = |k: &str| rows.iter().find(|(rk, _)| rk == k).map(|(_, v)| v);
+            match get("kind") {
+                Some(Reply::Str(k)) if k == "inbound_open" => {
+                    if let Some(Reply::Str(r)) = get("route")
+                        && r == "@acme/stream:never_replies"
+                    {
+                        saw_open = true;
+                        if let Some(Reply::Int(id)) = get("in_id") {
+                            early_in_id = *id;
+                        }
+                    }
+                }
+                Some(Reply::Str(k)) if k == "inbound_cancel" => {
+                    if let Some(Reply::Int(id)) = get("in_id")
+                        && *id == early_in_id
+                    {
+                        saw_cancel = true;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    assert!(saw_open && saw_cancel);
 
     reset_conversations();
     faber_leaf::reset_execution_state();

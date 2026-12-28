@@ -21,7 +21,8 @@ use crate::{Arena, List, Map, Present, TAG_BOOL, TAG_LIST, TAG_OPT, TAG_TEXT};
 ///   unit/`none`) when returning `0`, or `*const u8` text handle when returning
 ///   nonzero
 ///
-/// Returns `0` on success and nonzero on conversion or handler error.
+/// Returns `0` on single-reply success, `2` on generator-stream success (with
+/// `out_reply` carrying a boxed `TAG_LIST` of yielded items), and `1` on error.
 pub type StaticRouteTrampoline =
     unsafe extern "C" fn(*const Arena, *const Present, *mut i64) -> i32;
 
@@ -164,12 +165,13 @@ pub(crate) fn invoke_static_route_map(
     let mut out_reply: i64 = 0;
     // SAFETY: trampoline was registered by the compiler for this run's ABI.
     let status = unsafe { trampoline(arena, raw_payload, &raw mut out_reply) };
-    if status == 0 {
+    if status == 0 || status == 2 {
         set_map_entry(arena, map, "ok", TAG_BOOL, 1);
+        set_map_entry(arena, map, "stream", TAG_BOOL, i64::from(status == 2));
         let (mut tag, mut bits) = if out_reply == 0 {
             (TAG_OPT, 0)
         } else {
-            // SAFETY: status 0 with non-zero `out_reply` yields a live `Present`.
+            // SAFETY: status 0/2 with non-zero `out_reply` yields a live `Present`.
             let present = unsafe { &*(out_reply as *const Present) };
             (present.tag, present.bits)
         };
@@ -182,6 +184,7 @@ pub(crate) fn invoke_static_route_map(
         set_map_entry(arena, map, "data", tag, bits);
     } else {
         set_map_entry(arena, map, "ok", TAG_BOOL, 0);
+        set_map_entry(arena, map, "stream", TAG_BOOL, 0);
         let err_ptr = if out_reply == 0 {
             crate::text_new(arena, b"handler_error")
         } else {

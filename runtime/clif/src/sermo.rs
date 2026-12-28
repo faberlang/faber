@@ -1695,11 +1695,14 @@ pub unsafe extern "C" fn __faber_clif_v1_sermo_set_opener_valor(
             super::sermo_static::unpack_invoke_args(arena, boxed)
         } else {
             let route = open.conversation.route().to_owned();
-            let is_db = leaf::db::is_route(&leaf::normalize_route(&route));
-            let is_external = !leaf::is_route(&route) && route.starts_with('@');
+            let normalized = leaf::normalize_route(&route);
+            let is_db = leaf::db::is_route(&normalized);
+            let is_transport = (!leaf::is_route(&route) && route.starts_with('@'))
+                || leaf::channel::is_route(&normalized)
+                || leaf::mesh::is_route(&normalized);
             let (arguments, echo_list) = match unsafe { boxed.as_ref() } {
                 Some(present) if is_db => (db_opener_arguments(present), false),
-                Some(present) if is_external => match external_opener_arguments(present) {
+                Some(present) if is_transport => match external_opener_arguments(present) {
                     Ok(args) => (args, false),
                     Err(_) => {
                         reopen_arguments(open, Vec::new(), false);
@@ -2969,6 +2972,11 @@ pub extern "C" fn __faber_clif_v1_sermo_id(arena: *const super::Arena, handle: i
 /// cancel the inbound producer and discard unread frames. The terminal is shared by aliases.
 #[unsafe(no_mangle)]
 pub extern "C" fn __faber_clif_v1_sermo_finish(_arena: *const super::Arena, handle: i64) -> i32 {
+    if handle < 0
+        && let Some(terminal) = sermo_wire::wire_cancel_inbound(handle)
+    {
+        return terminal;
+    }
     let mut table = CONVERSATIONS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);

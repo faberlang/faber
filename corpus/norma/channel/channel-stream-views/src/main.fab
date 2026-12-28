@@ -17,6 +17,8 @@ answer '@acme/stream:cancel' (string seed) external → string
 
 answer '@acme/stream:fail' (string seed) external → string
 
+answer '@acme/stream:never_replies' (string seed) external → string
+
 fn drain_echo_server() → bool {
     mut signed in_id ← 0
     mut list<string> collected ← empty
@@ -134,6 +136,30 @@ fn probe_remote_stream_error() → bool {
     return item ⊨ none and err_st ≡ status.error
 }
 
+fn probe_finish_receive_before_first_get() → bool {
+    let channel s ← open '@acme/stream:never_replies' ("go")
+    let receive<string> t ← s.receive<string>()
+    let status st ← t.finish()
+    let frame<string> ∪ none after ← t.get()
+    mut signed in_id ← 0
+    mut bool saw_cancel ← false
+
+    for exclusive 100 while ¬ saw_cancel {
+        let list<ch.Event> evs ← ch.next_events(50, 64)
+
+        for from evs let ev {
+            if ev.kind ≡ "inbound_open" and ev.route ≡ "@acme/stream:never_replies" {
+                in_id ← ev.in_id
+            }
+            elif ev.kind ≡ "inbound_cancel" and ev.in_id ≡ in_id and in_id ≻ 0 {
+                saw_cancel ← true
+            }
+        }
+    }
+
+    return st ≡ status.cancel and after ⊨ none and saw_cancel
+}
+
 main {
     let string dir ← fs.create_temp_dir("", "fch-views-")
     let string sock ← fs.join([dir, "stream.sock"])
@@ -144,6 +170,7 @@ main {
     assert probe_bidirectional_stream()
     assert probe_get_and_cancel()
     assert probe_remote_stream_error()
+    assert probe_finish_receive_before_first_get()
 
     ch.set_default_peer("")
     assert ch.disconnect("stream_srv")

@@ -268,9 +268,10 @@ pub(super) fn compile_static_route_trampolines(
         else {
             continue;
         };
-        if handler.is_generator || handler.params.len() > 1 {
+        if handler.params.len() > 1 {
             continue;
         }
+        let is_generator = handler.is_generator;
         let types = state.input.types;
         let Ok(ret_rep) = rep_of(types, handler.return_ty) else {
             continue;
@@ -278,7 +279,9 @@ pub(super) fn compile_static_route_trampolines(
         if wide_limbs::is_wide_rep(ret_rep) || ret_rep == Rep::ByteRef {
             continue;
         }
-        let ret_tag = if matches!(ret_rep, Rep::Unit | Rep::Opt) {
+        let ret_tag = if is_generator {
+            Some(abi::TAG_LIST)
+        } else if matches!(ret_rep, Rep::Unit | Rep::Opt) {
             None
         } else {
             let Ok(tag) = FunctionLower::cell_tag(types, ret_rep, handler.return_ty) else {
@@ -374,6 +377,7 @@ pub(super) fn compile_static_route_trampolines(
             state,
             compiled.len(),
             handler_func_id,
+            is_generator,
             &param_bridge,
             ret_rep,
             ret_tag,
@@ -389,6 +393,7 @@ fn define_trampoline(
     state: &mut ModuleState<'_>,
     index: usize,
     handler_func_id: FuncId,
+    is_generator: bool,
     param_bridge: &ParamBridge,
     ret_rep: Rep,
     ret_tag: Option<i64>,
@@ -398,7 +403,7 @@ fn define_trampoline(
     sig.params.push(AbiParam::new(state.pointer)); // arena
     sig.params.push(AbiParam::new(state.pointer)); // raw_opener (*const Present)
     sig.params.push(AbiParam::new(state.pointer)); // out_reply (*mut i64)
-    sig.returns.push(AbiParam::new(types::I32)); // 0 = ok, 1 = err
+    sig.returns.push(AbiParam::new(types::I32)); // 0 = ok, 1 = err, 2 = stream ok
 
     let symbol = format!("faber_clif_static_route_{index}");
     let trampoline_id = state
@@ -420,6 +425,16 @@ fn define_trampoline(
         let out_reply = builder.block_params(entry)[2];
 
         let mut call_args = vec![arena];
+        let collector = if is_generator {
+            let list_new = state.runtime_id(&abi::LIST_NEW)?;
+            let list_ref = state.module.declare_func_in_func(list_new, builder.func);
+            let list_call = builder.ins().call(list_ref, &[arena]);
+            let list_handle = builder.inst_results(list_call)[0];
+            call_args.push(list_handle);
+            Some(list_handle)
+        } else {
+            None
+        };
         match *param_bridge {
             ParamBridge::None => {}
             ParamBridge::PassThrough => call_args.push(raw_opener),
@@ -489,10 +504,18 @@ fn define_trampoline(
         let results: Vec<Value> = builder.inst_results(call).to_vec();
 
         let ok_val = match error_bridge {
-            ErrorBridge::Infallible => results.first().copied(),
+            ErrorBridge::Infallible => {
+                if is_generator {
+                    collector
+                } else {
+                    results.first().copied()
+                }
+            }
             ErrorBridge::Text | ErrorBridge::Record | ErrorBridge::Unit => {
                 let status = results[0];
-                let (ok_val, err_bits) = if ret_rep == Rep::Unit {
+                let (ok_val, err_bits) = if is_generator {
+                    (collector, results[1])
+                } else if ret_rep == Rep::Unit {
                     (None, results[1])
                 } else {
                     (Some(results[1]), results[2])
@@ -533,24 +556,35 @@ fn define_trampoline(
             }
         };
 
-        let boxed = match (ret_rep, ok_val, ret_tag) {
-            (Rep::Unit, _, _) | (_, None, _) => builder.ins().iconst(types::I64, 0),
-            (Rep::Opt, Some(val), _) => val,
-            (_, Some(val), Some(tag_val)) => {
-                let bits = value_as_i64_bits(&mut builder, val, ret_rep);
-                let tag = builder.ins().iconst(types::I32, tag_val);
-                let dyn_box = state.runtime_id(&abi::DYN_BOX)?;
-                let box_ref = state.module.declare_func_in_func(dyn_box, builder.func);
-                let box_call = builder.ins().call(box_ref, &[arena, tag, bits]);
-                builder.inst_results(box_call)[0]
+        let boxed = if is_generator {
+            let list_handle = ok_val.unwrap_or_else(|| builder.ins().iconst(types::I64, 0));
+            let tag = builder.ins().iconst(types::I32, abi::TAG_LIST);
+            let dyn_box = state.runtime_id(&abi::DYN_BOX)?;
+            let box_ref = state.module.declare_func_in_func(dyn_box, builder.func);
+            let box_call = builder.ins().call(box_ref, &[arena, tag, list_handle]);
+            builder.inst_results(box_call)[0]
+        } else {
+            match (ret_rep, ok_val, ret_tag) {
+                (Rep::Unit, _, _) | (_, None, _) => builder.ins().iconst(types::I64, 0),
+                (Rep::Opt, Some(val), _) => val,
+                (_, Some(val), Some(tag_val)) => {
+                    let bits = value_as_i64_bits(&mut builder, val, ret_rep);
+                    let tag = builder.ins().iconst(types::I32, tag_val);
+                    let dyn_box = state.runtime_id(&abi::DYN_BOX)?;
+                    let box_ref = state.module.declare_func_in_func(dyn_box, builder.func);
+                    let box_call = builder.ins().call(box_ref, &[arena, tag, bits]);
+                    builder.inst_results(box_call)[0]
+                }
+                (_, Some(_), None) => builder.ins().iconst(types::I64, 0),
             }
-            (_, Some(_), None) => builder.ins().iconst(types::I64, 0),
         };
         builder
             .ins()
             .store(MemFlagsData::new(), boxed, out_reply, 0);
-        let zero = builder.ins().iconst(types::I32, 0);
-        builder.ins().return_(&[zero]);
+        let ok_status = builder
+            .ins()
+            .iconst(types::I32, if is_generator { 2 } else { 0 });
+        builder.ins().return_(&[ok_status]);
 
         builder.seal_all_blocks();
         builder.finalize(state.module.isa().frontend_config());

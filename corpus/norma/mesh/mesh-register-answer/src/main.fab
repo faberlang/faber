@@ -38,6 +38,14 @@ answer '@acme/svc:checked_double' (signed n) → signed ⇥ string {
     return n * 2
 }
 
+answer '@acme/svc:seq' (signed n) generator → signed ⇥ string {
+    if n ≺ 0 then throw "negative"
+
+    for exclusive n let i {
+        yield i * 10
+    }
+}
+
 fn has_route(mesh.Node node, string target) → bool {
     let list<mesh.RouteEntry> rows ← node.routes() ⊥ empty
 
@@ -142,8 +150,21 @@ fn check_mesh_answer_dispatch(mesh.Node n0, mesh.Node n1, mesh.Node n2) → bool
         return false
     }
 
+    let mesh.Event ev7 ← roundtrip_serving(n0, n2, 7, "@acme/svc:seq", 3 ↦ value)
+    let list<signed> seq_out ↤ ev7.data ⊥ empty
+
+    if ¬ ev7.ok or seq_out.length() ≢ 3 or seq_out[0] ≢ 0 or seq_out[1] ≢ 10 or seq_out[2] ≢ 20 {
+        return false
+    }
+
+    let mesh.Event ev8 ← roundtrip_serving(n0, n2, 8, "@acme/svc:seq", -1 ↦ value)
+
+    if ev8.ok or ev8.error ≢ "negative" {
+        return false
+    }
+
     let mesh.NodeStats st1 ← n1.stats() ⊥ mesh.NodeStats {}
-    return st1.transit_forwarded ≽ 12 and st1.local_served ≡ 0
+    return st1.transit_forwarded ≽ 16 and st1.local_served ≡ 0
 }
 
 fn wait_channel_event(ch.Listener listener, signed sid) → ch.Event {
@@ -159,6 +180,28 @@ fn wait_channel_event(ch.Listener listener, signed sid) → ch.Event {
     }
 
     return ch.Event {}
+}
+
+fn collect_channel_stream_ints(ch.Listener listener, signed sid) → list<signed> {
+    let bool ? ← listener.serve_once(200, 64)
+    mut list<signed> streamed ← empty
+    mut bool stream_done ← false
+
+    for exclusive 50 while ¬ stream_done {
+        let list<ch.Event> evs ← ch.next_events(25, 64)
+
+        for from evs let ev {
+            if ev.kind ≡ "item" and ev.stream_id ≡ sid {
+                let signed v ↤ ev.data ⊥ -1
+                streamed.append(v)
+            }
+            elif ev.kind ≡ "done" and ev.stream_id ≡ sid {
+                stream_done ← true
+            }
+        }
+    }
+
+    return streamed
 }
 
 fn check_channel_listener_register(string dir) → bool {
@@ -184,6 +227,7 @@ fn check_channel_listener_register(string dir) → bool {
 
     let void ? ← listener.register("@acme/svc:double") ⊥ pass
     let void ? ← listener.register("@acme/svc:checked_double") ⊥ pass
+    let void ? ← listener.register("@acme/svc:seq") ⊥ pass
     let bool connected ← ch.connect("rpc", sock) ⊥ false
 
     if ¬ connected then return false
@@ -192,14 +236,17 @@ fn check_channel_listener_register(string dir) → bool {
     let ch.Event r1 ← wait_channel_event(listener, sid1)
     let signed v1 ↤ r1.data ⊥ -1
     ch.close_stream(sid1)
-
     let signed sid2 ← ch.open_stream("rpc", "@acme/svc:checked_double", -7 ↦ value) ⊥ 0
     let ch.Event r2 ← wait_channel_event(listener, sid2)
     ch.close_stream(sid2)
-
+    let signed sid3 ← ch.open_stream("rpc", "@acme/svc:seq", 3 ↦ value) ⊥ 0
+    let list<signed> streamed ← collect_channel_stream_ints(listener, sid3)
+    ch.close_stream(sid3)
     let bool ? ← ch.disconnect("rpc")
     let bool ? ← listener.stop()
-    return r1.kind ≡ "item" and v1 ≡ 42 and r2.kind ≡ "error" and r2.error ≡ "negative"
+    let bool ok_rpc ← r1.kind ≡ "item" and v1 ≡ 42 and r2.kind ≡ "error" and r2.error ≡ "negative"
+    let bool ok_stream ← streamed.length() ≡ 3 and streamed[0] ≡ 0 and streamed[1] ≡ 10 and streamed[2] ≡ 20
+    return ok_rpc and ok_stream
 }
 
 main {
@@ -218,10 +265,12 @@ main {
     n2.register("@acme/svc:sum_pair")
     n2.register("@acme/svc:make_pair")
     n2.register("  @acme/svc:checked_double  ")
+    n2.register("@acme/svc:seq")
     assert wait_route_state(n0, "@acme/svc:double", true)
     assert wait_route_state(n0, "@acme/svc:sum_pair", true)
     assert wait_route_state(n0, "@acme/svc:make_pair", true)
     assert wait_route_state(n0, "@acme/svc:checked_double", true)
+    assert wait_route_state(n0, "@acme/svc:seq", true)
     assert check_mesh_answer_dispatch(n0, n1, n2)
 
     assert n2.unregister("@acme/svc:double")

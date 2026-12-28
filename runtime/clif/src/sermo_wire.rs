@@ -142,6 +142,66 @@ pub(super) fn wire_finish_send(handle: i64) {
     }
 }
 
+/// Cancel the inbound receive view of a wire-backed conversation (whether its
+/// [`ChannelStream`] is already attached or still unopened) without ever calling
+/// `Conversation::reply` or blocking on a remote response.
+///
+/// Returns `None` when `handle` is not a wire-stream candidate so in-process
+/// conversations retain their normal inbound-finish behavior.
+pub(super) fn wire_cancel_inbound(handle: i64) -> Option<i32> {
+    enum CancelAction {
+        AlreadyTerminal(i32),
+        CloseExisting(Arc<ChannelStream>),
+        OpenAndCancel(String, Vec<leaf::Arg>),
+    }
+    let action = {
+        let mut table = CONVERSATIONS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let open = slot(&mut table, handle)?;
+        if let Some(terminal) = open.inbound_terminal {
+            CancelAction::AlreadyTerminal(terminal)
+        } else if let Some(stream) = open.wire_stream.take() {
+            open.inbound_terminal = Some(2);
+            open.received = true;
+            open.generator_result = None;
+            open.handler_reply = None;
+            CancelAction::CloseExisting(stream)
+        } else if is_wire_stream_route(open.conversation.route())
+            && !open.closed
+            && !open.generator
+            && open.handler_reply.is_none()
+            && open.handler_error.is_none()
+            && open.conversation.served.is_none()
+            && !open.received
+            && has_default_peer()
+        {
+            let route = open.conversation.route().to_owned();
+            let opener = open.conversation.opener_arguments().to_vec();
+            open.inbound_terminal = Some(2);
+            open.received = true;
+            open.generator_result = None;
+            open.handler_reply = None;
+            CancelAction::OpenAndCancel(route, opener)
+        } else {
+            return None;
+        }
+    };
+    match action {
+        CancelAction::AlreadyTerminal(terminal) => Some(terminal),
+        CancelAction::CloseExisting(stream) => {
+            stream.close();
+            Some(2)
+        }
+        CancelAction::OpenAndCancel(route, opener) => {
+            if let Some(Ok(stream)) = open_external_stream(&route, &opener) {
+                stream.close();
+            }
+            Some(2)
+        }
+    }
+}
+
 /// Receive the next inbound wire frame without holding `CONVERSATIONS` across blocking I/O.
 ///
 /// Returns `None` if `handle` is not a wire-backed stream.

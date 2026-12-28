@@ -2,10 +2,10 @@ use std::cell::RefCell;
 
 use radix_lexer::{Interner, Span};
 use radix_mir::{
-    MirBinOp, MirBlock, MirBlockId, MirConstant, MirFunction, MirFunctionId, MirLocal, MirLocalId,
-    MirOperand, MirParam, MirParamMode, MirPlace, MirPlaceBase, MirProgram, MirStatement,
-    MirStatementKind, MirTemp, MirTempId, MirTerminator, MirTerminatorKind, MirType, MirValue,
-    MirValueId, MirValueKind,
+    MirBinOp, MirBlock, MirBlockId, MirConstant, MirFunction, MirFunctionId, MirIntrinsic,
+    MirLocal, MirLocalId, MirOperand, MirParam, MirParamMode, MirPlace, MirPlaceBase, MirProgram,
+    MirRuntimeCall, MirStatement, MirStatementKind, MirTemp, MirTempId, MirTerminator,
+    MirTerminatorKind, MirType, MirValue, MirValueId, MirValueKind,
 };
 use radix_types::{Primitive, TypeTable};
 
@@ -14,6 +14,7 @@ use crate::lower::{ProgramInput, StructMeta, lower_program_jit};
 
 thread_local! {
     static REGISTERED: RefCell<Vec<(String, usize)>> = const { RefCell::new(Vec::new()) };
+    static COLLECTED: RefCell<Vec<i64>> = const { RefCell::new(Vec::new()) };
 }
 
 unsafe extern "C" fn stub_set_display_tokens(
@@ -128,6 +129,24 @@ unsafe extern "C" fn stub_parse_status(_arena: *const std::ffi::c_void) -> i32 {
 
 unsafe extern "C" fn stub_text_parse_bool(_arena: *const std::ffi::c_void, _s: *const u8) -> i8 {
     -1
+}
+
+unsafe extern "C" fn stub_list_new(_arena: *const std::ffi::c_void) -> *const std::ffi::c_void {
+    COLLECTED.with(|cell| cell.borrow_mut().clear());
+    0x1000usize as *const std::ffi::c_void
+}
+
+unsafe extern "C" fn stub_list_push(
+    _arena: *const std::ffi::c_void,
+    _list: *const std::ffi::c_void,
+    _tag: i32,
+    bits: i64,
+) {
+    COLLECTED.with(|cell| cell.borrow_mut().push(bits));
+}
+
+unsafe extern "C" fn stub_producer_yield(_arena: *const std::ffi::c_void, _bits: i64) -> i64 {
+    0
 }
 
 fn empty_entry_function(id: MirFunctionId, void_ty: MirType) -> MirFunction {
@@ -342,4 +361,148 @@ fn answer_handler_emits_and_registers_c_abi_trampoline_on_incipit() {
     };
     assert_eq!(rc, 0);
     assert_eq!(out_reply, 42);
+}
+
+#[test]
+fn generator_answer_emits_streaming_trampoline_returning_status_two() {
+    let types = TypeTable::new();
+    let interner = Interner::new();
+    let span = Span::default();
+    let void_ty = MirType::semantic(types.primitive(Primitive::Void));
+    let signed_ty = MirType::semantic(types.primitive(Primitive::Signed));
+
+    let param_local = MirLocalId(0);
+    let yield_temp = MirTempId(0);
+    let gen_fn = MirFunction {
+        id: MirFunctionId(1),
+        source: None,
+        name: None,
+        params: vec![MirParam {
+            local: param_local,
+            name: None,
+            ty: signed_ty,
+            mode: MirParamMode::Owned,
+            span,
+        }],
+        locals: vec![MirLocal {
+            id: param_local,
+            name: None,
+            ty: signed_ty,
+            mutable: false,
+            span,
+        }],
+        temps: vec![MirTemp {
+            id: yield_temp,
+            ty: signed_ty,
+            span,
+        }],
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![MirStatement {
+                kind: MirStatementKind::RuntimeCall {
+                    destination: Some(MirPlace {
+                        base: MirPlaceBase::Temp(yield_temp),
+                        projections: Vec::new(),
+                    }),
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::Suspend,
+                        args: vec![MirOperand::Place(MirPlace {
+                            base: MirPlaceBase::Local(param_local),
+                            projections: Vec::new(),
+                        })],
+                        return_ty: signed_ty,
+                    },
+                },
+                span,
+            }],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(None),
+                span,
+            },
+            span,
+        }],
+        return_ty: signed_ty,
+        error_ty: None,
+        is_async: false,
+        is_generator: true,
+        is_arena: false,
+        shader_stage: None,
+        span,
+    };
+
+    let program = MirProgram {
+        functions: vec![empty_entry_function(MirFunctionId(0), void_ty), gen_fn],
+    };
+    let mut structs = StructMeta::default();
+    structs
+        .handler_targets
+        .insert("@acme/stream:gen".to_owned(), MirFunctionId(1));
+
+    let input = ProgramInput {
+        structs: &structs,
+        program: &program,
+        types: &types,
+        interner: &interner,
+        entry: Some(MirFunctionId(0)),
+        tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+        cli_help: None,
+        device: None,
+    };
+    let runtime: &[(&str, *const u8)] = &[
+        (
+            abi::SET_DISPLAY_TOKENS.name,
+            stub_set_display_tokens as *const u8,
+        ),
+        (abi::CALL_ENTER.name, stub_call_enter as *const u8),
+        (abi::CALL_LEAVE.name, stub_call_leave as *const u8),
+        (
+            abi::SERMO_REGISTER_STATIC_ROUTE.name,
+            stub_register_static_route as *const u8,
+        ),
+        (abi::DYN_BOX.name, stub_dyn_box as *const u8),
+        (abi::LIST_NEW.name, stub_list_new as *const u8),
+        (abi::LIST_PUSH.name, stub_list_push as *const u8),
+        (abi::PRODUCER_YIELD.name, stub_producer_yield as *const u8),
+        (abi::TRAP.name, stub_trap as *const u8),
+        (abi::TRAP_CONVERSION.name, stub_trap as *const u8),
+        (
+            abi::TRAP_CONVERSION_STATUS.name,
+            stub_trap_conversion_status as *const u8,
+        ),
+        (abi::UNION_HAS_TAG.name, stub_union_has_tag as *const u8),
+        (abi::OPT_BITS.name, stub_opt_bits as *const u8),
+        (abi::OPT_BITS_OR.name, stub_opt_bits_or as *const u8),
+        (abi::CONVERT_MESSAGE.name, stub_convert_message as *const u8),
+        (
+            abi::CONVERSION_FAULT_TEXT.name,
+            stub_text_from_str as *const u8,
+        ),
+        (abi::TRAP_STORE.name, stub_trap_store as *const u8),
+        (abi::PARSE_INT.name, stub_parse_int as *const u8),
+        (abi::PARSE_STATUS.name, stub_parse_status as *const u8),
+        (abi::TEXT_PARSE_BOOL.name, stub_text_parse_bool as *const u8),
+    ];
+
+    REGISTERED.with(|cell| cell.borrow_mut().clear());
+    let jit = lower_program_jit(&input, runtime).expect("module with generator answer route");
+    assert_eq!(unsafe { jit.incipit()(std::ptr::null()) }, 0);
+
+    let entries = REGISTERED.with(|cell| cell.borrow().clone());
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].0, "@acme/stream:gen");
+
+    type Trampoline =
+        unsafe extern "C" fn(*const std::ffi::c_void, *const std::ffi::c_void, *mut i64) -> i32;
+    let trampoline: Trampoline = unsafe { std::mem::transmute(entries[0].1) };
+    let mut out_reply = 0i64;
+    let rc = unsafe {
+        trampoline(
+            std::ptr::null(),
+            77usize as *const std::ffi::c_void,
+            &raw mut out_reply,
+        )
+    };
+    assert_eq!(rc, 2);
+    assert_eq!(out_reply, 0x1000);
+    assert_eq!(COLLECTED.with(|cell| cell.borrow().clone()), vec![77]);
 }
