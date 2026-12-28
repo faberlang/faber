@@ -14,14 +14,33 @@
 //! Downstream restricted AOT lowering (`#1891`) can bind directly to this surface
 //! while reusing the exact same [`Conversation`], `Slot`, reply, drain, stream,
 //! close, cancellation, and fault logic as the full host path.
+//!
+//! Channel-enabled restricted consumers that bind `CHANNEL_SERVICE` with
+//! `with_wire_stream(true)` may explicitly opt in to live wire streaming by passing
+//! `Some(channel_wire_hooks())` to [`send_with_wire`], [`receive_with_wire`], and
+//! [`finish_with_wire`]. Non-channel consumers calling [`send`], [`receive`], and
+//! [`finish`] pass `None` and retain zero relocations to `channel_wire_hooks` or
+//! `faber_leaf::channel`.
+//!
+//! # Remaining non-executable symbols in console-only restricted binaries
+//!
+//! Dead-stripped console-only binaries still contain two tiny non-executable sets:
+//! - `drop_glue` / `Box::drop` for `Option<Box<faber_leaf::db::fault::DbFault>>`,
+//!   pulled solely by the error field type inside `faber_leaf::error::LeafError`
+//!   (no `db::serve`, `rusqlite`, or `sqlite3_*` code is linked).
+//! - Generic empty-slice `ServiceBinding::serve_external_fallback` and
+//!   `ServiceRegistry::serve_external_fallback` loop methods (zero references to
+//!   `CHANNEL_FALLBACK`, `MESH_FALLBACK`, `faber_leaf::channel`, or `faber_leaf::mesh`).
 
+pub use super::sermo_wire::{WireStreamHooks, channel_wire_hooks};
 use super::{
-    __faber_clif_v1_sermo_close, __faber_clif_v1_sermo_close_error,
-    __faber_clif_v1_sermo_close_failed, __faber_clif_v1_sermo_failed,
-    __faber_clif_v1_sermo_fault_kind, __faber_clif_v1_sermo_fault_message,
-    __faber_clif_v1_sermo_fault_path, __faber_clif_v1_sermo_fault_record,
-    __faber_clif_v1_sermo_flush, __faber_clif_v1_sermo_id, __faber_clif_v1_sermo_integer_status,
-    __faber_clif_v1_sermo_open_handler, __faber_clif_v1_sermo_release, __faber_clif_v1_sermo_route,
+    __faber_clif_v1_conversation_set_handler_producer, __faber_clif_v1_sermo_close,
+    __faber_clif_v1_sermo_close_error, __faber_clif_v1_sermo_close_failed,
+    __faber_clif_v1_sermo_failed, __faber_clif_v1_sermo_fault_kind,
+    __faber_clif_v1_sermo_fault_message, __faber_clif_v1_sermo_fault_path,
+    __faber_clif_v1_sermo_fault_record, __faber_clif_v1_sermo_flush, __faber_clif_v1_sermo_id,
+    __faber_clif_v1_sermo_integer_status, __faber_clif_v1_sermo_open_handler,
+    __faber_clif_v1_sermo_release, __faber_clif_v1_sermo_route,
     __faber_clif_v1_sermo_set_handler_error, __faber_clif_v1_sermo_set_handler_reply,
     __faber_clif_v1_sermo_set_opener_i64, __faber_clif_v1_sermo_set_opener_nil,
     __faber_clif_v1_sermo_text, active_or_empty_binding, drain_with, finish_with,
@@ -57,6 +76,9 @@ pub unsafe fn open(arena: *const Arena, route: *const u8, route_len: i64) -> i64
 }
 
 /// Convenience wrapper for opening a Rust `&str` route under the active binding.
+///
+/// Checks only `binding.recognizes_route` (no static-handler lookup; use [`open_handler`]
+/// for locally registered `answer` handlers).
 #[must_use]
 pub fn open_route(arena: *const Arena, route: &str) -> i64 {
     let Ok(route_len) = i64::try_from(route.len()) else {
@@ -193,9 +215,48 @@ pub fn drain(arena: *const Arena, handle: i64) {
     drain_with(arena, handle, active_binding());
 }
 
+/// Attach a parked generator trampoline environment to conversation `handle`.
+///
+/// # Safety
+///
+/// `env` must address `size` initialized bytes in 16-byte words; `body` must be a
+/// producer trampoline valid for the lifetime of the run.
+pub unsafe fn set_handler_producer(
+    arena: *const Arena,
+    handle: i64,
+    body: Option<unsafe extern "C" fn(*mut std::ffi::c_void) -> i64>,
+    env: *const u128,
+    size: i64,
+    error_offset: i64,
+    reply_tag: i32,
+) -> i64 {
+    unsafe {
+        __faber_clif_v1_conversation_set_handler_producer(
+            arena,
+            handle,
+            body,
+            env,
+            size,
+            error_offset,
+            reply_tag,
+        )
+    }
+}
+
 /// Enqueue one outbound frame without pulling in `faber_leaf::channel`.
 pub fn send(arena: *const Arena, handle: i64, tag: i32, bits: i64) -> i8 {
     send_with(arena, handle, tag, bits, active_binding(), None)
+}
+
+/// Enqueue one outbound frame with optional caller-supplied wire-stream hooks.
+pub fn send_with_wire(
+    arena: *const Arena,
+    handle: i64,
+    tag: i32,
+    bits: i64,
+    hooks: Option<WireStreamHooks>,
+) -> i8 {
+    send_with(arena, handle, tag, bits, active_binding(), hooks)
 }
 
 /// Flush pending outbound frames on conversation `handle`.
@@ -209,9 +270,23 @@ pub fn receive(arena: *const Arena, handle: i64) -> *mut Present {
     receive_with(arena, handle, active_binding(), None)
 }
 
+/// Receive the next inbound frame with optional caller-supplied wire-stream hooks.
+pub fn receive_with_wire(
+    arena: *const Arena,
+    handle: i64,
+    hooks: Option<WireStreamHooks>,
+) -> *mut Present {
+    receive_with(arena, handle, active_binding(), hooks)
+}
+
 /// Finish a directional view without pulling in `faber_leaf::channel`.
 pub fn finish(arena: *const Arena, handle: i64) -> i32 {
     finish_with(arena, handle, active_binding(), None)
+}
+
+/// Finish a directional view with optional caller-supplied wire-stream hooks.
+pub fn finish_with_wire(arena: *const Arena, handle: i64, hooks: Option<WireStreamHooks>) -> i32 {
+    finish_with(arena, handle, active_binding(), hooks)
 }
 
 /// Close conversation `handle` explicitly.

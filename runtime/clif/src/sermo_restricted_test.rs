@@ -12,10 +12,8 @@ use faber_leaf::{Arg, LeafError, LeafErrorKind, Reply};
 
 use super::restricted;
 use super::sermo_wire::{WireStreamEvent, WireStreamHandle, WireStreamHooks};
-use super::{
-    CONVERSATIONS, Conversation, Opener, drain_with, finish_with, receive_with, send_with, slot,
-};
-use crate::services::{ServiceBinding, with_binding};
+use super::{CONVERSATIONS, Conversation, Opener, Slot, drain_with, slot};
+use crate::services::{ServiceBinding, full_binding, with_binding};
 use crate::{Arena, Present, TAG_INT, TAG_TEXT};
 
 const CONSOLE_ONLY: &[ServiceDescriptor] = &[STDIO_SERVICE];
@@ -30,6 +28,7 @@ static MESH_FB_ACTIVE: AtomicBool = AtomicBool::new(false);
 static LEAF_SHOULD_FAIL: AtomicBool = AtomicBool::new(false);
 static FAKE_STREAM_CLOSES: AtomicUsize = AtomicUsize::new(0);
 static FAKE_STREAM_FINISHES: AtomicUsize = AtomicUsize::new(0);
+static FAKE_STREAM_SHOULD_ERROR: AtomicBool = AtomicBool::new(false);
 
 fn reset_fallback_counters() {
     PRIMARY_LEAF_CALLS.store(0, Ordering::SeqCst);
@@ -44,6 +43,7 @@ fn reset_fallback_counters() {
 fn reset_stream_counters() {
     FAKE_STREAM_CLOSES.store(0, Ordering::SeqCst);
     FAKE_STREAM_FINISHES.store(0, Ordering::SeqCst);
+    FAKE_STREAM_SHOULD_ERROR.store(false, Ordering::SeqCst);
 }
 
 fn norm_id(route: &str) -> Cow<'_, str> {
@@ -157,6 +157,9 @@ impl WireStreamHandle for FakeWireStream {
     }
 
     fn recv(&self) -> WireStreamEvent {
+        if FAKE_STREAM_SHOULD_ERROR.load(Ordering::SeqCst) {
+            return WireStreamEvent::Error("wire_reset".to_owned());
+        }
         if !self.received.swap(true, Ordering::SeqCst) {
             WireStreamEvent::Item(Reply::Str("frame-1".to_owned()))
         } else {
@@ -431,82 +434,144 @@ fn type_erased_wire_stream_close_cancel_and_restricted_echo_stream() {
         assert_eq!(restricted::close(arena, h), 0);
     });
 
-    // Type-erased wire stream: send, finish_send, receive, EOF, and close on cancel/drop.
+    // Type-erased wire stream via `restricted::*_with_wire`: send, finish_send, receive, EOF.
     let route = "@acme/stream:demo";
-    let h = unsafe {
-        super::open_with(
-            arena,
-            route.as_ptr(),
-            i64::try_from(route.len()).expect("len fits i64"),
-            wire_binding,
-        )
-    };
-    assert!(h > 0);
-    assert_eq!(
-        send_with(arena, h, TAG_INT, 1, wire_binding, Some(FAKE_WIRE_HOOKS)),
-        1
-    );
-    assert_eq!(
-        finish_with(arena, h, wire_binding, Some(FAKE_WIRE_HOOKS)),
-        0
-    );
-    assert_eq!(FAKE_STREAM_FINISHES.load(Ordering::SeqCst), 1);
-    let item = receive_with(arena, -h, wire_binding, Some(FAKE_WIRE_HOOKS));
-    assert!(!item.is_null());
-    assert_eq!(unsafe { (*item).tag }, TAG_TEXT);
-    assert_eq!(
-        unsafe { crate::text_str(crate::text_bytes((*item).bits as *const u8)) },
-        "frame-1"
-    );
-    assert!(receive_with(arena, -h, wire_binding, Some(FAKE_WIRE_HOOKS)).is_null());
-    assert_eq!(restricted::close(arena, h), 1);
+    with_binding(wire_binding, |_| {
+        let h = restricted::open_route(arena, route);
+        assert!(h > 0);
+        assert_eq!(
+            restricted::send_with_wire(arena, h, TAG_INT, 1, Some(FAKE_WIRE_HOOKS)),
+            1
+        );
+        assert_eq!(
+            restricted::finish_with_wire(arena, h, Some(FAKE_WIRE_HOOKS)),
+            0
+        );
+        assert_eq!(FAKE_STREAM_FINISHES.load(Ordering::SeqCst), 1);
+        let item = restricted::receive_with_wire(arena, -h, Some(FAKE_WIRE_HOOKS));
+        assert!(!item.is_null());
+        assert_eq!(unsafe { (*item).tag }, TAG_TEXT);
+        assert_eq!(
+            unsafe { crate::text_str(crate::text_bytes((*item).bits as *const u8)) },
+            "frame-1"
+        );
+        assert!(restricted::receive_with_wire(arena, -h, Some(FAKE_WIRE_HOOKS)).is_null());
+        assert_eq!(restricted::close(arena, h), 1);
 
-    // Inbound cancel before first receive invokes close() via the trait object vtable.
-    let cancel_h = unsafe {
-        super::open_with(
-            arena,
-            route.as_ptr(),
-            i64::try_from(route.len()).expect("len fits i64"),
-            wire_binding,
-        )
-    };
-    assert_eq!(
-        finish_with(arena, -cancel_h, wire_binding, Some(FAKE_WIRE_HOOKS)),
-        2
-    );
-    assert_eq!(FAKE_STREAM_CLOSES.load(Ordering::SeqCst), 1);
+        // Inbound cancel before first receive invokes close() via the trait object vtable.
+        let cancel_h = restricted::open_route(arena, route);
+        assert_eq!(
+            restricted::finish_with_wire(arena, -cancel_h, Some(FAKE_WIRE_HOOKS)),
+            2
+        );
+        assert_eq!(FAKE_STREAM_CLOSES.load(Ordering::SeqCst), 1);
 
-    // Release path also closes an attached wire stream outside the table lock.
-    let rel_h = unsafe {
-        super::open_with(
-            arena,
-            route.as_ptr(),
-            i64::try_from(route.len()).expect("len fits i64"),
-            wire_binding,
-        )
-    };
-    assert_eq!(
-        send_with(
-            arena,
-            rel_h,
-            TAG_INT,
-            2,
-            wire_binding,
-            Some(FAKE_WIRE_HOOKS)
-        ),
-        1
-    );
-    restricted::release(arena, rel_h);
-    assert_eq!(FAKE_STREAM_CLOSES.load(Ordering::SeqCst), 2);
-    drain_with(arena, rel_h, wire_binding);
-    let mut table = CONVERSATIONS
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    assert!(slot(&mut table, rel_h).is_none());
+        // Release path also closes an attached wire stream outside the table lock.
+        let rel_h = restricted::open_route(arena, route);
+        assert_eq!(
+            restricted::send_with_wire(arena, rel_h, TAG_INT, 2, Some(FAKE_WIRE_HOOKS)),
+            1
+        );
+        restricted::release(arena, rel_h);
+        assert_eq!(FAKE_STREAM_CLOSES.load(Ordering::SeqCst), 2);
+        drain_with(arena, rel_h, wire_binding);
+        let mut table = CONVERSATIONS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        assert!(slot(&mut table, rel_h).is_none());
+        drop(table);
+
+        // WireStreamEvent::Error records fault, handler_error, and inbound terminal.
+        FAKE_STREAM_SHOULD_ERROR.store(true, Ordering::SeqCst);
+        let err_h = restricted::open_route(arena, "@acme/stream:err");
+        assert!(restricted::receive_with_wire(arena, -err_h, Some(FAKE_WIRE_HOOKS)).is_null());
+        assert_eq!(restricted::failed(arena, err_h), 1);
+        assert_eq!(
+            unsafe { raw_bytes(restricted::fault_kind, arena, err_h) },
+            "Unavailable"
+        );
+        let msg_ptr = restricted::fault_message(arena, err_h);
+        assert_eq!(
+            unsafe { crate::text_str(crate::text_bytes(msg_ptr)) },
+            "wire_reset"
+        );
+        assert_eq!(restricted::close(arena, err_h), 1);
+    });
+
+    // Dropping a Slot with an attached WireStreamHandle invokes close() cleanly.
+    let drop_closes = Arc::new(AtomicUsize::new(0));
+    struct DropSpy(Arc<AtomicUsize>);
+    impl WireStreamHandle for DropSpy {
+        fn target_route(&self) -> &str {
+            "@acme/stream:drop"
+        }
+        fn send(&self, _arg: &Arg) -> Result<(), LeafError> {
+            Ok(())
+        }
+        fn finish_send(&self) -> Result<(), LeafError> {
+            Ok(())
+        }
+        fn recv(&self) -> WireStreamEvent {
+            WireStreamEvent::Done
+        }
+        fn close(&self) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+    let mut dropped_slot = Slot::new(Conversation::open("@acme/stream:drop"));
+    dropped_slot.wire_stream = Some(Arc::new(DropSpy(Arc::clone(&drop_closes))));
+    drop(dropped_slot);
+    assert_eq!(drop_closes.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn restricted_console_matches_full_binding_behavior_differentially() {
+    let console = ServiceBinding::from_services(CONSOLE_ONLY);
+    let full = full_binding();
+
+    // Canonical and legacy console tty probe match full binding.
+    for route in [
+        "faber:console/loquitur",
+        "faber:stdio/loquitur",
+        "consolum:loquitur",
+    ] {
+        let r = Conversation::open(route).bool_with(console);
+        let f = Conversation::open(route).bool_with(full);
+        assert_eq!(r, f, "differential tty mismatch on {route}");
+    }
+
+    // Core echo builtin matches full binding.
+    let r_echo = Conversation::open("faber:echo")
+        .with_opener(&[Opener::Str("differential".to_owned())])
+        .text_with(console);
+    let f_echo = Conversation::open("faber:echo")
+        .with_opener(&[Opener::Str("differential".to_owned())])
+        .text_with(full);
+    assert_eq!(r_echo, f_echo);
+
+    // Recognized stdio error matches full binding exactly.
+    let r_err = Conversation::open("faber:console/dic")
+        .text_with(console)
+        .expect_err("missing arg must fault");
+    let f_err = Conversation::open("faber:console/dic")
+        .text_with(full)
+        .expect_err("missing arg must fault");
+    assert_eq!(r_err, f_err);
+
+    // Unknown unscoped route produces identical Unavailable fault.
+    let r_unknown = Conversation::open("unknown:route")
+        .materialize_with(console)
+        .expect_err("unknown route must fail closed");
+    let f_unknown = Conversation::open("unknown:route")
+        .materialize_with(full)
+        .expect_err("unknown route must fail closed");
+    assert_eq!(r_unknown, f_unknown);
 }
 
 #[test]
 fn restricted_tcp_loopback_listener_works_without_other_leaves() {
+    use std::io::{Read, Write};
+
     let tcp = ServiceBinding::from_services(TCP_ONLY);
     let arena = crate::test_arena_ptr();
 
@@ -520,8 +585,62 @@ fn restricted_tcp_loopback_listener_works_without_other_leaves() {
 
         let port_h = restricted::open_route(arena, "faber:tcp/portus");
         restricted::set_opener_i64(arena, port_h, listener_id);
-        let port = restricted::materialize_i64(arena, port_h, -1);
+        let port = u16::try_from(restricted::materialize_i64(arena, port_h, -1))
+            .expect("ephemeral port fits u16");
         assert!(port > 0);
+
+        // Connect over loopback, accept via faber:tcp/accipe, and exchange payload bytes.
+        let client = std::thread::spawn(move || {
+            let mut stream =
+                std::net::TcpStream::connect(("127.0.0.1", port)).expect("connect loopback");
+            stream.write_all(b"ping-t07").expect("write ping");
+            let mut reply = [0_u8; 8];
+            stream.read_exact(&mut reply).expect("read pong");
+            reply
+        });
+
+        let accept_h = restricted::open_route(arena, "faber:tcp/accipe");
+        restricted::set_opener_i64(arena, accept_h, listener_id);
+        let conn_id = restricted::materialize_i64(arena, accept_h, -1);
+        assert!(conn_id > 0);
+        assert_eq!(restricted::failed(arena, accept_h), 0);
+
+        let read_h = restricted::open_route(arena, "faber:tcp/hauri");
+        let read_args = crate::list_new_from(arena, &[(TAG_INT, conn_id), (TAG_INT, 64)]);
+        let read_boxed = Present {
+            tag: crate::TAG_LIST,
+            bits: read_args as i64,
+        };
+        unsafe { restricted::set_opener_valor(arena, read_h, &raw const read_boxed) };
+        let received = restricted::materialize_packed_bytes(arena, read_h, std::ptr::null_mut());
+        assert!(!received.is_null());
+        assert_eq!(
+            unsafe { crate::packed_byte_list::packed_bytes(received) },
+            b"ping-t07"
+        );
+        assert_eq!(restricted::failed(arena, read_h), 0);
+
+        let pong = crate::packed_byte_list::packed_new_from(arena, b"pong-t07");
+        let write_args = crate::list_new_from(
+            arena,
+            &[(TAG_INT, conn_id), (crate::TAG_PACKED_BYTES, pong as i64)],
+        );
+        let write_boxed = Present {
+            tag: crate::TAG_LIST,
+            bits: write_args as i64,
+        };
+        let write_h = restricted::open_route(arena, "faber:tcp/funde");
+        unsafe { restricted::set_opener_valor(arena, write_h, &raw const write_boxed) };
+        restricted::drain(arena, write_h);
+        assert_eq!(restricted::failed(arena, write_h), 0);
+
+        let client_reply = client.join().expect("client thread finished");
+        assert_eq!(&client_reply, b"pong-t07");
+
+        let close_conn = restricted::open_route(arena, "faber:tcp/claude");
+        restricted::set_opener_i64(arena, close_conn, conn_id);
+        restricted::drain(arena, close_conn);
+        assert_eq!(restricted::failed(arena, close_conn), 0);
 
         let close_h = restricted::open_route(arena, "faber:tcp/claude");
         restricted::set_opener_i64(arena, close_h, listener_id);

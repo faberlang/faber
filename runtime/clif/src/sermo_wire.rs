@@ -49,11 +49,11 @@ pub(super) trait WireStreamHandle: Send + Sync {
 
 /// Function-pointer table supplying optional live wire-stream transport operations.
 #[derive(Copy, Clone)]
-pub(super) struct WireStreamHooks {
-    pub has_default_peer: fn() -> bool,
-    pub open_external_stream:
+pub struct WireStreamHooks {
+    pub(super) has_default_peer: fn() -> bool,
+    pub(super) open_external_stream:
         fn(&str, &[Arg]) -> Option<Result<Arc<dyn WireStreamHandle>, LeafError>>,
-    pub stream_error: fn(&str, String) -> LeafError,
+    pub(super) stream_error: fn(&str, String) -> LeafError,
 }
 
 /// Whether `route` is a scoped external route eligible for wire-backed streaming
@@ -377,8 +377,11 @@ mod channel_wire {
 
 /// Full `faber:channel` wire-stream hooks.
 ///
-/// Referenced only by the isolated full-service `__faber_clif_v1_sermo_*` wrappers;
-/// restricted entrypoints pass `None` so dead-stripping drops `faber_leaf::channel`.
-pub(super) fn channel_wire_hooks() -> WireStreamHooks {
+/// Referenced only by the isolated full-service `__faber_clif_v1_sermo_*` wrappers
+/// and by channel-enabled restricted consumers that explicitly opt in via
+/// `sermo::restricted::*_with_wire`. Restricted `{send, receive, finish}` pass
+/// `None` so dead-stripping drops `faber_leaf::channel` when unused.
+#[must_use]
+pub fn channel_wire_hooks() -> WireStreamHooks {
     channel_wire::HOOKS
 }
