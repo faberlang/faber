@@ -53,8 +53,8 @@ pub(super) fn generate_value_to_aggregate(
     emitter.writer.write(&rust_ty);
     emitter.writer.write("> { ");
     write_value_value_extract_option(emitter, target, "__valor", MissingFieldPolicy::Valor)?;
-    emitter.writer.write(" })(&");
-    emitter.expr(source)?;
+    emitter.writer.write(" })(");
+    emitter.generate_narrowed_ref(source)?;
     emitter.writer.write(")");
     write_from_value_outcome(emitter, mark, recovery, expect_message)
 }
@@ -113,8 +113,7 @@ fn write_value_struct_extract_from_value_expr(
     emitter.writer.write("> { let __tab = match ");
     match value_source {
         ValueMatchSource::Expr(source) => {
-            emitter.writer.write("&");
-            emitter.expr(source)?;
+            emitter.generate_narrowed_ref(source)?;
         }
         ValueMatchSource::Binding(binding) => {
             emitter.writer.write(binding);

@@ -916,8 +916,8 @@ fn generate_into_inf(
             let mark = begin_handled_conversion_match(emitter, recovery);
             emitter
                 .writer
-                .write("<faber::Magnus as faber::FromValor>::from_valor(&");
-            emitter.expr(source)?;
+                .write("<faber::Magnus as faber::FromValor>::from_valor(");
+            emitter.generate_narrowed_ref(source)?;
             emitter.writer.write(")");
             write_option_conversion_outcome(
                 emitter,
