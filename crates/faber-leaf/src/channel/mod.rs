@@ -10,7 +10,7 @@
 mod client;
 pub(crate) mod codec;
 #[cfg(unix)]
-mod conn;
+pub(crate) mod conn;
 #[cfg(unix)]
 mod dispatch;
 #[cfg(unix)]

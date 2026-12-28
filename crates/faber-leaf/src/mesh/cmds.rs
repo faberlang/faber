@@ -1,0 +1,185 @@
+//! Local node command handling (`AddLink`, `DropLink`, `CallAsync`, `Reply`,
+//! `ReplyError`, `Routes`, `Stats`, `Stop`) for `NodeState`.
+
+use super::node::NodeState;
+use super::types::{CALL_TTL, NodeCmd, OutboundCall, push_node_event};
+use faber_channel_wire::protocol::{FLAG_END_STREAM, FrameKind, RawFrame, Value, encode_value_vec};
+
+impl NodeState {
+    pub(super) fn handle_cmd(&mut self, cmd: NodeCmd) {
+        match cmd {
+            NodeCmd::AddLink {
+                peer_id,
+                sock_path,
+                tx,
+            } => {
+                if peer_id != self.my_id {
+                    self.desired_peers.insert(peer_id, sock_path.clone());
+                    if self.my_id < peer_id {
+                        self.dial_peer(peer_id, &sock_path);
+                    }
+                }
+                drop(tx.send(Ok(true)));
+            }
+            NodeCmd::DropLink { peer_id, tx } => {
+                let existed = self.desired_peers.remove(&peer_id).is_some()
+                    | self.pending_dials.remove(&peer_id);
+                let dropped = self.peer_to_conn.get(&peer_id).copied().is_some_and(|cid| {
+                    self.drop_conn(cid);
+                    true
+                });
+                tx.send(existed || dropped).ok();
+            }
+            NodeCmd::CallAsync {
+                req_id,
+                route,
+                payload,
+            } => self.cmd_call_async(req_id, route, payload),
+            NodeCmd::Reply { in_id, payload } => self.cmd_reply(in_id, payload),
+            NodeCmd::ReplyError { in_id, message } => self.cmd_reply_error(in_id, &message),
+            NodeCmd::Routes { tx } => {
+                let val = self.build_routes_value();
+                drop(tx.send(val));
+            }
+            NodeCmd::Stats { tx } => {
+                let val = self.build_stats_value();
+                drop(tx.send(val));
+            }
+            NodeCmd::Stop { tx } => {
+                let cids: Vec<u64> = self.conns.keys().copied().collect();
+                for cid in cids {
+                    self.drop_conn(cid);
+                }
+                self.unlink_socket_once();
+                self.stopping = true;
+                tx.send(()).ok();
+            }
+        }
+    }
+
+    fn cmd_call_async(&mut self, req_id: i64, route: String, payload: Value) {
+        if !self.best_routes.contains_key(&route) && self.ls_dirty {
+            self.flush_ls_updates(true);
+        } else {
+            self.flush_ls_updates(false);
+        }
+        let Some(best) = self.best_routes.get(&route).cloned() else {
+            self.push_reply_error(req_id, "no_route");
+            return;
+        };
+        match best.next_hop {
+            None => {
+                let in_id = self.next_in_id;
+                self.next_in_id = self.next_in_id.saturating_add(1);
+                self.stats.local_served = self.stats.local_served.saturating_add(1);
+                self.local_loopback.insert(in_id, req_id);
+                push_node_event(
+                    &self.events,
+                    Value::Map(vec![
+                        ("kind".to_owned(), Value::Str("request".to_owned())),
+                        ("in_id".to_owned(), Value::Int(in_id)),
+                        ("route".to_owned(), Value::Str(route)),
+                        ("hops".to_owned(), Value::Int(0)),
+                        ("payload".to_owned(), payload),
+                    ]),
+                );
+            }
+            Some(next_peer) => {
+                let Some(&cid) = self.peer_to_conn.get(&next_peer) else {
+                    self.push_reply_error(req_id, "no_route");
+                    return;
+                };
+                let Some(conv_id) = self
+                    .conns
+                    .get_mut(&cid)
+                    .map(|c| c.alloc_conv(self.my_id, next_peer))
+                else {
+                    self.push_reply_error(req_id, "no_route");
+                    return;
+                };
+                self.outbound_calls.insert(
+                    (cid, conv_id),
+                    OutboundCall {
+                        req_id,
+                        item: None,
+                        hops: 0,
+                    },
+                );
+                if let Some(c) = self.conns.get_mut(&cid) {
+                    c.active_outbound.insert(conv_id);
+                }
+                let frame = RawFrame {
+                    kind: FrameKind::Open,
+                    flags: FLAG_END_STREAM,
+                    ttl: CALL_TTL,
+                    hops: 1,
+                    conv_id,
+                    seq: 0,
+                    deadline_ms: 0,
+                    route,
+                    payload: encode_value_vec(&payload),
+                };
+                self.send_frame_to_cid(cid, &frame);
+            }
+        }
+    }
+
+    fn push_reply_error(&self, req_id: i64, msg: &str) {
+        push_node_event(
+            &self.events,
+            Value::Map(vec![
+                ("kind".to_owned(), Value::Str("reply".to_owned())),
+                ("req_id".to_owned(), Value::Int(req_id)),
+                ("ok".to_owned(), Value::Bool(false)),
+                ("hops".to_owned(), Value::Int(0)),
+                ("error".to_owned(), Value::Str(msg.to_owned())),
+            ]),
+        );
+    }
+
+    fn cmd_reply(&mut self, in_id: i64, payload: Value) {
+        if let Some(req_id) = self.local_loopback.remove(&in_id) {
+            push_node_event(
+                &self.events,
+                Value::Map(vec![
+                    ("kind".to_owned(), Value::Str("reply".to_owned())),
+                    ("req_id".to_owned(), Value::Int(req_id)),
+                    ("ok".to_owned(), Value::Bool(true)),
+                    ("hops".to_owned(), Value::Int(0)),
+                    ("data".to_owned(), payload),
+                ]),
+            );
+            return;
+        }
+        if let Some(req) = self.inbound_reqs.remove(&in_id) {
+            if let Some(c) = self.conns.get_mut(&req.cid) {
+                c.active_inbound.remove(&req.conv_id);
+            }
+            let frame = RawFrame {
+                kind: FrameKind::Item,
+                flags: FLAG_END_STREAM,
+                ttl: CALL_TTL,
+                hops: req.hops,
+                conv_id: req.conv_id,
+                seq: 0,
+                deadline_ms: 0,
+                route: String::new(),
+                payload: encode_value_vec(&payload),
+            };
+            self.send_frame_to_cid(req.cid, &frame);
+        }
+    }
+
+    fn cmd_reply_error(&mut self, in_id: i64, message: &str) {
+        if let Some(req_id) = self.local_loopback.remove(&in_id) {
+            self.push_reply_error(req_id, message);
+            return;
+        }
+        if let Some(req) = self.inbound_reqs.remove(&in_id) {
+            if let Some(c) = self.conns.get_mut(&req.cid) {
+                c.active_inbound.remove(&req.conv_id);
+            }
+            self.send_error_frame(req.cid, req.conv_id, req.hops, message);
+        }
+    }
+}

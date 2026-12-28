@@ -1,0 +1,195 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+import from "norma:fs"
+
+import from "norma:mesh"
+
+import from "norma:time"
+
+fn find_route(list<mesh.RouteEntry> rows, string target) → mesh.RouteEntry ∪ none {
+    for from rows let r {
+        if r.route ≡ target then return r
+    }
+
+    return null
+}
+
+fn wait_route_hop(mesh.Node node, string target, signed want_hops, signed want_nh) → bool {
+    for exclusive 200 {
+        let list<mesh.RouteEntry> rows ← node.routes() ⊥ empty
+        let mesh.RouteEntry ∪ none found ← find_route(rows, target)
+
+        if found ⊭ none {
+            let mesh.RouteEntry r ← found
+
+            if r.hops ≡ want_hops and r.next_hop ≡ want_nh {
+                return true
+            }
+        }
+
+        time.sleep(15)
+    }
+
+    return false
+}
+
+fn link_pair(mesh.Node a, signed a_id, string a_sock, mesh.Node b, signed b_id, string b_sock) → bool {
+    let bool ok_a ← a.add_link(b_id, b_sock) ⊥ false
+    let bool ok_b ← b.add_link(a_id, a_sock) ⊥ false
+    return ok_a and ok_b
+}
+
+fn serve_once(mesh.Node dst, bool fail_reply) → bool {
+    let list<mesh.Event> evs ← dst.next_events(25, 16) ⊥ empty
+
+    for from evs let ev {
+        if ev.kind ≡ "request" {
+            if fail_reply {
+                let void ? ← dst.reply_error(ev.in_id, "boom") ⊥ pass
+            }
+            else {
+                let void ? ← dst.reply(ev.in_id, "pong" ↦ value) ⊥ pass
+            }
+
+            return true
+        }
+    }
+
+    return false
+}
+
+fn wait_request_held(mesh.Node dst) → bool {
+    for exclusive 150 {
+        let list<mesh.Event> evs ← dst.next_events(25, 16) ⊥ empty
+
+        for from evs let ev {
+            if ev.kind ≡ "request" then return true
+        }
+    }
+
+    return false
+}
+
+fn wait_disconnect_reply(mesh.Node src, signed req_id) → bool {
+    for exclusive 150 {
+        let list<mesh.Event> evs ← src.next_events(25, 16) ⊥ empty
+
+        for from evs let ev {
+            if ev.kind ≡ "reply" and ev.req_id ≡ req_id {
+                return ¬ ev.ok and ev.error ≡ "peer_disconnected"
+            }
+        }
+    }
+
+    return false
+}
+
+fn probe_transit(mesh.Node src, mesh.Node dst, signed req_id, string route, signed want_hops, bool fail_reply) → bool {
+    let void ? ← src.call_async(req_id, route, "ping" ↦ value) ⊥ pass
+    mut bool served ← false
+
+    for exclusive 150 {
+        if ¬ served {
+            served ← serve_once(dst, fail_reply)
+        }
+
+        let list<mesh.Event> evs ← src.next_events(25, 16) ⊥ empty
+
+        for from evs let ev {
+            if ev.kind ≡ "reply" and ev.req_id ≡ req_id {
+                return ev.hops ≡ want_hops and ev.ok ≡ ¬ fail_reply
+            }
+        }
+    }
+
+    return false
+}
+
+fn probe_admin_batch(string s0, string s3) → bool {
+    let bool c0 ← mesh.admin_connect("n0", s0) ⊥ false
+    let bool c3 ← mesh.admin_connect("n3", s3) ⊥ false
+
+    if ¬ (c0 and c3) {
+        return false
+    }
+
+    let value ? ← mesh.admin_call("n0", "admin:info", null) ⊥ null
+    let list<value> r0 ← ["n0" ↦ value, "admin:routes" ↦ value, null]
+    let list<value> r3 ← ["n3" ↦ value, "admin:routes" ↦ value, null]
+    let list<mesh.AdminReply> batch ← mesh.admin_call_many([r0 ↦ value, r3 ↦ value]) ⊥ empty
+    let bool ? ← mesh.admin_disconnect("n0")
+    let bool ? ← mesh.admin_disconnect("n3")
+    return batch.length() ≡ 2 and batch[0].ok and batch[1].ok
+}
+
+fn check_anycast_and_transit(mesh.Node n0, mesh.Node n1, mesh.Node n3) → bool {
+    if ¬ wait_route_hop(n0, "@mesh/n-3:compute", 2, 1) then return false
+
+    if ¬ wait_route_hop(n0, "@mesh/pool:work", 1, 1) then return false
+
+    if ¬ probe_transit(n0, n3, 1, "@mesh/n-3:compute", 2, false) then return false
+
+    let mesh.NodeStats st1 ← n1.stats() ⊥ mesh.NodeStats {}
+    return st1.transit_forwarded ≽ 2 and st1.local_served ≡ 0 and st1.active_splices ≡ 0
+}
+
+fn check_inflight_drop_and_healing(mesh.Node n0, mesh.Node n1, mesh.Node n2, mesh.Node n3) → bool {
+    let void ? ← n0.call_async(2, "@mesh/n-3:compute", "hold" ↦ value) ⊥ pass
+
+    if ¬ wait_request_held(n3) then return false
+
+    let mesh.NodeStats before ← n1.stats() ⊥ mesh.NodeStats {}
+
+    if before.active_splices ≢ 1 then return false
+
+    let bool ? ← n1.drop_link(3)
+    let bool ? ← n3.drop_link(1)
+
+    if ¬ wait_disconnect_reply(n0, 2) then return false
+
+    let mesh.NodeStats after ← n1.stats() ⊥ mesh.NodeStats {}
+
+    if after.active_splices ≢ 0 then return false
+
+    if ¬ wait_route_hop(n0, "@mesh/n-3:compute", 2, 2) then return false
+
+    if ¬ probe_transit(n0, n3, 3, "@mesh/n-3:compute", 2, true) then return false
+
+    let mesh.NodeStats st2 ← n2.stats() ⊥ mesh.NodeStats {}
+    return st2.active_splices ≡ 0
+}
+
+main {
+    let string dir ← fs.create_temp_dir("", "fmesh-")
+    let string s0 ← fs.join([dir, "n-0.sock"])
+    let string s1 ← fs.join([dir, "n-1.sock"])
+    let string s2 ← fs.join([dir, "n-2.sock"])
+    let string s3 ← fs.join([dir, "n-3.sock"])
+    let mesh.Node n0 ← mesh.start_node(0, s0, ["@mesh/n-0:compute"])
+    let mesh.Node n1 ← mesh.start_node(1, s1, ["@mesh/n-1:compute", "@mesh/pool:work"])
+    let mesh.Node n2 ← mesh.start_node(2, s2, ["@mesh/n-2:compute", "@mesh/pool:work"])
+    let mesh.Node n3 ← mesh.start_node(3, s3, ["@mesh/n-3:compute"])
+    assert link_pair(n0, 0, s0, n1, 1, s1)
+    assert link_pair(n1, 1, s1, n3, 3, s3)
+    assert link_pair(n0, 0, s0, n2, 2, s2)
+    assert link_pair(n2, 2, s2, n3, 3, s3)
+    assert check_anycast_and_transit(n0, n1, n3)
+    assert check_inflight_drop_and_healing(n0, n1, n2, n3)
+    assert probe_admin_batch(s0, s3)
+    assert n0.stop()
+    assert n1.stop()
+    assert n2.stop()
+    assert n3.stop()
+    let void ? ← fs.remove_tree(dir) ⊥ pass
+    console.out ⇇ "§\n"("mesh-roundtrip-ok")
+}
+
++++ text stdout
+mesh-roundtrip-ok

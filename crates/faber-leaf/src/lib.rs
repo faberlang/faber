@@ -44,6 +44,8 @@ pub mod http;
 pub mod machine;
 /// Host-installed device capability provider and neutral carrier.
 pub mod machine_capability;
+/// Autonomous OSPF-lite Link-State + zero-copy multi-hop routing mesh for `mesh:*`.
+pub mod mesh;
 /// Child processes, environment reads, working directory, and program argv for `processus:*`.
 /// Process exit belongs to the host adapter rather than this module's route dispatcher.
 pub mod process;
@@ -86,6 +88,7 @@ const LEAVES: &[(LeafIsRoute, LeafServe)] = &[
     (machine::is_route, machine::serve),
     (websocket::is_route, websocket::serve),
     (channel::is_route, channel::serve),
+    (mesh::is_route, mesh::serve),
 ];
 
 /// Map a canonical `faber:<family>/<op>` built-in leaf route onto its internal leaf spelling,
@@ -221,5 +224,6 @@ pub fn reset_execution_state() {
     machine_capability::reset();
     websocket::reset_handles();
     channel::reset_handles();
+    mesh::reset_handles();
     db::reset_handles();
 }
