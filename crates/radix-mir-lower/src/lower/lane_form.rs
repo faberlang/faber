@@ -834,6 +834,9 @@ impl FunctionBuilder<'_> {
         self.with_lane_positive_size_params(extra_positive_params, |builder| {
             builder.with_lane_owner(filum, expr.id, |builder, target_id| {
                 builder.with_breakable(Some(done_id), done_id, None, target_id, |builder| {
+                    if matches!(target_id, Some(radix_hir::ControlTargetId::Lane(_))) {
+                        builder.scopes.breakables.last_mut().unwrap().lane_exit = Some(done_id);
+                    }
                     if builder
                         .lower_guarded_loop_body(body, guard_prelude_len, guard, filter)
                         .is_none()
@@ -1036,6 +1039,9 @@ impl FunctionBuilder<'_> {
         let filum = iteration_thread(expr);
         self.with_lane_owner(filum, expr.id, |builder, target_id| {
             builder.with_breakable(Some(latch_id), done_id, None, target_id, |builder| {
+                if matches!(target_id, Some(radix_hir::ControlTargetId::Lane(_))) {
+                    builder.scopes.breakables.last_mut().unwrap().lane_exit = Some(latch_id);
+                }
                 if builder
                     .lower_guarded_loop_body(body, guard_prelude_len, guard, filter)
                     .is_none()

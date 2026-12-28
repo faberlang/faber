@@ -3514,6 +3514,7 @@ pub struct OpenBlock {
 /// Nearest loop/breakable targets and cleanup depth; absent continue target means a non-loop scope.
 #[derive(Debug, Clone, Copy)]
 struct BreakableContext {
+    lane_exit: Option<MirBlockId>,
     perge_target: Option<MirBlockId>,
     /// Exit edge for `rumpe` (and breakable `fac` fall-through).
     rumpe_target: MirBlockId,

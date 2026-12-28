@@ -539,6 +539,7 @@ impl ControlScopeState {
         target_id: Option<radix_hir::ControlTargetId>,
     ) {
         self.breakables.push(BreakableContext {
+            lane_exit: None,
             perge_target,
             rumpe_target,
             rumpe_used: false,

@@ -324,6 +324,7 @@ impl FunctionBuilder<'_> {
         if let Some(target_id) = target_id {
             let done_id = nested.fresh_block(body.span);
             let _ = nested.with_breakable(Some(done_id), done_id, None, Some(target_id), |nested| {
+                nested.scopes.breakables.last_mut().unwrap().lane_exit = Some(done_id);
                 nested.visit_block(body);
             });
             let body_reaches = nested.terminate_open_current(MirTerminatorKind::Goto(done_id), body.span);
