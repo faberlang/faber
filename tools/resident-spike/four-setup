@@ -3,12 +3,7 @@ set -euo pipefail
 d=target/four
 mkdir -p "$d/go"
 # Same trusted fixtures and checksum order as the target validation trial.
-bash tools/resident-spike/select | xargs awk '
-FNR==1 {bad=0}
-$0=="+++ faber" {if(!bad)print FILENAME;nextfile}
-/^\[/ && $0!="[case.targets.c]" {bad=1}
-/^diagnostics/ && $0!="diagnostics = [\"E1765\"]" {bad=1}
-' | xargs cksum | LC_ALL=C sort -n | awk '{print $3}' >"$d/list"
+bash tools/resident-spike/targets/select >"$d/list"
 inc="$PWD/emitters-rs/c/runtime/c"
 clang -O0 -pthread -I"$inc" -x c-header "$inc/faber.h" -o "$d/faber.pch"
 printf 'module probe.local\n\ngo 1.22\n\nrequire faber/rt v0.0.0\nreplace faber/rt => ../../../emitters-rs/go/runtime\n' >"$d/go/go.mod"

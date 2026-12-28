@@ -83,7 +83,6 @@ func main() {
 	for i, f := range fs {
 		sources[i] = read(f.source(lang))
 	}
-	controlSource := sources[0]
 	var validate validator
 	start := time.Now()
 	if mode == "grouped" {
@@ -104,6 +103,7 @@ func main() {
 	}
 	var samples []int64
 	bad := 0
+	controlSource := ""
 	for i, f := range fs {
 		t := time.Now()
 		var ok bool
@@ -114,6 +114,8 @@ func main() {
 		}
 		if !ok {
 			bad++
+		} else if controlSource == "" {
+			controlSource = sources[i]
 		}
 		elapsed := time.Since(t).Microseconds()
 		samples = append(samples, elapsed)
@@ -123,6 +125,9 @@ func main() {
 	sort.Slice(samples[1:], func(i, j int) bool { return samples[i+1] < samples[j+1] })
 	fmt.Fprintf(os.Stderr, "RESULT %s %s n=%d rejected=%d wall=%s first_us=%d median_us=%d p95_us=%d\n", lang, mode, len(fs), bad, elapsed, samples[0], samples[len(fs)/2], samples[len(fs)*95/100])
 	// Replay a known accepted real case around each corruption.
+	if controlSource == "" {
+		panic("no accepted source available for corruption controls")
+	}
 	src := controlSource
 	broken := []string{"\nint bad( {\n", "\nint bad(void){return missing_symbol;}\n", "\nint main(void){return 0;}\n"}
 	if lang == "go" {
@@ -145,11 +150,19 @@ func main() {
 	fmt.Fprintln(os.Stderr, "controls passed")
 }
 func stage(fs []fixture) {
+	lines := make([]string, len(fs))
+	index := make(map[int]int, len(fs))
+	for i, f := range fs {
+		index[f.id] = i
+	}
 	parallel(12, fs, func(f fixture) {
 		c := f.emit("c")
 		g := f.emit("go")
-		fmt.Printf("%d\t%s\t%s\t%t\t%s\n", f.id, c, g, f.pin, f.path)
+		lines[index[f.id]] = fmt.Sprintf("%d\t%s\t%s\t%t\t%s\n", f.id, c, g, f.pin, f.path)
 	})
+	for _, line := range lines {
+		fmt.Print(line)
+	}
 }
 
 // Group on the emitted import block, without editing any source bytes.

@@ -66,9 +66,15 @@ func fixtures(limit int) []fixture {
 	}
 	return result
 }
+func faberBin() string {
+	if bin := os.Getenv("FABER_BIN"); bin != "" {
+		return bin
+	}
+	return "faber"
+}
 func (f fixture) source(lang string) string { return fmt.Sprintf("%s/src/f%04d.%s", root, f.id, lang) }
 func (f fixture) emit(lang string) string {
-	out, diag, e := command(10*time.Second, "faber", "emit", "-t", lang, f.path)
+	out, diag, e := command(10*time.Second, faberBin(), "emit", "-t", lang, f.path)
 	path := f.source(lang)
 	write(path+".log", diag)
 	if e != nil || len(out) == 0 {

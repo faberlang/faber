@@ -52,7 +52,7 @@ func runOne(f fixture, lang, slot string, emit bool, validate validator, decisio
 			return fail("link", out, diag, err)
 		}
 	case "clif":
-		out, diag, err = command(12*time.Second, "faber", "run", "-t", "clif-jit", "--device", "cpu", f.path)
+		out, diag, err = command(12*time.Second, faberBin(), "run", "-t", "clif-jit", "--device", "cpu", f.path)
 	default:
 		panic(lang)
 	}
@@ -74,6 +74,7 @@ func execute(fs []fixture) {
 	type job struct{ i, l int }
 	ch := make(chan job)
 	var wg sync.WaitGroup
+	var logMu sync.Mutex
 	langs := [3]string{"c", "go", "clif"}
 	rows := make([][3]string, len(fs))
 	checks := make([][3]string, len(fs))
@@ -92,7 +93,9 @@ func execute(fs []fixture) {
 				t := time.Now()
 				status := runOne(f, l, fmt.Sprintf("w%d-%s", worker, l), emit, validators[j.l], &checks[j.i][j.l])
 				rows[j.i][j.l] = status
+				logMu.Lock()
 				fmt.Fprintf(os.Stderr, "%d\t%s\t%s\t%d\n", f.id, l, status, time.Since(t).Microseconds())
+				logMu.Unlock()
 			}
 		}()
 	}
