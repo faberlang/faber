@@ -807,12 +807,6 @@ pub(crate) fn typecheck_with_config(
 ) -> Result<(), Vec<SemanticError>> {
     let mut checker = TypeChecker::new(resolver, types, interner, config.target);
     checker.config.check_backend = !config.defer_backend_checks;
-    if config.target == radix_target::Target::HirFhir {
-        checker
-            .config
-            .view_requirements
-            .clone_from(&config.view_requirements);
-    }
     checker.config.erase_coordinate_ranges = config.erase_coordinate_ranges;
     checker.config.edition = config.edition;
     checker.config.locale_pack = config.locale_pack.as_ref();

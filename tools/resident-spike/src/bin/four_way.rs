@@ -8,8 +8,8 @@ use faber_cli::package;
 use faber_emitter_api::{EmitterRequest, InProcessEmitter};
 use radix::module::semantic::view_qualification::ViewRequirements;
 use radix::module::{
-    codegen::{input::CodegenAnalysis, Target},
-    driver::{normalize_section_text, split_frontmatter, SectionFormat, SectionStream},
+    codegen::{Target, input::CodegenAnalysis},
+    driver::{SectionFormat, SectionStream, normalize_section_text, split_frontmatter},
 };
 use radix::program::{analyze, qualify};
 use std::{
@@ -284,15 +284,12 @@ fn one(case: &mut Case, path: &str, mode: &str, saved: &Path, source: &str) -> R
     };
     let cfg = package::product_locale_base().with_target(target);
     let mut cfg = package::KernelPolicy::default().apply(cfg, Some(&p));
-    let (mut graph, cache, views) = if replay {
-        let (graph, views) =
-            snapshot::load(saved, path, p.clone(), mode, &case.dir.join("read.tsv"))?;
-        (graph, None, views)
+    let (mut graph, cache) = if replay {
+        (
+            snapshot::load(saved, path, p.clone(), mode, &case.dir.join("read.tsv"))?,
+            None,
+        )
     } else {
-        let views = ViewRequirements::default();
-        if target == Target::HirFhir {
-            cfg.entry_views = Some((p.clone(), views.clone()));
-        }
         let (graph, cache) = analyze::analyze_package_retaining_library_cache(
             &cfg,
             &p,
@@ -302,9 +299,8 @@ fn one(case: &mut Case, path: &str, mode: &str, saved: &Path, source: &str) -> R
         if graph.nodes.len() != 1 || graph.spec.manifest_backed {
             return Err("requires one standalone source".into());
         }
-        cfg.entry_views = None;
         if mode == "save" {
-            snapshot::save(saved, path, source, &graph, &views)?;
+            snapshot::save(saved, path, source, &graph)?;
             return Ok(());
         }
         if matches!(mode, "carried" | "artifact") {
@@ -337,14 +333,15 @@ fn one(case: &mut Case, path: &str, mode: &str, saved: &Path, source: &str) -> R
             let mut linked =
                 snapshot::standalone(p.clone(), node.module_segments, reader, node.analysis);
             analyze::link_snapshot_entry(&mut linked).map_err(diag)?;
-            (linked, None, views)
+            (linked, None)
         } else {
-            (graph, Some(cache), views)
+            (graph, Some(cache))
         }
     };
     qualify::evaluate_emitter_initializers(&mut graph, &cfg).map_err(diag)?;
     let entry = graph.entry.as_ref().ok_or("missing entry")?;
     let unit = &graph.nodes[entry].analysis;
+    let views = unit.view_requirements();
     if std::env::var_os("FOUR_TRACE").is_some() {
         eprintln!(
             "expression ranges={} local ranges={}",

@@ -1,11 +1,22 @@
-//! Experimental, per-analysis evidence for qualifying typed slice operations.
-//! No syntax, type names or probe results are inferred from fixture paths.
-use radix_diagnostics::DiagnosticId;
-use radix_lexer::Span;
-use radix_target::Target;
-use std::sync::{Arc, Mutex};
+//! Checked, reusable per-module view-lowering requirements derived from analyzed HIR.
+//!
+//! Receiver, lifetime, size, and shape errors remain eager frontend diagnostics on every
+//! target. Only a well-formed byte or tensor slice view is preserved on the neutral FHIR
+//! target and checked independently for each consuming target via [`ViewRequirements`].
+//! No syntax, type names, or probe results are inferred from fixture paths.
 
-#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+use crate::passes::borrow::is_byte_list;
+use crate::{IndexExpr, IndexId, SemanticError, SemanticErrorKind, Type, TypeId, TypeTable};
+use radix_diagnostics::DiagnosticId;
+use radix_hir::visit::{HirVisitor, walk_expr};
+use radix_hir::{HirExpression, HirExpressionKind, HirModule};
+use radix_intrinsics::{IntrinsicMirKind, lookup_method_for_type_id};
+use radix_lexer::{Interner, Span};
+use radix_target::Target;
+
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub(crate) enum View {
     Bytes,
     Tensor,
@@ -22,125 +33,180 @@ impl View {
     }
 }
 
-/// Allocate a fresh collector for one source analysis. Never persist it across inputs.
-#[derive(Clone, Debug, Default)]
-pub struct ViewRequirements(Arc<Mutex<Vec<(View, Span)>>>);
+/// Checked, per-module slice-view lowering requirements in deterministic HIR walk order.
+///
+/// Built from an analyzed module's HIR, type table, and interner so live modules,
+/// carried providers, and decoded HIR artifacts derive the exact same entries and spans
+/// without out-of-band collectors or wire-schema extensions.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ViewRequirements {
+    entries: Vec<(View, Span)>,
+}
 
 impl ViewRequirements {
-    /// Serialize the experimental per-entry qualification evidence separately from HIR.
+    /// Collect all well-formed byte and tensor slice views in `hir` with their source spans.
+    ///
+    /// Invalid receivers, non-static sizes, missing sizes, wrong generic sorts, and
+    /// unresolved/empty tensor shapes are excluded here because semantic analysis refuses
+    /// them eagerly on every target.
+    #[must_use]
+    pub fn collect(hir: &HirModule, types: &TypeTable, interner: &Interner) -> Self {
+        let mut collector = Collector {
+            types,
+            interner,
+            entries: Vec::new(),
+        };
+        collector.visit_program(hir);
+        Self {
+            entries: collector.entries,
+        }
+    }
+
+    /// Number of recorded well-formed view sites.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// Whether the module contains no well-formed byte or tensor slice views.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// Serialize per-module view evidence separately from HIR.
     #[doc(hidden)]
     pub fn snapshot(&self) -> Result<Vec<u8>, postcard::Error> {
-        postcard::to_allocvec(&*self.0.lock().unwrap())
+        postcard::to_allocvec(&self.entries)
     }
 
     /// Recover a complete snapshot, rejecting trailing data and reversed spans.
     #[doc(hidden)]
     pub fn restore(bytes: &[u8]) -> Result<Self, postcard::Error> {
-        let (views, rest) = postcard::take_from_bytes::<Vec<(View, Span)>>(bytes)?;
-        if !rest.is_empty() || views.iter().any(|(_, span)| span.start > span.end) {
+        let (entries, rest) = postcard::take_from_bytes::<Vec<(View, Span)>>(bytes)?;
+        if !rest.is_empty() || entries.iter().any(|(_, span)| span.start > span.end) {
             return Err(postcard::Error::DeserializeBadEncoding);
         }
-        Ok(Self(Arc::new(Mutex::new(views))))
+        Ok(Self { entries })
     }
 
-    /// Defer only the lowering decision for an otherwise well-typed view.
-    pub(crate) fn record(&self, kind: View, span: Span) {
-        self.0.lock().unwrap().push((kind, span));
-    }
-
-    /// Check the same recorded operations independently for every consumer.
+    /// Check every recorded view site independently for `target`.
     #[must_use]
     pub fn refusals(&self, target: Target) -> Vec<(DiagnosticId, Span)> {
-        self.0
-            .lock()
-            .unwrap()
+        self.entries
             .iter()
             .filter_map(|(kind, span)| kind.refusal(target).map(|id| (id, *span)))
             .collect()
     }
+
+    /// Build structured semantic errors for every view site refused on `target`.
+    #[must_use]
+    pub fn refusal_errors(&self, target: Target) -> Vec<SemanticError> {
+        self.refusals(target)
+            .into_iter()
+            .map(|(id, span)| {
+                SemanticError::from_id(id, SemanticErrorKind::OperandTypesInvalid, span)
+            })
+            .collect()
+    }
+}
+
+fn payload_type(types: &TypeTable, mut ty: TypeId) -> TypeId {
+    loop {
+        let (_, inner) = types.peel_access_marker(ty);
+        match types.get(inner) {
+            Type::Alias(_, target) => ty = *target,
+            _ => return inner,
+        }
+    }
+}
+
+fn is_static_view_size(types: &TypeTable, index: IndexId) -> bool {
+    matches!(
+        types.get_index(index),
+        IndexExpr::Literal(_) | IndexExpr::Param(_)
+    )
+}
+
+fn view_kind_for_expr(
+    expr: &HirExpression,
+    types: &TypeTable,
+    interner: &Interner,
+) -> Option<View> {
+    let HirExpressionKind::MethodCall(receiver, method, generic_args, args, _) = &expr.kind else {
+        return None;
+    };
+    if args.len() != 1 || generic_args.len() != 1 {
+        return None;
+    }
+    let receiver_ty = payload_type(types, receiver.ty?);
+    let name = interner.strings().get(method.0 as usize)?;
+    let entry = lookup_method_for_type_id(receiver_ty, types, name, args.len())?;
+    let result_ty = payload_type(types, expr.ty?);
+    match entry.mir_kind {
+        IntrinsicMirKind::ByteSliceView => {
+            if !is_byte_list(types, receiver_ty) {
+                return None;
+            }
+            match types.get(result_ty) {
+                Type::BoundedBytes { capacity } if is_static_view_size(types, *capacity) => {
+                    Some(View::Bytes)
+                }
+                Type::BoundedArray { element, capacity }
+                    if matches!(types.get(*element), Type::Bits(radix_types::BitsWidth::B8))
+                        && is_static_view_size(types, *capacity) =>
+                {
+                    Some(View::Bytes)
+                }
+                _ => None,
+            }
+        }
+        IntrinsicMirKind::TensorSliceView => {
+            let Type::Tensor(_, recv_shape) = *types.get(receiver_ty) else {
+                return None;
+            };
+            let IndexExpr::Tuple(recv_dims) = types.get_index(recv_shape) else {
+                return None;
+            };
+            if recv_dims.is_empty() {
+                return None;
+            }
+            let Type::Tensor(_, res_shape) = *types.get(result_ty) else {
+                return None;
+            };
+            let IndexExpr::Tuple(res_dims) = types.get_index(res_shape) else {
+                return None;
+            };
+            res_dims
+                .first()
+                .is_some_and(|lead| is_static_view_size(types, *lead))
+                .then_some(View::Tensor)
+        }
+        _ => None,
+    }
+}
+
+struct Collector<'a> {
+    types: &'a TypeTable,
+    interner: &'a Interner,
+    entries: Vec<(View, Span)>,
+}
+
+impl HirVisitor for Collector<'_> {
+    fn visit_expr(&mut self, expr: &HirExpression) {
+        if let Some(kind) = view_kind_for_expr(expr, self.types, self.interner) {
+            // Match `check_intrinsic_method_call`'s diagnostic span (`receiver.span`)
+            // so deferred refusals agree verbatim with eager target diagnostics.
+            let span = match &expr.kind {
+                HirExpressionKind::MethodCall(receiver, ..) => receiver.span,
+                _ => expr.span,
+            };
+            self.entries.push((kind, span));
+        }
+        walk_expr(self, expr);
+    }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::test_support::analyze_source_with_config;
-
-    fn errors(source: &str, views: Option<ViewRequirements>) -> Vec<DiagnosticId> {
-        let mut cfg = crate::PassConfig::for_target(Target::HirFhir);
-        cfg.view_requirements = views;
-        cfg.locale_pack = Some(
-            crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(
-                "en",
-            ))
-            .unwrap(),
-        );
-        analyze_source_with_config(source, cfg)
-            .diagnostics
-            .iter()
-            .filter(|d| d.is_error())
-            .map(|d| d.diagnostic_id.unwrap())
-            .collect()
-    }
-
-    #[test]
-    fn qualification_is_per_target_and_preserves_default_refusals() {
-        for (fixture, expected) in [
-            (
-                include_str!(
-                    "../../../corpus/behavior/byte-slice-view/byte-view-endian-tensor-roundtrip/main.fab"
-                ),
-                DiagnosticId::SliceViewTargetUnsupported,
-            ),
-            (
-                include_str!(
-                    "../../../corpus/behavior/tensor/tensor-window-copy-into-writes-the-base/main.fab"
-                ),
-                DiagnosticId::TensorSliceViewTargetUnsupported,
-            ),
-        ] {
-            let body = fixture
-                .split_once("+++ faber\n")
-                .unwrap()
-                .1
-                .split("\n+++ ")
-                .next()
-                .unwrap();
-            let body = body
-                .replace("import from \"norma:console\"", "")
-                .replace("console.out ⇇", "print");
-            assert!(errors(&body, None).contains(&expected));
-            let views = ViewRequirements::default();
-            let found = errors(&body, Some(views.clone()));
-            assert!(found.is_empty(), "{found:?}");
-            let bytes = views.snapshot().unwrap();
-            let restored = ViewRequirements::restore(&bytes).unwrap();
-            assert_eq!(
-                views.refusals(Target::HirC),
-                restored.refusals(Target::HirC)
-            );
-            let mut extra = bytes;
-            extra.push(0);
-            assert!(ViewRequirements::restore(&extra).is_err());
-            for target in [Target::HirC, Target::HirGo] {
-                let refusals = views.refusals(target);
-                assert!(!refusals.is_empty());
-                assert!(refusals.iter().all(|(id, _)| *id == expected));
-            }
-            assert!(views.refusals(Target::MirClif).is_empty());
-        }
-    }
-
-    #[test]
-    fn deferral_does_not_admit_a_dynamic_size() {
-        let views = ViewRequirements::default();
-        let found = errors(
-            "main {\n let list<b8> raw ← |00 01 02 03|\n let size n ← 2\n print raw.slice<size n>(1).length()\n}\n",
-            Some(views.clone()),
-        );
-        assert!(
-            found.contains(&DiagnosticId::SliceViewSizeNotStatic),
-            "{found:?}"
-        );
-        assert!(views.refusals(Target::HirC).is_empty());
-    }
-}
+#[path = "view_qualification_test.rs"]
+mod tests;
