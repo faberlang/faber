@@ -85,6 +85,7 @@ mod target_binding_test;
 mod target_diagnostics_test;
 mod test_section;
 mod unified;
+mod unified_cache;
 mod unified_targets;
 
 use crate::cli::{CorpusArgs, CorpusCommand, CorpusRunArgs};
@@ -825,6 +826,9 @@ fn cmd_corpus_run(args: &CorpusRunArgs) {
     }
     if !args.targets.is_empty() {
         fail_usage("--targets applies only with --unified");
+    }
+    if args.cache_dir.is_some() {
+        fail_usage("--cache-dir applies only with --unified");
     }
     // Checked before anything else, ahead of every target's dispatch.
     if let Some(message) = device_misuse(&args.device, &args.target) {
