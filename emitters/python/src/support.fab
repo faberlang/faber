@@ -3,8 +3,8 @@ locale = "en"
 
 +++ faber
 # Standard-library helpers shared by emitted modules.
-@ public
-fn prelude() → string {
+fn prelude_head(bool use_itertools) → string {
+    let string itertools_import ← when use_itertools then "import itertools\n    " else ""
     return «
         import sys
 
@@ -20,8 +20,7 @@ fn prelude() → string {
             import math
             import operator
             import os
-            import itertools
-            import struct
+            §import struct
             from decimal import Decimal, ROUND_HALF_EVEN, ROUND_HALF_UP, getcontext, localcontext
             from fractions import Fraction
         finally:
@@ -537,7 +536,11 @@ fn prelude() → string {
                 glyph = '…' if self.inclusive else '‥'
                 base = f'{self.lo}{glyph}{self.hi}'
                 return base if self.step == 1 else f'{base} per {self.step}'
+        »(itertools_import)
+}
 
+fn walk_helper() → string {
+    return «
         def _walk(begin, end, step, inclusive, implied, descending):
             if step <= 0:
                 _trap('range step must be positive')
@@ -557,7 +560,11 @@ fn prelude() → string {
             if begin > end or (begin == end and not inclusive):
                 return range(0)
             return range(begin, end + int(inclusive), step)
+        »
+}
 
+fn prelude_tail() → string {
+    return «
         def _range_len(r):
             if isinstance(r, _Range):
                 r = r._r
@@ -1419,4 +1426,73 @@ fn prelude() → string {
             help_for(name, summary, shared, [], True)
             raise SystemExit(2)
         »
+}
+
+@ public
+fn prelude_for(bool needs_walk, bool needs_itertools) → string {
+    let bool use_itertools ← needs_walk or needs_itertools
+    mut list<string> parts ← [prelude_head(use_itertools)]
+
+    if needs_walk {
+        parts.append(walk_helper())
+    }
+
+    parts.append(prelude_tail())
+    return parts.join("\n\n")
+}
+
+@ public
+fn prelude() → string {
+    return prelude_for(true, true)
+}
+
+@ public
+fn shared_module(bool needs_walk, bool needs_itertools) → string {
+    return prelude_for(needs_walk, needs_itertools) + "\nFaberError = _Failure\n__all__ = [k for k in globals() if not k.startswith('__')]\n"
+}
+
++++ faber test
+test "prelude omits walk and itertools when neither is demanded" {
+    let string code ← prelude_for(false, false)
+    assert ¬ code.contains("def _walk(")
+    assert ¬ code.contains("import itertools")
+    assert code.contains("_script_dir =")
+    assert code.contains("sys.setrecursionlimit(")
+    assert code.contains("def _excepthook(")
+    assert code.contains("getcontext().prec")
+    assert code ≡ prelude_for(false, false)
+}
+
+test "prelude includes itertools without walk when only itertools is demanded" {
+    let string code ← prelude_for(false, true)
+    assert ¬ code.contains("def _walk(")
+    assert code.contains("    import itertools\n    import struct\n")
+}
+
+test "walk demand implies itertools import" {
+    let string code ← prelude_for(true, false)
+    assert code.contains("def _walk(")
+    assert code.contains("    import itertools\n    import struct\n")
+    assert code ≡ prelude_for(true, true)
+}
+
+test "default prelude fails closed with full range support" {
+    let string code ← prelude()
+    assert code ≡ prelude_for(true, true)
+    assert code.contains("def _walk(")
+    assert code.contains("    import itertools\n")
+}
+
+test "shared_module preserves failure identity and exports with selective helpers" {
+    let string minimal ← shared_module(false, false)
+    assert ¬ minimal.contains("def _walk(")
+    assert ¬ minimal.contains("import itertools")
+    assert minimal.contains("FaberError = _Failure")
+    assert minimal.contains("__all__ = ")
+
+    let string full ← shared_module(true, false)
+    assert full.contains("def _walk(")
+    assert full.contains("    import itertools\n")
+    assert full.contains("FaberError = _Failure")
+    assert full.contains("__all__ = ")
 }

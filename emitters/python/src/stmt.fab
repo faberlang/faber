@@ -2222,6 +2222,7 @@ fn range_source(mut state.Emitter em, signed node, bool finite) → string ⇥ s
         if finite or em.atom(bounds[5]) ≡ "#true" or em.kids(lit[1]).length() ≢ 1 then throw "unsupported infinite bound"
 
         let _ implied ← when em.atom(bounds[4]) ≡ "#true" then "True" else "False"
+        em.require_walk()
         return "_walk(§, None, §, False, §, False)"(start, step, implied)
     }
 
@@ -2230,6 +2231,7 @@ fn range_source(mut state.Emitter em, signed node, bool finite) → string ⇥ s
     let _ implied ← when em.atom(bounds[4]) ≡ "#true" then "True" else "False"
     let _ inclusive ← when em.atom(bounds[6]) ≡ "inclusive" then "True" else "False"
     let _ descending ← when em.atom(bounds[5]) ≡ "#true" then "True" else "False"
+    em.require_walk()
     return "_walk(§, §, §, §, §, §)"(start, end_val, step, inclusive, implied, descending)
 }
 
@@ -2257,6 +2259,7 @@ fn range_source_factory(mut state.Emitter em, signed node) → string ⇥ string
         if em.atom(bounds[5]) ≡ "#true" or em.kids(lit[1]).length() ≢ 1 then throw "unsupported infinite bound"
 
         let _ implied ← when em.atom(bounds[4]) ≡ "#true" then "True" else "False"
+        em.require_walk()
         return "(lambda _s, _st: _trap('range step must be positive') if _st <= 0 else (lambda: _walk(_s, None, _st, False, §, False)))(§, §)"(implied, start, step)
     }
 
@@ -2265,6 +2268,7 @@ fn range_source_factory(mut state.Emitter em, signed node) → string ⇥ string
     let _ implied ← when em.atom(bounds[4]) ≡ "#true" then "True" else "False"
     let _ inclusive ← when em.atom(bounds[6]) ≡ "inclusive" then "True" else "False"
     let _ descending ← when em.atom(bounds[5]) ≡ "#true" then "True" else "False"
+    em.require_walk()
     return "(lambda _s, _e, _st: _trap('range step must be positive') if _st <= 0 else (lambda: _walk(_s, _e, _st, §, §, §)))(§, §, §)"(inclusive, implied, descending, start, end_val, step)
 }
 
@@ -2605,6 +2609,7 @@ fn prepare_iteration(mut state.Emitter em, signed node, bool materialize_reusabl
                         ranges.append("range(§)"(dims[ci - 1]))
                     }
 
+                    em.require_itertools()
                     source ← "zip(itertools.product(§), §)"(ranges.join(", "), source)
                     binding ← "(§), §"(cnames.join(", "), binding)
                 }
