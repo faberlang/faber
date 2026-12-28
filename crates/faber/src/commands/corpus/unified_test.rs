@@ -66,7 +66,7 @@ fn write_echo_script(dir: &Path, name: &str, stdout: &str, code: i32) -> PathBuf
     path
 }
 
-struct MockBackends {
+pub(super) struct MockBackends {
     script_dir: PathBuf,
     stdout_by_target: BTreeMap<String, String>,
     hir_emitted: RefCell<Vec<String>>,
@@ -78,10 +78,12 @@ struct MockBackends {
     delegate_clif_to_prod: bool,
     real_external_sources: Option<BTreeMap<(String, String), Vec<u8>>>,
     clif_saw_kernel: Cell<bool>,
+    phase_delay: Duration,
+    preflight_addresses: RefCell<Vec<usize>>,
 }
 
 impl MockBackends {
-    fn new(script_dir: PathBuf) -> Self {
+    pub(super) fn new(script_dir: PathBuf) -> Self {
         Self {
             script_dir,
             stdout_by_target: BTreeMap::new(),
@@ -94,7 +96,18 @@ impl MockBackends {
             delegate_clif_to_prod: false,
             real_external_sources: None,
             clif_saw_kernel: Cell::new(false),
+            phase_delay: Duration::ZERO,
+            preflight_addresses: RefCell::new(Vec::new()),
         }
+    }
+
+    pub(super) fn with_phase_delay(mut self, delay: Duration) -> Self {
+        self.phase_delay = delay;
+        self
+    }
+
+    pub(super) fn preflight_addresses(&self) -> Vec<usize> {
+        self.preflight_addresses.borrow().clone()
     }
 
     fn script_for(&self, target: &str, contract: &TargetContract) -> TargetPrep {
@@ -134,6 +147,7 @@ impl BackendHooks for MockBackends {
         _setup_timeout: Duration,
         _limits: &super::super::isolation::ResourceLimits,
     ) -> EmitBytesOutcome {
+        std::thread::sleep(self.phase_delay);
         if let Some(sources) = &self.real_external_sources {
             let name = entry_path
                 .file_name()
@@ -169,6 +183,7 @@ impl BackendHooks for MockBackends {
         _work_dir: &Path,
         _limits: &super::super::isolation::ResourceLimits,
     ) -> TargetPrep {
+        std::thread::sleep(self.phase_delay);
         if self.real_external_sources.is_some() {
             return ProductionBackends.build_external(
                 target,
@@ -190,6 +205,11 @@ impl BackendHooks for MockBackends {
         limits: &super::super::isolation::ResourceLimits,
         preflight: Option<&mut super::super::static_preflight::Preflight>,
     ) -> TargetPrep {
+        if let Some(checker) = preflight.as_ref() {
+            self.preflight_addresses
+                .borrow_mut()
+                .push(std::ptr::from_ref(&**checker) as usize);
+        }
         if self.real_external_sources.is_some() {
             ProductionBackends
                 .build_external_preflight(target, source, contract, work_dir, limits, preflight)

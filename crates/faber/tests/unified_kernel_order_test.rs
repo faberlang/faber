@@ -33,48 +33,82 @@ fn kernel_and_host_cases_pass_in_both_orders_without_reanalysis() {
         for (source, name) in fixtures {
             fs::copy(source, suite.path().join(name)).expect("copy case");
         }
-        let output = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
-            .current_dir(&repo)
-            .env("FABER_CORPUS_WORKERS", "1")
-            .arg("corpus")
-            .arg(suite.path())
-            .args(["--unified", "--targets", "clif-jit"])
-            .output()
-            .expect("run corpus");
-        let stdout = String::from_utf8(output.stdout).expect("UTF-8 output");
-        assert!(
-            output.status.success(),
-            "{}\n{}",
-            stdout,
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let rows: Vec<serde_json::Value> = stdout
-            .lines()
-            .map(|line| serde_json::from_str(line).expect("JSON row"))
-            .collect();
-        let cases: Vec<_> = rows
-            .iter()
-            .filter(|row| row["target"] == "clif-jit")
-            .collect();
-        assert_eq!(cases.len(), 3, "{rows:?}");
-        for (index, row) in cases.iter().enumerate() {
-            assert_eq!(row["case_index"], index, "{row}");
-            assert_eq!(row["status"], "pass", "{row}");
-            assert_eq!(row["dispatched_reanalyses"], 0, "{row}");
+        let outputs = std::thread::scope(|scope| {
+            [1, 3]
+                .map(|workers| {
+                    let repo = &repo;
+                    let suite_path = suite.path();
+                    scope.spawn(move || {
+                        let output = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
+                            .current_dir(repo)
+                            .env("FABER_CORPUS_WORKERS", workers.to_string())
+                            .arg("corpus")
+                            .arg(suite_path)
+                            .args(["--unified", "--targets", "clif-jit"])
+                            .output()
+                            .expect("run corpus");
+                        (workers, output)
+                    })
+                })
+                .map(|thread| thread.join().expect("corpus runner"))
+        });
+        let mut baseline = None;
+        for (workers, output) in outputs {
+            let stdout = String::from_utf8(output.stdout).expect("UTF-8 output");
             assert!(
-                row["case"]
-                    .as_str()
-                    .expect("case id")
-                    .contains(fixtures[index].1.trim_end_matches(".fab")),
-                "{row}"
+                output.status.success(),
+                "{}\n{}",
+                stdout,
+                String::from_utf8_lossy(&output.stderr)
             );
+            let rows: Vec<serde_json::Value> = stdout
+                .lines()
+                .map(|line| serde_json::from_str(line).expect("JSON row"))
+                .collect();
+            let cases: Vec<_> = rows
+                .iter()
+                .filter(|row| row["target"] == "clif-jit")
+                .collect();
+            assert_eq!(cases.len(), 3, "{rows:?}");
+            for (index, row) in cases.iter().enumerate() {
+                assert_eq!(row["case_index"], index, "{row}");
+                assert_eq!(row["status"], "pass", "{row}");
+                assert_eq!(row["dispatched_reanalyses"], 0, "{row}");
+                assert!(
+                    row["case"]
+                        .as_str()
+                        .expect("case id")
+                        .contains(fixtures[index].1.trim_end_matches(".fab")),
+                    "{row}"
+                );
+            }
+            let summary = rows
+                .iter()
+                .find(|row| row["type"] == "summary")
+                .expect("summary");
+            assert_eq!(summary["refused_never"], 0, "{summary}");
+            assert_eq!(summary["dispatched_reanalyses"], 0, "{summary}");
+            let identities: Vec<_> = cases
+                .iter()
+                .map(|row| {
+                    (
+                        row["case_index"].clone(),
+                        row["case"].clone(),
+                        row["status"].clone(),
+                        row["dispatched_reanalyses"].clone(),
+                    )
+                })
+                .collect();
+            if workers == 1 {
+                baseline = Some(identities);
+            } else {
+                assert_eq!(
+                    Some(&identities),
+                    baseline.as_ref(),
+                    "worker counts must agree"
+                );
+            }
         }
-        let summary = rows
-            .iter()
-            .find(|row| row["type"] == "summary")
-            .expect("summary");
-        assert_eq!(summary["refused_never"], 0, "{summary}");
-        assert_eq!(summary["dispatched_reanalyses"], 0, "{summary}");
     }
 }
 

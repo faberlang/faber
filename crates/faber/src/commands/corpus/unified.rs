@@ -32,7 +32,7 @@ use super::supervisor::{
 };
 use super::unified_cache::{self, CacheProfile, CacheStatus, CacheTelemetry};
 use super::unified_targets::{
-    BackendHooks, DEFAULT_UNIFIED_TARGETS, EmitBytesOutcome, ProductionBackends, TargetPrep,
+    BackendHooks, DEFAULT_UNIFIED_TARGETS, EmitBytesOutcome, TargetPrep,
     judge_diagnostics_against_contract, judge_run_against_contract, rational_refusals_for_graph,
     view_refusals_for_graph,
 };
@@ -50,6 +50,9 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+#[path = "unified_scheduler.rs"]
+mod unified_scheduler;
+
 /// Configuration for one opt-in unified multi-target corpus run.
 #[derive(Clone, Debug)]
 pub(super) struct UnifiedConfig {
@@ -65,8 +68,8 @@ pub(super) struct UnifiedConfig {
 }
 
 impl UnifiedConfig {
-    pub(super) fn new(target_count: usize, workspace_root: PathBuf) -> Self {
-        let max_workers = super::corpus_worker_count(target_count.max(1));
+    pub(super) fn new(case_count: usize, workspace_root: PathBuf) -> Self {
+        let max_workers = super::corpus_worker_count(case_count.max(1));
         Self {
             workspace_root,
             max_workers,
@@ -299,6 +302,8 @@ impl UnifiedSummary {
 pub(super) struct UnifiedRunReport {
     pub(super) cases: Vec<CaseReport>,
     pub(super) summary: UnifiedSummary,
+    pub(super) scheduler: Option<super::supervisor::SupervisorStats>,
+    pub(super) scheduling_error: Option<String>,
 }
 
 /// CLI entry point for `faber corpus --unified [--targets ...]`.
@@ -377,7 +382,7 @@ pub(super) fn execute(args: &CorpusRunArgs) {
         Ok(dir) => dir,
         Err(error) => fail_config(&format!("cannot create unified workspace root: {error}")),
     };
-    let mut config = UnifiedConfig::new(target_list.len(), temp_root.path().to_path_buf());
+    let mut config = UnifiedConfig::new(manifest.cases.len(), temp_root.path().to_path_buf());
     config.device.clone_from(&args.device);
     config.library_home.clone_from(&args.library.library_home);
     config.cache_dir.clone_from(&args.cache_dir);
@@ -389,7 +394,7 @@ pub(super) fn execute(args: &CorpusRunArgs) {
         );
     }
 
-    let report = run_manifest(&manifest, &config, &ProductionBackends);
+    let report = unified_scheduler::run_manifest(&manifest, &config);
     for case in &report.cases {
         for target in &manifest.targets {
             if let Some(row) = case.targets.get(target) {
@@ -398,6 +403,23 @@ pub(super) fn execute(args: &CorpusRunArgs) {
         }
     }
     let summary = &report.summary;
+    if let Some(stats) = &report.scheduler {
+        eprintln!(
+            "unified workers (observed): peak_active={}, loss={}, spawned={}, replaced={}, timeouts={}, traps={}, malformed={}, peak_pending={}, peak_buffered={}",
+            stats.peak_active,
+            stats.worker_losses,
+            stats.workers_spawned,
+            stats.workers_replaced,
+            stats.timeouts,
+            stats.traps,
+            stats.malformed_responses,
+            stats.peak_pending,
+            stats.peak_completed_buffered
+        );
+    }
+    if let Some(error) = &report.scheduling_error {
+        eprintln!("unified scheduler error: {error}");
+    }
     eprintln!(
         "corpus unified summary: {} case(s), {} target run(s): {} passed, {} refused ({} designed, {} not-yet, {} never), {} not-applicable, failed: {} [{}] (frontends={}, shared_mir={}, reanalyses={}, cache_hits={}, cache_partial_hits={}, cache_misses={})",
         summary.cases,
@@ -436,6 +458,19 @@ pub(super) fn execute(args: &CorpusRunArgs) {
         "shared_mir_lowerings": summary.total_shared_mir_lowerings,
         "dispatched_reanalyses": summary.total_dispatched_reanalyses,
     });
+    let scheduler_json = scheduler_summary(
+        report.scheduler.as_ref(),
+        report.scheduling_error.as_deref(),
+    );
+    summary_json
+        .as_object_mut()
+        .expect("summary object")
+        .extend(
+            scheduler_json
+                .as_object()
+                .expect("scheduler object")
+                .clone(),
+        );
     if config.cache_dir.is_some() {
         summary_json["cache_hits"] = json!(summary.cache_hits);
         summary_json["cache_partial_hits"] = json!(summary.cache_partial_hits);
@@ -476,23 +511,34 @@ struct QueuedRun {
 /// - One shared validated native MIR shared across ISA and CLIF-JIT.
 /// - Supervised execution through [`ResidentSupervisor`] + [`IsolatedCommandBackend`] with
 ///   per-job [`isolation::JobWorkspace`], [`ResourceLimits`], and bounded stream draining.
+#[cfg(test)]
 pub(super) fn run_manifest<H: BackendHooks>(
     manifest: &CaseManifestSet,
     config: &UnifiedConfig,
     hooks: &H,
 ) -> UnifiedRunReport {
-    let mut cases = Vec::with_capacity(manifest.cases.len());
     let mut preflight = config
         .static_preflight_helper
         .as_deref()
         .map(super::static_preflight::Preflight::new);
+    let cases = manifest
+        .cases
+        .iter()
+        .map(|entry| run_single_case(entry, &manifest.targets, config, hooks, preflight.as_mut()))
+        .collect();
+    summarize_cases(cases, None, None)
+}
+
+fn summarize_cases(
+    cases: Vec<CaseReport>,
+    scheduler: Option<super::supervisor::SupervisorStats>,
+    scheduling_error: Option<String>,
+) -> UnifiedRunReport {
     let mut summary = UnifiedSummary {
-        cases: manifest.cases.len(),
+        cases: cases.len(),
         ..UnifiedSummary::default()
     };
-    for entry in &manifest.cases {
-        let case_report =
-            run_single_case(entry, &manifest.targets, config, hooks, preflight.as_mut());
+    for case_report in &cases {
         summary.total_frontend_analyses += case_report.frontend_analyses;
         summary.total_shared_mir_lowerings += case_report.shared_mir_lowerings;
         summary.total_dispatched_reanalyses += case_report.dispatched_reanalyses;
@@ -508,9 +554,27 @@ pub(super) fn run_manifest<H: BackendHooks>(
         for target_report in case_report.targets.values() {
             summary.record_target(target_report);
         }
-        cases.push(case_report);
     }
-    UnifiedRunReport { cases, summary }
+    UnifiedRunReport {
+        cases,
+        summary,
+        scheduler,
+        scheduling_error,
+    }
+}
+
+fn scheduler_summary(
+    stats: Option<&super::supervisor::SupervisorStats>,
+    error: Option<&str>,
+) -> Value {
+    let complete = error.is_none();
+    json!({
+        "worker_loss": stats.filter(|_| complete).map(|s| s.worker_losses),
+        "peak_active": stats.filter(|_| complete).map(|s| s.peak_active),
+        "worker_loss_observed": stats.map(|s| s.worker_losses),
+        "peak_active_observed": stats.map(|s| s.peak_active),
+        "scheduling_error": error,
+    })
 }
 
 pub(super) fn run_single_case<H: BackendHooks>(
