@@ -417,6 +417,9 @@ impl<'a> ServiceRegistry<'a> {
     /// the hook. Ordering follows ascending `(teardown_rank, first_index)`.
     #[must_use]
     pub fn teardown_hooks(&self) -> Vec<(ServiceFamily, u8, ResetFn)> {
+        if self.services.is_empty() {
+            return Vec::new();
+        }
         let mut seen_families = 0_u32;
         let mut hooks: Vec<(u8, usize, ServiceFamily, ResetFn)> = Vec::new();
         for (index, desc) in self.services.iter().enumerate() {
@@ -429,7 +432,15 @@ impl<'a> ServiceRegistry<'a> {
                 hooks.push((rank, index, desc.family, reset));
             }
         }
-        hooks.sort_by_key(|(rank, index, _, _)| (*rank, *index));
+        // PERF: At most 12 service families exist; an inline insertion sort avoids
+        // instantiating std's `driftsort` machinery in minimal dead-stripped binaries.
+        for i in 1..hooks.len() {
+            let mut j = i;
+            while j > 0 && (hooks[j].0, hooks[j].1) < (hooks[j - 1].0, hooks[j - 1].1) {
+                hooks.swap(j, j - 1);
+                j -= 1;
+            }
+        }
         hooks
             .into_iter()
             .map(|(rank, _, family, reset)| (family, rank, reset))
@@ -438,6 +449,9 @@ impl<'a> ServiceRegistry<'a> {
 
     /// Execute all selected families' teardown hooks in canonical `teardown_rank` order.
     pub fn reset_execution_state(&self) {
+        if self.services.is_empty() {
+            return;
+        }
         for (_, _, reset) in self.teardown_hooks() {
             reset();
         }
@@ -449,6 +463,16 @@ impl<'a> ServiceRegistry<'a> {
 pub fn sort_by_dispatch_rank(services: &[ServiceDescriptor]) -> Vec<ServiceDescriptor> {
     let mut indexed: Vec<(usize, ServiceDescriptor)> =
         services.iter().copied().enumerate().collect();
-    indexed.sort_by_key(|(index, desc)| (desc.dispatch_rank, *index));
+    // PERF: Descriptor slices are small (≤12 families); avoid `driftsort` codegen.
+    for i in 1..indexed.len() {
+        let mut j = i;
+        while j > 0
+            && (indexed[j].1.dispatch_rank, indexed[j].0)
+                < (indexed[j - 1].1.dispatch_rank, indexed[j - 1].0)
+        {
+            indexed.swap(j, j - 1);
+            j -= 1;
+        }
+    }
     indexed.into_iter().map(|(_, desc)| desc).collect()
 }
