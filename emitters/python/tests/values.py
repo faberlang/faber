@@ -138,6 +138,22 @@ main {
 }
 '''), b"1 2\n5 8 [3, 8]\n")
 
+    check(build(root, "projected_mut_arguments", r'''
+class Holder {
+    mut signed value
+}
+fn update(mut signed value) → void {
+    value ← value + 5
+}
+main {
+    mut Holder holder ← Holder { value = 2 }
+    mut list<signed> xs ← [7, 9]
+    update(mut holder.value)
+    update(mut xs[0])
+    console.out ⇇ "§ §\n"(holder.value, xs)
+}
+'''), b"7 [12, 9]\n")
+
     check(build(root, "recovery", r'''
 class Bin {
     mut signed left
