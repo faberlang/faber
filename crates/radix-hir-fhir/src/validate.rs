@@ -591,9 +591,20 @@ struct IntegrityChecks<'a> {
     /// Optional explicit per-reference external definitions for package-scoped validation.
     /// Always `None` during standalone validation (`validate_hir_artifact` / `decode_sexp`).
     external_defs: Option<&'a ExternalDefinitionMap>,
+    /// True while validating a non-executable `ForFields`/`MapFields` authored body.
+    /// Pre-specialization authored bodies retain unpruned family patterns whose
+    /// closed-set member is only resolved on the checked `steps` clones.
+    allow_unresolved_family_patterns: std::cell::Cell<bool>,
 }
 
 impl IntegrityChecks<'_> {
+    fn with_unresolved_family_patterns<T>(&self, f: impl FnOnce() -> T) -> T {
+        let previous = self.allow_unresolved_family_patterns.replace(true);
+        let result = f();
+        self.allow_unresolved_family_patterns.set(previous);
+        result
+    }
+
     /// Check only the dense symbol bound, not spelling or normalization.
     fn check_symbol(&self, sym: radix_lexer::Symbol) -> Result<(), HirArtifactError> {
         let idx = sym.0 as usize;
@@ -1267,6 +1278,7 @@ fn validate_referential_integrity_inner(
         interner_len,
         index_count: artifact.types.indices().len(),
         external_defs,
+        allow_unresolved_family_patterns: std::cell::Cell::new(false),
     };
 
     // ── Top-level validation ───────────────────────────────────────────
