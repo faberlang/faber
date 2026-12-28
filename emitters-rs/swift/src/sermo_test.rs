@@ -1058,3 +1058,41 @@ fn recovered_void_route_with_unit_pass_literal_emits_clean_unit_tuple_without_th
         output.code
     );
 }
+
+#[test]
+fn sermo_directional_real_pipeline() {
+    let source = r#"
+incipit {
+    sit sermo s ← aperi 'runtime:echo' ("salve")
+    sit meus<textus> m ← s.meus<textus>()
+    m.sink("ping")
+    m.fini()
+    sit tuus<textus> t ← s.tuus<textus>()
+    itera ex t.cursor() sit frame { sit textus value ← frame.data }
+    sit scrinium<textus> ∪ nihil got ← t.accipe()
+    sit sermo second ← aperi 'runtime:echo' ("vale")
+    sit scrinium<textus> ∪ nihil first ← second.tuus<textus>().accipe()
+    sit sermo failed ← aperi 'runtime:missing'
+    fac { sit bivalens closed ← s.close() } cape err { }
+    fac { sit bivalens closed ← failed.close() } cape err { }
+}
+"#;
+    let fixture = radix_semantic::test_support::analyze_source_for_target_la(
+        source,
+        radix_target::Target::HirSwift,
+    );
+    assert!(fixture.success(), "{:?}", fixture.diagnostics);
+    let hir = fixture.hir.as_ref().unwrap();
+    let code = SwiftCodegen::new(hir, &fixture.types, &fixture.interner)
+        .generate(hir, &fixture.types, &fixture.interner)
+        .unwrap()
+        .code;
+    assert!(code.contains(".meus(String.self)"), "{code}");
+    assert!(code.contains(".tuus(String.self)"), "{code}");
+    assert!(code.contains(".cursor()"), "{code}");
+    assert!(code.contains(".accipe()"), "{code}");
+    assert!(code.contains("try l_s.close()"), "{code}");
+    assert!(code.contains("try l_failed.close()"), "{code}");
+    assert!(code.contains("FaberSermoMeus<String>"), "{code}");
+    assert!(code.contains("FaberSermoTuus<String>"), "{code}");
+}

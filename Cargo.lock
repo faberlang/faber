@@ -954,6 +954,7 @@ dependencies = [
  "radix-hir-fhir",
  "radix-intrinsics",
  "radix-lexer",
+ "radix-semantic",
  "radix-runtime-contract",
  "radix-syntax",
  "radix-target",

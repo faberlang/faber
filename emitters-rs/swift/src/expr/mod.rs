@@ -1466,6 +1466,36 @@ fn generate_slot_expr_calls(
             exact::generate_exact_root(codegen, expr, writer)?;
         }
         HirExpressionKind::MethodCall(receiver, method, type_args, args, conversion) => {
+            if crate::sermo::is_sermo_expr(codegen, receiver) {
+                let name = codegen.resolve_symbol(*method);
+                if matches!(name, "meus" | "send" | "tuus" | "receive")
+                    && type_args.len() == 1
+                    && args.is_empty()
+                {
+                    generate_expr(codegen, receiver, writer)?;
+                    writer.write(&format!(
+                        ".{}({}.self)",
+                        name,
+                        crate::types::type_to_swift(codegen, type_args[0])?
+                    ));
+                    return Ok(());
+                }
+                if name == "close" && args.is_empty() {
+                    if codegen.in_call_default.get() {
+                    } else if codegen.unhandled_call_aborts() {
+                        codegen.uses_try_bang.set(true);
+                        writer.write("faberTryBang { try ");
+                        generate_expr(codegen, receiver, writer)?;
+                        writer.write(".close() }");
+                        return Ok(());
+                    } else {
+                        writer.write("try ");
+                    }
+                    generate_expr(codegen, receiver, writer)?;
+                    writer.write(".close()");
+                    return Ok(());
+                }
+            }
             if crate::console::is_namespace(codegen, receiver) {
                 if type_args.is_empty() && conversion.is_none() {
                     match (

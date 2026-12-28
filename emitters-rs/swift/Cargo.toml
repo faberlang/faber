@@ -24,6 +24,7 @@ serde_json = "1"
 tempfile = "3"
 
 [dev-dependencies]
+radix-semantic = { path = "../../crates/radix-semantic" }
 flate2 = "1"
 
 [lib]

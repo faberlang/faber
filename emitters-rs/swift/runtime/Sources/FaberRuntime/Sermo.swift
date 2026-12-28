@@ -92,7 +92,7 @@ public enum FaberSermoStatus: Equatable, CustomStringConvertible, Sendable {
     public var description: String {
         switch self {
         case .done:
-            return "done"
+            return "status.done"
         case .error(let msg):
             return "error(\(msg))"
         case .cancelled:
@@ -125,6 +125,8 @@ public final class FaberSermo {
     private var cursor: Int = 0
     private var fault: Error?
     private var closed: Bool = false
+    private var outgoingClosed = false
+    private var echo = false
 
     private init(route: String, frames: [Any] = [], fault: Error? = nil) {
         self.route = route
@@ -179,9 +181,13 @@ public final class FaberSermo {
         // 2. Built-in routes.
         if route == "runtime:echo" || route == "faber:echo" {
             if let opener, !((opener as? _FaberOptionalBox)?._faberIsNil ?? false) {
-                return FaberSermo(route: route, frames: [opener])
+                let result = FaberSermo(route: route, frames: [opener])
+                result.echo = true
+                return result
             }
-            return FaberSermo(route: route, frames: [])
+            let result = FaberSermo(route: route, frames: [])
+            result.echo = true
+            return result
         }
 
         // 3. Host dispatch hook.
@@ -339,25 +345,64 @@ public final class FaberSermo {
         )
     }
 
-    /// Receive the next frame from the conversation (`accipe` / `.receive()`).
-    public func receive<T>(_ type: T.Type = T.self) -> FaberSermoScrinium<T>? {
-        guard !closed, fault == nil, cursor < frames.count else {
-            return nil
-        }
-        let item = frames[cursor]
-        cursor += 1
-        if let typed = item as? T {
-            return FaberSermoScrinium(data: typed)
-        }
-        return nil
+    public func meus<T>(_ type: T.Type) -> FaberSermoMeus<T> { FaberSermoMeus(self) }
+    public func send<T>(_ type: T.Type) -> FaberSermoMeus<T> { meus(type) }
+    public func tuus<T>(_ type: T.Type) -> FaberSermoTuus<T> { FaberSermoTuus(self) }
+    public func receive<T>(_ type: T.Type) -> FaberSermoTuus<T> { tuus(type) }
+
+    fileprivate func push<T>(_ value: T) {
+        precondition(!outgoingClosed, "send half-stream is closed")
+        if echo && !closed { frames.append(value) }
     }
 
-    /// Close the conversation (`fini` / `.close()`).
-    public func close() -> FaberSermoStatus {
-        closed = true
-        if let fault {
-            return .error(FaberRuntimeError.message(from: fault))
-        }
+    fileprivate func finishOutgoing() -> FaberSermoStatus {
+        outgoingClosed = true
         return .done
     }
+
+    fileprivate func next<T>() -> FaberSermoScrinium<T>? {
+        guard !closed, fault == nil, cursor < frames.count else { return nil }
+        let item = frames[cursor]
+        cursor += 1
+        guard let typed = item as? T else { return nil }
+        return FaberSermoScrinium(data: typed)
+    }
+
+    fileprivate func finishInbound() -> FaberSermoStatus {
+        cursor = frames.count
+        if let fault { return .error(FaberRuntimeError.message(from: fault)) }
+        return .done
+    }
+
+    @discardableResult
+    public func close() throws -> Bool {
+        if closed { return false }
+        closed = true
+        if let fault { throw fault }
+        return true
+    }
+}
+
+public final class FaberSermoMeus<T> {
+    private let source: FaberSermo
+    fileprivate init(_ source: FaberSermo) { self.source = source }
+    public func sink(_ value: T) { source.push(value) }
+    public func flush() {}
+    @discardableResult public func fini() -> FaberSermoStatus { source.finishOutgoing() }
+    @discardableResult public func finish() -> FaberSermoStatus { fini() }
+}
+
+public final class FaberSermoTuus<T> {
+    private let source: FaberSermo
+    fileprivate init(_ source: FaberSermo) { self.source = source }
+    public func accipe() -> FaberSermoScrinium<T>? { source.next() }
+    public func get() -> FaberSermoScrinium<T>? { accipe() }
+    public func cursor() -> AnySequence<FaberSermoScrinium<T>> {
+        AnySequence { AnyIterator { self.accipe() } }
+    }
+    public func iterator() -> AnySequence<FaberSermoScrinium<T>> { cursor() }
+    public func exhauri() -> [T] { cursor().map { $0.data } }
+    public func drain() -> [T] { exhauri() }
+    @discardableResult public func fini() -> FaberSermoStatus { source.finishInbound() }
+    @discardableResult public func finish() -> FaberSermoStatus { fini() }
 }

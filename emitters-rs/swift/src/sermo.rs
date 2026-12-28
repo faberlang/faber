@@ -85,21 +85,26 @@ pub fn frame_type_to_swift(
     }
     codegen.uses_sermo_runtime.set(true);
     match raw {
-        "sermo" | "meus" | "tuus" => Ok(Some("FaberSermo".to_owned())),
-        "status" => Ok(Some("FaberSermoStatus".to_owned())),
-        "scrinium" => {
+        "sermo" => Ok(Some("FaberSermo".to_owned())),
+        "meus" | "tuus" | "scrinium" => {
             let elem = applied_args
                 .and_then(|args| {
                     args.iter().find_map(|arg| match arg {
                         AppliedArg::Type(ty) => Some(*ty),
-                        AppliedArg::Size(_) | AppliedArg::Policy(_) => None,
+                        _ => None,
                     })
                 })
                 .map(|ty| type_to_swift(codegen, ty))
-                .transpose()?;
-            let inner = elem.unwrap_or_else(|| "Any".to_owned());
-            Ok(Some(format!("FaberSermoScrinium<{inner}>")))
+                .transpose()?
+                .unwrap_or_else(|| "Any".to_owned());
+            let name = match raw {
+                "meus" => "FaberSermoMeus",
+                "tuus" => "FaberSermoTuus",
+                _ => "FaberSermoScrinium",
+            };
+            Ok(Some(format!("{name}<{elem}>")))
         }
+        "status" => Ok(Some("FaberSermoStatus".to_owned())),
         _ => Ok(None),
     }
 }
