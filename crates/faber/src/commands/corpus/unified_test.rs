@@ -76,6 +76,7 @@ struct MockBackends {
     fail_isa_emit: Option<EmitBytesOutcome>,
     fail_clif_prep: Option<TargetPrep>,
     delegate_clif_to_prod: bool,
+    real_external_sources: Option<BTreeMap<(String, String), Vec<u8>>>,
     clif_saw_kernel: Cell<bool>,
 }
 
@@ -91,6 +92,7 @@ impl MockBackends {
             fail_isa_emit: None,
             fail_clif_prep: None,
             delegate_clif_to_prod: false,
+            real_external_sources: None,
             clif_saw_kernel: Cell::new(false),
         }
     }
@@ -132,6 +134,18 @@ impl BackendHooks for MockBackends {
         _setup_timeout: Duration,
         _limits: &super::super::isolation::ResourceLimits,
     ) -> EmitBytesOutcome {
+        if let Some(sources) = &self.real_external_sources {
+            let name = entry_path
+                .file_name()
+                .expect("fixture name")
+                .to_string_lossy();
+            return EmitBytesOutcome::Bytes(
+                sources
+                    .get(&(name.into_owned(), target.to_owned()))
+                    .expect("target source")
+                    .clone(),
+            );
+        }
         self.hir_emitted.borrow_mut().push(target.to_owned());
         if self.reanalyze_target.as_deref() == Some(target) {
             let _ = radix::program::analyze::analyze_package_retaining_library_cache(
@@ -155,7 +169,33 @@ impl BackendHooks for MockBackends {
         _work_dir: &Path,
         _limits: &super::super::isolation::ResourceLimits,
     ) -> TargetPrep {
+        if self.real_external_sources.is_some() {
+            return ProductionBackends.build_external(
+                target,
+                _source_bytes,
+                contract,
+                _work_dir,
+                _limits,
+            );
+        }
         self.script_for(target, contract)
+    }
+
+    fn build_external_preflight(
+        &self,
+        target: &str,
+        source: &[u8],
+        contract: &TargetContract,
+        work_dir: &Path,
+        limits: &super::super::isolation::ResourceLimits,
+        preflight: Option<&mut super::super::static_preflight::Preflight>,
+    ) -> TargetPrep {
+        if self.real_external_sources.is_some() {
+            ProductionBackends
+                .build_external_preflight(target, source, contract, work_dir, limits, preflight)
+        } else {
+            self.build_external(target, source, contract, work_dir, limits)
+        }
     }
 
     fn emit_isa_object(
@@ -798,6 +838,24 @@ fn cli_unified_flags_are_strictly_opt_in() {
 
     let default = Wrapper::try_parse_from(["corpus"]).expect("default parse");
     assert!(!default.args.unified);
+    assert!(!default.args.static_preflight);
+    assert!(Wrapper::try_parse_from(["corpus", "--static-preflight"]).is_err());
+    assert!(
+        Wrapper::try_parse_from(["corpus", "--static-preflight-helper", "/tmp/helper"]).is_err()
+    );
+    let static_opt_in = Wrapper::try_parse_from([
+        "corpus",
+        "--unified",
+        "--static-preflight",
+        "--static-preflight-helper",
+        "/tmp/helper",
+    ])
+    .expect("preflight parse");
+    assert!(static_opt_in.args.static_preflight);
+    assert_eq!(
+        static_opt_in.args.static_preflight_helper.as_deref(),
+        Some(Path::new("/tmp/helper"))
+    );
     assert!(default.args.targets.is_empty());
 
     let opt_in = Wrapper::try_parse_from([
@@ -1349,4 +1407,520 @@ fn unified_cache_provider_uses_pch_retries_and_reuses_go_path() {
     assert_eq!(selected, go_cache().expect("provider cache"));
     let go_mod = super::super::unified_targets::format_go_mod(Some(&selected));
     assert!(go_mod.contains(&root.join("go-runtime/digest").display().to_string()));
+}
+
+#[cfg(unix)]
+#[test]
+fn static_preflight_skips_only_rejected_go_builds() {
+    const PROBE: &str = "FABER_STATIC_PREFLIGHT_PROBE";
+    if std::env::var_os(PROBE).is_none() {
+        let dir = TempDir::new().expect("tempdir");
+        let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
+            .args(["--exact", "commands::corpus::unified::unified_test::static_preflight_skips_only_rejected_go_builds"])
+            .env(PROBE, dir.path())
+            .env("PATH", dir.path())
+            .env("FABER_GO_RUNTIME_DIR", dir.path().join("runtime"))
+            .output().expect("run isolated test");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+    use std::os::unix::fs::PermissionsExt;
+    let root = PathBuf::from(std::env::var_os(PROBE).expect("probe path"));
+    let runtime = root.join("runtime");
+    write_file(&runtime.join("go.mod"), "module faber/rt\n\ngo 1.22\n");
+    let go = root.join("go");
+    write_file(
+        &go,
+        &format!(
+            "#!/bin/sh\nif [ \"$1\" = env ]; then printf '%s\\n' '{{\"GOVERSION\":\"go1.22.1\",\"GOOS\":\"linux\",\"GOARCH\":\"amd64\",\"GOWORK\":\"\",\"GOTOOLCHAIN\":\"auto\",\"GOEXPERIMENT\":\"\"}}'; else printf 'build\\n' >> '{}'; exit 1; fi\n",
+            root.join("build.log").display()
+        ),
+    );
+    fs::set_permissions(&go, fs::Permissions::from_mode(0o755)).expect("chmod go");
+    let helper = root.join("helper");
+    write_file(
+        &helper,
+        "#!/bin/sh\nread line; printf '%s\\n' '{\"version\":1,\"id\":\"1\",\"status\":\"identity\",\"diagnostic\":\"\",\"identity\":{\"go_version\":\"go1.22.1\"}}'\nread line; printf '%s\\n' '{\"version\":1,\"id\":\"2\",\"status\":\"rejected\",\"diagnostic\":\"source error\"}'\nread line; printf '%s\\n' '{\"version\":1,\"id\":\"3\",\"status\":\"accepted\",\"diagnostic\":\"\"}'\n",
+    );
+    fs::set_permissions(&helper, fs::Permissions::from_mode(0o755)).expect("chmod helper");
+    let input = root.join("test.fab");
+    write_file(&input, "+++ faber\nmain { }\n");
+    let manifest = must(manifest::load_single_manifest(&input, &["go"]), "manifest");
+    let contract = manifest.cases[0].target("go").expect("go contract");
+    let limits = super::super::isolation::ResourceLimits::default();
+    let mut preflight = super::super::static_preflight::Preflight::new(&helper);
+    let build = |preflight: Option<&mut super::super::static_preflight::Preflight>| {
+        ProductionBackends.build_external_preflight(
+            "go",
+            b"package main\nfunc main() {}\n",
+            contract,
+            &root,
+            &limits,
+            preflight,
+        )
+    };
+    assert!(matches!(
+        build(Some(&mut preflight)),
+        TargetPrep::Failed { .. }
+    ));
+    assert!(
+        !root.join("build.log").exists(),
+        "rejection must avoid go build"
+    );
+    assert!(matches!(
+        build(Some(&mut preflight)),
+        TargetPrep::Failed { .. }
+    ));
+    assert!(matches!(build(None), TargetPrep::Failed { .. }));
+    let mut pinned = contract.clone();
+    pinned.reject_tokens.push("E0001".to_owned());
+    assert!(matches!(
+        ProductionBackends.build_external_preflight(
+            "go",
+            b"package main\nfunc main() {}\n",
+            &pinned,
+            &root,
+            &limits,
+            Some(&mut preflight)
+        ),
+        TargetPrep::Failed { .. }
+    ));
+    drop(preflight);
+    let mut missing = super::super::static_preflight::Preflight::new(&root.join("missing"));
+    assert!(matches!(
+        build(Some(&mut missing)),
+        TargetPrep::Failed { .. }
+    ));
+    drop(missing);
+    for (name, tail) in [("crash", "exit 1"), ("timeout", "exec /bin/sleep 5")] {
+        let path = root.join(name);
+        write_file(
+            &path,
+            &format!(
+                "#!/bin/sh\nread line; printf '%s\\n' '{{\"version\":1,\"id\":\"1\",\"status\":\"identity\",\"diagnostic\":\"\",\"identity\":{{\"go_version\":\"go1.22.1\"}}}}'\nread line; {tail}\n"
+            ),
+        );
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("chmod helper");
+        let mut failing = super::super::static_preflight::Preflight::new(&path);
+        let mut fast_contract = contract.clone();
+        fast_contract.setup_timeout = Duration::from_millis(100);
+        assert!(matches!(
+            ProductionBackends.build_external_preflight(
+                "go",
+                b"package main\nfunc main() {}\n",
+                &fast_contract,
+                &root,
+                &limits,
+                Some(&mut failing)
+            ),
+            TargetPrep::Failed { .. }
+        ));
+    }
+    assert_eq!(
+        fs::read_to_string(root.join("build.log"))
+            .expect("build log")
+            .lines()
+            .count(),
+        6
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn static_preflight_skips_only_rejected_c_builds() {
+    const PROBE: &str = "FABER_STATIC_C_PREFLIGHT_PROBE";
+    if std::env::var_os(PROBE).is_none() {
+        let dir = TempDir::new().expect("tempdir");
+        let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
+            .args(["--exact", "commands::corpus::unified::unified_test::static_preflight_skips_only_rejected_c_builds"])
+            .env(PROBE, dir.path())
+            .env("CC", dir.path().join("fake-clang"))
+            .env_remove("FABER_C_RUNTIME_DIR")
+            .output().expect("run isolated test");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+    use std::os::unix::fs::PermissionsExt;
+    fn root() -> PathBuf {
+        PathBuf::from(std::env::var_os(PROBE).expect("probe path"))
+    }
+    fn c_cache(
+        _: &Path,
+        _: &mut dyn FnMut(&mut std::process::Command) -> Option<(bool, Vec<u8>, Vec<u8>)>,
+    ) -> Option<(PathBuf, Option<PathBuf>)> {
+        let dir = root().join("include");
+        Some((dir.clone(), Some(dir.join("faber.h"))))
+    }
+    fn invalidate(_: &Path, _: &Path) {}
+    fn go_cache() -> Option<PathBuf> {
+        None
+    }
+    faber_cli::runtime_cache::register(faber_cli::runtime_cache::RuntimeCache {
+        c: c_cache,
+        invalidate_c: invalidate,
+        go: go_cache,
+    });
+    let root = root();
+    write_file(&root.join("include/faber.h"), "/* header */");
+    write_file(&root.join("include/faber.h.pch"), "PCH");
+    fs::create_dir_all(root.join("resource")).expect("resource");
+    fs::create_dir_all(root.join("sdk")).expect("sdk");
+    let cc = root.join("fake-clang");
+    write_file(
+        &cc,
+        &format!(
+            "#!/bin/sh\ncase \"$1\" in\n--version) printf '%s\\n' 'clang version test';;\n-###) printf '%s\\n' '\"clang\" \"-cc1\" \"-triple\" \"test-triple\" \"-isysroot\" \"{}\"' >&2;;\n-print-resource-dir) printf '%s\\n' '{}';;\n*) printf 'build\\n' >> '{}'; exit 1;;\nesac\n",
+            root.join("sdk").display(),
+            root.join("resource").display(),
+            root.join("build.log").display()
+        ),
+    );
+    fs::set_permissions(&cc, fs::Permissions::from_mode(0o755)).expect("chmod clang");
+    let helper = root.join("helper");
+    write_file(
+        &helper,
+        "#!/bin/sh\nread line; printf '%s\\n' '{\"version\":1,\"id\":\"1\",\"status\":\"identity\",\"diagnostic\":\"\",\"identity\":{\"clang_version\":\"clang version test\",\"clang_target\":\"test-triple\"}}'\nread line; printf '%s\\n' '{\"version\":1,\"id\":\"2\",\"status\":\"rejected\",\"diagnostic\":\"source error\"}'\nread line; printf '%s\\n' '{\"version\":1,\"id\":\"3\",\"status\":\"accepted\",\"diagnostic\":\"\"}'\n",
+    );
+    fs::set_permissions(&helper, fs::Permissions::from_mode(0o755)).expect("chmod helper");
+    let input = root.join("test.fab");
+    write_file(&input, "+++ faber\nmain { }\n");
+    let manifest = must(manifest::load_single_manifest(&input, &["c"]), "manifest");
+    let contract = manifest.cases[0].target("c").expect("c contract");
+    let limits = super::super::isolation::ResourceLimits::default();
+    let mut preflight = super::super::static_preflight::Preflight::new(&helper);
+    let build = |preflight: Option<&mut super::super::static_preflight::Preflight>| {
+        ProductionBackends.build_external_preflight(
+            "c",
+            b"#include \"faber.h\"\nint main(void) { return 0; }\n",
+            contract,
+            &root,
+            &limits,
+            preflight,
+        )
+    };
+    assert!(matches!(
+        build(Some(&mut preflight)),
+        TargetPrep::Failed { .. }
+    ));
+    assert!(
+        !root.join("build.log").exists(),
+        "rejection must avoid clang"
+    );
+    assert!(matches!(
+        build(Some(&mut preflight)),
+        TargetPrep::Failed { .. }
+    ));
+    assert!(
+        root.join("build.log").exists(),
+        "acceptance must invoke clang"
+    );
+    let before = fs::read_to_string(root.join("build.log"))
+        .expect("build log")
+        .lines()
+        .count();
+    write_file(&root.join("include/faber.h.pch"), "changed PCH");
+    assert!(matches!(
+        build(Some(&mut preflight)),
+        TargetPrep::Failed { .. }
+    ));
+    let after = fs::read_to_string(root.join("build.log"))
+        .expect("build log")
+        .lines()
+        .count();
+    assert!(after > before, "stale PCH must use ordinary build");
+}
+
+/// Real resident checker and real compiler integration. Only the emitted bytes are controlled,
+/// so both valid and deliberately invalid generated sources exercise the production build path.
+#[cfg(unix)]
+#[test]
+fn real_static_preflight_preserves_c_go_verdicts_across_cases() {
+    const PROBE: &str = "FABER_REAL_PREFLIGHT_PROBE";
+    if std::env::var_os(PROBE).is_none() {
+        let query = |arg: &str| -> Option<String> {
+            let output = std::process::Command::new("llvm-config")
+                .arg(arg)
+                .output()
+                .ok()?;
+            output
+                .status
+                .success()
+                .then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
+        };
+        let (Some(bin), Some(include), Some(lib)) =
+            (query("--bindir"), query("--includedir"), query("--libdir"))
+        else {
+            eprintln!("real preflight regression skipped: llvm-config is unavailable");
+            return;
+        };
+        if std::process::Command::new("go")
+            .arg("version")
+            .output()
+            .is_err()
+        {
+            eprintln!("real preflight regression skipped: Go is unavailable");
+            return;
+        }
+        let root = TempDir::new().expect("temporary test root");
+        let helper = root.path().join("corpus-preflight");
+        let output = std::process::Command::new("go")
+            .args(["build", "-o"])
+            .arg(&helper)
+            .arg(".")
+            .current_dir(repo_root().join("tools/corpus-preflight"))
+            .env("CGO_ENABLED", "1")
+            .env("CGO_CFLAGS", format!("-I{include}"))
+            .env("CGO_LDFLAGS", format!("-L{lib} -Wl,-rpath,{lib} -lclang"))
+            .env("GOWORK", "off")
+            .output()
+            .expect("build actual helper");
+        assert!(
+            output.status.success(),
+            "helper build: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let clang = Path::new(&bin).join("clang");
+        assert!(
+            clang.is_file(),
+            "matching clang unavailable: {}",
+            clang.display()
+        );
+        let go_env = std::process::Command::new("go")
+            .args(["env", "GOROOT"])
+            .output()
+            .expect("resolve Go toolchain");
+        assert!(go_env.status.success());
+        let go = PathBuf::from(String::from_utf8_lossy(&go_env.stdout).trim()).join("bin/go");
+        assert!(go.is_file(), "Go executable unavailable");
+        let wrappers = root.path().join("wrappers");
+        fs::create_dir_all(&wrappers).expect("wrapper directory");
+        let shell_path =
+            |path: &Path| format!("'{}'", path.display().to_string().replace('\'', "'\\''"));
+        let cc_wrapper = wrappers.join("clang");
+        let go_wrapper = wrappers.join("go");
+        write_file(
+            &cc_wrapper,
+            &format!(
+                "#!/bin/sh\nif [ \"$1\" = -O0 ]; then printf '%s\\n' \"$*\" >> \"${{{PROBE}}}/c-builds.log\"; fi\nexec {} \"$@\"\n",
+                shell_path(&clang)
+            ),
+        );
+        write_file(
+            &go_wrapper,
+            &format!(
+                "#!/bin/sh\nif [ \"$1\" = build ]; then pwd >> \"${{{PROBE}}}/go-builds.log\"; fi\nexec {} \"$@\"\n",
+                shell_path(&go)
+            ),
+        );
+        use std::os::unix::fs::PermissionsExt;
+        for path in [&cc_wrapper, &go_wrapper] {
+            fs::set_permissions(path, fs::Permissions::from_mode(0o755))
+                .expect("chmod compiler wrapper");
+        }
+        let mut paths = vec![wrappers];
+        paths.extend(std::env::split_paths(
+            &std::env::var_os("PATH").unwrap_or_default(),
+        ));
+        let include_dir = root.path().join("include");
+        fs::create_dir_all(&include_dir).expect("include dir");
+        let source_dir = repo_root().join("emitters-rs/c/runtime/c");
+        for entry in fs::read_dir(source_dir).expect("C runtime") {
+            let entry = entry.expect("runtime entry");
+            let path = entry.path();
+            if path.is_file()
+                && matches!(
+                    path.extension().and_then(|ext| ext.to_str()),
+                    Some("h" | "inc")
+                )
+            {
+                fs::copy(&path, include_dir.join(entry.file_name())).expect("copy runtime header");
+            }
+        }
+        let output = std::process::Command::new(&clang)
+            .args(["-O0", "-pthread", "-I"])
+            .arg(&include_dir)
+            .args(["-x", "c-header"])
+            .arg(include_dir.join("faber.h"))
+            .arg("-o")
+            .arg(include_dir.join("faber.h.pch"))
+            .output()
+            .expect("prepare real PCH");
+        assert!(
+            output.status.success(),
+            "PCH: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
+            .args(["--exact", "commands::corpus::unified::unified_test::real_static_preflight_preserves_c_go_verdicts_across_cases"])
+            .env(PROBE, root.path()).env("CC", cc_wrapper)
+            .env("PATH", std::env::join_paths(paths).expect("test PATH"))
+            .env("FABER_GO_RUNTIME_DIR", repo_root().join("emitters-rs/go/runtime"))
+            .env_remove("FABER_C_RUNTIME_DIR")
+            .env("GOWORK", "off")
+            .env("GOPROXY", "off")
+            .output().expect("run isolated parity test");
+        assert!(
+            output.status.success(),
+            "parity test: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+    fn c_cache(
+        _: &Path,
+        _: &mut dyn FnMut(&mut std::process::Command) -> Option<(bool, Vec<u8>, Vec<u8>)>,
+    ) -> Option<(PathBuf, Option<PathBuf>)> {
+        let include = PathBuf::from(std::env::var_os(PROBE)?).join("include");
+        Some((include.clone(), Some(include.join("faber.h"))))
+    }
+    fn invalidate(_: &Path, _: &Path) {}
+    fn go_cache() -> Option<PathBuf> {
+        None
+    }
+    faber_cli::runtime_cache::register(faber_cli::runtime_cache::RuntimeCache {
+        c: c_cache,
+        invalidate_c: invalidate,
+        go: go_cache,
+    });
+    let root = PathBuf::from(std::env::var_os(PROBE).expect("probe root"));
+    let suite = root.join("suite");
+    write_file(
+        &suite.join("corpus.toml"),
+        "version = 1\ncases_dir = 'cases'\n",
+    );
+    let names = [
+        "01-valid.fab",
+        "02-errors.fab",
+        "03-valid.fab",
+        "04-unavailable.fab",
+    ];
+    for name in names {
+        write_file(&suite.join("cases").join(name), "+++ faber\nmain { }\n");
+    }
+    let targets = ["c", "go", "clif-jit"];
+    let manifest = must(
+        manifest::load_suite_manifest(&suite, &targets, &Selectors::default()),
+        "manifest",
+    );
+    assert_eq!(manifest.cases.len(), 4);
+    let mut sources = BTreeMap::new();
+    for name in names {
+        let invalid = name == "02-errors.fab";
+        let c = if invalid {
+            "#include \"faber.h\"\nint main(void) { return missing_value; }\n"
+        } else {
+            "#include \"faber.h\"\nint main(void) { return 0; }\n"
+        };
+        let go = if name == "04-unavailable.fab" {
+            "package main\nimport _ \"example.invalid/missing\"\nfunc main() {}\n"
+        } else if invalid {
+            "package main\nfunc main() { _ = missing_value }\n"
+        } else {
+            "package main\nfunc main() {}\n"
+        };
+        sources.insert((name.to_owned(), "c".to_owned()), c.as_bytes().to_vec());
+        sources.insert((name.to_owned(), "go".to_owned()), go.as_bytes().to_vec());
+    }
+    let mut hooks = MockBackends::new(root.join("scripts"));
+    hooks.real_external_sources = Some(sources);
+    hooks.delegate_clif_to_prod = true;
+    let run = |name: &str, helper: Option<PathBuf>| {
+        let mut cfg = UnifiedConfig::new(targets.len(), root.join(name));
+        cfg.static_preflight_helper = helper;
+        run_manifest(&manifest, &cfg, &hooks)
+    };
+    let ordinary = run("ordinary", None);
+    let enabled = run("enabled", Some(root.join("corpus-preflight")));
+    let fallback = run("fallback", Some(root.join("missing-helper")));
+    for index in 0..4 {
+        for target in targets {
+            let baseline = ordinary.cases[index]
+                .target(target)
+                .expect("ordinary target");
+            let checked = enabled.cases[index].target(target).expect("checked target");
+            let missing = fallback.cases[index]
+                .target(target)
+                .expect("fallback target");
+            assert_eq!(
+                (checked.status, checked.refusal_class),
+                (baseline.status, baseline.refusal_class),
+                "{index} {target}: {checked:?}"
+            );
+            assert_eq!(
+                (missing.status, missing.refusal_class),
+                (baseline.status, baseline.refusal_class),
+                "{index} {target}: {missing:?}"
+            );
+            assert_eq!(checked.reanalyses, 0, "{index} {target}");
+            if target != "clif-jit" {
+                let expected = if index == 1 {
+                    "rejected:"
+                } else if index == 3 && target == "go" {
+                    "unavailable:"
+                } else {
+                    "accepted:"
+                };
+                assert!(
+                    checked
+                        .preflight_note
+                        .as_deref()
+                        .unwrap_or("")
+                        .starts_with(expected),
+                    "real helper did not {expected}: {checked:?}"
+                );
+                assert!(
+                    missing
+                        .preflight_note
+                        .as_deref()
+                        .unwrap_or("")
+                        .starts_with("unavailable:"),
+                    "missing-helper fallback: {missing:?}"
+                );
+                assert_eq!(
+                    baseline.status,
+                    if index == 1 || (index == 3 && target == "go") {
+                        "fail"
+                    } else {
+                        "pass"
+                    }
+                );
+            }
+        }
+        assert_eq!(enabled.cases[index].dispatched_reanalyses, 0);
+        assert_eq!(ordinary.cases[index].dispatched_reanalyses, 0);
+        assert_eq!(fallback.cases[index].dispatched_reanalyses, 0);
+    }
+    for (log, suffix) in [("c-builds.log", "build-c"), ("go-builds.log", "build-go")] {
+        let log = fs::read_to_string(root.join(log)).expect("compiler invocation log");
+        let contains = |mode: &str, index: usize| {
+            log.lines()
+                .any(|line| line.contains(&format!("/{mode}/case-{index:04}/{suffix}")))
+        };
+        assert!(
+            contains("ordinary", 1),
+            "baseline error must invoke compiler: {log}"
+        );
+        assert!(
+            !contains("enabled", 1),
+            "real rejection must skip compiler: {log}"
+        );
+        for index in [0, 2, 3] {
+            assert!(
+                contains("enabled", index),
+                "acceptance/unavailability must invoke compiler: {log}"
+            );
+        }
+        assert!(
+            contains("fallback", 1),
+            "missing-helper fallback must invoke compiler: {log}"
+        );
+    }
 }

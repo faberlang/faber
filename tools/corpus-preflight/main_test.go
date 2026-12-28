@@ -197,3 +197,17 @@ func TestGoArchitectureSizes(t *testing.T) {
 		t.Fatal("unsupported GOARCH accepted")
 	}
 }
+
+func TestIdentityRequest(t *testing.T) {
+	var out bytes.Buffer
+	if err := serve(strings.NewReader("{\"version\":1,\"id\":\"identity\",\"language\":\"identity\",\"source\":\"\",\"context\":{}}\n"), &out); err != nil {
+		t.Fatal(err)
+	}
+	var r response
+	if err := json.Unmarshal(out.Bytes(), &r); err != nil {
+		t.Fatal(err)
+	}
+	if r.ID != "identity" || r.Status != "identity" || r.Identity == nil || r.Identity.ClangVersion == "" || r.Identity.ClangTarget == "" || r.Identity.GoVersion != runtime.Version() || r.Identity.GoOS != runtime.GOOS || r.Identity.GoArch != runtime.GOARCH {
+		t.Fatalf("identity: %+v", r)
+	}
+}

@@ -1045,6 +1045,14 @@ pub struct CorpusRunArgs {
     #[arg(long)]
     pub unified: bool,
 
+    /// Use the optional resident C/Go static checker before unified builds.
+    #[arg(long, requires = "unified")]
+    pub static_preflight: bool,
+
+    /// Path to the resident checker (defaults to `corpus-preflight` on PATH).
+    #[arg(long, value_name = "PATH", requires = "static_preflight")]
+    pub static_preflight_helper: Option<PathBuf>,
+
     /// Comma-separated targets for `--unified` (defaults to `isa,clif-jit,c,go`). Rejected unless
     /// `--unified` is also passed.
     #[arg(long = "targets", value_name = "TARGET,...", value_delimiter = ',')]

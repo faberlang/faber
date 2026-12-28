@@ -59,6 +59,7 @@ pub(super) struct UnifiedConfig {
     pub(super) device: String,
     pub(super) library_home: Option<PathBuf>,
     pub(super) cache_dir: Option<PathBuf>,
+    pub(super) static_preflight_helper: Option<PathBuf>,
     pub(super) cache_profile: CacheProfile,
     pub(super) diagnostic_policy: radix::module::driver::DiagnosticPolicy,
 }
@@ -73,6 +74,7 @@ impl UnifiedConfig {
             device: "cpu".to_owned(),
             library_home: None,
             cache_dir: None,
+            static_preflight_helper: None,
             cache_profile: CacheProfile::default(),
             diagnostic_policy: radix::module::driver::DiagnosticPolicy::default(),
         }
@@ -92,6 +94,8 @@ pub(super) struct TargetReport {
     pub(super) refusal_class: Option<RefusalClass>,
     pub(super) reason: Option<String>,
     pub(super) diagnostics: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) preflight_note: Option<String>,
     pub(super) exit_code: Option<i32>,
     pub(super) reanalyses: u64,
     pub(super) elapsed_ms: f64,
@@ -115,6 +119,7 @@ impl TargetReport {
             controls: None,
             cleanup: None,
             tests: None,
+            preflight_note: None,
         }
     }
 
@@ -138,6 +143,7 @@ impl TargetReport {
             controls: None,
             cleanup: None,
             tests: None,
+            preflight_note: None,
         }
     }
 
@@ -155,6 +161,7 @@ impl TargetReport {
             controls: None,
             cleanup: None,
             tests: None,
+            preflight_note: None,
         }
     }
 
@@ -189,6 +196,9 @@ impl TargetReport {
         }
         if let Some(diagnostics) = &self.diagnostics {
             row["diagnostics"] = json!(diagnostics);
+        }
+        if let Some(note) = &self.preflight_note {
+            row["static_preflight"] = json!(note);
         }
         if let Some(code) = self.exit_code {
             row["exit"] = json!(code);
@@ -371,6 +381,13 @@ pub(super) fn execute(args: &CorpusRunArgs) {
     config.device.clone_from(&args.device);
     config.library_home.clone_from(&args.library.library_home);
     config.cache_dir.clone_from(&args.cache_dir);
+    if args.static_preflight {
+        config.static_preflight_helper = Some(
+            args.static_preflight_helper
+                .clone()
+                .unwrap_or_else(|| PathBuf::from("corpus-preflight")),
+        );
+    }
 
     let report = run_manifest(&manifest, &config, &ProductionBackends);
     for case in &report.cases {
@@ -465,12 +482,17 @@ pub(super) fn run_manifest<H: BackendHooks>(
     hooks: &H,
 ) -> UnifiedRunReport {
     let mut cases = Vec::with_capacity(manifest.cases.len());
+    let mut preflight = config
+        .static_preflight_helper
+        .as_deref()
+        .map(super::static_preflight::Preflight::new);
     let mut summary = UnifiedSummary {
         cases: manifest.cases.len(),
         ..UnifiedSummary::default()
     };
     for entry in &manifest.cases {
-        let case_report = run_single_case(entry, &manifest.targets, config, hooks);
+        let case_report =
+            run_single_case(entry, &manifest.targets, config, hooks, preflight.as_mut());
         summary.total_frontend_analyses += case_report.frontend_analyses;
         summary.total_shared_mir_lowerings += case_report.shared_mir_lowerings;
         summary.total_dispatched_reanalyses += case_report.dispatched_reanalyses;
@@ -496,6 +518,7 @@ pub(super) fn run_single_case<H: BackendHooks>(
     targets: &[String],
     config: &UnifiedConfig,
     hooks: &H,
+    mut preflight: Option<&mut super::static_preflight::Preflight>,
 ) -> CaseReport {
     let started = Instant::now();
     let mut target_reports: BTreeMap<String, TargetReport> = BTreeMap::new();
@@ -638,6 +661,7 @@ pub(super) fn run_single_case<H: BackendHooks>(
                         controls: None,
                         cleanup: None,
                         tests: None,
+                        preflight_note: None,
                     },
                 );
             }
@@ -678,6 +702,7 @@ pub(super) fn run_single_case<H: BackendHooks>(
                     controls: None,
                     cleanup: None,
                     tests: None,
+                    preflight_note: None,
                 },
             );
         }
@@ -698,6 +723,7 @@ pub(super) fn run_single_case<H: BackendHooks>(
     }
 
     let mut queued: Vec<QueuedRun> = Vec::new();
+    let mut preflight_notes = BTreeMap::new();
     let mut dispatched_reanalyses: u64 = 0;
 
     // Step 2: Independently qualify, emit, and build external HIR targets (C and Go) BEFORE
@@ -744,6 +770,9 @@ pub(super) fn run_single_case<H: BackendHooks>(
                 continue;
             };
             let branch_start = Instant::now();
+            if let Some(checker) = preflight.as_deref_mut() {
+                let _ = checker.take_note();
+            }
             let (prep, counts) = analyze::phase_counts::measure(|| {
                 if let Err((class, text)) = view_refusals_for_graph(&graph, hir_target) {
                     return TargetPrep::Refused {
@@ -779,12 +808,13 @@ pub(super) fn run_single_case<H: BackendHooks>(
                     contract.setup_timeout,
                     &config.limits,
                 ) {
-                    EmitBytesOutcome::Bytes(bytes) => hooks.build_external(
+                    EmitBytesOutcome::Bytes(bytes) => hooks.build_external_preflight(
                         &contract.target,
                         &bytes,
                         contract,
                         &case_work_dir,
                         &config.limits,
+                        preflight.as_deref_mut(),
                     ),
                     EmitBytesOutcome::Refused { class, diagnostics } => TargetPrep::Refused {
                         phase: "emit",
@@ -802,6 +832,12 @@ pub(super) fn run_single_case<H: BackendHooks>(
                     },
                 }
             });
+            if let Some(note) = preflight
+                .as_deref_mut()
+                .and_then(|checker| checker.take_note())
+            {
+                preflight_notes.insert(contract.target.clone(), note);
+            }
             dispatched_reanalyses += counts.modules_analyzed;
             record_prep(
                 entry,
@@ -1003,6 +1039,7 @@ pub(super) fn run_single_case<H: BackendHooks>(
                             controls: None,
                             cleanup: None,
                             tests: None,
+                            preflight_note: None,
                         },
                     );
                 }
@@ -1092,6 +1129,11 @@ pub(super) fn run_single_case<H: BackendHooks>(
         }
     }
 
+    for (target, note) in preflight_notes {
+        if let Some(report) = target_reports.get_mut(&target) {
+            report.preflight_note = Some(note);
+        }
+    }
     CaseReport {
         index: entry.index,
         case_id: entry.id.clone(),
@@ -1205,6 +1247,7 @@ fn record_prep(
                 controls: None,
                 cleanup: None,
                 tests: None,
+                preflight_note: None,
             },
         );
         return;
@@ -1293,6 +1336,7 @@ fn record_prep(
                     controls: None,
                     cleanup: None,
                     tests: None,
+                    preflight_note: None,
                 },
             );
         }
@@ -1318,6 +1362,7 @@ fn record_prep(
                     controls: None,
                     cleanup: None,
                     tests: None,
+                    preflight_note: None,
                 },
             );
         }
@@ -1339,6 +1384,7 @@ fn record_prep(
                     controls: None,
                     cleanup: None,
                     tests: None,
+                    preflight_note: None,
                 },
             );
         }
@@ -1405,6 +1451,7 @@ fn judge_terminal(
                 controls,
                 cleanup,
                 tests: None,
+                preflight_note: None,
             }
         }
         TerminalStatus::Failed(failure) => TargetReport {
@@ -1420,6 +1467,7 @@ fn judge_terminal(
             controls,
             cleanup,
             tests: None,
+            preflight_note: None,
         },
     }
 }
