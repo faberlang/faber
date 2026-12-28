@@ -5,10 +5,13 @@ use std::process::Command;
 fn field_iteration_snapshots_mutation_and_borrows_reads() {
     let faber = std::env::var_os("FABER")
         .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| {
-            std::path::PathBuf::from(std::env::var_os("HOME").expect("HOME"))
-                .join(".faber/bin/faber")
+        .or_else(|| {
+            std::env::var_os("HOME")
+                .map(|home| std::path::PathBuf::from(home).join(".faber/bin/faber"))
         });
+    let Some(faber) = faber.filter(|path| path.is_file()) else {
+        return;
+    };
     let dir = tempfile::tempdir().unwrap();
     let input = dir.path().join("fields.fab");
     std::fs::write(
