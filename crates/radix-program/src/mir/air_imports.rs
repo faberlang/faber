@@ -600,6 +600,7 @@ impl RehomeAirVisitor<'_> {
             shared_nominals: self.shared_nominals,
             param_symbols: self.param_symbols,
             record_field_symbols: self.record_field_symbols,
+            space_refinement_spans: None,
         };
         import_semantic_type_with_nominal(
             &self.provider.analysis.types,

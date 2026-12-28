@@ -517,6 +517,7 @@ fn source_nominal_defs(source: &radix_mir::MirValidationContext<'_>) -> Vec<DefI
     defs.extend(source.enum_variants.keys().copied());
     defs.extend(source.variant_parents.values().copied());
     defs.extend(program_nominal_defs_from_types(source.types.as_table()));
+    defs.extend(source.types.space_domains().map(|(def, _)| def));
     defs.sort_by_key(|def| def.0);
     defs.dedup();
     defs
@@ -533,7 +534,10 @@ fn program_nominal_defs_from_types(types: &TypeTable) -> Vec<DefId> {
     (0..types.type_count())
         .filter_map(
             |index| match types.get(TypeId(u32::try_from(index).unwrap_or(u32::MAX))) {
-                Type::Struct(def_id) | Type::Enum(def_id) | Type::Interface(def_id)
+                Type::Struct(def_id)
+                | Type::Enum(def_id)
+                | Type::Interface(def_id)
+                | Type::Space(def_id)
                     if !def_id.is_builtin() =>
                 {
                     Some(*def_id)
@@ -859,7 +863,10 @@ fn remap_metadata_def(
         && let Some(ty) = nominal_map.get(&def)
     {
         match entry_types.get(*ty) {
-            Type::Struct(mapped) | Type::Enum(mapped) | Type::Interface(mapped) => {
+            Type::Struct(mapped)
+            | Type::Enum(mapped)
+            | Type::Interface(mapped)
+            | Type::Space(mapped) => {
                 return Ok(*mapped);
             }
             _ => {}
@@ -1734,6 +1741,388 @@ fn import_shape_size_index(
     }
 }
 
+/// Allocate distinct target keys for a sibling's source-span-indexed refinements.
+fn rehome_space_refinement_spans(
+    source: &TypeTable,
+    target: &TypeTable,
+) -> HashMap<(u32, u32), (u32, u32)> {
+    let mut used: HashSet<_> = target.space_refinements().map(|(span, _)| span).collect();
+    let mut source_spans: Vec<_> = source.space_refinements().map(|(span, _)| span).collect();
+    source_spans.sort_unstable();
+    let mut next = u32::MAX;
+    let mut map = HashMap::new();
+    for span in source_spans {
+        let destination = if !used.contains(&span) {
+            span
+        } else {
+            loop {
+                let candidate = (next, next);
+                next = next
+                    .checked_sub(1)
+                    .expect("space refinement key exhaustion");
+                if !used.contains(&candidate) {
+                    break candidate;
+                }
+            }
+        };
+        used.insert(destination);
+        map.insert(span, destination);
+    }
+    map
+}
+
+/// Transfer a sibling's checked space facts into the destination arenas.
+/// Definition and symbol identities are source-local; arena handles must be imported.
+#[allow(clippy::too_many_arguments)]
+fn rehome_space_metadata(
+    source: &TypeTable,
+    target: &mut TypeTable,
+    source_interner: &Interner,
+    target_interner: &mut Interner,
+    types: &[(TypeId, TypeId)],
+    definitions: &HashMap<DefId, DefId>,
+    variants: &HashMap<DefId, DefId>,
+    params: &HashMap<Symbol, Symbol>,
+    fields: &HashMap<Symbol, Symbol>,
+    spans: &HashMap<(u32, u32), (u32, u32)>,
+    next: &mut u32,
+) -> Result<(), String> {
+    use radix_types::{SpaceAxisDomain, SpaceAxisValue, SpacePredicateExpr};
+
+    fn value(
+        value: &mut SpaceAxisValue,
+        source: &TypeTable,
+        target: &mut TypeTable,
+        source_interner: &Interner,
+        target_interner: &mut Interner,
+        variants: &HashMap<DefId, DefId>,
+        params: &HashMap<Symbol, Symbol>,
+        fields: &HashMap<Symbol, Symbol>,
+    ) -> Result<(), String> {
+        match value {
+            SpaceAxisValue::Text(symbol) => {
+                *symbol = remap_symbol(*symbol, source_interner, target_interner)
+            }
+            SpaceAxisValue::SizeExpr(index) => {
+                *index = import_shape_size_index(source, target, *index, params, fields)
+            }
+            SpaceAxisValue::EnumVariant(def) => {
+                *def = variants
+                    .get(def)
+                    .copied()
+                    .or_else(|| def.is_builtin().then_some(*def))
+                    .ok_or_else(|| {
+                        "space coordinate variant has no destination identity".to_owned()
+                    })?;
+            }
+            SpaceAxisValue::Int(_)
+            | SpaceAxisValue::FloatBits(_)
+            | SpaceAxisValue::Bool(_)
+            | SpaceAxisValue::Nil => {}
+        }
+        Ok(())
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn predicate(
+        expr: &mut SpacePredicateExpr,
+        source: &TypeTable,
+        target: &mut TypeTable,
+        source_interner: &Interner,
+        target_interner: &mut Interner,
+        variants: &HashMap<DefId, DefId>,
+        params: &HashMap<Symbol, Symbol>,
+        fields: &HashMap<Symbol, Symbol>,
+    ) -> Result<(), String> {
+        match expr {
+            SpacePredicateExpr::Value(v) => value(
+                v,
+                source,
+                target,
+                source_interner,
+                target_interner,
+                variants,
+                params,
+                fields,
+            ),
+            SpacePredicateExpr::Axis(_) => Ok(()),
+            SpacePredicateExpr::Unary { operand, .. } => predicate(
+                operand,
+                source,
+                target,
+                source_interner,
+                target_interner,
+                variants,
+                params,
+                fields,
+            ),
+            SpacePredicateExpr::Binary { lhs, rhs, .. } => {
+                predicate(
+                    lhs,
+                    source,
+                    target,
+                    source_interner,
+                    target_interner,
+                    variants,
+                    params,
+                    fields,
+                )?;
+                predicate(
+                    rhs,
+                    source,
+                    target,
+                    source_interner,
+                    target_interner,
+                    variants,
+                    params,
+                    fields,
+                )
+            }
+            SpacePredicateExpr::InRange {
+                value, start, end, ..
+            } => {
+                predicate(
+                    value,
+                    source,
+                    target,
+                    source_interner,
+                    target_interner,
+                    variants,
+                    params,
+                    fields,
+                )?;
+                predicate(
+                    start,
+                    source,
+                    target,
+                    source_interner,
+                    target_interner,
+                    variants,
+                    params,
+                    fields,
+                )?;
+                predicate(
+                    end,
+                    source,
+                    target,
+                    source_interner,
+                    target_interner,
+                    variants,
+                    params,
+                    fields,
+                )
+            }
+            SpacePredicateExpr::InList {
+                value, elements, ..
+            } => {
+                predicate(
+                    value,
+                    source,
+                    target,
+                    source_interner,
+                    target_interner,
+                    variants,
+                    params,
+                    fields,
+                )?;
+                for element in elements {
+                    predicate(
+                        element,
+                        source,
+                        target,
+                        source_interner,
+                        target_interner,
+                        variants,
+                        params,
+                        fields,
+                    )?;
+                }
+                Ok(())
+            }
+        }
+    }
+
+    let mut domains: Vec<_> = source
+        .space_domains()
+        .map(|(_, domain)| domain.clone())
+        .collect();
+    domains.sort_by_key(|domain| domain.space_def_id.0);
+    let mut members = HashMap::new();
+    for domain in &domains {
+        let destination = definitions
+            .get(&domain.space_def_id)
+            .copied()
+            .ok_or_else(|| "space declaration has no destination identity".to_owned())?;
+        if let Some(existing) = target.space_domain(destination) {
+            for axis in &domain.axes {
+                let name = source_interner.resolve(axis.name);
+                let target_axis = existing
+                    .axes
+                    .iter()
+                    .find(|candidate| {
+                        target_interner.resolve(candidate.name) == name
+                            && candidate.order == axis.order
+                    })
+                    .ok_or_else(|| "canonical space axis does not match its source".to_owned())?;
+                if axis.origin.is_some()
+                    && target_axis.origin.is_some()
+                    && axis.origin != target_axis.origin
+                {
+                    return Err("canonical space axis origin mismatch".to_owned());
+                }
+                if members
+                    .insert(axis.def_id, target_axis.def_id)
+                    .is_some_and(|old| old != target_axis.def_id)
+                {
+                    return Err("space axis has conflicting destination identities".to_owned());
+                }
+            }
+            for method in &domain.methods {
+                let name = source_interner.resolve(method.name);
+                let target_method = existing
+                    .methods
+                    .iter()
+                    .find(|candidate| {
+                        target_interner.resolve(candidate.name) == name
+                            && candidate.order == method.order
+                    })
+                    .ok_or_else(|| "canonical space method does not match its source".to_owned())?;
+                if method.origin.is_some()
+                    && target_method.origin.is_some()
+                    && method.origin != target_method.origin
+                {
+                    return Err("canonical space method origin mismatch".to_owned());
+                }
+                if members
+                    .insert(method.def_id, target_method.def_id)
+                    .is_some_and(|old| old != target_method.def_id)
+                {
+                    return Err("space method has conflicting destination identities".to_owned());
+                }
+            }
+        }
+    }
+    for domain in &domains {
+        for member in domain
+            .axes
+            .iter()
+            .map(|axis| axis.def_id)
+            .chain(domain.methods.iter().map(|method| method.def_id))
+        {
+            if let std::collections::hash_map::Entry::Vacant(slot) = members.entry(member) {
+                let id = DefId(*next);
+                *next = next
+                    .checked_add(1)
+                    .ok_or_else(|| "space member identity exhaustion".to_owned())?;
+                slot.insert(id);
+            }
+        }
+    }
+    for mut domain in domains {
+        let destination = definitions[&domain.space_def_id];
+        if target.space_domain(destination).is_some() {
+            continue;
+        }
+        domain.space_def_id = destination;
+        for name in &mut domain.type_param_names {
+            *name = remap_symbol(*name, source_interner, target_interner);
+        }
+        for axis in &mut domain.axes {
+            axis.def_id = members[&axis.def_id];
+            axis.name = remap_symbol(axis.name, source_interner, target_interner);
+            axis.ty = types
+                .iter()
+                .find_map(|(from, to)| (*from == axis.ty).then_some(*to))
+                .unwrap_or(axis.ty);
+            axis.extent = import_shape_size_index(source, target, axis.extent, params, fields);
+            match &mut axis.domain {
+                SpaceAxisDomain::Values(values) => {
+                    for v in values {
+                        value(
+                            v,
+                            source,
+                            target,
+                            source_interner,
+                            target_interner,
+                            variants,
+                            params,
+                            fields,
+                        )?;
+                    }
+                }
+                SpaceAxisDomain::IntRange { start, end, .. } => {
+                    value(
+                        start,
+                        source,
+                        target,
+                        source_interner,
+                        target_interner,
+                        variants,
+                        params,
+                        fields,
+                    )?;
+                    value(
+                        end,
+                        source,
+                        target,
+                        source_interner,
+                        target_interner,
+                        variants,
+                        params,
+                        fields,
+                    )?;
+                }
+            }
+        }
+        for method in &mut domain.methods {
+            method.def_id = members[&method.def_id];
+            method.name = remap_symbol(method.name, source_interner, target_interner);
+            method.return_ty = types
+                .iter()
+                .find_map(|(from, to)| (*from == method.return_ty).then_some(*to))
+                .unwrap_or(method.return_ty);
+            for dependency in &mut method.axis_deps {
+                *dependency = *members
+                    .get(dependency)
+                    .ok_or_else(|| "space method axis has no destination identity".to_owned())?;
+            }
+            for (name, index) in &mut method.size_bindings {
+                *name = remap_symbol(*name, source_interner, target_interner);
+                *index = import_shape_size_index(source, target, *index, params, fields);
+            }
+        }
+        predicate(
+            &mut domain.predicate,
+            source,
+            target,
+            source_interner,
+            target_interner,
+            variants,
+            params,
+            fields,
+        )?;
+        target.register_space_domain(destination, domain);
+    }
+    for (span, source_predicate) in source.space_refinements() {
+        let mut remapped = source_predicate.clone();
+        predicate(
+            &mut remapped,
+            source,
+            target,
+            source_interner,
+            target_interner,
+            variants,
+            params,
+            fields,
+        )?;
+        let destination = spans
+            .get(&span)
+            .copied()
+            .ok_or_else(|| "space refinement has no destination key".to_owned())?;
+        target.register_space_refinement(destination, remapped);
+    }
+    Ok(())
+}
+
 /// Re-intern executable and validation/capture text into the entry interner, then revalidate.
 ///
 /// Use the post-lowering source interner: runtime text may not exist in the analyzed interner.
@@ -1832,12 +2221,14 @@ fn remap_lowered_program_text_symbols<'a>(
             IndexExpr::Param(_)
         )
     });
-    if has_embedded_symbols {
+    if has_embedded_symbols || context.types.has_space_metadata() {
         let mut snapshot = context.types.snapshot();
         snapshot.remap_record_field_symbols(|symbol| remap_symbol(symbol, source, target));
         snapshot.remap_param_symbols(|symbol| remap_symbol(symbol, source, target));
-        let remapped_types = TypeTable::from_snapshot(snapshot)
+        let mut remapped_types = TypeTable::from_snapshot(snapshot)
             .map_err(|message| vec![mir_lowering_diag(diagnostic_path, message)])?;
+        remapped_types.copy_space_metadata_from(&context.types);
+        remapped_types.remap_space_metadata_symbols(|symbol| remap_symbol(symbol, source, target));
         context = context.with_owned_types(remapped_types);
     }
     for row in lowered.device_function_metadata.values_mut() {
@@ -2533,9 +2924,10 @@ fn build_nominal_def_remap(
     nominal_map
         .iter()
         .filter_map(|(source_def, entry_ty)| match entry_types.get(*entry_ty) {
-            Type::Struct(entry_def) | Type::Enum(entry_def) | Type::Interface(entry_def) => {
-                Some((*source_def, *entry_def))
-            }
+            Type::Struct(entry_def)
+            | Type::Enum(entry_def)
+            | Type::Interface(entry_def)
+            | Type::Space(entry_def) => Some((*source_def, *entry_def)),
             _ => None,
         })
         .collect()

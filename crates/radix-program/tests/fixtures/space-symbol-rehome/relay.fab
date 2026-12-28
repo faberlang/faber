@@ -1,0 +1,26 @@
+import from "./owner"
+
+@ public
+fn read_imported() → signed {
+    let point<owner.Grid> point ← owner.first_point()
+    return owner.point_x(point)
+}
+
+space Interior = owner.Grid { with x ≻ 2 }
+
+@ public
+fn sum_interior() → signed {
+    mut signed sum ← 0
+
+    for from Interior let point {
+        sum ← sum + point.x
+    }
+
+    return sum
+}
+
+@ public
+fn read_patch() → unsigned {
+    let point<owner.Patch<size 4>> point ← owner.first_patch()
+    return point.edge
+}
