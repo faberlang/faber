@@ -280,8 +280,8 @@ fn reduction_binder_conversion_tail_round_trips_through_production_witnesses() {
 #[test]
 fn lockstep_reduction_binder_conversion_tails_round_trip_through_production_witnesses() {
     for (locale_name, fun, ret, from, with, let_, if_, int) in [
-        ("la", "functio", "redde", "ex", "cum", "sit", "si", "numerus"),
-        ("en", "fn", "return", "from", "with", "let", "if", "int"),
+        ("la", "functio", "redde", "ex", "cum", "sit", "si", "signatus"),
+        ("en", "fn", "return", "from", "with", "let", "if", "signed"),
     ] {
         let pack = crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(locale_name))
             .unwrap_or_else(|error| panic!("{locale_name} pack loads: {error:?}"));
@@ -2116,7 +2116,9 @@ fn emit_closure_body_twice(source: &str, locale: &str) -> String {
 
 #[test]
 fn closure_body_breakability_blocks_round_trip_with_and_without_comments() {
-    for (locale, function, ty, return_word) in [("en", "fn", "int", "return"), ("la", "functio", "numerus", "redde")] {
+    for (locale, function, ty, return_word) in
+        [("en", "fn", "signed", "return"), ("la", "functio", "signatus", "redde")]
+    {
         for params in [String::new(), format!("{ty} x"), format!("{ty} x, {ty} y")] {
             for comment in ["", "# lambda body\n"] {
                 let source =
@@ -2137,8 +2139,8 @@ fn closure_body_breakability_blocks_round_trip_with_and_without_comments() {
 #[test]
 fn closure_body_breakability_explicit_do_blocks_remain_nested() {
     for (locale, function, ty, return_word, fac) in [
-        ("en", "fn", "int", "return", "do"),
-        ("la", "functio", "numerus", "redde", "fac"),
+        ("en", "fn", "signed", "return", "do"),
+        ("la", "functio", "signatus", "redde", "fac"),
     ] {
         let source =
             format!("{function} f() {{ {function} () → {ty} {{ {fac} {{\n# lambda body\n{return_word} 1\n}} }} }}\n");

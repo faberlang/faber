@@ -6,19 +6,19 @@ locale = "en"
 import from "norma:console"
 
 @ public
-fn exported_fn() → int {
+fn exported_fn() → signed {
     return 1
 }
 
 @ public
 class ExportedClass {
-    mut int value
+    mut signed value
 }
 
 @ public
 union ExportedUnion {
     Good {
-        int value
+        signed value
     },
     Bad {
         string message
@@ -33,16 +33,16 @@ enum ExportedEnum {
 
 @ public
 interface ExportedInterface {
-    fn value() → int
+    fn value() → signed
 }
 
 @ public
-type Alias = (int) → string
+type Alias = (signed) → string
 
 @ public
 schema ExportedSchema {
-    column int id
+    column signed id
 }
 
 @ public
-const int EXPORTED_VALUE = 1
+const signed EXPORTED_VALUE = 1

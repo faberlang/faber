@@ -288,7 +288,7 @@ fn format_cmd_en_source_keeps_english_types() {
     let formatted = run_faber_format_stdout(&fixture);
     let body = body_for_parse(&formatted);
     assert!(
-        body.contains("int")
+        body.contains("signed")
             && body.contains("float")
             && body.contains("string")
             && body.contains("list<b8>"),

@@ -3,15 +3,15 @@ locale = "en"
 
 +++ faber
 class Point {
-    mut int x
+    mut signed x
     mut float y
 
-    fn doubled() → int {
+    fn doubled() → signed {
         return self.x * 2
     }
 }
 
-fn make(int x, float y) → Point {
+fn make(signed x, float y) → Point {
     return Point { x ← x, y ← y }
 }
 

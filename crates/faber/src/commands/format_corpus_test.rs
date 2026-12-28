@@ -405,7 +405,7 @@ fn format_corpus_is_byte_exact_idempotent_and_reparses() {
             }
         }
         if stem == "en-types"
-            && !(body.contains("int")
+            && !(body.contains("signed")
                 && body.contains("float")
                 && body.contains("string")
                 && body.contains("list<b8>"))

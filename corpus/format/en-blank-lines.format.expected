@@ -2,14 +2,14 @@
 locale = "en"
 
 +++ faber
-fn add(int a, int b) → int {
-    let int s ← a + b
+fn add(signed a, signed b) → signed {
+    let signed s ← a + b
 
     return s
 }
 
-fn run(int n) → int {
-    mut int total ← 0
+fn run(signed n) → signed {
+    mut signed total ← 0
 
     if n ≻ 0 {
         total ← total + 1
@@ -30,10 +30,10 @@ fn run(int n) → int {
 }
 
 main {
-    let int x ← 1
+    let signed x ← 1
 
     # step two
-    let int y ← 2
+    let signed y ← 2
 
     print add(x, y)
     print run(y)

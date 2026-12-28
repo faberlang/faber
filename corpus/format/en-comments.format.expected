@@ -3,15 +3,15 @@ locale = "en"
 
 +++ faber
 # file header comment
-fn compute(int x) → int {
+fn compute(signed x) → signed {
     # inner comment before statement
-    mut int y ← x + 1
+    mut signed y ← x + 1
 
     # comment between statements
     return y * 2
 }
 
-fn empty() → int {
+fn empty() → signed {
     # only a comment
     return 0
 }

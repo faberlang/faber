@@ -2,7 +2,7 @@
 locale = "en"
 
 +++ faber
-fn width(int x) → int {
+fn width(signed x) → signed {
     switch x {
         case 1, 2, 3 {
             return 2

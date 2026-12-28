@@ -4,12 +4,12 @@ locale = "en"
 +++ faber
 schema Person {
     column string name : name_in_source_table
-    column int age : age_in_source_table
+    column signed age : age_in_source_table
 }
 
 fn label(string
     first_name,
-    int
+    signed
     years) →
     string {
     return first_name +

@@ -2,18 +2,18 @@
 locale = "en"
 
 +++ faber
-fn run() → int {
-    let () → int a ← fn () → int {
+fn run() → signed {
+    let () → signed a ← fn () → signed {
         do all {
             return 1
         }
     }
-    let () → int b ← fn () → int {
+    let () → signed b ← fn () → signed {
         do batch {
             return 2
         }
     }
-    let () → int c ← fn () → int {
+    let () → signed c ← fn () → signed {
         do eligible {
             return 3
         }

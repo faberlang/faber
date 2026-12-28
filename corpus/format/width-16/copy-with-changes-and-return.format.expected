@@ -3,9 +3,9 @@ locale = "en"
 
 +++ faber
 class Point {
-    mut int x
-    mut int y
-    mut int z
+    mut signed x
+    mut signed y
+    mut signed z
 }
 
 fn shifted(Point
@@ -22,13 +22,13 @@ fn shifted(Point
     return q
 }
 
-fn sum5(int
+fn sum5(signed
     alpha,
-    int beta,
-    int gamma,
-    int delta,
-    int epsilon)
-    → int {
+    signed beta,
+    signed gamma,
+    signed delta,
+    signed epsilon)
+    → signed {
     return alpha +
         beta +
         gamma +

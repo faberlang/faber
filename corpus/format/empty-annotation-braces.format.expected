@@ -3,6 +3,6 @@ locale = "en"
 
 +++ faber
 @ public
-fn empty_annotation() → int {
+fn empty_annotation() → signed {
     return 1
 }

@@ -3,28 +3,28 @@ locale = "en"
 
 +++ faber
 @ answer 'm:fail_with_long_name'
-fn fail(int
-    n) → int
+fn fail(signed
+    n) → signed
     ⇥
     string {
     throw "bad §"(n)
 }
 
 class Point {
-    mut int x
-    mut int y
-    mut int z
+    mut signed x
+    mut signed y
+    mut signed z
 }
 
-fn show(int
+fn show(signed
     alpha,
-    int
+    signed
     beta,
-    int
+    signed
     gamma,
-    int
+    signed
     delta,
-    int
+    signed
     epsilon)
     → void {
     print alpha, beta, gamma, delta, epsilon
@@ -33,13 +33,13 @@ fn show(int
 fn unpack(Point
     origin)
     → void {
-    let int x
+    let signed x
         ←
         origin.x
-    let int y
+    let signed y
         ←
         origin.y
-    let int z
+    let signed z
         ←
         origin.z
     print x

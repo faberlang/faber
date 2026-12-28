@@ -505,7 +505,7 @@ fn format_cli_en_source_keeps_english_types() {
         .expect("split")
         .body;
     assert!(
-        body.contains("int")
+        body.contains("signed")
             && body.contains("float")
             && body.contains("string")
             && body.contains("list<b8>"),

@@ -3,9 +3,9 @@ locale = "en"
 
 +++ faber
 @ answer 'm:fail_with_long_name'
-fn fail(int
+fn fail(signed
     n) →
-    int
+    signed
     ⇥
     string {
     throw "bad §"(n)
@@ -13,13 +13,13 @@ fn fail(int
 
 main {
     do {
-        let int b
+        let signed b
             ←
             call
             'm:fail_with_long_name'
             (4)
             ↦
-            int
+            signed
         print b
     }
     catch e {

@@ -116,8 +116,8 @@ test \"checks double\" {
     assert_eq!(param_ref.token_type, SemanticTokenType::Parameter);
     assert_eq!(param_ref.modifiers, SemanticTokenModifiers::NONE);
 
-    // Built-in type `int` carries defaultLibrary modifier.
-    let int_tok = token_at(source, &tokens, "int", 0).expect("signed type");
+    // Built-in type `signed` carries defaultLibrary modifier.
+    let int_tok = token_at(source, &tokens, "signed", 0).expect("signed type");
     assert_eq!(int_tok.token_type, SemanticTokenType::Type);
     assert_eq!(int_tok.modifiers, SemanticTokenModifiers::DEFAULT_LIBRARY);
 

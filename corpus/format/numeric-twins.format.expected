@@ -2,7 +2,7 @@
 locale = "en"
 
 +++ faber
-fn bump(int i) → int {
+fn bump(signed i) → signed {
     return i + 1
 }
 

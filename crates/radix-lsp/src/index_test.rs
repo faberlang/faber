@@ -262,7 +262,7 @@ main {
         .hover(type_err_source, val_pos)
         .expect("hover should still resolve despite later type error");
     assert!(
-        val_hover.contents.value.contains("int"),
+        val_hover.contents.value.contains("signed"),
         "expected inferred signed on val, got:\n{}",
         val_hover.contents.value
     );

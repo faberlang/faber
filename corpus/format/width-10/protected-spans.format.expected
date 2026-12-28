@@ -20,7 +20,7 @@ fn names()
     →
     bool {
     let map<string,
-        int>
+        signed>
         table
         ← {}
     let regex pattern

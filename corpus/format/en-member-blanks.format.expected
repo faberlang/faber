@@ -3,11 +3,11 @@ locale = "en"
 
 +++ faber
 class Point {
-    mut int x
-    mut int y
-    mut int z
+    mut signed x
+    mut signed y
+    mut signed z
 
-    fn doubled() → int {
+    fn doubled() → signed {
         return self.x * 2
     }
 }
