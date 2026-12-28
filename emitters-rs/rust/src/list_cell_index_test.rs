@@ -364,3 +364,163 @@ fn main() {{
         String::from_utf8_lossy(&output.stderr)
     );
 }
+
+#[test]
+fn shared_field_target_hoists_same_cell_selector() {
+    let ids = Ids::new();
+    let mut interner = Interner::new();
+    let mut types = TypeTable::new();
+    let int = types.primitive(Primitive::Int);
+    let void = types.primitive(Primitive::Void);
+    let def = ids.def();
+    let holder = types.intern(Type::Struct(def));
+    let list = types.intern(Type::Array(holder));
+    let range = types.intervallum(int);
+    let name = interner.intern("Holder");
+    let index = interner.intern("index");
+    let shared = interner.intern("shared_field");
+    let hs = ids.def();
+    let hsname = interner.intern("hs");
+    let fun = interner.intern("demo");
+    let holders = || path_expr(&ids, hs, list);
+    let zero = expr(&ids, int, HirExpressionKind::Literal(HirLiteral::Int(0)));
+    let selector = field_expr(&ids, index_expr(&ids, holders(), zero, holder), index, int);
+    let target = field_expr(
+        &ids,
+        index_expr(&ids, holders(), selector, holder),
+        shared,
+        int,
+    );
+    let marker = HirStatement {
+        id: ids.hir(),
+        kind: HirStatementKind::Expr(index_expr(
+            &ids,
+            holders(),
+            expr(&ids, range, HirExpressionKind::Literal(HirLiteral::Int(0))),
+            list,
+        )),
+        span: span(),
+    };
+    let hir = module_with(vec![
+        struct_item(
+            &ids,
+            def,
+            name,
+            vec![
+                field_decl(&ids, index, int, true),
+                field_decl(&ids, shared, int, true),
+            ],
+            vec![],
+        ),
+        HirItem {
+            annotations: vec![],
+            id: ids.hir(),
+            def_id: ids.def(),
+            kind: HirItemKind::Function(Box::new(simple_func(
+                fun,
+                vec![param(hs, hsname, list, HirParamMode::Owned)],
+                void,
+                vec![
+                    marker,
+                    assign_stmt(
+                        &ids,
+                        void,
+                        target,
+                        expr(&ids, int, HirExpressionKind::Literal(HirLiteral::Int(42))),
+                    ),
+                ],
+                None,
+            ))),
+            span: span(),
+        },
+    ]);
+    let code = RustCodegen::new_with_types(&hir, &interner, &types)
+        .generate(&hir, &types, &interner)
+        .unwrap()
+        .code;
+    let store = code
+        .lines()
+        .find(|line| line.contains("borrow_mut()") && line.contains("42"))
+        .unwrap();
+    assert!(store.matches("let ").count() >= 2, "{store}");
+    assert!(
+        store.rfind("let ").unwrap() < store.find("borrow_mut()").unwrap(),
+        "{store}"
+    );
+}
+
+#[test]
+fn indexed_nullable_recursive_field_boxes_value() {
+    let ids = Ids::new();
+    let mut interner = Interner::new();
+    let mut types = TypeTable::new();
+    let int = types.primitive(Primitive::Int);
+    let void = types.primitive(Primitive::Void);
+    let def = ids.def();
+    let node = types.intern(Type::Struct(def));
+    let optional = types.intern(Type::Option(node));
+    let list = types.intern(Type::Array(node));
+    let name = interner.intern("Node");
+    let next = interner.intern("next");
+    let items = ids.def();
+    let items_name = interner.intern("items");
+    let i = ids.def();
+    let i_name = interner.intern("i");
+    let value = ids.def();
+    let value_name = interner.intern("value");
+    let fun = interner.intern("demo");
+    let target = field_expr(
+        &ids,
+        index_expr(
+            &ids,
+            path_expr(&ids, items, list),
+            path_expr(&ids, i, int),
+            node,
+        ),
+        next,
+        optional,
+    );
+    let hir = module_with(vec![
+        struct_item(
+            &ids,
+            def,
+            name,
+            vec![field_decl(&ids, next, optional, true)],
+            vec![],
+        ),
+        HirItem {
+            annotations: vec![],
+            id: ids.hir(),
+            def_id: ids.def(),
+            kind: HirItemKind::Function(Box::new(simple_func(
+                fun,
+                vec![
+                    param(items, items_name, list, HirParamMode::Mut),
+                    param(i, i_name, int, HirParamMode::Owned),
+                    param(value, value_name, optional, HirParamMode::Owned),
+                ],
+                void,
+                vec![assign_stmt(
+                    &ids,
+                    void,
+                    target,
+                    path_expr(&ids, value, optional),
+                )],
+                None,
+            ))),
+            span: span(),
+        },
+    ]);
+    let code = RustCodegen::new_with_types(&hir, &interner, &types)
+        .generate(&hir, &types, &interner)
+        .unwrap()
+        .code;
+    let store = code
+        .lines()
+        .find(|line| line.contains("get_mut(") && line.contains(".next"))
+        .unwrap();
+    assert!(
+        store.contains("let ") && store.contains("Box::new"),
+        "{store}"
+    );
+}

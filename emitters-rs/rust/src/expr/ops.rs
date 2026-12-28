@@ -4470,7 +4470,8 @@ pub(super) fn generate_assign_expr_with_emitter(
         emitter.writer.write(&format!("{{ let {stored} = "));
         write_assignment_value(emitter, target_ty, value)?;
         emitter.writer.write("; ");
-        write_assignment_place(emitter, target)?;
+        let temps = write_list_selector_temps(emitter, target)?;
+        write_assignment_place_with_temps(emitter, target, &temps)?;
         emitter.writer.write(&format!(" = {stored}; }}"));
         return Ok(());
     }
@@ -4481,19 +4482,10 @@ pub(super) fn generate_assign_expr_with_emitter(
     collect_list_place_selectors(emitter, target, &mut selectors);
     if !selectors.is_empty() {
         emitter.writer.write("{ ");
-        let mut temps = Vec::new();
-        for index in selectors {
-            let temp = emitter.codegen.temp_name('i', index.id.0);
-            emitter.writer.write(&format!("let {temp} = "));
-            if !super::access::try_write_wide_list_index(emitter, index)? {
-                write_index_value(emitter, index)?;
-            }
-            emitter.writer.write("; ");
-            temps.push((index.id, temp));
-        }
+        let temps = write_list_selector_temps(emitter, target)?;
         write_assignment_place_with_temps(emitter, target, &temps)?;
         emitter.writer.write(" = ");
-        write_assignment_value(emitter, target_ty, value)?;
+        write_assignment_field_value(emitter, target, target_ty, value)?;
         emitter.writer.write("; }");
         return Ok(());
     }
@@ -4502,6 +4494,15 @@ pub(super) fn generate_assign_expr_with_emitter(
     // a place — E0070). Field *loads* still clone via generate_field_expr.
     write_assignment_place(emitter, target)?;
     emitter.writer.write(" = ");
+    write_assignment_field_value(emitter, target, target_ty, value)
+}
+
+fn write_assignment_field_value(
+    emitter: &mut ExprEmitter<'_, '_>,
+    target: &HirExpression,
+    target_ty: Option<TypeId>,
+    value: &HirExpression,
+) -> Result<(), CodegenError> {
     // D12.2: a nullable recursive field stores `Option<Box<T>>` and has no
     // unboxed place, so the value is boxed on the way in. Direct recursive
     // fields assign through their `(*o.f)` place and need nothing here.
@@ -5010,6 +5011,25 @@ fn write_assignment_place_with_temps(
             emitter.expr(target)
         }
     }
+}
+
+fn write_list_selector_temps(
+    emitter: &mut ExprEmitter<'_, '_>,
+    target: &HirExpression,
+) -> Result<Vec<(radix_hir::HirId, String)>, CodegenError> {
+    let mut selectors = Vec::new();
+    collect_list_place_selectors(emitter, target, &mut selectors);
+    let mut temps = Vec::new();
+    for index in selectors {
+        let temp = emitter.codegen.temp_name('i', index.id.0);
+        emitter.writer.write(&format!("let {temp} = "));
+        if !super::access::try_write_wide_list_index(emitter, index)? {
+            write_index_value(emitter, index)?;
+        }
+        emitter.writer.write("; ");
+        temps.push((index.id, temp));
+    }
+    Ok(temps)
 }
 
 fn collect_list_place_selectors<'a>(
