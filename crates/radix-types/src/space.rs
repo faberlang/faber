@@ -938,6 +938,7 @@ pub struct SpaceDomainSpec {
     /// Axes in declaration order (`0..axes.len()`).
     pub axes: Vec<SpaceAxisSpec>,
     /// Zero-argument expression methods in declaration order (`0..methods.len()`).
+    #[serde(default)]
     pub methods: Vec<SpaceMethodSpec>,
     /// Normalized static membership predicate (`Bool(true)` when unconstrained).
     pub predicate: SpacePredicateExpr,
