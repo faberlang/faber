@@ -1846,6 +1846,7 @@ dependencies = [
  "radix-intrinsics",
  "radix-lexer",
  "radix-runtime-contract",
+ "radix-sexp",
  "radix-target",
  "radix-types",
 ]

@@ -12,6 +12,7 @@ radix-diagnostics = { path = "../radix-diagnostics" }
 radix-hir = { path = "../radix-hir" }
 radix-intrinsics = { path = "../radix-intrinsics" }
 radix-lexer = { path = "../radix-lexer" }
+radix-sexp = { workspace = true }
 radix-runtime-contract = { path = "../radix-runtime-contract" }
 radix-target = { path = "../radix-target" }
 radix-types = { path = "../radix-types" }
