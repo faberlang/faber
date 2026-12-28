@@ -27,6 +27,8 @@ mod sha256;
 mod tls_roots;
 mod value;
 
+/// Non-blocking cross-process Unix-domain multiplexed channels for `channel:*`.
+pub mod channel;
 /// Wall/process clocks and blocking sleep for `tempus:*`; civil datetime logic lives in Norma.
 pub mod clock;
 /// SQLite sessions, prepared statements, transactions, and structured database faults for `db:*`.
@@ -83,6 +85,7 @@ const LEAVES: &[(LeafIsRoute, LeafServe)] = &[
     (http::is_route, http::serve),
     (machine::is_route, machine::serve),
     (websocket::is_route, websocket::serve),
+    (channel::is_route, channel::serve),
 ];
 
 /// Map a canonical `faber:<family>/<op>` built-in leaf route onto its internal leaf spelling,
@@ -115,6 +118,8 @@ pub fn normalize_route(route: &str) -> std::borrow::Cow<'_, str> {
         "http" => "http:",
         "websocket" => "websocket:",
         "db" => "db:",
+        "channel" => "channel:",
+        "mesh" => "mesh:",
         _ => return std::borrow::Cow::Borrowed(route),
     };
     std::borrow::Cow::Owned(format!("{legacy_prefix}{op}"))
@@ -199,5 +204,6 @@ pub fn reset_execution_state() {
     machine::reset_previous();
     machine_capability::reset();
     websocket::reset_handles();
+    channel::reset_handles();
     db::reset_handles();
 }
