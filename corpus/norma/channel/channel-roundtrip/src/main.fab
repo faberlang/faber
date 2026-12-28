@@ -24,8 +24,6 @@ fn setup_peer(string dir, string sock) → bool {
 
     if ¬ connected then return false
 
-    let void ? ← channel.set_default_peer("echo") ⊥ pass
-    let void ? ← channel.set_default_peer("") ⊥ pass
     return true
 }
 

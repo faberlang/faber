@@ -176,9 +176,3 @@ fn push_item(signed in_id, value payload) → bool ⇥ fault.IoFault {
 fn finish(signed in_id) → void ⇥ fault.IoFault {
     return call 'faber:channel/finish' (in_id) ↦ void
 }
-
-# Register (or clear when empty) the default peer for unmatched external routes.
-@ public
-fn set_default_peer(string peer coalesce "") → void ⇥ fault.IoFault {
-    return call 'faber:channel/set_default_peer' (peer) ↦ void
-}

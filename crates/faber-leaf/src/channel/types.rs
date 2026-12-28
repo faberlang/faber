@@ -1,0 +1,237 @@
+//! Shared internal state types, commands, token packing, and event inbox for `faber:channel`.
+
+use super::conn::WireConn;
+use faber_channel_wire::Value;
+use std::collections::{HashMap, VecDeque};
+use std::io;
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::PathBuf;
+use std::sync::mpsc;
+use std::time::Instant;
+
+/// Reactor wake-pipe token.
+pub(super) const TOKEN_WAKE: u64 = 0;
+/// Token kind for established outbound client peers.
+pub(super) const KIND_CLIENT_PEER: u64 = 1;
+/// Token kind for inbound Unix socket listeners.
+pub(super) const KIND_LISTENER: u64 = 2;
+/// Token kind for accepted inbound server client connections.
+pub(super) const KIND_SERVER_CLIENT: u64 = 3;
+/// Token kind for in-progress non-blocking outbound `connect()` sockets.
+pub(super) const KIND_CONNECTING_PEER: u64 = 4;
+
+/// Maximum bytes read from a single socket per reactor wake to guarantee fairness.
+pub(super) const MAX_READ_BYTES_PER_TURN: usize = 256 * 1024;
+/// Scratch read chunk size per `read(2)` syscall.
+pub(super) const READ_CHUNK_BYTES: usize = 64 * 1024;
+/// Maximum wall-clock duration to retry an `EAGAIN` saturated-backlog connect.
+pub(super) const CONNECT_RETRY_TIMEOUT_MS: u64 = 5_000;
+
+pub(super) const fn make_token(kind: u64, id: u64) -> u64 {
+    (kind << 56) | (id & 0x00ff_ffff_ffff_ffff)
+}
+
+pub(super) const fn split_token(token: u64) -> (u64, u64) {
+    (token >> 56, token & 0x00ff_ffff_ffff_ffff)
+}
+
+/// Commands dispatched from callers to the background `faber-channel` reactor thread.
+pub(super) enum ChannelCmd {
+    Connect {
+        name: String,
+        sock_path: String,
+        tx: mpsc::Sender<io::Result<bool>>,
+    },
+    Disconnect {
+        name: String,
+        tx: mpsc::Sender<bool>,
+    },
+    Call {
+        peer_name: String,
+        route: String,
+        payload: Value,
+        tx: mpsc::Sender<Result<Value, String>>,
+    },
+    Open {
+        peer_name: String,
+        route: String,
+        payload: Value,
+        tx: mpsc::Sender<Result<i64, String>>,
+    },
+    Send {
+        stream_id: i64,
+        payload: Value,
+        tx: mpsc::Sender<Result<(), String>>,
+    },
+    Close {
+        stream_id: i64,
+        tx: mpsc::Sender<Result<(), String>>,
+    },
+    GrantCredit {
+        grants: Vec<(i64, u32)>,
+    },
+    Listen {
+        name: String,
+        sock_path: String,
+        same_uid_only: bool,
+        tx: mpsc::Sender<io::Result<bool>>,
+    },
+    StopListen {
+        name: String,
+        tx: mpsc::Sender<bool>,
+    },
+    Reply {
+        in_id: i64,
+        payload: Value,
+        tx: mpsc::Sender<Result<(), String>>,
+    },
+    ReplyError {
+        in_id: i64,
+        message: String,
+        tx: mpsc::Sender<Result<(), String>>,
+    },
+    PushItem {
+        in_id: i64,
+        payload: Value,
+        tx: mpsc::Sender<Result<bool, String>>,
+    },
+    Finish {
+        in_id: i64,
+        tx: mpsc::Sender<Result<(), String>>,
+    },
+    Reset {
+        tx: mpsc::Sender<()>,
+    },
+}
+
+/// One in-flight single-reply client RPC waiting for `Item`/`Done`/`Error`.
+pub(super) struct CallWaiter {
+    pub item: Option<Value>,
+    pub tx: mpsc::Sender<Result<Value, String>>,
+}
+
+/// Metadata for one open bidirectional client stream.
+pub(super) struct ClientStreamMeta {
+    pub stream_id: i64,
+    pub peer_name: String,
+    pub unacked_bytes: u32,
+}
+
+/// Connected outbound client peer managed by the reactor.
+pub(super) struct ClientPeer {
+    pub name: String,
+    pub sock_path: String,
+    pub conn: WireConn,
+    next_conv_id: u32,
+    pub calls: HashMap<u32, CallWaiter>,
+    pub streams: HashMap<u32, ClientStreamMeta>,
+}
+
+impl ClientPeer {
+    pub(super) fn new(id: u64, name: String, sock_path: String, stream: UnixStream) -> Self {
+        Self {
+            name,
+            sock_path,
+            conn: WireConn::new(make_token(KIND_CLIENT_PEER, id), stream),
+            next_conv_id: 1,
+            calls: HashMap::new(),
+            streams: HashMap::new(),
+        }
+    }
+
+    pub(super) fn alloc_conv(&mut self) -> u32 {
+        let id = self.next_conv_id;
+        let next = id.wrapping_add(1);
+        self.next_conv_id = if next == 0 { 1 } else { next };
+        id
+    }
+}
+
+/// In-progress non-blocking outbound `connect()` awaiting reactor writability.
+pub(super) struct ConnectingPeer {
+    pub name: String,
+    pub sock_path: String,
+    pub stream: UnixStream,
+    pub tx: mpsc::Sender<io::Result<bool>>,
+}
+
+/// Outbound `connect()` deferred after `EAGAIN` (saturated listener backlog).
+pub(super) struct RetryConnect {
+    pub name: String,
+    pub sock_path: String,
+    pub deadline: Instant,
+    pub tx: mpsc::Sender<io::Result<bool>>,
+}
+
+/// Bound Unix domain socket listener managed by the reactor.
+pub(super) struct ListenerEntry {
+    pub name: String,
+    pub sock_path: PathBuf,
+    pub same_uid_only: bool,
+    pub listener: UnixListener,
+}
+
+/// One active inbound server conversation awaiting replies or stream pushes.
+pub(super) struct InboundConv {
+    pub scid: u64,
+    pub conv_id: u32,
+    pub seq: u32,
+    pub peer_credit: u32,
+    pub lagged_bytes: u64,
+    pub lagged_chunks: u64,
+}
+
+/// One accepted inbound client connection on a listener.
+pub(super) struct ServerClient {
+    pub listener_name: String,
+    pub conn: WireConn,
+    pub convs: HashMap<u32, i64>,
+}
+
+/// Event item paired with optional stream credit accounting for `WindowUpdate` feedback.
+pub(super) struct QueuedEvent {
+    pub value: Value,
+    pub credit_stream_id: Option<(i64, u32)>,
+}
+
+/// Condvar-backed event inbox shared between the reactor thread and callers.
+#[derive(Default)]
+pub(super) struct EventInbox {
+    items: VecDeque<QueuedEvent>,
+}
+
+impl EventInbox {
+    pub(super) fn push(&mut self, value: Value, credit_stream_id: Option<(i64, u32)>) {
+        self.items.push_back(QueuedEvent {
+            value,
+            credit_stream_id,
+        });
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.items.clear();
+    }
+
+    /// Pop up to `max_batch` events and return `(events, credit_grants)`.
+    pub(super) fn pop_batch(&mut self, max_batch: usize) -> (Vec<Value>, Vec<(i64, u32)>) {
+        let take = max_batch.max(1).min(self.items.len());
+        let mut out = Vec::with_capacity(take);
+        let mut credits = Vec::new();
+        for _ in 0..take {
+            if let Some(ev) = self.items.pop_front() {
+                out.push(ev.value);
+                if let Some(credit) = ev.credit_stream_id {
+                    credits.push(credit);
+                }
+            }
+        }
+        if self.items.is_empty() && self.items.capacity() > 4096 {
+            self.items.shrink_to(1024);
+        }
+        (out, credits)
+    }
+}
