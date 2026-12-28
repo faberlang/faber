@@ -794,7 +794,10 @@ impl Lowerer<'_> {
             return;
         }
         let (Some(source_ty), Some(destination_ty)) = (
-            params.first().filter(|_| params.len() == 1).map(|p| p.ty),
+            params
+                .first()
+                .filter(|p| params.len() == 1 && p.mode != HirParamMode::Mut)
+                .map(|p| p.ty),
             ret_ty,
         ) else {
             self.error_with_args_at(

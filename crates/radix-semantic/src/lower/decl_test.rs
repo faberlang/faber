@@ -354,3 +354,11 @@ class Worker {
     }
     assert!(found_scratch && found_combo && found_run);
 }
+
+#[test]
+fn mutable_conversion_source_is_rejected() {
+    let source = format!(
+        "{PRELUDE}\n@ conversion\nfn toFahrenheit(mut Celsius c) → Fahrenheit {{\n    return Fahrenheit {{ degrees = c.degrees }}\n}}\n"
+    );
+    assert_rejects_with_id_en(&source, DiagnosticId::ConversionSignature);
+}
