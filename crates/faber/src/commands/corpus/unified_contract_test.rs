@@ -56,30 +56,52 @@ fn lower_fallback_requires_proof_and_the_exact_no_entry_failure() {
     .unwrap_or_else(|error| panic!("manifest: {}", error.message));
     let contract = manifest.cases[0].target("c").unwrap();
     let stderr = b"error: no entry function in MIR program\n";
-    assert!(!library_fallback(contract, false, 70, stderr, &[]));
-    assert!(!library_fallback(contract, true, 1, stderr, &[]));
-    assert!(!library_fallback(
-        contract,
+    let check = |proof, exit, stdout: &[u8], stderr: &[u8], overflow: &[String]| {
+        library_fallback(contract, proof, exit, stdout, stderr, None, overflow)
+    };
+    assert!(!check(false, 70, b"", stderr, &[]));
+    assert!(!check(true, 1, b"", stderr, &[]));
+    assert!(!check(true, 70, b"", b"error: another failure", &[]));
+    assert!(!check(true, 70, b"", stderr, &["overflow".into()]));
+    assert!(!check(true, 70, b"unexpected", stderr, &[]));
+    assert!(!check(
         true,
         70,
-        b"error: another failure",
-        &[]
-    ));
-    assert!(!library_fallback(
-        contract,
-        true,
-        70,
-        stderr,
-        &["overflow".into()]
-    ));
-    assert!(!library_fallback(
-        contract,
-        true,
-        70,
+        b"",
         b"AddressSanitizer: error\nerror: no entry function in MIR program\n",
         &[]
     ));
-    assert!(library_fallback(contract, true, 70, stderr, &[]));
+    assert!(check(true, 70, b"", stderr, &[]));
+    let mut expected = contract.clone();
+    expected.stdout_contains = Some("wanted".into());
+    assert!(!library_fallback(
+        &expected,
+        true,
+        70,
+        b"other",
+        stderr,
+        None,
+        &[]
+    ));
+    assert!(library_fallback(
+        &expected,
+        true,
+        70,
+        b"wanted",
+        stderr,
+        None,
+        &[]
+    ));
+    expected.stderr_contains.push("required diagnostic".into());
+    assert!(!library_fallback(
+        &expected,
+        true,
+        70,
+        b"wanted",
+        stderr,
+        None,
+        &[]
+    ));
 }
 
 #[test]

@@ -942,9 +942,23 @@ fn run_single_case<H: BackendHooks>(
         match native_outcome {
             Ok(results) => {
                 if clif_lower_only {
+                    let contract = native_targets
+                        .iter()
+                        .find(|contract| contract.target == "clif-jit")
+                        .expect("lower-only target");
+                    let (status, refusal_class, reason) = judge_run_against_contract(
+                        contract,
+                        Some(0),
+                        None,
+                        &[],
+                        &[],
+                        Some(&case_work_dir),
+                        &[],
+                    );
                     let mut report = TargetReport::failed("clif-jit", "lower", String::new());
-                    report.status = "pass";
-                    report.reason = None;
+                    report.status = status;
+                    report.refusal_class = refusal_class;
+                    report.reason = reason;
                     report.diagnostics = None;
                     target_reports.insert("clif-jit".to_owned(), report);
                 }
@@ -1093,16 +1107,29 @@ fn library_fallback(
     contract: &TargetContract,
     validated_no_entry: bool,
     exit_code: i32,
+    stdout: &[u8],
     stderr: &[u8],
+    output_dir: Option<&Path>,
     overflows: &[String],
 ) -> bool {
-    let stderr = String::from_utf8_lossy(stderr);
+    let stderr_text = String::from_utf8_lossy(stderr);
     validated_no_entry
         && library_candidate(contract)
         && exit_code == 70
         && overflows.is_empty()
-        && !super::sanitizer_report(&stderr)
-        && stderr
+        && !super::sanitizer_report(&stderr_text)
+        && (contract.stdout.is_some() || contract.stdout_contains.is_some() || stdout.is_empty())
+        && judge_run_against_contract(
+            contract,
+            Some(0),
+            None,
+            stdout,
+            stderr,
+            output_dir,
+            overflows,
+        )
+        .0 == "pass"
+        && stderr_text
             .lines()
             .rev()
             .find(|line| !line.trim().is_empty())
@@ -1126,12 +1153,15 @@ fn fold_test_section(
     let run = std::env::current_exe()
         .map_err(|e| format!("cannot locate faber executable: {e}"))
         .and_then(|faber| {
-            super::test_section::run_input(
+            super::test_section::run_isolated_input(
                 &entry.input,
                 &contract.working_dir,
                 contract.run_timeout,
                 &faber,
                 config.library_home.as_deref(),
+                &config.workspace_root,
+                &entry.id,
+                &config.limits,
             )
         });
     let mut row = json!({"status": report.status, "reason": report.reason});
@@ -1316,7 +1346,9 @@ fn judge_terminal(
                 contract,
                 validated_no_entry,
                 outcome.exit_code,
+                &outcome.streams.stdout,
                 &outcome.streams.stderr,
+                output_dir,
                 &overflows,
             ) {
                 let mut report = TargetReport::failed(&contract.target, "lower", String::new());
