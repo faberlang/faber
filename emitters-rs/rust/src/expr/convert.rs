@@ -1500,7 +1500,7 @@ fn generate_conversion_routes_unrounded(
         (
             Some(Type::Primitive(Primitive::Float) | Type::SizedNumeric(Primitive::Float, _)),
             tgt,
-        ) if is_number_target(tgt)
+        ) if (is_number_target(tgt) || matches!(tgt, Type::Primitive(Primitive::Signed)))
             && radix_types::numeric_width::numerus_integer_width(emitter.types, *target_id)
                 .is_some() =>
         {

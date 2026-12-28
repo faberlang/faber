@@ -156,3 +156,44 @@ fn executable_filename_matches_platform() {
     #[cfg(not(windows))]
     assert_eq!(executable_filename(), "program");
 }
+
+#[test]
+fn corpus_cache_uses_supplied_runner_and_reuses_published_pch() {
+    const PROBE: &str = "FABER_C_CORPUS_CACHE_PROBE";
+    if std::env::var_os(PROBE).is_none() {
+        let cache = tempfile::tempdir().unwrap();
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "build::tests::corpus_cache_uses_supplied_runner_and_reuses_published_pch",
+            ])
+            .env(PROBE, "1")
+            .env("FABER_CACHE_DIR", cache.path())
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+    let calls = std::cell::Cell::new(0);
+    let mut run = |cmd: &mut Command| {
+        calls.set(calls.get() + 1);
+        let args: Vec<_> = cmd.get_args().collect();
+        if args.iter().any(|arg| *arg == "--version") {
+            return Some((true, b"clang test".to_vec(), Vec::new()));
+        }
+        let output = args.windows(2).find(|pair| pair[0] == "-o").unwrap()[1];
+        fs::write(output, b"fake PCH").unwrap();
+        Some((true, Vec::new(), Vec::new()))
+    };
+    let compiler = Path::new("corpus-test-compiler");
+    let first = corpus_cached_runtime(compiler, &mut run).unwrap();
+    assert!(first.1.is_some());
+    assert_eq!(calls.get(), 2);
+    let second = corpus_cached_runtime(compiler, &mut run).unwrap();
+    assert_eq!(first, second);
+    assert_eq!(calls.get(), 2);
+}

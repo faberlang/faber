@@ -22,7 +22,18 @@ fn cached_go_runtime_reuses_stable_dir_and_builds() {
         );
         return;
     }
-    let first = ensure_cached_go_runtime().expect("cold Go runtime cache");
+    let handles: Vec<_> = (0..8)
+        .map(|_| std::thread::spawn(ensure_cached_go_runtime))
+        .collect();
+    let paths: Vec<_> = handles
+        .into_iter()
+        .map(|handle| handle.join().expect("cache thread").expect("cache runtime"))
+        .collect();
+    let first = paths[0].clone();
+    assert!(paths.iter().all(|path| path == &first));
+    for (name, contents) in crate::runtime_files::FILES {
+        assert_eq!(fs::read_to_string(first.join(name)).unwrap(), *contents);
+    }
     let second = ensure_cached_go_runtime().expect("warm Go runtime cache");
     assert_eq!(first, second);
     assert!(first.join("go.mod").is_file());

@@ -41,6 +41,9 @@ pub mod lift;
 
 mod reference_parse;
 
+#[doc(hidden)]
+pub mod runtime_cache;
+
 /// Shared CLI argument records used by `faber` and external device-runtime plugins.
 #[doc(hidden)]
 pub mod cli_surface;

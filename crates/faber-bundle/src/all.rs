@@ -20,6 +20,11 @@ fn main() {
             "faber-full requires all generated emitters. Run scripta/generate-fab-emitters with faber-thin"
         );
     }
+    faber_cli::runtime_cache::register(faber_cli::runtime_cache::RuntimeCache {
+        c: faber_emit_c::build::corpus_cached_runtime,
+        invalidate_c: faber_emit_c::build::corpus_invalidate_pch,
+        go: || faber_emit_go::build::ensure_cached_go_runtime().ok(),
+    });
     faber_emitter_api::register(&faber_emit_amd::PLUGIN);
     faber_emitter_api::register(&faber_emit_c::PLUGIN);
     faber_emitter_api::register(&faber_emit_cuda::PLUGIN);
