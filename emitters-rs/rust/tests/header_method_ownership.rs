@@ -63,3 +63,61 @@ fn probe(mut headers.Headers h, string name, string value) → string {
     assert!(code.contains("fn get(&self, p_name: String)"), "{code}");
     build_rust_document(&hir).expect("type-check emitted Rust");
 }
+
+#[test]
+fn selective_imported_methods_preserve_nominal_arguments() {
+    let faber = std::env::var_os("FABER").map(PathBuf::from).or_else(|| {
+        std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".faber/bin/faber"))
+    });
+    let Some(faber) = faber.filter(|path| path.is_file()) else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("provider.fab"),
+        r#"+++ toml
+locale = "en"
++++ faber
+@ public
+class Header {
+    mut string name = ""
+}
+@ public
+class Headers {
+    fn accept(Header header) → string { return header.name }
+    fn get(string name) → string { return name }
+}
+"#,
+    )
+    .unwrap();
+    let input = dir.path().join("selective.fab");
+    std::fs::write(
+        &input,
+        r#"+++ toml
+locale = "en"
++++ faber
+import from "./provider" let { Header, Headers }
+fn probe(Headers headers, Header header, string name) → string {
+    let string first ← headers.accept(header)
+    let string second ← headers.get(name)
+    return first + second + header.name + name
+}
+"#,
+    )
+    .unwrap();
+    let output = Command::new(faber)
+        .args(["emit", "--target", "hir"])
+        .arg(input)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let hir = String::from_utf8(output.stdout).unwrap();
+    let code = emit_rust_document(&hir).expect("emit Rust").code;
+    assert!(code.contains(".accept(p_header.clone())"), "{code}");
+    assert!(code.contains(".get(p_name.clone())"), "{code}");
+    build_rust_document(&hir).expect("type-check emitted Rust");
+}
