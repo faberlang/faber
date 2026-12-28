@@ -1977,6 +1977,7 @@ impl AnalyzedModule {
     ) -> Self {
         let mut hir = provider.hir.clone();
         hir.entry = None;
+        let function_facts = semantic::analyze_function_facts(&hir, &provider.types);
         let mut unit = Self::from_loaded(
             semantic::AnalysisStamp::from_persisted(0),
             provider.interner.clone(),
@@ -1986,7 +1987,7 @@ impl AnalyzedModule {
             None,
             LibraryRegistry::default(),
             semantic::AnnotationContractMetadata::default(),
-            semantic::FunctionFactTable::default(),
+            function_facts,
             semantic::ResolvedUseIndex::default(),
             semantic::QualifiedIdentityTable::default(),
             semantic::FunctionProvenanceTable::default(),
@@ -2279,8 +2280,8 @@ impl CodegenAnalysis for AnalyzedModule {
 /// [`CodegenAnalysis::provider`] hands the provider walk a value that owns the
 /// guard, so the walk boxes this wrapper. Provider units carry only the
 /// program, symbol/type arenas, resolver, dispatch facts, shape guards, and
-/// diagnostics; provider emission passes defaults for the remaining facts, so
-/// those accessors answer with the same empty defaults the emitter uses.
+/// diagnostics. Function facts are recomputed from the carried HIR; provider
+/// emission passes defaults for the remaining facts.
 struct ProviderAnalysisUnit<'a> {
     guard: ProviderUnitGuard<'a>,
     ancestors: Vec<(*const std::sync::Mutex<ProviderUnit>, bool, bool)>,
@@ -2297,12 +2298,13 @@ fn provider_analysis_unit(
     guard: ProviderUnitGuard<'_>,
     ancestors: Vec<(*const std::sync::Mutex<ProviderUnit>, bool, bool)>,
 ) -> ProviderAnalysisUnit<'_> {
+    let function_facts = semantic::analyze_function_facts(&guard.hir, &guard.types);
     ProviderAnalysisUnit {
         guard,
         ancestors,
         presentation: empty_presentation(),
         libraries: LibraryRegistry::default(),
-        function_facts: semantic::FunctionFactTable::default(),
+        function_facts,
         resolved_uses: semantic::ResolvedUseIndex::default(),
         provenance: semantic::FunctionProvenanceTable::default(),
         display_tokens: crate::runtime_contract::display_tokens::DisplayTokens::latin(),

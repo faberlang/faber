@@ -240,6 +240,21 @@ fn rational_in_nested_carried_provider_refuses_before_output() {
         })))
     };
     let leaf = make_provider(leaf);
+    {
+        let guard = leaf.lock_unit().unwrap();
+        let def_id = guard
+            .hir
+            .items
+            .iter()
+            .find(|item| matches!(item.kind, radix_hir::HirItemKind::Function(_)))
+            .unwrap()
+            .def_id;
+        let promoted = super::AnalyzedModule::from_carried_provider(
+            &guard,
+            crate::runtime_contract::display_tokens::DisplayTokens::latin(),
+        );
+        assert!(promoted.function_facts.has_fact(def_id));
+    }
     let mut middle = analyze();
     middle.types = radix_types::TypeTable::new();
     middle.provider_units.insert("leaf", leaf.clone());
@@ -253,6 +268,14 @@ fn rational_in_nested_carried_provider_refuses_before_output() {
     assert!(root.reject_rational_route("rust", false).is_ok());
     if let Some(CodegenProvider::Unit(provider)) = root.provider("middle") {
         if let Some(CodegenProvider::Unit(nested)) = provider.provider("leaf") {
+            let def_id = nested
+                .hir()
+                .items
+                .iter()
+                .find(|item| matches!(item.kind, radix_hir::HirItemKind::Function(_)))
+                .unwrap()
+                .def_id;
+            assert!(nested.function_facts().has_fact(def_id));
             assert!(nested.reject_rational_route("rust", false).is_ok());
         } else {
             panic!("missing nested provider");
