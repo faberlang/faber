@@ -41,6 +41,7 @@ fn effective_device_selection(
 struct FakeRuntime {
     backend: DeviceBackend,
     snapshot: DeviceDiscoverySnapshot,
+    fail_discovery: bool,
 }
 
 impl FakeRuntime {
@@ -48,6 +49,7 @@ impl FakeRuntime {
         Box::new(Self {
             backend: DeviceBackend::Metal,
             snapshot,
+            fail_discovery: false,
         })
     }
 }
@@ -62,7 +64,11 @@ impl DeviceRuntime for FakeRuntime {
     }
 
     fn discover(&mut self) -> HostResult<DeviceDiscoverySnapshot> {
-        Ok(self.snapshot.clone())
+        if self.fail_discovery {
+            Err(HostError::internal("fake probe failed"))
+        } else {
+            Ok(self.snapshot.clone())
+        }
     }
 
     fn open_partition(&mut self, _partition: &VirtualDevice) -> HostResult<()> {
@@ -717,4 +723,27 @@ fn capability_provider_preserves_discovery_and_admission_facts() {
         missing.cuda,
         CapabilityBackend::Unavailable("cuda runtime not registered".into())
     );
+}
+
+#[test]
+fn capability_discover_registered_runtime_success_and_failure() {
+    use crate::capability_provider;
+    use faber_leaf::machine_capability::CapabilityBackend;
+    let mut registry = registry_with_fake_metal(metal_snapshot(Some("fake")));
+    let report = capability_provider::discover(&mut registry, None).into_report();
+    let CapabilityBackend::Devices(devices) = report.metal else {
+        panic!("expected devices")
+    };
+    assert_eq!(devices.len(), 1);
+    assert_eq!(devices[0].device_model.as_deref(), Some("fake"));
+    assert_eq!(devices[0].active, None);
+
+    let mut failing = FakeRuntime::metal(metal_snapshot(None));
+    failing.fail_discovery = true;
+    registry.register(failing);
+    let report = capability_provider::discover(&mut registry, None).into_report();
+    let CapabilityBackend::Unavailable(reason) = report.metal else {
+        panic!("expected probe failure")
+    };
+    assert!(reason.contains("fake probe failed"), "{reason}");
 }

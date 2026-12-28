@@ -114,3 +114,70 @@ pub fn open(config: ClusterConfig) -> HostResult<(OpenedDevice, String)> {
         receipt,
     ))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cluster::config::{
+        ClusterWorkerConfig, IdentityFiles, MemberConfig, PartitionConfig,
+    };
+    use radix_device_cluster as wire;
+
+    #[test]
+    fn remote_admission_does_not_select_coordinator() {
+        let identity = IdentityFiles {
+            certificate: "unused.der".into(),
+            key: "unused-key.der".into(),
+            ca: "unused-ca.der".into(),
+            inline: None,
+        };
+        let members: Vec<_> = (0..2u8)
+            .map(|index| MemberConfig {
+                worker: wire::WorkerId(u64::from(index)),
+                incarnation: wire::Incarnation([index; 16]),
+                endpoint: if index == 0 {
+                    String::new()
+                } else {
+                    "127.0.0.1:19001".into()
+                },
+                certificate_sha256: wire::Digest([index; 32]),
+                server_name: None,
+            })
+            .collect();
+        let worker = ClusterWorkerConfig {
+            job: wire::JobId([1; 16]),
+            session: wire::SessionId([2; 16]),
+            worker: wire::WorkerId(1),
+            incarnation: wire::Incarnation([1; 16]),
+            endpoint: "127.0.0.1:19001".into(),
+            device: WorkerDeviceKind::Cpu,
+            partitions: vec![PartitionConfig {
+                id: 0,
+                threads: 1,
+                budget_bytes: 4096,
+                device_ordinal: None,
+            }],
+            identity: identity.clone(),
+            members,
+            allow_non_loopback: false,
+            timeout_ms: 30000,
+        };
+        let config = ClusterConfig {
+            coordinator: identity,
+            workers: vec![worker],
+            spawn_local: false,
+            local: true,
+            colocated_worker: None,
+        };
+        let (opened, _) = open(config).expect("local cluster admission");
+        assert!(matches!(
+            opened.device.binding(),
+            radix_device_core::partition::DeviceBinding::WorkerEndpoint(_)
+        ));
+        assert!(opened.device.bound_device().is_some());
+        assert_eq!(
+            crate::capability_provider::admitted_identities(&opened),
+            None
+        );
+    }
+}
