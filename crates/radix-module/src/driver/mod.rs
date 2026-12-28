@@ -38,6 +38,7 @@ mod imported_ast;
 pub use imported_ast::analyze_imported_ast;
 use imported_ast::analyze_parsed_body;
 
+mod dependency_facts;
 mod discarded_hir;
 mod evm_contract;
 /// Source-preserving Faber formatting and re-emission entry points.
@@ -1816,6 +1817,12 @@ fn is_cli_scalar_type(ty: &crate::cli::CliType) -> bool {
 pub struct AnalyzedModule {
     /// Source driver certification for portable dual-cache policy; never inferred from loaded HIR.
     pub(crate) portable_policy: String,
+    /// Origin of this module's arenas/resolver for dependency-fact omission safety.
+    pub(crate) dependency_facts_origin: semantic::DependencyEvidenceOrigin,
+    /// Whether this module carries real presentation data (false when constructed via `from_loaded` / `from_carried_provider`).
+    pub(crate) presentation_attached: bool,
+    /// Optional provenance-bound dependency-fact cache invalidated on HIR mutation.
+    pub(crate) dependency_facts_cache: Option<semantic::ValidatedDependencyFacts>,
     /// Coherence stamp shared by every fact family on this unit.
     pub analysis_stamp: semantic::AnalysisStamp,
 
@@ -2036,7 +2043,7 @@ impl AnalyzedModule {
         #[cfg(feature = "mir-core")] graphics_source: GraphicsSourceFacts,
         diagnostics: Vec<Diagnostic>,
     ) -> Self {
-        Self::from_loaded_with_presentation(
+        let mut unit = Self::from_loaded_with_presentation(
             analysis_stamp,
             interner,
             types,
@@ -2057,7 +2064,9 @@ impl AnalyzedModule {
             #[cfg(feature = "mir-core")]
             graphics_source,
             diagnostics,
-        )
+        );
+        unit.presentation_attached = false;
+        unit
     }
 
     /// Construct an [`AnalyzedModule`] from individually reconstructed arenas
@@ -2096,6 +2105,9 @@ impl AnalyzedModule {
     ) -> Self {
         Self {
             portable_policy: String::new(),
+            dependency_facts_origin: semantic::DependencyEvidenceOrigin::UnverifiedLoaded,
+            presentation_attached: true,
+            dependency_facts_cache: None,
             analysis_stamp,
             graphics_stage_roots: handroll::FxHashSet::default(),
             interner,
@@ -4049,6 +4061,9 @@ fn analyzed_unit_from_semantic(
         collect_graphics_source_facts(&fields.hir, &fields.types, &interner, &fields.resolver, name, diagnostics);
     Ok(AnalyzedModule {
         portable_policy: String::new(),
+        dependency_facts_origin: semantic::DependencyEvidenceOrigin::Live,
+        presentation_attached: true,
+        dependency_facts_cache: None,
         analysis_stamp: fields.stamp,
         graphics_stage_roots: handroll::FxHashSet::default(),
         interner,

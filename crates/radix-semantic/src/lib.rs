@@ -290,13 +290,15 @@ pub use def_id_closure::{
 /// Owner-indexed direct dependency facts owned by [`dependency_facts`].
 pub use dependency_facts::{
     DependencyAnalysisInput, DependencyEdge, DependencyEdgeKind, DependencyEdgeProvenance,
+    DependencyEvidenceOrigin, DependencyFactInvalidation, DependencyFactProvenance,
     DependencyFactTable, DependencyModuleKey, DependencyOwner, DependencyPhase, DependencyTarget,
     EvidenceStatus, HostContractFact, HostContractOrigin, ImportBindingKind, ImportDeclarationFact,
     IncompleteEvidenceReason, IntrinsicCallFact, LocalHandlerDeclaration, LocalHandlerRegistration,
     NestedCallableMetadata, OpenCallableKind, OpenCallableSet, OwnerDependencyRow, RouteEvidence,
     RouteEvidenceKind, RouteIdentity, RouteOperandEvidence, RouteOperandRole, RouteOperandValue,
-    StaticHandlerOp, TypeDemandRole, TypeDependencyFact, analyze_dependency_facts,
-    analyze_dependency_facts_with_presentation,
+    StaticHandlerOp, TypeDemandRole, TypeDependencyFact, ValidatedDependencyFacts,
+    analyze_dependency_facts, analyze_dependency_facts_with_presentation, compute_module_revision,
+    compute_type_arena_revision, hash_provider_revisions, remap_dependency_facts,
 };
 /// Diagnostic taxonomy owned by [`error`]; warnings share the error carrier.
 pub use error::{SemanticError, SemanticErrorKind, WarningKind};

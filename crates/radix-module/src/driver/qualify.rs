@@ -122,11 +122,13 @@ pub fn evaluate_praefixum_for_importers(
     name: &str,
     body: &str,
 ) -> Result<(), Vec<Diagnostic>> {
-    praefixum::evaluate(unit, name, body, config.defer_imported_praefixum).map_err(|errors| {
+    let result = praefixum::evaluate(unit, name, body, config.defer_imported_praefixum).map_err(|errors| {
         let mut diagnostics = std::mem::take(&mut unit.diagnostics);
         diagnostics.extend(errors);
         diagnostics
-    })
+    });
+    unit.invalidate_dependency_facts();
+    result
 }
 
 /// Qualify `unit` for the build target in `config`.
@@ -637,6 +639,7 @@ pub(crate) fn widen_portable_host_floats(unit: &mut AnalyzedModule, config: &Con
         !has_root_entry,
         config,
     );
+    unit.invalidate_dependency_facts();
     for (key, shared) in units {
         let mut provider = shared
             .lock()
@@ -688,7 +691,7 @@ pub fn qualify_for_target_with_demand(
     body: &str,
     demand: &PackageFloatDemand,
 ) -> Result<device_helper_specialize::DeviceHelperSpecialization, Vec<Diagnostic>> {
-    let spec = qualify_unit_pipeline(
+    let spec = match qualify_unit_pipeline(
         &mut QualifyUnit {
             hir: &mut unit.hir,
             presentation: Some(&mut unit.presentation),
@@ -708,14 +711,22 @@ pub fn qualify_for_target_with_demand(
         name,
         body,
         demand,
-    )?;
+    ) {
+        Ok(spec) => spec,
+        Err(errors) => {
+            unit.invalidate_dependency_facts();
+            return Err(errors);
+        }
+    };
     // Numeric specialization can synthesize named callables after the
     // original proof pass. Their missing analysis is not a positive proof.
     unit.kernel_eligibility.cover_synthesized(&unit.hir);
     if keeps_authored_form(config.target) {
         return Ok(spec);
     }
+    unit.invalidate_dependency_facts();
     praefixum::evaluate(unit, name, body, config.defer_imported_praefixum)?;
+    unit.invalidate_dependency_facts();
     Ok(spec)
 }
 

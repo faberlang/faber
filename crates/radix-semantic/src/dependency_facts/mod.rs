@@ -23,6 +23,8 @@ mod callables;
 mod closures;
 mod collector;
 mod imports;
+mod provenance;
+mod remap;
 mod routes;
 mod routes_classify;
 mod table;
@@ -36,6 +38,9 @@ mod callables_soundness_tests;
 #[cfg(test)]
 #[path = "callables_test.rs"]
 mod callables_tests;
+#[cfg(test)]
+#[path = "provenance_test.rs"]
+mod provenance_tests;
 #[cfg(test)]
 #[path = "routes_soundness_test.rs"]
 mod routes_soundness_tests;
@@ -56,6 +61,16 @@ mod type_refs_soundness_tests;
 mod type_refs_tests;
 
 pub use collector::DependencyAnalysisInput;
+pub use provenance::{
+    DependencyEvidenceOrigin, DependencyFactInvalidation, DependencyFactProvenance,
+    GAP_DEFAULT_OR_EMPTY, GAP_IMPORTED_AD_ROUTES, GAP_INVALIDATED_BY_MUTATION,
+    GAP_LOSSY_RESOLVER_SYMBOLS, GAP_MISSING_PACKAGE_IDENTITIES, GAP_MISSING_PRESENTATION,
+    GAP_REDUCED_PROVIDER_UNIT, GAP_UNVERIFIED_PROVIDER_REVISION, ValidatedDependencyFacts,
+    compute_module_revision, compute_type_arena_revision, hash_provider_revisions,
+};
+pub use remap::{
+    REMAP_OWNER_COLLISION_REASON, REMAP_TARGET_COLLISION_REASON, remap_dependency_facts,
+};
 pub use routes::{
     HostContractFact, HostContractOrigin, LocalHandlerDeclaration, LocalHandlerRegistration,
     RouteEvidence, RouteEvidenceKind, RouteIdentity, RouteOperandEvidence, RouteOperandRole,
