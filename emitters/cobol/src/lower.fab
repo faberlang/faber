@@ -3588,6 +3588,11 @@ class Lower {
             return -1
         }
 
+        if ¬hir.is_nil(self.ctx.tree, ks[3]) {
+            self.u.fail_not_yet("thread lane on a range loop")
+            return -1
+        }
+
         if (sexp.text(self.ctx.tree, ks[1])) ≢ "range" {
             self.u.fail_not_yet("iteration over a collection")
             return -1
