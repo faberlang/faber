@@ -19,7 +19,7 @@ use crate::paths::normalize_path;
 use radix_module::semantic::passes::visibility_annotation::VisibilityTier;
 
 /// Derive a deterministic virtual filesystem path for a carried provider unit.
-fn carried_provider_virtual_path(
+pub(crate) fn carried_provider_virtual_path(
     parent_path: &Path,
     import_path: &str,
     source_root: &Path,
@@ -81,6 +81,7 @@ fn carried_provider_export_surface(
 /// package graph nodes and explicit link edges.
 pub(crate) struct CarriedExpandCtx<'a> {
     pub(crate) spec: &'a PackageSpec,
+    pub(crate) provider_path: Option<fn(&Path, &str, &Path) -> PathBuf>,
     pub(crate) package_name: Option<&'a String>,
     pub(crate) locale_pack: Option<&'a radix_module::locale::LocalePack>,
     pub(crate) nodes: &'a mut BTreeMap<ModuleId, AnalyzedProgramNode>,
@@ -158,14 +159,21 @@ pub(crate) fn expand_carried_provider_nodes(
                 ]);
             }
         };
-        let provider_path =
-            carried_provider_virtual_path(parent_path, import_path, &ctx.spec.source_root);
-        let mut provider_segments = module_segments_for_file(
+        let provider_path = ctx.provider_path.unwrap_or(carried_provider_virtual_path)(
+            parent_path,
+            import_path,
             &ctx.spec.source_root,
-            &provider_path,
-            None,
-            &ctx.spec.templates,
         );
+        let mut provider_segments = if ctx.provider_path.is_some() {
+            crate::modules::module_segments_for_virtual_file(&ctx.spec.source_root, &provider_path)
+        } else {
+            module_segments_for_file(
+                &ctx.spec.source_root,
+                &provider_path,
+                None,
+                &ctx.spec.templates,
+            )
+        };
         if provider_segments.is_empty() {
             provider_segments = vec![
                 import_path
@@ -309,6 +317,7 @@ pub fn link_snapshot_entry(graph: &mut super::AnalyzedProgram) -> Result<(), Vec
     node.namespace_exports = expand_carried_provider_nodes(
         &mut CarriedExpandCtx {
             spec: &graph.spec,
+            provider_path: None,
             package_name: None,
             locale_pack: node.locale_pack.as_ref(),
             nodes: &mut graph.nodes,

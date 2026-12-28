@@ -262,7 +262,10 @@ fn single_provider_wire_digest(
 }
 
 fn provider_input_as_carried(provider: &QualifiedProviderInput) -> CarriedProviderUnit {
-    let unit = &provider.analysis;
+    analyzed_as_carried(&provider.analysis)
+}
+
+fn analyzed_as_carried(unit: &AnalyzedModule) -> CarriedProviderUnit {
     CarriedProviderUnit::Unit(std::sync::Arc::new(std::sync::Mutex::new(ProviderUnit {
         hir: unit.hir.clone(),
         types: unit.types.clone(),
@@ -471,7 +474,8 @@ fn load_reader_image(
     })
 }
 
-fn collect_export_surface(
+/// Collect the explicitly exported names and visibility tiers of an analyzed HIR module.
+pub fn collect_export_surface(
     hir: &radix_module::hir::HirModule,
     interner: &radix_module::lexer::Interner,
 ) -> BTreeMap<String, VisibilityTier> {

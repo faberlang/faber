@@ -93,6 +93,7 @@ pub(crate) fn compile_file_with_console(
     let namespace_exports = match expand_carried_provider_nodes(
         &mut CarriedExpandCtx {
             spec: &package.spec,
+            provider_path: None,
             package_name: None,
             locale_pack: package.locale_pack.as_ref(),
             nodes: &mut package.nodes,

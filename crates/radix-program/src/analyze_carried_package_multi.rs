@@ -258,8 +258,47 @@ pub fn capture_multi_provider_package_snapshot(
     if let Some(pack) = &program.locale_pack {
         result.package_reader_digest = Some(store_reader_image(&mut result.reader_images, pack)?);
     }
-    for provider in providers {
-        verify_provider_input_matches_live(program, provider)?;
+    for supplied in providers {
+        let mut provider = supplied.clone();
+        let carried = program
+            .nodes
+            .values()
+            .find_map(|node| node.analysis.provider_units.get(&provider.import_path))
+            .ok_or_else(|| {
+                pkg_issue_file(
+                    "missing_provider_handle",
+                    &provider.import_path,
+                    "missing live provider",
+                )
+            })?;
+        let unit = carried.lock_unit().ok_or_else(|| {
+            pkg_issue_file(
+                "failed_provider_handle",
+                &provider.import_path,
+                "failed live provider",
+            )
+        })?;
+        for (path, supplied_nested) in provider.analysis.provider_units.iter() {
+            let live_nested = unit.nested.get(path).ok_or_else(|| {
+                pkg_issue_file(
+                    "conflicting_provider_handle",
+                    path,
+                    "supplied nested provider is not live",
+                )
+            })?;
+            if single_provider_wire_digest(path, supplied_nested)?
+                != single_provider_wire_digest(path, live_nested)?
+            {
+                return Err(pkg_issue_file(
+                    "conflicting_provider_handle",
+                    path,
+                    "supplied nested provider differs from live closure",
+                ));
+            }
+        }
+        provider.analysis.provider_units = unit.nested.clone();
+        drop(unit);
+        verify_provider_input_matches_live(program, &provider)?;
         let key = &provider.import_path;
         let reader_digest = store_reader_image(&mut result.reader_images, &provider.locale_pack)?;
         let (compact, compact_digest, bfab, bfab_digest) = encode_unit_pair(
@@ -418,6 +457,41 @@ pub fn capture_multi_provider_package_snapshot(
                         "duplicate binding",
                     ));
                 }
+            }
+        }
+        if node
+            .analysis
+            .resolver
+            .deprecated_io_console(&node.analysis.interner)
+            .is_some()
+        {
+            use radix_module::semantic::deprecated_io::CONSOLE;
+            if !result.providers.contains_key(CONSOLE)
+                || node.analysis.provider_units.get(CONSOLE).is_none()
+            {
+                return Err(pkg_issue_file(
+                    "missing_provider_handle",
+                    rel,
+                    "missing implicit console provider",
+                ));
+            }
+            let target = VerifiedLinkTarget::ExternalProvider(CONSOLE.to_owned());
+            let link = VerifiedImportLink {
+                import_path: CONSOLE.to_owned(),
+                target: target.clone(),
+            };
+            if links
+                .insert(CONSOLE.to_owned(), link.clone())
+                .is_some_and(|prior| prior != link)
+                || resolutions
+                    .insert(CONSOLE.to_owned(), target.clone())
+                    .is_some_and(|prior| prior != target)
+            {
+                return Err(pkg_issue_file(
+                    "conflicting_provider_handle",
+                    rel,
+                    "conflicting implicit console binding",
+                ));
             }
         }
         if links
@@ -642,11 +716,8 @@ pub fn reconstruct_multi_provider_package(
         }
         unit.module_identity = Some(ev.identity.clone());
         let reader = load_reader_image(&snapshot.reader_images, &ev.reader_digest, key)?;
-        let segments = vec![".carried".to_owned(), sha256_hex(key.as_bytes())];
-        let path = spec
-            .source_root
-            .join(".carried")
-            .join(format!("{}.fab", sha256_hex(key.as_bytes())));
+        let path = graph::snapshot_provider_path(&spec.entry, key, &spec.source_root);
+        let segments = crate::modules::module_segments_for_virtual_file(&spec.source_root, &path);
         let id = ModuleId::for_spec(&spec, segments.clone());
         if !seen_ids.insert(id.clone()) || !seen_paths.insert(path.clone()) {
             return Err(pkg_issue_file(
@@ -754,9 +825,13 @@ pub fn reconstruct_multi_provider_package(
         pending.push((ev, id, path, unit, reader, exports, interface));
     }
     let mut carried_links = BTreeMap::new();
-    for (_, provider_path, _) in provider_info.values() {
-        carried_links.insert(provider_path.clone(), BTreeMap::new());
-    }
+    graph::expand_verified_providers(
+        &mut graph,
+        &provider_info,
+        &info,
+        snapshot.package_name.as_ref(),
+        &mut carried_links,
+    )?;
     let mut used_providers = BTreeSet::new();
     for (ev, id, path, unit, reader, exports, interface) in pending {
         let mut links = BTreeMap::new();
@@ -845,6 +920,52 @@ pub fn reconstruct_multi_provider_package(
                     .insert_local(id.clone(), binding, target_id.clone());
             }
         }
+        if unit
+            .resolver
+            .deprecated_io_console(&unit.interner)
+            .is_some()
+        {
+            use radix_module::semantic::deprecated_io::CONSOLE;
+            let link = ev.links.get(CONSOLE).ok_or_else(|| {
+                pkg_issue_file(
+                    "missing_provider_handle",
+                    &ev.rel_path,
+                    "missing implicit console link",
+                )
+            })?;
+            let expected = VerifiedLinkTarget::ExternalProvider(CONSOLE.to_owned());
+            if link.import_path != CONSOLE
+                || link.target != expected
+                || resolutions.get(CONSOLE) != Some(&expected)
+            {
+                return Err(pkg_issue_file(
+                    "conflicting_provider_handle",
+                    &ev.rel_path,
+                    "invalid implicit console link",
+                ));
+            }
+            let (target_id, target_path, _) = provider_info.get(CONSOLE).ok_or_else(|| {
+                pkg_issue_file(
+                    "missing_provider_handle",
+                    &ev.rel_path,
+                    "missing implicit console provider",
+                )
+            })?;
+            if let Some(previous) = links.insert(CONSOLE.to_owned(), target_path.clone())
+                && previous != *target_path
+            {
+                return Err(pkg_issue_file(
+                    "conflicting_provider_handle",
+                    &ev.rel_path,
+                    "conflicting implicit console binding",
+                ));
+            }
+            graph
+                .imports
+                .insert_local(id.clone(), CONSOLE.to_owned(), target_id.clone());
+            used_providers.insert(CONSOLE.to_owned());
+            used_resolutions.insert(CONSOLE.to_owned());
+        }
         if links.len() != ev.links.len() || used_resolutions.len() != resolutions.len() {
             return Err(pkg_issue_file(
                 "conflicting_provider_handle",
@@ -896,3 +1017,6 @@ pub fn reconstruct_multi_provider_package(
 #[cfg(test)]
 #[path = "analyze_carried_package_multi_test.rs"]
 mod tests;
+
+#[path = "analyze_carried_package_multi_graph.rs"]
+mod graph;

@@ -6,6 +6,12 @@ use radix_module::codegen::Target;
 use radix_module::driver::Config;
 use std::fs;
 
+fn render(unit: &AnalyzedModule) -> String {
+    radix_module::driver::emit_from_analyzed(&unit.hir, &unit.types, &unit.interner)
+        .expect("emit analyzed unit")
+        .code
+}
+
 struct DuplicateProviderMap<'a>(&'a QualifiedProviderEvidence);
 
 impl serde::Serialize for DuplicateProviderMap<'_> {
@@ -31,15 +37,33 @@ fn multi_provider_round_trip_and_reject_invalid_handles() {
     let app = root.join("app");
     fs::create_dir_all(app.join("src")).expect("app directory");
     let mut lock = String::new();
-    for name in ["first", "second"] {
+    for name in ["shared", "first", "second"] {
         let lib = root.join("libhome").join(name);
         fs::create_dir_all(lib.join("src")).expect("library directory");
         fs::write(lib.join("faber.toml"), format!("[package]\nname = \"{name}\"\nversion = \"1.0.0\"\nedition = \"balbus\"\n[library]\nprovider = \"{name}\"\n[paths]\nsource = \"src\"\n[build]\nkind = \"lib\"\ntargets = [\"clif\"]\n[locale]\nlocale = \"en\"\n")).expect("library manifest");
-        fs::write(lib.join("src/lib.fab"), "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn value() → signed {\n    return 1\n}\n").expect("library source");
+        let source = if name != "shared" {
+            "+++ toml\nlocale = \"en\"\n\n+++ faber\nimport from \"shared:lib\" let shared\n@ public\nfn value() → signed {\n    return shared.value()\n}\n"
+        } else {
+            "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn value() → signed {\n    return 1\n}\n"
+        };
+        fs::write(lib.join("src/lib.fab"), source).expect("library source");
+        if name != "shared" {
+            use std::io::Write;
+            let mut manifest = fs::OpenOptions::new()
+                .append(true)
+                .open(lib.join("faber.toml"))
+                .expect("manifest");
+            manifest
+                .write_all(b"[dependencies]\nshared = \"1.0.0\"\n")
+                .expect("dependency");
+        }
         let path = lib.display();
         lock.push_str(&format!("[[package]]\nname = \"{name}\"\nversion = \"1.0.0\"\nsource = \"path:{path}\"\npackage_root = \"{path}\"\nkind = \"source\"\ntarget_language = \"\"\ntarget_triple = \"\"\ntarget_manifest = \"\"\ninterface_root = \"{path}/src\"\nartifact = \"\"\ncrate = \"\"\nrustc = \"\"\n"));
     }
     fs::write(app.join("faber.toml"), "[package]\nname = \"app\"\nversion = \"1.0.0\"\nedition = \"balbus\"\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n[dependencies]\nfirst = \"1.0.0\"\nsecond = \"1.0.0\"\n[build]\nkind = \"bin\"\n[locale]\nlocale = \"en\"\n").expect("app manifest");
+    for name in ["first", "second"] {
+        fs::write(root.join("libhome").join(name).join("faber.lock"), &lock).expect("library lock");
+    }
     fs::write(app.join("faber.lock"), lock).expect("lock");
     fs::write(app.join("src/main.fab"), "+++ toml\nlocale = \"en\"\n\n+++ faber\nimport from \"./middle\" let middle\nimport from \"first:lib\" let first\nimport from \"second:lib\" let second\nmain {\n    assert middle.value() + first.value() + second.value() ≡ 3\n}\n").expect("entry");
     fs::write(app.join("src/middle.fab"), "+++ toml\nlocale = \"en\"\n\n+++ faber\nimport from \"./leaf\" let leaf\nimport from \"first:lib\" let first\n@ public\nfn value() → signed {\n    return leaf.value() + first.value() - 1\n}\n").expect("middle");
@@ -106,6 +130,17 @@ fn multi_provider_round_trip_and_reject_invalid_handles() {
         capture_multi_provider_package_snapshot(&program, None, &hashes, &inputs[..1], None)
             .is_err()
     );
+    let mut conflicting = inputs.clone();
+    conflicting[0].analysis.provider_units.insert(
+        "shared:lib",
+        CarriedProviderUnit::Failed {
+            message: "conflicting nested provider".to_owned(),
+        },
+    );
+    assert!(
+        capture_multi_provider_package_snapshot(&program, None, &hashes, &conflicting, None)
+            .is_err()
+    );
     let mut duplicate = inputs.clone();
     duplicate.push(inputs[0].clone());
     assert!(
@@ -118,8 +153,40 @@ fn multi_provider_round_trip_and_reject_invalid_handles() {
     let duplicates = postcard::to_allocvec(&DuplicateProviderMap(&snapshot.providers["first:lib"]))
         .expect("duplicate map encoding");
     assert!(postcard::from_bytes::<DecodedProviderMap>(&duplicates).is_err());
+    let local_outputs: BTreeMap<_, _> = program
+        .nodes
+        .values()
+        .map(|node| {
+            (
+                node.path.strip_prefix(&app).expect("local path").to_owned(),
+                render(&node.analysis),
+            )
+        })
+        .collect();
+    let provider_outputs: BTreeMap<_, _> = inputs
+        .iter()
+        .map(|input| (input.import_path.clone(), render(&input.analysis)))
+        .collect();
+    let first_carried = program
+        .nodes
+        .values()
+        .find_map(|node| node.analysis.provider_units.get("first:lib"))
+        .expect("first carried");
+    let first_unit = first_carried.lock_unit().expect("first unit");
+    let shared = first_unit
+        .nested
+        .get("shared:lib")
+        .expect("shared carried")
+        .lock_unit()
+        .expect("shared unit");
+    let shared_analysis =
+        AnalyzedModule::from_carried_provider(&shared, inputs[0].analysis.display_tokens.clone());
+    let shared_output = render(&shared_analysis);
+    drop(shared);
+    drop(first_unit);
     let wire = encode_multi_provider_package_snapshot(&snapshot).expect("encode");
     let decoded = decode_multi_provider_package_snapshot(&wire).expect("decode");
+    drop(dir); // All subsequent graph reconstruction must work without fixture sources.
     for encoding in [SnapshotEncoding::CompactSexp, SnapshotEncoding::Bfab] {
         let restore = |s: &MultiProviderPackageSnapshot| {
             reconstruct_multi_provider_package(
@@ -154,7 +221,7 @@ fn multi_provider_round_trip_and_reject_invalid_handles() {
         stale_resolution.resolved_targets.clear();
         assert!(restore(&stale_resolution).is_err());
         let graph = restore(&decoded).expect("reconstruct");
-        assert_eq!(graph.nodes.len(), 5);
+        assert_eq!(graph.nodes.len(), 6);
         let identities: BTreeSet<_> = graph
             .nodes
             .values()
@@ -176,6 +243,34 @@ fn multi_provider_round_trip_and_reject_invalid_handles() {
             links[Path::new("/virtual/app/src/main.fab")]["first"],
             links[Path::new("/virtual/app/src/main.fab")]["second"]
         );
+        let first = &links[Path::new("/virtual/app/src/main.fab")]["first"];
+        let second = &links[Path::new("/virtual/app/src/main.fab")]["second"];
+        assert_eq!(links[first]["shared"], links[second]["shared"]);
+        for (relative, expected) in &local_outputs {
+            let path = Path::new("/virtual/app").join(relative);
+            let node = graph
+                .nodes
+                .values()
+                .find(|node| node.path == path)
+                .expect("restored local");
+            assert_eq!(&render(&node.analysis), expected);
+        }
+        for (key, path) in [("first:lib", first), ("second:lib", second)] {
+            let node = graph
+                .nodes
+                .values()
+                .find(|node| &node.path == path)
+                .expect("restored provider");
+            assert_eq!(render(&node.analysis), provider_outputs[key]);
+        }
+        let shared_path = &links[first]["shared"];
+        let shared_node = graph
+            .nodes
+            .values()
+            .find(|node| &node.path == shared_path)
+            .expect("restored shared provider");
+        assert_eq!(render(&shared_node.analysis), shared_output);
+
         let mut stale = decoded.clone();
         stale
             .providers
@@ -279,5 +374,74 @@ fn general_snapshot_accepts_no_providers() {
         )
         .expect("reconstruct");
         assert_eq!(graph.nodes.len(), 1);
+    }
+}
+
+#[test]
+fn implicit_console_round_trips_without_sources() {
+    use radix_module::semantic::deprecated_io::CONSOLE;
+    let dir = test_temp_dir("multi-implicit-console");
+    let file = dir.path().join("main.fab");
+    let source = "+++ toml\nlocale = \"en\"\n\n+++ faber\nmain {\n    print \"console\"\n}\n";
+    fs::write(&file, source).expect("source");
+    let cfg = Config::default().with_target(Target::HirFhir);
+    let (program, mut cache) =
+        analyze_package_retaining_library_cache(&cfg, &file, &test_analysis_seams())
+            .expect("analyze");
+    assert!(program.diagnostics.iter().all(|d| !d.is_error()));
+    let binding = program
+        .nodes
+        .values()
+        .flat_map(|node| &node.expanded_library_imports)
+        .find(|import| import.binding == CONSOLE)
+        .expect("implicit console binding");
+    let provider = library_cached_analysis(binding, &program.library_resolver, &mut cache)
+        .expect("console analysis")
+        .clone();
+    let identity = provider.module_identity.clone().expect("console identity");
+    let exports = collect_export_surface(&provider.hir, &provider.interner)
+        .into_keys()
+        .collect();
+    let input = QualifiedProviderInput {
+        import_path: CONSOLE.to_owned(),
+        identity,
+        analysis: provider,
+        source_hash: sha256_hex(&fs::read(&binding.module.interface_path).expect("console source")),
+        locale_pack: LocalePack::from_toml_path(radix_module::locale::workspace_locale_pack_path(
+            "en",
+        ))
+        .expect("reader"),
+        export_names: exports,
+    };
+    let hashes = program
+        .nodes
+        .values()
+        .map(|node| (node.path.clone(), sha256_hex(source.as_bytes())))
+        .collect();
+    let snapshot = capture_multi_provider_package_snapshot(&program, None, &hashes, &[input], None)
+        .expect("capture implicit console");
+    let expected_entry = render(&program.entry_node().expect("entry").analysis);
+    let bytes = encode_multi_provider_package_snapshot(&snapshot).expect("encode");
+    drop(dir);
+    let decoded = decode_multi_provider_package_snapshot(&bytes).expect("decode");
+    for encoding in [SnapshotEncoding::CompactSexp, SnapshotEncoding::Bfab] {
+        let graph = reconstruct_multi_provider_package(
+            &decoded,
+            Path::new("/virtual/implicit"),
+            encoding,
+            &snapshot.providers,
+            None,
+            None,
+        )
+        .expect("reconstruct implicit console");
+        let entry = graph.entry_node().expect("entry");
+        assert_eq!(render(&entry.analysis), expected_entry);
+        let links = graph.carried_links.as_ref().expect("links");
+        let console_path = &links[&entry.path][CONSOLE];
+        assert!(graph.nodes.values().any(|node| &node.path == console_path));
+        assert!(
+            !links[console_path].is_empty(),
+            "console dependencies were not restored"
+        );
     }
 }
