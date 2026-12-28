@@ -880,7 +880,6 @@ fn frame_codec_round_trips_and_rejects_malformed_or_oversized_frames() {
         worker_generation: 5,
         timeout_ms: 1500,
         workspace_dir: None,
-        stream_boundary: None,
         payload: vec![1, 2, 3, 4],
     };
     let bytes = encode_frame(&req, 4096).expect("encode request");

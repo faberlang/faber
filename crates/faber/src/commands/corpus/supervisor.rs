@@ -41,9 +41,10 @@ mod supervisor_test;
 use super::isolation::{self, ControlReport, JobKey, JobWorkspace, ResourceLimits, RunOutcome};
 use super::manifest::{ManifestCase, TargetContract};
 use super::stream_drain::{
-    BoundedStreamBuffer, CaseDrainResult, DRAIN_CHUNK_BYTES, ResidentStreamPair, StreamBoundary,
-    ThreadDone, format_overflow, join_bounded,
+    BoundedStreamBuffer, DRAIN_CHUNK_BYTES, ThreadDone, format_overflow, join_bounded,
 };
+#[cfg(unix)]
+use super::stream_drain::{CasePipeWriters, ResidentCaseTracker, send_case_pipes};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
@@ -79,8 +80,8 @@ pub(super) const DEFAULT_MAX_CONSECUTIVE_SPAWN_FAILURES: usize = 3;
 const MAX_POLL_WAIT: Duration = Duration::from_millis(50);
 /// Bounded wait when reaping a worker whose control pipe already hit EOF.
 const EOF_REAP_GRACE: Duration = Duration::from_millis(250);
-/// Bounded wait when draining resident per-case stream boundaries after control completion.
-const STREAM_DRAIN_GRACE: Duration = Duration::from_secs(2);
+/// Bounded wait when draining per-case resident pipes to kernel EOF after control completion.
+const STREAM_DRAIN_GRACE: Duration = Duration::from_millis(500);
 /// Poll interval inside bounded child reaping.
 const REAP_POLL_INTERVAL: Duration = Duration::from_millis(5);
 
@@ -426,8 +427,6 @@ pub(super) enum ControlRequest {
         timeout_ms: u64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         workspace_dir: Option<PathBuf>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        stream_boundary: Option<Vec<u8>>,
         payload: Vec<u8>,
     },
     Shutdown {
@@ -1593,7 +1592,11 @@ pub(super) struct ProcessWorkerConfig {
 }
 
 enum WriterCommand {
-    Frame(Vec<u8>),
+    Frame {
+        frame: Vec<u8>,
+        #[cfg(unix)]
+        case_pipes: Option<CasePipeWriters>,
+    },
     Shutdown,
 }
 
@@ -1613,7 +1616,8 @@ struct ProcessWorkerHandle {
     active_workspace: Option<JobWorkspace>,
     writer_tx: Option<SyncSender<WriterCommand>>,
     stderr_buf: Arc<Mutex<BoundedStreamBuffer>>,
-    resident_streams: Option<Arc<ResidentStreamPair>>,
+    #[cfg(unix)]
+    case_tracker: Option<Arc<ResidentCaseTracker>>,
     shutting_down: Arc<AtomicBool>,
     writer_thread: Option<JoinHandle<()>>,
     writer_done: Option<Receiver<()>>,
@@ -1699,25 +1703,33 @@ impl WorkerBackend<Vec<u8>> for ProcessWorkerBackend {
         worker_generation: u64,
         events: EventSender,
     ) -> Result<(), String> {
-        let (
+        struct SpawnedControl {
+            pid: u32,
+            child: Child,
+            controls: Option<ControlReport>,
+            control_writer: Box<dyn Write + Send>,
+            control_reader: Box<dyn Read + Send>,
+            stderr: Option<std::process::ChildStderr>,
+            #[cfg(unix)]
+            case_tracker: Option<Arc<ResidentCaseTracker>>,
+            #[cfg(unix)]
+            control_fd: Option<std::os::unix::io::RawFd>,
+        }
+        let SpawnedControl {
             pid,
             child,
             controls,
             mut control_writer,
             mut control_reader,
             stderr,
-            resident_streams,
-        ): (
-            u32,
-            Child,
-            Option<ControlReport>,
-            Box<dyn Write + Send>,
-            Box<dyn Read + Send>,
-            Option<std::process::ChildStderr>,
-            Option<Arc<ResidentStreamPair>>,
-        ) = if self.independent_channels {
+            #[cfg(unix)]
+            case_tracker,
+            #[cfg(unix)]
+            control_fd,
+        } = if self.independent_channels {
             #[cfg(unix)]
             {
+                use std::os::unix::io::AsRawFd;
                 let mut command = Command::new(&self.config.program);
                 command.args(&self.config.args);
                 let (channels, controls) = if let Some(iso) = &self.isolation {
@@ -1738,16 +1750,18 @@ impl WorkerBackend<Vec<u8>> for ProcessWorkerBackend {
                     .control
                     .try_clone()
                     .map_err(|error| format!("clone control socket failed: {error}"))?;
+                let raw_fd = channels.control.as_raw_fd();
                 let pid = channels.child.id();
-                (
+                SpawnedControl {
                     pid,
-                    channels.child,
+                    child: channels.child,
                     controls,
-                    Box::new(channels.control),
-                    Box::new(control_read),
-                    None,
-                    Some(Arc::new(channels.streams)),
-                )
+                    control_writer: Box::new(channels.control),
+                    control_reader: Box::new(control_read),
+                    stderr: None,
+                    case_tracker: Some(Arc::new(channels.tracker)),
+                    control_fd: Some(raw_fd),
+                }
             }
             #[cfg(not(unix))]
             {
@@ -1781,15 +1795,18 @@ impl WorkerBackend<Vec<u8>> for ProcessWorkerBackend {
                 return Err("worker child missing stdout control pipe".to_owned());
             };
             let stderr = child.stderr.take();
-            (
+            SpawnedControl {
                 pid,
                 child,
                 controls,
-                Box::new(stdin),
-                Box::new(stdout),
+                control_writer: Box::new(stdin),
+                control_reader: Box::new(stdout),
                 stderr,
-                None,
-            )
+                #[cfg(unix)]
+                case_tracker: None,
+                #[cfg(unix)]
+                control_fd: None,
+            }
         };
         let stderr_buf = Arc::new(Mutex::new(BoundedStreamBuffer::new(
             self.config.streams.max_stderr_bytes,
@@ -1805,7 +1822,29 @@ impl WorkerBackend<Vec<u8>> for ProcessWorkerBackend {
             let _done = ThreadDone(writer_done_tx);
             while let Ok(command) = writer_rx.recv() {
                 match command {
-                    WriterCommand::Frame(frame) => {
+                    WriterCommand::Frame {
+                        frame,
+                        #[cfg(unix)]
+                        case_pipes,
+                    } => {
+                        #[cfg(unix)]
+                        if let Some(pipes) = case_pipes {
+                            let fd = control_fd.expect("control_fd set with case_pipes");
+                            if let Err(error) = send_case_pipes(fd, pipes) {
+                                if !writer_stop.load(Ordering::Acquire) {
+                                    let _sent = writer_events.send(WorkerEvent {
+                                        slot,
+                                        worker_generation,
+                                        kind: WorkerEventKind::Exited {
+                                            exit_code: None,
+                                            signal: None,
+                                            detail: format!("worker pipe transfer failed: {error}"),
+                                        },
+                                    });
+                                }
+                                return;
+                            }
+                        }
                         if let Err(error) = control_writer
                             .write_all(&frame)
                             .and_then(|()| control_writer.flush())
@@ -1872,7 +1911,8 @@ impl WorkerBackend<Vec<u8>> for ProcessWorkerBackend {
         let max_stdout_bytes = self.config.streams.max_stdout_bytes;
         let stop_flag = Arc::clone(&shutting_down);
         let err_ref = Arc::clone(&stderr_buf);
-        let resident_ref = resident_streams.clone();
+        #[cfg(unix)]
+        let tracker_ref = case_tracker.clone();
         let reader_thread = thread::spawn(move || {
             let _done = ThreadDone(reader_done_tx);
             loop {
@@ -1884,7 +1924,8 @@ impl WorkerBackend<Vec<u8>> for ProcessWorkerBackend {
                             response,
                             max_stdout_bytes,
                             &err_ref,
-                            resident_ref.as_deref(),
+                            #[cfg(unix)]
+                            tracker_ref.as_deref(),
                         );
                         if events.send(event).is_err() {
                             return;
@@ -1930,7 +1971,8 @@ impl WorkerBackend<Vec<u8>> for ProcessWorkerBackend {
                 active_workspace: None,
                 writer_tx: Some(writer_tx),
                 stderr_buf,
-                resident_streams,
+                #[cfg(unix)]
+                case_tracker,
                 shutting_down,
                 writer_thread: Some(writer_thread),
                 writer_done: Some(writer_done_rx),
@@ -1977,16 +2019,16 @@ impl WorkerBackend<Vec<u8>> for ProcessWorkerBackend {
         } else {
             job.workspace_dir.clone()
         };
-        let stream_boundary = if let Some(streams) = &handle.resident_streams {
-            let boundary = StreamBoundary::new(job.report_index, job.attempt);
-            streams
-                .begin_case(
-                    boundary,
-                    self.config.streams.max_stdout_bytes,
-                    self.config.streams.max_stderr_bytes,
-                )
-                .map_err(|error| error.to_string())?;
-            Some(boundary.as_bytes().to_vec())
+        #[cfg(unix)]
+        let case_pipes = if let Some(tracker) = &handle.case_tracker {
+            Some(
+                tracker
+                    .begin_case(
+                        self.config.streams.max_stdout_bytes,
+                        self.config.streams.max_stderr_bytes,
+                    )
+                    .map_err(|error| error.to_string())?,
+            )
         } else {
             None
         };
@@ -2000,17 +2042,31 @@ impl WorkerBackend<Vec<u8>> for ProcessWorkerBackend {
             worker_generation,
             timeout_ms,
             workspace_dir,
-            stream_boundary,
             payload: job.payload.clone(),
         };
         let frame = encode_frame(&request, self.config.max_frame_bytes)
             .map_err(|error| error.to_string())?;
         // Hand the encoded frame to the dedicated writer thread without blocking so a worker that
         // stops reading a request larger than the pipe capacity cannot stall deadline enforcement.
-        match writer_tx.try_send(WriterCommand::Frame(frame)) {
+        let cmd = WriterCommand::Frame {
+            frame,
+            #[cfg(unix)]
+            case_pipes,
+        };
+        match writer_tx.try_send(cmd) {
             Ok(()) => Ok(()),
-            Err(TrySendError::Full(_)) => Err("worker stdin writer busy".to_owned()),
+            Err(TrySendError::Full(_)) => {
+                #[cfg(unix)]
+                if let Some(tracker) = &handle.case_tracker {
+                    tracker.taint();
+                }
+                Err("worker stdin writer busy".to_owned())
+            }
             Err(TrySendError::Disconnected(_)) => {
+                #[cfg(unix)]
+                if let Some(tracker) = &handle.case_tracker {
+                    tracker.taint();
+                }
                 Err("worker stdin writer disconnected".to_owned())
             }
         }
@@ -2050,13 +2106,21 @@ impl WorkerBackend<Vec<u8>> for ProcessWorkerBackend {
     }
 
     fn needs_replacement(&self, slot: usize, worker_generation: u64) -> bool {
-        self.handles.get(&slot).is_some_and(|handle| {
-            handle.generation == worker_generation
-                && handle
-                    .resident_streams
-                    .as_ref()
-                    .is_some_and(|streams| streams.is_tainted())
-        })
+        #[cfg(unix)]
+        {
+            self.handles.get(&slot).is_some_and(|handle| {
+                handle.generation == worker_generation
+                    && handle
+                        .case_tracker
+                        .as_ref()
+                        .is_some_and(|tracker| tracker.is_tainted())
+            })
+        }
+        #[cfg(not(unix))]
+        {
+            let _unused = (slot, worker_generation);
+            false
+        }
     }
 
     fn terminate(&mut self, slot: usize, worker_generation: u64) {
@@ -2118,8 +2182,9 @@ impl WorkerBackend<Vec<u8>> for ProcessWorkerBackend {
         }
         // Bound joins so a descendant retaining stdout or stderr cannot hang shutdown forever.
         let join_deadline = Instant::now() + EOF_REAP_GRACE;
-        if let Some(streams) = handle.resident_streams.take() {
-            let _joined = streams.join_bounded(join_deadline);
+        #[cfg(unix)]
+        if let Some(tracker) = handle.case_tracker.take() {
+            let _joined = tracker.join_bounded(join_deadline);
         }
         join_bounded(
             handle.writer_thread.take(),
@@ -2145,7 +2210,7 @@ fn response_to_event(
     response: ControlResponse,
     max_stdout_bytes: usize,
     stderr_buf: &Arc<Mutex<BoundedStreamBuffer>>,
-    resident_streams: Option<&ResidentStreamPair>,
+    #[cfg(unix)] case_tracker: Option<&ResidentCaseTracker>,
 ) -> WorkerEvent {
     let kind = match response {
         ControlResponse::Completed {
@@ -2170,17 +2235,16 @@ fn response_to_event(
                     }
                     .to_string(),
                 }
-            } else if let Some(streams) = resident_streams {
-                let drained = streams.finish_case(Instant::now() + STREAM_DRAIN_GRACE);
-                match (drained.stdout, drained.stderr) {
-                    (
-                        CaseDrainResult::Completed {
-                            capture: out_cap, ..
-                        },
-                        CaseDrainResult::Completed {
-                            capture: err_cap, ..
-                        },
-                    ) => WorkerEventKind::Completed {
+            } else {
+                #[cfg(unix)]
+                let case_capture = case_tracker
+                    .map(|tracker| tracker.finish_case(Instant::now() + STREAM_DRAIN_GRACE));
+                #[cfg(not(unix))]
+                let case_capture: Option<
+                    Option<super::stream_drain::StreamPairCapture>,
+                > = None;
+                match case_capture {
+                    Some(Some(drained)) if drained.is_clean_eof() => WorkerEventKind::Completed {
                         identity: JobIdentity {
                             report_index,
                             case_id,
@@ -2191,62 +2255,70 @@ fn response_to_event(
                         outcome: WorkerOutcome {
                             exit_code,
                             streams: CapturedStreams {
-                                stdout: out_cap.bytes,
-                                stderr: err_cap.bytes,
-                                stdout_truncated: out_cap.truncated,
-                                stderr_truncated: err_cap.truncated,
-                                stdout_discarded_bytes: out_cap.discarded_bytes,
-                                stderr_discarded_bytes: err_cap.discarded_bytes,
+                                stdout: drained.stdout.bytes,
+                                stderr: drained.stderr.bytes,
+                                stdout_truncated: drained.stdout.truncated,
+                                stderr_truncated: drained.stderr.truncated,
+                                stdout_discarded_bytes: drained.stdout.discarded_bytes,
+                                stderr_discarded_bytes: drained.stderr.discarded_bytes,
                             },
                         },
                         released,
                     },
-                    (out_res, err_res) => WorkerEventKind::Exited {
+                    Some(Some(drained)) => WorkerEventKind::Exited {
                         exit_code: Some(exit_code),
                         signal: None,
                         detail: format!(
-                            "resident stream drain incomplete (stdout={}, stderr={})",
-                            describe_incomplete_drain(&out_res),
-                            describe_incomplete_drain(&err_res)
+                            "resident case pipes unquiesced (stdout_eof={}, stderr_eof={})",
+                            drained.stdout_drained, drained.stderr_drained
                         ),
                     },
-                }
-            } else {
-                let mut stdout_discarded_bytes = 0_u64;
-                if stdout.len() > max_stdout_bytes {
-                    stdout_discarded_bytes = (stdout.len() - max_stdout_bytes) as u64;
-                    stdout.truncate(max_stdout_bytes);
-                    stdout_truncated = true;
-                }
-                let mut stderr_discarded_bytes = 0_u64;
-                if let Ok(mut guard) = stderr_buf.lock() {
-                    let captured = guard.finish();
-                    if stderr.is_empty() && (!captured.bytes.is_empty() || captured.truncated) {
-                        stderr = captured.bytes;
-                        stderr_truncated |= captured.truncated;
-                        stderr_discarded_bytes = captured.discarded_bytes;
+                    Some(None) => WorkerEventKind::Exited {
+                        exit_code: Some(exit_code),
+                        signal: None,
+                        detail: "missing active per-case stream drain for resident completion"
+                            .to_owned(),
+                    },
+                    None => {
+                        let mut stdout_discarded_bytes = 0_u64;
+                        if stdout.len() > max_stdout_bytes {
+                            stdout_discarded_bytes = (stdout.len() - max_stdout_bytes) as u64;
+                            stdout.truncate(max_stdout_bytes);
+                            stdout_truncated = true;
+                        }
+                        let mut stderr_discarded_bytes = 0_u64;
+                        if let Ok(mut guard) = stderr_buf.lock() {
+                            let captured = guard.finish();
+                            if stderr.is_empty()
+                                && (!captured.bytes.is_empty() || captured.truncated)
+                            {
+                                stderr = captured.bytes;
+                                stderr_truncated |= captured.truncated;
+                                stderr_discarded_bytes = captured.discarded_bytes;
+                            }
+                        }
+                        WorkerEventKind::Completed {
+                            identity: JobIdentity {
+                                report_index,
+                                case_id,
+                                target,
+                                attempt,
+                                worker_generation: msg_gen,
+                            },
+                            outcome: WorkerOutcome {
+                                exit_code,
+                                streams: CapturedStreams {
+                                    stdout,
+                                    stderr,
+                                    stdout_truncated,
+                                    stderr_truncated,
+                                    stdout_discarded_bytes,
+                                    stderr_discarded_bytes,
+                                },
+                            },
+                            released,
+                        }
                     }
-                }
-                WorkerEventKind::Completed {
-                    identity: JobIdentity {
-                        report_index,
-                        case_id,
-                        target,
-                        attempt,
-                        worker_generation: msg_gen,
-                    },
-                    outcome: WorkerOutcome {
-                        exit_code,
-                        streams: CapturedStreams {
-                            stdout,
-                            stderr,
-                            stdout_truncated,
-                            stderr_truncated,
-                            stdout_discarded_bytes,
-                            stderr_discarded_bytes,
-                        },
-                    },
-                    released,
                 }
             }
         }
@@ -2283,15 +2355,6 @@ fn response_to_event(
         slot,
         worker_generation,
         kind,
-    }
-}
-
-fn describe_incomplete_drain(result: &CaseDrainResult) -> &'static str {
-    match result {
-        CaseDrainResult::Completed { tainted: false, .. } => "ok",
-        CaseDrainResult::Completed { tainted: true, .. } => "tainted",
-        CaseDrainResult::Closed { .. } => "closed",
-        CaseDrainResult::TimedOut { .. } => "timed-out",
     }
 }
 

@@ -4,13 +4,12 @@ use super::super::supervisor::{CapturedStreams, StreamPolicy};
 use super::*;
 use std::io::{self, Write};
 #[cfg(unix)]
+use std::os::unix::io::AsRawFd;
+#[cfg(unix)]
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
-use std::sync::mpsc;
 use std::time::Duration;
 
-/// Self-contained pure-`std` helper binary compiled into a `TempDir` so child `stdout` (fd 1)
-/// and `stderr` (fd 2) carry zero libtest runner banners.
 #[cfg(unix)]
 struct HelperBin {
     _dir: tempfile::TempDir,
@@ -18,41 +17,9 @@ struct HelperBin {
 }
 
 #[cfg(unix)]
-const HELPER_SOURCE: &str = r#"
-use std::io::{self, Read, Write};
-use std::os::unix::io::FromRawFd;
-use std::os::unix::net::UnixStream;
-use std::thread;
-use std::time::Duration;
-
-const BOUNDARY_LEN: usize = 40;
-
-fn read_u32_le(r: &mut impl Read) -> Option<u32> {
-    let mut buf = [0_u8; 4];
-    match r.read_exact(&mut buf) {
-        Ok(()) => Some(u32::from_le_bytes(buf)),
-        Err(_) => None,
-    }
-}
-
-fn read_boundary(r: &mut impl Read) -> [u8; BOUNDARY_LEN] {
-    let mut buf = [0_u8; BOUNDARY_LEN];
-    r.read_exact(&mut buf).expect("read boundary");
-    buf
-}
-
-fn read_exact_vec(r: &mut impl Read) -> Vec<u8> {
-    let len = read_u32_le(r).expect("read len") as usize;
-    let mut buf = vec![0_u8; len];
-    r.read_exact(&mut buf).expect("read payload");
-    buf
-}
-
-fn pattern_bytes(seed: u8, len: usize) -> Vec<u8> {
-    (0..len)
-        .map(|i| seed.wrapping_add((i % 251) as u8))
-        .collect()
-}
+fn build_plain_helper() -> HelperBin {
+    let source = r#"
+use std::io::{self, Write};
 
 fn write_patterned(w: &mut impl Write, seed: u8, total: usize) {
     let mut written = 0;
@@ -79,117 +46,9 @@ fn decode_hex(hex: &str) -> Vec<u8> {
     out
 }
 
-fn run_resident() {
-    let raw_fd: i32 = std::env::var("FABER_CONTROL_FD")
-        .expect("FABER_CONTROL_FD")
-        .parse()
-        .expect("valid control fd");
-    let mut control = unsafe { UnixStream::from_raw_fd(raw_fd) };
-    while let Some(op) = read_u32_le(&mut control) {
-        if op == 0 {
-            break;
-        }
-        let boundary = read_boundary(&mut control);
-        let arg1 = read_u32_le(&mut control).expect("arg1");
-        let arg2 = read_u32_le(&mut control).expect("arg2");
-        let payload = read_exact_vec(&mut control);
-        let mut stdout = io::stdout().lock();
-        let mut stderr = io::stderr().lock();
-        match op {
-            1 => {
-                let out_seed = payload.first().copied().unwrap_or(b'O');
-                let err_seed = payload.get(1).copied().unwrap_or(b'E');
-                write_patterned(&mut stdout, out_seed, arg1 as usize);
-                write_patterned(&mut stderr, err_seed, arg2 as usize);
-                stdout.flush().expect("flush stdout");
-                stderr.flush().expect("flush stderr");
-                stdout.write_all(&boundary).expect("out boundary");
-                stderr.write_all(&boundary).expect("err boundary");
-                stdout.flush().expect("flush out boundary");
-                stderr.flush().expect("flush err boundary");
-                control.write_all(&1_u32.to_le_bytes()).expect("write ack");
-                control.flush().expect("flush ack");
-            }
-            2 => {
-                let rounds = arg1 as usize;
-                let chunk_len = arg2 as usize;
-                for r in 0..rounds {
-                    let out_chunk = pattern_bytes(b'A'.wrapping_add(r as u8), chunk_len);
-                    let err_chunk = pattern_bytes(b'a'.wrapping_add(r as u8), chunk_len);
-                    stdout.write_all(&out_chunk).expect("interleaved out");
-                    stdout.flush().expect("flush interleaved out");
-                    stderr.write_all(&err_chunk).expect("interleaved err");
-                    stderr.flush().expect("flush interleaved err");
-                }
-                stdout.write_all(&boundary).expect("out boundary");
-                stderr.write_all(&boundary).expect("err boundary");
-                stdout.flush().expect("flush out boundary");
-                stderr.flush().expect("flush err boundary");
-                control.write_all(&2_u32.to_le_bytes()).expect("write ack");
-                control.flush().expect("flush ack");
-            }
-            3 => {
-                let split = (arg1 as usize).min(payload.len());
-                stdout.write_all(&payload[..split]).expect("exact out");
-                stderr.write_all(&payload[split..]).expect("exact err");
-                stdout.flush().expect("flush exact out");
-                stderr.flush().expect("flush exact err");
-                stdout.write_all(&boundary).expect("out boundary");
-                stderr.write_all(&boundary).expect("err boundary");
-                stdout.flush().expect("flush out boundary");
-                stderr.flush().expect("flush err boundary");
-                control.write_all(&3_u32.to_le_bytes()).expect("write ack");
-                control.flush().expect("flush ack");
-            }
-            4 => {
-                stdout.write_all(&payload).expect("partial out");
-                stderr.write_all(b"early-err\x1eFBR").expect("partial err");
-                stdout.flush().expect("flush partial out");
-                stderr.flush().expect("flush partial err");
-                std::process::exit(arg1 as i32);
-            }
-            5 => {
-                if !payload.is_empty() {
-                    stdout.write_all(&payload).expect("stall partial out");
-                } else {
-                    write_patterned(&mut stdout, b'T', arg1 as usize);
-                }
-                write_patterned(&mut stderr, b't', arg2 as usize);
-                stdout.flush().expect("flush stall out");
-                stderr.flush().expect("flush stall err");
-                thread::sleep(Duration::from_secs(10));
-            }
-            6 => {
-                stdout.write_all(&payload).expect("stray case out");
-                stdout.write_all(&boundary).expect("out boundary");
-                stdout.write_all(b"STRAY_AFTER_BOUNDARY").expect("stray");
-                stdout.flush().expect("flush stray out");
-                stderr.write_all(&boundary).expect("err boundary");
-                stderr.flush().expect("flush err boundary");
-                control.write_all(&6_u32.to_le_bytes()).expect("write ack");
-                control.flush().expect("flush ack");
-            }
-            7 => {
-                stdout.write_all(&payload).expect("ok before idle stray");
-                stdout.write_all(&boundary).expect("out boundary");
-                stderr.write_all(&boundary).expect("err boundary");
-                stdout.flush().expect("flush out");
-                stderr.flush().expect("flush err");
-                control.write_all(&7_u32.to_le_bytes()).expect("write ack");
-                control.flush().expect("flush ack");
-                let _ = read_u32_le(&mut control);
-                stdout.write_all(b"LATE_POLLUTION").expect("late pollution");
-                stdout.flush().expect("flush late pollution");
-            }
-            _ => panic!("unknown op {op}"),
-        }
-    }
-}
-
 fn main() {
     let mode = std::env::args().nth(1).expect("mode arg");
     match mode.as_str() {
-        "resident" => run_resident(),
         "small_echo" => {
             let out_hex = std::env::var("TEST_OUT_BYTES").unwrap_or_default();
             let err_hex = std::env::var("TEST_ERR_BYTES").unwrap_or_default();
@@ -220,80 +79,32 @@ fn main() {
     }
 }
 "#;
+    let dir = tempfile::tempdir().expect("helper tempdir");
+    let src = dir.path().join("plain_helper.rs");
+    let exe = dir.path().join("plain_helper");
+    std::fs::write(&src, source).expect("write helper source");
+    let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+    let output = Command::new(rustc)
+        .args(["--edition", "2024", "-o"])
+        .arg(&exe)
+        .arg(&src)
+        .output()
+        .expect("invoke rustc for plain helper");
+    assert!(
+        output.status.success(),
+        "failed to compile plain helper: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    HelperBin { _dir: dir, exe }
+}
 
 #[cfg(unix)]
 impl HelperBin {
-    fn build() -> Self {
-        let dir = tempfile::tempdir().expect("helper tempdir");
-        let src = dir.path().join("helper.rs");
-        let exe = dir.path().join("helper");
-        std::fs::write(&src, HELPER_SOURCE).expect("write helper source");
-        let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
-        let output = Command::new(rustc)
-            .args(["--edition", "2024", "-o"])
-            .arg(&exe)
-            .arg(&src)
-            .output()
-            .expect("invoke rustc for stream drain test helper");
-        assert!(
-            output.status.success(),
-            "failed to compile stream drain helper: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        Self { _dir: dir, exe }
-    }
-
     fn command(&self, mode: &str) -> Command {
         let mut cmd = Command::new(&self.exe);
         cmd.arg(mode);
         cmd
     }
-}
-
-#[cfg(unix)]
-fn read_u32_le(r: &mut impl Read) -> Option<u32> {
-    let mut buf = [0_u8; 4];
-    match r.read_exact(&mut buf) {
-        Ok(()) => Some(u32::from_le_bytes(buf)),
-        Err(_) => None,
-    }
-}
-
-#[cfg(unix)]
-fn send_case_cmd(
-    control: &mut std::os::unix::net::UnixStream,
-    op: u32,
-    boundary: &StreamBoundary,
-    arg1: u32,
-    arg2: u32,
-    payload: &[u8],
-) {
-    control.write_all(&op.to_le_bytes()).expect("write op");
-    control
-        .write_all(boundary.as_bytes())
-        .expect("write boundary");
-    control.write_all(&arg1.to_le_bytes()).expect("write arg1");
-    control.write_all(&arg2.to_le_bytes()).expect("write arg2");
-    control
-        .write_all(&(payload.len() as u32).to_le_bytes())
-        .expect("write payload len");
-    control.write_all(payload).expect("write payload");
-    control.flush().expect("flush control");
-}
-
-#[cfg(unix)]
-fn recv_case_ack(control: &mut std::os::unix::net::UnixStream) -> u32 {
-    read_u32_le(control).expect("read ack")
-}
-
-#[cfg(unix)]
-fn finish_streams_and_kill(channels: &mut ResidentChannels) {
-    let pid = channels.child.id();
-    isolation::kill_process_group(pid);
-    drop(channels.child.kill());
-    drop(channels.child.wait());
-    let deadline = Instant::now() + Duration::from_secs(2);
-    let _ = channels.streams.join_bounded(deadline);
 }
 
 #[cfg(unix)]
@@ -310,6 +121,72 @@ fn encode_hex(bytes: &[u8]) -> String {
         s.push_str(&format!("{b:02x}"));
     }
     s
+}
+
+/// Receive a pair of `(stdout, stderr)` write descriptors transferred via `SCM_RIGHTS`.
+#[cfg(unix)]
+pub(super) fn recv_case_pipes_for_test(
+    control_fd: std::os::unix::io::RawFd,
+) -> io::Result<(std::fs::File, std::fs::File)> {
+    use std::os::unix::io::FromRawFd;
+
+    let mut tag = [0_u8; FD_TRANSFER_TAG.len()];
+    let mut iov = libc::iovec {
+        iov_base: tag.as_mut_ptr().cast(),
+        iov_len: tag.len(),
+    };
+    let mut cmsg_buf = CmsgBuffer { bytes: [0_u8; 64] };
+    // SAFETY: zeroed `msghdr` populated with valid stack buffers for `recvmsg`.
+    let mut msg: libc::msghdr = unsafe { std::mem::zeroed() };
+    msg.msg_iov = &mut iov;
+    msg.msg_iovlen = 1;
+    msg.msg_control = unsafe { cmsg_buf.bytes.as_mut_ptr().cast() };
+    msg.msg_controllen = 64 as _;
+
+    let received = loop {
+        // SAFETY: `control_fd` is a valid connected UnixStream.
+        let rc = unsafe { libc::recvmsg(control_fd, &mut msg, 0) };
+        if rc >= 0 {
+            break rc;
+        }
+        let error = io::Error::last_os_error();
+        if error.kind() != ErrorKind::Interrupted {
+            return Err(error);
+        }
+    };
+    if received != FD_TRANSFER_TAG.len() as isize || tag != FD_TRANSFER_TAG {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "missing FD transfer tag",
+        ));
+    }
+
+    let mut fds: Option<[libc::c_int; 2]> = None;
+    // SAFETY: walking `cmsghdr` entries populated by `recvmsg`.
+    unsafe {
+        let mut cmsg = libc::CMSG_FIRSTHDR(&msg);
+        while !cmsg.is_null() {
+            if (*cmsg).cmsg_level == libc::SOL_SOCKET && (*cmsg).cmsg_type == libc::SCM_RIGHTS {
+                let mut pair = [0 as libc::c_int; 2];
+                std::ptr::copy_nonoverlapping(
+                    libc::CMSG_DATA(cmsg),
+                    pair.as_mut_ptr().cast::<u8>(),
+                    std::mem::size_of_val(&pair),
+                );
+                fds = Some(pair);
+            }
+            cmsg = libc::CMSG_NXTHDR(&msg, cmsg);
+        }
+    }
+    let [out_fd, err_fd] =
+        fds.ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing SCM_RIGHTS fds"))?;
+    // SAFETY: `recvmsg` transferred ownership of both valid descriptors to this process.
+    Ok(unsafe {
+        (
+            std::fs::File::from_raw_fd(out_fd),
+            std::fs::File::from_raw_fd(err_fd),
+        )
+    })
 }
 
 #[test]
@@ -348,7 +225,6 @@ fn bounded_stream_buffer_tracks_exact_overflow_and_resets_cleanly() {
             .contains("4 discarded, limit 4")
     );
 
-    // After finish(), the buffer is cleanly reset for the next case.
     let next = exact.finish();
     assert!(next.bytes.is_empty());
     assert_eq!(next.discarded_bytes, 0);
@@ -398,74 +274,10 @@ fn stream_pair_drain_handles_eintr_without_data_loss() {
     };
     let drain = StreamPairDrain::spawn(Some(out), Some(err), 1024, 1024);
     let captured = drain.finish(Instant::now() + Duration::from_secs(2));
-    assert!(captured.stdout_drained);
-    assert!(captured.stderr_drained);
+    assert!(captured.is_clean_eof());
     assert_eq!(captured.stdout.bytes, b"hello world");
     assert_eq!(captured.stderr.bytes, b"err-ok");
     assert!(captured.overflow_reports().is_empty());
-}
-
-#[test]
-fn resident_boundary_handles_one_byte_chunks_and_partial_prefixes() {
-    struct OneBytePipe {
-        rx: mpsc::Receiver<Vec<u8>>,
-        pending: Vec<u8>,
-        offset: usize,
-    }
-
-    impl Read for OneBytePipe {
-        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-            while self.offset >= self.pending.len() {
-                match self.rx.recv() {
-                    Ok(chunk) if chunk.is_empty() => return Ok(0),
-                    Ok(chunk) => {
-                        self.pending = chunk;
-                        self.offset = 0;
-                    }
-                    Err(_) => return Ok(0),
-                }
-            }
-            buf[0] = self.pending[self.offset];
-            self.offset += 1;
-            Ok(1)
-        }
-    }
-
-    let (tx, rx) = mpsc::channel();
-    let stream = BoundedResidentStream::spawn(OneBytePipe {
-        rx,
-        pending: Vec::new(),
-        offset: 0,
-    });
-    let boundary = StreamBoundary::new(7, 3);
-    stream
-        .begin_case(boundary, 4096)
-        .expect("begin byte-split case");
-
-    let mut payload = Vec::new();
-    payload.extend_from_slice(b"before\x1e");
-    payload.extend_from_slice(b"\x1eFBR");
-    payload.extend_from_slice(b"\x1eFBREND\x00wrong");
-    payload.extend_from_slice(&boundary.as_bytes()[..BOUNDARY_LEN - 1]);
-    payload.extend_from_slice(b"X");
-    payload.extend_from_slice(b"\x1e");
-
-    tx.send(payload.clone()).expect("send payload");
-    tx.send(boundary.as_bytes().to_vec())
-        .expect("send boundary");
-
-    match stream.finish_case(Instant::now() + Duration::from_secs(2)) {
-        CaseDrainResult::Completed { capture, tainted } => {
-            assert!(!tainted);
-            assert_eq!(capture.bytes, payload);
-            assert!(!capture.truncated);
-            assert_eq!(capture.discarded_bytes, 0);
-        }
-        other => panic!("expected Completed, got {other:?}"),
-    }
-
-    drop(tx);
-    assert!(stream.join_bounded(Instant::now() + Duration::from_secs(2)));
 }
 
 #[test]
@@ -484,177 +296,122 @@ fn stream_pair_drain_finish_does_not_hang_on_open_descendant_pipe() {
     assert!(started.elapsed() < Duration::from_secs(2));
     assert!(!captured.stdout_drained);
     assert!(captured.stderr_drained);
+    assert!(!captured.is_clean_eof());
 }
 
 #[cfg(unix)]
 #[test]
-fn resident_channels_large_writes_overflow_and_zero_leak_across_cases() {
-    let helper = HelperBin::build();
-    let mut channels =
-        ResidentChannels::spawn(&mut helper.command("resident")).expect("spawn resident channels");
+fn per_case_scm_rights_pipes_isolate_overflow_interleaving_early_exit_and_delayed_writers() {
+    let (parent_sock, worker_sock) = std::os::unix::net::UnixStream::pair().expect("socketpair");
+    let tracker = ResidentCaseTracker::new();
 
     // Case 0: writes 512 KiB on BOTH stdout and stderr (> pipe buffers, > capture caps).
-    let b0 = StreamBoundary::new(0, 1);
-    channels
-        .streams
-        .begin_case(b0, 4096, 2048)
-        .expect("begin case 0");
-    let big_len = 512 * 1024;
-    send_case_cmd(
-        &mut channels.control,
-        1,
-        &b0,
-        big_len,
-        big_len,
-        &[b'O', b'E'],
-    );
-    assert_eq!(recv_case_ack(&mut channels.control), 1);
-    let res0 = channels
-        .streams
-        .finish_case(Instant::now() + Duration::from_secs(5));
-    assert!(res0.is_clean_for_reuse());
-    assert_eq!(res0.stdout.capture().bytes, pattern_bytes(b'O', 4096));
-    assert_eq!(
-        res0.stdout.capture().discarded_bytes,
-        (big_len - 4096) as u64
-    );
-    assert!(res0.stdout.capture().truncated);
-    assert_eq!(res0.stderr.capture().bytes, pattern_bytes(b'E', 2048));
-    assert_eq!(
-        res0.stderr.capture().discarded_bytes,
-        (big_len - 2048) as u64
-    );
-    assert!(res0.stderr.capture().truncated);
-    let reports = res0.overflow_reports();
-    assert_eq!(reports.len(), 2);
-    assert!(reports[0].starts_with("stdout overflow:"));
-    assert!(reports[1].starts_with("stderr overflow:"));
+    let w0 = tracker.begin_case(4096, 2048).expect("begin case 0");
+    send_case_pipes(parent_sock.as_raw_fd(), w0).expect("send case 0 pipes");
+    let (mut out0, mut err0) = recv_case_pipes_for_test(worker_sock.as_raw_fd()).expect("recv 0");
+    let t_out = thread::spawn(move || {
+        out0.write_all(&pattern_bytes(b'O', 512 * 1024))
+            .expect("write big out");
+    });
+    let t_err = thread::spawn(move || {
+        err0.write_all(&pattern_bytes(b'E', 512 * 1024))
+            .expect("write big err");
+    });
+    t_out.join().expect("join out0");
+    t_err.join().expect("join err0");
+    let res0 = tracker
+        .finish_case(Instant::now() + Duration::from_secs(5))
+        .expect("finish case 0");
+    assert!(res0.is_clean_eof());
+    assert_eq!(res0.stdout.bytes, pattern_bytes(b'O', 4096));
+    assert_eq!(res0.stdout.discarded_bytes, (512 * 1024 - 4096) as u64);
+    assert!(res0.stdout.truncated);
+    assert_eq!(res0.stderr.bytes, pattern_bytes(b'E', 2048));
+    assert_eq!(res0.stderr.discarded_bytes, (512 * 1024 - 2048) as u64);
+    assert!(res0.stderr.truncated);
+    assert_eq!(res0.overflow_reports().len(), 2);
 
-    // Case 1: small exact case immediately following overflow on the SAME resident worker.
-    let b1 = StreamBoundary::new(1, 1);
-    channels
-        .streams
-        .begin_case(b1, 4096, 4096)
-        .expect("begin case 1");
-    let mut payload1 = b"clean-out".to_vec();
-    payload1.extend_from_slice(b"clean-err");
-    send_case_cmd(&mut channels.control, 3, &b1, 9, 0, &payload1);
-    assert_eq!(recv_case_ack(&mut channels.control), 3);
-    let res1 = channels
-        .streams
-        .finish_case(Instant::now() + Duration::from_secs(5));
-    assert!(res1.is_clean_for_reuse());
-    assert_eq!(res1.stdout.capture().bytes, b"clean-out");
-    assert_eq!(res1.stderr.capture().bytes, b"clean-err");
-    assert!(!res1.stdout.capture().truncated);
-    assert!(!res1.stderr.capture().truncated);
-    assert_eq!(res1.stdout.capture().discarded_bytes, 0);
-    assert_eq!(res1.stderr.capture().discarded_bytes, 0);
-    assert!(res1.overflow_reports().is_empty());
-
-    // Case 2: full capture larger than both pipe buffers (256 KiB stdout + 256 KiB stderr).
-    let b2 = StreamBoundary::new(2, 1);
-    let full_len = 256 * 1024;
-    channels
-        .streams
-        .begin_case(b2, full_len, full_len)
-        .expect("begin case 2");
-    send_case_cmd(
-        &mut channels.control,
-        1,
-        &b2,
-        full_len as u32,
-        full_len as u32,
-        &[b'P', b'Q'],
-    );
-    assert_eq!(recv_case_ack(&mut channels.control), 1);
-    let res2 = channels
-        .streams
-        .finish_case(Instant::now() + Duration::from_secs(5));
-    assert!(res2.is_clean_for_reuse());
-    assert_eq!(res2.stdout.capture().bytes, pattern_bytes(b'P', full_len));
-    assert_eq!(res2.stderr.capture().bytes, pattern_bytes(b'Q', full_len));
-    assert!(res2.overflow_reports().is_empty());
-
-    // Case 3: strictly empty output after 512 KiB of captured data.
-    let b3 = StreamBoundary::new(3, 1);
-    channels
-        .streams
-        .begin_case(b3, 4096, 4096)
-        .expect("begin case 3");
-    send_case_cmd(&mut channels.control, 3, &b3, 0, 0, &[]);
-    assert_eq!(recv_case_ack(&mut channels.control), 3);
-    let res3 = channels
-        .streams
-        .finish_case(Instant::now() + Duration::from_secs(5));
-    assert!(res3.is_clean_for_reuse());
-    assert!(res3.stdout.capture().bytes.is_empty());
-    assert!(res3.stderr.capture().bytes.is_empty());
-
-    channels
-        .control
-        .write_all(&0_u32.to_le_bytes())
-        .expect("shutdown cmd");
-    let _ = channels.child.wait();
-    let (out_j, err_j) = channels
-        .streams
-        .join_bounded(Instant::now() + Duration::from_secs(2));
-    assert!(out_j && err_j);
-}
-
-#[cfg(unix)]
-#[test]
-fn resident_channels_interleaved_stdout_and_stderr_preserve_exact_order() {
-    let helper = HelperBin::build();
-    let mut channels =
-        ResidentChannels::spawn(&mut helper.command("resident")).expect("spawn resident channels");
-
-    let rounds = 32_u32;
-    let chunk_len = 8_192_u32; // 256 KiB per stream, exceeding pipe buffers on both streams
-    let total = (rounds * chunk_len) as usize;
+    // Case 1: interleaved 256 KiB stdout + 256 KiB stderr full capture on fresh pipes.
+    let total = 256 * 1024;
+    let w1 = tracker.begin_case(total, total).expect("begin case 1");
+    send_case_pipes(parent_sock.as_raw_fd(), w1).expect("send case 1 pipes");
+    let (mut out1, mut err1) = recv_case_pipes_for_test(worker_sock.as_raw_fd()).expect("recv 1");
     let mut want_out = Vec::with_capacity(total);
     let mut want_err = Vec::with_capacity(total);
-    for r in 0..rounds {
-        want_out.extend_from_slice(&pattern_bytes(
-            b'A'.wrapping_add(r as u8),
-            chunk_len as usize,
-        ));
-        want_err.extend_from_slice(&pattern_bytes(
-            b'a'.wrapping_add(r as u8),
-            chunk_len as usize,
-        ));
+    for r in 0..32_u8 {
+        let co = pattern_bytes(b'A'.wrapping_add(r), 8192);
+        let ce = pattern_bytes(b'a'.wrapping_add(r), 8192);
+        want_out.extend_from_slice(&co);
+        want_err.extend_from_slice(&ce);
     }
+    let worker_interleave = {
+        let want_out = want_out.clone();
+        let want_err = want_err.clone();
+        thread::spawn(move || {
+            for r in 0..32 {
+                let start = r * 8192;
+                out1.write_all(&want_out[start..start + 8192])
+                    .expect("interleaved out");
+                err1.write_all(&want_err[start..start + 8192])
+                    .expect("interleaved err");
+            }
+        })
+    };
+    worker_interleave.join().expect("join interleave");
+    let res1 = tracker
+        .finish_case(Instant::now() + Duration::from_secs(5))
+        .expect("finish case 1");
+    assert!(res1.is_clean_eof());
+    assert_eq!(res1.stdout.bytes, want_out);
+    assert_eq!(res1.stderr.bytes, want_err);
+    assert!(res1.overflow_reports().is_empty());
 
-    let boundary = StreamBoundary::new(10, 1);
-    channels
-        .streams
-        .begin_case(boundary, total, total)
-        .expect("begin interleaved");
-    send_case_cmd(&mut channels.control, 2, &boundary, rounds, chunk_len, &[]);
-    assert_eq!(recv_case_ack(&mut channels.control), 2);
-    let res = channels
-        .streams
-        .finish_case(Instant::now() + Duration::from_secs(5));
-    assert!(res.is_clean_for_reuse());
-    assert_eq!(res.stdout.capture().bytes, want_out);
-    assert_eq!(res.stderr.capture().bytes, want_err);
-    assert!(res.overflow_reports().is_empty());
+    // Case 2: delayed writer holds Case 2's `out2` open past finish_case deadline AND writes
+    // AFTER a fresh pipe for a subsequent case is created — verifying:
+    //   (a) tracker detects non-EOF and refuses reuse (`CasePipeError::Unquiesced`), AND
+    //   (b) delayed bytes land strictly on Case 2's own pipe, NEVER on Case 3's fresh pipe.
+    let w2 = tracker.begin_case(4096, 4096).expect("begin case 2");
+    send_case_pipes(parent_sock.as_raw_fd(), w2).expect("send case 2 pipes");
+    let (mut out2, err2) = recv_case_pipes_for_test(worker_sock.as_raw_fd()).expect("recv 2");
+    out2.write_all(b"case2-before").expect("case2 write");
+    drop(err2);
+    let res2 = tracker
+        .finish_case(Instant::now() + Duration::from_millis(80))
+        .expect("finish case 2");
+    assert!(!res2.is_clean_eof());
+    assert!(!res2.stdout_drained);
+    assert!(res2.stderr_drained);
+    assert_eq!(res2.stdout.bytes, b"case2-before");
+    assert!(tracker.is_tainted());
+    assert_eq!(
+        tracker.begin_case(64, 64).err(),
+        Some(CasePipeError::Unquiesced)
+    );
 
-    channels
-        .control
-        .write_all(&0_u32.to_le_bytes())
-        .expect("shutdown cmd");
-    let _ = channels.child.wait();
-    let (out_j, err_j) = channels
-        .streams
-        .join_bounded(Instant::now() + Duration::from_secs(2));
-    assert!(out_j && err_j);
+    // Even if the delayed writer writes AFTER a fresh replacement worker starts Case 3:
+    let replacement = ResidentCaseTracker::new();
+    let w3 = replacement.begin_case(4096, 4096).expect("begin case 3");
+    send_case_pipes(parent_sock.as_raw_fd(), w3).expect("send case 3 pipes");
+    let (mut out3, mut err3) = recv_case_pipes_for_test(worker_sock.as_raw_fd()).expect("recv 3");
+    out2.write_all(b"DELAYED_FROM_CASE_2")
+        .expect("delayed write");
+    drop(out2);
+    out3.write_all(b"clean-case3-out").expect("case3 out");
+    err3.write_all(b"clean-case3-err").expect("case3 err");
+    drop(out3);
+    drop(err3);
+    let res3 = replacement
+        .finish_case(Instant::now() + Duration::from_secs(2))
+        .expect("finish case 3");
+    assert!(res3.is_clean_eof());
+    assert_eq!(res3.stdout.bytes, b"clean-case3-out");
+    assert_eq!(res3.stderr.bytes, b"clean-case3-err");
 }
 
 #[cfg(unix)]
 #[test]
-fn resident_channels_small_outputs_match_ordinary_runner_byte_for_byte() {
-    let helper = HelperBin::build();
+fn small_outputs_match_ordinary_runner_byte_for_byte() {
+    let helper = build_plain_helper();
     let cases: &[(&[u8], &[u8])] = &[
         (b"", b""),
         (b"hello\n", b""),
@@ -662,11 +419,7 @@ fn resident_channels_small_outputs_match_ordinary_runner_byte_for_byte() {
         (b"\x00binary\x1eFBR\x1e\xff", b"err\x00\x1eFBREND\x00ok"),
     ];
 
-    let mut channels =
-        ResidentChannels::spawn(&mut helper.command("resident")).expect("spawn resident");
-
-    for (idx, (want_out, want_err)) in cases.iter().enumerate() {
-        // Ordinary runner baseline (`Command::output` and `shared::run_bounded`).
+    for (want_out, want_err) in cases {
         let ordinary = helper
             .command("small_echo")
             .env("TEST_OUT_BYTES", encode_hex(want_out))
@@ -681,239 +434,35 @@ fn resident_channels_small_outputs_match_ordinary_runner_byte_for_byte() {
             Stdio::null(),
             Duration::from_secs(5),
         )
-        .unwrap_or_else(|error| {
-            panic!(
-                "shared run_bounded failed: {}",
-                error.describe("small_echo")
-            )
-        });
+        .unwrap_or_else(|e| panic!("shared run_bounded failed: {}", e.describe("small_echo")));
 
-        // Resident channel run.
-        let boundary = StreamBoundary::new(idx, 1);
-        channels
-            .streams
-            .begin_case(boundary, 4096, 4096)
-            .expect("begin small case");
-        let mut combined = want_out.to_vec();
-        combined.extend_from_slice(want_err);
-        send_case_cmd(
-            &mut channels.control,
-            3,
-            &boundary,
-            want_out.len() as u32,
-            0,
-            &combined,
-        );
-        assert_eq!(recv_case_ack(&mut channels.control), 3);
-        let res = channels
-            .streams
-            .finish_case(Instant::now() + Duration::from_secs(5));
-        assert!(res.is_clean_for_reuse());
-        assert_eq!(res.stdout.capture().bytes, ordinary.stdout);
-        assert_eq!(res.stderr.capture().bytes, ordinary.stderr);
-        assert_eq!(res.stdout.capture().bytes, bounded.stdout);
-        assert_eq!(res.stderr.capture().bytes, bounded.stderr);
-        assert_eq!(res.stdout.capture().bytes, *want_out);
-        assert_eq!(res.stderr.capture().bytes, *want_err);
+        let mut child = helper
+            .command("small_echo")
+            .env("TEST_OUT_BYTES", encode_hex(want_out))
+            .env("TEST_ERR_BYTES", encode_hex(want_err))
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn small_echo");
+        let drain = StreamPairDrain::spawn(child.stdout.take(), child.stderr.take(), 4096, 4096);
+        let status = child.wait().expect("wait small_echo");
+        assert!(status.success());
+        let captured = drain.finish(Instant::now() + Duration::from_secs(2));
+        assert!(captured.is_clean_eof());
+        assert_eq!(captured.stdout.bytes, ordinary.stdout);
+        assert_eq!(captured.stderr.bytes, ordinary.stderr);
+        assert_eq!(captured.stdout.bytes, bounded.stdout);
+        assert_eq!(captured.stderr.bytes, bounded.stderr);
+        assert_eq!(captured.stdout.bytes, *want_out);
+        assert_eq!(captured.stderr.bytes, *want_err);
     }
-
-    channels
-        .control
-        .write_all(&0_u32.to_le_bytes())
-        .expect("shutdown cmd");
-    let _ = channels.child.wait();
-    let (out_j, err_j) = channels
-        .streams
-        .join_bounded(Instant::now() + Duration::from_secs(2));
-    assert!(out_j && err_j);
-}
-
-#[cfg(unix)]
-#[test]
-fn resident_channels_early_exit_preserves_partial_and_blocks_reuse() {
-    let helper = HelperBin::build();
-    let mut channels =
-        ResidentChannels::spawn(&mut helper.command("resident")).expect("spawn resident");
-
-    let boundary = StreamBoundary::new(20, 1);
-    channels
-        .streams
-        .begin_case(boundary, 4096, 4096)
-        .expect("begin early exit");
-    let partial = b"early-out\x1eFBREND";
-    send_case_cmd(&mut channels.control, 4, &boundary, 42, 0, partial);
-
-    let res = channels
-        .streams
-        .finish_case(Instant::now() + Duration::from_secs(5));
-    assert!(!res.is_clean_for_reuse());
-    match res.stdout {
-        CaseDrainResult::Closed { capture, .. } => assert_eq!(capture.bytes, partial),
-        other => panic!("expected stdout Closed, got {other:?}"),
-    }
-    match res.stderr {
-        CaseDrainResult::Closed { capture, .. } => assert_eq!(capture.bytes, b"early-err\x1eFBR"),
-        other => panic!("expected stderr Closed, got {other:?}"),
-    }
-    assert!(matches!(
-        channels
-            .streams
-            .begin_case(StreamBoundary::new(21, 1), 64, 64),
-        Err(StreamChannelError::Closed(_))
-    ));
-    let status = channels.child.wait().expect("wait exited child");
-    assert_eq!(status.code(), Some(42));
-    let (out_j, err_j) = channels
-        .streams
-        .join_bounded(Instant::now() + Duration::from_secs(2));
-    assert!(out_j && err_j);
-
-    // Replacement worker starts completely clean with zero leakage from the crashed case.
-    let mut replacement = ResidentChannels::spawn(&mut helper.command("resident"))
-        .expect("spawn replacement resident");
-    let b_next = StreamBoundary::new(21, 1);
-    replacement
-        .streams
-        .begin_case(b_next, 4096, 4096)
-        .expect("begin next");
-    send_case_cmd(&mut replacement.control, 3, &b_next, 2, 0, b"ok!!");
-    assert_eq!(recv_case_ack(&mut replacement.control), 3);
-    let next_res = replacement
-        .streams
-        .finish_case(Instant::now() + Duration::from_secs(5));
-    assert!(next_res.is_clean_for_reuse());
-    assert_eq!(next_res.stdout.capture().bytes, b"ok");
-    assert_eq!(next_res.stderr.capture().bytes, b"!!");
-    finish_streams_and_kill(&mut replacement);
-}
-
-#[cfg(unix)]
-#[test]
-fn resident_channels_timed_out_writer_drains_concurrently_and_taints_channel() {
-    let helper = HelperBin::build();
-
-    // Sub-case A: short partial output including a partial boundary prefix, then hang.
-    let mut channels =
-        ResidentChannels::spawn(&mut helper.command("resident")).expect("spawn stalled resident");
-    let boundary = StreamBoundary::new(30, 1);
-    channels
-        .streams
-        .begin_case(boundary, 4096, 4096)
-        .expect("begin stall A");
-    send_case_cmd(&mut channels.control, 5, &boundary, 0, 5, b"stuck\x1eFBR");
-    let started = Instant::now();
-    let res = channels
-        .streams
-        .finish_case(Instant::now() + Duration::from_millis(200));
-    assert!(started.elapsed() < Duration::from_secs(2));
-    assert!(!res.is_clean_for_reuse());
-    assert!(channels.streams.is_tainted());
-    match res.stdout {
-        CaseDrainResult::TimedOut { capture } => assert_eq!(capture.bytes, b"stuck\x1eFBR"),
-        other => panic!("expected stdout TimedOut, got {other:?}"),
-    }
-    match res.stderr {
-        CaseDrainResult::TimedOut { capture } => assert_eq!(capture.bytes, pattern_bytes(b't', 5)),
-        other => panic!("expected stderr TimedOut, got {other:?}"),
-    }
-    assert!(matches!(
-        channels
-            .streams
-            .begin_case(StreamBoundary::new(31, 1), 64, 64),
-        Err(StreamChannelError::Tainted)
-    ));
-    finish_streams_and_kill(&mut channels);
-
-    // Sub-case B: writer exceeds pipe buffers and capture cap, then stalls.
-    let mut flood_stall = ResidentChannels::spawn(&mut helper.command("resident"))
-        .expect("spawn flood stall resident");
-    let b_flood = StreamBoundary::new(32, 1);
-    flood_stall
-        .streams
-        .begin_case(b_flood, 1024, 512)
-        .expect("begin stall B");
-    send_case_cmd(&mut flood_stall.control, 5, &b_flood, 262_144, 262_144, &[]);
-    let res_b = flood_stall
-        .streams
-        .finish_case(Instant::now() + Duration::from_millis(250));
-    assert!(!res_b.is_clean_for_reuse());
-    assert_eq!(res_b.stdout.capture().bytes, pattern_bytes(b'T', 1024));
-    assert!(res_b.stdout.capture().truncated);
-    assert!(res_b.stdout.capture().discarded_bytes > 0);
-    assert_eq!(res_b.stderr.capture().bytes, pattern_bytes(b't', 512));
-    assert!(res_b.stderr.capture().truncated);
-    assert!(res_b.stderr.capture().discarded_bytes > 0);
-    assert_eq!(res_b.overflow_reports().len(), 2);
-    finish_streams_and_kill(&mut flood_stall);
-}
-
-#[cfg(unix)]
-#[test]
-fn resident_channels_post_boundary_stray_bytes_taint_channel_and_block_next_case() {
-    let helper = HelperBin::build();
-
-    // Same-chunk stray bytes immediately after boundary.
-    let mut channels =
-        ResidentChannels::spawn(&mut helper.command("resident")).expect("spawn stray resident");
-    let b1 = StreamBoundary::new(40, 1);
-    channels
-        .streams
-        .begin_case(b1, 4096, 4096)
-        .expect("begin stray");
-    send_case_cmd(&mut channels.control, 6, &b1, 0, 0, b"good-bytes");
-    assert_eq!(recv_case_ack(&mut channels.control), 6);
-    let res = channels
-        .streams
-        .finish_case(Instant::now() + Duration::from_secs(5));
-    assert!(!res.is_clean_for_reuse());
-    match res.stdout {
-        CaseDrainResult::Completed { capture, tainted } => {
-            assert_eq!(capture.bytes, b"good-bytes");
-            assert!(tainted);
-        }
-        other => panic!("expected tainted Completed, got {other:?}"),
-    }
-    assert!(matches!(
-        channels
-            .streams
-            .begin_case(StreamBoundary::new(41, 1), 64, 64),
-        Err(StreamChannelError::Tainted)
-    ));
-    finish_streams_and_kill(&mut channels);
-
-    // Late stray bytes emitted while Idle between cases.
-    let mut late =
-        ResidentChannels::spawn(&mut helper.command("resident")).expect("spawn late stray");
-    let b2 = StreamBoundary::new(42, 1);
-    late.streams
-        .begin_case(b2, 4096, 4096)
-        .expect("begin clean before idle stray");
-    send_case_cmd(&mut late.control, 7, &b2, 0, 0, b"first-case");
-    assert_eq!(recv_case_ack(&mut late.control), 7);
-    let first = late
-        .streams
-        .finish_case(Instant::now() + Duration::from_secs(5));
-    assert!(first.is_clean_for_reuse());
-    assert_eq!(first.stdout.capture().bytes, b"first-case");
-    late.control
-        .write_all(&1_u32.to_le_bytes())
-        .expect("trigger");
-    let deadline = Instant::now() + Duration::from_secs(2);
-    while !late.streams.is_tainted() && Instant::now() < deadline {
-        thread::sleep(Duration::from_millis(5));
-    }
-    assert!(late.streams.is_tainted());
-    assert!(matches!(
-        late.streams.begin_case(StreamBoundary::new(43, 1), 64, 64),
-        Err(StreamChannelError::Tainted)
-    ));
-    finish_streams_and_kill(&mut late);
 }
 
 #[cfg(unix)]
 #[test]
 fn isolation_and_supervisor_streams_report_explicit_overflow_counts() {
-    let helper = HelperBin::build();
+    let helper = build_plain_helper();
     let base = tempfile::tempdir().expect("base tempdir");
     let key = JobKey::new("stream-drain/flood", "clif-jit", 0);
     let mut cmd = helper.command("flood_both");

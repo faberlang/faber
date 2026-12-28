@@ -1,4 +1,4 @@
-//! Concurrent bounded stdout/stderr draining and independent channel framing for corpus workers.
+//! Concurrent bounded stdout/stderr draining and per-case independent channels for corpus workers.
 //!
 //! Replaces post-return draining with background reader threads that consume both output pipes
 //! continuously while programs execute, keeping kernel pipes clear even when output exceeds pipe
@@ -6,24 +6,24 @@
 //!
 //! ## Modes
 //!
-//! - [`StreamPairDrain`]: concurrent bounded capture for one-shot child pipes terminated by EOF
-//!   (used by `isolation::run_isolated`).
-//! - [`ResidentStreamPair`]: persistent concurrent bounded capture for long-lived resident workers
-//!   keeping `stdout` and `stderr` open across multiple cases. Each case ends with a unique
-//!   40-byte [`StreamBoundary`] emitted by the worker on both output pipes after flushing user
-//!   output and before signaling completion on the independent control channel.
-//! - [`ResidentChannels`]: Unix helper spawning a child with independent raw `stdout` (fd 1),
-//!   raw `stderr` (fd 2), and a dedicated bidirectional `control` socket passed via
-//!   `FABER_CONTROL_FD`.
+//! - [`StreamPairDrain`]: concurrent bounded capture for one-shot `stdout` and `stderr` pipes
+//!   terminated by kernel EOF (used by `isolation::run_isolated` and by [`ResidentChannels`]).
+//! - [`ResidentChannels`] (`#[cfg(unix)]`): spawns a long-lived resident worker with a dedicated
+//!   bidirectional `control` Unix socket (`FABER_CONTROL_FD`). Each case receives a **brand-new**
+//!   `(stdout, stderr)` pipe pair passed over `control` via `SCM_RIGHTS`.
 //!
-//! ## Overflow & Isolation Guarantees
+//! ## Overflow & Quiescence Guarantees
 //!
 //! - Bytes beyond each stream's byte cap are drained and discarded immediately rather than held in
 //!   memory; exact `discarded_bytes` and `truncated` flags surface explicit overflow diagnostics.
-//! - If a resident case exits early, times out, or produces unexpected bytes after its boundary,
-//!   the channel records closure or sets `tainted = true` so the caller replaces the worker instead
-//!   of reusing it, preventing any data from reaching the next case.
-//! - All background reads retry on `ErrorKind::Interrupted` (`EINTR`), and joins are bounded by a
+//! - Because every resident case uses its own OS pipe pair, a delayed writer or inherited
+//!   descriptor from case `N` **cannot physically write into case `N+1`'s pipes**, even if it
+//!   writes after case `N+1` has already begun.
+//! - Case `N` is considered clean for worker reuse only when both `stdout` and `stderr` reach
+//!   true kernel EOF before the drain deadline. If any writer keeps a previous case's pipe open
+//!   past grace, the channel reports unquiesced closure so the supervisor kills and replaces the
+//!   worker before reusing it.
+//! - Background reads retry on `ErrorKind::Interrupted` (`EINTR`), and joins are bounded by a
 //!   caller deadline so descendants holding inherited pipes open cannot hang cleanup.
 
 #[cfg(test)]
@@ -33,26 +33,20 @@ mod stream_drain_backend_test;
 #[path = "stream_drain_test.rs"]
 mod stream_drain_test;
 
-use std::collections::hash_map::RandomState;
-use std::hash::{BuildHasher, Hasher};
 use std::io::{self, ErrorKind, Read};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::Instant;
 
 /// Read chunk size used by concurrent pipe drain threads.
 pub(super) const DRAIN_CHUNK_BYTES: usize = 16_384;
-/// Fixed 8-byte prefix identifying a per-case resident stream boundary marker.
-pub(super) const BOUNDARY_MAGIC: [u8; 8] = *b"\x1eFBREND\x00";
-/// Total serialized byte length of a [`StreamBoundary`] marker.
-pub(super) const BOUNDARY_LEN: usize = 40;
 /// Environment variable naming the dedicated control socket FD in spawned resident workers.
 #[cfg(unix)]
 pub(super) const CONTROL_FD_ENV: &str = "FABER_CONTROL_FD";
-
-static BOUNDARY_SEQ: AtomicU64 = AtomicU64::new(1);
+/// 2-byte synchronization tag accompanying per-case `SCM_RIGHTS` pipe descriptor transfers.
+#[cfg(unix)]
+pub(super) const FD_TRANSFER_TAG: [u8; 2] = *b"FD";
 
 /// Snapshot of one bounded stream capture, including explicit overflow accounting.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -112,14 +106,19 @@ pub(super) fn format_overflow(
 pub(super) struct StreamPairCapture {
     pub(super) stdout: StreamCapture,
     pub(super) stderr: StreamCapture,
-    /// True when the stdout reader reached clean EOF before the join deadline.
+    /// True when the stdout reader reached clean kernel EOF before the join deadline.
     pub(super) stdout_drained: bool,
-    /// True when the stderr reader reached clean EOF before the join deadline.
+    /// True when the stderr reader reached clean kernel EOF before the join deadline.
     pub(super) stderr_drained: bool,
 }
 
 #[cfg_attr(not(test), allow(dead_code))]
 impl StreamPairCapture {
+    /// True only when both streams reached true kernel EOF (all prior writers closed/quiescent).
+    pub(super) fn is_clean_eof(&self) -> bool {
+        self.stdout_drained && self.stderr_drained
+    }
+
     /// Human-readable overflow diagnostics for any stream that exceeded its capture cap.
     pub(super) fn overflow_reports(&self) -> Vec<String> {
         let mut reports = Vec::new();
@@ -227,7 +226,7 @@ pub(super) fn join_bounded(
     false
 }
 
-/// Concurrent bounded drainer for independent one-shot `stdout` and `stderr` pipes.
+/// Concurrent bounded drainer for independent `stdout` and `stderr` pipes terminated by EOF.
 #[cfg_attr(not(test), allow(dead_code))]
 pub(super) struct StreamPairDrain {
     stdout_buf: Arc<Mutex<BoundedStreamBuffer>>,
@@ -261,7 +260,7 @@ impl StreamPairDrain {
         }
     }
 
-    /// Wait up to `deadline` for both reader threads to finish draining, then return snapshots.
+    /// Wait up to `deadline` for both reader threads to hit EOF and exit, then return snapshots.
     pub(super) fn finish(self, deadline: Instant) -> StreamPairCapture {
         let stdout_drained = join_bounded(self.stdout_thread, self.stdout_done, deadline);
         let stderr_drained = join_bounded(self.stderr_thread, self.stderr_done, deadline);
@@ -309,529 +308,178 @@ fn spawn_eof_drain(
     (Some(handle), Some(done_rx))
 }
 
-/// Unique 40-byte per-case marker delimiting resident worker output on raw `stdout`/`stderr` pipes.
-///
-/// Format: `BOUNDARY_MAGIC` (8) + `report_index` LE u64 (8) + `attempt` LE u64 (8) +
-/// random `nonce` (16).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Pair of per-case write pipe descriptors handed to a resident worker via `SCM_RIGHTS`.
+#[cfg(unix)]
 #[cfg_attr(not(test), allow(dead_code))]
-pub(super) struct StreamBoundary {
-    bytes: [u8; BOUNDARY_LEN],
+pub(super) struct CasePipeWriters {
+    stdout: std::os::unix::io::OwnedFd,
+    stderr: std::os::unix::io::OwnedFd,
 }
 
+/// Per-case concurrent bounded capture bound to fresh OS pipes sent to a resident worker.
+#[cfg(unix)]
 #[cfg_attr(not(test), allow(dead_code))]
-impl StreamBoundary {
-    /// Generate a fresh boundary marker carrying a 128-bit unpredictable nonce.
-    pub(super) fn new(report_index: usize, attempt: u64) -> Self {
-        let nonce = generate_nonce();
-        let mut bytes = [0_u8; BOUNDARY_LEN];
-        bytes[..8].copy_from_slice(&BOUNDARY_MAGIC);
-        bytes[8..16].copy_from_slice(&(report_index as u64).to_le_bytes());
-        bytes[16..24].copy_from_slice(&attempt.to_le_bytes());
-        bytes[24..40].copy_from_slice(&nonce);
-        Self { bytes }
-    }
+pub(super) struct ResidentCasePipes {
+    pub(super) writers: CasePipeWriters,
+    pub(super) drain: StreamPairDrain,
+}
 
-    /// Reconstruct a boundary marker from its exact 40-byte wire representation.
-    #[cfg(test)]
-    pub(super) fn from_bytes(bytes: [u8; BOUNDARY_LEN]) -> Self {
-        Self { bytes }
-    }
-
-    /// Raw 40-byte marker written by the worker after flushing a case's output stream.
-    pub(super) fn as_bytes(&self) -> &[u8; BOUNDARY_LEN] {
-        &self.bytes
+#[cfg(unix)]
+impl ResidentCasePipes {
+    /// Allocate two fresh `FD_CLOEXEC` pipes and start draining both read ends immediately.
+    ///
+    /// # Errors
+    ///
+    /// Returns an I/O error if creating either pipe fails.
+    pub(super) fn create(max_stdout_bytes: usize, max_stderr_bytes: usize) -> io::Result<Self> {
+        let (out_read, out_write) = open_cloexec_pipe()?;
+        let (err_read, err_write) = open_cloexec_pipe()?;
+        let drain = StreamPairDrain::spawn(
+            Some(std::fs::File::from(out_read)),
+            Some(std::fs::File::from(err_read)),
+            max_stdout_bytes,
+            max_stderr_bytes,
+        );
+        Ok(Self {
+            writers: CasePipeWriters {
+                stdout: out_write,
+                stderr: err_write,
+            },
+            drain,
+        })
     }
 }
 
-fn generate_nonce() -> [u8; 16] {
-    #[cfg(unix)]
-    {
-        if let Ok(mut file) = std::fs::File::open("/dev/urandom") {
-            let mut nonce = [0_u8; 16];
-            if file.read_exact(&mut nonce).is_ok() {
-                return nonce;
-            }
-        }
-    }
-    let seq = BOUNDARY_SEQ.fetch_add(1, Ordering::Relaxed);
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_nanos());
-    let mut h1 = RandomState::new().build_hasher();
-    h1.write_u64(seq);
-    h1.write_u32(std::process::id());
-    h1.write_u128(nanos);
-    let mut h2 = RandomState::new().build_hasher();
-    h2.write_u128(nanos);
-    h2.write_u64(seq.wrapping_mul(0x9e37_79b9_7f4a_7c15));
-    let mut nonce = [0_u8; 16];
-    nonce[..8].copy_from_slice(&h1.finish().to_le_bytes());
-    nonce[8..16].copy_from_slice(&h2.finish().to_le_bytes());
-    nonce
-}
-
-/// Error returned when a resident stream channel cannot accept a new case.
+/// Error returned when a resident worker's per-case pipe lifecycle cannot accept a new case.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(not(test), allow(dead_code))]
-pub(super) enum StreamChannelError {
-    /// A previous case has not yet been finished on this channel.
-    Busy,
-    /// Unexpected bytes arrived after a case boundary or a case timed out; worker must be replaced.
-    Tainted,
-    /// Underlying pipe reached EOF or failed with a read error; worker must be replaced.
-    Closed(Option<String>),
-    /// Internal mutex poisoning.
-    LockPoisoned,
+pub(super) enum CasePipeError {
+    /// Prior case has not been drained to EOF yet.
+    Active,
+    /// Prior case did not reach EOF cleanly (lingering writer/descendant); worker must be replaced.
+    Unquiesced,
+    /// Underlying pipe or socket operation failed.
+    Io(String),
 }
 
-impl std::fmt::Display for StreamChannelError {
+impl std::fmt::Display for CasePipeError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Busy => write!(f, "resident stream channel already has an active case"),
-            Self::Tainted => write!(
+            Self::Active => write!(f, "previous resident case pipes are still active"),
+            Self::Unquiesced => write!(
                 f,
-                "resident stream channel tainted by stray output or timeout"
+                "resident worker has unquiesced writers from a previous case"
             ),
-            Self::Closed(None) => write!(f, "resident stream channel closed"),
-            Self::Closed(Some(err)) => write!(f, "resident stream channel error: {err}"),
-            Self::LockPoisoned => write!(f, "resident stream lock poisoned"),
+            Self::Io(msg) => write!(f, "resident case pipe error: {msg}"),
         }
     }
 }
 
-/// Outcome of draining one resident case on a single stream channel.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Tracks the single active per-case drain on a resident worker and enforces writer quiescence.
+#[cfg(unix)]
 #[cfg_attr(not(test), allow(dead_code))]
-pub(super) enum CaseDrainResult {
-    /// Boundary marker was observed and all case bytes before it were drained.
-    /// When `tainted` is true, extra bytes arrived after the boundary and the worker must be
-    /// replaced before running another case.
-    Completed {
-        capture: StreamCapture,
-        tainted: bool,
-    },
-    /// Pipe closed or errored before the boundary arrived (early exit or crash).
-    Closed {
-        capture: StreamCapture,
-        error: Option<String>,
-    },
-    /// Deadline elapsed before the boundary arrived; worker must be killed and replaced.
-    TimedOut { capture: StreamCapture },
+pub(super) struct ResidentCaseTracker {
+    state: Mutex<TrackerState>,
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
-impl CaseDrainResult {
-    /// Captured bytes (full on completion, partial on early exit or timeout).
-    pub(super) fn capture(&self) -> &StreamCapture {
-        match self {
-            Self::Completed { capture, .. }
-            | Self::Closed { capture, .. }
-            | Self::TimedOut { capture } => capture,
-        }
-    }
-
-    /// True only when the stream reached its boundary cleanly with no post-boundary pollution.
-    pub(super) fn is_clean_for_reuse(&self) -> bool {
-        matches!(self, Self::Completed { tainted: false, .. })
-    }
-}
-
-enum ResidentMode {
-    Idle,
-    Active {
-        boundary: [u8; BOUNDARY_LEN],
-        tail: Vec<u8>,
-        buffer: BoundedStreamBuffer,
-    },
-}
-
-struct ResidentStreamState {
-    mode: ResidentMode,
-    completed: Option<StreamCapture>,
-    closed_capture: Option<StreamCapture>,
-    eof: bool,
-    read_error: Option<String>,
+#[cfg(unix)]
+struct TrackerState {
+    active: Option<StreamPairDrain>,
     tainted: bool,
 }
 
-/// Continuously drained persistent stream channel for one resident worker pipe (`stdout` or
-/// `stderr`).
+#[cfg(unix)]
 #[cfg_attr(not(test), allow(dead_code))]
-pub(super) struct BoundedResidentStream {
-    inner: Arc<(Mutex<ResidentStreamState>, Condvar)>,
-    reader: Mutex<(Option<JoinHandle<()>>, Option<Receiver<()>>)>,
-}
-
-#[cfg_attr(not(test), allow(dead_code))]
-impl BoundedResidentStream {
-    /// Spawn a background reader thread immediately so the pipe is drained continuously.
-    pub(super) fn spawn(pipe: impl Read + Send + 'static) -> Self {
-        let state = ResidentStreamState {
-            mode: ResidentMode::Idle,
-            completed: None,
-            closed_capture: None,
-            eof: false,
-            read_error: None,
-            tainted: false,
-        };
-        let inner = Arc::new((Mutex::new(state), Condvar::new()));
-        let reader_inner = Arc::clone(&inner);
-        let (done_tx, done_rx) = mpsc::sync_channel(1);
-        let reader_thread = thread::spawn(move || {
-            let _done = ThreadDone(done_tx);
-            run_resident_reader(pipe, reader_inner);
-        });
+impl ResidentCaseTracker {
+    pub(super) fn new() -> Self {
         Self {
-            inner,
-            reader: Mutex::new((Some(reader_thread), Some(done_rx))),
+            state: Mutex::new(TrackerState {
+                active: None,
+                tainted: false,
+            }),
         }
     }
 
-    /// Register the expected boundary and byte cap for the next case before submitting work.
+    /// Allocate a brand-new `(stdout, stderr)` pipe pair for the next case.
+    ///
+    /// Refuses reuse if a prior case is still active or failed to drain to kernel EOF.
     ///
     /// # Errors
     ///
-    /// Returns [`StreamChannelError`] when the channel is still busy, tainted, or closed.
+    /// Returns [`CasePipeError`] if the worker is busy, tainted, or pipe creation fails.
     pub(super) fn begin_case(
         &self,
-        boundary: StreamBoundary,
-        limit_bytes: usize,
-    ) -> Result<(), StreamChannelError> {
-        let (lock, _cvar) = &*self.inner;
-        let mut guard = lock.lock().map_err(|_| StreamChannelError::LockPoisoned)?;
-        if guard.tainted {
-            return Err(StreamChannelError::Tainted);
-        }
-        if guard.eof || guard.read_error.is_some() {
-            return Err(StreamChannelError::Closed(guard.read_error.clone()));
-        }
-        if !matches!(guard.mode, ResidentMode::Idle) {
-            return Err(StreamChannelError::Busy);
-        }
-        guard.completed = None;
-        guard.closed_capture = None;
-        guard.mode = ResidentMode::Active {
-            boundary: boundary.bytes,
-            tail: Vec::new(),
-            buffer: BoundedStreamBuffer::new(limit_bytes),
-        };
-        Ok(())
-    }
-
-    fn abort_case(&self) {
-        if let Ok(mut guard) = self.inner.0.lock() {
-            guard.mode = ResidentMode::Idle;
-            guard.completed = None;
-        }
-    }
-
-    /// Wait up to `deadline` for the active case's boundary marker (or EOF/error) to be drained.
-    pub(super) fn finish_case(&self, deadline: Instant) -> CaseDrainResult {
-        let (lock, cvar) = &*self.inner;
-        let Ok(mut guard) = lock.lock() else {
-            return CaseDrainResult::Closed {
-                capture: StreamCapture::default(),
-                error: Some("resident stream lock poisoned".to_owned()),
-            };
-        };
-        loop {
-            if let Some(capture) = guard.completed.take() {
-                return CaseDrainResult::Completed {
-                    capture,
-                    tainted: guard.tainted,
-                };
-            }
-            if guard.eof || guard.read_error.is_some() {
-                let capture = guard
-                    .closed_capture
-                    .take()
-                    .unwrap_or_else(|| take_active_with_tail(&mut guard.mode));
-                let error = guard.read_error.clone();
-                return CaseDrainResult::Closed { capture, error };
-            }
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                guard.tainted = true;
-                let capture = take_active_with_tail(&mut guard.mode);
-                return CaseDrainResult::TimedOut { capture };
-            }
-            let Ok((next_guard, wait_result)) = cvar.wait_timeout(guard, remaining) else {
-                return CaseDrainResult::Closed {
-                    capture: StreamCapture::default(),
-                    error: Some("resident stream lock poisoned".to_owned()),
-                };
-            };
-            guard = next_guard;
-            if wait_result.timed_out() {
-                if let Some(capture) = guard.completed.take() {
-                    return CaseDrainResult::Completed {
-                        capture,
-                        tainted: guard.tainted,
-                    };
-                }
-                if guard.eof || guard.read_error.is_some() {
-                    let capture = guard
-                        .closed_capture
-                        .take()
-                        .unwrap_or_else(|| take_active_with_tail(&mut guard.mode));
-                    let error = guard.read_error.clone();
-                    return CaseDrainResult::Closed { capture, error };
-                }
-                guard.tainted = true;
-                let capture = take_active_with_tail(&mut guard.mode);
-                return CaseDrainResult::TimedOut { capture };
-            }
-        }
-    }
-
-    /// True if stray bytes, a timeout, or an unrecovered error prevent reusing this channel.
-    pub(super) fn is_tainted(&self) -> bool {
-        self.inner.0.lock().map_or(true, |guard| guard.tainted)
-    }
-
-    /// Join the background reader thread until `deadline`, detaching if still blocked past grace.
-    pub(super) fn join_bounded(&self, deadline: Instant) -> bool {
-        let (handle, done) = match self.reader.lock() {
-            Ok(mut guard) => (guard.0.take(), guard.1.take()),
-            Err(_) => return false,
-        };
-        join_bounded(handle, done, deadline)
-    }
-}
-
-fn take_active_with_tail(mode: &mut ResidentMode) -> StreamCapture {
-    match std::mem::replace(mode, ResidentMode::Idle) {
-        ResidentMode::Active {
-            tail, mut buffer, ..
-        } => {
-            buffer.append(&tail);
-            buffer.finish()
-        }
-        ResidentMode::Idle => StreamCapture::default(),
-    }
-}
-
-fn run_resident_reader(
-    mut pipe: impl Read + Send + 'static,
-    inner: Arc<(Mutex<ResidentStreamState>, Condvar)>,
-) {
-    let mut chunk = [0_u8; DRAIN_CHUNK_BYTES];
-    let (lock, cvar) = &*inner;
-    loop {
-        match pipe.read(&mut chunk) {
-            Ok(0) => {
-                if let Ok(mut guard) = lock.lock() {
-                    if let ResidentMode::Active {
-                        tail, mut buffer, ..
-                    } = std::mem::replace(&mut guard.mode, ResidentMode::Idle)
-                    {
-                        buffer.append(&tail);
-                        guard.closed_capture.get_or_insert_with(|| buffer.finish());
-                    }
-                    guard.eof = true;
-                    cvar.notify_all();
-                }
-                return;
-            }
-            Ok(count) => {
-                let data = &chunk[..count];
-                if let Ok(mut guard) = lock.lock() {
-                    process_resident_chunk(&mut guard, data, cvar);
-                }
-            }
-            Err(error) if error.kind() == ErrorKind::Interrupted => continue,
-            Err(error) => {
-                if let Ok(mut guard) = lock.lock() {
-                    if let ResidentMode::Active {
-                        tail, mut buffer, ..
-                    } = std::mem::replace(&mut guard.mode, ResidentMode::Idle)
-                    {
-                        buffer.append(&tail);
-                        guard.closed_capture.get_or_insert_with(|| buffer.finish());
-                    }
-                    guard.read_error = Some(error.to_string());
-                    guard.tainted = true;
-                    cvar.notify_all();
-                }
-                return;
-            }
-        }
-    }
-}
-
-fn process_resident_chunk(guard: &mut ResidentStreamState, data: &[u8], cvar: &Condvar) {
-    match &mut guard.mode {
-        ResidentMode::Idle => {
-            if !data.is_empty() {
-                // Drain and discard stray post-boundary bytes and taint the channel so the caller
-                // replaces the worker before running the next case.
-                guard.tainted = true;
-                cvar.notify_all();
-            }
-        }
-        ResidentMode::Active {
-            boundary,
-            tail,
-            buffer,
-        } => {
-            let mut combined = Vec::with_capacity(tail.len() + data.len());
-            combined.extend_from_slice(tail);
-            combined.extend_from_slice(data);
-            if let Some(pos) = find_subsequence(&combined, boundary) {
-                buffer.append(&combined[..pos]);
-                let after = pos + boundary.len();
-                if after < combined.len() {
-                    guard.tainted = true;
-                }
-                let finished = buffer.finish();
-                guard.mode = ResidentMode::Idle;
-                guard.completed = Some(finished);
-                cvar.notify_all();
-            } else {
-                let keep = longest_boundary_prefix_suffix(&combined, boundary);
-                let flush_len = combined.len() - keep;
-                buffer.append(&combined[..flush_len]);
-                tail.clear();
-                tail.extend_from_slice(&combined[flush_len..]);
-            }
-        }
-    }
-}
-
-fn find_subsequence(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    if needle.is_empty() || haystack.len() < needle.len() {
-        return None;
-    }
-    let first = needle[0];
-    let last_start = haystack.len() - needle.len();
-    let mut i = 0;
-    while i <= last_start {
-        if haystack[i] == first && &haystack[i..i + needle.len()] == needle {
-            return Some(i);
-        }
-        i += 1;
-    }
-    None
-}
-
-fn longest_boundary_prefix_suffix(data: &[u8], needle: &[u8]) -> usize {
-    let max_len = data.len().min(needle.len().saturating_sub(1));
-    for len in (1..=max_len).rev() {
-        if data[data.len() - len..] == needle[..len] {
-            return len;
-        }
-    }
-    0
-}
-
-/// Independent `stdout` and `stderr` persistent resident drain pair.
-#[cfg_attr(not(test), allow(dead_code))]
-pub(super) struct ResidentStreamPair {
-    stdout: BoundedResidentStream,
-    stderr: BoundedResidentStream,
-}
-
-/// Paired per-case completion results for a resident worker's `stdout` and `stderr` channels.
-#[derive(Clone, Debug, PartialEq, Eq)]
-#[cfg_attr(not(test), allow(dead_code))]
-pub(super) struct ResidentCaseStreams {
-    pub(super) stdout: CaseDrainResult,
-    pub(super) stderr: CaseDrainResult,
-}
-
-#[cfg_attr(not(test), allow(dead_code))]
-impl ResidentCaseStreams {
-    /// True only when both streams reached their case boundaries cleanly without stray output.
-    pub(super) fn is_clean_for_reuse(&self) -> bool {
-        self.stdout.is_clean_for_reuse() && self.stderr.is_clean_for_reuse()
-    }
-
-    /// Explicit human-readable overflow messages for any stream that exceeded its capture cap.
-    pub(super) fn overflow_reports(&self) -> Vec<String> {
-        let mut reports = Vec::new();
-        if let Some(msg) = self.stdout.capture().describe_overflow("stdout") {
-            reports.push(msg);
-        }
-        if let Some(msg) = self.stderr.capture().describe_overflow("stderr") {
-            reports.push(msg);
-        }
-        reports
-    }
-}
-
-#[cfg_attr(not(test), allow(dead_code))]
-impl ResidentStreamPair {
-    /// Start draining independent `stdout` and `stderr` pipes immediately.
-    pub(super) fn spawn(
-        stdout: impl Read + Send + 'static,
-        stderr: impl Read + Send + 'static,
-    ) -> Self {
-        Self {
-            stdout: BoundedResidentStream::spawn(stdout),
-            stderr: BoundedResidentStream::spawn(stderr),
-        }
-    }
-
-    /// Begin a new case on both streams with independent caps and matching boundaries.
-    ///
-    /// Must be called before dispatching the case over the independent control channel so both
-    /// background readers are ready before the worker writes any output for the new case.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StreamChannelError`] if either channel cannot accept a new case.
-    pub(super) fn begin_case(
-        &self,
-        boundary: StreamBoundary,
         max_stdout_bytes: usize,
         max_stderr_bytes: usize,
-    ) -> Result<(), StreamChannelError> {
-        self.stdout.begin_case(boundary, max_stdout_bytes)?;
-        if let Err(error) = self.stderr.begin_case(boundary, max_stderr_bytes) {
-            self.stdout.abort_case();
-            return Err(error);
+    ) -> Result<CasePipeWriters, CasePipeError> {
+        let mut guard = self.state.lock().map_err(|_| CasePipeError::Unquiesced)?;
+        if guard.tainted {
+            return Err(CasePipeError::Unquiesced);
         }
-        Ok(())
+        if guard.active.is_some() {
+            return Err(CasePipeError::Active);
+        }
+        let pipes = ResidentCasePipes::create(max_stdout_bytes, max_stderr_bytes)
+            .map_err(|error| CasePipeError::Io(error.to_string()))?;
+        guard.active = Some(pipes.drain);
+        Ok(pipes.writers)
     }
 
-    /// Wait up to a shared `deadline` for both streams to drain through the case boundary.
-    pub(super) fn finish_case(&self, deadline: Instant) -> ResidentCaseStreams {
-        let stdout = self.stdout.finish_case(deadline);
-        let stderr = self.stderr.finish_case(deadline);
-        ResidentCaseStreams { stdout, stderr }
+    /// Mark the worker unquiesced so no further case can be dispatched to it.
+    pub(super) fn taint(&self) {
+        if let Ok(mut guard) = self.state.lock() {
+            guard.tainted = true;
+        }
     }
 
-    /// True if either stream channel is tainted and the worker must be replaced.
+    /// Drain the active case's pipes to kernel EOF up to `deadline`.
+    ///
+    /// If either stream fails to reach EOF before `deadline`, marks the tracker `tainted` so the
+    /// supervisor kills and replaces the worker before starting another case.
+    pub(super) fn finish_case(&self, deadline: Instant) -> Option<StreamPairCapture> {
+        let drain = {
+            let mut guard = self.state.lock().ok()?;
+            guard.active.take()?
+        };
+        let captured = drain.finish(deadline);
+        if !captured.is_clean_eof() {
+            self.taint();
+        }
+        Some(captured)
+    }
+
+    /// True if any prior case failed to reach clean EOF or the tracker was tainted.
     pub(super) fn is_tainted(&self) -> bool {
-        self.stdout.is_tainted() || self.stderr.is_tainted()
+        self.state.lock().map_or(true, |guard| guard.tainted)
     }
 
-    /// Join both background reader threads until a shared `deadline`.
-    pub(super) fn join_bounded(&self, deadline: Instant) -> (bool, bool) {
-        let out_joined = self.stdout.join_bounded(deadline);
-        let err_joined = self.stderr.join_bounded(deadline);
-        (out_joined, err_joined)
+    /// Bound-join any still-active reader threads during shutdown.
+    pub(super) fn join_bounded(&self, deadline: Instant) -> bool {
+        let drain = self.state.lock().ok().and_then(|mut g| g.active.take());
+        match drain {
+            Some(drain) => drain.finish(deadline).is_clean_eof(),
+            None => true,
+        }
     }
 }
 
-/// Spawn a resident Unix child with independent `control`, raw `stdout`, and raw `stderr` pipes.
+/// Spawn a resident Unix child with an independent bidirectional `control` Unix socket.
 ///
-/// The child receives a dedicated bidirectional Unix socket descriptor named by [`CONTROL_FD_ENV`]
-/// so arbitrary program output on fd 1 (`stdout`) and fd 2 (`stderr`) never shares or corrupts
-/// the control channel.
+/// The child receives the control socket descriptor via [`CONTROL_FD_ENV`] and receives a fresh
+/// `(stdout, stderr)` pipe pair for every case via [`send_case_pipes`], keeping `control`,
+/// `stdout`, and `stderr` fully independent and isolating delayed writers to their own pipe.
 #[cfg(unix)]
 #[cfg_attr(not(test), allow(dead_code))]
 pub(super) struct ResidentChannels {
     pub(super) child: std::process::Child,
     pub(super) control: std::os::unix::net::UnixStream,
-    pub(super) streams: ResidentStreamPair,
+    pub(super) tracker: ResidentCaseTracker,
 }
 
 #[cfg(unix)]
 #[cfg_attr(not(test), allow(dead_code))]
 impl ResidentChannels {
-    /// Spawn `command` with independent `control` socket and concurrently drained `stdout`/`stderr`.
+    /// Spawn `command` with an independent `control` socket and per-case pipe tracking.
     ///
     /// # Errors
     ///
@@ -840,7 +488,7 @@ impl ResidentChannels {
         Self::spawn_inner(command, None)
     }
 
-    /// Spawn `command` with independent channels plus portable `setrlimit` isolation controls.
+    /// Spawn `command` with an independent `control` socket plus portable `setrlimit` controls.
     ///
     /// # Errors
     ///
@@ -876,8 +524,8 @@ impl ResidentChannels {
 
         command
             .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
             .env(CONTROL_FD_ENV, child_fd.to_string())
             .process_group(0);
 
@@ -896,7 +544,7 @@ impl ResidentChannels {
             });
         }
 
-        let mut child = if let Some((limits, controls)) = isolation {
+        let child = if let Some((limits, controls)) = isolation {
             let (child, failures) =
                 super::isolation::spawn_with_controls(command, limits, controls)
                     .map_err(|error| io::Error::other(error.to_string()))?;
@@ -908,21 +556,100 @@ impl ResidentChannels {
         // Drop the child endpoint immediately so crashes close the control socket cleanly.
         drop(child_control);
 
-        let Some(stdout) = child.stdout.take() else {
-            super::isolation::kill_process_group(child.id());
-            drop(child.wait());
-            return Err(io::Error::other("resident child missing stdout pipe"));
-        };
-        let Some(stderr) = child.stderr.take() else {
-            super::isolation::kill_process_group(child.id());
-            drop(child.wait());
-            return Err(io::Error::other("resident child missing stderr pipe"));
-        };
-        let streams = ResidentStreamPair::spawn(stdout, stderr);
         Ok(Self {
             child,
             control: parent_control,
-            streams,
+            tracker: ResidentCaseTracker::new(),
         })
     }
+}
+
+#[cfg(unix)]
+fn open_cloexec_pipe() -> io::Result<(std::os::unix::io::OwnedFd, std::os::unix::io::OwnedFd)> {
+    use std::os::unix::io::{FromRawFd, OwnedFd};
+    let mut fds = [0 as libc::c_int; 2];
+    // SAFETY: `fds` is a valid 2-element stack array.
+    if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    for fd in fds {
+        // SAFETY: `fd` was just created by `pipe`.
+        let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
+        if flags < 0 || unsafe { libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC) } != 0 {
+            let error = io::Error::last_os_error();
+            // SAFETY: close both newly created descriptors before returning error.
+            unsafe {
+                let _c0 = libc::close(fds[0]);
+                let _c1 = libc::close(fds[1]);
+            }
+            return Err(error);
+        }
+    }
+    // SAFETY: ownership transfers exclusively to `OwnedFd`.
+    Ok(unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) })
+}
+
+#[cfg(unix)]
+#[repr(C)]
+union CmsgBuffer {
+    _align: libc::cmsghdr,
+    bytes: [u8; 64],
+}
+
+/// Transfer a case's `(stdout, stderr)` write pipe descriptors over a Unix control socket.
+///
+/// The `writers` value is consumed and dropped immediately after `sendmsg` returns so the parent
+/// never retains a write end to the case's pipes.
+///
+/// # Errors
+///
+/// Returns an I/O error if `sendmsg` fails.
+#[cfg(unix)]
+pub(super) fn send_case_pipes(
+    control_fd: std::os::unix::io::RawFd,
+    writers: CasePipeWriters,
+) -> io::Result<()> {
+    use std::os::unix::io::AsRawFd;
+
+    let fds: [libc::c_int; 2] = [writers.stdout.as_raw_fd(), writers.stderr.as_raw_fd()];
+    let mut tag = FD_TRANSFER_TAG;
+    let mut iov = libc::iovec {
+        iov_base: tag.as_mut_ptr().cast(),
+        iov_len: tag.len(),
+    };
+    let data_bytes = std::mem::size_of_val(&fds);
+    // SAFETY: `CMSG_SPACE` for 2 `c_int` descriptors (8 bytes) fits comfortably in 64 bytes
+    // on both macOS and Linux.
+    let space = unsafe { libc::CMSG_SPACE(data_bytes as _) as usize };
+    assert!(space <= 64, "cmsghdr buffer too small for 2 RawFds");
+    let mut cmsg_buf = CmsgBuffer { bytes: [0_u8; 64] };
+    // SAFETY: zero-initialized `msghdr` populated with valid stack pointers for `sendmsg`.
+    let mut msg: libc::msghdr = unsafe { std::mem::zeroed() };
+    msg.msg_iov = &mut iov;
+    msg.msg_iovlen = 1;
+    msg.msg_control = unsafe { cmsg_buf.bytes.as_mut_ptr().cast() };
+    msg.msg_controllen = space as _;
+
+    // SAFETY: `msg_control` is aligned to `cmsghdr` and sized to `CMSG_SPACE(data_bytes)`.
+    unsafe {
+        let cmsg = libc::CMSG_FIRSTHDR(&msg);
+        (*cmsg).cmsg_level = libc::SOL_SOCKET;
+        (*cmsg).cmsg_type = libc::SCM_RIGHTS;
+        (*cmsg).cmsg_len = libc::CMSG_LEN(data_bytes as _) as _;
+        let data_ptr = libc::CMSG_DATA(cmsg);
+        std::ptr::copy_nonoverlapping(fds.as_ptr().cast::<u8>(), data_ptr, data_bytes);
+    }
+
+    loop {
+        // SAFETY: `control_fd` is a valid connected UnixStream owned by the caller.
+        let rc = unsafe { libc::sendmsg(control_fd, &msg, 0) };
+        if rc >= 0 {
+            return Ok(());
+        }
+        let error = io::Error::last_os_error();
+        if error.kind() != ErrorKind::Interrupted {
+            return Err(error);
+        }
+    }
+    // `writers` drops here, closing both parent write ends regardless of outcome.
 }
