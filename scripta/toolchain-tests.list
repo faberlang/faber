@@ -290,6 +290,7 @@ mir-emit-harness	--lib	unbounded_range_emit_test::unbounded_range_concept_case_r
 mir-emit-harness	--lib	unbounded_range_emit_test::norma_json_parse_and_stringify_runs_on_node
 mir-emit-harness	--lib	unbounded_range_emit_test::unbounded_range_value_position_runs_on_node
 mir-emit-harness	--lib	unbounded_range_emit_test::unbounded_range_dynamic_integer_binder_runs_on_node
+radix-mir-clif	--test link_and_run	retention_test::linked_runtime_retention
 radix-mir-clif	--test link_and_run	host_tensor_fill_row_broadcast_and_scalar_fill_modes
 radix-mir-clif	--test link_and_run	host_tensor_fill_row_broadcast_expands_distinct_rows
 radix-mir-clif	--test link_and_run	host_tensor_fill_row_broadcast_rank_one_and_empty_axis

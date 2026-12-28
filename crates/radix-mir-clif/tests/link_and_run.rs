@@ -15,6 +15,8 @@ mod matrix_copy_test;
 mod matrix_test;
 #[path = "link_and_run/packed_test.rs"]
 mod packed_test;
+#[path = "link_and_run/retention_test.rs"]
+mod retention_test;
 #[path = "link_and_run/tensor_topk_test.rs"]
 mod tensor_topk_test;
 
@@ -456,6 +458,26 @@ fn build_and_run_with_structs(
     host_tensors: bool,
     structs: &radix_mir_clif::StructMeta,
 ) -> Output {
+    build_and_inspect(
+        name,
+        program,
+        types,
+        interner,
+        host_tensors,
+        structs,
+        |_| {},
+    )
+}
+
+fn build_and_inspect(
+    name: &str,
+    program: &MirProgram,
+    types: &TypeTable,
+    interner: &Interner,
+    host_tensors: bool,
+    structs: &radix_mir_clif::StructMeta,
+    inspect: impl FnOnce(&Path),
+) -> Output {
     let (program, types, interner) =
         console_fixture_test::finish(&program, &types, &interner, true);
     let route = radix_mir_clif::capability::DeviceRoute::default();
@@ -527,6 +549,7 @@ fn build_and_run_with_structs(
         String::from_utf8_lossy(&linked.stdout),
         String::from_utf8_lossy(&linked.stderr),
     );
+    inspect(&executable);
     Command::new(&executable)
         .output()
         .expect("run linked program")
