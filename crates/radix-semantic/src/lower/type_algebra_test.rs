@@ -473,3 +473,24 @@ fn generic_alias_union_absorbs_bottom() {
     assert!(unit.types.equals(param("plain"), param("chosen")));
     assert!(unit.types.equals(param("empty"), param("only_none")));
 }
+
+#[test]
+fn mixed_imported_variant_paths_are_pruned() {
+    let mixed = analyze_lib_consumer(concat!(
+        "importa ex \"./lib\" lib\n",
+        "functio probe() {\n",
+        "    sit lib.Res<signatus> x ← finge lib.Res.Plena { res ← 1 }\n",
+        "    sit lib.Res<signatus> y ← finge Plena { res ← 2 }\n",
+        "}\n",
+    ));
+    assert!(mixed.success(), "{:?}", mixed.diagnostics);
+    assert!(mixed.presentation.decls.variant_paths.is_empty());
+    let qualified = analyze_lib_consumer(concat!(
+        "importa ex \"./lib\" lib\n",
+        "functio probe() {\n",
+        "    sit lib.Res<signatus> x ← finge lib.Res.Plena { res ← 1 }\n",
+        "}\n",
+    ));
+    assert!(qualified.success(), "{:?}", qualified.diagnostics);
+    assert_eq!(qualified.presentation.decls.variant_paths.len(), 1);
+}
