@@ -156,6 +156,7 @@ pub(super) fn nested_owner_key(owner: &DependencyOwner) -> String {
             format!("method:{}:{}", owner_type.0, method.0)
         }
         DependencyOwner::Constant(def) => format!("const:{}", def.0),
+        DependencyOwner::Declaration(def) => format!("decl:{}", def.0),
         DependencyOwner::Entry => "entry".to_owned(),
         DependencyOwner::NestedCallable { parent, ordinal } => {
             format!("{}::closure:{ordinal}", nested_owner_key(parent))

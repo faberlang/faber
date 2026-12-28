@@ -422,7 +422,10 @@ pub(super) fn record_expr_types<'expr>(
         } => {
             rec(*ty, active_role);
         }
-        HirExpressionKind::Closure(_, ret_ty, err_ty, _) => {
+        HirExpressionKind::Closure(params, ret_ty, err_ty, _) => {
+            for param in params {
+                rec(param.ty, sig);
+            }
             for ty in [*ret_ty, *err_ty].into_iter().flatten() {
                 rec(ty, sig);
             }

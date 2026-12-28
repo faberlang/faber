@@ -334,7 +334,6 @@ impl NestedRouteBuffer {
 pub(super) struct RouteWalkState<'input, 'routes> {
     pub(super) root_owner: DependencyOwner,
     pub(super) route_owner: DependencyOwner,
-    closure_ordinals: Vec<u32>,
     interner: &'input Interner,
     presentation: Option<&'input HirPresentation>,
     nested_routes: &'routes mut NestedRouteBuffer,
@@ -350,29 +349,10 @@ impl<'input, 'routes> RouteWalkState<'input, 'routes> {
         Self {
             root_owner: owner.clone(),
             route_owner: owner,
-            closure_ordinals: vec![0],
             interner,
             presentation,
             nested_routes,
         }
-    }
-
-    pub(super) fn push_closure(&mut self) -> DependencyOwner {
-        let ordinal = self.closure_ordinals.last().copied().unwrap_or(0);
-        if let Some(last) = self.closure_ordinals.last_mut() {
-            *last = last.saturating_add(1);
-        }
-        let next = DependencyOwner::NestedCallable {
-            parent: Box::new(self.route_owner.clone()),
-            ordinal,
-        };
-        self.closure_ordinals.push(0);
-        std::mem::replace(&mut self.route_owner, next)
-    }
-
-    pub(super) fn pop_closure(&mut self, prev: DependencyOwner) {
-        self.closure_ordinals.pop();
-        self.route_owner = prev;
     }
 
     pub(super) fn record_route(

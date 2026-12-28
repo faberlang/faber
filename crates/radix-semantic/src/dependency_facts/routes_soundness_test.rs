@@ -174,12 +174,9 @@ fn nested_closure_rows_stay_incomplete_and_reset_enclosing_handled_region() {
         ordinal: 0,
     };
     let closure_row = table.get(&closure_owner).expect("closure row");
-    assert!(!closure_row.is_complete());
-    assert!(matches!(
-        &closure_row.status,
-        EvidenceStatus::Incomplete(reasons)
-            if reasons.contains(&IncompleteEvidenceReason::UnanalyzedNestedCallable)
-    ));
+    // F03 analyzes nested closure bodies directly into their own `NestedCallable`
+    // row (edges, types, and routes), so this literal-route closure is complete.
+    assert!(closure_row.is_complete());
 
     let outer_prov = closure_row
         .iter_routes()

@@ -689,9 +689,20 @@ impl HirVisitor for DirectBodyVisitor<'_, '_, '_, '_, '_, '_> {
     }
 
     fn visit_pattern(&mut self, pattern: &HirPattern) {
-        if let HirPattern::Variant(def_id, _) = pattern {
-            let resolved = self.env.ctx.resolve_def_target(*def_id);
-            self.record(resolved.target, DependencyEdgeKind::VariantRef);
+        match pattern {
+            HirPattern::Variant(def_id, _) => {
+                let resolved = self.env.ctx.resolve_def_target(*def_id);
+                self.record(resolved.target, DependencyEdgeKind::VariantRef);
+            }
+            HirPattern::TypeTest { ty, .. } => {
+                self.record_type(*ty, TypeDemandRole::RuntimeMetadata);
+            }
+            HirPattern::Family {
+                resolved: Some(ty), ..
+            } => {
+                self.record_type(*ty, TypeDemandRole::RuntimeMetadata);
+            }
+            _ => {}
         }
         walk_pattern(self, pattern);
     }
