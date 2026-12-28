@@ -12,6 +12,9 @@ mod ad_serve_test;
 #[path = "byte_slice_view_emit_test.rs"]
 mod byte_slice_view_emit_test;
 #[cfg(test)]
+#[path = "narrowed_from_valor_test.rs"]
+mod narrowed_from_valor_test;
+#[cfg(test)]
 #[path = "not_yet_issue_test.rs"]
 mod not_yet_issue_test;
 #[cfg(test)]
