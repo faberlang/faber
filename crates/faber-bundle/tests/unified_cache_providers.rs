@@ -68,7 +68,7 @@ fn native_multiple_providers_reuse_and_recheck_behavior() {
         write(
             &library.join("faber.toml"),
             &format!(
-                "[package]\nname = \"{name}\"\nversion = \"1.0.0\"\nedition = \"balbus\"\n[library]\nprovider = \"{name}\"\n[paths]\nsource = \"src\"\n[build]\nkind = \"lib\"\n[locale]\nlocale = \"en\"\n"
+                "[package]\nname = \"{name}\"\nversion = \"1.0.0\"\nedition = \"balbus\"\n[library]\nprovider = \"{name}\"\n[paths]\nsource = \"src\"\n[build]\nkind = \"lib\"\ntargets = [\"clif\"]\n[locale]\nlocale = \"en\"\n"
             ),
         );
         write(
