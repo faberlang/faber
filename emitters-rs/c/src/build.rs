@@ -376,6 +376,40 @@ fn compile_c_with_optional_pch(
     Ok(retry)
 }
 
+// Best-effort retention: refresh the active slot before considering old siblings.
+fn prune_runtime_cache(root: &std::path::Path, active: &std::path::Path) {
+    use std::time::{Duration, SystemTime};
+    const MAX_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+    if let Ok(dir) = fs::File::open(active) {
+        let _ = dir.set_times(fs::FileTimes::new().set_modified(SystemTime::now()));
+    }
+    let Ok(entries) = fs::read_dir(root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        if name.len() != 32
+            || !name
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            || entry.path() == active
+        {
+            continue;
+        }
+        if entry.file_type().is_ok_and(|t| t.is_dir())
+            && entry
+                .metadata()
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.elapsed().ok())
+                .is_some_and(|age| age > MAX_AGE)
+        {
+            let _ = fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
 fn ensure_cached_c_runtime(compiler: &Path) -> Result<CachedCRuntime, BuildError> {
     let map = c_runtime_mem_cache();
     if let Ok(guard) = map.lock()
@@ -386,6 +420,9 @@ fn ensure_cached_c_runtime(compiler: &Path) -> Result<CachedCRuntime, BuildError
             .as_ref()
             .is_none_or(|hdr| existing_pch_header(&hit.include_dir, hdr).is_some())
     {
+        if let Some(active) = hit.include_dir.parent() {
+            prune_runtime_cache(&c_runtime_cache_root(), active);
+        }
         return Ok(hit.clone());
     }
 
@@ -407,6 +444,7 @@ fn ensure_cached_c_runtime(compiler: &Path) -> Result<CachedCRuntime, BuildError
         if let Ok(mut guard) = map.lock() {
             guard.insert(compiler.to_path_buf(), cached.clone());
         }
+        prune_runtime_cache(&cache_root, &slot_dir);
         return Ok(cached);
     }
 
@@ -478,6 +516,7 @@ fn ensure_cached_c_runtime(compiler: &Path) -> Result<CachedCRuntime, BuildError
     if let Ok(mut guard) = map.lock() {
         guard.insert(compiler.to_path_buf(), cached.clone());
     }
+    prune_runtime_cache(&cache_root, &slot_dir);
     Ok(cached)
 }
 
