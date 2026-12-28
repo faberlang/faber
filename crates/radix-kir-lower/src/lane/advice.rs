@@ -2,7 +2,7 @@
 //! advisory-returning lane lowering entrypoints.
 
 use super::body::Bindings;
-use super::types::internal;
+use super::types::not_yet;
 use super::vectorize::{DeclinedVectorization, VectorizeDeclineReason};
 use super::{
     LaneKernel, lower_lane_head_kernel, lower_shaped, lower_shaped_with_advisories,
@@ -120,7 +120,9 @@ pub fn lower_lane_head_kernel_with_advisories(
     axes: &[crate::kernel_plan::LaneGridAxis],
 ) -> Result<LoweredLaneKernel, LowerError> {
     if axes.is_empty() || kernel.nested_workgroup.is_some() {
-        return Err(internal("invalid whole-head lane launch"));
+        return Err(not_yet(
+            "a whole-head lane launch without explicit axes or with a cooperative reduction",
+        ));
     }
     lower_shaped_with_advisories(
         kernel,

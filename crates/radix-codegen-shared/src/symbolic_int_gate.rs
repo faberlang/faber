@@ -126,6 +126,14 @@ impl HirVisitor for TypeRoots<'_> {
                 self.extend(schema.columns.iter().map(|column| column.ty));
             }
             HirItemKind::Constant(constant) => self.push(constant.ty),
+            HirItemKind::Space(space) => {
+                for axis in &space.axes {
+                    self.roots.push(axis.ty);
+                }
+                for method in &space.methods {
+                    self.roots.push(method.ret_ty);
+                }
+            }
             HirItemKind::Function(_) | HirItemKind::Import(_) => {}
         }
         walk_item(self, item);
@@ -317,6 +325,29 @@ fn find_type<T>(
             Type::Union(members) | Type::Intersection(members) | Type::Tuple(members) => {
                 pending.extend(members.iter().copied())
             }
+            Type::Point(space) => {
+                fn push_space_types(space: &radix_types::SpaceRef, pending: &mut Vec<TypeId>) {
+                    match space {
+                        radix_types::SpaceRef::Named(_) => {}
+                        radix_types::SpaceRef::Specialize { base, args } => {
+                            push_space_types(base, pending);
+                            for arg in args {
+                                if let radix_types::AppliedArg::Type(ty) = arg {
+                                    pending.push(*ty);
+                                }
+                            }
+                        }
+                        radix_types::SpaceRef::Refine { base, .. } => {
+                            push_space_types(base, pending)
+                        }
+                        radix_types::SpaceRef::Binary { left, right, .. } => {
+                            push_space_types(left, pending);
+                            push_space_types(right, pending);
+                        }
+                    }
+                }
+                push_space_types(space, &mut pending);
+            }
             Type::SymbolicSigned { .. }
             | Type::SymbolicUnsigned { .. }
             | Type::SymbolicBits { .. }
@@ -341,6 +372,7 @@ fn find_type<T>(
             | Type::Struct(_)
             | Type::Enum(_)
             | Type::Interface(_)
+            | Type::Space(_)
             | Type::Param(_)
             | Type::Infer(_)
             | Type::InferUnion(_)

@@ -372,9 +372,13 @@ class MirConversion {
     let list<signed> default_symbols
 }
 
+# `intrinsic_path[0]` always equals `intrinsic_tag`; length is 1 or 2, with a
+# second element present iff the intrinsic is a newtype variant whose payload is
+# itself a variant (symbol, or list headed by a symbol).
 @ public
 class MirRuntimeCall {
     let string intrinsic_tag
+    let list<string> intrinsic_path
     let list<MirOperand> args
     let types.MirTypeRef return_ty
     let MirConversion ∪ none conversion

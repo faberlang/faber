@@ -1664,13 +1664,13 @@ pub(super) fn lowered_unit_from_validated(
 ///
 /// Rejects device/kernel lowering, declared kernels, eligible device helpers, tensor-edge-policy
 /// providers, generic functions/structs/methods/enums, CLI programs, imported device interfaces,
-/// imported callable parameter overrides, AIR backward bundles, and pruned numeric host templates.
+/// AIR backward bundles, and pruned numeric host templates. Imported callable metadata must be
+/// canonicalized separately by the caller before caching.
 #[cfg(feature = "package-mir")]
 #[must_use]
 pub fn check_local_unit_host_mir_eligibility(
     analysis: &radix_module::driver::AnalyzedModule,
     kernel_lowering: radix_types::KernelLowering,
-    has_imported_function_params: bool,
     has_air_backward_bundle: bool,
     has_removed_templates: bool,
 ) -> HostMirEligibility {
@@ -1716,11 +1716,6 @@ pub fn check_local_unit_host_mir_eligibility(
     {
         return HostMirEligibility::Ineligible(
             HostMirIneligibilityReason::HasImportedDeviceInterfaces,
-        );
-    }
-    if has_imported_function_params {
-        return HostMirEligibility::Ineligible(
-            HostMirIneligibilityReason::HasImportedFunctionParams,
         );
     }
     if has_air_backward_bundle {

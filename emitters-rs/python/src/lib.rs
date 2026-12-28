@@ -762,7 +762,7 @@ impl<'a> PythonCodegen<'a> {
             }
             // Aliases are transparent and schemas are type-level relational
             // metadata; neither has a Python runtime declaration.
-            HirItemKind::TypeAlias(_) | HirItemKind::Schema(_) => {}
+            HirItemKind::TypeAlias(_) | HirItemKind::Schema(_) | HirItemKind::Space(_) => {}
         }
         writer.newline();
         Ok(())
@@ -830,6 +830,7 @@ impl PythonCodegen<'_> {
             radix_codegen_shared::unsupported::Target::HirPython,
         )?;
         radix_codegen_shared::reject_hir_errors(hir)?;
+        radix_codegen_shared::reject_space_loop(hir, self.types, radix_target::Target::HirPython)?;
         radix_codegen_shared::reject_complex_type(
             self.types,
             radix_codegen_shared::unsupported::Target::HirPython,

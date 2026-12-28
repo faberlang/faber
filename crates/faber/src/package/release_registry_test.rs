@@ -1850,3 +1850,72 @@ fn scoped_emitter_install_update_and_remove_work_cross_platform() {
             .exists()
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn toolchain_remove_prunes_other_receipts_after_store_gc() {
+    use crate::package::toolchain;
+
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let tc = home.join("toolchains/test");
+    let record = |version: &str| InstalledVersionRecord {
+        version: version.to_owned(),
+        tag: version.to_owned(),
+        faber: "*".to_owned(),
+        protocol_version: None,
+        schema_versions: Default::default(),
+        commit: None,
+        target_triple: "any".to_owned(),
+        archive_sha256: String::new(),
+        binary_sha256: None,
+    };
+    let receipt = |name: &str, versions: &[&str]| ReleaseReceipt {
+        schema_version: 1,
+        package: format!("@owner/{name}"),
+        owner: "owner".to_owned(),
+        name: name.to_owned(),
+        component: name.to_owned(),
+        role: PackageRole::Library,
+        target: None,
+        provider: Some(name.to_owned()),
+        active_version: versions[0].to_owned(),
+        origin: ReleaseOrigin::Catalog,
+        release_repo: "owner/releases".to_owned(),
+        tag: versions[0].to_owned(),
+        faber: "*".to_owned(),
+        protocol_version: None,
+        schema_versions: Default::default(),
+        installed_versions: versions.iter().map(|v| record(v)).collect(),
+        installed_at: 0,
+    };
+    for (name, version) in [
+        ("removed", "1.0.0"),
+        ("survivor", "1.0.0"),
+        ("survivor", "2.0.0"),
+        ("survivor", "3.0.0"),
+    ] {
+        fs::create_dir_all(toolchain::store_library_dir(home, "owner", name, version)).unwrap();
+    }
+    fs::create_dir_all(home.join("libraries/@owner/survivor-3.0.0")).unwrap();
+    for name in ["removed", "survivor"] {
+        toolchain::link_library_in_toolchain(home, &tc, "owner", name, "1.0.0").unwrap();
+    }
+    write_receipt(home, &receipt("removed", &["1.0.0"])).unwrap();
+    write_receipt(home, &receipt("survivor", &["1.0.0", "2.0.0", "3.0.0"])).unwrap();
+
+    remove_scoped_in_toolchain(home, &tc, "@owner/removed").unwrap();
+
+    assert!(!toolchain::store_library_dir(home, "owner", "survivor", "2.0.0").exists());
+    assert!(toolchain::store_library_dir(home, "owner", "survivor", "1.0.0").exists());
+    assert!(read_receipt(home, "owner", "removed").unwrap().is_none());
+    let survivor = read_receipt(home, "owner", "survivor").unwrap().unwrap();
+    assert_eq!(
+        survivor
+            .installed_versions
+            .iter()
+            .map(|v| v.version.as_str())
+            .collect::<Vec<_>>(),
+        ["1.0.0", "3.0.0"]
+    );
+}

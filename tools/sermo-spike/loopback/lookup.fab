@@ -1,0 +1,14 @@
++++ toml
+locale = "en"
+
++++ faber
+answer '@bench/remote:lookup' (signed key) external → signed
+
+fn lookup(signed key) async → signed {
+    return call '@bench/remote:lookup' (key) ⊥ -1
+}
+
+main async {
+    let signed result ← await lookup(251)
+    assert result ≡ 1
+}

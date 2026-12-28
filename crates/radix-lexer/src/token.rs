@@ -533,6 +533,8 @@ pub enum TokenKind {
     Cup, // ∪ inline union
     /// Inline intersection glyph `∩`.
     Cap, // ∩ inline intersection
+    /// Set difference glyph `∖` (`U+2216`).
+    SetMinus, // ∖ set difference
     /// Annotation introducer `@`.
     At, // @
 

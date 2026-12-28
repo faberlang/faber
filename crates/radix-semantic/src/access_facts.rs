@@ -776,6 +776,7 @@ impl<'a> DeadSourceAnalyzer<'a> {
                 | HirItemKind::Interface(_)
                 | HirItemKind::TypeAlias(_)
                 | HirItemKind::Schema(_)
+                | HirItemKind::Space(_)
                 | HirItemKind::Constant(_)
                 | HirItemKind::Import(_) => {}
             }
@@ -792,6 +793,7 @@ impl<'a> DeadSourceAnalyzer<'a> {
                 | HirItemKind::Interface(_)
                 | HirItemKind::TypeAlias(_)
                 | HirItemKind::Schema(_)
+                | HirItemKind::Space(_)
                 | HirItemKind::Constant(_)
                 | HirItemKind::Import(_) => {}
             }
@@ -1152,8 +1154,8 @@ impl HirVisitor for DeadSourceAnalyzer<'_> {
             | HirStatementKind::ReduceNext(_)
             | HirStatementKind::ReduceStop
             | HirStatementKind::UnsupportedReduceStop
-            | HirStatementKind::Break
-            | HirStatementKind::Continue
+            | HirStatementKind::Break(_)
+            | HirStatementKind::Continue(_)
             | HirStatementKind::Pass
             | HirStatementKind::IncDec(_) => walk_stmt(self, statement),
         }

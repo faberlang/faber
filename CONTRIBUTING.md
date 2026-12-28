@@ -36,7 +36,7 @@ README example check. From the repository root:
 cargo build --release --locked -p faber
 ```
 
-That produces `target/release/faber`. The default build runs programs with
+That produces `target/release/faber-bare`. The default build runs programs with
 Cranelift (`clif-jit`). The MIR runner is a source-build feature and is left
 out by default:
 
@@ -50,9 +50,9 @@ The shipped example `skills/release/faber/hello.fab` prints `hello`. With the
 binary built above:
 
 ```sh
-target/release/faber check skills/release/faber/hello.fab
-target/release/faber run skills/release/faber/hello.fab
-python3 scripta/check-readme-examples --faber target/release/faber README.md
+target/release/faber-bare check skills/release/faber/hello.fab
+target/release/faber-bare run skills/release/faber/hello.fab
+python3 scripta/check-readme-examples --faber target/release/faber-bare README.md
 ```
 
 `faber check` exits 0 when the program is well-formed and reports its
@@ -75,16 +75,16 @@ refusal. Each command writes one JSON record per case and a summary; inspect the
 summary status and failed count to determine whether all cases passed:
 
 ```sh
-target/release/faber corpus corpus/reference --target clif-jit
-target/release/faber corpus corpus/product --target clif-jit
-target/release/faber corpus corpus/reference --target roundtrip
+target/release/faber-bare corpus corpus/reference --target clif-jit
+target/release/faber-bare corpus corpus/product --target clif-jit
+target/release/faber-bare corpus corpus/reference --target roundtrip
 ```
 
 With the `interpreter` feature built in, the same suite runs on the MIR runner,
 which is the reference every other target is compared against:
 
 ```sh
-target/release/faber corpus corpus/reference --target interpreter
+target/release/faber-bare corpus corpus/reference --target interpreter
 ```
 
 Two repository checks ship as well. The grammar gate fails when the generated

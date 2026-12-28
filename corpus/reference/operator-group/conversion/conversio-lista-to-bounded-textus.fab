@@ -24,7 +24,7 @@ import from "norma:console"
 #
 # What this teaches:
 #   • A list of ints is not text: the element type does not say which
-#     encoding it is (UTF-8, UTF-16, UTF-32), so `list<int, [N]> ↦ string[M]`
+#     encoding it is (UTF-8, UTF-16, UTF-32), so `list<signed, [N]> ↦ string[M]`
 #     is refused at check time (operator ruling 05ac0534).
 #   • Say the meaning instead: convert to list<b8>, list<b16> or list<b32>
 #     first and then ↦ string (a decode that can fail), or show the list

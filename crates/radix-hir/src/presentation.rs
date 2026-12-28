@@ -734,7 +734,7 @@ impl HirExprPresentation {
 }
 
 /// Logical control-flow destination, independent of source labels.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ControlTargetId {
     /// One axis of a sequential loop.
     Sequential(HirId, usize),

@@ -72,3 +72,36 @@ fn callable_posture_queries_cover_all_combinations() {
         assert_eq!(posture.is_stream(), stream);
     }
 }
+
+#[test]
+fn break_and_continue_carry_optional_multi_coordinate_targets() {
+    let row = Ident {
+        name: Symbol(1),
+        span: Span::new(10, 13),
+    };
+    let col = Ident {
+        name: Symbol(2),
+        span: Span::new(15, 18),
+    };
+    let unlabeled_break = BreakStmt {
+        span: Span::new(0, 5),
+        target: None,
+    };
+    let targeted_break = BreakStmt {
+        span: Span::new(0, 20),
+        target: Some(vec![row.clone(), col.clone()]),
+    };
+    assert_eq!(targeted_break.clone(), targeted_break);
+    assert_ne!(unlabeled_break, targeted_break);
+
+    let unlabeled_continue = ContinueStmt {
+        span: Span::new(25, 33),
+        target: None,
+    };
+    let targeted_continue = ContinueStmt {
+        span: Span::new(25, 45),
+        target: Some(vec![row, col]),
+    };
+    assert_eq!(targeted_continue.clone(), targeted_continue);
+    assert_ne!(unlabeled_continue, targeted_continue);
+}

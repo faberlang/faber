@@ -185,6 +185,20 @@ impl Validator<'_, '_> {
                 }
                 Some(self.primitive(Primitive::String))
             }
+            Type::Point(space_ref) => {
+                let Some(domain) = self.context.types.space_ref_base_domain(&space_ref) else {
+                    self.error(
+                        span,
+                        "point field projection is missing space domain metadata",
+                    );
+                    return None;
+                };
+                let Some(axis) = domain.axis(field) else {
+                    self.error(span, "point field projection references unknown axis");
+                    return None;
+                };
+                Some(MirType::semantic(axis.ty))
+            }
             _ => {
                 self.error(span, "field projection base is not a struct or record");
                 None
@@ -1252,7 +1266,9 @@ impl Validator<'_, '_> {
             | Type::SymbolicSigned { .. }
             | Type::SymbolicUnsigned { .. }
             | Type::SymbolicBits { .. }
-            | Type::SymbolicDecimal { .. } => {}
+            | Type::SymbolicDecimal { .. }
+            | Type::Space(_)
+            | Type::Point(_) => {}
         }
     }
 

@@ -55,7 +55,7 @@ fn body_codec_round_trip_and_rejects_malformed_nested_nodes() {
     let nested = HirBlock {
         statements: vec![
             statement(5, HirStatementKind::Return(Some(expr(6)))),
-            statement(7, HirStatementKind::Continue),
+            statement(7, HirStatementKind::Continue(None)),
         ],
         expr: None,
         span,
@@ -185,8 +185,8 @@ fn body_codec_statement_variants_and_empty_blocks() {
         HirStatementKind::ReduceNext(expr(3)),
         HirStatementKind::ReduceStop,
         HirStatementKind::UnsupportedReduceStop,
-        HirStatementKind::Break,
-        HirStatementKind::Continue,
+        HirStatementKind::Break(None),
+        HirStatementKind::Continue(None),
         HirStatementKind::Pass,
         HirStatementKind::IncDec(HirIncDec {
             target: expr(4),
@@ -235,4 +235,63 @@ fn body_codec_rejects_retired_loop_breakable_tags() {
             Err(HirArtifactError::MalformedSnapshot { kind: "sexp", .. })
         ));
     }
+}
+
+#[test]
+fn body_codec_round_trips_targeted_jumps_and_rejects_empty_coords() {
+    let mut symbols = Interner::new();
+    let row = symbols.intern("row");
+    let col = symbols.intern("col");
+    let span = Span { start: 0, end: 1 };
+    let targets = [
+        HirControlTarget {
+            coordinates: vec![
+                (DefId(USER_DEF_ID_BASE + 1), row),
+                (DefId(USER_DEF_ID_BASE + 2), col),
+            ],
+            target_id: Some(ControlTargetId::Sequential(HirId(7), 2)),
+        },
+        HirControlTarget {
+            coordinates: vec![(DefId(USER_DEF_ID_BASE + 3), row)],
+            target_id: Some(ControlTargetId::Lane(HirId(8))),
+        },
+        HirControlTarget {
+            coordinates: vec![(DefId(USER_DEF_ID_BASE + 4), col)],
+            target_id: Some(ControlTargetId::Breakable(HirId(9))),
+        },
+        HirControlTarget {
+            coordinates: vec![(DefId(USER_DEF_ID_BASE + 5), row)],
+            target_id: None,
+        },
+    ];
+    let stmts = vec![
+        statement(10, HirStatementKind::Break(None)),
+        statement(11, HirStatementKind::Continue(None)),
+        statement(12, HirStatementKind::Break(Some(targets[0].clone()))),
+        statement(13, HirStatementKind::Continue(Some(targets[1].clone()))),
+        statement(14, HirStatementKind::Break(Some(targets[2].clone()))),
+        statement(15, HirStatementKind::Continue(Some(targets[3].clone()))),
+    ];
+    let body = HirBlock::simple(stmts, None, span);
+    let wire = encode_hir_block(&body, &symbols, &encode_expr).expect("encode targeted jumps");
+    let decoded =
+        decode_hir_block(&wire, &mut symbols, &decode_expr).expect("decode targeted jumps");
+    assert_eq!(decoded, body);
+
+    let empty_target = HirBlock::simple(
+        vec![statement(
+            20,
+            HirStatementKind::Break(Some(HirControlTarget {
+                coordinates: vec![],
+                target_id: None,
+            })),
+        )],
+        None,
+        span,
+    );
+    let empty_wire = encode_hir_block(&empty_target, &symbols, &encode_expr).expect("encode empty");
+    assert!(matches!(
+        decode_hir_block(&empty_wire, &mut symbols, &decode_expr),
+        Err(HirArtifactError::MalformedSnapshot { kind: "sexp", .. })
+    ));
 }

@@ -121,9 +121,9 @@ def prove(root: Path, out: Path) -> Path:
     expected_ids = inventory(root)
     out.mkdir(parents=True, exist_ok=False)
     commands = [run_logged(root, out,
-                           ["cargo", "build", "-p", "faber", "--target-dir", "target"], "build")]
+                           ["./scripta/build-faber-full"], "build")]
     commands.append(run_logged(root, out,
-                               ["target/debug/faber", "corpus", str(SUITE), "--target", "rust"],
+                               ["target/debug/faber-full", "corpus", str(SUITE), "--target", "rust"],
                                "rust"))
     summary, sorted_maps = verify_log(out / "rust.stdout", expected_ids)
     require(snapshot(root) == revision, "checkout changed during the proof")

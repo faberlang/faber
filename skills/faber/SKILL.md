@@ -96,6 +96,12 @@ All examples use `en` (the product default).
 
 ## Bindings, Ownership & Holes
 
+### Space-domain queries
+
+A concrete declared space name denotes a finite domain when used as an iteration source or as the receiver of its domain queries. It is not a class static-method receiver. Spaces and tensors remain distinct; moving between them requires an explicit mapping or conversion.
+
+For a concrete domain `Patches`, `Patches.rank()` returns the axis count, `Patches.shape()` the positional extents, `Patches.capacity()` the dense rectangular capacity, and `Patches.length()` the number of members. `Patches[i]` returns the member at compact ordinal `i`, trapping if it does not exist. `Patches.ordinal(p)` returns a member point's compact ordinal; `Patches.indices(p)` returns its positional axis indices. The argument must belong to that domain, or be a point whose domain is proven to be a subset. Holes change compact ordinals without changing the remaining positional indices.
+
 ### Glyph Law
 
 - **Runtime effects (arrows):** `←` store, `↤` convert-then-store, `↦` explicit
@@ -313,6 +319,15 @@ main {
 
 ## Control Flow, Loops, Reductions & Dispatch
 
+- **Computational spaces:** `space Patch<size Side> { axis size edge ∈ [2, 4, 8] ... }`
+  declares a finite domain, distinct from tensor storage. `with` predicates
+  include points and `without` rejects the whole matching predicate. A
+  zero-argument method such as `fn samples() → size ∴ edge * edge` reads
+  the point's axes; it adds no field or axis. `space Patches = Patch<size 16>`
+  specializes the declaration with a compile-time size witness. `let p`
+  binds a point (`p.edge`, `p.samples()`); `at [i, j]` binds positions and
+  `let [e, c]` binds axis values in declaration order. A runtime value is not
+  a new specialization. See `faber explain space` and `faber explain point`.
 - **Conditionals & bodies:** `if c { … } elif c2 { … } else { … }` (no parens);
   `when c then a else b` (single-level value conditional); `then <stmt>` for
   one-statement arms; `∴ expr` for `then return expr` (void return is
@@ -330,16 +345,32 @@ main {
     heads only), followed by optional `if <cond>` filter (acts as `continue`).
   - **Multi-clause & binders:** commas nest loops outer-to-inner; `with` joins
     lockstep equal-length sources in one clause (`for from a with b let x with y`);
-    `at [i, j]` binds coordinates outer-first; written binders open with `let`
-    or `mut` (omit entire series to discard); `let j ↦ f32` converts each
-    binder while stepping in integers. Mutating the shape/order of a walked
-    collection inside the loop is `E1192`.
+    `at [i, j]` binds coordinates outer-first (admitted on nonzero, stepped, and
+    reverse ranges, `ref` sources, and unindexed iterables as well as shaped
+    collections, composite-key maps, field walks, and spaces; shadowing an active
+    enclosing `at` coordinate is `E2032`); written binders open with `let` or
+    `mut` (omit entire series to discard); `let j ↦ f32` converts each binder
+    while stepping in integers. Mutating the shape/order of a walked collection
+    inside the loop is `E1192`.
+  - **Targeted jumps:** `break at [coords]` / `continue at [coords]` (la
+    `rumpe apud […]` / `perge apud […]`, `NO_NEWLINE` before `at`/`apud`,
+    brackets required) jump directly to an enclosing `at` destination. Each
+    sequential axis/loop coordinate is addressed individually (`break at [i]`),
+    while composite-key maps and `thread lane` domains are atomic coordinate
+    groups (must list all coordinates in authored order, `E2034`); `break`
+    targeting a `thread lane` is `E0847`, unknown or ordinary-local targets are
+    `E2033`, and crossing a closure, reduction, or outer `thread lane` boundary
+    is `E2035`.
 - **Reductions & scans:**
   - `reduce via <op> from xs [at [i]] [per key] [let x [↦ T]] [if cond] { return … }`
     (or `∴ expr`). Glyphs: `∑` (`sum`), `∏` (`product`), `∀` (`all`), `∃`
     (`any`). `first` picks the first predicate match (`T ∪ none`); grouped
     `argmax`/`argmin`/`max`/`min` with `per` fill empty buckets via
     `⁇ each v` / `coalesce each v`. Bodies are pure fold terms (`E0991`/`E0992`).
+    Space sources also accept `let p` for a point or `let [x, y]` for
+    axis values in declaration order; `at [i, j]` binds positions. Space
+    Host MIR executes ungrouped space sum, product, min, max, count, all,
+    any and first; grouped, arg-extremum and device space reductions remain pending.
   - **Carried-state reduction:** `reduce <head> carry <init> as <c> [let …] { … }`
     folds over immutable `<c>`, ending every path in `return <next>` or `stop`
     (la `siste`; immediate exit returning last accepted state).
@@ -478,6 +509,9 @@ test "clamps negative inputs to zero" {
 - **Lane & group loops:** `for from xs at [r, c] thread lane let v { … }` maps
   independent coordinates across device lanes; `thread group` admits a top-level
   single-source full-rank group loop (`E0883` nested, `E0628` in reduce/scan).
+  `continue at [r, c]` ends only the current lane using its full atomic
+  coordinate group (partial/reordered is `E2034`, `break at [r, c]` is `E0847`,
+  targeting an outer coordinate is `E2035`).
   `return thread` ends only the current lane (no value; outside a lane is
   `E1038`, with value `E1039`, in closure/reduction `E1036`, lowering pending
   `E1037`).

@@ -2051,6 +2051,19 @@ impl BodyProof<'_> {
             self.stack.pop();
             return;
         }
+        if source
+            .ty
+            .is_some_and(|ty| matches!(self.types.get(ty), Type::Space(_)))
+        {
+            if thread {
+                self.enter_loop(coords, binding, source, body);
+                self.visit_block(body);
+                self.stack.pop();
+            } else {
+                self.visit_block(body);
+            }
+            return;
+        }
         self.fetch(source, coords.clone());
         self.receiver(source);
         if !thread {
@@ -2675,7 +2688,12 @@ fn collect_accesses(proof: &mut BodyProof<'_>, input: &ProveInput<'_, '_>) {
     } else {
         let own = coordinates_of(coords);
         proof.enter_loop(own.clone(), binding, source, body);
-        proof.fetch(source, own);
+        if !source
+            .ty
+            .is_some_and(|ty| matches!(proof.types.get(ty), Type::Space(_)))
+        {
+            proof.fetch(source, own);
+        }
         if let Some(filter) = filter {
             proof.visit_expr(filter);
         }
@@ -2895,7 +2913,7 @@ impl HirVisitor for Loops<'_> {
         // read at one coordinate and each element binding is lane-private.
         let lockstep = match &expr.kind {
             HirExpressionKind::ForLockstep {
-                thread: Some(_),
+                thread: Some(filum),
                 sources,
                 coordinates,
                 bindings,
@@ -2904,12 +2922,21 @@ impl HirVisitor for Loops<'_> {
                 guard,
                 filter,
                 ..
-            } if !sources.is_empty() && !bindings.is_empty() => {
-                Some((sources, coordinates, bindings, body, mutable, guard, filter))
-            }
+            } if !sources.is_empty() && !bindings.is_empty() => Some((
+                filum,
+                sources,
+                coordinates,
+                bindings,
+                body,
+                mutable,
+                guard,
+                filter,
+            )),
             _ => None,
         };
-        if let Some((sources, coordinates, bindings, body, mutable, guard, filter)) = lockstep {
+        if let Some((filum, sources, coordinates, bindings, body, mutable, guard, filter)) =
+            lockstep
+        {
             let extra_bindings: Vec<DefId> = bindings[1..].iter().map(|(def, _)| *def).collect();
             self.errors.extend(prove(ProveInput {
                 body,
@@ -2927,11 +2954,11 @@ impl HirVisitor for Loops<'_> {
                 interner: self.interner,
                 numeric_params: self.numeric_params,
             }));
-            let mut ends = ends::Ends::new();
+            let mut ends = ends::Ends::for_lane(expr.id, filum.domain);
             ends.visit_block(body);
             self.errors.extend(ends.errors);
         } else if let HirExpressionKind::For {
-            filum: Some(_),
+            filum: Some(filum),
             coordinates,
             binding,
             iter,
@@ -2957,7 +2984,7 @@ impl HirVisitor for Loops<'_> {
                 interner: self.interner,
                 numeric_params: self.numeric_params,
             }));
-            let mut ends = ends::Ends::new();
+            let mut ends = ends::Ends::for_lane(expr.id, filum.domain);
             ends.visit_block(body);
             self.errors.extend(ends.errors);
         } else {

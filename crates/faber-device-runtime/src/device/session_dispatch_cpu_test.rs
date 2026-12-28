@@ -223,7 +223,7 @@ fn prefix_group_mixed_writes_check_each_domain_before_launch() {
     kernel.resources = std::iter::once(input).chain(outputs).collect();
     kernel.resources[0].version.shape = None;
     kernel.plan = radix_kir_lower::kernel_plan::CollectionKernelPlan::LaneGrid {
-        source_resource: 0,
+        source_resource: Some(0),
         rank: 2,
         nested_workgroup: None,
         group_outer_axes: Some(1),

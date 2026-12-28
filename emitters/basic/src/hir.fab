@@ -2,8 +2,7 @@
 locale = "en"
 
 +++ faber
-# S-expression helpers for reading the HIR type-table/interner and the
-# serde-encoded MIR program tree.
+# S-expression helpers for reading the HIR type-table, interner, and display tokens.
 
 import from "norma:sexp"
 
@@ -67,7 +66,9 @@ fn is_int_scalar(signed sc) → bool {
 
 @ public
 fn scalar_debug_name(signed sc) → string {
-    if sc ≡ SCALAR_INT or sc ≡ SCALAR_EXACT_INT then return "Int"
+    if sc ≡ SCALAR_INT or sc ≡ SCALAR_EXACT_INT {
+        return "Int"
+    }
 
     if sc ≡ SCALAR_FLOAT then return "Float"
 
@@ -82,18 +83,24 @@ fn scalar_debug_name(signed sc) → string {
 
 @ public
 fn head_sym(sexp.Tree tree, signed id) → string {
-    if id ≺ 0 or ¬sexp.is_list(tree, id) then return ""
+    if id ≺ 0 or ¬ sexp.is_list(tree, id) {
+        return ""
+    }
 
     let list<signed> ks ← sexp.kids_of(tree, id)
 
-    if ks.length() ≡ 0 or ¬sexp.is_symbol(tree, ks[0]) then return ""
+    if ks.length() ≡ 0 or ¬ sexp.is_symbol(tree, ks[0]) {
+        return ""
+    }
 
     return sexp.text(tree, ks[0])
 }
 
 @ public
 fn find_child_by_tag(sexp.Tree tree, signed parent_id, string tag) → signed {
-    if parent_id ≺ 0 or ¬sexp.is_list(tree, parent_id) then return -1
+    if parent_id ≺ 0 or ¬ sexp.is_list(tree, parent_id) {
+        return -1
+    }
 
     let list<signed> ks ← sexp.kids_of(tree, parent_id)
 
@@ -104,79 +111,6 @@ fn find_child_by_tag(sexp.Tree tree, signed parent_id, string tag) → signed {
     }
 
     return -1
-}
-
-# Read a named field value from a serde-encoded MIR struct `((k v) (k v) ...)`.
-@ public
-fn field_val(sexp.Tree tree, signed struct_id, string name) → signed {
-    if struct_id ≺ 0 or ¬sexp.is_list(tree, struct_id) then return -1
-
-    let list<signed> pairs ← sexp.kids_of(tree, struct_id)
-
-    for from pairs let pair_id {
-        if sexp.is_list(tree, pair_id) {
-            let list<signed> pks ← sexp.kids_of(tree, pair_id)
-
-            if pks.length() ≽ 2 and sexp.is_symbol(tree, pks[0]) and sexp.text(tree, pks[0]) ≡ name then return pks[1]
-        }
-    }
-
-    return -1
-}
-
-# Enum variant tag: bare symbol `Variant` or list head `(Variant ...)`.
-@ public
-fn variant_tag(sexp.Tree tree, signed id) → string {
-    if id ≺ 0 then return ""
-
-    if sexp.is_symbol(tree, id) then return sexp.text(tree, id)
-
-    return head_sym(tree, id)
-}
-
-# Inner value of a serde newtype variant `(Variant (newtype inner))`.
-@ public
-fn variant_newtype(sexp.Tree tree, signed id) → signed {
-    if id ≺ 0 or ¬sexp.is_list(tree, id) then return -1
-
-    let list<signed> ks ← sexp.kids_of(tree, id)
-
-    if ks.length() ≺ 2 or ¬sexp.is_list(tree, ks[1]) then return -1
-
-    let list<signed> inner ← sexp.kids_of(tree, ks[1])
-
-    if inner.length() ≽ 2 and sexp.is_symbol(tree, inner[0]) and sexp.text(tree, inner[0]) ≡ "newtype" then return inner[1]
-
-    return -1
-}
-
-# Struct field list of a serde struct variant `(Variant (struct ((k v) ...)))`.
-@ public
-fn variant_struct(sexp.Tree tree, signed id) → signed {
-    if id ≺ 0 or ¬sexp.is_list(tree, id) then return -1
-
-    let list<signed> ks ← sexp.kids_of(tree, id)
-
-    if ks.length() ≺ 2 or ¬sexp.is_list(tree, ks[1]) then return -1
-
-    let list<signed> inner ← sexp.kids_of(tree, ks[1])
-
-    if inner.length() ≽ 2 and sexp.is_symbol(tree, inner[0]) and sexp.text(tree, inner[0]) ≡ "struct" then return inner[1]
-
-    return -1
-}
-
-@ public
-fn is_nil(sexp.Tree tree, signed id) → bool {
-    return id ≽ 0 and sexp.is_symbol(tree, id) and sexp.text(tree, id) ≡ "#nil"
-}
-
-@ public
-fn is_true(sexp.Tree tree, signed id) → bool {
-    if id ≺ 0 or ¬sexp.is_symbol(tree, id) then return false
-
-    let string t ← sexp.text(tree, id)
-    return t ≡ "#true" or t ≡ "#t"
 }
 
 fn strip_leading_plus(string raw) → string {
@@ -190,22 +124,8 @@ fn parse_int_atom(sexp.Tree tree, signed id) → signed {
     if id ≺ 0 then return -1
 
     let string cleaned ← strip_leading_plus(sexp.text(tree, id))
-    let signed v ↤ cleaned ⊥ (-1)
+    let signed v ↤ cleaned ⊥ -1
     return v
-}
-
-@ public
-fn parse_decimal_atom(sexp.Tree tree, signed id) → string {
-    if id ≺ 0 then return "0"
-
-    return strip_leading_plus(sexp.text(tree, id))
-}
-
-# Read `(semantic N)` from a MIR type struct `((layout ...) (semantic N))`.
-@ public
-fn mir_ty_semantic(sexp.Tree tree, signed ty_node) → signed {
-    let signed sem ← field_val(tree, ty_node, "semantic")
-    return parse_int_atom(tree, sem)
 }
 
 # Extract `(interner "s0" "s1" ...)` strings from the HIR artifact.
@@ -242,7 +162,9 @@ fn extract_display_tokens(sexp.Tree htree, signed hroot) → list<string> {
 # Extract `(indices ...)` and `(types ...)` child lists from HIR `(type-table ...)`.
 @ public
 fn extract_list_tail(sexp.Tree tree, signed list_id) → list<signed> {
-    if list_id ≺ 0 or ¬sexp.is_list(tree, list_id) then return []
+    if list_id ≺ 0 or ¬ sexp.is_list(tree, list_id) {
+        return []
+    }
 
     let list<signed> ks ← sexp.kids_of(tree, list_id)
     mut list<signed> out ← []
@@ -256,7 +178,9 @@ fn extract_list_tail(sexp.Tree tree, signed list_id) → list<signed> {
 
 @ public
 fn resolve_alias(sexp.Tree htree, list<signed> type_nodes, signed ty_id) → signed {
-    if ty_id ≺ 0 or ty_id ≽ type_nodes.length() then return -1
+    if ty_id ≺ 0 or ty_id ≽ type_nodes.length() {
+        return -1
+    }
 
     mut signed cur ← type_nodes[ty_id]
 
@@ -269,7 +193,9 @@ fn resolve_alias(sexp.Tree htree, list<signed> type_nodes, signed ty_id) → sig
 
         let signed next_id ← parse_int_atom(htree, ks[2])
 
-        if next_id ≺ 0 or next_id ≽ type_nodes.length() then return -1
+        if next_id ≺ 0 or next_id ≽ type_nodes.length() {
+            return -1
+        }
 
         cur ← type_nodes[next_id]
     }
@@ -281,7 +207,9 @@ fn resolve_alias(sexp.Tree htree, list<signed> type_nodes, signed ty_id) → sig
 fn is_plain_int(sexp.Tree htree, list<signed> type_nodes, signed ty_id) → bool {
     let signed nid ← resolve_alias(htree, type_nodes, ty_id)
 
-    if nid ≺ 0 or head_sym(htree, nid) ≢ "primitive" then return false
+    if nid ≺ 0 or head_sym(htree, nid) ≢ "primitive" {
+        return false
+    }
 
     let list<signed> ks ← sexp.kids_of(htree, nid)
     return ks.length() ≽ 2 and sexp.text(htree, ks[1]) ≡ "int"
@@ -289,7 +217,9 @@ fn is_plain_int(sexp.Tree htree, list<signed> type_nodes, signed ty_id) → bool
 
 @ public
 fn is_option_type(sexp.Tree htree, list<signed> type_nodes, signed ty_id) → bool {
-    if ty_id ≺ 0 or ty_id ≽ type_nodes.length() then return false
+    if ty_id ≺ 0 or ty_id ≽ type_nodes.length() {
+        return false
+    }
 
     return head_sym(htree, type_nodes[ty_id]) ≡ "option"
 }
@@ -298,7 +228,9 @@ fn is_option_type(sexp.Tree htree, list<signed> type_nodes, signed ty_id) → bo
 fn is_sized_integer(sexp.Tree htree, list<signed> type_nodes, signed ty_id) → bool {
     let signed nid ← resolve_alias(htree, type_nodes, ty_id)
 
-    if nid ≺ 0 or head_sym(htree, nid) ≢ "sized-numeric" then return false
+    if nid ≺ 0 or head_sym(htree, nid) ≢ "sized-numeric" {
+        return false
+    }
 
     let list<signed> ks ← sexp.kids_of(htree, nid)
     return ks.length() ≽ 3 and sexp.text(htree, ks[1]) ≡ "int"
@@ -332,58 +264,28 @@ fn describe_unsupported_type(sexp.Tree htree, signed nid) → string {
 
     switch tag {
         case "primitive" {
-            if ks.length() ≽ 2 and sexp.text(htree, ks[1]) ≡ "ascii" then return "text value"
+            if ks.length() ≽ 2 and sexp.text(htree, ks[1]) ≡ "ascii" {
+                return "text value"
+            }
 
             return "value of this kind"
         }
-        case "array" {
-            return "list"
-        }
-        case "bounded-array" {
-            return "list"
-        }
-        case "ranged-array" {
-            return "list"
-        }
-        case "map" {
-            return "map"
-        }
-        case "ledger" {
-            return "map"
-        }
-        case "set" {
-            return "set"
-        }
-        case "struct" {
-            return "genus value"
-        }
-        case "record" {
-            return "genus value"
-        }
-        case "enum" {
-            return "enum value"
-        }
-        case "union" {
-            return "union or optional value"
-        }
-        case "tuple" {
-            return "tuple"
-        }
-        case "func" {
-            return "function value"
-        }
-        case "tensor" {
-            return "tensor value"
-        }
-        case "vector" {
-            return "tensor value"
-        }
-        case "matrix" {
-            return "tensor value"
-        }
-        case "sparse" {
-            return "tensor value"
-        }
+        case "array" then return "list"
+        case "bounded-array" then return "list"
+        case "ranged-array" then return "list"
+        case "map" then return "map"
+        case "ledger" then return "map"
+        case "set" then return "set"
+        case "struct" then return "genus value"
+        case "record" then return "genus value"
+        case "enum" then return "enum value"
+        case "union" then return "union or optional value"
+        case "tuple" then return "tuple"
+        case "func" then return "function value"
+        case "tensor" then return "tensor value"
+        case "vector" then return "tensor value"
+        case "matrix" then return "tensor value"
+        case "sparse" then return "tensor value"
     }
 
     return "value of this kind"
@@ -394,36 +296,16 @@ fn width_debug_label(sexp.Tree htree, signed w_id) → string {
         let string s ← sexp.text(htree, w_id)
 
         switch s {
-            case "i64" {
-                return "I64"
-            }
-            case "u64" {
-                return "U64"
-            }
-            case "i128" {
-                return "I128"
-            }
-            case "u128" {
-                return "U128"
-            }
-            case "i8" {
-                return "I8"
-            }
-            case "i16" {
-                return "I16"
-            }
-            case "i32" {
-                return "I32"
-            }
-            case "u8" {
-                return "U8"
-            }
-            case "u16" {
-                return "U16"
-            }
-            case "u32" {
-                return "U32"
-            }
+            case "i64" then return "I64"
+            case "u64" then return "U64"
+            case "i128" then return "I128"
+            case "u128" then return "U128"
+            case "i8" then return "I8"
+            case "i16" then return "I16"
+            case "i32" then return "I32"
+            case "u8" then return "U8"
+            case "u16" then return "U16"
+            case "u32" then return "U32"
         }
 
         return s
@@ -465,21 +347,11 @@ fn classify_scalar_opts(sexp.Tree htree, list<signed> type_nodes, signed ty_id, 
         let string p ← sexp.text(htree, ks[1])
 
         switch p {
-            case "int" {
-                return scalar_class(SCALAR_INT)
-            }
-            case "float" {
-                return scalar_class(SCALAR_FLOAT)
-            }
-            case "bool" {
-                return scalar_class(SCALAR_BOOL)
-            }
-            case "string" {
-                return scalar_class(SCALAR_TEXT)
-            }
-            case "void" {
-                return scalar_class(SCALAR_UNIT)
-            }
+            case "int" then return scalar_class(SCALAR_INT)
+            case "float" then return scalar_class(SCALAR_FLOAT)
+            case "bool" then return scalar_class(SCALAR_BOOL)
+            case "string" then return scalar_class(SCALAR_TEXT)
+            case "void" then return scalar_class(SCALAR_UNIT)
         }
     }
 
@@ -490,19 +362,27 @@ fn classify_scalar_opts(sexp.Tree htree, list<signed> type_nodes, signed ty_id, 
         if prim ≡ "float" and sexp.is_symbol(htree, w_id) {
             let string w ← sexp.text(htree, w_id)
 
-            if w ≡ "f32" or w ≡ "f64" then return scalar_class(SCALAR_FLOAT)
+            if w ≡ "f32" or w ≡ "f64" {
+                return scalar_class(SCALAR_FLOAT)
+            }
         }
 
         if prim ≡ "int" {
             if sexp.is_symbol(htree, w_id) {
                 let string w ← sexp.text(htree, w_id)
 
-                if w ≡ "i8" or w ≡ "i16" or w ≡ "i32" or w ≡ "u8" or w ≡ "u16" or w ≡ "u32" then return scalar_class(SCALAR_INT)
+                if w ≡ "i8" or w ≡ "i16" or w ≡ "i32" or w ≡ "u8" or w ≡ "u16" or w ≡ "u32" {
+                    return scalar_class(SCALAR_INT)
+                }
 
                 if allow_wide_std {
-                    if w ≡ "i64" or w ≡ "u64" then return exact_class(64)
+                    if w ≡ "i64" or w ≡ "u64" {
+                        return exact_class(64)
+                    }
 
-                    if w ≡ "i128" or w ≡ "u128" then return exact_class(128)
+                    if w ≡ "i128" or w ≡ "u128" {
+                        return exact_class(128)
+                    }
                 }
 
                 return err_class("unsupported", "integer width § exceeds the 32-bit BASIC float mantissa"(width_debug_label(htree, w_id)))
@@ -516,9 +396,13 @@ fn classify_scalar_opts(sexp.Tree htree, list<signed> type_nodes, signed ty_id, 
             if (wtag ≡ "signed-bits" or wtag ≡ "unsigned-bits") and wks.length() ≽ 2 {
                 let signed bits ← parse_int_atom(htree, wks[1])
 
-                if bits ≻ 0 and bits ≼ 32 then return scalar_class(SCALAR_INT)
+                if bits ≻ 0 and bits ≼ 32 {
+                    return scalar_class(SCALAR_INT)
+                }
 
-                if bits ≻ 32 and bits ≼ 1024 then return exact_class(bits)
+                if bits ≻ 32 and bits ≼ 1024 {
+                    return exact_class(bits)
+                }
 
                 return err_class("unsupported", "integer width § exceeds the 1024-bit exact BASIC carrier"(width_debug_label(htree, w_id)))
             }
@@ -542,12 +426,16 @@ fn classify_scalar_opts(sexp.Tree htree, list<signed> type_nodes, signed ty_id, 
 # Resolve a literal index expression in `(indices ...)` into concrete positive
 # extents. Returns `[-1]` for unspecified/seed, `[-2]` for symbolic/non-literal.
 fn resolve_shape_dims(sexp.Tree htree, list<signed> index_nodes, signed shape_id) → list<signed> {
-    if shape_id ≺ 0 or shape_id ≽ index_nodes.length() then return [-2]
+    if shape_id ≺ 0 or shape_id ≽ index_nodes.length() {
+        return [-2]
+    }
 
     let signed nid ← index_nodes[shape_id]
     let string tag ← head_sym(htree, nid)
 
-    if tag ≡ "unspecified" or sexp.is_symbol(htree, nid) and sexp.text(htree, nid) ≡ "unspecified" then return [-1]
+    if tag ≡ "unspecified" or (sexp.is_symbol(htree, nid) and sexp.text(htree, nid) ≡ "unspecified") {
+        return [-1]
+    }
 
     if tag ≡ "literal" {
         let list<signed> ks ← sexp.kids_of(htree, nid)
@@ -567,7 +455,9 @@ fn resolve_shape_dims(sexp.Tree htree, list<signed> index_nodes, signed shape_id
         for range 1 ‥ ks.length() let i {
             let signed elem_idx ← parse_int_atom(htree, ks[i])
 
-            if elem_idx ≺ 0 or elem_idx ≽ index_nodes.length() then return [-2]
+            if elem_idx ≺ 0 or elem_idx ≽ index_nodes.length() {
+                return [-2]
+            }
 
             let signed enode ← index_nodes[elem_idx]
 
@@ -602,14 +492,20 @@ fn classify_kind(sexp.Tree htree, list<signed> type_nodes, list<signed> index_no
 
         if elem.kind ≡ KIND_ERR then return elem
 
-        if ¬is_numeric_scalar(elem.scalar) or elem.scalar ≡ SCALAR_EXACT_INT then return err_class("not_yet", "tensor of non-numeric elements")
+        if ¬ is_numeric_scalar(elem.scalar) or elem.scalar ≡ SCALAR_EXACT_INT {
+            return err_class("not_yet", "tensor of non-numeric elements")
+        }
 
         let bool sized ← is_sized_integer(htree, type_nodes, elem_id)
         let list<signed> dims ← resolve_shape_dims(htree, index_nodes, shape_id)
 
-        if dims.length() ≡ 1 and dims[0] ≡ -1 then return TypeClass { kind = KIND_SEED, scalar = elem.scalar, sized = sized, exact_bits = 0, rows = 0, cols = 0, err_category = "", err_shape = "" }
+        if dims.length() ≡ 1 and dims[0] ≡ -1 {
+            return TypeClass { kind = KIND_SEED, scalar = elem.scalar, sized = sized, exact_bits = 0, rows = 0, cols = 0, err_category = "", err_shape = "" }
+        }
 
-        if dims.length() ≡ 1 and dims[0] ≡ -2 then return err_class("not_yet", "tensor with a symbolic shape")
+        if dims.length() ≡ 1 and dims[0] ≡ -2 {
+            return err_class("not_yet", "tensor with a symbolic shape")
+        }
 
         if dims.length() ≡ 1 {
             if dims[0] ≼ 0 then return err_class("not_yet", "tensor with no elements")
@@ -618,7 +514,9 @@ fn classify_kind(sexp.Tree htree, list<signed> type_nodes, list<signed> index_no
         }
 
         if dims.length() ≡ 2 {
-            if dims[0] ≼ 0 or dims[1] ≼ 0 then return err_class("not_yet", "tensor with no elements")
+            if dims[0] ≼ 0 or dims[1] ≼ 0 {
+                return err_class("not_yet", "tensor with no elements")
+            }
 
             return TypeClass { kind = KIND_TENSOR, scalar = elem.scalar, sized = sized, exact_bits = 0, rows = dims[0], cols = dims[1], err_category = "", err_shape = "" }
         }
@@ -630,8 +528,45 @@ fn classify_kind(sexp.Tree htree, list<signed> type_nodes, list<signed> index_no
         let signed elem_id ← parse_int_atom(htree, ks[1])
         let TypeClass elem ← classify_scalar(htree, type_nodes, elem_id)
 
-        if elem.kind ≡ KIND_SCALAR and is_numeric_scalar(elem.scalar) then return TypeClass { kind = KIND_LIST, scalar = elem.scalar, sized = false, exact_bits = 0, rows = 0, cols = 0, err_category = "", err_shape = "" }
+        if elem.kind ≡ KIND_SCALAR and is_numeric_scalar(elem.scalar) {
+            return TypeClass { kind = KIND_LIST, scalar = elem.scalar, sized = false, exact_bits = 0, rows = 0, cols = 0, err_category = "", err_shape = "" }
+        }
     }
 
     return classify_scalar(htree, type_nodes, ty_id)
+}
+
+@ public
+class TypeTable {
+    let sexp.Tree htree
+    let list<signed> type_nodes
+    let list<signed> index_nodes
+
+    fn type_count() → signed {
+        return self.type_nodes.length()
+    }
+
+    fn is_plain_int(signed ty_id) → bool {
+        return is_plain_int(self.htree, self.type_nodes, ty_id)
+    }
+
+    fn is_option_type(signed ty_id) → bool {
+        return is_option_type(self.htree, self.type_nodes, ty_id)
+    }
+
+    fn is_bounded_buffer_type(signed ty_id) → bool {
+        return is_bounded_buffer_type(self.htree, self.type_nodes, ty_id)
+    }
+
+    fn classify_scalar(signed ty_id) → TypeClass {
+        return classify_scalar(self.htree, self.type_nodes, ty_id)
+    }
+
+    fn classify_scalar_temp(signed ty_id) → TypeClass {
+        return classify_scalar_temp(self.htree, self.type_nodes, ty_id)
+    }
+
+    fn classify_kind(signed ty_id) → TypeClass {
+        return classify_kind(self.htree, self.type_nodes, self.index_nodes, ty_id)
+    }
 }

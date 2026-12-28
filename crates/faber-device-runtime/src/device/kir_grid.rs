@@ -149,7 +149,7 @@ pub fn kir_grid_units(
                         function: &emission.function,
                         signature: &emission.signature,
                         context: unit_context,
-                        domain: source_resource,
+                        domain: Some(source_resource),
                         rank,
                         nested_workgroup: None,
                         functions,

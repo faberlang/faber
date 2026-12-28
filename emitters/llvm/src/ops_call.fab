@@ -32,119 +32,57 @@ are validated before mutating the cursor or declare registry. Two-value
 import from "norma:emitter/protocol"
 import from "norma:lir/program"
 import from "norma:lir/types"
+import from "./common"
 import from "./ops_int"
-import from "./ops_mem"
 import from "./symbols"
 import from "./target"
 
 @ public
-class CallError {
-    let string category
-    let string issue
-    let string shape
-    let string message
-    let signed exit_code
-}
-
-fn make_error(string category, string issue, string shape, string message, signed exit_code) → CallError {
-    return CallError { category ← category, issue ← issue, shape ← shape, message ← message, exit_code ← exit_code }
-}
-
-@ public
-fn to_refusal(CallError err) → protocol.Refusal {
-    return protocol.target_refusal("llvm", err.category, err.issue, err.shape, err.message)
-}
-
-@ public
-fn llvm_cc(types.CallConv cc) → string {
-    match cc {
-        case FaberFast then return "fastcc"
-        case PlatformC then return "ccc"
-    }
-}
-
-@ public
-fn ret_ty_of(types.Sig sig) → string ⇥ CallError {
+fn ret_ty_of(types.Sig sig) → string ⇥ common.LlvmError {
     let signed count ← sig.rets.length()
     let signed max_rets ← types.cc_max_returns(sig.cc)
-
-    if count ≻ max_rets then throw make_error("validation", "llvm_validation_failed", "call-ret-arity", "calling convention `§` allows at most § return(s), got §"(types.cc_name(sig.cc), max_rets, count), protocol.EXIT_DATA_ERROR)
+    reject count ≻ max_rets throw common.make_error("validation", "llvm_validation_failed", "call-ret-arity", "calling convention `§` allows at most § return(s), got §"(types.cc_name(sig.cc), max_rets, count), protocol.EXIT_DATA_ERROR)
 
     if count ≡ 0 then return "void"
 
-    if count ≡ 1 then return ops_mem.llvm_ty(sig.rets[0])
+    if count ≡ 1 then return common.llvm_ty(sig.rets[0])
 
-    return "{ §, § }"(ops_mem.llvm_ty(sig.rets[0]), ops_mem.llvm_ty(sig.rets[1]))
+    return "{ §, § }"(common.llvm_ty(sig.rets[0]), common.llvm_ty(sig.rets[1]))
 }
 
 @ public
 fn format_param_types(list<types.Ty> params) → string {
-    mut list<string> parts ← empty
-
-    for from params let ty {
-        parts.append(ops_mem.llvm_ty(ty))
-    }
-
-    return parts.join(", ")
+    return params.map(fn (types.Ty ty) capture → string ∴ common.llvm_ty(ty)).join(", ")
 }
 
 @ public
 fn format_named_params(list<types.Ty> params) → string {
     mut list<string> parts ← empty
 
-    for range 0 ‥ params.length() let i {
-        parts.append("§ %arg§"(ops_mem.llvm_ty(params[i]), i))
+    for from params at [i] let ty {
+        parts.append("§ %arg§"(common.llvm_ty(ty), i))
     }
 
     return parts.join(", ")
 }
 
 @ public
-fn format_typed_args(list<types.Ty> params, list<string> arg_reprs) → string ⇥ CallError {
-    if params.length() ≢ arg_reprs.length() then throw make_error("validation", "llvm_validation_failed", "call-arg-arity", "expected § call argument(s), got §"(params.length(), arg_reprs.length()), protocol.EXIT_DATA_ERROR)
+fn format_typed_args(list<types.Ty> params, list<string> arg_reprs) → string ⇥ common.LlvmError {
+    require params.length() ≡ arg_reprs.length() throw common.make_error("validation", "llvm_validation_failed", "call-arg-arity", "expected § call argument(s), got §"(params.length(), arg_reprs.length()), protocol.EXIT_DATA_ERROR)
 
     mut list<string> parts ← empty
 
-    for range 0 ‥ params.length() let i {
-        parts.append("§ §"(ops_mem.llvm_ty(params[i]), arg_reprs[i]))
+    for from params with arg_reprs let ty with repr {
+        parts.append("§ §"(common.llvm_ty(ty), repr))
     }
 
     return parts.join(", ")
 }
 
-fn fresh_call_tmp(mut ops_int.IntCursor cur) → string {
-    let signed n ← cur.tmp
-    cur.tmp ← n + 1
-    return "%__call_bb§_§"(cur.bb_id, n)
-}
+fn validate_fn_section(target.LlvmTarget ∪ none profile, string section) → string ⇥ common.LlvmError {
+    if profile ≢ null then return target.validate_section_name(profile, section)
 
-fn is_printable_section_ascii(string s) → bool {
-    if s.is_empty() then return false
-
-    let list<b8> bytes ↤ s
-
-    for from bytes let raw {
-        let signed b ↤ raw ↦ u8
-
-        if b ≺ 33 or b ≻ 126 {
-            return false
-        }
-    }
-
-    return true
-}
-
-fn validate_fn_section(target.LlvmTarget ∪ none profile, string section) → string ⇥ CallError {
-    if profile ≢ null {
-        do {
-            return target.validate_section_name(profile, section)
-        }
-        catch err {
-            throw make_error(err.category, err.issue, err.shape, err.message, err.exit_code)
-        }
-    }
-
-    if ¬ is_printable_section_ascii(section) then throw make_error("capability", "llvm_unsupported_section", section, "section name `§` must contain only printable non-whitespace ASCII"(section), protocol.EXIT_UNSUPPORTED)
+    require common.is_printable_section_ascii(section) throw common.make_error("capability", "llvm_unsupported_section", section, "section name `§` must contain only printable non-whitespace ASCII"(section), protocol.EXIT_UNSUPPORTED)
 
     return section
 }
@@ -154,11 +92,7 @@ fn has_token(string text, string token) → bool {
         return false
     }
 
-    for from text.split(" ") let part {
-        if part ≡ token then return true
-    }
-
-    return false
+    return text.split(" ").contains(token)
 }
 
 fn fn_linkage_prefix(target.LlvmTarget ∪ none profile, bool is_cross_cgu, bool is_exported) → string {
@@ -180,31 +114,31 @@ fn fn_linkage_prefix(target.LlvmTarget ∪ none profile, bool is_cross_cgu, bool
 }
 
 @ public
-fn fn_declare_line(string sym, types.Sig sig) → string ⇥ CallError {
+fn fn_declare_line(string sym, types.Sig sig) → string ⇥ common.LlvmError {
     let string ret_ty ← ret_ty_of(sig)
-    let string cc ← llvm_cc(sig.cc)
+    let string cc ← common.llvm_cc(sig.cc)
     let string params ← format_param_types(sig.params)
     return "declare § § §(§)"(cc, ret_ty, sym, params)
 }
 
 @ public
-fn import_declare_line(program.Import imp) → string ⇥ CallError {
+fn import_declare_line(program.Import imp) → string ⇥ common.LlvmError {
     let string ret_ty ← ret_ty_of(imp.sig)
-    let string cc ← llvm_cc(imp.sig.cc)
+    let string cc ← common.llvm_cc(imp.sig.cc)
     let string sym ← symbols.import_symbol(imp.name)
     let string params ← format_param_types(imp.sig.params)
     let string attrs ← when symbols.is_noreturn_trap_symbol(imp.name) then " noreturn cold" else ""
-    return "declare § § §(§)§"(cc, ret_ty, sym, params, attrs)
+    return "declare §{cc} §{ret} §{sym}(§{params})§{attrs}"(cc: cc, ret: ret_ty, sym: sym, params: params, attrs: attrs)
 }
 
 @ public
-fn note_import_declare(mut symbols.DeclareRegistry decls, program.Import imp) → void ⇥ CallError {
+fn note_import_declare(mut symbols.DeclareRegistry decls, program.Import imp) → void ⇥ common.LlvmError {
     let string line ← import_declare_line(imp)
     symbols.note_declare(mut decls, symbols.import_symbol(imp.name), line)
 }
 
 @ public
-fn emit_import_declares(list<program.Import> imports) → list<string> ⇥ CallError {
+fn emit_import_declares(list<program.Import> imports) → list<string> ⇥ common.LlvmError {
     mut symbols.DeclareRegistry decls ← symbols.DeclareRegistry {}
 
     for from imports let imp {
@@ -215,28 +149,28 @@ fn emit_import_declares(list<program.Import> imports) → list<string> ⇥ CallE
 }
 
 @ public
-fn emit_fn_header_with_symbol(program.Function func, string sym, target.LlvmTarget ∪ none profile, bool is_cross_cgu, bool is_exported) → string ⇥ CallError {
+fn emit_fn_header_with_symbol(program.Function func, string sym, target.LlvmTarget ∪ none profile, bool is_cross_cgu, bool is_exported) → string ⇥ common.LlvmError {
     let string ret_ty ← ret_ty_of(func.sig)
     mut string section_clause ← ""
 
     if func.section ≢ null {
         let string validated ← validate_fn_section(profile, func.section)
-        section_clause ← « section "§"»(symbols.llvm_escape_string(validated))
+        section_clause ← « section "§"»(common.llvm_escape_string(validated))
     }
 
     let string prefix ← fn_linkage_prefix(profile, is_cross_cgu, is_exported)
-    let string cc ← llvm_cc(func.sig.cc)
+    let string cc ← common.llvm_cc(func.sig.cc)
     let string params ← format_named_params(func.sig.params)
-    return "define §§ § §(§)§ {"(prefix, cc, ret_ty, sym, params, section_clause)
+    return "define §{prefix}§{cc} §{ret} §{sym}(§{params})§{section} {"(prefix: prefix, cc: cc, ret: ret_ty, sym: sym, params: params, section: section_clause)
 }
 
 @ public
-fn emit_fn_header(program.Function func, target.LlvmTarget ∪ none profile, bool is_cross_cgu, bool is_exported) → string ⇥ CallError {
+fn emit_fn_header(program.Function func, target.LlvmTarget ∪ none profile, bool is_cross_cgu, bool is_exported) → string ⇥ common.LlvmError {
     return emit_fn_header_with_symbol(func, symbols.fn_symbol(func.id), profile, is_cross_cgu, is_exported)
 }
 
 @ public
-fn emit_fn_header_single_cgu(program.Function func, target.LlvmTarget ∪ none profile) → string ⇥ CallError {
+fn emit_fn_header_single_cgu(program.Function func, target.LlvmTarget ∪ none profile) → string ⇥ common.LlvmError {
     return emit_fn_header(func, profile, false, false)
 }
 
@@ -251,13 +185,12 @@ fn emit_stack_slots(list<program.StackSlot> slots) → list<string> {
     return lines
 }
 
-fn emit_call_core(mut ops_int.IntCursor cur, types.Sig sig, string callee_repr, list<string> arg_reprs, list<string> result_names) → void ⇥ CallError {
+fn emit_call_core(mut ops_int.IntCursor cur, types.Sig sig, string callee_repr, list<string> arg_reprs, list<string> result_names) → void ⇥ common.LlvmError {
     let string ret_ty ← ret_ty_of(sig)
     let string typed_args ← format_typed_args(sig.params, arg_reprs)
+    require result_names.length() ≡ sig.rets.length() throw common.make_error("validation", "llvm_validation_failed", "call-result-arity", "expected § call result(s), got §"(sig.rets.length(), result_names.length()), protocol.EXIT_DATA_ERROR)
 
-    if result_names.length() ≢ sig.rets.length() then throw make_error("validation", "llvm_validation_failed", "call-result-arity", "expected § call result(s), got §"(sig.rets.length(), result_names.length()), protocol.EXIT_DATA_ERROR)
-
-    let string cc ← llvm_cc(sig.cc)
+    let string cc ← common.llvm_cc(sig.cc)
 
     if result_names.length() ≡ 0 {
         cur.lines.append("  call § void §(§)"(cc, callee_repr, typed_args))
@@ -265,33 +198,33 @@ fn emit_call_core(mut ops_int.IntCursor cur, types.Sig sig, string callee_repr, 
     }
 
     if result_names.length() ≡ 1 {
-        cur.lines.append("  § = call § § §(§)"(result_names[0], cc, ret_ty, callee_repr, typed_args))
+        cur.lines.append("  §{dest} = call §{cc} §{ret} §{callee}(§{args})"(dest: result_names[0], cc: cc, ret: ret_ty, callee: callee_repr, args: typed_args))
         return
     }
 
-    let string pair ← fresh_call_tmp(mut cur)
-    cur.lines.append("  § = call § § §(§)"(pair, cc, ret_ty, callee_repr, typed_args))
+    let string pair ← ops_int.fresh(mut cur, "call")
+    cur.lines.append("  §{pair} = call §{cc} §{ret} §{callee}(§{args})"(pair: pair, cc: cc, ret: ret_ty, callee: callee_repr, args: typed_args))
     cur.lines.append("  § = extractvalue § §, 0"(result_names[0], ret_ty, pair))
     cur.lines.append("  § = extractvalue § §, 1"(result_names[1], ret_ty, pair))
 }
 
 @ public
-fn emit_call_direct_with_symbol(mut ops_int.IntCursor cur, string callee_sym, types.Sig sig, list<string> arg_reprs, list<string> result_names) → void ⇥ CallError {
+fn emit_call_direct_with_symbol(mut ops_int.IntCursor cur, string callee_sym, types.Sig sig, list<string> arg_reprs, list<string> result_names) → void ⇥ common.LlvmError {
     emit_call_core(mut cur, sig, callee_sym, arg_reprs, result_names)
 }
 
 @ public
-fn emit_call_direct_sig(mut ops_int.IntCursor cur, signed func_id, types.Sig sig, list<string> arg_reprs, list<string> result_names) → void ⇥ CallError {
+fn emit_call_direct_sig(mut ops_int.IntCursor cur, signed func_id, types.Sig sig, list<string> arg_reprs, list<string> result_names) → void ⇥ common.LlvmError {
     emit_call_direct_with_symbol(mut cur, symbols.fn_symbol(func_id), sig, arg_reprs, result_names)
 }
 
 @ public
-fn emit_call_direct(mut ops_int.IntCursor cur, program.Function callee, list<string> arg_reprs, list<string> result_names) → void ⇥ CallError {
+fn emit_call_direct(mut ops_int.IntCursor cur, program.Function callee, list<string> arg_reprs, list<string> result_names) → void ⇥ common.LlvmError {
     emit_call_direct_sig(mut cur, callee.id, callee.sig, arg_reprs, result_names)
 }
 
 @ public
-fn emit_call_import(mut ops_int.IntCursor cur, mut symbols.DeclareRegistry decls, program.Import imp, list<string> arg_reprs, list<string> result_names) → void ⇥ CallError {
+fn emit_call_import(mut ops_int.IntCursor cur, mut symbols.DeclareRegistry decls, program.Import imp, list<string> arg_reprs, list<string> result_names) → void ⇥ common.LlvmError {
     let string decl_line ← import_declare_line(imp)
     let string sym ← symbols.import_symbol(imp.name)
     emit_call_core(mut cur, imp.sig, sym, arg_reprs, result_names)
@@ -299,7 +232,7 @@ fn emit_call_import(mut ops_int.IntCursor cur, mut symbols.DeclareRegistry decls
 }
 
 @ public
-fn emit_call_indirect(mut ops_int.IntCursor cur, string callee_ptr, types.Sig sig, list<string> arg_reprs, list<string> result_names) → void ⇥ CallError {
+fn emit_call_indirect(mut ops_int.IntCursor cur, string callee_ptr, types.Sig sig, list<string> arg_reprs, list<string> result_names) → void ⇥ common.LlvmError {
     emit_call_core(mut cur, sig, callee_ptr, arg_reprs, result_names)
 }
 

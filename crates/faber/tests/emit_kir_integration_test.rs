@@ -14,7 +14,7 @@ fn kir_cli_documents_round_trip_profile_on_stdout_and_file() {
         let output_path = temp.path().join(format!("{profile}.kir"));
         let mut documents = Vec::new();
         for file in [false, true] {
-            let mut command = Command::new(env!("CARGO_BIN_EXE_faber"));
+            let mut command = Command::new(env!("CARGO_BIN_EXE_faber-bare"));
             command.args(["emit", "--target", "kir", "--kir-target", profile]);
             if file {
                 command.arg("-o").arg(&output_path);
@@ -70,7 +70,7 @@ fn kir_cli_without_kernels_refuses_empty_ir_document() {
     let entry = temp.path().join("main.fab");
     std::fs::write(&entry, "+++ toml\nlocale = \"en\"\n\n+++ faber\nmain {}\n")
         .expect("write source");
-    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+    let output = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .args(["emit", "--target", "kir", "--kir-target", "cranelift"])
         .arg(entry)
         .output()
@@ -169,7 +169,7 @@ fn kir_cli_resolves_manifest_library_home_and_flag_overrides_it() {
 }
 
 fn faber() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_faber"))
+    Command::new(env!("CARGO_BIN_EXE_faber-bare"))
 }
 
 fn write(path: &std::path::Path, contents: &str) {

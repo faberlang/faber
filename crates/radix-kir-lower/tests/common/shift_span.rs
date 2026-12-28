@@ -35,17 +35,17 @@ pub fn case_source(case: &str) -> String {
         .collect()
 }
 
-/// Parse and analyze the case's `+++ faber` section with its locale pack.
-pub fn analyzed(
-    case: &str,
+/// Parse and analyze a raw `en` Faber source snippet with its locale pack.
+pub fn analyzed_source(
+    label: &str,
+    source: &str,
     locale: &str,
 ) -> (radix_semantic::SemanticResult, radix_lexer::Interner) {
-    let source = case_source(case);
     let pack = LocalePack::from_toml_path(workspace_locale_pack_path(locale)).expect("locale pack");
-    let mut parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(&source, &pack));
+    let mut parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(source, &pack));
     assert!(
         parsed.errors.is_empty(),
-        "{case}: source parse failed: {:?}",
+        "{label}: source parse failed: {:?}",
         parsed.errors
     );
     let mut config = PassConfig::for_target(CodegenTarget::MirClif);
@@ -53,6 +53,77 @@ pub fn analyzed(
     let program = parsed.program.as_ref().expect("parsed source");
     let analysis = radix_semantic::analyze(program, &config, &mut parsed.interner);
     (analysis, parsed.interner)
+}
+
+/// Parse and analyze the case's `+++ faber` section with its locale pack.
+pub fn analyzed(
+    case: &str,
+    locale: &str,
+) -> (radix_semantic::SemanticResult, radix_lexer::Interner) {
+    let source = case_source(case);
+    analyzed_source(case, &source, locale)
+}
+
+/// Build a device program from raw inline source and lend its coherent MIR and kernel bodies.
+pub fn with_source_device_program<R>(
+    label: &str,
+    source: &str,
+    run: impl FnOnce(
+        &LoweredMirUnit<'_>,
+        &radix_kir_lower::device_program::DeviceProgram,
+        &[radix_kir_lower::KernelEmission],
+    ) -> R,
+) -> R {
+    let (analysis, interner) = analyzed_source(label, source, "en");
+    assert!(
+        analysis.success(),
+        "{label}: semantic analysis failed: {:?}",
+        analysis.diagnostics
+    );
+    let hir = analysis.hir.as_ref().expect("analyzed HIR");
+    let libraries = LibraryRegistry::default();
+    let function_facts = FunctionFactTable::default();
+    let resolved_uses = ResolvedUseIndex::default();
+    let qualified_identities = QualifiedIdentityTable::default();
+    let provenance = FunctionProvenanceTable::default();
+    let display_tokens = DisplayTokens::latin();
+    let view = AnalyzedModuleApplicationView {
+        stamp: AnalysisStamp::from_persisted(1),
+        hir,
+        types: &analysis.types,
+        shape_obligations: &analysis.shape_obligations,
+        kernel_requirements: &analysis.kernel_requirements,
+        kernel_eligibility: &analysis.kernel_eligibility,
+        tensor_edge_policies: &analysis.tensor_edge_policies,
+        resolver: &analysis.resolver,
+        annotation_contracts: &analysis.annotation_contracts,
+        libraries: &libraries,
+        function_facts: &function_facts,
+        resolved_uses: &resolved_uses,
+        qualified_identities: &qualified_identities,
+        package_import_identities: None,
+        provenance: &provenance,
+        radix_lanes: &analysis.radix_lanes,
+        gpu_builtins: &analysis.gpu_builtins,
+        cli_program: None,
+        display_tokens: &display_tokens,
+        interner: &interner,
+    };
+    let lowered = lower_analyzed_unit(view, MirLoweringOptions::default())
+        .unwrap_or_else(|errors| panic!("{label}: MIR lowering failed: {errors:?}"));
+    let (device_program, _, emissions) =
+        radix_kir_lower::device_program::build_device_program_with_emissions(
+            &lowered.validated,
+            &lowered.interner,
+            &lowered.companions,
+            None,
+            DeviceProgramLifetime::SingleRun,
+            &lowered.device_function_metadata,
+            &DeviceProgramBuildOptions::default(),
+            None,
+        )
+        .unwrap_or_else(|error| panic!("{label}: device program failed: {error:?}"));
+    run(&lowered, &device_program, &emissions)
 }
 
 /// Build a device program and lend its coherent MIR and kernel bodies to a test.

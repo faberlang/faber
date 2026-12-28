@@ -598,8 +598,8 @@ fn rewrite_nested_stmt(
         | HirStatementKind::ReturnThread(None)
         | HirStatementKind::ReduceStop
         | HirStatementKind::UnsupportedReduceStop
-        | HirStatementKind::Break
-        | HirStatementKind::Continue
+        | HirStatementKind::Break(_)
+        | HirStatementKind::Continue(_)
         | HirStatementKind::Pass
         | HirStatementKind::IncDec(_) => {}
     }
@@ -1921,8 +1921,8 @@ impl BodyDecline<'_> {
             | HirStatementKind::ReduceNext(_)
             | HirStatementKind::ReduceStop
             | HirStatementKind::UnsupportedReduceStop
-            | HirStatementKind::Break
-            | HirStatementKind::Continue
+            | HirStatementKind::Break(_)
+            | HirStatementKind::Continue(_)
             | HirStatementKind::Guard(_) => self.reject(REASON_UNSUPPORTED_CONTROL),
             HirStatementKind::Pass | HirStatementKind::IncDec(_) => self.reject(REASON_IMPURE),
             HirStatementKind::Expr(expr) => self.scan_expr(expr, true),

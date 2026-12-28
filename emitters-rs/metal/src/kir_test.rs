@@ -604,13 +604,14 @@ fn float_constants_round_trip() {
 
 // ---- math ---------------------------------------------------------------------
 
-fn math_program(tier: KernelTier) -> Program {
+fn math_program(tier: KernelTier, determinism: Determinism) -> Program {
     let mut k = KernelBuilder::new("k");
     let out = k.buffer("out", ScalarType::F32, Access::Write);
     let x = lit_f32(0.5);
     for (slot, func) in [
         MathFn::Exp,
         MathFn::Exp2,
+        MathFn::Log,
         MathFn::Log2,
         MathFn::Floor,
         MathFn::Abs,
@@ -626,49 +627,84 @@ fn math_program(tier: KernelTier) -> Program {
             math1(func, x.clone()),
         );
     }
-    k.store(out.at(lit_u32(8)), math1(MathFn::Erf, x.clone()));
+    k.store(out.at(lit_u32(9)), math1(MathFn::Erf, x.clone()));
     k.store(
-        out.at(lit_u32(9)),
+        out.at(lit_u32(10)),
         expr::math2(MathFn::Pow, x.clone(), lit_f32(3.0)),
     );
-    program_at(tier, k.finish())
+    let mut p = ProgramBuilder::new("t", &metal(), tier);
+    p.determinism(determinism);
+    p.stage(k.finish(), Launch::linear(Size::lit(32), Size::lit(1)));
+    p.build()
 }
 
 #[test]
-fn math_uses_expansions_at_default_tier_and_fast_under_relaxed() {
-    let default = print(&math_program(KernelTier::Default)).expect("prints");
+fn math_uses_precise_at_default_bounded_expansions_for_deterministic_and_fast_under_relaxed() {
+    let default = print(&math_program(KernelTier::Default, Determinism::Bounded)).expect("prints");
     let msl = text(&default);
     for want in [
-        "static inline float kir_math_exp(float a0)",
         "static inline float kir_math_erf(float a0)",
-        "#pragma clang fp contract(off)",
-        "kir_math_exp(0.5f)",
-        "kir_math_exp2(0.5f)",
-        "kir_math_log2(0.5f)",
-        "kir_math_rsqrt(0.5f)",
-        "kir_math_tanh(0.5f)",
+        "precise::exp(0.5f)",
+        "precise::exp2(0.5f)",
+        "precise::log(0.5f)",
+        "precise::log2(0.5f)",
+        "(1.0f / precise::sqrt(0.5f))",
+        "precise::tanh(0.5f)",
         "kir_math_erf(0.5f)",
-        // `sqrt` is exact, so Metal keeps `precise::` for it at Default;
-        // `pow`'s f32 expansion in radix-kir-math needs no `f64` and prints
-        // as an expansion.
         "precise::sqrt(0.5f)",
-        "kir_math_pow(0.5f, 3.0f)",
+        "precise::pow(0.5f, 3.0f)",
     ] {
         assert!(msl.contains(want), "missing {want} in:\n{msl}");
     }
     assert!(!msl.contains("fast::"), "{msl}");
+    assert!(!msl.contains("kir_math_exp("), "{msl}");
+    assert!(!msl.contains("kir_math_exp2("), "{msl}");
+    assert!(!msl.contains("kir_math_log("), "{msl}");
+    assert!(!msl.contains("kir_math_log2("), "{msl}");
+    assert!(!msl.contains("kir_math_tanh("), "{msl}");
+    assert!(!msl.contains("kir_math_pow("), "{msl}");
     // Exact functions need no precision namespace.
     assert!(
         msl.contains("= floor(0.5f);") && msl.contains("= fabs(0.5f);"),
         "{msl}"
     );
+
+    for tier in [KernelTier::Default, KernelTier::Relaxed, KernelTier::Unsafe] {
+        let det = print(&math_program(tier, Determinism::Deterministic)).expect("prints");
+        let msl = text(&det);
+        for want in [
+            "static inline float kir_math_exp(float a0)",
+            "static inline float kir_math_erf(float a0)",
+            "#pragma clang fp contract(off)",
+            "kir_math_exp(0.5f)",
+            "kir_math_exp2(0.5f)",
+            "kir_math_log(0.5f)",
+            "kir_math_log2(0.5f)",
+            "kir_math_rsqrt(0.5f)",
+            "kir_math_tanh(0.5f)",
+            "kir_math_erf(0.5f)",
+            "precise::sqrt(0.5f)",
+            "kir_math_pow(0.5f, 3.0f)",
+        ] {
+            assert!(
+                msl.contains(want),
+                "missing {want} at {tier:?} det in:\n{msl}"
+            );
+        }
+        assert!(!msl.contains("fast::"), "{msl}");
+    }
+
     for tier in [KernelTier::Relaxed, KernelTier::Unsafe] {
-        let printed = print(&math_program(tier)).expect("prints");
+        let printed = print(&math_program(tier, Determinism::Bounded)).expect("prints");
         let msl = text(&printed);
         assert!(
             msl.contains("fast::exp(0.5f)")
                 && msl.contains("fast::exp2(0.5f)")
+                && msl.contains("fast::log(0.5f)")
                 && msl.contains("fast::log2(0.5f)")
+                && msl.contains("fast::rsqrt(0.5f)")
+                && msl.contains("fast::tanh(0.5f)")
+                && msl.contains("fast::sqrt(0.5f)")
                 && msl.contains("fast::pow(0.5f, 3.0f)")
                 && msl.contains("kir_math_erf(0.5f)"),
             "{msl}"
@@ -679,13 +715,18 @@ fn math_uses_expansions_at_default_tier_and_fast_under_relaxed() {
 }
 
 /// The elementary math pointwise route: a guarded lane kernel (`exp2`/`log2`
-/// over a buffer) prints the expansion at the default tier and the `fast::`
-/// form under `relaxed`/`unsafe`, the shape the device accuracy harness runs.
+/// over a buffer) prints `precise::*` at Default Bounded, `kir_math_*` under
+/// `--deterministic`, and `fast::*` under `relaxed`/`unsafe` Bounded.
 #[test]
 fn elementary_pointwise_exp2_and_log2_follow_the_tier_routes() {
     for func in [MathFn::Exp2, MathFn::Log2] {
         let name = func.name();
-        for tier in [KernelTier::Default, KernelTier::Relaxed, KernelTier::Unsafe] {
+        for (tier, det) in [
+            (KernelTier::Default, Determinism::Bounded),
+            (KernelTier::Default, Determinism::Deterministic),
+            (KernelTier::Relaxed, Determinism::Bounded),
+            (KernelTier::Unsafe, Determinism::Bounded),
+        ] {
             let mut k = KernelBuilder::new("k");
             let x = k.buffer("x", ScalarType::F32, Access::Read);
             let y = k.buffer("y", ScalarType::F32, Access::Write);
@@ -693,19 +734,32 @@ fn elementary_pointwise_exp2_and_log2_follow_the_tier_routes() {
             k.if_then(lt(i.clone(), lit_u32(1024)), |k| {
                 k.store(y.at(i.clone()), math1(func, x.load(i)));
             });
-            let printed = print(&program_at(tier, k.finish())).expect("prints");
+            let mut p = ProgramBuilder::new("t", &metal(), tier);
+            p.determinism(det);
+            p.stage(k.finish(), Launch::linear(Size::lit(32), Size::lit(1)));
+            let printed = print(&p.build()).expect("prints");
             let msl = text(&printed);
-            match tier {
-                KernelTier::Default => {
+            match (tier, det) {
+                (KernelTier::Default, Determinism::Bounded) => {
                     assert!(
-                        msl.contains(&format!("kir_math_{name}(")) && !msl.contains("fast::"),
-                        "{name} at the default tier must print the expansion:\n{msl}"
+                        msl.contains(&format!("precise::{name}("))
+                            && !msl.contains("fast::")
+                            && !msl.contains("kir_math_"),
+                        "{name} at Default Bounded must print precise::*:\n{msl}"
                     );
                 }
-                _ => {
+                (_, Determinism::Deterministic) => {
                     assert!(
-                        msl.contains(&format!("fast::{name}(")) && !msl.contains("kir_math_"),
-                        "{name} at {tier:?} must print the fast form:\n{msl}"
+                        msl.contains(&format!("kir_math_{name}(")) && !msl.contains("fast::"),
+                        "{name} under Deterministic must print the expansion:\n{msl}"
+                    );
+                }
+                (KernelTier::Relaxed | KernelTier::Unsafe, Determinism::Bounded) => {
+                    assert!(
+                        msl.contains(&format!("fast::{name}("))
+                            && !msl.contains("kir_math_")
+                            && !msl.contains("precise::"),
+                        "{name} at {tier:?} Bounded must print the fast form:\n{msl}"
                     );
                 }
             }
@@ -811,13 +865,19 @@ fn integer_division_and_remainder_print_for_each_integer_type() {
     );
 }
 
-/// `atan2` prints in the tier's namespace: the radix-kir-math expansion at
-/// Default (its f32 form needs no `f64`), `fast::` under relaxed.
+/// `atan2` prints in the tier's namespace: `precise::` at Default Bounded,
+/// the radix-kir-math expansion under `--deterministic`, and `fast::` under
+/// `relaxed`/`unsafe` Bounded.
 #[test]
 fn atan2_prints_in_the_tier_namespace() {
-    for (tier, namespace) in [
-        (KernelTier::Default, "kir_math_atan2("),
-        (KernelTier::Relaxed, "fast::atan2("),
+    for (tier, det, namespace) in [
+        (KernelTier::Default, Determinism::Bounded, "precise::atan2("),
+        (
+            KernelTier::Default,
+            Determinism::Deterministic,
+            "kir_math_atan2(",
+        ),
+        (KernelTier::Relaxed, Determinism::Bounded, "fast::atan2("),
     ] {
         let mut k = KernelBuilder::new("k");
         let out = k.buffer("out", ScalarType::F32, Access::Write);
@@ -825,34 +885,65 @@ fn atan2_prints_in_the_tier_namespace() {
             out.at(lit_u32(0)),
             expr::math2(MathFn::Atan2, lit_f32(1.0), lit_f32(-2.0)),
         );
-        let printed = print(&program_at(tier, k.finish())).expect("prints");
+        let mut p = ProgramBuilder::new("t", &metal(), tier);
+        p.determinism(det);
+        p.stage(k.finish(), Launch::linear(Size::lit(32), Size::lit(1)));
+        let printed = print(&p.build()).expect("prints");
         assert!(text(&printed).contains(namespace), "{}", text(&printed));
     }
 }
 
-/// `hypot` has no MSL spelling yet: the refusal is a not-yet gap under the
-/// printer's not-yet issue, and its argument names the function.
+/// `hypot` emits `kir_math_hypot(y, x)` at every tier and determinism mode,
+/// guarding `KIR_HELPER_MATH_HYPOT` with IEEE `Inf`/`NaN` precedence, overflow-
+/// safe `lo / hi` ratio, and subnormal pre-scaling.
 #[test]
-fn math_hypot_is_refused_as_a_not_yet_gap_by_name() {
-    let mut k = KernelBuilder::new("k");
-    let out = k.buffer("out", ScalarType::F32, Access::Write);
-    k.store(
-        out.at(lit_u32(0)),
-        expr::math2(MathFn::Hypot, lit_f32(3.0), lit_f32(4.0)),
-    );
-    match print(&program_of(k.finish())) {
-        Err(PrintError::NotImplemented {
-            feature,
-            printer,
-            issue,
-            class,
-        }) => {
-            assert_eq!(printer, "metal");
-            assert_eq!(issue, "metal_not_yet");
-            assert_eq!(class, RefusalClass::NotYet);
-            assert!(feature.contains("hypot"), "{feature}");
-        }
-        other => panic!("expected a not-yet refusal, got {other:?}"),
+fn math_hypot_prints_helper_across_tiers_and_determinism() {
+    for (tier, det) in [
+        (KernelTier::Default, Determinism::Bounded),
+        (KernelTier::Default, Determinism::Deterministic),
+        (KernelTier::Relaxed, Determinism::Bounded),
+        (KernelTier::Unsafe, Determinism::Bounded),
+    ] {
+        let mut k = KernelBuilder::new("k");
+        let out = k.buffer("out", ScalarType::F32, Access::Write);
+        k.store(
+            out.at(lit_u32(0)),
+            expr::math2(MathFn::Hypot, lit_f32(3.0), lit_f32(4.0)),
+        );
+        k.store(
+            out.at(lit_u32(1)),
+            expr::math2(MathFn::Hypot, lit_f32(1.0e30), lit_f32(1.0e-30)),
+        );
+        let mut p = ProgramBuilder::new("t", &metal(), tier);
+        p.determinism(det);
+        p.stage(k.finish(), Launch::linear(Size::lit(32), Size::lit(1)));
+        let printed = print(&p.build()).expect("hypot prints across tiers");
+        let msl = text(&printed);
+        assert!(msl.contains("kir_math_hypot(3.0f, 4.0f)"), "{msl}");
+        assert_eq!(
+            msl.matches("#ifndef KIR_HELPER_MATH_HYPOT").count(),
+            1,
+            "{msl}"
+        );
+        assert!(
+            msl.contains("static inline float kir_math_hypot(float y, float x)"),
+            "{msl}"
+        );
+        assert!(msl.contains("#pragma clang fp contract(off)"), "{msl}");
+        // IEEE-754: infinity must take precedence over NaN so hypot(±inf, NaN) == +inf.
+        let inf_idx = msl
+            .find("uy == 0x7f800000u || ux == 0x7f800000u")
+            .expect("inf check");
+        let nan_idx = msl
+            .find("uy > 0x7f800000u || ux > 0x7f800000u")
+            .expect("nan check");
+        assert!(inf_idx < nan_idx, "inf must be checked before nan:\n{msl}");
+        // Subnormal pre-scaling + overflow-safe ratio with precise sqrt(fma(r, r, 1)).
+        assert!(msl.contains("if (uh < 0x08000000u)"), "{msl}");
+        assert!(
+            msl.contains("precise::sqrt(metal::fma(r, r, 1.0f))"),
+            "{msl}"
+        );
     }
 }
 
@@ -3038,5 +3129,99 @@ fn narrow_integer_scalar_constants_reject_out_of_range() {
             ),
             "unexpected error for {ty} {bad}: {err:?}"
         );
+    }
+}
+
+#[test]
+fn metal_65536_grid_float_sum_emits_parallel_simd_fold_without_serial_lane_zero_loop() {
+    use radix_kir::{NamedExtents, VarId};
+    use radix_kir_lower::grid_reduce::{
+        ArgCoords, GRID_FOLD_PARTIALS, GridCombine, GridReduceSpec, OutIndex, TERM_VAR_BASE,
+        TermStage, build,
+    };
+
+    let target = metal();
+    let extents = NamedExtents::new().with("x", 0, 65_536);
+    let elem = VarId(TERM_VAR_BASE + 1);
+    let mut spec = GridReduceSpec {
+        ordered: false,
+        name: "observer_sum_sq".to_owned(),
+        op: FoldOp::Sum,
+        elem: ScalarType::F32,
+        value: radix_kir_lower::lane::ReduceValue::Number,
+        term: Some(TermStage {
+            value: mul(radix_kir::Expr::Var(elem), radix_kir::Expr::Var(elem)),
+            coords: vec![VarId(TERM_VAR_BASE)],
+            element: elem,
+            element_scalar: ScalarType::F32,
+            element_lanes: 1,
+            block: Vec::new(),
+            value_scalar: ScalarType::F32,
+            captures: Vec::new(),
+        }),
+        group: None,
+        group_empty: None,
+        group_captures: Vec::new(),
+        input: "x".to_owned(),
+        output: "out".to_owned(),
+        output_elem: ScalarType::F32,
+        output_policy: StorePolicy::Plain,
+        out_index: OutIndex::Const(0),
+        arg_coords: ArgCoords::Flat,
+        count: Size::extent("x", 0),
+        determinism: Determinism::Bounded,
+        combine: GridCombine::LastWorkgroup,
+    };
+
+    for (determinism, combine, expected_stages) in [
+        (Determinism::Bounded, GridCombine::LastWorkgroup, 1),
+        (Determinism::Deterministic, GridCombine::TwoStage, 2),
+    ] {
+        spec.determinism = determinism;
+        spec.combine = combine;
+        let program = build(&spec, &target, KernelTier::Default).expect("builds");
+        assert_eq!(program.stages.len(), expected_stages, "{combine:?}");
+        assert_eq!(
+            program.stages[0].launch.workgroup,
+            [
+                Size::lit(u64::from(GRID_FOLD_PARTIALS)),
+                Size::lit(1),
+                Size::lit(1)
+            ]
+        );
+        assert_eq!(
+            program.stages[0].launch.grid[0].eval(&extents).unwrap(),
+            256,
+            "65,536 elements must dispatch 256 workgroups of 256 lanes"
+        );
+
+        let printed = print(&program).expect("prints MSL");
+        let msl = text(&printed);
+        assert!(
+            msl.contains("threadgroup float kir_fold_v[256];"),
+            "missing 256-lane threadgroup fold buffer:\n{msl}"
+        );
+        assert!(
+            msl.contains("simd_shuffle_down("),
+            "missing SIMD shuffle reduction:\n{msl}"
+        );
+        assert!(
+            msl.contains("+= 256u)"),
+            "missing 256-stride parallel element loop:\n{msl}"
+        );
+        assert!(
+            !msl.contains("float f0_v0 = 0.0f;\n        for (uint"),
+            "unexpected serial lane-0 scan loop in emitted MSL:\n{msl}"
+        );
+        assert!(
+            !msl.contains("kir_fault"),
+            "unexpected kir_fault spill in emitted MSL:\n{msl}"
+        );
+        if combine == GridCombine::LastWorkgroup {
+            assert!(
+                msl.contains("atomic_fetch_add_explicit("),
+                "missing LastWorkgroup ticket atomic:\n{msl}"
+            );
+        }
     }
 }

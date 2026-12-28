@@ -267,6 +267,10 @@ interleaved = "interleaved"
 half = "half"
 full = "full"
 causal = "causal"
+# Computational spaces and typed points (contextual).
+spatium = "space"
+punctum = "point"
+sine = "without"
 
 [types]
 signatus = "signed"
@@ -431,6 +435,9 @@ insere = "insert"
 conglutina = "join"
 inverte = "reverse"
 longitudo = "length"
+capacitas = "capacity"
+ordinalis = "ordinal"
+indices = "indices"
 mappata = "map"
 omissa = "drop"
 omnia = "all"
@@ -2414,7 +2421,7 @@ help = "each import field may appear once; remove the repeated field"
 
 [diagnostics.E0442]
 message = "could not infer import name from {path}"
-help = "provide a non-empty source path; if its name cannot be inferred, add an explicit binding after the path"
+help = "provide a non-empty source path; if its name cannot be inferred, add an explicit binding, e.g. `import from \"./review-history\" review_history`"
 
 [diagnostics.E0443]
 message = "`{privata}` on imports was removed; imports do not re-export by default"
@@ -2944,7 +2951,7 @@ help = "use at most one hole in an import path"
 
 [diagnostics.E0570]
 message = "import path traverses to a parent directory"
-help = "import from inside the package root"
+help = "parent traversal is not supported; configure [paths] library_home and import a library provider, e.g. `import from \"shared:helper\"`"
 
 [diagnostics.E0571]
 message = "positional hole in import path"
@@ -4697,7 +4704,7 @@ help = "write `per [i, j]` with the keys spelled out; a list held in a variable 
 
 [diagnostics.E1010]
 message = "this grouped positional reduction needs unsupported coordinate selection"
-help = "use `first` without grouping, or keep a grouped arg-extremum to one source axis"
+help = "for a space, group by its positional coordinates; use `first` without grouping, and keep a grouped arg-extremum to one source axis"
 
 [diagnostics.E1011]
 message = "a grouped reduction with N keys produces a result tensor of rank N"
@@ -9027,3 +9034,223 @@ help = "upgrade the emitter plugin or remove constructs requiring `{missing}`"
 [diagnostics.E1980]
 message = "the integer type spelling `{spelling}` is retired"
 help = "use `{signatus}` when the value may be negative, or `{insignatus}` for counts, sizes, and extents that cannot be negative; `int` is rejected because it mixed sign with an unspecified width, while Faber numbers are exact expression values and width plus `trapping`, `wrapping`, or `saturating` store policy belong at the destination"
+
+[diagnostics.E1981]
+message = "expected `{{` to open `{spatium}` declaration body"
+help = "start the `{spatium}` body with `{{ ... }}`"
+
+[diagnostics.E1982]
+message = "expected `}}` to close `{spatium}` declaration body"
+help = "close the `{spatium}` body with `}}` after its members"
+
+[diagnostics.E1983]
+message = "unexpected member inside `{spatium}` declaration"
+help = "declare `{axis}`, a `{cum}` or `{sine}` constraint, or a `{functio}` method"
+
+[diagnostics.E1984]
+message = "expected `∈` after `{axis}` coordinate name"
+help = "specify a finite domain with `∈`, as in `{axis} {magnitudo} edge ∈ [2, 4, 8]`"
+
+[diagnostics.E1985]
+message = "missing domain expression after `∈` in `{axis}` declaration"
+help = "provide a finite domain expression after `∈`, as in `[2, 4, 8]`"
+
+[diagnostics.E1986]
+message = "missing predicate expression in `{spatium}` constraint"
+help = "provide a boolean predicate after `{cum}` or `{sine}`"
+
+[diagnostics.E1987]
+message = "`{spatium}` methods take no parameters"
+help = "remove parameters from `()` and read axis coordinates directly in the `∴` expression"
+
+[diagnostics.E1988]
+message = "`{spatium}` method requires an explicit `→` result type"
+help = "add `→` and a result type before `∴`, as in `→ {magnitudo} ∴ ...`"
+
+[diagnostics.E1989]
+message = "`{spatium}` method requires a `∴` expression body"
+help = "write `∴` followed by a single expression instead of a block or omitted body"
+
+[diagnostics.E1990]
+message = "expected a `{spatium}` expression"
+help = "provide a space name, specialization, refinement, or set expression (`×`, `∩`, `∪`, `∖`)"
+
+[diagnostics.E1991]
+message = "expected `)` to close parenthesized `{spatium}` expression"
+help = "add `)` after the grouped space expression"
+
+[diagnostics.E1992]
+message = "empty refinement block on `{spatium}` expression"
+help = "add at least one `{cum}` or `{sine}` constraint inside `{{ ... }}`"
+
+[diagnostics.E1993]
+message = "unexpected item inside `{spatium}` refinement"
+help = "space refinements accept only `{cum}` and `{sine}` constraints"
+
+[diagnostics.E1994]
+message = "expected `}}` to close `{spatium}` refinement"
+help = "close the refinement block with `}}` after its constraints"
+
+[diagnostics.E1995]
+message = "unknown `{spatium}` `{name}`"
+help = "declare `{spatium} {name}` or import it before referencing it here"
+
+[diagnostics.E1996]
+message = "`{name}` is not a `{spatium}`"
+help = "reference a declared `{spatium}` rather than a type, function, or value"
+
+[diagnostics.E1997]
+message = "duplicate `{spatium}` axis `{name}`"
+help = "give each axis in a `{spatium}` a distinct coordinate name"
+
+[diagnostics.E1998]
+message = "duplicate `{spatium}` member `{name}`"
+help = "give each method and axis in a `{spatium}` a distinct name"
+
+[diagnostics.E1999]
+message = "cyclic `{spatium}` definition `{name}`"
+help = "break the cycle so each derived `{spatium}` resolves to non-cyclic base domains"
+
+[diagnostics.E2000]
+message = "`{spatium}` `{name}` cannot be used directly as a value type"
+help = "wrap the domain in `{punctum}<{name}>` for points of that `{spatium}`"
+
+[diagnostics.E2001]
+message = "duplicate coordinate `{value}` in `{spatium}` axis `{axis}`"
+help = "give each entry in the axis domain a distinct coordinate value"
+
+[diagnostics.E2002]
+message = "`{spatium}` axis `{axis}` cannot use an unbounded `∞` domain"
+help = "provide a finite list or a bounded integer range for the axis"
+
+[diagnostics.E2003]
+message = "`{spatium}` axis `{axis}` domain cannot depend on runtime values"
+help = "use compile-time constants, `{magnitudo}` parameters, or bounded ranges over them"
+
+[diagnostics.E2004]
+message = "unsupported domain shape for `{spatium}` axis `{axis}`"
+help = "declare the axis domain as a finite list literal `[...]` or a bounded integer range"
+
+[diagnostics.E2005]
+message = "range domain on `{spatium}` axis `{axis}` requires an integer coordinate type"
+help = "use an integer or `{magnitudo}` axis type for range domains, or provide a finite list `[...]`"
+
+[diagnostics.E2006]
+message = "`{spatium}` axis value type mismatch"
+help = "make each coordinate or range bound match the axis's declared type"
+
+[diagnostics.E2007]
+message = "invalid `{spatium}` specialization on axis `{axis}`: {reason}"
+help = "supply `{magnitudo}` arguments that keep every axis domain expression valid"
+
+[diagnostics.E2008]
+message = "invalid result type `{ty}` for `{spatium}` method `{method}`"
+help = "return a concrete value type such as `{magnitudo}`, an integer, float, boolean, or text type"
+
+[diagnostics.E2009]
+message = "`{spatium}` method result type mismatch"
+help = "make the expression after `∴` match the declared return type"
+
+[diagnostics.E2010]
+message = "cyclic call in `{spatium}` method `{method}`"
+help = "remove direct or mutual recursion between `{spatium}` methods"
+
+[diagnostics.E2011]
+message = "arbitrary call is not allowed in `{spatium}` method `{method}`"
+help = "compute `{spatium}` methods from axes, `{magnitudo}` parameters, literals, and pure operators"
+
+[diagnostics.E2012]
+message = "`{spatium}` method `{method}` cannot capture external name `{name}`"
+help = "reference only axes and `{magnitudo}` parameters of the enclosing `{spatium}`"
+
+[diagnostics.E2013]
+message = "mutation is not allowed in `{spatium}` method `{method}`"
+help = "keep `{spatium}` method bodies as pure side-effect-free expressions"
+
+[diagnostics.E2014]
+message = "allocation is not allowed in `{spatium}` method `{method}`"
+help = "avoid heap or aggregate allocations inside `{spatium}` method expressions"
+
+[diagnostics.E2015]
+message = "unsupported control-flow or statement form in `{spatium}` method `{method}`"
+help = "use a single pure expression inside `{spatium}` methods"
+
+[diagnostics.E2016]
+message = "`{spatium}` method `{method}` cannot be assigned or initialized as a coordinate field"
+help = "assign only declared coordinate axes of the `{spatium}`"
+
+[diagnostics.E2017]
+message = "function or method call is not allowed inside a `{spatium}` predicate"
+help = "express the membership rule using only axis coordinates, constants, `{magnitudo}` parameters, and scalar operators"
+
+[diagnostics.E2018]
+message = "`{spatium}` predicate cannot depend on runtime inputs"
+help = "replace runtime variables or fields with axis coordinates, compile-time constants, or `{magnitudo}` parameters"
+
+[diagnostics.E2019]
+message = "mutation is not allowed inside a `{spatium}` predicate"
+help = "remove assignments or updates and write a pure boolean expression over axis coordinates and `{magnitudo}` parameters"
+
+[diagnostics.E2020]
+message = "`{spatium}` predicate must evaluate to `{bivalens}`"
+help = "use a boolean comparison, logical expression, or `{bivalens}` axis predicate"
+
+[diagnostics.E2021]
+message = "expression is not supported inside a `{spatium}` predicate"
+help = "use compiler-visible arithmetic, comparison, membership, and boolean operations over axes, constants, and `{magnitudo}` parameters"
+
+[diagnostics.E2022]
+message = "`{spatium}` rectangular capacity overflows representable range"
+help = "reduce axis extents so the product of all axis sizes fits within 128-bit unsigned integers"
+
+[diagnostics.E2023]
+message = "missing coordinate `{axis}` for `{spatium}` point"
+help = "provide `{axis}` in the point literal or use `from` to copy remaining coordinates"
+
+[diagnostics.E2024]
+message = "`{spatium}` has no axis named `{axis}`"
+help = "use one of the axes declared on `{spatium}`"
+
+[diagnostics.E2025]
+message = "duplicate coordinate `{axis}` in `{spatium}` point literal"
+help = "specify each axis at most once in a point literal"
+
+[diagnostics.E2026]
+message = "coordinate `{axis}` value `{value}` is outside `{spatium}` axis domain"
+help = "choose a value within the declared domain of `{axis}`"
+
+[diagnostics.E2027]
+message = "point violates membership predicate of `{spatium}`"
+help = "choose coordinates that satisfy the `with` and `without` constraints of `{spatium}`"
+
+[diagnostics.E2028]
+message = "cannot mutate coordinate `{axis}` on a point value"
+help = "construct a new point with a `from` spread expression instead"
+
+[diagnostics.E2029]
+message = "space loop binder has the wrong number of axis values"
+help = "bind one value for each axis in declaration order"
+
+[diagnostics.E2030]
+message = "space set operands have incompatible coordinates or method bindings"
+help = "combine spaces with the same axes, coordinate positions, and method bindings"
+
+[diagnostics.E2031]
+message = "space reduction binder has the wrong number of axis values"
+help = "bind one value for each axis in declaration order"
+
+[diagnostics.E2032]
+message = "cannot shadow enclosing `at` coordinate"
+help = "rename the inner binding so the enclosing `at` coordinate stays unambiguous"
+
+[diagnostics.E2033]
+message = "target coordinate does not name an enclosing `at` coordinate"
+help = "target an enclosing loop's `at` coordinate"
+
+[diagnostics.E2034]
+message = "targeted control transfer does not match the destination coordinate group"
+help = "list the destination's complete `at` coordinate tuple in declaration order"
+
+[diagnostics.E2035]
+message = "targeted control transfer cannot cross a control-flow boundary"
+help = "keep targeted control transfers inside the enclosing boundary"

@@ -1183,15 +1183,23 @@ impl Parser {
     /// Grammar (canonical spellings):
     ///
     /// ```text
-    /// rumpe-stmt := `rumpe`
+    /// rumpe-stmt := `rumpe` [NO_NEWLINE apud-clause]
     /// ```
     ///
-    /// Keeps the keyword's byte span; no enclosing-loop check occurs here.
-    /// Returns an error if the expected introducer is absent.
+    /// Keeps the keyword's byte span (extended through `]` when targeted); no
+    /// enclosing-loop or target-resolution check occurs here.
+    /// Returns an error if the expected introducer is absent or the coordinate clause is malformed.
     pub(super) fn parse_break_stmt(&mut self) -> Result<StmtKind, ParseError> {
-        let span = self.current_span();
+        let start = self.current_span();
         self.expect_keyword_ident(TokenKind::Rumpe)?;
-        Ok(StmtKind::Break(BreakStmt { span }))
+        let (target, span) =
+            if !self.raw_newline_before_next_word() && self.eat_keyword_ident(TokenKind::Apud) {
+                let coordinates = self.parse_coordinate_clause()?;
+                (Some(coordinates), start.merge(self.previous_span()))
+            } else {
+                (None, start)
+            };
+        Ok(StmtKind::Break(BreakStmt { span, target }))
     }
 
     /// Parse `perge` (loop continue).
@@ -1199,15 +1207,23 @@ impl Parser {
     /// Grammar (canonical spellings):
     ///
     /// ```text
-    /// perge-stmt := `perge`
+    /// perge-stmt := `perge` [NO_NEWLINE apud-clause]
     /// ```
     ///
-    /// Keeps the keyword's byte span; no enclosing-loop check occurs here.
-    /// Returns an error if the expected introducer is absent.
+    /// Keeps the keyword's byte span (extended through `]` when targeted); no
+    /// enclosing-loop or target-resolution check occurs here.
+    /// Returns an error if the expected introducer is absent or the coordinate clause is malformed.
     pub(super) fn parse_continue_stmt(&mut self) -> Result<StmtKind, ParseError> {
-        let span = self.current_span();
+        let start = self.current_span();
         self.expect_keyword_ident(TokenKind::Perge)?;
-        Ok(StmtKind::Continue(ContinueStmt { span }))
+        let (target, span) =
+            if !self.raw_newline_before_next_word() && self.eat_keyword_ident(TokenKind::Apud) {
+                let coordinates = self.parse_coordinate_clause()?;
+                (Some(coordinates), start.merge(self.previous_span()))
+            } else {
+                (None, start)
+            };
+        Ok(StmtKind::Continue(ContinueStmt { span, target }))
     }
 
     /// Parse `cede value` as a yield statement.

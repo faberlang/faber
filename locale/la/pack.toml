@@ -259,6 +259,10 @@ interleaved = "interleaved"
 half = "half"
 full = "full"
 causal = "causal"
+# Computational spaces and typed points (contextual).
+spatium = "spatium"
+punctum = "punctum"
+sine = "sine"
 
 [types]
 signatus = "signatus"
@@ -334,6 +338,9 @@ meus = "meus"
 tuus = "tuus"
 
 [intrinsics]
+capacitas = "capacitas"
+ordinalis = "ordinalis"
+indices = "indices"
 determinans = "determinans"
 clz = "clz"
 ctz = "ctz"
@@ -2124,7 +2131,7 @@ help = "quisque campus importationis semel apparere potest; remove campum iterat
 
 [diagnostics.E0442]
 message = "nomen importationis ex {path} colligi non potuit"
-help = "praebe viam fontis non vacuam; si nomen eius colligi non potest, adde ligamen explicitum post viam"
+help = "praebe viam fontis non vacuam; si nomen eius colligi non potest, adde ligamen explicitum, velut `importa ex \"./review-history\" review_history`"
 
 [diagnostics.E0443]
 message = "`{privata}` in importationibus remotum est; importationes sponte non re-exportant"
@@ -2636,7 +2643,7 @@ help = "utere uno cavo ad summum in via importationis"
 
 [diagnostics.E0570]
 message = "via importationis ad directorium superius transcendit"
-help = "importa ex intra radicem sarcinae"
+help = "transitus ad directorium superius non sustinetur; configura [paths] library_home et importa a provisore bibliothecae, velut `importa ex \"shared:helper\"`"
 
 [diagnostics.E0571]
 message = "cavum positionale in via importationis"
@@ -4389,7 +4396,7 @@ help = "scribe `pro [i, j]` cum clavibus diserte scriptis; lista in variabili se
 
 [diagnostics.E1010]
 message = "haec reductio positionalis gregata electionem coordinatarum non sustentam requirit"
-help = "`prima` sine gregatione utere, aut arg-extremum gregatum ad unum axem fontis retine"
+help = "pro spatio, secundum coordinatas positionis grega; `prima` sine gregatione utere, et arg-extremum gregatum ad unum axem fontis retine"
 
 [diagnostics.E1011]
 message = "reductio gregata cum N clavibus tensorem exitus ordinis N parit"
@@ -8711,3 +8718,223 @@ help = "plugin emissorem renova aut structuras quae `{missing}` requirunt remove
 [diagnostics.E1980]
 message = "nomen generis numeri `{spelling}` antiquatum est"
 help = "adhibe `{signatus}` si valor negativus esse potest, aut `{insignatus}` pro numeris, magnitudinibus, et spatiis quae negativa esse non possunt; nomen antiquum signum cum latitudine non definita miscuit, cum valores Faber in expressionibus exacti sint sine latitudine et latitudo cum politia `trapping`, `wrapping`, aut `saturating` in destinatione applicetur"
+
+[diagnostics.E1981]
+message = "exspectabatur `{{` ad corpus declarationis `{spatium}` aperiendum"
+help = "corpus `{spatium}` per `{{ ... }}` incipe"
+
+[diagnostics.E1982]
+message = "exspectabatur `}}` ad corpus declarationis `{spatium}` claudendum"
+help = "claude corpus `{spatium}` per `}}` post membra eius"
+
+[diagnostics.E1983]
+message = "membrum inopinatum intra declarationem `{spatium}`"
+help = "declara `{axis}`, condicionem `{cum}` aut `{sine}`, aut methodum `{functio}`"
+
+[diagnostics.E1984]
+message = "exspectabatur `∈` post nomen coordinatae `{axis}`"
+help = "da dominium finitum per `∈`, ut in `{axis} {magnitudo} edge ∈ [2, 4, 8]`"
+
+[diagnostics.E1985]
+message = "deest expressio dominii post `∈` in declaratione `{axis}`"
+help = "praebe expressionem dominii finiti post `∈`, ut `[2, 4, 8]`"
+
+[diagnostics.E1986]
+message = "deest expressio praedicati in condicione `{spatium}`"
+help = "praebe praedicatum bivalens post `{cum}` aut `{sine}`"
+
+[diagnostics.E1987]
+message = "methodi `{spatium}` parametra non accipiunt"
+help = "remove parametra ex `()` et lege coordinatas axium directe in expressione `∴`"
+
+[diagnostics.E1988]
+message = "methodus `{spatium}` typum reditus explicitum `→` requirit"
+help = "adde `→` et typum reditus ante `∴`, ut `→ {magnitudo} ∴ ...`"
+
+[diagnostics.E1989]
+message = "methodus `{spatium}` corpus expressionis `∴` requirit"
+help = "scribe `∴` sequente una expressione pro trunco aut corpore omisso"
+
+[diagnostics.E1990]
+message = "exspectabatur expressio `{spatium}`"
+help = "praebe nomen spatii, specializationem, refectionem, aut expressionem copiae (`×`, `∩`, `∪`, `∖`)"
+
+[diagnostics.E1991]
+message = "exspectabatur `)` ad expressionem `{spatium}` claudendam"
+help = "adde `)` post expressionem spatii inclusam"
+
+[diagnostics.E1992]
+message = "truncus refectionis vacuus in expressione `{spatium}`"
+help = "adde saltem unam condicionem `{cum}` aut `{sine}` intra `{{ ... }}`"
+
+[diagnostics.E1993]
+message = "res inopinata intra refectionem `{spatium}`"
+help = "refectiones spatii solum condiciones `{cum}` et `{sine}` accipiunt"
+
+[diagnostics.E1994]
+message = "exspectabatur `}}` ad refectionem `{spatium}` claudendam"
+help = "claude truncum refectionis per `}}` post condiciones eius"
+
+[diagnostics.E1995]
+message = "`{spatium}` `{name}` ignotum"
+help = "declara `{spatium} {name}` aut importa id antequam hic referas"
+
+[diagnostics.E1996]
+message = "`{name}` non est `{spatium}`"
+help = "refer ad `{spatium}` declaratum potius quam ad typum, functionem, aut valorem"
+
+[diagnostics.E1997]
+message = "axis `{spatium}` duplicatus `{name}`"
+help = "da cuique axi in `{spatium}` nomen coordinatae distinctum"
+
+[diagnostics.E1998]
+message = "membrum `{spatium}` duplicatum `{name}`"
+help = "da cuique methodo et axi in `{spatium}` nomen distinctum"
+
+[diagnostics.E1999]
+message = "definitio cyclica `{spatium}` `{name}`"
+help = "rumpe cyclum ut quodque `{spatium}` derivatum ad dominia basica non cyclica resolvatur"
+
+[diagnostics.E2000]
+message = "`{spatium}` `{name}` directe ut typus valoris adhiberi non potest"
+help = "involve dominium in `{punctum}<{name}>` pro punctis illius `{spatium}`"
+
+[diagnostics.E2001]
+message = "coordinata duplicata `{value}` in axe `{spatium}` `{axis}`"
+help = "da cuique elemento in dominio axis valorem coordinatae distinctum"
+
+[diagnostics.E2002]
+message = "axis `{spatium}` `{axis}` dominio infinito `∞` uti non potest"
+help = "praebe indicem finitum aut intervallum integrum finitum pro axe"
+
+[diagnostics.E2003]
+message = "dominium axis `{spatium}` `{axis}` ex valoribus temporis executionis pendere non potest"
+help = "utere constantibus temporis compilationis, parametris `{magnitudo}`, aut intervallis finitis super eis"
+
+[diagnostics.E2004]
+message = "forma dominii non sustenta pro axe `{spatium}` `{axis}`"
+help = "declara dominium axis ut indicem literalem finitum `[...]` aut intervallum integrum finitum"
+
+[diagnostics.E2005]
+message = "dominium intervalli in axe `{spatium}` `{axis}` typum coordinatae integrum requirit"
+help = "utere typo axis integro aut `{magnitudo}` pro dominiis intervalli, aut praebe indicem finitum `[...]`"
+
+[diagnostics.E2006]
+message = "discordia typi valoris axis `{spatium}`"
+help = "fac ut quaeque coordinata aut finis intervalli cum typo declarato axis congruat"
+
+[diagnostics.E2007]
+message = "specializatio invalida `{spatium}` in axe `{axis}`: {reason}"
+help = "praebe argumenta `{magnitudo}` quae omnem expressionem dominii axis validam servent"
+
+[diagnostics.E2008]
+message = "typus exitus invalidus `{ty}` pro methodo `{spatium}` `{method}`"
+help = "redde typum valoris concretum ut `{magnitudo}`, integrum, fractum, bivalens, aut textum"
+
+[diagnostics.E2009]
+message = "discordia typi exitus methodi `{spatium}`"
+help = "fac ut expressio post `∴` cum typo reditus declarato congruat"
+
+[diagnostics.E2010]
+message = "vocatio cyclica in methodo `{spatium}` `{method}`"
+help = "remove recursionem directam aut mutuam inter methodos `{spatium}`"
+
+[diagnostics.E2011]
+message = "vocatio arbitraria in methodo `{spatium}` `{method}` non licet"
+help = "computa methodos `{spatium}` ex axibus, parametris `{magnitudo}`, literalibus, et operatoribus puris"
+
+[diagnostics.E2012]
+message = "methodus `{spatium}` `{method}` nomen externum `{name}` capere non potest"
+help = "refer tantum ad axes et parametra `{magnitudo}` eiusdem `{spatium}`"
+
+[diagnostics.E2013]
+message = "mutatio in methodo `{spatium}` `{method}` non licet"
+help = "serva corpora methodorum `{spatium}` ut expressiones puras sine effectibus lateralibus"
+
+[diagnostics.E2014]
+message = "allocatio in methodo `{spatium}` `{method}` non licet"
+help = "vita allocationes acervorum aut aggregatorum intra expressiones methodorum `{spatium}`"
+
+[diagnostics.E2015]
+message = "forma fluxus imperii aut sententiae non sustenta in methodo `{spatium}` `{method}`"
+help = "utere una expressione pura intra methodos `{spatium}`"
+
+[diagnostics.E2016]
+message = "methodus `{spatium}` `{method}` ut campus coordinatae assignari aut initiari non potest"
+help = "assigna tantum axes coordinatarum declaratos illius `{spatium}`"
+
+[diagnostics.E2017]
+message = "vocatio functionis aut methodi intra praedicatum `{spatium}` non licet"
+help = "exprime regulam membrorum tantum per coordinatas axium, constantes, parametra `{magnitudo}`, et operatores scalares"
+
+[diagnostics.E2018]
+message = "praedicatum `{spatium}` ex datis temporis executionis pendere non potest"
+help = "substitue variabiles aut campos temporis executionis per coordinatas axium, constantes temporis compilationis, aut parametra `{magnitudo}`"
+
+[diagnostics.E2019]
+message = "mutatio intra praedicatum `{spatium}` non licet"
+help = "tolle adsignationes aut renovationes et scribe expressionem bivalens puram super coordinatis axium et parametris `{magnitudo}`"
+
+[diagnostics.E2020]
+message = "praedicatum `{spatium}` ad `{bivalens}` aestimari debet"
+help = "adhibe comparationem bivalens, expressionem logicam, aut praedicatum axis `{bivalens}`"
+
+[diagnostics.E2021]
+message = "expressio intra praedicatum `{spatium}` non sustinetur"
+help = "adhibe operationes arithmeticas, comparationes, pertinentias, et operationes logicas compilatori visibiles super axibus, constantibus, et parametris `{magnitudo}`"
+
+[diagnostics.E2022]
+message = "capacitas rectangula `{spatium}` modum repraesentabilem superat"
+help = "minue mensuras axium ut productum omnium magnitudinum axium intra integros 128-bit sine signo maneat"
+
+[diagnostics.E2023]
+message = "coordinata `{axis}` pro puncto `{spatium}` deest"
+help = "praebe `{axis}` in litterali puncti aut utere `ex` ut reliquae coordinatae transcribantur"
+
+[diagnostics.E2024]
+message = "`{spatium}` nullum axem nomine `{axis}` habet"
+help = "utere uno ex axibus in `{spatium}` declaratis"
+
+[diagnostics.E2025]
+message = "coordinata duplicata `{axis}` in litterali puncti `{spatium}`"
+help = "indica quemque axem semel tantum in litterali puncti"
+
+[diagnostics.E2026]
+message = "valor `{value}` coordinatae `{axis}` extra dominium axis `{spatium}` est"
+help = "elige valorem intra dominium declaratum axis `{axis}`"
+
+[diagnostics.E2027]
+message = "punctum praedicatum membrorum `{spatium}` violat"
+help = "elige coordinatas quae condicionibus `cum` et `sine` `{spatium}` satisfaciant"
+
+[diagnostics.E2028]
+message = "coordinata `{axis}` in valore puncti mutari non potest"
+help = "construe novum punctum cum expressione propagationis `ex`"
+
+[diagnostics.E2029]
+message = "vinculum iterationis spatii numerum valorum axium falsum habet"
+help = "vinculum unum pro quoque axe ordine declarationis scribe"
+
+[diagnostics.E2030]
+message = "operandi operationis spatiorum coordinatas vel vincula methodorum incompatibilia habent"
+help = "coniunge spatia cum eisdem axibus, positionibus coordinatarum, et vinculis methodorum"
+
+[diagnostics.E2031]
+message = "vinculum reductionis spatii numerum valorum axium falsum habet"
+help = "vinculum unum pro quoque axe ordine declarationis scribe"
+
+[diagnostics.E2032]
+message = "coordinata `apud` circumdans obumbrari non potest"
+help = "renomina vinculum interius ut coordinata `apud` circumdans clara maneat"
+
+[diagnostics.E2033]
+message = "coordinata destinata coordinatam `apud` circumdantem non nominat"
+help = "destina coordinatam `apud` circuli circumdantis"
+
+[diagnostics.E2034]
+message = "translatio imperii destinata gregi coordinatarum non congruit"
+help = "scribe totum gregem coordinatarum `apud` ordine declarationis"
+
+[diagnostics.E2035]
+message = "translatio imperii destinata limitem imperii transire non potest"
+help = "contine translationem imperii destinatam intra limitem circumdantem"

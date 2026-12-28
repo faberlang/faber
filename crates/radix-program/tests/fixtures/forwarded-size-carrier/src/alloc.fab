@@ -1,0 +1,31 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "./leaf"
+
+@ public
+union AllocError {
+    @ shared
+    string message
+
+    Invalid
+}
+
+@ public
+class Bank<size A, size B, size C, size D, size E> {
+    let list<leaf.Part<size A, size B, size C, size D, size E>> items
+}
+
+@ public
+fn allocate<size A, size B, size C, size D, size E>(signed count) → Bank<size A, size B, size C, size D, size E> ⇥ AllocError {
+    require count ≽ 1 and A ↦ signed ≽ 1 throw variant Invalid { message ← "invalid" }
+    mut list<leaf.Part<size A, size B, size C, size D, size E>> items ← empty
+
+    for exclusive (A ↦ signed) {
+        let _ value ← leaf.make<size A, size B, size C, size D, size E>()
+        items.append(value)
+    }
+
+    return Bank<size A, size B, size C, size D, size E> { items ← items }
+}

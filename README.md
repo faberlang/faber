@@ -738,7 +738,7 @@ Nine Rust emitters — **Rust** (`rust`), **C** (`c`), **Go** (`go`),
 Metal** (`metal`), **NVIDIA CUDA** (`cuda`), and **AMD** (`amd`, LLVM IR +
 direct gfx942 HSACO) — live in-tree under [`emitters-rs/`](emitters-rs/README.md)
 with a strict IR-only dependency boundary (`crates/faber-emitter-protocol`).
-They link **in-process** into `faber-bundle` (`faber-all`) via
+They link **in-process** into `faber-bundle` (`faber-full`) via
 `crates/faber-emitter-api` (including zero-serialization sealed IR handoff) or
 build as standalone `faber-emit-<target>` plugins (`./scripta/build-emitters`).
 
@@ -864,6 +864,25 @@ faber lsp                                  # Language Server Protocol server
 faber mcp serve                            # read-only Model Context Protocol server
 ```
 
+For shared modules across `fsh` script directories, use a library provider rather
+than `../`: parent traversal is rejected even within a package root. For example:
+
+```text
+scripts/
+  faber.toml
+  stage/run.fab
+  libhome/shared/faber.toml
+  libhome/shared/src/helper.fab
+```
+
+In `scripts/faber.toml`, set `[paths]` `library_home = "libhome"`. Give the
+library its own manifest with `[package]` name and version, `[library]`
+`provider = "shared"`, `[paths]` `source = "src"`, and `[build]` `kind = "lib"`.
+Then `stage/run.fab` can use `import from "shared:helper"`; public declarations
+in `helper.fab` are available to it. `--library-home` can override the manifest
+setting. A kebab-case script imported from its co-located `+++ faber test`
+section needs an explicit binding: `import from "./review-history" review_history`.
+
 </details>
 
 <details>
@@ -916,9 +935,9 @@ default build runs programs with Cranelift (`clif-jit`):
 
 ```sh
 cargo build --release --locked -p faber
-target/release/faber run program.fab
-target/release/faber check program.fab
-target/release/faber format --common --check program.fab
+target/release/faber-bare run program.fab
+target/release/faber-bare check program.fab
+target/release/faber-bare format --common --check program.fab
 ```
 
 The Stage 2 build links one Rust library generated from `native/norma/`.
@@ -927,9 +946,9 @@ From a clean checkout, generate the native bootstrap sources first.
 
 ```sh
 ./scripta/generate-native
-cargo build --release --locked -p faber-bundle --bin faber-stage1 --no-default-features --features emit-rust
-./scripta/generate-fab-emitters --faber target/release/faber-stage1
-cargo build --release --locked -p faber-bundle --bin faber-all --features all-emitters,prebuilt-clif-runtime
+cargo build --release --locked -p faber-bundle --bin faber-thin --no-default-features --features emit-rust,prebuilt-clif-runtime
+./scripta/generate-fab-emitters --faber target/release/faber-thin
+cargo build --release --locked -p faber-bundle --bin faber-full --features all-emitters,prebuilt-clif-runtime
 ```
 
 The generator writes `norma.rs` and one Rust file per emitter under
@@ -939,10 +958,18 @@ target selections still generate Norma. To reuse generated files, set
 build. Missing files and emitters without external Norma reexports are refused.
 Regenerate after changing Stage 1, Norma, or an emitter. Generation can refuse
 constructs the Rust emitter does not yet support. Successful generation alone
-does not verify the resulting emitters. With no generated files in the default
-directory, development builds use unavailable-emitter stubs. The ISA provider
-is registered only when its generated source is present, allowing discovery of
-an external ISA plugin otherwise.
+does not verify the resulting emitters. The full build requires all five
+generated providers and refuses placeholder implementations.
+
+Cargo names the development, bootstrap and complete executables `faber-bare`,
+`faber-thin` and `faber-full`. Managed Unix installations default to
+`bin/faber -> faber-full`. Windows uses a hard link or copy. The release
+archive keeps its regular `bin/faber` or `bin/faber.exe` entry.
+For a local release build, `./scripta/use` selects `faber-full` in
+`~/.local/bin`. Pass `bare` or `thin` to select another built variant.
+For a debug bundle, run `./scripta/build-faber-full`. The bare compiler
+ignores installed first-party emitters. Tests can explicitly set
+`FABER_BARE_PLUGIN_DIR` to the directory containing their fixture plugins.
 
 The generator stamps `norma.rs` with the Stage 1 input fingerprint and a
 digest of the generated Rust. Both the generated library and the Rust package

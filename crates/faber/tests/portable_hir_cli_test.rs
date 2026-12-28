@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 fn run_faber(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_faber"))
+    Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .args(args)
         .stdin(Stdio::null())
         .output()
@@ -25,7 +25,7 @@ fn run_faber(args: &[&str]) -> Output {
 /// it into that exact target directory on demand when running `faber` tests in
 /// isolation.
 fn radix_binary() -> PathBuf {
-    let faber_exe = PathBuf::from(env!("CARGO_BIN_EXE_faber"));
+    let faber_exe = PathBuf::from(env!("CARGO_BIN_EXE_faber-bare"));
     let bin_name = format!("radix{}", std::env::consts::EXE_SUFFIX);
     let sibling = faber_exe.with_file_name(&bin_name);
     if sibling.is_file() {

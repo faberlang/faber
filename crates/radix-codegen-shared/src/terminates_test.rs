@@ -187,10 +187,10 @@ fn empty_and_plain_blocks_do_not_terminate() {
     assert!(!block_always_terminates(&block(vec![])));
     assert!(!block_always_terminates(&falling()));
     assert!(!block_always_terminates(&block(vec![stmt(
-        HirStatementKind::Break
+        HirStatementKind::Break(None)
     ),])));
     assert!(!block_always_terminates(&block(vec![stmt(
-        HirStatementKind::Continue
+        HirStatementKind::Continue(None)
     ),])));
 }
 
@@ -211,7 +211,7 @@ fn cleanup_handler_does_not_terminate() {
 fn breakable_block_with_break_does_not_terminate() {
     let mut b = block(vec![
         expr_stmt(conditional_expression(
-            block(vec![stmt(HirStatementKind::Break)]),
+            block(vec![stmt(HirStatementKind::Break(None))]),
             None,
         )),
         return_statement(),

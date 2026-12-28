@@ -1,0 +1,24 @@
++++ toml
+embed = true
+term = "targeted-control-shadowing"
+kind = "reject"
+category = "jump"
+grammar = ["itera_stmt", "apud_clause"]
+canonical = false
+summary = "Shadowing an active enclosing at coordinate is refused."
+no_expected = "rejects"
+diagnostic = "E2032"
+diagnostics = ["E2032"]
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+main {
+    for range 0 ‥ 2 at [i] {
+        for range 0 ‥ 2 at [i] {
+            break at [i]
+        }
+    }
+}

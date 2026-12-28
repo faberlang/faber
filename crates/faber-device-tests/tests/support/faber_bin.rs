@@ -8,7 +8,7 @@ use std::sync::OnceLock;
 pub fn faber_bin() -> &'static Path {
     static BIN: OnceLock<PathBuf> = OnceLock::new();
     BIN.get_or_init(|| {
-        if let Some(explicit) = std::env::var_os("CARGO_BIN_EXE_faber") {
+        if let Some(explicit) = std::env::var_os("CARGO_BIN_EXE_faber-bare") {
             let path = PathBuf::from(explicit);
             if path.is_file() {
                 return path;
@@ -22,7 +22,7 @@ pub fn faber_bin() -> &'static Path {
         let profile_dir = deps_dir
             .parent()
             .expect("deps directory lives under target/<profile>");
-        let bin_name = format!("faber{}", std::env::consts::EXE_SUFFIX);
+        let bin_name = format!("faber-bare{}", std::env::consts::EXE_SUFFIX);
         let candidate = profile_dir.join(&bin_name);
 
         let workspace_root = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -35,9 +35,14 @@ pub fn faber_bin() -> &'static Path {
         // Always invoke `cargo build` once per test-binary process for `faber` so end-to-end
         // CLI tests exercise the in-tree device runtime against a fresh binary.
         let mut build = Command::new(&cargo);
-        build
-            .current_dir(workspace_root)
-            .args(["build", "--locked", "-p", "faber", "--bin", "faber"]);
+        build.current_dir(workspace_root).args([
+            "build",
+            "--locked",
+            "-p",
+            "faber",
+            "--bin",
+            "faber-bare",
+        ]);
         #[cfg(feature = "kir-amdgcn")]
         build.args(["--features", "kir-amdgcn"]);
         if let Some(profile) = profile_dir.file_name().and_then(OsStr::to_str) {

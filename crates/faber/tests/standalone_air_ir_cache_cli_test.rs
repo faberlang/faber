@@ -53,7 +53,7 @@ fn run_faber(
     bypass: Option<&str>,
     counts_path: Option<&Path>,
 ) -> Output {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_faber"));
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_faber-bare"));
     cmd.args(args)
         .stdin(Stdio::null())
         .env_remove(PHASE_COUNTS_ENV);

@@ -46,7 +46,7 @@ import from "norma:console"
 # POLICY:
 #   A bN shift whose count is negative aborts the run with
 #   `negative shift count`. The count is not wrapped into range and the run is
-#   not silently truncated. An `int` variable is the legal shape: the reject
+#   not silently truncated. A `signed` variable is the legal shape: the reject
 #   for a literal negative count is the compile-time one
 #   (bits-shift-negative-reject), not this trap.
 

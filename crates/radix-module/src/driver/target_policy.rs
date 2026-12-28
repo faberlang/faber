@@ -160,6 +160,7 @@ fn scan_rust_stmt(stmt: &Stmt, file: &str, diagnostics: &mut Vec<Diagnostic>) {
         | StmtKind::Enum(_)
         | StmtKind::Union(_)
         | StmtKind::Schema(_)
+        | StmtKind::Space(_)
         | StmtKind::Break(_)
         | StmtKind::Continue(_)
         | StmtKind::Pass(_)

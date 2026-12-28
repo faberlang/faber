@@ -1876,6 +1876,7 @@ pub(crate) const fn unsupported_construct_feature(
         MirAggregateKind::Vector => "aggregate-construct-vector",
         MirAggregateKind::Matrix => "aggregate-construct-matrix",
         MirAggregateKind::Complex => "aggregate-construct-complex",
+        MirAggregateKind::Point => "aggregate-construct-point",
         MirAggregateKind::Pages => "aggregate-construct-pages",
         MirAggregateKind::Tuple
         | MirAggregateKind::Array

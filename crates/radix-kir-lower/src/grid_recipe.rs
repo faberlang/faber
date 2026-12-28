@@ -1038,6 +1038,46 @@ fn quotient_key(
     reads_result.then_some((axis, divisor))
 }
 
+/// A refined integer read may introduce one same-typed copy into a temporary.
+/// Follow only that identity operation. The caller still needs the concrete
+/// source dimension to prove that every coordinate fits the chosen bucket.
+fn coordinate_key_axis(function: &MirFunction) -> Option<usize> {
+    let [block] = function.blocks.as_slice() else {
+        return None;
+    };
+    let MirTerminatorKind::Return(Some(returned)) = &block.terminator.kind else {
+        return None;
+    };
+    let local = match block.statements.as_slice() {
+        [] => operand_local(returned)?,
+        [copy] => {
+            let MirStatementKind::Assign { place, value } = &copy.kind else {
+                return None;
+            };
+            let MirValueKind::Operand(source) = &value.kind else {
+                return None;
+            };
+            let MirOperand::Temp(temp) = returned else {
+                return None;
+            };
+            let slot = function.temps.iter().find(|slot| slot.id == *temp)?;
+            if !place.projections.is_empty()
+                || place.base != MirPlaceBase::Temp(*temp)
+                || slot.ty != value.ty
+                || value.ty != function.return_ty
+            {
+                return None;
+            }
+            operand_local(source)?
+        }
+        _ => return None,
+    };
+    function
+        .params
+        .iter()
+        .position(|p| p.local == local && p.ty == function.return_ty)
+}
+
 /// The bucket keys of a grouped reduction. A remainder, a proven quotient, or a bare
 /// coordinate of a concretely bounded source axis must fit its bucket extent;
 /// a key that captures kernel operands (CPU only) lowers its helper inline over
@@ -1185,23 +1225,7 @@ fn lower_group(
         } else {
             // A bare coordinate is in range only when the input's concrete
             // axis extent fits this output bucket dimension.
-            let [block] = function.blocks.as_slice() else {
-                return Err(refuse(
-                    "a grouped grid reduction whose key is not proven to land in its bucket",
-                ));
-            };
-            let MirTerminatorKind::Return(Some(operand)) = &block.terminator.kind else {
-                return Err(refuse(
-                    "a grouped grid reduction whose key is not proven to land in its bucket",
-                ));
-            };
-            let axis = if block.statements.is_empty() {
-                operand_local(operand)
-                    .and_then(|local| function.params.iter().position(|p| p.local == local))
-            } else {
-                None
-            };
-            let Some(axis) = axis.filter(|axis| {
+            let Some(axis) = coordinate_key_axis(function).filter(|axis| {
                 coordinate_keys
                     && source_dims
                         .and_then(|dims| dims.get(*axis))
@@ -2019,21 +2043,13 @@ pub fn grid_spec(
         target.kind,
         TargetKind::Metal | TargetKind::Nvptx | TargetKind::Amdgcn(_)
     );
-    // A boolean fold and the canonical Metal float fold keep the two-stage
-    // combine. The latter must fold the block partials from left to right.
+    // A boolean fold keeps the two-stage combine.
     let combine = if !operands.ordered
         && determinism != Determinism::Deterministic
         && target.kind != TargetKind::Cranelift
         && operands.group.is_none()
         && !single_pass_d64_sum
         && !bool_fold
-        && !(target.kind == TargetKind::Metal
-            && matches!(operands.op, MirReduceOp::Sum | MirReduceOp::Product)
-            && operands
-                .term
-                .as_ref()
-                .map_or(source, |t| t.stage.value_scalar)
-                .is_float())
         && target_supports_last_workgroup
     {
         GridCombine::LastWorkgroup

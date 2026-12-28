@@ -1057,6 +1057,7 @@ fn generate_output(
     radix_codegen_shared::reject_carried_reduce(&analysis.hir, target)?;
     radix_codegen_shared::reject_reduction_binder_conversion(&analysis.hir, target)?;
     radix_codegen_shared::reject_unbounded_range_loop(&analysis.hir, target)?;
+    radix_codegen_shared::reject_space_loop(&analysis.hir, &analysis.types, target)?;
     match target {
         Target::MirStepper => Err(codegen::CodegenError {
             message: "stepper is the core interpreter target; run through the MIR stepper, not codegen emit".to_owned(),
@@ -2621,9 +2622,9 @@ pub fn portable_hir_has_carried_entry_graph(unit: &AnalyzedModule) -> bool {
             | HirItemKind::Interface(_)
             | HirItemKind::Constant(_)
             | HirItemKind::TypeAlias(_) => item.annotations.is_empty(),
-            // Schema declarations require package-level relational view resolution
+            // Schema and space declarations require higher-level/pending lowering
             // and are not admitted as standalone carried entry graphs.
-            HirItemKind::Schema(_) => false,
+            HirItemKind::Schema(_) | HirItemKind::Space(_) => false,
         })
 }
 
@@ -3647,6 +3648,11 @@ fn analyze_semantic_program(input: SemanticAnalysisInput<'_>) -> Result<semantic
     let mut pass_config = PassConfig::base();
     pass_config.edition = edition;
     pass_config.target = session.config.target;
+    if let Some((entry, views)) = &session.config.entry_views
+        && entry == std::path::Path::new(name)
+    {
+        pass_config.view_requirements = Some(views.clone());
+    }
     // The TypeScript, Go, C, Python, Swift, wasm-text and metal targets
     // have no ranged-store lowering: their analysis erases the loop-proven `apud` coordinate
     // range to the plain integer carrier. A genuinely declared ranged store still refuses by

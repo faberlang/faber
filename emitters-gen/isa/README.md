@@ -8,28 +8,25 @@ is present, the bundle registers one `isa` provider.
 
 Run from the repository root. Choose an installed Stage0 compiler compatible
 with this checkout. Stage0 first generates the native target library needed to
-build Stage1; stop if any command fails. Generate Norma and ISA with the same
+build Stage1; stop if any command fails. Generate Norma and all bundled emitters with the same
 Stage1 and checkout:
 
 ```sh
 STAGE0="/absolute/path/to/installed/faber"
 mkdir -p target/generated-native target/generated-emitters
 "$STAGE0" emit --target rust --library native/radix-target > target/generated-native/radix-target.rs
-cargo build --locked -p faber-bundle --bin faber-stage1 --no-default-features --features emit-rust
-STAGE1="$PWD/target/debug/faber-stage1"
+cargo build --locked -p faber-bundle --bin faber-thin --no-default-features --features emit-rust
+STAGE1="$PWD/target/debug/faber-thin"
 GENERATED="$PWD/target/generated-emitters"
-./scripta/generate-fab-emitters --faber "$STAGE1" --out "$GENERATED" isa
-FABER_GENERATED_EMITTERS_DIR="$GENERATED" cargo build --locked -p faber-bundle --bin faber-all --no-default-features --features emit-isa,prebuilt-clif-runtime
+./scripta/generate-fab-emitters --faber "$STAGE1" --out "$GENERATED"
+FABER_GENERATED_EMITTERS_DIR="$GENERATED" cargo build --locked -p faber-bundle --bin faber-full --features prebuilt-clif-runtime
 ```
 
-`FABER_GENERATED_EMITTERS_DIR` selects the directory shared by both generated
-libraries; its default is `target/generated-emitters`. Regenerate both after
-changing the compiler, Norma, or ISA emitter. An explicitly selected directory
-must contain both files; ISA generation must reference external Norma. Without
-an explicit directory or generated ISA source, development builds compile an
-unavailable stub but do not register it, allowing discovery of an external
-ISA plugin on disk. See
-`tools/backend-bench/bootstrap/README.md` for bootstrap verification.
+`FABER_GENERATED_EMITTERS_DIR` defaults to `target/generated-emitters`.
+Regenerate after changing the compiler, Norma, or an emitter. The full
+bundle requires generated libraries for all five pure-Faber emitters.
+Missing generated ISA source stops the build before plugin discovery.
+See `tools/backend-bench/bootstrap/README.md` for bootstrap verification.
 
 ## Interface
 

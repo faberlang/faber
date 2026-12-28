@@ -79,7 +79,7 @@ fn a_plan_with_a_payload_is_refused_under_its_recipe_name() {
         })
     );
     let lane = CollectionKernelPlan::LaneGrid {
-        source_resource: 0,
+        source_resource: Some(0),
         rank: 2,
         nested_workgroup: None,
         group_outer_axes: None,

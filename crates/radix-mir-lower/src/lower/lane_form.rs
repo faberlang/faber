@@ -132,7 +132,7 @@ pub(crate) fn ensure_lane_word_type(types: &mut TypeTable) {
 ///
 /// `None` means arena preparation omitted `ensure_lane_word_type`, not that another carrier
 /// should be selected. Region preparation reports that missing-type condition explicitly.
-fn lane_word(types: &TypeTable) -> Option<TypeId> {
+pub(super) fn lane_word(types: &TypeTable) -> Option<TypeId> {
     types.find_sized_numeric(Primitive::Int, NumericWidth::U32)
 }
 
@@ -830,14 +830,17 @@ impl FunctionBuilder<'_> {
             }
         }
         let (guard_prelude_len, guard, filter) = super::control::loop_guards(expr);
+        let filum = iteration_thread(expr);
         self.with_lane_positive_size_params(extra_positive_params, |builder| {
-            builder.with_breakable(Some(done_id), done_id, None, |builder| {
-                if builder
-                    .lower_guarded_loop_body(body, guard_prelude_len, guard, filter)
-                    .is_none()
-                {
-                    return;
-                }
+            builder.with_lane_owner(filum, expr.id, |builder, target_id| {
+                builder.with_breakable(Some(done_id), done_id, None, target_id, |builder| {
+                    if builder
+                        .lower_guarded_loop_body(body, guard_prelude_len, guard, filter)
+                        .is_none()
+                    {
+                        return;
+                    }
+                });
             });
         });
         self.aux.guard_ceilings.truncate(ceilings);
@@ -1030,13 +1033,16 @@ impl FunctionBuilder<'_> {
             }
         }
         let (guard_prelude_len, guard, filter) = super::control::loop_guards(expr);
-        self.with_breakable(Some(latch_id), done_id, None, |builder| {
-            if builder
-                .lower_guarded_loop_body(body, guard_prelude_len, guard, filter)
-                .is_none()
-            {
-                return;
-            }
+        let filum = iteration_thread(expr);
+        self.with_lane_owner(filum, expr.id, |builder, target_id| {
+            builder.with_breakable(Some(latch_id), done_id, None, target_id, |builder| {
+                if builder
+                    .lower_guarded_loop_body(body, guard_prelude_len, guard, filter)
+                    .is_none()
+                {
+                    return;
+                }
+            });
         });
         self.aux.guard_ceilings.truncate(ceilings);
         self.terminate_open_current(MirTerminatorKind::Goto(latch_id), span);

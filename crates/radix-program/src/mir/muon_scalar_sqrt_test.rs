@@ -174,7 +174,7 @@ fn muon_scale_kernels_lower_and_run_with_device_normalization() {
                     function,
                     signature: &signature,
                     context,
-                    domain: 0,
+                    domain: Some(0),
                     rank: 1,
                     nested_workgroup: None,
                     functions: &[],

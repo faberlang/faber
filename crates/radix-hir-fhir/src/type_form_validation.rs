@@ -232,6 +232,33 @@ impl radix_hir::visit::HirVisitor for TypeSiteCollector {
                     );
                 }
             }
+            radix_hir::HirItemKind::Space(space) => {
+                for (ordinal, axis) in space.axes.iter().enumerate() {
+                    register_annotation_type_sites(&mut self.sites, &owner, &axis.annotations);
+                    register_type_site(
+                        &mut self.sites,
+                        radix_hir::HirOwnerRef::Def(axis.def_id),
+                        radix_hir::HirTypeSlot::Field(ordinal as u32),
+                        axis.ty,
+                    );
+                }
+                for constraint in &space.constraints {
+                    register_annotation_type_sites(
+                        &mut self.sites,
+                        &owner,
+                        &constraint.annotations,
+                    );
+                }
+                for method in &space.methods {
+                    register_annotation_type_sites(&mut self.sites, &owner, &method.annotations);
+                    register_type_site(
+                        &mut self.sites,
+                        radix_hir::HirOwnerRef::Def(method.def_id),
+                        radix_hir::HirTypeSlot::Return,
+                        method.ret_ty,
+                    );
+                }
+            }
             radix_hir::HirItemKind::Import(_) => {}
         }
         radix_hir::visit::walk_item(self, item);
@@ -267,7 +294,8 @@ impl radix_hir::visit::HirVisitor for TypeSiteCollector {
     fn visit_expr(&mut self, expr: &radix_hir::HirExpression) {
         let previous = self.current_expr.replace(expr.id);
         match &expr.kind {
-            radix_hir::HirExpressionKind::Ascribe { target, .. } => {
+            radix_hir::HirExpressionKind::Ascribe { target, .. }
+            | radix_hir::HirExpressionKind::PointConstruct { target, .. } => {
                 register_type_site(
                     &mut self.sites,
                     radix_hir::HirOwnerRef::Hir(expr.id),
@@ -448,6 +476,7 @@ fn collect_named_type_defs(artifact: &HirArtifact) -> FxHashSet<radix_types::Def
                 | radix_hir::HirItemKind::Enum(_)
                 | radix_hir::HirItemKind::Interface(_)
                 | radix_hir::HirItemKind::TypeAlias(_)
+                | radix_hir::HirItemKind::Space(_)
         ) {
             defs.insert(item.def_id);
         }
@@ -457,6 +486,7 @@ fn collect_named_type_defs(artifact: &HirArtifact) -> FxHashSet<radix_types::Def
             match export {
                 crate::artifact::FileExportSnapshot::Struct { def_id, .. }
                 | crate::artifact::FileExportSnapshot::Enum { def_id, .. }
+                | crate::artifact::FileExportSnapshot::Space { def_id, .. }
                 | crate::artifact::FileExportSnapshot::Type {
                     def_id: Some(def_id),
                     ..
@@ -879,8 +909,44 @@ fn validate_named_form(
             return Ok(());
         }
     }
-    for (arg, expected) in form.args.iter().zip(applied_args) {
-        match expected {
+    validate_applied_arg_pairs(
+        &form.args,
+        &applied_args,
+        site,
+        root_slot,
+        types,
+        named_defs,
+        alias_params,
+        named_defaults,
+        conversation,
+        check_symbol,
+        check_def,
+        check_type,
+        check_index,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn validate_applied_arg_pairs(
+    form_args: &[radix_hir::HirTypeFormArg],
+    applied_args: &[radix_types::AppliedArg],
+    site: &radix_hir::HirTypeSite,
+    root_slot: &radix_hir::HirTypeSlot,
+    types: &radix_types::TypeTableSnapshot,
+    named_defs: &FxHashSet<radix_types::DefId>,
+    alias_params: &AliasParams,
+    named_defaults: &FxHashMap<
+        radix_types::DefId,
+        Vec<Option<radix_types::SemanticGenericParamDefault>>,
+    >,
+    conversation: Option<radix_types::DefId>,
+    check_symbol: &dyn Fn(radix_lexer::Symbol) -> Result<(), HirArtifactError>,
+    check_def: &dyn Fn(radix_types::DefId) -> Result<(), HirArtifactError>,
+    check_type: &dyn Fn(radix_types::TypeId) -> Result<(), HirArtifactError>,
+    check_index: &dyn Fn(radix_types::IndexId) -> Result<(), HirArtifactError>,
+) -> Result<(), HirArtifactError> {
+    for (arg, expected) in form_args.iter().zip(applied_args.iter()) {
+        match *expected {
             radix_types::AppliedArg::Type(expected) => match arg {
                 radix_hir::HirTypeFormArg::Type(child) => {
                     if child.ty != expected {
@@ -2758,10 +2824,55 @@ fn validate_type_form(
                 | radix_types::Type::Infer(_)
                 | radix_types::Type::InferUnion(_)
                 | radix_types::Type::MarkerHole { .. }
+                | radix_types::Type::Space(_)
                 | radix_types::Type::Error => {
                     if level.0 != 0 || !form.args.is_empty() {
                         return Err(type_presentation_issue("opaque_shape", site));
                     }
+                }
+                radix_types::Type::Point(space_ref) => {
+                    if level.0 != 0 {
+                        return Err(type_presentation_issue("opaque_shape", site));
+                    }
+                    fn collect_space_ref_applied_args(
+                        space_ref: &radix_types::SpaceRef,
+                        out: &mut Vec<radix_types::AppliedArg>,
+                    ) {
+                        match space_ref {
+                            radix_types::SpaceRef::Named(_) => {}
+                            radix_types::SpaceRef::Specialize { base, args } => {
+                                collect_space_ref_applied_args(base, out);
+                                out.extend(args.iter().cloned());
+                            }
+                            radix_types::SpaceRef::Refine { base, .. } => {
+                                collect_space_ref_applied_args(base, out);
+                            }
+                            radix_types::SpaceRef::Binary { left, right, .. } => {
+                                collect_space_ref_applied_args(left, out);
+                                collect_space_ref_applied_args(right, out);
+                            }
+                        }
+                    }
+                    let mut expected = Vec::new();
+                    collect_space_ref_applied_args(space_ref, &mut expected);
+                    if form.args.len() != expected.len() {
+                        return Err(type_presentation_issue("point_argument_arity", site));
+                    }
+                    validate_applied_arg_pairs(
+                        &form.args,
+                        &expected,
+                        site,
+                        root_slot,
+                        types,
+                        named_defs,
+                        alias_params,
+                        named_defaults,
+                        conversation,
+                        check_symbol,
+                        check_def,
+                        check_type,
+                        check_index,
+                    )?;
                 }
                 radix_types::Type::Struct(_)
                 | radix_types::Type::Enum(_)

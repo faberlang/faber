@@ -16,7 +16,7 @@ fn isolated_faber_copy(root: &Path) -> PathBuf {
     let bin_dir = root.join("isolated-bin");
     fs::create_dir_all(&bin_dir).expect("create isolated bin dir");
     let dst = bin_dir.join(format!("faber{}", std::env::consts::EXE_SUFFIX));
-    fs::copy(env!("CARGO_BIN_EXE_faber"), &dst).expect("copy faber binary");
+    fs::copy(env!("CARGO_BIN_EXE_faber-bare"), &dst).expect("copy faber binary");
     dst
 }
 

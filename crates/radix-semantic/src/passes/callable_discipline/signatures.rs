@@ -101,6 +101,7 @@ pub(in crate::passes) fn collect(hir: &HirModule, resolver: &Resolver) -> Author
                 | HirItemKind::Enum(_)
                 | HirItemKind::TypeAlias(_)
                 | HirItemKind::Schema(_)
+                | HirItemKind::Space(_)
                 | HirItemKind::Constant(_)
                 | HirItemKind::Import(_) => {}
             }
@@ -220,6 +221,7 @@ pub(super) fn collect_contracts(hir: &HirModule, resolver: &Resolver) -> Callabl
             HirItemKind::Enum(_)
             | HirItemKind::TypeAlias(_)
             | HirItemKind::Schema(_)
+            | HirItemKind::Space(_)
             | HirItemKind::Constant(_)
             | HirItemKind::Import(_) => {}
         }
@@ -261,6 +263,7 @@ pub(super) fn apply_settled(
             | HirItemKind::Enum(_)
             | HirItemKind::TypeAlias(_)
             | HirItemKind::Schema(_)
+            | HirItemKind::Space(_)
             | HirItemKind::Constant(_)
             | HirItemKind::Import(_) => {}
         }

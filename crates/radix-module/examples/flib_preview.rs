@@ -101,6 +101,14 @@ fn main() {
                     render_type(snapshot, &surface)
                 );
             }
+            FileExportKind::Space(space) => {
+                println!(
+                    "{} {}{}",
+                    surface.contextual_keyword(radix_lexer::KeywordId::Spatium),
+                    space.name,
+                    render_generic_params(&space.params),
+                );
+            }
         }
         println!();
     }
@@ -160,8 +168,7 @@ fn extract_interface(unit: &AnalyzedModule) -> (FileInterface, ParamNames) {
                     None,
                 )
             }
-            HirItemKind::Schema(_) => continue,
-            HirItemKind::Import(_) => continue,
+            HirItemKind::Schema(_) | HirItemKind::Import(_) | HirItemKind::Space(_) => continue,
         };
         interface.insert(FileExport { name, kind });
     }
@@ -175,9 +182,9 @@ fn item_name(item: &HirItemKind, unit: &AnalyzedModule) -> Option<String> {
         HirItemKind::Enum(enm) => unit.interner.resolve(enm.name),
         HirItemKind::Interface(interface) => unit.interner.resolve(interface.name),
         HirItemKind::TypeAlias(alias) => unit.interner.resolve(alias.name),
-        HirItemKind::Schema(_) => return None,
+        HirItemKind::Space(space) => unit.interner.resolve(space.name),
+        HirItemKind::Schema(_) | HirItemKind::Import(_) => return None,
         HirItemKind::Constant(konst) => unit.interner.resolve(konst.name),
-        HirItemKind::Import(_) => return None,
     };
     Some(name.to_owned())
 }
@@ -674,6 +681,40 @@ fn render_type(snapshot: &InterfaceTypeSnapshot, surface: &KeywordSurface) -> St
             format!("complexus<{}>", render_type(elem, surface))
         }
         InterfaceTypeSnapshot::Nominal(nominal) => nominal.name.clone(),
+        InterfaceTypeSnapshot::Point(space) => {
+            format!(
+                "{}<{}>",
+                surface.contextual_keyword(radix_lexer::KeywordId::Punctum),
+                render_space_ref(space, surface),
+            )
+        }
+    }
+}
+
+fn render_space_ref(space: &radix_module::file_interface::InterfaceSpaceRef, surface: &KeywordSurface) -> String {
+    match space {
+        radix_module::file_interface::InterfaceSpaceRef::Named(nominal) => nominal.name.clone(),
+        radix_module::file_interface::InterfaceSpaceRef::Specialize { base, args } => {
+            let args: Vec<String> = args
+                .iter()
+                .map(|a| render_applied_arg(a, surface))
+                .collect();
+            format!("{}<{}>", render_space_ref(base, surface), args.join(", "))
+        }
+        radix_module::file_interface::InterfaceSpaceRef::Refine { base, .. } => render_space_ref(base, surface),
+        radix_module::file_interface::InterfaceSpaceRef::Binary { left, op, right } => {
+            let op_s = match op {
+                radix_module::syntax::SpaceBinOp::Product => "×",
+                radix_module::syntax::SpaceBinOp::Intersection => "∩",
+                radix_module::syntax::SpaceBinOp::Union => "∪",
+                radix_module::syntax::SpaceBinOp::Difference => "∖",
+            };
+            format!(
+                "{} {op_s} {}",
+                render_space_ref(left, surface),
+                render_space_ref(right, surface)
+            )
+        }
     }
 }
 
@@ -712,6 +753,8 @@ fn render_index(index: &InterfaceIndexSnapshot) -> String {
         }
         InterfaceIndexSnapshot::Scale { base, factor } => format!("({}) * {factor}", render_index(base)),
         InterfaceIndexSnapshot::Divide { numerator, divisor } => format!("({}) / {divisor}", render_index(numerator)),
+        InterfaceIndexSnapshot::Add { lhs, rhs } => format!("{} + {}", render_index(lhs), render_index(rhs)),
+        InterfaceIndexSnapshot::Subtract { lhs, rhs } => format!("{} - {}", render_index(lhs), render_index(rhs)),
         InterfaceIndexSnapshot::RuntimeTensorParameterAxis { .. }
         | InterfaceIndexSnapshot::RuntimeTensorParameterFieldAxis { .. }
         | InterfaceIndexSnapshot::RuntimeListElementParameterAxis { .. }

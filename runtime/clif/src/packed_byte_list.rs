@@ -814,6 +814,11 @@ pub unsafe extern "C" fn __faber_clif_v1_packed_byte_list_rewidth(
 /// Create a zero-copy checked [`ByteView`] over a packed byte list, or return null when
 /// the requested window is out of bounds.
 ///
+/// Packed buffers use `ArenaBuf<u8>` allocations, not the list-buffer recycling
+/// pool used by `List`'s tagged-cell buffers. Growth allocates and copies instead
+/// of returning the old buffer to that pool, so no `disqualify_list_buf` call is
+/// needed. The view retains the source descriptor and reads its current buffer.
+///
 /// # Safety
 /// `arena` must be live. `source` must point to a live `PackedByteList` that remains
 /// immutable while the view is used.

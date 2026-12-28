@@ -262,6 +262,7 @@ impl CachedModuleSummary {
             comptime_reads: None,
             export_names: self.export_names.clone(),
             namespace_exports: BTreeMap::new(),
+            space_bodies_digest: None,
         }
     }
 }

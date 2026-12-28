@@ -123,12 +123,37 @@ pub(super) fn check_arena(
                 | Type::Infer(_)
                 | Type::InferUnion(_)
                 | Type::MarkerHole { .. }
-                | Type::Error
                 | Type::SymbolicFloat { .. }
                 | Type::SymbolicSigned { .. }
                 | Type::SymbolicUnsigned { .. }
                 | Type::SymbolicBits { .. }
-                | Type::SymbolicDecimal { .. } => {}
+                | Type::SymbolicDecimal { .. }
+                | Type::Space(_)
+                | Type::Error => {}
+                Type::Point(space) => {
+                    fn add_space(
+                        space: &radix_types::SpaceRef,
+                        add: &mut impl FnMut(radix_types::TypeId),
+                    ) {
+                        match space {
+                            radix_types::SpaceRef::Named(_) => {}
+                            radix_types::SpaceRef::Specialize { base, args } => {
+                                add_space(base, add);
+                                for arg in args {
+                                    if let radix_types::AppliedArg::Type(ty) = arg {
+                                        add(*ty);
+                                    }
+                                }
+                            }
+                            radix_types::SpaceRef::Refine { base, .. } => add_space(base, add),
+                            radix_types::SpaceRef::Binary { left, right, .. } => {
+                                add_space(left, add);
+                                add_space(right, add);
+                            }
+                        }
+                    }
+                    add_space(space, &mut add);
+                }
             }
             ids
         })

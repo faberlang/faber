@@ -39,6 +39,7 @@ import from "norma:fault"
 import from "norma:fs"
 import from "norma:process"
 import from "norma:value"
+import from "./common"
 
 @ public
 const signed MIN_LLVM_MAJOR = 18
@@ -58,15 +59,6 @@ const string ISSUE_PROBE_FAILED = "llvm_toolchain_probe_failed"
 const signed VERSION_PROBE_TIMEOUT_MS = 10000
 
 const list<string> COMPANION_TOOLS = ["llvm-as", "opt", "lld"]
-
-@ public
-class ToolchainError {
-    let string category
-    let string issue
-    let string shape
-    let string message
-    let signed exit_code
-}
 
 @ public
 class DiscoveryConfig {
@@ -116,32 +108,8 @@ class Toolchain {
     let signed llvm_major
 }
 
-fn make_error(string issue, string shape, string message, signed exit_code) → ToolchainError {
-    return ToolchainError { category ← "toolchain", issue ← issue, shape ← shape, message ← message, exit_code ← exit_code }
-}
-
-@ public
-fn to_refusal(ToolchainError err) → protocol.Refusal {
-    return protocol.target_refusal("llvm", err.category, err.issue, err.shape, err.message)
-}
-
-fn ascii_lower(string text) → string {
-    let list<string> lowers ← ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r", "s", "t", "u", "v", "w", "x", "y", "z"]
-    let list<b8> bytes ↤ text
-    mut list<string> parts ← empty
-
-    for from bytes at [i] let raw {
-        let signed b ↤ raw ↦ u8
-
-        if b ≽ 65 and b ≼ 90 {
-            parts.append(lowers[b - 65])
-        }
-        else {
-            parts.append(bytes[i ‥ i + 1] ↦ string ⊥ "")
-        }
-    }
-
-    return parts.join("")
+fn make_error(string issue, string shape, string message, signed exit_code) → common.LlvmError {
+    return common.make_error("toolchain", issue, shape, message, exit_code)
 }
 
 fn is_ascii_digit(signed b) → bool {
@@ -152,17 +120,22 @@ fn is_ascii_letter(signed b) → bool {
     return (b ≽ 65 and b ≼ 90) or (b ≽ 97 and b ≼ 122)
 }
 
-fn is_dir_sep(string ch, string dir_sep) → bool {
-    return ch ≡ dir_sep or (dir_sep ≡ "\\" and ch ≡ "/")
+fn is_dir_sep_byte(signed b, string dir_sep) → bool {
+    return b ≡ 47 or (dir_sep ≡ "\\" and b ≡ 92)
+}
+
+fn is_root_sep(string s, string dir_sep) → bool {
+    return s ≡ "/" or (dir_sep ≡ "\\" and s ≡ "\\")
 }
 
 fn strip_trailing_seps(string path, string dir_sep) → string {
-    mut signed end ← path.length()
+    let list<b8> bytes ↤ path
+    mut signed end ← bytes.length()
 
     for ∞ while end ≻ 1 {
-        let string ch ← path.slice(end - 1, end) ⊥ ""
+        let signed b ↤ bytes[end - 1] ↦ u8
 
-        if is_dir_sep(ch, dir_sep) {
+        if is_dir_sep_byte(b, dir_sep) {
             end ↓
         }
         else {
@@ -178,19 +151,20 @@ fn join_path(string dir, string leaf, string dir_sep) → string {
 
     let string clean ← strip_trailing_seps(dir, dir_sep)
 
-    if is_dir_sep(clean, dir_sep) then return "§§"(clean, leaf)
+    if is_root_sep(clean, dir_sep) then return "§§"(clean, leaf)
 
     return "§§§"(clean, dir_sep, leaf)
 }
 
 fn parent_dir(string path, string dir_sep) → string {
     let string clean ← strip_trailing_seps(path, dir_sep)
+    let list<b8> bytes ↤ clean
     mut signed last_sep ← -1
 
-    for range 0 ‥ clean.length() let i {
-        let string ch ← clean.slice(i, i + 1) ⊥ ""
+    for from bytes at [i] let raw {
+        let signed b ↤ raw ↦ u8
 
-        if is_dir_sep(ch, dir_sep) {
+        if is_dir_sep_byte(b, dir_sep) {
             last_sep ← i
         }
     }
@@ -269,7 +243,7 @@ fn select_locator(DiscoveryConfig cfg, string ∪ none llvm_home, string ∪ non
     return variant PathSearch { path_dirs ← split_path_dirs(path_var, path_sep) }
 }
 
-fn require_companion(string found, bool required, string tool, string source, string dir_desc) → string ⇥ ToolchainError {
+fn require_companion(string found, bool required, string tool, string source, string dir_desc) → string ⇥ common.LlvmError {
     if ¬ found.is_empty() or ¬ required {
         return found
     }
@@ -287,7 +261,7 @@ fn find_sibling_companion(string bin_dir, string tool, LocatorEnv env) → strin
     return ""
 }
 
-fn resolve_companions_in_dir(string bin_dir, string clang_path, string source, string dir_desc, DiscoveryConfig cfg, LocatorEnv env) → ToolchainPlan ⇥ ToolchainError {
+fn resolve_companions_in_dir(string bin_dir, string clang_path, string source, string dir_desc, DiscoveryConfig cfg, LocatorEnv env) → ToolchainPlan ⇥ common.LlvmError {
     let string llvm_as ← require_companion(find_sibling_companion(bin_dir, "llvm-as", env), cfg.require_llvm_as, "llvm-as", source, dir_desc)
     let string opt ← require_companion(find_sibling_companion(bin_dir, "opt", env), cfg.require_opt, "opt", source, dir_desc)
     let string lld ← require_companion(find_sibling_companion(bin_dir, "lld", env), cfg.require_lld, "lld", source, dir_desc)
@@ -320,7 +294,7 @@ fn is_absolute_path(string path, string dir_sep) → bool {
     return false
 }
 
-fn missing_llvm_home_error(string trimmed_home, string clang_path, string dir_sep) → ToolchainError {
+fn missing_llvm_home_error(string trimmed_home, string clang_path, string dir_sep) → common.LlvmError {
     if is_tilde_path(trimmed_home) then return make_error(ISSUE_MISSING, "clang", "LLVM clang not found at `§` (from LLVM_HOME=`§`; `~` is not shell-expanded in environment variables); refusing to fall back to PATH"(clang_path, trimmed_home), protocol.EXIT_UNAVAILABLE)
 
     if trimmed_home.contains("$") then return make_error(ISSUE_MISSING, "clang", "LLVM clang not found at `§` (from LLVM_HOME=`§`; environment variables are not expanded); refusing to fall back to PATH"(clang_path, trimmed_home), protocol.EXIT_UNAVAILABLE)
@@ -330,7 +304,7 @@ fn missing_llvm_home_error(string trimmed_home, string clang_path, string dir_se
     return make_error(ISSUE_MISSING, "clang", "LLVM clang not found at `§` (from LLVM_HOME); refusing to fall back to PATH"(clang_path), protocol.EXIT_UNAVAILABLE)
 }
 
-fn resolve_from_bin_dir(string bin_dir, string source, DiscoveryConfig cfg, LocatorEnv env) → ToolchainPlan ⇥ ToolchainError {
+fn resolve_from_bin_dir(string bin_dir, string source, DiscoveryConfig cfg, LocatorEnv env) → ToolchainPlan ⇥ common.LlvmError {
     let string clang_path ← join_path(bin_dir, exe_name("clang", env.exe_suffix), env.dir_sep)
 
     if ¬ env.existing_files.has(clang_path) then throw make_error(ISSUE_MISSING, "clang", "LLVM clang not found at `§` (from §); refusing to fall back to PATH"(clang_path, source), protocol.EXIT_UNAVAILABLE)
@@ -338,7 +312,7 @@ fn resolve_from_bin_dir(string bin_dir, string source, DiscoveryConfig cfg, Loca
     return resolve_companions_in_dir(bin_dir, clang_path, source, bin_dir, cfg, env)
 }
 
-fn resolve_from_llvm_home(string raw_home, DiscoveryConfig cfg, LocatorEnv env) → ToolchainPlan ⇥ ToolchainError {
+fn resolve_from_llvm_home(string raw_home, DiscoveryConfig cfg, LocatorEnv env) → ToolchainPlan ⇥ common.LlvmError {
     let string trimmed_home ← raw_home.trim()
 
     if trimmed_home.is_empty() then throw make_error(ISSUE_MISSING, "LLVM_HOME", "LLVM_HOME is set but empty; point it at an LLVM §+ prefix or unset it to search PATH"(MIN_LLVM_MAJOR), protocol.EXIT_UNAVAILABLE)
@@ -351,7 +325,7 @@ fn resolve_from_llvm_home(string raw_home, DiscoveryConfig cfg, LocatorEnv env) 
     return resolve_companions_in_dir(bin_dir, clang_path, "LLVM_HOME", bin_dir, cfg, env)
 }
 
-fn resolve_from_override_clang(string clang_path, DiscoveryConfig cfg, LocatorEnv env) → ToolchainPlan ⇥ ToolchainError {
+fn resolve_from_override_clang(string clang_path, DiscoveryConfig cfg, LocatorEnv env) → ToolchainPlan ⇥ common.LlvmError {
     if ¬ env.existing_files.has(clang_path) then throw make_error(ISSUE_MISSING, "clang", "explicit clang override not found at `§`; refusing to fall back to LLVM_HOME or PATH"(clang_path), protocol.EXIT_UNAVAILABLE)
 
     let string bin_dir ← parent_dir(clang_path, env.dir_sep)
@@ -359,7 +333,7 @@ fn resolve_from_override_clang(string clang_path, DiscoveryConfig cfg, LocatorEn
     return resolve_companions_in_dir(bin_dir, clang_path, "override-clang", dir_desc, cfg, env)
 }
 
-fn resolve_from_path(list<string> path_dirs, DiscoveryConfig cfg, LocatorEnv env) → ToolchainPlan ⇥ ToolchainError {
+fn resolve_from_path(list<string> path_dirs, DiscoveryConfig cfg, LocatorEnv env) → ToolchainPlan ⇥ common.LlvmError {
     let string clang_path ← find_in_dirs(path_dirs, "clang", env.dir_sep, env.exe_suffix, env.existing_files)
 
     if clang_path.is_empty() then throw make_error(ISSUE_MISSING, "clang", "LLVM clang (§+) not found on PATH; install upstream LLVM §+ or set LLVM_HOME"(MIN_LLVM_MAJOR, MIN_LLVM_MAJOR), protocol.EXIT_UNAVAILABLE)
@@ -369,7 +343,7 @@ fn resolve_from_path(list<string> path_dirs, DiscoveryConfig cfg, LocatorEnv env
     return resolve_companions_in_dir(clang_dir, clang_path, "PATH", dir_desc, cfg, env)
 }
 
-fn plan_for_locator(LocatorChoice choice, DiscoveryConfig cfg, LocatorEnv env) → ToolchainPlan ⇥ ToolchainError {
+fn plan_for_locator(LocatorChoice choice, DiscoveryConfig cfg, LocatorEnv env) → ToolchainPlan ⇥ common.LlvmError {
     match choice {
         case OverrideClang let clang_path then return resolve_from_override_clang(clang_path, cfg, env)
         case OverrideBinDir let bin_dir then return resolve_from_bin_dir(bin_dir, "override-bin-dir", cfg, env)
@@ -381,7 +355,7 @@ fn plan_for_locator(LocatorChoice choice, DiscoveryConfig cfg, LocatorEnv env) �
 # Pure locator implementing strict precedence without touching the host OS.
 # Order: override_clang -> override_bin_dir -> LLVM_HOME/bin -> sibling-only PATH.
 @ public
-fn plan_discovery(DiscoveryConfig cfg, LocatorEnv env) → ToolchainPlan ⇥ ToolchainError {
+fn plan_discovery(DiscoveryConfig cfg, LocatorEnv env) → ToolchainPlan ⇥ common.LlvmError {
     let LocatorChoice choice ← select_locator(cfg, env.llvm_home, env.path_var, env.path_sep)
     return plan_for_locator(choice, cfg, env)
 }
@@ -434,7 +408,7 @@ fn extract_major_after(list<string> tokens, string marker) → signed ∪ none {
     mut signed i ← 0
 
     for ∞ while i + 1 ≺ tokens.length() {
-        if ascii_lower(tokens[i]) ≡ marker then return parse_major_token(tokens[i + 1])
+        if common.ascii_lower(tokens[i]) ≡ marker then return parse_major_token(tokens[i + 1])
 
         i ↑
     }
@@ -446,12 +420,12 @@ fn extract_major_after(list<string> tokens, string marker) → signed ∪ none {
 # Explicitly rejects Apple Xcode Clang / Apple LLVM banners because their version
 # numbering does not correspond to upstream LLVM major releases.
 @ public
-fn parse_llvm_major(string banner, string tool_name coalesce "llvm-tool") → signed ⇥ ToolchainError {
+fn parse_llvm_major(string banner, string tool_name coalesce "llvm-tool") → signed ⇥ common.LlvmError {
     let string trimmed ← banner.trim()
 
     if trimmed.is_empty() then throw make_error(ISSUE_PROBE_FAILED, tool_name, "empty --version output from `§`"(tool_name), protocol.EXIT_SOFTWARE)
 
-    let string lower ← ascii_lower(trimmed)
+    let string lower ← common.ascii_lower(trimmed)
 
     if lower.contains("apple clang") or lower.contains("apple llvm") {
         throw make_error(ISSUE_VERSION_UNSUPPORTED, tool_name, "Apple-packaged `§` uses Xcode version numbering rather than upstream LLVM major versions; set LLVM_HOME or pass an explicit override pointing to upstream LLVM §+"(tool_name, MIN_LLVM_MAJOR), protocol.EXIT_UNAVAILABLE)
@@ -482,11 +456,11 @@ fn parse_llvm_major(string banner, string tool_name coalesce "llvm-tool") → si
     throw make_error(ISSUE_PROBE_FAILED, tool_name, "could not parse LLVM major version from `§` --version banner"(tool_name), protocol.EXIT_SOFTWARE)
 }
 
-fn check_clang_major(signed clang_major) → void ⇥ ToolchainError {
+fn check_clang_major(signed clang_major) → void ⇥ common.LlvmError {
     if clang_major ≺ MIN_LLVM_MAJOR then throw make_error(ISSUE_VERSION_UNSUPPORTED, "clang", "unsupported LLVM major version §; LLVM §+ is required for opaque pointers and required intrinsics"(clang_major, MIN_LLVM_MAJOR), protocol.EXIT_UNAVAILABLE)
 }
 
-fn check_companion_major(string tool_name, signed ∪ none observed, signed expected) → void ⇥ ToolchainError {
+fn check_companion_major(string tool_name, signed ∪ none observed, signed expected) → void ⇥ common.LlvmError {
     if observed ≡ null then return
 
     let signed major ↤ observed
@@ -497,7 +471,7 @@ fn check_companion_major(string tool_name, signed ∪ none observed, signed expe
 # Pure version floor and coherence validator.
 # Checks clang >= MIN_LLVM_MAJOR and every present companion matches clang's major.
 @ public
-fn validate_versions(ToolVersions versions) → signed ⇥ ToolchainError {
+fn validate_versions(ToolVersions versions) → signed ⇥ common.LlvmError {
     check_clang_major(versions.clang_major)
     check_companion_major("llvm-as", versions.llvm_as_major, versions.clang_major)
     check_companion_major("opt", versions.opt_major, versions.clang_major)
@@ -589,10 +563,10 @@ fn first_line(string text) → string {
     return lines[0].replace("\r", "").trim()
 }
 
-# Maps an IoFault from `--version` subprocess capture into a structured ToolchainError,
+# Maps an IoFault from `--version` subprocess capture into a structured common.LlvmError,
 # distinguishing deadline timeouts from spawn/execution failures.
 @ public
-fn probe_fault_error(fault.IoFault err, string tool_path, string tool_name, signed timeout_ms coalesce VERSION_PROBE_TIMEOUT_MS) → ToolchainError {
+fn probe_fault_error(fault.IoFault err, string tool_path, string tool_name, signed timeout_ms coalesce VERSION_PROBE_TIMEOUT_MS) → common.LlvmError {
     match err {
         case fault.IoFault.TimedOut let path {
             let string target ← when path.is_empty() then tool_path else path
@@ -604,7 +578,7 @@ fn probe_fault_error(fault.IoFault err, string tool_path, string tool_name, sign
     }
 }
 
-fn probe_tool_version(string tool_path, string tool_name) → signed ⇥ ToolchainError {
+fn probe_tool_version(string tool_path, string tool_name) → signed ⇥ common.LlvmError {
     let process.CaptureOptions opts ← process.CaptureOptions { timeout_ms ← VERSION_PROBE_TIMEOUT_MS }
     mut value raw ← null
 
@@ -630,7 +604,7 @@ fn probe_tool_version(string tool_path, string tool_name) → signed ⇥ Toolcha
     return parse_llvm_major(stdout, tool_name)
 }
 
-fn probe_and_check_companion(string tool_path, string tool_name, signed expected_major) → void ⇥ ToolchainError {
+fn probe_and_check_companion(string tool_path, string tool_name, signed expected_major) → void ⇥ common.LlvmError {
     if tool_path.is_empty() then return
 
     let signed major ← probe_tool_version(tool_path, tool_name)
@@ -641,7 +615,7 @@ fn probe_and_check_companion(string tool_path, string tool_name, signed expected
 # validates required companions before probing, probes --version with short-circuit
 # coherence checks, and returns a validated LLVM 18+ Toolchain.
 @ public
-fn discover(DiscoveryConfig cfg) → Toolchain ⇥ ToolchainError {
+fn discover(DiscoveryConfig cfg) → Toolchain ⇥ common.LlvmError {
     let HostEnvPlan host ← collect_host_env(cfg)
     let ToolchainPlan plan ← plan_for_locator(host.choice, cfg, host.env)
     let signed clang_major ← probe_tool_version(plan.clang, "clang")
@@ -656,6 +630,7 @@ fn discover(DiscoveryConfig cfg) → Toolchain ⇥ ToolchainError {
 import from "norma:emitter/protocol"
 import from "norma:fault"
 import from "norma:fs"
+import from "./common"
 import from "./toolchain" let tc
 
 fn parse_ok(string banner, string tool_name coalesce "clang") → signed {
@@ -682,10 +657,10 @@ fn validate_err_issue(tc.ToolVersions versions) → string {
     }
 }
 
-fn plan_err(tc.DiscoveryConfig cfg, tc.LocatorEnv env) → tc.ToolchainError {
+fn plan_err(tc.DiscoveryConfig cfg, tc.LocatorEnv env) → common.LlvmError {
     do {
         let _ ? ← tc.plan_discovery(cfg, env)
-        return tc.ToolchainError { category ← "", issue ← "", shape ← "", message ← "", exit_code ← 0 }
+        return common.LlvmError { category ← "", issue ← "", shape ← "", message ← "", exit_code ← 0 }
     }
     catch err {
         return err
@@ -696,10 +671,10 @@ fn plan_err_issue(tc.DiscoveryConfig cfg, tc.LocatorEnv env) → string {
     return plan_err(cfg, env).issue
 }
 
-fn discover_err(tc.DiscoveryConfig cfg) → tc.ToolchainError {
+fn discover_err(tc.DiscoveryConfig cfg) → common.LlvmError {
     do {
         let _ ? ← tc.discover(cfg)
-        return tc.ToolchainError { category ← "", issue ← "", shape ← "", message ← "", exit_code ← 0 }
+        return common.LlvmError { category ← "", issue ← "", shape ← "", message ← "", exit_code ← 0 }
     }
     catch err {
         return err
@@ -818,7 +793,7 @@ describe "LLVM locator precedence" {
         assert plan.opt ≡ ""
 
         let tc.LocatorEnv empty_home ← tc.LocatorEnv { llvm_home ← "", path_var ← "/usr/bin", existing_files ← files }
-        let tc.ToolchainError empty_err ← plan_err(tc.DiscoveryConfig {}, empty_home)
+        let common.LlvmError empty_err ← plan_err(tc.DiscoveryConfig {}, empty_home)
         assert empty_err.issue ≡ tc.ISSUE_MISSING
         assert empty_err.shape ≡ "LLVM_HOME"
         assert empty_err.message.contains("empty")
@@ -827,7 +802,7 @@ describe "LLVM locator precedence" {
         assert plan_err(tc.DiscoveryConfig {}, ws_home).shape ≡ "LLVM_HOME"
 
         let tc.LocatorEnv bad_home ← tc.LocatorEnv { llvm_home ← "/missing-llvm", path_var ← "/usr/bin", existing_files ← files }
-        let tc.ToolchainError bad_err ← plan_err(tc.DiscoveryConfig {}, bad_home)
+        let common.LlvmError bad_err ← plan_err(tc.DiscoveryConfig {}, bad_home)
         assert bad_err.issue ≡ tc.ISSUE_MISSING
         assert bad_err.message.contains("/missing-llvm/bin/clang")
         assert bad_err.message.contains("refusing to fall back to PATH")
@@ -839,7 +814,7 @@ describe "LLVM locator precedence" {
         files.add("/opt/homebrew/opt/llvm/bin/clang")
 
         let tc.LocatorEnv tilde_home ← tc.LocatorEnv { llvm_home ← "~", path_var ← "/usr/bin:/opt/homebrew/opt/llvm/bin", existing_files ← files }
-        let tc.ToolchainError tilde_err ← plan_err(tc.DiscoveryConfig {}, tilde_home)
+        let common.LlvmError tilde_err ← plan_err(tc.DiscoveryConfig {}, tilde_home)
         assert tilde_err.issue ≡ tc.ISSUE_MISSING
         assert tilde_err.shape ≡ "clang"
         assert tilde_err.message.contains("~/bin/clang")
@@ -847,13 +822,13 @@ describe "LLVM locator precedence" {
         assert tilde_err.message.contains("refusing to fall back to PATH")
 
         let tc.LocatorEnv tilde_sub ← tc.LocatorEnv { llvm_home ← "~/llvm", path_var ← "/usr/bin", existing_files ← files }
-        let tc.ToolchainError tilde_sub_err ← plan_err(tc.DiscoveryConfig {}, tilde_sub)
+        let common.LlvmError tilde_sub_err ← plan_err(tc.DiscoveryConfig {}, tilde_sub)
         assert tilde_sub_err.issue ≡ tc.ISSUE_MISSING
         assert tilde_sub_err.message.contains("~/llvm/bin/clang")
         assert tilde_sub_err.message.contains("refusing to fall back to PATH")
 
         let tc.LocatorEnv dot_home ← tc.LocatorEnv { llvm_home ← ".", path_var ← "/usr/bin", existing_files ← files }
-        let tc.ToolchainError dot_err ← plan_err(tc.DiscoveryConfig {}, dot_home)
+        let common.LlvmError dot_err ← plan_err(tc.DiscoveryConfig {}, dot_home)
         assert dot_err.issue ≡ tc.ISSUE_MISSING
         assert dot_err.shape ≡ "clang"
         assert dot_err.message.contains("./bin/clang")
@@ -861,13 +836,13 @@ describe "LLVM locator precedence" {
         assert dot_err.message.contains("refusing to fall back to PATH")
 
         let tc.LocatorEnv rel_home ← tc.LocatorEnv { llvm_home ← "custom-llvm", path_var ← "/usr/bin", existing_files ← files }
-        let tc.ToolchainError rel_err ← plan_err(tc.DiscoveryConfig {}, rel_home)
+        let common.LlvmError rel_err ← plan_err(tc.DiscoveryConfig {}, rel_home)
         assert rel_err.issue ≡ tc.ISSUE_MISSING
         assert rel_err.message.contains("custom-llvm/bin/clang")
         assert rel_err.message.contains("relative")
 
         let tc.LocatorEnv var_home ← tc.LocatorEnv { llvm_home ← "$HOME/llvm", path_var ← "/usr/bin", existing_files ← files }
-        let tc.ToolchainError var_err ← plan_err(tc.DiscoveryConfig {}, var_home)
+        let common.LlvmError var_err ← plan_err(tc.DiscoveryConfig {}, var_home)
         assert var_err.issue ≡ tc.ISSUE_MISSING
         assert var_err.message.contains("$HOME/llvm/bin/clang")
         assert var_err.message.contains("refusing to fall back to PATH")
@@ -889,7 +864,7 @@ describe "LLVM locator precedence" {
         assert plan.opt ≡ "/second/bin/opt"
         assert plan.lld ≡ ""
 
-        let tc.ToolchainError missing_lld ← plan_err(tc.DiscoveryConfig { require_lld ← true }, env)
+        let common.LlvmError missing_lld ← plan_err(tc.DiscoveryConfig { require_lld ← true }, env)
         assert missing_lld.issue ≡ tc.ISSUE_MISSING
         assert missing_lld.shape ≡ "lld"
         assert missing_lld.message.contains("/second/bin")
@@ -926,8 +901,8 @@ describe "LLVM locator precedence" {
     }
 
     test "to_refusal maps toolchain errors to protocol-v1 JSON fields" {
-        let tc.ToolchainError err ← tc.ToolchainError { category ← "toolchain", issue ← tc.ISSUE_VERSION_MISMATCH, shape ← "llvm-as", message ← "mismatch", exit_code ← 69 }
-        let _ r ← tc.to_refusal(err)
+        let common.LlvmError err ← common.make_error("toolchain", tc.ISSUE_VERSION_MISMATCH, "llvm-as", "mismatch", 69)
+        let _ r ← common.to_refusal(err)
         assert r.kind ≡ "target_refusal"
         assert r.target ≡ "llvm"
         assert r.category ≡ "toolchain"
@@ -938,7 +913,7 @@ describe "LLVM locator precedence" {
 
 describe "LLVM tool probing and discover short-circuiting" {
     test "probe_fault_error distinguishes TimedOut from execution failures" {
-        let tc.ToolchainError timeout_err ← tc.probe_fault_error(variant TimedOut { path ← "/opt/llvm/bin/opt" } ∷ fault.IoFault, "/opt/llvm/bin/opt", "opt")
+        let common.LlvmError timeout_err ← tc.probe_fault_error(variant TimedOut { path ← "/opt/llvm/bin/opt" } ∷ fault.IoFault, "/opt/llvm/bin/opt", "opt")
         assert timeout_err.issue ≡ tc.ISSUE_PROBE_FAILED
         assert timeout_err.shape ≡ "opt"
         assert timeout_err.exit_code ≡ protocol.EXIT_SOFTWARE
@@ -946,21 +921,21 @@ describe "LLVM tool probing and discover short-circuiting" {
         assert timeout_err.message.contains("/opt/llvm/bin/opt")
         assert timeout_err.message.contains("10000ms")
 
-        let tc.ToolchainError timeout_fallback ← tc.probe_fault_error(variant TimedOut { path ← "" } ∷ fault.IoFault, "/usr/bin/clang", "clang", 2500)
+        let common.LlvmError timeout_fallback ← tc.probe_fault_error(variant TimedOut { path ← "" } ∷ fault.IoFault, "/usr/bin/clang", "clang", 2500)
         assert timeout_fallback.message.contains("/usr/bin/clang")
         assert timeout_fallback.message.contains("2500ms")
 
-        let tc.ToolchainError missing_err ← tc.probe_fault_error(variant NotFound { path ← "/opt/llvm/bin/opt" } ∷ fault.IoFault, "/opt/llvm/bin/opt", "opt")
+        let common.LlvmError missing_err ← tc.probe_fault_error(variant NotFound { path ← "/opt/llvm/bin/opt" } ∷ fault.IoFault, "/opt/llvm/bin/opt", "opt")
         assert missing_err.issue ≡ tc.ISSUE_PROBE_FAILED
         assert missing_err.message.contains("binary not found")
         assert ¬ missing_err.message.contains("timed out")
 
-        let tc.ToolchainError perm_err ← tc.probe_fault_error(variant Permission { path ← "/opt/llvm/bin/opt" } ∷ fault.IoFault, "/opt/llvm/bin/opt", "opt")
+        let common.LlvmError perm_err ← tc.probe_fault_error(variant Permission { path ← "/opt/llvm/bin/opt" } ∷ fault.IoFault, "/opt/llvm/bin/opt", "opt")
         assert perm_err.issue ≡ tc.ISSUE_PROBE_FAILED
         assert perm_err.message.contains("permission denied")
         assert ¬ perm_err.message.contains("timed out")
 
-        let tc.ToolchainError io_err ← tc.probe_fault_error(variant Io { path ← "/opt/llvm/bin/opt" } ∷ fault.IoFault, "/opt/llvm/bin/opt", "opt")
+        let common.LlvmError io_err ← tc.probe_fault_error(variant Io { path ← "/opt/llvm/bin/opt" } ∷ fault.IoFault, "/opt/llvm/bin/opt", "opt")
         assert io_err.issue ≡ tc.ISSUE_PROBE_FAILED
         assert io_err.message.contains("failed to execute")
         assert ¬ io_err.message.contains("timed out")
@@ -972,12 +947,12 @@ describe "LLVM tool probing and discover short-circuiting" {
         let string fake_clang ← fs.join([dir, "clang"])
         fs.write_file(fake_clang, "not executable") ⊥ pass
 
-        let tc.ToolchainError missing_err ← discover_err(tc.DiscoveryConfig { override_bin_dir ← dir, require_lld ← true })
+        let common.LlvmError missing_err ← discover_err(tc.DiscoveryConfig { override_bin_dir ← dir, require_lld ← true })
         assert missing_err.issue ≡ tc.ISSUE_MISSING
         assert missing_err.shape ≡ "lld"
         assert missing_err.exit_code ≡ protocol.EXIT_UNAVAILABLE
 
-        let tc.ToolchainError probe_err ← discover_err(tc.DiscoveryConfig { override_bin_dir ← dir })
+        let common.LlvmError probe_err ← discover_err(tc.DiscoveryConfig { override_bin_dir ← dir })
         assert probe_err.issue ≡ tc.ISSUE_PROBE_FAILED
         assert probe_err.shape ≡ "clang"
         assert probe_err.exit_code ≡ protocol.EXIT_SOFTWARE

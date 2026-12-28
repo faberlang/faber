@@ -31,7 +31,7 @@ import from "norma:console"
 # Common mistakes:
 #   • Assuming the integer is converted to a float before comparing, so that
 #     distinct integers above 2^53 compare equal. They do not.
-#   • Expecting the same freedom in arithmetic: `int + float` still needs `↦`.
+#   • Expecting the same freedom in arithmetic: `signed + float` still needs `↦`.
 #
 # See also: ≅, comparatio, fractus, numerus
 # =============================================================================

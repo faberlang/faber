@@ -64,6 +64,8 @@ pub(crate) mod convert_bytes;
 mod convert_bytes_test;
 pub(crate) mod convert_words;
 mod decimal_methods;
+mod dense_loop;
+mod dense_rmw;
 mod device;
 mod display;
 mod entry_shims;
@@ -790,6 +792,14 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
             }
             Ok(Rep::Tuple)
         }
+        Type::Point(space_ref) => {
+            if let Some(domain) = table.space_ref_base_domain(space_ref) {
+                for axis in &domain.axes {
+                    rep_of(table, MirType::semantic(axis.ty))?;
+                }
+            }
+            Ok(Rep::Tuple)
+        }
         Type::Record(fields) => {
             for field in fields.values() {
                 rep_of(table, MirType::semantic(*field))?;
@@ -1326,6 +1336,8 @@ struct FunctionLower<'f, 'a> {
     /// Populated in `StructMeta::order` at `construct_stmt_idx` to preserve evaluation order
     /// and snapshot semantics; read directly by `read_projected`.
     scalar_pairs: FxHashMap<(Slot, radix_lexer::Symbol), (Value, Rep)>,
+    /// Snapshotted words for nonescaping fixed-arity tensor coordinates.
+    tensor_coordinate_words: FxHashMap<MirTempId, Vec<Value>>,
 }
 
 /// Seal all synthetic edges before defining the declared body.
@@ -1423,6 +1435,7 @@ fn lower_function(state: &mut ModuleState<'_>, function: &MirFunction) -> Lowere
             protocol,
             wide_stack_slots: FxHashMap::default(),
             scalar_pairs: FxHashMap::default(),
+            tensor_coordinate_words: FxHashMap::default(),
         };
         lower.run(function, entry)?;
         lower.builder.seal_all_blocks();
@@ -1477,6 +1490,7 @@ impl FunctionLower<'_, '_> {
 
         let reachable = self.reachable_blocks(function);
         let temp_uses = fast_store::TempUses::collect(function);
+        let dense_loops = self.dense_loops(function, &temp_uses, &reachable);
         let scalar_pair_plan = pair_scalar::ScalarPairPlan::for_function(
             function,
             self.state.input.types,
@@ -1494,6 +1508,8 @@ impl FunctionLower<'_, '_> {
                 self.builder.ins().trap(TrapCode::unwrap_user(1));
                 continue;
             }
+            let coordinate_temps =
+                self.fixed_tensor_coordinate_temps(&block.statements, &temp_uses);
             let mut index = 0;
             while index < block.statements.len() {
                 if position == 0 {
@@ -1530,6 +1546,34 @@ impl FunctionLower<'_, '_> {
                     continue;
                 }
                 let statement = &block.statements[index];
+                if let Some(plan) = dense_loops.bodies.get(&block.id)
+                    && self.dense_loop_access(plan, statement)?
+                {
+                    index += 1;
+                    continue;
+                }
+                if !self.device.shape_error.is_pending()
+                    && let Some(consumed) =
+                        self.try_dense_f64_add(&block.statements[index..], &temp_uses)?
+                {
+                    index += consumed;
+                    continue;
+                }
+                if let MirStatementKind::Construct {
+                    destination,
+                    aggregate,
+                } = &statement.kind
+                    && let MirPlaceBase::Temp(temp) = destination.base
+                    && coordinate_temps.contains(&temp)
+                    && destination.projections.is_empty()
+                {
+                    if self.device.shape_error.is_pending() {
+                        self.trap_pending_shape_error()?;
+                    }
+                    self.construct_tensor_coordinate_words(temp, aggregate)?;
+                    index += 1;
+                    continue;
+                }
                 if !self.device.shape_error.is_pending()
                     && self.scalar_wide_eligible(statement, &temp_uses)
                     && let MirStatementKind::Assign { place, value } = &statement.kind
@@ -1552,6 +1596,16 @@ impl FunctionLower<'_, '_> {
                     self.statement(statement)?;
                 }
                 index += 1;
+            }
+            if let Some(plan) = dense_loops.bodies.get(&block.id) {
+                self.finish_dense_iteration(plan)?;
+            }
+            if let Some(plan) = dense_loops
+                .entries
+                .get(&block.id)
+                .and_then(|id| dense_loops.bodies.get(id))
+            {
+                self.start_dense_loop(plan);
             }
             self.terminator(&block.terminator)?;
         }
@@ -1996,6 +2050,7 @@ impl FunctionLower<'_, '_> {
                 | MirAggregateKind::EnumVariant(_)
                 | MirAggregateKind::Record => self.construct_struct(destination, aggregate),
                 MirAggregateKind::Tuple => self.construct_tuple(destination, aggregate),
+                MirAggregateKind::Point => self.construct_point(destination, aggregate),
                 MirAggregateKind::Interval { .. } => {
                     self.construct_interval(destination, aggregate)
                 }

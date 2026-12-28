@@ -2906,6 +2906,7 @@ fn lower_function(
             continue;
         }
         lowerer.block_val_tys.clear();
+        lowerer.val_reprs.clear();
         lowerer.known_variants = seeded_variants
             .get(&mir_block.id)
             .cloned()

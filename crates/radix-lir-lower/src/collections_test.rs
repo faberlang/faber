@@ -835,6 +835,133 @@ fn refuses_value_kind_ptr_contains_and_struct_panic() {
         "expected runtime-call-collection refusal, got {err:?}"
     );
 }
+#[test]
+fn refuses_i128_collection_value_receiver_shape() {
+    let mut types = TypeTable::new();
+    let interner = Interner::new();
+    let int_id = types.intern(Type::Primitive(Primitive::Int));
+    // Receiver-shape coverage: val_reprs also handles these ordinary assignments.
+    // list<i128>.sum() refuses cleanly instead of summing pointer words.
+    let i128_id = types.intern(Type::SizedNumeric(
+        Primitive::Int,
+        radix_types::NumericWidth::SignedBits(128),
+    ));
+    let i128_ty = MirType::semantic(i128_id);
+    let list_i128_id = types.intern(Type::Array(i128_id));
+    let list_i128_ty = MirType::semantic(list_i128_id);
+    let sum_fn = ret_fn(
+        vec![local(0, list_i128_ty, true), local(1, i128_ty, true)],
+        i128_ty,
+        vec![
+            stmt(MirStatementKind::Construct {
+                destination: MirPlace::local(MirLocalId(0)),
+                aggregate: MirAggregate {
+                    kind: MirAggregateKind::Array,
+                    ty: list_i128_ty,
+                    fields: MirAggregateFields::Ordered(vec![MirAggregateItem::Operand(
+                        MirOperand::Constant(MirConstant::Int(7)),
+                    )]),
+                },
+            }),
+            stmt(MirStatementKind::Assign {
+                place: MirPlace::local(MirLocalId(0)),
+                value: MirValue {
+                    id: MirValueId(0),
+                    kind: radix_mir::MirValueKind::Operand(MirOperand::Place(MirPlace::local(
+                        MirLocalId(0),
+                    ))),
+                    ty: list_i128_ty,
+                    span: Span::default(),
+                },
+            }),
+            stmt(MirStatementKind::RuntimeCall {
+                destination: Some(MirPlace::local(MirLocalId(1))),
+                call: MirRuntimeCall {
+                    intrinsic: MirIntrinsic::Collection(MirCollectionOp::Sum),
+                    args: vec![MirOperand::Value(MirValueId(0))],
+                    return_ty: i128_ty,
+                },
+            }),
+        ],
+        Some(1),
+    );
+    let prog = MirProgram {
+        functions: vec![sum_fn],
+        ..MirProgram::default()
+    };
+    let mut ctx = MirValidationContext::new(&types);
+    ctx.interner = radix_mir::MirInterner::Borrowed(&interner);
+    let validated = ValidatedMir::new(prog, ctx).expect("valid sum MIR");
+    let err = lower_program_with_config(&validated, LowerConfig::canonical())
+        .expect_err("list<i128>.sum must refuse pointer-word summation");
+    assert!(
+        matches!(
+            err,
+            crate::LowerError::Unsupported {
+                feature: "runtime-call-collection",
+                ..
+            }
+        ),
+        "expected runtime-call-collection refusal, got {err:?}"
+    );
+
+    // list<i128>.arg_max() refuses cleanly instead of ordering pointer words.
+    let opt_int_id = types.intern(Type::Option(int_id));
+    let opt_int_ty = MirType::semantic(opt_int_id);
+    let arg_max_fn = ret_fn(
+        vec![local(0, list_i128_ty, true), local(1, opt_int_ty, true)],
+        opt_int_ty,
+        vec![
+            stmt(MirStatementKind::Construct {
+                destination: MirPlace::local(MirLocalId(0)),
+                aggregate: MirAggregate {
+                    kind: MirAggregateKind::Array,
+                    ty: list_i128_ty,
+                    fields: MirAggregateFields::Ordered(vec![]),
+                },
+            }),
+            stmt(MirStatementKind::Assign {
+                place: MirPlace::local(MirLocalId(0)),
+                value: MirValue {
+                    id: MirValueId(0),
+                    kind: radix_mir::MirValueKind::Operand(MirOperand::Place(MirPlace::local(
+                        MirLocalId(0),
+                    ))),
+                    ty: list_i128_ty,
+                    span: Span::default(),
+                },
+            }),
+            stmt(MirStatementKind::RuntimeCall {
+                destination: Some(MirPlace::local(MirLocalId(1))),
+                call: MirRuntimeCall {
+                    intrinsic: MirIntrinsic::Collection(MirCollectionOp::ArgMax),
+                    args: vec![MirOperand::Value(MirValueId(0))],
+                    return_ty: opt_int_ty,
+                },
+            }),
+        ],
+        Some(1),
+    );
+    let prog = MirProgram {
+        functions: vec![arg_max_fn],
+        ..MirProgram::default()
+    };
+    let mut ctx = MirValidationContext::new(&types);
+    ctx.interner = radix_mir::MirInterner::Borrowed(&interner);
+    let validated = ValidatedMir::new(prog, ctx).expect("valid arg_max MIR");
+    let err = lower_program_with_config(&validated, LowerConfig::canonical())
+        .expect_err("list<i128>.arg_max must refuse pointer-word ordering");
+    assert!(
+        matches!(
+            err,
+            crate::LowerError::Unsupported {
+                feature: "runtime-call-collection",
+                ..
+            }
+        ),
+        "expected runtime-call-collection refusal, got {err:?}"
+    );
+}
 
 #[test]
 fn recovery_block_takes_priority_over_inline_recovery_in_collections() {

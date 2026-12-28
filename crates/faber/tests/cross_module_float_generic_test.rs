@@ -90,7 +90,7 @@ fn cross_module_float_generic_package_runs_on_clif() {
     let dir = tempfile::tempdir().expect("tempdir");
     write_cross_module_package(dir.path());
 
-    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+    let output = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .args(["run", "--target", "clif-jit"])
         .arg(dir.path())
         .stdin(Stdio::null())

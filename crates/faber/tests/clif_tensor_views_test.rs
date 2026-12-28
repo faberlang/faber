@@ -31,7 +31,7 @@ fn checked_kernel_exits_and_tensor_views_match_the_corpus() {
         "tensor-bracket-range/tensor-bracket-range-rank2-slots-slice-and-drop",
     ] {
         let path = root.join("corpus/behavior").join(case).join("main.fab");
-        let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+        let output = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
             .arg("corpus")
             .arg(path)
             .args(["--target", "clif-jit"])

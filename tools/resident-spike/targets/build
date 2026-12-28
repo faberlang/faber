@@ -1,0 +1,5 @@
+#!/bin/bash
+set -euo pipefail
+export CGO_CFLAGS="-I$(llvm-config --includedir)"
+export CGO_LDFLAGS="-L$(llvm-config --libdir) -Wl,-rpath,$(llvm-config --libdir) -lclang"
+go build -o target/services/bin/probe tools/resident-spike/targets/*.go

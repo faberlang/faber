@@ -812,3 +812,55 @@ fn map_head_is_contextual_and_lexes_as_identifiers() {
         assert!(matches!(token.kind, TokenKind::Ident(_)), "{source}");
     }
 }
+
+#[test]
+fn space_point_and_without_are_tokenless_contextual_identifiers() {
+    let expected: &[(&str, KeywordId, &[KeywordOwner])] = &[
+        (
+            "spatium",
+            KeywordId::Spatium,
+            &[KeywordOwner::DeclarationIntroducer],
+        ),
+        (
+            "punctum",
+            KeywordId::Punctum,
+            &[KeywordOwner::TypeName, KeywordOwner::Constructor],
+        ),
+        ("sine", KeywordId::Sine, &[KeywordOwner::SpaceConstraint]),
+    ];
+    for &(key, id, expected_owners) in expected {
+        let spec = lookup_keyword_spec(key).unwrap_or_else(|| panic!("missing '{key}'"));
+        assert_eq!(spec.id, id);
+        assert_eq!(lookup_keyword_spec_by_id(id).text, key);
+        assert!(spec.token_kind.is_none(), "'{key}' must stay tokenless");
+        let KeywordScope::Contextual(owners) = spec.scope else {
+            panic!("'{key}' must be contextual");
+        };
+        assert_eq!(owners, expected_owners, "'{key}' owners");
+    }
+
+    for (word, source) in [
+        ("space", "c.space()"),
+        ("space", "let signed space ← 1"),
+        ("space", "space(4)"),
+        ("spatium", "c.spatium()"),
+        ("point", "point(1, 2)"),
+        ("point", "point<T>(x)"),
+        ("punctum", "ex punctum sit x, y"),
+        ("without", "let bool without ← true"),
+        ("sine", "let bivalens sine ← verum"),
+    ] {
+        let result = crate::lex(source);
+        assert!(result.success(), "{source}: {:?}", result.errors);
+        let token = result
+            .tokens
+            .iter()
+            .find(|token| &source[token.span.start as usize..token.span.end as usize] == word)
+            .unwrap_or_else(|| panic!("missing '{word}' token in '{source}'"));
+        assert!(
+            matches!(token.kind, TokenKind::Ident(_)),
+            "'{word}' in '{source}' must lex as Ident, got {:?}",
+            token.kind
+        );
+    }
+}

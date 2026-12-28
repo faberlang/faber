@@ -1,6 +1,6 @@
 [package]
 name = "faber"
-version = "1.43.0"
+version = "1.44.0"
 edition = "2024"
 description = "Faber project and package tool"
 license = "MIT OR Apache-2.0"
@@ -20,7 +20,7 @@ name = "faber_cli"
 path = "src/lib.rs"
 
 [[bin]]
-name = "faber"
+name = "faber-bare"
 path = "src/main.rs"
 
 [[test]]

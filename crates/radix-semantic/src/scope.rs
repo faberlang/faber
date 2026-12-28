@@ -35,6 +35,7 @@
 //! must check [`crate::SemanticResult::success`] before treating returned HIR and companion facts
 //! as successfully analyzed input.
 
+mod artifact_sizes;
 mod interface;
 #[cfg(feature = "hir-fhir")]
 mod interface_wire;
@@ -273,6 +274,8 @@ pub struct Scope {
     /// Each `None` means the name was previously absent. Exiting replays this list backwards
     /// and empties it, so repeated bindings in one frame restore the original outer state.
     pub shadow_deltas: Vec<(LexSymbol, Option<DefId>)>,
+    /// Undo log for active enclosing `apud` coordinate spellings introduced in this frame.
+    pub apud_deltas: Vec<(LexSymbol, Option<ScopeId>)>,
 }
 
 impl Scope {
@@ -289,6 +292,7 @@ impl Scope {
             symbols: FxHashMap::default(),
             shadowed_types: FxHashMap::default(),
             shadow_deltas: Vec::new(),
+            apud_deltas: Vec::new(),
         }
     }
 }
@@ -747,7 +751,8 @@ fn exported_member_kind(export: &FileExportKind) -> InterfaceMemberKind {
         FileExportKind::TypeAlias(_)
         | FileExportKind::Struct(_)
         | FileExportKind::Enum(_)
-        | FileExportKind::Interface(_) => InterfaceMemberKind::Type,
+        | FileExportKind::Interface(_)
+        | FileExportKind::Space(_) => InterfaceMemberKind::Type,
         FileExportKind::Const(..) => InterfaceMemberKind::Const,
     }
 }
@@ -929,6 +934,10 @@ pub enum SymbolKind {
     /// a genus: the schema carries ordered relational column metadata, never a
     /// field list, and is never a runtime value.
     Schema,
+    /// Computational space declaration (`spatium`).
+    Space,
+    /// Coordinate axis member declared inside a `spatium`.
+    SpaceAxis,
     /// Import namespace binding used to route qualified member lookup.
     Module,
 }
@@ -948,6 +957,7 @@ impl SymbolKind {
                 | SymbolKind::TypeAlias
                 | SymbolKind::TypeParam
                 | SymbolKind::Schema
+                | SymbolKind::Space
         )
     }
 
@@ -967,6 +977,7 @@ impl SymbolKind {
                 | SymbolKind::IndexParam
                 | SymbolKind::PolicyParam
                 | SymbolKind::Schema
+                | SymbolKind::Space
         )
     }
 }
@@ -1016,6 +1027,21 @@ pub enum QualifiedVariantPathLookup {
     /// The penultimate names a variant-bearing type export of the namespace
     /// but the terminal is not among its declared variants — fail closed.
     UnknownVariant,
+}
+
+/// Imported `spatium` surface row exposed for post-reload domain reconstruction.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportedSpaceImportSurface {
+    /// Namespace binding key in `file_interfaces`.
+    pub namespace: LexSymbol,
+    /// Producer module identity, when available.
+    pub identity: Option<InterfaceLibraryIdentity>,
+    /// Consumer-local `DefId` of the imported space.
+    pub space_def_id: DefId,
+    /// Canonical space declaration name in its home module.
+    pub canonical_name: LexSymbol,
+    /// Exported surface spellings in `namespace` for fallback provider matching.
+    pub export_surfaces: Vec<LexSymbol>,
 }
 
 /// Start of resolver-allocated declaration IDs; owned by `radix_types` alongside `DefId` ranges.
@@ -2587,6 +2613,12 @@ impl Resolver {
         self.variants.all_parents()
     }
 
+    /// Return the parent enum/union definition identity for `variant_def_id`, if registered.
+    #[must_use]
+    pub fn variant_parent(&self, variant_def_id: DefId) -> Option<DefId> {
+        self.variants.parent_of(variant_def_id)
+    }
+
     /// Keep the identity map and first-registration-order mirror coherent on insert or update.
     pub(crate) fn register_gpu_builtin(
         &mut self,
@@ -2669,6 +2701,17 @@ impl Resolver {
     /// the active lookup chain. Repeated exit at the global frame is a no-op.
     pub fn exit_scope(&mut self) {
         self.lexical.exit_scope();
+    }
+
+    /// Record an `apud` coordinate spelling introduced in the current lexical frame.
+    pub(crate) fn record_apud_coordinate(&mut self, name: LexSymbol) {
+        self.lexical.record_apud_coordinate(name);
+    }
+
+    /// Return `true` if `name` is an active `apud` coordinate owned by a strictly enclosing frame.
+    #[must_use]
+    pub(crate) fn is_enclosing_apud_coordinate(&self, name: LexSymbol) -> bool {
+        self.lexical.is_enclosing_apud_coordinate(name)
     }
 
     /// Bind a symbol's name in the current frame and store its definition metadata.
@@ -2970,6 +3013,236 @@ impl Resolver {
         self.declarations.schemas.get(&def_id)
     }
 
+    /// Ensure an empty [`state::SpaceMetadata`] record exists for `space_def_id`.
+    pub fn ensure_space_metadata(&mut self, space_def_id: DefId) {
+        self.declarations.spaces.entry(space_def_id).or_default();
+    }
+
+    /// Define a new axis under `space_def_id`, returning `None` if an axis with `name` already exists.
+    pub fn define_space_axis(
+        &mut self,
+        space_def_id: DefId,
+        name: LexSymbol,
+        span: Span,
+    ) -> Option<DefId> {
+        if self
+            .declarations
+            .spaces
+            .get(&space_def_id)
+            .is_some_and(|meta| meta.axis_lookup.contains_key(&name))
+        {
+            return None;
+        }
+        let mut def_id = self.fresh_def_id();
+        while self.symbols.contains_key(&def_id) {
+            def_id = self.fresh_def_id();
+        }
+        self.symbols.insert(
+            def_id,
+            Symbol {
+                def_id,
+                name,
+                kind: SymbolKind::SpaceAxis,
+                ty: None,
+                mutable: false,
+                span,
+            },
+        );
+        let meta = self.declarations.spaces.entry(space_def_id).or_default();
+        meta.axes.push((def_id, name));
+        meta.axis_lookup.insert(name, def_id);
+        Some(def_id)
+    }
+
+    /// Define a new method under `space_def_id`, returning `None` if a method with `name` already exists.
+    pub fn define_space_method(
+        &mut self,
+        space_def_id: DefId,
+        name: LexSymbol,
+        span: Span,
+    ) -> Option<DefId> {
+        if self
+            .declarations
+            .spaces
+            .get(&space_def_id)
+            .is_some_and(|meta| meta.method_lookup.contains_key(&name))
+        {
+            return None;
+        }
+        let mut def_id = self.fresh_def_id();
+        while self.symbols.contains_key(&def_id) {
+            def_id = self.fresh_def_id();
+        }
+        self.symbols.insert(
+            def_id,
+            Symbol {
+                def_id,
+                name,
+                kind: SymbolKind::Method,
+                ty: None,
+                mutable: false,
+                span,
+            },
+        );
+        let meta = self.declarations.spaces.entry(space_def_id).or_default();
+        meta.methods.push((def_id, name));
+        meta.method_lookup.insert(name, def_id);
+        Some(def_id)
+    }
+
+    /// Mark `space_def_id` as a derived space referencing `deps`.
+    pub fn register_space_derived(&mut self, space_def_id: DefId, deps: Vec<DefId>) {
+        let meta = self.declarations.spaces.entry(space_def_id).or_default();
+        meta.is_derived = true;
+        meta.derived_deps = deps;
+    }
+
+    /// Look up the resolved `DefId` of a named axis declared on `space_def_id`.
+    #[must_use]
+    pub fn space_axis_def_id(&self, space_def_id: DefId, name: LexSymbol) -> Option<DefId> {
+        self.declarations
+            .spaces
+            .get(&space_def_id)?
+            .axis_lookup
+            .get(&name)
+            .copied()
+    }
+
+    /// Look up the resolved `DefId` of a named method declared on `space_def_id`.
+    #[must_use]
+    pub fn space_method_def_id(&self, space_def_id: DefId, name: LexSymbol) -> Option<DefId> {
+        self.declarations
+            .spaces
+            .get(&space_def_id)?
+            .method_lookup
+            .get(&name)
+            .copied()
+    }
+
+    /// Find the defining space of an axis or method declared in this resolver.
+    #[must_use]
+    pub fn space_member_owner(&self, member: DefId) -> Option<DefId> {
+        self.declarations
+            .spaces
+            .iter()
+            .find_map(|(&space, metadata)| {
+                metadata
+                    .axes
+                    .iter()
+                    .chain(&metadata.methods)
+                    .any(|(def_id, _)| *def_id == member)
+                    .then_some(space)
+            })
+    }
+
+    /// Return the space metadata recorded for `space_def_id`.
+    #[must_use]
+    pub fn space_metadata(&self, space_def_id: DefId) -> Option<&state::SpaceMetadata> {
+        self.declarations.spaces.get(&space_def_id)
+    }
+
+    /// Collect all axes reachable from `space_def_id` (including through derived dependencies),
+    /// preserving declaration order and guarding against cycles.
+    #[must_use]
+    pub fn space_axes_for_def_id(&self, space_def_id: DefId) -> Vec<(DefId, LexSymbol)> {
+        fn visit(
+            resolver: &Resolver,
+            def_id: DefId,
+            visited: &mut FxHashSet<DefId>,
+            seen_axes: &mut FxHashSet<DefId>,
+            out: &mut Vec<(DefId, LexSymbol)>,
+        ) {
+            if !visited.insert(def_id) {
+                return;
+            }
+            let Some(meta) = resolver.declarations.spaces.get(&def_id) else {
+                return;
+            };
+            for &(axis_def, axis_name) in &meta.axes {
+                if seen_axes.insert(axis_def) {
+                    out.push((axis_def, axis_name));
+                }
+            }
+            for &dep in &meta.derived_deps {
+                visit(resolver, dep, visited, seen_axes, out);
+            }
+        }
+        let mut out = Vec::new();
+        let mut visited = FxHashSet::default();
+        let mut seen_axes = FxHashSet::default();
+        visit(self, space_def_id, &mut visited, &mut seen_axes, &mut out);
+        out
+    }
+
+    /// Resolve a syntactic [`radix_syntax::SpaceExprKind::Named`] path (`[Name]` or `[pkg, Name]`)
+    /// to a space `DefId`, without requiring a [`TypeTable`].
+    #[must_use]
+    pub fn resolve_space_path_def_id(&self, path: &[radix_syntax::Ident]) -> Option<DefId> {
+        match path {
+            [ident] => {
+                if let Some(def_id) = self.lookup_type(ident.name)
+                    && self
+                        .get_symbol(def_id)
+                        .is_some_and(|sym| sym.kind == SymbolKind::Space)
+                {
+                    return Some(def_id);
+                }
+                if let Some(binding) = self.lookup(ident.name)
+                    && let Some(def_id) = self.selective_import_nominal(binding)
+                    && self
+                        .get_symbol(def_id)
+                        .is_some_and(|sym| sym.kind == SymbolKind::Space)
+                {
+                    return Some(def_id);
+                }
+                None
+            }
+            [namespace, .., name] => {
+                let def_id = self.namespace_file_type_def(namespace.name, name.name)?;
+                self.get_symbol(def_id)
+                    .is_some_and(|sym| sym.kind == SymbolKind::Space)
+                    .then_some(def_id)
+            }
+            [] => None,
+        }
+    }
+
+    /// Collect all axes reachable from a syntactic [`radix_syntax::SpaceExpr`].
+    #[must_use]
+    pub fn space_expr_axes(&self, expr: &radix_syntax::SpaceExpr) -> Vec<(DefId, LexSymbol)> {
+        fn visit_expr(
+            resolver: &Resolver,
+            expr: &radix_syntax::SpaceExpr,
+            seen_axes: &mut FxHashSet<DefId>,
+            out: &mut Vec<(DefId, LexSymbol)>,
+        ) {
+            match &expr.kind {
+                radix_syntax::SpaceExprKind::Named(path) => {
+                    if let Some(def_id) = resolver.resolve_space_path_def_id(path) {
+                        for (axis_def, axis_name) in resolver.space_axes_for_def_id(def_id) {
+                            if seen_axes.insert(axis_def) {
+                                out.push((axis_def, axis_name));
+                            }
+                        }
+                    }
+                }
+                radix_syntax::SpaceExprKind::Paren(inner)
+                | radix_syntax::SpaceExprKind::Specialize { base: inner, .. }
+                | radix_syntax::SpaceExprKind::Refine { base: inner, .. } => {
+                    visit_expr(resolver, inner, seen_axes, out);
+                }
+                radix_syntax::SpaceExprKind::Binary { left, right, .. } => {
+                    visit_expr(resolver, left, seen_axes, out);
+                    visit_expr(resolver, right, seen_axes, out);
+                }
+            }
+        }
+        let mut out = Vec::new();
+        let mut seen_axes = FxHashSet::default();
+        visit_expr(self, expr, &mut seen_axes, &mut out);
+        out
+    }
+
     /// Record one locale-pack `[types]` surface as a builtin `TypeAlias` def.
     ///
     /// Replaces the recorded surface for the identity. The caller must also register the type-alias
@@ -3159,6 +3432,7 @@ impl Resolver {
             init: field.init,
         };
         let mut imported_enums = Vec::new();
+        let mut imported_spaces = Vec::new();
         let file_interfaces: FxHashMap<LexSymbol, ImportedFileInterface> = snapshot
             .file_interfaces
             .into_iter()
@@ -3302,6 +3576,20 @@ impl Resolver {
                                     type_params,
                                 })
                             }
+                            FileExportSnapshot::Space {
+                                def_id,
+                                ty,
+                                axes,
+                                methods,
+                            } => {
+                                imported_spaces.push((member, def_id, ty, axes, methods));
+                                ImportedFileExport::Type(ImportedFileType {
+                                    ty,
+                                    def_id: Some(def_id),
+                                    methods: Vec::new(),
+                                    decl_param_kinds: Vec::new(),
+                                })
+                            }
                         };
                         (member, imported)
                     })
@@ -3442,6 +3730,43 @@ impl Resolver {
                     .collect(),
             );
         }
+        for (space_name, space_def, space_ty, axes, methods) in imported_spaces {
+            resolver.register_unbound_symbol(Symbol {
+                def_id: space_def,
+                name: space_name,
+                kind: SymbolKind::Space,
+                ty: Some(space_ty),
+                mutable: false,
+                span: Span::default(),
+            });
+            let meta = resolver.declarations.spaces.entry(space_def).or_default();
+            if meta.axes.is_empty() && meta.methods.is_empty() {
+                for (axis_name, axis_def) in axes {
+                    resolver.symbols.entry(axis_def).or_insert(Symbol {
+                        def_id: axis_def,
+                        name: axis_name,
+                        kind: SymbolKind::SpaceAxis,
+                        ty: None,
+                        mutable: false,
+                        span: Span::default(),
+                    });
+                    meta.axes.push((axis_def, axis_name));
+                    meta.axis_lookup.insert(axis_name, axis_def);
+                }
+                for (method_name, method_def) in methods {
+                    resolver.symbols.entry(method_def).or_insert(Symbol {
+                        def_id: method_def,
+                        name: method_name,
+                        kind: SymbolKind::Method,
+                        ty: None,
+                        mutable: false,
+                        span: Span::default(),
+                    });
+                    meta.methods.push((method_def, method_name));
+                    meta.method_lookup.insert(method_name, method_def);
+                }
+            }
+        }
         // Module bindings are what a `module.NAME` read resolves through to
         // reach the namespace's file interface. The names are not bound in any
         // scope: no resolution runs against a restored resolver.
@@ -3557,6 +3882,28 @@ impl Resolver {
                                                 modifier: None,
                                                 visibility: radix_syntax::MemberVisibility::Public,
                                                 init: None,
+                                            })
+                                            .collect(),
+                                    }
+                                } else if let Some(def_id) = ty.def_id
+                                    && self
+                                        .get_symbol(def_id)
+                                        .is_some_and(|sym| sym.kind == SymbolKind::Space)
+                                    && let Some(meta) = self.declarations.spaces.get(&def_id)
+                                {
+                                    FileExportSnapshot::Space {
+                                        def_id,
+                                        ty: ty.ty,
+                                        axes: meta
+                                            .axes
+                                            .iter()
+                                            .map(|&(axis_def, axis_name)| (axis_name, axis_def))
+                                            .collect(),
+                                        methods: meta
+                                            .methods
+                                            .iter()
+                                            .map(|&(method_def, method_name)| {
+                                                (method_name, method_def)
                                             })
                                             .collect(),
                                     }

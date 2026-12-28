@@ -1428,6 +1428,9 @@ fn package_numeric_gate_preserves_manifest_stage_helper_rounding() {
 #[path = "portable_hir_test.rs"]
 mod portable_hir_tests;
 
+#[path = "space_set_import_test.rs"]
+mod space_set_import_test;
+
 #[test]
 fn retired_norma_math_package_import_reports_migration_diagnostic() {
     for import in [
@@ -1947,4 +1950,59 @@ main {
     }
 
     fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn analyze_package_reuses_template_provider_analysis() {
+    let dir = temp_root("template-provider-carriage");
+    fs::create_dir_all(dir.join("templates")).expect("create templates directory");
+    fs::write(
+        dir.join("faber.toml"),
+        r#"
+[package]
+name = "templatecarriage"
+version = "0.1.0"
+
+[locale]
+locale = "en"
+
+[paths]
+source = "."
+entry = "main.fab"
+
+[paths.templates]
+shared = "templates"
+"#,
+    )
+    .expect("write manifest");
+    fs::write(
+        dir.join("templates/util.fab"),
+        "@ public\nfn tag() → string { return \"ok\" }\n",
+    )
+    .expect("write template provider");
+    let entry = dir.join("main.fab");
+    fs::write(
+        &entry,
+        "import from \"§shared/util\" util\n\nmain {\n  print util.tag()\n}\n",
+    )
+    .expect("write entry");
+
+    let config = Config::default().with_dev_locale_root();
+    let (result, counts) =
+        phase_counts::measure(|| analyze_package(&config, &entry, &test_seams()));
+    let package = result.expect("analyze template import package");
+    assert_eq!(counts.modules_analyzed, 2);
+    assert_eq!(
+        counts.provider_units_minted, 0,
+        "template imports must reuse their single-pass analysis"
+    );
+    assert!(
+        package
+            .entry_node()
+            .expect("entry node")
+            .analysis
+            .provider_units
+            .get("§shared/util")
+            .is_some()
+    );
 }

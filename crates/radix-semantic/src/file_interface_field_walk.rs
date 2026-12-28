@@ -424,8 +424,8 @@ fn rewrite_template(
                 | HirStatementKind::ReduceNext(_)
                 | HirStatementKind::ReduceStop
                 | HirStatementKind::UnsupportedReduceStop
-                | HirStatementKind::Break
-                | HirStatementKind::Continue
+                | HirStatementKind::Break(_)
+                | HirStatementKind::Continue(_)
                 | HirStatementKind::Pass
                 | HirStatementKind::IncDec(_)
                 | HirStatementKind::Guard(_) => {}
@@ -788,6 +788,7 @@ fn rewrite_template(
                 | HirExpressionKind::Deref(_)
                 | HirExpressionKind::CopyInto { .. }
                 | HirExpressionKind::SinkInto { .. }
+                | HirExpressionKind::PointConstruct { .. }
                 | HirExpressionKind::Error => {}
             }
             walk_expr_mut(self, expr);

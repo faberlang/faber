@@ -21,6 +21,56 @@ fn round_trip_snapshots(table: &TypeTable) -> [radix_types::TypeTableSnapshot; 2
 }
 
 #[test]
+fn primitive_discriminants_and_types_round_trip_through_serialization() {
+    use radix_types::{NumericWidth, Primitive, Type};
+
+    // These are the postcard tags used by FMIR schema v39, including the
+    // appended Signed, Unsigned and Decimal variants.
+    assert_eq!(crate::schema::PACKAGE_MIR_ARTIFACT_VERSION, 39);
+    let variants = [
+        (Primitive::Ascii, 0),
+        (Primitive::String, 1),
+        (Primitive::Int, 2),
+        (Primitive::Float, 3),
+        (Primitive::Bool, 4),
+        (Primitive::None, 5),
+        (Primitive::Void, 6),
+        (Primitive::Never, 7),
+        (Primitive::Unknown, 8),
+        (Primitive::Bytes, 9),
+        (Primitive::Regex, 10),
+        (Primitive::Match, 11),
+        (Primitive::Json, 12),
+        (Primitive::Value, 13),
+        (Primitive::Instant, 14),
+        (Primitive::Signed, 15),
+        (Primitive::Unsigned, 16),
+        (Primitive::Decimal, 17),
+    ];
+    let mut table = TypeTable::new();
+    for (primitive, tag) in variants {
+        let bytes = postcard::to_allocvec(&primitive).expect("encode primitive");
+        assert_eq!(bytes, [tag], "postcard tag for {primitive:?}");
+        let decoded: Primitive = postcard::from_bytes(&[tag]).expect("decode primitive");
+        assert_eq!(decoded, primitive);
+    }
+    let sized = table.sized_numeric(Primitive::Int, NumericWidth::I8);
+    for snapshot in round_trip_snapshots(&table) {
+        let restored = TypeTable::from_snapshot(snapshot).expect("restore type table");
+        for (primitive, _) in variants {
+            assert_eq!(
+                restored.get(table.primitive(primitive)),
+                &Type::Primitive(primitive)
+            );
+        }
+        assert_eq!(
+            restored.get(sized),
+            &Type::SizedNumeric(Primitive::Int, NumericWidth::I8)
+        );
+    }
+}
+
+#[test]
 fn parameterized_integer_widths_round_trip_through_serialization() {
     use radix_types::{IndexExpr, NumericWidth, Primitive, Type};
 

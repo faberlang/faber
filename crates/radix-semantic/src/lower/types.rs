@@ -276,6 +276,7 @@ impl Lowerer<'_> {
             }
             TypeExprKind::ParamWords { count } => self.lower_param_words_type(count),
             TypeExprKind::ParamPages { count } => self.lower_param_pages_type(count),
+            TypeExprKind::Point(space) => self.lower_point_type(space),
             TypeExprKind::Atomic(elem) => self.lower_atomic_type(elem),
             TypeExprKind::AsyncCursor(item, alternate) => {
                 let item = self.lower_nested_type(item);
@@ -1160,7 +1161,7 @@ impl Lowerer<'_> {
     /// may be omitted, and a required omission returns `None` after an arity diagnostic. Argument
     /// kind errors can instead produce recovery arguments in `Some`. Without descriptors, the
     /// declaration-kind list (if present) directs lowering but supplies no defaults.
-    fn lower_declared_applied_args(
+    pub(super) fn lower_declared_applied_args(
         &mut self,
         def_id: crate::DefId,
         params: &[GenericArgExpr],
@@ -1516,6 +1517,9 @@ impl Lowerer<'_> {
             // Selective and qualified imports must share the imported TypeId, rather than
             // manufacturing a new local nominal identity from the authored spelling.
             if let Some(type_id) = self.resolver.lookup_selective_import_type(name.name) {
+                if matches!(self.types.get(type_id), Type::Space(_)) {
+                    return self.types.intern(Type::Error);
+                }
                 if let Some(heap) = self.lower_imported_heap_alias(type_id, params) {
                     return heap;
                 }
@@ -1579,6 +1583,7 @@ impl Lowerer<'_> {
             crate::SymbolKind::Struct => self.types.intern(Type::Struct(def_id)),
             crate::SymbolKind::Enum => self.types.intern(Type::Enum(def_id)),
             crate::SymbolKind::Interface => self.types.intern(Type::Interface(def_id)),
+            crate::SymbolKind::Space => self.types.intern(Type::Error),
             crate::SymbolKind::TypeAlias => {
                 let resolved = symbol_ty.or_else(|| {
                     (def_id.is_builtin() && name_str == radix_lexer::RATIONAL_TYPE_KEY)
@@ -2759,6 +2764,9 @@ impl Lowerer<'_> {
             .resolver
             .namespace_file_type(namespace.name, type_name.name)
         {
+            if matches!(self.types.get(type_id), Type::Space(_)) {
+                return self.types.intern(Type::Error);
+            }
             if let Some(heap) = self.lower_imported_heap_alias(type_id, params) {
                 return heap;
             }
@@ -3165,6 +3173,56 @@ impl Lowerer<'_> {
         {
             Some(value) => Ok(self.types.intern_index(IndexExpr::Literal(value))),
             None => Ok(term),
+        }
+    }
+
+    fn lower_point_type(&mut self, space: &radix_syntax::SpaceExpr) -> TypeId {
+        match self.lower_space_expr_to_ref(space) {
+            Some(space_ref) => self.types.point(space_ref),
+            None => self.types.intern(Type::Error),
+        }
+    }
+
+    fn lower_space_expr_to_ref(
+        &mut self,
+        space: &radix_syntax::SpaceExpr,
+    ) -> Option<radix_types::SpaceRef> {
+        match &space.kind {
+            radix_syntax::SpaceExprKind::Named(path) => self
+                .resolver
+                .resolve_space_path_def_id(path)
+                .map(radix_types::SpaceRef::Named),
+            radix_syntax::SpaceExprKind::Paren(inner) => self.lower_space_expr_to_ref(inner),
+            radix_syntax::SpaceExprKind::Specialize { base, args } => {
+                let base_ref = self.lower_space_expr_to_ref(base)?;
+                let lowered_args = match &base_ref {
+                    radix_types::SpaceRef::Named(base_def) => {
+                        self.lower_declared_applied_args(*base_def, args)?
+                    }
+                    _ => args.iter().map(|arg| self.lower_applied_arg(arg)).collect(),
+                };
+                Some(radix_types::SpaceRef::Specialize {
+                    base: Box::new(base_ref),
+                    args: lowered_args,
+                })
+            }
+            radix_syntax::SpaceExprKind::Refine { base, refinement } => {
+                let base_ref = self.lower_space_expr_to_ref(base)?;
+                let span = refinement.0.span;
+                Some(radix_types::SpaceRef::Refine {
+                    base: Box::new(base_ref),
+                    span: (span.start, span.end),
+                })
+            }
+            radix_syntax::SpaceExprKind::Binary { left, op, right } => {
+                let left_ref = self.lower_space_expr_to_ref(left)?;
+                let right_ref = self.lower_space_expr_to_ref(right)?;
+                Some(radix_types::SpaceRef::Binary {
+                    left: Box::new(left_ref),
+                    op: *op,
+                    right: Box::new(right_ref),
+                })
+            }
         }
     }
 }

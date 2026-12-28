@@ -2167,7 +2167,7 @@ def _cpu_brand() -> str:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--faber", default=str(REPO_ROOT / "target" / "debug" / "faber"))
+    ap.add_argument("--faber", default=str(REPO_ROOT / "target" / "debug" / "faber-full"))
     ap.add_argument("--profiles", default="m8,m12,m36,m80")
     ap.add_argument("--package", action="append", default=[], help="Real package directory to study (relative or abs)")
     ap.add_argument("--bench-profile", default="m12", help="Which profile runs the scan microbenchmark (largest doc)")

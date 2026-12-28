@@ -1,0 +1,31 @@
+#!/bin/bash
+# Observe counters before the root is dropped. Each executable has the same
+# consumer and expected results, differing only in the lifetime modifier.
+set -euo pipefail
+cd "$(dirname "$0")"
+bash stage-runtime
+cp fibers.rs target/runtime/producer.rs
+sed -i '/let result = body(arena_pointer);/a\    eprintln!("BEFORE_RESET {:?}", arena.alloc_stats());' target/runtime/lib.rs
+grep -q 'BEFORE_RESET' target/runtime/lib.rs
+bash probe-cargo native build --features test-counters
+faber format --common --library-home ../../native --check scoped.fab
+faber check --library-home ../../native --deny W0046 scoped.fab
+mkdir -p target/arena
+sed 's/) arena →/) →/' scoped.fab >target/arena/plain.fab
+if cmp -s scoped.fab target/arena/plain.fab; then exit 1; fi
+for src in scoped.fab target/arena/plain.fab streams.fab; do
+    name=$(basename "$src" .fab)
+    faber build --library-home ../../native -t clif --out-dir target/arena "$src"
+    clang "target/arena/$name.o" target/debug/libfaber_rt_clif.a -framework Security -framework CoreFoundation -Wl,-dead_strip -o "target/arena/$name-probe"
+done
+for name in plain scoped; do
+    /usr/bin/time -l "target/arena/$name-probe" >"target/arena/$name.log" 2>&1
+    grep -E 'BEFORE_RESET|maximum resident' "target/arena/$name.log"
+    grep -q 'yielded=100000 pending_at_reset=0' "target/arena/$name.log"
+done
+grep -q 'child_arena_enters: 1000,' target/arena/scoped.log
+grep -q 'child_arena_enters: 0,' target/arena/plain.log
+for rounds in 1 2; do
+    target/arena/streams-probe 1000 "$rounds" >"target/arena/round-$rounds.log" 2>&1
+done
+awk '/^BEFORE_RESET/ {gsub(/,/,"",$9); if (++n==1) first=$9; else print "additional committed bytes per frame",($9-first)/1000} END {if(n!=2) exit 1}' target/arena/round-{1,2}.log

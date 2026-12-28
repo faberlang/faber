@@ -1358,7 +1358,7 @@ GLYPH_ROLE_BASELINE: dict[str, str] = {
     "⇥": "alternate_exit", "∀": "reduction_head", "∃": "reduction_head", "∇": "gradient",
     "∈": "comparison", "∉": "comparison", "∏": "reduction_head", "∑": "reduction_head",
     "√": "unary", "∛": "unary", "∜": "unary", "∞": "literal",
-    "∧": "bitwise", "∨": "bitwise", "∩": "type_intersection", "∪": "type_union",
+    "∧": "bitwise", "∨": "bitwise", "∩": "type_intersection", "∪": "type_union", "∖": "set_difference",
     "∴": "closure_joint", "∷": "type_ascription", "≅": "equality", "≇": "equality",
     "≈": "equality", "≉": "equality", "≡": "equality", "≢": "equality",
     "⊨": "equality", "⊭": "equality",

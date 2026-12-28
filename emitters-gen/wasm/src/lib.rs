@@ -63,6 +63,11 @@ pub struct Emitter;
 /// Global static plugin instance registered by `faber-bundle`.
 pub static PLUGIN: Emitter = Emitter;
 
+/// Whether this build includes the generated emitter rather than a stub.
+pub const fn is_available() -> bool {
+    cfg!(faber_generated_wasm)
+}
+
 fn unpack_fragment_options(options: &EmitterOptions) -> (String, String, i64, String, String) {
     let Some(cfg) = &options.wasm_fragments else {
         return (

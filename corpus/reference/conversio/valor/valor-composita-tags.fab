@@ -24,7 +24,7 @@ import from "norma:console"
 #   • `valor is T` reads the carrier's kind: a genus matches only its own type, a lista or tabula matches `is list<T>` or `is map<K, V>` with the element types erased, and a tensor matches no list.
 #
 # Common mistakes:
-#   • Reading `is list<int>` as a check of the elements — it only checks that the carrier is a list, so a list of text matches too.
+#   • Reading `is list<signed>` as a check of the elements — it only checks that the carrier is a list, so a list of text matches too.
 #
 # See also: valor, est, genus, lista, tabula, tensor, valor-composita-deep
 # =============================================================================

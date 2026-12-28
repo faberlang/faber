@@ -1379,6 +1379,11 @@ fn generate_expr_with_emitter_inner(
     }
 
     match &expr.kind {
+        HirExpressionKind::PointConstruct { .. } => {
+            return Err(radix_codegen_shared::space_loop_unsupported(
+                radix_target::Target::HirRust,
+            ));
+        }
         // inf-wn: the bounded operand keeps its own type; widen it exactly.
         HirExpressionKind::Widen { operand, .. } => big_integer_int::write_owned(emitter, operand)?,
         HirExpressionKind::Path(def_id) => {
@@ -4119,6 +4124,21 @@ fn generate_expr_as_type(
             return big_integer_int::write_owned(emitter, expr);
         }
         return generate_parenthesized_as_cast(emitter, expr, &cast_ty);
+    }
+
+    // Text iteration and indexing yield a Rust char. Stored string[1]
+    // values already have the wrapper and must pass through unchanged.
+    if let Type::BoundedString { capacity } = type_from_id(target_ty, emitter.types)
+        && matches!(
+            emitter.types.get_index(capacity),
+            radix_types::IndexExpr::Literal(1)
+        )
+        && is_scalar_char_carrier(emitter, expr)
+    {
+        emitter.writer.write("faber::TextusN::<1>::from(");
+        generate_expr_unwrapped(emitter, expr)?;
+        emitter.writer.write(")");
+        return Ok(());
     }
 
     generate_expr_unwrapped(emitter, expr)?;

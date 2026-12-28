@@ -42,7 +42,7 @@ one-to-one by \texttt{.subset}, \texttt{.subseteq}, \texttt{.supset} and
 \begin{itemize}
   \item \textbf{Passing a list, string or scalar (\texttt{E1773}):} the
         operands must be sets or ranges.
-  \item \textbf{Mixing element types (\texttt{E1774}):} a \texttt{set<int>}
+  \item \textbf{Mixing element types (\texttt{E1774}):} a \texttt{set<signed>}
         against a \texttt{set<string>} is rejected.
   \item \textbf{Writing \texttt{<=} (\texttt{E0381}):} inclusion has no ASCII
         spelling.

@@ -170,7 +170,13 @@ mod coalesce_glyph_roundtrip_test;
 mod reduction_prelude_emit_test;
 
 #[cfg(test)]
+mod space_reduction_roundtrip_test;
+
+#[cfg(test)]
 mod library_member_projection_test;
 
 #[cfg(test)]
 mod assoc_size_projection_test;
+
+#[cfg(test)]
+mod space_roundtrip_test;

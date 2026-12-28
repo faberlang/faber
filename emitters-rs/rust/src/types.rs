@@ -702,6 +702,12 @@ pub fn type_to_rust(codegen: &RustCodegen<'_>, type_id: TypeId, types: &TypeTabl
             let capacity = crate::figura::format_figura(*capacity, types, codegen.interner());
             format!("faber::OctetiN<{capacity}>")
         }
+        Type::Space(_) | Type::Point(_) => {
+            codegen.record_deferred_error(radix_codegen_shared::space_loop_unsupported(
+                radix_target::Target::HirRust,
+            ));
+            String::new()
+        }
         Type::Complex(_) => "/* complex unsupported on rust */ ()".to_owned(),
         Type::Rational => "/* rational unsupported on rust */ ()".to_owned(),
     }
@@ -1179,6 +1185,8 @@ fn partial_eq_support(
         | Type::InferUnion(_)
         | Type::MarkerHole { .. }
         | Type::Intersection(_)
+        | Type::Space(_)
+        | Type::Point(_)
         | Type::Error => false,
     }
 }

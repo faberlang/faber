@@ -673,6 +673,121 @@ fn interface_widen_type_check_and_narrow_roundtrip() {
 }
 
 #[test]
+fn applied_interface_target_matches_implementor() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let x_sym = interner.intern("x");
+    let int_ty = MirType::semantic(types.primitive(Primitive::Int));
+    let bool_ty = MirType::semantic(types.primitive(Primitive::Bool));
+    let iface_def = DefId(100);
+    let s1_def = DefId(101);
+    let s2_def = DefId(102);
+    let s1_ty = MirType::semantic(types.intern(Type::Struct(s1_def)));
+    types.intern(Type::Struct(s2_def));
+    let iface_base = types.intern(Type::Interface(iface_def));
+    let iface_ty = MirType::semantic(iface_base);
+    let applied_iface_ty = MirType::semantic(types.intern(Type::Applied(iface_base, vec![])));
+
+    let mut ctx = MirValidationContext::new(&types);
+    ctx.interner = MirInterner::Borrowed(&interner);
+    for d in [s1_def, s2_def] {
+        ctx.struct_field_order.insert(d, vec![x_sym]);
+        let fm = Default::default();
+        ctx.struct_fields.insert(d, fm);
+        ctx.struct_fields
+            .get_mut(&d)
+            .expect("fields")
+            .insert(x_sym, int_ty);
+        ctx.struct_contracts
+            .insert(d, [iface_def].into_iter().collect());
+    }
+
+    let func = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: vec![param(0, int_ty, MirParamMode::Owned)],
+        locals: vec![
+            local(0, int_ty),
+            local(1, s1_ty),
+            local(2, iface_ty),
+            local(3, bool_ty),
+            local(4, bool_ty),
+        ],
+        temps: vec![],
+        blocks: vec![blk(
+            0,
+            vec![
+                construct(
+                    1,
+                    MirAggregate {
+                        kind: MirAggregateKind::Struct(s1_def),
+                        ty: s1_ty,
+                        fields: MirAggregateFields::Named(vec![MirNamedOperand {
+                            name: x_sym,
+                            value: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                        }]),
+                    },
+                ),
+                assign(
+                    2,
+                    1,
+                    MirValueKind::Operand(MirOperand::Place(MirPlace::local(MirLocalId(1)))),
+                    iface_ty,
+                ),
+                MirStatement {
+                    kind: MirStatementKind::RuntimeCall {
+                        destination: Some(MirPlace::local(MirLocalId(3))),
+                        call: MirRuntimeCall {
+                            intrinsic: MirIntrinsic::TypeCheck(MirTypeCheckOp {
+                                positive: true,
+                                ty: s1_ty,
+                            }),
+                            args: vec![MirOperand::Place(MirPlace::local(MirLocalId(2)))],
+                            return_ty: bool_ty,
+                        },
+                    },
+                    span: span(),
+                },
+                MirStatement {
+                    kind: MirStatementKind::RuntimeCall {
+                        destination: Some(MirPlace::local(MirLocalId(4))),
+                        call: MirRuntimeCall {
+                            intrinsic: MirIntrinsic::TypeCheck(MirTypeCheckOp {
+                                positive: true,
+                                ty: applied_iface_ty,
+                            }),
+                            args: vec![MirOperand::Place(MirPlace::local(MirLocalId(2)))],
+                            return_ty: bool_ty,
+                        },
+                    },
+                    span: span(),
+                },
+            ],
+            ret(Some(MirOperand::Place(MirPlace::local(MirLocalId(4))))),
+        )],
+        return_ty: bool_ty,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        is_arena: false,
+        shader_stage: None,
+        span: span(),
+    };
+
+    let mut host = InterfaceHost::default();
+    let (_, outcome) = lower_decode_run(
+        MirProgram {
+            functions: vec![func],
+        },
+        ctx,
+        &[Scalar::I64(42)],
+        &mut host,
+    );
+    assert_eq!(outcome, Outcome::Returned(vec![Scalar::I8(1)]));
+}
+
+#[test]
 fn inf_est_value_type_checks_distinguish_int_u64_and_inf() {
     let mut types = TypeTable::new();
     let val_ty = MirType::semantic(types.primitive(Primitive::Value));
@@ -1809,6 +1924,15 @@ fn box_nested_list_recursively_boxes_inner_lists_to_valor() {
 
 #[test]
 fn nominal_valor_genus_boxes_checks_round_trips_and_recovers() {
+    check_nominal_valor_genus(false);
+}
+
+#[test]
+fn nominal_struct_literal_in_valor_array_round_trips() {
+    check_nominal_valor_genus(true);
+}
+
+fn check_nominal_valor_genus(literal_in_array: bool) {
     let mut types = TypeTable::new();
     let mut interner = Interner::new();
     let sym_x = interner.intern("x");
@@ -1871,25 +1995,38 @@ fn nominal_valor_genus_boxes_checks_round_trips_and_recovers() {
                         ]),
                     },
                 ),
-                MirStatement {
-                    kind: MirStatementKind::RuntimeCall {
-                        destination: Some(MirPlace::local(MirLocalId(1))),
-                        call: MirRuntimeCall {
-                            intrinsic: MirIntrinsic::Convert(MirConversion {
-                                store: None,
-                                flavor: MirConversionFlavor::Runtime,
-                                source_ty: punctum_ty,
-                                target_ty: val_ty,
-                                params: vec![],
-                                recovery: None,
-                                recovery_block: None,
-                                struct_defaults: vec![],
-                            }),
-                            args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
-                            return_ty: val_ty,
+                if literal_in_array {
+                    construct(
+                        1,
+                        MirAggregate {
+                            kind: MirAggregateKind::Array,
+                            ty: val_ty,
+                            fields: MirAggregateFields::Ordered(vec![MirAggregateItem::Operand(
+                                MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                            )]),
                         },
-                    },
-                    span: span(),
+                    )
+                } else {
+                    MirStatement {
+                        kind: MirStatementKind::RuntimeCall {
+                            destination: Some(MirPlace::local(MirLocalId(1))),
+                            call: MirRuntimeCall {
+                                intrinsic: MirIntrinsic::Convert(MirConversion {
+                                    store: None,
+                                    flavor: MirConversionFlavor::Runtime,
+                                    source_ty: punctum_ty,
+                                    target_ty: val_ty,
+                                    params: vec![],
+                                    recovery: None,
+                                    recovery_block: None,
+                                    struct_defaults: vec![],
+                                }),
+                                args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                                return_ty: val_ty,
+                            },
+                        },
+                        span: span(),
+                    }
                 },
             ],
             ret(Some(MirOperand::Place(MirPlace::local(MirLocalId(1))))),
@@ -1921,7 +2058,15 @@ fn nominal_valor_genus_boxes_checks_round_trips_and_recovers() {
     let Outcome::Returned(vals) = out_box else {
         panic!("expected Returned, got {out_box:?}");
     };
-    let g_ptr = s_ptr(vals[0]);
+    let g_ptr = if literal_in_array {
+        let Some(MockVal::Array(items)) = host.values.get(&s_ptr(vals[0])) else {
+            panic!("expected valor array");
+        };
+        assert_eq!(items.len(), 1);
+        u64::from_ne_bytes(items[0].to_ne_bytes())
+    } else {
+        s_ptr(vals[0])
+    };
     let Some(MockVal::Struct { name, fields }) = host.values.get(&g_ptr).cloned() else {
         panic!(
             "expected MockVal::Struct, got {:?}",

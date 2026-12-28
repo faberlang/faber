@@ -1,0 +1,16 @@
+#!/bin/bash
+# Run from the checkout root, with LLVM (including clangd) and Go on PATH.
+set -euo pipefail
+p=tools/resident-spike/targets
+d=target/services
+mkdir -p "$d"/{bin,src,clang,golang,obj}
+bash "$p/select" >"$d/list"
+inc="$PWD/emitters-rs/c/runtime/c"
+clang -O0 -pthread -I"$inc" -x c-header "$inc/faber.h" -o "$d/faber.pch"
+printf '%s\n' -O0 -pthread "-I$inc" -isysroot "$(xcrun --show-sdk-path)" >"$d/clang/compile_flags.txt"
+printf 'int main(void){return 0;}\n' >"$d/clang/main.c"
+printf 'module probe.local\n\ngo 1.22\n\nrequire faber/rt v0.0.0\nreplace faber/rt => ../../../emitters-rs/go/runtime\n' >"$d/golang/go.mod"
+echo 'package main' >"$d/golang/main.go"
+(cd "$d/golang" && go list -deps -export -f '{{if .Export}}packagefile {{.ImportPath}}={{.Export}}{{end}}' faber/rt fmt runtime errors strings encoding/binary encoding/json math math/big os sort time slices strconv reflect >../imports)
+xcrun --show-sdk-path >"$d/sdk"
+clang -print-resource-dir >"$d/resource"

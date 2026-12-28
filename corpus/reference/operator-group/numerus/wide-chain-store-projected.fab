@@ -6,7 +6,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "arithmetic"
 canonical = false
 summary = "A statically fitting wide integer chain stores into a projected field and list cell."
-syntax = "<int> % <int>"
+syntax = "<signed> % <signed>"
 related = ["numerus", "%", "*"]
 locale = "en"
 

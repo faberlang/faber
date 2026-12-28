@@ -47,6 +47,37 @@ pub struct EmitOptions {
     pub omit_entry: bool,
 }
 
+pub(crate) fn reject_space_types_in_unit(unit: &LoadedUnit) -> Result<(), CodegenError> {
+    radix_codegen_shared::reject_space_loop(
+        &unit.artifact.hir,
+        &unit.types,
+        radix_target::Target::HirRust,
+    )?;
+    fn visit(
+        hir: &HirModule,
+        interner: &Interner,
+        providers: &BTreeMap<String, LoadedProviderEntry>,
+    ) -> Result<(), CodegenError> {
+        for item in &hir.items {
+            let HirItemKind::Import(import) = &item.kind else {
+                continue;
+            };
+            if let Some(LoadedProviderEntry::Unit(provider)) =
+                providers.get(interner.resolve(import.path))
+            {
+                radix_codegen_shared::reject_space_loop(
+                    &provider.artifact.hir,
+                    &provider.types,
+                    radix_target::Target::HirRust,
+                )?;
+                visit(&provider.artifact.hir, &provider.interner, &provider.nested)?;
+            }
+        }
+        Ok(())
+    }
+    visit(&unit.artifact.hir, &unit.interner, &unit.provider_units)
+}
+
 /// Emit Rust source from a decoded and validated `LoadedUnit`.
 ///
 /// Mirrors the single-module dispatch previously performed by `radix-module`:
@@ -72,6 +103,7 @@ pub fn emit_loaded_unit(
         &unit.artifact.hir
     };
     radix_codegen_shared::reject_hir_errors(hir)?;
+    reject_space_types_in_unit(unit)?;
     reject_rust_unsupported_types(&unit.types)?;
 
     let mut types = unit.types.clone();
@@ -547,9 +579,9 @@ impl NamespaceImportLookup for ResolverSnapshotBridge<'_> {
                     member: *member,
                     def_id: *def_id,
                 }),
-                FileExportSnapshot::Function(_) | FileExportSnapshot::Type { def_id: None, .. } => {
-                    None
-                }
+                FileExportSnapshot::Function(_)
+                | FileExportSnapshot::Space { .. }
+                | FileExportSnapshot::Type { def_id: None, .. } => None,
             })
             .collect()
     }
@@ -861,7 +893,9 @@ pub(crate) fn register_norma_sink_types_with_bridge(
                     def_id: Some(def_id),
                     ..
                 } => *def_id,
-                FileExportSnapshot::Function(_) | FileExportSnapshot::Type { def_id: None, .. } => {
+                FileExportSnapshot::Function(_)
+                | FileExportSnapshot::Space { .. }
+                | FileExportSnapshot::Type { def_id: None, .. } => {
                     continue;
                 }
             };

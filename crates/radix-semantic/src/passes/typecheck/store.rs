@@ -85,6 +85,8 @@ pub(super) struct StoreSite {
     /// The declaration `_` hole is mutable (`mut _`): acquiring a policy-typed
     /// integer value is refused with `inferred_mut_policy_value`.
     pub(super) mutable_hole: bool,
+    /// Optional site-specific mismatch diagnostic replacing the generic expression mismatch.
+    pub(super) mismatch_issue: Option<radix_diagnostics::DiagnosticId>,
 }
 
 impl StoreSite {
@@ -99,6 +101,7 @@ impl StoreSite {
             optional_slot: false,
             hole_decl: false,
             mutable_hole: false,
+            mismatch_issue: None,
         }
     }
 
@@ -138,6 +141,12 @@ impl StoreSite {
     /// Mark an authored construction `=` field.
     pub(super) fn construction_fact(mut self) -> Self {
         self.compile_time = true;
+        self
+    }
+
+    /// Override the fallback mismatch diagnostic emitted if the stored value is incompatible.
+    pub(super) fn with_mismatch_issue(mut self, issue: radix_diagnostics::DiagnosticId) -> Self {
+        self.mismatch_issue = Some(issue);
         self
     }
 }
@@ -713,6 +722,8 @@ impl TypeChecker<'_> {
             landed
         } else if let Some(landed) = self.coerce_callable_discipline(expr, ty, slot_ty) {
             landed
+        } else if let Some(issue) = site.mismatch_issue {
+            self.unify_assign_issue(ty, slot_ty, expr.span, issue)
         } else {
             self.unify_expected(ty, slot_ty, expr.span)
         }

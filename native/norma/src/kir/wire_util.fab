@@ -152,14 +152,19 @@ fn integer_text(sexp.Tree tree, signed id) → string ⇥ wire.WireError {
     return s
 }
 
-fn signed_bound(string ty, bool negative, signed id) → string ⇥ wire.WireError {
+fn narrow_signed_bound(string ty, bool negative, signed id) → string ⇥ wire.WireError {
     switch ty {
         case "I8" then return when negative then "128" else "127"
         case "I16" then return when negative then "32768" else "32767"
         case "I32" then return when negative then "2147483648" else "2147483647"
-        case "I64" then return when negative then "9223372036854775808" else "9223372036854775807"
         default then throw variant Invalid { reason ← "invalid integer type", node ← id }
     }
+}
+
+fn signed_bound(string ty, bool negative, signed id) → string ⇥ wire.WireError {
+    if ty ≡ "I64" then return when negative then "9223372036854775808" else "9223372036854775807"
+
+    return narrow_signed_bound(ty, negative, id)
 }
 
 fn unsigned_bound(string ty) → string {
@@ -210,3 +215,63 @@ fn check_integer_width(string value, string ty, signed id) → void ⇥ wire.Wir
 
     reject magnitude.length() ≻ max.length() or (magnitude.length() ≡ max.length() and magnitude ≻ max) throw variant Invalid { reason ← "integer out of range", node ← id }
 }
+
++++ faber test
+import from "./wire_util" let wu
+
+fn check_integer_width_accepts(string value, string ty) → bool {
+    do {
+        wu.check_integer_width(value, ty, 0)
+        return true
+    }
+    catch err {
+        return false
+    }
+}
+
+fn check_integer_width_rejects(string value, string ty, string expected_reason) → bool {
+    do {
+        wu.check_integer_width(value, ty, 0)
+        return false
+    }
+    catch err {
+        match err {
+            case Invalid let reason, ? {
+                return reason ≡ expected_reason
+            }
+        }
+    }
+}
+
+describe "kir wire_util check_integer_width" {
+    test "check_integer_width accepts all signed width bounds" {
+        assert check_integer_width_accepts("127", "I8")
+        assert check_integer_width_accepts("-128", "I8")
+        assert check_integer_width_accepts("32767", "I16")
+        assert check_integer_width_accepts("-32768", "I16")
+        assert check_integer_width_accepts("2147483647", "I32")
+        assert check_integer_width_accepts("-2147483648", "I32")
+        assert check_integer_width_accepts("9223372036854775807", "I64")
+        assert check_integer_width_accepts("-9223372036854775808", "I64")
+        assert check_integer_width_accepts("+127", "I8")
+        assert check_integer_width_accepts("-0", "I8")
+    }
+
+    test "check_integer_width rejects out-of-range signed widths" {
+        assert check_integer_width_rejects("128", "I8", "integer out of range")
+        assert check_integer_width_rejects("-129", "I8", "integer out of range")
+        assert check_integer_width_rejects("32768", "I16", "integer out of range")
+        assert check_integer_width_rejects("-32769", "I16", "integer out of range")
+        assert check_integer_width_rejects("2147483648", "I32", "integer out of range")
+        assert check_integer_width_rejects("-2147483649", "I32", "integer out of range")
+        assert check_integer_width_rejects("9223372036854775808", "I64", "integer out of range")
+        assert check_integer_width_rejects("-9223372036854775809", "I64", "integer out of range")
+    }
+
+    test "check_integer_width rejects unknown signed type and malformed integer" {
+        assert check_integer_width_rejects("0", "Bogus", "invalid integer type")
+        assert check_integer_width_rejects("", "I8", "invalid integer")
+        assert check_integer_width_rejects("abc", "I32", "invalid integer")
+    }
+}
+

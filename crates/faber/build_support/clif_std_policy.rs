@@ -1,6 +1,8 @@
 //! Host and export checks shared by the Norma archive builder and its tests.
 
 use std::collections::HashSet;
+use std::fs;
+use std::path::{Path, PathBuf};
 
 const EMPTY_TABLE: &str = "pub(crate) static PREBUILT_CLIF_STD: Option<(&str, &[u8])> = None;\n\
      pub(crate) fn symbols() -> Vec<(&'static str, *const u8)> { Vec::new() }\n\
@@ -29,6 +31,24 @@ pub fn table_for_target(
         println!("cargo:warning=No Norma CLIF objects emitted; using local MIR compilation");
     }
     EMPTY_TABLE.to_owned()
+}
+
+/// Sanitize a Windows MSVC `.lib` before embedding it into the binary so `lib.exe`
+/// absolute object paths in the COFF `//` longnames table do not trip `scan-release-leakage`.
+pub fn prepare_embedded_archive(
+    target: &str,
+    archive: &Path,
+    out_dir: &Path,
+    sanitize: impl FnOnce(&mut [u8]) -> usize,
+) -> std::io::Result<PathBuf> {
+    if !target.contains("-windows-msvc") {
+        return Ok(archive.to_path_buf());
+    }
+    let sanitized = out_dir.join("faber_std_clif.sanitized.lib");
+    let mut bytes = fs::read(archive)?;
+    sanitize(&mut bytes);
+    fs::write(&sanitized, &bytes)?;
+    Ok(sanitized)
 }
 
 /// Check an entire module before emission. A rejected module must reserve no names.

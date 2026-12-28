@@ -304,9 +304,9 @@ pub struct LaneKernel<'a> {
     pub signature: &'a MirKernelSignature,
     /// The types, layouts and interner of the function's program.
     pub context: &'a MirValidationContext<'a>,
-    /// The domain tensor: the position of its resource among the signature's
-    /// storage buffers in binding order (the plan's `source_resource`).
-    pub domain: usize,
+    /// The domain tensor resource ordinal, or `None` for a source-free whole-head domain.
+    /// A source-free launch must supply its factors through the lane-head API.
+    pub domain: Option<usize>,
     /// The domain tensor's rank (the plan's `rank`).
     pub rank: u8,
     /// The plan's cooperative lane width for an inner reduction, when present.
@@ -1023,8 +1023,9 @@ pub(in crate::lane) fn lower_shaped_with_advisories(
             .resources_by_binding()
             .filter(|resource| matches!(resource.kind, MirKernelResourceKind::StorageBuffer))
             .collect();
-        let private_read_buffers: std::collections::HashSet<String> = storage
-            .get(kernel.domain)
+        let private_read_buffers: std::collections::HashSet<String> = kernel
+            .domain
+            .and_then(|domain| storage.get(domain))
             .and_then(|resource| resource.source_local)
             .and_then(|domain| {
                 radix_mir::abi::lane_read_maps(
@@ -1300,7 +1301,7 @@ fn dense_lane_writes(kernel: &LaneKernel<'_>, bindings: &Bindings) -> Option<Vec
         .resources_by_binding()
         .filter(|resource| matches!(resource.kind, MirKernelResourceKind::StorageBuffer))
         .collect();
-    let domain = storage.get(kernel.domain)?.source_local?;
+    let domain = storage.get(kernel.domain?)?.source_local?;
     let maps =
         radix_mir::abi::lane_write_maps(kernel.function, kernel.context, kernel.signature, domain)?;
     if maps.is_empty() || maps.iter().any(|map| !map.prefix.is_empty()) {
@@ -1314,7 +1315,7 @@ fn dense_lane_writes(kernel: &LaneKernel<'_>, bindings: &Bindings) -> Option<Vec
             kernel.context,
         )
     };
-    let domain_field = storage.get(kernel.domain)?.source_field();
+    let domain_field = storage.get(kernel.domain?)?.source_field();
     let domain_ty = ty_of(domain, domain_field)?;
     let mut out = Vec::new();
     for resource in storage
@@ -2113,7 +2114,7 @@ fn lane_head_size(
         .resources_by_binding()
         .filter(|resource| resource.kind == MirKernelResourceKind::StorageBuffer)
         .collect();
-    axes.iter().try_fold(Size::lit(1), |total, axis| {
+    let total = axes.iter().try_fold(Size::lit(1), |total, axis| {
         let extent = match *axis {
             LaneGridAxis::Literal(n) => Size::lit(u64::from(n)),
             LaneGridAxis::Tensor {
@@ -2138,7 +2139,20 @@ fn lane_head_size(
             }
         };
         Ok(total.times(extent))
-    })
+    })?;
+    if axes
+        .iter()
+        .any(|axis| matches!(axis, LaneGridAxis::Literal(0)))
+    {
+        return Ok(Size::lit(0));
+    }
+    match total.literal() {
+        Ok(Some(count)) if count > u64::from(u32::MAX) => {
+            Err(not_yet("a lane head exceeding the u32 invocation domain"))
+        }
+        Err(_) => Err(not_yet("an overflowing lane head")),
+        _ => Ok(total),
+    }
 }
 
 /// The product of the domain tensor's first `axes` extents: the outer coordinates a
@@ -2155,7 +2169,11 @@ fn domain_total(
         .filter(|resource| matches!(resource.kind, MirKernelResourceKind::StorageBuffer))
         .collect();
     let domain = storage
-        .get(kernel.domain)
+        .get(
+            kernel
+                .domain
+                .ok_or_else(|| not_yet("a source-free lane without explicit head axes"))?,
+        )
         .ok_or_else(|| internal("a domain resource the signature lacks"))?;
     let buffer = param_name(domain.binding);
     let axes: Vec<u8> = (0..axes).collect();
@@ -2380,7 +2398,7 @@ pub(super) fn lower_term_with_config(
         function,
         signature,
         context,
-        domain: 0,
+        domain: Some(0),
         rank: 0,
         nested_workgroup: None,
         functions: &[],
@@ -2493,3 +2511,7 @@ mod record_param_tests;
 #[cfg(test)]
 #[path = "lane/return_target_test.rs"]
 mod return_target_tests;
+
+#[cfg(test)]
+#[path = "lane/targeted_control_test.rs"]
+mod targeted_control_tests;

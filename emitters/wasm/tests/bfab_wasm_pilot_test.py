@@ -15,7 +15,7 @@ drives a matched `faber` + `faber-emit-wasm` pair across:
   - single-file emit invariance.
 
 Usage:
-  FABER=./target/debug/faber python3 -B -m unittest -v emitters/wasm/tests/bfab_wasm_pilot_test.py
+  FABER=./target/debug/faber-full python3 -B -m unittest -v emitters/wasm/tests/bfab_wasm_pilot_test.py
 """
 
 from __future__ import annotations
@@ -45,7 +45,7 @@ def _resolve_faber() -> str:
     env = os.environ.get("FABER")
     if env:
         return env
-    local_debug = REPO_ROOT / "target" / "debug" / "faber"
+    local_debug = REPO_ROOT / "target" / "debug" / "faber-full"
     if local_debug.exists():
         return str(local_debug)
     return shutil.which("faber") or "faber"

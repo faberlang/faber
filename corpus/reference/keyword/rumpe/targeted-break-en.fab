@@ -1,0 +1,39 @@
++++ toml
+embed = true
+term = "rumpe"
+kind = "keyword"
+grammar = ["rumpe_stmt", "perge_stmt", "itera_stmt", "apud_clause"]
+category = "jump"
+canonical = false
+summary = "Targeted break and continue exit or advance an enclosing coordinate."
+syntax = "break at [i] | continue at [i]"
+related = ["perge", "itera"]
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+main {
+    mut signed sum ← 0
+
+    for range 0 ‥ 4 at [i] {
+        for range 0 ‥ 4 at [j] {
+            if i ≡ 1 and j ≡ 2 {
+                continue at [i]
+            }
+
+            if i ≡ 3 and j ≡ 1 {
+                break at [i]
+            }
+
+            sum ← sum + i * 10 + j
+        }
+
+        sum ← sum + 100
+    }
+
+    console.out ⇇ "§\n"(sum)
+}
+
++++ text stdout
+343

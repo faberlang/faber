@@ -1,0 +1,9 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")"
+mkdir -p target
+faber emit -t rust streams.fab >target/emitted.rs
+sed -n '/^fn __answer_0__faber_lazy(/,/^}/p' target/emitted.rs >target/answer.rs
+grep -q 'Gen::new' target/answer.rs
+bash probe-cargo control build --bin cursor
+/usr/bin/time -l control/target/debug/cursor 100000

@@ -500,7 +500,7 @@ fn whole_tensor_scalar_sqrt_corpus_compiles() {
             let decomposition = decompose_kernel_function(function, context).expect("decompose source kernel");
             assert_eq!(decomposition.subchains.len(), 1);
             let signature = radix_mir::MirKernelSignature::storage_buffer_kernel_with_interner_for_target_entry(function, context, &lowered.interner).expect("source kernel ABI");
-            let kernel = LaneKernel { name: "normalize", function, signature: &signature, context, domain: 0, rank: 1, nested_workgroup: None, functions: &[], recoverable: &[], checked_slots: &[] };
+            let kernel = LaneKernel { name: "normalize", function, signature: &signature, context, domain: Some(0), rank: 1, nested_workgroup: None, functions: &[], recoverable: &[], checked_slots: &[] };
             let target = Target::cranelift();
             let program = lower_tensor_kernel(&kernel, &decomposition.subchains[0].plan, &target, KernelTier::Default, Determinism::Bounded).expect("lower source kernel");
             radix_kir::validate(&program, &target).expect("validate source KIR");

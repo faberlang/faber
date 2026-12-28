@@ -46,10 +46,16 @@ pub(super) unsafe fn list_cells(arena: &Arena, list: *mut List) -> Vec<(i32, i64
 
 /// Read cells without copying the list, notably while tracing aggregate tensor roots.
 // SAFETY: `list` is a live runtime list handle for the whole iteration.
-unsafe fn list_cell_iter(arena: &Arena, list: *mut List) -> impl Iterator<Item = (i32, i64)> + '_ {
+unsafe fn list_cell_iter(
+    arena: &Arena,
+    list: *mut List,
+) -> impl DoubleEndedIterator<Item = (i32, i64)> + ExactSizeIterator + '_ {
     // SAFETY: the list entry points accept a live list handle; indexes are in range.
     let len = unsafe { faber_rt_clif::__faber_clif_v1_list_len(arena as *const Arena, list) };
+    let len = usize::try_from(len).expect("runtime list length fits usize");
     (0..len).map(move |index| {
+        // The length came from the runtime's i64 list ABI.
+        let index = index as i64;
         // SAFETY: live list handle, in-range index.
         let tag =
             unsafe { faber_rt_clif::__faber_clif_v1_list_tag(arena as *const Arena, list, index) };
@@ -407,7 +413,25 @@ pub(super) fn shape_argument_value(
     state: &BridgeState,
     tag: i32,
     bits: i64,
-) -> Value {
+) -> Result<Value, &'static str> {
+    if i64::from(tag) == abi::TAG_WIDE_INT {
+        // SAFETY: a wide list cell owns an initialized wide value for the call.
+        let extent =
+            unsafe { faber_rt_clif::wide_integer_extent(bits as *const u8) }.map_err(|error| {
+                match error {
+                    faber_rt_clif::WideExtentError::Negative => {
+                        radix_runtime_contract::trap::text::TENSOR_SHAPE_SCALAR_NEGATIVE
+                    }
+                    faber_rt_clif::WideExtentError::Overflow => {
+                        radix_runtime_contract::trap::text::TENSOR_SHAPE_EXPRESSION_OUT_OF_RANGE
+                    }
+                    faber_rt_clif::WideExtentError::NotInteger => {
+                        radix_runtime_contract::trap::text::TENSOR_SHAPE_SCALAR_NOT_INTEGER
+                    }
+                }
+            })?;
+        return Ok(Value::UInt(extent));
+    }
     let readable = [
         abi::TAG_INT,
         abi::TAG_U64,
@@ -420,9 +444,9 @@ pub(super) fn shape_argument_value(
     .iter()
     .any(|known| *known == i64::from(tag));
     if readable {
-        cell_value(arena, state, tag, bits)
+        Ok(cell_value(arena, state, tag, bits))
     } else {
-        Value::Nil
+        Ok(Value::Nil)
     }
 }
 
@@ -1411,6 +1435,73 @@ pub(super) fn bridge_read(arena: &Arena, tensor: &TensorValue, ordinal: usize) -
     }
 }
 
+/// Check the coordinates and row-major layout together without allocating temporary vectors.
+/// A device-backed or lazy tensor can call back into the bridge, so it uses the general path.
+fn dense_host_cell(
+    tensor: &TensorValue,
+    cells: impl DoubleEndedIterator<Item = Option<i64>> + ExactSizeIterator,
+) -> Option<(DenseKind, usize)> {
+    if tensor.offset != 0 || !tensor.edge_ops.is_empty() || tensor.device_residency().is_some() {
+        return None;
+    }
+    let kind = tensor.data.kind()?;
+    if cells.len() != tensor.shape.len() || cells.len() != tensor.strides.len() {
+        return None;
+    }
+    let mut stride = 1_isize;
+    let mut offset = 0_isize;
+    for ((&extent, &actual_stride), coordinate) in
+        tensor.shape.iter().zip(&tensor.strides).zip(cells).rev()
+    {
+        let extent = isize::try_from(extent).ok()?;
+        let coordinate = isize::try_from(coordinate?).ok()?;
+        if coordinate < 0 || coordinate >= extent || actual_stride != stride {
+            return None;
+        }
+        let next_stride = stride.checked_mul(extent)?;
+        // All less-significant axes contributed less than stride, and coordinate is in bounds.
+        offset += coordinate * stride;
+        stride = next_stride;
+    }
+    Some((kind, usize::try_from(offset).ok()?))
+}
+
+trait TensorCoordinates {
+    fn dense_cell(&self, arena: &Arena, tensor: &TensorValue) -> Option<(DenseKind, usize)>;
+    fn checked(&self, arena: &Arena, error: &'static str) -> std::borrow::Cow<'_, [i64]>;
+}
+
+/// Internal list adapter. Its pointer must stay live while the bridge reads it.
+struct CoordinateList(*mut List);
+
+impl TensorCoordinates for CoordinateList {
+    fn dense_cell(&self, arena: &Arena, tensor: &TensorValue) -> Option<(DenseKind, usize)> {
+        // SAFETY: the list entry point keeps the coordinate list live.
+        let cells = unsafe { list_cell_iter(arena, self.0) };
+        dense_host_cell(
+            tensor,
+            cells.map(|(tag, bits)| (tag == abi::TAG_INT as i32).then_some(bits)),
+        )
+    }
+
+    fn checked(&self, arena: &Arena, error: &'static str) -> std::borrow::Cow<'_, [i64]> {
+        std::borrow::Cow::Owned(shape_from_list(arena, self.0, error))
+    }
+}
+
+impl TensorCoordinates for &[i64] {
+    fn dense_cell(&self, _: &Arena, tensor: &TensorValue) -> Option<(DenseKind, usize)> {
+        dense_host_cell(tensor, self.iter().copied().map(Some))
+    }
+
+    fn checked(&self, arena: &Arena, error: &'static str) -> std::borrow::Cow<'_, [i64]> {
+        if self.iter().any(|word| *word < 0) {
+            trap(arena, error);
+        }
+        std::borrow::Cow::Borrowed(self)
+    }
+}
+
 /// Read one element by coordinate list; the bits carry the element's own value
 /// form and the static call-site type selects the decode.
 ///
@@ -1425,7 +1516,40 @@ pub(super) unsafe extern "C" fn tensor_get(
 ) -> i64 {
     // SAFETY: the run's root arena pointer, live for the whole call.
     let arena = unsafe { &*arena };
-    let index = shape_from_list(arena, index, ERR_ACCIPE_INVALID_INDEX);
+    tensor_get_at(arena, handle, CoordinateList(index))
+}
+
+/// Read at coordinates in a caller-owned stack array.
+/// # Safety
+/// The arena is live and `index` points to `count` initialized i64s for this call.
+pub(super) unsafe extern "C" fn tensor_get_coords(
+    arena: *const Arena,
+    handle: i64,
+    index: *const i64,
+    count: u64,
+) -> i64 {
+    // SAFETY: the arena and coordinates remain live for the call.
+    unsafe {
+        tensor_get_at(
+            &*arena,
+            handle,
+            std::slice::from_raw_parts(index, count as usize),
+        )
+    }
+}
+
+fn tensor_get_at(arena: &Arena, handle: i64, index: impl TensorCoordinates) -> i64 {
+    let fast = with_bridge(arena, |state| {
+        let tensor = state.tensors.get(handle)?;
+        let tensor = tensor.borrow();
+        let (_, offset) = index.dense_cell(arena, &tensor)?;
+        let value = tensor.data.get(offset)?;
+        Some(tensor_value_cell(arena, state, &value).1)
+    });
+    if let Some(bits) = fast {
+        return bits;
+    }
+    let index = index.checked(arena, ERR_ACCIPE_INVALID_INDEX);
     let tensor = with_bridge(arena, |state| lookup_tensor(arena, state, handle));
     let snapshot = tensor.borrow().clone();
     let Some(offset) = tensor_flat_offset(&snapshot.shape, &index) else {
@@ -1606,7 +1730,54 @@ pub(super) unsafe extern "C" fn tensor_set(
 ) {
     // SAFETY: the run's root arena pointer, live for the whole call.
     let arena = unsafe { &*arena };
-    let index = shape_from_list(arena, index, ERR_PONDE_INVALID_INDEX);
+    tensor_set_at(arena, handle, CoordinateList(index), value_tag, value_bits);
+}
+
+/// Write at coordinates in a caller-owned stack array.
+/// # Safety
+/// The arena is live and `index` points to `count` initialized i64s for this call.
+pub(super) unsafe extern "C" fn tensor_set_coords(
+    arena: *const Arena,
+    handle: i64,
+    index: *const i64,
+    count: u64,
+    value_tag: i32,
+    value_bits: i64,
+) {
+    // SAFETY: the arena and coordinates remain live for the call.
+    unsafe {
+        tensor_set_at(
+            &*arena,
+            handle,
+            std::slice::from_raw_parts(index, count as usize),
+            value_tag,
+            value_bits,
+        )
+    };
+}
+
+fn tensor_set_at(
+    arena: &Arena,
+    handle: i64,
+    index: impl TensorCoordinates,
+    value_tag: i32,
+    value_bits: i64,
+) {
+    let fast = with_bridge(arena, |state| {
+        let tensor = state.tensors.get(handle)?;
+        let tensor = tensor.borrow();
+        let (kind, offset) = index.dense_cell(arena, &tensor)?;
+        let value =
+            dense_storage_value(Some(kind), cell_value(arena, state, value_tag, value_bits));
+        if !tensor.data.set(offset, &value) {
+            trap(arena, ERR_PONDE_INVALID_INDEX);
+        }
+        Some(())
+    });
+    if fast.is_some() {
+        return;
+    }
+    let index = index.checked(arena, ERR_PONDE_INVALID_INDEX);
     with_bridge(arena, move |state| {
         let tensor = lookup_tensor(arena, state, handle);
         let (offset, record_def, dense_kind) = {
@@ -1637,6 +1808,27 @@ pub(super) unsafe extern "C" fn tensor_set(
             }
         }
     })
+}
+
+/// Attempt one FP64 add on contiguous host-only backing.
+/// # Safety
+/// The arena is live and `index` names `count` initialized caller-owned coordinates.
+pub(super) unsafe extern "C" fn tensor_try_add_f64_coords(
+    arena: *const Arena,
+    handle: i64,
+    index: *const i64,
+    count: u64,
+    delta: f64,
+) -> i32 {
+    // SAFETY: the arena and coordinates remain live for the call.
+    let (arena, index) = unsafe { (&*arena, std::slice::from_raw_parts(index, count as usize)) };
+    let updated = with_bridge(arena, |state| {
+        let tensor = state.tensors.get(handle)?;
+        let tensor = tensor.borrow();
+        let (kind, offset) = index.dense_cell(arena, &tensor)?;
+        Some(kind == DenseKind::F64 && tensor.data.try_add_f64(offset, delta))
+    });
+    i32::from(updated.unwrap_or(false))
 }
 
 /// Write one element by MIR-proven linear logical index without a coordinate list or runtime

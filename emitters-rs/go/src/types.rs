@@ -27,6 +27,11 @@ use radix_types::{DefId, Primitive, Type, TypeId, TypeTable};
 #[allow(clippy::too_many_lines)]
 pub fn type_to_go(codegen: &GoCodegen<'_>, type_id: TypeId) -> Result<String, CodegenError> {
     Ok(match codegen.types.get(type_id) {
+        Type::Space(_) | Type::Point(_) => {
+            return Err(radix_codegen_shared::space_loop_unsupported(
+                radix_target::Target::HirGo,
+            ));
+        }
         Type::TensorEdgePolicy(_) => return Err(not_yet("tensor edge-policy marker")),
         Type::Bits(width) if width.is_non_byte() => {
             return Err(CodegenError::not_yet(
@@ -617,6 +622,11 @@ pub(crate) fn zero_value_to_go(
     type_id: TypeId,
 ) -> Result<String, CodegenError> {
     Ok(match codegen.types.get(type_id) {
+        Type::Space(_) | Type::Point(_) => {
+            return Err(radix_codegen_shared::space_loop_unsupported(
+                radix_target::Target::HirGo,
+            ));
+        }
         Type::TensorEdgePolicy(_) => return Err(not_yet("tensor edge-policy marker")),
         // `inf` is a `*big.Int`; its zero is a fresh zero value, never nil.
         Type::SizedNumeric(Primitive::Int, width) if width.is_unbounded() => {

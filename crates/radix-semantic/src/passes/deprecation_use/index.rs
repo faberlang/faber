@@ -174,6 +174,45 @@ impl DeprecationIndex {
                         );
                     }
                 }
+                HirItemKind::Space(space) => {
+                    let owner_name = interner.resolve(space.name);
+                    if let Some(dep) = deprecations.def(item.def_id) {
+                        defs.insert(
+                            item.def_id,
+                            (
+                                "space",
+                                owner_name.to_owned(),
+                                hir_dep_to_interface(dep, interner),
+                            ),
+                        );
+                    }
+                    for axis in &space.axes {
+                        if let Some(dep) = deprecations
+                            .def(axis.def_id)
+                            .or_else(|| deprecations.member(item.def_id, axis.name))
+                        {
+                            let label = format!("{owner_name}.{}", interner.resolve(axis.name));
+                            fields.insert(
+                                (item.def_id, axis.name),
+                                (label, hir_dep_to_interface(dep, interner)),
+                            );
+                        }
+                    }
+                    for method in &space.methods {
+                        if let Some(dep) = deprecations
+                            .def(method.def_id)
+                            .or_else(|| deprecations.member(item.def_id, method.name))
+                        {
+                            let label = format!("{owner_name}.{}", interner.resolve(method.name));
+                            let iface_dep = hir_dep_to_interface(dep, interner);
+                            methods.insert(
+                                (item.def_id, method.name),
+                                (label.clone(), iface_dep.clone()),
+                            );
+                            defs.insert(method.def_id, ("method", label, iface_dep));
+                        }
+                    }
+                }
                 HirItemKind::Import(_) => {}
             }
         }

@@ -507,3 +507,26 @@ main {
 "##,
     );
 }
+
+#[test]
+fn text_loop_scalar_passed_to_bounded_parameter() {
+    compile_and_run(
+        r#"+++ toml
+locale = "en"
++++ faber
+fn append_char(mut string result, string[1] ch) → void {
+    let string wide ← ch
+    result ← result + wide
+}
+
+main {
+    let string data ← "aé🔥"
+    mut string result ← ""
+    for from data let ch {
+        append_char(mut result, ch)
+    }
+    assert result ≡ data
+}
+"#,
+    );
+}

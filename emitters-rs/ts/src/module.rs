@@ -2335,6 +2335,7 @@ impl<'a> TsCodegen<'a> {
             HirItemKind::TypeAlias(alias) => decl::generate_type_alias(self, alias, writer)?,
             HirItemKind::Constant(constant) => decl::generate_const(self, constant, writer)?,
             HirItemKind::Import(import) => decl::generate_import(self, import, writer)?,
+            HirItemKind::Space(_) => {} // Reachable space values are rejected by the capability gate.
             HirItemKind::Schema(_) => {
                 // Schema decls are type-level relational metadata with no
                 // TypeScript runtime representation; never emitted.
@@ -2820,6 +2821,11 @@ impl TsCodegen<'_> {
             radix_codegen_shared::unsupported::Target::HirTypeScript,
         )?;
         radix_codegen_shared::reject_hir_errors(hir)?;
+        radix_codegen_shared::reject_space_loop(
+            hir,
+            self.types,
+            radix_target::Target::HirTypeScript,
+        )?;
         radix_codegen_shared::reject_complex_type(
             self.types,
             radix_codegen_shared::unsupported::Target::HirTypeScript,

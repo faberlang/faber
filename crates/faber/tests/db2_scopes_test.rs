@@ -7,7 +7,7 @@ fn db2_scopes_execute() {
         .join("../radix-cli/tests/fixtures/db2-scopes/main.fab");
     let scratch = tempfile::tempdir().expect("scratch directory");
     let database = scratch.path().join("scope.sqlite");
-    let output = std::process::Command::new(env!("CARGO_BIN_EXE_faber"))
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .arg("run")
         .arg(fixture)
         .arg("--")

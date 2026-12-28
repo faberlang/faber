@@ -991,7 +991,7 @@ def report(rows: list[dict], found: dict[str, dict], new: list[str], baseline: d
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("--faber", type=Path, default=RADIX / "target" / "debug" / "faber")
+    parser.add_argument("--faber", type=Path, default=RADIX / "target" / "debug" / "faber-bare")
     parser.add_argument("--baseline", type=Path, default=BASELINE)
     parser.add_argument("--seed", type=int, default=DEFAULT_SEED)
     parser.add_argument("--gen", type=int, default=DEFAULT_GEN, help="generated-program budget")

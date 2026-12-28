@@ -47,20 +47,21 @@ pub use lower::{LowerError, LowerRequest, lower};
 /// These are the original representation types. Carry their matching arenas and side tables;
 /// this re-export does not validate nodes or broaden the defining crate's contracts.
 pub use nodes::{
-    DefId, HirAnnotation, HirAnnotationField, HirAnnotationValue, HirArgMarker, HirArrayElement, HirAvailability,
-    HirBinOp, HirBlock, HirBlockEnd, HirBreakableKind, HirCallArg, HirCatch, HirConst, HirConversionRoute,
-    HirConversionTarget, HirEnum, HirEnumConversionMember, HirEnumConversionRow, HirExpression, HirExpressionKind,
-    HirField, HirFilum, HirFilumDirective, HirFilumMode, HirForMode, HirFunction, HirGuard, HirGuardClause, HirId,
-    HirImport, HirImportItem, HirIncDec, HirIncDecOp, HirInterface, HirInterfaceMethod, HirItem, HirItemKind,
-    HirLiteral, HirLocal, HirLoopGuardPolarity, HirMatchArm, HirMethod, HirModule, HirModuleEnd, HirNonNullKind,
-    HirObjectField, HirObjectKey, HirOptionalChainKind, HirOwnerRef, HirParam, HirParamMode, HirPattern,
-    HirPatternFamily, HirPolicyPattern, HirPresentation, HirRangeKind, HirRangeStepFact, HirReceiver, HirReductionOp,
-    HirRefKind, HirScanGroupDomain, HirScanKeyDomain, HirScanTotal, HirSchema, HirSchemaColumn, HirShapedConversion,
-    HirShapedConversionAssign, HirSortDirection, HirSortSource, HirSourceAnchorId, HirStatement, HirStatementKind,
-    HirStatic, HirStoreKind, HirStoreSite, HirStruct, HirTestMetadata, HirTestModifier, HirTrivia, HirTriviaAttachment,
-    HirTriviaOwner, HirTriviaOwnerKind, HirTypeAlias, HirTypeParam, HirTypeParamConstraint, HirTypeParamDomain,
-    HirUnOp, HirVariant, HirVariantField, LibraryBinding, LibraryIdentity, LibraryItem, LibraryItemKind,
-    LibraryProvider, LibraryRegistry,
+    ControlTargetId, DefId, HirAnnotation, HirAnnotationField, HirAnnotationValue, HirArgMarker, HirArrayElement,
+    HirAvailability, HirBinOp, HirBlock, HirBlockEnd, HirBreakableKind, HirCallArg, HirCatch, HirConst,
+    HirControlTarget, HirConversionRoute, HirConversionTarget, HirEnum, HirEnumConversionMember, HirEnumConversionRow,
+    HirExpression, HirExpressionKind, HirField, HirFilum, HirFilumDirective, HirFilumMode, HirForMode, HirFunction,
+    HirGuard, HirGuardClause, HirId, HirImport, HirImportItem, HirIncDec, HirIncDecOp, HirInterface,
+    HirInterfaceMethod, HirItem, HirItemKind, HirLiteral, HirLocal, HirLoopGuardPolarity, HirMatchArm, HirMethod,
+    HirModule, HirModuleEnd, HirNonNullKind, HirObjectField, HirObjectKey, HirOptionalChainKind, HirOwnerRef, HirParam,
+    HirParamMode, HirPattern, HirPatternFamily, HirPolicyPattern, HirPresentation, HirRangeKind, HirRangeStepFact,
+    HirReceiver, HirReductionOp, HirRefKind, HirScanGroupDomain, HirScanKeyDomain, HirScanTotal, HirSchema,
+    HirSchemaColumn, HirShapedConversion, HirShapedConversionAssign, HirSortDirection, HirSortSource,
+    HirSourceAnchorId, HirSpaceAxis, HirSpaceConstraint, HirSpaceDecl, HirSpaceExpr, HirSpaceExprKind, HirSpaceMethod,
+    HirStatement, HirStatementKind, HirStatic, HirStoreKind, HirStoreSite, HirStruct, HirTestMetadata, HirTestModifier,
+    HirTrivia, HirTriviaAttachment, HirTriviaOwner, HirTriviaOwnerKind, HirTypeAlias, HirTypeParam,
+    HirTypeParamConstraint, HirTypeParamDomain, HirUnOp, HirVariant, HirVariantField, LibraryBinding, LibraryIdentity,
+    LibraryItem, LibraryItemKind, LibraryProvider, LibraryRegistry,
 };
 
 /// HIR and presentation produced together by `radix_semantic::lower`.

@@ -884,8 +884,12 @@ pub enum KeywordOwner {
     /// Direction word after `ordinata via` (`ascendens` / `descendens`).
     SortDirection,
 
-    /// Pairing / lockstep separator (`cum`) in `itera`, `reducta`, and `discerne`.
+    /// Pairing / lockstep separator (`cum`) in `itera`, `reducta`, `discerne`,
+    /// and positive constraint clause in `spatium` / space refinements.
     PairingSeparator,
+
+    /// Space negative constraint clause introducer (`sine`, en `without`).
+    SpaceConstraint,
 
     /// `fer` clause introducer in a carried reduction expression.
     CarriedReductionCarry,
@@ -1443,11 +1447,17 @@ pub enum KeywordId {
     Permitte,
     /// Canonical registry key `nega`.
     Nega,
+    /// Canonical registry key `spatium` (en `space`; contextual).
+    Spatium,
+    /// Canonical registry key `punctum` (en `point`; contextual).
+    Punctum,
+    /// Canonical registry key `sine` (en `without`; contextual).
+    Sine,
 }
 
 impl KeywordId {
     /// Every canonical keyword identity in [`KEYWORD_SPECS`] declaration order.
-    pub const ALL: [Self; 236] = [
+    pub const ALL: [Self; 239] = [
         Self::Discretio,
         Self::Fixum,
         Self::Functio,
@@ -1684,6 +1694,9 @@ impl KeywordId {
         Self::Obsoletum,
         Self::Permitte,
         Self::Nega,
+        Self::Spatium,
+        Self::Punctum,
+        Self::Sine,
     ];
 
     /// Return the exact canonical Latin registry key for this keyword identity.
@@ -1926,6 +1939,9 @@ impl KeywordId {
             Self::Obsoletum => "obsoletum",
             Self::Permitte => "permitte",
             Self::Nega => "nega",
+            Self::Spatium => "spatium",
+            Self::Punctum => "punctum",
+            Self::Sine => "sine",
         }
     }
 
@@ -2109,6 +2125,7 @@ const REDUCTION_SCAN_GROUP: &[KeywordOwner] =
 const SORT_HEAD: &[KeywordOwner] = &[KeywordOwner::SortHead];
 const SORT_DIRECTION: &[KeywordOwner] = &[KeywordOwner::SortDirection];
 const PAIRING_SEPARATOR: &[KeywordOwner] = &[KeywordOwner::PairingSeparator];
+const SPACE_CONSTRAINT: &[KeywordOwner] = &[KeywordOwner::SpaceConstraint];
 const CARRIED_REDUCTION_CARRY: &[KeywordOwner] = &[KeywordOwner::CarriedReductionCarry];
 const CARRIED_REDUCTION_STOP: &[KeywordOwner] = &[KeywordOwner::CarriedReductionStop];
 const SCAN_HEAD: &[KeywordOwner] = &[KeywordOwner::ScanHead];
@@ -3989,6 +4006,28 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
         scope: KeywordScope::Annotation,
         category: KeywordKind::Annotation,
     },
+    // === Keywords: Computational spaces and typed points (contextual, tokenless) ===
+    KeywordSpec {
+        id: KeywordId::Spatium,
+        text: "spatium",
+        token_kind: None,
+        scope: KeywordScope::Contextual(DECLARATION_INTRODUCER),
+        category: KeywordKind::Declaration,
+    },
+    KeywordSpec {
+        id: KeywordId::Punctum,
+        text: "punctum",
+        token_kind: None,
+        scope: KeywordScope::Contextual(TYPE_NAME_OR_CONSTRUCTOR),
+        category: KeywordKind::TypeOperation,
+    },
+    KeywordSpec {
+        id: KeywordId::Sine,
+        text: "sine",
+        token_kind: None,
+        scope: KeywordScope::Contextual(SPACE_CONSTRAINT),
+        category: KeywordKind::Modifier,
+    },
 ];
 
 /// Borrow all Latin registry rows in deterministic declaration order.
@@ -4190,6 +4229,7 @@ fn keyword_owner_is_identifier_like(owner: KeywordOwner) -> bool {
         | KeywordOwner::SortHead
         | KeywordOwner::SortDirection
         | KeywordOwner::PairingSeparator
+        | KeywordOwner::SpaceConstraint
         | KeywordOwner::CarriedReductionCarry
         | KeywordOwner::CarriedReductionStop
         | KeywordOwner::ScanHead

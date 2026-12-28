@@ -375,3 +375,25 @@ mod cache_tests {
         assert!(live.join(".ready").is_file());
     }
 }
+
+#[cfg(test)]
+mod readiness_tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn runtime_cache_requires_all_artifacts() {
+        let root = tempfile::tempdir().unwrap();
+        let names = [".ready", "libFaberRuntime.a", "FaberRuntime.swiftmodule"];
+        assert!(!runtime_cache_ready(root.path()));
+        for name in names {
+            fs::write(root.path().join(name), "").unwrap();
+        }
+        assert!(runtime_cache_ready(root.path()));
+        for name in names {
+            fs::remove_file(root.path().join(name)).unwrap();
+            assert!(!runtime_cache_ready(root.path()));
+            fs::write(root.path().join(name), "").unwrap();
+        }
+    }
+}

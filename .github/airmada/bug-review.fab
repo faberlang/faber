@@ -1,0 +1,988 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# Hourly bug-review workflow script.
+#
+# Finds open `bug` issues that never entered the Airmada pipeline (no
+# `airmada` opt-in and no `am:*` stage label), asks a read-only Legatus
+# agent to verify each against live `main`, then applies the verdict:
+# promote to native triage, close as not-a-bug with evidence, or route
+# to a human. Every reviewed issue is stamped `bug:reviewed` so later
+# hourly runs never reprocess it.
+
+import from "norma:console"
+import from "norma:fs"
+import from "norma:http" let { send_request }
+import from "norma:http/response"
+import from "norma:json"
+import from "norma:process"
+import from "norma:value"
+
+const string BUG_LABEL = "bug"
+const string OPT_IN_LABEL = "airmada"
+const string TRIAGE_LABEL = "am:triage"
+const string NEEDS_HUMAN_LABEL = "am:needs-human"
+const string REVIEWED_LABEL = "bug:reviewed"
+const string DEFAULT_MODEL = "airmada/bug-review"
+const signed DEFAULT_MAX_ISSUES = 5
+const signed DEFAULT_MAX_HEAD_LAG = 25
+const signed ISSUE_PAGE_SIZE = 30
+const signed OPEN_ISSUE_MAX_PAGES = 6
+const signed CANDIDATE_MAX_PAGES = 4
+const signed BODY_CLIP = 6000
+
+class CheckoutState {
+    mut string default_branch = ""
+    mut string head_sha = ""
+    mut string live_sha = ""
+}
+
+class GhResponse {
+    mut signed status = 0
+    mut string body = ""
+}
+
+class GhCfg {
+    mut string base = ""
+    mut string repo = ""
+    mut string token = ""
+}
+
+class ReviewEnv {
+    mut string workspace = ""
+    mut string tmp_dir = ""
+    mut string legatus_bin = ""
+    mut string gateway = ""
+    mut string api_key = ""
+    mut string model = ""
+    mut string job_id = ""
+    mut signed max_steps = 16
+}
+
+class BugItem {
+    mut signed number = 0
+    mut string title = ""
+    mut string created_at = ""
+}
+
+@ public
+class ReviewVerdict {
+    mut string verdict = ""
+    mut string summary = ""
+    mut string reason = ""
+}
+
+fn env_or(list<string> keys, string fallback) → string {
+    for from keys let k {
+        let string ∪ none v ← process.read_env(k)
+
+        if v ≢ null and v.trim() ≢ "" then return v.trim()
+    }
+
+    return fallback
+}
+
+fn clip(string s, signed n) → string {
+    if n ≼ 0 or s.length() ≼ n then return s
+
+    return s.slice(0, n) ⊥ s
+}
+
+fn trim_trailing_slash(string raw) → string {
+    mut string s ← raw.trim()
+
+    for ∞ while s.ends_with("/") {
+        s ← s.slice(0, s.length() - 1) ⊥ ""
+    }
+
+    return s
+}
+
+fn json_quote(string s) → string {
+    mut string out ← «"»
+
+    for range 0 ‥ s.length() let i {
+        let string ch ← s.slice(i, i + 1) ⊥ ""
+
+        if ch ≡ «"» {
+            out ← out + "\\\""
+        }
+        elif ch ≡ "\\" {
+            out ← out + "\\\\"
+        }
+        elif ch ≡ "\n" {
+            out ← out + "\\n"
+        }
+        elif ch ≡ "\r" {
+            out ← out + "\\r"
+        }
+        elif ch ≡ "\t" {
+            out ← out + "\\t"
+        }
+        else {
+            out ← out + ch
+        }
+    }
+
+    return out + «"»
+}
+
+fn is_digit(string ch) → bool {
+    return ch ≽ "0" and ch ≼ "9"
+}
+
+fn is_hex_char(string ch) → bool {
+    return is_digit(ch) or (ch ≽ "a" and ch ≼ "f") or (ch ≽ "A" and ch ≼ "F")
+}
+
+@ public
+fn is_hex_sha(string s) → bool {
+    let string trimmed ← s.trim()
+
+    if trimmed.length() ≢ 40 {
+        return false
+    }
+
+    for range 0 ‥ 40 let i {
+        if ¬ is_hex_char(trimmed.slice(i, i + 1) ⊥ "") {
+            return false
+        }
+    }
+
+    return true
+}
+
+@ public
+fn validate_head_vs_default(string status, signed ahead_by, signed behind_by, signed max_lag) → string {
+    if status ≡ "identical" and ahead_by ≡ 0 and behind_by ≡ 0 {
+        return ""
+    }
+
+    if status ≡ "ahead" and behind_by ≡ 0 and ahead_by ≽ 0 {
+        if ahead_by ≼ max_lag {
+            return ""
+        }
+
+        return "checkout HEAD is stale (§ commits behind default branch; max §)"(ahead_by, max_lag)
+    }
+
+    return "checkout HEAD is not on the default branch (status=§, ahead_by=§, behind_by=§)"(status, ahead_by, behind_by)
+}
+
+fn label_names(value item) → list<string> {
+    mut list<string> names ← empty
+    let value labels_v ← value.get(item, "labels")
+
+    if ¬ value.is_list(labels_v) {
+        return names
+    }
+
+    let list<value> labs ↤ labels_v ⊥ empty
+
+    for from labs let l {
+        let value nm ← value.get(l, "name")
+        let string name ← nm ↦ string ⊥ ""
+
+        if name.trim() ≢ "" {
+            names.append(name.trim())
+        }
+    }
+
+    return names
+}
+
+fn has_label(value item, string label) → bool {
+    let string want ← label.trim().lowercase()
+
+    for from label_names(item) let name {
+        if name.lowercase() ≡ want {
+            return true
+        }
+    }
+
+    return false
+}
+
+@ public
+fn labels_actionable(list<string> names) → bool {
+    mut bool has_bug ← false
+    mut bool blocked ← false
+
+    for from names let name {
+        let string lower ← name.trim().lowercase()
+
+        if lower ≡ BUG_LABEL {
+            has_bug ← true
+        }
+
+        if lower ≡ OPT_IN_LABEL or lower ≡ REVIEWED_LABEL or lower.starts_with("am:") {
+            blocked ← true
+        }
+    }
+
+    return has_bug and ¬ blocked
+}
+
+fn is_actionable_bug(value item) → bool {
+    if ¬ value.is_null(value.get(item, "pull_request")) {
+        return false
+    }
+
+    if (value.get(item, "state") ↦ string ⊥ "") ≢ "open" {
+        return false
+    }
+
+    return labels_actionable(label_names(item))
+}
+
+fn parse_signed(string raw) → signed {
+    let string s ← raw.trim()
+    let list<b8> bs ↤ s
+
+    if bs.length() ≡ 0 {
+        return 0
+    }
+
+    mut signed i ← 0
+    mut signed sign ← 1
+    let signed b0 ← (bs[0] ↦ u8) ↦ signed
+
+    if b0 ≡ 45 {
+        sign ← -1
+        i ← 1
+    }
+    elif b0 ≡ 43 {
+        i ← 1
+    }
+
+    mut signed out ← 0
+
+    for range i ‥ bs.length() let idx {
+        let signed delta ← ((bs[idx] ↦ u8) ↦ signed) - 48
+
+        if delta ≽ 0 and delta ≼ 9 {
+            out ← out * 10 + delta
+        }
+    }
+
+    return out * sign
+}
+
+fn git_head_sha(string workspace) → string ⇥ string {
+    mut value cap ← null
+
+    do {
+        let value c ← process.capture(["git", "-C", workspace, "rev-parse", "HEAD"])
+        cap ← c
+    }
+    catch err {
+        throw "git rev-parse HEAD failed: §"(err)
+    }
+
+    let signed st ← value.get(cap, "status") ↦ signed ⊥ -1
+
+    if st ≢ 0 {
+        throw "git rev-parse HEAD exited §"(st)
+    }
+
+    let string out ← value.get(cap, "stdout") ↦ string ⊥ ""
+    let string trimmed ← out.trim()
+
+    if ¬ is_hex_sha(trimmed) {
+        throw "git rev-parse HEAD returned invalid SHA '§'"(clip(trimmed, 64))
+    }
+
+    return trimmed
+}
+
+fn gh_call(GhCfg cfg, string method, string path, string body) async → GhResponse ⇥ string {
+    let string url ← when path.starts_with("http") then path else cfg.base + path
+    mut map<string, string> headers ← empty
+    headers["Accept"] ← "application/vnd.github+json"
+    headers["Authorization"] ← "Bearer §"(cfg.token)
+    headers["User-Agent"] ← "airmada-bug-review"
+    headers["X-GitHub-Api-Version"] ← "2022-11-28"
+
+    if body ≢ "" {
+        headers["Content-Type"] ← "application/json"
+    }
+
+    mut response.Response resp ← response.Response {}
+
+    do {
+        let response.Response r ↢ send_request(method, url, headers, body)
+        resp ← r
+    }
+    catch err {
+        throw "GitHub § § transport error: §"(method, path, err)
+    }
+
+    return GhResponse { status ← resp.status, body ← resp.body }
+}
+
+fn gh_json(GhCfg cfg, string method, string path, string body) async → value ⇥ string {
+    let GhResponse r ↢ gh_call(cfg, method, path, body)
+    let string trimmed ← r.body.trim()
+
+    if r.status ≺ 200 or r.status ≽ 300 {
+        throw "GitHub § § HTTP §: §"(method, path, r.status, clip(trimmed, 300))
+    }
+
+    if trimmed ≡ "" {
+        return null
+    }
+
+    mut value parsed ← null
+
+    do {
+        let json doc ← json.parse(trimmed)
+        parsed ← doc ↦ value
+    }
+    catch err {
+        throw "GitHub § § returned invalid JSON: §"(method, path, err)
+    }
+
+    return parsed
+}
+
+fn verify_checkout(GhCfg cfg, string workspace, signed max_lag) async → CheckoutState ⇥ string {
+    let string head_sha ← git_head_sha(workspace)
+    let value repo_info ↢ gh_json(cfg, "GET", "/repos/§"(cfg.repo), "")
+    let string default_branch ← (value.get(repo_info, "default_branch") ↦ string ⊥ "").trim()
+
+    if default_branch ≡ "" {
+        throw "could not determine default_branch for §"(cfg.repo)
+    }
+
+    let value ref_info ↢ gh_json(cfg, "GET", "/repos/§/git/ref/heads/§"(cfg.repo, default_branch), "")
+    let string live_sha ← (value.find(ref_info, "object.sha") ↦ string ⊥ "").trim()
+
+    if ¬ is_hex_sha(live_sha) {
+        throw "invalid tip SHA for default branch '§': '§'"(default_branch, clip(live_sha, 64))
+    }
+
+    if head_sha ≡ live_sha {
+        return CheckoutState { default_branch ← default_branch, head_sha ← head_sha, live_sha ← live_sha }
+    }
+
+    let string cmp_path ← "/repos/§/compare/§...§?per_page=1&page=2"(cfg.repo, head_sha, live_sha)
+    let value cmp ↢ gh_json(cfg, "GET", cmp_path, "")
+    let string status ← (value.get(cmp, "status") ↦ string ⊥ "").trim().lowercase()
+    let signed ahead_by ← value.get(cmp, "ahead_by") ↦ signed ⊥ -1
+    let signed behind_by ← value.get(cmp, "behind_by") ↦ signed ⊥ -1
+    let string problem ← validate_head_vs_default(status, ahead_by, behind_by, max_lag)
+
+    if problem ≢ "" {
+        throw "refusing to review bugs: § (head=§, default_branch=§@§)"(problem, clip(head_sha, 10), default_branch, clip(live_sha, 10))
+    }
+
+    return CheckoutState { default_branch ← default_branch, head_sha ← head_sha, live_sha ← live_sha }
+}
+
+fn fetch_open_issues_index(GhCfg cfg, string out_path) async → void ⇥ string {
+    mut list<string> lines ← empty
+    lines.append("# Open issues on § (grep before ruling duplicate)"(cfg.repo))
+    lines.append("")
+    mut signed count ← 0
+    let signed max_issues ← ISSUE_PAGE_SIZE * OPEN_ISSUE_MAX_PAGES
+
+    for range 1 ‥ OPEN_ISSUE_MAX_PAGES + 1 let page {
+        if count ≽ max_issues {
+            break
+        }
+
+        let value arr ↢ gh_json(cfg, "GET", "/repos/§/issues?state=open&per_page=§&page=§"(cfg.repo, ISSUE_PAGE_SIZE, page), "")
+
+        if ¬ value.is_list(arr) {
+            break
+        }
+
+        let list<value> items ↤ arr ⊥ empty
+
+        if items.length() ≡ 0 {
+            break
+        }
+
+        for from items let it {
+            if ¬ value.is_null(value.get(it, "pull_request")) {
+                continue
+            }
+
+            let signed num ← value.get(it, "number") ↦ signed ⊥ 0
+            let string title ← value.get(it, "title") ↦ string ⊥ ""
+            lines.append("- #§: §"(num, title))
+            count ← count + 1
+
+            if count ≽ max_issues {
+                break
+            }
+        }
+
+        if items.length() ≺ ISSUE_PAGE_SIZE {
+            break
+        }
+    }
+
+    do {
+        fs.write_file(out_path, lines.join("\n") + "\n")
+    }
+    catch err {
+        throw "cannot write open issues index: §"(err)
+    }
+}
+
+fn fetch_candidates(GhCfg cfg, signed max_issues) async → list<BugItem> ⇥ string {
+    mut list<BugItem> picked ← empty
+
+    for range 1 ‥ CANDIDATE_MAX_PAGES + 1 let page {
+        if picked.length() ≽ max_issues {
+            break
+        }
+
+        let string path ← "/repos/§/issues?state=open&labels=bug&sort=created&direction=asc&per_page=§&page=§"(cfg.repo, ISSUE_PAGE_SIZE, page)
+        let value arr ↢ gh_json(cfg, "GET", path, "")
+
+        if ¬ value.is_list(arr) {
+            break
+        }
+
+        let list<value> items ↤ arr ⊥ empty
+
+        if items.length() ≡ 0 {
+            break
+        }
+
+        for from items let it {
+            if picked.length() ≽ max_issues {
+                break
+            }
+
+            if is_actionable_bug(it) {
+                picked.append(BugItem { number ← value.get(it, "number") ↦ signed ⊥ 0, title ← value.get(it, "title") ↦ string ⊥ "", created_at ← value.get(it, "created_at") ↦ string ⊥ "" })
+            }
+        }
+
+        if items.length() ≺ ISSUE_PAGE_SIZE {
+            break
+        }
+    }
+
+    return picked
+}
+
+fn append_issue_comments(GhCfg cfg, signed inum, mut list<string> lines) async → void {
+    mut value comments ← null
+
+    do {
+        let value c ↢ gh_json(cfg, "GET", "/repos/§/issues/§/comments?per_page=50"(cfg.repo, inum), "")
+        comments ← c
+    }
+    catch err {
+        let string ? ← "§"(err)
+    }
+
+    if comments ≡ null or ¬ value.is_list(comments) {
+        return
+    }
+
+    let list<value> cs ↤ comments ⊥ empty
+    let signed total ← cs.length()
+    let signed start ← when total ≻ 12 then total - 12 else 0
+
+    for range start ‥ total let idx {
+        let value c ← cs[idx]
+        let string trimmed ← (value.get(c, "body") ↦ string ⊥ "").trim()
+
+        if trimmed ≡ "" or trimmed.contains("<!-- reconciler ") {
+            continue
+        }
+
+        let string author ← value.find(c, "user.login") ↦ string ⊥ "?"
+        let string created ← value.get(c, "created_at") ↦ string ⊥ ""
+        lines.append("")
+        lines.append("### Comment by § (§):"(author, created))
+        lines.append(clip(trimmed, 2500))
+    }
+}
+
+fn system_prompt_text(string default_branch) → string {
+    mut list<string> lines ← empty
+    lines.append("You are the Bug Reviewer. You have read-only tools (`read_file`, `list_dir`, `grep`); you cannot modify files, run shell commands, or mutate GitHub.")
+    lines.append("You verify one open issue labeled `bug` against live `§`, checked out read-only for you."(default_branch))
+    lines.append("")
+    lines.append("Output ONLY a single valid JSON object with this exact shape:")
+    lines.append(«{"verdict":"promote"|"reject"|"needs-human","summary":"one concise line","reason":"markdown evidence"}»)
+    lines.append("- `promote`: the issue is a concrete, reproducible defect on live `§` that a worker can fix as written — a single defect, or tightly coupled failures sharing one root cause. Cite exact file paths/lines, the repro, and any duplicate candidates checked."(default_branch))
+    lines.append("- `reject`: concrete evidence it is NOT a bug to fix — already fixed on live `§` (cite the fixing code), a duplicate of an open issue (cite its number; grep the index first), intended/by-design behavior, a wrong test-or-harness expectation, or not reproducible as stated. The rejection bar is high: without concrete evidence, do not reject."(default_branch))
+    lines.append("- `needs-human`: anything else — ambiguous or insufficient evidence, a bundle of independent failures that should be split first, an oversized epic, or a language/policy decision. Say what a human must decide.")
+    lines.append("- ZERO nits. Do not invent defects. If you cannot verify the claim in the checked-out code, that is `needs-human`, not `reject`.")
+    lines.append("- Do not include anything before or after the JSON object.")
+    return lines.join("\n")
+}
+
+fn build_issue_prompt(value issue, string comments_md, string open_issues_path, CheckoutState checkout) → string {
+    let signed num ← value.get(issue, "number") ↦ signed ⊥ 0
+    let string title ← value.get(issue, "title") ↦ string ⊥ ""
+    let string body ← value.get(issue, "body") ↦ string ⊥ ""
+    let string labels ← label_names(issue).join(", ")
+    mut list<string> lines ← empty
+    lines.append("You are the Bug Reviewer. The checkout is live `§` at commit `§`."(checkout.default_branch, clip(checkout.head_sha, 10)))
+    lines.append("")
+    lines.append("Verify issue #§ and return exactly one verdict JSON object."(num))
+    lines.append("")
+    lines.append("## Issue #§ (§): §"(num, labels, title))
+    lines.append("")
+    lines.append(clip(body, BODY_CLIP))
+    lines.append("")
+    lines.append("# Comments")
+    lines.append(when comments_md.trim() ≢ "" then comments_md else "(none)")
+    lines.append("")
+    lines.append("# Review instructions")
+    lines.append("1. Inspect the relevant code in live `§` yourself; verify every factual claim with exact file paths and line numbers."(checkout.default_branch))
+    lines.append("2. Check whether the defect still exists on live `§`, and grep `§` for duplicates before any `reject`."(checkout.default_branch, open_issues_path))
+    lines.append("3. `promote` only a defect reproducible as written and fixable as one scoped issue. Bundles of independent failures are `needs-human` (they must be split).")
+    lines.append("4. `reject` only with concrete evidence (fixed with citation, duplicate with issue number, by-design, wrong expectation). Otherwise `needs-human`.")
+    lines.append("5. `reason` must carry the evidence: file:line citations, repro steps or the fixing/duplicate reference.")
+    return lines.join("\n")
+}
+
+fn extract_json_object(string raw) → string {
+    let string s ← raw.trim()
+
+    if s.starts_with("{") and s.ends_with("}") {
+        return s
+    }
+
+    mut signed first ← -1
+    mut signed last ← -1
+    let signed idx ← s.length() - 1
+
+    for range 0 ‥ s.length() let i {
+        if (s.slice(i, i + 1) ⊥ "") ≡ "{" and first ≺ 0 {
+            first ← i
+        }
+    }
+
+    for range 0 ‥ s.length() let j {
+        if (s.slice(idx - j, idx - j + 1) ⊥ "") ≡ "}" and last ≺ 0 {
+            last ← idx - j
+        }
+    }
+
+    if first ≽ 0 and last ≻ first {
+        return s.slice(first, last + 1) ⊥ ""
+    }
+
+    return ""
+}
+
+fn is_word_char(string ch) → bool {
+    return (ch ≽ "a" and ch ≼ "z") or (ch ≽ "A" and ch ≼ "Z") or is_digit(ch)
+}
+
+fn is_mention_char(string ch) → bool {
+    return is_word_char(ch) or ch ≡ "-"
+}
+
+@ public
+fn sanitize_mentions(string s) → string {
+    mut string out ← ""
+    let signed n ← s.length()
+    mut signed i ← 0
+
+    for ∞ while i ≺ n {
+        let string ch ← s.slice(i, i + 1) ⊥ ""
+
+        if ch ≡ "@" and (i ≡ 0 or (s.slice(i - 1, i) ⊥ "") ≢ "`") {
+            mut signed j ← i + 1
+
+            for ∞ while j ≺ n and is_mention_char(s.slice(j, j + 1) ⊥ "") {
+                j ← j + 1
+            }
+
+            if j ≻ i + 1 {
+                out ← out + "`§`"(s.slice(i, j) ⊥ "")
+                i ← j
+                continue
+            }
+        }
+
+        out ← out + ch
+        i ← i + 1
+    }
+
+    return out
+}
+
+@ public
+fn parse_verdict(string raw) → ReviewVerdict ⇥ string {
+    let string json_text ← extract_json_object(raw)
+
+    if json_text ≡ "" {
+        throw "bug reviewer output contained no JSON object"
+    }
+
+    mut value root ← null
+
+    do {
+        let json doc ← json.parse(json_text)
+        root ← doc ↦ value
+    }
+    catch err {
+        throw "bug reviewer returned malformed JSON: §"(err)
+    }
+
+    if root ≡ null or ¬ value.is_map(root) {
+        throw "bug reviewer JSON is not an object"
+    }
+
+    let string verdict ← (value.get(root, "verdict") ↦ string ⊥ "").trim().lowercase()
+
+    if verdict ∉ ["promote", "reject", "needs-human"] {
+        throw "invalid verdict '§'"(verdict)
+    }
+
+    let string summary ← clip(sanitize_mentions((value.get(root, "summary") ↦ string ⊥ "").trim()), 200)
+    let string reason ← clip(sanitize_mentions((value.get(root, "reason") ↦ string ⊥ "").trim()), BODY_CLIP)
+
+    if summary ≡ "" {
+        throw "verdict § has empty summary"(verdict)
+    }
+
+    if reason ≡ "" {
+        throw "verdict § has empty reason"(verdict)
+    }
+
+    return ReviewVerdict { verdict ← verdict, summary ← summary, reason ← reason }
+}
+
+fn legatus_bin_path() → string {
+    let string explicit ← env_or(["AIRMADA_LEGATUS_BIN"], "")
+
+    if explicit ≢ "" {
+        return explicit
+    }
+
+    let string home ← env_or(["HOME"], "")
+
+    if home ≢ "" {
+        let string candidate ← "§/.local/bin/legatus"(home)
+
+        if fs.is_regular(candidate) {
+            return candidate
+        }
+    }
+
+    return "legatus"
+}
+
+fn run_legatus(ReviewEnv env, string sys_path, string prompt_path) → string ⇥ string {
+    let list<string> argv ← [env.legatus_bin, "--system-file", sys_path, "--prompt-file", prompt_path, "--gateway", env.gateway, "--model", env.model, "--api-key", env.api_key, "--max-steps", "§"(env.max_steps), "--read-only"]
+    let list<string> scrub ← ["GH_TOKEN", "GITHUB_TOKEN", "AIRMADA_FORGE_TOKEN", "AIRMADA_MANAGED_LLM_TOKEN", "AIRMADA_LLM_API_KEY"]
+    let process.CaptureOptions opts ← process.CaptureOptions { cwd ← env.workspace, env_remove ← scrub }
+    mut value cap ← null
+
+    do {
+        let value c ← process.capture_with(argv, opts)
+        cap ← c
+    }
+    catch err {
+        throw "legatus failed to launch: §"(err)
+    }
+
+    let signed st ← value.get(cap, "status") ↦ signed ⊥ -1
+    let string out ← value.get(cap, "stdout") ↦ string ⊥ ""
+    let string err_out ← value.get(cap, "stderr") ↦ string ⊥ ""
+
+    if st ≢ 0 {
+        throw "legatus exited §: §"(st, clip(err_out.trim(), 300))
+    }
+
+    return out
+}
+
+fn ensure_reviewed_label(GhCfg cfg) async → void ⇥ string {
+    let string body ← «{"name":§,"color":"1d76db","description":"Bug reviewed by the hourly bug-review workflow"}»(json_quote(REVIEWED_LABEL))
+
+    do {
+        let GhResponse r ↢ gh_call(cfg, "POST", "/repos/§/labels"(cfg.repo), body)
+        let string ? ← "§"(r.status)
+    }
+    catch err {
+        let string ? ← "§"(err)
+    }
+}
+
+fn add_labels(GhCfg cfg, signed issue_num, list<string> names) async → void ⇥ string {
+    mut list<string> quoted ← empty
+
+    for from names let name {
+        quoted.append(json_quote(name))
+    }
+
+    let string body ← «{"labels":[§]}»(quoted.join(","))
+    let GhResponse r ↢ gh_call(cfg, "POST", "/repos/§/issues/§/labels"(cfg.repo, issue_num), body)
+
+    if r.status ≺ 200 or r.status ≽ 300 {
+        throw "adding labels [§] to #§ failed (HTTP §): §"(names.join(","), issue_num, r.status, clip(r.body.trim(), 200))
+    }
+}
+
+fn comment_on_issue(GhCfg cfg, signed issue_num, string comment_body) async → void ⇥ string {
+    let string body ← «{"body":§}»(json_quote(comment_body))
+    let GhResponse r ↢ gh_call(cfg, "POST", "/repos/§/issues/§/comments"(cfg.repo, issue_num), body)
+
+    if r.status ≺ 200 or r.status ≽ 300 {
+        throw "comment on #§ failed (HTTP §): §"(issue_num, r.status, clip(r.body.trim(), 200))
+    }
+}
+
+fn close_issue(GhCfg cfg, signed issue_num) async → void ⇥ string {
+    let GhResponse r ↢ gh_call(cfg, "PATCH", "/repos/§/issues/§"(cfg.repo, issue_num), «{"state":"closed","state_reason":"not_planned"}»)
+
+    if r.status ≺ 200 or r.status ≽ 300 {
+        throw "closing #§ failed (HTTP §): §"(issue_num, r.status, clip(r.body.trim(), 200))
+    }
+}
+
+fn verdict_comment(ReviewVerdict verdict, signed issue_num, string job_id) → string {
+    mut list<string> lines ← empty
+    lines.append("Bug review (hourly `bug-review` workflow): **§** — §"(verdict.verdict, verdict.summary))
+    lines.append("")
+    lines.append(verdict.reason)
+
+    if verdict.verdict ≡ "promote" {
+        lines.append("")
+        lines.append("Promoted into the Airmada pipeline (`airmada` + `am:triage`); native triage will size and plan it.")
+    }
+    elif verdict.verdict ≡ "reject" {
+        lines.append("")
+        lines.append("Closing as not planned: the review found no actionable defect to fix (see evidence above). Reopen with new evidence if this is wrong.")
+    }
+    else {
+        lines.append("")
+        lines.append("Routing to a human (`am:needs-human`): the review could not settle this one — see above for what needs a decision.")
+    }
+
+    if job_id ≢ "" {
+        lines.append("")
+        lines.append("---\nAirmada job `§` · issue #§"(job_id, issue_num))
+    }
+
+    return lines.join("\n")
+}
+
+fn apply_verdict(GhCfg cfg, ReviewVerdict verdict, signed issue_num, string job_id) async → string ⇥ string {
+    let string comment ← verdict_comment(verdict, issue_num, job_id)
+
+    if verdict.verdict ≡ "promote" {
+        let void ? ↢ add_labels(cfg, issue_num, [OPT_IN_LABEL, TRIAGE_LABEL, REVIEWED_LABEL])
+        let void ? ↢ comment_on_issue(cfg, issue_num, comment)
+        return "promoted"
+    }
+
+    if verdict.verdict ≡ "reject" {
+        let void ? ↢ add_labels(cfg, issue_num, [REVIEWED_LABEL])
+        let void ? ↢ comment_on_issue(cfg, issue_num, comment)
+        let void ? ↢ close_issue(cfg, issue_num)
+        return "rejected (closed)"
+    }
+
+    let void ? ↢ add_labels(cfg, issue_num, [NEEDS_HUMAN_LABEL, REVIEWED_LABEL])
+    let void ? ↢ comment_on_issue(cfg, issue_num, comment)
+    return "needs-human"
+}
+
+fn review_one_issue(GhCfg cfg, ReviewEnv env, BugItem item, CheckoutState checkout, string open_issues_path) async → string ⇥ string {
+    let value issue ↢ gh_json(cfg, "GET", "/repos/§/issues/§"(cfg.repo, item.number), "")
+
+    if issue ≡ null or ¬ value.is_map(issue) or ¬ is_actionable_bug(issue) {
+        return "skipped (no longer actionable)"
+    }
+
+    mut list<string> comment_lines ← empty
+    let void ? ↢ append_issue_comments(cfg, item.number, mut comment_lines)
+    let string comments_md ← comment_lines.join("\n")
+    let string prompt_text ← build_issue_prompt(issue, comments_md, open_issues_path, checkout)
+    let string prompt_path ← "§/prompt-§.md"(env.tmp_dir, item.number)
+    let string sys_path ← "§/system.md"(env.tmp_dir)
+
+    do {
+        fs.write_file(prompt_path, prompt_text)
+        fs.write_file(sys_path, system_prompt_text(checkout.default_branch))
+    }
+    catch err {
+        throw "cannot write prompt files: §"(err)
+    }
+
+    let string out ← run_legatus(env, sys_path, prompt_path)
+    let ReviewVerdict verdict ← parse_verdict(out)
+    let string applied ↢ apply_verdict(cfg, verdict, item.number, env.job_id)
+    return "§: §"(applied, verdict.summary)
+}
+
+main async {
+    let string dry_env ← env_or(["BUG_REVIEW_DRY_RUN"], "")
+    let bool dry_run ← dry_env ≡ "1" or dry_env.lowercase() ≡ "true"
+    let string repo ← env_or(["GITHUB_REPOSITORY"], "")
+    let string token ← env_or(["GH_TOKEN", "GITHUB_TOKEN"], "")
+    let string workspace ← env_or(["GITHUB_WORKSPACE", "REPO_DIR"], "")
+    mut string workspace_abs ← workspace
+
+    if workspace_abs ≡ "" {
+        workspace_abs ← "."
+    }
+
+    let string tmp_root ← env_or(["RUNNER_TEMP", "TMPDIR"], "/tmp")
+    let string job_id ← env_or(["AIRMADA_JOB_ID"], "")
+    let string suffix ← when job_id ≢ "" then job_id else "§"(process.pid())
+    let string tmp_dir ← "§/bug-review-§"(tmp_root, suffix)
+    let signed max_raw ← parse_signed(env_or(["MAX_ISSUES", "BUG_REVIEW_MAX_ISSUES"], ""))
+    let signed max_issues ← when max_raw ≻ 0 then max_raw else DEFAULT_MAX_ISSUES
+    let signed steps_raw ← parse_signed(env_or(["BUG_REVIEW_MAX_STEPS"], ""))
+    let signed max_steps ← when steps_raw ≻ 0 then steps_raw else 16
+
+    do {
+        if repo ≡ "" {
+            throw "GITHUB_REPOSITORY is required"
+        }
+
+        if token ≡ "" {
+            throw "GH_TOKEN is required"
+        }
+
+        do {
+            fs.create_dir(tmp_dir)
+        }
+        catch err {
+            throw "cannot create temp dir '§': §"(tmp_dir, err)
+        }
+
+        let string base ← trim_trailing_slash(env_or(["GITHUB_API_URL", "AIRMADA_FORGE_API_URL"], "https://api.github.com"))
+        let GhCfg cfg ← GhCfg { base ← base, repo ← repo, token ← token }
+        let string gateway ← env_or(["AIRMADA_MANAGED_LLM_GATEWAY", "AIRMADA_LLM_GATEWAY"], "")
+        let string api_key ← env_or(["AIRMADA_MANAGED_LLM_TOKEN", "AIRMADA_LLM_API_KEY"], "")
+        let string model ← env_or(["BUG_REVIEW_MODEL"], DEFAULT_MODEL)
+        let ReviewEnv env ← ReviewEnv { workspace ← workspace_abs, tmp_dir ← tmp_dir, legatus_bin ← legatus_bin_path(), gateway ← gateway, api_key ← api_key, model ← model, job_id ← job_id, max_steps ← max_steps }
+
+        if ¬ dry_run and (gateway ≡ "" or api_key ≡ "") {
+            throw "AIRMADA_LLM_GATEWAY and AIRMADA_LLM_API_KEY are required"
+        }
+
+        let signed lag_raw ← parse_signed(env_or(["BUG_REVIEW_MAX_HEAD_LAG"], ""))
+        let signed max_lag ← when lag_raw ≻ 0 then lag_raw else DEFAULT_MAX_HEAD_LAG
+        let CheckoutState checkout ↢ verify_checkout(cfg, env.workspace, max_lag)
+        console.out ⇇ "Bug review: repo=§ branch=§ head=§ live=§ max_issues=§ dry_run=§\n"(repo, checkout.default_branch, clip(checkout.head_sha, 10), clip(checkout.live_sha, 10), max_issues, dry_run)
+
+        let list<BugItem> candidates ↢ fetch_candidates(cfg, max_issues)
+
+        if candidates.length() ≡ 0 {
+            console.out ⇇ "No actionable unactioned bug issues found.\n"
+        }
+
+        if dry_run {
+            for from candidates let item {
+                console.out ⇇ "dry-run candidate: #§ created=§ §\n"(item.number, item.created_at, clip(item.title, 120))
+            }
+        }
+
+        if ¬ dry_run and candidates.length() ≻ 0 {
+            let void ? ↢ ensure_reviewed_label(cfg)
+            let string open_issues_path ← "§/open-issues.md"(tmp_dir)
+            let void ? ↢ fetch_open_issues_index(cfg, open_issues_path)
+
+            for from candidates let item {
+                console.out ⇇ "=== Reviewing #§: § ===\n"(item.number, clip(item.title, 120))
+
+                do {
+                    let string result ↢ review_one_issue(cfg, env, item, checkout, open_issues_path)
+                    console.out ⇇ "#§: §\n"(item.number, result)
+                }
+                catch err {
+                    console.out ⇇ "#§: error (left unreviewed): §\n"(item.number, clip("§"(err), 400))
+                }
+            }
+        }
+
+        let string remaining_lbl ← when candidates.length() ≡ max_issues then "more may remain (batch cap §)"(max_issues) else "batch drained"
+        console.out ⇇ "\nReviewed § issue(s); §.\n"(candidates.length(), remaining_lbl)
+    }
+    catch err {
+        console.err ⇇ "bug-review error: §\n"(err)
+        process.exit_process(1)
+    }
+}
+
++++ faber test
+
+describe "actionable bug selection" {
+    test "labels_actionable requires bug and no pipeline labels" {
+        assert labels_actionable(["bug", "area:emitters"])
+        assert labels_actionable(["Bug"])
+        assert ¬ labels_actionable(["bug", "am:triage"])
+        assert ¬ labels_actionable(["bug", "am:needs-human"])
+        assert ¬ labels_actionable(["bug", "airmada"])
+        assert ¬ labels_actionable(["bug", "bug:reviewed"])
+        assert ¬ labels_actionable(["enhancement"])
+        assert ¬ labels_actionable([])
+    }
+}
+
+describe "verdict parsing" {
+    test "parse_verdict accepts the three verdicts and rejects junk" {
+        do {
+            let ReviewVerdict v1 ← parse_verdict(«{"verdict":"promote","summary":"real bug","reason":"see src/x.rs:10 by @alice"}»)
+            assert v1.verdict ≡ "promote"
+            assert v1.reason ≡ "see src/x.rs:10 by `@alice`"
+            let ReviewVerdict v2 ← parse_verdict(«prelude {"verdict":"reject","summary":"dup","reason":"dup of #9"} trailing»)
+            assert v2.verdict ≡ "reject"
+            let ReviewVerdict v3 ← parse_verdict(«{"verdict":"needs-human","summary":"bundle","reason":"split first"}»)
+            assert v3.verdict ≡ "needs-human"
+        }
+        catch err {
+            let string ? ← "§"(err)
+            assert false
+        }
+    }
+
+    test "parse_verdict throws on invalid verdict and empty fields" {
+        mut signed thrown ← 0
+
+        do {
+            let ReviewVerdict ? ← parse_verdict(«{"verdict":"maybe","summary":"s","reason":"r"}»)
+        }
+        catch err {
+            let string ? ← "§"(err)
+            thrown ← thrown + 1
+        }
+
+        do {
+            let ReviewVerdict ? ← parse_verdict(«{"verdict":"reject","summary":"","reason":"r"}»)
+        }
+        catch err {
+            let string ? ← "§"(err)
+            thrown ← thrown + 1
+        }
+
+        do {
+            let ReviewVerdict ? ← parse_verdict("no json at all")
+        }
+        catch err {
+            let string ? ← "§"(err)
+            thrown ← thrown + 1
+        }
+
+        assert thrown ≡ 3
+    }
+}
+
+describe "checkout guards" {
+    test "validate_head_vs_default accepts tip or small lag only" {
+        assert validate_head_vs_default("identical", 0, 0, 25) ≡ ""
+        assert validate_head_vs_default("ahead", 25, 0, 25) ≡ ""
+        assert validate_head_vs_default("ahead", 26, 0, 25) ≢ ""
+        assert validate_head_vs_default("diverged", 147, 1, 25) ≢ ""
+    }
+}

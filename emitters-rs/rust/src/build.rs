@@ -590,9 +590,27 @@ fn compute_deps_cache_key(
     needs_regex: bool,
     needs_tokio: bool,
 ) -> Result<String, BuildError> {
+    compute_deps_cache_key_with_version(
+        runtime_path,
+        norma_path,
+        rustc_version_signature()?,
+        needs_leaf,
+        needs_regex,
+        needs_tokio,
+    )
+}
+
+fn compute_deps_cache_key_with_version(
+    runtime_path: Option<&Path>,
+    norma_path: Option<&Path>,
+    version: &str,
+    needs_leaf: bool,
+    needs_regex: bool,
+    needs_tokio: bool,
+) -> Result<String, BuildError> {
     let mut hasher = handroll::sha256::Sha256::new();
     hasher.update(b"faber-emit-rust-deps-v2\0");
-    hasher.update(rustc_version_signature()?.as_bytes());
+    hasher.update(version.as_bytes());
     hasher.update(b"\0");
     hasher.update([
         u8::from(needs_leaf),

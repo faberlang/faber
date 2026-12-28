@@ -265,6 +265,7 @@ impl FunctionBuilder<'_> {
             rumpe_used: false,
             resource_depth: self.scopes.resource_scopes.len(),
             hir_id: iter.hir_id,
+            target_id: iter.target_id,
         });
         self.lower_guarded_loop_body(iter.body, iter.guard_prelude_len, iter.guard, iter.filter)?;
         self.scopes.breakables.pop();
@@ -311,7 +312,11 @@ impl FunctionBuilder<'_> {
                     .map(Vec::len)
                     .or_else(|| self.tensor_shape_rank(*shape));
                 match rank {
-                    Some(rank) if matches!(mode, HirForMode::From) && has_coordinates && rank == coordinate_count => {
+                    Some(rank)
+                        if matches!(mode, HirForMode::From | HirForMode::Ref)
+                            && has_coordinates
+                            && rank == coordinate_count =>
+                    {
                         CollectionIteraKind::Shaped { element: *elem, rank, literal, matrix: false }
                     }
                     Some(1) if matches!(mode, HirForMode::From) && !has_coordinates => {
@@ -325,7 +330,11 @@ impl FunctionBuilder<'_> {
                 let literal_matrix = dimensions
                     .as_ref()
                     .is_some_and(|dims| dims.len() == 2 && dims.iter().all(|dim| u8::try_from(*dim).is_ok()));
-                if matches!(mode, HirForMode::From) && has_coordinates && coordinate_count == 2 && literal_matrix {
+                if matches!(mode, HirForMode::From | HirForMode::Ref)
+                    && has_coordinates
+                    && coordinate_count == 2
+                    && literal_matrix
+                {
                     CollectionIteraKind::Shaped { element: *elem, rank: 2, literal: dimensions, matrix: true }
                 } else {
                     CollectionIteraKind::Unsupported
@@ -809,7 +818,20 @@ impl FunctionBuilder<'_> {
         });
         self.bindings
             .insert(iter.binding, LocalBinding { local: binding, ty: binding_ty });
-        if let (CollectionIteraKind::Array(_), [(coordinate, _)]) = (&collection_kind, iter.coordinates) {
+        if let (
+            CollectionIteraKind::Array(_)
+            | CollectionIteraKind::Queue(_)
+            | CollectionIteraKind::Stack(_)
+            | CollectionIteraKind::SetElements(_)
+            | CollectionIteraKind::Text(_)
+            | CollectionIteraKind::Bytes(_)
+            | CollectionIteraKind::Cursor(_)
+            | CollectionIteraKind::AsyncCursor(_)
+            | CollectionIteraKind::MapValues(_)
+            | CollectionIteraKind::Tensor(_, _),
+            [(coordinate, _)],
+        ) = (&collection_kind, iter.coordinates)
+        {
             self.bindings
                 .insert(*coordinate, LocalBinding { local: index, ty: numerus });
         }
@@ -897,6 +919,15 @@ impl FunctionBuilder<'_> {
                     .projections
                     .push(MirProjection::Index(source_index));
                 self.lower_map_entry_key_binding(iter, *key, key_place, map_place)
+            } else if let CollectionIteraKind::MapKeys(key) = &collection_kind
+                && !iter.coordinates.is_empty()
+            {
+                let mut key_place = iteration_place;
+                key_place
+                    .projections
+                    .push(MirProjection::Index(source_index));
+                let key_local = self.bind_map_key_coordinates(iter, *key, key_place);
+                MirOperand::Place(MirPlace::local(key_local))
             } else if matches!(&collection_kind, CollectionIteraKind::Queue(_) | CollectionIteraKind::Stack(_)) {
                 // Opaque queue/stack handles need runtime indexing, not physical projections.
                 self.runtime_call_value(
@@ -919,6 +950,7 @@ impl FunctionBuilder<'_> {
             rumpe_used: false,
             resource_depth: self.scopes.resource_scopes.len(),
             hir_id: iter.hir_id,
+            target_id: iter.target_id,
         });
         self.lower_guarded_loop_body(iter.body, iter.guard_prelude_len, iter.guard, iter.filter)?;
         self.scopes.breakables.pop();
@@ -983,6 +1015,37 @@ impl FunctionBuilder<'_> {
         if self.is_device_lowering() && matches!(&expr.kind, HirExpressionKind::ForLockstep { thread: Some(_), .. }) {
             return self.refuse_lockstep_lane(expr.span, "lockstep lane is not the selected launch region");
         }
+        let thread = match &expr.kind {
+            HirExpressionKind::ForLockstep { thread, .. } => *thread,
+            _ => None,
+        };
+        self.with_lane_owner(thread, expr.id, |builder, target_id| {
+            builder.lower_itera_lockstep_expr_with_target(
+                sources,
+                coordinates,
+                bindings,
+                body,
+                expr,
+                capture,
+                target_id,
+            )
+        })
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "lockstep entry threads optional capture and control target id"
+    )]
+    fn lower_itera_lockstep_expr_with_target(
+        &mut self,
+        sources: &[HirExpression],
+        coordinates: &[(DefId, Symbol)],
+        bindings: &[(DefId, Symbol)],
+        body: &HirBlock,
+        expr: &HirExpression,
+        capture: Option<&[(&HirExpression, MirType)]>,
+        target_id: Option<radix_hir::ControlTargetId>,
+    ) -> Option<MirOperand> {
         let ty = self.expr_ty(expr)?;
         if !self.is_vacuum(ty) {
             self.errors
@@ -996,7 +1059,7 @@ impl FunctionBuilder<'_> {
                 .iter()
                 .all(|source| matches!(source.kind, HirExpressionKind::Range { .. }))
         {
-            return self.lower_itera_lockstep_ranges(sources, coordinates, bindings, body, expr, capture);
+            return self.lower_itera_lockstep_ranges(sources, coordinates, bindings, body, expr, capture, target_id);
         }
         // Mixed direct range and collection heads share the guarded cursor path.
         if !self.is_device_lowering()
@@ -1010,7 +1073,7 @@ impl FunctionBuilder<'_> {
                 .iter()
                 .any(|source| !matches!(source.kind, HirExpressionKind::Range { .. }))
         {
-            return self.lower_mixed_lockstep(sources, coordinates, bindings, body, expr, capture);
+            return self.lower_mixed_lockstep(sources, coordinates, bindings, body, expr, capture, target_id);
         }
         // Inspect the entire head before evaluating any source, including
         // ranges held in bindings rather than written as literals.
@@ -1329,6 +1392,7 @@ impl FunctionBuilder<'_> {
             rumpe_used: false,
             resource_depth: self.scopes.resource_scopes.len(),
             hir_id: Some(expr.id),
+            target_id,
         });
         let (guard_prelude_len, guard, filter) = super::loop_guards(expr);
         self.lower_guarded_loop_body(body, guard_prelude_len, guard, filter)?;
@@ -1363,6 +1427,10 @@ impl FunctionBuilder<'_> {
     /// Nonliteral entries, large counts, and out-of-carrier endpoints use
     /// guarded cursors so entry evaluation and overflow checks are retained.
     /// The indexed path refuses unrepresentable literal starts or strides.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "lockstep range lowering carries optional capture and target id"
+    )]
     fn lower_itera_lockstep_ranges(
         &mut self,
         sources: &[HirExpression],
@@ -1371,6 +1439,7 @@ impl FunctionBuilder<'_> {
         body: &HirBlock,
         expr: &HirExpression,
         capture: Option<&[(&HirExpression, MirType)]>,
+        target_id: Option<radix_hir::ControlTargetId>,
     ) -> Option<MirOperand> {
         let span = expr.span;
         if coordinates.len() > 1 {
@@ -1399,7 +1468,7 @@ impl FunctionBuilder<'_> {
             }
             _ => false,
         }) {
-            return self.lower_dynamic_lockstep_ranges(sources, coordinates, bindings, body, expr, capture);
+            return self.lower_dynamic_lockstep_ranges(sources, coordinates, bindings, body, expr, capture, target_id);
         }
         let numerus = MirType::semantic(self.types.primitive(Primitive::Int));
         let mut axes = Vec::with_capacity(sources.len());
@@ -1458,7 +1527,15 @@ impl FunctionBuilder<'_> {
             // The indexed path elides constant endpoint evaluation. An endpoint
             // outside the walk carrier must instead take the checked entry path.
             if i64::try_from(end_value).is_err() {
-                return self.lower_dynamic_lockstep_ranges(sources, coordinates, bindings, body, expr, capture);
+                return self.lower_dynamic_lockstep_ranges(
+                    sources,
+                    coordinates,
+                    bindings,
+                    body,
+                    expr,
+                    capture,
+                    target_id,
+                );
             }
             axes.push(LockstepRangeAxis { start, stride, authored, ascending: !*descending, length });
             // Inspect every axis before emitting a trap. A later dynamic bound or
@@ -1488,7 +1565,7 @@ impl FunctionBuilder<'_> {
             .map(|axis| axis.length)
             .collect::<Option<Vec<_>>>()
         else {
-            return self.lower_dynamic_lockstep_ranges(sources, coordinates, bindings, body, expr, capture);
+            return self.lower_dynamic_lockstep_ranges(sources, coordinates, bindings, body, expr, capture, target_id);
         };
         if !lengths.iter().all(|length| *length == lengths[0]) {
             self.errors
@@ -1496,7 +1573,7 @@ impl FunctionBuilder<'_> {
             return None;
         }
         let Ok(shared_length) = i64::try_from(lengths[0]) else {
-            return self.lower_dynamic_lockstep_ranges(sources, coordinates, bindings, body, expr, capture);
+            return self.lower_dynamic_lockstep_ranges(sources, coordinates, bindings, body, expr, capture, target_id);
         };
         // The indexed offset is multiplied in signed i64 before the start is
         // applied. A representable final member alone does not prove that
@@ -1509,7 +1586,15 @@ impl FunctionBuilder<'_> {
                 i128::from(axis.start) - offset
             };
             if i64::try_from(offset).is_err() || (shared_length > 0 && i64::try_from(last).is_err()) {
-                return self.lower_dynamic_lockstep_ranges(sources, coordinates, bindings, body, expr, capture);
+                return self.lower_dynamic_lockstep_ranges(
+                    sources,
+                    coordinates,
+                    bindings,
+                    body,
+                    expr,
+                    capture,
+                    target_id,
+                );
             }
         }
 
@@ -1614,6 +1699,7 @@ impl FunctionBuilder<'_> {
             rumpe_used: false,
             resource_depth: self.scopes.resource_scopes.len(),
             hir_id: Some(expr.id),
+            target_id,
         });
         let (guard_prelude_len, guard, filter) = super::loop_guards(expr);
         self.lower_guarded_loop_body(body, guard_prelude_len, guard, filter)?;
@@ -1693,6 +1779,10 @@ impl FunctionBuilder<'_> {
         });
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "mixed lockstep lowering carries optional capture and target id"
+    )]
     fn lower_mixed_lockstep(
         &mut self,
         sources: &[HirExpression],
@@ -1701,6 +1791,7 @@ impl FunctionBuilder<'_> {
         body: &HirBlock,
         expr: &HirExpression,
         capture: Option<&[(&HirExpression, MirType)]>,
+        target_id: Option<radix_hir::ControlTargetId>,
     ) -> Option<MirOperand> {
         enum Axis {
             Range(
@@ -2011,6 +2102,7 @@ impl FunctionBuilder<'_> {
             rumpe_used: false,
             resource_depth: self.scopes.resource_scopes.len(),
             hir_id: Some(expr.id),
+            target_id,
         });
         let (guard_prelude_len, guard, filter) = super::loop_guards(expr);
         self.lower_guarded_loop_body(body, guard_prelude_len, guard, filter)?;
@@ -2066,6 +2158,10 @@ impl FunctionBuilder<'_> {
 
     // Compare exact extent keys before walking guarded cursors in parallel.
     // The keys avoid overflowing signed counts spanning the integer carrier.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "dynamic lockstep lowering carries optional capture and target id"
+    )]
     fn lower_dynamic_lockstep_ranges(
         &mut self,
         sources: &[HirExpression],
@@ -2074,6 +2170,7 @@ impl FunctionBuilder<'_> {
         body: &HirBlock,
         expr: &HirExpression,
         capture: Option<&[(&HirExpression, MirType)]>,
+        target_id: Option<radix_hir::ControlTargetId>,
     ) -> Option<MirOperand> {
         use super::range_loop::RangeAdmission;
         let span = expr.span;
@@ -2339,6 +2436,7 @@ impl FunctionBuilder<'_> {
             rumpe_used: false,
             resource_depth: self.scopes.resource_scopes.len(),
             hir_id: Some(expr.id),
+            target_id,
         });
         let (guard_prelude_len, guard, filter) = super::loop_guards(expr);
         self.lower_guarded_loop_body(body, guard_prelude_len, guard, filter)?;
@@ -2549,6 +2647,7 @@ impl FunctionBuilder<'_> {
                 rumpe_used: false,
                 resource_depth: self.scopes.resource_scopes.len(),
                 hir_id: Some(expr.id),
+                target_id: Some(radix_hir::ControlTargetId::Sequential(expr.id, 0)),
             });
             self.visit_block(&step.body);
             self.scopes.breakables.pop();
@@ -2695,7 +2794,7 @@ impl FunctionBuilder<'_> {
                 span: expr.span,
             });
             let exit = self.fresh_block(expr.span);
-            self.with_breakable(Some(exit), exit, None, |builder| {
+            self.with_breakable(Some(exit), exit, None, None, |builder| {
                 builder.with_return_target(
                     super::super::ReturnTarget::ThreadCapture(FilumCapture { term_result: result, ty: result_ty }),
                     |builder| builder.visit_block(&step.body),
@@ -2866,6 +2965,22 @@ impl FunctionBuilder<'_> {
         });
         self.bindings
             .insert(iter.binding, LocalBinding { local: binding, ty: binding_ty });
+        let coordinate_local = match iter.coordinates {
+            [(coordinate, coord_name)] => {
+                let local = self.next_local_id();
+                self.storage.locals.push(MirLocalDecl {
+                    id: local,
+                    name: Some(*coord_name),
+                    ty: numerus,
+                    mutable: false,
+                    span: iter.span,
+                });
+                self.bindings
+                    .insert(*coordinate, LocalBinding { local, ty: numerus });
+                Some(local)
+            }
+            _ => None,
+        };
 
         let after_id = self.fresh_block(iter.span);
         let mut cases = Vec::new();
@@ -2889,6 +3004,14 @@ impl FunctionBuilder<'_> {
                     .projections
                     .push(MirProjection::Index(MirOperand::Constant(MirConstant::Int(lane))));
                 self.assign(MirPlace::local(binding), MirOperand::Place(indexed), binding_ty, iter.span);
+                if let Some(coord_local) = coordinate_local {
+                    self.assign(
+                        MirPlace::local(coord_local),
+                        MirOperand::Constant(MirConstant::Int(lane)),
+                        numerus,
+                        iter.span,
+                    );
+                }
                 let lane_end = self.fresh_block(iter.span);
                 self.scopes.breakables.push(BreakableContext {
                     perge_target: Some(lane_end),
@@ -2896,6 +3019,7 @@ impl FunctionBuilder<'_> {
                     rumpe_used: false,
                     resource_depth: self.scopes.resource_scopes.len(),
                     hir_id: iter.hir_id,
+                    target_id: iter.target_id,
                 });
                 self.lower_guarded_loop_body(iter.body, iter.guard_prelude_len, iter.guard, iter.filter)?;
                 let Some(ctx) = self.scopes.breakables.pop() else {
@@ -2919,16 +3043,15 @@ impl FunctionBuilder<'_> {
         Some(())
     }
 
-    /// Bind a snapshotted map key, then return the live map's value projection.
+    /// Bind a snapshotted map key into `iter.coordinates`, returning the local holding the key.
     /// A tuple key is destructured even with one part, matching analyzed coordinate
     /// types. Analysis must establish coordinate/key-part arity; this helper uses zip.
-    pub(super) fn lower_map_entry_key_binding(
+    fn bind_map_key_coordinates(
         &mut self,
         iter: &ArrayIteraLowering<'_>,
         key: TypeId,
         key_read: MirPlace,
-        map_place: MirPlace,
-    ) -> MirOperand {
+    ) -> MirLocalId {
         let key_ty = MirType::semantic(key);
         let key_local = self.next_local_id();
         let key_is_tuple = matches!(self.normalized_type(key), Type::Tuple(_));
@@ -2940,7 +3063,7 @@ impl FunctionBuilder<'_> {
             id: key_local,
             name: single.map(|(_, name)| name),
             ty: key_ty,
-            mutable: true,
+            mutable: false,
             span: iter.span,
         });
         self.assign(MirPlace::local(key_local), MirOperand::Place(key_read), key_ty, iter.span);
@@ -2959,7 +3082,7 @@ impl FunctionBuilder<'_> {
                     id: part_local,
                     name: Some(*name),
                     ty: part_ty,
-                    mutable: true,
+                    mutable: false,
                     span: iter.span,
                 });
                 let mut part_read = MirPlace::local(key_local);
@@ -2973,6 +3096,20 @@ impl FunctionBuilder<'_> {
                     .insert(*coordinate, LocalBinding { local: part_local, ty: part_ty });
             }
         }
+        key_local
+    }
+
+    /// Bind a snapshotted map key, then return the live map's value projection.
+    /// A tuple key is destructured even with one part, matching analyzed coordinate
+    /// types. Analysis must establish coordinate/key-part arity; this helper uses zip.
+    pub(super) fn lower_map_entry_key_binding(
+        &mut self,
+        iter: &ArrayIteraLowering<'_>,
+        key: TypeId,
+        key_read: MirPlace,
+        map_place: MirPlace,
+    ) -> MirOperand {
+        let key_local = self.bind_map_key_coordinates(iter, key, key_read);
         let mut value_read = map_place;
         value_read
             .projections

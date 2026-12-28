@@ -1,0 +1,36 @@
+#!/bin/bash
+# Measure a known single-process probe while its host is sleeping.
+set -eu
+cd "$(dirname "$0")"
+unset SERMO_EAGER
+ulimit -c 0
+bin=$1
+n=$2
+stride=$3
+log=target/$bin-$n-$stride
+/usr/bin/time -l "target/$bin" "$n" "$stride" 3000 >"$log.log" 2>&1 &
+timer=$!
+trap 'kill -TERM "$timer" 2>/dev/null || true' EXIT
+for ((i=0;i<500;i++)); do
+    pid=$(pgrep -P "$timer" -x "$bin" || true)
+    if [[ -n "$pid" && $(ps -o state= -p "$pid") == S* ]]; then
+        sleep 0.2
+        if [[ $(ps -o state= -p "$pid") == S* ]]; then
+            {
+                ps -o pid,state,rss,time,etime -p "$pid"
+                ps -M -p "$pid" | awk 'END {print "threads",NR-1}'
+                lsof -nP -a -p "$pid" -Ff | awk '/^f[0-9]+$/{n++}END{print "descriptors",n+0}'
+                sleep 1
+                ps -o pid,state,rss,time,etime -p "$pid"
+            } | tee "$log.sample"
+            break
+        fi
+    fi
+    kill -0 "$timer" 2>/dev/null || break
+    sleep 0.1
+done
+wait "$timer"
+trap - EXIT
+head -4 "$log.log"
+expected=$((n / stride))
+grep -qE "^(stackless_handles|peak_handles)=$n peak_parked=$expected yielded=$((expected * 2)) pending_at_reset=0$" "$log.log"

@@ -653,10 +653,14 @@ fn optional_f32_range_payload_pipeline() {
 fn optional_copy_argument_snapshot_precedes_later_effect() {
     let case =
         include_str!("../../../../corpus/reference/concept/range-head-sugar-en/optional-copy-argument-snapshot.fab");
-    let source = case_body(case);
+    // This single-module fixture has no Norma provider. Evaluate the same
+    // arguments in order and leave stdout verification to the corpus runner.
+    let source = case_body(case)
+        .replace("import from \"norma:console\"\n", "")
+        .replace("console.out ⇇ ", "let string ? ← ");
     let copy_at = source.find("copy original").unwrap();
     let bump_at = source.find("bump(mut original)").unwrap();
-    with_lowered_case(source, "en", true, |program, _| {
+    with_lowered_case(&source, "en", true, |program, _| {
         let ordered = program.functions.iter().flat_map(|f| &f.blocks).any(|block| {
             let snapshot = block.statements.iter().position(|stmt| {
                 matches!(&stmt.kind, MirStatementKind::RuntimeCall { call, .. } if call.intrinsic == MirIntrinsic::Duplicate)

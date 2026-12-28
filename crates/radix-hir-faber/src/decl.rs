@@ -33,12 +33,13 @@ use radix_codegen_shared::{CodeWriter, FormatStyle};
 use radix_hir::{
     DefId, HirAnnotation, HirAvailability, HirBlock, HirConst, HirEnum, HirExpressionKind,
     HirFunction, HirFunctionModifierKind, HirImport, HirInterface, HirItem, HirItemKind,
-    HirOwnerRef, HirParam, HirStatementKind, HirStruct, HirTestModifier, HirTypeParam,
-    HirTypeParamConstraint, HirTypeParamDomain, HirTypeSite, HirTypeSlot,
+    HirOwnerRef, HirParam, HirSpaceConstraint, HirSpaceDecl, HirSpaceExpr, HirSpaceExprKind,
+    HirStatementKind, HirStruct, HirTestModifier, HirTypeParam, HirTypeParamConstraint,
+    HirTypeParamDomain, HirTypeSite, HirTypeSlot,
 };
 use radix_lexer::{Interner, Symbol, TokenKind};
-use radix_syntax::{CallablePosture, GenericParamKind};
-use radix_types::{ContractRef, Primitive, SemanticGenericParamDefault, TypeId};
+use radix_syntax::{CallablePosture, GenericParamKind, SpaceConstraintPolarity};
+use radix_types::{AppliedArg, ContractRef, Primitive, SemanticGenericParamDefault, TypeId};
 
 impl super::FaberCodegen<'_> {
     /// Append one item with its annotations, leaving a terminating newline.
@@ -150,6 +151,9 @@ impl super::FaberCodegen<'_> {
                 });
                 writer.write("}");
                 writer.newline();
+            }
+            HirItemKind::Space(space) => {
+                self.generate_space(space, names, surface, writer);
             }
             HirItemKind::Constant(c) => {
                 self.write_constant_item(c, item.def_id, names, surface, writer);
@@ -1594,6 +1598,232 @@ impl super::FaberCodegen<'_> {
             writer.write(&self.type_to_faber(*arg, names, surface));
         }
         writer.write(">");
+    }
+
+    /// Append a `spatium` (`space`) declaration: either a derived domain algebra
+    /// equation (`spatium Name = space_expr`) or a braced body of ordered axes,
+    /// `cum`/`sine` (`with`/`without`) constraints, and `∴` expression methods.
+    pub(super) fn generate_space(
+        &self,
+        space: &HirSpaceDecl,
+        names: &FxHashMap<DefId, Symbol>,
+        surface: &impl KeywordSurface,
+        writer: &mut CodeWriter,
+    ) {
+        writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Spatium));
+        writer.write(" ");
+        writer.write(&self.symbol_to_string(space.name));
+        self.write_generic_params(&space.type_params, names, surface, writer);
+
+        if let Some(derived) = &space.derived {
+            writer.write(" = ");
+            self.write_space_expr(derived, names, surface, writer);
+            writer.newline();
+            return;
+        }
+
+        writer.writeln(" {");
+        writer.indented(|writer| {
+            for (ordinal, axis) in space.axes.iter().enumerate() {
+                self.write_member_separator_and_trivia(
+                    axis.def_id,
+                    ordinal > 0,
+                    false,
+                    !axis.annotations.is_empty(),
+                    writer,
+                );
+                self.write_hir_annotations(
+                    &axis.annotations,
+                    names,
+                    surface,
+                    Some(axis.def_id),
+                    writer,
+                );
+                writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Axis));
+                writer.write(" ");
+                let site = HirTypeSite {
+                    owner: HirOwnerRef::Def(axis.def_id),
+                    slot: HirTypeSlot::Field(self.slot_ordinal(ordinal, "space axis count")),
+                };
+                let rendered = self.render_type_at(&site, axis.ty, names, surface);
+                writer.write(&rendered);
+                writer.write(" ");
+                writer.write(&self.symbol_to_string(axis.name));
+                writer.write(" ∈ ");
+                self.write_expr(&axis.domain, names, surface, writer);
+                writer.newline();
+            }
+
+            for (ordinal, constraint) in space.constraints.iter().enumerate() {
+                if ordinal == 0 && !space.axes.is_empty() {
+                    writer.newline();
+                }
+                self.write_hir_annotations(&constraint.annotations, names, surface, None, writer);
+                self.write_space_constraint_body(constraint, names, surface, writer);
+                writer.newline();
+            }
+
+            for (ordinal, method) in space.methods.iter().enumerate() {
+                let follows_member =
+                    !space.axes.is_empty() || !space.constraints.is_empty() || ordinal > 0;
+                let after_prior_group =
+                    (!space.axes.is_empty() || !space.constraints.is_empty()) && ordinal == 0;
+                self.write_member_separator_and_trivia(
+                    method.def_id,
+                    follows_member,
+                    after_prior_group,
+                    !method.annotations.is_empty(),
+                    writer,
+                );
+                self.write_hir_annotations(
+                    &method.annotations,
+                    names,
+                    surface,
+                    Some(method.def_id),
+                    writer,
+                );
+                writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Functio));
+                writer.write(" ");
+                writer.write(&self.symbol_to_string(method.name));
+                writer.write("() → ");
+                let site = HirTypeSite {
+                    owner: HirOwnerRef::Def(method.def_id),
+                    slot: HirTypeSlot::Return,
+                };
+                let rendered = self.render_type_at(&site, method.ret_ty, names, surface);
+                writer.write(&rendered);
+                writer.write(" ∴ ");
+                self.write_expr(&method.body, names, surface, writer);
+                writer.newline();
+            }
+        });
+        writer.writeln("}");
+    }
+
+    /// Append `(with | without) <predicate>` without annotations or trailing newline.
+    fn write_space_constraint_body(
+        &self,
+        constraint: &HirSpaceConstraint,
+        names: &FxHashMap<DefId, Symbol>,
+        surface: &impl KeywordSurface,
+        writer: &mut CodeWriter,
+    ) {
+        let keyword = match constraint.polarity {
+            SpaceConstraintPolarity::With => {
+                surface.contextual_keyword(radix_lexer::KeywordId::Cum)
+            }
+            SpaceConstraintPolarity::Without => {
+                surface.contextual_keyword(radix_lexer::KeywordId::Sine)
+            }
+        };
+        writer.write(keyword);
+        writer.write(" ");
+        self.write_expr(&constraint.predicate, names, surface, writer);
+    }
+
+    /// Append a computational space domain algebra expression (`space_expr`).
+    pub(super) fn write_space_expr(
+        &self,
+        expr: &HirSpaceExpr,
+        names: &FxHashMap<DefId, Symbol>,
+        surface: &impl KeywordSurface,
+        writer: &mut CodeWriter,
+    ) {
+        self.write_space_expr_prec(expr, 0, names, surface, writer);
+    }
+
+    /// Append a `HirSpaceExpr` preserving explicit grouping and operator precedence:
+    /// postfix (`S<...>`, `S { ... }`) 4 > `×` 3 > `∩` 2 > (`∪`, `∖` left-assoc) 1.
+    fn write_space_expr_prec(
+        &self,
+        expr: &HirSpaceExpr,
+        parent_prec: u8,
+        names: &FxHashMap<DefId, Symbol>,
+        surface: &impl KeywordSurface,
+        writer: &mut CodeWriter,
+    ) {
+        match &expr.kind {
+            HirSpaceExprKind::Named { def_id, path } => {
+                if !path.is_empty() {
+                    writer.write(&self.render_imported_type_path(*def_id, path, surface));
+                } else if let Some(id) = def_id {
+                    writer.write(&self.name_for_def_imported(*id, names));
+                }
+            }
+            HirSpaceExprKind::Paren(inner) => {
+                writer.write("(");
+                self.write_space_expr_prec(inner, 0, names, surface, writer);
+                writer.write(")");
+            }
+            HirSpaceExprKind::Specialize { base, args } => {
+                self.write_space_expr_prec(base, 4, names, surface, writer);
+                writer.write("<");
+                for (idx, arg) in args.iter().enumerate() {
+                    if idx > 0 {
+                        writer.write(", ");
+                    }
+                    self.write_space_applied_arg(arg, names, surface, writer);
+                }
+                writer.write(">");
+            }
+            HirSpaceExprKind::Refine { base, constraints } => {
+                self.write_space_expr_prec(base, 4, names, surface, writer);
+                if constraints.is_empty() {
+                    writer.write(" {}");
+                } else if constraints.len() == 1 && constraints[0].annotations.is_empty() {
+                    writer.write(" { ");
+                    self.write_space_constraint_body(&constraints[0], names, surface, writer);
+                    writer.write(" }");
+                } else {
+                    writer.writeln(" {");
+                    writer.indented(|writer| {
+                        for constraint in constraints {
+                            self.write_hir_annotations(
+                                &constraint.annotations,
+                                names,
+                                surface,
+                                None,
+                                writer,
+                            );
+                            self.write_space_constraint_body(constraint, names, surface, writer);
+                            writer.newline();
+                        }
+                    });
+                    writer.write("}");
+                }
+            }
+            HirSpaceExprKind::Binary { left, op, right } => {
+                let my_prec = crate::types::space_binop_precedence(*op);
+                let needs_parens = my_prec < parent_prec;
+                if needs_parens {
+                    writer.write("(");
+                }
+                self.write_space_expr_prec(left, my_prec, names, surface, writer);
+                writer.write(" ");
+                writer.write(crate::types::space_binop_symbol(*op));
+                writer.write(" ");
+                self.write_space_expr_prec(right, my_prec + 1, names, surface, writer);
+                if needs_parens {
+                    writer.write(")");
+                }
+            }
+        }
+    }
+
+    fn write_space_applied_arg(
+        &self,
+        arg: &AppliedArg,
+        names: &FxHashMap<DefId, Symbol>,
+        surface: &impl KeywordSurface,
+        writer: &mut CodeWriter,
+    ) {
+        match arg {
+            AppliedArg::Type(id) => writer.write(&self.type_to_faber(*id, names, surface)),
+            AppliedArg::Size(id) => writer.write(&self.generic_size_arg_to_faber(*id, surface)),
+            AppliedArg::Policy(policy) => {
+                writer.write(&self.generic_policy_arg_to_faber(*policy, surface));
+            }
+        }
     }
 }
 

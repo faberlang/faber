@@ -101,6 +101,18 @@ pub enum FusedKernelKind {
     TransposedMatmul,
     /// Reduction scatter with broadcast normalization (Mean VJP).
     ScatterWithNormalization,
+    /// Residual addition followed by normalization.
+    ResidualNorm,
+    /// Normalization followed by projection.
+    NormMatmul,
+    /// Projection followed by a pointwise epilogue.
+    MatmulEpilogue,
+    /// Normalization followed by rotary embedding.
+    NormRope,
+    /// Rotary embedding followed by projection.
+    RopeMatmul,
+    /// A chain containing multiple recognized inference transitions.
+    InferenceChain,
 }
 
 // =============================================================================
@@ -204,39 +216,6 @@ fn build_consumer_counts(bindings: &[AirBinding]) -> FxHashMap<AirValueId, usize
 }
 
 // =============================================================================
-// RESULT-PATH DETECTION
-// =============================================================================
-
-/// Collect all `AirValueId`s that directly or transitively contribute to the
-/// block result. Bindings producing these values are excluded from fusion
-/// because fusing them would mutate the companion's external interface.
-fn find_result_path_values(block: &AirBlock) -> FxHashSet<AirValueId> {
-    let mut path_values = FxHashSet::default();
-    let Some(result_id) = block.result else {
-        return path_values;
-    };
-
-    // Build a value→binding index for O(1) lookup during the walk.
-    let value_to_binding: FxHashMap<AirValueId, &AirBinding> =
-        block.bindings.iter().map(|b| (b.value, b)).collect();
-
-    let mut worklist = vec![result_id];
-    path_values.insert(result_id);
-
-    while let Some(vid) = worklist.pop() {
-        if let Some(binding) = value_to_binding.get(&vid) {
-            collect_operands(&binding.expr, &mut |operand| {
-                if path_values.insert(operand) {
-                    worklist.push(operand);
-                }
-            });
-        }
-    }
-
-    path_values
-}
-
-// =============================================================================
 // ELEMENTWISE OP DETECTION
 // =============================================================================
 
@@ -282,6 +261,40 @@ fn try_match(binding: &AirBinding, next: &AirBinding) -> Option<FusedKernelKind>
         return None;
     };
 
+    if next_args.contains(&binding.value) {
+        let norm = |op: &AirTensorOp| {
+            matches!(
+                op,
+                AirTensorOp::RmsNorm { .. } | AirTensorOp::LayerNorm { .. }
+            )
+        };
+        let kind = if matches!(op, AirTensorOp::Add | AirTensorOp::Sub) && norm(next_op) {
+            Some(FusedKernelKind::ResidualNorm)
+        } else if norm(op) && matches!(next_op, AirTensorOp::MatMul) {
+            Some(FusedKernelKind::NormMatmul)
+        } else if matches!(op, AirTensorOp::MatMul)
+            && matches!(
+                next_op,
+                AirTensorOp::Add
+                    | AirTensorOp::Gelu
+                    | AirTensorOp::Relu
+                    | AirTensorOp::Tanh
+                    | AirTensorOp::Mul
+            )
+        {
+            Some(FusedKernelKind::MatmulEpilogue)
+        } else if norm(op) && matches!(next_op, AirTensorOp::Rope { .. }) {
+            Some(FusedKernelKind::NormRope)
+        } else if matches!(op, AirTensorOp::Rope { .. }) && matches!(next_op, AirTensorOp::MatMul) {
+            Some(FusedKernelKind::RopeMatmul)
+        } else {
+            None
+        };
+        if kind.is_some() {
+            return kind;
+        }
+    }
+
     // Pattern 3: Reduction + broadcast (Mean VJP: Div / N followed by Fill).
     if *op == AirTensorOp::Div
         && *next_op == AirTensorOp::Fill
@@ -323,6 +336,12 @@ fn token_for_kind(kind: FusedKernelKind, group_id: u32) -> FusionKernelToken {
         FusedKernelKind::Elementwise => 1000u32,
         FusedKernelKind::TransposedMatmul => 2000u32,
         FusedKernelKind::ScatterWithNormalization => 3000u32,
+        FusedKernelKind::ResidualNorm => 4000,
+        FusedKernelKind::NormMatmul => 5000,
+        FusedKernelKind::MatmulEpilogue => 6000,
+        FusedKernelKind::NormRope => 7000,
+        FusedKernelKind::RopeMatmul => 8000,
+        FusedKernelKind::InferenceChain => 9000,
     };
     FusionKernelToken(base + group_id)
 }
@@ -355,6 +374,12 @@ fn emit_fusion_diagnostics(table: &FusionTable, verbose: bool) {
             FusedKernelKind::Elementwise => "FusedElementwise",
             FusedKernelKind::TransposedMatmul => "FusedTransposedMatmul",
             FusedKernelKind::ScatterWithNormalization => "FusedScatterWithNormalization",
+            FusedKernelKind::ResidualNorm => "FusedResidualNorm",
+            FusedKernelKind::NormMatmul => "FusedNormMatmul",
+            FusedKernelKind::MatmulEpilogue => "FusedMatmulEpilogue",
+            FusedKernelKind::NormRope => "FusedNormRope",
+            FusedKernelKind::RopeMatmul => "FusedRopeMatmul",
+            FusedKernelKind::InferenceChain => "FusedInferenceChain",
         };
         let members: Vec<String> = group.members.iter().map(|v| format!("v{}", v.0)).collect();
         eprintln!(
@@ -380,80 +405,59 @@ fn emit_fusion_diagnostics(table: &FusionTable, verbose: bool) {
 /// if no fusion occurred).
 #[must_use]
 pub fn fuse_companion(block: AirBlock, verbose: bool) -> (AirBlock, FusionTable) {
-    // --- Phase 1: Precompute consumer counts and result-path values ---
     let consumer_counts = build_consumer_counts(&block.bindings);
-    let result_path_values = find_result_path_values(&block);
-
-    // --- Phase 2: Single forward scan with pattern matching ---
-    let AirBlock {
-        bindings,
-        result,
-        span,
-    } = block;
     let mut fusion_table = FusionTable::default();
     let mut group_id = 0u32;
-    let mut fused_bindings = Vec::with_capacity(bindings.len());
-
-    let mut bindings = bindings.into_iter().peekable();
-    while let Some(binding) = bindings.next() {
-        // Conservative exclusion rules: result-path, multi-consumer, or call.
-        if result_path_values.contains(&binding.value)
-            || consumer_counts.get(&binding.value).copied().unwrap_or(0) != 1
-            || matches!(binding.expr, AirExpr::Call { .. })
-        {
-            fused_bindings.push(binding);
+    let mut i = 0;
+    while i + 1 < block.bindings.len() {
+        let can_absorb = |binding: &AirBinding| {
+            Some(binding.value) != block.result
+                && consumer_counts.get(&binding.value).copied().unwrap_or(0) == 1
+        };
+        if !can_absorb(&block.bindings[i]) {
+            i += 1;
             continue;
         }
-
-        // Need at least one more binding to form a pair.
-        let Some(next) = bindings.peek() else {
-            fused_bindings.push(binding);
+        let Some(mut kind) = try_match(&block.bindings[i], &block.bindings[i + 1]) else {
+            i += 1;
             continue;
         };
-
-        // Exclude next from fusion if it is on the result path or has
-        // multiple consumers or is a call — cannot be absorbed.
-        if result_path_values.contains(&next.value)
-            || consumer_counts.get(&next.value).copied().unwrap_or(0) != 1
-            || matches!(next.expr, AirExpr::Call { .. })
-        {
-            fused_bindings.push(binding);
-            continue;
+        let mut end = i + 1;
+        while end + 1 < block.bindings.len() && can_absorb(&block.bindings[end]) {
+            if try_match(&block.bindings[end], &block.bindings[end + 1]).is_none() {
+                break;
+            }
+            // Preserve legacy pairwise grouping: a legacy pairwise kind
+            // (Elementwise, TransposedMatmul, ScatterWithNormalization) must
+            // not be extended into an InferenceChain.
+            let legacy = |k| {
+                matches!(
+                    k,
+                    FusedKernelKind::Elementwise
+                        | FusedKernelKind::TransposedMatmul
+                        | FusedKernelKind::ScatterWithNormalization
+                )
+            };
+            if legacy(kind) {
+                break;
+            }
+            kind = FusedKernelKind::InferenceChain;
+            end += 1;
         }
-
-        if let Some(kind) = try_match(&binding, next) {
-            let members = vec![binding.value, next.value];
-            let kernel_name = token_for_kind(kind, group_id);
-            // Register on the root binding's value (next.value).
-            // binding i is the intermediate (absorbed); next is the
-            // root output that replaces both.
-            fusion_table.register(
-                next.value,
-                FusionGroup {
-                    id: group_id,
-                    kernel_name,
-                    members,
-                    kind,
-                },
-            );
-            group_id += 1;
-
-            // Emit both bindings: the intermediate (non-root member)
-            // stays in the block so to_mir can register its value_local
-            // for the root to reference. to_mir skips MIR lowering for
-            // non-root members via FusionTable::is_non_root_member.
-            fused_bindings.push(binding);
-            fused_bindings.extend(bindings.next());
-        } else {
-            fused_bindings.push(binding);
-        }
+        let members: Vec<_> = block.bindings[i..=end].iter().map(|b| b.value).collect();
+        fusion_table.register(
+            block.bindings[end].value,
+            FusionGroup {
+                id: group_id,
+                kernel_name: token_for_kind(kind, group_id),
+                members,
+                kind,
+            },
+        );
+        group_id += 1;
+        i = end + 1;
     }
-
-    let fused_block = AirBlock {
-        bindings: fused_bindings,
-        result,
-        span,
-    };
+    let fused_block = block;
 
     // --- Phase 3: Diagnostics ---
     emit_fusion_diagnostics(&fusion_table, verbose);

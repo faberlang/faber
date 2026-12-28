@@ -221,6 +221,17 @@ impl TypeChecker<'_> {
             );
             return;
         }
+        if let Type::Point(space_ref) = self.types.get(peeled)
+            && let Some(domain) = self.types.space_ref_base_domain(space_ref)
+            && domain.axis(name).is_some()
+        {
+            self.immutable_assignment_with_args(
+                radix_diagnostics::DiagnosticId::SpacePointCoordinateImmutable,
+                span,
+                &[("axis", self.member_display_name(name))],
+            );
+            return;
+        }
         if let Some(members) = self.union_members_of(object_ty) {
             // A write through the overlap reaches every member's field, so each
             // one that declares a modifier must declare `varia`.
@@ -430,6 +441,15 @@ impl TypeChecker<'_> {
         }
         if let Type::Tensor(elem, shape) | Type::Matrix(elem, shape) = resolved_kind {
             return self.check_tensor_bracket_index(elem, shape, idx_ty, index_span);
+        }
+        if let Type::Space(def_id) = resolved_kind {
+            if !self.is_integer(idx_ty) {
+                self.invalid_operand_types(
+                    radix_diagnostics::DiagnosticId::ArrayIndexMustBeInt,
+                    index_span,
+                );
+            }
+            return self.types.point(radix_types::SpaceRef::Named(def_id));
         }
         // Lane reads return the element, not an option, even at parametric
         // widths. Literal bounds are checked by expression-aware callers.
@@ -656,6 +676,22 @@ impl TypeChecker<'_> {
         span: radix_lexer::Span,
         access: MemberAccess,
     ) -> TypeId {
+        if access == MemberAccess::Write {
+            let resolved = self.resolve_inferred_type(object_ty);
+            let (_, payload) = self.types.peel_access_marker(resolved);
+            if let Type::Point(space_ref) = self.types.get(payload).clone()
+                && let Ok(Some(domain)) = self.types.resolve_space_ref_domain(&space_ref)
+                && domain.method(name).is_some()
+            {
+                self.error_id_with_args(
+                    SemanticErrorKind::AssignmentTargetInvalid,
+                    radix_diagnostics::DiagnosticId::SpaceMethodNotWritableField,
+                    span,
+                    &[("method", self.member_display_name(name))],
+                );
+                return self.error_type;
+            }
+        }
         self.check_field_visibility(object_ty, name, access, span);
         self.field_type_from_type(object_ty, name, span)
     }
@@ -768,6 +804,25 @@ impl TypeChecker<'_> {
                 span,
             );
             return self.error_type;
+        }
+        if let Type::Point(space_ref) = self.types.get(payload).clone()
+            && let Some(domain) = self.types.space_ref_base_domain(&space_ref)
+        {
+            if let Some(axis) = domain.axis(name) {
+                return self.project_ref_view(object_ty, axis.ty);
+            }
+            if domain.method(name).is_none() {
+                let space_label = self.space_def_display_name(domain.space_def_id);
+                self.undefined_member_with_args(
+                    radix_diagnostics::DiagnosticId::SpacePointUnknownAxis,
+                    span,
+                    &[
+                        ("spatium", space_label),
+                        ("axis", self.member_display_name(name)),
+                    ],
+                );
+                return self.error_type;
+            }
         }
         // A union field is useful only when every constituent exposes it with
         // an agreeing type. Attribute failure to the disagreeing constituents
@@ -1170,6 +1225,7 @@ impl TypeChecker<'_> {
             | HirExpressionKind::Array(_)
             | HirExpressionKind::Struct(_, _)
             | HirExpressionKind::Tuple(_, _)
+            | HirExpressionKind::PointConstruct { .. }
             | HirExpressionKind::Call(_, _, _, _)
             | HirExpressionKind::MethodCall(_, _, _, _, _)
             | HirExpressionKind::Gradient { .. }
@@ -1412,7 +1468,12 @@ impl TypeChecker<'_> {
             &object.kind,
             HirExpressionKind::Path(def_id) if self.access_state.kernel_slice_bindings.contains(def_id)
         );
-        let obj_ty = self.with_kernel_slice_receiver(slice_receiver, |tc| tc.check_expr(object));
+        let obj_ty = if let Some(ty) = self.space_iteration_source_type(object) {
+            object.ty = Some(ty);
+            ty
+        } else {
+            self.with_kernel_slice_receiver(slice_receiver, |tc| tc.check_expr(object))
+        };
         if self
             .tensor_policy
             .tensor_edge_policies

@@ -845,20 +845,20 @@ fn lower_lane_unit_with_printer_gate<'a>(
             head_axes,
         } => (
             false,
-            source_resource,
-            rank,
+            *source_resource,
+            *rank,
             *nested_workgroup,
             *group_outer_axes,
             head_axes.as_slice(),
         ),
-        CollectionKernelPlan::SingleLane => (true, &0, &0, None, None, no_axes),
-        CollectionKernelPlan::Elementwise if sequential => (true, &0, &0, None, None, no_axes),
+        CollectionKernelPlan::SingleLane => (true, None, 0, None, None, no_axes),
+        CollectionKernelPlan::Elementwise if sequential => (true, None, 0, None, None, no_axes),
         // Tensor-expression kernels: no lane loop, one program over the results.
         CollectionKernelPlan::Elementwise
         | CollectionKernelPlan::Transpose(_)
         | CollectionKernelPlan::Permute(_)
         | CollectionKernelPlan::TreeReduction(_)
-        | CollectionKernelPlan::AxisReduction(_) => (false, &0, &0, None, None, no_axes),
+        | CollectionKernelPlan::AxisReduction(_) => (false, Some(0), 0, None, None, no_axes),
         _ => return Ok(None),
     };
     let target = match target_cache
@@ -1047,8 +1047,8 @@ fn lower_lane_unit_with_printer_gate<'a>(
             function: &emission.function,
             signature: &emission.signature,
             context: unit_context,
-            domain: *source_resource,
-            rank: *rank,
+            domain: source_resource,
+            rank,
             nested_workgroup,
             functions,
             recoverable: &recoverable,
@@ -1142,7 +1142,7 @@ pub(super) fn refuse_unadmitted_gpu(
         function: &emission.function,
         signature: &emission.signature,
         context,
-        domain: 0,
+        domain: Some(0),
         rank: 0,
         nested_workgroup: None,
         functions,

@@ -1,0 +1,31 @@
++++ toml
+locale = "en"
+
++++ faber test
+space Grid {
+    axis signed x ∈ [2, 4]
+}
+
+fn identity<T>(T value) → T {
+    return value
+}
+
+test "space domain survives an unused generic" {
+    mut signed sum ← 0
+
+    for from Grid let p {
+        sum ← sum + p.x
+    }
+
+    assert sum ≡ 6
+}
+
+test "space domain survives a generic call" {
+    mut signed sum ← 0
+
+    for from Grid let p {
+        sum ← sum + p.x
+    }
+
+    assert identity<signed>(sum) ≡ 6
+}

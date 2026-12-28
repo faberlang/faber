@@ -320,7 +320,11 @@ pub(crate) fn discover_all() -> Vec<Discovered> {
         }
     }
     for name in faber_emitter_api::registered_targets() {
-        if !valid_name(name) || is_builtin_target(name) || !seen.insert(name.to_owned()) {
+        if !allows_linked_target(name)
+            || !valid_name(name)
+            || is_builtin_target(name)
+            || !seen.insert(name.to_owned())
+        {
             continue;
         }
         found.push(Discovered {

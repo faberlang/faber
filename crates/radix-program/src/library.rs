@@ -1509,6 +1509,8 @@ pub struct LibraryInterfaceCache {
     /// Re-entry before `file_interface` is stored would restart analysis of
     /// the same key and never terminate.
     analyzing: BTreeSet<LibraryIdentityKey>,
+    /// Modules whose nested provider units are currently being resolved.
+    resolving_provider: BTreeSet<LibraryIdentityKey>,
 }
 
 impl Default for LibraryInterfaceCache {
@@ -1534,6 +1536,7 @@ impl LibraryInterfaceCache {
             analysis_config,
             locale_loader: None,
             analyzing: BTreeSet::new(),
+            resolving_provider: BTreeSet::new(),
         }
     }
 
@@ -2385,13 +2388,33 @@ pub(crate) fn library_cached_provider_unit(
     {
         return Ok(carried);
     }
+    if !library_cache.resolving_provider.insert(key.clone()) {
+        let module_label = library_module_label(import);
+        return Err(crate::package_diagnostic_error(format!(
+            "library provider resolution re-entered for `{module_label}` before the cached provider unit was stored"
+        ))
+        .with_file(import.module.interface_path.display().to_string())
+        .with_arg("issue", "library_analysis_reentry")
+        .with_arg("module", module_label));
+    }
+    let result = library_cached_provider_unit_body(import, library_resolver, library_cache, &key);
+    library_cache.resolving_provider.remove(&key);
+    result
+}
+
+fn library_cached_provider_unit_body(
+    import: &LibraryImportBinding,
+    library_resolver: &LibraryResolver,
+    library_cache: &mut LibraryInterfaceCache,
+    key: &LibraryIdentityKey,
+) -> Result<radix_module::driver::CarriedProviderUnit, Diagnostic> {
     let mut provider = {
         let analysis = library_cached_analysis(import, library_resolver, library_cache)?;
         crate::analyze::provider_unit_from_analyzed(analysis)
     };
     let direct_imports = library_cache
         .entries
-        .get(&key)
+        .get(key)
         .map(|cached| cached.direct_imports.clone())
         .unwrap_or_default();
     for (import_path, dependency) in &direct_imports {
@@ -2404,7 +2427,7 @@ pub(crate) fn library_cached_provider_unit(
     let carried = radix_module::driver::CarriedProviderUnit::Unit(std::sync::Arc::new(
         std::sync::Mutex::new(provider),
     ));
-    if let Some(cached) = library_cache.entries.get_mut(&key) {
+    if let Some(cached) = library_cache.entries.get_mut(key) {
         cached.provider_unit = Some(carried.clone());
     }
     Ok(carried)
@@ -3919,7 +3942,7 @@ fn hir_item_name_and_kind(
             interner.resolve(konst.name).to_owned(),
             LibraryItemKind::Const,
         )),
-        HirItemKind::Schema(_) | HirItemKind::Import(_) => None,
+        HirItemKind::Schema(_) | HirItemKind::Import(_) | HirItemKind::Space(_) => None,
     }
 }
 

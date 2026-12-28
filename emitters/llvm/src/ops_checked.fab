@@ -32,6 +32,7 @@ across functions.
 # Overflow-checked and saturating integer ops plus cold branch weights for LLVM 18+.
 import from "norma:lir/ir"
 import from "norma:lir/types"
+import from "./common"
 import from "./ops_int"
 import from "./symbols"
 
@@ -42,38 +43,14 @@ const signed WEIGHT_NORMAL = 2000
 const signed WEIGHT_COLD = 1
 
 @ public
-class CheckedError {
-    let string category
-    let string issue
-    let string shape
-    let string message
-    let signed exit_code
-}
-
-@ public
 class ProfState {
     mut signed next_meta = 0
     mut list<string> metadata = empty
 }
 
-fn make_error(string category, string issue, string shape, string message, signed exit_code) → CheckedError {
-    return CheckedError { category ← category, issue ← issue, shape ← shape, message ← message, exit_code ← exit_code }
-}
-
-fn fresh_tmp(mut ops_int.IntCursor cur, string tag) → string {
-    let signed n ← cur.tmp
-    cur.tmp ← n + 1
-    return "%__§_bb§_§"(tag, cur.bb_id, n)
-}
-
 @ public
-fn int_ty(types.Ty ty) → string ⇥ CheckedError {
-    do {
-        return ops_int.int_ty(ty)
-    }
-    catch err {
-        throw make_error(err.category, err.issue, err.shape, err.message, err.exit_code)
-    }
+fn int_ty(types.Ty ty) → string ⇥ common.LlvmError {
+    return ops_int.int_ty(ty)
 }
 
 fn ovf_stem(ir.IntOvfOp op) → string {
@@ -97,64 +74,64 @@ fn sat_stem(ir.IntSatOp op) → string {
 }
 
 @ public
-fn ovf_intrinsic_symbol(ir.IntOvfOp op, types.Ty ty) → string ⇥ CheckedError {
+fn ovf_intrinsic_symbol(ir.IntOvfOp op, types.Ty ty) → string ⇥ common.LlvmError {
     let string t ← int_ty(ty)
     return "@llvm.§.with.overflow.§"(ovf_stem(op), t)
 }
 
 @ public
-fn ovf_intrinsic_declare(ir.IntOvfOp op, types.Ty ty) → string ⇥ CheckedError {
+fn ovf_intrinsic_declare(ir.IntOvfOp op, types.Ty ty) → string ⇥ common.LlvmError {
     let string t ← int_ty(ty)
     let string sym ← "@llvm.§.with.overflow.§"(ovf_stem(op), t)
     return "declare { §, i1 } §(§, §)"(t, sym, t, t)
 }
 
 @ public
-fn note_ovf_declare(mut symbols.DeclareRegistry decls, ir.IntOvfOp op, types.Ty ty) → void ⇥ CheckedError {
+fn note_ovf_declare(mut symbols.DeclareRegistry decls, ir.IntOvfOp op, types.Ty ty) → void ⇥ common.LlvmError {
     let string t ← int_ty(ty)
     let string sym ← "@llvm.§.with.overflow.§"(ovf_stem(op), t)
     symbols.note_declare(mut decls, sym, "declare { §, i1 } §(§, §)"(t, sym, t, t))
 }
 
 @ public
-fn sat_intrinsic_symbol(ir.IntSatOp op, types.Ty ty) → string ⇥ CheckedError {
+fn sat_intrinsic_symbol(ir.IntSatOp op, types.Ty ty) → string ⇥ common.LlvmError {
     let string t ← int_ty(ty)
     return "@llvm.§.sat.§"(sat_stem(op), t)
 }
 
 @ public
-fn sat_intrinsic_declare(ir.IntSatOp op, types.Ty ty) → string ⇥ CheckedError {
+fn sat_intrinsic_declare(ir.IntSatOp op, types.Ty ty) → string ⇥ common.LlvmError {
     let string t ← int_ty(ty)
     let string sym ← "@llvm.§.sat.§"(sat_stem(op), t)
     return "declare § §(§, §)"(t, sym, t, t)
 }
 
 @ public
-fn note_sat_declare(mut symbols.DeclareRegistry decls, ir.IntSatOp op, types.Ty ty) → void ⇥ CheckedError {
+fn note_sat_declare(mut symbols.DeclareRegistry decls, ir.IntSatOp op, types.Ty ty) → void ⇥ common.LlvmError {
     let string t ← int_ty(ty)
     let string sym ← "@llvm.§.sat.§"(sat_stem(op), t)
     symbols.note_declare(mut decls, sym, "declare § §(§, §)"(t, sym, t, t))
 }
 
 @ public
-fn emit_int_ovf(mut ops_int.IntCursor cur, mut symbols.DeclareRegistry decls, ir.IntOvfOp op, types.Ty vty, string lhs, string rhs, string val_dest, string ovf_dest) → void ⇥ CheckedError {
+fn emit_int_ovf(mut ops_int.IntCursor cur, mut symbols.DeclareRegistry decls, ir.IntOvfOp op, types.Ty vty, string lhs, string rhs, string val_dest, string ovf_dest) → void ⇥ common.LlvmError {
     let string t ← int_ty(vty)
     let string sym ← "@llvm.§.with.overflow.§"(ovf_stem(op), t)
     symbols.note_declare(mut decls, sym, "declare { §, i1 } §(§, §)"(t, sym, t, t))
-    let string pair ← fresh_tmp(mut cur, "ovfp")
-    let string ovf1 ← fresh_tmp(mut cur, "ovfb")
-    cur.lines.append("  § = call { §, i1 } §(§ §, § §)"(pair, t, sym, t, lhs, t, rhs))
+    let string pair ← ops_int.fresh(mut cur, "ovfp")
+    let string ovf1 ← ops_int.fresh(mut cur, "ovfb")
+    cur.lines.append("  §{pair} = call { §{t}, i1 } §{sym}(§{t} §{lhs}, §{t} §{rhs})"(pair: pair, t: t, sym: sym, lhs: lhs, rhs: rhs))
     cur.lines.append("  § = extractvalue { §, i1 } §, 0"(val_dest, t, pair))
     cur.lines.append("  § = extractvalue { §, i1 } §, 1"(ovf1, t, pair))
     cur.lines.append("  § = zext i1 § to i8"(ovf_dest, ovf1))
 }
 
 @ public
-fn emit_int_sat(mut ops_int.IntCursor cur, mut symbols.DeclareRegistry decls, ir.IntSatOp op, types.Ty vty, string lhs, string rhs, string dest) → void ⇥ CheckedError {
+fn emit_int_sat(mut ops_int.IntCursor cur, mut symbols.DeclareRegistry decls, ir.IntSatOp op, types.Ty vty, string lhs, string rhs, string dest) → void ⇥ common.LlvmError {
     let string t ← int_ty(vty)
     let string sym ← "@llvm.§.sat.§"(sat_stem(op), t)
     symbols.note_declare(mut decls, sym, "declare § §(§, §)"(t, sym, t, t))
-    cur.lines.append("  § = call § §(§ §, § §)"(dest, t, sym, t, lhs, t, rhs))
+    cur.lines.append("  §{dest} = call §{t} §{sym}(§{t} §{lhs}, §{t} §{rhs})"(dest: dest, t: t, sym: sym, lhs: lhs, rhs: rhs))
 }
 
 @ public

@@ -27,8 +27,8 @@
 #              temporary directory, removed when every leg is ok and kept for
 #              inspection otherwise)
 #   --timeout  per-leg bound in seconds (default 600; rc=124 means it was hit)
-#   --no-build skip the full-targets `cargo build -p faber` and use
-#              target/debug/faber as is
+#   --no-build skip the local bundle build and use
+#              target/debug/faber-full as is
 #   TARGET     run only these targets (default: every release target)
 #
 # Measured legs (build host):

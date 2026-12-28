@@ -68,6 +68,8 @@ mod tensor_topk;
 
 #[path = "clif_tensor_indexed.rs"]
 mod tensor_indexed;
+#[path = "clif_tensor_loop.rs"]
+mod tensor_loop;
 
 #[path = "clif_device_cells.rs"]
 mod cells;
@@ -1528,6 +1530,7 @@ pub fn host_tensor_bridge_symbols() -> Vec<(&'static str, *const u8)> {
         (device::ENTRY_ARGS.name, entry_args as *const u8),
     ];
     symbols.extend(packed_byte_bridge_symbols());
+    symbols.extend(tensor_loop::symbols());
     symbols
 }
 
@@ -1703,6 +1706,10 @@ unsafe extern "C" fn entry_args(arena: *const Arena) -> *mut List {
 #[cfg(test)]
 #[path = "clif_device_ad_companion_test.rs"]
 mod ad_companion_test;
+
+#[cfg(test)]
+#[path = "clif_space_size_witness_test.rs"]
+mod space_size_witness_test;
 
 #[cfg(test)]
 #[path = "clif_device_fill_jit_test.rs"]

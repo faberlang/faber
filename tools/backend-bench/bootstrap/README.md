@@ -16,9 +16,9 @@ the same checkout and Cargo profile. Adjust these local paths for another profil
 STAGE0="/absolute/path/to/installed/faber"
 mkdir -p target/generated-native
 "$STAGE0" emit --target rust --library native/radix-target > target/generated-native/radix-target.rs
-cargo build --locked -p faber-bundle --bin faber-stage1 --no-default-features --features emit-rust
+cargo build --locked -p faber-bundle --bin faber-thin --no-default-features --features emit-rust
 cargo build --locked -p faber-rt-rust --no-default-features --features leaf
-STAGE1="$PWD/target/debug/faber-stage1"
+STAGE1="$PWD/target/debug/faber-thin"
 RUNTIME="$PWD/target/debug/libfaber.rlib"
 DEPS="$PWD/target/debug/deps"
 WORK="$PWD/target/bootstrap-proof"

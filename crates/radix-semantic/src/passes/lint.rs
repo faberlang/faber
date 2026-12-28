@@ -630,7 +630,8 @@ impl<'a> LintContext<'a> {
             }
             self.check_stmt(stmt, in_loop);
             let exits = ExitAnalysis::new(self.types).stmt(stmt);
-            let invalid_jump = !in_loop && exits.has(Exits::BREAK.or(Exits::CONTINUE));
+            let invalid_jump = !in_loop
+                && (exits.has(Exits::BREAK.or(Exits::CONTINUE)) || exits.has_any_targeted_jump());
             if !invalid_jump && !exits.has(Exits::NORMAL) {
                 terminator = Some(index);
             }
@@ -652,8 +653,8 @@ impl<'a> LintContext<'a> {
             HirStatementKind::ReduceNext(expr) => self.check_expr(expr, in_loop),
             HirStatementKind::ReduceStop
             | HirStatementKind::UnsupportedReduceStop
-            | HirStatementKind::Break
-            | HirStatementKind::Continue
+            | HirStatementKind::Break(_)
+            | HirStatementKind::Continue(_)
             | HirStatementKind::Pass => {}
             HirStatementKind::IncDec(inc_dec) => {
                 self.mark_place_mutated(&inc_dec.target);

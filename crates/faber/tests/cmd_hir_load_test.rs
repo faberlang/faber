@@ -49,10 +49,10 @@ fn managed_temp_root() -> PathBuf {
 }
 
 /// Path to the compiled `radix` binary, set by cargo's integration test
-/// harness via `CARGO_BIN_EXE_faber`.
+/// harness via `CARGO_BIN_EXE_faber-bare`.
 fn faber_binary() -> String {
-    std::env::var("CARGO_BIN_EXE_faber")
-        .unwrap_or_else(|_| panic!("CARGO_BIN_EXE_faber not set; run with `cargo test`"))
+    std::env::var("CARGO_BIN_EXE_faber-bare")
+        .unwrap_or_else(|_| panic!("CARGO_BIN_EXE_faber-bare not set; run with `cargo test`"))
 }
 
 /// Helper: run `faber debug hir --load <path>` and return (stdout, stderr, `exit_code`).

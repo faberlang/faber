@@ -53,6 +53,17 @@ leaf_codec!(encode_generic_param_sort, decode_generic_param_sort, radix_types::G
 leaf_codec!(encode_semantic_param_mode, decode_semantic_param_mode, radix_types::SemanticParamMode, {
     Owned => "owned", Ref => "ref", MutRef => "mut-ref", Move => "move"
 });
+leaf_codec!(encode_space_bin_op, decode_space_bin_op, radix_syntax::SpaceBinOp, {
+    Product => "product", Intersection => "intersection", Union => "union", Difference => "difference"
+});
+leaf_codec!(
+    encode_space_constraint_polarity,
+    decode_space_constraint_polarity,
+    radix_syntax::SpaceConstraintPolarity,
+    {
+        With => "with", Without => "without"
+    }
+);
 
 /// Encode a type inference variable as an unsigned offset atom.
 pub fn encode_infer_var(value: radix_types::InferVar) -> Sexp {

@@ -43,7 +43,7 @@ and with no expected type the atom is an \texttt{f64}. An expression such as
         product; the pieces are read as separate items (\texttt{E0174} inside
         an argument list).
   \item \textbf{Storing it in an integer (\texttt{E0877}):}
-        \texttt{let int a ← π} is a type mismatch; round explicitly, for
+        \texttt{let signed a ← π} is a type mismatch; round explicitly, for
         example with \texttt{⌊π⌉}.
   \item \textbf{Reaching for \texttt{math.PI()} (\texttt{E1873}):}
         \texttt{norma:math} is retired; the atom is legal anywhere a literal

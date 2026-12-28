@@ -53,6 +53,7 @@ pub(super) fn resolve_stmt(
         // type is refused here exactly as it would be in any other type
         // position.
         StmtKind::Schema(decl) => resolve_schema_column_types(resolver, interner, decl, errors),
+        StmtKind::Space(decl) => resolve_space_decl(resolver, interner, decl, errors),
         StmtKind::Enum(_) | StmtKind::Pass(_) | StmtKind::Stop | StmtKind::Import(_) => {}
         StmtKind::Union(decl) => resolve_union_decl(resolver, interner, decl, errors),
         StmtKind::Block(block) => resolve_block(resolver, interner, block, errors),
@@ -603,12 +604,41 @@ fn resolve_redde_stmt(
     }
 }
 
-/// Check `rumpe` placement inside a breakable block or loop.
+/// Check targeted control coordinates resolve in lexical scope.
+///
+/// Unknown names emit `TargetedControlUnknownCoordinate` (`E2033`) directly so
+/// downstream passes never double-report an undefined identifier; names that do
+/// resolve are forwarded to typecheck for target-group (`E2034`), boundary
+/// (`E2035`), thread-break (`E0847`), and non-coordinate (`E2033`) validation.
+fn resolve_targeted_control_coords(
+    resolver: &Resolver,
+    target: &[radix_syntax::Ident],
+    errors: &mut Vec<SemanticError>,
+) {
+    for coord in target {
+        if resolver.lookup(coord.name).is_none() {
+            errors.push(
+                SemanticError::from_id(
+                    radix_diagnostics::DiagnosticId::TargetedControlUnknownCoordinate,
+                    SemanticErrorKind::TypeMismatch,
+                    coord.span,
+                )
+                .with_arg("issue", "targeted_control_unknown_coordinate"),
+            );
+        }
+    }
+}
+
+/// Check `rumpe` placement inside a breakable block or loop, or validate targeted coordinates.
 fn resolve_rumpe_stmt(
     resolver: &Resolver,
     stmt: &radix_syntax::BreakStmt,
     errors: &mut Vec<SemanticError>,
 ) {
+    if let Some(target) = &stmt.target {
+        resolve_targeted_control_coords(resolver, target, errors);
+        return;
+    }
     if !resolver.in_breakable() {
         errors.push(
             SemanticError::from_id(
@@ -622,12 +652,16 @@ fn resolve_rumpe_stmt(
     }
 }
 
-/// Check `perge` placement inside a loop.
+/// Check `perge` placement inside a loop, or validate targeted coordinates.
 fn resolve_perge_stmt(
     resolver: &Resolver,
     stmt: &radix_syntax::ContinueStmt,
     errors: &mut Vec<SemanticError>,
 ) {
+    if let Some(target) = &stmt.target {
+        resolve_targeted_control_coords(resolver, target, errors);
+        return;
+    }
     if !resolver.in_loop() {
         errors.push(
             SemanticError::from_id(
@@ -974,6 +1008,15 @@ fn resolve_clause_sources(
         if enum_source && is_enum_iteration_source(resolver, source) {
             continue;
         }
+        if matches!(clause.mode, radix_syntax::ForMode::From)
+            && let ExprKind::Ident(ident) = &source.kind
+            && resolver
+                .lookup(ident.name)
+                .and_then(|id| resolver.get_symbol(id))
+                .is_some_and(|symbol| symbol.kind == SymbolKind::Space)
+        {
+            continue;
+        }
         resolve_expr(resolver, interner, source, errors);
     }
 }
@@ -988,14 +1031,7 @@ fn define_apud_coordinates(
         return;
     };
     for ident in coordinates {
-        define_symbol(
-            resolver,
-            ident.name,
-            ident.span,
-            SymbolKind::Local,
-            false,
-            errors,
-        );
+        define_apud_symbol(resolver, ident.name, ident.span, errors);
     }
 }
 
@@ -1210,7 +1246,7 @@ fn resolve_elige_case_value(
 /// Wildcards create no symbol, object keys use their local aliases when written,
 /// and nested arrays recurse. All introduced names inherit the declaration's
 /// mutability; duplicate names are reported by `define_symbol`.
-fn define_binding_pattern(
+pub(super) fn define_binding_pattern(
     resolver: &mut Resolver,
     pattern: &BindingPattern,
     mutable: bool,
@@ -1396,11 +1432,12 @@ fn record_iuncta_labels_for_var(
 
 /// Allocate an initially untyped nested symbol and bind it in the current scope.
 ///
-/// Outer shadowing is allowed. Same-frame collisions follow `Resolver::define`, including
-/// its reader-pack type-spelling replacement exception for locals; a refused insertion
-/// appends a structured diagnostic and leaves the previous binding in place. The fresh ID
-/// is consumed even if insertion fails. Subsequent name-based hint recording can therefore
-/// still find that previous binding during recovery.
+/// Outer shadowing is allowed except for active enclosing `apud` coordinate spellings,
+/// which report `ApudCoordinateShadowing` (`E2032`). Same-frame collisions follow
+/// `Resolver::define`, including its reader-pack type-spelling replacement exception for
+/// locals; a refused insertion appends a structured diagnostic and leaves the previous
+/// binding in place. The fresh ID is consumed even if insertion fails. Subsequent
+/// name-based hint recording can therefore still find that previous binding during recovery.
 /// `ty: None` means this lexical pass has supplied no semantic value type.
 pub(super) fn define_symbol(
     resolver: &mut Resolver,
@@ -1410,6 +1447,16 @@ pub(super) fn define_symbol(
     mutable: bool,
     errors: &mut Vec<SemanticError>,
 ) {
+    if resolver.is_enclosing_apud_coordinate(name) {
+        errors.push(
+            SemanticError::from_id(
+                radix_diagnostics::DiagnosticId::ApudCoordinateShadowing,
+                SemanticErrorKind::TypeMismatch,
+                span,
+            )
+            .with_arg("issue", "apud_coordinate_shadowing"),
+        );
+    }
     let def_id = resolver.fresh_def_id();
     let symbol = Symbol {
         def_id,
@@ -1426,6 +1473,43 @@ pub(super) fn define_symbol(
             SemanticErrorKind::DefinitionDuplicate,
             span,
         ));
+    }
+}
+
+/// Bind an `apud` coordinate local and mark its spelling active for nested scopes.
+pub(super) fn define_apud_symbol(
+    resolver: &mut Resolver,
+    name: radix_lexer::Symbol,
+    span: radix_lexer::Span,
+    errors: &mut Vec<SemanticError>,
+) {
+    if resolver.is_enclosing_apud_coordinate(name) {
+        errors.push(
+            SemanticError::from_id(
+                radix_diagnostics::DiagnosticId::ApudCoordinateShadowing,
+                SemanticErrorKind::TypeMismatch,
+                span,
+            )
+            .with_arg("issue", "apud_coordinate_shadowing"),
+        );
+    }
+    let def_id = resolver.fresh_def_id();
+    let symbol = Symbol {
+        def_id,
+        name,
+        kind: SymbolKind::Local,
+        ty: None,
+        mutable: false,
+        span,
+    };
+    if resolver.define(symbol).is_err() {
+        errors.push(SemanticError::from_id(
+            radix_diagnostics::DiagnosticId::DuplicateDefinition,
+            SemanticErrorKind::DefinitionDuplicate,
+            span,
+        ));
+    } else {
+        resolver.record_apud_coordinate(name);
     }
 }
 
@@ -1543,6 +1627,87 @@ fn resolve_contract_ref(
     for arg in &contract.args {
         resolve_type_expr(resolver, interner, arg, errors);
     }
+}
+
+/// Resolve a `spatium` declaration's generic parameters, derived expression, axes, constraints, and methods.
+fn resolve_space_decl(
+    resolver: &mut Resolver,
+    interner: &Interner,
+    decl: &radix_syntax::SpaceDecl,
+    errors: &mut Vec<SemanticError>,
+) {
+    let space_def_id = resolver.lookup(decl.name.name).filter(|&def_id| {
+        resolver
+            .get_symbol(def_id)
+            .is_some_and(|sym| sym.kind == SymbolKind::Space)
+    });
+    resolver.enter_scope(ScopeKind::Module);
+    for param in &decl.type_params {
+        define_generic_param(resolver, param, errors);
+    }
+    resolve_generic_bounds(resolver, interner, &decl.type_params, errors);
+    resolve_generic_type_defaults(resolver, interner, &decl.type_params, errors);
+
+    let mut seen_axes = handroll::FxHashSet::default();
+    for axis in &decl.axes {
+        if !seen_axes.insert(axis.name.name) {
+            errors.push(
+                SemanticError::from_id(
+                    radix_diagnostics::DiagnosticId::SpaceDuplicateAxis,
+                    SemanticErrorKind::DefinitionDuplicate,
+                    axis.name.span,
+                )
+                .with_arg("name", interner.resolve(axis.name.name)),
+            );
+        }
+        resolve_type_expr(resolver, interner, &axis.ty, errors);
+        resolve_expr(resolver, interner, &axis.domain, errors);
+    }
+
+    if let Some(derived) = &decl.derived {
+        super::type_expr::resolve_space_expr(resolver, interner, derived, errors);
+    }
+
+    if let Some(space_def_id) = space_def_id {
+        for (axis_def_id, axis_name) in resolver.space_axes_for_def_id(space_def_id) {
+            let _ =
+                resolver.bind_name_in_current_scope(axis_name, axis_def_id, SymbolKind::SpaceAxis);
+        }
+        if let Some(methods) = resolver
+            .space_metadata(space_def_id)
+            .map(|meta| meta.methods.clone())
+        {
+            for (method_def_id, method_name) in methods {
+                let _ = resolver.bind_name_in_current_scope(
+                    method_name,
+                    method_def_id,
+                    SymbolKind::Method,
+                );
+            }
+        }
+    }
+
+    for constraint in &decl.constraints {
+        resolve_expr(resolver, interner, &constraint.predicate, errors);
+    }
+
+    let mut seen_methods = handroll::FxHashSet::default();
+    for method in &decl.methods {
+        if seen_axes.contains(&method.name.name) || !seen_methods.insert(method.name.name) {
+            errors.push(
+                SemanticError::from_id(
+                    radix_diagnostics::DiagnosticId::SpaceDuplicateMethod,
+                    SemanticErrorKind::DefinitionDuplicate,
+                    method.name.span,
+                )
+                .with_arg("name", interner.resolve(method.name.name)),
+            );
+        }
+        resolve_type_expr(resolver, interner, &method.ret, errors);
+        resolve_expr(resolver, interner, &method.body, errors);
+    }
+
+    resolver.exit_scope();
 }
 
 #[cfg(test)]

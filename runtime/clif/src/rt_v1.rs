@@ -117,6 +117,7 @@ pub struct RtMap {
     pub(crate) val_tag: i32,
     pub(crate) map: *mut Map,
     pub(crate) key_desc: *const u8,
+    pub(crate) key_desc_required: bool,
 }
 
 const KEY_DESC_LEAF: u32 = 1;
@@ -249,7 +250,7 @@ fn skip_key_desc(desc: *const u8, cursor: &mut usize) {
 
 pub(crate) unsafe fn rt_map_find_desc(map: &Map, desc: *const u8, key: i64) -> Option<usize> {
     let key_ptr = key as *const u8;
-    if key_ptr.is_null() {
+    if desc.is_null() || key_ptr.is_null() {
         return None;
     }
     map.entries.iter().position(|&(_, entry_key, _, _)| {
@@ -1075,6 +1076,7 @@ unsafe fn valor_extract_map(
             val_tag: TAG_OPT,
             map: out_map,
             key_desc: std::ptr::null(),
+            key_desc_required: false,
         });
     }
     let val_tag = orig.entries.first().map_or(TAG_OPT, |&(_, _, vt, _)| vt);
@@ -1083,6 +1085,7 @@ unsafe fn valor_extract_map(
         val_tag,
         map: map_ptr,
         key_desc: std::ptr::null(),
+        key_desc_required: false,
     })
 }
 
@@ -1154,6 +1157,7 @@ pub(crate) unsafe fn record_to_rt_map(
         val_tag,
         map,
         key_desc: std::ptr::null(),
+        key_desc_required: false,
     })
 }
 
@@ -1336,6 +1340,7 @@ pub extern "C" fn __faber_rt_v1_map_new(
         val_tag: value_kind_to_tag(val_kind),
         map,
         key_desc: std::ptr::null(),
+        key_desc_required: false,
     })
 }
 
@@ -1356,10 +1361,12 @@ pub unsafe extern "C" fn __faber_rt_v1_map_set_key_desc(
         let mut cursor = 0usize;
         if desc_read_u32(desc, &mut cursor) == KEY_DESC_ROOT_MAGNUS {
             map.key_tag = TAG_INF;
+            map.key_desc_required = false;
             map.key_desc = std::ptr::null();
             return handle;
         }
     }
+    map.key_desc_required = true;
     map.key_desc = desc;
     handle
 }
@@ -1377,7 +1384,7 @@ pub unsafe extern "C" fn __faber_rt_v1_map_put(
     val: i64,
 ) -> *mut RtMap {
     let map = unsafe { &*handle };
-    if !map.key_desc.is_null() {
+    if map.key_desc_required {
         unsafe { rt_map_set_desc(arena, map, key, map.val_tag, val) };
     } else {
         unsafe { __faber_clif_v1_map_set(arena, map.map, map.key_tag, key, map.val_tag, val) };
@@ -1397,7 +1404,7 @@ pub unsafe extern "C" fn __faber_rt_v1_map_get(
     key: i64,
 ) -> i64 {
     let map = unsafe { &*handle };
-    if !map.key_desc.is_null() {
+    if map.key_desc_required {
         let inner = unsafe { &*map.map };
         return match unsafe { rt_map_find_desc(inner, map.key_desc, key) } {
             Some(at) => inner.entries[at].3,

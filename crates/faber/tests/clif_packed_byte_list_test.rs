@@ -106,7 +106,7 @@ fn run_native_stdout(label: &str, body: &str) -> std::process::Output {
         "import from \"norma:console\" let console\n\n{body}\n\nmain {{\n    console.print(\"§\"(probe()))\n}}\n"
     );
     std::fs::write(package.join("src/main.fab"), source).expect("write source");
-    let build = std::process::Command::new(env!("CARGO_BIN_EXE_faber"))
+    let build = std::process::Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .current_dir(&package)
         .args(["build", "-o", "dist"])
         .output()

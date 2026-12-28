@@ -1,0 +1,15 @@
+#!/bin/bash
+# Split 100,000 independent streams over isolated native runtimes.
+set -euo pipefail
+cd "$(dirname "$0")"
+workers=${1:-8}
+test "$workers" -gt 0 && test "$workers" -le 16 && test $((100000 % workers)) -eq 0 || exit 2
+pids=()
+for ((i=0; i<workers; i++)); do
+    /usr/bin/time -l target/fibers "$((100000 / workers))" 100 >"target/work-$workers-$i.log" 2>&1 &
+    pids+=("$!")
+done
+for pid in "${pids[@]}"; do wait "$pid"; done
+for ((i=0; i<workers; i++)); do
+    grep "^streams=$((100000 / workers)) rounds=100 " "target/work-$workers-$i.log"
+done

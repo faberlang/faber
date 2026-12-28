@@ -89,7 +89,7 @@ fn run_cli_jit(label: &str, source: &str) -> std::process::Output {
     let dir = tempfile::tempdir().expect("tempdir");
     let entry_path = dir.path().join("main.fab");
     std::fs::write(&entry_path, source).expect("write jit source");
-    Command::new(env!("CARGO_BIN_EXE_faber"))
+    Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .args(["run", "--target", "clif-jit"])
         .arg(&entry_path)
         .output()
@@ -109,7 +109,7 @@ fn build_and_run_aot(label: &str, locale: &str, source: &str) -> std::process::O
     )
     .expect("write faber.toml");
     std::fs::write(pkg.join("src/main.fab"), source).expect("write src/main.fab");
-    let build = Command::new(env!("CARGO_BIN_EXE_faber"))
+    let build = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .current_dir(&pkg)
         .args(["build", "-o", "dist"])
         .output()

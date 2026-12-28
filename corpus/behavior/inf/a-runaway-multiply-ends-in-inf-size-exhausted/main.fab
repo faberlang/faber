@@ -1,0 +1,19 @@
++++ toml
+origin = "crates/radix-module/src/mir/inf_test.rs::a_runaway_power_ends_in_runner_inf_size_exhausted"
+locale = "la"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "inf size exhausted in multiplication"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit inf two ← 2
+    sit inf large ← two.power(524289)
+    console.out ⇇ "§\n"(large * large)
+}

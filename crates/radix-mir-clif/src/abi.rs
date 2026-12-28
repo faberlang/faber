@@ -3542,6 +3542,19 @@ pub mod device {
         params: &[I64, Ptr],
         ret: Some(I64),
     };
+    /// (handle, expected extents, rank, writable) -> borrowed FP64 base or null.
+    /// Valid only in a compiler-proven region without collection or backing changes.
+    pub const TENSOR_F64_LOOP_BASE: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_f64_loop_base",
+        params: &[I64, Ptr, I64, I32],
+        ret: Some(Ptr),
+    };
+    /// Checked read from a caller-owned stack array of signed coordinates.
+    pub const TENSOR_GET_COORDS: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_get_coords",
+        params: &[I64, Ptr, I64],
+        ret: Some(I64),
+    };
     /// Checked rank-one projection (handle, index) -> element carrier bits.
     /// The embedder reads the cell directly, without allocating a coordinate list.
     pub const TENSOR_GET_RANK1: RuntimeSymbol = RuntimeSymbol {
@@ -3587,6 +3600,19 @@ pub mod device {
         name: "__faber_clif_v1_tensor_set",
         params: &[I64, Ptr, I32, I64],
         ret: None,
+    };
+    /// Checked store from a caller-owned stack array of signed coordinates.
+    pub const TENSOR_SET_COORDS: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_set_coords",
+        params: &[I64, Ptr, I64, I32, I64],
+        ret: None,
+    };
+    /// Attempt one finite FP64 read-add-write at caller-owned coordinates.
+    /// Returns zero without storing when the general checked sequence is required.
+    pub const TENSOR_TRY_ADD_F64_COORDS: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_try_add_f64_coords",
+        params: &[I64, Ptr, I64, F64],
+        ret: Some(I32),
     };
     /// Unchecked linear logical store (handle, index, value bits) for a MIR-proven index into
     /// a statically known dense scalar tensor. Omits coordinate-list allocation, contiguous
@@ -5009,11 +5035,15 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     // route (the JIT bridge serves the same names from the embedder's table).
     device::TENSOR_CREATE,
     device::TENSOR_GET,
+    device::TENSOR_GET_COORDS,
+    device::TENSOR_F64_LOOP_BASE,
     device::TENSOR_INDEX,
     device::TENSOR_INDEX_UNCHECKED,
     device::TENSOR_UNBACKED_SEED,
     device::TENSOR_GET_OPT,
     device::TENSOR_SET,
+    device::TENSOR_SET_COORDS,
+    device::TENSOR_TRY_ADD_F64_COORDS,
     device::TENSOR_SET_INDEX_UNCHECKED,
     device::TENSOR_TRANSPOSE,
     device::TENSOR_COPY_INTO,

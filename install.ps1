@@ -2,7 +2,7 @@
 #
 # Installs one released binary under <prefix>\toolchains\<version>\bin\faber.exe,
 # records the active toolchain in <prefix>\.faber-current, and updates
-# <prefix>\bin\faber.exe and <prefix>\bin\fsh.exe so `faber update` and
+# <prefix>\bin\faber-full.exe, faber.exe and fsh.exe so `faber update` and
 # `faber versions` manage upgrades without requiring Developer Mode or Administrator privileges.
 #
 # Usage:
@@ -107,6 +107,10 @@ try {
     }
 
     $BinDir = Join-Path $Prefix "bin"
+    $FullMarker = Join-Path $BinDir ".faber-full-managed"
+    if ((Test-Path (Join-Path $BinDir "faber-full.exe")) -and -not (Test-Path $FullMarker -PathType Leaf)) {
+        throw "Refusing to replace an unmanaged faber-full.exe"
+    }
     New-Item -ItemType Directory -Path $ToolchainBinDir -Force | Out-Null
     New-Item -ItemType Directory -Path $BinDir -Force | Out-Null
 
@@ -117,7 +121,7 @@ try {
 
     Set-Content -Path (Join-Path $Prefix ".faber-current") -Value "toolchains/$Version" -NoNewline
 
-    foreach ($Slot in @("faber.exe", "fsh.exe")) {
+    foreach ($Slot in @("faber-full.exe", "faber.exe", "fsh.exe")) {
         $SlotPath = Join-Path $BinDir $Slot
         $OldPath = Join-Path $BinDir "$Slot.old"
         if (Test-Path $OldPath) { Remove-Item -Path $OldPath -Force -ErrorAction SilentlyContinue }
@@ -126,6 +130,7 @@ try {
         if (Test-Path $OldPath) { Remove-Item -Path $OldPath -Force -ErrorAction SilentlyContinue }
     }
 
+    Set-Content -Path $FullMarker -Value "managed" -NoNewline
     Set-Content -Path (Join-Path $BinDir ".faber-active") -Value $Version -NoNewline
 
     $FaberExe = Join-Path $BinDir "faber.exe"

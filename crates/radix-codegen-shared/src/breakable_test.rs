@@ -34,7 +34,7 @@ fn plain_block(statements: Vec<HirStatement>) -> HirBlock {
 fn break_statement() -> HirStatement {
     HirStatement {
         id: HirId(1),
-        kind: HirStatementKind::Break,
+        kind: HirStatementKind::Break(None),
         span: Span::new(0, 0),
     }
 }
@@ -42,7 +42,7 @@ fn break_statement() -> HirStatement {
 fn continue_statement() -> HirStatement {
     HirStatement {
         id: HirId(2),
-        kind: HirStatementKind::Continue,
+        kind: HirStatementKind::Continue(None),
         span: Span::new(0, 0),
     }
 }
@@ -56,6 +56,24 @@ fn breakable_block_needs_no_fallthrough_after_break() {
     assert!(block_is_immediate_rumpe(&block));
     assert!(block_contains_rumpe(&block));
     assert!(!block_needs_fallthrough_break(&block));
+}
+
+/// A targeted `break at [...]` aims at an enclosing loop rather than this
+/// breakable block, so `block_is_immediate_rumpe` must return false.
+#[test]
+fn breakable_block_with_targeted_break_is_not_immediate_rumpe() {
+    let targeted_break = HirStatement {
+        id: HirId(9),
+        kind: HirStatementKind::Break(Some(radix_hir::HirControlTarget {
+            coordinates: Vec::new(),
+            target_id: Some(radix_hir::ControlTargetId::Sequential(HirId(42), 0)),
+        })),
+        span: Span::new(0, 0),
+    };
+    let block = breakable_block(vec![targeted_break]);
+    assert!(is_breakable(&block));
+    assert!(!block_is_immediate_rumpe(&block));
+    assert!(block_needs_fallthrough_break(&block));
 }
 
 /// A breakable block containing `perge` (continue) needs a

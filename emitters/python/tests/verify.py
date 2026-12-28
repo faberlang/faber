@@ -45,7 +45,7 @@ main { console.out ⇇ "§\\n"(greeting()) }
     assert run(FABER, "run", source).stdout == "hello\n"
     assert run(PLUGIN, "build", data=hir).stdout == code
     scalar = root / "scalar.fab"
-    scalar.write_text("fn twice(int n) → int { return n * 2 }\nmain { let int x ← twice(21) }\n")
+    scalar.write_text("fn twice(signed n) → signed { return n * 2 }\nmain { let signed x ← twice(21) }\n")
     scalar_hir = run(FABER, "emit", "--target", "hir", scalar).stdout
     scalar_script = root / "scalar.py"
     scalar_script.write_text(run(PLUGIN, "emit", data=scalar_hir).stdout)
@@ -105,8 +105,78 @@ main { console.out ⇇ "§\\n"(greeting()) }
         assert result.returncode == status, (name, result)
         return result.stdout, result.stderr
 
+    # Exercise real HIR lowerings and compare observable output with clif-jit.
+    def parity(name, body, expected, hir_tags):
+        generated = execute(name, body)
+        src = root / (name + ".fab")
+        hir = run(FABER, "emit", "--target", "hir", src).stdout
+        for tag in hir_tags:
+            assert tag in hir, (name, tag)
+        reference = run(FABER, "run", src)
+        assert generated == (reference.stdout.encode(), b"") == (expected, b"")
+
+    # This corpus scan has block expressions inside its scan term bodies.
+    scan_case = (ROOT.parents[1] / "corpus/behavior/scan/inclusive-exclusive-and-descending-sum-scans-keep-source-order/main.fab")
+    # Keep the Latin locale metadata used by this case.
+    scan_source = scan_case.read_text().split("+++ text stdout")[0]
+    scan_src = root / "scan_parity.fab"
+    scan_src.write_text(scan_source)
+    scan_hir = run(FABER, "emit", "--target", "hir", scan_src).stdout
+    assert "block-expr" in scan_hir and "scan" in scan_hir
+    scan_py = root / "scan_parity.py"
+    scan_py.write_text(run(PLUGIN, "emit", data=scan_hir).stdout)
+    scan_output = "[1.0, 3.0, 6.0, 10.0]\n[0.0, 1.0, 3.0, 6.0]\n[10.0, 9.0, 7.0, 4.0]\n[9.0, 7.0, 4.0, 0.0]\n"
+    assert run("python3", scan_py).stdout == run(FABER, "run", scan_src).stdout == scan_output
+
+    parity("indexed_parity", r'''
+
+@ radix { lane = "air" }
+fn gather_signed(tf32[2, 3] x, tensor<i32, [2]> ids) → tf32[2, 2] {
+    return x.gather(axis 1, ids)
+}
+@ radix { lane = "air" }
+fn overwrite(tf32[2, 3] x, tensor<i32, [2]> ids, tf32[2, 2] updates) → tf32[2, 3] {
+    return x.scatter(axis 1, ids, updates)
+}
+main {
+    let tf32[2, 3] x ← [[10.0, 20.0, 30.0], [40.0, 50.0, 60.0]] ↦ tensor<f32, [2, 3]>
+    let tensor<i32, [2]> ids ← [1, 1] ↦ tensor<i32, [2]>
+    let tf32[2, 2] updates ← [[2.0, 3.0], [4.0, 5.0]] ↦ tensor<f32, [2, 2]>
+    let tf32[2, 2] a ← gather_signed(x, ids)
+    let tf32[2, 3] b ← overwrite(x, ids, updates)
+    console.out ⇇ "§ §\n"(a[[1, 1]], b[[0, 1]])
+}
+''', b"50.0 3.0\n", ("gather", "scatter"))
+
+    parity("cross_entropy_parity", r'''
+@ public
+kernel loss(tf32[2, 3] logits, tensor<i32, [2]> ids) → f32 {
+    return logits.cross_entropy(ids)
+}
+main {
+    let tf32[2, 3] logits ← [[1000.0, 1000.0, -1000.0], [1000.0, -1000.0, 1000.0]] ↦ tensor<f32, [2, 3]>
+    let tensor<i32, [2]> ids ← [0, 1] ↦ tensor<i32, [2]>
+    if (loss(logits, ids) - 1000.693147).abs() ≺ 0.0002 then console.out ⇇ "ok\n"
+}
+''', b"ok\n", ("cross_entropy",))
+
+    assert execute("decimal_sqrt", r'''
+main {
+    let d64 two ← 2
+    let d64 tiny ← 0.00000003
+    let bool sixth_matches ← (tiny * tiny * tiny * tiny * tiny * tiny).sqrt() ≡ tiny * tiny * tiny
+    let d64 two_e8 ← 0.00000002
+    let d64 stored ← (two_e8 * two_e8 * two_e8 * two_e8 * two_e8 * two_e8 * two_e8 * two_e8 * two_e8 * two_e8 * two_e8).sqrt()
+    console.out ⇇ "§\n"(two.sqrt())
+    console.out ⇇ "§\n"(sixth_matches)
+    console.out ⇇ "§\n"(√ (two_e8 * two_e8 * two_e8 * two_e8 * two_e8 * two_e8 * two_e8 * two_e8 * two_e8 * two_e8 * two_e8))
+    console.out ⇇ "§\n"(stored)
+}
+''') == (b"1.41421356\ntrue\n"
+        b"0.0000000000000000000000000000000000000000004525483399593904156165403917471033851422950001\n0\n", b"")
+
     assert execute("branches", r'''
-fn label(int n) → string {
+fn label(signed n) → string {
     if n ≺ 0 { return "low" }
     elif n ≡ 0 { return "middle" }
     else { return "high" }
@@ -121,7 +191,7 @@ main {
 
     assert execute("bool_comparisons", r'''
 main {
-    let int n ← 2
+    let signed n ← 2
     let bool at_most ← n ≼ 2
     let bool at_least ← n ≽ 2
     let bool below ← n ≼ 1
@@ -134,7 +204,7 @@ main {
 
     assert execute("stream", r'''
 main {
-    mut int total ← 0
+    mut signed total ← 0
     for ∞ {
         let string ∪ none line ← console.read_line()
         if line ≡ null { break }
@@ -146,9 +216,9 @@ main {
 
     assert execute("store", r'''
 main {
-    let int large ← 9223372036854775807
+    let signed large ← 9223372036854775807
     console.out ⇇ "§\n"(large + 1 - 1)
-    let int limit ← large + 1
+    let signed limit ← large + 1
     console.out ⇇ "§"(limit)
 }
 ''', status=70) == (
@@ -251,6 +321,7 @@ _Failure, _recover, _tensor = m["_Failure"], m["_recover"], m["_tensor"]
 _lockstep, _range_len = m["_lockstep"], m["_range_len"]
 _order, _show, _equal = m["_order"], m["_show"], m["_equal"]
 _cell, _expand, _Byte, _Bits = m["_cell"], m["_expand"], m["_Byte"], m["_Bits"]
+_f32, _get, _filled = m["_f32"], m["_get"], m["_filled"]
 
 calls = 0
 def _foo_defaults():
@@ -308,6 +379,24 @@ assert _cell(-5, "saturating-word:u8") == 0
 assert isinstance(_cell(7, "b8"), _Byte)
 assert _expand({}, [2], "d64") == [Decimal(0), Decimal(0)]
 assert _expand({}, [2], "string") == ["", ""]
+vector = "vector:4:f32"
+matrix = "matrix:2:3:f32"
+assert _get(_expand({}, [2], vector), [2], [1]) == [_f32(0)] * 4
+assert _expand({}, [1], matrix) == [[[_f32(0)] * 3 for _ in range(2)]]
+for kind, value in [(vector, [1.1] * 4), (matrix, [[1.1] * 3 for _ in range(2)])]:
+    cell = _cell(value, kind)
+    lane = cell[0] if kind == vector else cell[0][0]
+    assert lane == _f32(1.1) and lane != 1.1
+    filled = _filled(value, [2], [2], kind)
+    value[0] = None
+    if kind == vector:
+        filled[0][0] = 7
+    else:
+        filled[0][0][0] = 7
+    assert filled[1] == cell
+zeros = _expand({}, [2], matrix)
+zeros[0][0][0] = 7
+assert zeros[1][0][0] == _f32(0)
 
 assert isinstance(_METHODS, dict)
 assert _tensor([1, 2, 3, 4], [2, 2]) == [1, 2, 3, 4]
@@ -394,6 +483,29 @@ try:
 except SystemExit as exc:
     assert exc.code == 70, exc.code
 assert buf.getvalue() == "error: 3 does not fit in `trapping<i32, -2‥3>` (declaration of `boom`) (integer overflow)\n", buf.getvalue()
+
+# The same formatting applies to ordinary, shifted, witness and collection stores.
+def trapped(fn):
+    buf = io.StringIO()
+    try:
+        with redirect_stderr(buf):
+            fn()
+        raise AssertionError("expected trap")
+    except SystemExit as exc:
+        assert exc.code == 70, exc.code
+    return buf.getvalue()
+
+note = " (a negative value cannot be stored in an unsigned slot)"
+for context in (" (declaration of `x`)", " (assignment to `x`)", " (collection element)"):
+    suffix = note + " (integer overflow)" if context.startswith(" (declaration of ") else " (integer overflow)" + note
+    expected = "error: -1 does not fit in `trapping<u8, 0‥11>`" + context + suffix + "\n"
+    assert trapped(lambda: _store_ranged(-1, "u8", "trapping", 0, 10, context)) == expected
+    assert trapped(lambda: _store_ranged(_shift(-1, 1025, True), "u8", "trapping", 0, 10, context)).endswith(context + suffix + "\n")
+assert trapped(lambda: _cell(-1, "ranged:trapping:u8:0:10")) == (
+    "error: -1 does not fit in `trapping<u8, 0‥11>` (collection element) (integer overflow)" + note + "\n")
+_store_witness_ranged = m["_store_witness_ranged"]
+assert trapped(lambda: _store_witness_ranged(-1, "u8", "trapping", 300, 400, " (declaration of `x`)")) == (
+    "error: -1 does not fit in `trapping<u8, witness range>` (declaration of `x`)" + note + " (integer overflow)\n")
 
 u64_max = (1 << 64) - 1
 u64_hi = 1 << 63
@@ -640,7 +752,19 @@ from contextlib import redirect_stderr
 m = runpy.run_path(sys.argv[1])
 _store, _store_inf, _store_ranged = m["_store"], m["_store_inf"], m["_store_ranged"]
 _shift, _show, _cell, _expand = m["_shift"], m["_show"], m["_cell"], m["_expand"]
+_Byte = m["_Byte"]
 words = ("true", "false", "none", "tuple")
+
+# Ranged integer slots display bytes and overflow values in decimal.
+assert _show(_store_ranged(_Byte(65), "u8", "trapping", 0, 255, ""), words) == "65"
+buf = io.StringIO()
+try:
+    with redirect_stderr(buf):
+        _store_ranged(_Byte(200), "i8", "trapping", -128, 127, " (declaration of `x`)")
+    raise AssertionError("expected ranged byte overflow trap")
+except SystemExit as exc:
+    assert exc.code == 70, exc.code
+assert buf.getvalue() == "error: 200 does not fit in `trapping<i8, -128‥128>` (declaration of `x`) (integer overflow)\n", buf.getvalue()
 
 # _show formatting for range values.
 assert _show(range(2, 5), words) == "2‥5"
@@ -922,9 +1046,9 @@ assert _expand({}, [2], f"ranged-float:saturating:f64:{one_bits}:{two_bits}:0") 
     # PR #1288 review-suggested end-to-end checks: single-hit _sz_* size param,
     # tensor axis dims, negative sleep duration refusal, and void local.
     assert execute("single_hit_sz_param", r'''
-fn check_idx<size N>(tensor<i32, [N]> xs, int v) → int {
+fn check_idx<size N>(tensor<i32, [N]> xs, signed v) → signed {
     let trapping<i32, 0 ‥ N> idx ← v ↦ trapping<i32, 0 ‥ N>
-    return idx ↦ int
+    return idx ↦ signed
 }
 main {
     let tensor<i32, [2]> a ← [1, 2] ↦ tensor<i32, [2]>
@@ -935,7 +1059,7 @@ main {
 ''', status=65) == (b"3\n", b"error[ERR017]: integer conversion out of range\n")
 
     assert execute("tensor_axis_dims", r'''
-fn get_shape<size M>(tensor<i32, [M, 3]> m) → int {
+fn get_shape<size M>(tensor<i32, [M, 3]> m) → signed {
     return m.shape()[0] * 10 + m.shape()[1]
 }
 main {
@@ -946,9 +1070,9 @@ main {
 ''') == (b"23,13\n", b"")
 
     assert execute("tensor_axis_dim_witness", r'''
-fn axis_of<size M>(tensor<i32, [M, 3]> m) → int {
+fn axis_of<size M>(tensor<i32, [M, 3]> m) → signed {
     let trapping<i32, 0 ‥ M> r ← 1
-    return r ↦ int
+    return r ↦ signed
 }
 main {
     let tensor<i32, [2, 3]> a ← [[1, 2, 3], [4, 5, 6]] ↦ tensor<i32, [2, 3]>
@@ -978,9 +1102,9 @@ main {
 
     assert execute("for_fields_break", r'''
 class Pair {
-    let int a
-    let int b
-    let int c
+    let signed a
+    let signed b
+    let signed c
 }
 main {
     let Pair p ← Pair { a ← 10, b ← 20, c ← 30 }
@@ -993,11 +1117,11 @@ main {
 ''') == (b"a=10\nafter\n", b"")
 
     assert execute("witness_ranged_local", r'''
-fn ext(int v) → int { return v }
+fn ext(signed v) → signed { return v }
 main {
     let size N ← ext(6)
     mut trapping<i32, 0 ‥ N> ok ← 3
-    let int marker ← 1
+    let signed marker ← 1
     console.out ⇇ "§\n"(marker)
     let trapping<i32, 0 ‥ N> bad ← 6
 }
@@ -1014,7 +1138,7 @@ main args args exit 7 {
 ''', status=7) == (b"done\n", b"")
 
     assert execute("cli_exit_dynamic", r'''
-fn code() → int {
+fn code() → signed {
     return 5
 }
 @ cli { name = "x" }
@@ -1026,6 +1150,28 @@ main args args exit code() + 1 {
     json_src = root / "json_shim.fab"
     json_src.write_text('''import from "norma:console"
 import from "norma:json"
+@ json
+class FloatBox {
+    let float val
+}
+fn rejects(string wire) → bool {
+    do {
+        let json ? ← json.parse(wire)
+        return false
+    }
+    catch err {
+        return true
+    }
+}
+fn rejects_stringify(json doc) → bool {
+    do {
+        let string s ← json.stringify(doc)
+        return s.length() ≺ 0
+    }
+    catch err {
+        return true
+    }
+}
 main {
     let json parsed ← json.parse("{\\"k\\":1}") ⊥ {}
     console.out ⇇ "§\\n"(json.stringify(parsed))
@@ -1033,12 +1179,23 @@ main {
     console.out ⇇ "§\\n"(maybe ≡ null)
     let json ∪ none ok ← json.try_parse("[1,2]")
     console.out ⇇ "§\\n"(ok ≢ null)
+    for from ["1e9999", "-1e9999", "{\\"number\\":1e9999}", "[NaN]", "{\\"a\\":Infinity}", "-Infinity"] let bad {
+        console.out ⇇ "§\\n"(rejects(bad))
+        let json ∪ none res ← json.try_parse(bad)
+        console.out ⇇ "§\\n"(res ≡ null)
+    }
+    let json finite ← json.parse("[0.0,-0.0,1e308,1e-308,{\\"n\\":-1.5e2}]") ⊥ {}
+    console.out ⇇ "§\\n"(json.try_parse("1e308") ≢ null and json.stringify(finite).starts_with("[0.0,"))
+    let FloatBox nan_box ← FloatBox { val ← 0.0 / 0.0 }
+    let FloatBox inf_box ← FloatBox { val ← 1.0 / 0.0 }
+    console.out ⇇ "§\\n"(rejects_stringify(nan_box ↦ json))
+    console.out ⇇ "§\\n"(rejects_stringify(inf_box ↦ json))
 }
 ''')
     json_hir = run(FABER, "emit", "--target", "hir", json_src).stdout
     json_py = root / "json_shim.py"
     json_py.write_text(run(PLUGIN, "emit", data=json_hir).stdout)
-    assert run("python3", json_py).stdout == '{"k":1}\ntrue\ntrue\n'
+    assert run("python3", json_py).stdout == '{"k":1}\n' + ('true\n' * 17)
 
     fs_target = root / "sample.txt"
     fs_missing = root / "missing.txt"
@@ -1172,18 +1329,20 @@ fi
     # Both libraries export the same spelling and use module-local DefIds.
     for module, delta in [("first", 1), ("second", 2)]:
         (package / f"src/{module}.fab").write_text(
-            f"module {module}\n@ public\nfn shift(int x) → int {{ return x + {delta} }}\n")
+            f"module {module}\n@ public\nfn shift(signed x) → signed {{ return x + {delta} }}\n@ public\nfn default_shift(signed x coalesce 10) → signed {{ return x + {delta} }}\n")
     (package / "src/main.fab").write_text(r'''import from "norma:console"
 import from "./first"
 import from "./second"
 main {
-    console.out ⇇ "§/§\n"(first.shift(10), second.shift(10))
+    console.out ⇇ "§/§\n"(first.default_shift(), second.shift(10))
 }
 ''')
     bundle = root / "linked"
     env["CAPTURE"] = str(bundle)
     linked = run(FABER, "emit", "--package", "--target", "pyprobe", package, env=env)
     assert linked.stdout == run(PLUGIN, "build", bundle).stdout
+    assert linked.stdout.count("_UNSET = object()") == 1
+    assert linked.stdout.index("_UNSET = object()") < linked.stdout.index("=_UNSET")
     script.write_text(linked.stdout)
     assert run("python3", script).stdout == "11/12\n"
     assert run(FABER, "run", package).stdout == "11/12\n"
@@ -1193,6 +1352,11 @@ main {
     def package_files(directory, expected, stdout, status=0, stderr=""):
         result = json.loads(run(PLUGIN, "build-files", directory).stdout)
         assert result["entry"] == "main.py"
+        texts = {item["path"]: item["text"] for item in result["files"]}
+        assert sum(text.count("_UNSET = object()") for text in texts.values()) == 1
+        assert "_UNSET = object()" in texts["_faber_error.py"]
+        if directory == bundle:
+            assert any("=_UNSET" in text for path, text in texts.items() if path != "main.py")
         assert sorted(f["path"] for f in result["files"]) == sorted(expected)
         with tempfile.TemporaryDirectory() as temp:
             for item in result["files"]:
@@ -1229,7 +1393,7 @@ main {
     (package / "src/main.fab").write_text(r'''import from "norma:console"
 import from "./first" let { shift }
 import from "./first"
-fn apply((int) → int callback) → int { return callback(6) }
+fn apply((signed) → signed callback) → signed { return callback(6) }
 main { console.out ⇇ "§ §\n"(apply(shift), apply(first.shift)) }
 ''')
     env["CAPTURE"] = str(root / "selective")
@@ -1242,7 +1406,7 @@ main { console.out ⇇ "§ §\n"(apply(shift), apply(first.shift)) }
     (package / "src/second.fab").write_text('''module second
 import from "./first"
 @ public
-fn nested(int n) → int { return first.shift(n) }
+fn nested(signed n) → signed { return first.shift(n) }
 ''')
     (package / "src/main.fab").write_text(r'''import from "norma:console"
 import from "./second"
@@ -1269,7 +1433,7 @@ main { console.out ⇇ "§\n"(second.nested(10)) }
     # A failure thrown from a sibling must share the handler's class.
     (package / "src/first.fab").write_text("""module first
 @ public
-fn accept(int code) → int ⇥ string {
+fn accept(signed code) → signed ⇥ string {
     if code ≺ 1 { throw «size "small"» }
     return code
 }
@@ -1294,11 +1458,11 @@ main {
     # The exported class ID in the interface differs from the import binding.
     (package / "src/first.fab").write_text("""module first
 @ public
-class Ticket { let int number }
+class Ticket { let signed number }
 @ public
-const int OFFSET = 8
+const signed OFFSET = 8
 @ public
-fn adjust(int amount) → int { return amount + OFFSET }
+fn adjust(signed amount) → signed { return amount + OFFSET }
 """)
     (package / "src/main.fab").write_text(r"""import from "norma:console"
 import from "./first" first as source

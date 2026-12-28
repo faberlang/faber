@@ -1,0 +1,51 @@
+#!/bin/bash
+set -euo pipefail
+cd target/services
+for lang in c go;do
+    for n in 64 800;do
+        for mode in cli api lsp;do
+            file=$lang-$mode-$n
+            test "$(wc -l <"$file.tsv")" -eq "$n"
+            grep -q '^controls passed$' "$file.log"
+            grep '^RESULT ' "$file.log"
+            diff <(cut -f1,2 "$lang-cli-$n.tsv") <(cut -f1,2 "$file.tsv")
+        done
+    done
+done
+diff <(cut -f1,2 go-api-800.tsv) <(sort -n go-grouped-800.tsv | cut -f1,2)
+grep -q "^controls passed$" go-grouped-800.log
+grep "^RESULT " go-grouped-800.log
+awk -F '\t' '
+ARGIND==1 {path[FNR-1]=$1;next}
+ARGIND==2 {c[$1]=$2;next}
+ARGIND==3 {g[$1]=$2;next}
+{
+ if ($1!=FNR-1 || $6!=path[$1] || NF!=8) exit 2
+ paired=($1 in c)
+ if(paired!=($1 in g) || paired!=($7!="" && $8!="")) exit 3
+ if(paired && ($7!=c[$1] || $8!=g[$1])) exit 4
+ for(j=0;j<=paired;j++){
+   n[j]++
+   for(k=2;k<=4;k++)count[j,k,$k]++
+   if($2=="pass"&&$3=="pass"&&$4=="pass")pass[j]++
+   if($7=="true"&&$8=="true"){
+      both[j]++
+      if($2=="pass"&&$3=="pass")nativePass[j]++
+      if($4=="pass"&&($2!="pass"||$3!="pass"))miss[j]++
+   }
+   if($4=="pass"&&($2!="pass"||$3!="pass"))diff[j]++
+   if($4!="pass"&&$2=="pass"&&$3=="pass")reverse[j]++
+ }
+}
+END{
+ if(n[0]!=length(path)||n[1]!=800)exit 5
+ for(j=0;j<=1;j++){
+ print "n",n[j],"all-pass",pass[j],"both-static",both[j],"both-native-pass",nativePass[j],"static-and-clif-but-target-failed",miss[j],"clif-only-or-one",diff[j],"both-but-clif-failed",reverse[j]
+ for(k=2;k<=4;k++){printf "%s ",(k==2?"C":k==3?"Go":"CLIF");for(i in count){split(i,a,SUBSEP);if(a[1]==j&&a[2]==k)printf "%s=%d ",a[3],count[i]}print ""}
+ }
+}' list c-api-800.tsv go-api-800.tsv joint.tsv
+# Reject any difference in targets' static decisions and actual compilation.
+awk -F '\t' '
+ ($7!="" && ($7=="false") != ($2=="build")) ||
+ ($8!="" && ($8=="false") != ($3=="compile")) {print "check/build disagreement", $1;bad=1}
+ END{exit bad}' joint.tsv

@@ -4311,7 +4311,9 @@ fn nil_test_for_value(
     }
     let ty = value.ty?;
     let nil_comparable = match normalize_receiver_type(codegen.types.get(ty), codegen.types) {
-        Type::Rational | Type::Option(_) | Type::Param(_) => return None,
+        Type::Space(_) | Type::Point(_) | Type::Rational | Type::Option(_) | Type::Param(_) => {
+            return None;
+        }
         Type::Primitive(Primitive::Unknown | Primitive::Value | Primitive::Regex) => return None,
         Type::Primitive(Primitive::None) => return Some(matches!(op, HirBinOp::Is)),
         // F-033: Go interfaces can be nil, so generate a runtime nil check

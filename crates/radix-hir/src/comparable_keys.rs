@@ -544,6 +544,32 @@ impl<'a> ComparableParamCollector<'a> {
                     self.collect_ty(*member);
                 }
             }
+            Type::Point(space) => {
+                fn collect_space_ref(
+                    collector: &mut ComparableParamCollector<'_>,
+                    space: &radix_types::SpaceRef,
+                ) {
+                    match space {
+                        radix_types::SpaceRef::Named(_) => {}
+                        radix_types::SpaceRef::Specialize { base, args } => {
+                            collect_space_ref(collector, base);
+                            for arg in args {
+                                if let AppliedArg::Type(arg_ty) = arg {
+                                    collector.collect_ty(*arg_ty);
+                                }
+                            }
+                        }
+                        radix_types::SpaceRef::Refine { base, .. } => {
+                            collect_space_ref(collector, base);
+                        }
+                        radix_types::SpaceRef::Binary { left, right, .. } => {
+                            collect_space_ref(collector, left);
+                            collect_space_ref(collector, right);
+                        }
+                    }
+                }
+                collect_space_ref(self, space);
+            }
             Type::Rational
             | Type::Primitive(_)
             | Type::TensorEdgePolicy(_)
@@ -563,6 +589,7 @@ impl<'a> ComparableParamCollector<'a> {
             | Type::Struct(_)
             | Type::Enum(_)
             | Type::Interface(_)
+            | Type::Space(_)
             | Type::Param(_)
             | Type::Infer(_)
             | Type::InferUnion(_)

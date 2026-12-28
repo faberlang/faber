@@ -161,6 +161,8 @@ pub enum MirAggregateFamily {
     Pages,
     /// A complex value pair (`complex<T>`, `cf32`, `cf64`).
     Complex,
+    /// Ordered coordinate tuple for a computational space point (`point<S>`).
+    Point,
 }
 
 /// How an aggregate's storage is carried.
@@ -1226,7 +1228,9 @@ fn layout_kind_for_type(
         | Type::SymbolicSigned { .. }
         | Type::SymbolicUnsigned { .. }
         | Type::SymbolicBits { .. }
-        | Type::SymbolicDecimal { .. } => LayoutResolution::Resolved(MirLayoutKind::OpaqueHandle),
+        | Type::SymbolicDecimal { .. }
+        | Type::Space(_) => LayoutResolution::Resolved(MirLayoutKind::OpaqueHandle),
+        Type::Point(_) => LayoutResolution::Resolved(physical_aggregate(MirAggregateFamily::Point)),
     };
     visiting.remove(&ty);
     memo.insert(ty, kind.clone());

@@ -44,6 +44,7 @@ fn prelude() → string {
         # Keep decimal intermediates exact past 128-bit carriers until store time.
         getcontext().prec = max(getcontext().prec, 1024)
 
+        _UNSET = object()
         _CLASS_DEFAULTS = {}
         _METHODS = {}
 
@@ -373,6 +374,24 @@ fn prelude() → string {
                 return width
             return f"{'signed' if width[0] == 'i' else 'unsigned'}[{bits}]"
 
+        def _store_trap(value, width, spec, context, overflow=True):
+            if not context:
+                raise _Failure('integer conversion out of range', 65, 'ERR017')
+            if isinstance(value, _Shifted):
+                top_s, top_c = value.terms[-1]
+                display = str(value._materialize()) if top_s <= 4096 else f'{top_c}<<{top_s}'
+                negative = top_c < 0
+            else:
+                value = int(value) if isinstance(value, _Byte) else value
+                display = str(value)
+                negative = value < 0
+            rendered = context.replace(' was inferred from ', f' was inferred as `{spec}` from ', 1)
+            detail = f'{display} does not fit in `{spec}`{rendered}'
+            note = ' (a negative value cannot be stored in an unsigned slot)' if negative and width[0] == 'u' else ''
+            suffix = ' (integer overflow)' if overflow else ''
+            detail += note + suffix if context.startswith(' (declaration of ') else suffix + note
+            _trap(detail)
+
         def _store(value, width, policy, context):
             bits = int(width[1:])
             size = 1 << bits
@@ -392,19 +411,7 @@ fn prelude() → string {
                         return upper
                     return value._materialize()
                 if not (lower <= value <= upper):
-                    if not context:
-                        raise _Failure('integer conversion out of range', 65, 'ERR017')
-                    label = _width_label(width)
-                    rendered = context.replace(' was inferred from ', f' was inferred as `{label}` from ', 1)
-                    top_s, top_c = value.terms[-1]
-                    display = str(value._materialize()) if top_s <= 4096 else f'{top_c}<<{top_s}'
-                    detail = f'{display} does not fit in `{label}`{rendered}'
-                    neg_unsigned = ' (a negative value cannot be stored in an unsigned slot)' if top_c < 0 and not signed else ''
-                    if context.startswith(' (declaration of '):
-                        detail += neg_unsigned + ' (integer overflow)'
-                    else:
-                        detail += ' (integer overflow)' + neg_unsigned
-                    _trap(detail)
+                    _store_trap(value, width, _width_label(width), context)
                 value = value._materialize()
             if isinstance(value, _Byte):
                 value = int(value)
@@ -414,17 +421,7 @@ fn prelude() → string {
                 return (value - lower) % size + lower
             if policy == 'saturating-word':
                 return min(upper, max(lower, value))
-            if not context:
-                raise _Failure('integer conversion out of range', 65, 'ERR017')
-            label = _width_label(width)
-            rendered = context.replace(' was inferred from ', f' was inferred as `{label}` from ', 1)
-            detail = f'{value} does not fit in `{label}`{rendered}'
-            neg_unsigned = ' (a negative value cannot be stored in an unsigned slot)' if value < 0 and width[0] == 'u' else ''
-            if context.startswith(' (declaration of '):
-                detail += neg_unsigned + ' (integer overflow)'
-            else:
-                detail += ' (integer overflow)' + neg_unsigned
-            _trap(detail)
+            _store_trap(value, width, _width_label(width), context)
 
         def _store_inf(value):
             if isinstance(value, _Shifted):
@@ -454,14 +451,9 @@ fn prelude() → string {
                 else:
                     if lo <= value <= hi:
                         return value._materialize()
-                    if not context:
-                        raise _Failure('integer conversion out of range', 65, 'ERR017')
                     label = _width_label(width)
                     spec = f'trapping<{label}, {range_label}>' if range_label else f'trapping<{label}, {lo}‥{hi + 1}>'
-                    rendered = context.replace(' was inferred from ', f' was inferred as `{spec}` from ', 1)
-                    top_s, top_c = value.terms[-1]
-                    display = str(value._materialize()) if top_s <= 4096 else f'{top_c}<<{top_s}'
-                    _trap(f'{display} does not fit in `{spec}`{rendered} (integer overflow)')
+                    _store_trap(value, width, spec, context)
             if isinstance(value, _Byte):
                 value = int(value)
             if lo <= value <= hi:
@@ -471,12 +463,9 @@ fn prelude() → string {
             if policy == 'wrapping':
                 span = hi - lo + 1
                 return lo + ((value - lo) % span)
-            if not context:
-                raise _Failure('integer conversion out of range', 65, 'ERR017')
             label = _width_label(width)
             spec = f'trapping<{label}, {range_label}>' if range_label else f'trapping<{label}, {lo}‥{hi + 1}>'
-            rendered = context.replace(' was inferred from ', f' was inferred as `{spec}` from ', 1)
-            _trap(f'{value} does not fit in `{spec}`{rendered} (integer overflow)')
+            _store_trap(value, width, spec, context)
 
         def _store_witness_ranged(value, width, policy, lo, hi, context):
             bits = int(width[1:])
@@ -487,18 +476,9 @@ fn prelude() → string {
             eff_lo = max(lo, width_lo)
             eff_hi = min(hi, width_hi)
             if eff_lo > eff_hi:
-                if not context:
-                    raise _Failure('integer conversion out of range', 65, 'ERR017')
                 label = _width_label(width)
                 spec = f'{policy}<{label}, witness range>'
-                rendered = context.replace(' was inferred from ', f' was inferred as `{spec}` from ', 1)
-                if isinstance(value, _Shifted):
-                    top_s, top_c = value.terms[-1]
-                    display = str(value._materialize()) if top_s <= 4096 else f'{top_c}<<{top_s}'
-                else:
-                    display = str(int(value) if isinstance(value, _Byte) else value)
-                suffix = ' (integer overflow)' if policy == 'trapping' else ''
-                _trap(f'{display} does not fit in `{spec}`{rendered}{suffix}')
+                _store_trap(value, width, spec, context, policy == 'trapping')
             return _store_ranged(value, width, policy, eff_lo, eff_hi, context, 'witness range')
 
         class _Range:
@@ -742,6 +722,21 @@ fn prelude() → string {
                 text = text.rstrip('0').rstrip('.')
             return '0' if text in ('', '-0') else text
 
+        def _decimal_sqrt(value):
+            if value < 0:
+                return _trap('decimal sqrt of negative value', 70, 'ERR032')
+            parts = value.as_tuple()
+            scale = max(0, -parts.exponent)
+            carrier = 0
+            for digit in parts.digits:
+                carrier = carrier * 10 + digit
+            carrier *= 10 ** max(0, parts.exponent)
+            radicand = carrier * 10 ** scale
+            root = math.isqrt(radicand)
+            if radicand - root * root > root:
+                root += 1
+            return Decimal((0, tuple(int(digit) for digit in str(root)), -scale))
+
         def _decimal_store(value, context=''):
             with localcontext() as ctx:
                 if value.is_finite():
@@ -947,7 +942,13 @@ fn prelude() → string {
             return {i: x for i, x in enumerate(values) if x != 0}
 
         def _expand(cells, shape, element):
-            if element == 'b8':
+            if element.startswith('vector:'):
+                _, count, lane = element.split(':', 2)
+                zero = _expand({}, [int(count)], lane)
+            elif element.startswith('matrix:'):
+                _, rows, cols, lane = element.split(':', 3)
+                zero = [_expand({}, [int(cols)], lane) for _ in range(int(rows))]
+            elif element == 'b8':
                 zero = _Byte(0)
             elif element in ('b16', 'b32', 'b64'):
                 zero = _Bits(0, int(element[1:]))
@@ -989,7 +990,8 @@ fn prelude() → string {
                     'ascii': '',
                     'char': '',
                 }.get(element, 0)
-            return [cells.get(i, zero) for i in range(math.prod(shape))]
+            return [cells[i] if i in cells else (copy.deepcopy(zero) if isinstance(zero, list) else zero)
+                    for i in range(math.prod(shape))]
 
         def _tensor(values, shape):
             count = math.prod(shape)
@@ -1001,6 +1003,12 @@ fn prelude() → string {
             return _f32(sum(items) / len(items)) if items else math.nan
 
         def _cell(value, element):
+            if element.startswith('vector:'):
+                _, _, lane = element.split(':', 2)
+                return [_cell(item, lane) for item in value]
+            if element.startswith('matrix:'):
+                _, _, _, lane = element.split(':', 3)
+                return [[_cell(item, lane) for item in row] for row in value]
             if element == 'f32':
                 return _f32(value)
             if element == 'f16':

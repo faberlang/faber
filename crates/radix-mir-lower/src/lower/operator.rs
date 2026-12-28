@@ -327,12 +327,33 @@ impl FunctionBuilder<'_> {
         if matches!(op, HirBinOp::And | HirBinOp::Or) {
             return self.lower_logical_short_circuit(op, lhs, rhs, expr);
         }
+        if matches!(op, HirBinOp::Eq | HirBinOp::NotEq)
+            && lhs
+                .ty
+                .is_some_and(|ty| matches!(self.normalized_type(ty), Type::Space(_)))
+            && rhs
+                .ty
+                .is_some_and(|ty| matches!(self.normalized_type(ty), Type::Space(_)))
+        {
+            let relation = if op == HirBinOp::Eq {
+                radix_types::space::SpaceRelation::Equal
+            } else {
+                radix_types::space::SpaceRelation::NotEqual
+            };
+            return self.lower_space_relation(lhs, rhs, relation, expr);
+        }
         if matches!(op, HirBinOp::Is | HirBinOp::IsNot | HirBinOp::Eq | HirBinOp::NotEq)
             && let Some(predicate) = self.lower_is_predicate(op, lhs, rhs, expr)
         {
             return Some(predicate);
         }
         if matches!(op, HirBinOp::Between | HirBinOp::NotBetween) {
+            if rhs
+                .ty
+                .is_some_and(|ty| matches!(self.normalized_type(ty), Type::Space(_)))
+            {
+                return self.lower_point_space_membership(lhs, rhs, op == HirBinOp::NotBetween, expr);
+            }
             return self.lower_between_comparison(op, lhs, rhs, expr);
         }
         if matches!(op, HirBinOp::InRange | HirBinOp::NotInRange) {

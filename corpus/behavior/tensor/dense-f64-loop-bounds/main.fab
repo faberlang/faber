@@ -1,0 +1,19 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "tensor get invalid index"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+main {
+    mut tensor<f64, [2, 2]> cells ← empty
+
+    # The final column would flatten to a valid ordinal in the next row.
+    for exclusive 3 let column {
+        cells[[0, column]] ← cells[[0, column]] + 1.0
+    }
+}

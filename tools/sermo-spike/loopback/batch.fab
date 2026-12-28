@@ -1,0 +1,102 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:process"
+import from "norma:fault"
+import from "norma:net"
+import from "norma:net/connection"
+
+@ public
+kernel transform(tensor<f32, [1024]> input, mut tensor<f32, [1024]> output) → void {
+    for from input at [i] thread lane let v {
+        output[[i]] ← v * 2.0 + 7.0
+    }
+}
+
+answer '@bench/remote:block' (list<b8> inputs) → list<b8> {
+    mut tensor<f32, [1024]> input ← tensor<f32, [1024]> {}
+    mut tensor<f32, [1024]> output ← tensor<f32, [1024]> {}
+
+    for from inputs at [i] let x {
+        input[[i]] ↤ x ↦ u8
+    }
+
+    transform(input, mut output)
+    mut list<b8> results ← ||
+
+    for exclusive inputs.length() let i {
+        let u8 v ↤ output[[i]] via trunc ⊥ 255
+        assert v ≢ 255
+        results.append(v ↦ b8)
+    }
+
+    return results
+}
+
+fn read_exact(connection.Socket peer, signed n) → list<b8> ⇥ fault.IoFault {
+    mut list<b8> bytes ← ||
+
+    for ∞ while bytes.length() ≺ n {
+        let signed remaining ← n - bytes.length()
+        let signed limit ← when remaining ≺ 65536 then remaining else 65536
+        let list<b8> chunk ← peer.read_bytes(limit) ⁇ ||
+        assert chunk.length() ≻ 0
+        bytes.extend(chunk)
+    }
+
+    return bytes
+}
+
+fn respond(connection.Socket peer, signed size) → void ⇥ fault.IoFault {
+    let list<b8> bytes ← read_exact(peer, size * 6)
+    mut list<b8> replies ← ||
+    mut signed base ← 0
+
+    for ∞ while base ≺ size {
+        let signed length ← when size - base ≺ 1024 then size - base else 1024
+        mut list<b8> inputs ← ||
+
+        for exclusive length let j {
+            let signed pos ← (size - 1 - base - j) * 6
+            assert bytes[pos] ≡ (1 ↦ u8) ↦ b8
+            inputs.append(bytes[pos + 5])
+        }
+
+        let list<b8> results ← call '@bench/remote:block' (inputs) ⊥ ||
+        assert results.length() ≡ length
+
+        for exclusive length let j {
+            let signed pos ← (size - 1 - base - j) * 6
+
+            for exclusive 5 let k {
+                replies.append(bytes[pos + k])
+            }
+
+            replies.append(results[j])
+        }
+
+        base ← base + length
+    }
+
+    peer.write_bytes(replies)
+}
+
+main {
+    let tensor<f32, [1024]> probe ← tensor<f32, [1024]> {}
+    mut tensor<f32, [1024]> check ← tensor<f32, [1024]> {}
+    transform(probe, mut check)
+    assert check[[0]] ≡ 7.0
+    let list<string> args ← process.argv()
+    let signed port ↤ args[0] ⊥ -1
+    let signed count ↤ args[1] ⊥ -1
+    let signed window ↤ args[2] ⊥ -1
+    assert count ≻ 0 and window ≻ 0 and count % window ≡ 0
+    let connection.Socket peer ← net.connect("127.0.0.1", port, false)
+
+    for exclusive count / window {
+        respond(peer, window)
+    }
+
+    peer.close()
+}

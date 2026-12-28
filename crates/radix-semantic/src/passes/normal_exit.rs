@@ -2,38 +2,109 @@
 //! protected region's error edge; a loop consumes only its own jumps.
 
 use super::exhaustive::{discerne_definitely_covered, policy_dispatch_definitely_covered};
-use super::return_path::contains_rumpe_block;
+use super::return_path::contains_rumpe_block_for;
 use crate::{Primitive, Type, TypeId, TypeTable};
 use handroll::{FxHashMap, FxHashSet};
 use radix_hir::{
-    DefId, HirArrayElement, HirBinOp, HirBlock, HirExpression, HirExpressionKind as Expr, HirId,
-    HirStatement, HirStatementKind as Stmt,
+    ControlTargetId, DefId, HirArrayElement, HirBinOp, HirBlock, HirExpression,
+    HirExpressionKind as Expr, HirId, HirStatement, HirStatementKind as Stmt,
 };
 use radix_lexer::Symbol;
 
-#[derive(Clone, Copy, Default)]
-pub(super) struct Exits(u8);
+/// Owning HIR expression ID for any logical control-flow destination.
+pub(crate) fn control_target_owner(id: ControlTargetId) -> HirId {
+    match id {
+        ControlTargetId::Sequential(owner, _)
+        | ControlTargetId::Lane(owner)
+        | ControlTargetId::Breakable(owner) => owner,
+    }
+}
+
+#[derive(Clone, Default)]
+pub(super) struct Exits {
+    flags: u8,
+    targeted_breaks: Vec<ControlTargetId>,
+    targeted_continues: Vec<ControlTargetId>,
+}
 
 impl Exits {
-    pub(super) const NORMAL: Self = Self(1);
-    pub(super) const ERROR: Self = Self(2);
-    pub(super) const RETURN: Self = Self(4);
-    pub(super) const REDUCE: Self = Self(8);
-    pub(super) const BREAK: Self = Self(16);
-    pub(super) const CONTINUE: Self = Self(32);
-    pub(super) const LANE: Self = Self(64);
-    const NEVER: Self = Self(0);
+    pub(super) const NORMAL: Self = Self::from_flag(1);
+    pub(super) const ERROR: Self = Self::from_flag(2);
+    pub(super) const RETURN: Self = Self::from_flag(4);
+    pub(super) const REDUCE: Self = Self::from_flag(8);
+    pub(super) const BREAK: Self = Self::from_flag(16);
+    pub(super) const CONTINUE: Self = Self::from_flag(32);
+    pub(super) const LANE: Self = Self::from_flag(64);
+    const NEVER: Self = Self::from_flag(0);
 
-    pub(super) fn has(self, exits: Self) -> bool {
-        self.0 & exits.0 != 0
+    const fn from_flag(flags: u8) -> Self {
+        Self {
+            flags,
+            targeted_breaks: Vec::new(),
+            targeted_continues: Vec::new(),
+        }
     }
 
-    pub(super) fn or(self, exits: Self) -> Self {
-        Self(self.0 | exits.0)
+    pub(super) fn targeted_break(target: ControlTargetId) -> Self {
+        Self {
+            flags: 0,
+            targeted_breaks: vec![target],
+            targeted_continues: Vec::new(),
+        }
     }
 
-    fn without(self, exits: Self) -> Self {
-        Self(self.0 & !exits.0)
+    pub(super) fn targeted_continue(target: ControlTargetId) -> Self {
+        Self {
+            flags: 0,
+            targeted_breaks: Vec::new(),
+            targeted_continues: vec![target],
+        }
+    }
+
+    pub(super) fn has(&self, exits: Self) -> bool {
+        self.flags & exits.flags != 0
+    }
+
+    #[cfg(test)]
+    pub(super) fn has_targeted_break_for(&self, owner: HirId) -> bool {
+        self.targeted_breaks
+            .iter()
+            .any(|id| control_target_owner(*id) == owner)
+    }
+
+    #[cfg(test)]
+    pub(super) fn has_targeted_continue_for(&self, owner: HirId) -> bool {
+        self.targeted_continues
+            .iter()
+            .any(|id| control_target_owner(*id) == owner)
+    }
+
+    pub(super) fn has_any_targeted_continue(&self) -> bool {
+        !self.targeted_continues.is_empty()
+    }
+
+    pub(super) fn has_any_targeted_jump(&self) -> bool {
+        !self.targeted_breaks.is_empty() || !self.targeted_continues.is_empty()
+    }
+
+    pub(super) fn or(mut self, exits: Self) -> Self {
+        self.flags |= exits.flags;
+        for id in exits.targeted_breaks {
+            if !self.targeted_breaks.contains(&id) {
+                self.targeted_breaks.push(id);
+            }
+        }
+        for id in exits.targeted_continues {
+            if !self.targeted_continues.contains(&id) {
+                self.targeted_continues.push(id);
+            }
+        }
+        self
+    }
+
+    fn without(mut self, exits: Self) -> Self {
+        self.flags &= !exits.flags;
+        self
     }
 
     fn then(self, next: Self) -> Self {
@@ -52,18 +123,41 @@ impl Exits {
         }
     }
 
-    fn loop_body(self, may_finish: bool) -> Self {
-        let outside = self.without(
-            Self::NORMAL
-                .or(Self::BREAK)
-                .or(Self::CONTINUE)
-                .or(Self::LANE),
-        );
-        if may_finish || self.has(Self::BREAK) {
-            outside.or(Self::NORMAL)
-        } else {
-            outside
+    fn consume_targeted_breaks_for(&mut self, owner: HirId) -> bool {
+        let before = self.targeted_breaks.len();
+        self.targeted_breaks
+            .retain(|id| control_target_owner(*id) != owner);
+        self.targeted_breaks.len() != before
+    }
+
+    fn loop_body_for(mut self, owner: HirId, may_finish: bool) -> Self {
+        let had_break = self.has(Self::BREAK) || self.consume_targeted_breaks_for(owner);
+        self.flags &=
+            !(Self::NORMAL.flags | Self::BREAK.flags | Self::CONTINUE.flags | Self::LANE.flags);
+        self.targeted_continues
+            .retain(|id| control_target_owner(*id) != owner);
+        if may_finish || had_break {
+            self.flags |= Self::NORMAL.flags;
         }
+        self
+    }
+
+    fn propagate_outer_targeted_from(mut self, mut inner: Self, owner: HirId) -> Self {
+        inner.consume_targeted_breaks_for(owner);
+        inner
+            .targeted_continues
+            .retain(|id| control_target_owner(*id) != owner);
+        for id in inner.targeted_breaks {
+            if !self.targeted_breaks.contains(&id) {
+                self.targeted_breaks.push(id);
+            }
+        }
+        for id in inner.targeted_continues {
+            if !self.targeted_continues.contains(&id) {
+                self.targeted_continues.push(id);
+            }
+        }
+        self
     }
 }
 
@@ -183,8 +277,14 @@ impl<'a> ExitAnalysis<'a> {
             Stmt::ReturnThread(expr) => optional(expr.as_ref()).then(Exits::LANE),
             Stmt::ReduceNext(expr) => self.expr(expr).then(Exits::REDUCE),
             Stmt::ReduceStop | Stmt::UnsupportedReduceStop => Exits::REDUCE,
-            Stmt::Break => Exits::BREAK,
-            Stmt::Continue => Exits::CONTINUE,
+            Stmt::Break(None) => Exits::BREAK,
+            Stmt::Break(Some(target)) => {
+                target.target_id.map_or(Exits::NEVER, Exits::targeted_break)
+            }
+            Stmt::Continue(None) => Exits::CONTINUE,
+            Stmt::Continue(Some(target)) => target
+                .target_id
+                .map_or(Exits::NEVER, Exits::targeted_continue),
             Stmt::IncDec(inc) => self.expr(&inc.target),
             Stmt::Guard(guard) => self.sequence(guard.clauses.iter().map(|clause| {
                 self.expr(&clause.cond)
@@ -232,7 +332,13 @@ impl<'a> ExitAnalysis<'a> {
                 )
                 .then(call)
             }
-            Expr::Block(block) => self.block(block),
+            Expr::Block(block) => {
+                let mut exits = self.block(block);
+                if block.breakable.is_some() && exits.consume_targeted_breaks_for(expr.id) {
+                    exits = exits.or(E::NORMAL);
+                }
+                exits
+            }
             Expr::Handled { body, catch } => self.block(body).handled_by(self.block(&catch.body)),
             Expr::Trap(body) => self.block(body).handled_by(E::NORMAL),
             Expr::CallDefault { body, default, .. } => {
@@ -312,11 +418,25 @@ impl<'a> ExitAnalysis<'a> {
                 if let Some(filter) = filter {
                     iteration = iteration.or(self.expr(filter));
                 }
-                self.expr(iter).then(iteration.loop_body(
+                self.expr(iter).then(iteration.loop_body_for(
+                    expr.id,
                     !radix_hir::is_unbounded_intervallum(iter)
                         || guard.is_some()
-                        || contains_rumpe_block(body),
+                        || contains_rumpe_block_for(body, Some(expr.id)),
                 ))
+            }
+            Expr::ForLockstep { body, .. } | Expr::ForRange { body, .. } => {
+                let inner = self.block(body);
+                E::NORMAL
+                    .or(E::ERROR)
+                    .propagate_outer_targeted_from(inner, expr.id)
+            }
+            Expr::ForFields { steps, .. } => {
+                let mut exits = E::NORMAL.or(E::ERROR);
+                for step in steps {
+                    exits = exits.propagate_outer_targeted_from(self.block(&step.body), expr.id);
+                }
+                exits
             }
             Expr::Binary(op, left, right) => {
                 let right = self.expr(right);

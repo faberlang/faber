@@ -850,6 +850,11 @@ fn document_stmt(stmt: &Stmt, interner: &Interner, body: &str) -> Option<DocItem
             interner.resolve(schema.name.name).to_owned(),
             stmt.span.end,
         ),
+        StmtKind::Space(space) => (
+            "space",
+            interner.resolve(space.name.name).to_owned(),
+            stmt.span.end,
+        ),
         StmtKind::Var(var) => {
             let name = match &var.binding {
                 radix::module::syntax::BindingPattern::Ident(ident) => {

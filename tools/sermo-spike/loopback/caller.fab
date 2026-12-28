@@ -1,0 +1,14 @@
++++ toml
+locale = "en"
+
++++ faber
+answer '@bench/remote:transform' (signed x) external → signed
+
+fn request(signed x) async → signed {
+    return call '@bench/remote:transform' (x) ⊥ -1
+}
+
+main async {
+    let signed result ← await request(5)
+    assert result ≡ 17
+}

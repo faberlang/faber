@@ -74,6 +74,8 @@ mod schema_subset;
 /// Internal reference contract for fused shaped comparisons.
 pub mod shaped_compare;
 pub mod shaped_conversion;
+/// Typed finite axis domains and specialization for computational spaces.
+pub mod space;
 /// Strongly connected components of declaration graphs keyed by definition identity.
 pub mod type_graph;
 mod types;
@@ -168,6 +170,14 @@ pub use schema::{SchemaColumnDef, SchemaDef};
 pub use schema_subset::{
     SchemaSubsetError, extra_input_columns, schema_column_count, schema_subset,
 };
+/// Typed space axis domain specifications, defined in `space.rs`.
+pub use space::{
+    DecodedSpacePoint, DensePosition, EXACT_COUNT_BUDGET, MemberOrdinal, SpaceAxisDomain,
+    SpaceAxisSpec, SpaceAxisValue, SpaceCapacityError, SpaceCardinality,
+    SpaceCardinalityUnknownReason, SpaceCoordinateCodec, SpaceDecodeError, SpaceDenseLayout,
+    SpaceDomainMetrics, SpaceDomainSpec, SpaceMethodSpec, SpacePredicateBinOp,
+    SpacePredicateEvalError, SpacePredicateExpr, SpacePredicateUnOp, SpaceSpecializeError,
+};
 /// Semantic type carriers, arena storage, and type-family catalogs, defined in `types.rs`.
 pub use types::{
     ATOMIC_ELEMENT_MSG, AccessMarker, AppliedArg, BuiltinAttentionPolicy, BuiltinTensorEdgePolicy,
@@ -176,12 +186,12 @@ pub use types::{
     GenericPolicyArg, GenericWitness, HeapDirection, INTERVALLUM_BOUND_MSG, InferVar, IntPolicy,
     MarkerFamily, ParamType, PolicyDomain, PolicyDomainKind, Primitive, PrimitiveTypeSpec,
     ResolvedGenericBinding, ResolvedGenericCall, SemanticGenericParamDefault, SemanticMutability,
-    SemanticParamMode, TensorFamilyKind, TensorFamilyTypeSpec, Type, TypeId, TypeParamConstraint,
-    TypeTable, TypeTableSnapshot, collection_type_specs, find_resolved_generic_call,
-    is_atomic_element_type, is_intervallum_bound_type, lookup_collection_type_spec,
-    lookup_primitive_type_spec, lookup_tensor_family_type_spec, primitive_type_specs,
-    ranged_float_display, ranged_float_range_display, tensor_family_type_specs,
-    validate_complex_component,
+    SemanticParamMode, SpaceRef, TensorFamilyKind, TensorFamilyTypeSpec, Type, TypeId,
+    TypeParamConstraint, TypeTable, TypeTableSnapshot, collection_type_specs,
+    find_resolved_generic_call, is_atomic_element_type, is_intervallum_bound_type,
+    lookup_collection_type_spec, lookup_primitive_type_spec, lookup_tensor_family_type_spec,
+    primitive_type_specs, ranged_float_display, ranged_float_range_display,
+    tensor_family_type_specs, validate_complex_component,
 };
 
 #[cfg(test)]
@@ -227,3 +237,6 @@ mod resolved_generic_call_test;
 
 #[cfg(test)]
 mod assoc_size_projection_test;
+
+#[cfg(test)]
+mod space_decode_test;

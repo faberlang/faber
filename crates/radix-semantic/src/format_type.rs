@@ -503,6 +503,66 @@ pub fn format_faber_type_for_locale<F: Fn(DefId) -> String>(
             .map(|member| rec(*member))
             .collect::<Vec<_>>()
             .join(" ∩ "),
+        Type::Space(def_id) => resolve_def(*def_id),
+        Type::Point(space) => {
+            fn format_space_ref(
+                space: &radix_types::SpaceRef,
+                types: &TypeTable,
+                interner: &Interner,
+                via: &str,
+                resolve_def: &dyn Fn(DefId) -> String,
+                rec: &dyn Fn(TypeId) -> String,
+            ) -> String {
+                match space {
+                    radix_types::SpaceRef::Named(def_id) => resolve_def(*def_id),
+                    radix_types::SpaceRef::Specialize { base, args } => {
+                        let base_str =
+                            format_space_ref(base, types, interner, via, resolve_def, rec);
+                        let args_str: Vec<String> = args
+                            .iter()
+                            .map(|arg| match arg {
+                                AppliedArg::Type(id) => rec(*id),
+                                AppliedArg::Size(id) => format_figura(*id, types, interner),
+                                AppliedArg::Policy(
+                                    radix_types::GenericPolicyArg::Policy(sym)
+                                    | radix_types::GenericPolicyArg::Param(sym),
+                                ) => format!("{via} {}", interner.resolve(*sym)),
+                                AppliedArg::Policy(radix_types::GenericPolicyArg::Infer(_)) => {
+                                    format!("{via} _")
+                                }
+                            })
+                            .collect();
+                        format!("{base_str}<{}>", args_str.join(", "))
+                    }
+                    radix_types::SpaceRef::Refine { base, .. } => {
+                        format_space_ref(base, types, interner, via, resolve_def, rec)
+                    }
+                    radix_types::SpaceRef::Binary { left, op, right } => {
+                        let l = format_space_ref(left, types, interner, via, resolve_def, rec);
+                        let r = format_space_ref(right, types, interner, via, resolve_def, rec);
+                        let op_str = match op {
+                            radix_syntax::SpaceBinOp::Product => "×",
+                            radix_syntax::SpaceBinOp::Intersection => "∩",
+                            radix_syntax::SpaceBinOp::Union => "∪",
+                            radix_syntax::SpaceBinOp::Difference => "∖",
+                        };
+                        format!("{l} {op_str} {r}")
+                    }
+                }
+            }
+            let inner = format_space_ref(
+                space,
+                types,
+                interner,
+                kw_word(TokenKind::Via),
+                &resolve_def,
+                &rec,
+            );
+            let punctum = locale_pack.map_or("punctum", |pack| {
+                pack.contextual_keyword_surface(radix_lexer::KeywordId::Punctum.canonical_key())
+            });
+            format!("{punctum}<{inner}>")
+        }
         Type::Error => "<error>".to_owned(),
     }
 }
