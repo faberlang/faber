@@ -1,0 +1,140 @@
+#![cfg(feature = "emit-rust")]
+//! Exercise the production unified corpus path with multiple external providers.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn write(path: &Path, text: &str) {
+    fs::create_dir_all(path.parent().expect("parent")).expect("create fixture directory");
+    fs::write(path, text).expect("write fixture");
+}
+
+fn metadata_in(root: &Path) -> Option<PathBuf> {
+    for entry in fs::read_dir(root).ok()? {
+        let path = entry.ok()?.path();
+        if path.is_dir() {
+            if let Some(found) = metadata_in(&path) {
+                return Some(found);
+            }
+        } else if path.file_name().is_some_and(|name| name == "metadata.json") {
+            return Some(path);
+        }
+    }
+    None
+}
+
+fn run(
+    entry: &Path,
+    library_home: &Path,
+    cache: &Path,
+) -> (std::process::ExitStatus, serde_json::Value) {
+    let output = Command::new(env!("CARGO_BIN_EXE_faber-thin"))
+        .args([
+            "corpus",
+            "--unified",
+            "--targets",
+            "clif-jit",
+            "--cache-dir",
+        ])
+        .arg(cache)
+        .arg("--library-home")
+        .arg(library_home)
+        .arg(entry)
+        .output()
+        .expect("run bundled corpus");
+    let stdout = String::from_utf8(output.stdout).expect("UTF-8 corpus output");
+    let row = stdout
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .find(|row| row["target"] == "clif-jit")
+        .unwrap_or_else(|| {
+            panic!(
+                "missing corpus target row: {stdout}\n{}",
+                String::from_utf8_lossy(&output.stderr)
+            )
+        });
+    (output.status, row)
+}
+
+#[test]
+fn native_multiple_providers_reuse_and_recheck_behavior() {
+    let temp = tempfile::tempdir().expect("fixture root");
+    let home = temp.path().join("libraries");
+    let app = temp.path().join("app");
+    let mut lock = String::new();
+    for (name, value) in [("first", 2), ("second", 3)] {
+        let library = home.join(name);
+        write(
+            &library.join("faber.toml"),
+            &format!(
+                "[package]\nname = \"{name}\"\nversion = \"1.0.0\"\nedition = \"balbus\"\n[library]\nprovider = \"{name}\"\n[paths]\nsource = \"src\"\n[build]\nkind = \"lib\"\n[locale]\nlocale = \"en\"\n"
+            ),
+        );
+        write(
+            &library.join("src/lib.fab"),
+            &format!(
+                "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn value() → signed {{\n    return {value}\n}}\n"
+            ),
+        );
+        let path = library.display();
+        lock.push_str(&format!("[[package]]\nname = \"{name}\"\nversion = \"1.0.0\"\nsource = \"path:{path}\"\npackage_root = \"{path}\"\nkind = \"source\"\ntarget_language = \"\"\ntarget_triple = \"\"\ntarget_manifest = \"\"\ninterface_root = \"{path}/src\"\nartifact = \"\"\ncrate = \"\"\nrustc = \"\"\n"));
+    }
+    write(
+        &app.join("faber.toml"),
+        "[package]\nname = \"app\"\nversion = \"1.0.0\"\nedition = \"balbus\"\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n[dependencies]\nfirst = \"1.0.0\"\nsecond = \"1.0.0\"\n[build]\nkind = \"bin\"\n[locale]\nlocale = \"en\"\n",
+    );
+    write(&app.join("faber.lock"), &lock);
+    let entry = app.join("src/main.fab");
+    write(
+        &entry,
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\nimport from \"./leaf\" let leaf\nimport from \"first:lib\" let first\nimport from \"second:lib\" let second\nimport from \"faber:console\"\nmain {\n    assert first.value() ≡ 2\n    assert second.value() ≡ 3\n    let signed total ← first.value() + second.value() + leaf.value()\n    console.out ⇇ \"§\\n\"(total)\n}\n\n+++ text stdout\n8\n",
+    );
+    let leaf = app.join("src/leaf.fab");
+    let leaf_v1 = "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn value() → signed {\n    return 3\n}\n";
+    write(&leaf, leaf_v1);
+    let cache = temp.path().join("cache");
+
+    let (status, cold) = run(&entry, &home, &cache);
+    assert!(status.success(), "cold: {cold}");
+    assert_eq!(cold["status"], "pass");
+    assert_eq!(cold["cache_status"], "miss");
+    assert_eq!(cold["frontend_analyses"], 2);
+    assert!(cold["cache_baseline_digest"].as_str().is_some());
+    assert_eq!(cold["verdicts_reused"], false);
+
+    let (status, warm) = run(&entry, &home, &cache);
+    assert!(status.success(), "warm: {warm}");
+    assert_eq!(warm["status"], "pass");
+    assert_eq!(warm["cache_status"], "hit");
+    assert_eq!(warm["frontend_analyses"], 0);
+    assert_eq!(warm["verdicts_reused"], false);
+
+    // The unchanged oracle must fail after the leaf edit, proving the target ran fresh code.
+    write(&leaf, &leaf_v1.replace("return 3", "return 4"));
+    let (status, edited) = run(&entry, &home, &cache);
+    assert!(!status.success(), "edited: {edited}");
+    assert_eq!(edited["status"], "fail");
+    assert_eq!(edited["cache_status"], "partial-hit");
+    assert_eq!(edited["frontend_analyses"], 1);
+    assert_eq!(edited["reanalyzed_modules"], 1);
+    assert_eq!(edited["skipped_modules"], 1);
+    assert_eq!(edited["verdicts_reused"], false);
+
+    write(&leaf, leaf_v1);
+    let metadata = metadata_in(&cache).expect("cache metadata");
+    write(&metadata, "{ invalid metadata");
+    let (status, repaired) = run(&entry, &home, &cache);
+    assert!(status.success(), "repaired: {repaired}");
+    assert_eq!(repaired["status"], "pass");
+    assert_eq!(repaired["cache_status"], "miss");
+    assert_eq!(repaired["cache_miss_reason"], "corrupt_entry");
+    assert_eq!(repaired["frontend_analyses"], 2);
+    assert_eq!(repaired["verdicts_reused"], false);
+    let (status, warm_repaired) = run(&entry, &home, &cache);
+    assert!(status.success(), "warm repaired: {warm_repaired}");
+    assert_eq!(warm_repaired["status"], "pass");
+    assert_eq!(warm_repaired["cache_status"], "hit");
+    assert_eq!(warm_repaired["frontend_analyses"], 0);
+    assert_eq!(warm_repaired["verdicts_reused"], false);
+}
