@@ -1021,6 +1021,79 @@ fn map_arg(bits: i64) -> Arg {
     )
 }
 
+/// Losslessly convert a boxed CLIF opener for an external `@owner/pkg:*` route.
+///
+/// Unlike generic native-leaf openers, integer lists such as `[4, 8]` stay
+/// `Arg::List` (never coerced to `Arg::Bytes`), `TAG_PACKED_BYTES` stays
+/// `Arg::Bytes`, and non-text map keys or unsupported value tags return `Err`
+/// instead of being silently dropped.
+fn external_opener_arguments(present: &super::Present) -> Result<Vec<Arg>, &'static str> {
+    if present.tag == super::TAG_LIST {
+        return list_elements(present.bits)
+            .iter()
+            .map(|&(tag, bits)| external_element_arg(tag, bits))
+            .collect();
+    }
+    if present.tag == super::TAG_OPT && present.bits == 0 {
+        return Ok(Vec::new());
+    }
+    Ok(vec![external_element_arg(present.tag, present.bits)?])
+}
+
+fn external_element_arg(tag: i32, bits: i64) -> Result<Arg, &'static str> {
+    match tag {
+        super::TAG_INT => Ok(Arg::Int(bits)),
+        super::TAG_FLOAT | super::TAG_FLOAT32 => {
+            Ok(Arg::Float(f64::from_bits(bits.cast_unsigned())))
+        }
+        super::TAG_BOOL => Ok(Arg::Bool(bits != 0)),
+        super::TAG_TEXT | super::TAG_CHAR => Ok(Arg::Str(unsafe {
+            super::text_str(super::text_bytes(bits as *const u8)).into_owned()
+        })),
+        super::TAG_OPT => {
+            // SAFETY: a TAG_OPT element is null (nihil) or a live Present box.
+            let Some(present) = (unsafe { (bits as *const super::Present).as_ref() }) else {
+                return Ok(Arg::Nil);
+            };
+            external_element_arg(present.tag, present.bits)
+        }
+        super::TAG_PACKED_BYTES => Ok(Arg::Bytes(
+            unsafe {
+                super::packed_byte_list::packed_bytes(
+                    bits as *const super::packed_byte_list::PackedByteList,
+                )
+            }
+            .to_vec(),
+        )),
+        super::TAG_LIST => list_elements(bits)
+            .iter()
+            .map(|&(el_tag, el_bits)| external_element_arg(el_tag, el_bits))
+            .collect::<Result<Vec<Arg>, _>>()
+            .map(Arg::List),
+        super::TAG_MAP | super::TAG_LEDGER => external_map_arg(bits),
+        _ => Err("unsupported external route argument tag"),
+    }
+}
+
+fn external_map_arg(bits: i64) -> Result<Arg, &'static str> {
+    // SAFETY: a TAG_MAP / TAG_LEDGER payload is null or a live runtime map.
+    let entries = unsafe { (bits as *const super::Map).as_ref() }
+        .map_or(&[][..], |map| map.entries.as_slice());
+    let mut fields = Vec::with_capacity(entries.len());
+    for &(key_tag, key, value_tag, value) in entries {
+        let Some((key_tag, key)) = unbox_open_element(key_tag, key) else {
+            return Err("external route map key cannot be null");
+        };
+        if key_tag != super::TAG_TEXT && key_tag != super::TAG_CHAR {
+            return Err("external route map keys must be text");
+        }
+        // SAFETY: `key_tag` is TAG_TEXT or TAG_CHAR, so `key` is a live runtime text handle.
+        let name = unsafe { super::text_str(super::text_bytes(key as *const u8)).into_owned() };
+        fields.push((name, external_element_arg(value_tag, value)?));
+    }
+    Ok(Arg::Map(fields))
+}
+
 /// The tagged elements of a runtime list payload.
 ///
 /// # Safety
@@ -1543,9 +1616,20 @@ pub unsafe extern "C" fn __faber_clif_v1_sermo_set_opener_valor(
     let Some(open) = slot(&mut table, handle) else {
         return;
     };
-    let is_db = leaf::db::is_route(&leaf::normalize_route(open.conversation.route()));
+    let route = open.conversation.route().to_owned();
+    let is_db = leaf::db::is_route(&leaf::normalize_route(&route));
+    let is_external = !leaf::is_route(&route) && route.starts_with('@');
     let (arguments, echo_list) = match unsafe { boxed.as_ref() } {
         Some(present) if is_db => (db_opener_arguments(present), false),
+        Some(present) if is_external => match external_opener_arguments(present) {
+            Ok(args) => (args, false),
+            Err(_) => {
+                reopen_arguments(open, Vec::new(), false);
+                open.conversation.served =
+                    Some(Err(Fault::closed(LeafErrorKind::InvalidArgument, &route)));
+                return;
+            }
+        },
         Some(present) => (
             opener_arguments(present),
             matches!(

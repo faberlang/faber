@@ -41,24 +41,37 @@ impl HostDispatch for LeafDispatch {
                 let _ = responses.cancel();
                 return;
             }
-            let args = opener_args(&request.opener);
             let reply = if normalized_route == "tempus:dormiet" {
+                let args = opener_args(&request.opener);
                 leaf::clock::sleep_interruptible(&args, &|| cancellation.is_cancelled())
-            } else {
-                match leaf::serve(&normalized_route, &args)
-                    .or_else(|| leaf::serve_external_fallback(&request.route, &args))
-                {
+            } else if leaf::is_route(&normalized_route) {
+                let args = opener_args(&request.opener);
+                match leaf::serve(&normalized_route, &args) {
                     Some(result) => result,
                     None => {
-                        if request.route.starts_with('@') {
-                            let _ = responses.error_with_facts("Unavailable", &request.route);
-                        } else {
-                            let _ = responses
-                                .error(format!("unsupported leaf route `{}`", request.route));
-                        }
+                        let _ =
+                            responses.error(format!("unsupported leaf route `{}`", request.route));
                         return;
                     }
                 }
+            } else if request.route.starts_with('@') {
+                let args = match external_opener_args(&request.opener) {
+                    Ok(args) => args,
+                    Err(_) => {
+                        let _ = responses.error_with_facts("InvalidArgument", &request.route);
+                        return;
+                    }
+                };
+                match leaf::serve_external_fallback(&request.route, &args) {
+                    Some(result) => result,
+                    None => {
+                        let _ = responses.error_with_facts("Unavailable", &request.route);
+                        return;
+                    }
+                }
+            } else {
+                let _ = responses.error(format!("unsupported leaf route `{}`", request.route));
+                return;
             };
             match reply {
                 Ok(reply) => {
@@ -513,6 +526,41 @@ fn db_tagged_blob(fields: &crate::Tabula) -> Result<Arg, String> {
         _ => return Err("database Blob value must be bytes or an integer list".to_owned()),
     };
     Ok(Arg::Bytes(bytes))
+}
+
+/// Losslessly convert a dynamic `Valor` opener for an external `@owner/pkg:*` route.
+///
+/// Unlike generic native-leaf openers, integer lists such as `[4, 8]` stay
+/// `Arg::List` (never coerced to `Arg::Bytes`) and unsupported variants fail
+/// instead of being silently dropped.
+fn external_opener_args(opener: &Valor) -> Result<Vec<Arg>, &'static str> {
+    match opener {
+        Valor::Lista(items) => items.iter().map(external_valor_to_arg).collect(),
+        Valor::Nihil => Ok(Vec::new()),
+        other => Ok(vec![external_valor_to_arg(other)?]),
+    }
+}
+
+fn external_valor_to_arg(value: &Valor) -> Result<Arg, &'static str> {
+    match value {
+        Valor::Nihil => Ok(Arg::Nil),
+        Valor::Textus(text) => Ok(Arg::Str(text.clone())),
+        Valor::Numerus(n) => Ok(Arg::Int(*n)),
+        Valor::Fractus(value) => Ok(Arg::Float(*value)),
+        Valor::Bivalens(value) => Ok(Arg::Bool(*value)),
+        Valor::Octeti(bytes) => Ok(Arg::Bytes(bytes.clone())),
+        Valor::Lista(items) => items
+            .iter()
+            .map(external_valor_to_arg)
+            .collect::<Result<Vec<Arg>, _>>()
+            .map(Arg::List),
+        Valor::Tabula(map) => map
+            .ordered_iter()
+            .map(|(key, value)| external_valor_to_arg(value).map(|arg| (key.clone(), arg)))
+            .collect::<Result<Vec<(String, Arg)>, _>>()
+            .map(Arg::Map),
+        _ => Err("unsupported external route argument value"),
+    }
 }
 
 fn opener_args(opener: &Valor) -> Vec<Arg> {

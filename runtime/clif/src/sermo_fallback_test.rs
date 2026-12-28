@@ -7,7 +7,8 @@
 use super::{
     __faber_clif_v1_sermo_failed, __faber_clif_v1_sermo_fault_kind,
     __faber_clif_v1_sermo_fault_path, __faber_clif_v1_sermo_materialize_i64,
-    __faber_clif_v1_sermo_open, __faber_clif_v1_sermo_set_opener_i64, Conversation,
+    __faber_clif_v1_sermo_open, __faber_clif_v1_sermo_set_opener_i64,
+    __faber_clif_v1_sermo_set_opener_valor, Conversation,
 };
 use faber_leaf::{Arg, LeafErrorKind, Reply};
 use std::path::PathBuf;
@@ -193,6 +194,90 @@ fn clif_conversation_forwards_scoped_route_over_channel_default_peer() {
     }
     assert!(served);
     assert_eq!(worker.join().unwrap(), 42);
+
+    // Boxed `valor` C-ABI opener preserves nested byte-sized integer lists `[4, 8]` as Lists
+    // (never coerced to Bytes) and rejects unsupported value tags with `InvalidArgument`.
+    let arena = crate::test_arena_ptr();
+    let list_route = "@org/svc:list";
+    let list_handle = unsafe {
+        __faber_clif_v1_sermo_open(
+            arena,
+            list_route.as_ptr(),
+            i64::try_from(list_route.len()).unwrap(),
+        )
+    };
+    let inner_list = crate::list_new_from(arena, &[(crate::TAG_INT, 4), (crate::TAG_INT, 8)]);
+    let key_items = crate::text_new(arena, b"items") as i64;
+    let map_val = crate::__faber_clif_v1_map_new(arena, 0);
+    unsafe {
+        crate::__faber_clif_v1_map_set(
+            arena,
+            map_val,
+            crate::TAG_TEXT,
+            key_items,
+            crate::TAG_LIST,
+            inner_list as i64,
+        );
+    }
+    let map_present = crate::Present {
+        tag: crate::TAG_MAP,
+        bits: map_val as i64,
+    };
+    unsafe { __faber_clif_v1_sermo_set_opener_valor(arena, list_handle, &raw const map_present) };
+    let list_server = std::thread::spawn(|| {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            let Reply::List(evs) =
+                faber_leaf::serve("faber:channel/next_events", &[Arg::Int(25), Arg::Int(16)])
+                    .unwrap()
+                    .unwrap()
+            else {
+                panic!("expected events");
+            };
+            for ev in evs {
+                if field_str(&ev, "kind") == Some("inbound_open")
+                    && field_str(&ev, "route") == Some("@org/svc:list")
+                {
+                    let in_id = field_i64(&ev, "in_id").unwrap();
+                    let data = field(&ev, "data").unwrap();
+                    assert_eq!(
+                        field(data, "items"),
+                        Some(&Reply::List(vec![Reply::Int(4), Reply::Int(8)]))
+                    );
+                    faber_leaf::serve("faber:channel/reply", &[Arg::Int(in_id), Arg::Int(12)])
+                        .unwrap()
+                        .unwrap();
+                    return;
+                }
+            }
+        }
+        panic!("server did not receive @org/svc:list");
+    });
+    assert_eq!(
+        __faber_clif_v1_sermo_materialize_i64(arena, list_handle, -1),
+        12
+    );
+    list_server.join().unwrap();
+
+    let bad_handle = unsafe {
+        __faber_clif_v1_sermo_open(
+            arena,
+            list_route.as_ptr(),
+            i64::try_from(list_route.len()).unwrap(),
+        )
+    };
+    let bad_present = crate::Present { tag: 9999, bits: 0 };
+    unsafe { __faber_clif_v1_sermo_set_opener_valor(arena, bad_handle, &raw const bad_present) };
+    let _ = __faber_clif_v1_sermo_materialize_i64(arena, bad_handle, -1);
+    assert_eq!(__faber_clif_v1_sermo_failed(arena, bad_handle), 1);
+    assert_eq!(
+        unsafe { raw_fault_string(__faber_clif_v1_sermo_fault_kind, bad_handle) },
+        "InvalidArgument"
+    );
+    assert_eq!(
+        unsafe { raw_fault_string(__faber_clif_v1_sermo_fault_path, bad_handle) },
+        "@org/svc:list"
+    );
 
     // Disconnecting the default peer produces structured Unavailable with route path via C ABI.
     faber_leaf::serve("faber:channel/disconnect", &[Arg::Str("gw".into())])

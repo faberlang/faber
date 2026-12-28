@@ -149,11 +149,18 @@ fn rust_runtime_sermo_open_forwards_scoped_route_over_channel_peer() {
     let unknown_err = frame::try_sermo_materialize_valor(&mut unknown).unwrap_err();
     assert_eq!(unknown_err.issue, "frame_materialization_terminal_error");
 
-    // Default `frame::sermo_open` transparently routes `@org/svc:triple` over `gw`.
+    // Default `frame::sermo_open` transparently routes `@org/svc:triple` over `gw`,
+    // keeping nested byte-sized integer lists `[4, 8]` as wire Lists (never coerced to Bytes)
+    // while keeping explicit `Valor::Octeti` as wire Bytes.
     let rpc = std::thread::spawn(|| {
         let mut sermo = frame::sermo_open("@org/svc:triple");
         let mut map = BTreeMap::new();
         map.insert("n".to_owned(), Valor::Numerus(14));
+        map.insert(
+            "items".to_owned(),
+            Valor::Lista(vec![Valor::Numerus(4), Valor::Numerus(8)]),
+        );
+        map.insert("raw".to_owned(), Valor::Octeti(vec![1, 2]));
         frame::sermo_set_opener(&mut sermo, Valor::Tabula(map.into()));
         frame::try_sermo_materialize_valor(&mut sermo).unwrap()
     });
@@ -172,7 +179,13 @@ fn rust_runtime_sermo_open_forwards_scoped_route_over_channel_peer() {
                 && field_str(&ev, "route") == Some("@org/svc:triple")
             {
                 let in_id = field_i64(&ev, "in_id").unwrap();
-                let n = field_i64(field(&ev, "data").unwrap(), "n").unwrap();
+                let data = field(&ev, "data").unwrap();
+                let n = field_i64(data, "n").unwrap();
+                assert_eq!(
+                    field(data, "items"),
+                    Some(&Reply::List(vec![Reply::Int(4), Reply::Int(8)]))
+                );
+                assert_eq!(field(data, "raw"), Some(&Reply::Bytes(vec![1, 2])));
                 faber_leaf::serve("faber:channel/reply", &[Arg::Int(in_id), Arg::Int(n * 3)])
                     .unwrap()
                     .unwrap();
@@ -182,6 +195,18 @@ fn rust_runtime_sermo_open_forwards_scoped_route_over_channel_peer() {
     }
     assert!(served);
     assert_eq!(rpc.join().unwrap(), Valor::Numerus(42));
+
+    // Unsupported nested value fails with structured InvalidArgument rather than dropping.
+    let mut bad_sermo = frame::sermo_open("@org/svc:triple");
+    let mut bad_map = BTreeMap::new();
+    bad_map.insert(
+        "when".to_owned(),
+        Valor::Instans("2026-01-01T00:00:00Z".to_owned()),
+    );
+    frame::sermo_set_opener(&mut bad_sermo, Valor::Tabula(bad_map.into()));
+    let bad_err = frame::try_sermo_materialize_valor(&mut bad_sermo).unwrap_err();
+    assert_eq!(bad_err.fault_kind(), Some("InvalidArgument"));
+    assert_eq!(bad_err.fault_path(), Some("@org/svc:triple"));
 
     // Disconnecting default peer surfaces structured Unavailable + route path.
     faber_leaf::serve("faber:channel/disconnect", &[Arg::Str("gw".into())])
