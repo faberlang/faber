@@ -526,6 +526,36 @@ pub(super) fn local_namespace_call_targets(
     })
 }
 
+#[cfg(test)]
+pub(crate) fn link_and_rewrite_for_synthetic_compare(
+    package: &mut AnalyzedProgram,
+    library_cache: &mut LibraryInterfaceCache,
+) -> Result<HashMap<String, DefId>, Vec<Diagnostic>> {
+    let resolver = package.library_resolver.clone();
+    let links = local_namespace_call_targets(
+        package,
+        PackageMirConsumer::Interpreted,
+        &resolver,
+        library_cache,
+        None,
+    )?;
+    let by_member: HashMap<String, DefId> = links
+        .calls
+        .iter()
+        .map(|((_, _, member), synth)| (member.clone(), *synth))
+        .collect();
+    for node in package.nodes.values_mut() {
+        rewrite_unit_namespace_calls(
+            node,
+            &links.calls,
+            &links.data_member_targets,
+            &links.namespaces,
+            &links.method_targets,
+        )?;
+    }
+    Ok(by_member)
+}
+
 /// Find the carried library closure from compiler-owned console edges. Keep authored
 /// package roots as roots even if a carried dependency also refers to one.
 fn carried_console_libraries(

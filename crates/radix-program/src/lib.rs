@@ -53,6 +53,8 @@ pub mod analyze;
 pub mod artifact_plan;
 /// Opt-in browser compute asset generation.
 pub mod browser_compute;
+/// Read-only, non-mutating package dependency closure queries over direct dependency facts.
+pub mod dependency_closure;
 /// Resolve source package entrypoints and derive output build layouts from explicit paths.
 pub mod discovery;
 /// Package compilation dispatch, output carriers, and product-supplied emission seams.
