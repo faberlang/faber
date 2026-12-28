@@ -87,6 +87,7 @@ mod test_section;
 mod unified;
 mod unified_cache;
 mod unified_targets;
+pub(crate) mod unified_worker;
 
 use crate::cli::{CorpusArgs, CorpusCommand, CorpusRunArgs};
 use faber_cli::embedded_corpus;
@@ -424,7 +425,7 @@ struct RawExpected {
 }
 
 /// SHA-256 expectation for one output file produced by a case's run.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct FileOracle {
     /// Output path relative to the fresh per-run directory.
@@ -3146,7 +3147,7 @@ fn judge_reject_diagnostics(
 }
 
 /// Why a `refused` row was refused, for the corpus summary.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub(super) enum RefusalClass {
     /// The case's own reject oracle expected this diagnostic.
     Designed,

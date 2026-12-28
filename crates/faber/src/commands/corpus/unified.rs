@@ -79,12 +79,16 @@ impl UnifiedConfig {
     }
 }
 
+type ReportLabel = &'static str;
+
 /// Independent outcome recorded for one `(fixture, target)` pair.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub(super) struct TargetReport {
     pub(super) target: String,
-    pub(super) status: &'static str,
-    pub(super) phase: &'static str,
+    #[serde(deserialize_with = "super::unified_worker::deserialize_label")]
+    pub(super) status: ReportLabel,
+    #[serde(deserialize_with = "super::unified_worker::deserialize_label")]
+    pub(super) phase: ReportLabel,
     pub(super) refusal_class: Option<RefusalClass>,
     pub(super) reason: Option<String>,
     pub(super) diagnostics: Option<String>,
@@ -134,7 +138,7 @@ impl TargetReport {
         }
     }
 
-    fn failed(target: &str, phase: &'static str, reason: String) -> Self {
+    pub(super) fn failed(target: &str, phase: &'static str, reason: String) -> Self {
         Self {
             target: target.to_owned(),
             status: "fail",
@@ -206,7 +210,7 @@ impl TargetReport {
 }
 
 /// Ordered per-case report carrying analysis telemetry and every target's independent verdict.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub(super) struct CaseReport {
     pub(super) index: usize,
     pub(super) case_id: String,
@@ -480,7 +484,7 @@ pub(super) fn run_manifest<H: BackendHooks>(
     UnifiedRunReport { cases, summary }
 }
 
-fn run_single_case<H: BackendHooks>(
+pub(super) fn run_single_case<H: BackendHooks>(
     entry: &ManifestCase,
     targets: &[String],
     config: &UnifiedConfig,
