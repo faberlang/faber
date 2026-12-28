@@ -233,6 +233,7 @@ fn own_coordinate_read_fuses_on_every_target_including_the_cpu() {
     let target = Target::cranelift();
     let mut program = super::build(
         &GridReduceSpec {
+            virtual_domain: None,
             ordered: false,
             name: "aligned_cpu".into(),
             op: FoldOp::Sum,
@@ -287,6 +288,7 @@ fn distinct_lockstep_source_fuses_behind_an_extent_guard() {
     let target = Target::cranelift();
     let mut program = super::build(
         &GridReduceSpec {
+            virtual_domain: None,
             ordered: false,
             name: "lockstep".into(),
             op: FoldOp::Sum,
@@ -371,6 +373,7 @@ fn unrelated_constant_upper_bound_keeps_the_stage() {
         let target = Target::nvptx_sm80();
         let program = super::build(
             &GridReduceSpec {
+                virtual_domain: None,
                 ordered: false,
                 name: "aligned_guard".into(),
                 op: FoldOp::Sum,
@@ -457,6 +460,7 @@ fn captured_tensor_guard_below_its_count_keeps_the_stage() {
     for (limit, staged) in [(6, false), (1, true)] {
         let program = super::build(
             &GridReduceSpec {
+                virtual_domain: None,
                 ordered: false,
                 name: "aligned_capture_guard".into(),
                 op: FoldOp::Sum,

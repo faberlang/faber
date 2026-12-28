@@ -352,6 +352,7 @@ mod inline_kernel_tests {
                     destination: Some(MirPlace::temp(MirTempId(1))),
                     call: MirRuntimeCall {
                         intrinsic: MirIntrinsic::ThreadReduce(MirFilumReduceOp {
+                            virtual_domain: None,
                             ordered: false,
                             op,
                             form: MirFilumForm::Grid,

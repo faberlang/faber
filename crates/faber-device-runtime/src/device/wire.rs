@@ -66,7 +66,7 @@ use super::ValueGeneration;
 /// count in internal training facts rather than portable wire identity. Version 18 → 19
 /// accompanies the thread-region mode metadata carrier. Version 19 → 20 narrows
 /// KIR parameter bindings in class records.
-pub const DEVICE_RUN_PLAN_VERSION: u32 = 25;
+pub const DEVICE_RUN_PLAN_VERSION: u32 = 26;
 
 // A one-sided version change is a representation mismatch, not backward compatibility.
 // Keeping the assertion outside cfg(test) makes that mismatch a compile-time failure.
@@ -837,21 +837,40 @@ pub fn wire_plan(
         }),
         CollectionKernelPlan::GridReduce {
             source_resource,
+            virtual_extents,
+            result_presence,
             rank,
             group_shape,
             workgroup,
             partials_cap,
             partial_layout,
-        } => WireCollectionKernelPlan::GridReduce(WireGridReducePlan {
-            source_resource: *source_resource as u64,
-            rank: *rank,
-            group_shape: group_shape.clone(),
-            workgroup: *workgroup,
-            partials_cap: *partials_cap,
-            partial_value_bytes: partial_layout.value_bytes,
-            partial_coordinates: partial_layout.coordinates,
-            partial_seen: partial_layout.seen,
-        }),
+        } => {
+            if source_resource.is_some() == virtual_extents.is_some()
+                || (result_presence.is_some() && virtual_extents.is_none())
+                || result_presence.as_ref().is_some_and(String::is_empty)
+                || virtual_extents.as_ref().is_some_and(|extents| {
+                    extents.len() != usize::from(*rank)
+                        || extents
+                            .iter()
+                            .try_fold(1_u64, |n, extent| n.checked_mul(*extent))
+                            .is_none()
+                })
+            {
+                return Err(super::device_diag("wire", "invalid grid reduction domain"));
+            }
+            WireCollectionKernelPlan::GridReduce(WireGridReducePlan {
+                source_resource: source_resource.map(|slot| slot as u64),
+                virtual_extents: virtual_extents.clone(),
+                result_presence: result_presence.clone(),
+                rank: *rank,
+                group_shape: group_shape.clone(),
+                workgroup: *workgroup,
+                partials_cap: *partials_cap,
+                partial_value_bytes: partial_layout.value_bytes,
+                partial_coordinates: partial_layout.coordinates,
+                partial_seen: partial_layout.seen,
+            })
+        }
     })
 }
 

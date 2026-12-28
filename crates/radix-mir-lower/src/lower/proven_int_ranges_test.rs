@@ -440,6 +440,7 @@ fn finalize_poisons_mismatched_host_lane_and_thread_reduce_term_body() {
     // ThreadReduce poisons l2 (capture arg) and scans term_body writing l3 a second time.
     statements.push(runtime_call_stmt(
         MirIntrinsic::ThreadReduce(MirFilumReduceOp {
+            virtual_domain: None,
             ordered: false,
             op: MirReduceOp::Sum,
             form: MirFilumForm::Declared,

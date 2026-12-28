@@ -258,6 +258,440 @@ fn lower_source_to_mir(source: &str) -> crate::lower::LoweredMirUnit<'static> {
     lower_analyzed_unit(view, crate::lower::MirLoweringOptions::default()).expect("MIR lowering")
 }
 
+#[test]
+fn virtual_space_reduction_builds_source_free_grid() {
+    let unit = lower_source_to_mir(
+        r#"
+space Values { axis u32 x ∈ [1, 2, 3] without x ≡ 2 }
+@ kernel
+@ public
+fn total() → u32 {
+    return reduce via sum from Values at [i] thread lane let p { return p.x }
+}
+"#,
+    );
+    assert!(matches!(
+        radix_mir::sexp::serde_codec::decode_arena_validated(
+            "(mir (schema 4))",
+            radix_mir::MirValidationContext::new(unit.validated.validation().types.as_table()),
+        ),
+        Err(radix_mir::sexp::serde_codec::ValidatedDocumentError::Document(
+            radix_mir::sexp::serde_codec::DocumentError::Envelope(radix_mir::sexp::EnvelopeError::UnsupportedSchema(4))
+        ))
+    ));
+    let (device, _, emissions) = radix_kir_lower::device_program::build_device_program_with_emissions(
+        &unit.validated,
+        &unit.interner,
+        &radix_mir::device::MirCompanionMap::default(),
+        None,
+        radix_kir_lower::device_program::DeviceProgramLifetime::SingleRun,
+        &unit.device_function_metadata,
+        &radix_kir_lower::device_program::DeviceProgramBuildOptions::default(),
+        None,
+    )
+    .expect("virtual device program");
+    assert_eq!(emissions.len(), 1);
+    assert!(matches!(&device.kernels[0].plan,
+        radix_kir_lower::CollectionKernelPlan::GridReduce { source_resource: None, virtual_extents: Some(extents), .. }
+        if extents == &[3]));
+    let target = radix_kir::Target::metal();
+    let programs = radix_kir_lower::profile::lower_kernel(
+        &unit.validated,
+        &unit.device_function_metadata,
+        &device.kernels[0],
+        &emissions[0],
+        &target,
+        radix_kir::Determinism::Bounded,
+    )
+    .expect("source-free KIR");
+    assert_eq!(programs.len(), 1);
+    use radix_kir::printer::Printer as _;
+    let printed = faber_emit_metal::kir::MetalPrinter
+        .print(&programs[0], &target)
+        .expect("Metal emission");
+    let metal = printed.artifact.text().expect("Metal text");
+    println!("{metal}");
+    assert!(!metal.contains("virtual_points"), "{metal}");
+}
+
+#[test]
+fn virtual_space_size_method_lowers_both_sum_spellings() {
+    let unit = lower_source_to_mir(
+        r#"
+space Patch<size Side> {
+    axis size edge ∈ [2, 4, 8]
+    axis size channels ∈ [1, 3, 4]
+    with Side % edge ≡ 0
+    without edge ≡ 4 and channels ≡ 3
+    fn samples() → size ∴ edge * edge * channels
+}
+space Patches = Patch<size 16>
+@ kernel
+@ public
+fn glyph() → u64 {
+    return ∑ from Patches at [i, j] thread lane let p ∴ p.samples()
+}
+@ kernel
+@ public
+fn word() → u64 {
+    return reduce via sum from Patches at [i, j] thread lane let p ∴ p.samples()
+}
+"#,
+    );
+    let (device, _, emissions) = radix_kir_lower::device_program::build_device_program_with_emissions(
+        &unit.validated,
+        &unit.interner,
+        &radix_mir::device::MirCompanionMap::default(),
+        None,
+        radix_kir_lower::device_program::DeviceProgramLifetime::SingleRun,
+        &unit.device_function_metadata,
+        &radix_kir_lower::device_program::DeviceProgramBuildOptions::default(),
+        None,
+    )
+    .expect("size device program");
+    assert_eq!(device.kernels.len(), 2);
+    for kernel in &device.kernels {
+        let emission = emissions
+            .iter()
+            .find(|emission| emission.function.id == kernel.function)
+            .expect("emission");
+        for target in [radix_kir::Target::cranelift(), radix_kir::Target::metal()] {
+            let programs = radix_kir_lower::profile::lower_kernel(
+                &unit.validated,
+                &unit.device_function_metadata,
+                kernel,
+                emission,
+                &target,
+                radix_kir::Determinism::Bounded,
+            )
+            .expect("size KIR");
+            assert_eq!(programs.len(), 1);
+            if target.kind == radix_kir::TargetKind::Cranelift {
+                assert_eq!(run_virtual_u64(&programs[0], None), 624, "{}", kernel.entry);
+            } else {
+                use radix_kir::printer::Printer as _;
+                let program = &programs[0];
+                assert_eq!(program.stages.len(), 3);
+                assert_eq!(program.scratch.len(), 3);
+                let extents = radix_kir::NamedExtents::new();
+                for (name, ty, bytes) in [
+                    ("virtual_terms", radix_kir::ScalarType::U64, 72),
+                    ("virtual_membership", radix_kir::ScalarType::U32, 36),
+                    ("virtual_partials", radix_kir::ScalarType::U64, 8),
+                ] {
+                    let scratch = program
+                        .scratch
+                        .iter()
+                        .find(|scratch| scratch.name == name)
+                        .expect("staged scratch");
+                    assert_eq!(scratch.elem, radix_kir::Type::Scalar(ty));
+                    assert_eq!(scratch.len.eval(&extents).unwrap() * u64::from(ty.size_bytes()), bytes);
+                }
+                assert!(
+                    !program
+                        .scratch
+                        .iter()
+                        .any(|scratch| scratch.name.contains("point"))
+                );
+                let printed = faber_emit_metal::kir::MetalPrinter
+                    .print(&programs[0], &target)
+                    .expect("size Metal");
+                println!(
+                    "{} scratch: {:?}\n{}",
+                    kernel.entry,
+                    programs[0].scratch,
+                    printed.artifact.text().unwrap()
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn virtual_space_range_sum_fuses_and_executes_across_workgroups() {
+    let unit = lower_source_to_mir(
+        r#"
+space Values { axis u32 x ∈ 0 ‥ 1025 }
+@ kernel
+@ public
+fn total() → u64 {
+    return reduce via sum from Values at [i] thread lane let p ∴ p.x
+}
+"#,
+    );
+    let (device, _, emissions) = radix_kir_lower::device_program::build_device_program_with_emissions(
+        &unit.validated,
+        &unit.interner,
+        &radix_mir::device::MirCompanionMap::default(),
+        None,
+        radix_kir_lower::device_program::DeviceProgramLifetime::SingleRun,
+        &unit.device_function_metadata,
+        &radix_kir_lower::device_program::DeviceProgramBuildOptions::default(),
+        None,
+    )
+    .expect("range device program");
+    for target in [radix_kir::Target::cranelift(), radix_kir::Target::metal()] {
+        let programs = radix_kir_lower::profile::lower_kernel(
+            &unit.validated,
+            &unit.device_function_metadata,
+            &device.kernels[0],
+            &emissions[0],
+            &target,
+            radix_kir::Determinism::Bounded,
+        )
+        .expect("range KIR");
+        let program = &programs[0];
+        assert!(
+            !program
+                .scratch
+                .iter()
+                .any(|scratch| scratch.name == "virtual_terms"),
+            "{}",
+            radix_kir::dump::dump(program)
+        );
+        if target.kind == radix_kir::TargetKind::Cranelift {
+            assert_eq!(run_virtual_u64(program, None), 524_800);
+        } else {
+            use radix_kir::printer::Printer as _;
+            let printed = faber_emit_metal::kir::MetalPrinter
+                .print(program, &target)
+                .expect("range Metal");
+            let metal = printed.artifact.text().expect("Metal text");
+            println!("{metal}");
+            assert!(!metal.contains("virtual_terms"), "{metal}");
+        }
+    }
+}
+
+#[test]
+fn virtual_space_filter_guards_faulting_terms() {
+    let unit = lower_source_to_mir(
+        r#"
+space Values { axis u32 x ∈ [1, 2, 3] without x ≡ 2 }
+@ kernel
+@ public
+fn filtered(tensor<u32, [1]> table) → u64 {
+    return reduce via sum from Values at [i] thread lane let p if p.x ≻ 1 ∴ table[[3 - p.x]]
+}
+"#,
+    );
+    let (device, _, emissions) = radix_kir_lower::device_program::build_device_program_with_emissions(
+        &unit.validated,
+        &unit.interner,
+        &radix_mir::device::MirCompanionMap::default(),
+        None,
+        radix_kir_lower::device_program::DeviceProgramLifetime::SingleRun,
+        &unit.device_function_metadata,
+        &radix_kir_lower::device_program::DeviceProgramBuildOptions::default(),
+        None,
+    )
+    .expect("filtered device program");
+    let programs = radix_kir_lower::profile::lower_kernel(
+        &unit.validated,
+        &unit.device_function_metadata,
+        &device.kernels[0],
+        &emissions[0],
+        &radix_kir::Target::cranelift(),
+        radix_kir::Determinism::Bounded,
+    )
+    .expect("filtered KIR");
+    assert_eq!(run_virtual_u64(&programs[0], Some(5)), 5);
+}
+
+#[test]
+fn virtual_space_all_excluded_extremum_preserves_absence() {
+    let unit = lower_source_to_mir(
+        r#"
+space NoMembers { axis u32 x ∈ [1, 2] without x ≻ 0 }
+@ kernel
+@ public
+fn maximum() → u32 ∪ none {
+    return reduce via max from NoMembers at [i] thread lane let p ∴ p.x
+}
+"#,
+    );
+    let (device, _, emissions) = radix_kir_lower::device_program::build_device_program_with_emissions(
+        &unit.validated,
+        &unit.interner,
+        &radix_mir::device::MirCompanionMap::default(),
+        None,
+        radix_kir_lower::device_program::DeviceProgramLifetime::SingleRun,
+        &unit.device_function_metadata,
+        &radix_kir_lower::device_program::DeviceProgramBuildOptions::default(),
+        None,
+    )
+    .expect("extremum device program");
+    let programs = radix_kir_lower::profile::lower_kernel(
+        &unit.validated,
+        &unit.device_function_metadata,
+        &device.kernels[0],
+        &emissions[0],
+        &radix_kir::Target::cranelift(),
+        radix_kir::Determinism::Bounded,
+    )
+    .expect("extremum KIR");
+    let (payload, presence) = run_virtual_cell(&programs[0], None, 4, 0xdead_beef);
+    assert_eq!(presence, 0);
+    assert_eq!(payload, 0xdead_beef);
+}
+
+#[test]
+fn virtual_space_extrema_coalesce_only_when_unseen() {
+    let unit = lower_source_to_mir(
+        r#"
+space Values { axis u32 x ∈ [1, 2, 3] without x ≡ 2 }
+@ kernel
+@ public
+fn empty() → u32 {
+    return reduce via max from Values at [i] thread lane let p if p.x ≻ 3 { return p.x } coalesce 7
+}
+@ kernel
+@ public
+fn present() → u32 {
+    return reduce via max from Values at [i] thread lane let p if p.x ≻ 0 { return p.x } coalesce 7
+}
+"#,
+    );
+    let (device, _, emissions) = radix_kir_lower::device_program::build_device_program_with_emissions(
+        &unit.validated,
+        &unit.interner,
+        &radix_mir::device::MirCompanionMap::default(),
+        None,
+        radix_kir_lower::device_program::DeviceProgramLifetime::SingleRun,
+        &unit.device_function_metadata,
+        &radix_kir_lower::device_program::DeviceProgramBuildOptions::default(),
+        None,
+    )
+    .expect("coalesce device program");
+    assert_eq!(device.kernels.len(), 2);
+    for kernel in &device.kernels {
+        let emission = emissions
+            .iter()
+            .find(|emission| emission.function.id == kernel.function)
+            .expect("emission");
+        let programs = radix_kir_lower::profile::lower_kernel(
+            &unit.validated,
+            &unit.device_function_metadata,
+            kernel,
+            emission,
+            &radix_kir::Target::cranelift(),
+            radix_kir::Determinism::Bounded,
+        )
+        .expect("coalesce KIR");
+        let (payload, _) = run_virtual_cell(&programs[0], None, 4, 0xdead_beef);
+        let function = unit
+            .validated
+            .program()
+            .functions
+            .iter()
+            .find(|function| function.id == kernel.function)
+            .expect("function");
+        let name = unit.interner.resolve(function.name.expect("source name"));
+        assert_eq!(payload, if name == "empty" { 7 } else { 3 }, "{name}");
+    }
+}
+
+fn run_virtual_u64(program: &radix_kir::Program, input: Option<u32>) -> u64 {
+    run_virtual_cell(program, input, 8, 0).0
+}
+
+fn run_virtual_cell(program: &radix_kir::Program, input: Option<u32>, output_width: u32, initial: u64) -> (u64, u32) {
+    use radix_kir::{ConstantValue, NamedExtents, Type, printer::BindingSource};
+    use radix_kir_clif::{PackedArgRepr, kir::compile_lane_stage};
+    use std::collections::BTreeMap;
+
+    let extents = NamedExtents::new();
+    let output = if input.is_some() { "b1" } else { "b0" };
+    let mut buffers = BTreeMap::from([
+        (output.to_owned(), initial.to_le_bytes()[..output_width as usize].to_vec()),
+        ("virtual_result_presence".to_owned(), u32::MAX.to_le_bytes().to_vec()),
+    ]);
+    let mut widths = BTreeMap::from([
+        (output.to_owned(), output_width),
+        ("virtual_result_presence".to_owned(), 4),
+    ]);
+    if let Some(input) = input {
+        buffers.insert("b0".to_owned(), input.to_le_bytes().to_vec());
+        widths.insert("b0".to_owned(), 4);
+    }
+    for scratch in &program.scratch {
+        let Type::Scalar(ty) = scratch.elem else {
+            panic!("scalar scratch")
+        };
+        let bytes = scratch.len.eval(&extents).expect("scratch extent") as usize * ty.size_bytes() as usize;
+        widths.insert(scratch.name.clone(), ty.size_bytes());
+        buffers.insert(scratch.name.clone(), vec![0; bytes.max(4)]);
+    }
+    for stage in 0..program.stages.len() {
+        let compiled = compile_lane_stage(program, &radix_kir::Target::cranelift(), stage).expect("CPU KIR stage");
+        let snapshots = buffers.clone();
+        let mut inline: Vec<Vec<u8>> = compiled
+            .stage
+            .bindings
+            .iter()
+            .map(|binding| match &binding.source {
+                BindingSource::Constants(block) => block
+                    .pack(|value| match value {
+                        ConstantValue::Window(_) => {
+                            Ok::<_, String>([0u32.to_le_bytes(), u32::MAX.to_le_bytes()].concat())
+                        }
+                        ConstantValue::Extent { buffer, axis } if input.is_some() && buffer == "b0" && *axis == 0 => {
+                            Ok(1u32.to_le_bytes().to_vec())
+                        }
+                        other => panic!("unexpected constant {other:?}"),
+                    })
+                    .expect("constants"),
+                BindingSource::FaultRecord => vec![0; 32],
+                _ => Vec::new(),
+            })
+            .collect();
+        let mut args = Vec::new();
+        for (i, binding) in compiled.stage.bindings.iter().enumerate() {
+            let name = match &binding.source {
+                BindingSource::Param(param) => Some(param.name()),
+                BindingSource::Scratch(name) => Some(name.as_str()),
+                _ => None,
+            };
+            if let Some(name) = name {
+                let read = snapshots
+                    .get(name)
+                    .unwrap_or_else(|| panic!("missing buffer {name}"));
+                let write = buffers.get_mut(name).expect("writable buffer");
+                args.push(PackedArgRepr {
+                    read: read.as_ptr(),
+                    scratch: write.as_mut_ptr(),
+                    len: write.len(),
+                    element: widths[name],
+                });
+            } else {
+                let bytes = &mut inline[i];
+                args.push(PackedArgRepr {
+                    read: bytes.as_mut_ptr(),
+                    scratch: std::ptr::null_mut(),
+                    len: bytes.len(),
+                    element: 4,
+                });
+            }
+        }
+        let (workgroup, grid) = compiled.stage.launch.eval(&extents).expect("launch");
+        let mut status = [0; 4];
+        // SAFETY: all argument buffers remain alive and sized for the stage during the call.
+        unsafe { (compiled.entry())(0, workgroup[0] * grid[0], args.as_ptr(), args.len(), status.as_mut_ptr()) };
+        assert_eq!(status[0], radix_kir_clif::abi::STATUS_OK, "stage {stage}: {status:?}");
+        for (binding, bytes) in compiled.stage.bindings.iter().zip(&inline) {
+            if matches!(binding.source, BindingSource::FaultRecord) {
+                assert_eq!(u32::from_le_bytes(bytes[..4].try_into().unwrap()), 0, "stage {stage} fault");
+            }
+        }
+    }
+    let mut value = [0u8; 8];
+    value[..output_width as usize].copy_from_slice(&buffers[output]);
+    (
+        u64::from_le_bytes(value),
+        u32::from_le_bytes(buffers["virtual_result_presence"][..4].try_into().unwrap()),
+    )
+}
+
 fn find_mir_function<'a>(unit: &'a crate::lower::LoweredMirUnit<'_>, name: &str) -> &'a crate::lower::MirFunction {
     unit.validated
         .program()

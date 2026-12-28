@@ -726,3 +726,241 @@ fn safe_arithmetic_terms_remainder_ranges() {
     let expr = Expr::arith(ArithOp::Rem, unsafe_child, i64_value(3));
     assert_eq!(term_int_range(&expr, &HashMap::new()), None);
 }
+
+#[test]
+fn term_fusion_discards_only_provably_dead_fault_branches() {
+    use super::proven_index::term_value_expr;
+    use radix_kir::build::expr::lit_bool;
+    use radix_kir::ir::FaultRecord;
+    let fault = Stmt::Fault(FaultRecord {
+        code: radix_kir::FAULT_FATAL_ARITHMETIC,
+        detail: None,
+    });
+    let chosen = VarId(991);
+    let branch = |cond: Expr, then_block: Vec<Stmt>, else_block: Vec<Stmt>| {
+        vec![
+            Stmt::Var {
+                var: chosen,
+                ty: ScalarType::I64.into(),
+            },
+            Stmt::If {
+                cond,
+                then_block,
+                else_block,
+            },
+        ]
+    };
+    let assign = || Stmt::Assign {
+        var: chosen,
+        value: i64_value(7),
+    };
+    let value = Expr::Var(chosen);
+    let dead = branch(lit_bool(false), vec![fault.clone()], vec![assign()]);
+    assert!(term_value_expr(&dead, &value, &HashMap::new(), &[], &[], &HashMap::new()).is_some());
+    let live = branch(
+        lit_bool(true),
+        vec![fault.clone(), assign()],
+        vec![assign()],
+    );
+    assert!(term_value_expr(&live, &value, &HashMap::new(), &[], &[], &HashMap::new()).is_none());
+    let unknown = VarId(992);
+    let conditional = branch(Expr::Var(unknown), vec![fault, assign()], vec![assign()]);
+    assert!(
+        term_value_expr(
+            &conditional,
+            &value,
+            &HashMap::new(),
+            &[unknown],
+            &[],
+            &HashMap::new()
+        )
+        .is_none()
+    );
+}
+
+#[test]
+fn term_fusion_integer_conversions_require_a_contained_range() {
+    use super::proven_index::{term_int_range, term_value_expr};
+    use radix_kir::build::expr::convert;
+    let coordinate = VarId(993);
+    let conversion = convert(Expr::Var(coordinate), ScalarType::I64);
+    let safe = HashMap::from([(coordinate, (0, 2))]);
+    assert_eq!(term_int_range(&conversion, &safe), Some((0, 2)));
+    assert!(
+        term_value_expr(&[], &conversion, &HashMap::new(), &[coordinate], &[], &safe).is_some()
+    );
+    let too_large = HashMap::from([(coordinate, (0, u64::MAX as i128))]);
+    assert!(term_int_range(&conversion, &too_large).is_none());
+    assert!(
+        term_value_expr(
+            &[],
+            &conversion,
+            &HashMap::new(),
+            &[coordinate],
+            &[],
+            &too_large
+        )
+        .is_none()
+    );
+    let unsigned = convert(Expr::Var(coordinate), ScalarType::U64);
+    let negative = HashMap::from([(coordinate, (-1, 2))]);
+    assert!(
+        term_value_expr(
+            &[],
+            &unsigned,
+            &HashMap::new(),
+            &[coordinate],
+            &[],
+            &negative
+        )
+        .is_none()
+    );
+    assert!(
+        term_value_expr(
+            &[],
+            &conversion,
+            &HashMap::new(),
+            &[coordinate],
+            &[],
+            &HashMap::new()
+        )
+        .is_none()
+    );
+    let wrapping = Expr::Convert {
+        value: Box::new(Expr::Var(coordinate)),
+        to: ScalarType::I64,
+        policy: StorePolicy::Wrapping,
+        rounding: radix_kir::ir::Rounding::NearestEven,
+    };
+    assert!(term_value_expr(&[], &wrapping, &HashMap::new(), &[coordinate], &[], &safe).is_none());
+}
+
+#[test]
+fn term_fusion_prunes_only_range_proven_false_fault_guards() {
+    use super::proven_index::term_value_expr;
+    use radix_kir::build::expr::{eq, gt, lit_u64, lt, or, select};
+    use radix_kir::ir::FaultRecord;
+    let coord = VarId(994);
+    let value = VarId(995);
+    let fault = Stmt::Fault(FaultRecord {
+        code: radix_kir::FAULT_FATAL_ARITHMETIC,
+        detail: None,
+    });
+    let guard = or(
+        lt(Expr::Var(coord), lit_u64(0)),
+        gt(Expr::Var(coord), lit_u64(u32::MAX as u64)),
+    );
+    let block = vec![Stmt::If {
+        cond: guard,
+        then_block: vec![fault.clone()],
+        else_block: vec![],
+    }];
+    let safe = HashMap::from([(coord, (0, 1023))]);
+    assert!(
+        term_value_expr(
+            &block,
+            &Expr::Var(coord),
+            &HashMap::new(),
+            &[coord],
+            &[],
+            &safe
+        )
+        .is_some()
+    );
+    let partly_outside = HashMap::from([(coord, (0, u32::MAX as i128 + 1))]);
+    assert!(
+        term_value_expr(
+            &block,
+            &Expr::Var(coord),
+            &HashMap::new(),
+            &[coord],
+            &[],
+            &partly_outside
+        )
+        .is_none()
+    );
+    let always_outside = HashMap::from([(coord, (u32::MAX as i128 + 1, u32::MAX as i128 + 2))]);
+    assert!(
+        term_value_expr(
+            &block,
+            &Expr::Var(coord),
+            &HashMap::new(),
+            &[coord],
+            &[],
+            &always_outside
+        )
+        .is_none()
+    );
+    assert!(
+        term_value_expr(
+            &block,
+            &Expr::Var(coord),
+            &HashMap::new(),
+            &[coord],
+            &[],
+            &HashMap::new()
+        )
+        .is_none()
+    );
+
+    let axis = select(
+        eq(Expr::Var(coord), lit_u64(0)),
+        lit_u64(2),
+        select(eq(Expr::Var(coord), lit_u64(1)), lit_u64(4), lit_u64(8)),
+    );
+    let divisor_guard = vec![
+        Stmt::Let {
+            var: value,
+            value: axis,
+        },
+        Stmt::If {
+            cond: eq(Expr::Var(value), lit_u64(0)),
+            then_block: vec![fault],
+            else_block: vec![],
+        },
+    ];
+    assert!(
+        term_value_expr(
+            &divisor_guard,
+            &Expr::Var(value),
+            &HashMap::new(),
+            &[coord],
+            &[],
+            &safe
+        )
+        .is_some()
+    );
+}
+
+#[test]
+fn term_fusion_preserves_equal_branch_bindings_without_exponential_selects() {
+    use super::proven_index::term_value_expr;
+    let value = VarId(996);
+    let condition = VarId(997);
+    let mut block = vec![
+        Stmt::Var {
+            var: value,
+            ty: ScalarType::I64.into(),
+        },
+        Stmt::Assign {
+            var: value,
+            value: i64_value(7),
+        },
+    ];
+    for _ in 0..40 {
+        block.push(Stmt::If {
+            cond: Expr::Var(condition),
+            then_block: vec![],
+            else_block: vec![],
+        });
+    }
+    let result = term_value_expr(
+        &block,
+        &Expr::Var(value),
+        &HashMap::new(),
+        &[condition],
+        &[],
+        &HashMap::new(),
+    );
+    assert_eq!(result, Some(i64_value(7)));
+}

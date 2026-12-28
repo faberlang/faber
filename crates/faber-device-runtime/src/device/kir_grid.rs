@@ -105,12 +105,17 @@ pub fn kir_grid_units(
                 ..
             } => (*source_resource, *rank),
             CollectionKernelPlan::DistributedSum(_) => (
-                distributed_sum::source_ordinal(emission, operands.source).ok_or_else(|| {
-                    format!(
-                        "kernel `{}` has no storage resource for its declared sum source",
-                        unit.entry
-                    )
-                })?,
+                Some(
+                    operands
+                        .source
+                        .and_then(|source| distributed_sum::source_ordinal(emission, source))
+                        .ok_or_else(|| {
+                            format!(
+                                "kernel `{}` has no storage resource for its declared sum source",
+                                unit.entry
+                            )
+                        })?,
+                ),
                 operands.rank,
             ),
             _ => continue,
@@ -149,7 +154,7 @@ pub fn kir_grid_units(
                         function: &emission.function,
                         signature: &emission.signature,
                         context: unit_context,
-                        domain: Some(source_resource),
+                        domain: source_resource,
                         rank,
                         nested_workgroup: None,
                         functions,

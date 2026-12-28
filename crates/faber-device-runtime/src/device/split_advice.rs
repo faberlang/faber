@@ -1002,9 +1002,8 @@ fn audit_call(
     let reduces = match &unit.plan {
         CollectionKernelPlan::GridReduce {
             source_resource, ..
-        } => unit
-            .resources
-            .get(*source_resource)
+        } => source_resource
+            .and_then(|slot| unit.resources.get(slot))
             .and_then(|resource| key(resource.binding.binding)),
         _ => None,
     };

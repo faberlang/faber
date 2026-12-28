@@ -73,6 +73,7 @@ fn declared_sum_emission(tail: bool) -> (KernelEmission, CollectionKernelPlan, T
         span,
     };
     let reduce = MirFilumReduceOp {
+        virtual_domain: None,
         ordered: false,
         op: MirReduceOp::Sum,
         form: MirFilumForm::Declared,
@@ -253,7 +254,10 @@ fn declared_sum_lowers_and_prints_across_all_targets_and_runs_on_oracle() {
             GridForm::Whole(operands) => (operands.clone(), None),
             GridForm::Tail { operands, at, .. } => (operands.clone(), Some(*at)),
         };
-        assert_eq!(source_ordinal(&emission, operands.source), Some(0));
+        assert_eq!(
+            source_ordinal(&emission, operands.source.expect("tensor source")),
+            Some(0)
+        );
         assert!(operands.term.is_some(), "tail={tail}");
         assert_eq!(at.is_some(), tail, "tail={tail}");
         let elems = BTreeMap::from([(0, ScalarType::F32), (1, ScalarType::F32)]);

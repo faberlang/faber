@@ -2331,6 +2331,9 @@ impl MirFilumForm {
 /// inliner replays. The axis count is `coordinates.len()`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MirFilumReduceOp {
+    /// Concrete source-free domain and predicate helper for a virtual-space fold.
+    #[serde(default)]
+    pub virtual_domain: Option<MirVirtualReduceDomain>,
     /// Whether this site requires the defined collective schedule.
     pub ordered: bool,
     /// The reduction operator.
@@ -2373,6 +2376,21 @@ pub struct MirFilumReduceOp {
     /// or count. Each key has its own typed helper and explicit captures so
     /// device lowering can validate every axis before selecting a bucket. `None` is ungrouped.
     pub group: Option<MirFilumGroupOp>,
+}
+
+/// The rectangular bounding domain of a source-free space reduction.
+///
+/// The predicate helper and its captures follow the term helper operands. The
+/// helper takes one row-major coordinate per axis and returns membership.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MirVirtualReduceDomain {
+    /// Bounding extents in declaration order, before applying membership.
+    pub extents: Vec<u64>,
+    /// Whether the first call operand is a literal coalesce fallback.
+    #[serde(default)]
+    pub has_fallback: bool,
+    /// Operand count immediately preceding the predicate function constant.
+    pub predicate_captures: u32,
 }
 
 /// The literal output shape and per-axis key helpers of a grouped reduction.

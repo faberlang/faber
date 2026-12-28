@@ -203,6 +203,7 @@ impl SessionKernelDispatcher {
                 kir_stage_launches: 0,
                 old_path: BTreeMap::new(),
                 kir_scratch: BTreeMap::new(),
+                kir_result_presence: None,
                 kir_scratch_slots: Vec::new(),
                 kir_extents: radix_kir::ExtentBindings::new(),
                 scratch: DispatchScratch::default(),

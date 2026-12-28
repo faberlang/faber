@@ -201,7 +201,9 @@ fn a_staged_launch_keeps_its_partials_local_until_the_last_stage() {
 /// two coordinates, seen).
 fn grid_reduce() -> CollectionKernelPlan {
     CollectionKernelPlan::GridReduce {
-        source_resource: 0,
+        source_resource: Some(0),
+        virtual_extents: None,
+        result_presence: None,
         rank: 2,
         group_shape: None,
         workgroup: 256,
@@ -315,7 +317,9 @@ fn a_grid_reduction_without_a_range_input_runs_on_one_partition() {
 
 fn grouped_grid_reduce() -> CollectionKernelPlan {
     CollectionKernelPlan::GridReduce {
-        source_resource: 0,
+        source_resource: Some(0),
+        virtual_extents: None,
+        result_presence: None,
         rank: 1,
         group_shape: Some(vec![4]),
         workgroup: 4,
@@ -417,6 +421,46 @@ fn plan_span_names_the_static_decision_of_each_plan() {
     assert_eq!(
         plan_span(&grid_reduce(), 1, true, true),
         PlanSpan::First(SpanFallback::Staged)
+    );
+}
+
+#[test]
+fn virtual_grid_reduction_stays_on_first_partition_with_separate_partials() {
+    let mut plan = grid_reduce();
+    let CollectionKernelPlan::GridReduce {
+        source_resource,
+        virtual_extents,
+        ..
+    } = &mut plan
+    else {
+        panic!("grid reduction fixture");
+    };
+    *source_resource = None;
+    *virtual_extents = Some(vec![600, 500]);
+
+    for stages in [1, 2, 3] {
+        assert_eq!(
+            plan_span(&plan, stages, true, true),
+            PlanSpan::First(SpanFallback::Staged)
+        );
+    }
+    let shapes = [vec![600, 500], vec![4]];
+    let writes = [written(1, 16)];
+    let stages = grid_reduce_stages(1024);
+    assert_eq!(
+        launch_spans(&grid_reduce_facts(&plan, &shapes, &writes, &stages)),
+        vec![
+            LaunchSpan::First {
+                written: Vec::new(),
+                local: vec![2],
+                reason: SpanFallback::Staged,
+            },
+            LaunchSpan::First {
+                written: vec![full_write(1, 16)],
+                local: Vec::new(),
+                reason: SpanFallback::Staged,
+            },
+        ]
     );
 }
 

@@ -303,6 +303,7 @@ fn a_grouped_nested_reduction_is_refused_by_identity() {
                 destination: Some(MirPlace::local(MirLocalId(3))),
                 call: MirRuntimeCall {
                     intrinsic: MirIntrinsic::ThreadReduce(MirFilumReduceOp {
+                        virtual_domain: None,
                         ordered: false,
                         op: MirReduceOp::Sum,
                         form: MirFilumForm::Nested,

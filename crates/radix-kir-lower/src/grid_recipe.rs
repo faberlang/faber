@@ -216,8 +216,10 @@ pub struct GridOperands {
     pub cpu_only_group_key: bool,
     /// The whole grouped result is copied to a mutable output (CPU only).
     pub cpu_only_group_copy: bool,
-    /// The reduced tensor's binding.
-    pub source: u32,
+    /// The reduced tensor's binding, absent for a virtual domain.
+    pub source: Option<u32>,
+    /// Source-free term and membership over virtual coordinates.
+    pub virtual_domain: Option<crate::grid_reduce::VirtualDomain>,
     /// The output tensor's binding.
     pub output: u32,
     pub op: MirReduceOp,
@@ -866,6 +868,31 @@ pub(crate) fn lower_term_helper(
     context: &MirValidationContext<'_>,
     op: MirReduceOp,
 ) -> Result<GridTerm, LowerError> {
+    lower_term_helper_at(
+        helper,
+        rank,
+        captured,
+        emission,
+        functions,
+        context,
+        op,
+        false,
+        TERM_VAR_BASE,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn lower_term_helper_at(
+    helper: &MirFunction,
+    rank: u8,
+    captured: &[MirOperand],
+    emission: &KernelEmission,
+    functions: &[MirFunction],
+    context: &MirValidationContext<'_>,
+    op: MirReduceOp,
+    virtual_input: bool,
+    local_base: u32,
+) -> Result<GridTerm, LowerError> {
     let count_indicator = op == MirReduceOp::Count;
     if helper.params.len() != captured.len() + usize::from(rank) + 1 {
         return Err(shape(
@@ -909,7 +936,7 @@ pub(crate) fn lower_term_helper(
         context,
         args,
         true,
-        TERM_VAR_BASE + u32::from(rank) + u32::from(element_lanes),
+        local_base + u32::from(rank) + u32::from(element_lanes),
     )
     .map_err(|_| refuse("a grid reduction term the term lowering does not take"))?;
     if term.vars >= KEY_VAR_SPAN {
@@ -919,7 +946,11 @@ pub(crate) fn lower_term_helper(
         if term.scalar != ScalarType::Bool {
             return Err(refuse("a grid count whose term is not boolean"));
         }
-        ScalarType::I64
+        if virtual_input {
+            ScalarType::Bool
+        } else {
+            ScalarType::I64
+        }
     } else if matches!(op, MirReduceOp::All | MirReduceOp::Any) {
         // A quantifier folds its boolean term natively; the count's integer
         // indicator select would sum what must conjugate and disjoin.
@@ -928,12 +959,12 @@ pub(crate) fn lower_term_helper(
         }
         ScalarType::Bool
     } else {
-        if !matches!(term.scalar, ScalarType::F32 | ScalarType::F64) {
+        if !virtual_input && !matches!(term.scalar, ScalarType::F32 | ScalarType::F64) {
             return Err(refuse("a grid reduction term that is not a float"));
         }
         term.scalar
     };
-    let value = if count_indicator {
+    let value = if count_indicator && !virtual_input {
         radix_kir::build::expr::select(
             term.value,
             radix_kir::build::expr::lit_int(ScalarType::I64, 1),
@@ -1517,6 +1548,170 @@ fn analyze_grid_operands(
             return Err(refuse("a grouped grid all or any"));
         }
     };
+    if let Some(domain) = &reduce.virtual_domain {
+        if grouped || conversion.is_some() || !reduce.term_body.is_empty() {
+            return Err(refuse("virtual grid reduction body"));
+        }
+        let captures = usize::try_from(
+            reduce
+                .term_captures
+                .ok_or(shape("virtual term helper is missing"))?,
+        )
+        .map_err(|_| shape("too many virtual captures"))?;
+        let predicate_captures = usize::try_from(domain.predicate_captures)
+            .map_err(|_| shape("too many predicate captures"))?;
+        let prefix = usize::from(domain.has_fallback);
+        if call.args.len() != prefix + captures + predicate_captures + 2 {
+            return Err(shape("virtual reduction helper operands"));
+        }
+        let MirOperand::Constant(MirConstant::Function(term_id)) = &call.args[prefix + captures]
+        else {
+            return Err(shape("virtual term helper is missing"));
+        };
+        let predicate_at = prefix + captures + 1 + predicate_captures;
+        let MirOperand::Constant(MirConstant::Function(predicate_id)) = &call.args[predicate_at]
+        else {
+            return Err(shape("virtual predicate helper is missing"));
+        };
+        let helper = |id| {
+            functions
+                .iter()
+                .find(|function| function.id == id)
+                .ok_or(shape("virtual reduction helper is not in the program"))
+        };
+        let term = lower_term_helper_at(
+            helper(*term_id)?,
+            *rank,
+            &call.args[prefix..prefix + captures],
+            emission,
+            functions,
+            context,
+            op,
+            true,
+            TERM_VAR_BASE,
+        )?
+        .stage;
+        let fallback = if domain.has_fallback {
+            Some(match (&call.args[0], term.value_scalar) {
+                (MirOperand::Constant(MirConstant::Int(value)), ty)
+                    if matches!(
+                        ty,
+                        ScalarType::I8
+                            | ScalarType::I16
+                            | ScalarType::I32
+                            | ScalarType::I64
+                            | ScalarType::U8
+                            | ScalarType::U16
+                            | ScalarType::U32
+                            | ScalarType::U64
+                    ) =>
+                {
+                    Constant::Int {
+                        ty,
+                        value: i128::from(*value),
+                    }
+                }
+                (MirOperand::Constant(MirConstant::UInt(value)), ty)
+                    if matches!(
+                        ty,
+                        ScalarType::I8
+                            | ScalarType::I16
+                            | ScalarType::I32
+                            | ScalarType::I64
+                            | ScalarType::U8
+                            | ScalarType::U16
+                            | ScalarType::U32
+                            | ScalarType::U64
+                    ) =>
+                {
+                    Constant::Int {
+                        ty,
+                        value: i128::from(*value),
+                    }
+                }
+                (MirOperand::Constant(MirConstant::Float(value)), ty) if ty.is_float() => {
+                    Constant::Float { ty, value: *value }
+                }
+                _ => return Err(refuse("virtual reduction coalesce literal type")),
+            })
+        } else {
+            None
+        };
+        let predicate = lower_term_helper_at(
+            helper(*predicate_id)?,
+            *rank,
+            &call.args[prefix + captures + 1..predicate_at],
+            emission,
+            functions,
+            context,
+            MirReduceOp::All,
+            true,
+            TERM_VAR_BASE + KEY_VAR_SPAN,
+        )?
+        .stage;
+        let value = returned
+            .or_else(|| store.map(|(_, value)| value))
+            .ok_or(fused())?;
+        let used = alias_chain(value, destination, &aliases).ok_or(fused())?;
+        if aliases.keys().any(|slot| !used.contains(slot))
+            || (returned.is_some() && store.is_some())
+        {
+            return Err(fused());
+        }
+        let out_index = if returned.is_some() {
+            OutOperand::Const(0)
+        } else {
+            let (place, _) = store.ok_or(fused())?;
+            output_index_from_place(
+                emission,
+                context,
+                &emission.signature.output,
+                place,
+                &constants,
+                output_local.ok_or(shape("the output tensor has no source local"))?,
+            )?
+            .ok_or(fused())?
+        };
+        let result_presence = match plan {
+            CollectionKernelPlan::GridReduce {
+                result_presence, ..
+            } => result_presence.clone(),
+            _ => None,
+        };
+        return Ok(GridOperands {
+            ordered: reduce.ordered,
+            declared_body: false,
+            term: None,
+            group: None,
+            group_empty: None,
+            group_captures: Vec::new(),
+            cpu_only_group_key: false,
+            cpu_only_group_copy: false,
+            source: None,
+            virtual_domain: Some(crate::grid_reduce::VirtualDomain {
+                extents: domain.extents.clone(),
+                fallback,
+                term,
+                membership: Some(crate::grid_reduce::VirtualPredicate {
+                    block: predicate.block,
+                    value: predicate.value,
+                    captures: predicate.captures,
+                }),
+                result_presence,
+            }),
+            output: emission.signature.output.binding,
+            op,
+            out_index,
+            output_policy: crate::lane::tensor_cell_policy(
+                &emission.function,
+                context,
+                emission.signature.output.source_local,
+            )?,
+            value: ReduceValue::of(context.types.as_table(), reduce.term_ty),
+            rank: *rank,
+            arg_coords: crate::grid_reduce::ArgCoords::Flat,
+        });
+    }
     let mut arg_coords = crate::grid_reduce::ArgCoords::Flat;
     if matches!(op, MirReduceOp::ArgMax | MirReduceOp::ArgMin) && *rank != 1 {
         // The winner of a higher-rank source is its row-major coordinate tuple, which the result
@@ -1845,7 +2040,8 @@ fn analyze_grid_operands(
         group_captures,
         cpu_only_group_key,
         cpu_only_group_copy: grouped && returned.is_none(),
-        source: source_resource.binding,
+        source: Some(source_resource.binding),
+        virtual_domain: None,
         output: signature.output.binding,
         op,
         out_index,
@@ -1912,7 +2108,17 @@ pub fn grid_spec(
             .copied()
             .ok_or(shape("a reduction operand whose element type is not known"))
     };
-    let source = elem(operands.source)?;
+    let source = match operands.source {
+        Some(source) => elem(source)?,
+        None => {
+            operands
+                .virtual_domain
+                .as_ref()
+                .ok_or(shape("a reduction source is missing"))?
+                .term
+                .element_scalar
+        }
+    };
     // The declared identity form is executable on Metal for the rank-three,
     // two-coordinate f32 reduction. Other declared sums keep their previous
     // refusal rather than inheriting this path without its coverage.
@@ -1971,10 +2177,15 @@ pub fn grid_spec(
     // cell. A quantifier folds a boolean value (a boolean source or a boolean
     // predicate term over any numeric source), so it checks the value, not the
     // source's own type.
-    let value = operands
-        .term
-        .as_ref()
-        .map_or(source, |t| t.stage.value_scalar);
+    let value = operands.virtual_domain.as_ref().map_or_else(
+        || {
+            operands
+                .term
+                .as_ref()
+                .map_or(source, |t| t.stage.value_scalar)
+        },
+        |domain| domain.term.value_scalar,
+    );
     let bool_fold = matches!(operands.op, MirReduceOp::All | MirReduceOp::Any);
     if bool_fold {
         if value != ScalarType::Bool {
@@ -2033,18 +2244,29 @@ pub fn grid_spec(
     {
         return Err(refuse("a grouped grid reduction that widens its buckets"));
     }
-    let input = buffer_name(operands.source);
-    let count = (0..operands.rank)
-        .map(|axis| Size::extent(&input, axis))
-        .reduce(|a, b| Size::Mul(Box::new(a), Box::new(b)))
-        .ok_or(shape("a grid reduction over a rank-zero source"))?;
+    let input = operands.source.map(buffer_name).unwrap_or_default();
+    let count = if let Some(domain) = &operands.virtual_domain {
+        Size::lit(
+            domain
+                .extents
+                .iter()
+                .try_fold(1u64, |n, extent| n.checked_mul(*extent))
+                .ok_or(shape("virtual grid reduction extent overflow"))?,
+        )
+    } else {
+        (0..operands.rank)
+            .map(|axis| Size::extent(&input, axis))
+            .reduce(|a, b| Size::Mul(Box::new(a), Box::new(b)))
+            .ok_or(shape("a grid reduction over a rank-zero source"))?
+    };
     let single_pass_d64_sum = operands.value == ReduceValue::D64 && operands.op == MirReduceOp::Sum;
     let target_supports_last_workgroup = matches!(
         target.kind,
         TargetKind::Metal | TargetKind::Nvptx | TargetKind::Amdgcn(_)
     );
     // A boolean fold keeps the two-stage combine.
-    let combine = if !operands.ordered
+    let combine = if operands.virtual_domain.is_none()
+        && !operands.ordered
         && determinism != Determinism::Deterministic
         && target.kind != TargetKind::Cranelift
         && operands.group.is_none()
@@ -2057,10 +2279,13 @@ pub fn grid_spec(
         GridCombine::TwoStage
     };
     Ok(GridReduceSpec {
+        virtual_domain: operands.virtual_domain.clone(),
         ordered: operands.ordered,
         name: name.to_owned(),
         op: match operands.op {
-            MirReduceOp::Sum | MirReduceOp::Count => FoldOp::Sum,
+            MirReduceOp::Sum => FoldOp::Sum,
+            MirReduceOp::Count if operands.virtual_domain.is_some() => FoldOp::Count,
+            MirReduceOp::Count => FoldOp::Sum,
             MirReduceOp::Product => FoldOp::Product,
             MirReduceOp::Max => FoldOp::Max,
             MirReduceOp::Min => FoldOp::Min,

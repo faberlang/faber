@@ -1,4 +1,4 @@
-//! Owned validation metadata in schema 4.
+//! Owned validation metadata in schema 5.
 use handroll::FxHashMap as Map;
 type Set<T> = Vec<T>;
 use radix_lexer::Symbol;

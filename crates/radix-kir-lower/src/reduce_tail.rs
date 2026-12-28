@@ -99,7 +99,11 @@ pub fn lower_reduce_tail(
         .term
         .as_ref()
         .map_or_else(
-            || elems.get(&operands.source).copied(),
+            || {
+                operands
+                    .source
+                    .and_then(|source| elems.get(&source).copied())
+            },
             |term| Some(term.stage.value_scalar),
         )
         .ok_or(LowerError::Shape {

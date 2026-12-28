@@ -1093,7 +1093,13 @@ pub enum WireLaneGridAxis {
 #[serde(deny_unknown_fields)]
 pub struct WireGridReducePlan {
     /// Index of the resource holding the reduced tensor.
-    pub source_resource: u64,
+    pub source_resource: Option<u64>,
+    /// Concrete bounding extents for a source-free virtual domain.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub virtual_extents: Option<Vec<u64>>,
+    /// Program binding for the optional-result presence cell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result_presence: Option<String>,
     /// Number of source axes.
     pub rank: u8,
     /// Literal grouped-result axes; absent for scalar reduction.

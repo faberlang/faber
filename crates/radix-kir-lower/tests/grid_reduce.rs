@@ -20,6 +20,7 @@ use radix_kir_oracle::{Buffer, Memory, Value, run};
 
 fn spec(op: FoldOp, determinism: Determinism, combine: GridCombine) -> GridReduceSpec {
     GridReduceSpec {
+        virtual_domain: None,
         ordered: false,
         name: "grid".into(),
         op,
@@ -2521,6 +2522,7 @@ fn a_term_that_reads_a_captured_tensor_folds_it_and_faults_on_an_index_outside_i
 fn grouped_spec(op: FoldOp, groups: u64, determinism: Determinism) -> GridReduceSpec {
     let coord = VarId(KEY_VAR_BASE);
     GridReduceSpec {
+        virtual_domain: None,
         ordered: false,
         name: "grouped".into(),
         op,

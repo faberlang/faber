@@ -1019,7 +1019,11 @@ fn wire_batched_attention_plan(
 #[cfg(feature = "kir")]
 fn wire_grid_reduce_plan(plan: &super::wire::WireGridReducePlan) -> CollectionKernelPlan {
     CollectionKernelPlan::GridReduce {
-        source_resource: usize::try_from(plan.source_resource).unwrap_or(usize::MAX),
+        source_resource: plan
+            .source_resource
+            .map(|source| usize::try_from(source).unwrap_or(usize::MAX)),
+        virtual_extents: plan.virtual_extents.clone(),
+        result_presence: plan.result_presence.clone(),
         rank: plan.rank,
         group_shape: plan.group_shape.clone(),
         workgroup: plan.workgroup,
@@ -1089,6 +1093,30 @@ fn wire_resource(
 /// Rebuild a kernel descriptor for derivation, not its body or a callable backend artifact.
 #[cfg(feature = "kir")]
 fn wire_kernel(kernel: &WireKernelUnit) -> Result<KernelUnit, FmirImageError> {
+    if let WireCollectionKernelPlan::GridReduce(plan) = &kernel.plan {
+        let valid = match (plan.source_resource, &plan.virtual_extents) {
+            (Some(source), None) => {
+                usize::try_from(source)
+                    .ok()
+                    .is_some_and(|source| source < kernel.resources.len())
+                    && plan.result_presence.is_none()
+            }
+            (None, Some(extents)) => {
+                !extents.is_empty()
+                    && extents.len() == usize::from(plan.rank)
+                    && extents
+                        .iter()
+                        .try_fold(1u64, |n, extent| n.checked_mul(*extent))
+                        .is_some()
+            }
+            _ => false,
+        };
+        if !valid {
+            return Err(FmirImageError::DistributedSectionInvalid {
+                detail: "grid reduction has an invalid source domain".to_owned(),
+            });
+        }
+    }
     Ok(KernelUnit {
         function: MirFunctionId(kernel.function),
         entry: kernel.entry.clone(),
