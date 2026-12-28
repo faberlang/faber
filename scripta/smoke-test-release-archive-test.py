@@ -53,6 +53,8 @@ def passing_stub(version: str) -> str:
         '  build) [ "$2" = "--target" ] && [ "$3" = "fhir" ] || exit 1; '
         'bundle="$4/target/faber-hir"; '
         f'{FHIR_BUNDLE_STUB}; printf "%s\\n" "$bundle" ;;\n'
+        "  emit) printf 'fn main() {}\\n' ;;\n"
+        "  targets) echo 'rust ts go swift python c metal cuda amd isa fortran haskell pascal wasm wgsl' ;;\n"
         "  doctor) printf 'library_home_source=embedded\\n' ;;\n"
         "  check|explain) exit 0 ;;\n"
         "  *) exit 0 ;;\n"
