@@ -49,6 +49,21 @@ fn normalize_policy_route(route: &str) -> std::borrow::Cow<'_, str> {
     std::borrow::Cow::Owned(format!("{legacy}:{op}"))
 }
 
+/// UDP socket routes currently implemented only on `faber-leaf` backends (`clif`, `rust`).
+fn is_udp_route(normalized_route: &str) -> bool {
+    matches!(
+        normalized_route,
+        "caelum:udp_bind"
+            | "caelum:udp_send_to"
+            | "caelum:udp_recv_from"
+            | "caelum:udp_connect"
+            | "caelum:udp_send"
+            | "caelum:udp_recv"
+            | "caelum:udp_set_timeout"
+            | "caelum:udp_set_broadcast"
+    )
+}
+
 /// Listener and server-response routes intentionally refused on TypeScript.
 fn is_typescript_server_route(route: &str) -> bool {
     matches!(
@@ -197,6 +212,26 @@ pub fn reject_unsupported_leaf_for_platform(
                         DiagnosticArg::new("target", target.as_str()),
                         DiagnosticArg::new("host", "non-unix"),
                     ],
+                ));
+            }
+        }
+        if is_udp_route(normalized.as_ref()) {
+            if matches!(target.as_str(), "faber" | "fhir") {
+                continue;
+            }
+            if !matches!(target.as_str(), "clif" | "rust") {
+                let mut args = vec![
+                    DiagnosticArg::new("issue", ISSUE),
+                    DiagnosticArg::new("leaf", "tcp"),
+                    DiagnosticArg::new("route", route.as_str()),
+                    DiagnosticArg::new("target", target.as_str()),
+                ];
+                if host_environment == HostEnvironment::Browser {
+                    args.push(DiagnosticArg::new("host", "browser"));
+                }
+                return Err(CodegenError::not_yet(
+                    format!("the UDP route `{route}` is not supported on the {target} target"),
+                    args,
                 ));
             }
         }

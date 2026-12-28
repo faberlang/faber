@@ -1,0 +1,150 @@
++++ toml
+locale = "en"
+
++++ faber
+# net/udp.fab — UDP datagram sockets
+#
+# Public import: import from "faber:net/udp"
+# Supports unconnected datagrams (`send_to`/`recv_from`) and connected peer
+# defaults (`connect`/`send`/`recv`). Sockets default to 60-second read/write
+# timeouts; adjust or clear with `set_timeout`.
+
+import from "faber:fault"
+
+import from "faber:net/endpoint"
+
+import from "faber:value"
+
+# Boundary row: a leaf failure crosses as the `{kind, path}` record and this
+# `@ conversion` row turns it into the typed `IoFault` at the `⇥` edge.
+@ conversion
+fn fault_from(value raw) → fault.IoFault {
+    return fault.io_fault_from(raw)
+}
+
+@ public
+class Datagram {
+    mut list<b8> data
+    mut endpoint.Endpoint peer
+}
+
+@ public
+class Socket {
+    mut signed id = 0
+
+    fn send_to(string host, signed port, list<b8> data) → signed ⇥ fault.IoFault {
+        return socket_send_to(self, host, port, data)
+    }
+
+    fn recv_from(signed max_bytes) → Datagram ⇥ fault.IoFault {
+        return socket_recv_from(self, max_bytes)
+    }
+
+    fn connect(string host, signed port) → void ⇥ fault.IoFault {
+        return socket_connect(self, host, port)
+    }
+
+    fn send(list<b8> data) → signed ⇥ fault.IoFault {
+        return socket_send(self, data)
+    }
+
+    fn recv(signed max_bytes) → list<b8> ⇥ fault.IoFault {
+        return socket_recv(self, max_bytes)
+    }
+
+    fn set_timeout(signed timeout_ms) → void ⇥ fault.IoFault {
+        return socket_set_timeout(self, timeout_ms)
+    }
+
+    fn set_broadcast(bool enabled) → void ⇥ fault.IoFault {
+        return socket_set_broadcast(self, enabled)
+    }
+
+    fn port() → signed {
+        return socket_port(self)
+    }
+
+    fn local() → endpoint.Endpoint {
+        return socket_local(self)
+    }
+
+    fn remote() → endpoint.Endpoint ∪ none {
+        return socket_remote(self)
+    }
+
+    fn close() → void {
+        return socket_close(self)
+    }
+}
+
+@ public
+fn bind(signed port, string host coalesce "0.0.0.0") → Socket ⇥ fault.IoFault {
+    let signed id ↤ call 'faber:tcp/udp_bind' ([host ↦ value, port ↦ value])
+    return Socket { id ← id }
+}
+
+fn socket_send_to(Socket socket, string host, signed port, list<b8> data) → signed ⇥ fault.IoFault {
+    return call 'faber:tcp/udp_send_to' ([socket.id ↦ value, host ↦ value, port ↦ value, data ↦ value]) ↦ signed
+}
+
+fn socket_recv_from(Socket socket, signed max_bytes) → Datagram ⇥ fault.IoFault {
+    let value raw ↤ call 'faber:tcp/udp_recv_from' ([socket.id ↦ value, max_bytes ↦ value])
+    return datagram_from(raw)
+}
+
+fn socket_connect(Socket socket, string host, signed port) → void ⇥ fault.IoFault {
+    return call 'faber:tcp/udp_connect' ([socket.id ↦ value, host ↦ value, port ↦ value]) ↦ void
+}
+
+fn socket_send(Socket socket, list<b8> data) → signed ⇥ fault.IoFault {
+    return call 'faber:tcp/udp_send' ([socket.id ↦ value, data ↦ value]) ↦ signed
+}
+
+fn socket_recv(Socket socket, signed max_bytes) → list<b8> ⇥ fault.IoFault {
+    return call 'faber:tcp/udp_recv' ([socket.id ↦ value, max_bytes ↦ value]) ↦ list<b8>
+}
+
+fn socket_set_timeout(Socket socket, signed timeout_ms) → void ⇥ fault.IoFault {
+    return call 'faber:tcp/udp_set_timeout' ([socket.id ↦ value, timeout_ms ↦ value]) ↦ void
+}
+
+fn socket_set_broadcast(Socket socket, bool enabled) → void ⇥ fault.IoFault {
+    return call 'faber:tcp/udp_set_broadcast' ([socket.id ↦ value, enabled ↦ value]) ↦ void
+}
+
+fn socket_port(Socket socket) → signed {
+    return call 'faber:tcp/portus' (socket.id) ↦ signed
+}
+
+fn socket_local(Socket socket) → endpoint.Endpoint {
+    return endpoint_from(call 'faber:tcp/locus' (socket.id) ↦ value)
+}
+
+fn socket_remote(Socket socket) → endpoint.Endpoint ∪ none {
+    let value raw ↤ call 'faber:tcp/remotus' (socket.id)
+
+    if raw ⊨ none then return null
+
+    return endpoint_from(raw)
+}
+
+fn socket_close(Socket socket) → void {
+    return call 'faber:tcp/claude' (socket.id) ↦ void
+}
+
+fn endpoint_from(value raw) → endpoint.Endpoint {
+    return endpoint.Endpoint { host ↤ (value.get(raw, "host")) ⊥ "", port ↤ (value.get(raw, "port")) ⊥ 0 }
+}
+
+fn datagram_from(value raw) → Datagram {
+    do {
+        let map<string, value> fields ↤ raw
+        let list<b8> data ↤ fields["data"]
+        let string host ↤ fields["host"]
+        let signed port ↤ fields["port"]
+        return Datagram { data ← data, peer ← endpoint.Endpoint { host ← host, port ← port } }
+    }
+    catch err {
+        panic "norma:net/udp.recv_from: malformed carrier: §"(err)
+    }
+}

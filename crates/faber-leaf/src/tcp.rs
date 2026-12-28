@@ -26,13 +26,16 @@
 #[path = "tcp_test.rs"]
 mod tests;
 
+#[path = "tcp_udp.rs"]
+mod udp;
+
 use crate::error::LeafError;
 use crate::value::{Arg, Reply};
 use rustls::pki_types::{CertificateDer, ServerName};
 use rustls::{ClientConfig, ClientConnection, ServerConfig, ServerConnection};
 use std::collections::HashMap;
 use std::io::{Read, Write};
-use std::net::{Shutdown, TcpListener, TcpStream};
+use std::net::{Shutdown, TcpListener, TcpStream, UdpSocket};
 #[cfg(unix)]
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::sync::atomic::{AtomicI64, Ordering};
@@ -66,6 +69,8 @@ enum Handle {
     TlsClient(rustls::StreamOwned<ClientConnection, TcpStream>),
     /// Accepted TLS connection with the same deferred-handshake behavior.
     TlsServer(rustls::StreamOwned<ServerConnection, TcpStream>),
+    /// Bound UDP datagram socket (unconnected or connected to a default peer).
+    Udp(UdpSocket),
 }
 
 /// Lazily initialize the table and recover poisoned ownership state for subsequent callers.
@@ -118,6 +123,14 @@ pub(crate) const ROUTES: &[&str] = &[
     "caelum:portus",
     "caelum:remotus",
     "caelum:locus",
+    "caelum:udp_bind",
+    "caelum:udp_send_to",
+    "caelum:udp_recv_from",
+    "caelum:udp_connect",
+    "caelum:udp_send",
+    "caelum:udp_recv",
+    "caelum:udp_set_timeout",
+    "caelum:udp_set_broadcast",
 ];
 
 /// Whether `route` is an exact, case-sensitive registered TCP name; opens no socket.
@@ -181,6 +194,14 @@ pub fn serve(route: &str, args: &[Arg]) -> Option<Result<Reply, LeafError>> {
         "caelum:portus" => port(args),
         "caelum:remotus" => remote(args),
         "caelum:locus" => local(args),
+        "caelum:udp_bind" => udp::bind(args),
+        "caelum:udp_send_to" => udp::send_to(args),
+        "caelum:udp_recv_from" => udp::recv_from(args),
+        "caelum:udp_connect" => udp::connect(args),
+        "caelum:udp_send" => udp::send(args),
+        "caelum:udp_recv" => udp::recv(args),
+        "caelum:udp_set_timeout" => udp::set_timeout(args),
+        "caelum:udp_set_broadcast" => udp::set_broadcast(args),
         _ => return None,
     };
     Some(result)
@@ -451,6 +472,10 @@ fn read_bytes(args: &[Arg]) -> Result<Reply, LeafError> {
             put_handle(id, handle);
             return Err(LeafError::invalid_argument(ROUTE, "id is a listener"));
         }
+        Handle::Udp(_) => {
+            put_handle(id, handle);
+            return Err(LeafError::invalid_argument(ROUTE, "id is a UDP socket"));
+        }
     };
     let n = match read {
         Ok(n) => n,
@@ -464,7 +489,7 @@ fn read_bytes(args: &[Arg]) -> Result<Reply, LeafError> {
     Ok(Reply::Bytes(buf))
 }
 
-/// Remove a stream for the duration of one blocking call. A listener goes back
+/// Remove a stream for the duration of one blocking call. A listener or UDP socket goes back
 /// into the table and is reported as such. A caller receiving `Ok(handle)` must restore it with
 /// `put_handle` on both ordinary success and error; while absent, other routes cannot distinguish
 /// in-flight I/O from a closed id.
@@ -474,6 +499,10 @@ fn take_stream(id: i64, route: &'static str) -> Result<Handle, LeafError> {
         Some(handle @ Handle::UnixStream(_)) => Ok(handle),
         Some(handle @ (Handle::Stream(_) | Handle::TlsClient(_) | Handle::TlsServer(_))) => {
             Ok(handle)
+        }
+        Some(handle @ Handle::Udp(_)) => {
+            map.insert(id, handle);
+            Err(LeafError::invalid_argument(route, "id is a UDP socket"))
         }
         Some(handle) => {
             map.insert(id, handle);
@@ -520,6 +549,10 @@ fn write_bytes(args: &[Arg]) -> Result<Reply, LeafError> {
             put_handle(id, handle);
             return Err(LeafError::invalid_argument(ROUTE, "id is a listener"));
         }
+        Handle::Udp(_) => {
+            put_handle(id, handle);
+            return Err(LeafError::invalid_argument(ROUTE, "id is a UDP socket"));
+        }
     };
     put_handle(id, handle);
     result
@@ -556,12 +589,12 @@ fn close(args: &[Arg]) -> Result<Reply, LeafError> {
             // discarded TLS stream is not actionable.
             drop(stream.flush());
         }
-        Some(Handle::Listener(_) | Handle::TlsListener { .. }) | None => {}
+        Some(Handle::Listener(_) | Handle::TlsListener { .. } | Handle::Udp(_)) | None => {}
     });
     Ok(Reply::Unit)
 }
 
-/// Query only a listener's local port, including an ephemeral port selected at bind.
+/// Query a listener's or UDP socket's local port, including an ephemeral port selected at bind.
 fn port(args: &[Arg]) -> Result<Reply, LeafError> {
     const ROUTE: &str = "caelum:portus";
     let id = expect_int(ROUTE, args, 0, "id")?;
@@ -570,24 +603,29 @@ fn port(args: &[Arg]) -> Result<Reply, LeafError> {
             .local_addr()
             .map(|addr| Reply::Int(i64::from(addr.port())))
             .map_err(|err| LeafError::from_io(ROUTE, "", &err)),
+        Some(Handle::Udp(socket)) => socket
+            .local_addr()
+            .map(|addr| Reply::Int(i64::from(addr.port())))
+            .map_err(|err| LeafError::from_io(ROUTE, "", &err)),
         Some(_) => Err(LeafError::invalid_argument(ROUTE, "id is not a listener")),
         None => Err(LeafError::closed(ROUTE, "listener closed")),
     })
 }
 
-/// Return the connected peer endpoint, not a listener's bind address.
+/// Return the connected peer endpoint, or `Nil` for an unconnected UDP socket.
 fn remote(args: &[Arg]) -> Result<Reply, LeafError> {
     endpoint_of(args, "caelum:remotus", true)
 }
 
-/// Return the connected stream's local endpoint, including its ephemeral source port.
+/// Return the stream's or UDP socket's local endpoint, including its ephemeral source port.
 fn local(args: &[Arg]) -> Result<Reply, LeafError> {
     endpoint_of(args, "caelum:locus", false)
 }
 
-/// Inspect the underlying TCP socket for both plain and TLS streams; listeners are invalid.
+/// Inspect the underlying socket for plain/TLS streams and UDP sockets; listeners are invalid.
 /// Address queries do not drive a TLS handshake or establish that the peer has authenticated.
 /// The map's `host` is a numeric address without IPv6 brackets, separate from the integer `port`.
+/// Unconnected UDP sockets return `Reply::Nil` on `remotus`.
 fn endpoint_of(args: &[Arg], route: &'static str, remote: bool) -> Result<Reply, LeafError> {
     let id = expect_int(route, args, 0, "id")?;
     with_handles(|map| {
@@ -595,6 +633,19 @@ fn endpoint_of(args: &[Arg], route: &'static str, remote: bool) -> Result<Reply,
             Some(Handle::Stream(stream)) => pick_addr(stream, remote),
             Some(Handle::TlsClient(stream)) => pick_addr(&stream.sock, remote),
             Some(Handle::TlsServer(stream)) => pick_addr(&stream.sock, remote),
+            Some(Handle::Udp(socket)) => {
+                if remote {
+                    match socket.peer_addr() {
+                        Ok(addr) => Ok(addr),
+                        Err(err) if err.kind() == std::io::ErrorKind::NotConnected => {
+                            return Ok(Reply::Nil);
+                        }
+                        Err(err) => Err(err),
+                    }
+                } else {
+                    socket.local_addr()
+                }
+            }
             Some(_) => return Err(LeafError::invalid_argument(route, "id is a listener")),
             None => return Err(LeafError::closed(route, "socket closed")),
         }
