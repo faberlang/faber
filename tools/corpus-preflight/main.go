@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime"
 )
 
 const maxRequest = 8 << 20
@@ -30,17 +31,26 @@ type request struct {
 	Context  context `json:"context"`
 }
 type response struct {
-	Version    int    `json:"version"`
-	ID         string `json:"id"`
-	Status     string `json:"status"`
-	Diagnostic string `json:"diagnostic"`
+	Version    int       `json:"version"`
+	ID         string    `json:"id"`
+	Status     string    `json:"status"`
+	Diagnostic string    `json:"diagnostic"`
+	Identity   *identity `json:"identity,omitempty"`
+}
+
+type identity struct {
+	ClangVersion string `json:"clang_version"`
+	ClangTarget  string `json:"clang_target"`
+	GoVersion    string `json:"go_version"`
+	GoOS         string `json:"go_os"`
+	GoArch       string `json:"go_arch"`
 }
 
 func answer(id, status, diagnostic string) response {
 	if len(diagnostic) > maxDiagnostic {
 		diagnostic = diagnostic[:maxDiagnostic] + "\n[diagnostic truncated]"
 	}
-	return response{1, id, status, diagnostic}
+	return response{Version: 1, ID: id, Status: status, Diagnostic: diagnostic}
 }
 func serve(in io.Reader, out io.Writer) error {
 	reader := bufio.NewReader(in)
@@ -86,6 +96,10 @@ func serve(in io.Reader, out io.Writer) error {
 				result = answer("", "unavailable", "invalid request: "+err.Error())
 			} else if r.Version != 1 || r.ID == "" || r.Source == nil {
 				result = answer(r.ID, "unavailable", "version 1, nonempty id and source are required")
+			} else if r.Language == "identity" {
+				version, target := checker.clang.identity()
+				result = answer(r.ID, "identity", "")
+				result.Identity = &identity{version, target, runtime.Version(), runtime.GOOS, runtime.GOARCH}
 			} else {
 				result = checker.check(r)
 			}

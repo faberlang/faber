@@ -1436,16 +1436,137 @@ fn static_preflight_skips_only_rejected_go_builds() {
         TargetPrep::Failed { .. }
     ));
     assert!(matches!(build(None), TargetPrep::Failed { .. }));
+    drop(preflight);
     let mut missing = super::super::static_preflight::Preflight::new(&root.join("missing"));
     assert!(matches!(
         build(Some(&mut missing)),
         TargetPrep::Failed { .. }
     ));
+    drop(missing);
+    for (name, tail) in [("crash", "exit 1"), ("timeout", "exec /bin/sleep 5")] {
+        let path = root.join(name);
+        write_file(
+            &path,
+            &format!(
+                "#!/bin/sh\nread line; printf '%s\\n' '{{\"version\":1,\"id\":\"1\",\"status\":\"identity\",\"diagnostic\":\"\",\"identity\":{{\"go_version\":\"go1.22.1\"}}}}'\nread line; {tail}\n"
+            ),
+        );
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("chmod helper");
+        let mut failing = super::super::static_preflight::Preflight::new(&path);
+        let mut fast_contract = contract.clone();
+        fast_contract.setup_timeout = Duration::from_millis(100);
+        assert!(matches!(
+            ProductionBackends.build_external_preflight(
+                "go",
+                b"package main\nfunc main() {}\n",
+                &fast_contract,
+                &root,
+                &limits,
+                Some(&mut failing)
+            ),
+            TargetPrep::Failed { .. }
+        ));
+    }
     assert_eq!(
         fs::read_to_string(root.join("build.log"))
             .expect("build log")
             .lines()
             .count(),
-        3
+        5
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn static_preflight_skips_only_rejected_c_builds() {
+    const PROBE: &str = "FABER_STATIC_C_PREFLIGHT_PROBE";
+    if std::env::var_os(PROBE).is_none() {
+        let dir = TempDir::new().expect("tempdir");
+        let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
+            .args(["--exact", "commands::corpus::unified::unified_test::static_preflight_skips_only_rejected_c_builds"])
+            .env(PROBE, dir.path())
+            .env("CC", dir.path().join("fake-clang"))
+            .env_remove("FABER_C_RUNTIME_DIR")
+            .output().expect("run isolated test");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+    use std::os::unix::fs::PermissionsExt;
+    fn root() -> PathBuf {
+        PathBuf::from(std::env::var_os(PROBE).expect("probe path"))
+    }
+    fn c_cache(
+        _: &Path,
+        _: &mut dyn FnMut(&mut std::process::Command) -> Option<(bool, Vec<u8>, Vec<u8>)>,
+    ) -> Option<(PathBuf, Option<PathBuf>)> {
+        let dir = root().join("include");
+        Some((dir.clone(), Some(dir.join("faber.h"))))
+    }
+    fn invalidate(_: &Path, _: &Path) {}
+    fn go_cache() -> Option<PathBuf> {
+        None
+    }
+    faber_cli::runtime_cache::register(faber_cli::runtime_cache::RuntimeCache {
+        c: c_cache,
+        invalidate_c: invalidate,
+        go: go_cache,
+    });
+    let root = root();
+    write_file(&root.join("include/faber.h"), "/* header */");
+    write_file(&root.join("include/faber.h.pch"), "PCH");
+    fs::create_dir_all(root.join("resource")).expect("resource");
+    fs::create_dir_all(root.join("sdk")).expect("sdk");
+    let cc = root.join("fake-clang");
+    write_file(
+        &cc,
+        &format!(
+            "#!/bin/sh\ncase \"$1\" in\n--version) printf '%s\\n' 'clang version test';;\n-###) printf '%s\\n' '\"clang\" \"-cc1\" \"-triple\" \"test-triple\" \"-isysroot\" \"{}\"' >&2;;\n-print-resource-dir) printf '%s\\n' '{}';;\n*) printf 'build\\n' >> '{}'; exit 1;;\nesac\n",
+            root.join("sdk").display(),
+            root.join("resource").display(),
+            root.join("build.log").display()
+        ),
+    );
+    fs::set_permissions(&cc, fs::Permissions::from_mode(0o755)).expect("chmod clang");
+    let helper = root.join("helper");
+    write_file(
+        &helper,
+        "#!/bin/sh\nread line; printf '%s\\n' '{\"version\":1,\"id\":\"1\",\"status\":\"identity\",\"diagnostic\":\"\",\"identity\":{\"clang_version\":\"clang version test\",\"clang_target\":\"test-triple\"}}'\nread line; printf '%s\\n' '{\"version\":1,\"id\":\"2\",\"status\":\"rejected\",\"diagnostic\":\"source error\"}'\nread line; printf '%s\\n' '{\"version\":1,\"id\":\"3\",\"status\":\"accepted\",\"diagnostic\":\"\"}'\n",
+    );
+    fs::set_permissions(&helper, fs::Permissions::from_mode(0o755)).expect("chmod helper");
+    let input = root.join("test.fab");
+    write_file(&input, "+++ faber\nmain { }\n");
+    let manifest = must(manifest::load_single_manifest(&input, &["c"]), "manifest");
+    let contract = manifest.cases[0].target("c").expect("c contract");
+    let limits = super::super::isolation::ResourceLimits::default();
+    let mut preflight = super::super::static_preflight::Preflight::new(&helper);
+    let build = |preflight: Option<&mut super::super::static_preflight::Preflight>| {
+        ProductionBackends.build_external_preflight(
+            "c",
+            b"#include \"faber.h\"\nint main(void) { return 0; }\n",
+            contract,
+            &root,
+            &limits,
+            preflight,
+        )
+    };
+    assert!(matches!(
+        build(Some(&mut preflight)),
+        TargetPrep::Failed { .. }
+    ));
+    assert!(
+        !root.join("build.log").exists(),
+        "rejection must avoid clang"
+    );
+    assert!(matches!(
+        build(Some(&mut preflight)),
+        TargetPrep::Failed { .. }
+    ));
+    assert!(
+        root.join("build.log").exists(),
+        "acceptance must invoke clang"
     );
 }

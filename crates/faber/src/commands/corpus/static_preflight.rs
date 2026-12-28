@@ -173,23 +173,33 @@ impl Preflight {
         } else {
             let identity = self.identity()?;
             let version = probe(cc, &["--version"], work, work, limits)?;
-            let target = probe(cc, &["-dumpmachine"], work, work, limits)?;
+            let include_arg = include.to_str()?;
+            let driver = probe_stderr(
+                cc,
+                &[
+                    "-###",
+                    "-O0",
+                    "-pthread",
+                    "-I",
+                    include_arg,
+                    "-x",
+                    "c",
+                    "-c",
+                    "/dev/null",
+                ],
+                work,
+                work,
+                limits,
+            )?;
+            let target = driver_arg(&driver, "-triple")?;
             if version.lines().next()? != identity["clang_version"].as_str()?
-                || target.trim() != identity["clang_target"].as_str()?
+                || target != identity["clang_target"].as_str()?
             {
                 return None;
             }
             let resource = probe(cc, &["-print-resource-dir"], work, work, limits)?;
-            let sysroot = if cfg!(target_os = "macos") {
-                std::env::var("SDKROOT").ok().filter(|s| !s.is_empty())?
-            } else {
-                let root = probe(cc, &["-print-sysroot"], work, work, limits)?;
-                if root.trim().is_empty() {
-                    "/".to_owned()
-                } else {
-                    root.trim().to_owned()
-                }
-            };
+            let sysroot = driver_arg(&driver, "-isysroot")
+                .or_else(|| (!cfg!(target_os = "macos")).then_some("/"))?;
             let resource = std::fs::canonicalize(resource.trim()).ok()?;
             let sysroot = std::fs::canonicalize(sysroot).ok()?;
             let context = json!({"pch":pch.canonicalize().ok()?, "include_dir":include.canonicalize().ok()?, "sysroot":sysroot, "resource_dir":resource});
@@ -265,6 +275,28 @@ fn probe(
     cwd: &Path,
     limits: &ResourceLimits,
 ) -> Option<String> {
+    let (stdout, _) = probe_streams(executable, args, work, cwd, limits)?;
+    Some(stdout)
+}
+
+fn probe_stderr(
+    executable: &Path,
+    args: &[&str],
+    work: &Path,
+    cwd: &Path,
+    limits: &ResourceLimits,
+) -> Option<String> {
+    let (_, stderr) = probe_streams(executable, args, work, cwd, limits)?;
+    Some(stderr)
+}
+
+fn probe_streams(
+    executable: &Path,
+    args: &[&str],
+    work: &Path,
+    cwd: &Path,
+    limits: &ResourceLimits,
+) -> Option<(String, String)> {
     let mut command = std::process::Command::new(executable);
     command
         .args(args)
@@ -286,7 +318,21 @@ fn probe(
     {
         return None;
     }
-    String::from_utf8(run.stdout).ok()
+    Some((
+        String::from_utf8(run.stdout).ok()?,
+        String::from_utf8(run.stderr).ok()?,
+    ))
+}
+
+// Clang's -### output quotes each argument. Reject escaped forms instead of guessing.
+fn driver_arg<'a>(output: &'a str, flag: &str) -> Option<&'a str> {
+    let line = output.lines().find(|line| line.contains("\"-cc1\""))?;
+    if line.contains('\\') {
+        return None;
+    }
+    let tokens: Vec<_> = line.split('"').skip(1).step_by(2).collect();
+    let i = tokens.iter().position(|token| *token == flag)?;
+    tokens.get(i + 1).copied().filter(|s| !s.is_empty())
 }
 
 // Bound the snapshot and reject symlinks; changes invalidate the resident import/PCH context.
@@ -524,6 +570,20 @@ mod tests {
     use serde_json::json;
     use std::os::unix::fs::PermissionsExt;
     use std::time::Duration;
+
+    #[test]
+    fn clang_driver_context_is_read_without_guessing_escaped_arguments() {
+        let output = "clang version\n \"clang\" \"-cc1\" \"-triple\" \"arm64-apple-macosx15.0.0\" \"-isysroot\" \"/sdk path\"";
+        assert_eq!(
+            super::driver_arg(output, "-triple"),
+            Some("arm64-apple-macosx15.0.0")
+        );
+        assert_eq!(super::driver_arg(output, "-isysroot"), Some("/sdk path"));
+        assert_eq!(
+            super::driver_arg("\"clang\" \"-cc1\" \"-isysroot\" \"/a\\\"b\"", "-isysroot"),
+            None
+        );
+    }
 
     fn script(body: &str) -> (tempfile::TempDir, std::path::PathBuf) {
         let dir = tempfile::tempdir().expect("temporary checker directory");

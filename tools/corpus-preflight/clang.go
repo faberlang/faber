@@ -3,6 +3,25 @@ package main
 /*
 #include <clang-c/Index.h>
 #include <stdlib.h>
+#include <string.h>
+
+static char *default_target(CXIndex index) {
+ struct CXUnsavedFile file = {"identity.c", "", 0};
+ const char *args[] = {"-x", "c"};
+ CXTranslationUnit unit = NULL;
+ if (clang_parseTranslationUnit2(index, "identity.c", args, 2, &file, 1, CXTranslationUnit_None, &unit) != CXError_Success || !unit) return NULL;
+ CXTargetInfo info = clang_getTranslationUnitTargetInfo(unit);
+ char *result = NULL;
+ if (info) {
+  CXString triple = clang_TargetInfo_getTriple(info);
+  const char *text = clang_getCString(triple);
+  if (text) result = strdup(text);
+  clang_disposeString(triple);
+  clang_TargetInfo_dispose(info);
+ }
+ clang_disposeTranslationUnit(unit);
+ return result;
+}
 
 static int check_source(CXIndex index, const char *source, size_t length, const char *include, const char *pch, const char *sysroot, const char *resource, char **diagnostics) {
  const char *args[] = {"-x", "c", "-O0", "-pthread", "-I", include, "-include-pch", pch, "-isysroot", sysroot, "-resource-dir", resource};
@@ -50,6 +69,16 @@ func newClang() *clangChecker {
 	return &clangChecker{C.clang_createIndex(0, 0), map[context]clangContext{}}
 }
 func (c *clangChecker) close() { C.clang_disposeIndex(c.index) }
+func (c *clangChecker) identity() (string, string) {
+	version := C.clang_getClangVersion()
+	defer C.clang_disposeString(version)
+	target := C.default_target(c.index)
+	if target == nil {
+		return C.GoString(C.clang_getCString(version)), ""
+	}
+	defer C.free(unsafe.Pointer(target))
+	return C.GoString(C.clang_getCString(version)), C.GoString(target)
+}
 func (c *clangChecker) run(src string, ctx context) (int, string) {
 	vals := []string{src, ctx.IncludeDir, ctx.PCH, ctx.Sysroot, ctx.ResourceDir}
 	cs := make([]*C.char, len(vals))
