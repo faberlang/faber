@@ -90,12 +90,12 @@ fn package_script(string root, bool split_files) → string ⇥ string {
     if start ≺ 0 then throw "missing package entry"
 
     mut list<string> files ← []
+    mut list<string> sibling_files ← []
     mut map<string, string> names ← {}
+    mut state.RuntimeDemand demand ← state.empty_demand()
     let _ separate ← split_files and sources.length() ≻ 1
 
     if separate {
-        let _ shared ← support.prelude() + "\nFaberError = _Failure\n__all__ = [k for k in globals() if not k.startswith('__')]\n"
-        files.append(layout.artifact("_faber_error.py", shared))
         names ← layout.module_names(sources, identities, start)
     }
 
@@ -121,12 +121,12 @@ fn package_script(string root, bool split_files) → string ⇥ string {
             let _ imports ← import_table(imports_by_module[i], owners, entry)
             let _ prefix ← "m§_"(i)
             let _ unit_text ← read_unit(root, documents[i])
-            let _ body ← decl.translate(unit_text, prefix, imports, mut exports, "", false, true)
+            let _ body ← decl.translate_with_demand(unit_text, prefix, imports, mut exports, "", false, true, mut demand)
             libraries.append(body)
 
             if separate {
                 let _ path ← layout.filename(names[sources[i]], sources[i])
-                files.append(layout.artifact(path, layout.dependencies(imports_by_module[i], names) + body))
+                sibling_files.append(layout.artifact(path, layout.dependencies(imports_by_module[i], names) + body))
             }
 
             owners[sources[i]] ← prefix
@@ -149,9 +149,15 @@ fn package_script(string root, bool split_files) → string ⇥ string {
     }
 
     let _ preface ← when separate then layout.dependencies(imports_by_module[start], names) else libraries.join("\n")
-    let _ script ← decl.translate(read_unit(root, documents[start]), "", imports, mut exports, preface, separate, true)
+    let _ script ← decl.translate_with_demand(read_unit(root, documents[start]), "", imports, mut exports, preface, separate, true, mut demand)
 
     if ¬ split_files then return script
+
+    if separate {
+        let _ shared ← support.shared_module(demand.needs_walk, demand.needs_itertools)
+        files.append(layout.artifact("_faber_error.py", shared))
+        files.extend(sibling_files)
+    }
 
     files.append(layout.artifact("main.py", script))
     return «{"entry":"main.py","files":[§]}»(files.join(","))
