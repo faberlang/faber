@@ -75,9 +75,9 @@ impl SnapshotEncoding {
 /// Target of a verified import binding inside a local module.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum VerifiedLinkTarget {
-    /// Relative path to one of the package's two local modules (e.g. `"src/helper.fab"`).
+    /// Relative path to a package-local module (e.g. `"src/helper.fab"`).
     Local(String),
-    /// Import specifier for the package's single external provider (e.g. `"ext:lib"`).
+    /// Import specifier for an external provider (e.g. `"ext:lib"`).
     ExternalProvider(String),
 }
 
@@ -1534,3 +1534,7 @@ mod tests;
 #[path = "analyze_carried_package_local.rs"]
 mod local;
 pub use local::*;
+
+#[path = "analyze_carried_package_multi.rs"]
+mod multi;
+pub use multi::*;
