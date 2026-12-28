@@ -3100,7 +3100,7 @@ fn generate_borrowed_array_for_expr_with_emitter(
     // body could invalidate that borrow (including through an unknown call).
     let snapshot_place = matches!(
         iter.kind,
-        HirExpressionKind::Field(..) | HirExpressionKind::Deref(..)
+        HirExpressionKind::Field(..) | HirExpressionKind::Deref(..) | HirExpressionKind::Index(..)
     ) && {
         let root = place_root(emitter.codegen, iter);
         if let Some(list_root) = root {
@@ -3221,7 +3221,9 @@ fn generate_borrowed_array_for_expr_with_emitter(
                     } else {
                         emitter.writer.write("&(");
                     }
-                    if snapshot_place && matches!(iter.kind, HirExpressionKind::Deref(..)) {
+                    if !snapshot_place && matches!(iter.kind, HirExpressionKind::Index(..)) {
+                        super::super::ops::write_shared_alias_place(emitter, iter)?;
+                    } else if snapshot_place && matches!(iter.kind, HirExpressionKind::Deref(..)) {
                         emitter.writer.write("(");
                         emitter.generate_narrowed_use(iter)?;
                         emitter.writer.write(").clone()");
