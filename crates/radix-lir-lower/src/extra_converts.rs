@@ -581,7 +581,7 @@ impl FnLowerer<'_> {
         self.emit_conversion_failure(cond, src, cur, comp)
     }
 
-    pub(super) fn copy_list_to_bytes(
+    pub(crate) fn copy_list_to_bytes(
         &mut self,
         handle: ValId,
         len: ValId,
