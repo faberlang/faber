@@ -624,3 +624,7 @@ fn matrix_result_layout(
         _ => Err(unsupported("matrix operation result is not a matrix")),
     }
 }
+
+#[cfg(test)]
+#[path = "matrix_display_test.rs"]
+mod matrix_display_test;
