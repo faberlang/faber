@@ -427,6 +427,22 @@ impl fmt::Display for IsolationError {
     }
 }
 
+/// Execute `command` for a supervisor [`JobSpec`] using [`run_isolated`].
+///
+/// # Errors
+///
+/// Propagates any [`IsolationError`] from [`run_isolated`].
+#[cfg_attr(not(test), allow(dead_code))]
+pub(super) fn run_isolated_job_spec<P>(
+    base_dir: &Path,
+    job: &JobSpec<P>,
+    limits: &ResourceLimits,
+    command: &mut Command,
+) -> Result<IsolatedRun, IsolationError> {
+    let key = JobKey::from_job_spec(job);
+    run_isolated(base_dir, &key, limits, command)
+}
+
 /// Run `command` inside a private per-`(case_id, target, attempt)` workspace with explicit
 /// process-group cleanup, bounded concurrent stream capture, and portable resource controls.
 ///
@@ -802,17 +818,37 @@ const TAG_NOFILE: u8 = 3;
 const TAG_AS: u8 = 4;
 const TAG_DATA: u8 = 5;
 
+#[cfg(all(
+    unix,
+    any(
+        all(target_os = "linux", any(target_env = "gnu", target_env = "uclibc")),
+        target_os = "hurd",
+        target_os = "l4re",
+    )
+))]
+type RlimitResource = libc::__rlimit_resource_t;
+
+#[cfg(all(
+    unix,
+    not(any(
+        all(target_os = "linux", any(target_env = "gnu", target_env = "uclibc")),
+        target_os = "hurd",
+        target_os = "l4re",
+    ))
+))]
+type RlimitResource = libc::c_int;
+
 #[cfg(unix)]
 struct RlimitSpec {
     tag: u8,
-    resource: libc::c_int,
+    resource: RlimitResource,
     limit: libc::rlimit,
 }
 
 #[cfg(unix)]
 fn collect_rlimit_specs(limits: &ResourceLimits) -> Vec<RlimitSpec> {
     let mut specs = Vec::new();
-    let mut push = |tag: u8, resource: libc::c_int, value: Option<u64>| {
+    let mut push = |tag: u8, resource: RlimitResource, value: Option<u64>| {
         if let Some(val) = value {
             // SAFETY: `libc::rlim_t` is `u64` on Darwin and Linux x86_64/aarch64; saturate on 32-bit.
             let raw = libc::rlim_t::try_from(val).unwrap_or(libc::rlim_t::MAX);
@@ -862,7 +898,7 @@ fn open_cloexec_pipe() -> io::Result<(fs::File, fs::File)> {
 }
 
 #[cfg(unix)]
-fn spawn_with_controls(
+pub(super) fn spawn_with_controls(
     command: &mut Command,
     limits: &ResourceLimits,
     controls: &mut ControlReport,
@@ -915,7 +951,7 @@ fn spawn_with_controls(
 }
 
 #[cfg(not(unix))]
-fn spawn_with_controls(
+pub(super) fn spawn_with_controls(
     command: &mut Command,
     _limits: &ResourceLimits,
     controls: &mut ControlReport,
@@ -938,7 +974,7 @@ fn decode_rlimit_failures(raw: &[u8]) -> Vec<(u8, i32)> {
     failures
 }
 
-fn apply_rlimit_report(
+pub(super) fn apply_rlimit_report(
     limits: &ResourceLimits,
     failures: &[(u8, i32)],
     controls: &mut ControlReport,

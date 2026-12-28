@@ -1,10 +1,11 @@
 use super::super::manifest::load_single_manifest;
 use super::{
-    CapturedStreams, ControlRequest, ControlResponse, DispatchPolicy, EventHub, EventSender,
-    FrameError, HubWait, JobIdentity, JobSpec, PROTOCOL_VERSION, ProcessWorkerBackend,
-    ProcessWorkerConfig, ResidentSupervisor, StreamPolicy, SupervisorConfig, SupervisorError,
-    TerminalResult, TerminalStatus, TimeoutPhase, WorkerBackend, WorkerConcurrencyMode,
-    WorkerEvent, WorkerEventKind, WorkerFailure, WorkerOutcome, encode_frame, read_frame,
+    CapturedStreams, ControlRequest, ControlResponse, DEFAULT_MAX_FRAME_BYTES, DispatchPolicy,
+    EventHub, EventSender, FrameError, HubWait, IsolatedCommandBackend, IsolatedCommandJob,
+    JobIdentity, JobSpec, PROTOCOL_VERSION, ProcessWorkerBackend, ProcessWorkerConfig,
+    ResidentSupervisor, StreamPolicy, SupervisorConfig, SupervisorError, TerminalResult,
+    TerminalStatus, TimeoutPhase, WorkerBackend, WorkerConcurrencyMode, WorkerEvent,
+    WorkerEventKind, WorkerFailure, WorkerIsolationConfig, WorkerOutcome, encode_frame, read_frame,
 };
 use std::collections::{BTreeMap, VecDeque};
 use std::io::Cursor;
@@ -876,6 +877,7 @@ fn frame_codec_round_trips_and_rejects_malformed_or_oversized_frames() {
         attempt: 2,
         worker_generation: 5,
         timeout_ms: 1500,
+        workspace_dir: None,
         payload: vec![1, 2, 3, 4],
     };
     let bytes = encode_frame(&req, 4096).expect("encode request");
@@ -1612,4 +1614,218 @@ fn stale_generation_flood_does_not_occupy_replacement_queue_or_fail_job() {
         &results[1].status,
         TerminalStatus::Completed(out) if out.streams.stdout == b"replacement-ok"
     ));
+}
+
+#[cfg(unix)]
+#[test]
+fn process_worker_backend_with_isolation_assigns_and_cleans_private_workspace() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let base = tempfile::tempdir().expect("base tempdir");
+    let ws_root = base.path().join("workspaces");
+    let limits = super::super::isolation::ResourceLimits {
+        max_file_bytes: Some(4 * 1024 * 1024),
+        max_rss_bytes: Some(256 * 1024 * 1024),
+        ..super::super::isolation::ResourceLimits::default()
+    };
+    let mut seen = Vec::new();
+    for (slot, (attempt, worker_gen)) in [(0_u64, 1_u64), (1_u64, 2_u64)].into_iter().enumerate() {
+        let capture = base.path().join(format!("req-{attempt}.bin"));
+        let mut backend = ProcessWorkerBackend::new(ProcessWorkerConfig {
+            program: PathBuf::from("/bin/sh"),
+            args: vec!["-c".to_owned(), format!("cat > '{}'", capture.display())],
+            max_frame_bytes: DEFAULT_MAX_FRAME_BYTES,
+            streams: StreamPolicy::default(),
+        })
+        .with_isolation(WorkerIsolationConfig {
+            workspace_root: ws_root.clone(),
+            limits: limits.clone(),
+        });
+        let hub = EventHub::new(2, 4);
+        hub.set_slot_generation(slot, worker_gen);
+        let events = hub.sender();
+        backend
+            .spawn(slot, worker_gen, events)
+            .expect("spawn isolated worker");
+        let controls = backend.slot_controls(slot).expect("slot controls");
+        assert!(controls.process_group_cleanup.is_applied());
+        assert!(controls.output_file_limit.is_applied());
+
+        let job = JobSpec {
+            report_index: slot,
+            case_id: "route-serve/mensura-prints-the-file-size".to_owned(),
+            target: "go".to_owned(),
+            attempt,
+            fingerprint: None,
+            timeout: Duration::from_secs(5),
+            workspace_dir: None,
+            payload: Vec::new(),
+        };
+        backend
+            .submit(slot, worker_gen, &job)
+            .expect("submit isolated job");
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let req = loop {
+            if let Ok(bytes) = std::fs::read(&capture)
+                && let Ok(Some(req)) = read_frame::<_, ControlRequest>(
+                    &mut Cursor::new(bytes),
+                    DEFAULT_MAX_FRAME_BYTES,
+                )
+            {
+                break req;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for captured frame"
+            );
+            thread::sleep(Duration::from_millis(10));
+        };
+        let ws_dir = match req {
+            ControlRequest::Run { workspace_dir, .. } => workspace_dir.expect("workspace_dir"),
+            other => panic!("expected Run request, got {other:?}"),
+        };
+        assert!(
+            ws_dir.is_dir(),
+            "workspace {ws_dir:?} must exist while active"
+        );
+        let mode = std::fs::metadata(&ws_dir)
+            .expect("workspace metadata")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o700, "workspace tmp dir must be private 0o700");
+        seen.push(ws_dir.clone());
+
+        if slot == 0 {
+            backend.release_job(slot, worker_gen);
+            assert!(!ws_dir.exists(), "release_job must remove workspace");
+            backend.shutdown(slot, worker_gen);
+        } else {
+            backend.shutdown(slot, worker_gen);
+            assert!(!ws_dir.exists(), "shutdown must remove workspace");
+        }
+    }
+    assert_ne!(
+        seen[0], seen[1],
+        "each attempt must get a distinct workspace"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn isolated_command_backend_runs_concurrent_mensura_and_rss_control_through_supervisor() {
+    let base = tempfile::tempdir().expect("base tempdir");
+    let exe = std::env::current_exe().expect("current test binary");
+    let helper_filter = "commands::corpus::isolation::isolation_test::helper_entrypoint";
+    let targets = ["clif-jit", "isa", "go", "c"];
+    let mut jobs = Vec::new();
+    for (idx, target) in targets.iter().enumerate() {
+        let len = 8 + idx * 7;
+        jobs.push(JobSpec {
+            report_index: idx,
+            case_id: "route-serve/mensura-prints-the-file-size".to_owned(),
+            target: (*target).to_owned(),
+            attempt: 0,
+            fingerprint: None,
+            timeout: Duration::from_secs(5),
+            workspace_dir: None,
+            payload: IsolatedCommandJob {
+                program: exe.clone(),
+                args: vec![
+                    "--exact".to_owned(),
+                    helper_filter.to_owned(),
+                    "--nocapture".to_owned(),
+                ],
+                env: vec![
+                    (
+                        "FABER_ISOLATION_TEST_HELPER".to_owned(),
+                        "mensura_size".to_owned(),
+                    ),
+                    (
+                        "TEST_BASENAME".to_owned(),
+                        "route-serve-mensura.bin".to_owned(),
+                    ),
+                    ("TEST_PAYLOAD".to_owned(), "m".repeat(len)),
+                    ("TEST_DELAY_MS".to_owned(), "40".to_owned()),
+                ],
+            },
+        });
+    }
+    jobs.push(JobSpec {
+        report_index: targets.len(),
+        case_id: "control/rss-overrun".to_owned(),
+        target: "clif-jit".to_owned(),
+        attempt: 0,
+        fingerprint: None,
+        timeout: Duration::from_secs(5),
+        workspace_dir: None,
+        payload: IsolatedCommandJob {
+            program: exe,
+            args: vec![
+                "--exact".to_owned(),
+                helper_filter.to_owned(),
+                "--nocapture".to_owned(),
+            ],
+            env: vec![
+                (
+                    "FABER_ISOLATION_TEST_HELPER".to_owned(),
+                    "alloc_and_hold".to_owned(),
+                ),
+                ("TEST_ALLOC_MB".to_owned(), "48".to_owned()),
+            ],
+        },
+    });
+
+    let limits = super::super::isolation::ResourceLimits {
+        wall_timeout: Duration::from_secs(5),
+        max_rss_bytes: Some(20 * 1024 * 1024),
+        rss_poll_interval: Duration::from_millis(20),
+        ..super::super::isolation::ResourceLimits::default()
+    };
+    let backend = IsolatedCommandBackend::new(base.path().to_path_buf(), limits);
+    let config = SupervisorConfig::isolated(4);
+    let mut supervisor = ResidentSupervisor::new(config, backend).expect("create supervisor");
+    let mut results = Vec::new();
+    let _stats = supervisor
+        .run(jobs, &mut |res| results.push(res))
+        .expect("run supervised isolated jobs");
+    let mut backend = supervisor.into_backend();
+    let reports = backend.take_reports();
+
+    assert_eq!(results.len(), targets.len() + 1);
+    for (idx, target) in targets.iter().enumerate() {
+        let want = (8 + idx * 7).to_string();
+        assert_eq!(results[idx].target, *target);
+        match &results[idx].status {
+            TerminalStatus::Completed(outcome) => {
+                assert_eq!(outcome.exit_code, 0);
+                let out = String::from_utf8_lossy(&outcome.streams.stdout);
+                let line = out
+                    .lines()
+                    .find_map(|l| l.strip_prefix("HELPER_OUT:"))
+                    .expect("HELPER_OUT line");
+                assert_eq!(line, want);
+            }
+            other => panic!("expected mensura job {idx} to complete, got {other:?}"),
+        }
+        let (controls, cleanup) = reports.get(&idx).expect("control/cleanup report");
+        assert!(controls.temp_isolation.is_applied());
+        assert!(controls.process_group_cleanup.is_applied());
+        assert!(cleanup.workspace_removed);
+        assert!(cleanup.group_empty);
+    }
+
+    match &results[targets.len()].status {
+        TerminalStatus::Failed(WorkerFailure::Trap { detail, .. }) => {
+            assert!(
+                detail.contains("memory limit exceeded"),
+                "expected memory limit detail, got {detail:?}"
+            );
+        }
+        other => panic!("expected RSS overrun failure, got {other:?}"),
+    }
+    let (rss_controls, rss_cleanup) = reports.get(&targets.len()).expect("rss report");
+    assert!(rss_controls.memory_watchdog.is_applied());
+    assert!(rss_cleanup.workspace_removed);
+    assert!(rss_cleanup.group_empty);
 }
