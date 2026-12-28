@@ -1003,7 +1003,6 @@ impl<P, B: WorkerBackend<P>> ResidentSupervisor<P, B> {
     }
 
     /// Consume the supervisor and return the underlying worker backend for report inspection.
-    #[cfg(test)]
     pub(super) fn into_backend(self) -> B {
         self.backend
     }

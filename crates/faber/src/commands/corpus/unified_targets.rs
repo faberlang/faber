@@ -1,0 +1,1286 @@
+//! Target qualification, emission, linking, isolated JIT execution, and oracle judging for the
+//! opt-in unified multi-target corpus coordinator (`faber corpus --unified`).
+//!
+//! Keeps backend-specific evidence, diagnostic codes, and target declines intact without forcing
+//! an alternate backend. Direct Mach-O ISA loading is gated to macOS arm64; other platforms
+//! cleanly refuse or link through the production `clif_build` archive path when available.
+//! In-process CLIF JIT execution forks only when the current process is verified single-threaded
+//! (avoiding UB in multithreaded test runners or worker pools).
+
+use super::isolation::{self, ResourceLimits};
+use super::manifest::{ExitExpectation, ResolvedOutcome, TargetContract};
+use super::{
+    RefusalClass, compare_file_oracles, diagnostic_tokens_match, diagnostics_contain_token,
+    named_capability_refusal, sanitizer_report, without_engine_route_lines,
+};
+use faber_cli::emitter_protocol::faber_emitter_api::{self, EmitterRequest};
+use faber_cli::package;
+use radix::module::codegen::Target;
+use radix::module::diagnostics::{Diagnostic, render_expanded_diagnostics};
+use radix::module::driver::AnalyzedModule;
+use radix::program::analyze::AnalyzedProgram;
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::Duration;
+
+/// Default four-target cohort executed by `faber corpus --unified`.
+pub(super) const DEFAULT_UNIFIED_TARGETS: &[&str] = &["isa", "clif-jit", "c", "go"];
+
+/// Outcome of a target-local emission or preparation step before execution.
+#[derive(Clone, Debug)]
+pub(super) enum TargetPrep {
+    /// Runnable executable staged inside the target's private directory, ready for `ResidentSupervisor`.
+    Runnable {
+        program: PathBuf,
+        args: Vec<String>,
+        env: Vec<(String, String)>,
+        output_dir: Option<PathBuf>,
+    },
+    /// Already executed in an isolated fork-safe child (single-threaded CLIF JIT mode).
+    Completed {
+        exit_code: Option<i32>,
+        signal: Option<i32>,
+        stdout: Vec<u8>,
+        stderr: Vec<u8>,
+        output_dir: Option<PathBuf>,
+        timed_out: bool,
+        elapsed_ms: f64,
+    },
+    /// Target legitimately declined this input; never redirected to another backend.
+    Refused {
+        phase: &'static str,
+        class: RefusalClass,
+        diagnostics: String,
+    },
+    /// Target encountered an unexpected error (tool/emit/build/lowering failure).
+    Failed {
+        phase: &'static str,
+        diagnostics: String,
+    },
+}
+
+/// Outcome of emitting source or object bytes from an already-analyzed IR artifact.
+#[derive(Clone, Debug)]
+pub(super) enum EmitBytesOutcome {
+    Bytes(Vec<u8>),
+    Refused {
+        class: RefusalClass,
+        diagnostics: String,
+    },
+    Unavailable(String),
+    Failed(String),
+}
+
+/// Injectable backend seam used by `unified::run_manifest`.
+///
+/// Production uses [`ProductionBackends`]. Tests may override individual hooks while keeping the
+/// real `radix-program` frontend analysis, `#2994` view qualification, `#2995` localized generic
+/// policy qualification, shared MIR lowering, `ResidentSupervisor`, and `isolation` intact.
+pub(super) trait BackendHooks {
+    fn emit_external_hir(
+        &self,
+        target: &str,
+        entry_path: &Path,
+        unit: &AnalyzedModule,
+        config: &radix::module::driver::Config,
+        widen_host_floats: bool,
+    ) -> EmitBytesOutcome;
+
+    fn build_external(
+        &self,
+        target: &str,
+        source_bytes: &[u8],
+        contract: &TargetContract,
+        work_dir: &Path,
+        limits: &ResourceLimits,
+    ) -> TargetPrep;
+
+    fn emit_isa_object(&self, validated: &radix_mir::ValidatedMir<'_>) -> (EmitBytesOutcome, bool);
+
+    fn prepare_isa_runnable(
+        &self,
+        object_bytes: &[u8],
+        has_main_entry: bool,
+        contract: &TargetContract,
+        work_dir: &Path,
+    ) -> TargetPrep;
+
+    fn prepare_clif_jit(
+        &self,
+        entry_path: &Path,
+        lowered: &radix::module::mir::LoweredMirUnit<'_>,
+        contract: &TargetContract,
+        work_dir: &Path,
+        limits: &ResourceLimits,
+        device: &str,
+    ) -> TargetPrep;
+}
+
+/// Default production backend implementation driving registered emitters, discovered plugins,
+/// `clif_build`, `clang`/`go`, and `radix_mir_clif`.
+#[derive(Default)]
+pub(super) struct ProductionBackends;
+
+impl BackendHooks for ProductionBackends {
+    fn emit_external_hir(
+        &self,
+        target: &str,
+        entry_path: &Path,
+        unit: &AnalyzedModule,
+        config: &radix::module::driver::Config,
+        widen_host_floats: bool,
+    ) -> EmitBytesOutcome {
+        let entry_str = entry_path.display().to_string();
+        if let Some(emitter) = faber_emitter_api::get(target) {
+            let artifact = match radix::services::prepare_portable_hir_package_artifact(
+                &entry_str,
+                unit,
+                config,
+                widen_host_floats,
+            ) {
+                Ok(artifact) => artifact,
+                Err(diagnostics) => return classify_diagnostics_emit_error(&diagnostics),
+            };
+            return match emitter.execute(EmitterRequest::emit_sealed_ir(&artifact)) {
+                Ok(payload) => EmitBytesOutcome::Bytes(payload.bytes),
+                Err(error) => {
+                    let text = String::from_utf8_lossy(&error.to_stderr_bytes()).into_owned();
+                    classify_text_emit_error(&text)
+                }
+            };
+        }
+        let Ok(plugin_path) = faber_cli::emitter_protocol::discover(target) else {
+            return EmitBytesOutcome::Unavailable(format!(
+                "{target} emitter unavailable: no in-process emitter registered and no `faber-emit-{target}` plugin found"
+            ));
+        };
+        let document = match radix::services::prepare_portable_hir_package_document(
+            &entry_str,
+            unit,
+            config,
+            widen_host_floats,
+        ) {
+            Ok(doc) => doc,
+            Err(diagnostics) => return classify_diagnostics_emit_error(&diagnostics),
+        };
+        invoke_external_plugin(&plugin_path, target, document.text.as_bytes(), &[])
+    }
+
+    fn build_external(
+        &self,
+        target: &str,
+        source_bytes: &[u8],
+        contract: &TargetContract,
+        work_dir: &Path,
+        limits: &ResourceLimits,
+    ) -> TargetPrep {
+        match target {
+            "c" => build_c_executable(source_bytes, contract, work_dir, limits),
+            "go" => build_go_executable(source_bytes, contract, work_dir, limits),
+            other => TargetPrep::Refused {
+                phase: "build",
+                class: RefusalClass::Never,
+                diagnostics: format!("unsupported external unified target `{other}`"),
+            },
+        }
+    }
+
+    fn emit_isa_object(&self, validated: &radix_mir::ValidatedMir<'_>) -> (EmitBytesOutcome, bool) {
+        #[cfg(not(feature = "lir"))]
+        {
+            let _ = validated;
+            return (
+                EmitBytesOutcome::Unavailable(
+                    "isa emitter unavailable: built without `lir` feature".to_owned(),
+                ),
+                false,
+            );
+        }
+        #[cfg(feature = "lir")]
+        {
+            let program = match radix::services::lower_validated_mir_to_lir_program_with_options(
+                validated, None, true,
+            ) {
+                Ok(program) => program,
+                Err(errors) => {
+                    let text = errors.join("\n");
+                    return (classify_text_emit_error(&text), false);
+                }
+            };
+            let has_main_entry = program
+                .entries
+                .iter()
+                .any(|entry| entry.kind == radix_lir::EntryKind::Main);
+            if let Some(emitter) = faber_emitter_api::get("isa") {
+                let mut request = EmitterRequest::emit_sealed_ir(&program);
+                request.options.opt = Some(faber_emitter_api::OptMode::None);
+                let outcome = match emitter.execute(request) {
+                    Ok(payload) => EmitBytesOutcome::Bytes(payload.bytes),
+                    Err(error) => {
+                        let text = String::from_utf8_lossy(&error.to_stderr_bytes()).into_owned();
+                        classify_text_emit_error(&text)
+                    }
+                };
+                return (outcome, has_main_entry);
+            }
+            let Ok(plugin_path) = faber_cli::emitter_protocol::discover("isa") else {
+                return (
+                    EmitBytesOutcome::Unavailable(
+                        "isa emitter unavailable: no in-process emitter registered and no `faber-emit-isa` plugin found"
+                            .to_owned(),
+                    ),
+                    has_main_entry,
+                );
+            };
+            let encoded = radix_lir::sexp::encode_canonical(&program);
+            let document = format!("+++ sexp lir\n{}\n", encoded.to_string_pretty());
+            let mut extra_args = vec!["--opt".to_owned(), "none".to_owned()];
+            if let Ok(triple) = package::clif_build::host_isa_target_triple() {
+                extra_args.push("--arch".to_owned());
+                extra_args.push(triple);
+            }
+            (
+                invoke_external_plugin(&plugin_path, "isa", document.as_bytes(), &extra_args),
+                has_main_entry,
+            )
+        }
+    }
+
+    fn prepare_isa_runnable(
+        &self,
+        object_bytes: &[u8],
+        has_main_entry: bool,
+        contract: &TargetContract,
+        work_dir: &Path,
+    ) -> TargetPrep {
+        prepare_isa_executable(object_bytes, has_main_entry, contract, work_dir)
+    }
+
+    fn prepare_clif_jit(
+        &self,
+        entry_path: &Path,
+        lowered: &radix::module::mir::LoweredMirUnit<'_>,
+        contract: &TargetContract,
+        work_dir: &Path,
+        limits: &ResourceLimits,
+        device: &str,
+    ) -> TargetPrep {
+        prepare_clif_jit_inner(entry_path, lowered, contract, work_dir, limits, device)
+    }
+}
+
+/// Check well-formed slice-view lowering requirements across every node in `graph` for `target`.
+///
+/// Preserves the owning module path, diagnostic code, and source span without forcing any
+/// alternate backend.
+pub(super) fn view_refusals_for_graph(
+    graph: &AnalyzedProgram,
+    target: Target,
+) -> Result<(), (RefusalClass, String)> {
+    let mut lines = Vec::new();
+    let mut class = RefusalClass::Never;
+    for node in graph.nodes.values() {
+        let views = node.analysis.view_requirements();
+        for (id, span) in views.refusals(target) {
+            if let Some(id_class) = RefusalClass::from_diagnostic_id(id) {
+                class = id_class;
+            }
+            lines.push(format!(
+                "{} {} {}:{}..{}",
+                target.as_str(),
+                id.code(),
+                node.path.display(),
+                span.start,
+                span.end
+            ));
+        }
+    }
+    if lines.is_empty() {
+        Ok(())
+    } else {
+        Err((class, lines.join("\n")))
+    }
+}
+
+/// Check rational-route eligibility across every node in `graph` for an external source target.
+pub(super) fn rational_refusals_for_graph(
+    graph: &AnalyzedProgram,
+    target: &str,
+) -> Result<(), (RefusalClass, String)> {
+    use radix::module::codegen::input::CodegenAnalysis;
+    for node in graph.nodes.values() {
+        if let Err(error) = node.analysis.reject_rational_route(target, false) {
+            let diagnostic = Diagnostic::codegen_error(&error.message).with_args(error.args);
+            let text = render_expanded_diagnostics(&[diagnostic]);
+            let class =
+                named_capability_refusal(&text).map_or(RefusalClass::Never, |(_, class)| class);
+            return Err((class, text));
+        }
+    }
+    Ok(())
+}
+
+/// Whether this host supports direct macOS ARM64 Mach-O ISA loading.
+pub(super) const fn direct_macho_isa_supported() -> bool {
+    cfg!(all(target_os = "macos", target_arch = "aarch64"))
+}
+
+/// Return `true` only when the current process is verified single-threaded and safe to `fork()`.
+pub(super) fn is_single_threaded() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        let mut info = std::mem::MaybeUninit::<libc::proc_taskinfo>::uninit();
+        let bytes = std::mem::size_of::<libc::proc_taskinfo>() as i32;
+        // SAFETY: `proc_pidinfo` initializes `info` only when returning the full struct size.
+        let got = unsafe {
+            libc::proc_pidinfo(
+                std::process::id() as i32,
+                libc::PROC_PIDTASKINFO,
+                0,
+                info.as_mut_ptr().cast(),
+                bytes,
+            )
+        };
+        if got == bytes {
+            // SAFETY: full struct size was returned above.
+            let info = unsafe { info.assume_init() };
+            return info.pti_threadnum == 1;
+        }
+        false
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let Ok(status) = fs::read_to_string("/proc/self/status") else {
+            return false;
+        };
+        status.lines().find_map(|line| {
+            line.strip_prefix("Threads:")
+                .and_then(|rest| rest.trim().parse::<u32>().ok())
+        }) == Some(1)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        false
+    }
+}
+
+fn classify_diagnostics_emit_error(diagnostics: &[Diagnostic]) -> EmitBytesOutcome {
+    let text = render_expanded_diagnostics(diagnostics);
+    classify_text_emit_error(&text)
+}
+
+fn classify_text_emit_error(text: &str) -> EmitBytesOutcome {
+    if let Some((_, class)) = named_capability_refusal(text) {
+        EmitBytesOutcome::Refused {
+            class,
+            diagnostics: text.to_owned(),
+        }
+    } else {
+        EmitBytesOutcome::Failed(text.to_owned())
+    }
+}
+
+fn invoke_external_plugin(
+    plugin_path: &Path,
+    target: &str,
+    stdin_bytes: &[u8],
+    extra_args: &[String],
+) -> EmitBytesOutcome {
+    let mut command = Command::new(plugin_path);
+    command.arg("emit").args(extra_args);
+    command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = match command.spawn() {
+        Ok(child) => child,
+        Err(error) => {
+            return EmitBytesOutcome::Failed(format!(
+                "failed to spawn faber-emit-{target} ({}): {error}",
+                plugin_path.display()
+            ));
+        }
+    };
+    if let Some(mut stdin) = child.stdin.take()
+        && let Err(error) = stdin.write_all(stdin_bytes)
+    {
+        return EmitBytesOutcome::Failed(format!(
+            "failed to write prepared IR to faber-emit-{target}: {error}"
+        ));
+    }
+    let output = match child.wait_with_output() {
+        Ok(output) => output,
+        Err(error) => {
+            return EmitBytesOutcome::Failed(format!(
+                "failed waiting for faber-emit-{target}: {error}"
+            ));
+        }
+    };
+    if output.status.success() {
+        return EmitBytesOutcome::Bytes(output.stdout);
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    if let Some((_, class)) = named_capability_refusal(&stderr) {
+        EmitBytesOutcome::Refused {
+            class,
+            diagnostics: stderr,
+        }
+    } else {
+        EmitBytesOutcome::Failed(format!(
+            "faber-emit-{target} failed ({}): {stderr}",
+            output.status
+        ))
+    }
+}
+
+fn resolve_c_compiler() -> Option<PathBuf> {
+    if let Some(cc) = std::env::var_os("CC").filter(|v| !v.is_empty()) {
+        return Some(PathBuf::from(cc));
+    }
+    for candidate in ["clang", "cc", "gcc"] {
+        if find_on_path(candidate).is_some() {
+            return Some(PathBuf::from(candidate));
+        }
+    }
+    None
+}
+
+fn resolve_c_runtime_dir() -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os("FABER_C_RUNTIME_DIR").filter(|v| !v.is_empty()) {
+        let path = PathBuf::from(dir);
+        if path.is_dir() {
+            return Some(path);
+        }
+    }
+    let checkout = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join("emitters-rs/c/runtime/c");
+    if checkout.is_dir() {
+        return Some(checkout.canonicalize().unwrap_or(checkout));
+    }
+    None
+}
+
+fn find_on_path(program: &str) -> Option<PathBuf> {
+    let path_var = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&path_var) {
+        let candidate = dir.join(program);
+        if candidate.is_file() {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                if candidate
+                    .metadata()
+                    .is_ok_and(|m| m.permissions().mode() & 0o111 != 0)
+                {
+                    return Some(candidate);
+                }
+            }
+            #[cfg(not(unix))]
+            {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
+fn prepare_file_output_dir(
+    contract: &TargetContract,
+    work_dir: &Path,
+) -> Result<Option<PathBuf>, String> {
+    if contract.files.is_empty() {
+        return Ok(None);
+    }
+    let output_dir = work_dir.join("files");
+    fs::create_dir_all(&output_dir).map_err(|error| {
+        format!(
+            "cannot create file-oracle dir {}: {error}",
+            output_dir.display()
+        )
+    })?;
+    for oracle in &contract.files {
+        if let Some(parent) = oracle.path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            fs::create_dir_all(output_dir.join(parent)).map_err(|error| {
+                format!(
+                    "cannot create file-oracle parent {}: {error}",
+                    output_dir.join(parent).display()
+                )
+            })?;
+        }
+    }
+    Ok(Some(output_dir))
+}
+
+fn build_c_executable(
+    source_bytes: &[u8],
+    contract: &TargetContract,
+    work_dir: &Path,
+    limits: &ResourceLimits,
+) -> TargetPrep {
+    let Some(cc) = resolve_c_compiler() else {
+        return TargetPrep::Refused {
+            phase: "build",
+            class: RefusalClass::Never,
+            diagnostics: "c runtime unavailable: no C compiler (clang/cc/gcc) found on PATH"
+                .to_owned(),
+        };
+    };
+    let Some(runtime_dir) = resolve_c_runtime_dir() else {
+        return TargetPrep::Refused {
+            phase: "build",
+            class: RefusalClass::Never,
+            diagnostics: "c runtime unavailable: missing C runtime header directory (set FABER_C_RUNTIME_DIR or run from checkout)"
+                .to_owned(),
+        };
+    };
+    let build_dir = work_dir.join("build-c");
+    if let Err(error) = fs::create_dir_all(&build_dir) {
+        return TargetPrep::Failed {
+            phase: "build",
+            diagnostics: format!("cannot create c build dir {}: {error}", build_dir.display()),
+        };
+    }
+    let src_path = build_dir.join("main.c");
+    let exe_path = build_dir.join(if cfg!(windows) { "main.exe" } else { "main" });
+    if let Err(error) = fs::write(&src_path, source_bytes) {
+        return TargetPrep::Failed {
+            phase: "build",
+            diagnostics: format!("cannot write {}: {error}", src_path.display()),
+        };
+    }
+    let mut command = Command::new(cc);
+    command
+        .arg("-O0")
+        .arg("-pthread")
+        .arg("-I")
+        .arg(&runtime_dir)
+        .arg(&src_path)
+        .arg("-lm")
+        .arg("-o")
+        .arg(&exe_path);
+    let mut build_limits = limits.clone();
+    build_limits.wall_timeout = contract.setup_timeout;
+    // Compilation legitimately writes object files and binaries larger than the 4 MiB runtime cap.
+    build_limits.max_file_bytes = None;
+    let key = isolation::JobKey::new("build", "c", 0);
+    match isolation::run_isolated(work_dir, &key, &build_limits, &mut command) {
+        Ok(run) if matches!(run.outcome, isolation::RunOutcome::Exited { code: 0 }) => {
+            let output_dir = match prepare_file_output_dir(contract, work_dir) {
+                Ok(dir) => dir,
+                Err(diagnostics) => {
+                    return TargetPrep::Failed {
+                        phase: "setup",
+                        diagnostics,
+                    };
+                }
+            };
+            let args = contract.resolve_args(output_dir.as_deref());
+            TargetPrep::Runnable {
+                program: exe_path,
+                args,
+                env: Vec::new(),
+                output_dir,
+            }
+        }
+        Ok(run) => {
+            let combined = format!(
+                "{}{}",
+                String::from_utf8_lossy(&run.stderr),
+                String::from_utf8_lossy(&run.stdout)
+            );
+            TargetPrep::Failed {
+                phase: "build",
+                diagnostics: format!("c build failed ({:?}): {combined}", run.outcome),
+            }
+        }
+        Err(error) => TargetPrep::Failed {
+            phase: "build",
+            diagnostics: format!("c build isolation error: {error}"),
+        },
+    }
+}
+
+fn build_go_executable(
+    source_bytes: &[u8],
+    contract: &TargetContract,
+    work_dir: &Path,
+    limits: &ResourceLimits,
+) -> TargetPrep {
+    let Some(go_bin) = find_on_path("go") else {
+        return TargetPrep::Refused {
+            phase: "build",
+            class: RefusalClass::Never,
+            diagnostics: "go runtime unavailable: required executable `go` was not found on PATH"
+                .to_owned(),
+        };
+    };
+    let build_dir = work_dir.join("build-go");
+    if let Err(error) = fs::create_dir_all(&build_dir) {
+        return TargetPrep::Failed {
+            phase: "build",
+            diagnostics: format!(
+                "cannot create go build dir {}: {error}",
+                build_dir.display()
+            ),
+        };
+    }
+    let src_text = String::from_utf8_lossy(source_bytes);
+    let final_src = if src_text.contains("func main()") {
+        src_text.into_owned()
+    } else {
+        format!("{src_text}\nfunc main() {{}}\n")
+    };
+    let src_path = build_dir.join("main.go");
+    let mod_path = build_dir.join("go.mod");
+    let exe_path = build_dir.join(if cfg!(windows) { "main.exe" } else { "main" });
+    if let Err(error) = fs::write(&src_path, final_src.as_bytes())
+        .and_then(|()| fs::write(&mod_path, b"module unifiedcase\n\ngo 1.22\n"))
+    {
+        return TargetPrep::Failed {
+            phase: "build",
+            diagnostics: format!("cannot stage go sources: {error}"),
+        };
+    }
+    let mut command = Command::new(go_bin);
+    command
+        .arg("build")
+        .arg("-o")
+        .arg(&exe_path)
+        .arg(&src_path)
+        .current_dir(&build_dir);
+    let mut build_limits = limits.clone();
+    build_limits.wall_timeout = contract.setup_timeout;
+    build_limits.max_file_bytes = None;
+    build_limits.preserve_cwd = true;
+    let key = isolation::JobKey::new("build", "go", 0);
+    match isolation::run_isolated(work_dir, &key, &build_limits, &mut command) {
+        Ok(run) if matches!(run.outcome, isolation::RunOutcome::Exited { code: 0 }) => {
+            let output_dir = match prepare_file_output_dir(contract, work_dir) {
+                Ok(dir) => dir,
+                Err(diagnostics) => {
+                    return TargetPrep::Failed {
+                        phase: "setup",
+                        diagnostics,
+                    };
+                }
+            };
+            let args = contract.resolve_args(output_dir.as_deref());
+            TargetPrep::Runnable {
+                program: exe_path,
+                args,
+                env: Vec::new(),
+                output_dir,
+            }
+        }
+        Ok(run) => {
+            let combined = format!(
+                "{}{}",
+                String::from_utf8_lossy(&run.stderr),
+                String::from_utf8_lossy(&run.stdout)
+            );
+            TargetPrep::Failed {
+                phase: "build",
+                diagnostics: format!("go build failed ({:?}): {combined}", run.outcome),
+            }
+        }
+        Err(error) => TargetPrep::Failed {
+            phase: "build",
+            diagnostics: format!("go build isolation error: {error}"),
+        },
+    }
+}
+
+fn prepare_isa_executable(
+    object_bytes: &[u8],
+    has_main_entry: bool,
+    contract: &TargetContract,
+    work_dir: &Path,
+) -> TargetPrep {
+    if !package::clif_build::has_embedded_runtime() {
+        let detail = if direct_macho_isa_supported() {
+            "isa execution unavailable: embedded CLIF runtime archive is not present in this build"
+        } else {
+            "isa direct Mach-O loading is macOS arm64-only and no embedded CLIF runtime archive is present"
+        };
+        return TargetPrep::Refused {
+            phase: "load",
+            class: RefusalClass::Never,
+            diagnostics: detail.to_owned(),
+        };
+    }
+    let triple = match package::clif_build::host_isa_target_triple() {
+        Ok(triple) => triple,
+        Err(diag) => {
+            return TargetPrep::Refused {
+                phase: "load",
+                class: RefusalClass::Never,
+                diagnostics: render_expanded_diagnostics(&[diag]),
+            };
+        }
+    };
+    let out_dir = work_dir.join("build-isa");
+    let exe_path = match package::clif_build::link_isa_executable_with_entry(
+        object_bytes,
+        &out_dir,
+        "main",
+        &triple,
+        has_main_entry,
+    ) {
+        Ok(path) => path,
+        Err(diag) => {
+            let text = render_expanded_diagnostics(&[diag]);
+            return if let Some((_, class)) = named_capability_refusal(&text) {
+                TargetPrep::Refused {
+                    phase: "link",
+                    class,
+                    diagnostics: text,
+                }
+            } else {
+                TargetPrep::Failed {
+                    phase: "link",
+                    diagnostics: text,
+                }
+            };
+        }
+    };
+    let output_dir = match prepare_file_output_dir(contract, work_dir) {
+        Ok(dir) => dir,
+        Err(diagnostics) => {
+            return TargetPrep::Failed {
+                phase: "setup",
+                diagnostics,
+            };
+        }
+    };
+    let args = contract.resolve_args(output_dir.as_deref());
+    TargetPrep::Runnable {
+        program: exe_path,
+        args,
+        env: Vec::new(),
+        output_dir,
+    }
+}
+
+#[cfg(feature = "mir-clif")]
+fn prepare_clif_jit_inner(
+    entry_path: &Path,
+    lowered: &radix::module::mir::LoweredMirUnit<'_>,
+    contract: &TargetContract,
+    work_dir: &Path,
+    limits: &ResourceLimits,
+    device: &str,
+) -> TargetPrep {
+    let validated = &lowered.validated;
+    let Some(interner) = validated.validation().interner.as_interner() else {
+        return TargetPrep::Failed {
+            phase: "jit",
+            diagnostics: "clif-jit missing interner on validated MIR".to_owned(),
+        };
+    };
+
+    #[cfg(all(feature = "run", feature = "device-runtime"))]
+    let (has_kernels, has_tensors) = (
+        package::host_bridge::has_reachable_kernels(validated, lowered),
+        package::host_bridge::has_host_tensors(validated),
+    );
+    #[cfg(not(all(feature = "run", feature = "device-runtime")))]
+    let (has_kernels, has_tensors) = (false, false);
+
+    // Ordinary host-only programs can link against the embedded runtime archive and run inside
+    // `ResidentSupervisor` + `IsolatedCommandBackend` on every platform, even in multithreaded
+    // test runners.
+    if !has_kernels && !has_tensors && package::clif_build::has_embedded_runtime() {
+        let obj = match radix_mir_clif::emit_object(validated, interner) {
+            Ok(obj) => obj,
+            Err(error) => {
+                let text = format!("{error:?}");
+                return TargetPrep::Refused {
+                    phase: "jit",
+                    class: named_capability_refusal(&text)
+                        .map_or(RefusalClass::Never, |(_, class)| class),
+                    diagnostics: text,
+                };
+            }
+        };
+        let out_dir = work_dir.join("build-clif");
+        let exe_path = match package::clif_build::link_executable_with_linker(
+            &obj.bytes, &out_dir, "main", None,
+        ) {
+            Ok(path) => path,
+            Err(diag) => {
+                return TargetPrep::Failed {
+                    phase: "link",
+                    diagnostics: render_expanded_diagnostics(&[diag]),
+                };
+            }
+        };
+        let output_dir = match prepare_file_output_dir(contract, work_dir) {
+            Ok(dir) => dir,
+            Err(diagnostics) => {
+                return TargetPrep::Failed {
+                    phase: "setup",
+                    diagnostics,
+                };
+            }
+        };
+        let args = contract.resolve_args(output_dir.as_deref());
+        return TargetPrep::Runnable {
+            program: exe_path,
+            args,
+            env: Vec::new(),
+            output_dir,
+        };
+    }
+
+    // Kernel, host-tensor, or archive-less hosts compile via `emit_jit` / `emit_jit_with_device`.
+    package::register_clif_runtime();
+    let mut symbols = package::clif_runtime_symbols();
+    #[cfg(all(feature = "run", feature = "device-runtime"))]
+    let jit_result = if has_kernels {
+        use crate::device_cli::{clif_device as dev, mir_session as session};
+        if device != "cpu" {
+            return TargetPrep::Refused {
+                phase: "jit",
+                class: RefusalClass::Never,
+                diagnostics: format!(
+                    "unified clif-jit kernel dispatch supports cpu device in this coordinator (requested `{device}`)"
+                ),
+            };
+        }
+        let cpu = match dev::open_case_cpu_session(
+            entry_path,
+            std::num::NonZeroU32::new(1),
+            std::num::NonZeroU32::MIN,
+            false,
+            false,
+        ) {
+            Ok(cpu) => cpu,
+            Err(msg) => {
+                return TargetPrep::Failed {
+                    phase: "jit",
+                    diagnostics: msg,
+                };
+            }
+        };
+        let sess = match session::session_dispatcher(entry_path, cpu, lowered, validated) {
+            Ok(sess) => sess,
+            Err(diagnostics) => {
+                let text = render_expanded_diagnostics(&diagnostics);
+                return TargetPrep::Refused {
+                    phase: "jit",
+                    class: named_capability_refusal(&text)
+                        .map_or(RefusalClass::Never, |(_, class)| class),
+                    diagnostics: text,
+                };
+            }
+        };
+        let route = {
+            let d = sess.dispatcher.borrow();
+            radix_mir_clif::capability::DeviceRoute {
+                dispatch_targets: d.dispatch_targets().into_iter().collect(),
+                declined: d.declined().into_iter().collect(),
+                prelaunch_checks: d.prelaunch_checks_map().into_iter().collect(),
+                counted_functions: Default::default(),
+            }
+        };
+        symbols.extend(dev::bridge_symbols());
+        let specs = package::host_bridge::build_dispatch_value_specs(
+            validated,
+            interner,
+            &route.dispatch_targets,
+        );
+        dev::device_test_hooks::install_resident_probe(&sess, entry_path, specs);
+        radix_mir_clif::emit_jit_with_device(validated, interner, &symbols, &route)
+    } else if has_tensors {
+        symbols.extend(package::host_bridge::host_tensor_bridge_symbols());
+        package::host_bridge::install_host_tensors_with_record_specs(
+            validated,
+            interner,
+            Vec::new(),
+            entry_path.to_path_buf(),
+            package::FailureRendering {
+                mode: radix::services::DiagnosticMode::Normal,
+                pack: None,
+            },
+        );
+        radix_mir_clif::emit_jit_with_device(
+            validated,
+            interner,
+            &symbols,
+            &radix_mir_clif::capability::DeviceRoute::default(),
+        )
+    } else {
+        radix_mir_clif::emit_jit(validated, interner, &symbols)
+    };
+    #[cfg(not(all(feature = "run", feature = "device-runtime")))]
+    let jit_result = {
+        let _ = (entry_path, device);
+        radix_mir_clif::emit_jit(validated, interner, &symbols)
+    };
+
+    let program = match jit_result {
+        Ok(program) => program,
+        Err(error) => {
+            let text = format!("{error:?}");
+            return TargetPrep::Refused {
+                phase: "jit",
+                class: named_capability_refusal(&text)
+                    .map_or(RefusalClass::Never, |(_, class)| class),
+                diagnostics: text,
+            };
+        }
+    };
+
+    #[cfg(unix)]
+    {
+        if is_single_threaded() {
+            let output_dir = match prepare_file_output_dir(contract, work_dir) {
+                Ok(dir) => dir,
+                Err(diagnostics) => {
+                    return TargetPrep::Failed {
+                        phase: "setup",
+                        diagnostics,
+                    };
+                }
+            };
+            let args = contract.resolve_args(output_dir.as_deref());
+            return run_clif_jit_fork_isolated(
+                program.incipit(),
+                args,
+                output_dir,
+                work_dir,
+                contract.run_timeout,
+                limits,
+            );
+        }
+    }
+
+    let _ = (contract, work_dir, limits, program);
+    TargetPrep::Refused {
+        phase: "run",
+        class: RefusalClass::Never,
+        diagnostics: "clif-jit in-process execution requires a single-threaded process for safe fork isolation"
+            .to_owned(),
+    }
+}
+
+#[cfg(not(feature = "mir-clif"))]
+fn prepare_clif_jit_inner(
+    _entry_path: &Path,
+    _lowered: &radix::module::mir::LoweredMirUnit<'_>,
+    _contract: &TargetContract,
+    _work_dir: &Path,
+    _limits: &ResourceLimits,
+    _device: &str,
+) -> TargetPrep {
+    TargetPrep::Refused {
+        phase: "jit",
+        class: RefusalClass::Never,
+        diagnostics: "clif-jit unavailable: built without `mir-clif` feature".to_owned(),
+    }
+}
+
+#[cfg(all(unix, feature = "mir-clif"))]
+fn run_clif_jit_fork_isolated(
+    incipit: faber_rt_clif::Incipit,
+    args: Vec<String>,
+    output_dir: Option<PathBuf>,
+    work_dir: &Path,
+    timeout: Duration,
+    limits: &ResourceLimits,
+) -> TargetPrep {
+    use std::os::fd::AsRawFd;
+    let started = std::time::Instant::now();
+    let out_path = work_dir.join("clif-jit.out");
+    let err_path = work_dir.join("clif-jit.err");
+    let tmp_dir = work_dir.join("clif-jit.tmp");
+    if let Err(error) = fs::create_dir_all(&tmp_dir) {
+        return TargetPrep::Failed {
+            phase: "setup",
+            diagnostics: format!("cannot create clif-jit tmp dir: {error}"),
+        };
+    }
+    let (Ok(out_file), Ok(err_file)) = (fs::File::create(&out_path), fs::File::create(&err_path))
+    else {
+        return TargetPrep::Failed {
+            phase: "setup",
+            diagnostics: "cannot create clif-jit capture files".to_owned(),
+        };
+    };
+    let canonical_tmp = fs::canonicalize(&tmp_dir).unwrap_or(tmp_dir);
+    let max_fsize = limits.max_file_bytes;
+
+    // SAFETY: caller verified `is_single_threaded()` immediately prior to `fork()`.
+    // Child exits with `_exit` without unwinding the parent.
+    let pid = unsafe { libc::fork() };
+    if pid < 0 {
+        return TargetPrep::Failed {
+            phase: "run",
+            diagnostics: format!("fork failed: {}", std::io::Error::last_os_error()),
+        };
+    }
+    if pid == 0 {
+        // SAFETY: fresh forked child of a single-threaded parent.
+        unsafe {
+            if libc::setpgid(0, 0) != 0
+                || libc::dup2(out_file.as_raw_fd(), 1) < 0
+                || libc::dup2(err_file.as_raw_fd(), 2) < 0
+            {
+                libc::_exit(125);
+            }
+            if let Some(limit_bytes) = max_fsize {
+                let lim = libc::rlimit {
+                    rlim_cur: limit_bytes,
+                    rlim_max: limit_bytes,
+                };
+                let _ = libc::setrlimit(libc::RLIMIT_FSIZE, &lim);
+            }
+            std::env::set_var("TMPDIR", &canonical_tmp);
+            std::env::set_var("TMP", &canonical_tmp);
+            std::env::set_var("TEMP", &canonical_tmp);
+            let status = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                faber_rt_clif::run_program(args, incipit)
+            }))
+            .unwrap_or(70);
+            let _ = std::io::stdout().flush();
+            let _ = std::io::stderr().flush();
+            libc::_exit(status);
+        }
+    }
+
+    let deadline = started + timeout;
+    let mut status: libc::c_int = 0;
+    let mut timed_out = false;
+    let mut signal = None;
+    let mut exit_code = None;
+    loop {
+        // SAFETY: polling our own child PID.
+        let done = unsafe { libc::waitpid(pid, &mut status, libc::WNOHANG) };
+        if done == pid {
+            if libc::WIFEXITED(status) {
+                exit_code = Some(libc::WEXITSTATUS(status));
+            } else if libc::WIFSIGNALED(status) {
+                signal = Some(libc::WTERMSIG(status));
+            }
+            break;
+        }
+        if done < 0 && std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
+            break;
+        }
+        if std::time::Instant::now() >= deadline {
+            timed_out = true;
+            let _ = isolation::kill_process_group(pid as u32);
+            // SAFETY: reap signaled child.
+            unsafe {
+                let _ = libc::waitpid(pid, &mut status, 0);
+            }
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+
+    let stdout = read_capped(&out_path, limits.max_stdout_bytes);
+    let stderr = read_capped(&err_path, limits.max_stderr_bytes);
+    TargetPrep::Completed {
+        exit_code,
+        signal,
+        stdout,
+        stderr,
+        output_dir,
+        timed_out,
+        elapsed_ms: started.elapsed().as_secs_f64() * 1000.0,
+    }
+}
+
+#[cfg(all(unix, feature = "mir-clif"))]
+fn read_capped(path: &Path, limit: usize) -> Vec<u8> {
+    use std::io::Read;
+    let Ok(mut file) = fs::File::open(path) else {
+        return Vec::new();
+    };
+    let mut buf = Vec::new();
+    let _ = (&mut file).take(limit as u64).read_to_end(&mut buf);
+    buf
+}
+
+/// Judge compile/qualify/emit diagnostics against a target's own contract.
+///
+/// Honors `contract.reject_tokens` (expected diagnostic oracle) before classifying named
+/// capability refusals so target declines stay exact and never redirect to another backend.
+pub(super) fn judge_diagnostics_against_contract(
+    contract: &TargetContract,
+    diagnostics: &str,
+    default_class: Option<RefusalClass>,
+    phase: &'static str,
+) -> (
+    &'static str,
+    Option<RefusalClass>,
+    Option<String>,
+    &'static str,
+) {
+    if !contract.reject_tokens.is_empty() {
+        let missing: Vec<&str> = contract
+            .reject_tokens
+            .iter()
+            .map(String::as_str)
+            .filter(|token| !diagnostics_contain_token(diagnostics, token))
+            .collect();
+        if missing.is_empty() {
+            if !contract.stderr_contains.iter().all(|frag| {
+                diagnostics_contain_token(diagnostics, frag) || diagnostics.contains(frag)
+            }) {
+                return (
+                    "fail",
+                    None,
+                    Some("reject stderr_contains mismatch".to_owned()),
+                    phase,
+                );
+            }
+            return ("refused", Some(RefusalClass::Designed), None, phase);
+        }
+        if let Some((name, class)) = named_capability_refusal(diagnostics)
+            && !contract
+                .reject_tokens
+                .iter()
+                .any(|token| diagnostic_tokens_match(token, &name))
+        {
+            return (
+                "refused",
+                Some(class),
+                Some(format!("{phase} refused: {name}: {diagnostics}")),
+                phase,
+            );
+        }
+        return (
+            "fail",
+            None,
+            Some(format!(
+                "reject diagnostic token(s) missing: {}",
+                missing.join(", ")
+            )),
+            phase,
+        );
+    }
+    if let Some((name, class)) = named_capability_refusal(diagnostics) {
+        return (
+            "refused",
+            Some(class),
+            Some(format!("{phase} refused: {name}: {diagnostics}")),
+            phase,
+        );
+    }
+    if let Some(class) = default_class {
+        return ("refused", Some(class), Some(diagnostics.to_owned()), phase);
+    }
+    ("fail", None, Some(diagnostics.to_owned()), phase)
+}
+
+/// Judge a completed target process execution against its own [`TargetContract`].
+pub(super) fn judge_run_against_contract(
+    contract: &TargetContract,
+    exit_code: Option<i32>,
+    signal: Option<i32>,
+    stdout: &[u8],
+    stderr: &[u8],
+    output_dir: Option<&Path>,
+    overflow_reports: &[String],
+) -> (&'static str, Option<RefusalClass>, Option<String>) {
+    if !overflow_reports.is_empty() {
+        return ("fail", None, Some(overflow_reports.join("; ")));
+    }
+    let stderr_text = String::from_utf8_lossy(stderr);
+    if sanitizer_report(&stderr_text) {
+        return ("fail", None, Some("sanitizer report on stderr".to_owned()));
+    }
+    let combined = format!("{stderr_text}{}", String::from_utf8_lossy(stdout));
+    let succeeded = exit_code == Some(0) && signal.is_none();
+
+    if !contract.reject_tokens.is_empty() {
+        if succeeded {
+            return (
+                "fail",
+                None,
+                Some("diagnostics oracle expected a rejection, but execution succeeded".to_owned()),
+            );
+        }
+        let missing: Vec<&str> = contract
+            .reject_tokens
+            .iter()
+            .map(String::as_str)
+            .filter(|token| !diagnostics_contain_token(&combined, token))
+            .collect();
+        if missing.is_empty() {
+            return ("refused", Some(RefusalClass::Designed), None);
+        }
+        return (
+            "fail",
+            None,
+            Some(format!(
+                "reject diagnostic token(s) missing: {}",
+                missing.join(", ")
+            )),
+        );
+    }
+
+    if matches!(contract.outcome, ResolvedOutcome::Rejects) {
+        return (
+            "fail",
+            None,
+            Some(format!(
+                "target {} expected rejection, got run exit {:?}",
+                contract.target, exit_code
+            )),
+        );
+    }
+
+    let exit_ok = match contract.exit {
+        ExitExpectation::Exact(want) => signal.is_none() && exit_code == Some(want),
+        ExitExpectation::NonZero => !succeeded,
+    };
+    if !exit_ok {
+        return (
+            "fail",
+            None,
+            Some(format!(
+                "exit mismatch: expected {:?}, got code={exit_code:?} signal={signal:?}",
+                contract.exit
+            )),
+        );
+    }
+    if let Some(fixture) = &contract.stdout
+        && let Some(reason) = fixture.read().stdout_mismatch(stdout)
+    {
+        return ("fail", None, Some(reason));
+    }
+    if contract.exit.expects_clean_exit() {
+        let filtered_stderr = without_engine_route_lines(stderr);
+        if let Some(fixture) = &contract.stderr
+            && let Some(reason) = fixture.read().stderr_mismatch(&filtered_stderr)
+        {
+            return ("fail", None, Some(reason));
+        }
+    }
+    if let Some(fragment) = &contract.stdout_contains
+        && !String::from_utf8_lossy(stdout).contains(fragment)
+    {
+        return ("fail", None, Some("stdout diagnostic mismatch".to_owned()));
+    }
+    if contract
+        .stderr_contains
+        .iter()
+        .any(|fragment| !diagnostics_contain_token(&stderr_text, fragment))
+    {
+        return ("fail", None, Some("stderr diagnostic mismatch".to_owned()));
+    }
+    if let Some(dir) = output_dir
+        && let Some(reason) = compare_file_oracles(&contract.files, dir)
+    {
+        return ("fail", None, Some(reason));
+    }
+    ("pass", None, None)
+}

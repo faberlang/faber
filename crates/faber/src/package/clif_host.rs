@@ -25,6 +25,13 @@ pub fn register_clif_runtime() {
     install_clif_host_ops(host_ops());
 }
 
+/// Return the full linked CLIF runtime and Norma symbol table for in-process JIT emission.
+#[cfg(feature = "mir-clif")]
+#[doc(hidden)]
+pub fn clif_runtime_symbols() -> Vec<(&'static str, *const u8)> {
+    crate::package::clif_std::runtime_symbols()
+}
+
 /// The runtime's evaluation entry points, adapted to the compiler's operations.
 fn host_ops() -> ClifHostOps {
     ClifHostOps {

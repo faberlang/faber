@@ -84,6 +84,8 @@ mod target_binding_test;
 #[path = "corpus_target_diagnostics_test.rs"]
 mod target_diagnostics_test;
 mod test_section;
+mod unified;
+mod unified_targets;
 
 use crate::cli::{CorpusArgs, CorpusCommand, CorpusRunArgs};
 use faber_cli::embedded_corpus;
@@ -817,6 +819,13 @@ fn resolve_corpus_run_input(input: Option<&Path>) -> ResolvedCorpusInput {
 }
 
 fn cmd_corpus_run(args: &CorpusRunArgs) {
+    if args.unified {
+        unified::execute(args);
+        return;
+    }
+    if !args.targets.is_empty() {
+        fail_usage("--targets applies only with --unified");
+    }
     // Checked before anything else, ahead of every target's dispatch.
     if let Some(message) = device_misuse(&args.device, &args.target) {
         fail_config(&message);
@@ -2880,7 +2889,7 @@ pub(super) fn judge_lower_pass(lowered: &Output) -> (&'static str, Option<String
 
 /// Compare every file oracle against a completed run. The returned reason names the
 /// case-relative output path and expected/observed digest (or `<missing>`).
-fn compare_file_oracles(oracles: &[FileOracle], output_dir: &Path) -> Option<String> {
+pub(super) fn compare_file_oracles(oracles: &[FileOracle], output_dir: &Path) -> Option<String> {
     for oracle in oracles {
         let path = output_dir.join(&oracle.path);
         let bytes = match fs::read(&path) {
@@ -2958,7 +2967,7 @@ fn judge_output_expectations(
     }
 }
 
-fn without_engine_route_lines(stderr: &[u8]) -> Vec<u8> {
+pub(super) fn without_engine_route_lines(stderr: &[u8]) -> Vec<u8> {
     let mut filtered = Vec::with_capacity(stderr.len());
     for line in stderr.split_inclusive(|byte| *byte == b'\n') {
         if !line.starts_with(b"engine: ")
@@ -3060,7 +3069,7 @@ pub(super) fn diagnostic_tokens_match(expected: &str, observed: &str) -> bool {
             .is_some_and(|(a, b)| a == b)
 }
 
-fn diagnostics_contain_token(diagnostics: &str, token: &str) -> bool {
+pub(super) fn diagnostics_contain_token(diagnostics: &str, token: &str) -> bool {
     if !radix::module::diagnostics::is_flat_diagnostic_code(token) {
         return diagnostics.contains(token);
     }
@@ -3149,7 +3158,7 @@ impl RefusalClass {
         }
     }
 
-    fn from_diagnostic_id(id: radix::module::diagnostics::DiagnosticId) -> Option<Self> {
+    pub(super) fn from_diagnostic_id(id: radix::module::diagnostics::DiagnosticId) -> Option<Self> {
         use radix::module::diagnostics::DiagnosticId;
         let name = id.name();
         if name.ends_with("NotYet")
@@ -3557,7 +3566,7 @@ pub(in crate::commands::corpus) fn judge_run_timeout(
 /// Recognize common sanitizer markers as disqualifying output for a known run failure.
 /// This is a substring filter over stderr, not a parser or an exhaustive detector; it prevents a
 /// memory/undefined-behavior report from accidentally satisfying an unrelated failure pin.
-fn sanitizer_report(stderr: &str) -> bool {
+pub(super) fn sanitizer_report(stderr: &str) -> bool {
     [
         "runtime error:",
         "AddressSanitizer:",

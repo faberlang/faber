@@ -1038,6 +1038,17 @@ pub struct CorpusRunArgs {
     /// `faber perf` passes this automatically
     #[arg(long)]
     pub release: bool,
+
+    /// Opt-in unified multi-target coordinator: analyze each eligible entry once and share one
+    /// native MIR across ISA and CLIF while qualifying C and Go independently. Defaults to
+    /// `isa,clif-jit,c,go` unless `--targets` overrides the list.
+    #[arg(long)]
+    pub unified: bool,
+
+    /// Comma-separated targets for `--unified` (defaults to `isa,clif-jit,c,go`). Rejected unless
+    /// `--unified` is also passed.
+    #[arg(long = "targets", value_name = "TARGET,...", value_delimiter = ',')]
+    pub targets: Vec<String>,
 }
 
 /// Library inspection and verification commands.
