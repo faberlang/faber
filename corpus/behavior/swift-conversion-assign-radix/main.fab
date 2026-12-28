@@ -11,6 +11,14 @@ main {
     let i32 octal ↤ "17" via oct ⊥ 0
     let i32 invalid ↤ "zz" via hex ⊥ 42
     let i32 decimal ↤ "17" ⊥ 0
+    let i32 negative ↤ "-ff" via hex ⊥ 0
+    let i32 invalid_binary ↤ "102" via bin ⊥ 42
+    let i32 invalid_octal ↤ "8" via oct ⊥ 42
+    let i32 overflow ↤ "80000000" via hex ⊥ 42
+    assert negative ≡ -255
+    assert invalid_binary ≡ 42
+    assert invalid_octal ≡ 42
+    assert overflow ≡ 42
     assert hx ≡ 255
     assert binary ≡ 5
     assert octal ≡ 15

@@ -852,7 +852,10 @@ pub(crate) fn write_conversion_assign_conversion(
             route: None,
             source: Box::new(source.clone()),
             target: HirConversionTarget::Type(target_ty),
-            params: Vec::new(),
+            params: match &expr.kind {
+                HirExpressionKind::ConversionAssign { params, .. } => params.clone(),
+                _ => Vec::new(),
+            },
             recovery: recovery.cloned().map(Box::new),
             implicit: None,
         },
