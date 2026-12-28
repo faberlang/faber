@@ -68,7 +68,7 @@ Because sections have zero alignment padding, a section whose predecessor has an
 
 `header.format_version` (`1`) versions **only the BFAB binary container and S-expression token encoding**. Each IR tier's semantic schema version (for example, HIR `SCHEMA_VERSION = 168`, LIR `SCHEMA_VERSION = 1`) lives independently in `TOC[i].tier_schema_version`. Bumping HIR from `168` to `169` does NOT bump BFAB `format_version`, and evolving BFAB container framing does NOT alter IR tier schema versions.
 
-Under the target [IR Versioning & Capabilities Contract](ir-versioning-and-capabilities.md), `TOC[i].tier_schema_version` carries the tier's canonical `format` major (`u32`) while `(requires (...))` sits at the front of the section payload (depth-1 child `2`, immediately after `(format <u32>)`) with zero changes to the BFAB v1 container layout.
+Under the [IR Versioning & Capabilities Contract](ir-versioning-and-capabilities.md), `TOC[i].tier_schema_version` packs `(format << 16) | revision`; legacy sequential schema versions (`<= 65535`) sit in `format == 0`. The `(requires (...))` gate is depth-1 child `2` of the section payload, immediately following the two-atom `(format <u32:major> <u32:revision>)` header (for example, `(format 2 0)`), with zero changes to the BFAB v1 container layout.
 
 ---
 

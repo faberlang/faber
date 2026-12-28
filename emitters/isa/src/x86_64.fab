@@ -1024,9 +1024,11 @@ fn lower_inst(mut X86Emitter fe, opt.AllocPlan plan, map<string, signed> imm_con
                     let signed r_val ← val_in_reg(mut fe, plan, inst.b, SCRATCH0)
                     fe.store_mem(sz, r_addr, 0, r_val)
 
+                    # Full C11 SC on both ISA targets requires this store-to-load barrier.
                     if ord ≡ "seq-cst" then fe.mfence()
                 }
                 case "add" {
+                    # Locked RMWs (including memory xchg) already provide full C11 SC barriers.
                     let string rv ← inst.res_names[0]
                     let string ty ← inst.res_tys[0]
 
@@ -2863,6 +2865,7 @@ fn compile_verified_isa_abi_asm(x86_64_isa_abi.AbiLoweringInput input) → strin
 
 +++ faber test
 import from "./x86_64" let x86
+import from "./x86_64_core" let x86_core
 import from "./x86_64_isa"
 import from "./x86_64_isa_abi" let isa_abi
 import from "./elf"
@@ -2961,7 +2964,7 @@ fn isa_run_pipeline(ir.Func f, profile.TargetProfile p, bool opt_on) → tuple<i
 
 describe "isa-x86_64 encoder regressions" {
     test "encodes_prologue_epilogue_and_rsp_sib" {
-        mut x86.X86Emitter e ← x86.new_x86_emitter()
+        mut x86_core.X86Emitter e ← x86.new_x86_emitter()
         e.push(5)
         e.mov_reg(true, 5, 4)
         e.sub_rsp_imm(32)
@@ -2976,7 +2979,7 @@ describe "isa-x86_64 encoder regressions" {
         assert e.relocs.length() ≡ 0
     }
     test "encodes_8bit_rex_for_sil_and_dil" {
-        mut x86.X86Emitter e ← x86.new_x86_emitter()
+        mut x86_core.X86Emitter e ← x86.new_x86_emitter()
         e.setcc(4, 7)
         e.movzx_b(0, 7)
         let list<signed> expected ← [0x40, 0x0f, 0x94, 0xc7, 0x40, 0x0f, 0xb6, 0xc7]
@@ -2984,7 +2987,7 @@ describe "isa-x86_64 encoder regressions" {
         assert e.fixups.length() ≡ 0
     }
     test "encodes_imm8_and_imm32_alu_and_cmp" {
-        mut x86.X86Emitter e ← x86.new_x86_emitter()
+        mut x86_core.X86Emitter e ← x86.new_x86_emitter()
         e.add_imm(false, 12, 1)
         e.sub_imm(false, 6, 1000000)
         e.cmp_imm(false, 6, 1000000)
@@ -2993,7 +2996,7 @@ describe "isa-x86_64 encoder regressions" {
         assert e.fixups.length() ≡ 0
     }
     test "encodes_lea_add_reg_and_imm_special_regs" {
-        mut x86.X86Emitter e ← x86.new_x86_emitter()
+        mut x86_core.X86Emitter e ← x86.new_x86_emitter()
         e.lea_add_reg(false, 6, 0, 2)
         e.lea_add_reg(false, 10, 13, 12)
         e.lea_add_reg(false, 0, 13, 13)
@@ -3765,7 +3768,7 @@ describe "constant small memzero and memcpy lowering" {
 
 describe "direct integer converts on x86-64" {
     test "movsx_b32, movsx_w32, and movsx_b encode explicit REX for 8-bit regs >= 4" {
-        mut x86.X86Emitter e ← x86.new_x86_emitter()
+        mut x86_core.X86Emitter e ← x86.new_x86_emitter()
         e.movsx_b32(0, 0)
         e.movsx_b32(0, 7)
         e.movsx_b32(8, 7)
@@ -3854,7 +3857,7 @@ describe "direct integer converts on x86-64" {
 
 describe "direct 8-bit test on select and br" {
     test "test_reg8 encodes 0x84 with explicit REX for spl/bpl/sil/dil and high regs" {
-        mut x86.X86Emitter e ← x86.new_x86_emitter()
+        mut x86_core.X86Emitter e ← x86.new_x86_emitter()
         e.test_reg8(0, 0)
         e.test_reg8(1, 1)
         e.test_reg8(4, 4)

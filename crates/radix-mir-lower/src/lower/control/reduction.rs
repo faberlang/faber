@@ -200,6 +200,7 @@ impl<'a> FunctionBuilder<'a> {
     /// before lowering because the context's queue handles are shared across builders.
     fn reduction_snapshot(&self) -> Self {
         Self {
+            space_projection_caches: self.space_projection_caches.clone(),
             captured_head_values: self.captured_head_values.clone(),
             lazy_cursor_bindings: self.lazy_cursor_bindings.clone(),
             lazy_cursor_temps: self.lazy_cursor_temps.clone(),
