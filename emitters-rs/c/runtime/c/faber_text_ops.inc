@@ -37,6 +37,11 @@ static inline faber_text faber_text_copy(faber_arena *arena, const char *from, s
     return faber_text_make(arena, from, length, faber_text_count_cps(from, length));
 }
 
+/* Copy a NUL-terminated temporary C string into the arena with a text header. */
+static inline faber_text faber_text_from_cstr(faber_arena *arena, const char *text) {
+    return faber_text_copy(arena, text, strlen(text));
+}
+
 static inline int64_t faber_text_length(faber_text text) {
     return faber_text_hdr(text)->cps;
 }
