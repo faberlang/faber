@@ -952,6 +952,8 @@ pub enum PlanValidationError {
     DistributedSumZeroLength,
     /// A grid reduction retains no source-workgroup partial rows.
     GridReduceZeroPartialsCap,
+    /// A reduction must have exactly one well-formed tensor or virtual source.
+    GridReduceInvalidSource,
     /// A grouped grid reduction has no bucket axes; use `None` for the scalar form.
     GridReduceEmptyGroupShape,
     /// The checked product of a grid reduction's literal bucket extents exceeds u64.
@@ -1180,6 +1182,7 @@ impl fmt::Display for PlanValidationError {
             Self::GridReduceZeroPartialsCap => {
                 write!(f, "grid reduction requires at least one partial slot")
             }
+            Self::GridReduceInvalidSource => write!(f, "grid reduction has an invalid source"),
             Self::GridReduceEmptyGroupShape => {
                 write!(
                     f,

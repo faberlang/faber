@@ -291,6 +291,55 @@ fn param_name(binding: &radix_kir::Binding) -> &str {
     }
 }
 
+fn is_presence_binding(binding: &radix_kir::Binding, expected: &str) -> bool {
+    use radix_kir::{Access, BindingSource, BoundParam, ElemType, ScalarType, Type};
+    matches!(
+        &binding.source,
+        BindingSource::Param(BoundParam::Buffer {
+            name,
+            elem: ElemType::Value(Type::Scalar(ScalarType::U32)),
+            access: Access::Write | Access::ReadWrite,
+            ..
+        }) if name == expected
+    )
+}
+
+fn decode_device_presence(bytes: &[u8], span: Span) -> Result<bool, RunnerError> {
+    let bytes: [u8; 4] = bytes.try_into().map_err(|_| {
+        missing_fact(
+            span,
+            E_INVALID_ARGS,
+            "device result presence is not a u32 cell",
+        )
+    })?;
+    match u32::from_le_bytes(bytes) {
+        0 => Ok(false),
+        1 => Ok(true),
+        _ => Err(missing_fact(
+            span,
+            E_INVALID_ARGS,
+            "invalid device result presence",
+        )),
+    }
+}
+
+fn grid_source_empty(plan: &CollectionKernelPlan, shapes: &[Vec<u64>]) -> bool {
+    let CollectionKernelPlan::GridReduce {
+        source_resource,
+        virtual_extents,
+        ..
+    } = plan
+    else {
+        return false;
+    };
+    if let Some(extents) = virtual_extents {
+        return extents.contains(&0);
+    }
+    source_resource
+        .and_then(|slot| shapes.get(slot))
+        .is_some_and(|shape| shape.contains(&0))
+}
+
 /// The scratch declaration a scratch binding names, or `""` for another
 /// source. A refusal built from it keeps the binding's name.
 fn scratch_name(binding: &radix_kir::Binding) -> &str {
@@ -713,6 +762,8 @@ pub struct SessionKernelDispatcher {
     /// Program scratch of KIR classes, grow-only, keyed by (class index,
     /// scratch index): the buffer and its length in bytes.
     pub kir_scratch: BTreeMap<(usize, usize), (SessionHandle, u64)>,
+    /// Presence cell for the KIR call currently being delivered.
+    kir_result_presence: Option<SessionHandle>,
     /// The scratch the KIR call in flight binds, by scratch index. One
     /// allocation serves every launch: it is cleared and refilled per call.
     kir_scratch_slots: Vec<(SessionHandle, u64)>,
@@ -1354,6 +1405,7 @@ impl SessionKernelDispatcher {
         use_resource_sources: bool,
         span: Span,
     ) -> Result<Option<Value>, RunnerError> {
+        self.kir_result_presence = None;
         let encode_started = std::time::Instant::now();
         let waited_before = self.session.blocking_wait_ns();
         let unit = &binding.unit;
@@ -2404,6 +2456,22 @@ impl SessionKernelDispatcher {
         // A whole-grid reduction over an empty source folds nothing: its
         // result is its `coalesce` fallback, stored here from the run-time
         // extent without a launch.
+        if grid_source_empty(&unit.plan, &shapes)
+            && matches!(
+                &unit.plan,
+                CollectionKernelPlan::GridReduce {
+                    virtual_extents: Some(_),
+                    ..
+                }
+            )
+            && self.result_layouts.get(&unit.entry).is_some_and(|layout| {
+                layout.presence == Some(radix_mir::abi::ResultPresence::DeviceCell)
+            })
+        {
+            self.scratch.dispatch_bound = bound;
+            self.scratch.dispatch_written_bindings = written_bindings;
+            return Ok(Some(Value::Nil));
+        }
         if matches!(unit.plan, CollectionKernelPlan::GridReduce { .. })
             && matches!(
                 launch_stages_for_call(unit, &shapes),
@@ -2552,15 +2620,8 @@ impl SessionKernelDispatcher {
         }
         // A grid reduction whose launch KIR owns declares its own partials
         // scratch; an empty source never reaches KIR and keeps the old path.
-        if let CollectionKernelPlan::GridReduce {
-            partial_layout,
-            source_resource,
-            ..
-        } = &unit.plan
-            && !(self.kir.contains_key(&unit.entry)
-                && !shapes
-                    .get(*source_resource)
-                    .is_some_and(|shape| shape.contains(&0)))
+        if let CollectionKernelPlan::GridReduce { partial_layout, .. } = &unit.plan
+            && !(self.kir.contains_key(&unit.entry) && !grid_source_empty(&unit.plan, &shapes))
         {
             let bytes = unit
                 .plan
@@ -2822,14 +2883,17 @@ impl SessionKernelDispatcher {
         // launch, the extents and the split; no planner geometry is read.
         // An empty reduction source launches nothing: the existing path
         // answers it from the `coalesce` value.
-        let empty_grid_source = match &unit.plan {
+        let empty_grid_source = grid_source_empty(&unit.plan, &shapes);
+        if matches!(
+            &unit.plan,
             CollectionKernelPlan::GridReduce {
-                source_resource, ..
-            } => shapes
-                .get(*source_resource)
-                .is_some_and(|shape| shape.contains(&0)),
-            _ => false,
-        };
+                virtual_extents: Some(_),
+                ..
+            }
+        ) && !self.kir.contains_key(&unit.entry)
+        {
+            return Err(not_yet(span, "virtual grid reduction requires KIR"));
+        }
         if let Some(classes) = self
             .kir
             .get(&unit.entry)
@@ -3061,10 +3125,10 @@ impl SessionKernelDispatcher {
             let reduces = match &unit.plan {
                 CollectionKernelPlan::GridReduce {
                     source_resource, ..
-                } => unit.resources.get(*source_resource).and_then(|resource| {
-                    buffer_at(
-                        source_resource + genus_below(&genus_bindings, resource.binding.binding),
-                    )
+                } => source_resource.and_then(|slot| {
+                    unit.resources.get(slot).and_then(|resource| {
+                        buffer_at(slot + genus_below(&genus_bindings, resource.binding.binding))
+                    })
                 }),
                 _ => None,
             };
@@ -3154,9 +3218,8 @@ impl SessionKernelDispatcher {
             self.launch_log.push((entry.to_owned(), role));
         }
         if !launch_ids.is_empty() {
-            let empty_grid = matches!(&unit.plan, CollectionKernelPlan::GridReduce { source_resource, .. }
-                if self.kir.contains_key(&unit.entry)
-                    && shapes.get(*source_resource).is_some_and(|shape| shape.contains(&0)));
+            let empty_grid =
+                self.kir.contains_key(&unit.entry) && grid_source_empty(&unit.plan, &shapes);
             self.note_old_path(
                 unit,
                 u64::try_from(launch_ids.len()).unwrap_or(u64::MAX),
@@ -3460,6 +3523,36 @@ impl SessionKernelDispatcher {
         for (slot, token) in written_args {
             if let Some(value) = args.get(slot) {
                 mark_written_value_residency(value, token, &hook);
+            }
+        }
+        let optional_device_cell = self.result_layouts.get(&unit.entry).is_some_and(|layout| {
+            layout.presence == Some(radix_mir::abi::ResultPresence::DeviceCell)
+        });
+        if optional_device_cell || self.kir_result_presence.is_some() {
+            if optional_device_cell && outputs.len() != 1 {
+                return Err(missing_fact(
+                    span,
+                    E_INVALID_ARGS,
+                    "device presence requires one result buffer",
+                ));
+            }
+            let handle = self.kir_result_presence.take().ok_or_else(|| {
+                missing_fact(
+                    span,
+                    E_DEVICE_UNSUPPORTED,
+                    "device result presence is not bound",
+                )
+            })?;
+            let bytes = self
+                .session
+                .read(handle, 0, 4)
+                .map_err(|error| device_error(span, &error))?;
+            self.deliver_faults_as_error()?;
+            if !decode_device_presence(&bytes, span)? {
+                if optional_device_cell {
+                    return Ok(Some(Value::Nil));
+                }
+                return Err(not_yet(span, "an empty virtual extremum needs a fallback"));
             }
         }
         // No fresh output: the call is a statement. One: the forward return
@@ -4276,6 +4369,50 @@ impl SessionKernelDispatcher {
         let index = select_kir_class_index(classes, unit, shapes, extents)
             .map_err(|error| refusals.impossible(format!("class selection: {error}")))?;
         let class = &classes[index];
+        let expects_cell = self.result_layouts.get(&unit.entry).is_some_and(|layout| {
+            layout.presence == Some(radix_mir::abi::ResultPresence::DeviceCell)
+        });
+        let has_cell = matches!(
+            &unit.plan,
+            CollectionKernelPlan::GridReduce {
+                result_presence: Some(_),
+                ..
+            }
+        );
+        if expects_cell && !has_cell {
+            return Err(refusals.impossible("result presence plan has no cell".to_owned()));
+        }
+        if let CollectionKernelPlan::GridReduce {
+            result_presence: Some(name),
+            ..
+        } = &unit.plan
+        {
+            let valid = class.record.stages.last().is_some_and(|stage| {
+                stage
+                    .bindings
+                    .iter()
+                    .filter(|binding| is_presence_binding(binding, name))
+                    .count()
+                    == 1
+            });
+            if !valid {
+                return Err(refusals.impossible(format!(
+                    "result presence `{name}` is not a writable u32 buffer in the final stage"
+                )));
+            }
+            let (handle, _) = grown_buffer(
+                &mut self.session,
+                &mut self.kir_scratch,
+                (class.class_id, usize::MAX),
+                4,
+            )
+            .map_err(|error| device_error(span, &error))?;
+            self.settlement_proven = false;
+            self.session
+                .clear_range(handle, 0, 4)
+                .map_err(|error| device_error(span, &error))?;
+            self.kir_result_presence = Some(handle);
+        }
         if self.session.class().backend().is_some()
             && class.template.fault_stages > 0
             && self.faults.has_recoverable_sites(&unit.entry)
@@ -4319,6 +4456,17 @@ impl SessionKernelDispatcher {
             ));
         }
         self.plan_kir_launches(unit, class, bound, extents, scratch_slots, &refusals)?;
+        if self.kir_result_presence.is_some()
+            && !self
+                .scratch
+                .kir_planned
+                .iter()
+                .any(|launch| launch.stage_index + 1 == class.record.stages.len())
+        {
+            return Err(
+                refusals.impossible("result presence final stage was not launched".to_owned())
+            );
+        }
         let plan_ns = u64::try_from(plan_started.elapsed().as_nanos()).unwrap_or(u64::MAX);
         let plan_wait = self.session.blocking_wait_ns().saturating_sub(plan_waited);
         self.launch_plan_ns = self
@@ -4550,6 +4698,20 @@ impl SessionKernelDispatcher {
                     })?
                 }
                 KirBindingTemplate::Unbound => {
+                    if let CollectionKernelPlan::GridReduce {
+                        result_presence: Some(name),
+                        ..
+                    } = &unit.plan
+                        && is_presence_binding(binding, name)
+                        && let Some(handle) = self.kir_result_presence
+                    {
+                        self.scratch.kir_slots.push(LaunchSlot::Buffer {
+                            id: handle.id(),
+                            offset: 0,
+                            span_bytes: 4,
+                        });
+                        continue;
+                    }
                     return Err(
                         refusals.impossible(format!("no resource for `{}`", param_name(binding)))
                     );

@@ -255,6 +255,7 @@ fn with_request_mode<T>(
         Probe::LiftPair { op } => Some(MirIntrinsic::TensorLift(op)),
         Probe::CollectionSum => Some(MirIntrinsic::Collection(MirCollectionOp::Sum)),
         Probe::DeclaredSum => Some(MirIntrinsic::ThreadReduce(MirFilumReduceOp {
+            virtual_domain: None,
             ordered: false,
             op: MirReduceOp::Sum,
             form: MirFilumForm::Declared,

@@ -48,6 +48,7 @@ fn boolean_quantifier_kernel(op: MirReduceOp, group: bool) -> MirFunction {
                     }),
                     call: MirRuntimeCall {
                         intrinsic: MirIntrinsic::ThreadReduce(MirFilumReduceOp {
+                            virtual_domain: None,
                             ordered: false,
                             op,
                             form: MirFilumForm::Grid,

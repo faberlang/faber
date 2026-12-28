@@ -41,6 +41,7 @@ fn integer_grid_arg_cpu_matches_oracle() {
             for op in [FoldOp::ArgMax, FoldOp::ArgMin] {
                 for output in [ScalarType::I32, ScalarType::U32] {
                     let spec = GridReduceSpec {
+                        virtual_domain: None,
                         ordered: false,
                         name: "grid".into(),
                         op,

@@ -71,6 +71,49 @@ impl Validator<'_, '_> {
         span: Span,
     ) -> bool {
         let rank = op.coordinates.len();
+        if let Some(domain) = &op.virtual_domain {
+            let Some(term_captures) = op
+                .term_captures
+                .and_then(|count| usize::try_from(count).ok())
+            else {
+                self.error(span, "virtual reduction requires a term helper");
+                return false;
+            };
+            let Some(predicate_captures) = usize::try_from(domain.predicate_captures).ok() else {
+                self.error(span, "virtual predicate capture count overflows");
+                return false;
+            };
+            let predicate_at = term_captures
+                .checked_add(1)
+                .and_then(|n| n.checked_add(predicate_captures));
+            let valid = op.form == MirFilumForm::Grid
+                && op.group.is_none()
+                && rank > 0
+                && domain.extents.len() == rank
+                && domain
+                    .extents
+                    .iter()
+                    .try_fold(1u64, |n, extent| n.checked_mul(*extent))
+                    .is_some()
+                && predicate_at.is_some_and(|index| {
+                    call.args.len() == index + 1
+                        && matches!(
+                            call.args.get(term_captures),
+                            Some(MirOperand::Constant(MirConstant::Function(_)))
+                        )
+                        && matches!(
+                            call.args.get(index),
+                            Some(MirOperand::Constant(MirConstant::Function(_)))
+                        )
+                });
+            if !valid {
+                self.error(
+                    span,
+                    "virtual grid reduction has invalid domain or helper operands",
+                );
+            }
+            return valid;
+        }
         // Group key helpers follow the optional term helper;
         // each key carries its captures and function constant.
         let term_operands = op.term_captures.map_or(0, |captures| captures as usize + 1);

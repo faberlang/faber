@@ -61,7 +61,9 @@ fn a_gather_plan_lowers_with_symbolic_bindings() {
 #[test]
 fn a_plan_with_a_payload_is_refused_under_its_recipe_name() {
     let plan = CollectionKernelPlan::GridReduce {
-        source_resource: 0,
+        source_resource: Some(0),
+        virtual_extents: None,
+        result_presence: None,
         rank: 1,
         group_shape: None,
         workgroup: 256,

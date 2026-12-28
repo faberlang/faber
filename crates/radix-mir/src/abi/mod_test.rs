@@ -3015,6 +3015,7 @@ fn an_optional_grid_reduce_result_uses_its_scalar_payload_layout() {
             destination: Some(MirPlace::local(MirLocalId(1))),
             call: MirRuntimeCall {
                 intrinsic: MirIntrinsic::ThreadReduce(crate::MirFilumReduceOp {
+                    virtual_domain: None,
                     ordered: false,
                     op: crate::MirReduceOp::ArgMax,
                     form: crate::MirFilumForm::Grid,
@@ -3041,6 +3042,37 @@ fn an_optional_grid_reduce_result_uses_its_scalar_payload_layout() {
         .expect("an optional scalar grid result uses its payload ABI");
     assert_eq!(signature.output.element_count, 1);
     assert_eq!(signature.output.element_ty, index);
+
+    let tensor_layout = MirKernelResultLayout::for_grid_reduce(&function, &validation)
+        .expect("tensor layout")
+        .expect("grid reduction");
+    assert_eq!(tensor_layout.presence, Some(ResultPresence::SourceExtent));
+    let MirStatementKind::RuntimeCall { call, .. } = &mut function.blocks[0].statements[0].kind
+    else {
+        panic!("grid call");
+    };
+    let MirIntrinsic::ThreadReduce(reduce) = &mut call.intrinsic else {
+        panic!("grid reduction");
+    };
+    reduce.op = crate::MirReduceOp::Max;
+    reduce.virtual_domain = Some(crate::MirVirtualReduceDomain {
+        extents: vec![4],
+        predicate_captures: 0,
+    });
+    reduce.term_ty = index;
+    let partial = grid_reduce_partial_layout(reduce, &validation).expect("virtual partial layout");
+    assert_eq!(partial.value_bytes, 8);
+    assert!(partial.seen);
+    call.args.clear();
+    let virtual_layout = MirKernelResultLayout::for_grid_reduce(&function, &validation)
+        .expect("virtual layout")
+        .expect("virtual grid reduction");
+    assert_eq!(virtual_layout.presence, Some(ResultPresence::DeviceCell));
+    function.return_ty = index;
+    let required_layout = MirKernelResultLayout::for_grid_reduce(&function, &validation)
+        .expect("required layout")
+        .expect("virtual grid reduction");
+    assert_eq!(required_layout.presence, None);
 }
 
 #[test]
@@ -3062,6 +3094,7 @@ fn rank_two_arg_grid_signature_uses_two_coordinate_cells() {
             destination: Some(MirPlace::local(MirLocalId(1))),
             call: MirRuntimeCall {
                 intrinsic: MirIntrinsic::ThreadReduce(crate::MirFilumReduceOp {
+                    virtual_domain: None,
                     ordered: false,
                     op: crate::MirReduceOp::ArgMax,
                     form: crate::MirFilumForm::Grid,
@@ -3136,6 +3169,7 @@ fn an_optional_sized_scalar_grid_result_is_refused_by_the_kernel_cell_predicate(
             destination: Some(MirPlace::local(MirLocalId(1))),
             call: MirRuntimeCall {
                 intrinsic: MirIntrinsic::ThreadReduce(crate::MirFilumReduceOp {
+                    virtual_domain: None,
                     ordered: false,
                     op: crate::MirReduceOp::ArgMax,
                     form: crate::MirFilumForm::Grid,
@@ -3183,6 +3217,7 @@ fn an_optional_non_scalar_grid_result_is_refused_by_name() {
             destination: Some(MirPlace::local(MirLocalId(1))),
             call: MirRuntimeCall {
                 intrinsic: MirIntrinsic::ThreadReduce(crate::MirFilumReduceOp {
+                    virtual_domain: None,
                     ordered: false,
                     op: crate::MirReduceOp::Max,
                     form: crate::MirFilumForm::Grid,

@@ -441,6 +441,7 @@ fn thread_ordered_collective_codec_test() {
     for ordered in [false, true] {
         let operations = [
             MirIntrinsic::ThreadReduce(MirFilumReduceOp {
+                virtual_domain: None,
                 ordered,
                 op: MirReduceOp::Sum,
                 form: MirFilumForm::Grid,

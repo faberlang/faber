@@ -393,6 +393,9 @@ impl<'a> FunctionBuilder<'a> {
             .ty
             .is_some_and(|ty| matches!(self.normalized_type(ty), Type::Space(_)))
         {
+            if self.is_device_lowering() {
+                return self.lower_virtual_space_reduction(reduction);
+            }
             return self.lower_space_reduction(reduction);
         }
         let ReductionExpr {

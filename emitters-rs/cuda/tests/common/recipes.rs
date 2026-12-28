@@ -290,6 +290,7 @@ pub fn grid_reduces() -> Vec<Labelled> {
         for combine in [GridCombine::TwoStage, GridCombine::LastWorkgroup] {
             for determinism in [Determinism::Bounded, Determinism::Deterministic] {
                 let spec = GridReduceSpec {
+                    virtual_domain: None,
                     ordered: false,
                     name: "grid".into(),
                     op,
@@ -330,6 +331,7 @@ pub fn grid_reduces() -> Vec<Labelled> {
                     (ScalarType::U32, ScalarType::U64),
                 ] {
                     let integer = GridReduceSpec {
+                        virtual_domain: None,
                         elem,
                         output_elem: output,
                         output_policy: radix_kir::ir::StorePolicy::Trapping,
@@ -354,6 +356,7 @@ pub fn grid_reduces() -> Vec<Labelled> {
                 ] {
                     for op in [FoldOp::ArgMax, FoldOp::ArgMin] {
                         let arg = GridReduceSpec {
+                            virtual_domain: None,
                             op,
                             elem,
                             output_elem: output,
@@ -404,6 +407,7 @@ fn grid_reduce_forms() -> Vec<Labelled> {
     };
     for determinism in [Determinism::Bounded, Determinism::Deterministic] {
         let computed = GridReduceSpec {
+            virtual_domain: None,
             ordered: false,
             name: "grid".into(),
             op: FoldOp::Max,
@@ -434,6 +438,7 @@ fn grid_reduce_forms() -> Vec<Labelled> {
         });
         let coord = VarId(KEY_VAR_BASE);
         let grouped = GridReduceSpec {
+            virtual_domain: None,
             ordered: false,
             name: "grouped".into(),
             op: FoldOp::Sum,

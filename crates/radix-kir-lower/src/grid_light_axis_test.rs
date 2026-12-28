@@ -68,7 +68,7 @@ fn rank3_light_axis_reductions_lower_from_source() {
         };
         for target in [Target::cranelift(), Target::metal()] {
             let elems = BTreeMap::from([
-                (operands.source, ScalarType::F32),
+                (operands.source.expect("tensor source"), ScalarType::F32),
                 (operands.output, ScalarType::F32),
             ]);
             let programs = super::lower_grid_kernel(
@@ -89,7 +89,7 @@ fn rank3_light_axis_reductions_lower_from_source() {
                     })
                 })
                 .collect();
-            let input = format!("b{}", operands.source);
+            let input = format!("b{}", operands.source.expect("tensor source"));
             let output = format!("b{}", operands.output);
             let mut memory = radix_kir_oracle::Memory::new()
                 .with_buffer(&input, radix_kir_oracle::Buffer::from_f32(&values))

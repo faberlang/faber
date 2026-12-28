@@ -258,6 +258,53 @@ fn lower_source_to_mir(source: &str) -> crate::lower::LoweredMirUnit<'static> {
     lower_analyzed_unit(view, crate::lower::MirLoweringOptions::default()).expect("MIR lowering")
 }
 
+#[test]
+fn virtual_space_reduction_builds_source_free_grid() {
+    let unit = lower_source_to_mir(
+        r#"
+space Values { axis u32 x ∈ [1, 2, 3] without x ≡ 2 }
+@ kernel
+@ public
+fn total() → u32 {
+    return reduce via sum from Values at [i] thread lane let p { return p.x }
+}
+"#,
+    );
+    let (device, _, emissions) = radix_kir_lower::device_program::build_device_program_with_emissions(
+        &unit.validated,
+        &unit.interner,
+        &radix_mir::device::MirCompanionMap::default(),
+        None,
+        radix_kir_lower::device_program::DeviceProgramLifetime::SingleRun,
+        &unit.device_function_metadata,
+        &radix_kir_lower::device_program::DeviceProgramBuildOptions::default(),
+        None,
+    )
+    .expect("virtual device program");
+    assert_eq!(emissions.len(), 1);
+    assert!(matches!(&device.kernels[0].plan,
+        radix_kir_lower::CollectionKernelPlan::GridReduce { source_resource: None, virtual_extents: Some(extents), .. }
+        if extents == &[3]));
+    let target = radix_kir::Target::metal();
+    let programs = radix_kir_lower::profile::lower_kernel(
+        &unit.validated,
+        &unit.device_function_metadata,
+        &device.kernels[0],
+        &emissions[0],
+        &target,
+        radix_kir::Determinism::Bounded,
+    )
+    .expect("source-free KIR");
+    assert_eq!(programs.len(), 1);
+    use radix_kir::printer::Printer as _;
+    let printed = faber_emit_metal::kir::MetalPrinter
+        .print(&programs[0], &target)
+        .expect("Metal emission");
+    let metal = printed.artifact.text().expect("Metal text");
+    println!("{metal}");
+    assert!(!metal.contains("virtual_points"), "{metal}");
+}
+
 fn find_mir_function<'a>(unit: &'a crate::lower::LoweredMirUnit<'_>, name: &str) -> &'a crate::lower::MirFunction {
     unit.validated
         .program()

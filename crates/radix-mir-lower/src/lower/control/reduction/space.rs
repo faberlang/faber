@@ -1,6 +1,7 @@
 //! Sequential folds over the valid members of a virtual space.
 
 use super::*;
+use crate::lower::control::{FilumTermFunction, mir_reduce_op};
 use crate::lower::space::SpaceLoweringDescriptor;
 use handroll::FxHashMap;
 
@@ -197,6 +198,62 @@ fn uses_binding(body: &HirBlock, filter: Option<&HirExpression>, binding: DefId)
 }
 
 impl FunctionBuilder<'_> {
+    pub(super) fn lower_virtual_space_reduction(&mut self, reduction: ReductionExpr<'_>) -> Option<MirOperand> {
+        let ReductionExpr { op, source, coordinates, binding, filter, body, identity, conversion, expr, .. } =
+            reduction;
+        if !self.is_lane_region(expr)
+            || reduction.group.is_some()
+            || !reduction.lockstep.is_empty()
+            || filter.is_some()
+            || identity.is_some()
+        {
+            self.errors
+                .push(MirError::not_yet(expr.span, "virtual grid reduction form"));
+            return None;
+        }
+        let Type::Space(space) = self.normalized_type(source.ty?).clone() else {
+            return None;
+        };
+        let descriptor = match SpaceLoweringDescriptor::from_space_def(space, self.types) {
+            Some(Ok(domain)) => domain,
+            _ => {
+                self.errors.push(MirError::not_yet(
+                    source.span,
+                    "virtual grid reduction requires a concrete domain",
+                ));
+                return None;
+            }
+        };
+        if !coordinates.is_empty() && coordinates.len() != descriptor.rank() {
+            self.errors
+                .push(MirError::not_yet(expr.span, "virtual grid reduction coordinate rank"));
+            return None;
+        }
+        let result = expr.ty?;
+        let payload = self.types.nullable_inner(result).unwrap_or(result);
+        let Some(op) = mir_reduce_op(op) else {
+            self.errors
+                .push(MirError::not_yet(expr.span, "virtual grid reduction operator"));
+            return None;
+        };
+        self.lower_filum_term_function(FilumTermFunction {
+            virtual_domain: Some(&descriptor),
+            op,
+            form: MirFilumForm::Grid,
+            coordinates,
+            filum: reduction.filum,
+            binding,
+            conversion,
+            body: body?,
+            element_ty: self.types.primitive(Primitive::Int),
+            args: Vec::new(),
+            group: None,
+            group_args: Vec::new(),
+            result_mir_ty: MirType::semantic(payload),
+            expr,
+        })
+    }
+
     pub(super) fn lower_space_reduction(&mut self, reduction: ReductionExpr<'_>) -> Option<MirOperand> {
         use radix_hir::HirReductionOp as Op;
         let ReductionExpr { op, source, coordinates, binding, filter, body, identity, conversion, expr, .. } =

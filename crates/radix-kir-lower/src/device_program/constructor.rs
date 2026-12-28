@@ -4868,18 +4868,40 @@ fn lane_grid_plan(
     // A reduction's source is explicit because a kernel can bind unrelated read buffers.
     // Choosing the first reader would silently change the reduction's domain.
     if let Some((filum, source_local)) = radix_mir::abi::grid_reduce_node(function) {
-        let source_resource = resources
-            .iter()
-            .position(|resource| resource.source_local == Some(source_local))
-            .ok_or_else(|| "grid reduce source tensor has no storage-buffer resource".to_owned())?;
-        let rank = u8::try_from(filum.coordinates.len())
-            .ok()
-            .filter(|rank| *rank > 0)
-            .ok_or_else(|| "grid reduce source tensor has no static rank".to_owned())?;
+        let source_resource = source_local
+            .map(|local| {
+                resources
+                    .iter()
+                    .position(|resource| resource.source_local == Some(local))
+                    .ok_or_else(|| {
+                        "grid reduce source tensor has no storage-buffer resource".to_owned()
+                    })
+            })
+            .transpose()?;
+        let virtual_extents = filum
+            .virtual_domain
+            .as_ref()
+            .map(|domain| domain.extents.clone());
+        let rank = u8::try_from(
+            virtual_extents
+                .as_ref()
+                .map_or(filum.coordinates.len(), Vec::len),
+        )
+        .ok()
+        .filter(|rank| *rank > 0)
+        .ok_or_else(|| "grid reduce source tensor has no static rank".to_owned())?;
         let partial_layout = radix_mir::abi::grid_reduce_partial_layout(filum, validation)
             .map_err(|error| error.message)?;
         return Ok(Some(CollectionKernelPlan::GridReduce {
             source_resource,
+            virtual_extents,
+            result_presence: filum.virtual_domain.as_ref().and_then(|_| {
+                matches!(
+                    filum.op,
+                    radix_mir::MirReduceOp::Min | radix_mir::MirReduceOp::Max
+                )
+                .then(|| "virtual_result_presence".to_owned())
+            }),
             rank,
             group_shape: filum.group.as_ref().map(|group| group.dimensions.clone()),
             workgroup: crate::kernel_plan::GRID_REDUCE_WORKGROUP,

@@ -590,11 +590,13 @@ fn single_lane_vector_param(ty: MirType, validation: &MirValidationContext<'_>) 
             || (vector.width == 3 && vector.element.size_bits() == 32))
 }
 
-/// Find the first whole-grid reduction with a local-place source in stored statement order.
+/// Find the first whole-grid reduction in stored statement order.
 ///
-/// Returns its node and alias-resolved source local, or `None` if no such call exists. This does
+/// Returns its node and optional alias-resolved source local, or `None` if no such call exists. This does
 /// not itself prove lane form, parameter membership, or absence of projections on the source.
-pub fn grid_reduce_node(function: &MirFunction) -> Option<(&crate::MirFilumReduceOp, MirLocalId)> {
+pub fn grid_reduce_node(
+    function: &MirFunction,
+) -> Option<(&crate::MirFilumReduceOp, Option<MirLocalId>)> {
     function
         .blocks
         .iter()
@@ -609,13 +611,16 @@ pub fn grid_reduce_node(function: &MirFunction) -> Option<(&crate::MirFilumReduc
             if thread.form != crate::MirFilumForm::Grid {
                 return None;
             }
+            if thread.virtual_domain.is_some() {
+                return Some((thread, None));
+            }
             let Some(MirOperand::Place(place)) = call.args.first() else {
                 return None;
             };
             let MirPlaceBase::Local(local) = place.base else {
                 return None;
             };
-            Some((thread, ParameterAliases::new(function).resolve(local)))
+            Some((thread, Some(ParameterAliases::new(function).resolve(local))))
         })
 }
 
@@ -681,7 +686,12 @@ fn grid_reduce_capture_tensors(
     });
     // Capture runs as `(start, count)` in the node's operand list.
     let mut runs = Vec::new();
-    if let Some(captures) = thread.term_captures {
+    if let Some(domain) = &thread.virtual_domain {
+        let term = thread.term_captures.unwrap_or(0) as usize;
+        let predicate = domain.predicate_captures as usize;
+        runs.push((0, term));
+        runs.push((term + 1, predicate));
+    } else if let Some(captures) = thread.term_captures {
         let captures = captures as usize;
         if let Some(function_at) = args.len().checked_sub(key_operands + 1)
             && let Some(start) = function_at.checked_sub(captures)
@@ -920,6 +930,27 @@ pub fn grid_reduce_partial_layout(
         _ => thread.term_ty,
     };
     let value_bytes = match validation.layouts.layout_for_type(partial_ty) {
+        Ok(layout) if thread.virtual_domain.is_some() => match layout.kind {
+            MirLayoutKind::Scalar(MirScalarLayout::Bool | MirScalarLayout::F32) => 4,
+            MirLayoutKind::Scalar(
+                MirScalarLayout::I8
+                | MirScalarLayout::I16
+                | MirScalarLayout::I32
+                | MirScalarLayout::I64
+                | MirScalarLayout::I128
+                | MirScalarLayout::U8
+                | MirScalarLayout::U16
+                | MirScalarLayout::U32
+                | MirScalarLayout::U64
+                | MirScalarLayout::U128
+                | MirScalarLayout::F64,
+            ) => 8,
+            _ => {
+                return Err(MirAbiError::new(
+                    "virtual grid reduction has no supported partial carrier",
+                ));
+            }
+        },
         Ok(layout) => match layout.kind {
             MirLayoutKind::Scalar(scalar) => {
                 u32::from(kernel_element_byte_width(scalar).unwrap_or(4))
@@ -928,13 +959,19 @@ pub fn grid_reduce_partial_layout(
         },
         Err(_) => 4,
     };
-    Ok(
-        crate::abi::kernel_vocabulary::GridReducePartialLayout::for_op(
-            thread.op,
-            value_bytes,
-            rank,
-        ),
-    )
+    let mut layout = crate::abi::kernel_vocabulary::GridReducePartialLayout::for_op(
+        thread.op,
+        value_bytes,
+        rank,
+    );
+    if thread.virtual_domain.is_some() {
+        // The virtual recipe records presence separately for every partial, even for identity folds.
+        layout.seen = true;
+        if thread.op == crate::MirReduceOp::Count {
+            layout.value_bytes = 8;
+        }
+    }
+    Ok(layout)
 }
 
 /// Append dispatcher-owned whole-grid reduction partials after declared data resources.
@@ -2647,7 +2684,7 @@ impl MirKernelSignature {
             .iter()
             .filter(|param| param.mode != MirParamMode::Lane)
             .collect();
-        if params.is_empty()
+        if (params.is_empty() && thread.virtual_domain.is_none())
             || params
                 .iter()
                 .any(|param| param.mode == MirParamMode::MutRef)
@@ -2702,30 +2739,34 @@ impl MirKernelSignature {
                 class_origin: None,
             });
         }
-        let input = inputs
-            .first()
-            .cloned()
-            .ok_or_else(|| MirAbiError::new(ERR_INDEXED_VIEW_REQUIRES_INPUT))?;
-        let extra_inputs = inputs.into_iter().skip(1).collect();
         let output_binding = u32::try_from(params.len())
             .map_err(|_| MirAbiError::new(ERR_KERNEL_RESOURCE_BINDING_OVERFLOW))?;
+        let output = MirKernelResource {
+            group: DEFAULT_KERNEL_RESOURCE_GROUP,
+            binding: output_binding,
+            kind: MirKernelResourceKind::StorageBuffer,
+            role: MirKernelResourceRole::Output,
+            access: MirKernelResourceAccess::Write,
+            element_ty: return_element_ty,
+            element_count: return_element_count,
+            source_local: None,
+            source_name: None,
+            reduced_projection: None,
+            class_origin: None,
+        };
+        let input = if let Some(input) = inputs.first() {
+            input.clone()
+        } else {
+            // The signature's mandatory input slot aliases the actual output;
+            // no source storage is introduced for a source-free domain.
+            output.clone()
+        };
+        let extra_inputs = inputs.into_iter().skip(1).collect();
         Ok(Some(Self {
             function: function.id,
             input,
             extra_inputs,
-            output: MirKernelResource {
-                group: DEFAULT_KERNEL_RESOURCE_GROUP,
-                binding: output_binding,
-                kind: MirKernelResourceKind::StorageBuffer,
-                role: MirKernelResourceRole::Output,
-                access: MirKernelResourceAccess::Write,
-                element_ty: return_element_ty,
-                element_count: return_element_count,
-                source_local: None,
-                source_name: None,
-                reduced_projection: None,
-                class_origin: None,
-            },
+            output,
             extra_outputs: Vec::new(),
             accumulation_buffers: Vec::new(),
             builtin_inputs,
@@ -4725,14 +4766,19 @@ impl MirKernelSignature {
         )
     }
 
-    /// Borrow the primary input followed by `extra_inputs` in stored order, never an empty
-    /// iterator.
+    /// Borrow the primary input followed by `extra_inputs` in stored order.
+    /// A source-free returning reduction has no primary input: its stored slot is an exact
+    /// output-role alias, which is omitted here.
     ///
     /// The list includes synthetic extent, scratch, and fault channels, not only declared read
     /// inputs; a fault record can even carry output role. No binding sort or filtering by
     /// kind/access occurs.
     pub fn input_resources(&self) -> impl Iterator<Item = &MirKernelResource> {
-        std::iter::once(&self.input).chain(self.extra_inputs.iter())
+        let output_only =
+            self.input.role == MirKernelResourceRole::Output && self.input == self.output;
+        std::iter::once(&self.input)
+            .filter(move |_| !output_only)
+            .chain(self.extra_inputs.iter())
     }
 
     /// Append caller-described accumulation state without assigning or validating its binding.
@@ -4763,7 +4809,8 @@ impl MirKernelSignature {
     /// includes all resource kinds and is neither strict role order nor binding order: auxiliary
     /// output-role fault metadata can live in the input list. Empty auxiliary lists add nothing.
     ///
-    /// Only the primary output is deduplicated: it must match the primary input's binding, nonempty
+    /// A source-free returning reduction omits its output-role placeholder input. Otherwise only
+    /// the primary output is deduplicated: it must match the primary input's binding, nonempty
     /// source local, storage-buffer kind, read-write access, element type, and count. No general
     /// binding uniqueness or group check is performed; normal synthesis uses one group.
     /// Caller-built duplicate slots elsewhere remain visible. Use [`Self::resources_by_binding`]

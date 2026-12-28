@@ -6,11 +6,8 @@
 //! value is read from. This module names those facts; it does not choose a device
 //! cell, lower a kernel, or launch anything.
 //!
-//! Presence is derived from the source extent: an empty source has no winner, so
-//! the dispatcher answers `none` before any launch. [`ResultPresence`] stays an
-//! enum so a device presence cell can be added later without changing a consumer's
-//! match shape. A backend that cannot carry a layout refuses it by name; it never
-//! guesses one.
+//! Tensor reductions derive presence from the source extent. Virtual domains can
+//! have holes, so their optional results use a device-written presence cell.
 //!
 //! These records are target-neutral data. Constructing one performs no I/O and
 //! proves nothing about a device or a backend.
@@ -33,8 +30,7 @@ pub enum ResultPresence {
     SourceExtent,
     /// A device cell records presence alongside the value.
     ///
-    /// Reserved for a form whose presence cannot be decided from the source
-    /// extent. No consumer constructs this yet.
+    /// Used when membership cannot be decided from the source extent.
     DeviceCell,
 }
 
@@ -205,8 +201,26 @@ impl MirKernelResultLayout {
         if thread.group.is_some() {
             return Ok(None);
         }
-        let source_rank = local_type(function, source).map_or(0, |ty| tensor_rank(ty, validation));
-        Self::for_result_type(thread.op, source_rank, function.return_ty, validation)
+        let source_rank = source
+            .and_then(|source| local_type(function, source))
+            .map_or_else(
+                || {
+                    thread
+                        .virtual_domain
+                        .as_ref()
+                        .map_or(0, |domain| domain.extents.len())
+                },
+                |ty| tensor_rank(ty, validation),
+            );
+        let mut layout =
+            Self::for_result_type(thread.op, source_rank, function.return_ty, validation)?;
+        if thread.virtual_domain.is_some()
+            && let Some(layout) = &mut layout
+            && layout.presence.is_some()
+        {
+            layout.presence = Some(ResultPresence::DeviceCell);
+        }
+        Ok(layout)
     }
 }
 

@@ -332,7 +332,9 @@ fn representative_plans() -> [CollectionKernelPlan; KNOWN_VARIANTS.len()] {
         },
         CollectionKernelPlan::SingleLane,
         CollectionKernelPlan::GridReduce {
-            source_resource: 0,
+            source_resource: Some(0),
+            virtual_extents: None,
+            result_presence: None,
             rank: 2,
             group_shape: None,
             workgroup: super::GRID_REDUCE_WORKGROUP,
@@ -363,6 +365,7 @@ fn representative_plans() -> [CollectionKernelPlan; KNOWN_VARIANTS.len()] {
 fn dummy_distributed_sum() -> DistributedSumPlan {
     DistributedSumPlan {
         thread: radix_mir::MirFilumReduceOp {
+            virtual_domain: None,
             ordered: false,
             op: radix_mir::MirReduceOp::Sum,
             form: radix_mir::MirFilumForm::Declared,

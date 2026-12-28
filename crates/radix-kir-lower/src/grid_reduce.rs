@@ -248,6 +248,8 @@ pub struct GridReduceSpec {
     /// A term that computes on its element: a stage before the fold writes
     /// every element's term to a scratch, and the fold reads that.
     pub term: Option<TermStage>,
+    /// Source-free, constant-shape domain; coordinates bind the term and mask.
+    pub virtual_domain: Option<VirtualDomain>,
     /// Bucket keys: the reduction is grouped, `output` is the tensor of
     /// buckets (row-major over the key axes) and `out_index` is unused. Sum
     /// product and float or integer extrema; see [`build_grouped`].
@@ -281,6 +283,25 @@ pub struct GridReduceSpec {
     pub count: Size,
     pub determinism: Determinism,
     pub combine: GridCombine,
+}
+
+/// A computed element over a constant row-major domain, without an input buffer.
+#[derive(Debug, Clone, PartialEq)]
+pub struct VirtualDomain {
+    pub extents: Vec<u64>,
+    pub term: TermStage,
+    pub membership: Option<VirtualPredicate>,
+    /// Optional result-presence destination: one writable u32 cell, 0 or 1.
+    /// Required for extrema so an all-excluded domain remains `none`.
+    pub result_presence: Option<String>,
+}
+
+/// Membership shares the term's coordinate variables and guards its evaluation.
+#[derive(Debug, Clone, PartialEq)]
+pub struct VirtualPredicate {
+    pub block: Block,
+    pub value: Expr,
+    pub captures: Vec<TermCapture>,
 }
 
 /// How an arg reduction's winning source index is stored.
@@ -658,6 +679,11 @@ fn is_arg(op: FoldOp) -> bool {
 }
 
 fn check(spec: &GridReduceSpec) -> Result<(), LowerError> {
+    if spec.virtual_domain.is_some() {
+        return Err(LowerError::NotYet {
+            recipe: "virtual-domain grid reduction",
+        });
+    }
     let shape = |reason| LowerError::Shape {
         reason,
         class: crate::RefusalClass::Impossible,
@@ -831,6 +857,10 @@ mod fault_walk_tests;
 #[cfg(test)]
 #[path = "grid_reduce_test.rs"]
 mod plan_tests;
+
+#[cfg(test)]
+#[path = "grid_virtual_test.rs"]
+mod virtual_tests;
 
 /// The explicit fault and capture prerequisite for statement fusion. This
 /// alone does not prove that arbitrary expression evaluation is non-faulting.
@@ -1649,6 +1679,12 @@ pub fn build(
     target: &Target,
     tier: KernelTier,
 ) -> Result<Program, LowerError> {
+    if spec.virtual_domain.is_some() {
+        let mut program = ProgramBuilder::new(&spec.name, target, tier);
+        program.determinism(spec.determinism);
+        build_virtual_into(spec, &mut program, target, tier)?;
+        return Ok(program.build());
+    }
     check(spec)?;
     if let Some(group) = &spec.group {
         return if spec.ordered {
@@ -1693,6 +1729,9 @@ pub(crate) fn build_into_with_tier(
     target: &Target,
     tier: KernelTier,
 ) -> Result<(), LowerError> {
+    if spec.virtual_domain.is_some() {
+        return build_virtual_into(spec, program, target, tier);
+    }
     check(spec)?;
     program.determinism(spec.determinism);
     if spec.group.is_some() {
@@ -3020,4 +3059,626 @@ fn build_grouped(
     );
     program.span(staged);
     Ok(program.build())
+}
+
+// Virtual domains are first lowered to one value and one membership cell per
+// ordinal. A masked term is never evaluated in the excluded branch.
+fn build_virtual_into(
+    spec: &GridReduceSpec,
+    program: &mut ProgramBuilder,
+    target: &Target,
+    tier: KernelTier,
+) -> Result<(), LowerError> {
+    let domain = spec.virtual_domain.as_ref().expect("virtual domain");
+    let refuse = |recipe| LowerError::NotYet { recipe };
+    if spec.group.is_some() || is_arg(spec.op) {
+        return Err(refuse("virtual grouped or arg grid reduction"));
+    }
+    if spec.combine == GridCombine::LastWorkgroup
+        && (spec.ordered
+            || spec.determinism == Determinism::Deterministic
+            || target.kind == TargetKind::Cranelift
+            || matches!(spec.op, FoldOp::All | FoldOp::Any))
+    {
+        return Err(refuse(
+            "virtual single-pass grid reduction for this target or order",
+        ));
+    }
+    if domain.extents.len() != domain.term.coords.len() || domain.extents.is_empty() {
+        return Err(refuse(
+            "virtual grid reduction with inconsistent coordinates",
+        ));
+    }
+    if spec.term.is_some() {
+        return Err(refuse("virtual grid reduction with a second source term"));
+    }
+    if domain.result_presence.as_ref() == Some(&spec.output) {
+        return Err(refuse("virtual result and presence share a buffer"));
+    }
+    let count = if domain.extents.contains(&0) {
+        Some(0)
+    } else {
+        domain
+            .extents
+            .iter()
+            .try_fold(1u64, |n, x| n.checked_mul(*x))
+    }
+    .filter(|n| *n <= radix_kir::program::INDEX_LIMIT)
+    .ok_or_else(|| refuse("oversized virtual grid domain"))?;
+    if spec.count.eval(&radix_kir::NamedExtents::new()).ok() != Some(count) {
+        return Err(refuse(
+            "virtual grid count inconsistent with constant extents",
+        ));
+    }
+    if spec.value != crate::lane::ReduceValue::Number {
+        return Err(refuse("virtual grid decimal reduction"));
+    }
+    let extreme = matches!(spec.op, FoldOp::Min | FoldOp::Max);
+    if extreme && domain.result_presence.is_none() {
+        return Err(refuse("virtual extremum without result presence"));
+    }
+    let op = if spec.op == FoldOp::Count {
+        FoldOp::Sum
+    } else {
+        spec.op
+    };
+    let compute = if spec.op == FoldOp::Count {
+        if domain.term.value_scalar != ScalarType::Bool {
+            return Err(refuse("virtual count with non-boolean term"));
+        }
+        ScalarType::U64
+    } else {
+        fold_type(domain.term.value_scalar).ok_or_else(|| refuse("virtual fold type"))?
+    };
+    if !matches!(
+        op,
+        FoldOp::Sum | FoldOp::Product | FoldOp::All | FoldOp::Any | FoldOp::Min | FoldOp::Max
+    ) || (compute == ScalarType::Bool) != matches!(op, FoldOp::All | FoldOp::Any)
+    {
+        return Err(refuse("virtual grid fold operation"));
+    }
+    if (compute == ScalarType::Bool && spec.output_elem != ScalarType::Bool)
+        || (compute.is_float() && !spec.output_elem.is_float())
+        || (matches!(compute, ScalarType::I64 | ScalarType::U64)
+            && !matches!(
+                fold_type(spec.output_elem),
+                Some(ScalarType::I64 | ScalarType::U64)
+            ))
+    {
+        return Err(refuse("virtual grid fold output type"));
+    }
+    program.determinism(spec.determinism);
+    if count == 0 {
+        let mut kernel = KernelBuilder::new(&format!("{}.virtual_empty", spec.name));
+        let output = if matches!(spec.out_index, OutIndex::Scratch) {
+            None
+        } else {
+            Some(kernel.buffer(&spec.output, spec.output_elem, Access::Write))
+        };
+        let dest = destination(
+            &mut kernel,
+            output.as_ref(),
+            &spec.out_index,
+            tier.allows_unchecked_indexing() && target.kind != TargetKind::Cranelift,
+        )?;
+        let presence = domain
+            .result_presence
+            .as_ref()
+            .map(|name| kernel.buffer(name, ScalarType::U32, Access::Write));
+        kernel.if_then(eq(thread_x(), lit_u32(0)), |k| {
+            if let Some(presence) = &presence {
+                k.store(presence.at(lit_u32(0)), lit_u32(u32::from(!extreme)));
+            }
+            if let Some(neutral) = identity(op, compute) {
+                let (value, policy) = landing(spec, neutral, compute);
+                store_result(k, &dest, value, policy);
+            }
+        });
+        program.stage(kernel.finish(), Launch::linear(Size::lit(1), Size::lit(1)));
+        program.span(StageSpan::First {
+            reason: SpanReason::Staged,
+        });
+        return Ok(());
+    }
+    let mut normalized = spec.clone();
+    normalized.virtual_domain = None;
+    normalized.term = None;
+    normalized.elem = compute;
+    normalized.op = op;
+    normalized.count = Size::lit(count);
+    let layout = grid_layout(&normalized, target)?;
+    let (lanes, scope) = stage_shape(target);
+    let fused = virtual_fusable(domain, compute, spec.op);
+    let terms = fused.is_none().then(|| {
+        program.scratch(
+            "virtual_terms",
+            compute,
+            Size::lit(count),
+            ScratchInit::Undefined,
+        )
+    });
+    let membership = fused.is_none().then(|| {
+        program.scratch(
+            "virtual_membership",
+            ScalarType::U32,
+            Size::lit(count),
+            ScratchInit::Undefined,
+        )
+    });
+    let partials = program.scratch(
+        "virtual_partials",
+        compute,
+        layout.slot_count.clone(),
+        ScratchInit::Undefined,
+    );
+    let seen = extreme.then(|| {
+        program.scratch(
+            "virtual_seen",
+            ScalarType::U32,
+            layout.slot_count.clone(),
+            ScratchInit::Undefined,
+        )
+    });
+    let tickets = (spec.combine == GridCombine::LastWorkgroup).then(|| {
+        program.scratch(
+            "virtual_tickets",
+            ScalarType::U32,
+            Size::lit(1),
+            ScratchInit::Zero,
+        )
+    });
+    if let (Some(terms), Some(membership)) = (&terms, &membership) {
+        let mut kernel = KernelBuilder::new(&format!("{}.virtual_terms", spec.name));
+        let mut bound = HashMap::<String, TermCapture>::new();
+        for capture in domain
+            .term
+            .captures
+            .iter()
+            .chain(domain.membership.iter().flat_map(|m| &m.captures))
+        {
+            let name = match capture {
+                TermCapture::Tensor { name, .. }
+                | TermCapture::Scalar { name, .. }
+                | TermCapture::Record { name, .. } => name,
+            };
+            if let Some(previous) = bound.get(name) {
+                if previous != capture {
+                    return Err(refuse("conflicting virtual term captures"));
+                }
+                continue;
+            }
+            bound.insert(name.clone(), capture.clone());
+            match capture {
+                TermCapture::Tensor {
+                    name, elem, axes, ..
+                } => {
+                    kernel.buffer(name, *elem, Access::Read);
+                    for axis in axes {
+                        kernel.extent(name, *axis);
+                    }
+                }
+                TermCapture::Scalar { name, ty } => {
+                    kernel.scalar(name, *ty);
+                }
+                TermCapture::Record { name, record } => {
+                    kernel.scalar(name, Type::Record(record.clone()));
+                }
+            }
+        }
+        let at = kernel.bind(add(
+            mul(
+                convert(group_x(), ScalarType::U64),
+                lit_u64(u64::from(lanes)),
+            ),
+            convert(thread_x(), ScalarType::U64),
+        ));
+        kernel.if_then(lt(at.clone(), lit_u64(count)), |k| {
+            let extents: Vec<_> = domain.extents.iter().copied().map(lit_u64).collect();
+            for (var, coord) in domain
+                .term
+                .coords
+                .iter()
+                .zip(crate::scan::coordinates_over(&extents, &at))
+            {
+                k.push(Stmt::Let {
+                    var: *var,
+                    value: coord,
+                });
+            }
+            if let Some(mask) = &domain.membership {
+                for stmt in &mask.block {
+                    k.push(stmt.clone());
+                }
+            }
+            let admitted = domain.membership.as_ref().map_or_else(
+                || radix_kir::build::expr::lit_bool(true),
+                |m| m.value.clone(),
+            );
+            k.if_else(
+                admitted,
+                |k| {
+                    for stmt in &domain.term.block {
+                        k.push(stmt.clone());
+                    }
+                    let value = if spec.op == FoldOp::Count {
+                        select(domain.term.value.clone(), lit_u64(1), lit_u64(0))
+                    } else {
+                        widened(domain.term.value.clone(), domain.term.value_scalar, compute)
+                    };
+                    k.store(terms.at(at.clone()), value);
+                    k.store(membership.at(at.clone()), lit_u32(1));
+                },
+                |k| {
+                    let zero = if compute == ScalarType::Bool {
+                        radix_kir::build::expr::lit_bool(false)
+                    } else {
+                        identity(FoldOp::Sum, compute).expect("numeric zero")
+                    };
+                    k.store(terms.at(at.clone()), zero);
+                    k.store(membership.at(at.clone()), lit_u32(0));
+                },
+            );
+        });
+        program.stage(
+            kernel.finish(),
+            Launch::linear(
+                Size::lit(u64::from(lanes)),
+                Size::DivCeil(
+                    Box::new(Size::lit(count)),
+                    Box::new(Size::lit(u64::from(lanes))),
+                ),
+            ),
+        );
+        program.span(StageSpan::First {
+            reason: SpanReason::Staged,
+        });
+    }
+
+    let mut kernel = KernelBuilder::new(&format!("{}.virtual_partials", spec.name));
+    let slot_count = layout
+        .slot_count
+        .eval(&radix_kir::NamedExtents::new())
+        .map_err(|_| refuse("virtual grid slot count"))?;
+    let slots = kernel.bind(lit_u64(slot_count));
+    let slot = kernel.bind(convert(group_x(), ScalarType::U64));
+    let wrap_add = |a, b| Expr::arith(ArithOp::WrapAdd, a, b);
+    let wrap_mul = |a, b| Expr::arith(ArithOp::WrapMul, a, b);
+    let stride = kernel.bind(wrap_mul(lit_u64(layout.block), slots.clone()));
+    let offset = kernel.bind(wrap_mul(slot.clone(), lit_u64(layout.block)));
+    let ordinal = |j: Expr| {
+        wrap_add(
+            wrap_add(
+                wrap_mul(
+                    convert(div(j.clone(), lit_u32(layout.block_u32)), ScalarType::U64),
+                    stride.clone(),
+                ),
+                offset.clone(),
+            ),
+            convert(rem(j, lit_u32(layout.block_u32)), ScalarType::U64),
+        )
+    };
+    let valid = |j: Expr| {
+        let at = ordinal(j);
+        let in_bounds = lt(at.clone(), lit_u64(count));
+        let safe = select(in_bounds.clone(), at, lit_u64(0));
+        let member = match (&fused, &membership) {
+            (Some(fused), _) => fused.at(&safe).1,
+            (None, Some(membership)) => ne(membership.load(safe), lit_u32(0)),
+            _ => unreachable!("virtual plan has membership"),
+        };
+        and(in_bounds, member)
+    };
+    let value = |j: Expr| {
+        let at = ordinal(j);
+        let safe = select(lt(at.clone(), lit_u64(count)), at, lit_u64(0));
+        match (&fused, &terms) {
+            (Some(fused), _) => fused.at(&safe).0,
+            (None, Some(terms)) => terms.load(safe),
+            _ => unreachable!("virtual plan has terms"),
+        }
+    };
+    let partial_order = if layout.canonical_float {
+        grid_order(true, None)
+    } else {
+        grid_order(
+            false,
+            Some(GridStage {
+                partials: layout.slot_count.clone(),
+                combine: SlotOrder::Halving,
+            }),
+        )
+    };
+    let (partial, observed) = virtual_fold(
+        &mut kernel,
+        op,
+        compute,
+        scope,
+        partial_order,
+        layout.domain.clone(),
+        valid,
+        value,
+    );
+    kernel.if_then(eq(thread_x(), lit_u32(0)), |k| {
+        k.store(partials.at(slot.clone()), partial);
+        if let Some(seen) = &seen {
+            k.store(
+                seen.at(slot.clone()),
+                select(observed, lit_u32(1), lit_u32(0)),
+            );
+        }
+    });
+    if let Some(tickets) = &tickets {
+        kernel.fence(Scope::Device, MemoryOrder::Release);
+        let flag = kernel.shared("virtual_last", ScalarType::U32, Size::lit(1));
+        kernel.if_then(eq(thread_x(), lit_u32(0)), |k| {
+            let ticket = k.atomic_fetch(
+                AtomicOp::Add,
+                tickets.at(lit_u32(0)),
+                lit_u32(1),
+                Scope::Device,
+                MemoryOrder::Relaxed,
+            );
+            k.fence(Scope::Device, MemoryOrder::Acquire);
+            let last = eq(
+                index(add(ticket, lit_u32(1))),
+                convert(slots.clone(), ScalarType::U32),
+            );
+            k.store(flag.at(lit_u32(0)), select(last, lit_u32(1), lit_u32(0)));
+        });
+        kernel.barrier();
+        kernel.fence(Scope::Device, MemoryOrder::Acquire);
+        let last = workgroup_broadcast(flag.load(lit_u32(0)));
+        let output = if matches!(spec.out_index, OutIndex::Scratch) {
+            None
+        } else {
+            Some(kernel.buffer(&spec.output, spec.output_elem, Access::Write))
+        };
+        let dest = destination(
+            &mut kernel,
+            output.as_ref(),
+            &spec.out_index,
+            tier.allows_unchecked_indexing() && target.kind != TargetKind::Cranelift,
+        )?;
+        let presence = domain
+            .result_presence
+            .as_ref()
+            .map(|name| kernel.buffer(name, ScalarType::U32, Access::Write));
+        kernel.if_then(eq(last, lit_u32(1)), |k| {
+            let (total, observed) = virtual_fold(
+                k,
+                op,
+                compute,
+                scope,
+                grid_order(layout.canonical_float, None),
+                layout.slot_count.clone(),
+                |j| {
+                    seen.as_ref().map_or_else(
+                        || radix_kir::build::expr::lit_bool(true),
+                        |seen| ne(seen.load(j), lit_u32(0)),
+                    )
+                },
+                |j| partials.load(j),
+            );
+            k.if_then(eq(thread_x(), lit_u32(0)), |k| {
+                if let Some(presence) = &presence {
+                    k.store(
+                        presence.at(lit_u32(0)),
+                        select(observed.clone(), lit_u32(1), lit_u32(0)),
+                    );
+                }
+                if extreme {
+                    k.if_then(observed.clone(), |k| {
+                        let (value, policy) = landing(spec, total.clone(), compute);
+                        store_result(k, &dest, value, policy);
+                    });
+                } else {
+                    let (value, policy) = landing(spec, total.clone(), compute);
+                    store_result(k, &dest, value, policy);
+                }
+            });
+        });
+    }
+    program.stage(
+        kernel.finish(),
+        Launch::linear(Size::lit(u64::from(lanes)), layout.slot_count.clone()),
+    );
+    program.span(StageSpan::First {
+        reason: SpanReason::Staged,
+    });
+    if tickets.is_some() {
+        return Ok(());
+    }
+
+    let mut kernel = KernelBuilder::new(&format!("{}.virtual_combine", spec.name));
+    let output = if matches!(spec.out_index, OutIndex::Scratch) {
+        None
+    } else {
+        Some(kernel.buffer(&spec.output, spec.output_elem, Access::Write))
+    };
+    let dest = destination(
+        &mut kernel,
+        output.as_ref(),
+        &spec.out_index,
+        tier.allows_unchecked_indexing() && target.kind != TargetKind::Cranelift,
+    )?;
+    let presence = domain
+        .result_presence
+        .as_ref()
+        .map(|name| kernel.buffer(name, ScalarType::U32, Access::Write));
+    let (total, observed) = virtual_fold(
+        &mut kernel,
+        op,
+        compute,
+        scope,
+        grid_order(layout.canonical_float, None),
+        layout.slot_count.clone(),
+        |j| {
+            seen.as_ref().map_or_else(
+                || radix_kir::build::expr::lit_bool(true),
+                |seen| ne(seen.load(j), lit_u32(0)),
+            )
+        },
+        |j| partials.load(j),
+    );
+    kernel.if_then(eq(thread_x(), lit_u32(0)), |k| {
+        if let Some(presence) = &presence {
+            k.store(
+                presence.at(lit_u32(0)),
+                select(observed.clone(), lit_u32(1), lit_u32(0)),
+            );
+        }
+        if extreme {
+            k.if_then(observed.clone(), |k| {
+                let (value, policy) = landing(spec, total.clone(), compute);
+                store_result(k, &dest, value, policy);
+            });
+        } else {
+            let (value, policy) = landing(spec, total.clone(), compute);
+            store_result(k, &dest, value, policy);
+        }
+    });
+    program.stage(
+        kernel.finish(),
+        Launch::linear(Size::lit(u64::from(lanes)), Size::lit(1)),
+    );
+    program.span(StageSpan::First {
+        reason: SpanReason::Staged,
+    });
+    Ok(())
+}
+
+fn virtual_fold(
+    kernel: &mut KernelBuilder,
+    op: FoldOp,
+    ty: ScalarType,
+    scope: FoldScope,
+    order: FoldOrder,
+    domain: Size,
+    present: impl Fn(Expr) -> Expr,
+    value: impl Fn(Expr) -> Expr,
+) -> (Expr, Expr) {
+    let (fill, observed) = if let Some(neutral) = identity(op, ty) {
+        (neutral, radix_kir::build::expr::lit_bool(true))
+    } else {
+        let missing = lit_u64(u64::MAX);
+        let first = kernel.fold(
+            FoldOp::Min,
+            ScalarType::U64,
+            scope,
+            order.clone(),
+            domain.clone(),
+            |j| {
+                select(
+                    present(j.clone()),
+                    convert(j, ScalarType::U64),
+                    missing.clone(),
+                )
+            },
+        );
+        // Land the fold result in its declared unsigned type before joining it
+        // with a u64 literal; this also makes its carrier explicit to CLIF.
+        let first = convert(first, ScalarType::U64);
+        let observed = kernel.bind(ne(first.clone(), missing));
+        let first = kernel.bind(convert(
+            select(observed.clone(), first, lit_u64(0)),
+            ScalarType::U32,
+        ));
+        (value(first), observed)
+    };
+    let result = kernel.fold(op, ty, scope, order, domain, |j| {
+        select(present(j.clone()), value(j), fill)
+    });
+    (result, observed)
+}
+
+struct FusedVirtual {
+    coords: Vec<VarId>,
+    extents: Vec<Expr>,
+    value: Expr,
+    member: Expr,
+    value_scalar: ScalarType,
+    compute: ScalarType,
+    count: bool,
+}
+
+impl FusedVirtual {
+    fn at(&self, ordinal: &Expr) -> (Expr, Expr) {
+        let replacements: HashMap<_, _> = self
+            .coords
+            .iter()
+            .copied()
+            .zip(crate::scan::coordinates_over(&self.extents, ordinal))
+            .collect();
+        let value = crate::lane::term_value_over(&self.value, &replacements);
+        let value = if self.count {
+            select(value, lit_u64(1), lit_u64(0))
+        } else {
+            widened(value, self.value_scalar, self.compute)
+        };
+        (
+            value,
+            crate::lane::term_value_over(&self.member, &replacements),
+        )
+    }
+}
+
+// Only fully proven, capture-free expressions can run as fold elements: a
+// fault there could otherwise report a workgroup lane instead of the ordinal.
+fn virtual_fusable(
+    domain: &VirtualDomain,
+    compute: ScalarType,
+    op: FoldOp,
+) -> Option<FusedVirtual> {
+    if !domain.term.captures.is_empty()
+        || domain
+            .membership
+            .as_ref()
+            .is_some_and(|m| !m.captures.is_empty())
+    {
+        return None;
+    }
+    let ranges: HashMap<_, _> = domain
+        .term
+        .coords
+        .iter()
+        .copied()
+        .zip(domain.extents.iter().map(|n| (0, i128::from(*n - 1))))
+        .collect();
+    let empty = HashMap::new();
+    let value = crate::lane::term_value_expr(
+        &domain.term.block,
+        &domain.term.value,
+        &empty,
+        &domain.term.coords,
+        &[],
+        &ranges,
+    )?;
+    if let Some((lo, hi)) = radix_kir::semantics::integer_range(compute) {
+        match (compute, crate::lane::term_int_range(&value, &ranges)) {
+            (_, Some((a, b))) if a >= lo && b <= hi => {}
+            (ScalarType::I64, None) if crate::lane::term_word_result(&value, &ranges) => {}
+            _ if op == FoldOp::Count => {}
+            _ => return None,
+        }
+    }
+    let member = match &domain.membership {
+        Some(mask) => crate::lane::term_value_expr(
+            &mask.block,
+            &mask.value,
+            &empty,
+            &domain.term.coords,
+            &[],
+            &ranges,
+        )?,
+        None => radix_kir::build::expr::lit_bool(true),
+    };
+    Some(FusedVirtual {
+        coords: domain.term.coords.clone(),
+        extents: domain.extents.iter().copied().map(lit_u64).collect(),
+        value,
+        member,
+        value_scalar: domain.term.value_scalar,
+        compute,
+        count: op == FoldOp::Count,
+    })
 }

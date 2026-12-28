@@ -107,6 +107,7 @@ fn reduction_term_functions_discovers_filum_reduce_and_scan_helpers() {
             destination: None,
             call: MirRuntimeCall {
                 intrinsic: MirIntrinsic::ThreadReduce(MirFilumReduceOp {
+                    virtual_domain: None,
                     ordered: false,
                     op: MirReduceOp::Sum,
                     form: MirFilumForm::Grid,
@@ -211,6 +212,7 @@ fn reduction_term_functions_ignores_overflowing_or_truncated_group_counts() {
             destination: None,
             call: MirRuntimeCall {
                 intrinsic: MirIntrinsic::ThreadReduce(MirFilumReduceOp {
+                    virtual_domain: None,
                     ordered: false,
                     op: MirReduceOp::Sum,
                     form: MirFilumForm::Grid,

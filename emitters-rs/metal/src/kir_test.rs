@@ -3144,6 +3144,7 @@ fn metal_65536_grid_float_sum_emits_parallel_simd_fold_without_serial_lane_zero_
     let extents = NamedExtents::new().with("x", 0, 65_536);
     let elem = VarId(TERM_VAR_BASE + 1);
     let mut spec = GridReduceSpec {
+        virtual_domain: None,
         ordered: false,
         name: "observer_sum_sq".to_owned(),
         op: FoldOp::Sum,

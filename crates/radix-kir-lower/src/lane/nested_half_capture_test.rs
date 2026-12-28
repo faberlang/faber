@@ -52,6 +52,7 @@ fn run_capture(format: NumericWidth, literal: MirConstant, stored: f32, speciali
         MirOperand::Place(MirPlace::local(MirLocalId(2)))
     };
     let reduction = MirFilumReduceOp {
+        virtual_domain: None,
         ordered: false,
         op: MirReduceOp::Sum,
         form: MirFilumForm::Nested,

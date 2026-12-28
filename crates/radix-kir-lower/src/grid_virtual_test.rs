@@ -1,0 +1,409 @@
+use super::*;
+use radix_kir::build::expr::{convert, ge, lit_bool, lit_u64, lt};
+use radix_kir::ir::{FaultRecord, StorePolicy};
+use radix_kir_oracle::{Buffer, Memory, run};
+
+fn virtual_spec(op: FoldOp, limit: u64, faulting: bool) -> GridReduceSpec {
+    let coord = VarId(TERM_VAR_BASE);
+    let mut block = Vec::new();
+    if faulting {
+        block.push(Stmt::If {
+            cond: ge(Expr::Var(coord), lit_u64(5)),
+            then_block: vec![Stmt::Fault(FaultRecord {
+                code: radix_kir::FAULT_FATAL_BOUNDS,
+                detail: None,
+            })],
+            else_block: Vec::new(),
+        });
+    }
+    GridReduceSpec {
+        ordered: true,
+        name: "virtual".into(),
+        op,
+        elem: ScalarType::F32,
+        value: crate::lane::ReduceValue::Number,
+        term: None,
+        virtual_domain: Some(VirtualDomain {
+            extents: vec![10],
+            term: TermStage {
+                coords: vec![coord],
+                element: VarId(TERM_VAR_BASE + 1),
+                element_scalar: ScalarType::F32,
+                element_lanes: 1,
+                block,
+                value: convert(Expr::Var(coord), ScalarType::F32),
+                value_scalar: ScalarType::F32,
+                captures: vec![],
+            },
+            membership: Some(VirtualPredicate {
+                block: vec![],
+                value: if limit == 0 {
+                    lit_bool(false)
+                } else {
+                    lt(Expr::Var(coord), lit_u64(limit))
+                },
+                captures: vec![],
+            }),
+            result_presence: Some("present".into()),
+        }),
+        group: None,
+        group_captures: vec![],
+        group_empty: None,
+        input: "unused".into(),
+        output: "out".into(),
+        output_elem: ScalarType::F32,
+        output_policy: StorePolicy::Plain,
+        out_index: OutIndex::Const(0),
+        arg_coords: ArgCoords::Flat,
+        count: Size::lit(10),
+        determinism: Determinism::Deterministic,
+        combine: GridCombine::TwoStage,
+    }
+}
+
+#[test]
+fn fused_virtual_sum_uses_coordinates_without_a_source_or_terms_scratch() {
+    let spec = virtual_spec(FoldOp::Sum, 5, false);
+    let target = Target::metal();
+    let program = build(&spec, &target, KernelTier::Default).unwrap();
+    radix_kir::validate(&program, &target).unwrap();
+    println!(
+        "fused virtual sum KIR:\n{}",
+        radix_kir::dump::dump(&program)
+    );
+    assert!(program.scratch.iter().all(|s| s.name != "virtual_terms"));
+    let mut memory = Memory::new()
+        .with_buffer("out", Buffer::zeroed(ScalarType::F32, 4))
+        .with_buffer("present", Buffer::zeroed(ScalarType::U32, 4));
+    run(&program, &mut memory).unwrap();
+    assert_eq!(memory.buffer("out").unwrap().f32s()[0], 10.0);
+}
+
+#[test]
+fn masked_faulting_term_and_extremum_presence_are_preserved() {
+    for (limit, expected) in [(5, Some(4.0)), (0, None)] {
+        let spec = virtual_spec(FoldOp::Max, limit, true);
+        let target = Target::metal();
+        let program = build(&spec, &target, KernelTier::Default).unwrap();
+        radix_kir::validate(&program, &target).unwrap();
+        println!(
+            "staged virtual extremum KIR:\n{}",
+            radix_kir::dump::dump(&program)
+        );
+        assert!(program.scratch.iter().any(|s| s.name == "virtual_terms"));
+        let mut memory = Memory::new()
+            .with_buffer("out", Buffer::from_f32(&[123.0]))
+            .with_buffer("present", Buffer::zeroed(ScalarType::U32, 4));
+        run(&program, &mut memory).unwrap();
+        if let Some(value) = expected {
+            assert_eq!(memory.buffer("out").unwrap().f32s()[0], value);
+            assert_eq!(memory.buffer("present").unwrap().u32s()[0], 1);
+        } else {
+            assert_eq!(memory.buffer("out").unwrap().f32s()[0], 123.0);
+            assert_eq!(memory.buffer("present").unwrap().u32s()[0], 0);
+        }
+    }
+}
+
+#[test]
+fn virtual_identities_count_and_boolean_folds() {
+    let target = Target::metal();
+    for (op, expected) in [(FoldOp::Sum, 0.0), (FoldOp::Product, 1.0)] {
+        let program = build(&virtual_spec(op, 0, false), &target, KernelTier::Default).unwrap();
+        radix_kir::validate(&program, &target).unwrap();
+        let mut memory = Memory::new()
+            .with_buffer("out", Buffer::zeroed(ScalarType::F32, 1))
+            .with_buffer("present", Buffer::zeroed(ScalarType::U32, 1));
+        run(&program, &mut memory).unwrap();
+        assert_eq!(memory.buffer("out").unwrap().f32s()[0], expected);
+    }
+    for (op, expected) in [(FoldOp::Count, 3u64), (FoldOp::All, 0), (FoldOp::Any, 1)] {
+        let mut spec = virtual_spec(op, 5, false);
+        let virtual_domain = spec.virtual_domain.as_mut().unwrap();
+        virtual_domain.term.value = lt(Expr::Var(VarId(TERM_VAR_BASE)), lit_u64(3));
+        virtual_domain.term.value_scalar = ScalarType::Bool;
+        spec.output_elem = if op == FoldOp::Count {
+            ScalarType::U64
+        } else {
+            ScalarType::Bool
+        };
+        let program = build(&spec, &target, KernelTier::Default).unwrap();
+        radix_kir::validate(&program, &target).unwrap();
+        let mut memory = Memory::new()
+            .with_buffer("out", Buffer::zeroed(spec.output_elem, 1))
+            .with_buffer("present", Buffer::zeroed(ScalarType::U32, 1));
+        run(&program, &mut memory).unwrap();
+        let bytes = memory.buffer("out").unwrap().bytes();
+        let actual = if op == FoldOp::Count {
+            u64::from_le_bytes(bytes.try_into().unwrap())
+        } else {
+            u64::from(bytes[0])
+        };
+        assert_eq!(actual, expected, "{op:?}");
+    }
+}
+
+fn run_cpu(program: &Program, output_elem: ScalarType) -> (Vec<u8>, Vec<u8>, bool) {
+    use radix_kir::{ConstantValue, NamedExtents, Type, printer::BindingSource};
+    use radix_kir_clif::{PackedArgRepr, kir::compile_lane_stage};
+    use std::collections::BTreeMap;
+    let extents = NamedExtents::new();
+    let mut buffers = BTreeMap::from([
+        (
+            "out".to_owned(),
+            if output_elem == ScalarType::F32 {
+                123.0f32.to_le_bytes().to_vec()
+            } else {
+                vec![0; output_elem.size_bytes() as usize]
+            },
+        ),
+        ("present".to_owned(), vec![0; 4]),
+    ]);
+    for scratch in &program.scratch {
+        let Type::Scalar(ty) = scratch.elem else {
+            panic!("scalar scratch")
+        };
+        let len = scratch.len.eval(&extents).unwrap() as usize * ty.size_bytes() as usize;
+        buffers.insert(scratch.name.clone(), vec![0; len.max(4)]);
+    }
+    let mut faulted = false;
+    for stage in 0..program.stages.len() {
+        let compiled = compile_lane_stage(program, &Target::cranelift(), stage)
+            .unwrap_or_else(|error| panic!("CPU stage {stage}: {error:?}"));
+        let snapshots = buffers.clone();
+        let mut inline: Vec<Vec<u8>> = compiled
+            .stage
+            .bindings
+            .iter()
+            .map(|binding| match &binding.source {
+                BindingSource::Constants(block) => block
+                    .pack(|value| match value {
+                        ConstantValue::Window(_) => {
+                            Ok::<_, String>([0u32.to_le_bytes(), u32::MAX.to_le_bytes()].concat())
+                        }
+                        other => panic!("unexpected constant {other:?}"),
+                    })
+                    .unwrap(),
+                BindingSource::FaultRecord => vec![0; 16],
+                _ => vec![],
+            })
+            .collect();
+        let mut args = Vec::new();
+        for (i, binding) in compiled.stage.bindings.iter().enumerate() {
+            let name = match &binding.source {
+                BindingSource::Param(param) => Some(param.name()),
+                BindingSource::Scratch(name) => Some(name.as_str()),
+                _ => None,
+            };
+            if let Some(name) = name {
+                let read = &snapshots[name];
+                let write = buffers.get_mut(name).unwrap();
+                args.push(PackedArgRepr {
+                    read: read.as_ptr(),
+                    scratch: write.as_mut_ptr(),
+                    len: write.len(),
+                    element: 4,
+                });
+            } else {
+                let bytes = &mut inline[i];
+                args.push(PackedArgRepr {
+                    read: bytes.as_mut_ptr(),
+                    scratch: std::ptr::null_mut(),
+                    len: bytes.len(),
+                    element: 4,
+                });
+            }
+        }
+        let (workgroup, grid) = compiled.stage.launch.eval(&extents).unwrap();
+        let mut status = [0; 4];
+        // SAFETY: arguments and backing buffers remain alive during this call.
+        unsafe {
+            (compiled.entry())(
+                0,
+                workgroup[0] * grid[0],
+                args.as_ptr(),
+                args.len(),
+                status.as_mut_ptr(),
+            );
+        }
+        faulted |= status[0] != 0;
+    }
+    (
+        buffers.remove("out").unwrap(),
+        buffers.remove("present").unwrap(),
+        faulted,
+    )
+}
+
+#[test]
+fn virtual_cpu_kir_runs_masked_terms_and_presence() {
+    let target = Target::cranelift();
+    for (op, limit, faulting, expected, present) in [
+        (FoldOp::Sum, 5, false, 10.0, 1),
+        (FoldOp::Max, 5, true, 4.0, 1),
+        (FoldOp::Max, 0, true, 123.0, 0),
+    ] {
+        println!("CPU virtual case: {op:?}, limit={limit}, staged={faulting}");
+        let program = build(
+            &virtual_spec(op, limit, faulting),
+            &target,
+            KernelTier::Default,
+        )
+        .unwrap();
+        radix_kir::validate(&program, &target).unwrap();
+        let (out, seen, faulted) = run_cpu(&program, ScalarType::F32);
+        assert!(!faulted);
+        assert_eq!(f32::from_le_bytes(out.try_into().unwrap()), expected);
+        assert_eq!(u32::from_le_bytes(seen.try_into().unwrap()), present);
+    }
+}
+
+#[test]
+fn extrema_keep_nan_and_integer_boundary_with_empty_first_partial() {
+    use radix_kir::build::expr::{buffer_at, lit_int, load};
+    let target = Target::metal();
+    let coord = VarId(TERM_VAR_BASE);
+    let mut nan_spec = virtual_spec(FoldOp::Max, 5, false);
+    nan_spec.count = Size::lit(600);
+    let domain = nan_spec.virtual_domain.as_mut().unwrap();
+    domain.extents = vec![600];
+    domain.membership.as_mut().unwrap().value = ge(Expr::Var(coord), lit_u64(256));
+    domain.term.value = load(buffer_at("data", Expr::Var(coord)));
+    domain.term.captures = vec![TermCapture::Tensor {
+        name: "data".into(),
+        elem: ScalarType::F32,
+        axes: vec![],
+        static_count: Some(600),
+        static_extents: Some(vec![600]),
+    }];
+    let mut values = vec![f32::from_bits(0x7fc0_0022); 600];
+    values[256] = f32::from_bits(0x7fc0_0011);
+    let program = build(&nan_spec, &target, KernelTier::Default).unwrap();
+    radix_kir::validate(&program, &target).unwrap();
+    let mut memory = Memory::new()
+        .with_buffer("data", Buffer::from_f32(&values))
+        .with_buffer("out", Buffer::zeroed(ScalarType::F32, 1))
+        .with_buffer("present", Buffer::zeroed(ScalarType::U32, 1));
+    run(&program, &mut memory).unwrap();
+    assert_eq!(memory.buffer("present").unwrap().u32s()[0], 1);
+    assert_eq!(
+        memory.buffer("out").unwrap().f32s()[0].to_bits(),
+        0x7fc0_0011
+    );
+
+    let mut integer = virtual_spec(FoldOp::Max, 5, false);
+    integer.count = Size::lit(600);
+    integer.output_elem = ScalarType::I64;
+    let domain = integer.virtual_domain.as_mut().unwrap();
+    domain.extents = vec![600];
+    domain.membership.as_mut().unwrap().value = ge(Expr::Var(coord), lit_u64(256));
+    domain.term.value = lit_int(ScalarType::I64, i64::MIN as i128);
+    domain.term.value_scalar = ScalarType::I64;
+    let program = build(&integer, &target, KernelTier::Default).unwrap();
+    radix_kir::validate(&program, &target).unwrap();
+    let mut memory = Memory::new()
+        .with_buffer("out", Buffer::zeroed(ScalarType::I64, 1))
+        .with_buffer("present", Buffer::zeroed(ScalarType::U32, 1));
+    run(&program, &mut memory).unwrap();
+    assert_eq!(memory.buffer("present").unwrap().u32s()[0], 1);
+    assert_eq!(
+        i64::from_le_bytes(memory.buffer("out").unwrap().bytes().try_into().unwrap()),
+        i64::MIN
+    );
+}
+
+#[test]
+fn zero_extent_has_identity_or_absent_extremum_without_evaluation() {
+    for op in [FoldOp::Sum, FoldOp::Product, FoldOp::Max] {
+        let mut spec = virtual_spec(op, 5, true);
+        spec.count = Size::lit(0);
+        spec.virtual_domain.as_mut().unwrap().extents = vec![0];
+        let target = Target::metal();
+        let program = build(&spec, &target, KernelTier::Default).unwrap();
+        radix_kir::validate(&program, &target).unwrap();
+        let mut memory = Memory::new()
+            .with_buffer("out", Buffer::from_f32(&[123.0]))
+            .with_buffer("present", Buffer::zeroed(ScalarType::U32, 1));
+        run(&program, &mut memory).unwrap();
+        let (value, present) = match op {
+            FoldOp::Sum => (0.0, 1),
+            FoldOp::Product => (1.0, 1),
+            FoldOp::Max => (123.0, 0),
+            _ => unreachable!(),
+        };
+        assert_eq!(memory.buffer("out").unwrap().f32s()[0], value);
+        assert_eq!(memory.buffer("present").unwrap().u32s()[0], present);
+    }
+}
+
+#[test]
+fn patch_space_masked_samples_sum_is_624_without_point_storage() {
+    use radix_kir::build::expr::{and, eq, not, select};
+    use radix_kir::ir::ArithOp;
+    let mut spec = virtual_spec(FoldOp::Sum, 5, false);
+    spec.count = Size::lit(9);
+    let domain = spec.virtual_domain.as_mut().unwrap();
+    domain.extents = vec![3, 3];
+    let row = VarId(TERM_VAR_BASE);
+    let col = VarId(TERM_VAR_BASE + 1);
+    domain.term.coords = vec![row, col];
+    domain.term.element = VarId(TERM_VAR_BASE + 2);
+    let edge = select(
+        eq(Expr::Var(row), lit_u64(0)),
+        lit_u64(2),
+        select(eq(Expr::Var(row), lit_u64(1)), lit_u64(4), lit_u64(8)),
+    );
+    let channels = select(
+        eq(Expr::Var(col), lit_u64(0)),
+        lit_u64(1),
+        select(eq(Expr::Var(col), lit_u64(1)), lit_u64(3), lit_u64(4)),
+    );
+    let square = Expr::arith(ArithOp::WrapMul, edge.clone(), edge);
+    domain.term.value = convert(
+        Expr::arith(ArithOp::WrapMul, square, channels),
+        ScalarType::F32,
+    );
+    domain.membership.as_mut().unwrap().value = not(and(
+        eq(Expr::Var(row), lit_u64(1)),
+        eq(Expr::Var(col), lit_u64(1)),
+    ));
+    let target = Target::metal();
+    let program = build(&spec, &target, KernelTier::Default).unwrap();
+    radix_kir::validate(&program, &target).unwrap();
+    assert!(program.scratch.iter().all(|s| s.name != "virtual_terms"));
+    let mut memory = Memory::new()
+        .with_buffer("out", Buffer::zeroed(ScalarType::F32, 1))
+        .with_buffer("present", Buffer::zeroed(ScalarType::U32, 1));
+    run(&program, &mut memory).unwrap();
+    assert_eq!(memory.buffer("out").unwrap().f32s()[0], 624.0);
+}
+
+#[test]
+fn fused_metal_single_pass_keeps_barriers_and_matches_two_stage() {
+    let target = Target::metal();
+    let mut two = virtual_spec(FoldOp::Sum, 5, false);
+    two.ordered = false;
+    two.determinism = Determinism::Bounded;
+    let mut single = two.clone();
+    single.combine = GridCombine::LastWorkgroup;
+    let staged = build(&two, &target, KernelTier::Default).unwrap();
+    let fused = build(&single, &target, KernelTier::Default).unwrap();
+    radix_kir::validate(&staged, &target).unwrap();
+    radix_kir::validate(&fused, &target).unwrap();
+    println!(
+        "single-pass virtual KIR:\n{}",
+        radix_kir::dump::dump(&fused)
+    );
+    assert_eq!(staged.stages.len(), 2);
+    assert_eq!(fused.stages.len(), 1);
+    assert!(fused.scratch.iter().all(|s| s.name != "virtual_terms"));
+    let body = &fused.stages[0].kernel().unwrap().body;
+    assert!(body.iter().any(|s| matches!(s, Stmt::Barrier)));
+    for program in [&staged, &fused] {
+        let mut memory = Memory::new()
+            .with_buffer("out", Buffer::zeroed(ScalarType::F32, 1))
+            .with_buffer("present", Buffer::zeroed(ScalarType::U32, 1));
+        run(program, &mut memory).unwrap();
+        assert_eq!(memory.buffer("out").unwrap().f32s()[0], 10.0);
+    }
+}

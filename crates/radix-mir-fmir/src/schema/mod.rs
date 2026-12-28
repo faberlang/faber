@@ -220,7 +220,8 @@ pub const ARTIFACT_ABI_VERSION: u32 = 8;
 /// Version `22 → 23` adds static permutation materialization facts.
 /// Version `23 → 24` widens KIR slab origins and fault records, and carries wide buffer facts.
 /// Version `24 → 25` carries explicit whole-head lane-grid axes.
-pub const WIRE_DEVICE_PROGRAM_VERSION: u32 = 25;
+/// Version `25 → 26` carries source-free grid reductions and device result presence.
+pub const WIRE_DEVICE_PROGRAM_VERSION: u32 = 26;
 
 /// The version ratchet of the optional distributed execution section. The
 /// section carries its own nested version, admitted fail-closed before any

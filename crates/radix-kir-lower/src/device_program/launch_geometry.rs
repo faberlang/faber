@@ -2289,6 +2289,7 @@ pub fn launch_stages_for_call(
     }
     let CollectionKernelPlan::GridReduce {
         source_resource,
+        virtual_extents,
         rank,
         group_shape,
         workgroup,
@@ -2301,7 +2302,11 @@ pub fn launch_stages_for_call(
     let counts = element_counts_allowing_empty(
         unit,
         shapes,
-        group_shape.is_none().then_some(*source_resource),
+        if group_shape.is_none() {
+            *source_resource
+        } else {
+            None
+        },
         false,
     )?;
     let uncovered = |reason: &str| {
@@ -2310,17 +2315,22 @@ pub fn launch_stages_for_call(
             vec![("reason", reason.to_owned())],
         )
     };
-    let Some(shape) = shapes.get(*source_resource) else {
-        return Err(uncovered("reduce source resource out of range"));
+    let n = match (source_resource, virtual_extents) {
+        (Some(source), None) => {
+            let shape = shapes
+                .get(*source)
+                .ok_or_else(|| uncovered("reduce source resource out of range"))?;
+            if shape.len() != usize::from(*rank) {
+                return Err(rank_mismatch(*source, usize::from(*rank), shape.len()));
+            }
+            counts[*source]
+        }
+        (None, Some(extents)) if extents.len() == usize::from(*rank) => extents
+            .iter()
+            .try_fold(1u64, |n, extent| n.checked_mul(*extent))
+            .ok_or_else(|| uncovered("virtual reduction extent overflow"))?,
+        _ => return Err(uncovered("invalid reduction source")),
     };
-    if shape.len() != usize::from(*rank) {
-        return Err(rank_mismatch(
-            *source_resource,
-            usize::from(*rank),
-            shape.len(),
-        ));
-    }
-    let n = counts[*source_resource];
     if n == 0 {
         return Ok(LaunchStages::Empty);
     }
