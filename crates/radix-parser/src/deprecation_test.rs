@@ -508,3 +508,49 @@ fn hyginus_sunsets_output_statements_read_line_binding_markers_and_kernel_annota
         kern_head_hyginus.errors
     );
 }
+
+#[test]
+fn indexed_error_dedup_survives_reparse_and_rollback() {
+    let source = (0..80).map(|_| "a < b").collect::<Vec<_>>().join(" + ");
+    let lexed = lex_with_options(
+        &source,
+        None,
+        LexOptions {
+            edition: Edition::Balbus,
+        },
+    );
+    assert!(lexed.errors.is_empty());
+    let mut parser = Parser::new(lexed.tokens, lexed.interner, ParseOptions::default());
+    let start = parser.checkpoint();
+    parser.parse_expression().unwrap();
+    let id = DiagnosticId::ComparisonAsciiRetired;
+    let first: Vec<_> = parser
+        .errors
+        .iter()
+        .filter(|e| e.diagnostic_id == Some(id))
+        .map(|e| e.span)
+        .collect();
+    assert_eq!(first.len(), 80);
+    // Reparse while retaining diagnostics: the existing entries suppress duplicates.
+    parser.pos = start.0;
+    parser.sync_non_trivia_cursor();
+    parser.parse_expression().unwrap();
+    assert_eq!(
+        parser
+            .errors
+            .iter()
+            .filter(|e| e.diagnostic_id == Some(id))
+            .count(),
+        80
+    );
+    // A discarded alternative must remove its indexed entries as well as its errors.
+    parser.restore(start);
+    parser.parse_expression().unwrap();
+    let second: Vec<_> = parser
+        .errors
+        .iter()
+        .filter(|e| e.diagnostic_id == Some(id))
+        .map(|e| e.span)
+        .collect();
+    assert_eq!(first, second);
+}

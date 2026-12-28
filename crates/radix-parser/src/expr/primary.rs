@@ -1148,10 +1148,7 @@ impl Parser {
         }
         self.expect_issue(&TokenKind::RParen, DiagnosticId::CallArgumentsEnd)?;
         let args_span = start.merge(self.previous_span());
-        if !self.errors.iter().any(|err| {
-            err.span == args_span
-                && err.diagnostic_id == Some(DiagnosticId::ComplexCallConstructorRetired)
-        }) {
+        if !self.has_error(args_span, DiagnosticId::ComplexCallConstructorRetired) {
             self.errors.push(
                 ParseError::from_id(
                     DiagnosticId::ComplexCallConstructorRetired,

@@ -991,7 +991,6 @@ impl Parser {
                 Some(ty)
             }
             _ => {
-                self.errors.truncate(error_count);
                 self.restore(checkpoint);
                 None
             }

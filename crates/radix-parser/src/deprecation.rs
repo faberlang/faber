@@ -12,7 +12,7 @@
 use radix_diagnostics::{DeprecationSpec, DiagnosticFix, DiagnosticId, Edition, FixApplicability};
 use radix_lexer::{CanonicalGlyphToken, Span, lookup_retired_glyph_spec};
 
-use crate::{ParseError, ParseErrorKind, Parser};
+use crate::{Checkpoint, ParseError, ParseErrorKind, Parser};
 
 /// Edition-gated lifecycle outcome for a parser-level syntax deprecation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,6 +41,92 @@ pub fn evaluate_deprecation_spec(
 }
 
 impl Parser {
+    /// Save raw position, the next syntax ID, and diagnostic length for local rollback.
+    ///
+    /// This is not a full state snapshot: interning, resource charges, and context flags are
+    /// not saved. A speculative caller must manage any context changes it introduces.
+    pub(crate) fn checkpoint(&self) -> Checkpoint {
+        (
+            self.pos,
+            self.next_node_id,
+            self.errors.len(),
+            self.deprecated_spellings.len(),
+            self.deprecated_radix_annotations.len(),
+            self.syntax_deprecations.len(),
+            self.shaped_operator_spans.len(),
+        )
+    }
+
+    /// Restore the saved cursor, syntax-ID frontier, and diagnostic buffer length.
+    ///
+    /// Diagnostics and shaped glyph spans from an abandoned alternative must not leak.
+    /// Conditional records at or beyond the saved ID are dropped, and the trivia cursor is
+    /// resynchronized. Interned strings, budget charges/exhaustion, and other context flags
+    /// deliberately remain outside this rollback.
+    pub(crate) fn restore(&mut self, checkpoint: Checkpoint) {
+        self.pos = checkpoint.0;
+        self.next_node_id = checkpoint.1;
+        self.truncate_errors(checkpoint.2);
+        self.deprecated_spellings.truncate(checkpoint.3);
+        self.deprecated_radix_annotations.truncate(checkpoint.4);
+        self.syntax_deprecations.truncate(checkpoint.5);
+        self.shaped_operator_spans.truncate(checkpoint.6);
+        self.conditionals.retain(|&(id, _)| id < checkpoint.1);
+        // pos may have moved backward; re-sync the non-trivia cursor.
+        self.sync_non_trivia_cursor();
+    }
+
+    /// Index newly appended errors, including diagnostics recorded by other parser paths.
+    pub(crate) fn has_error(&mut self, span: Span, id: DiagnosticId) -> bool {
+        for (index, error) in self.errors.iter().enumerate().skip(self.error_indexed_len) {
+            if let Some(id) = error.diagnostic_id {
+                self.error_index
+                    .entry((error.span.start, error.span.end, id))
+                    .or_insert(index);
+            }
+        }
+        self.error_indexed_len = self.errors.len();
+        self.error_index.contains_key(&(span.start, span.end, id))
+    }
+
+    pub(crate) fn truncate_errors(&mut self, len: usize) {
+        for (index, error) in self
+            .errors
+            .iter()
+            .enumerate()
+            .take(self.error_indexed_len)
+            .skip(len)
+        {
+            if let Some(id) = error.diagnostic_id {
+                let key = (error.span.start, error.span.end, id);
+                if self.error_index.get(&key) == Some(&index) {
+                    self.error_index.remove(&key);
+                }
+            }
+        }
+        self.error_indexed_len = self.error_indexed_len.min(len);
+        self.errors.truncate(len);
+    }
+
+    pub(crate) fn record_words_pages_retired(
+        &mut self,
+        span: Span,
+        form: String,
+        replacement: String,
+    ) {
+        if !self.has_error(span, DiagnosticId::WordsPagesAngleSyntaxRetired) {
+            self.errors.push(
+                ParseError::from_id(
+                    DiagnosticId::WordsPagesAngleSyntaxRetired,
+                    ParseErrorKind::TypeInvalid,
+                    span,
+                )
+                .with_arg("form", form)
+                .with_arg("replacement", replacement),
+            );
+        }
+    }
+
     /// Record an edition-gated syntax deprecation or tombstone against `self.options.edition`.
     ///
     /// Uses `spec_override` when explicitly supplied, otherwise reads `id.entry().deprecation`.
@@ -92,11 +178,7 @@ impl Parser {
                 }
             }
             SyntaxLifecycleOutcome::RetiredTombstone => {
-                if !self
-                    .errors
-                    .iter()
-                    .any(|existing| existing.span == span && existing.diagnostic_id == Some(id))
-                {
+                if !self.has_error(span, id) {
                     self.errors.push(make_error());
                 }
             }

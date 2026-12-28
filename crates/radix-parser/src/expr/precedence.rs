@@ -488,9 +488,7 @@ impl Parser {
     pub(super) fn record_retired_ascii_comparison(&mut self, operator: &str, glyph: &str) {
         let span = self.current_span();
         // A speculative sub-parse that is re-run must not report the same operator twice.
-        if self.errors.iter().any(|err| {
-            err.span == span && err.diagnostic_id == Some(DiagnosticId::ComparisonAsciiRetired)
-        }) {
+        if self.has_error(span, DiagnosticId::ComparisonAsciiRetired) {
             return;
         }
         self.errors.push(
@@ -515,9 +513,7 @@ impl Parser {
     pub(super) fn record_retired_sink_into_glyph(&mut self) {
         let span = self.current_span();
         // A speculative sub-parse that is re-run must not report the same glyph twice.
-        if self.errors.iter().any(|err| {
-            err.span == span && err.diagnostic_id == Some(DiagnosticId::SinkIntoGlyphRetired)
-        }) {
+        if self.has_error(span, DiagnosticId::SinkIntoGlyphRetired) {
             return;
         }
         self.errors.push(
@@ -547,9 +543,7 @@ impl Parser {
             _ => String::new(),
         };
         // A speculative sub-parse that is re-run must not report the same word twice.
-        if self.errors.iter().any(|err| {
-            err.span == span && err.diagnostic_id == Some(DiagnosticId::MembershipKeywordRetired)
-        }) {
+        if self.has_error(span, DiagnosticId::MembershipKeywordRetired) {
             return;
         }
         self.errors.push(
@@ -1312,9 +1306,7 @@ impl Parser {
         operator: String,
         glyph: &'static str,
     ) {
-        if self.errors.iter().any(|err| {
-            err.span == span && err.diagnostic_id == Some(DiagnosticId::TypeTestWordRetired)
-        }) {
+        if self.has_error(span, DiagnosticId::TypeTestWordRetired) {
             return;
         }
         self.errors.push(
@@ -1416,9 +1408,7 @@ impl Parser {
         }
         let span = current.span.merge(after.span);
         let word = word.to_owned();
-        if !self.errors.iter().any(|err| {
-            err.span == span && err.diagnostic_id == Some(DiagnosticId::MathWordTightMinus)
-        }) {
+        if !self.has_error(span, DiagnosticId::MathWordTightMinus) {
             self.errors.push(
                 ParseError::from_id(
                     DiagnosticId::MathWordTightMinus,
