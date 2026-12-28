@@ -3098,7 +3098,9 @@ fn write_record_update(
     writer: &mut CodeWriter,
 ) -> Result<(), CodegenError> {
     let base = radix_codegen_shared::hygiene::UPDATE_BASE;
-    writer.write(&format!("{{ () -> {} in ", type_to_swift(codegen, target)?));
+    let destination = writer;
+    let mut body_writer = CodeWriter::new();
+    let writer = &mut body_writer;
     let mut overrides = Vec::new();
     for field in fields {
         let (HirObjectKey::Ident(name) | HirObjectKey::String(name)) = &field.key else {
@@ -3125,10 +3127,21 @@ fn write_record_update(
     }
     writer.write(&format!("let {base} = "));
     generate_expr(codegen, update_source, writer)?;
-    writer.write(&format!("; return {}(", type_to_swift(codegen, target)?));
+    writer.write("; ");
     let mut names = record_fields.iter().collect::<Vec<_>>();
     names.sort_by_key(|(name, _)| codegen.resolve_symbol(**name));
-    for (index, (name, _)) in names.iter().enumerate() {
+    let needs_memo = names.iter().any(|(name, ty)| {
+        !overrides.iter().any(|(field, _)| field == *name)
+            && type_holds_class_instance(codegen, **ty, 0)
+    });
+    if needs_memo {
+        writer.write("var __faber_copy_memo: [ObjectIdentifier: AnyObject] = [:]; ");
+    }
+    let helpers_offset = writer.as_str().len();
+    let record_type = type_to_swift(codegen, target)?;
+    writer.write(&format!("return {record_type}("));
+    let mut state = CopyState::new(Vec::new());
+    for (index, (name, field_ty)) in names.iter().enumerate() {
         if index > 0 {
             writer.write(", ");
         }
@@ -3140,14 +3153,38 @@ fn write_record_update(
             .find(|(override_name, _)| override_name == *name)
         {
             Some((_, temp)) => writer.write(temp),
-            None => writer.write(&format!("{base}.{field_name}")),
+            None => {
+                let source = format!("{base}.{field_name}");
+                if type_holds_class_instance(codegen, **field_ty, 0) {
+                    writer.write("{ () in __faber_copy_memo.removeAll(); return ");
+                    write_value_copy(codegen, **field_ty, false, &source, writer, &mut state)?;
+                    writer.write(" }()");
+                } else {
+                    writer.write(&source);
+                }
+            }
         }
     }
     if !names.is_empty() {
         let order_field = crate::types::record_order_field(codegen, record_fields);
         writer.write(&format!(", {order_field}: {base}.{order_field}"));
     }
-    writer.write(") }()");
+    writer.write(")");
+    let helpers = write_copy_helpers(codegen, &mut state)?;
+    let mut body = body_writer.finish();
+    body.insert_str(helpers_offset, &helpers);
+    let (has_try, has_await) = swift_expr_escaping_effects(&body);
+    match (has_try, has_await) {
+        (true, true) => destination.write("try await "),
+        (true, false) => destination.write("try "),
+        (false, true) => destination.write("await "),
+        (false, false) => {}
+    }
+    let async_kw = if has_await { " async" } else { "" };
+    let throws_kw = if has_try { " throws" } else { "" };
+    destination.write(&format!(
+        "{{ (){async_kw}{throws_kw} -> {record_type} in {body} }}()"
+    ));
     Ok(())
 }
 
@@ -3290,12 +3327,7 @@ pub(super) fn write_struct_fields_copy(
     }
     let helpers_offset = writer.as_str().len();
     writer.write(&format!("return {type_name}("));
-    let mut state = CopyState {
-        visiting: target.into_iter().collect(),
-        mutable_edges: Vec::new(),
-        remaining: 1024,
-        helpers: Vec::new(),
-    };
+    let mut state = CopyState::new(target.into_iter().collect());
     for (i, (name, _, ty, sponte)) in instance_fields.iter().enumerate() {
         if i > 0 {
             writer.write(", ");
@@ -3332,12 +3364,19 @@ pub(super) fn write_struct_fields_copy(
                 if target.is_some() {
                     state
                         .mutable_edges
-                        .push(codegen.copy_mutable_fields.contains(&(def_id, *name)));
+                        .push(is_boxed || codegen.copy_mutable_fields.contains(&(def_id, *name)));
                 }
                 if is_boxed {
                     let box_source = format!("{base}._fabbox_{field_name}");
-                    write_boxed_collection_field_copy(codegen, ty, *sponte, &box_source, writer)
-                        .map_err(field_error)?;
+                    write_boxed_collection_field_copy(
+                        codegen,
+                        ty,
+                        *sponte,
+                        &box_source,
+                        writer,
+                        &mut state,
+                    )
+                    .map_err(field_error)?;
                 } else {
                     let source = format!("{base}.{field_name}");
                     write_value_copy(codegen, ty, *sponte, &source, writer, &mut state)
@@ -3388,9 +3427,29 @@ struct CopyState {
     mutable_edges: Vec<bool>,
     remaining: usize,
     helpers: Vec<TypeId>,
+    next_var: usize,
 }
 
-/// Copy supported nominal graphs, retaining aliases through one memo.
+impl CopyState {
+    fn new(visiting: Vec<TypeId>) -> Self {
+        Self {
+            visiting,
+            mutable_edges: Vec::new(),
+            remaining: 1024,
+            helpers: Vec::new(),
+            next_var: 0,
+        }
+    }
+
+    fn fresh_var(&mut self, prefix: &str) -> String {
+        let id = self.next_var;
+        self.next_var += 1;
+        format!("__faber_{prefix}_{id}")
+    }
+}
+
+/// Copy supported nominal graphs and containers holding class instances,
+/// retaining aliases within one snapshot through `__faber_copy_memo`.
 /// Unsupported carriers are rejected rather than silently sharing references.
 fn write_value_copy(
     codegen: &SwiftCodegen<'_>,
@@ -3420,13 +3479,24 @@ fn write_value_copy(
         return Ok(());
     }
     if optional {
-        writer.write(&format!("{source}.map {{ __faber_value in "));
-        write_value_copy(codegen, ty, false, "__faber_value", writer, state)?;
+        let val = state.fresh_var("value");
+        writer.write(&format!("{source}.map {{ {val} in "));
+        write_value_copy(codegen, ty, false, &val, writer, state)?;
         writer.write(" }");
         return Ok(());
     }
     match codegen.ty(ty) {
         Type::Alias(_, inner) => write_value_copy(codegen, *inner, false, source, writer, state),
+        Type::Ref(marker, inner)
+            if matches!(
+                marker,
+                radix_types::SemanticMutability::Immutable
+                    | radix_types::SemanticMutability::Copy
+                    | radix_types::SemanticMutability::Own
+            ) =>
+        {
+            write_value_copy(codegen, *inner, false, source, writer, state)
+        }
         Type::Option(inner) => write_value_copy(codegen, *inner, true, source, writer, state),
         Type::Union(members) if members.len() == 2 => {
             let inner = members.iter().find(|t| {
@@ -3445,10 +3515,112 @@ fn write_value_copy(
                     return write_value_copy(codegen, *inner, true, source, writer, state);
                 }
             }
-            if type_holds_class_instance(codegen, ty, 0) {
+            write_tagged_union_copy(codegen, ty, members, source, writer, state)
+        }
+        Type::Union(members) => {
+            write_tagged_union_copy(codegen, ty, members, source, writer, state)
+        }
+        Type::Array(elem)
+        | Type::BoundedArray { element: elem, .. }
+        | Type::Queue(elem)
+        | Type::BoundedQueue { element: elem, .. }
+        | Type::Stack(elem)
+        | Type::BoundedStack { element: elem, .. }
+            if type_holds_class_instance(codegen, *elem, 0) =>
+        {
+            let elem_var = state.fresh_var("elem");
+            writer.write(&format!("{source}.map {{ {elem_var} in "));
+            write_value_copy(codegen, *elem, false, &elem_var, writer, state)?;
+            writer.write(" }");
+            Ok(())
+        }
+        Type::Map(key, value)
+            if type_holds_class_instance(codegen, *key, 0)
+                || type_holds_class_instance(codegen, *value, 0) =>
+        {
+            if !type_holds_class_instance(codegen, *key, 0) {
+                let val_var = state.fresh_var("val");
+                writer.write(&format!("{source}.mapValues {{ {val_var} in "));
+                write_value_copy(codegen, *value, false, &val_var, writer, state)?;
+                writer.write(" }");
+            } else {
+                let key_var = state.fresh_var("key");
+                let val_var = state.fresh_var("val");
+                writer.write(&format!(
+                    "Dictionary(uniqueKeysWithValues: {source}.map {{ ({key_var}, {val_var}) in ("
+                ));
+                write_value_copy(codegen, *key, false, &key_var, writer, state)?;
+                writer.write(", ");
+                write_value_copy(codegen, *value, false, &val_var, writer, state)?;
+                writer.write(") })");
+            }
+            Ok(())
+        }
+        Type::Set(elem) if type_holds_class_instance(codegen, *elem, 0) => {
+            let elem_var = state.fresh_var("elem");
+            writer.write(&format!("Set({source}.map {{ {elem_var} in "));
+            write_value_copy(codegen, *elem, false, &elem_var, writer, state)?;
+            writer.write(" })");
+            Ok(())
+        }
+        Type::Tuple(members) if type_holds_class_instance(codegen, ty, 0) => {
+            if members.len() == 1 {
+                return write_value_copy(codegen, members[0], false, source, writer, state);
+            }
+            if members.len() < 2 {
                 return Err(copy_unsupported());
             }
-            writer.write(source);
+            let tup_ty = type_to_swift(codegen, ty)?;
+            let tup_var = state.fresh_var("tup");
+            writer.write(&format!(
+                "{{ () -> {tup_ty} in let {tup_var} = {source}; return ("
+            ));
+            for (index, member) in members.iter().enumerate() {
+                if index > 0 {
+                    writer.write(", ");
+                }
+                write_value_copy(
+                    codegen,
+                    *member,
+                    false,
+                    &format!("{tup_var}.{index}"),
+                    writer,
+                    state,
+                )?;
+            }
+            writer.write(") }()");
+            Ok(())
+        }
+        Type::Record(fields) if type_holds_class_instance(codegen, ty, 0) => {
+            let Some(record_name) = codegen.record_type_name(ty) else {
+                return Err(copy_unsupported());
+            };
+            let rec_var = state.fresh_var("rec");
+            let mut names = fields.iter().collect::<Vec<_>>();
+            names.sort_by_key(|(name, _)| codegen.resolve_symbol(**name));
+            writer.write(&format!(
+                "{{ () -> {record_name} in let {rec_var} = {source}; return {record_name}("
+            ));
+            for (index, (name, field_ty)) in names.iter().enumerate() {
+                if index > 0 {
+                    writer.write(", ");
+                }
+                let field_name = codegen.resolve_ident(**name);
+                writer.write(&format!("{field_name}: "));
+                write_value_copy(
+                    codegen,
+                    **field_ty,
+                    false,
+                    &format!("{rec_var}.{field_name}"),
+                    writer,
+                    state,
+                )?;
+            }
+            if !names.is_empty() {
+                let order_field = crate::types::record_order_field(codegen, fields);
+                writer.write(&format!(", {order_field}: {rec_var}.{order_field}"));
+            }
+            writer.write(") }()");
             Ok(())
         }
         Type::Struct(def_id) => {
@@ -3469,18 +3641,20 @@ fn write_value_copy(
                 if i > 0 {
                     writer.write(", ");
                 }
+                let is_boxed = codegen.is_boxed_field(*def_id, *field);
                 state
                     .mutable_edges
-                    .push(codegen.copy_mutable_fields.contains(&(*def_id, *field)));
+                    .push(is_boxed || codegen.copy_mutable_fields.contains(&(*def_id, *field)));
                 let field_ident = codegen.resolve_ident(*field);
                 writer.write(&format!("{field_ident}: "));
-                if codegen.is_boxed_field(*def_id, *field) {
+                if is_boxed {
                     write_boxed_collection_field_copy(
                         codegen,
                         *field_ty,
                         *sponte,
                         &format!("__faber_source._fabbox_{field_ident}"),
                         writer,
+                        state,
                     )?;
                 } else {
                     write_value_copy(
@@ -3506,7 +3680,11 @@ fn write_value_copy(
             // and inherited fields copy at their instantiated types. A bare
             // generic genus stays refused above.
             let Type::Struct(def_id) = codegen.ty(*base) else {
-                return Err(copy_unsupported());
+                if type_holds_class_instance(codegen, ty, 0) {
+                    return Err(copy_unsupported());
+                }
+                writer.write(source);
+                return Ok(());
             };
             if codegen.struct_method_defs.keys().any(|(owner, method)| {
                 *owner == *def_id && codegen.resolve_symbol(*method) == "creo"
@@ -3526,20 +3704,22 @@ fn write_value_copy(
                 if i > 0 {
                     writer.write(", ");
                 }
+                let is_boxed = codegen.is_boxed_field(*def_id, *field);
                 state
                     .mutable_edges
-                    .push(codegen.copy_mutable_fields.contains(&(*def_id, *field)));
+                    .push(is_boxed || codegen.copy_mutable_fields.contains(&(*def_id, *field)));
                 let field_ident = codegen.resolve_ident(*field);
                 writer.write(&format!("{field_ident}: "));
                 let field_ty = instantiate_field_type(codegen, *field_ty, &bindings, 0)
                     .ok_or_else(copy_unsupported)?;
-                if codegen.is_boxed_field(*def_id, *field) {
+                if is_boxed {
                     write_boxed_collection_field_copy(
                         codegen,
                         field_ty,
                         *sponte,
                         &format!("__faber_source._fabbox_{field_ident}"),
                         writer,
+                        state,
                     )?;
                 } else {
                     write_value_copy(
@@ -3575,31 +3755,70 @@ fn write_value_copy(
     }
 }
 
+/// Deep-copy a synthesized tagged-union enum whose payload variants may hold
+/// class instances; shared-protocol existentials stay refused.
+fn write_tagged_union_copy(
+    codegen: &SwiftCodegen<'_>,
+    ty: radix_types::TypeId,
+    members: &[radix_types::TypeId],
+    source: &str,
+    writer: &mut CodeWriter,
+    state: &mut CopyState,
+) -> Result<(), CodegenError> {
+    if !type_holds_class_instance(codegen, ty, 0) {
+        writer.write(source);
+        return Ok(());
+    }
+    let Some(carrier) = codegen.union_carrier_name_for(members) else {
+        return Err(copy_unsupported());
+    };
+    writer.write(&format!("{{ () -> {carrier} in switch {source} {{ "));
+    for member in members {
+        let Some(case_name) = codegen.union_member_case_name(members, *member) else {
+            return Err(copy_unsupported());
+        };
+        let case_ident = crate::ident::swift_ident(&case_name);
+        let payload_var = state.fresh_var("union");
+        writer.write(&format!(
+            "case .{case_ident}(let {payload_var}): return .{case_ident}("
+        ));
+        write_value_copy(codegen, *member, false, &payload_var, writer, state)?;
+        writer.write("); ");
+    }
+    writer.write("} }()");
+    Ok(())
+}
+
 /// Deep-detach a `FaberRef`-boxed value-collection field during `copy`,
 /// preserving aliases within the snapshot through `__faber_copy_memo` while
-/// allocating fresh storage detached from the source. Collections whose element
-/// type holds a class instance stay refused so class elements are never shared.
+/// allocating fresh storage and deep-copying any nested class elements.
 fn write_boxed_collection_field_copy(
     codegen: &SwiftCodegen<'_>,
     ty: radix_types::TypeId,
     optional: bool,
     source: &str,
     writer: &mut CodeWriter,
+    state: &mut CopyState,
 ) -> Result<(), CodegenError> {
-    if type_holds_class_instance(codegen, ty, 0) {
-        return Err(copy_unsupported());
-    }
     codegen.uses_ref_box.set(true);
     let inner_ty = type_to_swift(codegen, ty)?;
     let box_ty = format!("FaberRef<{inner_ty}>");
     if optional {
+        let val = state.fresh_var("box");
         writer.write(&format!(
-            "{source}.map {{ __faber_value in {{ () -> {box_ty} in let __faber_source = __faber_value; let __faber_id = ObjectIdentifier(__faber_source); if let __faber_cached = __faber_copy_memo[__faber_id] as? {box_ty} {{ return __faber_cached }}; let __faber_result = FaberRef(__faber_source.value); __faber_copy_memo[__faber_id] = __faber_result; return __faber_result }}() }}"
+            "{source}.map {{ {val} in {{ () -> {box_ty} in let __faber_source = {val}; let __faber_id = ObjectIdentifier(__faber_source); if let __faber_cached = __faber_copy_memo[__faber_id] as? {box_ty} {{ return __faber_cached }}; let __faber_result = FaberRef("
         ));
+        write_value_copy(codegen, ty, false, "__faber_source.value", writer, state)?;
+        writer.write(
+            "); __faber_copy_memo[__faber_id] = __faber_result; return __faber_result }() }",
+        );
     } else {
         writer.write(&format!(
-            "{{ () -> {box_ty} in let __faber_source = {source}; let __faber_id = ObjectIdentifier(__faber_source); if let __faber_cached = __faber_copy_memo[__faber_id] as? {box_ty} {{ return __faber_cached }}; let __faber_result = FaberRef(__faber_source.value); __faber_copy_memo[__faber_id] = __faber_result; return __faber_result }}()"
+            "{{ () -> {box_ty} in let __faber_source = {source}; let __faber_id = ObjectIdentifier(__faber_source); if let __faber_cached = __faber_copy_memo[__faber_id] as? {box_ty} {{ return __faber_cached }}; let __faber_result = FaberRef("
         ));
+        write_value_copy(codegen, ty, false, "__faber_source.value", writer, state)?;
+        writer
+            .write("); __faber_copy_memo[__faber_id] = __faber_result; return __faber_result }()");
     }
     Ok(())
 }
@@ -3641,43 +3860,69 @@ fn copy_unsupported() -> CodegenError {
     }
 }
 
-/// Copy a possibly optional nominal value using the same graph memo as updates.
-pub(super) fn write_optional_duplicate(
+/// Deep-copy any class-holding value (optional, collection, tuple, record,
+/// tagged union, or nominal) using one graph-preserving memo.
+pub(crate) fn write_value_duplicate(
     codegen: &SwiftCodegen<'_>,
     ty: radix_types::TypeId,
     source: &HirExpression,
     writer: &mut CodeWriter,
 ) -> Result<(), CodegenError> {
-    let destination = writer;
+    write_value_duplicate_with(codegen, ty, writer, |w| generate_expr(codegen, source, w))
+}
+
+/// Deep-copy a pre-emitted Swift expression string (used for parameter entry
+/// prologues such as `_fabparam_<name>`).
+pub(crate) fn write_value_duplicate_expr_str(
+    codegen: &SwiftCodegen<'_>,
+    ty: radix_types::TypeId,
+    source: &str,
+    writer: &mut CodeWriter,
+) -> Result<(), CodegenError> {
+    write_value_duplicate_with(codegen, ty, writer, |w| {
+        w.write(source);
+        Ok(())
+    })
+}
+
+fn write_value_duplicate_with(
+    codegen: &SwiftCodegen<'_>,
+    ty: radix_types::TypeId,
+    destination: &mut CodeWriter,
+    write_source: impl FnOnce(&mut CodeWriter) -> Result<(), CodegenError>,
+) -> Result<(), CodegenError> {
+    let swift_ty = type_to_swift(codegen, ty)?;
     let mut body_writer = CodeWriter::new();
     let writer = &mut body_writer;
-    writer.write(&format!(
-        "{{ () in let __faber_input: {} = ",
-        type_to_swift(codegen, ty)?
-    ));
-    generate_expr(codegen, source, writer)?;
+    writer.write(&format!("let __faber_input: {swift_ty} = "));
+    write_source(writer)?;
     writer.write("; var __faber_copy_memo: [ObjectIdentifier: AnyObject] = [:]; ");
     let helpers_offset = writer.as_str().len();
     writer.write("return ");
-    let mut state = CopyState {
-        visiting: Vec::new(),
-        mutable_edges: Vec::new(),
-        remaining: 1024,
-        helpers: Vec::new(),
-    };
+    let mut state = CopyState::new(Vec::new());
     write_value_copy(codegen, ty, false, "__faber_input", writer, &mut state)?;
-    writer.write(" }()");
     let helpers = write_copy_helpers(codegen, &mut state)?;
     let mut body = body_writer.finish();
     body.insert_str(helpers_offset, &helpers);
-    destination.write(&body);
+    let (has_try, has_await) = swift_expr_escaping_effects(&body);
+    match (has_try, has_await) {
+        (true, true) => destination.write("try await "),
+        (true, false) => destination.write("try "),
+        (false, true) => destination.write("await "),
+        (false, false) => {}
+    }
+    let async_kw = if has_await { " async" } else { "" };
+    let throws_kw = if has_try { " throws" } else { "" };
+    destination.write(&format!(
+        "{{ (){async_kw}{throws_kw} -> {swift_ty} in {body} }}()"
+    ));
     Ok(())
 }
 
 /// Whether a value of `ty` can hold a Swift class instance (a genus or an
-/// interface), directly or through a container, so a memberwise copy would
+/// interface), directly or through a container, so a shallow copy would
 /// share it with the source.
-fn type_holds_class_instance(
+pub(crate) fn type_holds_class_instance(
     codegen: &SwiftCodegen<'_>,
     ty: radix_types::TypeId,
     depth: u8,
@@ -3687,7 +3932,16 @@ fn type_holds_class_instance(
     }
     let next = depth + 1;
     match codegen.ty(ty) {
-        Type::Struct(_) | Type::Interface(_) | Type::Applied(..) | Type::Param(_) => true,
+        Type::Struct(_) | Type::Interface(_) | Type::Param(_) => true,
+        Type::Applied(base, args) => {
+            type_holds_class_instance(codegen, *base, next)
+                || args.iter().any(|arg| match arg {
+                    radix_types::AppliedArg::Type(id) => {
+                        type_holds_class_instance(codegen, *id, next)
+                    }
+                    radix_types::AppliedArg::Size(_) | radix_types::AppliedArg::Policy(_) => false,
+                })
+        }
         Type::Array(element)
         | Type::Queue(element)
         | Type::Stack(element)

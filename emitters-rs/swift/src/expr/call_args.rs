@@ -619,7 +619,28 @@ fn write_call_arguments_inner_scoped(
             ) {
                 codegen.uses_ref_box.set(true);
                 writer.write("FaberRef(");
-                crate::stmt::write_local_init(codegen, &arg.expr, dest_ty, writer)?;
+                if arg.marker == Some(radix_hir::HirArgMarker::Copy)
+                    && dest_ty.or(arg.expr.ty).is_some_and(|ty| {
+                        super::collection::type_holds_class_instance(codegen, ty, 0)
+                    })
+                {
+                    let mut inner_expr = arg.expr.clone();
+                    if inner_expr.ty.is_none() {
+                        inner_expr.ty = dest_ty;
+                    }
+                    let copy_expr = radix_hir::HirExpression {
+                        id: arg.expr.id,
+                        kind: HirExpressionKind::Marked {
+                            marker: radix_hir::HirArgMarker::Copy,
+                            expr: Box::new(inner_expr),
+                        },
+                        ty: arg.expr.ty.or(dest_ty),
+                        span: arg.expr.span,
+                    };
+                    crate::stmt::write_local_init(codegen, &copy_expr, dest_ty, writer)?;
+                } else {
+                    crate::stmt::write_local_init(codegen, &arg.expr, dest_ty, writer)?;
+                }
                 writer.write(")");
             } else {
                 super::write_collection_box_expr(codegen, &arg.expr, dest_ty, writer)?;
@@ -654,25 +675,28 @@ fn write_call_arguments_inner_scoped(
             && !super::inf::is_inf_expr(codegen, forward_expr)
             && !super::is_nil_literal_expr(forward_expr)
             && !declared_payload.is_some_and(|ty| super::inf::is_inf_type(codegen, ty));
-        // A class passed by copy must be snapshotted here, before Swift
-        // evaluates later arguments. Copying only in the callee is too late.
-        let copy_type =
-            if arg.marker == Some(radix_hir::HirArgMarker::Copy) && !mutable && !forward_optional {
-                let mut ty = arg.expr.ty;
-                while let Some(id) = ty {
-                    match codegen.types.get(id) {
-                        Type::Alias(_, next) | Type::Ref(_, next) => ty = Some(*next),
-                        _ => break,
-                    }
+        // A class or class-holding container passed by `copy` must be
+        // snapshotted here, before Swift evaluates later arguments. Copying
+        // only in the callee is too late (and unmarked params don't copy at all).
+        let can_copy_forward_optional = !forward_optional
+            || (!widen
+                && !forward_inf_widen
+                && !dest_payload.is_some_and(|ty| super::is_value_union_type(codegen, ty)));
+        let copy_type = if arg.marker == Some(radix_hir::HirArgMarker::Copy)
+            && !mutable
+            && can_copy_forward_optional
+        {
+            let mut ty = arg.expr.ty;
+            while let Some(id) = ty {
+                match codegen.types.get(id) {
+                    Type::Alias(_, next) | Type::Ref(_, next) => ty = Some(*next),
+                    _ => break,
                 }
-                ty.filter(|id| match codegen.types.get(*id) {
-                    Type::Struct(_) => true,
-                    Type::Applied(base, _) => matches!(codegen.types.get(*base), Type::Struct(_)),
-                    _ => false,
-                })
-            } else {
-                None
-            };
+            }
+            ty.filter(|id| super::collection::type_holds_class_instance(codegen, *id, 0))
+        } else {
+            None
+        };
         if let Some(ty) = copy_type {
             let union_case = param_tys
                 .and_then(|tys| tys.get(i))
@@ -692,6 +716,8 @@ fn write_call_arguments_inner_scoped(
                 super::collection::write_applied_struct_duplicate(
                     codegen, *def, ty, &arg.expr, writer,
                 )?;
+            } else {
+                super::collection::write_value_duplicate(codegen, ty, &arg.expr, writer)?;
             }
             if union_case.is_some() {
                 writer.write(")");
