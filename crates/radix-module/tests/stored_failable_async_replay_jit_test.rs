@@ -18,20 +18,6 @@ fn split_case(case: &str) -> (&str, &str) {
         .expect("corpus case declares a stdout section")
 }
 
-fn analyze_unmodified() -> (tempfile::TempDir, Config, AnalyzedModule) {
-    let (body, _) = split_case(CORPUS_CASE);
-    let dir = tempfile::tempdir().expect("tempdir");
-    let entry = dir.path().join("main.fab");
-    std::fs::write(&entry, body).expect("write fixture");
-    let (config, _) = faber_cli::package::config_with_locale(Target::MirClif, &entry, Some("en"), None)
-        .expect("build config with norma");
-    let session = Session::new(config.clone());
-    let name = entry.to_string_lossy().into_owned();
-    let unit = radix_module::program::analyze_prepared_program_name(&session, &name, body)
-        .expect("live analysis must succeed");
-    (dir, config, unit)
-}
-
 fn analyze_probe() -> (Config, AnalyzedModule) {
     let source = r#"
 fn fetch_char(ascii[1] value) async → signed ⇥ string {
@@ -162,52 +148,88 @@ fn replay_bfab(config: &Config, live: &AnalyzedModule) -> AnalyzedModule {
     load_canonical_snapshot(doc).expect("replay canonical BFAB snapshot")
 }
 
+fn run_unmodified_corpus_mode(mode: &str) -> ! {
+    let (body, _) = split_case(CORPUS_CASE);
+    let dir = tempfile::tempdir().expect("tempdir");
+    let entry = dir.path().join("main.fab");
+    std::fs::write(&entry, body).expect("write fixture");
+    let (config, _) =
+        faber_cli::package::config_with_locale(Target::MirClif, &entry, Some("en"), None).expect("config");
+    let analysis_seams = faber_cli::package::faber_analysis_seams();
+    let mir_seams = faber_cli::package::mir::faber_mir_seams();
+    let mut package = radix_program::analyze::analyze_package(&config, &entry, &analysis_seams)
+        .expect("analyze unmodified corpus package");
+    let entry_id = package.entry.clone().expect("entry module id");
+    match mode {
+        "live" => {}
+        "compact" => {
+            let live = &package.nodes[&entry_id].analysis;
+            let replayed = replay_compact(&config, live);
+            package
+                .nodes
+                .get_mut(&entry_id)
+                .expect("entry node")
+                .analysis = replayed;
+        }
+        "bfab" => {
+            let live = &package.nodes[&entry_id].analysis;
+            let replayed = replay_bfab(&config, live);
+            package
+                .nodes
+                .get_mut(&entry_id)
+                .expect("entry node")
+                .analysis = replayed;
+        }
+        other => panic!("unknown replay mode: {other}"),
+    }
+    radix_program::mir::with_check_lowered_package_mir_from_graph(&config, package, &mir_seams, |lowered| {
+        let entry_fn = lowered
+            .validated
+            .program()
+            .functions
+            .iter()
+            .find(|f| f.source.is_none() && f.name.is_none())
+            .expect("program entry function")
+            .id;
+        match faber_cli::package::run_test_case(
+            &lowered.validated,
+            &lowered.interner,
+            entry_fn,
+            &faber_cli::package::CaseDeviceSession::Absent,
+        ) {}
+    })
+    .unwrap_or_else(|diags| panic!("{mode}: unmodified corpus lowering failed: {diags:?}"));
+    panic!("{mode}: JIT execution returned");
+}
+
 #[test]
-fn stored_failable_async_ok_err_live_matches_corpus_stdout_on_clif_jit() {
-    if std::env::var_os(CHILD_ENV).is_some() {
-        let (body, _) = split_case(CORPUS_CASE);
-        let dir = tempfile::tempdir().expect("tempdir");
-        let entry = dir.path().join("main.fab");
-        std::fs::write(&entry, body).expect("write fixture");
-        let analysis =
-            faber_cli::package::config_with_locale(Target::MirClif, &entry, Some("en"), None).expect("config");
-        faber_cli::package::cmd_run_clif_jit(
-            &entry,
-            Some("en"),
-            None,
-            Default::default(),
-            Some(analysis),
-            radix_program::mir::DeviceSelection::Cpu,
-            Default::default(),
-            false,
-            Default::default(),
-            &[],
-            None,
-            Default::default(),
-        );
-        panic!("JIT command returned");
+fn stored_failable_async_ok_err_matches_oracle_in_live_compact_and_bfab_on_clif_jit() {
+    if let Ok(mode) = std::env::var(CHILD_ENV) {
+        run_unmodified_corpus_mode(&mode);
     }
     let (_, expected_stdout) = split_case(CORPUS_CASE);
     let expected = expected_stdout.trim_end_matches('\n');
-    let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "stored_failable_async_replay_jit_test::stored_failable_async_ok_err_live_matches_corpus_stdout_on_clif_jit",
-            "--nocapture",
-            "--quiet",
-        ])
-        .env(CHILD_ENV, "1")
-        .output()
-        .expect("spawn live child");
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(output.status.success(), "live failed: {stderr}");
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let actual = stdout
-        .split_once("running 1 test\n")
-        .expect("test harness header")
-        .1
-        .trim_end_matches('\n');
-    assert_eq!(actual, expected, "live stdout mismatch");
+    for mode in ["live", "compact", "bfab"] {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "stored_failable_async_replay_jit_test::stored_failable_async_ok_err_matches_oracle_in_live_compact_and_bfab_on_clif_jit",
+                "--nocapture",
+                "--quiet",
+            ])
+            .env(CHILD_ENV, mode)
+            .output()
+            .expect("spawn replay child");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{mode} failed: {stderr}");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let actual = stdout
+            .split_once("running 1 test\n")
+            .expect("test harness header")
+            .1
+            .trim_end_matches('\n');
+        assert_eq!(actual, expected, "{mode} stdout mismatch");
+    }
 }
 
 #[test]
@@ -248,34 +270,6 @@ fn stored_failable_async_snapshot_executes_identically_in_live_compact_and_bfab(
             });
         }
         assert_eq!(score, 255, "{mode}: unexpected snapshot bitmask {score:#b}");
-    }
-}
-
-#[test]
-fn stored_failable_async_unmodified_replay_has_no_e1829_or_e1741() {
-    let (_dir, config, live) = analyze_unmodified();
-    let compact = replay_compact(&config, &live);
-    let bfab = replay_bfab(&config, &live);
-    for (mode, unit) in [("live", live), ("compact", compact), ("bfab", bfab)] {
-        if let Err(errors) = radix_module::mir::lower_analyzed_unit(
-            unit.application_view(),
-            radix_module::mir::MirLoweringOptions::default(),
-        ) {
-            for err in &errors {
-                assert_ne!(
-                    err.issue, "unsupported_mir_lowering_async_value_carrier_not_yet",
-                    "{mode}: unexpected E1829: {err:?}"
-                );
-                assert_ne!(
-                    err.issue, "unsupported_mir_lowering_path_that_does_not_resolve_to_a_local_value_not_yet",
-                    "{mode}: unexpected unresolved local: {err:?}"
-                );
-                assert_ne!(
-                    err.issue, "unsupported_mir_lowering_package_feature_not_yet",
-                    "{mode}: unexpected E1741: {err:?}"
-                );
-            }
-        }
     }
 }
 
