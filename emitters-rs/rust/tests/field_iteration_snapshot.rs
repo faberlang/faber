@@ -35,7 +35,24 @@ class Bag {
         }
     }
 }
+fn add_item(mut list<Item> entries, Item entry) {
+    entries.append(entry)
+}
+fn duplicate(mut list<Item> entries) {
+    for from entries let entry {
+        add_item(mut entries, entry)
+    }
+}
+fn scan_entries(mut list<Item> entries) → string {
+    for from entries let entry {
+        return entry.value
+    }
+    return ""
+}
 main {
+    mut list<Item> entries ← [Item { value ← "one" }]
+    duplicate(mut entries)
+    assert scan_entries(mut entries) ≡ "one"
     mut Bag bag ← Bag { entries ← [Item { value ← "one" }] }
     bag.extend()
     assert bag.scan() ≡ "one"
@@ -55,6 +72,8 @@ main {
     );
     let hir = String::from_utf8(output.stdout).unwrap();
     let code = emit_rust_document(&hir).expect("emit Rust").code;
+    assert!(code.contains("&((*p_entries).clone())"), "{code}");
+    assert!(code.contains("&((*p_entries))"), "{code}");
     assert!(code.contains("&(self.entries.clone())"), "{code}");
     assert!(code.contains("&(self.entries)"), "{code}");
     assert!(code.contains(".value.clone()"), "{code}");
