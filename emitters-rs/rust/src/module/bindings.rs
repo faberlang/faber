@@ -20,8 +20,8 @@ impl<'a> RustCodegen<'a> {
         ParamBorrowPlan::from_inferred(self.hir, self.names.interner(), &inferred)
     }
 
-    /// Infer only unannotated local functions for an inlined library module.
-    /// Exported and internal annotated functions retain their declared ABI.
+    /// Infer unannotated, private, and internal functions for an inlined library module.
+    /// Exported and otherwise annotated functions retain their declared ABI.
     pub fn infer_inlined_library_borrow_plan(&self, types: &TypeTable) -> ParamBorrowPlan {
         let (binding_types, modes) = self.collect_binding_facts(self.hir, types);
         self.binding_types.replace(binding_types);

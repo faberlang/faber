@@ -200,12 +200,11 @@ fn infer_borrowed_params_with_scope(
             }
         } else if function_is_plain(func)
             && item.annotations.iter().all(|annotation| {
-                scope != Scope::Local
-                    && (matches!(
-                        codegen.resolve_symbol(annotation.family),
-                        "interna" | "privata"
-                    ) || (scope == Scope::Bootstrap
-                        && codegen.resolve_symbol(annotation.family) == "publica"))
+                matches!(
+                    codegen.resolve_symbol(annotation.family),
+                    "interna" | "privata"
+                ) || (scope == Scope::Bootstrap
+                    && codegen.resolve_symbol(annotation.family) == "publica")
             })
         {
             candidates.insert(item.def_id, func);

@@ -3054,6 +3054,34 @@ fn read(list<b8> bytes, map<signed, bool> ids) → b8 {
 }
 
 #[test]
+fn local_annotated_private_and_internal_inputs_are_borrowed() {
+    let hir = prepare_hir(
+        r#"+++ toml
+locale = "en"
++++ faber
+@ private
+fn at(list<b8> bytes) → b8 { return bytes[0] }
+@ internal
+fn inspect(list<b8> bytes) → b8 { return at(bytes) }
+@ public
+fn read(list<b8> bytes) → b8 { return inspect(bytes) }
+"#,
+    )
+    .expect("faber is required to generate the test HIR");
+    let code = emit_rust_document(&hir).expect("emit Rust").code;
+    for expected in [
+        "fn at(p_bytes: &[u8]",
+        "fn inspect(p_bytes: &[u8]",
+        "pub fn read(p_bytes: Vec<u8>",
+        "at(p_bytes)",
+        "inspect(&p_bytes)",
+    ] {
+        assert!(code.contains(expected), "missing {expected} in {code}");
+    }
+    assert!(!code.contains("p_bytes.clone()"), "{code}");
+}
+
+#[test]
 fn inferred_borrow_snapshots_a_field_before_owner_mutation() {
     let Some(code) = emit_from_faber(
         r#"+++ toml
