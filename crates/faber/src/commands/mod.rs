@@ -38,7 +38,7 @@ mod check_perf_lints_test;
 #[path = "check_test.rs"]
 mod check_test;
 mod convert;
-mod corpus;
+pub(super) mod corpus;
 mod cost;
 #[cfg(test)]
 #[path = "cost_test.rs"]

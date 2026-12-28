@@ -237,7 +237,8 @@ pub(super) fn bind_workspace_env(command: &mut Command, workspace_tmp: &Path) {
 }
 
 /// Per-job resource limits enforced across the child and its process-group descendants.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 #[cfg_attr(not(test), allow(dead_code))]
 pub(super) struct ResourceLimits {
     pub(super) wall_timeout: Duration,
@@ -272,7 +273,7 @@ impl Default for ResourceLimits {
 }
 
 /// Enforcement outcome for one isolation or resource control on the current platform.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(not(test), allow(dead_code))]
 pub(super) enum ControlStatus {
     Applied {
@@ -316,7 +317,7 @@ impl ControlStatus {
 }
 
 /// Per-run record of which isolation controls were applied or unavailable on this host.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(not(test), allow(dead_code))]
 pub(super) struct ControlReport {
     pub(super) temp_isolation: ControlStatus,
@@ -358,7 +359,7 @@ impl ControlReport {
 }
 
 /// Verification summary emitted after process-group termination and workspace cleanup.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(not(test), allow(dead_code))]
 pub(super) struct CleanupReport {
     pub(super) direct_reaped: bool,

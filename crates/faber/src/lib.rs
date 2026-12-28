@@ -144,6 +144,15 @@ pub fn package_not_yet(message: impl Into<String>) -> radix::module::diagnostics
 /// No error value is translated here: the dispatcher owns parse failures and unavailable commands,
 /// and each handler reports failure or terminates explicitly rather than returning it to the caller.
 pub fn run_cli() {
+    if std::env::args_os().nth(1).as_deref()
+        == Some(std::ffi::OsStr::new("--internal-corpus-worker"))
+    {
+        if let Err(error) = commands::corpus::unified_worker::run() {
+            eprintln!("corpus worker: {error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     restore_default_sigpipe();
     // The CLIF runtime is linked into this binary; hand its entry points to the compiler so
     // build-time `praefixum` evaluation runs on the Cranelift JIT with the linked runtime.

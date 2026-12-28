@@ -20,13 +20,14 @@ use super::{
     runs_program_in_memory, single_case_spec, validate_suite_target_name,
 };
 use faber_cli::exit_status;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
 use std::time::Duration;
 
 /// Expected process exit policy for either the shared behavior probe or a target contract.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(not(test), allow(dead_code))]
 pub(super) enum ExitExpectation {
     /// Exit status must match this exact code.
@@ -60,7 +61,7 @@ impl ExitExpectation {
 }
 
 /// Target-resolved outcome classification matching the production corpus runner.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(not(test), allow(dead_code))]
 pub(super) enum ResolvedOutcome {
     Pass,
@@ -92,7 +93,7 @@ pub(super) enum TargetApplicability<'a> {
 }
 
 /// Classification of the target-neutral shared behavior probe for one fixture.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(not(test), allow(dead_code))]
 pub(super) enum BehaviorStatus {
     /// Fixture defines a target-neutral program behavior under its shared oracle.
@@ -112,7 +113,8 @@ pub(super) enum BehaviorStatus {
 /// Kept strictly separate from `TargetContract` so per-target overrides (or target-only
 /// diagnostics) never overwrite the shared probe, and the shared probe never replaces official
 /// target verdicts.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 #[cfg_attr(not(test), allow(dead_code))]
 pub(super) struct BehaviorDiagnostic {
     pub(super) status: BehaviorStatus,
@@ -175,7 +177,8 @@ impl BehaviorDiagnostic {
 }
 
 /// Official, independently resolved execution and oracle contract for one `(fixture, target)`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 #[cfg_attr(not(test), allow(dead_code))]
 pub(super) struct TargetContract {
     pub(super) target: String,
@@ -304,7 +307,8 @@ impl TargetContract {
 }
 
 /// One fixture entry in the ordered multi-target case manifest.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 #[cfg_attr(not(test), allow(dead_code))]
 pub(super) struct ManifestCase {
     /// Deterministic 0-based position in the ordered manifest.

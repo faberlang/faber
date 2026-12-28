@@ -1415,6 +1415,7 @@ fn run_clif_jit_fork_isolated(
         };
     }
     if pid == 0 {
+        super::fork_control::close_in_child();
         drop(status_reader);
         let mut status_writer = Some(status_writer);
         // SAFETY: fresh forked child of a single-threaded parent.

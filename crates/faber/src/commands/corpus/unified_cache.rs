@@ -183,7 +183,7 @@ impl CacheMissReason {
 }
 
 /// Structured cache telemetry attached to [`super::CaseReport`] and JSON rows.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct CacheTelemetry {
     pub(super) status: CacheStatus,
     pub(super) miss_reason: Option<CacheMissReason>,
