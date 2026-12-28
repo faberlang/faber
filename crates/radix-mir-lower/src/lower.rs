@@ -2731,6 +2731,7 @@ impl<'a> MirLowerer<'a> {
                     // The declared tier of the source kernel. The safe switch already lowered it in
                     // analysis, so this is the effective tier the emitters read.
                     tier: radix_hir::kernel_tier_of(annotations, self.interner),
+                    symbol_suffix: radix_hir::kernel_symbol_suffix_of(annotations, self.interner),
                 },
             );
         }

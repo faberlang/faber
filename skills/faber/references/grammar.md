@@ -866,6 +866,7 @@ if j ≺ 2 {
   - `@ faber lane "air" | "mir" | "hir-direct"`
   - `@ faber allow|warn|deny(<code-or-group>, …)`
   - `@ faber deprecated ["since" ["note"]]` / `{ since = "…", note = "…" }`
+  - `@ faber kernel { suffix = "<ascii>" }` (unlocalized, valid only on `kernel` declarations; appends `_{suffix}` to emitted device entry symbols)
   - `@ faber backward "…"`, `@ faber contract "…"`, `@ faber type T in …`
 - **Other annotations:** visibility (`@ public`, `@ private`, `@ internal`),
   contracts (`@ annotation { target = fn | field }`, `@ Contract { … }`,

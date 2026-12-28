@@ -2235,6 +2235,9 @@ fn remap_lowered_program_text_symbols<'a>(
         if let Some(field) = row.lane_domain_field.as_mut() {
             *field = remap_metadata_symbol(*field, source, target);
         }
+        if let Some(suffix) = row.symbol_suffix.as_mut() {
+            *suffix = remap_metadata_symbol(*suffix, source, target);
+        }
     }
     context.interner = radix_mir::MirInterner::Owned(std::sync::Arc::new(target.clone()));
     sync_context_closure_environments(&mut context, &lowered.closure_environments);

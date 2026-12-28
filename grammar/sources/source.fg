@@ -1498,15 +1498,17 @@ nucleum_tier           := 'laxus' | 'intutus'
 # name. `"ordering"` is the only recognized role today.
 # `@ faber` is the reserved compiler/language control root (operator ruling
 # prior work). Applications cannot declare a user `@ annotatio` named `faber`.
-# Compiler directives (`lane`, `backward`, `contract`, `typus T in ...`),
-# scoped diagnostic policies (`permitte`/`mone`/`nega`, en `allow`/`warn`/`deny`),
-# and declaration deprecations (`obsoletum`, en `deprecated`) live here.
+# Compiler directives (`lane`, `backward`, `contract`, `typus T in ...`,
+# `kernel { suffix = "..." }`), scoped diagnostic policies
+# (`permitte`/`mone`/`nega`, en `allow`/`warn`/`deny`), and declaration
+# deprecations (`obsoletum`, en `deprecated`) live here.
 # `@ radix` is a deprecated alias in `balbus` (`I0010`) and retired in `hyginus`.
 faber_annotation       := '@' 'faber' faber_directive NEWLINE?
-faber_directive        := faber_deprecated_directive | faber_diagnostic_directive | radix_directive
+faber_directive        := faber_deprecated_directive | faber_diagnostic_directive | faber_kernel_directive | radix_directive
 faber_deprecated_directive := 'obsoletum' (STRING STRING? | '{' annotation_field_list? '}')?
 faber_diagnostic_directive := ('permitte' | 'mone' | 'nega') '(' faber_diagnostic_target (',' faber_diagnostic_target)* ')'
 faber_diagnostic_target    := IDENTIFIER ('-' IDENTIFIER)*
+faber_kernel_directive := 'kernel' '{' annotation_field_list? '}'
 radix_annotation       := '@' 'radix' radix_directive NEWLINE?
 radix_directive        := 'lane' STRING | 'backward' STRING | 'contract' STRING | 'typus' IDENTIFIER 'in' concrete_type+
 # `@ responsum '<route>'` (en `@ answer`) registers a top-level `functio` as

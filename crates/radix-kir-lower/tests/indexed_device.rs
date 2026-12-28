@@ -147,6 +147,7 @@ fn device_fixture(types: &TypeTable, function: MirFunction) -> (KernelUnit, Kern
             width_refusal: None,
             tier: radix_mir::device::KernelTier::Default,
             prelaunch: None,
+            symbol_suffix: None,
         },
     )]
     .into_iter()

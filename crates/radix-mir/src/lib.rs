@@ -209,7 +209,9 @@ pub use generic::{
     rewrite_function_constants, substitute_shape_size_constants, type_contains_param,
 };
 // Kernel entry naming (lives in `names`).
-pub use names::{kernel_entry_name, unique_kernel_entry_name};
+pub use names::{
+    kernel_entry_name, unique_kernel_entry_name, unique_kernel_entry_name_with_metadata,
+};
 // Inference blocker/non-claim status rows (product reporting).
 pub use inference_blocker_matrix::{
     InferenceBlockerKind, InferenceBlockerRow, InferenceBlockerStatus, InferenceNonClaim,

@@ -7790,7 +7790,7 @@ help = "write an explicit type on the enclosing binding, parameter, or function 
 
 [diagnostics.E1792]
 message = "invalid `@ faber` directive: {reason}"
-help = "use a supported `@ faber` directive (`lane`, `backward`, `type`, `contract`, `allow`, `warn`, `deny`, or `deprecated`)"
+help = "use a supported `@ faber` directive (`lane`, `backward`, `type`, `contract`, `allow`, `warn`, `deny`, `deprecated`, or `kernel`)"
 
 [diagnostics.E1793]
 message = "unknown diagnostic target `{target}` in `@ faber {level}(...)`"

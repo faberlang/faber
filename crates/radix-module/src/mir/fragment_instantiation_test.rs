@@ -1038,6 +1038,7 @@ fn synthetic_metadata(function_id: u32) -> MirDeviceFunctionMetadataMap {
             width_refusal: None,
             tier: radix_mir::device::KernelTier::Default,
             prelaunch: None,
+            symbol_suffix: None,
         },
     );
     metadata

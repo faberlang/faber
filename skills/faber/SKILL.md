@@ -476,8 +476,9 @@ main {
     terminal `+++ signature <alg> <digest>:<hex>` (`E1977` no non-signature
     section after it; `E1978` immutable under mutation).
   - Compiler directives use `@ faber allow|warn|deny(...)`, `@ faber lane "air"`,
-    `@ faber deprecated`, `@ faber backward`, `@ faber contract` (legacy
-    `@ radix` emits `I0010`). `@ unstable ["reason"]` permits bodiless stub
+    `@ faber deprecated`, `@ faber kernel { suffix = "<ascii>" }` (unlocalized,
+    kernels only; appends `_{suffix}` to emitted device entry symbols),
+    `@ faber backward`, `@ faber contract` (legacy `@ radix` emits `I0010`). `@ unstable ["reason"]` permits bodiless stub
     signatures (`E1439` on use).
 
 ```fab

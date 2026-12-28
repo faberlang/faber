@@ -1017,6 +1017,7 @@ fn compose_with_helper_clone(
             width_refusal: None,
             tier: radix_mir::device::KernelTier::Default,
             prelaunch: None,
+            symbol_suffix: None,
         },
     )]);
     let errors = crate::fragment_composition::compose_keeping_template_callees(

@@ -682,3 +682,69 @@ fn unknown_profile_is_refused_with_device_unsupported_code() {
         Some("E_DEVICE_UNSUPPORTED")
     );
 }
+
+#[test]
+fn faber_kernel_symbol_suffix_propagates_to_kir_for_concrete_and_generic_kernels() {
+    let work = tempfile::tempdir().expect("tempdir");
+    let source = "\
++++ toml
+locale = \"en\"
+
++++ faber
+@ public
+@ faber kernel { suffix = \"cutlass\" }
+kernel scale(tensor<f32, [4]> a, mut tensor<f32, [4]> out) → void {
+    for from a at [i] thread lane let x {
+        out[[i]] ← x * 2.0
+    }
+}
+
+@ public
+@ faber kernel { suffix = \"cutlass_gen\" }
+kernel add_one<float F>(tensor<F, [4]> a, mut tensor<F, [4]> out) → void {
+    for from a at [i] thread lane let x {
+        out[[i]] ← x + 1.0
+    }
+}
+
+main {
+    let tensor<f32, [4]> a ↤ [1.0, 2.0, 3.0, 4.0]
+    mut tensor<f32, [4]> out ↤ [0.0, 0.0, 0.0, 0.0]
+    scale(a, mut out)
+    add_one<f32>(a, mut out)
+}
+";
+    write_package(
+        work.path(),
+        "kernel_suffix_demo",
+        &[("src/main.fab", source)],
+    );
+    let entry = work.path().join("src/main.fab");
+    let config = base_config();
+
+    for profile in ["nvptx-sm80", "metal", "amdgcn-gfx942", "wgsl"] {
+        let doc = emit_documents(&config, &entry, profile)
+            .unwrap_or_else(|diags| panic!("emit {profile} KIR failed: {diags:?}"));
+        decode_and_assert_profile(&doc, profile);
+        let body = doc
+            .strip_prefix(PACKAGE_KIR_DOCUMENT_HEADER)
+            .and_then(|rest| rest.strip_suffix('\n'))
+            .expect("KIR header and trailing newline");
+        let programs = radix_kir::program_codec::decode_programs(body).expect("decode KIR");
+        let kernel_names: Vec<&str> = programs
+            .iter()
+            .flat_map(|(program, _)| program.stages.iter())
+            .map(radix_kir::Stage::name)
+            .collect();
+        assert!(
+            kernel_names.iter().any(|name| name.ends_with("_cutlass")),
+            "expected concrete kernel ending in `_cutlass` on {profile}, got: {kernel_names:?}"
+        );
+        assert!(
+            kernel_names
+                .iter()
+                .any(|name| name.ends_with("_cutlass_gen")),
+            "expected generic kernel ending in `_cutlass_gen` on {profile}, got: {kernel_names:?}"
+        );
+    }
+}

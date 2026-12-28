@@ -119,7 +119,8 @@ mod host_execution_project_test;
 // Version 38 adds `MirIntrinsic::WordBit` for single-word bit operations.
 // Version 39 adds `MirFunction::is_arena` for function-level arena allocation scope.
 // Version 40 carries the explicit virtual-space grid reduction domain and fallback.
-pub const PACKAGE_MIR_ARTIFACT_VERSION: u32 = 40;
+// Version 41 adds `MirDeviceFunctionMetadata::symbol_suffix` for `@ faber kernel { suffix = "..." }`.
+pub const PACKAGE_MIR_ARTIFACT_VERSION: u32 = 41;
 
 /// The accepted artifact ABI/schema version of the `DeviceArtifact` packet:
 /// the exact-match admission set for an artifact's declared `abi_version`.

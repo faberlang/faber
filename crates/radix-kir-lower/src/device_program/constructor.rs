@@ -2350,8 +2350,12 @@ impl<'a> KernelBuilder<'a> {
             }
             None => function,
         };
-        let base_entry =
-            radix_mir::names::unique_kernel_entry_name(self.program, function, self.interner);
+        let base_entry = radix_mir::names::unique_kernel_entry_name_with_metadata(
+            self.program,
+            function,
+            self.device_function_metadata,
+            self.interner,
+        );
         // The source function's return-tuple field locals (in full-tuple
         // order) distinguish full-result updates from intermediate subchain outputs.
         let return_tuple_locals = tuple_return_locals(function).unwrap_or_default();
