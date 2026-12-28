@@ -545,47 +545,176 @@ fn slots_of_blocks(count: &Size, target: &Target, block: u64) -> Size {
 /// A `Size` as a `u64` expression, declaring the extents it reads. Products
 /// of extents are element counts, so they are computed in 64 bits.
 pub(crate) fn size_expr(kernel: &mut KernelBuilder, size: &Size) -> Result<Expr, LowerError> {
-    let two =
-        |kernel: &mut KernelBuilder, a: &Size, b: &Size| -> Result<(Expr, Expr), LowerError> {
-            Ok((size_expr(kernel, a)?, size_expr(kernel, b)?))
-        };
-    Ok(match size {
-        Size::Literal(value) => lit_u64(*value),
-        Size::Extent { buffer, axis } => convert(kernel.extent(buffer, *axis), ScalarType::U64),
-        Size::Add(a, b) => {
-            let (a, b) = two(kernel, a, b)?;
-            add(a, b)
+    IndexWord::U64.size_expr(kernel, size)
+}
+
+/// Index word width used by ungrouped grid-reduction stage-1 indexing.
+/// Targets without `Feature::Int64` (such as WGSL) stay in 32-bit unsigned
+/// arithmetic whenever the target's partial cap guarantees `at <= u32::MAX`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum IndexWord {
+    U32,
+    U64,
+}
+
+impl IndexWord {
+    fn lit(self, value: u64) -> Expr {
+        match self {
+            Self::U32 => lit_u32(u32::try_from(value).expect("u32 grid index literal")),
+            Self::U64 => lit_u64(value),
         }
-        Size::Sub(a, b) => {
-            let (a, b) = two(kernel, a, b)?;
-            sub(a, b)
+    }
+
+    fn widen(self, value: Expr) -> Expr {
+        match self {
+            Self::U32 => value,
+            Self::U64 => convert(value, ScalarType::U64),
         }
-        Size::Mul(a, b) => {
-            let (a, b) = two(kernel, a, b)?;
-            mul(a, b)
+    }
+
+    fn size_expr(self, kernel: &mut KernelBuilder, size: &Size) -> Result<Expr, LowerError> {
+        let two =
+            |kernel: &mut KernelBuilder, a: &Size, b: &Size| -> Result<(Expr, Expr), LowerError> {
+                Ok((self.size_expr(kernel, a)?, self.size_expr(kernel, b)?))
+            };
+        Ok(match (self, size) {
+            (Self::U32, Size::Literal(value)) => {
+                let value = u32::try_from(*value).map_err(|_| LowerError::Shape {
+                    reason: "a reduction extent that does not fit 32 bits",
+                    class: crate::RefusalClass::Internal,
+                })?;
+                lit_u32(value)
+            }
+            (Self::U64, Size::Literal(value)) => lit_u64(*value),
+            (Self::U32, Size::Extent { buffer, axis }) => kernel.extent(buffer, *axis),
+            (Self::U64, Size::Extent { buffer, axis }) => {
+                convert(kernel.extent(buffer, *axis), ScalarType::U64)
+            }
+            (_, Size::Add(a, b)) => {
+                let (a, b) = two(kernel, a, b)?;
+                add(a, b)
+            }
+            (_, Size::Sub(a, b)) => {
+                let (a, b) = two(kernel, a, b)?;
+                sub(a, b)
+            }
+            (_, Size::Mul(a, b)) => {
+                let (a, b) = two(kernel, a, b)?;
+                mul(a, b)
+            }
+            (Self::U32, Size::DivCeil(a, b)) => {
+                let (a, b) = two(kernel, a, b)?;
+                // Guard zero divisors and avoid `a + (b - 1)` / `a - 1` so every
+                // intermediate fits `u32` even under eager `select` evaluation.
+                let b = select(eq(b.clone(), lit_u32(0)), lit_u32(1), b);
+                add(
+                    div(a.clone(), b.clone()),
+                    select(eq(rem(a, b), lit_u32(0)), lit_u32(0), lit_u32(1)),
+                )
+            }
+            (Self::U64, Size::DivCeil(a, b)) => {
+                let (a, b) = two(kernel, a, b)?;
+                // A divisor that cannot be zero: the builder only divides by
+                // literals and by `W`, which is at least one.
+                let b = select(eq(b.clone(), lit_u64(0)), lit_u64(1), b);
+                div(add(a, sub(b.clone(), lit_u64(1))), b)
+            }
+            (_, Size::Min(a, b)) => {
+                let (a, b) = two(kernel, a, b)?;
+                select(lt(a.clone(), b.clone()), a, b)
+            }
+            (_, Size::Max(a, b)) => {
+                let (a, b) = two(kernel, a, b)?;
+                select(lt(a.clone(), b.clone()), b, a)
+            }
+            (_, Size::RoundDown { .. }) => {
+                return Err(LowerError::Shape {
+                    reason: "a reduction extent that rounds down",
+                    class: crate::RefusalClass::Impossible,
+                });
+            }
+        })
+    }
+}
+
+fn size_supports_u32(size: &Size) -> bool {
+    match size {
+        Size::Literal(value) => u32::try_from(*value).is_ok(),
+        Size::Extent { .. } => true,
+        Size::Mul(a, b) => match (a.as_ref(), b.as_ref()) {
+            (Size::Literal(x), Size::Literal(y)) => u32::try_from(*x)
+                .ok()
+                .zip(u32::try_from(*y).ok())
+                .is_some_and(|(x, y)| x.checked_mul(y).is_some()),
+            _ => size_supports_u32(a) && size_supports_u32(b),
+        },
+        Size::DivCeil(a, b) | Size::Min(a, b) | Size::Max(a, b) => {
+            size_supports_u32(a) && size_supports_u32(b)
         }
-        Size::DivCeil(a, b) => {
-            let (a, b) = two(kernel, a, b)?;
-            // A divisor that cannot be zero: the builder only divides by
-            // literals and by `W`, which is at least one.
-            let b = select(eq(b.clone(), lit_u64(0)), lit_u64(1), b);
-            div(add(a, sub(b.clone(), lit_u64(1))), b)
+        Size::Add(_, _) | Size::Sub(_, _) | Size::RoundDown { .. } => false,
+    }
+}
+
+fn expr_mentions_any_var(expr: &Expr, vars: &[VarId]) -> bool {
+    if vars.is_empty() {
+        return false;
+    }
+    if let Expr::Var(var) = expr
+        && vars.contains(var)
+    {
+        return true;
+    }
+    expr.children()
+        .into_iter()
+        .any(|child| expr_mentions_any_var(child, vars))
+}
+
+fn grid_index_word(
+    spec: &GridReduceSpec,
+    layout: &GridLayout,
+    plan: &TermPlan,
+    target: &Target,
+) -> IndexWord {
+    if target.supports(radix_kir::capability::Feature::Int64)
+        || layout.decimal_sum
+        || matches!(layout.compute, ScalarType::I64 | ScalarType::U64)
+        || is_arg(spec.op)
+        || spec.group.is_some()
+        || spec.virtual_domain.is_some()
+        || plan.terms.is_some()
+        || layout.block != u64::from(GRID_FOLD_PARTIALS)
+    {
+        return IndexWord::U64;
+    }
+    if let Some(term) = &spec.term {
+        let fused_ok = term.element_lanes == 1
+            && term.coords.len() <= 1
+            && plan
+                .fused
+                .as_ref()
+                .is_some_and(|fused| !expr_mentions_any_var(&fused.value, &term.coords));
+        if !fused_ok {
+            return IndexWord::U64;
         }
-        Size::Min(a, b) => {
-            let (a, b) = two(kernel, a, b)?;
-            select(lt(a.clone(), b.clone()), a, b)
-        }
-        Size::Max(a, b) => {
-            let (a, b) = two(kernel, a, b)?;
-            select(lt(a.clone(), b.clone()), b, a)
-        }
-        Size::RoundDown { .. } => {
-            return Err(LowerError::Shape {
-                reason: "a reduction extent that rounds down",
-                class: crate::RefusalClass::Impossible,
-            });
-        }
-    })
+    }
+    let cap = u64::from(target.fill.grid_partial_cap);
+    let block = u64::from(GRID_FOLD_PARTIALS);
+    let max_span_fits_u32 = cap > 0
+        && radix_kir::program::INDEX_LIMIT
+            .div_ceil(block)
+            .div_ceil(cap)
+            .checked_mul(cap)
+            .and_then(|v| v.checked_mul(block))
+            .is_some_and(|v| v <= u64::from(u32::MAX) + 1);
+    if max_span_fits_u32
+        && size_supports_u32(&spec.count)
+        && size_supports_u32(&layout.slot_count)
+        && size_supports_u32(&layout.domain)
+    {
+        IndexWord::U32
+    } else {
+        IndexWord::U64
+    }
 }
 
 /// The type a fold of `elem` values folds in: a float or bool in its own type, an
@@ -2128,16 +2257,21 @@ fn emit_reduction_stage(
         }
     ));
     let input = kernel.buffer(&spec.input, spec.elem, Access::Read);
+    let word = grid_index_word(spec, layout, plan, target);
     // The count and the slot count bind as statements before the fold reads
     // them: a fold element is one expression and cannot host the checked
     // product of extents, so those trees land here, where an overflow keeps
     // its fault.
-    let n = size_expr(&mut kernel, &spec.count)?;
+    let n = word.size_expr(&mut kernel, &spec.count)?;
     let n = kernel.bind(n);
     // A capped slot count fits 32 bits; a canonical block slot count does too,
     // because the source lies inside the 32-bit index domain.
-    let slot_count_tree = size_expr(&mut kernel, &layout.slot_count)?;
-    let w = kernel.bind(convert(slot_count_tree, ScalarType::U32));
+    let slot_count_tree = word.size_expr(&mut kernel, &layout.slot_count)?;
+    let w = if word == IndexWord::U32 {
+        kernel.bind(slot_count_tree)
+    } else {
+        kernel.bind(convert(slot_count_tree, ScalarType::U32))
+    };
     let slot = radix_kir::build::expr::group_x();
     // The fused term over a fold element's index: the term inlines into the
     // one-expression element, and the `terms` scratch and stage disappear.
@@ -2146,7 +2280,7 @@ fn emit_reduction_stage(
         (Some(term), Some(fused)) => {
             let mut extents = Vec::with_capacity(usize::from(rank_of(term)));
             for axis in 0..rank_of(term) {
-                extents.push(convert(kernel.extent(&spec.input, axis), ScalarType::U64));
+                extents.push(word.widen(kernel.extent(&spec.input, axis)));
             }
             // Each aligned read binds its capture to the fold's stage. A
             // capture other than the source folds at the source's element
@@ -2197,7 +2331,17 @@ fn emit_reduction_stage(
         }
         _ => None,
     };
-    let folded = bind_slot_value(build, &mut kernel, &input, &n, &slot, &w, fused, scope)?;
+    let folded = bind_slot_value(
+        build,
+        &mut kernel,
+        &input,
+        &n,
+        &slot,
+        &w,
+        fused,
+        scope,
+        word,
+    )?;
     kernel.if_then(eq(thread_x(), lit_u32(0)), |k| {
         k.store(scratches.partials.at(slot.clone()), folded.value.clone());
         if let (Some(partials_lo), Some(low)) = (&scratches.partials_lo, &folded.low) {
@@ -2231,6 +2375,7 @@ fn bind_slot_value(
     w: &Expr,
     fused: Option<FusedTerm>,
     scope: FoldScope,
+    word: IndexWord,
 ) -> Result<SlotValue, LowerError> {
     let GridBuild {
         spec, layout, plan, ..
@@ -2244,7 +2389,7 @@ fn bind_slot_value(
     let terms = &plan.terms;
     let fused_stmts = plan.stmt_fused;
     let fold_op = spec.op;
-    let wide = |value: Expr| convert(value, ScalarType::U64);
+    let wide = |value: Expr| word.widen(value);
     // A fold element's index arithmetic cannot fault (no statement position
     // inside the element), so it runs in the ring word (`WrapAdd`, `WrapMul`).
     // Every operand below is a 32-bit index or extent word or a literal block,
@@ -2374,8 +2519,8 @@ fn bind_slot_value(
     } else {
         // The strides the element rederives per index are loop-invariant: the
         // block stride and this slot's offset bind once, ahead of the fold.
-        let stride = kernel.bind(wrap_mul(lit_u64(block), wide(w.clone())));
-        let offset = kernel.bind(wrap_mul(wide(slot.clone()), lit_u64(block)));
+        let stride = kernel.bind(wrap_mul(word.lit(block), wide(w.clone())));
+        let offset = kernel.bind(wrap_mul(wide(slot.clone()), word.lit(block)));
         // The statement-fused term: the lanes compute it here, over this
         // slot's own positions, and the fold below reads what they wrote.
         // Lane 0's element-0 value (shared, behind the barrier) replaces the
@@ -2415,7 +2560,7 @@ fn bind_slot_value(
                 );
                 let valid = lt(at.clone(), n.clone());
                 // A padded position reads element 0.
-                let index = select(valid.clone(), at.clone(), lit_u64(0));
+                let index = select(valid.clone(), at.clone(), word.lit(0));
                 let loaded = match &fused {
                     Some(fused) => fused.at(&index),
                     None => match (terms, &shared0) {

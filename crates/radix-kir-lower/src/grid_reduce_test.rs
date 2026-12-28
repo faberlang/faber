@@ -329,3 +329,66 @@ fn the_cell_policy_decides_only_an_integer_result() {
     assert_eq!(landed, value);
     assert_eq!(policy, StorePolicy::Plain);
 }
+
+#[test]
+fn wgsl_float_grid_sum_uses_u32_indexing_and_matches_oracle() {
+    let mut sum = spec(FoldOp::Sum, ScalarType::F32);
+    sum.count = Size::extent("x", 0);
+    let wgsl = Target::wgsl();
+    let program = super::build(&sum, &wgsl, KernelTier::Default).expect("WGSL grid sum builds");
+    radix_kir::validate(&program, &wgsl).expect("WGSL grid sum validates");
+    let dumped = radix_kir::dump::dump(&program);
+    assert!(
+        !dumped.contains("u64") && !dumped.contains("i64"),
+        "expected no 64-bit integer ops in WGSL grid sum:\n{dumped}"
+    );
+    assert!(
+        !radix_kir::capability::required(&program)
+            .iter()
+            .any(|need| need.feature == radix_kir::capability::Feature::Int64),
+        "WGSL grid sum must not require Feature::Int64"
+    );
+
+    for len in [5_usize, 513_usize] {
+        let input: Vec<f32> = (0..len).map(|i| ((i as f32) * 0.25) - 1.5).collect();
+        let expected: f32 = input.iter().sum();
+        let mut memory = radix_kir_oracle::Memory::new()
+            .with_buffer("x", radix_kir_oracle::Buffer::from_f32(&input))
+            .with_buffer("out", radix_kir_oracle::Buffer::zeroed(ScalarType::F32, 1))
+            .with_extent("x", 0, len as u64);
+        radix_kir_oracle::run(&program, &mut memory).expect("oracle runs WGSL grid sum");
+        let actual = memory.buffer("out").expect("out buffer").f32s()[0];
+        assert!(
+            (actual - expected).abs() < 1e-2,
+            "len={len}: {actual} != {expected}"
+        );
+    }
+
+    // Unsafe partial caps (`16_776_960.div_ceil(1029) * 1029 * 256 > 2^32`) and
+    // oversized counts fall back to U64 instead of wrapping u32.
+    let mut unsafe_cap = Target::wgsl();
+    unsafe_cap.fill.grid_partial_cap = 1029;
+    let layout = grid_layout(&sum, &unsafe_cap).expect("layout");
+    let plan = super::TermPlan {
+        fused: None,
+        stmt_fused: false,
+        terms: None,
+    };
+    assert!(super::grid_index_word(&sum, &layout, &plan, &unsafe_cap) == super::IndexWord::U64);
+
+    let mut oversized = sum.clone();
+    oversized.count = Size::lit(u64::from(u32::MAX) + 1);
+    let oversized_layout = grid_layout(&oversized, &wgsl).expect("oversized layout");
+    assert!(
+        super::grid_index_word(&oversized, &oversized_layout, &plan, &wgsl)
+            == super::IndexWord::U64
+    );
+    assert!(
+        super::grid_index_word(
+            &sum,
+            &grid_layout(&sum, &Target::metal()).unwrap(),
+            &plan,
+            &Target::metal()
+        ) == super::IndexWord::U64
+    );
+}
