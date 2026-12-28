@@ -1,9 +1,10 @@
 use super::super::manifest::{self, TargetContract};
 use super::super::selection::Selectors;
 use super::super::unified_targets::{
-    BackendHooks, EmitBytesOutcome, ProductionBackends, TargetPrep, direct_macho_isa_supported,
-    invoke_external_plugin, judge_run_against_contract, prepare_file_output_dir,
-    read_capped_with_overflow, view_refusals_for_graph,
+    BackendHooks, EmitBytesOutcome, ProductionBackends, TargetPrep, classify_text_emit_error,
+    direct_macho_isa_supported, invoke_external_plugin, judge_diagnostics_against_contract,
+    judge_run_against_contract, prepare_file_output_dir, read_capped_with_overflow,
+    view_refusals_for_graph,
 };
 use super::super::{RefusalClass, SuiteError, single_case};
 use super::{UnifiedConfig, UnifiedSummary, exit_code_for_summary, run_manifest};
@@ -984,4 +985,207 @@ fn read_capped_with_overflow_reports_stdout_and_stderr_overflow() {
         judge_run_against_contract(contract, Some(0), None, b"12345", b"", None, &[msg]);
     assert_eq!(status, "fail");
     assert!(reason.unwrap_or_default().contains("overflow"));
+}
+
+#[test]
+fn go_build_resolves_faber_rt_module_via_go_mod_replace() {
+    if std::process::Command::new("go")
+        .arg("version")
+        .output()
+        .is_err()
+    {
+        return;
+    }
+    let work = TempDir::new().expect("tempdir");
+    let input = work.path().join("rt_smoke.fab");
+    write_file(&input, "+++ faber\nmain { }\n\n+++ text stdout\nverum\n");
+    let manifest = must(manifest::load_single_manifest(&input, &["go"]), "manifest");
+    let go_contract = manifest.cases[0].target("go").expect("go");
+    let limits = super::super::isolation::ResourceLimits::default();
+
+    let src = b"package main\n\nimport (\n\t\"fmt\"\n\trt \"faber/rt\"\n)\n\nfunc main() {\n\tfmt.Println(rt.DisplayVerum(true))\n}\n";
+    let prep = ProductionBackends.build_external("go", src, go_contract, work.path(), &limits);
+    match prep {
+        TargetPrep::Runnable { program, args, .. } => {
+            let mut cmd = std::process::Command::new(program);
+            cmd.args(args);
+            let run = super::super::isolation::run_isolated(
+                work.path(),
+                &super::super::isolation::JobKey::new("smoke-rt", "go", 1),
+                &limits,
+                &mut cmd,
+            )
+            .expect("run go rt binary");
+            assert_eq!(
+                run.outcome,
+                super::super::isolation::RunOutcome::Exited { code: 0 }
+            );
+            assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "verum");
+        }
+        other => {
+            panic!("expected go build with faber/rt to produce runnable binary, got {other:?}")
+        }
+    }
+
+    let go_mod = fs::read_to_string(work.path().join("build-go/go.mod")).expect("read go.mod");
+    assert!(
+        go_mod.contains("require faber/rt v0.0.0"),
+        "go.mod must require faber/rt: {go_mod}"
+    );
+    assert!(
+        go_mod.contains("replace faber/rt => "),
+        "go.mod must replace faber/rt: {go_mod}"
+    );
+}
+
+#[test]
+fn json_refusals_classify_and_judge_identically_to_external_judge() {
+    let json_not_yet = r#"{"kind":"refusal","category":"not_yet","issue":"c_target_unsupported_not_yet","target":"c","shape":"c_target_unsupported_not_yet","message":"unsupported on target c: unsupported optional payload (byte 297)"}"#;
+    match classify_text_emit_error(json_not_yet) {
+        EmitBytesOutcome::Refused { class, diagnostics } => {
+            assert_eq!(class, RefusalClass::NotYet);
+            assert_eq!(diagnostics, json_not_yet);
+        }
+        other => panic!("expected NotYet refusal for JSON not_yet record, got {other:?}"),
+    }
+
+    let json_unsupported_never = r#"{"kind":"refusal","category":"unsupported","issue":"c_target_unsupported","target":"c","shape":"c_target_unsupported","message":"unsupported on target c"}"#;
+    match classify_text_emit_error(json_unsupported_never) {
+        EmitBytesOutcome::Refused { class, .. } => assert_eq!(class, RefusalClass::Never),
+        other => panic!("expected Never refusal for JSON unsupported record, got {other:?}"),
+    }
+
+    let json_unsupported_not_yet = r#"{"kind":"refusal","category":"unsupported","issue":"c_target_unsupported_not_yet","target":"c","shape":"c_target_unsupported_not_yet","message":"not yet"}"#;
+    match classify_text_emit_error(json_unsupported_not_yet) {
+        EmitBytesOutcome::Refused { class, .. } => assert_eq!(class, RefusalClass::NotYet),
+        other => panic!("expected NotYet refusal for _not_yet unsupported record, got {other:?}"),
+    }
+
+    // Non-capability refusal categories (usage, build, etc.) must remain failures.
+    let json_usage = r#"{"kind":"refusal","category":"usage","issue":"c_usage_error","target":"c","shape":"cli","message":"bad flag"}"#;
+    match classify_text_emit_error(json_usage) {
+        EmitBytesOutcome::Failed(_) => {}
+        other => panic!("expected Failed for usage refusal category, got {other:?}"),
+    }
+
+    let dir = TempDir::new().expect("tempdir");
+    let e1765_path = dir.path().join("e1765.fab");
+    write_file(
+        &e1765_path,
+        "+++ toml\nlocale = \"en\"\n\n[case.targets.c]\ndiagnostics = [\"E1765\"]\n\n+++ faber\nmain { }\n",
+    );
+    let e1765_manifest = must(
+        manifest::load_single_manifest(&e1765_path, &["c"]),
+        "manifest",
+    );
+    let e1765_contract = e1765_manifest.cases[0].target("c").expect("c");
+
+    // Raw JSON capability refusal not named in reject_tokens => refused (NotYet), matching external_judge.
+    let (status, class, reason, phase) = judge_diagnostics_against_contract(
+        e1765_contract,
+        json_not_yet,
+        Some(RefusalClass::NotYet),
+        "emit",
+    );
+    assert_eq!(status, "refused");
+    assert_eq!(class, Some(RefusalClass::NotYet));
+    assert_eq!(phase, "emit");
+    assert!(
+        reason
+            .as_deref()
+            .unwrap_or("")
+            .contains("c_target_unsupported_not_yet"),
+        "unexpected reason: {reason:?}"
+    );
+
+    // Same case when reject_tokens explicitly names the issue => refused (Designed).
+    let mut named_contract = e1765_contract.clone();
+    named_contract.reject_tokens = vec!["c_target_unsupported_not_yet".to_owned()];
+    let (status, class, reason, phase) = judge_diagnostics_against_contract(
+        &named_contract,
+        json_not_yet,
+        Some(RefusalClass::NotYet),
+        "emit",
+    );
+    assert_eq!(status, "refused");
+    assert_eq!(class, Some(RefusalClass::Designed));
+    assert_eq!(reason, None);
+    assert_eq!(phase, "emit");
+
+    // Empty reject_tokens with raw JSON capability refusal => refused (NotYet).
+    let mut empty_contract = e1765_contract.clone();
+    empty_contract.reject_tokens.clear();
+    let (status, class, _, phase) =
+        judge_diagnostics_against_contract(&empty_contract, json_not_yet, None, "emit");
+    assert_eq!(status, "refused");
+    assert_eq!(class, Some(RefusalClass::NotYet));
+    assert_eq!(phase, "emit");
+
+    // Non-capability refusal with default_class=None stays fail.
+    let (status, class, reason, _) =
+        judge_diagnostics_against_contract(e1765_contract, json_usage, None, "emit");
+    assert_eq!(status, "fail");
+    assert_eq!(class, None);
+    assert!(
+        reason
+            .as_deref()
+            .unwrap_or("")
+            .contains("reject diagnostic token(s) missing: E1765"),
+        "unexpected reason: {reason:?}"
+    );
+
+    // Caller-supplied default_class preserves Refused when none of reject_tokens matched.
+    let (status, class, _, _) = judge_diagnostics_against_contract(
+        e1765_contract,
+        "go runtime unavailable",
+        Some(RefusalClass::Never),
+        "build",
+    );
+    assert_eq!(status, "refused");
+    assert_eq!(class, Some(RefusalClass::Never));
+
+    // Partial match on reject_tokens still fails for the missing token even with default_class
+    // or an unrelated JSON capability refusal present in diagnostics.
+    let pair_path = dir.path().join("pair.fab");
+    write_file(
+        &pair_path,
+        "+++ toml\nlocale = \"en\"\n\n[case.targets.c]\ndiagnostics = [\"E1765\", \"E9999\"]\n\n+++ faber\nmain { }\n",
+    );
+    let pair_manifest = must(
+        manifest::load_single_manifest(&pair_path, &["c"]),
+        "manifest",
+    );
+    let pair_contract = pair_manifest.cases[0].target("c").expect("c");
+    let (status, class, reason, _) = judge_diagnostics_against_contract(
+        pair_contract,
+        "error[E1765]: partial diagnostic",
+        Some(RefusalClass::Never),
+        "build",
+    );
+    assert_eq!(status, "fail");
+    assert_eq!(class, None);
+    assert!(
+        reason
+            .as_deref()
+            .unwrap_or("")
+            .contains("reject diagnostic token(s) missing: E9999"),
+        "unexpected reason: {reason:?}"
+    );
+
+    let mixed_diag = format!("error[E1765]: partial diagnostic\n{json_not_yet}\n");
+    let (status, class, reason, _) = judge_diagnostics_against_contract(
+        pair_contract,
+        &mixed_diag,
+        Some(RefusalClass::NotYet),
+        "emit",
+    );
+    assert_eq!(status, "fail");
+    assert_eq!(class, None);
+    assert!(
+        reason
+            .as_deref()
+            .unwrap_or("")
+            .contains("reject diagnostic token(s) missing: E9999"),
+        "unexpected reason: {reason:?}"
+    );
 }
