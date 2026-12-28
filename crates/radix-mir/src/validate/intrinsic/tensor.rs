@@ -550,13 +550,14 @@ impl Validator<'_, '_> {
             self.error(span, "tensor get receiver is not tensor");
             return;
         };
-        let result_ok = match self.type_kind(call.return_ty) {
-            Type::Option(inner) => self.context.types.equals(*inner, element),
-            _ => self
-                .context
-                .types
-                .equals(call.return_ty.semantic_id(), element),
-        };
+        let result_ok = self
+            .context
+            .types
+            .equals(call.return_ty.semantic_id(), element)
+            || matches!(
+                self.type_kind(call.return_ty),
+                Type::Option(inner) if self.context.types.equals(*inner, element)
+            );
         if !result_ok {
             self.error(
                 span,

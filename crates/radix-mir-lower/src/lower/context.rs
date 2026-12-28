@@ -206,6 +206,7 @@ pub(super) struct ImportDeclarationMaps {
 pub(super) struct FrozenDeclarationMaps<'a> {
     pub(super) space_methods: FxHashMap<DefId, &'a radix_hir::HirSpaceMethod>,
     pub(super) space_method_params: FxHashMap<DefId, &'a [radix_hir::HirTypeParam]>,
+    pub(super) imported_space_methods: Arc<FxHashMap<DefId, ImportedSpaceMethod>>,
     pub(super) callables: CallableDeclarationMaps,
     pub(super) enums: EnumDeclarationMaps,
     /// Variant definition → ordered payload names, common fields before variant fields.
@@ -218,6 +219,28 @@ pub(super) struct FrozenDeclarationMaps<'a> {
     /// files first, then local handlers. Mirrors the checker's `ImportDecls::ad_routes`
     /// membership, which decides a direct route source's stream failure payload.
     pub(super) served_ad_routes: FxHashSet<Symbol>,
+}
+
+impl FrozenDeclarationMaps<'_> {
+    pub(super) fn space_method(&self, def: DefId) -> Option<&radix_hir::HirSpaceMethod> {
+        self.space_methods.get(&def).copied().or_else(|| {
+            self.imported_space_methods
+                .get(&def)
+                .map(|imported| &imported.method)
+        })
+    }
+
+    pub(super) fn space_method_params(&self, def: DefId) -> &[radix_hir::HirTypeParam] {
+        self.space_method_params
+            .get(&def)
+            .copied()
+            .or_else(|| {
+                self.imported_space_methods
+                    .get(&def)
+                    .map(|imported| imported.type_params.as_slice())
+            })
+            .unwrap_or(&[])
+    }
 }
 
 /// Private mutable collection phase consumed by `LoweringContextMaps::collect`.
@@ -294,6 +317,13 @@ impl<'a> LoweringContextMaps<'a> {
     /// Collection neither emits diagnostics nor certifies that the resulting MIR
     /// will pass validation.
     pub(super) fn collect(unit: AnalyzedModuleApplicationView<'a>) -> Self {
+        Self::collect_with_imported_space_methods(unit, Arc::default())
+    }
+
+    pub(super) fn collect_with_imported_space_methods(
+        unit: AnalyzedModuleApplicationView<'a>,
+        imported_space_methods: Arc<FxHashMap<DefId, ImportedSpaceMethod>>,
+    ) -> Self {
         let mut collector = LoweringContextCollector::new(unit);
         // Provider imports copy resolved function targets during the HIR visit;
         // package identities must therefore exist before that visit begins.
@@ -314,7 +344,7 @@ impl<'a> LoweringContextMaps<'a> {
         collector.record_imported_constants(unit);
         collector.record_imported_enum_items(unit);
         collector.record_top_level_consts_and_static_fields(unit);
-        collector.freeze(unit)
+        collector.freeze(unit, imported_space_methods)
     }
 
     /// Assemble a body context by sharing the frozen declaration maps through one `Arc`.
@@ -531,7 +561,11 @@ impl<'a> LoweringContextCollector<'a> {
     }
 
     /// Consume the mutable collector and produce the immutable `LoweringContextMaps`.
-    fn freeze(mut self, unit: AnalyzedModuleApplicationView<'a>) -> LoweringContextMaps<'a> {
+    fn freeze(
+        mut self,
+        unit: AnalyzedModuleApplicationView<'a>,
+        imported_space_methods: Arc<FxHashMap<DefId, ImportedSpaceMethod>>,
+    ) -> LoweringContextMaps<'a> {
         self.callables.function_access_params = self.collect_function_access_params(unit);
         self.callables.literal_return_functions = Self::collect_literal_return_functions(unit);
         self.dispatch
@@ -566,6 +600,7 @@ impl<'a> LoweringContextCollector<'a> {
                 .flatten()
                 .map(|method| (method.def_id, method))
                 .collect(),
+            imported_space_methods,
             callables: self.callables,
             enums: self.enums,
             variant_fields: Arc::new(self.variant_fields),

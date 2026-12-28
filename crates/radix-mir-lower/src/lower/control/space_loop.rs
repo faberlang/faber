@@ -869,6 +869,9 @@ impl FunctionBuilder<'_> {
         let ty = MirType::semantic(axis.ty);
         match &axis.domain {
             SpaceAxisDomain::Values(values) => {
+                if let [single] = values.as_slice() {
+                    return self.space_axis_value_operand(single, axis.ty, span);
+                }
                 let output = self.next_local_id();
                 self.storage
                     .locals

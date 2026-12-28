@@ -3435,6 +3435,7 @@ pub(super) fn lower_unit<'a>(
         kernel_lowering,
         infer_kernel_helpers,
         imported_function_params,
+        &std::sync::Arc::default(),
         &[],
         &Default::default(),
         None,
@@ -3443,6 +3444,7 @@ pub(super) fn lower_unit<'a>(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn lower_unit_with_air_imports<'a>(
     unit: &'a mut AnalyzedProgramNode,
     cli_entry_records: &CliEntryRecords,
@@ -3451,6 +3453,9 @@ pub(super) fn lower_unit_with_air_imports<'a>(
     infer_kernel_helpers: bool,
     imported_function_params: &std::sync::Arc<
         HashMap<DefId, Vec<radix_mir_lower::lower::ImportedCallableParam>>,
+    >,
+    imported_space_methods: &std::sync::Arc<
+        HashMap<DefId, radix_mir_lower::lower::ImportedSpaceMethod>,
     >,
     imported_air: &[super::air_backward::ImportedAirFunction],
     air_forward_roots: &handroll::FxHashSet<DefId>,
@@ -3471,6 +3476,7 @@ pub(super) fn lower_unit_with_air_imports<'a>(
         kernel_lowering,
         infer_kernel_helpers,
         imported_function_params,
+        imported_space_methods,
         bundle,
         native_cli_record,
         native_cli_records,
@@ -3487,6 +3493,9 @@ pub(super) fn lower_unit_with_prepared_bundle<'a>(
     infer_kernel_helpers: bool,
     imported_function_params: &std::sync::Arc<
         HashMap<DefId, Vec<radix_mir_lower::lower::ImportedCallableParam>>,
+    >,
+    imported_space_methods: &std::sync::Arc<
+        HashMap<DefId, radix_mir_lower::lower::ImportedSpaceMethod>,
     >,
     bundle: Option<super::air_backward::AirBundle>,
     native_cli_record: Option<(TypeId, Symbol, Symbol)>,
@@ -3508,6 +3517,12 @@ pub(super) fn lower_unit_with_prepared_bundle<'a>(
             imported_function_params
                 .iter()
                 .map(|(def, params)| (*def, params.clone()))
+                .collect(),
+        ),
+        imported_space_methods: std::sync::Arc::new(
+            imported_space_methods
+                .iter()
+                .map(|(def, method)| (*def, method.clone()))
                 .collect(),
         ),
         ..Default::default()

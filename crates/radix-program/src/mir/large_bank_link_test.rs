@@ -404,3 +404,64 @@ fn sibling_space_loop_survives_symbol_rehoming() {
     )
     .expect("link sibling space loop");
 }
+
+#[cfg(feature = "mir-clif")]
+#[test]
+fn imported_space_point_method_executes() {
+    let input =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/imported-space-method/main.fab");
+    let path = PathBuf::from(format!("{}::test", input.display()));
+    let config = Config::default();
+    let mut package = crate::analyze::analyze_package_for_tests(
+        &config,
+        &input,
+        None,
+        &crate::test_support::test_analysis_seams(),
+    )
+    .expect("analyze fixture");
+    let (id, unit) = package.node_by_path(&path).expect("test unit");
+    let cases = proba::inventory_cases(&unit.analysis.hir, &unit.analysis.interner);
+    assert_eq!(cases.len(), 1);
+    let id = id.clone();
+    let included = package.imports.local_closure(std::iter::once(&id));
+    package.nodes.retain(|key, _| included.contains(key));
+    package.entry = Some(id.clone());
+    package.roots = vec![id];
+    let scope = TestPackageScope::for_program(
+        &package,
+        cases
+            .iter()
+            .map(|case| (path.clone(), case.def_id))
+            .collect(),
+    );
+    with_linked_test_package_lowered_mir(
+        package,
+        &scope,
+        &config,
+        &crate::test_support::test_mir_seams(),
+        |lowered, ids| {
+            let session = faber_cli::package::CaseDeviceSession::Absent;
+            let mut executor = faber_cli::package::JitCaseExecutor::new(
+                |case| ids.get(&(path.clone(), case.def_id)).copied(),
+                |id| {
+                    faber_cli::package::run_test_case(
+                        &lowered.validated,
+                        &lowered.interner,
+                        id,
+                        &session,
+                    )
+                },
+            );
+            let attempt = proba::CaseExecutor::run_attempt(
+                &mut executor,
+                &cases[0],
+                Some(std::time::Duration::from_secs(20)),
+            );
+            assert!(
+                matches!(attempt.verdict, proba::AttemptVerdict::Completed),
+                "{attempt:?}"
+            );
+        },
+    )
+    .expect("link imported point method");
+}

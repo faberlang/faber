@@ -929,13 +929,21 @@ impl FunctionLower<'_, '_> {
         let Some(destination) = destination else {
             return Err(Decline::new("tensor get without destination"));
         };
+        let element = self.tensor_element_type(receiver)?;
+        // A read whose return type equals the tensor's own `T ∪ none` element
+        // type is a direct element load, not a checked out-of-bounds read;
+        // routing it through `TENSOR_GET_OPT` would double-wrap `none` into
+        // `Some(none)`.
         let optional = matches!(
             resolve(self.state.input.types, call.return_ty.semantic_id()),
             Type::Option(_)
-        );
+        ) && !self
+            .state
+            .input
+            .types
+            .equals(call.return_ty.semantic_id(), element);
         let handle = self.tensor_receiver(receiver, "tensor get receiver")?;
         if let Some((pointer, count)) = self.tensor_coordinate_array(index)? {
-            let element = self.tensor_element_type(receiver)?;
             let rep = rep_of(self.state.input.types, MirType::semantic(element))?;
             let bits = self
                 .call_runtime(&abi::device::TENSOR_GET_COORDS, &[handle, pointer, count])?
@@ -947,7 +955,6 @@ impl FunctionLower<'_, '_> {
         if index_rep != Rep::List {
             return Err(Decline::new("tensor get index operand"));
         }
-        let element = self.tensor_element_type(receiver)?;
         if matches!(resolve(self.state.input.types, element), Type::Complex(_))
             && self
                 .state
