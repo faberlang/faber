@@ -47,15 +47,30 @@ fn typed_handled_regex_refuses_but_recovery_and_text_channel_work() {
 
 #[test]
 fn handled_text_bool_routes_failure() {
-    use radix_hir::{HirBlock, HirCatch, HirConversionTarget};
+    use radix_hir::{
+        HirBinOp, HirBlock, HirCatch, HirConversionTarget, HirItem, HirItemKind, HirStruct,
+    };
     use radix_types::DefId;
     let types = TypeTable::new();
     let text = types.primitive(Primitive::String);
     let boolean = types.primitive(Primitive::Bool);
     let mut interner = Interner::new();
     let err = interner.intern("err");
+    let message = interner.intern("text to bool conversion failed");
     let module = HirModule {
-        items: vec![],
+        items: vec![HirItem {
+            id: HirId(100),
+            def_id: DefId(100),
+            annotations: vec![],
+            kind: HirItemKind::Struct(HirStruct {
+                name: err,
+                type_params: vec![],
+                fields: vec![],
+                methods: vec![],
+                implements: vec![],
+            }),
+            span: Span::new(0, 0),
+        }],
         entry: None,
         entry_annotations: vec![],
         entry_args_name: None,
@@ -99,7 +114,15 @@ fn handled_text_bool_routes_failure() {
                         vec![],
                         Some(Box::new(expression(
                             4,
-                            HirExpressionKind::Literal(HirLiteral::Bool(true)),
+                            HirExpressionKind::Binary(
+                                HirBinOp::Eq,
+                                Box::new(expression(5, HirExpressionKind::Path(DefId(100)), text)),
+                                Box::new(expression(
+                                    6,
+                                    HirExpressionKind::Literal(HirLiteral::String(message)),
+                                    text,
+                                )),
+                            ),
                             boolean,
                         ))),
                         span,

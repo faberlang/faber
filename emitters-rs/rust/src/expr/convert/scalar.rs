@@ -760,7 +760,9 @@ pub(super) fn generate_text_bool_expr(
     if let Some(fb) = recovery {
         write_recovery_value_as(emitter, fb, None)?;
     } else if handled {
-        emitter.writer.write("Err(\"invalid boolean\")");
+        emitter
+            .writer
+            .write("Err(\"text to bool conversion failed\")");
     } else {
         emitter
             .writer
