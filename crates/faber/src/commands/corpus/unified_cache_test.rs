@@ -825,10 +825,10 @@ fn incompatible_target_profiles_refuse_reuse_without_poisoning_baseline() {
 }
 
 // Stub backend for single file (no ./helper or ext:lib).
-struct StubSingle(PathBuf, RefCell<Vec<String>>);
+struct StubSingle(PathBuf, RefCell<Vec<String>>, RefCell<Vec<String>>);
 impl StubSingle {
     fn new(path: PathBuf) -> Self {
-        Self(path, RefCell::new(Vec::new()))
+        Self(path, RefCell::new(Vec::new()), RefCell::new(Vec::new()))
     }
 }
 impl BackendHooks for StubSingle {
@@ -842,6 +842,7 @@ impl BackendHooks for StubSingle {
         _setup_timeout: Duration,
         _limits: &ResourceLimits,
     ) -> EmitBytesOutcome {
+        self.2.borrow_mut().push(target.to_owned());
         if let Some(middle) = unit.provider_units.get("./middle") {
             let middle = middle.lock_unit().expect("middle provider");
             let leaf = middle.nested.get("./leaf").expect("leaf provider");
@@ -850,6 +851,12 @@ impl BackendHooks for StubSingle {
                 .expect("emit leaf")
                 .code;
             self.1.borrow_mut().push(code);
+        } else if unit.provider_units.iter().next().is_none() {
+            self.1.borrow_mut().push(
+                emit_from_analyzed(&unit.hir, &unit.types, &unit.interner)
+                    .expect("emit standalone")
+                    .code,
+            );
         }
         EmitBytesOutcome::Bytes(format!("/* {target} */").into_bytes())
     }
@@ -906,58 +913,62 @@ fn standalone_cache_lifecycle() {
         &single,
         "+++ toml\nlocale = \"en\"\n\n+++ faber\nmain {\n    assert 1 ≡ 1\n}\n\n+++ text stdout\nok\n",
     );
-    let manifest = manifest::load_single_manifest(&single, &["c", "go"])
+    let manifest = manifest::load_single_manifest(&single, &["c"])
         .unwrap_or_else(|err| panic!("single manifest: {}", err.message));
     let mut cfg = UnifiedConfig::new(2, work.path().join("work"));
     cfg.cache_dir = Some(work.path().join("cache"));
 
-    let report = run_manifest(
-        &manifest,
-        &cfg,
-        &StubSingle::new(work.path().join("scripts")),
-    );
+    let backend = StubSingle::new(work.path().join("scripts"));
+    let report = run_manifest(&manifest, &cfg, &backend);
     let cache = report.cases[0].cache.as_ref().expect("single cache");
     assert_eq!(cache.status, CacheStatus::Miss);
     assert_eq!(cache.miss_reason, Some(CacheMissReason::Cold));
     assert!(cache.baseline_digest.is_some());
     assert_eq!(report.cases[0].frontend_analyses, 1);
-    assert_eq!(report.summary.passed, 2);
-    let warm = run_manifest(
-        &manifest,
-        &cfg,
-        &StubSingle::new(work.path().join("scripts")),
-    );
+    assert_eq!(report.summary.passed, 1);
+    assert_eq!(&*backend.2.borrow(), &["c"]);
+    let cold_code = backend
+        .1
+        .borrow()
+        .last()
+        .expect("cold emitted code")
+        .clone();
+    let warm = run_manifest(&manifest, &cfg, &backend);
     let cache = warm.cases[0].cache.as_ref().expect("warm cache");
     assert_eq!(cache.status, CacheStatus::Hit);
     assert_eq!(cache.reanalyzed_modules, 0);
     assert_eq!(cache.skipped_modules, 1);
     assert!(!cache.verdicts_reused);
-    assert_eq!(warm.summary.passed, 2);
+    assert_eq!(warm.summary.passed, 1);
+    assert_eq!(backend.1.borrow().last(), Some(&cold_code));
 
-    let added = manifest::load_single_manifest(&single, &["c", "go", "rust"])
+    let added = manifest::load_single_manifest(&single, &["c", "go"])
         .unwrap_or_else(|err| panic!("single manifest: {}", err.message));
-    let run = run_manifest(&added, &cfg, &StubSingle::new(work.path().join("scripts")));
-    assert_eq!(
-        run.cases[0].cache.as_ref().expect("added cache").status,
-        CacheStatus::Hit
-    );
+    let run = run_manifest(&added, &cfg, &backend);
+    let cache = run.cases[0].cache.as_ref().expect("added cache");
+    assert_eq!(cache.status, CacheStatus::Hit);
+    assert_eq!(cache.reanalyzed_modules, 0);
+    assert_eq!(cache.skipped_modules, 1);
+    assert!(!cache.verdicts_reused);
     assert_eq!(run.cases[0].frontend_analyses, 0);
-    assert_eq!(run.summary.passed, 3);
+    assert_eq!(run.summary.passed, 2);
+    let targets = backend.2.borrow();
+    let mut added_targets = targets[targets.len() - 2..].to_vec();
+    added_targets.sort();
+    assert_eq!(added_targets, ["c", "go"]);
+    drop(targets);
 
     write_file(
         &single,
         "+++ toml\nlocale = \"en\"\n\n+++ faber\nmain {\n    assert 2 ≡ 2\n}\n\n+++ text stdout\nok\n",
     );
-    let edited = run_manifest(
-        &manifest,
-        &cfg,
-        &StubSingle::new(work.path().join("scripts")),
-    );
+    let edited = run_manifest(&manifest, &cfg, &backend);
     assert_eq!(
         edited.cases[0].cache.as_ref().expect("edited cache").status,
         CacheStatus::PartialHit
     );
     assert_eq!(edited.cases[0].frontend_analyses, 1);
+    assert_ne!(backend.1.borrow().last(), Some(&cold_code));
     let warm = run_manifest(
         &manifest,
         &cfg,
