@@ -2,10 +2,10 @@
 embed = true
 term = "ad"
 kind = "reject"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "functio_decl", "param_list", "return_clause", "type_annotation", "base_type", "redde_stmt", "incipit_stmt", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "answer_decl", "param_list", "return_clause", "type_annotation", "base_type", "redde_stmt", "incipit_stmt", "expression", "literal", "nota_stmt"]
 category = "endpoint"
 summary = "Two handlers may not serve the same route; a route is served once per program."
-syntax = "@ answer 'm:x' fn a() → signed { … }"
+syntax = "answer 'm:x' () → signed { … }"
 related = ["ad", "sermo", "conversio"]
 locale = "en"
 no_expected = "rejects"
@@ -23,15 +23,13 @@ import from "norma:console"
 # =============================================================================
 # ad — a route is served once per program
 # =============================================================================
-# `@ answer '<route>'` pins a handler to a route. Two handlers claiming the same
+# `answer '<route>'` pins a handler to a route. Two handlers claiming the same
 # route would answer the same traffic, so the program is refused.
 
-@ answer 'm:x'
-fn a() → signed {
+answer 'm:x' () → signed {
     return 1
 }
-@ answer 'm:x'
-fn b() → signed {
+answer 'm:x' () → signed {
     return 2
 }
 main {

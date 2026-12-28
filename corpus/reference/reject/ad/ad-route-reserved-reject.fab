@@ -2,10 +2,10 @@
 embed = true
 term = "ad"
 kind = "reject"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "functio_decl", "param_list", "return_clause", "type_annotation", "base_type", "redde_stmt", "incipit_stmt", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "answer_decl", "param_list", "return_clause", "type_annotation", "base_type", "redde_stmt", "incipit_stmt", "expression", "literal", "nota_stmt"]
 category = "endpoint"
 summary = "A served route never lives under the reserved runtime: prefix; runtime routes belong to the host."
-syntax = "@ answer 'family:name' fn a() → signed { … }"
+syntax = "answer 'family:name' () → signed { … }"
 related = ["ad", "sermo", "conversio"]
 locale = "en"
 no_expected = "rejects"
@@ -17,8 +17,7 @@ check_only = true
 +++ faber
 import from "norma:console"
 
-@ answer 'runtime:echo'
-fn a() → signed {
+answer 'runtime:echo' () → signed {
     return 1
 }
 main {
