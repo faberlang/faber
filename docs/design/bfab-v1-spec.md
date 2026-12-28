@@ -14,7 +14,7 @@ BFAB v1 defines a deterministic, bounded, direct-seek binary container carrying 
 - A fixed little-endian container header (`56` bytes) with whole-header-and-TOC SHA-256 integrity.
 - A strictly sorted fixed-entry Table of Contents (`72` bytes per section) with independent per-section SHA-256 digests and IR tier schema versions.
 - Independent **per-section** interned UTF-8 string/symbol tables (never shared across sections or packages, matching H1's STOP on shared string tables).
-- A packed, byte-aligned, varint-backed, arity-prefixed token stream preserving the exact value model of `crates/handroll/src/sexp.rs` and `native/norma/src/sexp.fab`.
+- A packed, byte-aligned, varint-backed, arity-prefixed token stream preserving the exact value model of `crates/radix-sexp/src/sexp.rs` and `native/norma/src/sexp.fab`.
 - An optional section-level `ITEM_INDEX` for direct depth-1 and depth-2 seek.
 - Hard pre-allocation resource bounds and an exact refusal taxonomy (`BfabErrorKind`).
 
@@ -167,7 +167,7 @@ When `encoding_flags & SECTION_FLAG_ITEM_INDEX != 0`:
 
 ### 6.1 Exact S-Expression Value Model
 
-BFAB v1 represents every variant of `crates/handroll/src/sexp.rs::Sexp` losslessly, plus distinguishes bar-quoted symbols (matching `native/norma/src/sexp.fab::Tree.quoted_symbols`):
+BFAB v1 represents every variant of `crates/radix-sexp/src/sexp.rs::Sexp` losslessly, plus distinguishes bar-quoted symbols (matching `native/norma/src/sexp.fab::Tree.quoted_symbols`):
 
 | Value Kind | Rust / Faber Origin | Distinctness Guarantee |
 | --- | --- | --- |
@@ -255,7 +255,7 @@ Every bound MUST be checked **before** allocating any buffer, vector, string tab
 | `max_strings` | `4,194,304` (4M) | Against section `string_count` before allocating offset table | `limit_exceeded` |
 | `max_string_bytes` | `134,217,728` (128 MiB) | Against section `string_bytes_len` before allocating UTF-8 arena | `limit_exceeded` |
 | `max_list_arity` | `1,048,576` (1M) | Against `ListSmall`/`ListVarint` arity before allocating child buffer | `limit_exceeded` |
-| `max_depth` | `1024` | On every list open (matches `handroll::sexp::MAX_DEPTH` and `norma:sexp::max_depth()`) | `excessive_depth` |
+| `max_depth` | `1024` | On every list open (matches `radix_sexp::sexp::MAX_DEPTH` and `norma:sexp::max_depth()`) | `excessive_depth` |
 | `max_nodes` | `33,554,432` (32M) | On every decoded node (list or atom) | `limit_exceeded` |
 
 ### Child-Bounds / Allocation-Bomb Guard
@@ -278,7 +278,7 @@ if open_lists == limits.max_depth:
     return Err(ExcessiveDepth)
 ```
 
-Thus `1024` nested unary lists wrapping an atom (`#nil`) are **accepted**, while `1025` nested unary lists — or `1024` nested unary lists wrapping an empty list `()` — are **refused** with `excessive_depth`, matching both `crates/handroll/src/sexp.rs` and `native/norma/src/sexp.fab`.
+Thus `1024` nested unary lists wrapping an atom (`#nil`) are **accepted**, while `1025` nested unary lists — or `1024` nested unary lists wrapping an empty list `()` — are **refused** with `excessive_depth`, matching both `crates/radix-sexp/src/sexp.rs` and `native/norma/src/sexp.fab`.
 
 ---
 
