@@ -273,8 +273,8 @@ pub use span_plan::{PlacementLimits, SlabRole};
 /// Placement plans, audits, and advice rendering; owned by `split_advice`.
 #[cfg(feature = "device-runtime")]
 pub use split_advice::{
-    AdviceDevice, advice_diagnostic, audit_diagnostic, placement_plan, placement_table, span_audit,
-    split_advice,
+    AdviceDevice, advice_diagnostic, audit_diagnostic, lane_advisories, placement_plan,
+    placement_table, span_audit, split_advice,
 };
 /// Training recognition for in-crate tests; owned by `training`.
 #[cfg(test)]

@@ -282,6 +282,16 @@ main {
   `buffer_release_count`. On Metal M5 Max, a dependent launch costs `1.1–1.7 µs`
   vs **`152 µs`** with host readback (~100×); `a2-flood` dropped `142.3 s →
   59.6 s` (in-flight windows) → `57.5 s` (`0.952` GPU util, on-device gauges).
+- **KIR loop-fault and vectorization advisories (`faber check --device <d>`):**
+  After KIR simplification and loop unrolling, `--device` emits **`I0011`**
+  when a runtime `bounds` or `arithmetic` fault check survives inside a kernel
+  loop, and **`I0012`** when a counted unit-stride loop walk over a
+  vectorizable scalar buffer declines width-4/width-2 load widening (with its
+  specific reason slug such as `unproven-bounds`, `non-unit-stride`,
+  `stored-in-loop`, `exit-before-load`, `body-too-large`, `nested-loop`,
+  `header-side-effect`, or `unsupported-access-pattern`). Clean kernels whose
+  bounds/arithmetic invariants prove out and whose unit-stride walks vectorize
+  emit neither advisory.
 
 ```fab
 import from "norma:console"
