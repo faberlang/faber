@@ -8,6 +8,40 @@ use crate::{DefId, IndexExpr, Primitive, TypeTable};
 use radix_lexer::Symbol;
 
 #[test]
+fn space_domain_methods_serde_compatibility() {
+    let types = TypeTable::new();
+    let domain = SpaceDomainSpec {
+        space_def_id: DefId(1),
+        type_param_names: vec![],
+        axes: vec![],
+        methods: vec![SpaceMethodSpec {
+            def_id: DefId(2),
+            origin: None,
+            name: Symbol(3),
+            order: 0,
+            return_ty: types.primitive(Primitive::Int),
+            axis_deps: vec![DefId(4)],
+            size_bindings: vec![],
+        }],
+        predicate: SpacePredicateExpr::Value(SpaceAxisValue::Bool(true)),
+    };
+    let mut payload = serde_json::to_value(&domain).unwrap();
+    let round_trip: SpaceDomainSpec = serde_json::from_value(payload.clone()).unwrap();
+    assert_eq!(round_trip, domain);
+
+    payload.as_object_mut().unwrap().remove("methods");
+    let legacy: SpaceDomainSpec = serde_json::from_value(payload).unwrap();
+    assert!(legacy.methods.is_empty());
+    assert_eq!(
+        legacy,
+        SpaceDomainSpec {
+            methods: vec![],
+            ..domain
+        }
+    );
+}
+
+#[test]
 fn space_metadata_symbol_rehoming_preserves_origins_and_indices() {
     let mut types = TypeTable::new();
     let axis = make_int_values_axis(&mut types, 0, vec![2, 4]);
