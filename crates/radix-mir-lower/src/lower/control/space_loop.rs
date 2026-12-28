@@ -459,7 +459,8 @@ impl FunctionBuilder<'_> {
         target_id: Option<radix_hir::ControlTargetId>,
         map_output: Option<&SpaceMapOutput>,
     ) -> Option<()> {
-        if self.is_device_lowering() {
+        let device = self.is_device_lowering();
+        if device && self.device.lane.is_none() {
             self.errors
                 .push(MirError::not_yet(expr.span, "device space traversal"));
             return None;
@@ -488,6 +489,13 @@ impl FunctionBuilder<'_> {
                 return None;
             }
         };
+        // The device lane counter is narrowed to the KIR lane word on advance.
+        // Refuse domains that would wrap it instead of emitting a nonterminating walk.
+        if device && u32::try_from(capacity).is_err() {
+            self.errors
+                .push(MirError::not_yet(iter.span, "device space traversal capacity"));
+            return None;
+        }
         let point = match &expr.kind {
             HirExpressionKind::For { binding_ty: Some(ty), .. } => MirType::semantic(*ty),
             HirExpressionKind::MapFields { .. } => {
@@ -516,16 +524,21 @@ impl FunctionBuilder<'_> {
             index_ty,
             expr.span,
         );
-        let point_local = self.next_local_id();
-        self.storage.locals.push(MirLocalDecl {
-            id: point_local,
-            name: Some(name),
-            ty: point,
-            mutable: true,
-            span: expr.span,
-        });
-        self.bindings
-            .insert(binding, LocalBinding { local: point_local, ty: point });
+        let point_local = if device {
+            None
+        } else {
+            let local = self.next_local_id();
+            self.storage.locals.push(MirLocalDecl {
+                id: local,
+                name: Some(name),
+                ty: point,
+                mutable: true,
+                span: expr.span,
+            });
+            self.bindings
+                .insert(binding, LocalBinding { local, ty: point });
+            Some(local)
+        };
 
         let condition = self.fresh_block(expr.span);
         let decode = self.fresh_block(expr.span);
@@ -584,8 +597,11 @@ impl FunctionBuilder<'_> {
                 self.bindings
                     .insert(def, LocalBinding { local: position, ty: index_ty });
             }
-            let value =
-                self.lower_space_axis_at(axis, MirOperand::Place(MirPlace::local(position)), extent, expr.span)?;
+            let value = if device {
+                self.lower_virtual_axis_at(axis, MirOperand::Place(MirPlace::local(position)), extent, expr.span)?
+            } else {
+                self.lower_space_axis_at(axis, MirOperand::Place(MirPlace::local(position)), extent, expr.span)?
+            };
             let local = self.next_local_id();
             let ty = MirType::semantic(axis.ty);
             self.storage
@@ -604,14 +620,89 @@ impl FunctionBuilder<'_> {
             );
             self.switch_to(admitted);
         }
-        let fields = axis_places
-            .iter()
-            .cloned()
-            .map(|place| MirAggregateItem::Operand(MirOperand::Place(place)))
-            .collect();
-        let value = self.construct_temp(MirAggregateKind::Point, MirAggregateFields::Ordered(fields), point, expr.span);
-        self.assign(MirPlace::local(point_local), value, point, expr.span);
         let (guard_prelude_len, guard, filter) = loop_guards(expr);
+        let mut remainder = body.clone();
+        let mut previous_fields = Vec::new();
+        if device {
+            // A device point is represented by scalar fields, not an aggregate.
+            // Reject uses which need the whole value, as for an outer space lane.
+            struct PointUse {
+                binding: DefId,
+                found: bool,
+            }
+            impl radix_hir::visit::HirVisitor for PointUse {
+                fn visit_expr(&mut self, expr: &HirExpression) {
+                    if let HirExpressionKind::Field(subject, _) = &expr.kind
+                        && matches!(subject.kind, HirExpressionKind::Path(id) if id == self.binding)
+                    {
+                        return;
+                    }
+                    if let HirExpressionKind::MethodCall(subject, _, _, args, _) = &expr.kind
+                        && args.is_empty()
+                        && matches!(subject.kind, HirExpressionKind::Path(id) if id == self.binding)
+                    {
+                        return;
+                    }
+                    if matches!(expr.kind, HirExpressionKind::Path(id) if id == self.binding) {
+                        self.found = true;
+                    }
+                    radix_hir::visit::walk_expr(self, expr);
+                }
+            }
+            use radix_hir::visit::HirVisitor as _;
+            remainder.statements.drain(..guard_prelude_len);
+            let mut point_use = PointUse { binding, found: false };
+            point_use.visit_block(&remainder);
+            if let Some(guard) = guard {
+                point_use.visit_expr(&guard.cond);
+            }
+            if let Some(filter) = filter {
+                point_use.visit_expr(filter);
+            }
+            if point_use.found {
+                self.errors
+                    .push(MirError::not_yet(expr.span, "virtual space point binder"));
+                return None;
+            }
+            for (axis, place) in descriptor.spec.axes.iter().zip(&axis_places) {
+                let MirPlaceBase::Local(local) = place.base else {
+                    return None;
+                };
+                let key = (binding, axis.name);
+                previous_fields.push((key, self.device.lane_point_fields.insert(key, local)));
+            }
+            for statement in body.statements.get(..guard_prelude_len)? {
+                let HirStatementKind::Local(local) = &statement.kind else {
+                    return None;
+                };
+                let Some(HirExpression { kind: HirExpressionKind::Field(subject, field), .. }) = &local.init else {
+                    return None;
+                };
+                if !matches!(subject.kind, HirExpressionKind::Path(id) if id == binding) {
+                    return None;
+                }
+                let axis = descriptor
+                    .spec
+                    .axes
+                    .iter()
+                    .position(|axis| axis.name == *field)?;
+                self.bind_head_value(
+                    (local.def_id, local.name),
+                    MirType::semantic(local.ty?),
+                    MirOperand::Place(axis_places[axis].clone()),
+                    statement.span,
+                );
+            }
+        } else {
+            let fields = axis_places
+                .iter()
+                .cloned()
+                .map(|place| MirAggregateItem::Operand(MirOperand::Place(place)))
+                .collect();
+            let value =
+                self.construct_temp(MirAggregateKind::Point, MirAggregateFields::Ordered(fields), point, expr.span);
+            self.assign(MirPlace::local(point_local?), value, point, expr.span);
+        }
         let resource_depth = self.scopes.resource_scopes.len();
         let multi_axis = matches!(target_id, Some(radix_hir::ControlTargetId::Sequential(..))) && coordinates.len() > 1;
         let advance_blocks: Vec<_> = if multi_axis {
@@ -700,11 +791,20 @@ impl FunctionBuilder<'_> {
                 expr.span,
             );
             Some(())
+        } else if device {
+            self.lower_guarded_loop_body(&remainder, 0, guard, filter)
         } else {
             self.lower_guarded_loop_body(body, guard_prelude_len, guard, filter)
         };
         for _ in 0..pushed {
             self.scopes.breakables.pop();
+        }
+        for (key, previous) in previous_fields {
+            if let Some(local) = previous {
+                self.device.lane_point_fields.insert(key, local);
+            } else {
+                self.device.lane_point_fields.remove(&key);
+            }
         }
         body_result?;
         self.terminate_open_current(MirTerminatorKind::Goto(increment), expr.span);

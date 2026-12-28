@@ -206,7 +206,7 @@ impl FunctionBuilder<'_> {
         self.switch_to(done);
         Some(MirOperand::Constant(MirConstant::Unit))
     }
-    fn lower_virtual_axis_at(
+    pub(in crate::lower) fn lower_virtual_axis_at(
         &mut self,
         axis: &radix_types::SpaceAxisSpec,
         position: MirOperand,
