@@ -1,7 +1,7 @@
 //! One stage as a native chunk executor: the entry, the argument rows, the
 //! lane loop and the status exits.
 
-use super::stripe::{row_stripes, runtime_row_stripes};
+use super::stripe::{RuntimeStripe, row_stripes, runtime_row_stripe_specs};
 use super::values::{Val, carriers, scalar_carrier};
 use super::words::{self, Word};
 use super::{Lowered, impossible, internal, not_yet};
@@ -109,7 +109,7 @@ pub(super) struct Lane<'a, 'm> {
     pub row_stripes: HashMap<(MemorySpace, String), (i64, i64)>,
     /// Per-row runtime `Size` stride when every store to a `Buffer` or `Scratch` row lands inside
     /// `[lane * stride, (lane + 1) * stride)` via a unit-stride `0..stride` loop.
-    pub runtime_row_stripes: HashMap<(MemorySpace, String), Size>,
+    pub runtime_row_stripes: HashMap<(MemorySpace, String), RuntimeStripe>,
     /// The immutable `Let` bindings of the kernel body: an index spelled through one of them
     /// names the same cell as the expression it binds.
     pub aliases: HashMap<VarId, Expr>,
@@ -303,7 +303,7 @@ impl Lane<'_, '_> {
         self.row_stripes.get(&key).copied()
     }
 
-    pub(super) fn runtime_row_stripe_of(&self, place: &Place) -> Option<&Size> {
+    pub(super) fn runtime_row_stripe_of(&self, place: &Place) -> Option<&RuntimeStripe> {
         let key = match place {
             Place::Buffer { param, .. } => (MemorySpace::Global, param.clone()),
             Place::Scratch { name, .. } => (MemorySpace::Scratch, name.clone()),
@@ -338,7 +338,7 @@ impl<'a, 'm> Lane<'a, 'm> {
             scan_body(&kernel.body, &mut aliases, &mut own_cells);
         }
         let row_stripes = row_stripes(stage);
-        let runtime_row_stripes = runtime_row_stripes(stage);
+        let runtime_row_stripes = runtime_row_stripe_specs(stage);
         let position = b.declare_var(types::I64);
         let detail = b.declare_var(types::I64);
         let advance = b.create_block();
