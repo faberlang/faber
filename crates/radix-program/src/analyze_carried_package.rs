@@ -1530,3 +1530,7 @@ pub fn reconstruct_qualified_package(
 #[cfg(test)]
 #[path = "analyze_carried_package_test.rs"]
 mod tests;
+
+#[path = "analyze_carried_package_local.rs"]
+mod local;
+pub use local::*;
