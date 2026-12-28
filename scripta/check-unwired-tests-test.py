@@ -97,6 +97,22 @@ class CheckUnwiredTests(unittest.TestCase):
         self.assertIn("crates/demo/src/nested/deep_test.rs", result.stdout)
         self.assertIn("2 unwired test file(s)", result.stderr)
 
+    def test_emitter_tests_require_wiring(self):
+        root = self.repo(
+            {
+                "emitters-rs/demo/src/lib.rs": "mod wired_test;\n",
+                "emitters-rs/demo/src/wired_test.rs": "#[test] fn t() {}\n",
+                "emitters-rs/demo/src/nested/orphan_test.rs": "#[test] fn t() {}\n",
+                "emitters-rs/demo/reference-tests/archive_test.rs": "#[test] fn t() {}\n",
+            }
+        )
+        result = run(root)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("emitters-rs/demo/src/nested/orphan_test.rs", result.stdout)
+        self.assertNotIn("offender: emitters-rs/demo/src/wired_test.rs", result.stdout)
+        self.assertNotIn("archive_test.rs", result.stdout)
+        self.assertIn("1 unwired test file(s)", result.stderr)
+
     def test_comment_only_mention_is_not_wiring(self):
         root = self.repo(
             {
