@@ -1747,8 +1747,33 @@ fn rehome_space_refinement_spans(
     source: &TypeTable,
     target: &TypeTable,
 ) -> HashMap<(u32, u32), (u32, u32)> {
-    let mut used: HashSet<_> = target.space_refinements().map(|(span, _)| span).collect();
-    let mut source_spans: Vec<_> = source.space_refinements().map(|(span, _)| span).collect();
+    fn collect_ref(space: &radix_types::SpaceRef, spans: &mut HashSet<(u32, u32)>) {
+        use radix_types::SpaceRef;
+        match space {
+            SpaceRef::Named(_) => {}
+            SpaceRef::Specialize { base, .. } => collect_ref(base, spans),
+            SpaceRef::Refine { base, span } => {
+                spans.insert(*span);
+                collect_ref(base, spans);
+            }
+            SpaceRef::Binary { left, right, .. } => {
+                collect_ref(left, spans);
+                collect_ref(right, spans);
+            }
+        }
+    }
+    fn collect(table: &TypeTable) -> HashSet<(u32, u32)> {
+        let mut spans: HashSet<_> = table.space_refinements().map(|(span, _)| span).collect();
+        for index in 0..table.type_count() {
+            if let Type::Point(space) = table.get(TypeId(u32::try_from(index).unwrap_or(u32::MAX)))
+            {
+                collect_ref(space, &mut spans);
+            }
+        }
+        spans
+    }
+    let mut used = collect(target);
+    let mut source_spans: Vec<_> = collect(source).into_iter().collect();
     source_spans.sort_unstable();
     let mut next = u32::MAX;
     let mut map = HashMap::new();

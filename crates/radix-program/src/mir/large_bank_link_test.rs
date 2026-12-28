@@ -465,3 +465,100 @@ fn imported_space_point_method_executes() {
     )
     .expect("link imported point method");
 }
+
+#[test]
+fn refined_point_transplants_refuse_without_checked_keys() {
+    fn collect_refine_spans(space: &radix_types::SpaceRef, out: &mut Vec<(u32, u32)>) {
+        match space {
+            radix_types::SpaceRef::Named(_) => {}
+            radix_types::SpaceRef::Specialize { base, .. } => collect_refine_spans(base, out),
+            radix_types::SpaceRef::Refine { base, span } => {
+                out.push(*span);
+                collect_refine_spans(base, out);
+            }
+            radix_types::SpaceRef::Binary { left, right, .. } => {
+                collect_refine_spans(left, out);
+                collect_refine_spans(right, out);
+            }
+        }
+    }
+    let root =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/refined-point-transplants");
+    let config = Config::default();
+    let seams = crate::test_support::test_mir_seams();
+    let caller_predicate = radix_types::SpacePredicateExpr::Binary {
+        op: radix_types::SpacePredicateBinOp::Eq,
+        lhs: Box::new(radix_types::SpacePredicateExpr::Axis(0)),
+        rhs: Box::new(radix_types::SpacePredicateExpr::Value(
+            radix_types::SpaceAxisValue::Int(2),
+        )),
+    };
+    for (file, provider_file) in [
+        ("default.fab", "owner.fab"),
+        ("constant.fab", "owner.fab"),
+        ("space_method.fab", "space_owner.fab"),
+        ("control.fab", "owner.fab"),
+    ] {
+        let entry = root.join(file);
+        let provider_path = root.join(provider_file);
+        let provider_source = fs::read_to_string(&provider_path).expect("read provider source");
+        let caller_source = fs::read_to_string(&entry).expect("read caller source");
+        let package =
+            crate::analyze::analyze_package_for_tests(&config, &entry, None, &seams.analysis)
+                .unwrap_or_else(|diags| panic!("{file} analyze: {diags:?}"));
+        let entry_unit = package
+            .nodes
+            .values()
+            .find(|node| node.path == entry)
+            .expect("entry unit");
+        let provider_unit = package
+            .nodes
+            .values()
+            .find(|node| node.path == provider_path)
+            .expect("provider unit");
+        let mut provider_spans = Vec::new();
+        for index in 0..provider_unit.analysis.types.type_count() {
+            if let radix_types::Type::Point(space) = provider_unit
+                .analysis
+                .types
+                .get(radix_types::TypeId(u32::try_from(index).unwrap()))
+            {
+                collect_refine_spans(space, &mut provider_spans);
+            }
+        }
+        provider_spans.sort_unstable();
+        provider_spans.dedup();
+        let collisions: Vec<_> = provider_spans
+            .iter()
+            .copied()
+            .filter_map(|span| {
+                let caller_pred = entry_unit.analysis.types.space_refinement(span)?;
+                Some((span, caller_pred))
+            })
+            .collect();
+        let entry_refs: Vec<_> = entry_unit.analysis.types.space_refinements().collect();
+        assert!(
+            !collisions.is_empty(),
+            "{file}: expected provider refined-point span to collide with caller refinement\nprovider_spans={provider_spans:?}\nentry_refs={entry_refs:?}"
+        );
+        let ((start, end), caller_pred) = collisions[0];
+        let provider_slice = &provider_source[start as usize..end as usize];
+        let caller_slice = &caller_source[start as usize..end as usize];
+        assert_eq!(provider_slice, "{ with x ≡ 1 }", "{file} provider span");
+        assert_eq!(caller_slice, "{ with x ≡ 2 }", "{file} caller span");
+        assert_ne!(provider_slice, caller_slice, "{file} distinct predicates");
+        assert_eq!(caller_pred, &caller_predicate, "{file} caller predicate");
+    }
+    for file in ["default.fab", "constant.fab", "space_method.fab"] {
+        let diagnostics = with_check_lowered_package_mir(&config, &root.join(file), &seams, |_| ())
+            .expect_err("refined point without rehomed key must be refused");
+        assert!(
+            diagnostics.iter().any(|diagnostic| diagnostic
+                .message
+                .contains("refined point without a checked refinement mapping")),
+            "{file}: {diagnostics:?}"
+        );
+    }
+    with_check_lowered_package_mir(&config, &root.join("control.fab"), &seams, |_| ())
+        .expect("unrelated default and constant imports remain supported");
+}

@@ -89,8 +89,8 @@ pub(super) fn materialize_for_caller(
     _caller_analysis: &mut AnalyzedModule,
     _plan: &AirImportPlan,
     _source_rewrites: &super::SourceRewrites,
-) -> Vec<ImportedAirFunction> {
-    Vec::new()
+) -> Result<Vec<ImportedAirFunction>, String> {
+    Ok(Vec::new())
 }
 
 /// Without `device`, merged AIR companion names require no disambiguation.

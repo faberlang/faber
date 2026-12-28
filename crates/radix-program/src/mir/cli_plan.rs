@@ -1356,6 +1356,8 @@ pub(super) struct NominalImportContext<'a> {
     pub record_field_symbols: &'a HashMap<Symbol, Symbol>,
     /// Source inline-refinement spans to collision-free destination keys, when rehoming a unit.
     pub space_refinement_spans: Option<&'a HashMap<(u32, u32), (u32, u32)>>,
+    /// Set when a refined point is imported without a checked refinement-key mapping.
+    pub unmapped_space_refinement: &'a std::cell::Cell<bool>,
 }
 
 /// Pre-intern every `Type::Param` and `IndexExpr::Param` symbol of a source
@@ -1901,14 +1903,23 @@ pub(super) fn import_semantic_type_with_nominal(
                                 .collect(),
                         }
                     }
-                    radix_types::SpaceRef::Refine { base, span } => radix_types::SpaceRef::Refine {
-                        base: Box::new(remap_space_ref(source, target, *base, imported, nominal)),
-                        span: nominal
+                    radix_types::SpaceRef::Refine { base, span } => {
+                        let mapped = nominal
                             .and_then(|ctx| ctx.space_refinement_spans)
                             .and_then(|map| map.get(&span))
-                            .copied()
-                            .unwrap_or(span),
-                    },
+                            .copied();
+                        if mapped.is_none()
+                            && let Some(ctx) = nominal
+                        {
+                            ctx.unmapped_space_refinement.set(true);
+                        }
+                        radix_types::SpaceRef::Refine {
+                            base: Box::new(remap_space_ref(
+                                source, target, *base, imported, nominal,
+                            )),
+                            span: mapped.unwrap_or(span),
+                        }
+                    }
                     radix_types::SpaceRef::Binary { left, op, right } => {
                         radix_types::SpaceRef::Binary {
                             left: Box::new(remap_space_ref(
@@ -1923,7 +1934,13 @@ pub(super) fn import_semantic_type_with_nominal(
                 }
             }
             let space = remap_space_ref(source, target, space, imported, nominal);
-            target.point(space)
+            if nominal.is_some_and(|ctx| ctx.unmapped_space_refinement.get()) {
+                // The caller will report a refusal. Do not intern a source-local key into
+                // the destination arena while it is deciding whether the import is used.
+                target.intern(Type::Error)
+            } else {
+                target.point(space)
+            }
         }
         other @ (Type::Infer(_) | Type::InferUnion(_) | Type::MarkerHole { .. } | Type::Error) => {
             target.intern(other)

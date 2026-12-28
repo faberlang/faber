@@ -239,9 +239,9 @@ pub(in crate::mir) fn materialize_for_caller(
     caller_analysis: &mut AnalyzedModule,
     plan: &AirImportPlan,
     source_rewrites: &SourceRewrites,
-) -> Vec<super::ImportedAirFunction> {
+) -> Result<Vec<super::ImportedAirFunction>, String> {
     let Some(targets) = plan.targets_by_caller.get(caller_path) else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
     let reverse_caller_sources: HashMap<DefId, DefId> = source_rewrites
         .iter()
@@ -327,6 +327,7 @@ pub(in crate::mir) fn materialize_for_caller(
 
         let mut rehomed = function;
         let mut type_cache = HashMap::new();
+        let unmapped_space_refinement = std::cell::Cell::new(false);
         let mut visitor = RehomeAirVisitor {
             provider_path: &target.provider_path,
             provider,
@@ -339,12 +340,16 @@ pub(in crate::mir) fn materialize_for_caller(
             shared_nominals: &shared_nominals,
             param_symbols: &param_symbols,
             record_field_symbols: &record_field_symbols,
+            unmapped_space_refinement: &unmapped_space_refinement,
             type_cache: &mut type_cache,
             local_defs: HashMap::new(),
             next_local_def: &mut next_local_def,
             next_hir_id: &mut next_hir_id,
         };
         visitor.visit_function_mut(&mut rehomed);
+        if unmapped_space_refinement.get() {
+            return Err("imported AIR function contains a refined point without a checked refinement mapping".to_owned());
+        }
         let mut origins = radix_module::air::AirForwardOriginFacts::new();
         for (old, fresh) in &visitor.local_defs {
             if let Some(origin) = provider.analysis.air_forward_origins.unroll_of(*old) {
@@ -359,7 +364,7 @@ pub(in crate::mir) fn materialize_for_caller(
             origins,
         });
     }
-    result
+    Ok(result)
 }
 
 /// Provider-local definitions whose forward bodies participate in a backward graph.
@@ -579,6 +584,7 @@ struct RehomeAirVisitor<'a> {
     shared_nominals: &'a HashMap<SharedNominalKey, TypeId>,
     param_symbols: &'a HashMap<Symbol, Symbol>,
     record_field_symbols: &'a HashMap<Symbol, Symbol>,
+    unmapped_space_refinement: &'a std::cell::Cell<bool>,
     type_cache: &'a mut HashMap<TypeId, TypeId>,
     local_defs: HashMap<DefId, DefId>,
     next_local_def: &'a mut u32,
@@ -601,6 +607,7 @@ impl RehomeAirVisitor<'_> {
             param_symbols: self.param_symbols,
             record_field_symbols: self.record_field_symbols,
             space_refinement_spans: None,
+            unmapped_space_refinement: self.unmapped_space_refinement,
         };
         import_semantic_type_with_nominal(
             &self.provider.analysis.types,
