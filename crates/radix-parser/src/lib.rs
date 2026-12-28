@@ -206,6 +206,7 @@ pub struct Parser {
     reader_deprecated_types: HashMap<String, DeprecatedSpellingEntry>,
     /// Deprecated keyword/type spelling uses claimed by committed grammar rules.
     deprecated_spellings: Vec<DeprecatedSpellingUse>,
+    deprecated_spelling_index: HashSet<(u32, u32, &'static str)>,
     /// Spans of `@ radix` annotation root names encountered during committed parsing.
     deprecated_radix_annotations: Vec<Span>,
     /// Non-fatal syntax advisories recorded during committed parsing.
@@ -578,6 +579,7 @@ impl Parser {
             reader_deprecated_keywords: HashMap::new(),
             reader_deprecated_types: HashMap::new(),
             deprecated_spellings: Vec::new(),
+            deprecated_spelling_index: HashSet::new(),
             deprecated_radix_annotations: Vec::new(),
             syntax_deprecations: Vec::new(),
             shaped_operator_spans: Vec::new(),
@@ -910,7 +912,7 @@ impl Parser {
             program: Some(program),
             errors: std::mem::take(&mut self.errors),
             interner: std::mem::take(&mut self.interner),
-            deprecated_spellings: std::mem::take(&mut self.deprecated_spellings),
+            deprecated_spellings: self.take_deprecated_spellings(),
             deprecated_radix_annotations: std::mem::take(&mut self.deprecated_radix_annotations),
             syntax_deprecations: std::mem::take(&mut self.syntax_deprecations),
         }
@@ -1827,10 +1829,9 @@ impl Parser {
         entry: DeprecatedSpellingEntry,
         span: Span,
     ) {
-        if self
-            .deprecated_spellings
-            .iter()
-            .any(|existing| existing.span == span && existing.kind == kind)
+        if !self
+            .deprecated_spelling_index
+            .insert((span.start, span.end, kind.as_str()))
         {
             return;
         }

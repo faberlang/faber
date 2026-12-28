@@ -67,13 +67,24 @@ impl Parser {
         self.pos = checkpoint.0;
         self.next_node_id = checkpoint.1;
         self.truncate_errors(checkpoint.2);
-        self.deprecated_spellings.truncate(checkpoint.3);
+        for spelling in self.deprecated_spellings.drain(checkpoint.3..) {
+            self.deprecated_spelling_index.remove(&(
+                spelling.span.start,
+                spelling.span.end,
+                spelling.kind.as_str(),
+            ));
+        }
         self.deprecated_radix_annotations.truncate(checkpoint.4);
         self.syntax_deprecations.truncate(checkpoint.5);
         self.shaped_operator_spans.truncate(checkpoint.6);
         self.conditionals.retain(|&(id, _)| id < checkpoint.1);
         // pos may have moved backward; re-sync the non-trivia cursor.
         self.sync_non_trivia_cursor();
+    }
+
+    pub(crate) fn take_deprecated_spellings(&mut self) -> Vec<radix_lexer::DeprecatedSpellingUse> {
+        self.deprecated_spelling_index.clear();
+        std::mem::take(&mut self.deprecated_spellings)
     }
 
     /// Index newly appended errors, including diagnostics recorded by other parser paths.
