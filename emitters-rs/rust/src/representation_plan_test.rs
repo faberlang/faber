@@ -712,3 +712,19 @@ fn base_needs_pass_through_untouched_when_no_decision_refines_them() {
     assert_eq!(plan.needs, needs);
     assert!(plan.attributes.is_empty());
 }
+
+#[test]
+fn place_coverage_requires_supplied_place_facts() {
+    let types = empty_table();
+    let declarations = build_representation_plan(&types, RepresentationPlanInputs::default());
+    assert!(!declarations.place_coverage_authoritative);
+
+    let with_place = build_representation_plan(
+        &types,
+        RepresentationPlanInputs {
+            places: vec![place(1, &[])],
+            ..Default::default()
+        },
+    );
+    assert!(with_place.place_coverage_authoritative);
+}

@@ -395,7 +395,7 @@ pub fn build_representation_plan(
 ) -> RustRepresentationPlan {
     let mut plan = RustRepresentationPlan {
         needs: inputs.needs,
-        place_coverage_authoritative: true,
+        place_coverage_authoritative: !inputs.places.is_empty(),
         ..RustRepresentationPlan::default()
     };
 
