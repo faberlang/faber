@@ -6,8 +6,8 @@ locale = "en"
 # validator for canonical schema-1 AIR.
 #
 # Matches crates/radix-air-nodes/src/sexp_document.rs (`validate_document`).
-import from "norma:air/types"
-import from "norma:air/ir"
+import from "faber:air/types"
+import from "faber:air/ir"
 
 @ public
 union ValidationError {

@@ -6,10 +6,10 @@ locale = "en"
 #
 # Public import: import from "norma:kir/body_meta" let bm
 # Depends on: norma:sexp, norma:ir/wire, norma:kir/wire_util, norma:kir/body
-import from "norma:sexp"
-import from "norma:ir/wire"
-import from "norma:kir/wire_util" let wu
-import from "norma:kir/body"
+import from "faber:sexp"
+import from "faber:ir/wire"
+import from "faber:kir/wire_util" let wu
+import from "faber:kir/body"
 
 @ public
 class Policy {

@@ -74,9 +74,9 @@ together with its independent fail-closed verifiers
 #
 # Public import: import from "norma:isa/storage"
 # Depends on: norma:isa/ir, norma:isa/profile, norma:lir/types
-import from "norma:isa/ir"
-import from "norma:isa/profile"
-import from "norma:lir/types"
+import from "faber:isa/ir"
+import from "faber:isa/profile"
+import from "faber:lir/types"
 
 const signed WASM32_ADDR_LIMIT = 4294967296
 const signed ADDR64_LIMIT = 9223372036854775807
@@ -1446,10 +1446,10 @@ fn derive_and_verify_storage_plan(ir.Module mod, ir.Func func, profile.TargetPro
 
 +++ faber test
 
-import from "norma:isa/ir"
-import from "norma:isa/profile"
-import from "norma:isa/storage"
-import from "norma:lir/types"
+import from "faber:isa/ir"
+import from "faber:isa/profile"
+import from "faber:isa/storage"
+import from "faber:lir/types"
 
 fn ts_orig(signed f, signed b, signed i) → ir.Origin {
     return ir.origin(f, b, i, 0)

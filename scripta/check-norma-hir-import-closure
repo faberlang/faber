@@ -17,8 +17,10 @@ while pending:
     if not path.is_file():
         sys.exit(f"missing imported Norma module: {path}")
     for name in imports.findall(path.read_text()):
-        if name.startswith("norma:"):
-            module = name.removeprefix("norma:")
+        if name.startswith(("norma:", "faber:")):
+            module = name.split(":", 1)[1]
+            if not module:
+                sys.exit(f"empty stdlib import {name} in {path}")
             if module.split("/")[0] in forbidden:
                 sys.exit(f"forbidden import {name} in {path}")
             pending.append(root / (module + ".fab"))

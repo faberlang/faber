@@ -566,7 +566,7 @@ describe "frontmatter boundaries" {
     }
 }
 
-import from "norma:text"
+import from "faber:text"
 
 describe "repeated text matches" {
     test "count and split preserve boundaries and limits" {

@@ -75,13 +75,13 @@ into in-memory \texttt{norma:isa/*} records and runs independent validation
 #
 # Public import: import from "norma:isa/replay"
 # Depends on: norma:json, norma:isa/{dump,ir,legalize,profile,validate}, norma:lir/types
-import from "norma:json"
-import from "norma:isa/dump"
-import from "norma:isa/ir"
-import from "norma:isa/legalize"
-import from "norma:isa/profile"
-import from "norma:isa/validate"
-import from "norma:lir/types"
+import from "faber:json"
+import from "faber:isa/dump"
+import from "faber:isa/ir"
+import from "faber:isa/legalize"
+import from "faber:isa/profile"
+import from "faber:isa/validate"
+import from "faber:lir/types"
 
 @ public
 enum ReplayErrorKind {
@@ -1938,13 +1938,13 @@ fn replay_legalized_func(string text) → ReplayedLegalized ⇥ ReplayError {
 }
 
 +++ faber test
-import from "norma:isa/dump" let dump
-import from "norma:isa/ir" let ir
-import from "norma:isa/legalize" let legalize
-import from "norma:isa/profile" let profile
-import from "norma:isa/replay" let replay
-import from "norma:isa/validate" let validate
-import from "norma:lir/types" let types
+import from "faber:isa/dump" let dump
+import from "faber:isa/ir" let ir
+import from "faber:isa/legalize" let legalize
+import from "faber:isa/profile" let profile
+import from "faber:isa/replay" let replay
+import from "faber:isa/validate" let validate
+import from "faber:lir/types" let types
 
 fn orig(signed f, signed b, signed i, signed step) → ir.Origin {
     return ir.origin(f, b, i, step)

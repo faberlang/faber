@@ -88,9 +88,9 @@ saturation clamping, trap expectations, rounding modes, and control shapes with
 #
 # Public import: import from "norma:isa/wide"
 # Depends on: norma:isa/ir, norma:isa/profile, norma:lir/types
-import from "norma:isa/ir"
-import from "norma:isa/profile"
-import from "norma:lir/types"
+import from "faber:isa/ir"
+import from "faber:isa/profile"
+import from "faber:lir/types"
 
 @ public
 const signed WIDE_BITS_I128 = 128

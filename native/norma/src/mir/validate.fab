@@ -7,9 +7,9 @@ locale = "en"
 #
 # Matches crates/radix-mir/src/sexp/serde_codec/{context,arena_document,
 # metadata}.rs and core structural checks of crates/radix-mir/src/validate/.
-import from "norma:mir/types"
-import from "norma:mir/ir"
-import from "norma:mir/arena"
+import from "faber:mir/types"
+import from "faber:mir/ir"
+import from "faber:mir/arena"
 
 @ public
 union ValidationError {

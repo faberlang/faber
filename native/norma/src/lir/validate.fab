@@ -6,9 +6,9 @@ locale = "en"
 #
 # Matches crates/radix-lir/src/validate.rs (all 22 named ValidationErrors,
 # zero Target dependency).
-import from "norma:lir/types"
-import from "norma:lir/ir"
-import from "norma:lir/program"
+import from "faber:lir/types"
+import from "faber:lir/ir"
+import from "faber:lir/program"
 
 @ public
 class ValidatedLir {

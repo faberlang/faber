@@ -808,7 +808,7 @@ fn emit_aarch64_object(ElfInput input) → list<b8> ⇥ ElfError {
 
 +++ faber test
 import from "./elf"
-import from "norma:crypto"
+import from "faber:crypto"
 
 fn rd_u8(list<b8> data, signed off) → signed {
     return (data[off] ↦ u8) ↦ signed

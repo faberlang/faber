@@ -8,18 +8,18 @@ locale = "en"
 # Public import: import from "norma:kir" let kir
 # Depends on: norma:kir/{target,types,program,body,body_decode,check,record},
 #             norma:ir/{document,wire}, norma:sexp, norma:json, norma:value
-import from "norma:kir/target" public let target
-import from "norma:kir/types" public let types
-import from "norma:kir/program" public let program
-import from "norma:kir/body" public let body
-import from "norma:kir/body_decode"
-import from "norma:kir/check" let checker
-import from "norma:kir/record" public let record
-import from "norma:ir/document"
-import from "norma:ir/wire"
-import from "norma:sexp"
-import from "norma:json" let json_codec
-import from "norma:value"
+import from "faber:kir/target" public let target
+import from "faber:kir/types" public let types
+import from "faber:kir/program" public let program
+import from "faber:kir/body" public let body
+import from "faber:kir/body_decode"
+import from "faber:kir/check" let checker
+import from "faber:kir/record" public let record
+import from "faber:ir/document"
+import from "faber:ir/wire"
+import from "faber:sexp"
+import from "faber:json" let json_codec
+import from "faber:value"
 
 # Decode a schema-1 target descriptor into the typed `Target` struct.
 @ public

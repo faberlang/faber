@@ -5,7 +5,7 @@ locale = "en"
 # Unix-domain streams have pathname identities, not TCP endpoints.
 # Binding never removes an existing socket path; the owner removes it explicitly.
 # Read and write calls have a 60-second per-operation timeout.
-import from "norma:fault"
+import from "faber:fault"
 
 @ conversion
 fn fault_from(value raw) → fault.IoFault {
@@ -44,35 +44,35 @@ class Listener {
 
 @ public
 fn listen_unix(string path) → Listener ⇥ fault.IoFault {
-    let signed id ↤ call 'caelum:ausculta_unix' (path)
+    let signed id ↤ call 'faber:tcp/ausculta_unix' (path)
     return Listener { id ← id }
 }
 
 @ public
 fn connect_unix(string path) → Socket ⇥ fault.IoFault {
-    let signed id ↤ call 'caelum:necte_unix' (path)
+    let signed id ↤ call 'faber:tcp/necte_unix' (path)
     return Socket { id ← id }
 }
 
 fn listener_accept(Listener listener) → Socket ⇥ fault.IoFault {
-    let signed id ↤ call 'caelum:accipe' (listener.id)
+    let signed id ↤ call 'faber:tcp/accipe' (listener.id)
     return Socket { id ← id }
 }
 
 fn listener_close(Listener listener) → void {
-    return call 'caelum:claude' (listener.id) ↦ void
+    return call 'faber:tcp/claude' (listener.id) ↦ void
 }
 
 fn socket_read(Socket socket, signed ∪ none n coalesce null) → list<b8> ∪ none ⇥ fault.IoFault {
     if n ⊨ none {
-        let list<b8> data ↤ call 'caelum:hauri' (socket.id)
+        let list<b8> data ↤ call 'faber:tcp/hauri' (socket.id)
 
         if data.length() ≡ 0 then return null
 
         return data
     }
 
-    let list<b8> data ↤ call 'caelum:hauri' ([socket.id, n ⁇ 0])
+    let list<b8> data ↤ call 'faber:tcp/hauri' ([socket.id, n ⁇ 0])
 
     if data.length() ≡ 0 then return null
 
@@ -80,9 +80,9 @@ fn socket_read(Socket socket, signed ∪ none n coalesce null) → list<b8> ∪ 
 }
 
 fn socket_write(Socket socket, list<b8> data) → void ⇥ fault.IoFault {
-    return call 'caelum:funde' ([socket.id ↦ value, data ↦ value]) ↦ void
+    return call 'faber:tcp/funde' ([socket.id ↦ value, data ↦ value]) ↦ void
 }
 
 fn socket_close(Socket socket) → void {
-    return call 'caelum:claude' (socket.id) ↦ void
+    return call 'faber:tcp/claude' (socket.id) ↦ void
 }

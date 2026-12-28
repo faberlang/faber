@@ -21,9 +21,9 @@ locale = "en"
 # Algorithms (via Alg ∈ DigestAlg):
 # - sha256, sha384, sha512 (shared by digest and hmac)
 
-import from "norma:value"
+import from "faber:value"
 
-import from "norma:fault"
+import from "faber:fault"
 
 @ conversion
 fn io_fault_from(value raw) → fault.IoFault {

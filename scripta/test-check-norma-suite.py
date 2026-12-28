@@ -221,8 +221,10 @@ def kir_import_closure_test() -> int:
                 match = imports.match(line.strip())
                 assert match, f"unsupported import syntax in {path}: {line}"
                 name = match.group(1)
-                if name.startswith("norma:"):
-                    pending.append(src / (name[6:] + ".fab"))
+                if name.startswith(("norma:", "faber:")):
+                    module_path = name.split(":", 1)[1]
+                    assert module_path, f"empty stdlib import {name} in {path}"
+                    pending.append(src / (module_path + ".fab"))
                 elif name.startswith(("./", "../")):
                     pending.append(path.parent / (name + ".fab"))
                 else:
@@ -236,7 +238,12 @@ def kir_import_closure_test() -> int:
         (src / "kir.fab").write_text('import from "norma:sexp"\n')
         (src / "sexp.fab").write_text('import from "./kir"\n')
         assert closure(src) == {"kir", "sexp"}  # cycles terminate
-        for bad in ("norma:mir", "norma:hir", "norma:kir/private", "rust:ffi", "../escape"):
+        (src / "kir.fab").write_text('import from "faber:sexp"\n')
+        assert closure(src) == {"kir", "sexp"}  # canonical spelling resolves alike
+        (src / "kir.fab").write_text('import from "norma:sexp"\n')
+        for bad in ("norma:mir", "norma:hir", "norma:kir/private",
+                    "faber:mir", "faber:kir/private", "faber:",
+                    "rust:ffi", "../escape"):
             (src / "sexp.fab").write_text(f'import from "{bad}"\n')
             try:
                 closure(src)

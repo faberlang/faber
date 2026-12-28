@@ -2,7 +2,7 @@
 locale = "en"
 
 +++ faber
-import from "norma:fault"
+import from "faber:fault"
 
 @ conversion
 fn io_fault_from(value raw) → fault.IoFault {
@@ -15,12 +15,12 @@ fn io_fault_from(value raw) → fault.IoFault {
 # or use with_lock for release on both normal return and a propagated fault.
 @ public
 fn acquire(string path, bool shared, signed timeout_ms) → signed ⇥ fault.IoFault {
-    return call 'seratura:acquire' ([path ↦ value, shared ↦ value, timeout_ms ↦ value]) ↦ signed
+    return call 'faber:lock/acquire' ([path ↦ value, shared ↦ value, timeout_ms ↦ value]) ↦ signed
 }
 
 @ public
 fn release(signed guard) → void ⇥ fault.IoFault {
-    return call 'seratura:release' (guard) ↦ void
+    return call 'faber:lock/release' (guard) ↦ void
 }
 
 @ public

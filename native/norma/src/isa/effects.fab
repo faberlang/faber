@@ -80,9 +80,9 @@ or side-effecting arms.
 #
 # Public import: import from "norma:isa/effects"
 # Depends on: norma:isa/{ir,profile,validate}
-import from "norma:isa/ir"
-import from "norma:isa/profile"
-import from "norma:isa/validate"
+import from "faber:isa/ir"
+import from "faber:isa/profile"
+import from "faber:isa/validate"
 
 @ public
 enum TrapBehavior {
@@ -536,11 +536,11 @@ fn if_convert_diamonds(validate.VerifiedFunc vf, profile.TargetProfile p, bool e
 }
 
 +++ faber test
-import from "norma:isa/ir"
-import from "norma:isa/profile"
-import from "norma:isa/validate"
-import from "norma:isa/effects"
-import from "norma:lir/types"
+import from "faber:isa/ir"
+import from "faber:isa/profile"
+import from "faber:isa/validate"
+import from "faber:isa/effects"
+import from "faber:lir/types"
 
 fn test_origin(signed b, signed i) → ir.Origin {
     return ir.origin(0, b, i, 0)
