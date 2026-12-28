@@ -367,6 +367,19 @@ impl ClosureBuilder<'_> {
         }
 
         if active_phase != DependencyPhase::Runtime {
+            // Compile-time-only owners still must fail closed on type/metadata/import uncertainty.
+            if let EvidenceStatus::Incomplete(reasons) = &row.status {
+                for reason in reasons {
+                    if matches!(
+                        reason,
+                        radix_semantic::dependency_facts::IncompleteEvidenceReason::MissingTypeMetadata
+                            | radix_semantic::dependency_facts::IncompleteEvidenceReason::SkippedForm(_)
+                            | radix_semantic::dependency_facts::IncompleteEvidenceReason::UnresolvedImportMember
+                    ) {
+                        self.apply_incomplete_reason(owner, row, reason);
+                    }
+                }
+            }
             return;
         }
 

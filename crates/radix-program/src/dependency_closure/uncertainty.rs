@@ -238,6 +238,7 @@ impl ClosureBuilder<'_> {
                 }
             }
             IncompleteEvidenceReason::UnresolvedRouteOperand => {
+                let mut unresolved_without_family = false;
                 let mut recorded_any = false;
                 for (route_ev, _) in row.iter_routes() {
                     if let Some(family) = &route_ev.route.leaf_family {
@@ -261,9 +262,14 @@ impl ClosureBuilder<'_> {
                                 canonical_route: route_ev.route.canonical.clone(),
                             },
                         });
+                    } else if matches!(
+                        route_ev.kind,
+                        radix_semantic::dependency_facts::RouteEvidenceKind::Unresolved { .. }
+                    ) {
+                        unresolved_without_family = true;
                     }
                 }
-                if !recorded_any {
+                if unresolved_without_family || !recorded_any {
                     self.retain_arbitrary_builtins = true;
                     self.uncertainties.insert(UncertaintyRecord {
                         source: UncertaintySource::Owner(from.clone()),
@@ -415,19 +421,41 @@ impl ClosureBuilder<'_> {
         method_name: &str,
     ) -> BTreeSet<ClosureOwnerKey> {
         let mut out = BTreeSet::new();
-        if let Some(impls) = self
-            .index
-            .interface_implementors
-            .get(&(module.clone(), interface_def.0))
-        {
-            for (impl_mod, impl_def) in impls {
-                if let Some(method) = self.index.methods_by_type_and_name.get(&(
-                    impl_mod.clone(),
-                    *impl_def,
-                    method_name.to_owned(),
-                )) {
-                    out.insert(method.clone());
+        let local_key = (module.clone(), interface_def.0);
+        let canonical_key = self.index.imported_interface_canonical.get(&local_key);
+
+        let mut collect_for = |key: &(ModuleId, u32)| {
+            if let Some(impls) = self.index.interface_implementors.get(key) {
+                for (impl_mod, impl_def) in impls {
+                    if let Some(method) = self.index.methods_by_type_and_name.get(&(
+                        impl_mod.clone(),
+                        *impl_def,
+                        method_name.to_owned(),
+                    )) {
+                        out.insert(method.clone());
+                    }
                 }
+            }
+        };
+
+        collect_for(&local_key);
+        if let Some(canonical) = canonical_key {
+            collect_for(canonical);
+        } else if !self
+            .index
+            .declarations_by_module
+            .get(module)
+            .is_some_and(|decls| {
+                decls.contains(&ClosureOwnerKey::new(
+                    module.clone(),
+                    radix_semantic::dependency_facts::DependencyOwner::Declaration(interface_def),
+                ))
+            })
+        {
+            // Imported interface whose canonical defining module was not resolved in the package:
+            // conservatively fall back to all matching methods across participating modules.
+            if let Some(all_matching) = self.index.methods_by_name.get(method_name) {
+                out.extend(all_matching.iter().cloned());
             }
         }
         out

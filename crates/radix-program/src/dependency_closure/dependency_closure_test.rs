@@ -353,7 +353,6 @@ test "beta" {
     let helper_b = find_fn_owner(&package, &["parity"], "helper_b");
     let init_helper = find_fn_owner(&package, &["parity"], "init_helper");
     let lazy_const = find_const_owner(&package, &["parity"], "LAZY_CONST");
-    let base_const = find_const_owner(&package, &["parity"], "BASE_CONST");
     let sig_only = find_decl_owner(&package, &["parity"], "SigOnly");
     let runtime_used = find_decl_owner(&package, &["parity"], "RuntimeUsed");
     let dead_fn = find_fn_owner(&package, &["parity"], "dead_fn");
@@ -377,12 +376,28 @@ test "beta" {
     assert!(!test_closure.is_runtime_reachable(&helper_b));
     assert!(!test_closure.is_runtime_reachable(&dead_fn));
 
-    // 3. Initializer-only constant dependency is retained when observable initializers are enabled.
+    // 3. Compile-time `const` (`statica.is_some()`) is NOT treated as an observable runtime
+    //    initializer root; it is retained only when referenced (or explicitly rooted).
     let mut init_roots = ClosureRootSelection::for_entry();
     init_roots.include_observable_initializers = true;
     let init_closure = compute_package_dependency_closure(&package, &init_roots);
-    assert!(init_closure.is_runtime_reachable(&lazy_const));
-    assert!(init_closure.is_runtime_reachable(&base_const));
+    assert!(
+        !init_closure.is_runtime_reachable(&lazy_const),
+        "compile-time const with statica must not be seeded by include_observable_initializers"
+    );
+    let mut explicit_const = ClosureRootSelection::empty();
+    explicit_const
+        .explicit_roots
+        .push(ClosureRoot::ConstantInit {
+            module: lazy_const.module.clone(),
+            def_id: match lazy_const.owner {
+                DependencyOwner::Constant(id) => id,
+                _ => panic!("expected constant owner"),
+            },
+        });
+    let const_closure = compute_package_dependency_closure(&package, &explicit_const);
+    assert!(const_closure.is_runtime_reachable(&lazy_const));
+    assert!(!const_closure.is_runtime_reachable(&dead_fn));
 
     // 4. Externally visible export distinguishes compile-time-only signature type from runtime type.
     let mut export_roots = ClosureRootSelection::empty();
@@ -400,9 +415,8 @@ test "beta" {
         "unused parameter type `SigOnly` should stay compile-time-only"
     );
     assert!(
-        export_closure.is_compile_time_reachable(&runtime_used)
-            || export_closure.is_runtime_reachable(&runtime_used),
-        "constructed return type `RuntimeUsed` must be reachable"
+        export_closure.is_runtime_reachable(&runtime_used),
+        "constructed return type `RuntimeUsed` must be runtime reachable"
     );
     assert!(!export_closure.is_runtime_reachable(&dead_fn));
 }

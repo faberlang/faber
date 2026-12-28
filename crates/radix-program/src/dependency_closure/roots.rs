@@ -127,7 +127,7 @@ pub(super) fn collect_roots(
     }
 
     if selection.include_observable_initializers {
-        for (module_id, constants) in &index.constants_by_module {
+        for (module_id, constants) in &index.runtime_constants_by_module {
             for owner in constants {
                 if let DependencyOwner::Constant(def_id) = owner.owner {
                     let root = ClosureRoot::ConstantInit {
@@ -238,15 +238,17 @@ fn resolve_explicit_root(
                 }
             }
         }
-        ClosureRoot::LocalRouteHandler { route, .. } => {
+        ClosureRoot::LocalRouteHandler { module, route } => {
             if let Some(owners) = index.local_handlers_by_route.get(route) {
                 for owner in owners {
-                    seeds.insert((
-                        root.clone(),
-                        owner.clone(),
-                        DependencyPhase::Runtime,
-                        format!("explicit route handler `{route}`"),
-                    ));
+                    if owner.module == *module {
+                        seeds.insert((
+                            root.clone(),
+                            owner.clone(),
+                            DependencyPhase::Runtime,
+                            format!("explicit route handler `{route}`"),
+                        ));
+                    }
                 }
             }
         }

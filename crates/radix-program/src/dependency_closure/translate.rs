@@ -5,8 +5,8 @@ use std::collections::BTreeSet;
 use radix_module::hir::DefId;
 use radix_semantic::dependency_facts::{DependencyModuleKey, DependencyOwner, DependencyTarget};
 
-use super::index::PackageClosureIndex;
-use super::translate_reexport::resolve_cross_module_member;
+use super::index::{PackageClosureIndex, synthetic_module_id_for_key};
+use super::translate_reexport::{resolve_cross_module_member, resolve_qualified_method};
 use super::types::{ClosureOwnerKey, TranslationProvenance};
 use crate::analyze::ModuleId;
 
@@ -38,6 +38,30 @@ pub(super) fn translate_target(
     let mut results = BTreeSet::new();
 
     if is_same_module(index, from_module, &target.module) {
+        if target.decl_kind.as_deref() == Some("nested_callable") {
+            let key_opt = target.portable_key.as_deref();
+            if let Some(portable_key) = key_opt
+                && let Some(nested_owner) = index
+                    .nested_by_key
+                    .get(&(from_module.clone(), portable_key.to_owned()))
+            {
+                let ordinal = match nested_owner.owner {
+                    DependencyOwner::NestedCallable { ordinal, .. } => ordinal,
+                    _ => 0,
+                };
+                results.insert(TranslatedTarget::Owner {
+                    key: nested_owner.clone(),
+                    provenance: TranslationProvenance::NestedClosure { ordinal },
+                });
+            } else {
+                results.insert(TranslatedTarget::UnresolvedMemberInModule {
+                    module: from_module.clone(),
+                    member: target.portable_key.clone(),
+                    provenance: TranslationProvenance::Local,
+                });
+            }
+            return results.into_iter().collect();
+        }
         if let Some(local_def) = target.local_def {
             if let Some(owner) = index.def_owner.get(&(from_module.clone(), local_def.0)) {
                 results.insert(TranslatedTarget::Owner {
@@ -46,9 +70,34 @@ pub(super) fn translate_target(
                 });
                 return results.into_iter().collect();
             }
+            // Check selective imports BEFORE body-local bindings so same-module selective import
+            // references never get suppressed.
+            if let Some(selective) = index
+                .selective_imports
+                .get(from_module)
+                .and_then(|map| map.get(&local_def.0))
+            {
+                let target_module = resolve_module_id(index, &selective.target_module)
+                    .unwrap_or_else(|| synthetic_module_id_for_key(&selective.target_module));
+                resolve_cross_module_member(
+                    index,
+                    from_module,
+                    &selective.target_module,
+                    &selective.exported_name,
+                    target.decl_kind.as_deref(),
+                    TranslationProvenance::SelectiveImport {
+                        local_alias: selective.local_alias.clone(),
+                        exported_name: selective.exported_name.clone(),
+                        target_module,
+                    },
+                    &mut results,
+                );
+                if !results.is_empty() {
+                    return results.into_iter().collect();
+                }
+            }
             // Namespace import bindings (including the compiler-injected `console` binding for
-            // deprecated `print`) are not owner rows; their actual member accesses are recorded
-            // separately as `ImportedMemberUse` edges.
+            // deprecated `print`) and body-local bindings are not package owner rows.
             if index
                 .namespace_imports
                 .get(from_module)
@@ -63,29 +112,6 @@ pub(super) fn translate_target(
                     .is_some_and(|set| set.contains(&local_def.0))
             {
                 return Vec::new();
-            }
-            if let Some(selective) = index
-                .selective_imports
-                .get(from_module)
-                .and_then(|map| map.get(&local_def.0))
-            {
-                resolve_cross_module_member(
-                    index,
-                    from_module,
-                    &selective.target_module,
-                    &selective.exported_name,
-                    target.decl_kind.as_deref(),
-                    TranslationProvenance::SelectiveImport {
-                        local_alias: selective.local_alias.clone(),
-                        exported_name: selective.exported_name.clone(),
-                        target_module: resolve_module_id(index, &selective.target_module)
-                            .unwrap_or_else(|| from_module.clone()),
-                    },
-                    &mut results,
-                );
-                if !results.is_empty() {
-                    return results.into_iter().collect();
-                }
             }
         }
         if let Some(member) = target.member_name.as_deref()
@@ -135,6 +161,16 @@ pub(super) fn translate_target(
             alias_hint.as_deref(),
             member_name.as_deref(),
         );
+        // Imported struct/space methods carry `<mod>::<Type>::<method>` in `portable_key` and a
+        // caller-local `local_def` callback ID. Always resolve by `(Type, method)` on the remote
+        // module rather than interpreting caller-local `local_def` in the remote ID space.
+        if matches!(target.decl_kind.as_deref(), Some("method" | "space_method"))
+            && let Some((owner_type, method)) =
+                method_pair_from_portable_key(target.portable_key.as_deref())
+            && resolve_qualified_method(index, &target_module_id, owner_type, method, &mut results)
+        {
+            return results.into_iter().collect();
+        }
         if let Some(member) = member_name.as_deref() {
             resolve_cross_module_member(
                 index,
@@ -149,8 +185,12 @@ pub(super) fn translate_target(
                 return results.into_iter().collect();
             }
         }
-        if let Some(local_def) = target.local_def
+        // Only allow remote `local_def` lookup for standalone table graphs with no HIR nodes;
+        // real analyzed packages have per-module DefId namespaces and must fail closed.
+        if !index.has_hir_nodes
             && target.namespace_binding.is_none()
+            && !matches!(target.decl_kind.as_deref(), Some("method" | "space_method"))
+            && let Some(local_def) = target.local_def
             && let Some(owner) = index
                 .def_owner
                 .get(&(target_module_id.clone(), local_def.0))
@@ -312,6 +352,13 @@ fn method_or_local_provenance(
         }
         _ => TranslationProvenance::Local,
     }
+}
+
+fn method_pair_from_portable_key(portable_key: Option<&str>) -> Option<(&str, &str)> {
+    let key = portable_key?;
+    let (prefix, method) = key.rsplit_once("::")?;
+    let (_, owner_type) = prefix.rsplit_once("::")?;
+    (!owner_type.is_empty() && !method.is_empty()).then_some((owner_type, method))
 }
 
 fn member_name_from_portable_key(portable_key: Option<&str>) -> Option<String> {

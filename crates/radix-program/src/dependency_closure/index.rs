@@ -81,6 +81,8 @@ impl PartialOrd for IndexedReexport {
 
 /// Deterministic package-level lookup index for dependency closure computation.
 pub(super) struct PackageClosureIndex {
+    /// `true` when built from real analyzed HIR nodes (`build`); `false` for standalone tables.
+    pub(super) has_hir_nodes: bool,
     pub(super) entry_module: Option<ModuleId>,
     pub(super) tables: BTreeMap<ModuleId, DependencyFactTable>,
     pub(super) module_key_to_id: BTreeMap<DependencyModuleKey, ModuleId>,
@@ -99,6 +101,8 @@ pub(super) struct PackageClosureIndex {
     pub(super) local_handlers_by_module: BTreeMap<ModuleId, BTreeSet<ClosureOwnerKey>>,
     pub(super) all_local_handlers: BTreeSet<ClosureOwnerKey>,
     pub(super) constants_by_module: BTreeMap<ModuleId, BTreeSet<ClosureOwnerKey>>,
+    /// Runtime top-level constants (`konst.statica.is_none()`) with observable initializers.
+    pub(super) runtime_constants_by_module: BTreeMap<ModuleId, BTreeSet<ClosureOwnerKey>>,
     pub(super) callables_by_module: BTreeMap<ModuleId, BTreeSet<ClosureOwnerKey>>,
     pub(super) declarations_by_module: BTreeMap<ModuleId, BTreeSet<ClosureOwnerKey>>,
     pub(super) owners_by_module: BTreeMap<ModuleId, BTreeSet<ClosureOwnerKey>>,
@@ -106,7 +110,11 @@ pub(super) struct PackageClosureIndex {
     pub(super) methods_by_type_and_name: BTreeMap<(ModuleId, u32, String), ClosureOwnerKey>,
     pub(super) type_names: BTreeMap<(ModuleId, u32), String>,
     pub(super) interface_implementors: BTreeMap<(ModuleId, u32), BTreeSet<(ModuleId, u32)>>,
+    /// Maps `(importing_module, local_imported_iface_def)` to canonical `(defining_module, def)`.
+    pub(super) imported_interface_canonical: BTreeMap<(ModuleId, u32), (ModuleId, u32)>,
     pub(super) nested_by_parent: BTreeMap<ClosureOwnerKey, BTreeSet<ClosureOwnerKey>>,
+    /// Maps `(module, nested_owner_key)` to its canonical `NestedCallable` owner key.
+    pub(super) nested_by_key: BTreeMap<(ModuleId, String), ClosureOwnerKey>,
     pub(super) implicit_callbacks: BTreeSet<(ClosureOwnerKey, String)>,
     pub(super) synthetic_namespace_bindings: BTreeMap<ModuleId, BTreeSet<u32>>,
     pub(super) body_local_bindings: BTreeMap<ModuleId, BTreeSet<u32>>,
@@ -118,7 +126,7 @@ impl PackageClosureIndex {
         package: &AnalyzedProgram,
         extra_tables: &BTreeMap<DependencyModuleKey, DependencyFactTable>,
     ) -> Self {
-        let mut index = Self::empty(package.entry.clone());
+        let mut index = Self::empty(package.entry.clone(), true);
 
         for (module_id, node) in &package.nodes {
             let input = DependencyAnalysisInput {
@@ -165,7 +173,7 @@ impl PackageClosureIndex {
         entry_module: Option<ModuleId>,
         tables: &BTreeMap<ModuleId, DependencyFactTable>,
     ) -> Self {
-        let mut index = Self::empty(entry_module);
+        let mut index = Self::empty(entry_module, false);
         for (module_id, table) in tables {
             index.register_module_aliases(module_id, &table.unit_module, None);
             index.index_table(module_id, table);
@@ -174,8 +182,9 @@ impl PackageClosureIndex {
         index
     }
 
-    fn empty(entry_module: Option<ModuleId>) -> Self {
+    fn empty(entry_module: Option<ModuleId>, has_hir_nodes: bool) -> Self {
         Self {
+            has_hir_nodes,
             entry_module,
             tables: BTreeMap::new(),
             module_key_to_id: BTreeMap::new(),
@@ -194,6 +203,7 @@ impl PackageClosureIndex {
             local_handlers_by_module: BTreeMap::new(),
             all_local_handlers: BTreeSet::new(),
             constants_by_module: BTreeMap::new(),
+            runtime_constants_by_module: BTreeMap::new(),
             callables_by_module: BTreeMap::new(),
             declarations_by_module: BTreeMap::new(),
             owners_by_module: BTreeMap::new(),
@@ -201,7 +211,9 @@ impl PackageClosureIndex {
             methods_by_type_and_name: BTreeMap::new(),
             type_names: BTreeMap::new(),
             interface_implementors: BTreeMap::new(),
+            imported_interface_canonical: BTreeMap::new(),
             nested_by_parent: BTreeMap::new(),
+            nested_by_key: BTreeMap::new(),
             implicit_callbacks: BTreeSet::new(),
             synthetic_namespace_bindings: BTreeMap::new(),
             body_local_bindings: BTreeMap::new(),
@@ -359,6 +371,8 @@ impl PackageClosureIndex {
                         .entry(parent_key)
                         .or_default()
                         .insert(key.clone());
+                    self.nested_by_key
+                        .insert((module_id.clone(), nested_owner_key(owner)), key.clone());
                     self.callables_by_module
                         .entry(module_id.clone())
                         .or_default()
@@ -439,6 +453,22 @@ impl PackageClosureIndex {
                 .or_default()
                 .insert(key.clone());
             self.all_local_handlers.insert(key);
+        }
+    }
+}
+
+/// Canonical key matching `radix-semantic::dependency_facts::closures::nested_owner_key`.
+pub(super) fn nested_owner_key(owner: &DependencyOwner) -> String {
+    match owner {
+        DependencyOwner::Function(def) => format!("fn:{}", def.0),
+        DependencyOwner::Method { owner_type, method } => {
+            format!("method:{}:{}", owner_type.0, method.0)
+        }
+        DependencyOwner::Constant(def) => format!("const:{}", def.0),
+        DependencyOwner::Declaration(def) => format!("decl:{}", def.0),
+        DependencyOwner::Entry => "entry".to_owned(),
+        DependencyOwner::NestedCallable { parent, ordinal } => {
+            format!("{}::closure:{ordinal}", nested_owner_key(parent))
         }
     }
 }

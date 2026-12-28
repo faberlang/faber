@@ -12,7 +12,7 @@ use crate::analyze::ModuleId;
 /// Follow a cross-module member reference through definitions and transitive re-exports.
 pub(super) fn resolve_cross_module_member(
     index: &PackageClosureIndex,
-    from_module: &ModuleId,
+    _from_module: &ModuleId,
     target_key: &DependencyModuleKey,
     member: &str,
     decl_kind: Option<&str>,
@@ -151,7 +151,7 @@ pub(super) fn resolve_cross_module_member(
             continue;
         }
 
-        if !hops.is_empty() && target_module_id != *from_module {
+        if !hops.is_empty() {
             results.insert(TranslatedTarget::UnresolvedMemberInModule {
                 module: target_module_id,
                 member: Some(current_member.clone()),
@@ -164,7 +164,7 @@ pub(super) fn resolve_cross_module_member(
     }
 }
 
-fn resolve_qualified_method(
+pub(super) fn resolve_qualified_method(
     index: &PackageClosureIndex,
     module_id: &ModuleId,
     type_name: &str,

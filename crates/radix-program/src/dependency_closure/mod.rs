@@ -89,6 +89,10 @@ pub fn compute_dependency_closure_from_tables(
 #[path = "dependency_closure_test.rs"]
 mod tests;
 
+#[cfg(test)]
+#[path = "dependency_closure_regressions_test.rs"]
+mod regression_tests;
+
 #[cfg(all(test, feature = "package-mir"))]
 #[path = "dependency_closure_compare_test.rs"]
 mod compare_tests;

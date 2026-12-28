@@ -69,16 +69,33 @@ impl ClosureBuilder<'_> {
                 }
             }
             RouteEvidenceKind::ScopedExternalDestination => {
-                self.mark_route_reachable(
-                    route_ev.route.canonical.clone(),
-                    ReachabilityReason::RouteDemand {
-                        from: from.clone(),
-                        route: route_ev.route.canonical.clone(),
-                        leaf_family: route_ev.route.leaf_family.clone(),
-                        kind: "scoped_external".to_owned(),
-                        inside_handled_region,
-                    },
-                );
+                let reason = ReachabilityReason::RouteDemand {
+                    from: from.clone(),
+                    route: route_ev.route.canonical.clone(),
+                    leaf_family: route_ev.route.leaf_family.clone(),
+                    kind: "scoped_external".to_owned(),
+                    inside_handled_region,
+                };
+                self.mark_route_reachable(route_ev.route.canonical.clone(), reason.clone());
+                let mut matched_handlers = std::collections::BTreeSet::new();
+                if let Some(handlers) = self
+                    .index
+                    .local_handlers_by_route
+                    .get(&route_ev.route.canonical)
+                {
+                    matched_handlers.extend(handlers.iter().cloned());
+                }
+                if route_ev.route.authored != route_ev.route.canonical
+                    && let Some(handlers) = self
+                        .index
+                        .local_handlers_by_route
+                        .get(&route_ev.route.authored)
+                {
+                    matched_handlers.extend(handlers.iter().cloned());
+                }
+                for handler in matched_handlers {
+                    self.mark_owner_reachable(handler, DependencyPhase::Runtime, reason.clone());
+                }
             }
             RouteEvidenceKind::Unresolved { .. } => {
                 if let Some(family) = &route_ev.route.leaf_family {
