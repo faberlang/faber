@@ -737,7 +737,7 @@ fn metal_half_fma_is_placed() {
 }
 
 #[test]
-fn kir_loop_fault_and_vectorize_advisories_surface_through_split_advice_until_proven() {
+fn kir_loop_fault_and_vectorize_advisories_surface_through_lane_advisories_until_proven() {
     use radix::module::diagnostics::DiagnosticId;
 
     let root = std::env::temp_dir().join(format!("faber-kir-advisories-{}", std::process::id()));
@@ -795,56 +795,71 @@ main {
 
     let config = radix::module::driver::Config::default()
         .with_target(radix::module::codegen::Target::MirClif);
-    let rows = crate::test_support::with_check_lowered_package_mir(&config, &root, |lowered| {
-        split_advice(lowered, AdviceDevice::Metal, 1)
-    })
-    .expect("package lowers")
-    .expect("device image builds");
+    let (metal_rows, cpu_rows, cpu_split_rows) =
+        crate::test_support::with_check_lowered_package_mir(&config, &root, |lowered| {
+            let metal = lane_advisories(lowered, AdviceDevice::Metal, 1)?;
+            let cpu = lane_advisories(lowered, AdviceDevice::Cpu, 1)?;
+            let cpu_split = split_advice(lowered, AdviceDevice::Cpu, 1)?;
+            Ok::<_, Vec<Diagnostic>>((metal, cpu, cpu_split))
+        })
+        .expect("package lowers")
+        .expect("device image builds");
     std::fs::remove_dir_all(&root).ok();
 
-    let diags: Vec<Diagnostic> = rows
-        .iter()
-        .map(|row| advice_diagnostic(row, AdviceDevice::Metal, 1, "pkg"))
-        .collect();
+    assert_eq!(
+        cpu_split_rows,
+        Vec::new(),
+        "split_advice must stay empty on unspanned CPU even when lane advisories fire"
+    );
 
-    assert!(
-        diags.iter().any(|d| {
-            d.diagnostic_id == Some(DiagnosticId::SurvivingLoopFault)
-                && arg(d, "kernel") == Some("unproven_walk")
-                && arg(d, "kind") == Some("bounds")
-                && arg(d, "device") == Some("metal")
-        }),
-        "expected I0011 bounds advisory for unproven_walk, got {diags:?}"
-    );
-    assert!(
-        diags.iter().any(|d| {
-            d.diagnostic_id == Some(DiagnosticId::DeclinedUnitStrideVectorization)
-                && arg(d, "kernel") == Some("unproven_walk")
-                && arg(d, "buffer") == Some("src")
-                && arg(d, "reason") == Some("unproven-bounds")
-                && arg(d, "device") == Some("metal")
-        }),
-        "expected I0012 unproven-bounds advisory for unproven_walk, got {diags:?}"
-    );
-    assert!(
-        diags.iter().any(|d| {
-            d.diagnostic_id == Some(DiagnosticId::SurvivingLoopFault)
-                && arg(d, "kernel") == Some("arithmetic_loop")
-                && arg(d, "kind") == Some("arithmetic")
-        }),
-        "expected I0011 arithmetic advisory for arithmetic_loop, got {diags:?}"
-    );
-    assert!(
-        !diags.iter().any(|d| {
-            arg(d, "kernel") == Some("proven_walk")
-                && matches!(
-                    d.diagnostic_id,
-                    Some(
-                        DiagnosticId::SurvivingLoopFault
-                            | DiagnosticId::DeclinedUnitStrideVectorization
+    for (device, device_name, rows) in [
+        (AdviceDevice::Metal, "metal", metal_rows),
+        (AdviceDevice::Cpu, "cpu", cpu_rows),
+    ] {
+        let diags: Vec<Diagnostic> = rows
+            .iter()
+            .map(|row| advice_diagnostic(row, device, 1, "pkg"))
+            .collect();
+
+        assert!(
+            diags.iter().any(|d| {
+                d.diagnostic_id == Some(DiagnosticId::SurvivingLoopFault)
+                    && arg(d, "kernel") == Some("unproven_walk")
+                    && arg(d, "kind") == Some("bounds")
+                    && arg(d, "device") == Some(device_name)
+            }),
+            "{device_name}: expected I0011 bounds advisory for unproven_walk, got {diags:?}"
+        );
+        assert!(
+            diags.iter().any(|d| {
+                d.diagnostic_id == Some(DiagnosticId::DeclinedUnitStrideVectorization)
+                    && arg(d, "kernel") == Some("unproven_walk")
+                    && arg(d, "buffer") == Some("src")
+                    && arg(d, "reason") == Some("unproven-bounds")
+                    && arg(d, "device") == Some(device_name)
+            }),
+            "{device_name}: expected I0012 unproven-bounds advisory for unproven_walk, got {diags:?}"
+        );
+        assert!(
+            diags.iter().any(|d| {
+                d.diagnostic_id == Some(DiagnosticId::SurvivingLoopFault)
+                    && arg(d, "kernel") == Some("arithmetic_loop")
+                    && arg(d, "kind") == Some("arithmetic")
+            }),
+            "{device_name}: expected I0011 arithmetic advisory for arithmetic_loop, got {diags:?}"
+        );
+        assert!(
+            !diags.iter().any(|d| {
+                arg(d, "kernel") == Some("proven_walk")
+                    && matches!(
+                        d.diagnostic_id,
+                        Some(
+                            DiagnosticId::SurvivingLoopFault
+                                | DiagnosticId::DeclinedUnitStrideVectorization
+                        )
                     )
-                )
-        }),
-        "proven_walk must emit zero I0011/I0012 advisories, got {diags:?}"
-    );
+            }),
+            "{device_name}: proven_walk must emit zero I0011/I0012 advisories, got {diags:?}"
+        );
+    }
 }

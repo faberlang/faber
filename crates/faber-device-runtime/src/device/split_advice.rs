@@ -138,6 +138,19 @@ pub struct KernelAdvice {
     pub serialized: Serialized,
 }
 
+/// Map an advice device policy and spanning flag onto the matching image backend.
+const fn image_backend(device: AdviceDevice, spanned: bool) -> DeviceImageBackend {
+    match device {
+        AdviceDevice::Cpu => DeviceImageBackend::Cpu,
+        AdviceDevice::Metal if spanned => DeviceImageBackend::MetalSpanned,
+        AdviceDevice::Metal => DeviceImageBackend::Metal,
+        AdviceDevice::Cuda if spanned => DeviceImageBackend::CudaSpanned,
+        AdviceDevice::Cuda => DeviceImageBackend::Cuda,
+        // AMD spanning is not built; the command layer refuses `--partitions` above one.
+        AdviceDevice::Amd => DeviceImageBackend::Amd,
+    }
+}
+
 /// Build serialization/refusal advice sorted by source kernel name.
 ///
 /// `lowered` must retain its matching validation context, interner, and device metadata.
@@ -150,6 +163,8 @@ pub struct KernelAdvice {
 /// `Some(true)` is likewise not reported as a whole call. One source function decomposed into
 /// several image units may produce several rows; sorting is stable and does not deduplicate.
 /// Omitted functions and refused KIR lane units produce `NotPlaced` rows with no entry.
+/// Post-simplify KIR loop-fault and vectorization advisories (`I0011`, `I0012`) are collected
+/// separately by [`lane_advisories`] so this serialization/refusal contract remains unchanged.
 /// The separate `image.refused` table is not consulted, so a retained unit must not be interpreted
 /// as admission of the full call.
 /// Image construction uses the run route's fusion choice; no module is compiled or launched. The
@@ -164,15 +179,7 @@ pub fn split_advice(
     partitions: u32,
 ) -> Result<Vec<KernelAdvice>, Vec<Diagnostic>> {
     let spanned = partitions > 1;
-    let backend = match device {
-        AdviceDevice::Cpu => DeviceImageBackend::Cpu,
-        AdviceDevice::Metal if spanned => DeviceImageBackend::MetalSpanned,
-        AdviceDevice::Metal => DeviceImageBackend::Metal,
-        AdviceDevice::Cuda if spanned => DeviceImageBackend::CudaSpanned,
-        AdviceDevice::Cuda => DeviceImageBackend::Cuda,
-        // AMD spanning is not built; the command layer refuses `--partitions` above one.
-        AdviceDevice::Amd => DeviceImageBackend::Amd,
-    };
+    let backend = image_backend(device, spanned);
     // Match the run route's image construction: the advice reads the same KIR launch image, so
     // its facts describe what the selected route will actually build.
     let (image, omitted, _) = device_image_for_lowered(lowered, backend, None)?;
@@ -230,49 +237,6 @@ pub fn split_advice(
                     reason,
                 )]
             })?;
-            let mut lane_advisories = selected.lane_advisories;
-            if lane_advisories.is_empty()
-                && selected.refused.is_empty()
-                && selected
-                    .not_yet
-                    .iter()
-                    .any(|(_, reason, _)| reason.contains("without its KIR printer"))
-            {
-                lane_advisories = super::kir_lane::kir_lane_advisories(
-                    std::slice::from_ref(unit),
-                    &image.emissions,
-                    &lowered.validated.program().functions,
-                    lowered.validated.validation(),
-                    &lowered.device_function_metadata,
-                    radix_kir::Determinism::Bounded,
-                    nominal,
-                    spanned && device != AdviceDevice::Cpu,
-                )
-                .map_err(|reason| {
-                    vec![Diagnostic::from_id_bridged_with_message(
-                        radix::module::diagnostics::DiagnosticId::DeviceDescriptorInvalid,
-                        reason,
-                    )]
-                })?;
-            }
-            if let Some(items) = lane_advisories.remove(&unit.entry) {
-                for item in items {
-                    let serialized = match item {
-                        radix_kir_lower::lane::LaneAdvisory::SurvivingLoopFault { kind } => {
-                            Serialized::SurvivingLoopFault(kind)
-                        }
-                        radix_kir_lower::lane::LaneAdvisory::DeclinedVectorization {
-                            buffer,
-                            reason,
-                        } => Serialized::DeclinedUnitStrideVectorization { buffer, reason },
-                    };
-                    advice.push(KernelAdvice {
-                        kernel: kernel_name(lowered, *function),
-                        entry: Some(unit.entry.clone()),
-                        serialized,
-                    });
-                }
-            }
             if let Some((_, reason, _)) = selected.not_yet.into_iter().next() {
                 advice.push(KernelAdvice {
                     kernel: kernel_name(lowered, *function),
@@ -308,6 +272,95 @@ pub fn split_advice(
     }
     advice.sort_by(|a, b| a.kernel.cmp(&b.kernel));
     Ok(advice)
+}
+
+/// Build post-simplify KIR lane advisories (`I0011` surviving loop faults, `I0012` declined
+/// unit-stride vectorization) sorted by source kernel name.
+///
+/// Runs printer-free KIR lane lowering for every `Recipe::Lane` unit in the selected device image
+/// without invoking host emitter binaries or modifying [`split_advice`]'s serialization/refusal
+/// report. Clean kernels whose loop bounds/arithmetic invariants prove out and whose counted
+/// unit-stride walks vectorize produce no rows.
+///
+/// # Errors
+/// Returns the image builder's diagnostic batch when the admitted kernels cannot form one image,
+/// or a device-descriptor diagnostic if a lowered lane unit is missing its emitted body.
+pub fn lane_advisories(
+    lowered: &LoweredMirUnit<'_>,
+    device: AdviceDevice,
+    partitions: u32,
+) -> Result<Vec<KernelAdvice>, Vec<Diagnostic>> {
+    let spanned = partitions > 1;
+    let backend = image_backend(device, spanned);
+    let (image, _, _) = device_image_for_lowered(lowered, backend, None)?;
+    let mut advisories = Vec::new();
+    #[cfg(any(
+        feature = "mir-metal",
+        feature = "kir-amdgcn",
+        feature = "kir-amdgcn-direct",
+        feature = "device",
+        feature = "mir-clif"
+    ))]
+    {
+        let target = match device {
+            AdviceDevice::Cpu => radix_kir::Target::cranelift(),
+            AdviceDevice::Metal => radix_kir::Target::metal(),
+            AdviceDevice::Cuda => radix_kir::Target::nvptx_sm80(),
+            AdviceDevice::Amd => radix_kir::Target::amdgcn_gfx942(),
+        };
+        let nominal = super::kir_target::nominal_device(&target)
+            .unwrap_or_else(super::kir_target::nominal_cpu_device);
+        let spanned_gpu = spanned && device != AdviceDevice::Cpu;
+        for (function, unit) in &image.kernels {
+            if !matches!(recipe_of(unit), Ok(Recipe::Lane)) {
+                continue;
+            }
+            let mut found = super::kir_lane::kir_lane_advisories(
+                std::slice::from_ref(unit),
+                &image.emissions,
+                &lowered.validated.program().functions,
+                lowered.validated.validation(),
+                &lowered.device_function_metadata,
+                radix_kir::Determinism::Bounded,
+                nominal,
+                spanned_gpu,
+            )
+            .map_err(|reason| {
+                vec![Diagnostic::from_id_bridged_with_message(
+                    radix::module::diagnostics::DiagnosticId::DeviceDescriptorInvalid,
+                    reason,
+                )]
+            })?;
+            if let Some(items) = found.remove(&unit.entry) {
+                for item in items {
+                    let serialized = match item {
+                        radix_kir_lower::lane::LaneAdvisory::SurvivingLoopFault { kind } => {
+                            Serialized::SurvivingLoopFault(kind)
+                        }
+                        radix_kir_lower::lane::LaneAdvisory::DeclinedVectorization {
+                            buffer,
+                            reason,
+                        } => Serialized::DeclinedUnitStrideVectorization { buffer, reason },
+                    };
+                    advisories.push(KernelAdvice {
+                        kernel: kernel_name(lowered, *function),
+                        entry: Some(unit.entry.clone()),
+                        serialized,
+                    });
+                }
+            }
+        }
+    }
+    #[cfg(not(any(
+        feature = "mir-metal",
+        feature = "kir-amdgcn",
+        feature = "kir-amdgcn-direct",
+        feature = "device",
+        feature = "mir-clif"
+    )))]
+    let _ = (&image, device, spanned);
+    advisories.sort_by(|a, b| a.kernel.cmp(&b.kernel));
+    Ok(advisories)
 }
 
 /// Classify one image unit with the declared shapes belonging to the same lowered package.

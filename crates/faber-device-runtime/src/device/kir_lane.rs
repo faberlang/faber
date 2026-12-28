@@ -64,7 +64,6 @@ pub(super) struct PreparedGpuLane<'a> {
     pub(super) target: Target,
     pub(super) program: radix_kir::Program,
     pub(super) reduction_tail_partials: Option<u64>,
-    pub(super) advisories: Vec<radix_kir_lower::lane::LaneAdvisory>,
     pub(super) refusal: GpuLaneRefusalContext<'a>,
 }
 
@@ -144,7 +143,6 @@ pub fn kir_lane_units(
                     lane.function,
                     lane.entry,
                     lane.reduction_tail_partials,
-                    lane.advisories,
                     classes,
                 );
             }
@@ -203,7 +201,6 @@ pub(super) fn prepare_gpu_lane_units<'a>(
             target: lane.target,
             program: lane.program,
             reduction_tail_partials: lane.reduction_tail_partials,
-            advisories: lane.advisories,
             refusal: GpuLaneRefusalContext {
                 unit,
                 emission: lane.emission,
@@ -394,7 +391,6 @@ fn emit_metal_lane_group(
                     lane.function,
                     lane.entry,
                     lane.reduction_tail_partials,
-                    lane.advisories,
                     vec![(dispatch, module_index)],
                 );
             }
@@ -434,18 +430,10 @@ fn emit_lane_individually(
     let function = lane.function;
     let entry = lane.entry;
     let reduction_tail_partials = lane.reduction_tail_partials;
-    let advisories = lane.advisories;
     let refusal = lane.refusal;
     match print_programs_classified(&[lane.program], &lane.target, sink, gpu_library) {
         Ok(classes) => {
-            commit_printed_lane(
-                out,
-                function,
-                entry,
-                reduction_tail_partials,
-                advisories,
-                classes,
-            );
+            commit_printed_lane(out, function, entry, reduction_tail_partials, classes);
             Ok(())
         }
         Err(reason) => {
@@ -480,7 +468,6 @@ fn emit_cuda_lane_group(
                     lane.function,
                     lane.entry,
                     lane.reduction_tail_partials,
-                    lane.advisories,
                     vec![class],
                 );
             }
@@ -718,14 +705,10 @@ fn commit_printed_lane(
     function: radix_mir::MirFunctionId,
     entry: &str,
     reduction_tail_partials: Option<u64>,
-    advisories: Vec<radix_kir_lower::lane::LaneAdvisory>,
     classes: Vec<(radix_kir::DispatchRecord, usize)>,
 ) {
     if let Some(partials) = reduction_tail_partials {
         out.reduction_tails.insert(entry.to_owned(), partials);
-    }
-    if !advisories.is_empty() {
-        out.lane_advisories.insert(entry.to_owned(), advisories);
     }
     out.units
         .insert(entry.to_owned(), KirPrinted { function, classes });
