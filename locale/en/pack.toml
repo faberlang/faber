@@ -1313,15 +1313,15 @@ help = "use a supported field name: {ex}, {visibilitas}, {nomen}, {ut}, or {omni
 
 [diagnostics.E0163]
 message = "expected `=` after the import field name"
-help = "separate an import field from its value with `=`, as in `{ex} = \"norma:console\"`"
+help = "separate an import field from its value with `=`, as in `{ex} = \"faber:console\"`"
 
 [diagnostics.E0164]
 message = "expected a closing brace after the import record fields"
-help = "close the import record after its fields, as in `{importa} {{ {ex} = \"norma:console\" }`"
+help = "close the import record after its fields, as in `{importa} {{ {ex} = \"faber:console\" }`"
 
 [diagnostics.E0165]
 message = "expected an opening brace for the import record"
-help = "start an import record with `{{`, as in `{importa} {{ {ex} = \"norma:console\" }`"
+help = "start an import record with `{{`, as in `{importa} {{ {ex} = \"faber:console\" }`"
 
 [diagnostics.E0166]
 message = "an index bracket takes one expression; separate coordinates are not per-axis slots"
@@ -2699,11 +2699,11 @@ help = "declare the variable before use{?suggestion|; did you mean |?}"
 
 [diagnostics.E0507]
 message = "`{word}` is shadowed by the {binding_kind} `{binding}`"
-help = "rename the binding; for print, alternatively import the console namespace (`{importa} {ex} \"norma:console\"`, then `console.print(...)`)"
+help = "rename the binding; for print, alternatively import the console namespace (`{importa} {ex} \"faber:console\"`, then `console.print(...)`)"
 
 [diagnostics.E0508]
 message = "unknown identifier"
-help = "`{spelling}` is the output statement, not a function: for print, import the console namespace (`{importa} {ex} \"norma:console\"`, then write `console.print(...)`), or bind the value first (`{sit} _ x ← …`, then `{spelling} x`)"
+help = "`{spelling}` is the output statement, not a function: for print, import the console namespace (`{importa} {ex} \"faber:console\"`, then write `console.print(...)`), or bind the value first (`{sit} _ x ← …`, then `{spelling} x`)"
 
 [diagnostics.E0509]
 message = "`{name}` is module-private in the program section this test section belongs to"
@@ -2967,7 +2967,7 @@ help = "use a declared import template"
 
 [diagnostics.E0574]
 message = "`{path}` must be imported as a named glob alias"
-help = "use a named import such as `{importa} {ex} \"faber:*\" {sit} faber`, not a wildcard or selective import"
+help = "use a named glob alias, not a wildcard or selective import"
 
 [diagnostics.E0575]
 message = "`{path}` glob imports cannot be re-exported"
@@ -2975,11 +2975,11 @@ help = "remove the {publica} marker"
 
 [diagnostics.E0576]
 message = "{reason}"
-help = "use a current `norma:<module>` import; the `faber:` kernel import surface is retired"
+help = "use a current `faber:<module>` import instead"
 
 [diagnostics.E0577]
 message = "unknown faber kernel module `{module}`; see faber host manifest"
-help = "use a current `norma:<module>` import; no `faber:` kernel modules are available"
+help = "use a current `faber:<module>` import instead"
 
 [diagnostics.E0578]
 message = "selective import names a member the module does not export"
@@ -3280,15 +3280,15 @@ help = "bind the value with a supported pattern, then test it in a `{si}` branch
 
 [diagnostics.E0653]
 message = "kernel glob calls must use `faber.<module>.<verb>`"
-help = "the `faber:*` kernel namespace is retired; call the relevant function from its current `norma:<module>` library instead"
+help = "call the relevant function from its current `faber:<module>` library instead"
 
 [diagnostics.E0654]
 message = "`faber:*` must be imported with a named alias"
-help = "the `faber:*` kernel namespace is retired; use a current `{importa} {ex} \"norma:<module>\" {sit} <module>` import instead"
+help = "use a current `{importa} {ex} \"faber:<module>\" {sit} <module>` import instead"
 
 [diagnostics.E0655]
 message = "unknown faber kernel module `{module}`; see faber host manifest"
-help = "the `faber:*` kernel namespace is retired; use a current `{importa} {ex} \"norma:<module>\" {sit} <module>` import instead"
+help = "use a current `{importa} {ex} \"faber:<module>\" {sit} <module>` import instead"
 
 [diagnostics.E0656]
 message = "labeled actual `{label}` is only legal at a template-call site"
@@ -8196,7 +8196,7 @@ help = "write `i32` (or another explicit integer width)"
 
 [diagnostics.W0064]
 message = "this I/O form is deprecated"
-help = "import the console namespace (`{importa} {ex} \"norma:console\"`), then use `{replacement}`, or `{each}` once per argument when the keyword writes them separately"
+help = "import the console namespace (`{importa} {ex} \"faber:console\"`), then use `{replacement}`, or `{each}` once per argument when the keyword writes them separately"
 
 [diagnostics.W0065]
 message = "prefer `≡` when both operand types already match"
@@ -8578,7 +8578,7 @@ help = "map only where every instance field is visible"
 
 [diagnostics.E1866]
 message = "selective import requires a braced binding"
-help = "write `{importa} {ex} \"./eval\" {sit} {{ eval, parse }` (or `{importa} {ex} \"norma:console\" {sit} {{ print }`)"
+help = "write `{importa} {ex} \"./eval\" {sit} {{ eval, parse }` (or `{importa} {ex} \"faber:console\" {sit} {{ print }`)"
 
 [diagnostics.E1867]
 message = "type must come before name; `:` does not separate a name from its type"

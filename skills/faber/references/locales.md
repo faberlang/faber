@@ -39,7 +39,7 @@ Key rules when authoring source:
   `f16`, `bf16`, `f32`, `f64`, `d64`), `inf`, `∞`, `NaN` (`E1819` on legacy or
   lowercase `nan` in value position), structural glyphs (`←`, `→`, `⇇`, `↦`,
   `↤`, `⇥`, `⊥`, `≡`, `≺`, …), math prefix words (`sin`..`rsqrt`), and import
-  coordinates (`norma:text`, `norma:console`) are identical in every pack. `via`
+  coordinates (`faber:text`, `faber:console`) are identical in every pack. `via`
   is a pack keyword row.
 
 ## Mental Model
@@ -67,7 +67,7 @@ locale = "en"
 
 +++ faber
 
-import from "norma:console"
+import from "faber:console"
 
 fn echo(string value) → string {
     return value
@@ -84,7 +84,7 @@ locale = "la"
 
 +++ faber
 
-importa ex "norma:console"
+importa ex "faber:console"
 
 functio echo(textus value) → textus {
     redde value
@@ -96,7 +96,7 @@ incipit {
 ```
 
 User identifiers (`echo`, `value`), string contents, structural glyphs, and
-import paths (`norma:console`) are unchanged across locales. In
+import paths (`faber:console`) are unchanged across locales. In
 `grammar/sources/source.fg`, terminals use the stable Latin keys (`'functio'`);
 under `en`, its accepted surface spelling is `fn`.
 
@@ -159,7 +159,7 @@ locale = "en"
 
 +++ faber
 
-import from "norma:console"
+import from "faber:console"
 
 @ public
 fn greet() {
@@ -168,7 +168,7 @@ fn greet() {
 ```
 
 ```bash
-printf 'import from "norma:console"\nmain { console.out ⇇ "ok\\n" }\n' | faber convert --to la -
+printf 'import from "faber:console"\nmain { console.out ⇇ "ok\\n" }\n' | faber convert --to la -
 faber convert source.fab --from en --to la --stdout
 ```
 

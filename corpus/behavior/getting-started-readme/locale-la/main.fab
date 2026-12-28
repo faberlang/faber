@@ -9,7 +9,7 @@ check_only = true
 diagnostics = ["E1765"]
 
 +++ faber
-importa ex "norma:console"
+importa ex "faber:console"
 
 functio echo(textus value) → textus {
     redde value
