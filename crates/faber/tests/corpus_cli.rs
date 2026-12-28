@@ -2311,3 +2311,6 @@ fn declaration_only_schema_cases_pass_without_masking_a_trap() {
         "trap was accepted"
     );
 }
+
+#[path = "corpus_unified_contract.rs"]
+mod unified_contract;

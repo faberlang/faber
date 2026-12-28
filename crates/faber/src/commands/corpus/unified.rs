@@ -93,6 +93,7 @@ pub(super) struct TargetReport {
     pub(super) elapsed_ms: f64,
     pub(super) controls: Option<ControlReport>,
     pub(super) cleanup: Option<CleanupReport>,
+    pub(super) tests: Option<Value>,
 }
 
 impl TargetReport {
@@ -109,6 +110,7 @@ impl TargetReport {
             elapsed_ms: 0.0,
             controls: None,
             cleanup: None,
+            tests: None,
         }
     }
 
@@ -131,6 +133,7 @@ impl TargetReport {
             elapsed_ms: 0.0,
             controls: None,
             cleanup: None,
+            tests: None,
         }
     }
 
@@ -147,6 +150,7 @@ impl TargetReport {
             elapsed_ms: 0.0,
             controls: None,
             cleanup: None,
+            tests: None,
         }
     }
 
@@ -170,6 +174,9 @@ impl TargetReport {
                 "total": case.total_ms,
             },
         });
+        if let Some(tests) = &self.tests {
+            row["tests"] = tests.clone();
+        }
         if let Some(class) = self.refusal_class {
             row["refusal"] = json!(class.label());
         }
@@ -517,6 +524,42 @@ fn run_single_case<H: BackendHooks>(
         };
     }
 
+    if entry.test_only
+        && applicable_targets
+            .iter()
+            .all(|contract| matches!(contract.outcome, super::manifest::ResolvedOutcome::Pass))
+    {
+        for contract in applicable_targets {
+            if contract.target == "clif-jit" && contract.run_tests {
+                let mut report = TargetReport::failed(&contract.target, "test", String::new());
+                report.status = "pass";
+                report.reason = None;
+                report.diagnostics = None;
+                fold_test_section(&mut report, entry, contract, config);
+                target_reports.insert(contract.target.clone(), report);
+            } else {
+                target_reports.insert(
+                    contract.target.clone(),
+                    TargetReport::not_applicable(&contract.target, None),
+                );
+            }
+        }
+        let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+        return CaseReport {
+            index: entry.index,
+            case_id: entry.id.clone(),
+            fingerprint: entry.fingerprint.clone(),
+            frontend_analyses: 0,
+            library_interfaces_analyzed: 0,
+            shared_mir_lowerings: 0,
+            dispatched_reanalyses: 0,
+            cache: None,
+            targets: target_reports,
+            prep_ms: elapsed_ms,
+            total_ms: elapsed_ms,
+        };
+    }
+
     let case_work_dir = config
         .workspace_root
         .join(format!("case-{:04}", entry.index));
@@ -590,6 +633,7 @@ fn run_single_case<H: BackendHooks>(
                         elapsed_ms: 0.0,
                         controls: None,
                         cleanup: None,
+                        tests: None,
                     },
                 );
             }
@@ -629,6 +673,7 @@ fn run_single_case<H: BackendHooks>(
                     elapsed_ms: 0.0,
                     controls: None,
                     cleanup: None,
+                    tests: None,
                 },
             );
         }
@@ -774,7 +819,12 @@ fn run_single_case<H: BackendHooks>(
         .collect();
 
     let mut shared_mir_lowerings: u64 = 0;
-    if !native_targets.is_empty() {
+    let mut validated_no_entry = false;
+    let mut clif_lower_only = false;
+    let needs_library_proof = applicable_targets
+        .iter()
+        .any(|contract| library_candidate(contract));
+    if !native_targets.is_empty() || needs_library_proof {
         let native_cfg = cfg.clone().with_target(Target::MirClif);
         let ((native_outcome, mir_count), native_counts) = analyze::phase_counts::measure(|| {
             if let Err((class, text)) = view_refusals_for_graph(&graph, Target::MirClif) {
@@ -795,7 +845,28 @@ fn run_single_case<H: BackendHooks>(
                 &seams,
                 |lowered| {
                     let validated = &lowered.validated;
+                    validated_no_entry =
+                        validated
+                            .validation()
+                            .interner
+                            .as_interner()
+                            .is_some_and(|interner| {
+                                radix_mir::names::MirNames::new(
+                                    validated.program(),
+                                    validated.validation().types.as_table(),
+                                    interner,
+                                )
+                                .explicit_entry_function()
+                                .is_none()
+                            });
                     for contract in &native_targets {
+                        if contract.target == "clif-jit"
+                            && validated_no_entry
+                            && library_candidate(contract)
+                        {
+                            clif_lower_only = true;
+                            continue;
+                        }
                         let branch_start = Instant::now();
                         let (prep, counts) =
                             analyze::phase_counts::measure(|| match contract.target.as_str() {
@@ -856,10 +927,13 @@ fn run_single_case<H: BackendHooks>(
             );
             match lowered_res {
                 Ok(()) => (Ok(per_target), 1_u64),
-                Err(diagnostics) => (
-                    Err(("mir", None, render_expanded_diagnostics(&diagnostics))),
-                    0_u64,
-                ),
+                Err(diagnostics) => {
+                    validated_no_entry = false;
+                    (
+                        Err(("mir", None, render_expanded_diagnostics(&diagnostics))),
+                        0_u64,
+                    )
+                }
             }
         });
         shared_mir_lowerings += mir_count;
@@ -867,6 +941,27 @@ fn run_single_case<H: BackendHooks>(
 
         match native_outcome {
             Ok(results) => {
+                if clif_lower_only {
+                    let contract = native_targets
+                        .iter()
+                        .find(|contract| contract.target == "clif-jit")
+                        .expect("lower-only target");
+                    let (status, refusal_class, reason) = judge_run_against_contract(
+                        contract,
+                        Some(0),
+                        None,
+                        &[],
+                        &[],
+                        Some(&case_work_dir),
+                        &[],
+                    );
+                    let mut report = TargetReport::failed("clif-jit", "lower", String::new());
+                    report.status = status;
+                    report.refusal_class = refusal_class;
+                    report.reason = reason;
+                    report.diagnostics = None;
+                    target_reports.insert("clif-jit".to_owned(), report);
+                }
                 for (contract, prep, branch_reanalyses, elapsed_ms) in results {
                     dispatched_reanalyses += branch_reanalyses;
                     record_prep(
@@ -903,6 +998,7 @@ fn run_single_case<H: BackendHooks>(
                             elapsed_ms: 0.0,
                             controls: None,
                             cleanup: None,
+                            tests: None,
                         },
                     );
                 }
@@ -968,6 +1064,7 @@ fn run_single_case<H: BackendHooks>(
                 controls,
                 cleanup,
                 &config.limits,
+                validated_no_entry,
             );
             target_reports.insert(contract.target.clone(), report);
         }
@@ -979,6 +1076,15 @@ fn run_single_case<H: BackendHooks>(
                 contract.target.clone(),
                 TargetReport::failed(&contract.target, "run", reason),
             );
+        }
+    }
+
+    for contract in &applicable_targets {
+        if contract.run_tests
+            && let Some(report) = target_reports.get_mut(&contract.target)
+            && report.status == "pass"
+        {
+            fold_test_section(report, entry, contract, config);
         }
     }
 
@@ -994,6 +1100,76 @@ fn run_single_case<H: BackendHooks>(
         targets: target_reports,
         prep_ms,
         total_ms: started.elapsed().as_secs_f64() * 1000.0,
+    }
+}
+
+fn library_fallback(
+    contract: &TargetContract,
+    validated_no_entry: bool,
+    exit_code: i32,
+    stdout: &[u8],
+    stderr: &[u8],
+    output_dir: Option<&Path>,
+    overflows: &[String],
+) -> bool {
+    let stderr_text = String::from_utf8_lossy(stderr);
+    validated_no_entry
+        && library_candidate(contract)
+        && exit_code == 70
+        && overflows.is_empty()
+        && !super::sanitizer_report(&stderr_text)
+        && (contract.stdout.is_some() || contract.stdout_contains.is_some() || stdout.is_empty())
+        && judge_run_against_contract(
+            contract,
+            Some(0),
+            None,
+            stdout,
+            stderr,
+            output_dir,
+            overflows,
+        )
+        .0 == "pass"
+        && stderr_text
+            .lines()
+            .rev()
+            .find(|line| !line.trim().is_empty())
+            .and_then(|line| line.strip_prefix("error: "))
+            == Some(radix_mir::names::NO_ENTRY_FUNCTION)
+}
+
+fn library_candidate(contract: &TargetContract) -> bool {
+    contract.check_only
+        && contract.exit.expects_clean_exit()
+        && contract.reject_tokens.is_empty()
+        && matches!(contract.outcome, super::manifest::ResolvedOutcome::Pass)
+}
+
+fn fold_test_section(
+    report: &mut TargetReport,
+    entry: &ManifestCase,
+    contract: &TargetContract,
+    config: &UnifiedConfig,
+) {
+    let run = std::env::current_exe()
+        .map_err(|e| format!("cannot locate faber executable: {e}"))
+        .and_then(|faber| {
+            super::test_section::run_isolated_input(
+                &entry.input,
+                &contract.working_dir,
+                contract.run_timeout,
+                &faber,
+                config.library_home.as_deref(),
+                &config.workspace_root,
+                &entry.id,
+                &config.limits,
+            )
+        });
+    let mut row = json!({"status": report.status, "reason": report.reason});
+    super::test_section::fold(&mut row, run);
+    report.tests = row.get("tests").cloned();
+    if row["status"] == "fail" {
+        report.status = "fail";
+        report.reason = row["reason"].as_str().map(str::to_owned);
     }
 }
 
@@ -1024,6 +1200,7 @@ fn record_prep(
                 elapsed_ms,
                 controls: None,
                 cleanup: None,
+                tests: None,
             },
         );
         return;
@@ -1111,6 +1288,7 @@ fn record_prep(
                     elapsed_ms: elapsed_ms + run_ms,
                     controls: None,
                     cleanup: None,
+                    tests: None,
                 },
             );
         }
@@ -1135,6 +1313,7 @@ fn record_prep(
                     elapsed_ms,
                     controls: None,
                     cleanup: None,
+                    tests: None,
                 },
             );
         }
@@ -1155,6 +1334,7 @@ fn record_prep(
                     elapsed_ms,
                     controls: None,
                     cleanup: None,
+                    tests: None,
                 },
             );
         }
@@ -1168,6 +1348,7 @@ fn judge_terminal(
     controls: Option<ControlReport>,
     cleanup: Option<CleanupReport>,
     limits: &ResourceLimits,
+    validated_no_entry: bool,
 ) -> TargetReport {
     let elapsed_ms = terminal.elapsed.as_secs_f64() * 1000.0;
     match terminal.status {
@@ -1177,6 +1358,26 @@ fn judge_terminal(
                 max_stderr_bytes: limits.max_stderr_bytes,
             };
             let overflows = outcome.streams.overflow_reports(policy);
+            if library_fallback(
+                contract,
+                validated_no_entry,
+                outcome.exit_code,
+                &outcome.streams.stdout,
+                &outcome.streams.stderr,
+                output_dir,
+                &overflows,
+            ) {
+                let mut report = TargetReport::failed(&contract.target, "lower", String::new());
+                report.status = "pass";
+                report.reason = None;
+                report.diagnostics =
+                    Some(String::from_utf8_lossy(&outcome.streams.stderr).into_owned());
+                report.exit_code = Some(outcome.exit_code);
+                report.elapsed_ms = elapsed_ms;
+                report.controls = controls;
+                report.cleanup = cleanup;
+                return report;
+            }
             let (status, refusal_class, reason) = judge_run_against_contract(
                 contract,
                 Some(outcome.exit_code),
@@ -1199,6 +1400,7 @@ fn judge_terminal(
                 elapsed_ms,
                 controls,
                 cleanup,
+                tests: None,
             }
         }
         TerminalStatus::Failed(failure) => TargetReport {
@@ -1213,6 +1415,11 @@ fn judge_terminal(
             elapsed_ms,
             controls,
             cleanup,
+            tests: None,
         },
     }
 }
+
+#[cfg(test)]
+#[path = "unified_contract_test.rs"]
+mod contract_tests;
