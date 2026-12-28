@@ -7,6 +7,9 @@
 //! for shadowing detection, actual import targets and aliases, selected external library
 //! snapshots, and the active Norma identity.
 //!
+//! Explicit-file source capture hashes the entry rather than scanning siblings;
+//! fingerprint reads hash bytes and do not imply a source body parse.
+//!
 //! Generated files under `<package_root>/target/` are explicitly excluded from discovery so
 //! cache writes and other build outputs under `target/` never invalidate the fingerprint.
 
@@ -1320,6 +1323,8 @@ fn collect_dir_source_digests(
                     maximum: MAX_PACKAGE_SOURCE_FILES as u64,
                 });
             }
+            #[cfg(test)]
+            crate::read_observer::record(crate::read_observer::Kind::Fingerprint, &path);
             let bytes = fs::read(&path).map_err(|error| InputFingerprintError::Io {
                 path: normalize_display_path(&path),
                 detail: error.to_string(),
@@ -1851,6 +1856,8 @@ fn capture_imports_and_libraries(
     while let Some((provider, root_path, lib_sources)) = pending_library_scans.pop_front() {
         for rel_path in lib_sources {
             let file_abs = normalize_path(&root_path.join(&rel_path));
+            #[cfg(test)]
+            crate::read_observer::record(crate::read_observer::Kind::Fingerprint, &file_abs);
             let bytes = fs::read(&file_abs).map_err(|error| InputFingerprintError::Io {
                 path: normalize_display_path(&file_abs),
                 detail: error.to_string(),
@@ -2693,6 +2700,8 @@ fn diff_imports(
 }
 
 fn hash_file_bytes(path: &Path) -> Result<Sha256Hex, InputFingerprintError> {
+    #[cfg(test)]
+    crate::read_observer::record(crate::read_observer::Kind::Fingerprint, path);
     let bytes = fs::read(path).map_err(|error| InputFingerprintError::Io {
         path: normalize_display_path(path),
         detail: error.to_string(),

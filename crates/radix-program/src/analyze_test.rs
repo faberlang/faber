@@ -2006,3 +2006,6 @@ shared = "templates"
             .is_some()
     );
 }
+
+#[path = "read_observer_test.rs"]
+mod read_observer_test;
