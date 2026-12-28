@@ -30,7 +30,7 @@ use crate::driver::AnalyzedModule;
 use crate::driver::GraphicsSourceFacts;
 use crate::semantic::{
     AnnotationContractMetadata, CaptureFact, CaptureMode, FunctionFact, FunctionFactTable, FunctionProvenanceTable,
-    QualifiedIdentityTable, ResolvedUse, ResolvedUseIndex, ResolvedUseKey, ResolvedUseKind, Resolver,
+    ResolvedUse, ResolvedUseIndex, ResolvedUseKey, ResolvedUseKind, Resolver,
 };
 use handroll::{FxHashMap, FxHashSet};
 use radix_hir_fhir::{
@@ -503,6 +503,8 @@ pub(crate) fn reconstruct_unit_with_kernel_facts(
         &BTreeMap::new(),
     );
 
+    let qualified_identities = crate::semantic::build_qualified_identities(&artifact.libraries, &interner);
+
     let mut unit = AnalyzedModule::from_loaded_with_presentation(
         analysis_stamp,
         interner,
@@ -515,7 +517,7 @@ pub(crate) fn reconstruct_unit_with_kernel_facts(
         AnnotationContractMetadata::default(),
         function_facts,
         resolved_uses,
-        QualifiedIdentityTable::default(),
+        qualified_identities,
         provenance,
         radix_lanes,
         gpu_builtins,
@@ -524,6 +526,7 @@ pub(crate) fn reconstruct_unit_with_kernel_facts(
         GraphicsSourceFacts::default(),
         Vec::new(), // diagnostics
     );
+    unit.dependency_facts_origin = crate::semantic::DependencyEvidenceOrigin::ReloadedSnapshot;
     // Provider imports must use the carried analyses, not fresh disk reads that could silently
     // bind a different provider version than the one checked for this unit.
     unit.provider_units = provider_units;
