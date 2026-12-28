@@ -11,18 +11,23 @@
 //! name is still used after the bind, the two names are planned as shared
 //! carriers: their Go storage becomes `*[]T`, the bind copies the pointer,
 //! every read dereferences, and every length change writes through the shared
-//! header — the same list Faber names. A bind whose two names are never both
-//! live after a change (for example, the source is dead once the new name
-//! exists) is not a hazard and emits plain slices as before.
+//! header — the same list Faber names. Optional lists (`list<T> ∪ none`) are
+//! already stored as `*[]T`; they participate in the alias graph without being
+//! wrapped in another pointer layer. Functions returning `list<T>` that forward
+//! an optional list parameter through `return`, `coalesce`, `if`, or another
+//! forwarding call are promoted to return `*[]T` so aliasing survives calls.
+//! A bind whose two names are never both live after a change (for example, the
+//! source is dead once the new name exists) is not a hazard and emits plain
+//! slices as before.
 //!
 //! Shapes the carrier cannot express keep the fail-closed refusal by name
 //! ([`ISSUE_LIST_ALIAS_LENGTH_CHANGE`]): a bind whose source or alias is a
-//! field, map entry, call result or list literal (the sharing would break at
-//! the header copy), an in-place `ordina`/`inverte` change (Faber rebinds the
-//! receiver to a fresh list, so even a shared header must not show it), and
-//! bindings whose declaration needs a special Go form. Forms this guard does
-//! not see (a list stored into a field or a map entry, a list passed into a
-//! function that keeps it) are listed in the Go lane report.
+//! field, map entry, non-forwarding call result or list literal (the sharing
+//! would break at the header copy), an in-place `ordina`/`inverte` change
+//! (Faber rebinds the receiver to a fresh list, so even a shared header must
+//! not show it), and bindings whose declaration needs a special Go form. Forms
+//! this guard does not see (a list stored into a field or a map entry, a list
+//! passed into a function that keeps it) are listed in the Go lane report.
 
 use crate::GoCodegen;
 use crate::expr::normalize_receiver_type;
@@ -30,8 +35,8 @@ use radix_codegen_shared::CodegenError;
 use radix_diagnostics::DiagnosticArg;
 use radix_hir::visit::{HirVisitor, walk_block, walk_expr, walk_local, walk_stmt};
 use radix_hir::{
-    DefId, HirArgMarker, HirArrayElement, HirBlock, HirExpression, HirExpressionKind, HirItemKind,
-    HirLocal, HirModule, HirObjectKey, HirStatement, HirStatementKind,
+    DefId, HirArgMarker, HirArrayElement, HirBinOp, HirBlock, HirExpression, HirExpressionKind,
+    HirItemKind, HirLocal, HirModule, HirNonNullKind, HirObjectKey, HirStatement, HirStatementKind,
 };
 use radix_intrinsics::IntrinsicId;
 use radix_types::{AccessMarker, Type, TypeId};
@@ -41,6 +46,16 @@ use handroll::FxHashSet;
 
 /// The issue named when the guard refuses a program.
 pub const ISSUE_LIST_ALIAS_LENGTH_CHANGE: &str = "go_list_alias_length_change_unsupported";
+
+/// Planned Go carrier promotions for a module.
+#[derive(Default)]
+pub(crate) struct SharedListPlan {
+    /// Non-optional list locals whose Go storage becomes `*[]T`.
+    pub(crate) shared_list_defs: FxHashSet<DefId>,
+    /// Functions returning `list<T>` whose Go return type becomes `*[]T`
+    /// because they forward an optional list parameter into a hazard alias.
+    pub(crate) shared_list_return_fns: FxHashSet<DefId>,
+}
 
 /// List methods whose effect on a second name differs between Faber and a Go
 /// slice header: the length changes (`appende`, `extende`, `decapita`, `detrahe`), or the
@@ -68,11 +83,15 @@ struct Bind {
     deferred: bool,
     /// Block nesting at the bind, to judge whether a later rebind kills it.
     block_depth: u32,
-    /// The source expression is a plain name: the bind can share by copying
-    /// that name's carrier pointer. Any other source shape (a call result, a
-    /// list literal, an element read) copies a slice header, so a carrier
-    /// cannot express the sharing and the bind refuses.
-    path_source: bool,
+    /// The source expression can preserve carrier identity (`Path`, `If`,
+    /// `Block`, `Coalesce`, or a call to a carrier-forwarding function). Any
+    /// other source shape (a non-forwarding call result, a list literal, an
+    /// element read) copies a slice header, so a carrier cannot express the
+    /// sharing and the bind refuses.
+    carrier_source: bool,
+    /// Carrier-forwarding functions called directly in this bind's source
+    /// expression that must be promoted to return `*[]T` when the bind shares.
+    carrier_callees: Vec<DefId>,
     /// The bind came from an alias declaration or assignment (`b ← a`). A
     /// store into a field or a collection (`h.items ← a`, `out.append(cur)`)
     /// copies the stored header, so even carriers cannot share it.
@@ -109,6 +128,17 @@ struct MethodSummary {
 /// Method summaries by receiver genus and method name.
 type MethodSummaries = HashMap<(DefId, radix_lexer::Symbol), MethodSummary>;
 
+struct ReturnAnalysis {
+    /// Functions whose result may be one of their list or optional-list
+    /// parameters, by parameter position.
+    returns_param: HashMap<DefId, Vec<usize>>,
+    /// Non-failable, non-generator functions returning `list<T>` that forward
+    /// at least one `Option(list<T>)` parameter via carrier-preserving forms.
+    carrier_return_params: HashMap<DefId, Vec<usize>>,
+    /// Direct carrier-forwarding callees each forwarding function returns from.
+    carrier_return_callees: HashMap<DefId, Vec<DefId>>,
+}
+
 struct Collector<'a> {
     codegen: &'a GoCodegen<'a>,
     methods: MethodSummaries,
@@ -116,25 +146,28 @@ struct Collector<'a> {
     changes: Vec<Change>,
     uses: Vec<(Place, u32, bool)>,
     rebinds: Vec<Rebind>,
-    /// Functions whose result may be one of their list parameters, by
-    /// parameter position.
-    returns_param: HashMap<DefId, Vec<usize>>,
+    returns: ReturnAnalysis,
     /// Locals declared by a statement (not parameters): the bindings whose Go
-    /// storage can become a shared `*[]T` carrier.
+    /// storage can become a shared `*[]T` carrier when non-optional.
     locals: FxHashSet<DefId>,
+    /// Non-optional list locals (only these change Go storage from `[]T` to
+    /// `*[]T`; optional list locals are already `*[]T`).
+    non_optional_list_locals: FxHashSet<DefId>,
+    /// Optional list parameters (already stored as `*[]T` in Go).
+    option_list_params: FxHashSet<DefId>,
     depth: u32,
     block_depth: u32,
 }
 
-/// Plan the module's shared list carriers.
+/// Plan the module's shared list carriers and forwarding return functions.
 ///
 /// A list alias bind changed through one name and still read through the
-/// other marks both names as shared carriers: the emitter gives their Go
-/// storage the `*[]T` shape, whose bind copies the pointer and whose length
-/// changes write through the shared header, so both names see one list as
-/// Faber names it. A hazard the carrier cannot express — a field or element
-/// place, a call or literal source, an in-place element move — refuses the
-/// module by name instead.
+/// other marks non-optional list locals as shared carriers (`*[]T`) and
+/// promotes carrier-forwarding callees to return `*[]T`. Optional list locals
+/// and parameters are already `*[]T` and keep their existing storage type.
+/// A hazard the carrier cannot express — a field or element place, a
+/// non-forwarding call or literal source, an in-place element move — refuses
+/// the module by name instead.
 ///
 /// # Errors
 ///
@@ -143,7 +176,7 @@ struct Collector<'a> {
 pub(crate) fn plan_shared_list_carriers(
     codegen: &GoCodegen<'_>,
     hir: &HirModule,
-) -> Result<FxHashSet<DefId>, CodegenError> {
+) -> Result<SharedListPlan, CodegenError> {
     let mut collector = Collector {
         codegen,
         methods: method_summaries(codegen, hir),
@@ -151,17 +184,31 @@ pub(crate) fn plan_shared_list_carriers(
         changes: Vec::new(),
         uses: Vec::new(),
         rebinds: Vec::new(),
-        returns_param: returning_params(hir),
+        returns: returning_params(codegen, hir),
         locals: FxHashSet::default(),
+        non_optional_list_locals: FxHashSet::default(),
+        option_list_params: collect_option_list_params(codegen, hir),
         depth: 0,
         block_depth: 0,
     };
     collector.visit_program(hir);
+    let mut shared = FxHashSet::default();
+    let mut return_fns = FxHashSet::default();
+    let mut mark_bind = |bind: &Bind| {
+        if collector.non_optional_list_locals.contains(&bind.alias.0) {
+            shared.insert(bind.alias.0);
+        }
+        if collector.non_optional_list_locals.contains(&bind.source.0) {
+            shared.insert(bind.source.0);
+        }
+        for callee in &bind.carrier_callees {
+            return_fns.insert(*callee);
+        }
+    };
     // A change or use inside a closure runs when the closure is called; span
     // order cannot place that, so a deferred change or use counts as after
     // every bind. A rebind ends sharing for changes, but a later read of the
     // other name still observes changes made before that rebind.
-    let mut shared = FxHashSet::default();
     for bind in &collector.binds {
         let kill_of = |def: DefId| {
             collector
@@ -220,16 +267,9 @@ pub(crate) fn plan_shared_list_carriers(
             // in-place element move: Faber rebinds the receiver to a fresh
             // list, so the other name must keep the old order.
             let movable = moved_here(bind.alias) || moved_here(bind.source);
-            let carrier_able = !movable
-                && bind.from_alias
-                && bind.path_source
-                && bind.alias.1.is_none()
-                && bind.source.1.is_none()
-                && collector.locals.contains(&bind.alias.0)
-                && collector.locals.contains(&bind.source.0);
+            let carrier_able = !movable && collector.is_carrier_able_bind(bind);
             if carrier_able {
-                shared.insert(bind.alias.0);
-                shared.insert(bind.source.0);
+                mark_bind(bind);
             } else {
                 return Err(CodegenError {
                     message: "a list bound to a second name is changed in length through one name and used through the other; Go lists are slice headers and cannot share the change".to_owned(),
@@ -238,7 +278,150 @@ pub(crate) fn plan_shared_list_carriers(
             }
         }
     }
-    Ok(shared)
+    // Transitive alias reachability catches multi-hop chains such as
+    // `xs/ys -> view -> result -> peer` where a change happens on one end and
+    // a read happens on the other, while respecting rebinds (`x ← null`) that
+    // sever an earlier link.
+    for bind_idx in transitive_hazard_binds(&collector) {
+        mark_bind(&collector.binds[bind_idx]);
+    }
+    propagate_return_fns(&mut return_fns, &collector.returns.carrier_return_callees);
+    Ok(SharedListPlan {
+        shared_list_defs: shared,
+        shared_list_return_fns: return_fns,
+    })
+}
+
+/// Propagate promoted forwarding return types transitively to callees.
+fn propagate_return_fns(return_fns: &mut FxHashSet<DefId>, callees: &HashMap<DefId, Vec<DefId>>) {
+    let mut worklist: Vec<DefId> = return_fns.iter().copied().collect();
+    while let Some(def) = worklist.pop() {
+        let Some(targets) = callees.get(&def) else {
+            continue;
+        };
+        for target in targets {
+            if return_fns.insert(*target) {
+                worklist.push(*target);
+            }
+        }
+    }
+}
+
+/// Walk non-deferred carrier-able binds, rebinds, changes, and uses in span
+/// order to find alias chains where one end changes and another is read.
+fn transitive_hazard_binds(collector: &Collector<'_>) -> FxHashSet<usize> {
+    enum Event<'a> {
+        Rebind(DefId),
+        BindGroup(Vec<(usize, &'a Bind)>),
+        Change(DefId, bool),
+        Use(DefId),
+    }
+
+    let mut events: Vec<(u32, u8, Event<'_>)> = Vec::new();
+    for rebind in &collector.rebinds {
+        if !rebind.deferred {
+            events.push((rebind.at, 0, Event::Rebind(rebind.def)));
+        }
+    }
+    let mut bind_groups: HashMap<(DefId, u32), Vec<(usize, &Bind)>> = HashMap::new();
+    for (idx, bind) in collector.binds.iter().enumerate() {
+        if !bind.deferred && collector.is_carrier_able_bind(bind) {
+            bind_groups
+                .entry((bind.alias.0, bind.end))
+                .or_default()
+                .push((idx, bind));
+        }
+    }
+    for ((_, end), group) in bind_groups {
+        events.push((end, 1, Event::BindGroup(group)));
+    }
+    for change in &collector.changes {
+        if !change.deferred && change.place.1.is_none() {
+            events.push((change.at, 2, Event::Change(change.place.0, change.in_place)));
+        }
+    }
+    for (place, at, deferred) in &collector.uses {
+        if !deferred && place.1.is_none() {
+            events.push((*at, 3, Event::Use(place.0)));
+        }
+    }
+    events.sort_by_key(|(pos, rank, _)| (*pos, *rank));
+
+    #[derive(Clone, Default)]
+    struct State {
+        roots: FxHashSet<DefId>,
+        binds: Vec<usize>,
+    }
+    let state_of = |states: &HashMap<DefId, State>, def: DefId| -> State {
+        if let Some(state) = states.get(&def) {
+            state.clone()
+        } else {
+            let mut roots = FxHashSet::default();
+            roots.insert(def);
+            State {
+                roots,
+                binds: Vec::new(),
+            }
+        }
+    };
+
+    let mut states: HashMap<DefId, State> = HashMap::new();
+    let mut recorded_changes: Vec<(DefId, State, bool)> = Vec::new();
+    let mut result = FxHashSet::default();
+    for (_, _, event) in events {
+        match event {
+            Event::Rebind(def) => {
+                states.remove(&def);
+            }
+            Event::BindGroup(group) => {
+                let Some((_, first)) = group.first() else {
+                    continue;
+                };
+                let alias_def = first.alias.0;
+                let mut merged = State::default();
+                for (idx, bind) in group {
+                    let src = state_of(&states, bind.source.0);
+                    merged.roots.extend(src.roots);
+                    for b in src.binds {
+                        if !merged.binds.contains(&b) {
+                            merged.binds.push(b);
+                        }
+                    }
+                    if !merged.binds.contains(&idx) {
+                        merged.binds.push(idx);
+                    }
+                }
+                states.insert(alias_def, merged);
+            }
+            Event::Change(def, in_place) => {
+                if !in_place {
+                    let state = state_of(&states, def);
+                    recorded_changes.push((def, state, in_place));
+                }
+            }
+            Event::Use(def) => {
+                let use_state = state_of(&states, def);
+                for (changed_def, change_state, _) in &recorded_changes {
+                    if *changed_def == def {
+                        continue;
+                    }
+                    if use_state
+                        .roots
+                        .iter()
+                        .any(|root| change_state.roots.contains(root))
+                    {
+                        for b in &change_state.binds {
+                            result.insert(*b);
+                        }
+                        for b in &use_state.binds {
+                            result.insert(*b);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    result
 }
 
 impl Collector<'_> {
@@ -252,6 +435,23 @@ impl Collector<'_> {
                 | Type::BoundedQueue { .. }
                 | Type::BoundedStack { .. }
         )
+    }
+
+    fn is_optional_list_type(&self, ty: TypeId) -> bool {
+        matches!(
+            normalize_receiver_type(self.codegen.types.get(ty), self.codegen.types),
+            Type::Option(inner) if self.is_list_type(*inner)
+        )
+    }
+
+    fn is_carrier_able_bind(&self, bind: &Bind) -> bool {
+        bind.from_alias
+            && bind.carrier_source
+            && bind.alias.1.is_none()
+            && bind.source.1.is_none()
+            && self.locals.contains(&bind.alias.0)
+            && (self.locals.contains(&bind.source.0)
+                || self.option_list_params.contains(&bind.source.0))
     }
 
     /// The place a list value is reached through: a plain name, a field of a
@@ -270,11 +470,134 @@ impl Collector<'_> {
         }
     }
 
+    /// Whether `expr` can preserve a shared `*[]T` carrier pointer across
+    /// paths, conditionals, coalescing, blocks, and carrier-forwarding calls.
+    fn is_carrier_source(&self, expr: &HirExpression) -> bool {
+        match &expr.kind {
+            HirExpressionKind::Path(_) => true,
+            HirExpressionKind::NonNull(inner, HirNonNullKind::Value) => {
+                self.is_carrier_source(inner)
+            }
+            HirExpressionKind::Binary(HirBinOp::Coalesce, lhs, rhs) => {
+                self.is_carrier_source(lhs) || self.is_carrier_source(rhs)
+            }
+            HirExpressionKind::If {
+                then_block,
+                then_catch: None,
+                else_block,
+                ..
+            } => then_block.expr.is_some() && else_block.as_ref().is_none_or(|b| b.expr.is_some()),
+            HirExpressionKind::Block(block) => block.expr.is_some(),
+            HirExpressionKind::Call(callee, _, _, None) => {
+                matches!(
+                    callee.kind,
+                    HirExpressionKind::Path(def)
+                        if self.returns.carrier_return_params.contains_key(&def)
+                )
+            }
+            _ => false,
+        }
+    }
+
+    /// Direct carrier-forwarding callees contributing to `expr`.
+    fn source_carrier_callees(&self, expr: &HirExpression, out: &mut Vec<DefId>) {
+        match &expr.kind {
+            HirExpressionKind::Call(callee, _, args, None) => {
+                if let HirExpressionKind::Path(def) = callee.kind
+                    && let Some(positions) = self.returns.carrier_return_params.get(&def)
+                {
+                    if !out.contains(&def) {
+                        out.push(def);
+                    }
+                    for pos in positions {
+                        if let Some(arg) = args.get(*pos)
+                            && !matches!(arg.marker, Some(HirArgMarker::Copy | HirArgMarker::Own))
+                        {
+                            self.source_carrier_callees(&arg.expr, out);
+                        }
+                    }
+                }
+            }
+            HirExpressionKind::NonNull(inner, HirNonNullKind::Value) => {
+                self.source_carrier_callees(inner, out);
+            }
+            HirExpressionKind::Binary(HirBinOp::Coalesce, lhs, rhs) => {
+                self.source_carrier_callees(lhs, out);
+                self.source_carrier_callees(rhs, out);
+            }
+            HirExpressionKind::If {
+                then_block,
+                then_catch: None,
+                else_block,
+                ..
+            } => {
+                if let Some(expr) = &then_block.expr {
+                    self.source_carrier_callees(expr, out);
+                }
+                if let Some(else_block) = else_block
+                    && let Some(expr) = &else_block.expr
+                {
+                    self.source_carrier_callees(expr, out);
+                }
+            }
+            HirExpressionKind::Block(block) => {
+                if let Some(expr) = &block.expr {
+                    self.source_carrier_callees(expr, out);
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// The places a list-valued expression may share with: the place it is
-    /// read from, the list arguments a call may hand back, or the list names
-    /// stored in a literal.
+    /// read from, the list arguments a call may hand back, branches of a
+    /// conditional or coalesce, or the list names stored in a literal.
     fn source_places(&self, source: &HirExpression) -> Vec<Place> {
         match &source.kind {
+            HirExpressionKind::Marked {
+                marker: HirArgMarker::Copy | HirArgMarker::Own,
+                ..
+            } => Vec::new(),
+            HirExpressionKind::NonNull(inner, HirNonNullKind::Value) => self.source_places(inner),
+            HirExpressionKind::Binary(HirBinOp::Coalesce, lhs, rhs) => {
+                let mut places = self.source_places(lhs);
+                for place in self.source_places(rhs) {
+                    if !places.contains(&place) {
+                        places.push(place);
+                    }
+                }
+                places
+            }
+            HirExpressionKind::If {
+                then_block,
+                then_catch: None,
+                else_block,
+                ..
+            } => {
+                let mut places = Vec::new();
+                if let Some(expr) = &then_block.expr {
+                    for place in self.source_places(expr) {
+                        if !places.contains(&place) {
+                            places.push(place);
+                        }
+                    }
+                }
+                if let Some(else_block) = else_block
+                    && let Some(expr) = &else_block.expr
+                {
+                    for place in self.source_places(expr) {
+                        if !places.contains(&place) {
+                            places.push(place);
+                        }
+                    }
+                }
+                places
+            }
+            HirExpressionKind::Block(block) => block
+                .expr
+                .as_deref()
+                .map(|expr| self.source_places(expr))
+                .unwrap_or_default(),
             HirExpressionKind::MethodCall(receiver, method, _, _, _) => self
                 .method_summary(receiver, *method)
                 .zip(Self::place(receiver))
@@ -291,7 +614,7 @@ impl Collector<'_> {
                 let HirExpressionKind::Path(def) = callee.kind else {
                     return Vec::new();
                 };
-                let Some(positions) = self.returns_param.get(&def) else {
+                let Some(positions) = self.returns.returns_param.get(&def) else {
                     return Vec::new();
                 };
                 positions
@@ -328,11 +651,12 @@ impl Collector<'_> {
         self.methods.get(&(genus, method))
     }
 
-    /// A list type that shares on bind: not a `copy` or `own` marked one.
+    /// A list (or optional list) type that shares on bind: not a `copy` or
+    /// `own` marked one.
     fn is_list_value(&self, ty: TypeId) -> bool {
         let (marker, payload) = self.codegen.types.peel_access_marker(ty);
         !matches!(marker, Some(AccessMarker::Copy | AccessMarker::Own))
-            && self.is_list_type(payload)
+            && (self.is_list_type(payload) || self.is_optional_list_type(payload))
     }
 
     fn record_bind(&mut self, alias: Place, source: &HirExpression, ty: Option<TypeId>) {
@@ -360,10 +684,14 @@ impl Collector<'_> {
         if matches!(marker, Some(AccessMarker::Copy | AccessMarker::Own)) {
             return;
         }
-        if !self.is_list_type(payload) {
+        if !self.is_list_type(payload) && !self.is_optional_list_type(payload) {
             return;
         }
-        let path_source = matches!(source.kind, HirExpressionKind::Path(_));
+        let carrier_source = self.is_carrier_source(source);
+        let mut carrier_callees = Vec::new();
+        if carrier_source {
+            self.source_carrier_callees(source, &mut carrier_callees);
+        }
         for source_place in self.source_places(source) {
             if source_place != alias {
                 let deferred = self.depth > 0;
@@ -373,7 +701,8 @@ impl Collector<'_> {
                     end: source.span.end,
                     deferred,
                     block_depth: self.block_depth,
-                    path_source,
+                    carrier_source,
+                    carrier_callees: carrier_callees.clone(),
                     from_alias,
                 });
             }
@@ -552,23 +881,61 @@ fn method_summaries(codegen: &GoCodegen<'_>, hir: &HirModule) -> MethodSummaries
     summaries
 }
 
-/// For each function, the positions of the list parameters a `return` may
-/// hand back as they are (`return xs`, `return xs[0]`, `return h.items`).
-fn returning_params(hir: &HirModule) -> HashMap<DefId, Vec<usize>> {
-    struct Scan<'a> {
-        params: &'a [DefId],
-        found: Vec<usize>,
+/// Optional list parameters across free functions (already `*[]T` in Go).
+fn collect_option_list_params(codegen: &GoCodegen<'_>, hir: &HirModule) -> FxHashSet<DefId> {
+    let mut out = FxHashSet::default();
+    for item in &hir.items {
+        let HirItemKind::Function(function) = &item.kind else {
+            continue;
+        };
+        for param in &function.params {
+            if is_option_list_ty(codegen, param.ty) {
+                out.insert(param.def_id);
+            }
+        }
+    }
+    out
+}
+
+fn is_list_ty(codegen: &GoCodegen<'_>, ty: TypeId) -> bool {
+    let (_, payload) = codegen.types.peel_access_marker(ty);
+    matches!(
+        normalize_receiver_type(codegen.types.get(payload), codegen.types),
+        Type::Array(_)
+            | Type::BoundedArray { .. }
+            | Type::Queue(_)
+            | Type::Stack(_)
+            | Type::BoundedQueue { .. }
+            | Type::BoundedStack { .. }
+    )
+}
+
+fn is_option_list_ty(codegen: &GoCodegen<'_>, ty: TypeId) -> bool {
+    let (_, payload) = codegen.types.peel_access_marker(ty);
+    matches!(
+        normalize_receiver_type(codegen.types.get(payload), codegen.types),
+        Type::Option(inner) if is_list_ty(codegen, *inner)
+    )
+}
+
+/// For each function, compute both:
+/// - `returns_param`: list or optional-list parameter positions a `return` may
+///   hand back directly or through `coalesce`, `if`, blocks, or calls.
+/// - `carrier_return_params` / `carrier_return_callees`: the subset of
+///   non-failable, non-generator, monomorphic functions returning `list<T>`
+///   that forward an `Option(list<T>)` parameter through carrier-preserving
+///   forms so Go can promote their return type to `*[]T`.
+fn returning_params(codegen: &GoCodegen<'_>, hir: &HirModule) -> ReturnAnalysis {
+    struct Scan {
+        returns: Vec<HirExpression>,
         closure_depth: u32,
     }
-    impl HirVisitor for Scan<'_> {
+    impl HirVisitor for Scan {
         fn visit_stmt(&mut self, stmt: &HirStatement) {
             if self.closure_depth == 0
                 && let HirStatementKind::Return(Some(value)) = &stmt.kind
-                && let Some((root, _)) = Collector::place(value)
-                && let Some(position) = self.params.iter().position(|param| *param == root)
-                && !self.found.contains(&position)
             {
-                self.found.push(position);
+                self.returns.push(value.clone());
             }
             walk_stmt(self, stmt);
         }
@@ -583,24 +950,252 @@ fn returning_params(hir: &HirModule) -> HashMap<DefId, Vec<usize>> {
             walk_expr(self, expr);
         }
     }
-    let mut out = HashMap::new();
+
+    fn collect_returned_params(
+        expr: &HirExpression,
+        params: &[DefId],
+        returns_param: &HashMap<DefId, Vec<usize>>,
+        carrier_only: bool,
+        found: &mut Vec<usize>,
+        callees: &mut Vec<DefId>,
+    ) {
+        let push_pos = |pos: usize, found: &mut Vec<usize>| {
+            if !found.contains(&pos) {
+                found.push(pos);
+            }
+        };
+        match &expr.kind {
+            HirExpressionKind::Marked {
+                marker: HirArgMarker::Copy | HirArgMarker::Own,
+                ..
+            } => {}
+            HirExpressionKind::Path(def) => {
+                if let Some(pos) = params.iter().position(|param| param == def) {
+                    push_pos(pos, found);
+                }
+            }
+            HirExpressionKind::NonNull(inner, HirNonNullKind::Value) => {
+                collect_returned_params(inner, params, returns_param, carrier_only, found, callees);
+            }
+            HirExpressionKind::Field(..)
+            | HirExpressionKind::Index(..)
+            | HirExpressionKind::NonNull(..)
+                if !carrier_only =>
+            {
+                if let Some((root, _)) = Collector::place(expr)
+                    && let Some(pos) = params.iter().position(|param| *param == root)
+                {
+                    push_pos(pos, found);
+                }
+            }
+            HirExpressionKind::Binary(HirBinOp::Coalesce, lhs, rhs) => {
+                collect_returned_params(lhs, params, returns_param, carrier_only, found, callees);
+                collect_returned_params(rhs, params, returns_param, carrier_only, found, callees);
+            }
+            HirExpressionKind::If {
+                then_block,
+                then_catch: None,
+                else_block,
+                ..
+            } => {
+                if let Some(expr) = &then_block.expr {
+                    collect_returned_params(
+                        expr,
+                        params,
+                        returns_param,
+                        carrier_only,
+                        found,
+                        callees,
+                    );
+                }
+                if let Some(else_block) = else_block
+                    && let Some(expr) = &else_block.expr
+                {
+                    collect_returned_params(
+                        expr,
+                        params,
+                        returns_param,
+                        carrier_only,
+                        found,
+                        callees,
+                    );
+                }
+            }
+            HirExpressionKind::Block(block) => {
+                if let Some(expr) = &block.expr {
+                    collect_returned_params(
+                        expr,
+                        params,
+                        returns_param,
+                        carrier_only,
+                        found,
+                        callees,
+                    );
+                }
+            }
+            HirExpressionKind::Call(callee, _, args, None) => {
+                if let HirExpressionKind::Path(def) = callee.kind
+                    && let Some(positions) = returns_param.get(&def)
+                {
+                    let mut matched = false;
+                    for pos in positions {
+                        if let Some(arg) = args.get(*pos)
+                            && !matches!(arg.marker, Some(HirArgMarker::Copy | HirArgMarker::Own))
+                        {
+                            let before = found.len();
+                            collect_returned_params(
+                                &arg.expr,
+                                params,
+                                returns_param,
+                                carrier_only,
+                                found,
+                                callees,
+                            );
+                            if found.len() > before {
+                                matched = true;
+                            }
+                        }
+                    }
+                    if matched && !callees.contains(&def) {
+                        callees.push(def);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    struct FuncReturns {
+        def_id: DefId,
+        params: Vec<DefId>,
+        opt_list_positions: Vec<usize>,
+        carrier_eligible: bool,
+        returns: Vec<HirExpression>,
+    }
+
+    let mut funcs = Vec::new();
     for item in &hir.items {
         let HirItemKind::Function(function) = &item.kind else {
             continue;
         };
         let Some(body) = &function.body else { continue };
-        let params: Vec<DefId> = function.params.iter().map(|param| param.def_id).collect();
         let mut scan = Scan {
-            params: &params,
-            found: Vec::new(),
+            returns: Vec::new(),
             closure_depth: 0,
         };
         scan.visit_block(body);
-        if !scan.found.is_empty() {
-            out.insert(item.def_id, scan.found);
+        if let Some(tail) = &body.expr {
+            scan.returns.push((**tail).clone());
+        }
+        let params: Vec<DefId> = function.params.iter().map(|param| param.def_id).collect();
+        let opt_list_positions: Vec<usize> = function
+            .params
+            .iter()
+            .enumerate()
+            .filter(|(_, param)| is_option_list_ty(codegen, param.ty))
+            .map(|(idx, _)| idx)
+            .collect();
+        let carrier_eligible = !function.is_generator
+            && !function.is_kernel
+            && function.type_params.is_empty()
+            && !codegen.is_failable_def(item.def_id)
+            && function.ret_ty.is_some_and(|ret| is_list_ty(codegen, ret));
+        funcs.push(FuncReturns {
+            def_id: item.def_id,
+            params,
+            opt_list_positions,
+            carrier_eligible,
+            returns: scan.returns,
+        });
+    }
+
+    let mut returns_param: HashMap<DefId, Vec<usize>> = HashMap::new();
+    loop {
+        let mut grew = false;
+        for func in &funcs {
+            let mut found = returns_param.get(&func.def_id).cloned().unwrap_or_default();
+            let mut unused_callees = Vec::new();
+            let before = found.len();
+            for ret in &func.returns {
+                collect_returned_params(
+                    ret,
+                    &func.params,
+                    &returns_param,
+                    false,
+                    &mut found,
+                    &mut unused_callees,
+                );
+            }
+            if found.len() > before {
+                returns_param.insert(func.def_id, found);
+                grew = true;
+            }
+        }
+        if !grew {
+            break;
         }
     }
-    out
+
+    let mut carrier_return_params: HashMap<DefId, Vec<usize>> = HashMap::new();
+    let mut carrier_return_callees: HashMap<DefId, Vec<DefId>> = HashMap::new();
+    loop {
+        let mut grew = false;
+        for func in &funcs {
+            if !func.carrier_eligible || func.opt_list_positions.is_empty() {
+                continue;
+            }
+            let mut found = carrier_return_params
+                .get(&func.def_id)
+                .cloned()
+                .unwrap_or_default();
+            let mut callees = carrier_return_callees
+                .get(&func.def_id)
+                .cloned()
+                .unwrap_or_default();
+            let before_found = found.len();
+            let before_callees = callees.len();
+            for ret in &func.returns {
+                let mut raw = Vec::new();
+                let mut raw_callees = Vec::new();
+                collect_returned_params(
+                    ret,
+                    &func.params,
+                    &carrier_return_params,
+                    true,
+                    &mut raw,
+                    &mut raw_callees,
+                );
+                for pos in raw {
+                    if func.opt_list_positions.contains(&pos) && !found.contains(&pos) {
+                        found.push(pos);
+                    }
+                }
+                for callee in raw_callees {
+                    if !callees.contains(&callee) {
+                        callees.push(callee);
+                    }
+                }
+            }
+            if !found.is_empty() && (found.len() > before_found || callees.len() > before_callees) {
+                if found.len() > before_found {
+                    carrier_return_params.insert(func.def_id, found);
+                }
+                if callees.len() > before_callees {
+                    carrier_return_callees.insert(func.def_id, callees);
+                }
+                grew = true;
+            }
+        }
+        if !grew {
+            break;
+        }
+    }
+
+    ReturnAnalysis {
+        returns_param,
+        carrier_return_params,
+        carrier_return_callees,
+    }
 }
 
 impl HirVisitor for Collector<'_> {
@@ -612,6 +1207,12 @@ impl HirVisitor for Collector<'_> {
 
     fn visit_local(&mut self, local: &HirLocal) {
         self.locals.insert(local.def_id);
+        if let Some(ty) = local.ty.or_else(|| local.init.as_ref().and_then(|i| i.ty)) {
+            let (_, payload) = self.codegen.types.peel_access_marker(ty);
+            if self.is_list_type(payload) {
+                self.non_optional_list_locals.insert(local.def_id);
+            }
+        }
         if let Some(init) = &local.init {
             // A struct literal initializer (`H { items = xs }`) aliases each
             // field to its list value's place.
@@ -721,3 +1322,7 @@ impl HirVisitor for Collector<'_> {
         walk_expr(self, expr);
     }
 }
+
+#[cfg(test)]
+#[path = "alias_hazard_test.rs"]
+mod alias_hazard_test;

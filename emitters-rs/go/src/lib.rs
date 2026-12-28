@@ -559,6 +559,13 @@ pub struct GoCodegen<'a> {
     /// writes through the shared header, so both names see one list.
     shared_list_defs: RefCell<FxHashSet<DefId>>,
 
+    /// Functions returning `list<T>` whose Go return type is promoted to
+    /// `*[]T` so aliasing survives forwarding across calls.
+    shared_list_return_fns: RefCell<FxHashSet<DefId>>,
+
+    /// Whether the active function body returns a promoted `*[]T` carrier.
+    current_shared_list_return: Cell<bool>,
+
     /// `mut` genus parameters of free functions, passed by pointer so the
     /// callee's writes land in the caller's value (Go structs copy on pass).
     mut_pointer_param_defs: FxHashSet<DefId>,
@@ -786,6 +793,8 @@ impl<'a> GoCodegen<'a> {
             local_binding_types: RefCell::new(FxHashMap::default()),
             option_param_defs: FxHashSet::default(),
             shared_list_defs: RefCell::new(FxHashSet::default()),
+            shared_list_return_fns: RefCell::new(FxHashSet::default()),
+            current_shared_list_return: Cell::new(false),
             mut_pointer_param_defs: FxHashSet::default(),
             current_return_ty: Cell::new(None.into()),
             current_failable: Cell::new(false),
@@ -1397,11 +1406,12 @@ impl<'a> GoCodegen<'a> {
         }
     }
 
-    /// Install the module's shared list carriers (see
-    /// [`alias_hazard::plan_shared_list_carriers`]). Called after the plan
-    /// passes and before any body is emitted.
-    pub(crate) fn set_shared_list_defs(&self, defs: FxHashSet<DefId>) {
-        *self.shared_list_defs.borrow_mut() = defs;
+    /// Install the module's shared list carriers and promoted forwarding
+    /// return functions (see [`alias_hazard::plan_shared_list_carriers`]).
+    /// Called after the plan passes and before any body is emitted.
+    pub(crate) fn set_shared_list_plan(&self, plan: alias_hazard::SharedListPlan) {
+        *self.shared_list_defs.borrow_mut() = plan.shared_list_defs;
+        *self.shared_list_return_fns.borrow_mut() = plan.shared_list_return_fns;
     }
 
     /// Whether `def_id`'s Go storage is a shared list carrier (`*[]T`).
@@ -1409,10 +1419,27 @@ impl<'a> GoCodegen<'a> {
         self.shared_list_defs.borrow().contains(&def_id)
     }
 
-    /// Whether any binding of the module emits as a shared list carrier: the
-    /// trigger for the file-local fresh-header helper.
+    /// Whether `def_id`'s Go return type is promoted to `*[]T`.
+    pub(crate) fn is_shared_list_return_fn(&self, def_id: DefId) -> bool {
+        self.shared_list_return_fns.borrow().contains(&def_id)
+    }
+
+    /// Whether the active function body returns a promoted `*[]T` carrier.
+    pub(crate) fn current_shared_list_return(&self) -> bool {
+        self.current_shared_list_return.get()
+    }
+
+    /// Swap the active function's promoted `*[]T` return flag.
+    pub(crate) fn replace_current_shared_list_return(&self, value: bool) -> bool {
+        self.current_shared_list_return.replace(value)
+    }
+
+    /// Whether any binding or promoted forwarding function of the module emits
+    /// a shared list carrier: the trigger for the file-local fresh-header
+    /// helper.
     pub(crate) fn has_shared_lists(&self) -> bool {
         !self.shared_list_defs.borrow().is_empty()
+            || !self.shared_list_return_fns.borrow().is_empty()
     }
 
     pub(crate) fn is_used(&self, def_id: DefId) -> bool {
@@ -3298,7 +3325,7 @@ impl GoCodegen<'_> {
             radix_codegen_shared::unsupported::Target::HirGo,
         )?;
         alias_hazard::plan_shared_list_carriers(self, hir)
-            .map(|defs| self.set_shared_list_defs(defs))?;
+            .map(|plan| self.set_shared_list_plan(plan))?;
 
         let mut body = CodeWriter::new();
 

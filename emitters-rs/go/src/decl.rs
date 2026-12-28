@@ -144,12 +144,15 @@ fn generate_function_as(
     } else {
         GeneratorShape::of(func.is_generator, lazy)
     };
+    let shared_list_return =
+        leading_conv_param.is_none() && codegen.is_shared_list_return_fn(def_id);
     write_return_signature(
         codegen,
         func.ret_ty,
         codegen.function_err_ty(def_id),
         is_failable,
         generator,
+        shared_list_return,
         writer,
     )?;
 
@@ -173,6 +176,7 @@ fn generate_function_as(
             is_failable,
             codegen.function_err_ty(def_id),
             body_return_ty,
+            shared_list_return,
             writer,
             |codegen, size_lines, writer| {
                 if func.is_generator {
@@ -386,6 +390,7 @@ fn generate_struct_inner(
             codegen.function_err_ty(method.def_id),
             is_failable,
             generator,
+            false,
             writer,
         )?;
 
@@ -411,6 +416,7 @@ fn generate_struct_inner(
                 is_failable,
                 codegen.function_err_ty(method.def_id),
                 body_return_ty,
+                false,
                 writer,
                 |codegen, size_lines, writer| {
                     if method.func.is_generator {
@@ -649,6 +655,7 @@ fn write_function_body_scoped(
     is_failable: bool,
     err_ty: Option<TypeId>,
     return_ty: Option<TypeId>,
+    shared_list_return: bool,
     writer: &mut CodeWriter,
     emit: impl FnOnce(&GoCodegen<'_>, &[String], &mut CodeWriter) -> Result<(), CodegenError>,
 ) -> Result<(), CodegenError> {
@@ -657,6 +664,8 @@ fn write_function_body_scoped(
     let previous_witnesses = codegen.replace_size_witness_locals(FxHashMap::default());
     let previous_temps = codegen.begin_temp_scope(codegen.function_temp_scope(func));
     let previous_return_ty = codegen.replace_current_return_ty(return_ty);
+    let previous_shared_list_return =
+        codegen.replace_current_shared_list_return(shared_list_return);
     let previous_failable = codegen.replace_current_failable(is_failable);
     let previous_err_ty = codegen.replace_current_err_ty(err_ty);
     let previous_generator_yield_ty = codegen.replace_current_generator_yield_ty(
@@ -674,6 +683,7 @@ fn write_function_body_scoped(
     codegen.replace_current_generator_yield_ty(previous_generator_yield_ty);
     codegen.replace_current_err_ty(previous_err_ty);
     codegen.replace_current_failable(previous_failable);
+    codegen.replace_current_shared_list_return(previous_shared_list_return);
     codegen.replace_current_return_ty(previous_return_ty);
     codegen.end_temp_scope(previous_temps);
     result
@@ -900,11 +910,18 @@ fn write_return_signature(
     err_ty: Option<TypeId>,
     is_failable: bool,
     generator: GeneratorShape,
+    shared_list_return: bool,
     writer: &mut CodeWriter,
 ) -> Result<(), CodegenError> {
     let ret = if matches!(generator, GeneratorShape::None) {
         ret_ty
-            .map(|ret_ty| type_to_go(codegen, ret_ty))
+            .map(|ret_ty| {
+                let mut go_ty = type_to_go(codegen, ret_ty)?;
+                if shared_list_return && !go_ty.is_empty() && !go_ty.starts_with('*') {
+                    go_ty.insert(0, '*');
+                }
+                Ok::<_, CodegenError>(go_ty)
+            })
             .transpose()?
             .filter(|ret| !ret.is_empty())
     } else {
