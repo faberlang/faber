@@ -160,6 +160,13 @@ fn generate_stmt(
                 )?;
                 return Ok(());
             }
+            if let Some(init) = local.init.as_ref()
+                && matches!(init.kind, HirExpressionKind::ConversionAssign { .. })
+            {
+                generate_expr(codegen, init, writer)?;
+                writer.newline();
+                return Ok(());
+            }
             writer.write(&name);
             writer.write(" = ");
             if let Some(init) = narrowed_await.as_ref().or(local.init.as_ref()) {
