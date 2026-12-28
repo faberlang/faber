@@ -38,6 +38,7 @@
 #[path = "supervisor_test.rs"]
 mod supervisor_test;
 
+use super::isolation::{self, ControlReport, JobKey, JobWorkspace, ResourceLimits, RunOutcome};
 use super::manifest::{ManifestCase, TargetContract};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
@@ -390,6 +391,8 @@ pub(super) enum ControlRequest {
         attempt: u64,
         worker_generation: u64,
         timeout_ms: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        workspace_dir: Option<PathBuf>,
         payload: Vec<u8>,
     },
     Shutdown {
@@ -819,6 +822,9 @@ pub(super) trait WorkerBackend<P> {
     /// Gracefully shut down an idle worker at the end of a run.
     fn shutdown(&mut self, slot: usize, worker_generation: u64);
 
+    /// Release per-job resources (such as private temporary storage) once a job releases its slot.
+    fn release_job(&mut self, _slot: usize, _worker_generation: u64) {}
+
     /// Inspect exit status after a control-channel EOF when the reader thread did not reap.
     fn reap_exit_status(
         &mut self,
@@ -954,6 +960,12 @@ impl<P, B: WorkerBackend<P>> ResidentSupervisor<P, B> {
             stats: SupervisorStats::default(),
             _marker: std::marker::PhantomData,
         })
+    }
+
+    /// Consume the supervisor and return the underlying worker backend for report inspection.
+    #[cfg(test)]
+    pub(super) fn into_backend(self) -> B {
+        self.backend
     }
 
     /// Execute `jobs` using the default FIFO dispatch policy, streaming ordered results.
@@ -1339,6 +1351,8 @@ impl<P, B: WorkerBackend<P>> ResidentSupervisor<P, B> {
                     active.into_terminal(elapsed, TerminalStatus::Completed(outcome)),
                 );
                 if released {
+                    self.backend
+                        .release_job(slot_idx, identity.worker_generation);
                     self.stats.releases_confirmed += 1;
                     self.slots[slot_idx].state = SlotState::Idle;
                 } else {
@@ -1368,6 +1382,8 @@ impl<P, B: WorkerBackend<P>> ResidentSupervisor<P, B> {
         match state {
             SlotState::AwaitingRelease(pending) => {
                 if pending.identity == identity {
+                    self.backend
+                        .release_job(slot_idx, identity.worker_generation);
                     self.stats.releases_confirmed += 1;
                     self.slots[slot_idx].state = SlotState::Idle;
                 } else {
@@ -1585,10 +1601,20 @@ fn join_bounded(handle: Option<JoinHandle<()>>, done: Option<Receiver<()>>, dead
     drop(handle);
 }
 
+/// Optional per-job workspace isolation and resource limits for [`ProcessWorkerBackend`].
+#[derive(Clone, Debug)]
+#[cfg_attr(not(test), allow(dead_code))]
+pub(super) struct WorkerIsolationConfig {
+    pub(super) workspace_root: PathBuf,
+    pub(super) limits: ResourceLimits,
+}
+
 struct ProcessWorkerHandle {
     generation: u64,
     pid: u32,
     child: Child,
+    controls: Option<ControlReport>,
+    active_workspace: Option<JobWorkspace>,
     writer_tx: Option<SyncSender<WriterCommand>>,
     stderr_buf: Arc<Mutex<BoundedStderrBuffer>>,
     shutting_down: Arc<AtomicBool>,
@@ -1603,11 +1629,13 @@ struct ProcessWorkerHandle {
 /// Real child-process [`WorkerBackend`] using `FWR1`-framed stdin/stdout control IPC.
 ///
 /// Each worker runs in its own Unix process group so timeout/trap replacement kills descendants.
-/// Concurrent bounded stderr draining runs on a dedicated thread; dedicated out-of-band stdout
-/// draining for resident programs plugs in via the same channel model.
+/// When configured via [`ProcessWorkerBackend::with_isolation`], spawning applies portable
+/// `setrlimit` controls and records a [`ControlReport`], and each submitted job receives a private
+/// per-`(case_id, target, attempt)` [`JobWorkspace`] cleaned up on release/termination/shutdown.
 #[cfg_attr(not(test), allow(dead_code))]
 pub(super) struct ProcessWorkerBackend {
     config: ProcessWorkerConfig,
+    isolation: Option<WorkerIsolationConfig>,
     handles: BTreeMap<usize, ProcessWorkerHandle>,
 }
 
@@ -1616,8 +1644,20 @@ impl ProcessWorkerBackend {
     pub(super) fn new(config: ProcessWorkerConfig) -> Self {
         Self {
             config,
+            isolation: None,
             handles: BTreeMap::new(),
         }
+    }
+
+    /// Enable per-job private temporary storage and portable resource controls on this backend.
+    pub(super) fn with_isolation(mut self, isolation: WorkerIsolationConfig) -> Self {
+        self.isolation = Some(isolation);
+        self
+    }
+
+    /// Inspect the recorded platform control report for a live worker slot.
+    pub(super) fn slot_controls(&self, slot: usize) -> Option<&ControlReport> {
+        self.handles.get(&slot)?.controls.as_ref()
     }
 
     fn build_command(&self) -> Command {
@@ -1653,10 +1693,21 @@ impl WorkerBackend<Vec<u8>> for ProcessWorkerBackend {
         worker_generation: u64,
         events: EventSender,
     ) -> Result<(), String> {
-        let mut child = self
-            .build_command()
-            .spawn()
-            .map_err(|error| error.to_string())?;
+        let (mut child, controls) = if let Some(iso) = &self.isolation {
+            let mut command = self.build_command();
+            let mut report = ControlReport::default();
+            let (child, failures) =
+                isolation::spawn_with_controls(&mut command, &iso.limits, &mut report)
+                    .map_err(|error| error.to_string())?;
+            isolation::apply_rlimit_report(&iso.limits, &failures, &mut report);
+            (child, Some(report))
+        } else {
+            let child = self
+                .build_command()
+                .spawn()
+                .map_err(|error| error.to_string())?;
+            (child, None)
+        };
         let pid = child.id();
         let Some(mut stdin) = child.stdin.take() else {
             kill_process_group(pid);
@@ -1793,6 +1844,8 @@ impl WorkerBackend<Vec<u8>> for ProcessWorkerBackend {
                 generation: worker_generation,
                 pid,
                 child,
+                controls,
+                active_workspace: None,
                 writer_tx: Some(writer_tx),
                 stderr_buf,
                 shutting_down,
@@ -1828,6 +1881,19 @@ impl WorkerBackend<Vec<u8>> for ProcessWorkerBackend {
         let Some(writer_tx) = handle.writer_tx.as_ref() else {
             return Err("worker stdin writer already closed".to_owned());
         };
+        if let Some(mut stale) = handle.active_workspace.take() {
+            drop(stale.cleanup());
+        }
+        let workspace_dir = if let Some(iso) = &self.isolation {
+            let key = JobKey::from_job_spec(job);
+            let workspace = JobWorkspace::create(&iso.workspace_root, &key)
+                .map_err(|error| format!("workspace creation failed: {error}"))?;
+            let path = workspace.tmp_dir().to_path_buf();
+            handle.active_workspace = Some(workspace);
+            Some(path)
+        } else {
+            job.workspace_dir.clone()
+        };
         let timeout_ms = u64::try_from(job.timeout.as_millis()).unwrap_or(u64::MAX);
         let request = ControlRequest::Run {
             protocol_version: PROTOCOL_VERSION,
@@ -1837,6 +1903,7 @@ impl WorkerBackend<Vec<u8>> for ProcessWorkerBackend {
             attempt: job.attempt,
             worker_generation,
             timeout_ms,
+            workspace_dir,
             payload: job.payload.clone(),
         };
         let frame = encode_frame(&request, self.config.max_frame_bytes)
@@ -1873,6 +1940,18 @@ impl WorkerBackend<Vec<u8>> for ProcessWorkerBackend {
         }
     }
 
+    fn release_job(&mut self, slot: usize, worker_generation: u64) {
+        let Some(handle) = self.handles.get_mut(&slot) else {
+            return;
+        };
+        if handle.generation != worker_generation {
+            return;
+        }
+        if let Some(mut workspace) = handle.active_workspace.take() {
+            drop(workspace.cleanup());
+        }
+    }
+
     fn terminate(&mut self, slot: usize, worker_generation: u64) {
         let matches = self
             .handles
@@ -1889,6 +1968,9 @@ impl WorkerBackend<Vec<u8>> for ProcessWorkerBackend {
         kill_process_group(handle.pid);
         drop(handle.child.kill());
         drop(handle.child.wait());
+        if let Some(mut workspace) = handle.active_workspace.take() {
+            drop(workspace.cleanup());
+        }
         // Detach worker threads so a descendant holding a pipe open cannot block replacement;
         // late frames carry the retired generation and are ignored.
         drop(handle.writer_thread.take());
@@ -1923,6 +2005,9 @@ impl WorkerBackend<Vec<u8>> for ProcessWorkerBackend {
             kill_process_group(handle.pid);
             drop(handle.child.kill());
             drop(handle.child.wait());
+        }
+        if let Some(mut workspace) = handle.active_workspace.take() {
+            drop(workspace.cleanup());
         }
         // Bound joins so a descendant retaining stdout or stderr cannot hang shutdown forever.
         let join_deadline = Instant::now() + EOF_REAP_GRACE;
@@ -2054,32 +2139,182 @@ fn split_exit_status(status: ExitStatus) -> (Option<i32>, Option<i32>) {
     (status.code(), None)
 }
 
-/// Kill the worker's process group (and direct PID) without spawning a helper binary on Unix.
-#[cfg(unix)]
-fn kill_process_group(leader: u32) {
-    let Ok(pid) = libc::pid_t::try_from(leader) else {
-        return;
-    };
-    if pid <= 0 {
-        return;
+/// Payload describing a single isolated command executed under [`ResidentSupervisor`].
+#[derive(Clone, Debug)]
+#[cfg_attr(not(test), allow(dead_code))]
+pub(super) struct IsolatedCommandJob {
+    pub(super) program: PathBuf,
+    pub(super) args: Vec<String>,
+    pub(super) env: Vec<(String, String)>,
+}
+
+/// [`WorkerBackend`] executing each job via [`isolation::run_isolated_job_spec`] so supervised
+/// one-shot corpus jobs receive private temp storage, process-group cleanup, and resource limits.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(super) struct IsolatedCommandBackend {
+    workspace_root: PathBuf,
+    limits: ResourceLimits,
+    events: Option<EventSender>,
+    reports: Arc<Mutex<BTreeMap<usize, (ControlReport, isolation::CleanupReport)>>>,
+    threads: Vec<JoinHandle<()>>,
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+impl IsolatedCommandBackend {
+    pub(super) fn new(workspace_root: PathBuf, limits: ResourceLimits) -> Self {
+        Self {
+            workspace_root,
+            limits,
+            events: None,
+            reports: Arc::new(Mutex::new(BTreeMap::new())),
+            threads: Vec::new(),
+        }
     }
-    // SAFETY: `pid` is a positive child PID returned by `Child::id`, which leads its own
-    // process group via `CommandExt::process_group(0)`. Signaling `-pid` and `pid` with
-    // `SIGKILL` touches no Rust memory and ignores already-exited groups.
-    unsafe {
-        let _group_rc = libc::kill(-pid, libc::SIGKILL);
-        let _direct_rc = libc::kill(pid, libc::SIGKILL);
+
+    /// Take recorded `(ControlReport, CleanupReport)` entries keyed by `report_index`.
+    pub(super) fn take_reports(
+        &mut self,
+    ) -> BTreeMap<usize, (ControlReport, isolation::CleanupReport)> {
+        match self.reports.lock() {
+            Ok(mut guard) => std::mem::take(&mut *guard),
+            Err(_) => BTreeMap::new(),
+        }
     }
 }
 
-#[cfg(not(unix))]
+impl WorkerBackend<IsolatedCommandJob> for IsolatedCommandBackend {
+    fn spawn(
+        &mut self,
+        _slot: usize,
+        _worker_generation: u64,
+        events: EventSender,
+    ) -> Result<(), String> {
+        self.events = Some(events);
+        Ok(())
+    }
+
+    fn submit(
+        &mut self,
+        slot: usize,
+        worker_generation: u64,
+        job: &JobSpec<IsolatedCommandJob>,
+    ) -> Result<(), String> {
+        let Some(events) = self.events.clone() else {
+            return Err("isolated backend not initialized".to_owned());
+        };
+        let workspace_root = self.workspace_root.clone();
+        let mut limits = self.limits.clone();
+        limits.wall_timeout = job.timeout;
+        let report_index = job.report_index;
+        let case_id = job.case_id.clone();
+        let target = job.target.clone();
+        let attempt = job.attempt;
+        let spec_clone = JobSpec {
+            report_index,
+            case_id: case_id.clone(),
+            target: target.clone(),
+            attempt,
+            fingerprint: job.fingerprint.clone(),
+            timeout: job.timeout,
+            workspace_dir: job.workspace_dir.clone(),
+            payload: (),
+        };
+        let mut command = Command::new(&job.payload.program);
+        command.args(&job.payload.args);
+        for (k, v) in &job.payload.env {
+            command.env(k, v);
+        }
+        let reports = Arc::clone(&self.reports);
+        let handle = thread::spawn(move || {
+            let event = match isolation::run_isolated_job_spec(
+                &workspace_root,
+                &spec_clone,
+                &limits,
+                &mut command,
+            ) {
+                Ok(run) => {
+                    if let Ok(mut guard) = reports.lock() {
+                        guard.insert(report_index, (run.controls, run.cleanup));
+                    }
+                    let kind = match run.outcome {
+                        RunOutcome::Exited { code } => WorkerEventKind::Completed {
+                            identity: JobIdentity {
+                                report_index,
+                                case_id,
+                                target,
+                                attempt,
+                                worker_generation,
+                            },
+                            outcome: WorkerOutcome {
+                                exit_code: code,
+                                streams: CapturedStreams {
+                                    stdout: run.stdout,
+                                    stderr: run.stderr,
+                                    stdout_truncated: run.stdout_truncated,
+                                    stderr_truncated: run.stderr_truncated,
+                                },
+                            },
+                            released: true,
+                        },
+                        RunOutcome::Signaled { signal } => WorkerEventKind::Exited {
+                            exit_code: None,
+                            signal: Some(signal),
+                            detail: format!("terminated by signal {signal}"),
+                        },
+                        RunOutcome::TimedOut { limit } => WorkerEventKind::Exited {
+                            exit_code: None,
+                            signal: None,
+                            detail: format!("timeout after {}ms", limit.as_millis()),
+                        },
+                        RunOutcome::MemoryLimitExceeded {
+                            limit_bytes,
+                            observed_bytes,
+                        } => WorkerEventKind::Exited {
+                            exit_code: None,
+                            signal: None,
+                            detail: format!(
+                                "memory limit exceeded: {observed_bytes}B > {limit_bytes}B"
+                            ),
+                        },
+                        RunOutcome::Unknown => WorkerEventKind::Exited {
+                            exit_code: None,
+                            signal: None,
+                            detail: "isolated command exited with unknown status".to_owned(),
+                        },
+                    };
+                    WorkerEvent {
+                        slot,
+                        worker_generation,
+                        kind,
+                    }
+                }
+                Err(error) => WorkerEvent {
+                    slot,
+                    worker_generation,
+                    kind: WorkerEventKind::Exited {
+                        exit_code: None,
+                        signal: None,
+                        detail: error.to_string(),
+                    },
+                },
+            };
+            let _sent = events.send(event);
+        });
+        self.threads.retain(|t| !t.is_finished());
+        self.threads.push(handle);
+        Ok(())
+    }
+
+    fn terminate(&mut self, _slot: usize, _worker_generation: u64) {}
+
+    fn shutdown(&mut self, _slot: usize, _worker_generation: u64) {
+        for handle in self.threads.drain(..) {
+            drop(handle.join());
+        }
+    }
+}
+
+/// Kill the worker's process group (and direct PID) via the shared corpus isolation helper.
 fn kill_process_group(leader: u32) {
-    drop(
-        Command::new("taskkill")
-            .args(["/F", "/T", "/PID"])
-            .arg(leader.to_string())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status(),
-    );
+    let _signaled = super::isolation::kill_process_group(leader);
 }

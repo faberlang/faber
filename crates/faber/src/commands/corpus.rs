@@ -55,6 +55,7 @@ mod fixture;
 #[cfg(test)]
 #[path = "corpus_go_target_diagnostics_test.rs"]
 mod go_target_diagnostics_test;
+mod isolation;
 mod manifest;
 #[cfg(test)]
 #[path = "corpus/reference_discovery_test.rs"]
