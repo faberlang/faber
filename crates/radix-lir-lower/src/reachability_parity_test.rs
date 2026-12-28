@@ -2,10 +2,11 @@ use super::*;
 use radix_lexer::{Interner, Span};
 use radix_mir::{
     ArtifactRoots, MirBlock, MirCallee, MirClosureValue, MirConstant, MirCursorStream,
-    MirEdgePolicy, MirFunction, MirFunctionId, MirHostLaneCaptureMode, MirHostLaneLaunch,
-    MirIntrinsic, MirLocalId, MirOperand, MirPlace, MirPlaceBase, MirProgram, MirRuntimeCall,
-    MirStatement, MirStatementKind, MirTerminator, MirTerminatorKind, MirType, MirValue,
-    MirValueId, MirValueKind, ReachabilityReason, program_reachability,
+    MirEdgePolicy, MirFilumForm, MirFilumReduceOp, MirFunction, MirFunctionId,
+    MirHostLaneCaptureMode, MirHostLaneLaunch, MirIntrinsic, MirLocalId, MirOperand, MirPlace,
+    MirPlaceBase, MirProgram, MirReduceOp, MirRuntimeCall, MirStatement, MirStatementKind,
+    MirTerminator, MirTerminatorKind, MirType, MirValue, MirValueId, MirValueKind,
+    ReachabilityReason, program_reachability,
 };
 use std::collections::{BTreeSet, HashMap};
 
@@ -235,7 +236,23 @@ fn shared_reachability_matches_lir_pruning_on_equivalent_inputs() {
             },
             span,
         });
+    assert!(
+        with_channel
+            .functions
+            .iter()
+            .any(|func| func.id == MirFunctionId(11))
+    );
     let handler_targets = HashMap::from([("demo.route".to_owned(), MirFunctionId(11))]);
+    let lir_channel_no_routes_set: BTreeSet<MirFunctionId> = compute_reachable_functions(
+        &with_channel,
+        MirFunctionId(0),
+        std::iter::empty(),
+        &def_index,
+        &HashMap::new(),
+        None,
+    )
+    .into_iter()
+    .collect();
     let lir_channel_set: BTreeSet<MirFunctionId> = compute_reachable_functions(
         &with_channel,
         MirFunctionId(0),
@@ -246,6 +263,78 @@ fn shared_reachability_matches_lir_pruning_on_equivalent_inputs() {
     )
     .into_iter()
     .collect();
+    let shared_channel = program_reachability(
+        &with_channel,
+        &ArtifactRoots::executable([MirFunctionId(0)]),
+    );
+    let shared_channel_set: BTreeSet<MirFunctionId> = shared_channel.reachable_ids().collect();
+    assert_eq!(shared_channel_set, lir_channel_no_routes_set);
+    assert!(!lir_channel_no_routes_set.contains(&MirFunctionId(11)));
+    assert!(!shared_channel.is_reachable(MirFunctionId(11)));
     assert!(lir_channel_set.contains(&MirFunctionId(11)));
-    assert!(!shared.is_reachable(MirFunctionId(11)));
+    assert!(shared_channel_set.is_subset(&lir_channel_set));
+}
+
+#[test]
+fn shared_reachability_retains_thread_reduce_term_body_edge_omitted_by_lir() {
+    let span = Span::default();
+    let program = MirProgram {
+        functions: vec![
+            make_fn(
+                0,
+                None,
+                vec![MirStatement {
+                    kind: MirStatementKind::RuntimeCall {
+                        destination: None,
+                        call: MirRuntimeCall {
+                            intrinsic: MirIntrinsic::ThreadReduce(MirFilumReduceOp {
+                                virtual_domain: None,
+                                ordered: false,
+                                op: MirReduceOp::Sum,
+                                form: MirFilumForm::Declared,
+                                filum_binder: None,
+                                term_binder: MirLocalId(0),
+                                term_binder_name: None,
+                                coordinates: Vec::new(),
+                                lane_width: 1,
+                                term_body: vec![call_stmt(MirCallee::Function(MirFunctionId(1)))],
+                                term_captures: None,
+                                term_result: MirLocalId(0),
+                                term_ty: MirType::semantic(TypeId(0)),
+                                group: None,
+                            }),
+                            args: Vec::new(),
+                            return_ty: MirType::semantic(TypeId(0)),
+                        },
+                    },
+                    span,
+                }],
+            ),
+            make_fn(1, Some(10), Vec::new()),
+        ],
+    };
+
+    let def_index = HashMap::from([(DefId(10), vec![MirFunctionId(1)])]);
+    let lir_set: BTreeSet<MirFunctionId> = compute_reachable_functions(
+        &program,
+        MirFunctionId(0),
+        std::iter::empty(),
+        &def_index,
+        &HashMap::new(),
+        None,
+    )
+    .into_iter()
+    .collect();
+    let shared = program_reachability(&program, &ArtifactRoots::executable([MirFunctionId(0)]));
+    let shared_set: BTreeSet<MirFunctionId> = shared.reachable_ids().collect();
+
+    assert!(lir_set.is_subset(&shared_set));
+    assert!(!lir_set.contains(&MirFunctionId(1)));
+    assert!(shared.is_reachable(MirFunctionId(1)));
+    assert_eq!(
+        shared.reason(MirFunctionId(1)),
+        Some(ReachabilityReason::DirectCall {
+            caller: MirFunctionId(0),
+        })
+    );
 }
