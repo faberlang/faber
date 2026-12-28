@@ -31,6 +31,9 @@ mod wire;
 #[path = "mesh_edge_test.rs"]
 mod edge_tests;
 #[cfg(test)]
+#[path = "mesh_fallback_test.rs"]
+mod fallback_tests;
+#[cfg(test)]
 #[path = "mesh_healing_test.rs"]
 mod healing_tests;
 #[cfg(test)]
@@ -44,6 +47,7 @@ use crate::value::{Arg, Reply};
 pub(crate) const ROUTES: &[&str] = &[
     "mesh:start_node",
     "mesh:stop_node",
+    "mesh:set_default_node",
     "mesh:add_link",
     "mesh:drop_link",
     "mesh:call_async",
@@ -81,6 +85,38 @@ pub fn serve(route: &str, _args: &[Arg]) -> Option<Result<Reply, LeafError>> {
     } else {
         None
     }
+}
+
+/// Whether an active local mesh node is registered to forward unmatched scoped `@owner/pkg:*` routes.
+#[cfg(unix)]
+#[must_use]
+pub(crate) fn has_fallback_node() -> bool {
+    dispatch::has_fallback_node()
+}
+
+/// Non-Unix fallback stub.
+#[cfg(not(unix))]
+#[must_use]
+pub(crate) fn has_fallback_node() -> bool {
+    false
+}
+
+/// Forward an unmatched scoped `@owner/pkg:*` route synchronously through the active mesh node.
+#[cfg(unix)]
+pub(crate) fn call_external_route(
+    target_route: &str,
+    opener: &[Arg],
+) -> Option<Result<Reply, LeafError>> {
+    dispatch::call_external_route(target_route, opener)
+}
+
+/// Non-Unix fallback stub.
+#[cfg(not(unix))]
+pub(crate) fn call_external_route(
+    _target_route: &str,
+    _opener: &[Arg],
+) -> Option<Result<Reply, LeafError>> {
+    None
 }
 
 /// Stop all active local mesh nodes and disconnect admin clients between execution runs.

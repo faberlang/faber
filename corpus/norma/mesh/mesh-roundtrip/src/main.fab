@@ -183,6 +183,8 @@ main {
     assert check_anycast_and_transit(n0, n1, n3)
     assert check_inflight_drop_and_healing(n0, n1, n2, n3)
     assert probe_admin_batch(s0, s3)
+    n0.set_default()
+    mesh.clear_default_node()
     assert n0.stop()
     assert n1.stop()
     assert n2.stop()

@@ -1,20 +1,35 @@
-//! Multi-node handle registry, argument validation, and command dispatch for `faber:mesh/*`.
+//! Multi-node handle registry, default-node fallback selection, argument validation,
+//! and command dispatch for `faber:mesh/*`.
 
-use super::admin::{AdminCmd, admin_client};
+use super::admin_ops::{
+    serve_admin_call, serve_admin_call_many, serve_admin_connect, serve_admin_disconnect,
+};
 use super::node::spawn_node_instance;
 use super::types::{NodeCmd, NodeHandle};
-use crate::channel::codec::{arg_to_value, unpack_args, value_to_reply};
-use crate::error::LeafError;
+use crate::channel::codec::{
+    arg_to_value, encode_fallback_payload, transport_call_error, unpack_args, value_to_reply,
+};
+use crate::error::{LeafError, LeafErrorKind};
 use crate::value::{Arg, Reply};
 use faber_channel_wire::Value;
 use std::collections::HashMap;
 use std::io;
 use std::sync::{Arc, Mutex, OnceLock, mpsc};
-use std::time::Duration;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DefaultNodePolicy {
+    /// Automatically forward external routes when exactly one local mesh node is running.
+    AutoSingle,
+    /// Explicitly pinned to one running mesh node handle id.
+    Pinned(i64),
+    /// Explicitly cleared (or pinned node stopped while other nodes remain active).
+    Cleared,
+}
 
 struct NodeRegistry {
     next_id: i64,
     nodes: HashMap<i64, Arc<NodeHandle>>,
+    default_policy: DefaultNodePolicy,
 }
 
 impl Default for NodeRegistry {
@@ -22,6 +37,7 @@ impl Default for NodeRegistry {
         Self {
             next_id: 1,
             nodes: HashMap::new(),
+            default_policy: DefaultNodePolicy::AutoSingle,
         }
     }
 }
@@ -42,6 +58,68 @@ fn lookup_node(route: &'static str, handle_id: i64) -> Result<Arc<NodeHandle>, L
     })
 }
 
+fn active_fallback_node() -> Option<Arc<NodeHandle>> {
+    let reg = NODES.get()?;
+    let guard = match reg.lock() {
+        Ok(g) => g,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    match guard.default_policy {
+        DefaultNodePolicy::Pinned(id) => guard.nodes.get(&id).cloned(),
+        DefaultNodePolicy::AutoSingle if guard.nodes.len() == 1 => {
+            guard.nodes.values().next().cloned()
+        }
+        DefaultNodePolicy::AutoSingle | DefaultNodePolicy::Cleared => None,
+    }
+}
+
+pub(super) fn has_fallback_node() -> bool {
+    active_fallback_node().is_some()
+}
+
+pub(super) fn call_external_route(
+    target_route: &str,
+    opener: &[Arg],
+) -> Option<Result<Reply, LeafError>> {
+    if !target_route.starts_with('@') {
+        return None;
+    }
+    let node = active_fallback_node()?;
+    let payload = encode_fallback_payload(opener);
+    Some(call_node_sync(&node, target_route, payload))
+}
+
+fn call_node_sync(
+    node: &NodeHandle,
+    target_route: &str,
+    payload: Value,
+) -> Result<Reply, LeafError> {
+    const R: &str = "mesh:call";
+    let (tx, rx) = mpsc::channel();
+    if !node.send_cmd(NodeCmd::CallSync {
+        route: target_route.to_owned(),
+        payload,
+        tx,
+    }) {
+        return Err(LeafError::with_kind_and_path(
+            LeafErrorKind::Unavailable,
+            R,
+            target_route,
+            "mesh node stopped",
+        ));
+    }
+    match rx.recv() {
+        Ok(Ok(val)) => Ok(value_to_reply(val)),
+        Ok(Err(msg)) => Err(transport_call_error(R, target_route, msg)),
+        Err(_) => Err(LeafError::with_kind_and_path(
+            LeafErrorKind::Unavailable,
+            R,
+            target_route,
+            "mesh node stopped",
+        )),
+    }
+}
+
 fn stop_one_node(handle_id: i64) -> bool {
     let Some(reg) = NODES.get() else {
         return false;
@@ -51,6 +129,13 @@ fn stop_one_node(handle_id: i64) -> bool {
         Err(poisoned) => poisoned.into_inner(),
     };
     if let Some(handle) = guard.nodes.remove(&handle_id) {
+        if guard.default_policy == DefaultNodePolicy::Pinned(handle_id) {
+            guard.default_policy = if guard.nodes.is_empty() {
+                DefaultNodePolicy::AutoSingle
+            } else {
+                DefaultNodePolicy::Cleared
+            };
+        }
         drop(guard);
         handle.stop();
         true
@@ -68,6 +153,7 @@ pub(super) fn stop_all_nodes() {
             Ok(g) => g,
             Err(poisoned) => poisoned.into_inner(),
         };
+        guard.default_policy = DefaultNodePolicy::AutoSingle;
         guard.nodes.drain().map(|(_, h)| h).collect()
     };
     for handle in handles {
@@ -130,6 +216,7 @@ pub(super) fn serve(route: &str, opener: &[Arg]) -> Option<Result<Reply, LeafErr
     let res = match route {
         "mesh:start_node" => serve_start_node(&args),
         "mesh:stop_node" => serve_stop_node(&args),
+        "mesh:set_default_node" => serve_set_default_node(&args),
         "mesh:add_link" => serve_add_link(&args),
         "mesh:drop_link" => serve_drop_link(&args),
         "mesh:call_async" => serve_call_async(&args),
@@ -179,6 +266,9 @@ fn serve_start_node(args: &[Arg]) -> Result<Reply, LeafError> {
         Ok(g) => g,
         Err(poisoned) => poisoned.into_inner(),
     };
+    if guard.nodes.is_empty() && guard.default_policy == DefaultNodePolicy::Cleared {
+        guard.default_policy = DefaultNodePolicy::AutoSingle;
+    }
     let handle_id = guard.next_id;
     guard.next_id = guard.next_id.saturating_add(1);
     guard.nodes.insert(handle_id, handle);
@@ -189,6 +279,34 @@ fn serve_stop_node(args: &[Arg]) -> Result<Reply, LeafError> {
     const R: &str = "mesh:stop_node";
     let handle_id = arg_int(R, args, 0, "handle")?;
     Ok(Reply::Bool(stop_one_node(handle_id)))
+}
+
+fn serve_set_default_node(args: &[Arg]) -> Result<Reply, LeafError> {
+    const R: &str = "mesh:set_default_node";
+    let mut guard = match registry().lock() {
+        Ok(g) => g,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    match args.first() {
+        None | Some(Arg::Nil | Arg::Int(0)) => {
+            guard.default_policy = DefaultNodePolicy::Cleared;
+            Ok(Reply::Unit)
+        }
+        Some(Arg::Int(id)) if *id > 0 => {
+            if !guard.nodes.contains_key(id) {
+                return Err(LeafError::unavailable(
+                    R,
+                    format!("unknown mesh node handle {id}"),
+                ));
+            }
+            guard.default_policy = DefaultNodePolicy::Pinned(*id);
+            Ok(Reply::Unit)
+        }
+        Some(_) => Err(LeafError::invalid_argument(
+            R,
+            "handle must be positive node id, 0, or nil",
+        )),
+    }
 }
 
 fn serve_add_link(args: &[Arg]) -> Result<Reply, LeafError> {
@@ -307,131 +425,4 @@ fn serve_stats(args: &[Arg]) -> Result<Reply, LeafError> {
     rx.recv()
         .map(value_to_reply)
         .map_err(|_| LeafError::unavailable(R, "mesh node stopped"))
-}
-
-fn serve_admin_connect(args: &[Arg]) -> Result<Reply, LeafError> {
-    const R: &str = "mesh:admin_connect";
-    let name = arg_str(R, args, 0, "name")?.to_owned();
-    let sock_path = arg_str(R, args, 1, "sock_path")?.to_owned();
-    let admin = admin_client().map_err(|m| LeafError::unavailable(R, m))?;
-    let (tx, rx) = mpsc::channel();
-    admin
-        .send_cmd(AdminCmd::Connect {
-            name,
-            sock_path: sock_path.clone(),
-            tx,
-        })
-        .map_err(|m| LeafError::unavailable(R, m))?;
-    match rx.recv() {
-        Ok(Ok(ok)) => Ok(Reply::Bool(ok)),
-        Ok(Err(err)) => Err(LeafError::from_io(R, &sock_path, &err)),
-        Err(_) => Err(LeafError::unavailable(R, "mesh admin reactor stopped")),
-    }
-}
-
-fn serve_admin_disconnect(args: &[Arg]) -> Result<Reply, LeafError> {
-    const R: &str = "mesh:admin_disconnect";
-    let name = arg_str(R, args, 0, "name")?.to_owned();
-    let admin = admin_client().map_err(|m| LeafError::unavailable(R, m))?;
-    let (tx, rx) = mpsc::channel();
-    admin
-        .send_cmd(AdminCmd::Disconnect { name, tx })
-        .map_err(|m| LeafError::unavailable(R, m))?;
-    Ok(Reply::Bool(rx.recv().unwrap_or(false)))
-}
-
-fn serve_admin_call(args: &[Arg]) -> Result<Reply, LeafError> {
-    const R: &str = "mesh:admin_call";
-    let peer_name = arg_str(R, args, 0, "peer")?.to_owned();
-    let target_route = arg_str(R, args, 1, "route")?.to_owned();
-    let payload = args.get(2).map_or(Value::Nil, arg_to_value);
-    let admin = admin_client().map_err(|m| LeafError::unavailable(R, m))?;
-    let (tx, rx) = mpsc::channel();
-    admin
-        .send_cmd(AdminCmd::Call {
-            peer_name,
-            route: target_route,
-            payload,
-            tx,
-        })
-        .map_err(|m| LeafError::unavailable(R, m))?;
-    match rx.recv() {
-        Ok(Ok(val)) => Ok(value_to_reply(val)),
-        Ok(Err(msg)) => Err(io_err(R, msg)),
-        Err(_) => Err(LeafError::unavailable(R, "mesh admin reactor stopped")),
-    }
-}
-
-fn serve_admin_call_many(opener: &[Arg]) -> Result<Reply, LeafError> {
-    const R: &str = "mesh:admin_call_many";
-    let admin = admin_client().map_err(|m| LeafError::unavailable(R, m))?;
-    let items: &[Arg] = match opener {
-        [Arg::List(inner)]
-            if inner
-                .first()
-                .is_some_and(|first| matches!(first, Arg::List(_) | Arg::Map(_))) =>
-        {
-            inner.as_slice()
-        }
-        other => other,
-    };
-    let mut receivers = Vec::with_capacity(items.len());
-    for raw_item in items {
-        let item = arg_to_value(raw_item);
-        let (peer_name, target_route, payload) = if let Some(tuple) = item.as_list() {
-            (
-                tuple
-                    .first()
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_owned(),
-                tuple
-                    .get(1)
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_owned(),
-                tuple.get(2).cloned().unwrap_or(Value::Nil),
-            )
-        } else if item.as_map().is_some() {
-            (
-                item.get_str("peer").unwrap_or("").to_owned(),
-                item.get_str("route").unwrap_or("").to_owned(),
-                item.get("payload").cloned().unwrap_or(Value::Nil),
-            )
-        } else {
-            continue;
-        };
-        let (tx, rx) = mpsc::channel();
-        admin
-            .send_cmd(AdminCmd::Call {
-                peer_name: peer_name.clone(),
-                route: target_route,
-                payload,
-                tx,
-            })
-            .map_err(|m| LeafError::unavailable(R, m))?;
-        receivers.push((peer_name, rx));
-    }
-    let mut results = Vec::with_capacity(receivers.len());
-    for (peer_name, rx) in receivers {
-        let row = match rx.recv_timeout(Duration::from_secs(30)) {
-            Ok(Ok(val)) => Reply::Map(vec![
-                ("peer".to_owned(), Reply::Str(peer_name)),
-                ("ok".to_owned(), Reply::Bool(true)),
-                ("data".to_owned(), value_to_reply(val)),
-            ]),
-            Ok(Err(err)) => Reply::Map(vec![
-                ("peer".to_owned(), Reply::Str(peer_name)),
-                ("ok".to_owned(), Reply::Bool(false)),
-                ("error".to_owned(), Reply::Str(err)),
-            ]),
-            Err(_) => Reply::Map(vec![
-                ("peer".to_owned(), Reply::Str(peer_name)),
-                ("ok".to_owned(), Reply::Bool(false)),
-                ("error".to_owned(), Reply::Str("timeout".to_owned())),
-            ]),
-        };
-        results.push(row);
-    }
-    Ok(Reply::List(results))
 }

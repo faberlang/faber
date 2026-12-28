@@ -1,0 +1,444 @@
+#![cfg(unix)]
+
+use crate::{
+    Arg, LeafErrorKind, Reply, TEST_LOCK, has_external_fallback, reset_execution_state, serve,
+    serve_external_fallback,
+};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
+
+static TEST_SEQ: AtomicU64 = AtomicU64::new(1);
+
+struct TempDir {
+    path: PathBuf,
+}
+
+impl TempDir {
+    fn new(tag: &str) -> Self {
+        let id = TEST_SEQ.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!(
+            "faber-mesh-fallback-{tag}-{}-{id}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&path).unwrap();
+        Self { path }
+    }
+
+    fn sock(&self, name: &str) -> String {
+        self.path.join(name).to_string_lossy().into_owned()
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        drop(std::fs::remove_dir_all(&self.path));
+    }
+}
+
+struct ResetGuard;
+impl Drop for ResetGuard {
+    fn drop(&mut self) {
+        reset_execution_state();
+    }
+}
+
+fn field<'a>(reply: &'a Reply, key: &str) -> Option<&'a Reply> {
+    let Reply::Map(rows) = reply else {
+        return None;
+    };
+    rows.iter().find(|(k, _)| k == key).map(|(_, v)| v)
+}
+
+fn field_str<'a>(reply: &'a Reply, key: &str) -> Option<&'a str> {
+    match field(reply, key) {
+        Some(Reply::Str(s)) => Some(s.as_str()),
+        _ => None,
+    }
+}
+
+fn field_i64(reply: &Reply, key: &str) -> Option<i64> {
+    match field(reply, key) {
+        Some(Reply::Int(v)) => Some(*v),
+        _ => None,
+    }
+}
+
+fn start_node(id: i64, sock: &str, routes: &[&str]) -> i64 {
+    let list = routes.iter().map(|s| Arg::Str((*s).to_owned())).collect();
+    let Reply::Int(h) = serve(
+        "faber:mesh/start_node",
+        &[Arg::Int(id), Arg::Str(sock.to_owned()), Arg::List(list)],
+    )
+    .unwrap()
+    .unwrap() else {
+        panic!("expected node handle");
+    };
+    h
+}
+
+fn link_pair(h_a: i64, id_a: i64, sock_a: &str, h_b: i64, id_b: i64, sock_b: &str) {
+    serve(
+        "faber:mesh/add_link",
+        &[Arg::Int(h_a), Arg::Int(id_b), Arg::Str(sock_b.to_owned())],
+    )
+    .unwrap()
+    .unwrap();
+    serve(
+        "faber:mesh/add_link",
+        &[Arg::Int(h_b), Arg::Int(id_a), Arg::Str(sock_a.to_owned())],
+    )
+    .unwrap()
+    .unwrap();
+}
+
+fn wait_for_route(handle: i64, target: &str) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        let reply = serve("faber:mesh/routes", &[Arg::Int(handle)])
+            .unwrap()
+            .unwrap();
+        if let Some(Reply::List(rows)) = field(&reply, "routes")
+            && rows.iter().any(|r| field_str(r, "route") == Some(target))
+        {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    panic!("route {target} did not converge on handle {handle}");
+}
+
+#[test]
+fn single_node_auto_fallback_and_clear_policy() {
+    let _lock = TEST_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    reset_execution_state();
+    let _reset = ResetGuard;
+    let dir = TempDir::new("single");
+
+    assert!(!has_external_fallback("@acme/math:echo"));
+    let n0 = start_node(0, &dir.sock("n0.sock"), &["@acme/math:echo"]);
+    assert!(has_external_fallback("@acme/math:echo"));
+    assert!(!has_external_fallback("unknown:op"));
+
+    // Local loopback call via transparent fallback.
+    let rpc = std::thread::spawn(|| {
+        serve_external_fallback("@acme/math:echo", &[Arg::Str("hello".into())])
+            .unwrap()
+            .unwrap()
+    });
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut answered = false;
+    while !answered && Instant::now() < deadline {
+        let Reply::List(evs) = serve(
+            "faber:mesh/next_events",
+            &[Arg::Int(n0), Arg::Int(25), Arg::Int(16)],
+        )
+        .unwrap()
+        .unwrap() else {
+            panic!("expected events");
+        };
+        for ev in evs {
+            if field_str(&ev, "kind") == Some("request") {
+                let in_id = field_i64(&ev, "in_id").unwrap();
+                let payload = field(&ev, "payload").unwrap();
+                assert_eq!(payload, &Reply::Str("hello".into()));
+                serve(
+                    "faber:mesh/reply",
+                    &[Arg::Int(n0), Arg::Int(in_id), Arg::Str("world".into())],
+                )
+                .unwrap()
+                .unwrap();
+                answered = true;
+            }
+        }
+    }
+    assert!(answered);
+    assert_eq!(rpc.join().unwrap(), Reply::Str("world".into()));
+
+    // Explicit clear disables auto-single fallback even while node 0 runs.
+    serve("faber:mesh/set_default_node", &[Arg::Int(0)])
+        .unwrap()
+        .unwrap();
+    assert!(!has_external_fallback("@acme/math:echo"));
+    assert!(serve_external_fallback("@acme/math:echo", &[]).is_none());
+
+    // Re-pinning invalid handle fails with Unavailable; valid handle re-enables.
+    let bad = serve("faber:mesh/set_default_node", &[Arg::Int(999_999)])
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(bad.kind(), LeafErrorKind::Unavailable);
+    serve("faber:mesh/set_default_node", &[Arg::Int(n0)])
+        .unwrap()
+        .unwrap();
+    assert!(has_external_fallback("@acme/math:echo"));
+
+    serve("faber:mesh/stop_node", &[Arg::Int(n0)])
+        .unwrap()
+        .unwrap();
+    assert!(!has_external_fallback("@acme/math:echo"));
+}
+
+#[test]
+fn multihop_mesh_fallback_roundtrip_and_structured_errors() {
+    let _lock = TEST_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    reset_execution_state();
+    let _reset = ResetGuard;
+    let dir = TempDir::new("multihop");
+
+    let s0 = dir.sock("n0.sock");
+    let s1 = dir.sock("n1.sock");
+    let s2 = dir.sock("n2.sock");
+    let n0 = start_node(0, &s0, &["@acme/edge:local"]);
+    let n1 = start_node(1, &s1, &[]);
+    let n2 = start_node(
+        2,
+        &s2,
+        &["@acme/math:scale", "@acme/math:hold", "@acme/math:fail"],
+    );
+    link_pair(n0, 0, &s0, n1, 1, &s1);
+    link_pair(n1, 1, &s1, n2, 2, &s2);
+    wait_for_route(n0, "@acme/math:scale");
+
+    // Multiple nodes without explicit pin stay ambiguous (fail closed).
+    assert!(!has_external_fallback("@acme/math:scale"));
+    serve("faber:mesh/set_default_node", &[Arg::Int(n0)])
+        .unwrap()
+        .unwrap();
+    assert!(has_external_fallback("@acme/math:scale"));
+
+    // 1. Lossless nested Arg::Map / Bytes / Float / List roundtrip over 2 hops.
+    let rpc = std::thread::spawn(|| {
+        serve_external_fallback(
+            "@acme/math:scale",
+            &[Arg::Map(vec![
+                ("factor".into(), Arg::Float(2.5)),
+                ("raw".into(), Arg::Bytes(vec![1, 2, 3, 4])),
+                ("items".into(), Arg::List(vec![Arg::Int(4), Arg::Int(8)])),
+            ])],
+        )
+        .unwrap()
+        .unwrap()
+    });
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut served = false;
+    while !served && Instant::now() < deadline {
+        let Reply::List(evs) = serve(
+            "faber:mesh/next_events",
+            &[Arg::Int(n2), Arg::Int(25), Arg::Int(16)],
+        )
+        .unwrap()
+        .unwrap() else {
+            panic!("expected events");
+        };
+        for ev in evs {
+            if field_str(&ev, "kind") == Some("request")
+                && field_str(&ev, "route") == Some("@acme/math:scale")
+            {
+                let in_id = field_i64(&ev, "in_id").unwrap();
+                let payload = field(&ev, "payload").unwrap();
+                assert_eq!(field(payload, "factor"), Some(&Reply::Float(2.5)));
+                assert_eq!(field(payload, "raw"), Some(&Reply::Bytes(vec![1, 2, 3, 4])));
+                serve(
+                    "faber:mesh/reply",
+                    &[
+                        Arg::Int(n2),
+                        Arg::Int(in_id),
+                        Arg::Map(vec![
+                            ("sum".into(), Arg::Int(30)),
+                            ("raw".into(), Arg::Bytes(vec![9, 8])),
+                        ]),
+                    ],
+                )
+                .unwrap()
+                .unwrap();
+                served = true;
+            }
+        }
+    }
+    assert!(served);
+    assert_eq!(
+        rpc.join().unwrap(),
+        Reply::Map(vec![
+            ("sum".into(), Reply::Int(30)),
+            ("raw".into(), Reply::Bytes(vec![9, 8])),
+        ])
+    );
+
+    // 2. Unroutable target produces NotFound with the target route as path.
+    let missing = serve_external_fallback("@acme/missing:op", &[])
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(missing.kind(), LeafErrorKind::NotFound);
+    assert_eq!(missing.path(), "@acme/missing:op");
+
+    // 3. Remote handler error produces Io with the target route as path.
+    let fail_rpc = std::thread::spawn(|| serve_external_fallback("@acme/math:fail", &[]).unwrap());
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        let Reply::List(evs) = serve(
+            "faber:mesh/next_events",
+            &[Arg::Int(n2), Arg::Int(25), Arg::Int(16)],
+        )
+        .unwrap()
+        .unwrap() else {
+            panic!("expected events");
+        };
+        if let Some(ev) = evs
+            .iter()
+            .find(|e| field_str(e, "route") == Some("@acme/math:fail"))
+        {
+            let in_id = field_i64(ev, "in_id").unwrap();
+            serve(
+                "faber:mesh/reply_error",
+                &[Arg::Int(n2), Arg::Int(in_id), Arg::Str("boom".into())],
+            )
+            .unwrap()
+            .unwrap();
+            break;
+        }
+    }
+    let fail_err = fail_rpc.join().unwrap().unwrap_err();
+    assert_eq!(fail_err.kind(), LeafErrorKind::Io);
+    assert_eq!(fail_err.path(), "@acme/math:fail");
+
+    // 4. Mid-flight link teardown fails caller with ConnectionReset + target path.
+    let hold_rpc = std::thread::spawn(|| serve_external_fallback("@acme/math:hold", &[]).unwrap());
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut held = false;
+    while !held && Instant::now() < deadline {
+        let Reply::List(evs) = serve(
+            "faber:mesh/next_events",
+            &[Arg::Int(n2), Arg::Int(25), Arg::Int(16)],
+        )
+        .unwrap()
+        .unwrap() else {
+            panic!("expected events");
+        };
+        if evs
+            .iter()
+            .any(|e| field_str(e, "route") == Some("@acme/math:hold"))
+        {
+            held = true;
+        }
+    }
+    assert!(held);
+    serve("faber:mesh/drop_link", &[Arg::Int(n1), Arg::Int(2)])
+        .unwrap()
+        .unwrap();
+    let drop_err = hold_rpc.join().unwrap().unwrap_err();
+    assert_eq!(drop_err.kind(), LeafErrorKind::ConnectionReset);
+    assert_eq!(drop_err.path(), "@acme/math:hold");
+
+    // 5. Stopping pinned node n0 does NOT silently hijack traffic to surviving nodes.
+    serve("faber:mesh/stop_node", &[Arg::Int(n0)])
+        .unwrap()
+        .unwrap();
+    assert!(!has_external_fallback("@acme/math:scale"));
+}
+
+#[test]
+fn channel_default_peer_takes_precedence_over_active_mesh_node() {
+    let _lock = TEST_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    reset_execution_state();
+    let _reset = ResetGuard;
+    let dir = TempDir::new("precedence");
+
+    let ch_sock = dir.sock("ch.sock");
+    serve(
+        "faber:channel/listen",
+        &[
+            Arg::Str("svc".into()),
+            Arg::Str(ch_sock.clone()),
+            Arg::Bool(true),
+        ],
+    )
+    .unwrap()
+    .unwrap();
+    serve(
+        "faber:channel/connect",
+        &[Arg::Str("gw".into()), Arg::Str(ch_sock)],
+    )
+    .unwrap()
+    .unwrap();
+    serve("faber:channel/set_default_peer", &[Arg::Str("gw".into())])
+        .unwrap()
+        .unwrap();
+
+    let n0 = start_node(0, &dir.sock("n0.sock"), &["@acme/both:ping"]);
+
+    // With both active, channel default peer answers first.
+    let via_channel = std::thread::spawn(|| {
+        serve_external_fallback("@acme/both:ping", &[])
+            .unwrap()
+            .unwrap()
+    });
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut answered = false;
+    while !answered && Instant::now() < deadline {
+        let Reply::List(evs) = serve("faber:channel/next_events", &[Arg::Int(25), Arg::Int(16)])
+            .unwrap()
+            .unwrap()
+        else {
+            panic!("expected events");
+        };
+        if let Some(ev) = evs
+            .iter()
+            .find(|e| field_str(e, "kind") == Some("inbound_open"))
+        {
+            let in_id = field_i64(ev, "in_id").unwrap();
+            serve(
+                "faber:channel/reply",
+                &[Arg::Int(in_id), Arg::Str("from-channel".into())],
+            )
+            .unwrap()
+            .unwrap();
+            answered = true;
+        }
+    }
+    assert!(answered);
+    assert_eq!(
+        via_channel.join().unwrap(),
+        Reply::Str("from-channel".into())
+    );
+
+    // Clearing channel default peer falls through cleanly to active mesh node.
+    serve("faber:channel/set_default_peer", &[Arg::Str(String::new())])
+        .unwrap()
+        .unwrap();
+    assert!(has_external_fallback("@acme/both:ping"));
+    let via_mesh = std::thread::spawn(|| {
+        serve_external_fallback("@acme/both:ping", &[])
+            .unwrap()
+            .unwrap()
+    });
+    let deadline = Instant::now() + Duration::from_secs(5);
+    answered = false;
+    while !answered && Instant::now() < deadline {
+        let Reply::List(evs) = serve(
+            "faber:mesh/next_events",
+            &[Arg::Int(n0), Arg::Int(25), Arg::Int(16)],
+        )
+        .unwrap()
+        .unwrap() else {
+            panic!("expected events");
+        };
+        if let Some(ev) = evs.iter().find(|e| field_str(e, "kind") == Some("request")) {
+            let in_id = field_i64(ev, "in_id").unwrap();
+            serve(
+                "faber:mesh/reply",
+                &[Arg::Int(n0), Arg::Int(in_id), Arg::Str("from-mesh".into())],
+            )
+            .unwrap()
+            .unwrap();
+            answered = true;
+        }
+    }
+    assert!(answered);
+    assert_eq!(via_mesh.join().unwrap(), Reply::Str("from-mesh".into()));
+}

@@ -94,6 +94,14 @@ pub fn serve_route<H: Host + ?Sized>(
             None => return None,
         });
     }
+    if leaf::has_external_fallback(route) {
+        let args = opener_leaf_args(opener);
+        return Some(match leaf::serve_external_fallback(route, &args) {
+            Some(Ok(reply)) => Ok(reply_to_values(reply)),
+            Some(Err(error)) => Err(leaf_error_value(&error)),
+            None => return None,
+        });
+    }
     None
 }
 

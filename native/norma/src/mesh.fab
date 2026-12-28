@@ -114,6 +114,10 @@ class Node {
         return NodeStats { node_id ← map_int(f, "node_id", 0), link_count ← map_int(f, "link_count", 0), routes_count ← map_int(f, "routes_count", 0), gossip_tx ← map_int(f, "gossip_tx", 0), gossip_rx ← map_int(f, "gossip_rx", 0), transit_forwarded ← map_int(f, "transit_forwarded", 0), ttl_exceeded ← map_int(f, "ttl_exceeded", 0), local_served ← map_int(f, "local_served", 0), active_splices ← map_int(f, "active_splices", 0) }
     }
 
+    fn set_default() → void ⇥ fault.IoFault {
+        return call 'faber:mesh/set_default_node' (self.handle) ↦ void
+    }
+
     fn stop() → bool {
         return call 'faber:mesh/stop_node' (self.handle) ↦ bool ⊥ false
     }
@@ -174,6 +178,12 @@ fn parse_admin_reply(value raw) → AdminReply {
 fn start_node(signed node_id, string sock_path, list<string> local_routes coalesce empty) → Node ⇥ fault.IoFault {
     let signed h ↤ call 'faber:mesh/start_node' ([node_id ↦ value, sock_path ↦ value, local_routes ↦ value])
     return Node { handle ← h }
+}
+
+# Clear any pinned default mesh node for external `@owner/pkg:*` route fallback.
+@ public
+fn clear_default_node() → void ⇥ fault.IoFault {
+    return call 'faber:mesh/set_default_node' (0) ↦ void
 }
 
 # Connect the persistent admin client to mesh node `name` at `sock_path`.

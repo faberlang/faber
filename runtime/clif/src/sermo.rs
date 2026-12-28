@@ -2896,3 +2896,7 @@ mod handler_test;
 #[cfg(test)]
 #[path = "sermo_child_test.rs"]
 mod sermo_child_test;
+
+#[cfg(test)]
+#[path = "sermo_fallback_test.rs"]
+mod sermo_fallback_test;

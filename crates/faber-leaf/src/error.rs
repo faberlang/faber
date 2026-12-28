@@ -210,6 +210,23 @@ impl LeafError {
         }
     }
 
+    /// Construct a failure with an explicit category, static route, path, and local message.
+    #[must_use]
+    pub(crate) fn with_kind_and_path(
+        kind: LeafErrorKind,
+        route: &'static str,
+        path: impl Into<String>,
+        message: impl Into<String>,
+    ) -> Self {
+        Self {
+            database: None,
+            kind,
+            route,
+            path: path.into(),
+            text: message.into(),
+        }
+    }
+
     /// Construct a cancellation failure with no path and the fixed local text `cancelled`.
     #[must_use]
     pub fn cancelled(route: &'static str) -> Self {

@@ -1754,7 +1754,7 @@ fn route_conversation(inner: &mut SermoInner, request: &SermoRequest) -> Runtime
         return RuntimeDispatch::Host(dispatch);
     }
     #[cfg(feature = "leaf")]
-    if faber_leaf::is_route(&request.route) {
+    if faber_leaf::is_route(&request.route) || faber_leaf::has_external_fallback(&request.route) {
         inner.answering_tier = Some(AnsweringTier::Host);
         return RuntimeDispatch::Leaf;
     }

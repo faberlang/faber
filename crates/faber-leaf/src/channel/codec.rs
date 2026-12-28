@@ -1,6 +1,7 @@
-//! Lossless value conversion between `faber_leaf::{Arg, Reply}` and
-//! `faber_channel_wire::Value`.
+//! Lossless value conversion and transport error mapping between
+//! `faber_leaf::{Arg, Reply, LeafError}` and `faber_channel_wire::Value`.
 
+use crate::error::{LeafError, LeafErrorKind};
 use crate::value::{Arg, Reply};
 use faber_channel_wire::Value;
 
@@ -47,4 +48,34 @@ pub(crate) fn unpack_args(opener: &[Arg]) -> Vec<Arg> {
         return items.iter().cloned().map(Arg::Str).collect();
     }
     opener.to_vec()
+}
+
+/// Pack positional leaf opener arguments into one wire payload value for external-route fallback.
+pub(crate) fn encode_fallback_payload(opener: &[Arg]) -> Value {
+    match opener {
+        [] => Value::Nil,
+        [single] => arg_to_value(single),
+        many => Value::List(many.iter().map(arg_to_value).collect()),
+    }
+}
+
+/// Classify a channel or mesh RPC error string into a structured [`LeafError`] whose fault
+/// path names `target_route`.
+pub(crate) fn transport_call_error(
+    route: &'static str,
+    target_route: &str,
+    msg: String,
+) -> LeafError {
+    let kind = if msg == "peer_disconnected" {
+        LeafErrorKind::ConnectionReset
+    } else if msg.starts_with("unknown_peer") {
+        LeafErrorKind::Unavailable
+    } else if msg == "no_route" {
+        LeafErrorKind::NotFound
+    } else if msg == "ttl_exceeded" || msg == "timeout" {
+        LeafErrorKind::TimedOut
+    } else {
+        LeafErrorKind::Io
+    };
+    LeafError::with_kind_and_path(kind, route, target_route, msg)
 }

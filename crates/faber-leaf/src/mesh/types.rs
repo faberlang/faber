@@ -90,8 +90,17 @@ pub(super) struct SplicePeer {
     pub peer_conv: u32,
 }
 
+pub(super) enum OutboundReplySink {
+    Event {
+        req_id: i64,
+    },
+    Sync {
+        tx: mpsc::Sender<Result<Value, String>>,
+    },
+}
+
 pub(super) struct OutboundCall {
-    pub req_id: i64,
+    pub sink: OutboundReplySink,
     pub item: Option<Value>,
     pub hops: u8,
 }
@@ -125,6 +134,11 @@ pub(super) enum NodeCmd {
         req_id: i64,
         route: String,
         payload: Value,
+    },
+    CallSync {
+        route: String,
+        payload: Value,
+        tx: mpsc::Sender<Result<Value, String>>,
     },
     Reply {
         in_id: i64,

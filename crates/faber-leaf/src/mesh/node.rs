@@ -2,7 +2,7 @@
 
 use super::types::{
     BestRoute, CALL_TTL, FIRST_CONN_TOKEN, InboundReq, LsaEntry, NodeCmd, NodeConn, NodeConnRole,
-    NodeHandle, NodeStats, OutboundCall, SplicePeer, TOKEN_LISTENER, TOKEN_WAKE, push_node_event,
+    NodeHandle, NodeStats, OutboundCall, OutboundReplySink, SplicePeer, TOKEN_LISTENER, TOKEN_WAKE,
 };
 use crate::channel::conn::prepare_bind_path;
 use faber_channel_wire::protocol::{FLAG_END_STREAM, FrameKind, RawFrame, Value, encode_value_vec};
@@ -53,7 +53,7 @@ pub(super) struct NodeState {
     pub(super) splices: HashMap<(u64, u32), SplicePeer>,
     pub(super) outbound_calls: HashMap<(u64, u32), OutboundCall>,
     pub(super) inbound_reqs: HashMap<i64, InboundReq>,
-    pub(super) local_loopback: HashMap<i64, i64>,
+    pub(super) local_loopback: HashMap<i64, OutboundReplySink>,
     pub(super) next_in_id: i64,
 
     pub(super) stats: NodeStats,
@@ -287,19 +287,7 @@ impl NodeState {
         // O(affected): fail all in-flight outbound calls traversing this connection.
         for conv_id in conn.active_outbound {
             if let Some(call) = self.outbound_calls.remove(&(cid, conv_id)) {
-                push_node_event(
-                    &self.events,
-                    Value::Map(vec![
-                        ("kind".to_owned(), Value::Str("reply".to_owned())),
-                        ("req_id".to_owned(), Value::Int(call.req_id)),
-                        ("ok".to_owned(), Value::Bool(false)),
-                        ("hops".to_owned(), Value::Int(0)),
-                        (
-                            "error".to_owned(),
-                            Value::Str("peer_disconnected".to_owned()),
-                        ),
-                    ]),
-                );
+                self.deliver_outbound_err(call.sink, 0, "peer_disconnected");
             }
         }
 

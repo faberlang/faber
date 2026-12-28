@@ -50,8 +50,12 @@ impl HostDispatch for LeafDispatch {
                 {
                     Some(result) => result,
                     None => {
-                        let _ =
-                            responses.error(format!("unsupported leaf route `{}`", request.route));
+                        if request.route.starts_with('@') {
+                            let _ = responses.error_with_facts("Unavailable", &request.route);
+                        } else {
+                            let _ = responses
+                                .error(format!("unsupported leaf route `{}`", request.route));
+                        }
                         return;
                     }
                 }
@@ -574,6 +578,10 @@ fn valor_to_arg(value: &Valor) -> Option<Arg> {
 #[cfg(test)]
 #[path = "leaf_test.rs"]
 mod leaf_test;
+
+#[cfg(test)]
+#[path = "leaf_fallback_test.rs"]
+mod leaf_fallback_test;
 
 #[cfg(test)]
 #[path = "db_leaf_test.rs"]

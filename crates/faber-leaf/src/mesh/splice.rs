@@ -279,16 +279,7 @@ impl NodeState {
                         if let Some(c) = self.conns.get_mut(&cid) {
                             c.active_outbound.remove(&conv_id);
                         }
-                        push_node_event(
-                            &self.events,
-                            Value::Map(vec![
-                                ("kind".to_owned(), Value::Str("reply".to_owned())),
-                                ("req_id".to_owned(), Value::Int(call.req_id)),
-                                ("ok".to_owned(), Value::Bool(true)),
-                                ("hops".to_owned(), Value::Int(i64::from(packet.hops()))),
-                                ("data".to_owned(), val),
-                            ]),
-                        );
+                        self.deliver_outbound_ok(call.sink, packet.hops(), val);
                     }
                 } else if let Some(call) = self.outbound_calls.get_mut(&(cid, conv_id)) {
                     call.item = Some(val);
@@ -305,16 +296,7 @@ impl NodeState {
                     } else {
                         packet.hops()
                     };
-                    push_node_event(
-                        &self.events,
-                        Value::Map(vec![
-                            ("kind".to_owned(), Value::Str("reply".to_owned())),
-                            ("req_id".to_owned(), Value::Int(call.req_id)),
-                            ("ok".to_owned(), Value::Bool(true)),
-                            ("hops".to_owned(), Value::Int(i64::from(hops))),
-                            ("data".to_owned(), call.item.unwrap_or(Value::Nil)),
-                        ]),
-                    );
+                    self.deliver_outbound_ok(call.sink, hops, call.item.unwrap_or(Value::Nil));
                 }
             }
             FrameKind::Error => {
@@ -326,16 +308,7 @@ impl NodeState {
                         .ok()
                         .and_then(|v| v.as_str().map(str::to_owned))
                         .unwrap_or_else(|| "remote_error".to_owned());
-                    push_node_event(
-                        &self.events,
-                        Value::Map(vec![
-                            ("kind".to_owned(), Value::Str("reply".to_owned())),
-                            ("req_id".to_owned(), Value::Int(call.req_id)),
-                            ("ok".to_owned(), Value::Bool(false)),
-                            ("hops".to_owned(), Value::Int(i64::from(packet.hops()))),
-                            ("error".to_owned(), Value::Str(msg)),
-                        ]),
-                    );
+                    self.deliver_outbound_err(call.sink, packet.hops(), &msg);
                 }
             }
             _ => {}
