@@ -4727,3 +4727,7 @@ mod arena_test;
 #[cfg(test)]
 #[path = "lower/targeted_control_test.rs"]
 mod targeted_control_test;
+
+#[cfg(test)]
+#[path = "lower/kernel_literal_conversion_test.rs"]
+mod kernel_literal_conversion_test;

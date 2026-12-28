@@ -1202,6 +1202,13 @@ impl FunctionBuilder<'_> {
         ) {
             return MirType::semantic(target);
         }
+        // Sized integer literals still lower as plain integer constants, unlike
+        // typed bindings whose operands retain their storage type.
+        if matches!(self.normalized_type(source_type_id), Type::SizedNumeric(Primitive::Int, _))
+            && matches!(source_operand, MirOperand::Constant(MirConstant::Int(_)))
+        {
+            return MirType::semantic(self.types.primitive(Primitive::Int));
+        }
         // Integer literals typed as a numeric-family parameter (`signed I`, `unsigned U`) lower
         // to untyped `MirConstant::Int` (or `MirConstant::UInt` above `i64::MAX` for `unsigned U`)
         // operands whose MIR types are `Primitive::Numerus` / `u64`.
