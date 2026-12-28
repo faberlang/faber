@@ -60,6 +60,7 @@ const LN2_64_HI: f32 = LN2_64 as f32;
 const LN2_64_LO: f32 = (LN2_64 - LN2_64_HI as f64) as f32;
 const EXP_SCALE_BITS: u32 = 64u32 << 23;
 const F32_MIN_NORMAL_BITS: u32 = 0x0080_0000;
+const F32_ONE_BITS: u32 = 0x3f80_0000;
 const TWO_POW_NEG_64_BITS: u32 = 0x1f80_0000;
 const TWO_POW_NEG_64: f32 = f32::from_bits(TWO_POW_NEG_64_BITS);
 const TWO_POW_NEG_85: f32 = f32::from_bits((127u32 - 85) << 23);
@@ -102,7 +103,7 @@ fn u32_shl(a: Expr, b: Expr) -> Expr {
     convert(Expr::arith(ArithOp::WrapShl, a, b), ScalarType::U32)
 }
 
-/// Exact `x * 2^64` for `|x| < 2^-64` without emitting subnormal f32 arithmetic.
+/// Exact `x * 2^64` for `|x| < 1.0` without emitting subnormal f32 arithmetic.
 fn scale_up_64(x: Expr) -> Expr {
     let bits = bitcast(x, ScalarType::U32);
     let sign = bitand(bits.clone(), lit_u32(0x8000_0000));
@@ -116,11 +117,7 @@ fn scale_up_64(x: Expr) -> Expr {
         neg(subnormal_mag.clone()),
         subnormal_mag,
     );
-    let safe_bits = select(
-        lt(mag.clone(), lit_u32(TWO_POW_NEG_64_BITS)),
-        bits,
-        lit_u32(0),
-    );
+    let safe_bits = select(lt(mag.clone(), lit_u32(F32_ONE_BITS)), bits, lit_u32(0));
     let normal = bitcast(u32_add(safe_bits, lit_u32(EXP_SCALE_BITS)), ScalarType::F32);
     select(lt(mag, lit_u32(F32_MIN_NORMAL_BITS)), subnormal, normal)
 }
@@ -438,54 +435,18 @@ pub fn build(
             )
         };
         if let Some(log_sum_tiny) = log_sum_tiny.clone() {
-            // Metal FTZ-safe routing: keep subnormal targets and tiny `log_sum`
-            // terms scaled by `2^64` so no subnormal f32 arithmetic executes.
+            // Metal FTZ-safe routing: whenever `target_exp + term_exp <= 190`
+            // (so `|target * term| < 2^-62`), scale the smaller operand up by
+            // `2^64` before multiplying so neither operand overflows nor flushes
+            // a representable subnormal product to zero.
             let target_mag = f32_mag(target.clone());
-            let is_tiny_target = lt(target_mag.clone(), lit_u32(TWO_POW_NEG_64_BITS));
-            let t_scaled = scale_up_64(target.clone());
-            let u_scaled_from_target = row_product(
-                t_scaled.clone(),
-                v.clone(),
-                max.clone(),
-                difference.clone(),
-                log_sum.clone(),
-            );
-            let tiny_target_fits = lt(
-                math1(MathFn::Abs, u_scaled_from_target.clone()),
-                lit_f32(1.0),
-            );
-            let tiny_from_target = if tiny {
-                select(
-                    tiny_target_fits,
-                    div(u_scaled_from_target, batch.clone()),
-                    lit_f32(0.0),
-                )
-            } else {
-                let overflow_safe = select(
-                    eq(lit_u32(rows), lit_u32(1)),
-                    product(target.clone()),
-                    scale_down_64_normal(row_product(
-                        div(t_scaled, batch.clone()),
-                        v.clone(),
-                        max.clone(),
-                        difference.clone(),
-                        log_sum.clone(),
-                    )),
-                );
-                let normal_val = select(
-                    lt(difference.clone(), lit_f32(-f32::MAX)),
-                    overflow_safe,
-                    scale_down_64_normal(div(u_scaled_from_target, batch.clone())),
-                );
-                select(tiny_target_fits, lit_f32(0.0), normal_val)
-            };
-
+            let target_exp = u32_shr(target_mag.clone(), lit_u32(23));
             let is_tiny_log_term = Expr::arith(
                 ArithOp::And,
                 eq(difference.clone(), lit_f32(0.0)),
                 ne(log_sum_tiny.clone(), lit_f32(0.0)),
             );
-            let u_scaled_from_log = neg(mul(target.clone(), log_sum_tiny.clone()));
+            let u_scaled_from_log = neg(mul(target.clone(), log_sum_tiny));
             let tiny_log_fits = lt(math1(MathFn::Abs, u_scaled_from_log.clone()), lit_f32(1.0));
             let from_log = if tiny {
                 select(
@@ -501,34 +462,80 @@ pub fn build(
                 )
             };
 
-            let unscaled = product(target.clone());
-            let is_tiny = lt(
-                math1(MathFn::Abs, unscaled.clone()),
-                lit_f32(TWO_POW_NEG_64),
+            let term = sub(difference.clone(), log_sum.clone());
+            let term_exp = u32_shr(f32_mag(term.clone()), lit_u32(23));
+            let product_needs_scale = Expr::arith(
+                ArithOp::Or,
+                le(u32_add(target_exp.clone(), term_exp.clone()), lit_u32(190)),
+                Expr::arith(
+                    ArithOp::Or,
+                    eq(target_exp.clone(), lit_u32(0)),
+                    eq(term_exp.clone(), lit_u32(0)),
+                ),
             );
-            let from_normal = if tiny {
-                select(
-                    is_tiny,
-                    div(scale_up_64(unscaled), batch.clone()),
-                    lit_f32(0.0),
-                )
+            let scale_target = le(target_exp.clone(), term_exp);
+            let scaled_a = select(
+                scale_target.clone(),
+                scale_up_64(target.clone()),
+                target.clone(),
+            );
+            let scaled_b = select(scale_target, term.clone(), scale_up_64(term.clone()));
+            let u_scaled = mul(scaled_a, scaled_b);
+            let tiny_fits = lt(math1(MathFn::Abs, u_scaled.clone()), lit_f32(1.0));
+
+            let unscaled = mul(target.clone(), term);
+            let normal_finite = select(
+                gt(math1(MathFn::Abs, unscaled.clone()), lit_f32(f32::MAX)),
+                product(div(target.clone(), batch.clone())),
+                div(unscaled, batch.clone()),
+            );
+            let extreme_diff = if tiny {
+                lit_f32(0.0)
             } else {
+                let scaled_extreme = scale_down_64_normal(row_product(
+                    div(scale_up_64(target.clone()), batch.clone()),
+                    v.clone(),
+                    max.clone(),
+                    difference.clone(),
+                    log_sum.clone(),
+                ));
+                let unscaled_extreme = product(div(target.clone(), batch.clone()));
                 select(
-                    is_tiny,
-                    lit_f32(0.0),
+                    Expr::arith(
+                        ArithOp::And,
+                        eq(lit_u32(rows), lit_u32(1)),
+                        ne(target_exp.clone(), lit_u32(0)),
+                    ),
+                    product(target.clone()),
                     select(
-                        lt(unscaled.clone(), lit_f32(-f32::MAX)),
-                        product(div(target.clone(), batch.clone())),
-                        div(unscaled, batch.clone()),
+                        lt(target_exp, lit_u32(63)),
+                        scaled_extreme,
+                        unscaled_extreme,
                     ),
                 )
             };
 
-            let routed = select(
-                is_tiny_target,
-                tiny_from_target,
-                select(is_tiny_log_term, from_log, from_normal),
+            let from_product = if tiny {
+                select(
+                    Expr::arith(ArithOp::And, product_needs_scale, tiny_fits),
+                    div(u_scaled, batch.clone()),
+                    lit_f32(0.0),
+                )
+            } else {
+                let scaled_normal = select(
+                    tiny_fits,
+                    lit_f32(0.0),
+                    scale_down_64_normal(div(u_scaled, batch.clone())),
+                );
+                select(product_needs_scale, scaled_normal, normal_finite)
+            };
+
+            let from_diff = select(
+                lt(difference, lit_f32(-f32::MAX)),
+                extreme_diff,
+                from_product,
             );
+            let routed = select(is_tiny_log_term, from_log, from_diff);
             // Compare integer magnitude bits: Apple Metal DAZ treats subnormal floats as 0.0f.
             return select(eq(target_mag, lit_u32(0)), lit_f32(0.0), routed);
         }

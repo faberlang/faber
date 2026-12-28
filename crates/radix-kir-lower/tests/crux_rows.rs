@@ -386,6 +386,33 @@ fn crux_rows_metal_handles_large_and_mixed_tail_cases() {
         (actual - expected).abs() / expected < 1e-6,
         "{actual:e} vs {expected:e}"
     );
+
+    // Normal target * normal log_sum whose product is a representable subnormal:
+    // 1e-10 * exp(-80) ~= 1.80e-45 -> rounds to f32::from_bits(1).
+    let program = crux_rows::build(&spec(), 1, 2, &target).unwrap();
+    validate(&program, &target).unwrap();
+    let mut mem = memory(&[0.0, -80.0], &[1e-10, 0.0]);
+    run(&program, &mut mem).unwrap();
+    assert_eq!(
+        mem.buffer("output").unwrap().f32s()[0].to_bits(),
+        f32::from_bits(1).to_bits(),
+        "subnormal product from normal operands must stay nonzero on Metal"
+    );
+
+    // Finite loss with tiny target and extreme negative logit must not overflow.
+    for (logits, expected) in [
+        ([0.0_f32, -3.4e38], (5.4e-20_f64 * 3.4e38_f64) as f32),
+        ([3.4e38_f32, -3.4e38], (5.4e-20_f64 * 6.8e38_f64) as f32),
+    ] {
+        let mut mem = memory(&logits, &[0.0, 5.4e-20]);
+        run(&program, &mut mem).unwrap();
+        let actual = mem.buffer("output").unwrap().f32s()[0];
+        assert!(actual.is_finite(), "{logits:?}: got {actual}");
+        assert!(
+            ((f64::from(actual) - f64::from(expected)).abs() / f64::from(expected)) < 1e-5,
+            "{logits:?}: {actual:e} vs {expected:e}"
+        );
+    }
 }
 
 #[test]
