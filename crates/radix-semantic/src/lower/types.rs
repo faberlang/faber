@@ -282,7 +282,26 @@ impl Lowerer<'_> {
                 let item = self.lower_nested_type(item);
                 let alternate = match alternate {
                     Some(alternate) => self.lower_nested_type(alternate),
-                    None => self.types.primitive(Primitive::Never),
+                    None => {
+                        let never = self.types.primitive(Primitive::Never);
+                        // WHY: `stream<T>` lowers to binary `Type::AsyncCursor(T, never)`.
+                        // Retain the implicit `never` child in the captured form so the binary
+                        // witness and authored argument list match at FHIR validation;
+                        // `radix-hir-faber` still drops `⇥ never` when formatting `stream<T>`.
+                        if capturing_form && let Some(frame) = self.form_frames.last_mut() {
+                            frame.args.push(radix_hir::HirTypeFormArg::Type(Box::new(
+                                radix_hir::HirTypeForm {
+                                    ty: never,
+                                    head: radix_hir::HirTypeFormHead::Semantic(
+                                        radix_syntax::TypeFormLevel::LONG,
+                                    ),
+                                    args: Vec::new(),
+                                    label: None,
+                                },
+                            )));
+                        }
+                        never
+                    }
                 };
                 self.types.async_cursor(item, alternate)
             }
