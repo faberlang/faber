@@ -77,7 +77,7 @@ fn projection_candidates(
     binding: DefId,
     descriptor: &SpaceLoweringDescriptor,
     types: &radix_types::TypeTable,
-    methods: &FxHashMap<DefId, &radix_hir::HirSpaceMethod>,
+    frozen: &crate::lower::context::FrozenDeclarationMaps<'_>,
 ) -> Vec<(radix_hir::HirId, i64, TypeId)> {
     let [HirStatement { kind: HirStatementKind::Return(Some(term)), .. }] = body.statements.as_slice() else {
         return Vec::new();
@@ -86,7 +86,7 @@ fn projection_candidates(
         binding: DefId,
         descriptor: &'a SpaceLoweringDescriptor,
         types: &'a radix_types::TypeTable,
-        methods: &'a FxHashMap<DefId, &'a radix_hir::HirSpaceMethod>,
+        frozen: &'a crate::lower::context::FrozenDeclarationMaps<'a>,
         repeats: FxHashMap<u128, bool>,
         found: Vec<(radix_hir::HirId, i64, TypeId)>,
     }
@@ -115,8 +115,8 @@ fn projection_candidates(
                 && args.is_empty()
                 && let Some(spec) = self.descriptor.spec.method(*name)
                 && self
-                    .methods
-                    .get(&spec.def_id)
+                    .frozen
+                    .space_method(spec.def_id)
                     .is_some_and(|method| has_reusable_work(&method.body))
                 && let Some(ty) = expr.ty
                 && matches!(
@@ -158,7 +158,7 @@ fn projection_candidates(
             radix_hir::visit::walk_expr(self, expr);
         }
     }
-    let mut visitor = Find { binding, descriptor, types, methods, repeats: FxHashMap::default(), found: Vec::new() };
+    let mut visitor = Find { binding, descriptor, types, frozen, repeats: FxHashMap::default(), found: Vec::new() };
     visitor.visit_expr(term);
     visitor.found
 }
@@ -478,7 +478,7 @@ impl FunctionBuilder<'_> {
             && filter.is_none()
             && conversion.is_none_or(|(prelude, raw)| prelude.is_empty() && raw.is_none())
         {
-            projection_candidates(body, binding.0, &descriptor, self.types, &self.context.frozen.space_methods)
+            projection_candidates(body, binding.0, &descriptor, self.types, &self.context.frozen)
         } else {
             Vec::new()
         };

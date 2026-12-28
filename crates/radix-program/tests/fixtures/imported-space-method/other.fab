@@ -1,0 +1,10 @@
+@ public
+space Grid {
+    axis signed x ∈ [3, 6]
+    fn score() → signed ∴ x + 1
+}
+
+@ public
+fn first() → point<Grid> {
+    return point<Grid> { x ← 3 }
+}

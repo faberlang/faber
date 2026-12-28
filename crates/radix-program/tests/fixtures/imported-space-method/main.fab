@@ -1,0 +1,17 @@
++++ toml
+locale = "en"
+
++++ faber test
+import from "./owner"
+import from "./other"
+import from "./relay"
+
+test "imported point methods" {
+    let point<owner.Grid> p ← owner.first()
+    let point<other.Grid> q ← other.first()
+    let point<owner.Patch<size 4>> generic ← owner.first_patch()
+    assert p.score() ≡ 2
+    assert q.score() ≡ 4
+    assert generic.score() ≡ 8
+    assert relay.read() ≡ 2
+}

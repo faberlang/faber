@@ -488,6 +488,17 @@ pub struct ImportedCallableParam {
     pub default: Option<HirExpression>,
 }
 
+/// Imported space method body and enclosing space type parameters transplanted
+/// into the caller's HIR, type, and interner namespaces for package MIR lowering.
+#[derive(Debug, Clone)]
+pub struct ImportedSpaceMethod {
+    /// Transplanted zero-argument expression method keyed by caller-local `method.def_id`.
+    pub method: radix_hir::HirSpaceMethod,
+    /// Transplanted enclosing space type parameters whose `def_id`s match any size-parameter
+    /// `Path` references inside `method.body`.
+    pub type_params: Vec<radix_hir::HirTypeParam>,
+}
+
 /// Caller-supplied lowering policy and CLI/import facts for the analyzed module.
 ///
 /// `Default` selects device-form kernels, empty maps, and no CLI adapter. Map keys and payload IDs
@@ -522,6 +533,9 @@ pub struct MirLoweringOptions {
     /// Parameter-order omission/default metadata keyed by package-linked synthetic callee
     /// definition.
     pub imported_function_params: Arc<FxHashMap<DefId, Vec<ImportedCallableParam>>>,
+    /// Imported space method bodies and enclosing space type parameters keyed by caller-local
+    /// `SpaceMethodSpec::def_id`.
+    pub imported_space_methods: Arc<FxHashMap<DefId, ImportedSpaceMethod>>,
     /// Successfully bridged AIR bodies keyed by their concrete source definition.
     pub air_forward_bodies: Arc<FxHashMap<DefId, MirFunction>>,
     /// Lower AIR-lane kernel declarations as host-callable functions.
@@ -2321,7 +2335,10 @@ impl<'a> MirLowerer<'a> {
     /// Collect maps before bodies so later declarations resolve; lower items, then optional entry,
     /// then resolve concrete callback placeholders once source function IDs exist.
     fn lower(&mut self) {
-        let mut context_maps = LoweringContextMaps::collect(self.unit);
+        let mut context_maps = LoweringContextMaps::collect_with_imported_space_methods(
+            self.unit,
+            Arc::clone(&self.options.imported_space_methods),
+        );
         async_surface::normalize_struct_field_carriers(&mut context_maps.validation.struct_fields, self.types);
         let struct_fields = struct_field_map(self.unit);
         let struct_field_types = context_maps.validation.struct_fields.clone();
