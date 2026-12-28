@@ -1230,16 +1230,30 @@ fn not_yet(reason: &str) -> CodegenError {
     )
 }
 
-/// Named failable defs, callable paths, or typed bounded-ref expression calls.
+fn func_sig_err(ty: TypeId, types: &TypeTable) -> Option<TypeId> {
+    let mut ty = types.peel_access_marker(ty).1;
+    loop {
+        match type_from_id(ty, types) {
+            Type::Ref(_, inner) => ty = types.peel_access_marker(inner).1,
+            Type::Func(sig) => return sig.err,
+            _ => return None,
+        }
+    }
+}
+
+/// Named failable defs, callable paths, or typed expression calls.
 ///
-/// Function-value / parameter callees are not in `is_failable_def`; they take
-/// the same `write_failable_method_outcome` path as a named `⇥ E` call.
+/// Function-value / parameter / narrowed-`Option` callable callees are not in
+/// `is_failable_def`; they take the same `write_failable_method_outcome` path
+/// as a named `⇥ E` call.
 pub(super) fn failable_path_call(
     emitter: &ExprEmitter<'_, '_>,
     callee: &HirExpression,
 ) -> (bool, Option<TypeId>) {
     let HirExpressionKind::Path(def_id) = callee.kind else {
-        let err = bounded_ref_callable(callee, emitter.types).and_then(|(_, sig)| sig.err);
+        let err = bounded_ref_callable(callee, emitter.types)
+            .and_then(|(_, sig)| sig.err)
+            .or_else(|| callee.ty.and_then(|ty| func_sig_err(ty, emitter.types)));
         return (err.is_some(), err);
     };
     // A lazy sync generator's failable channel belongs to each cursor pull,
@@ -1259,13 +1273,24 @@ pub(super) fn failable_path_call(
     if emitter.codegen.is_failable_def(def_id) {
         return (true, emitter.codegen.function_err_ty(def_id));
     }
-    let Some(ty) = emitter.codegen.binding_type(def_id).or(callee.ty) else {
+    // Prefer the use-site type: a narrowed `Option<fn>` binding carries its
+    // `Option` wrapper in `binding_type` while `callee.ty` holds the callable.
+    if let Some(err) = callee.ty.and_then(|ty| func_sig_err(ty, emitter.types)) {
+        return (true, Some(err));
+    }
+    let Some(ty) = emitter.codegen.binding_type(def_id) else {
         return (false, None);
     };
-    match type_from_id(ty, emitter.types) {
-        Type::Func(sig) if sig.err.is_some() => (true, sig.err),
-        _ => (false, None),
+    if let Some(err) = func_sig_err(ty, emitter.types) {
+        return (true, Some(err));
     }
+    if let Some(inner) =
+        super::optional_value_type(emitter.types.peel_access_marker(ty).1, emitter.types)
+        && let Some(err) = func_sig_err(inner, emitter.types)
+    {
+        return (true, Some(err));
+    }
+    (false, None)
 }
 
 fn path_callee_is_function_typed_parameter(

@@ -862,6 +862,7 @@ fn generate_function_body(
         bounded_return_origin.is_some(),
         writer,
     )?;
+    write_function_where_bounds(codegen, def_id, func, types, writer);
 
     codegen.replace_cursor_lifetime(previous_cursor_lifetime);
 
@@ -1259,6 +1260,7 @@ pub fn generate_binding_probe(
         bounded_return_origin.is_some(),
         writer,
     )?;
+    write_function_where_bounds(codegen, def_id, func, types, writer);
     writer.writeln(" {");
     writer.indented(|writer| {
         writer.write(symbol);
@@ -1628,7 +1630,7 @@ fn write_type_param_bounds(
     for bound in codegen
         .generic_bounds(types)
         .demands(def_id, param.name)
-        .filter(|bound| *bound != Bound::Default)
+        .filter(|bound| *bound != Bound::Default && !bound.is_where_predicate())
     {
         let spelling = bound.render(name);
         if !bounds.contains(&spelling) {
@@ -1640,10 +1642,16 @@ fn write_type_param_bounds(
     }
     if function_type_param_needs_from_value(func, param.name, types) {
         // 'static: try_sermo_materialize_auto monomorph TypeId dispatch.
-        if !(func.is_async && func.is_generator) {
+        if !(func.is_async && func.is_generator)
+            && !bounds
+                .iter()
+                .any(|existing| existing == "'static" || existing == "Send + 'static")
+        {
             bounds.push("'static".to_owned());
         }
-        bounds.push("faber::FromValor".to_owned());
+        if !bounds.iter().any(|existing| existing == "faber::FromValor") {
+            bounds.push("faber::FromValor".to_owned());
+        }
     }
     if let Some(row) = plan_row {
         for decision in &row.generic_bounds {
@@ -1676,6 +1684,33 @@ fn write_type_param_bounds(
     }
     writer.write(": ");
     writer.write(&bounds.join(" + "));
+}
+
+fn write_function_where_bounds(
+    codegen: &RustCodegen<'_>,
+    def_id: DefId,
+    func: &HirFunction,
+    types: &TypeTable,
+    writer: &mut CodeWriter,
+) {
+    let mut predicates: Vec<String> = Vec::new();
+    for param in HirTypeParam::typus_params(&func.type_params) {
+        let name = codegen.resolve_symbol(param.name);
+        for bound in codegen
+            .generic_bounds(types)
+            .demands(def_id, param.name)
+            .filter(|bound| bound.is_where_predicate())
+        {
+            let predicate = bound.render(name);
+            if !predicates.contains(&predicate) {
+                predicates.push(predicate);
+            }
+        }
+    }
+    if !predicates.is_empty() {
+        writer.write(" where ");
+        writer.write(&predicates.join(", "));
+    }
 }
 
 /// Whether a typus param's bounds start with `Default`, the zero-value
@@ -3904,6 +3939,7 @@ fn write_struct_impl_header(
                     .generic_bounds(types)
                     .genus_demands(def_id, param)
                     .into_iter()
+                    .filter(|bound| !bound.is_where_predicate())
                     .map(|bound| bound.render(name)),
             );
             Some(spelled.join(" + "))
@@ -3913,6 +3949,25 @@ fn write_struct_impl_header(
     writer.write(" ");
     writer.write(&struct_declaration_name(codegen, s));
     write_type_param_arg_list(codegen, &s.type_params, &field_tys, types, writer);
+    let mut predicates: Vec<String> = Vec::new();
+    for param in HirTypeParam::typus_params(&s.type_params) {
+        let name = codegen.resolve_symbol(param.name);
+        for bound in codegen
+            .generic_bounds(types)
+            .genus_demands(def_id, param.name)
+            .into_iter()
+            .filter(|bound| bound.is_where_predicate())
+        {
+            let predicate = bound.render(name);
+            if !predicates.contains(&predicate) {
+                predicates.push(predicate);
+            }
+        }
+    }
+    if !predicates.is_empty() {
+        writer.write(" where ");
+        writer.write(&predicates.join(", "));
+    }
 }
 
 fn struct_field_tys(s: &HirStruct) -> Vec<TypeId> {
