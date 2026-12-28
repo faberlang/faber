@@ -25,6 +25,15 @@ pub fn generate_block_stmts(
     block: &HirBlock,
     writer: &mut CodeWriter,
 ) -> Result<(), CodegenError> {
+    let lane_label = codegen
+        .lane_body
+        .borrow()
+        .as_ref()
+        .and_then(|(body, label)| std::ptr::eq(*body, block).then(|| label.clone()));
+    if let Some(label) = &lane_label {
+        writer.writeln(&format!("{label}: do {{"));
+        writer.indent();
+    }
     let carried = codegen.enter_carried_body(block.span);
     if let Some(next_label) = &carried.next_label {
         writer.writeln(&format!("{next_label}: do {{"));
@@ -51,6 +60,11 @@ pub fn generate_block_stmts(
         writer.writeln("}");
     }
     codegen.leave_carried_body(carried);
+    if lane_label.is_some() {
+        writer.ensure_line_start();
+        writer.dedent();
+        writer.writeln("}");
+    }
     result
 }
 
@@ -189,13 +203,16 @@ pub fn generate_stmt(
             writer.newline();
         }
         HirStatementKind::ReturnThread(_) => {
-            return Err(CodegenError::not_yet(
-                "return thread lowering is pending".to_owned(),
-                vec![DiagnosticArg::new(
-                    "issue",
-                    "return_thread_lowering_pending",
-                )],
-            ));
+            if codegen.lane_launch().is_some() {
+                writer.writeln("return");
+            } else if let Some((_, label)) = codegen.lane_body.borrow().as_ref() {
+                writer.writeln(&format!("break {label}"));
+            } else {
+                return Err(CodegenError::not_yet(
+                    "return thread outside a lane",
+                    vec![DiagnosticArg::new("issue", "return_thread_outside_lane")],
+                ));
+            }
         }
         HirStatementKind::ReduceNext(value) => {
             let Some(context) = codegen.carried_step_snapshot() else {

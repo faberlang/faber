@@ -282,11 +282,9 @@ impl HirVisitor for LaneBodyScan<'_> {
 
     fn visit_stmt(&mut self, stmt: &HirStatement) {
         match &stmt.kind {
-            // `perge`, `rumpe` and `redde filum` target the lane walk itself,
+            // `perge` and `rumpe` may target the lane walk itself,
             // which the chunk executor's per-lane closure does not model.
-            HirStatementKind::Continue(_)
-            | HirStatementKind::Break(_)
-            | HirStatementKind::ReturnThread(_) => self.valid = false,
+            HirStatementKind::Continue(_) | HirStatementKind::Break(_) => self.valid = false,
             HirStatementKind::IncDec(inc_dec) => self.check_store(&inc_dec.target),
             _ => {}
         }
