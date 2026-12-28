@@ -1629,6 +1629,20 @@ fn generate_conversion_routes_unrounded(
             )? {
                 return Ok(());
             }
+            if matches!(source_resolved, Type::Primitive(Primitive::Value))
+                && matches!(target_resolved, Type::Param(_))
+            {
+                let target_text = type_to_rust(emitter.codegen, *target_id, emitter.types);
+                generate_from_value_extract(
+                    emitter,
+                    source,
+                    &target_text,
+                    "value conversion failed",
+                    recovery,
+                    None,
+                )?;
+                return Ok(());
+            }
             if matches!(target_resolved, Type::Primitive(Primitive::Value))
                 && try_emit_into_value_conversion(emitter, source, source_resolved, recovery)?
             {

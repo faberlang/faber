@@ -199,6 +199,9 @@ pub const NORMA_INPUTS: &str = env!("FABER_NORMA_INPUTS");
 pub const STALE_NORMA: bool = option_env!("FABER_STALE_NORMA").is_some();
 
 #[cfg(test)]
+mod generic_valor_closure_test;
+
+#[cfg(test)]
 mod loop_owned_arg_test;
 
 #[cfg(test)]
