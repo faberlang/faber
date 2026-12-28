@@ -4896,7 +4896,7 @@ fn write_assignment_place_with_temps(
                     emitter.writer.write(temp);
                 } else if matches!(object.kind, HirExpressionKind::Index(_, _)) && !temps.is_empty()
                 {
-                    write_assignment_place_object_with_temps(emitter, object, temps)?;
+                    write_shared_index_receiver(emitter, object, temps)?;
                 } else {
                     // The cell grants mutation; the receiver itself need not
                     // be an exclusive place, even through another class field.
@@ -5013,6 +5013,30 @@ fn write_assignment_place_with_temps(
             // Fallback: previous expr path (may still fail closed at rustc).
             emitter.expr(target)
         }
+    }
+}
+
+fn write_shared_index_receiver(
+    emitter: &mut ExprEmitter<'_, '_>,
+    object: &HirExpression,
+    temps: &[(radix_hir::HirId, String)],
+) -> Result<(), CodegenError> {
+    if let HirExpressionKind::Index(base, index) = &object.kind
+        && matches!(
+            peeled_index_object_type(emitter, base),
+            Some(Type::Array(_) | Type::BoundedArray { .. } | Type::RangedArray { .. })
+        )
+    {
+        emitter.writer.write(&trap_form::some_open());
+        write_shared_index_receiver(emitter, base, temps)?;
+        emitter.writer.write(".get(");
+        write_list_place_index(emitter, index, temps)?;
+        emitter
+            .writer
+            .write(&format!("){}", trap_form::some_close(TrapKind::ListIndex)));
+        Ok(())
+    } else {
+        emitter.generate_narrowed_use(object)
     }
 }
 

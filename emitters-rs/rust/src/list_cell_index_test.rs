@@ -418,7 +418,7 @@ fn shared_field_target_hoists_same_cell_selector() {
             def_id: ids.def(),
             kind: HirItemKind::Function(Box::new(simple_func(
                 fun,
-                vec![param(hs, hsname, list, HirParamMode::Owned)],
+                vec![param(hs, hsname, list, HirParamMode::Ref)],
                 void,
                 vec![
                     marker,
@@ -447,6 +447,47 @@ fn shared_field_target_hoists_same_cell_selector() {
     assert!(
         store.rfind("let ").unwrap() < store.find("borrow_mut()").unwrap(),
         "{store}"
+    );
+    assert!(
+        store.contains(".get(") && !store.contains(".get_mut("),
+        "{store}"
+    );
+    let harness = format!(
+        r#"
+mod faber {{
+    #[derive(Debug)] pub enum Trap {{ ListaIndex }}
+    pub mod trap {{ pub fn some<T>(x: Option<T>, _: super::Trap) -> T {{ x.expect("list index") }} }}
+}}
+#[derive(Clone)]
+struct Holder {{ index: std::cell::RefCell<i64>, shared_field: std::cell::RefCell<i64> }}
+fn store(p_hs: &[Holder]) {{ {store} }}
+fn main() {{
+    let hs = vec![Holder {{ index: std::cell::RefCell::new(0), shared_field: std::cell::RefCell::new(0) }}];
+    store(&hs); assert_eq!(*hs[0].shared_field.borrow(), 42);
+}}
+"#
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("probe.rs");
+    let binary = dir.path().join("probe");
+    std::fs::write(&input, harness).unwrap();
+    let output = std::process::Command::new("rustc")
+        .args(["--edition=2024", "-Awarnings"])
+        .arg(&input)
+        .arg("-o")
+        .arg(&binary)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}\n{code}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        std::process::Command::new(binary)
+            .status()
+            .unwrap()
+            .success()
     );
 }
 
