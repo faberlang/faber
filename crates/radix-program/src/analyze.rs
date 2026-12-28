@@ -2653,6 +2653,10 @@ fn load_package_with_session_and_scope(
         }
         files
     };
+    #[cfg(test)]
+    for path in &initial_files {
+        crate::read_observer::record(crate::read_observer::Kind::Root, path);
+    }
     let mut queue = VecDeque::from(initial_files);
     let mut seen = BTreeSet::new();
     let mut files = Vec::new();
@@ -2926,6 +2930,8 @@ fn load_package_with_session_and_scope(
 /// A seeding probe for test discovery, not a validation: read and split failures
 /// count as `false` so loading owns their diagnostics. This reads the whole file.
 pub(crate) fn path_has_test_section(path: &Path) -> bool {
+    #[cfg(test)]
+    crate::read_observer::record(crate::read_observer::Kind::Discovery, path);
     std::fs::read_to_string(path).is_ok_and(|raw| {
         radix_module::driver::split_frontmatter(&raw)
             .map(|split| split.test.is_some())
