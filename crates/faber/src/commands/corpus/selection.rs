@@ -89,40 +89,54 @@ impl DomainTable {
     ///
     /// Returns the first case-specific message for missing, unknown, or inconsistent tags. Cases
     /// visited before the error may already have their domains filled; no rollback is performed.
+    #[cfg(test)]
     pub(super) fn tag_cases(table: Option<&Self>, cases: &mut [Case]) -> Result<(), String> {
         for case in cases {
-            let Some(table) = table else {
-                if case.category.is_some() || case.domain.is_some() {
-                    return Err(format!(
-                        "{}: category/domain need a [domains] table in corpus.toml",
-                        case.id
-                    ));
-                }
-                continue;
-            };
-            let category = case
-                .category
-                .as_deref()
-                .ok_or_else(|| format!("{}: case has no category", case.id))?;
-            let domain = table
-                .category_domain
-                .get(category)
-                .ok_or_else(|| format!("{}: category {category:?} is in no domain", case.id))?;
-            if case
-                .domain
-                .as_deref()
-                .is_some_and(|written| written != domain)
-            {
-                return Err(format!(
-                    "{}: domain {:?} disagrees with category {category:?}, which is in {domain:?}",
-                    case.id,
-                    case.domain.as_deref().unwrap_or_default()
-                ));
-            }
-            case.domain = Some(domain.clone());
+            Self::tag_case_fields(table, &case.id, case.category.as_deref(), &mut case.domain)?;
         }
         Ok(())
     }
+
+    /// Validate one case's category/domain tags and fill its domain from the table.
+    ///
+    /// # Errors
+    ///
+    /// Returns a case-specific message for missing, unknown, or inconsistent tags.
+    pub(super) fn tag_case_fields(
+        table: Option<&Self>,
+        id: &str,
+        category: Option<&str>,
+        domain: &mut Option<String>,
+    ) -> Result<(), String> {
+        let Some(table) = table else {
+            if category.is_some() || domain.is_some() {
+                return Err(format!(
+                    "{id}: category/domain need a [domains] table in corpus.toml"
+                ));
+            }
+            return Ok(());
+        };
+        let category = category.ok_or_else(|| format!("{id}: case has no category"))?;
+        let resolved = table
+            .category_domain
+            .get(category)
+            .ok_or_else(|| format!("{id}: category {category:?} is in no domain"))?;
+        if domain.as_deref().is_some_and(|written| written != resolved) {
+            return Err(format!(
+                "{id}: domain {:?} disagrees with category {category:?}, which is in {resolved:?}",
+                domain.as_deref().unwrap_or_default()
+            ));
+        }
+        *domain = Some(resolved.clone());
+        Ok(())
+    }
+}
+
+/// Borrowed identity and validated domain/category tags for selector matching.
+pub(super) struct CaseTags<'a> {
+    pub(super) id: &'a str,
+    pub(super) domain: Option<&'a str>,
+    pub(super) category: Option<&'a str>,
 }
 
 /// Selector arguments for one invocation; their union determines membership, not output order.
@@ -184,6 +198,40 @@ pub(super) fn select(
     if selectors.is_empty() {
         return Ok(cases);
     }
+    let tags: Vec<CaseTags<'_>> = cases
+        .iter()
+        .map(|case| CaseTags {
+            id: &case.id,
+            domain: case.domain.as_deref(),
+            category: case.category.as_deref(),
+        })
+        .collect();
+    let keep = select_indices(&tags, table, selectors)?;
+    let mut keep_flags = vec![false; cases.len()];
+    for index in keep {
+        keep_flags[index] = true;
+    }
+    Ok(cases
+        .into_iter()
+        .enumerate()
+        .filter_map(|(index, case)| keep_flags[index].then_some(case))
+        .collect())
+}
+
+/// Select the indices matching the union of `selectors`, preserving input order.
+///
+/// # Errors
+///
+/// Returns `Usage` for unknown domain, category, or case names, or domain/category selectors with
+/// no table. Returns `Empty` when explicit selectors pass validation but match no entry.
+pub(super) fn select_indices(
+    items: &[CaseTags<'_>],
+    table: Option<&DomainTable>,
+    selectors: &Selectors,
+) -> Result<Vec<usize>, SelectionError> {
+    if selectors.is_empty() {
+        return Ok((0..items.len()).collect());
+    }
     if !(selectors.domains.is_empty() && selectors.categories.is_empty()) && table.is_none() {
         return Err(SelectionError::Usage(
             "--domain and --category need a suite whose corpus.toml defines [domains]".to_owned(),
@@ -205,7 +253,7 @@ pub(super) fn select(
             }
         }
     }
-    let known: BTreeSet<&str> = cases.iter().map(|case| case.id.as_str()).collect();
+    let known: BTreeSet<&str> = items.iter().map(|item| item.id).collect();
     for id in &selectors.cases {
         if !known.contains(id.as_str()) {
             return Err(SelectionError::Usage(format!("unknown case id {id:?}")));
@@ -215,21 +263,22 @@ pub(super) fn select(
     let wanted_categories: BTreeSet<&str> =
         selectors.categories.iter().map(String::as_str).collect();
     let wanted_cases: BTreeSet<&str> = selectors.cases.iter().map(String::as_str).collect();
-    let selected: Vec<Case> = cases
-        .into_iter()
-        .filter(|case| {
-            case.domain
-                .as_deref()
+    let selected: Vec<usize> = items
+        .iter()
+        .enumerate()
+        .filter_map(|(index, item)| {
+            let matches = item
+                .domain
                 .is_some_and(|domain| wanted_domains.contains(domain))
-                || case
+                || item
                     .category
-                    .as_deref()
                     .is_some_and(|category| wanted_categories.contains(category))
-                || wanted_cases.contains(case.id.as_str())
+                || wanted_cases.contains(item.id)
                 || selectors
                     .filter
                     .as_deref()
-                    .is_some_and(|filter| case.id.contains(filter))
+                    .is_some_and(|filter| item.id.contains(filter));
+            matches.then_some(index)
         })
         .collect();
     if selected.is_empty() {
