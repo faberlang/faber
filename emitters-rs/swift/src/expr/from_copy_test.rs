@@ -285,3 +285,61 @@ fn from_on_an_applied_generic_struct_spells_the_type_arguments() {
         "no annotation names the genus's own type parameter: {out}"
     );
 }
+
+#[test]
+fn from_and_copy_deep_copy_class_holding_collection_fields_and_refuse_interfaces() {
+    let mut interner = Interner::new();
+    let mut types = TypeTable::new();
+    let box_sym = interner.intern("Box");
+    let holder_sym = interner.intern("Holder");
+    let iface_sym = interner.intern("Thing");
+    let bad_sym = interner.intern("BadHolder");
+    let v_sym = interner.intern("v");
+    let items_sym = interner.intern("items");
+    let things_sym = interner.intern("things");
+    let int = types.primitive(Primitive::Int);
+    let box_ty = types.intern(Type::Struct(INTUS));
+    let list_box_ty = types.array(box_ty);
+    let iface_ty = types.intern(Type::Interface(DefId(50)));
+    let list_iface_ty = types.array(iface_ty);
+    let hir = HirModule {
+        items: vec![
+            item(INTUS, box_sym, vec![field(30, v_sym, int)]),
+            item(CISTA, holder_sym, vec![field(20, items_sym, list_box_ty)]),
+            item(TOKEN, bad_sym, vec![field(40, things_sym, list_iface_ty)]),
+            HirItem {
+                annotations: Vec::new(),
+                id: HirId(50),
+                def_id: DefId(50),
+                kind: HirItemKind::Interface(radix_hir::HirInterface {
+                    name: iface_sym,
+                    type_params: vec![],
+                    sizes: vec![],
+                    methods: vec![],
+                }),
+                span: Span::new(0, 0),
+            },
+        ],
+        entry: None,
+        entry_annotations: vec![],
+        entry_args_name: None,
+        entry_is_async: false,
+    };
+    let types: &'static TypeTable = Box::leak(Box::new(types));
+    let interner: &'static mut Interner = Box::leak(Box::new(interner));
+    let codegen = SwiftCodegen::new(Box::leak(Box::new(hir)), types, interner);
+
+    let source = int_expr(7);
+    let mut writer = CodeWriter::new();
+    write_struct_duplicate(&codegen, CISTA, &source, &mut writer)
+        .expect("class with list<Box> field copies deeply");
+    let out = writer.finish();
+    assert!(out.contains(".map { __faber_elem_"), "{out}");
+    assert!(out.contains("ObjectIdentifier(__faber_source)"), "{out}");
+    assert!(out.contains("let __faber_result = Box(v: "), "{out}");
+
+    let mut bad_writer = CodeWriter::new();
+    let err = write_struct_duplicate(&codegen, TOKEN, &source, &mut bad_writer)
+        .expect_err("class with list<Interface> field must still refuse");
+    assert!(err.message.contains("38a83ac8"), "{}", err.message);
+}

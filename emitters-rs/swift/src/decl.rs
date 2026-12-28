@@ -209,13 +209,15 @@ fn write_function_parameter(
     Ok(())
 }
 
-/// The genus cell behind a free-function parameter whose declared type carries
-/// the `copy`/`own` access marker (`func f(copy Counter c)` records
-/// `Ref(Copy, Counter)` in HIR). The callee must rebuild it as a fresh instance
-/// on entry, otherwise mutations reach the caller's instance through the shared
-/// class reference. A `Mutable`/`Immutable` marker and a non-genus inner type
-/// return `None`.
-fn copied_genus_param(codegen: &SwiftCodegen<'_>, param: &HirParam) -> Option<TypeId> {
+/// The class-holding cell behind a parameter whose declared type carries an
+/// access marker that requires a fresh deep copy on entry: `copy`/`own` over a
+/// genus carrier (`func f(copy Counter c)`), or `copy` over any container
+/// holding class instances (`func f(copy list<Counter> xs)`). Boxed collection
+/// parameters handle their own entry copy inside [`boxed_param_prelude`].
+fn copied_value_param(codegen: &SwiftCodegen<'_>, param: &HirParam) -> Option<TypeId> {
+    if codegen.boxed_collection_locals.contains(&param.def_id) {
+        return None;
+    }
     let mut bare = param.ty;
     while let Type::Alias(_, inner) = codegen.types.get(bare) {
         bare = *inner;
@@ -223,16 +225,22 @@ fn copied_genus_param(codegen: &SwiftCodegen<'_>, param: &HirParam) -> Option<Ty
     let Type::Ref(marker, inner) = codegen.types.get(bare) else {
         return None;
     };
-    if !matches!(marker, SemanticMutability::Own | SemanticMutability::Copy) {
-        return None;
-    }
-    crate::stmt::is_genus_carrier(codegen, *inner).then_some(*inner)
+    let needs_copy = match marker {
+        SemanticMutability::Copy => {
+            crate::stmt::is_genus_carrier(codegen, *inner)
+                || crate::expr::collection::type_holds_class_instance(codegen, *inner, 0)
+        }
+        SemanticMutability::Own => crate::stmt::is_genus_carrier(codegen, *inner),
+        SemanticMutability::Immutable | SemanticMutability::Mutable => false,
+    };
+    needs_copy.then_some(*inner)
 }
 
-/// `var NAME = <fresh copy>` for every genus parameter of `func` taken by
-/// `copy`/`own`, in parameter order. The initializer rebuilds the parameter's
-/// value through the value-side `copy` marker, which shadows the parameter
-/// binding in Swift. Shared by free functions and class methods.
+/// `var NAME = <fresh copy>` for every genus or class-holding container
+/// parameter of `func` that must be deep-copied on entry, in parameter order.
+/// The initializer rebuilds the parameter's value through the value-side `copy`
+/// marker, which shadows the parameter binding in Swift. Shared by free
+/// functions and class methods.
 ///
 /// WHY: `Result` matches the surrounding declaration helpers, so both call
 /// sites `?` a single prologue builder even when it cannot fail today.
@@ -245,7 +253,7 @@ fn param_copy_prologue(
         .params
         .iter()
         .filter_map(|param| {
-            let inner = copied_genus_param(codegen, param)?;
+            let inner = copied_value_param(codegen, param)?;
             let name = codegen.resolve_def(param.def_id).into_owned();
             let source = HirExpression {
                 id: HirId(u32::MAX),
@@ -268,8 +276,8 @@ fn param_copy_prologue(
     Ok(prologue)
 }
 
-/// `var NAME = NAME` for every `own`/`copy` collection parameter of `func`,
-/// in parameter order.
+/// `var NAME = NAME` for every `own`/`copy` collection parameter of `func`
+/// not already rebuilt by [`param_copy_prologue`], in parameter order.
 ///
 /// A Swift function parameter is an immutable binding, so a body that mutates
 /// a list/map/set parameter through a mutating member or an element store does
@@ -277,9 +285,8 @@ fn param_copy_prologue(
 /// shadows the immutable parameter with a writable carrier. The carrier name
 /// comes from [`SwiftCodegen::resolve_def`], the same `p_<name>` binding the
 /// signature and the body's paths use. `ref`/`immutable`
-/// and unmarked parameters keep the read-only binding; a genus parameter is a
-/// class reference whose mutations already reach the shared instance, so it
-/// takes the [`param_copy_prologue`] carrier instead.
+/// and unmarked parameters keep the read-only binding; a genus or class-holding
+/// `copy` parameter takes the [`param_copy_prologue`] carrier instead.
 fn writable_param_prelude(codegen: &SwiftCodegen<'_>, func: &HirFunction) -> Vec<String> {
     let repointed = func
         .body
@@ -289,7 +296,9 @@ fn writable_param_prelude(codegen: &SwiftCodegen<'_>, func: &HirFunction) -> Vec
     func.params
         .iter()
         .filter_map(|param| {
-            if codegen.boxed_collection_locals.contains(&param.def_id) {
+            if codegen.boxed_collection_locals.contains(&param.def_id)
+                || copied_value_param(codegen, param).is_some()
+            {
                 return None;
             }
             let (marker, payload) = codegen.types.peel_access_marker(param.ty);
@@ -311,10 +320,7 @@ fn writable_param_prelude(codegen: &SwiftCodegen<'_>, func: &HirFunction) -> Vec
                 }
                 return None;
             }
-            if !matches!(
-                codegen.types.get(payload),
-                Type::Array(_) | Type::Map(_, _) | Type::Set(_)
-            ) {
+            if !crate::stmt::is_value_collection(codegen, payload) {
                 return None;
             }
             let name = codegen.resolve_def(param.def_id);
@@ -556,9 +562,25 @@ fn boxed_param_prelude(
         let param_name = format!("_fabparam_{name}");
         let (marker, payload) = codegen.types.peel_access_marker(param.ty);
         let swift_ty = type_to_swift(codegen, payload)?;
-        lines.push(format!(
-            "var {box_name}: FaberRef<{swift_ty}> = FaberRef({param_name})"
-        ));
+        if matches!(marker, Some(AccessMarker::Copy))
+            && crate::expr::collection::type_holds_class_instance(codegen, payload, 0)
+        {
+            let mut copy_writer = CodeWriter::new();
+            crate::expr::collection::write_value_duplicate_expr_str(
+                codegen,
+                payload,
+                &param_name,
+                &mut copy_writer,
+            )?;
+            let copied = copy_writer.finish();
+            lines.push(format!(
+                "var {box_name}: FaberRef<{swift_ty}> = FaberRef({copied})"
+            ));
+        } else {
+            lines.push(format!(
+                "var {box_name}: FaberRef<{swift_ty}> = FaberRef({param_name})"
+            ));
+        }
         if matches!(param.mode, radix_hir::HirParamMode::Mut)
             || matches!(marker, Some(AccessMarker::Mut))
         {
