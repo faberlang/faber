@@ -4894,6 +4894,9 @@ fn write_assignment_place_with_temps(
                 emitter.writer.write("(*");
                 if let Some((_, temp)) = temps.iter().find(|(id, _)| *id == object.id) {
                     emitter.writer.write(temp);
+                } else if matches!(object.kind, HirExpressionKind::Index(_, _)) && !temps.is_empty()
+                {
+                    write_assignment_place_object_with_temps(emitter, object, temps)?;
                 } else {
                     // The cell grants mutation; the receiver itself need not
                     // be an exclusive place, even through another class field.

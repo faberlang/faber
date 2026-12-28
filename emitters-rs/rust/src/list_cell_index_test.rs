@@ -442,6 +442,7 @@ fn shared_field_target_hoists_same_cell_selector() {
         .lines()
         .find(|line| line.contains("borrow_mut()") && line.contains("42"))
         .unwrap();
+    assert_eq!(store.matches(".index").count(), 1, "{store}");
     assert!(store.matches("let ").count() >= 2, "{store}");
     assert!(
         store.rfind("let ").unwrap() < store.find("borrow_mut()").unwrap(),
