@@ -60,6 +60,10 @@ use std::time::{Duration, Instant};
 #[path = "supervisor_session.rs"]
 mod session_cleanup;
 
+pub(super) fn isolated_sessions_available() -> bool {
+    session_cleanup::available()
+}
+
 /// Fixed 4-byte frame magic identifying resident worker control frames.
 pub(super) const FRAME_MAGIC: [u8; 4] = *b"FWR1";
 /// Wire protocol version exchanged in every control request and response.

@@ -66,7 +66,7 @@ fn write_echo_script(dir: &Path, name: &str, stdout: &str, code: i32) -> PathBuf
     path
 }
 
-struct MockBackends {
+pub(super) struct MockBackends {
     script_dir: PathBuf,
     stdout_by_target: BTreeMap<String, String>,
     hir_emitted: RefCell<Vec<String>>,
@@ -77,10 +77,11 @@ struct MockBackends {
     fail_clif_prep: Option<TargetPrep>,
     delegate_clif_to_prod: bool,
     clif_saw_kernel: Cell<bool>,
+    phase_delay: Duration,
 }
 
 impl MockBackends {
-    fn new(script_dir: PathBuf) -> Self {
+    pub(super) fn new(script_dir: PathBuf) -> Self {
         Self {
             script_dir,
             stdout_by_target: BTreeMap::new(),
@@ -92,7 +93,13 @@ impl MockBackends {
             fail_clif_prep: None,
             delegate_clif_to_prod: false,
             clif_saw_kernel: Cell::new(false),
+            phase_delay: Duration::ZERO,
         }
+    }
+
+    pub(super) fn with_phase_delay(mut self, delay: Duration) -> Self {
+        self.phase_delay = delay;
+        self
     }
 
     fn script_for(&self, target: &str, contract: &TargetContract) -> TargetPrep {
@@ -132,6 +139,7 @@ impl BackendHooks for MockBackends {
         _setup_timeout: Duration,
         _limits: &super::super::isolation::ResourceLimits,
     ) -> EmitBytesOutcome {
+        std::thread::sleep(self.phase_delay);
         self.hir_emitted.borrow_mut().push(target.to_owned());
         if self.reanalyze_target.as_deref() == Some(target) {
             let _ = radix::program::analyze::analyze_package_retaining_library_cache(
@@ -155,6 +163,7 @@ impl BackendHooks for MockBackends {
         _work_dir: &Path,
         _limits: &super::super::isolation::ResourceLimits,
     ) -> TargetPrep {
+        std::thread::sleep(self.phase_delay);
         self.script_for(target, contract)
     }
 

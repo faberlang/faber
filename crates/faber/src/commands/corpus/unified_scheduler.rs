@@ -5,6 +5,7 @@ use super::super::supervisor::{
     ResidentSupervisor, StreamPolicy, SupervisorConfig, TerminalResult, TerminalStatus,
     WorkerIsolationConfig,
 };
+use super::super::unified_targets::{BackendHooks, ProductionBackends};
 use super::super::unified_worker::CaseRequest;
 use super::{
     CaseManifestSet, CaseReport, ManifestCase, TargetReport, UnifiedConfig, UnifiedRunReport,
@@ -31,6 +32,29 @@ fn run_ordered<F: FnMut(CaseReport)>(
     Option<super::super::supervisor::SupervisorStats>,
     Option<String>,
 ) {
+    run_ordered_with_support(
+        manifest,
+        config,
+        on_case,
+        super::super::supervisor::isolated_sessions_available(),
+        &ProductionBackends,
+    )
+}
+
+fn run_ordered_with_support<H: BackendHooks, F: FnMut(CaseReport)>(
+    manifest: &CaseManifestSet,
+    config: &UnifiedConfig,
+    on_case: &mut F,
+    sessions_available: bool,
+    hooks: &H,
+) -> (
+    Option<super::super::supervisor::SupervisorStats>,
+    Option<String>,
+) {
+    if !sessions_available {
+        eprintln!("unified corpus: session cleanup unavailable; using serial case execution");
+        return run_serial(manifest, config, on_case, hooks);
+    }
     let program = match std::env::current_exe() {
         Ok(program) => program,
         Err(error) => {
@@ -54,6 +78,56 @@ fn run_ordered<F: FnMut(CaseReport)>(
     )
 }
 
+fn run_serial<H: BackendHooks, F: FnMut(CaseReport)>(
+    manifest: &CaseManifestSet,
+    config: &UnifiedConfig,
+    on_case: &mut F,
+    hooks: &H,
+) -> (
+    Option<super::super::supervisor::SupervisorStats>,
+    Option<String>,
+) {
+    let mut serial_config = config.clone();
+    serial_config.max_workers = 1;
+    for case in &manifest.cases {
+        on_case(super::run_single_case(
+            case,
+            &manifest.targets,
+            &serial_config,
+            hooks,
+        ));
+    }
+    (None, None)
+}
+
+fn case_timeout(
+    case: &ManifestCase,
+    targets: &[String],
+    base: std::time::Duration,
+) -> std::time::Duration {
+    targets
+        .iter()
+        .filter_map(|target| case.target(target))
+        .fold(base, |total, contract| {
+            // C may run emitter, compiler version probe, PCH creation, compile and PCH retry;
+            // Go may emit and build; ISA may invoke an emitter. Tests run after the program.
+            let setup_phases = match contract.target.as_str() {
+                "c" => 5,
+                "go" => 2,
+                "isa" => 1,
+                _ => 0,
+            };
+            total
+                .saturating_add(contract.setup_timeout.saturating_mul(setup_phases))
+                .saturating_add(contract.run_timeout)
+                .saturating_add(if contract.run_tests {
+                    contract.run_timeout
+                } else {
+                    std::time::Duration::ZERO
+                })
+        })
+}
+
 fn run_with_worker<F: FnMut(CaseReport)>(
     manifest: &CaseManifestSet,
     config: &UnifiedConfig,
@@ -74,15 +148,7 @@ fn run_with_worker<F: FnMut(CaseReport)>(
                 .insert(case.index, error.to_string());
             Vec::new()
         });
-        let timeout = manifest
-            .targets
-            .iter()
-            .filter_map(|target| case.target(target))
-            .fold(config.limits.wall_timeout, |total, contract| {
-                total
-                    .saturating_add(contract.setup_timeout)
-                    .saturating_add(contract.run_timeout)
-            });
+        let timeout = case_timeout(case, &manifest.targets, config.limits.wall_timeout);
         JobSpec {
             report_index: case.index,
             case_id: case.id.clone(),

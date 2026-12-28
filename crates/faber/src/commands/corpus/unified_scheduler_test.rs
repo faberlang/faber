@@ -88,6 +88,7 @@ fn fake_unified_worker_entry() {
             target,
             attempt,
             worker_generation,
+            workspace_dir,
             payload,
             ..
         } = message
@@ -140,23 +141,33 @@ fn fake_unified_worker_entry() {
         if case_id == "last-hang" {
             std::thread::sleep(std::time::Duration::from_secs(30));
         }
-        match report_index {
-            0 => std::thread::sleep(std::time::Duration::from_millis(200)),
-            1 => std::process::exit(9),
-            2 => {
-                let mut cmd = std::process::Command::new("/bin/sh");
-                cmd.args(["-c", "exec sleep 30"]).process_group(0);
-                let child = cmd.spawn().expect("nested target");
-                std::fs::write(&request.case.input, child.id().to_string()).expect("pid marker");
-                std::thread::sleep(std::time::Duration::from_secs(30));
+        let report = if case_id == "slow-phases" {
+            let workspace = workspace_dir.expect("case workspace");
+            let config = UnifiedConfig::new(1, workspace.clone());
+            let hooks = super::super::unified_test::MockBackends::new(workspace.join("scripts"))
+                .with_phase_delay(std::time::Duration::from_millis(1800));
+            super::super::run_single_case(&request.case, &request.targets, &config, &hooks)
+        } else {
+            match report_index {
+                0 => std::thread::sleep(std::time::Duration::from_millis(200)),
+                1 => std::process::exit(9),
+                2 => {
+                    let mut cmd = std::process::Command::new("/bin/sh");
+                    cmd.args(["-c", "exec sleep 30"]).process_group(0);
+                    let child = cmd.spawn().expect("nested target");
+                    std::fs::write(&request.case.input, child.id().to_string())
+                        .expect("pid marker");
+                    std::thread::sleep(std::time::Duration::from_secs(30));
+                }
+                _ => {}
             }
-            _ => {}
-        }
-        let mut report = failed_case(&request.case, &request.targets, "fixture");
-        for row in report.targets.values_mut() {
-            row.status = "pass";
-            row.reason = None;
-        }
+            let mut report = failed_case(&request.case, &request.targets, "fixture");
+            for row in report.targets.values_mut() {
+                row.status = "pass";
+                row.reason = None;
+            }
+            report
+        };
         let truncated = case_id == "truncated";
         let response = ControlResponse::Completed {
             protocol_version: PROTOCOL_VERSION,
@@ -440,4 +451,106 @@ fn truncated_worker_report_marks_metrics_incomplete() {
     assert!(summary["peak_active"].is_null());
     assert!(summary["worker_loss_observed"].is_number());
     assert!(reports[0].targets.values().all(|row| row.status == "fail"));
+}
+
+#[cfg(unix)]
+#[test]
+fn unavailable_sessions_use_serial_target_backend() {
+    let root = tempfile::tempdir().expect("workspace");
+    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let input = repo.join("corpus/reference/concept/keyword-as-ident/print-warning.fab");
+    let manifest = manifest::load_single_manifest(&input, &["c"])
+        .unwrap_or_else(|error| panic!("manifest: {}", error.message));
+    let mut config = UnifiedConfig::new(1, root.path().join("work"));
+    config.max_workers = 8;
+    let hooks = super::super::unified_test::MockBackends::new(root.path().join("scripts"));
+    let mut reports = Vec::new();
+    let (stats, error) = run_ordered_with_support(
+        &manifest,
+        &config,
+        &mut |case| reports.push(case),
+        false,
+        &hooks,
+    );
+    assert!(stats.is_none());
+    assert!(error.is_none());
+    assert_eq!(reports.len(), 1);
+    assert_eq!(reports[0].targets["c"].status, "pass");
+    let summary = super::super::scheduler_summary(stats.as_ref(), error.as_deref());
+    assert!(summary["worker_loss"].is_null());
+    assert!(summary["peak_active"].is_null());
+}
+
+#[test]
+fn deadline_includes_cache_retry_and_test_dispatch() {
+    let manifest = fixture();
+    let mut case = manifest.cases[0].clone();
+    let contract = case.targets.get_mut("c").expect("c contract");
+    contract.setup_timeout = std::time::Duration::from_secs(7);
+    contract.run_timeout = std::time::Duration::from_secs(3);
+    contract.run_tests = true;
+    assert_eq!(
+        case_timeout(&case, &["c".into()], std::time::Duration::from_secs(1)),
+        std::time::Duration::from_secs(42)
+    );
+    assert_eq!(
+        case_timeout(&case, &["c".into()], std::time::Duration::MAX),
+        std::time::Duration::MAX
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn sequential_emission_and_build_fit_the_case_deadline() {
+    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let input = repo.join("corpus/reference/concept/keyword-as-ident/print-warning.fab");
+    let mut manifest = manifest::load_single_manifest(&input, &["go"])
+        .unwrap_or_else(|error| panic!("manifest: {}", error.message));
+    let contract = manifest.cases[0]
+        .targets
+        .get_mut("go")
+        .expect("go contract");
+    contract.setup_timeout = std::time::Duration::from_secs(3);
+    contract.run_timeout = std::time::Duration::from_millis(500);
+    contract.run_tests = false;
+    manifest.cases[0].id = "slow-phases".into();
+    let temp = tempfile::tempdir().expect("workspace");
+    let mut config = UnifiedConfig::new(1, temp.path().join("work"));
+    config.limits.wall_timeout = std::time::Duration::from_millis(10);
+    let exe = std::env::current_exe().expect("test executable");
+    let args = vec!["-c".into(), "exec 3>&1; exec 1>/dev/null; FABER_TEST_CASE_WORKER=1 exec \"$1\" --nocapture fake_unified_worker_entry".into(), "worker".into(), exe.to_string_lossy().into_owned()];
+    let mut reports = Vec::new();
+    let (stats, error) = run_with_worker(
+        &manifest,
+        &config,
+        &mut |case| reports.push(case),
+        "/bin/sh".into(),
+        args,
+        None,
+    );
+    assert!(error.is_none(), "{error:?}");
+    assert_eq!(stats.expect("stats").timeouts, 0);
+    assert_eq!(reports[0].targets["go"].status, "pass");
+}
+
+#[test]
+fn unavailable_sessions_run_check_only_case_without_spawning_worker() {
+    let root = tempfile::tempdir().expect("workspace");
+    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let input = repo.join("corpus/reference/concept/generics/prae.fab");
+    let manifest = manifest::load_single_manifest(&input, &["clif-jit"])
+        .unwrap_or_else(|error| panic!("manifest: {}", error.message));
+    let config = UnifiedConfig::new(1, root.path().join("work"));
+    let mut reports = Vec::new();
+    let (stats, error) = run_ordered_with_support(
+        &manifest,
+        &config,
+        &mut |case| reports.push(case),
+        false,
+        &ProductionBackends,
+    );
+    assert!(stats.is_none());
+    assert!(error.is_none());
+    assert_eq!(reports[0].targets["clif-jit"].status, "pass");
+    assert_eq!(reports[0].targets["clif-jit"].phase, "lower");
 }
