@@ -667,3 +667,138 @@ fn imported_mutating_methods_borrow_shared_field_for_each_call() {
     assert!(output.contains(".source.borrow_mut()).close()"), "{output}");
     assert!(output.contains(".source.borrow().inspect()"), "{output}");
 }
+
+#[test]
+fn policy_specialized_namespace_routes_forward_witness() {
+    use radix_types::{
+        GenericBindingSource, GenericPolicyArg, GenericWitness, ResolvedGenericBinding,
+        ResolvedGenericCall,
+    };
+
+    let mut interner = Interner::new();
+    let method = interner.intern("saluta");
+    let reexport = interner.intern("child.saluta");
+    let parameter = interner.intern("P");
+    let policy = interner.intern("fast");
+    let ns = DefId(3);
+    let call = HirId(999);
+    let mut types = TypeTable::new();
+    types.resolved_generic_calls.push(ResolvedGenericCall {
+        call_span: Span::default(),
+        call_id: Some(call),
+        callee: None,
+        bindings: vec![ResolvedGenericBinding {
+            name: parameter,
+            source: GenericBindingSource::Explicit,
+            witness: GenericWitness::Policy(GenericPolicyArg::Policy(policy)),
+        }],
+    });
+    let effects = ImportedNamespaceFunctionEffects {
+        policy_specialized: true,
+        is_failable: false,
+        is_async: false,
+        err_ty: None,
+        ret_ty: None,
+    };
+    let hir = empty_hir();
+    let mut libraries = aliasing_registry(ns, DefId(5), false);
+    libraries
+        .reexports
+        .insert((ns, "child".to_owned()), "crate::child".to_owned());
+    let mut codegen = RustCodegen::new_with_library_registry_and_test_selection(
+        &hir, &interner, &libraries, None,
+    );
+    let mut info = namespace_info(ns, Some(effects));
+    info.function_effects
+        .insert((ns, "child.saluta".to_owned()), effects);
+    codegen.set_imported_namespace_info(info);
+    let receiver = HirExpression {
+        id: HirId(0),
+        kind: HirExpressionKind::Path(ns),
+        ty: None,
+        span: Span::default(),
+    };
+    for route in 0..3 {
+        let mut writer = CodeWriter::new();
+        let mut emitter = ExprEmitter::new(
+            &codegen,
+            &types,
+            &mut writer,
+            ExprEmitPolicy::new(true, false, false),
+        );
+        match route {
+            0 => assert!(
+                try_generate_local_namespace_call(
+                    &mut emitter,
+                    call,
+                    &receiver,
+                    method,
+                    &[],
+                    &[],
+                    None,
+                    None
+                )
+                .unwrap()
+            ),
+            1 => assert!(
+                write_shape_checked_namespace_call(
+                    &mut emitter,
+                    call,
+                    &receiver,
+                    method,
+                    &[],
+                    &[],
+                    None,
+                    None
+                )
+                .unwrap()
+            ),
+            _ => assert!(
+                try_generate_library_reexport_namespace_call(
+                    &mut emitter,
+                    call,
+                    &receiver,
+                    reexport,
+                    &[],
+                    &[],
+                    None
+                )
+                .unwrap()
+            ),
+        }
+        let code = writer.finish();
+        let expected = if route == 2 {
+            "crate::child::saluta__faber_policy_66617374"
+        } else {
+            "crate::auxilium::saluta__faber_policy_66617374"
+        };
+        assert!(code.contains(expected), "{code}");
+    }
+    // Without a local namespace mapping, method dispatch reaches the library binding.
+    let mut codegen = RustCodegen::new_with_library_registry_and_test_selection(
+        &hir, &interner, &libraries, None,
+    );
+    let mut info = namespace_info(ns, Some(effects));
+    info.modules.clear();
+    codegen.set_imported_namespace_info(info);
+    let mut writer = CodeWriter::new();
+    let mut emitter = ExprEmitter::new(
+        &codegen,
+        &types,
+        &mut writer,
+        ExprEmitPolicy::new(true, false, false),
+    );
+    generate_method_call_expr(
+        &mut emitter,
+        call,
+        &receiver,
+        method,
+        &[],
+        &[],
+        None,
+        false,
+        None,
+    )
+    .unwrap();
+    assert_eq!(writer.finish(), "saluta__faber_policy_66617374()");
+}
