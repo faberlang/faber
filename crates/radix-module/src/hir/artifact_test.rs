@@ -3259,3 +3259,129 @@ functio loss(tensor<f32, [4]> x) → f32 {
     assert_eq!(loaded.interner.resolve(saved.companion_name), "loss_forward_saved");
     assert_eq!(saved.saves_type.map(|s| loaded.interner.resolve(s)), Some("LossSaves"));
 }
+
+#[test]
+fn ad_saved_intermediates_canonical_replay_and_invalid_sibling() {
+    use crate::codegen::{Target, generate_from_analyzed};
+    use crate::driver::{Config, Session};
+    use crate::hir::serialize::from_analyzed;
+
+    let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let fixture_path = repo_root.join("corpus/behavior/ad-saved-intermediates/main.fab");
+    let source = std::fs::read_to_string(&fixture_path).expect("read ad-saved-intermediates fixture");
+    let en = crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+        .expect("load English locale pack");
+    let session = Session::new(
+        Config::default()
+            .with_dev_locale_root()
+            .with_resolved_locale_pack(en.clone())
+            .with_target(Target::HirFhir),
+    );
+    let live = crate::program::analyze_prepared_program_path(&session, &fixture_path, &source)
+        .expect("ad-saved-intermediates fixture analyzes");
+
+    let mut artifact = from_analyzed(
+        &live,
+        "ad-saved-intermediates",
+        "corpus/behavior/ad-saved-intermediates/main.fab",
+    );
+    artifact.analysis_stamp = 0;
+
+    radix_hir_fhir::validate_hir_artifact(&artifact).expect("ad-saved-intermediates artifact validates");
+
+    // Invalid sibling record: a Named type head pointing to a function companion
+    // (rather than the named saves_type bundle) must still fail closed.
+    let (visit_saves_def, visit_forward_def) = artifact
+        .radix_lanes
+        .iter()
+        .filter_map(|entry| entry.backward.as_ref()?.forward_saved.as_ref())
+        .find(|saved| {
+            saved
+                .saves_type
+                .and_then(|sym| artifact.interner.get(sym.0 as usize))
+                .map(String::as_str)
+                == Some("VisitSaves")
+        })
+        .map(|saved| (saved.saves_def_id, saved.companion_def_id))
+        .expect("VisitSaves lane entry present");
+
+    let mut bad_target = artifact.clone();
+    let mut patched = false;
+    for authored in &mut bad_target.presentation.authored_types {
+        for arg in &mut authored.form.args {
+            if let radix_hir::HirTypeFormArg::Type(child) = arg
+                && let radix_hir::HirTypeFormHead::Named { def_id, .. } = &mut child.head
+                && *def_id == visit_saves_def
+            {
+                *def_id = visit_forward_def;
+                patched = true;
+            }
+        }
+    }
+    assert!(patched, "fixture must contain a Named VisitSaves type form");
+    assert!(
+        matches!(
+            radix_hir_fhir::validate_hir_artifact(&bad_target),
+            Err(HirArtifactError::InvalidPresentation { issue: "named_def_not_type", .. })
+        ),
+        "function companion def must not be admitted as a named type"
+    );
+
+    // Invalid sibling record: clearing saves_type hides the bundle name, so a
+    // Named reference to that saves_def_id must still fail closed.
+    let mut unnamed = artifact.clone();
+    for entry in &mut unnamed.radix_lanes {
+        if let Some(backward) = &mut entry.backward
+            && let Some(saved) = &mut backward.forward_saved
+            && saved.saves_def_id == visit_saves_def
+        {
+            saved.saves_type = None;
+        }
+    }
+    assert!(
+        matches!(
+            radix_hir_fhir::validate_hir_artifact(&unnamed),
+            Err(HirArtifactError::InvalidPresentation { issue: "named_def_not_type", .. })
+        ),
+        "unnamed saves bundle must not be admitted as a named type"
+    );
+
+    let compact = radix_hir_fhir::encode_canonical_sexp_compact(&artifact).expect("encode canonical compact sexp");
+    let bfab = radix_hir_fhir::encode_canonical_bfab(&artifact).expect("encode canonical bfab");
+
+    let doc_compact = radix_hir_fhir::decode_canonical_sexp(&compact).expect("decode canonical compact sexp");
+    let doc_bfab = radix_hir_fhir::decode_canonical_bfab(&bfab).expect("decode canonical bfab");
+
+    let from_compact = load_canonical_snapshot(doc_compact).expect("reload compact snapshot");
+    let from_bfab = load_canonical_snapshot(doc_bfab).expect("reload bfab snapshot");
+
+    let surface = crate::locale::KeywordSurface::new(&en);
+
+    for target in [Target::HirFaber, Target::HirRust, Target::HirC] {
+        let live_verdict = generate_from_analyzed(target, &live, &surface)
+            .map(|_| ())
+            .map_err(|e| format!("{e:?}"));
+        let compact_verdict = generate_from_analyzed(target, &from_compact, &surface)
+            .map(|_| ())
+            .map_err(|e| format!("{e:?}"));
+        let bfab_verdict = generate_from_analyzed(target, &from_bfab, &surface)
+            .map(|_| ())
+            .map_err(|e| format!("{e:?}"));
+        assert_eq!(compact_verdict, live_verdict, "compact verdict mismatch for {target:?}");
+        assert_eq!(bfab_verdict, live_verdict, "bfab verdict mismatch for {target:?}");
+    }
+
+    let live_mir = crate::mir::lower_analyzed_unit(live.application_view(), crate::mir::MirLoweringOptions::default())
+        .map(|_| ())
+        .map_err(|e| format!("{e:?}"));
+    let compact_mir =
+        crate::mir::lower_analyzed_unit(from_compact.application_view(), crate::mir::MirLoweringOptions::default())
+            .map(|_| ())
+            .map_err(|e| format!("{e:?}"));
+    let bfab_mir =
+        crate::mir::lower_analyzed_unit(from_bfab.application_view(), crate::mir::MirLoweringOptions::default())
+            .map(|_| ())
+            .map_err(|e| format!("{e:?}"));
+    assert_eq!(compact_mir, live_mir, "compact MIR lowering verdict mismatch");
+    assert_eq!(bfab_mir, live_mir, "bfab MIR lowering verdict mismatch");
+}
