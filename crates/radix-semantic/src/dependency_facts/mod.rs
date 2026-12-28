@@ -27,6 +27,9 @@ mod table;
 mod types;
 
 #[cfg(test)]
+#[path = "routes_soundness_test.rs"]
+mod routes_soundness_tests;
+#[cfg(test)]
 #[path = "routes_test.rs"]
 mod routes_tests;
 #[cfg(test)]

@@ -17,14 +17,18 @@
 //! evidence. Unsupported or unestablished `Route` targets and operand forms emit
 //! [`RouteEvidenceKind::Unresolved`] and mark [`IncompleteEvidenceReason::DynamicRoute`].
 
-use super::routes_classify::{normalize_builtin_route, transport_destination_slots};
+use super::routes_classify::{
+    classify_route_expr, legacy_leaf_family, normalize_builtin_route, transport_destination_slots,
+};
 use super::table::DependencyFactTable;
 use super::types::{
     DependencyEdgeProvenance, DependencyOwner, IncompleteEvidenceReason, OwnerDependencyRow,
 };
 use crate::Resolver;
 use crate::file_interface::RouteHandlerKind;
-use radix_hir::{DefId, HirAnnotation, HirItemKind, HirModule};
+use radix_hir::{
+    DefId, HirAnnotation, HirExpression, HirId, HirItemKind, HirModule, HirPresentation,
+};
 use radix_lexer::{Interner, Symbol};
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
@@ -48,7 +52,9 @@ impl RouteIdentity {
     pub fn from_spellings(authored: &str, expanded: &str) -> Self {
         let leaf_family = radix_target::Leaf::from_route(expanded)
             .or_else(|| radix_target::Leaf::from_route(authored))
-            .map(|leaf| leaf.as_str().to_owned());
+            .map(|leaf| leaf.as_str().to_owned())
+            .or_else(|| legacy_leaf_family(expanded))
+            .or_else(|| legacy_leaf_family(authored));
         let canonical = normalize_builtin_route(expanded).unwrap_or_else(|| expanded.to_owned());
         Self {
             authored: authored.to_owned(),
@@ -317,7 +323,84 @@ impl NestedRouteBuffer {
     pub(super) fn flush_into(self, table: &mut DependencyFactTable) {
         for (owner, (routes, dynamic_incomplete)) in self.rows {
             let row = table.entry_row(owner);
+            // Non-route edges inside closure bodies are currently attributed to `root_owner`.
+            row.mark_incomplete(IncompleteEvidenceReason::UnanalyzedNestedCallable);
             merge_routes_into_row(row, routes, dynamic_incomplete);
+        }
+    }
+}
+
+/// Active route/closure attribution context shared while walking one owner body.
+pub(super) struct RouteWalkState<'input, 'routes> {
+    pub(super) root_owner: DependencyOwner,
+    pub(super) route_owner: DependencyOwner,
+    closure_ordinals: Vec<u32>,
+    interner: &'input Interner,
+    presentation: Option<&'input HirPresentation>,
+    nested_routes: &'routes mut NestedRouteBuffer,
+}
+
+impl<'input, 'routes> RouteWalkState<'input, 'routes> {
+    pub(super) fn new(
+        owner: DependencyOwner,
+        interner: &'input Interner,
+        presentation: Option<&'input HirPresentation>,
+        nested_routes: &'routes mut NestedRouteBuffer,
+    ) -> Self {
+        Self {
+            root_owner: owner.clone(),
+            route_owner: owner,
+            closure_ordinals: vec![0],
+            interner,
+            presentation,
+            nested_routes,
+        }
+    }
+
+    pub(super) fn push_closure(&mut self) -> DependencyOwner {
+        let ordinal = self.closure_ordinals.last().copied().unwrap_or(0);
+        if let Some(last) = self.closure_ordinals.last_mut() {
+            *last = last.saturating_add(1);
+        }
+        let next = DependencyOwner::NestedCallable {
+            parent: Box::new(self.route_owner.clone()),
+            ordinal,
+        };
+        self.closure_ordinals.push(0);
+        std::mem::replace(&mut self.route_owner, next)
+    }
+
+    pub(super) fn pop_closure(&mut self, prev: DependencyOwner) {
+        self.closure_ordinals.pop();
+        self.route_owner = prev;
+    }
+
+    pub(super) fn record_route(
+        &mut self,
+        row: &mut OwnerDependencyRow,
+        expr_id: HirId,
+        route: Symbol,
+        opener: Option<&HirExpression>,
+        in_handled_region: bool,
+    ) {
+        let classified =
+            classify_route_expr(expr_id, route, opener, self.interner, self.presentation);
+        if self.route_owner == self.root_owner {
+            for evidence in classified.evidence {
+                row.insert_route(evidence, in_handled_region);
+            }
+            if classified.dynamic_route_incomplete {
+                row.mark_incomplete(IncompleteEvidenceReason::DynamicRoute);
+            }
+        } else {
+            for evidence in classified.evidence {
+                self.nested_routes.record(
+                    self.route_owner.clone(),
+                    evidence,
+                    in_handled_region,
+                    classified.dynamic_route_incomplete,
+                );
+            }
         }
     }
 }

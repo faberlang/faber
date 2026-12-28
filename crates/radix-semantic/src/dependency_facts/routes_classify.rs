@@ -232,6 +232,13 @@ fn classify_transport_op(
                 }
             }
             HirExpressionKind::Error => {
+                for &slot in dest_slots {
+                    operands.push(RouteOperandEvidence {
+                        index: crate::ordinal_u32(slot),
+                        role: RouteOperandRole::TransportDestinationPayload,
+                        value: RouteOperandValue::Dynamic,
+                    });
+                }
                 extra_unresolved = Some("error_operand".to_owned());
             }
             _ => {
@@ -341,7 +348,12 @@ fn operand_value_from_expr(expr: &HirExpression, interner: &Interner) -> RouteOp
 fn unwrap_transparent_expr(mut expr: &HirExpression) -> &HirExpression {
     loop {
         match &expr.kind {
-            HirExpressionKind::Conversion { source, .. } => expr = source,
+            HirExpressionKind::Conversion {
+                source,
+                route,
+                recovery,
+                ..
+            } if recovery.is_none() && route.is_none() => expr = source,
             HirExpressionKind::Widen { operand, .. } => expr = operand,
             HirExpressionKind::Ref(_, inner) | HirExpressionKind::Deref(inner) => expr = inner,
             _ => return expr,
@@ -371,6 +383,18 @@ fn is_builtin_route(canonical: &str) -> bool {
         || canonical.split([':', '/']).next().is_some_and(|prefix| {
             matches!(prefix, "db" | "file_reader" | "seratura" | "package_fs")
         })
+}
+
+pub(super) fn legacy_leaf_family(route: &str) -> Option<String> {
+    let prefix = if let Some(rest) = route.strip_prefix("faber:") {
+        rest.split('/').next()?
+    } else {
+        route.split([':', '/']).next()?
+    };
+    match prefix {
+        "file_reader" | "seratura" | "package_fs" => Some("fs".to_owned()),
+        _ => None,
+    }
 }
 
 pub(super) fn normalize_builtin_route(route: &str) -> Option<String> {
