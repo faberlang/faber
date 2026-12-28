@@ -1,0 +1,10 @@
++++ toml
+locale = "en"
+
++++ faber
+fn unused_invalid() → signed {
+    return "invalid-body"
+}
+
+main {
+}
