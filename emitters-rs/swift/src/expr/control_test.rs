@@ -2834,6 +2834,7 @@ fn matrix_display_and_endian_words_use_simple_swift_expressions() {
             )
             .unwrap();
             let out = writer.finish();
+            assert!(!out.contains("; ;"), "{out}");
             assert!(out.contains("var _fabword: UInt64 = 0"), "{out}");
             let prefix = if target == float { "" } else { "_faboffset + " };
             assert!(

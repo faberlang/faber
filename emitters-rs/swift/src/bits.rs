@@ -316,7 +316,7 @@ pub(crate) fn try_decode_bytes_list(
         ));
     }
     body.write(&format!(
-        "; _fabresult.append({swift}(truncatingIfNeeded: _fabword)) }}; return _fabresult"
+        "_fabresult.append({swift}(truncatingIfNeeded: _fabword)) }}; return _fabresult"
     ));
     let body = body.finish();
     let (expr_try, has_await) = crate::expr::collection::swift_expr_escaping_effects(&body);
