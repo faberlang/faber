@@ -435,6 +435,11 @@ fn analyze_package_with_frontend_skip_inner(
     norma_identity: NormaIdentity,
     #[cfg(feature = "hir-fhir")] lazy_reload: Option<&crate::ir_cache::LazyReloadContext<'_>>,
 ) -> Result<FrontendSkipAttempt, Vec<Diagnostic>> {
+    if baseline.carriage_mode != crate::ir_cache::ProviderCarriageMode::OmitCarried {
+        return Ok(FrontendSkipAttempt::Fallback {
+            reason: FrontendSkipMissReason::PolicyMismatch,
+        });
+    }
     let config = effective_package_config(config, input, seams.locale_loader)?;
     let mut spec = crate::discovery::discover_package(input).map_err(|diag| vec![*diag])?;
     apply_import_base_override(&config, &mut spec);

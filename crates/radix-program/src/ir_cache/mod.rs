@@ -553,3 +553,7 @@ pub(crate) fn hash_len_prefixed_str(hasher: &mut handroll::Sha256, value: &str) 
 #[cfg(test)]
 #[path = "ir_cache_test.rs"]
 mod ir_cache_test;
+
+#[cfg(all(test, feature = "hir-fhir"))]
+#[path = "hir_invalidation_matrix_test.rs"]
+mod hir_invalidation_matrix_test;
