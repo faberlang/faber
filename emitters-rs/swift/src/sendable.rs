@@ -191,6 +191,7 @@ impl<'a, 'b> SendableAnalyzer<'a, 'b> {
 
     fn check_type_uncached(&mut self, type_id: TypeId) -> (bool, bool) {
         match self.codegen.types.get(type_id) {
+            Type::Space(_) | Type::Point(_) => (false, false),
             Type::Primitive(prim) => (primitive_is_sendable(*prim), false),
             Type::Bits(width) => (!width.is_non_byte(), false),
             Type::SizedNumeric(prim, width) => (sized_numeric_is_sendable(*prim, *width), false),

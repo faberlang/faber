@@ -1,0 +1,25 @@
+#!/bin/bash
+# Compare a single driver command with the first 64 paired inputs. Mixed failures are expected.
+set -euo pipefail
+d="$PWD/target/services"
+batch=$(mktemp -d "$d/batch.XXXXXX")
+echo "$batch"
+mkdir -p "$batch/bin"
+cp "$d/golang/go.mod" "$batch/go.mod"
+c=()
+while read -r id; do
+  name=$(printf 'f%04d' "$id")
+  mkdir "$batch/$name"
+  cp "$d/src/$name.go" "$batch/$name/main.go"
+  c+=("$d/src/$name.c")
+done < <(awk 'NR<=64{print $1}' "$d/c-api-800.tsv")
+/usr/bin/time -p clang -pthread -O0 -I"$PWD/emitters-rs/c/runtime/c" -include-pch "$d/faber.pch" -fsyntax-only "${c[@]}" 2>"$batch/c.log" || test $? = 1
+(cd "$batch"; /usr/bin/time -p go build -p 8 -o bin/ ./... 2>go.log || test $? = 1)
+for lang in c go;do
+  grep '^real ' "$batch/$lang.log"
+  grep -E 'error:|^# ' "$batch/$lang.log" |cut -c1-100|head -12 || true
+done
+for lang in c go; do
+    diff <(awk '$2=="false"{printf "f%04d\n",$1}' "$d/$lang-api-64.tsv"|sort) \
+      <(grep -E 'error:|^# ' "$batch/$lang.log"|grep -Eo 'f[0-9]{4}'|sort -u)
+done

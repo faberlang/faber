@@ -750,6 +750,9 @@ fn scan_block_timeline(ir.Block b, signed depth, signed start_pos, mut map<signe
 
 fn build_block_timeline(ir.Func f) → BlockTimeline {
     let list<signed> rpo ← ir.rpo_block_ids(f)
+
+    if rpo.is_empty() then return BlockTimeline { rpo ← empty, ord_idx ← empty, blk_start ← empty, blk_end ← empty, blk_use ← empty, blk_def ← empty, raw_ranges ← empty, call_positions ← empty, program_points ← 0 }
+
     mut map<signed, signed> ord_idx ← empty
 
     for from rpo at [oi] let bid {
@@ -765,9 +768,10 @@ fn build_block_timeline(ir.Func f) → BlockTimeline {
     mut list<LiveRange> ranges ← empty
     mut list<signed> call_positions ← empty
     mut signed pos ← 0
+    let signed entry_depth ← when depths.is_empty() then 0 else depths[0]
 
     for from f.params let p {
-        record_def(p.val, p.ty, f.entry_block, depths[0], p.origin, pos, mut idx_by_val, mut ranges)
+        record_def(p.val, p.ty, f.entry_block, entry_depth, p.origin, pos, mut idx_by_val, mut ranges)
     }
 
     for from rpo at [oi] let bid {
@@ -1758,6 +1762,9 @@ fn append_return_constraints(ir.Block b, signed term_pos, TargetRegBank bank, ma
 fn derive_abi_and_op_constraints(ir.Func f, profile.TargetProfile p) → list<FixedConstraint> ⇥ RegPlanError {
     let TargetRegBank bank ← reg_bank_for_profile(p)
     let BlockTimeline tl ← build_block_timeline(f)
+
+    if tl.rpo.is_empty() then return empty
+
     let list<LiveRange> ranges ← compute_live_ranges(f, tl)
     mut map<signed, LiveRange> range_by_val ← empty
 
@@ -2046,6 +2053,24 @@ describe "norma:isa/reg_plan" {
             assert tp_assigned_pair(plan, 2)[0].id ≡ 1
             assert tp_assigned_pair(plan, 4)[0].id ≡ 0
             assert tp_assigned_pair(plan, 5)[0].id ≡ 2
+        }
+        catch err {
+            panic reg_plan.format_error(err)
+        }
+    }
+
+    test "derive_abi_and_op_constraints returns empty constraints for empty-blocks and entry-less funcs" {
+        let list<ir.FuncParam> params ← [tp_param(0, ir.ScalarTy.I64, 105, 0), tp_param(1, ir.ScalarTy.F64, 105, 0)]
+        let ir.Func empty_blocks ← ir.Func { id ← 105, name ← "empty_blocks", revision ← 1, params ← params, rets ← [ir.ScalarTy.I64], entry_block ← 0, blocks ← empty }
+        let ir.Block orphan_bb ← ir.Block { id ← 1, hint ← ir.BlockHint.Normal, params ← empty, insts ← empty, term ← variant ir.Term.Return { values ← [0] }, term_origin ← ir.origin(106, 1, -1, 0) }
+        let ir.Func missing_entry ← ir.Func { id ← 106, name ← "missing_entry", revision ← 1, params ← [tp_param(0, ir.ScalarTy.I64, 106, 0)], rets ← [ir.ScalarTy.I64], entry_block ← 0, blocks ← [orphan_bb] }
+        let profile.TargetProfile sysv ← profile.x86_64_unknown_linux_gnu()
+
+        do {
+            let list<reg_plan.FixedConstraint> cs_empty ← reg_plan.derive_abi_and_op_constraints(empty_blocks, sysv)
+            assert cs_empty.is_empty()
+            let list<reg_plan.FixedConstraint> cs_missing ← reg_plan.derive_abi_and_op_constraints(missing_entry, sysv)
+            assert cs_missing.is_empty()
         }
         catch err {
             panic reg_plan.format_error(err)

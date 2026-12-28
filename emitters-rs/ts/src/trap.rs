@@ -45,9 +45,9 @@ fn program_logic_class() -> u8 {
 pub(crate) fn trap_helpers() -> String {
     let mut helpers = String::from(
         r#"function __faberRaise(text: string, cls: number, abort: boolean): Error {
-  return Object.assign(new Error(text), { __faberTrap: true, __faberClass: cls, __faberAbortLine: abort });
+  return globalThis.Object.assign(new globalThis.Error(text), { __faberTrap: true, __faberClass: cls, __faberAbortLine: abort });
 }
-const __faberAbortClassTable: Map<string, number> = new Map([
+const __faberAbortClassTable: Map<string, number> = new globalThis.Map([
 "#,
     );
     for fault in FAULT_CODES {
@@ -60,7 +60,7 @@ const __faberAbortClassTable: Map<string, number> = new Map([
             trap::exit_class(kind)
         ));
     }
-    helpers.push_str("]);\nconst __faberWhitespace: Set<number> = new Set([");
+    helpers.push_str("]);\nconst __faberWhitespace: Set<number> = new globalThis.Set([");
     let whitespace = (0..=0x3000u32)
         .filter(|value| char::from_u32(*value).is_some_and(char::is_whitespace))
         .map(|value| value.to_string())

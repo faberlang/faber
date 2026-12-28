@@ -22,7 +22,7 @@ import from "norma:console"
 #
 # What this teaches:
 #   • A `valor ∪ none` that holds an integer converts to `inf` exactly, the
-#     same as a non-nullable `valor`: a small `int`, a `u64`, or an `inf` far
+#     same as a non-nullable `valor`: a small `signed`, a `u64`, or an `inf` far
 #     beyond 64 bits.
 #   • Anything else fails and `⊥` supplies the fallback. A float fails even
 #     when it is a whole number, so `1.5` never reads as `1`; an absent

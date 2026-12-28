@@ -94,7 +94,7 @@ pub(super) fn lower_term_with_config(
         function,
         signature,
         context,
-        domain: 0,
+        domain: Some(0),
         rank: 0,
         nested_workgroup: None,
         functions: &[],

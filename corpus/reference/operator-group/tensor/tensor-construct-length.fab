@@ -21,7 +21,7 @@ import from "norma:console"
 # =============================================================================
 #
 # What this teaches:
-#   • `tensor.construct(ys)` is `ys ↦ tensor<T, Shape>` behind a `⇥ string` signature. The shape comes from the store (`let tensor<int, [4]> t ← …`) or the element type is named (`tensor.construct<int>(ys)`).
+#   • `tensor.construct(ys)` is `ys ↦ tensor<T, Shape>` behind a `⇥ string` signature. The shape comes from the store (`let tensor<signed, [4]> t ← …`) or the element type is named (`tensor.construct<signed>(ys)`).
 #   • A lista that does not fill the shape is a failure the caller handles: `fac { … } cape err { … }` catches it and `⊥ fallback` supplies a value.
 #
 # Common mistakes:

@@ -11,12 +11,11 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-main {
-    let tensor<f32, [4]> weights ↤ [1.0, 1.5, 2.0, -3.0]
-    let list<u8> xs ← [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
-    let tensor<u8, [3, 4]> t ↤ xs
-    let list<f32> floats ← [1.0, 2.0, 3.0, 4.0]
-    let list<b8> raw ↤ floats via le
-    let tensor<f32, [4]> back ↤ raw via le
-    console.out ⇇ "§ § §\n"(weights[[1]], t[[1, 2]], back[[2]])
+@ public
+fn walk_upper(matrix<f32, [2, 3]> grid) → void {
+    for from grid at [r, c] let cell {
+        if r ≼ c {
+            console.out ⇇ "§ § §\n"(r, c, cell)
+        }
+    }
 }

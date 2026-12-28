@@ -64,7 +64,7 @@ pub fn materialize_for_guards<'a>(
         };
         let break_stmt = HirStatement {
             id: SYNTHETIC_GUARD_BREAK_ID,
-            kind: HirStatementKind::Break,
+            kind: HirStatementKind::Break(None),
             span,
         };
         let if_expr = HirExpression {

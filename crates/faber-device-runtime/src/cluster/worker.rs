@@ -51,11 +51,11 @@ use radix_device_cuda::{
     CudaDeviceInfo, CudaRuntime, E_CUDA_CONTEXT_LOST, FakeCudaDriver, system_runtime,
 };
 #[cfg(target_os = "macos")]
-use radix_device_metal::{MetalRuntime, SystemMetalDriver, system_devices};
+use radix_device_metal::{MetalRuntime, SharedMetalContext, SystemMetalDriver, system_devices};
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::{NonZeroU32, NonZeroUsize};
 use std::sync::{
-    Arc, Mutex, PoisonError,
+    Arc, Condvar, Mutex, PoisonError,
     atomic::{AtomicBool, AtomicU64, Ordering},
 };
 use std::time::Duration;
@@ -70,7 +70,7 @@ use wire::{
 /// Local error text plus an optional protocol or explicit wire fault category.
 /// Converting plain text loses category information; operation-specific fallbacks cover that case.
 #[derive(Debug)]
-struct WorkerError {
+pub(super) struct WorkerError {
     /// Detail for stderr or the local caller; not included in a wire `Fault` response.
     message: String,
     /// Original protocol failure, or `None` for runtime and other text-only failures.
@@ -329,6 +329,9 @@ struct WorkerState {
     prepared: BTreeMap<ArtifactId, Prepared>,
     /// Explicitly completed operations plus sentinel zero; retirement clears all nonzero IDs.
     completed: BTreeSet<CompletionId>,
+    /// Condition variable notified whenever a completion finishes or the worker closes, so
+    /// autonomous `BeginCollectivePlan` threads wake immediately when peer transfers land.
+    completion_notify: Arc<Condvar>,
     /// Unsynced GPU partitions that produced each asynchronous completion ID.
     /// Stream events are recorded lazily only when a cross-partition wait is actually issued.
     gpu_completion_partitions: BTreeMap<CompletionId, Vec<u32>>,
@@ -348,6 +351,9 @@ struct WorkerState {
     leased: Vec<ReadLease>,
     /// Aggregate bytes retained by outgoing snapshots until their guards are dropped.
     inflight_snapshot_bytes: u64,
+    /// True when one or more Metal partitions hold lazily-encoded uncommitted command buffers
+    /// that should be submitted together before blocking on any single partition.
+    metal_pending_submit: bool,
     /// Terminal dispatch gate, set by cleanup even if native releases reported failures.
     closed: bool,
 }
@@ -497,10 +503,43 @@ fn fake_cuda_devices(config: &ClusterWorkerConfig) -> Vec<CudaDeviceInfo> {
         .collect()
 }
 
+#[cfg(target_os = "macos")]
+struct WorkerMetalPool {
+    devices: Vec<radix_device_metal::MetalDeviceInfo>,
+    contexts: BTreeMap<u64, (SharedMetalContext, usize)>,
+}
+
+#[cfg(target_os = "macos")]
+impl WorkerMetalPool {
+    fn open_driver(
+        &mut self,
+        target_ordinal: u32,
+        total_partitions: u32,
+    ) -> Result<SystemMetalDriver, String> {
+        let info = self
+            .devices
+            .get(target_ordinal as usize)
+            .ok_or_else(|| format!("Metal device ordinal {target_ordinal} is absent"))?;
+        let registry_id = info.registry_id;
+        let entry = match self.contexts.entry(registry_id) {
+            std::collections::btree_map::Entry::Occupied(occupied) => occupied.into_mut(),
+            std::collections::btree_map::Entry::Vacant(vacant) => {
+                let ctx = SharedMetalContext::open_for_partitions(registry_id, total_partitions)
+                    .map_err(|error| format!("worker Metal open: {error:?}"))?;
+                vacant.insert((ctx, 0))
+            }
+        };
+        let slot = entry.1;
+        entry.1 = entry.1.saturating_add(1);
+        Ok(SystemMetalDriver::open_shared(&entry.0, slot))
+    }
+}
+
 fn open_gpu_partition(
     config: &ClusterWorkerConfig,
     partition: &PartitionConfig,
     local_index: usize,
+    #[cfg(target_os = "macos")] metal_pool: &mut Option<WorkerMetalPool>,
 ) -> Result<(Box<dyn DeviceRuntime>, wire::PartitionDescriptor), String> {
     let target_ordinal = partition
         .device_ordinal
@@ -524,12 +563,12 @@ fn open_gpu_partition(
         WorkerDeviceKind::Metal => {
             #[cfg(target_os = "macos")]
             {
-                let devices = system_devices();
-                let info = devices
-                    .get(target_ordinal as usize)
-                    .ok_or_else(|| format!("Metal device ordinal {target_ordinal} is absent"))?;
-                let driver = SystemMetalDriver::open(info.registry_id)
-                    .map_err(|error| format!("worker Metal open: {error:?}"))?;
+                let total_partitions = u32::try_from(config.partitions.len()).unwrap_or(1);
+                let pool = metal_pool.get_or_insert_with(|| WorkerMetalPool {
+                    devices: system_devices(),
+                    contexts: BTreeMap::new(),
+                });
+                let driver = pool.open_driver(target_ordinal, total_partitions)?;
                 (
                     Box::new(MetalRuntime::new(driver)),
                     DeviceClass::Backend(DeviceBackend::Metal),
@@ -594,6 +633,8 @@ impl WorkerState {
         let engine = Arc::new(CpuLaneEngine::default());
         let mut runtimes = PartitionTable::default();
         let mut partition_descriptors = Vec::new();
+        #[cfg(target_os = "macos")]
+        let mut metal_pool: Option<WorkerMetalPool> = None;
         for (local_index, partition) in config.partitions.iter().enumerate() {
             match config.device {
                 WorkerDeviceKind::Cpu => {
@@ -614,16 +655,26 @@ impl WorkerState {
                     runtimes.insert_idle(partition.id, opened.runtime);
                 }
                 WorkerDeviceKind::Cuda | WorkerDeviceKind::Metal | WorkerDeviceKind::FakeCuda => {
-                    let (runtime, descriptor) =
-                        open_gpu_partition(&config, partition, local_index)?;
+                    let (runtime, descriptor) = open_gpu_partition(
+                        &config,
+                        partition,
+                        local_index,
+                        #[cfg(target_os = "macos")]
+                        &mut metal_pool,
+                    )?;
                     runtimes.insert_idle(partition.id, runtime);
                     partition_descriptors.push(descriptor);
                 }
             }
         }
-        // Probe intra-worker peer links across all local GPU pairs (enables NVLink P2P on CUDA).
+        // Probe intra-worker peer links across all local CUDA/FakeCuda pairs (enables NVLink
+        // P2P on CUDA). Metal partitions classify same-ordinal pairs in-memory on the coordinator
+        // and execute intra-worker copies locally over unified memory without O(K^2) probes.
         let mut local_links = BTreeMap::new();
-        if config.device.is_gpu() && config.partitions.len() > 1 {
+        if config.device.is_gpu()
+            && config.device != WorkerDeviceKind::Metal
+            && config.partitions.len() > 1
+        {
             let endpoints: Vec<(u32, Option<PeerEndpoint>)> = config
                 .partitions
                 .iter()
@@ -688,6 +739,7 @@ impl WorkerState {
             uploads: BTreeMap::new(),
             prepared: BTreeMap::new(),
             completed: BTreeSet::from([CompletionId(0)]),
+            completion_notify: Arc::new(Condvar::new()),
             gpu_completion_partitions: BTreeMap::new(),
             pending_gpu_events: BTreeMap::new(),
             used_completions: BTreeSet::new(),
@@ -697,6 +749,7 @@ impl WorkerState {
             peer_pool: Arc::new(PeerChannelPool::default()),
             leased: Vec::new(),
             inflight_snapshot_bytes: 0,
+            metal_pending_submit: false,
             closed: false,
         })
     }
@@ -734,6 +787,7 @@ impl WorkerState {
             return Err("completion was repeated or completion budget exhausted".to_owned());
         }
         self.completed.insert(completion);
+        self.completion_notify.notify_all();
         Ok(())
     }
     /// Verify an ID is above the retirement watermark, unused, and within the completion budget
@@ -787,6 +841,21 @@ impl WorkerState {
         self.completed.insert(CompletionId(0));
         self.used_completions.clear();
         self.retired_through = through;
+        Ok(())
+    }
+
+    /// Non-blockingly commit all lazily-encoded Metal command buffers across idle partitions
+    /// so the GPU executes them concurrently before any per-partition sync/read blocks.
+    fn submit_pending_metal_partitions(&mut self) -> Result<(), WorkerError> {
+        if !self.metal_pending_submit {
+            return Ok(());
+        }
+        self.metal_pending_submit = false;
+        for (_, runtime) in self.runtimes.iter_idle_mut() {
+            runtime
+                .submit()
+                .map_err(|error| WorkerError::from_host("worker Metal batch submit", error))?;
+        }
         Ok(())
     }
 
@@ -1290,6 +1359,9 @@ impl WorkerState {
             }
         }
         self.record_gpu_completion(launch.completion, &[launch.partition]);
+        if self.config.device == WorkerDeviceKind::Metal {
+            self.metal_pending_submit = true;
+        }
         self.complete(launch.completion)?;
         self.stats.completed_launches = self.stats.completed_launches.saturating_add(1);
         let completed = self
@@ -1419,8 +1491,12 @@ impl WorkerState {
             }
         } else {
             let is_gpu = self.config.device.is_gpu();
+            let is_metal = self.config.device == WorkerDeviceKind::Metal;
+            if is_metal {
+                self.submit_pending_metal_partitions()?;
+            }
             let src_rt = self.runtime(src_part)?;
-            if is_gpu {
+            if is_gpu && !is_metal {
                 src_rt
                     .sync()
                     .map_err(|error| WorkerError::from_host("worker local peer sync", error))?;
@@ -1432,7 +1508,7 @@ impl WorkerState {
                 self.release_gpu_events_for_partition(src_part);
             }
             let dst_rt = self.runtime(dst_part)?;
-            let write_res = if is_gpu {
+            let write_res = if is_gpu && !is_metal {
                 dst_rt.write_async(dst_native, destination_byte_offset, &payload)
             } else {
                 dst_rt.write(dst_native, destination_byte_offset, &payload)
@@ -1741,6 +1817,7 @@ impl WorkerState {
         self.uploads.clear();
         self.prepared.clear();
         self.closed = true;
+        self.completion_notify.notify_all();
         (self.peer_pool.clone(), self.config.clone())
     }
 }
@@ -1927,6 +2004,9 @@ fn dispatch(
             completion,
         } => {
             state.check_completion_available(completion)?;
+            if state.config.device == WorkerDeviceKind::Metal {
+                state.submit_pending_metal_partitions()?;
+            }
             state
                 .runtime(partition)?
                 .sync()
@@ -1973,6 +2053,9 @@ fn dispatch(
             after,
         } => {
             state.wait_for(&[after])?;
+            if state.config.device == WorkerDeviceKind::Metal {
+                state.submit_pending_metal_partitions()?;
+            }
             state.sync_gpu_dependency(after)?;
             let chunk = u64::from(wire::Limits::default().max_chunk_bytes);
             let mut messages = Vec::new();
@@ -2671,7 +2754,11 @@ impl Drop for LocalWorker {
 
 /// Wrap a response in the configured session and the originating request ID.
 /// This constructs metadata only; the channel still enforces session and message limits.
-fn response(config: &ClusterWorkerConfig, request: RequestId, message: Message) -> Envelope {
+pub(super) fn response(
+    config: &ClusterWorkerConfig,
+    request: RequestId,
+    message: Message,
+) -> Envelope {
     Envelope {
         job: config.job,
         session: config.session,
@@ -2687,7 +2774,7 @@ fn response(config: &ClusterWorkerConfig, request: RequestId, message: Message) 
 /// metadata in the channel; admission messages are subsequently checked by the transport.
 /// Returns the certificate-bound identity, or text on absent membership, capability
 /// construction failure, or channel authorization failure. Does not itself exchange frames.
-fn authorize(
+pub(super) fn authorize(
     channel: &mut Channel,
     config: &ClusterWorkerConfig,
     build: Digest,
@@ -2869,13 +2956,13 @@ fn transfer_to_peer(
 }
 
 /// Persistent per-destination mTLS peer channel reused across transfer steps.
-struct PooledPeerChannel {
-    channel: Channel,
+pub(super) struct PooledPeerChannel {
+    pub(super) channel: Channel,
     next_request: u64,
 }
 
 impl PooledPeerChannel {
-    fn next_request_id(&mut self) -> Result<RequestId, String> {
+    pub(super) fn next_request_id(&mut self) -> Result<RequestId, String> {
         self.next_request = self
             .next_request
             .checked_add(1)
@@ -2890,7 +2977,7 @@ impl PooledPeerChannel {
 /// run in parallel without head-of-line blocking, while repeated steps to the same remote
 /// worker reuse one TLS 1.3 connection with zero extra handshakes.
 #[derive(Default)]
-struct PeerChannelPool {
+pub(super) struct PeerChannelPool {
     slots: Mutex<BTreeMap<wire::WorkerId, Arc<Mutex<Option<PooledPeerChannel>>>>>,
     connect_count: AtomicU64,
     closed: AtomicBool,
@@ -2906,50 +2993,51 @@ impl PeerChannelPool {
             .clone()
     }
 
-    fn connect_count(&self) -> u64 {
+    pub(super) fn connect_count(&self) -> u64 {
         self.connect_count.load(Ordering::Acquire)
     }
 
-    fn connect_peer(
+    fn connect_peer_once(
         &self,
         config: &ClusterWorkerConfig,
         member: &super::config::MemberConfig,
         build: Digest,
-    ) -> Result<PooledPeerChannel, String> {
-        let tls = config.client_tls()?;
+    ) -> Result<PooledPeerChannel, (String, bool)> {
+        let tls = config.client_tls().map_err(|err| (err, false))?;
         let server_name = member.tls_server_name();
+        let addr = member
+            .endpoint
+            .parse()
+            .map_err(|_| ("peer endpoint is invalid".to_owned(), false))?;
         let mut channel = Channel::connect(
-            member
-                .endpoint
-                .parse()
-                .map_err(|_| "peer endpoint is invalid")?,
+            addr,
             &server_name,
             &tls,
             wire::Limits::default(),
             Duration::from_millis(config.timeout_ms),
         )
-        .map_err(|error| error.to_string())?;
-        let peer = authorize(&mut channel, config, build, true)?;
+        .map_err(|error| (error.to_string(), true))?;
+        let peer = authorize(&mut channel, config, build, true).map_err(|err| (err, false))?;
         if peer.worker != member.worker {
-            return Err("peer endpoint certificate has another worker identity".to_owned());
+            return Err((
+                "peer endpoint certificate has another worker identity".to_owned(),
+                false,
+            ));
         }
         let mut own = config.identity();
         own.role = ChannelRole::Peer;
+        let admission = config.admission(own, build).map_err(|err| (err, false))?;
         channel
-            .send(&response(
-                config,
-                RequestId(1),
-                Message::Admit(config.admission(own, build)?),
-            ))
-            .map_err(|error| error.to_string())?;
+            .send(&response(config, RequestId(1), Message::Admit(admission)))
+            .map_err(|error| (error.to_string(), true))?;
         if !matches!(
             channel
                 .receive()
-                .map_err(|error| error.to_string())?
+                .map_err(|error| (error.to_string(), true))?
                 .message,
             Message::Admitted(_)
         ) {
-            return Err("peer did not admit transfer channel".to_owned());
+            return Err(("peer did not admit transfer channel".to_owned(), false));
         }
         self.connect_count.fetch_add(1, Ordering::AcqRel);
         Ok(PooledPeerChannel {
@@ -2958,7 +3046,32 @@ impl PeerChannelPool {
         })
     }
 
-    fn with_channel<T>(
+    fn connect_peer(
+        &self,
+        config: &ClusterWorkerConfig,
+        member: &super::config::MemberConfig,
+        build: Digest,
+    ) -> Result<PooledPeerChannel, String> {
+        const RETRY_BACKOFF_MS: [u64; 3] = [15, 40, 100];
+        let jitter_ms = (config.worker.0 % 7).saturating_mul(3);
+        let mut attempt = 0usize;
+        loop {
+            match self.connect_peer_once(config, member, build) {
+                Ok(pooled) => return Ok(pooled),
+                Err((error, false)) => return Err(error),
+                Err((error, true)) => {
+                    if attempt >= RETRY_BACKOFF_MS.len() || self.closed.load(Ordering::Acquire) {
+                        return Err(error);
+                    }
+                    let delay_ms = RETRY_BACKOFF_MS[attempt].saturating_add(jitter_ms);
+                    attempt = attempt.saturating_add(1);
+                    std::thread::sleep(Duration::from_millis(delay_ms));
+                }
+            }
+        }
+    }
+
+    pub(super) fn with_channel<T>(
         &self,
         config: &ClusterWorkerConfig,
         member: &super::config::MemberConfig,
@@ -3000,7 +3113,7 @@ impl PeerChannelPool {
         result
     }
 
-    fn close_all(&self, config: &ClusterWorkerConfig) {
+    pub(super) fn close_all(&self, config: &ClusterWorkerConfig) {
         const MAX_SHUTDOWN_CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
         const SLOT_POLL_INTERVAL: Duration = Duration::from_millis(5);
         self.closed.store(true, Ordering::Release);
@@ -3195,6 +3308,90 @@ fn send_broadcast_to_peer(
             .unreserve_completion(broadcast.completion);
     }
     result.map_err(WorkerError::from)
+}
+
+/// Wait until every completion in `waits` has completed on this worker (or fail if the worker
+/// closes, `stop` is triggered, or `deadline` expires). When `sync_gpu` is true, also
+/// synchronizes any asynchronous GPU stream that produced the awaited completions so
+/// subsequent host snapshots observe finished bytes.
+fn wait_for_completions(
+    state: &Arc<Mutex<WorkerState>>,
+    stop: &Arc<AtomicBool>,
+    waits: &[CompletionId],
+    deadline: std::time::Instant,
+    sync_gpu: bool,
+) -> Result<(), WorkerError> {
+    if waits.is_empty() {
+        return Ok(());
+    }
+    const WAIT_POLL_CAP: Duration = Duration::from_millis(50);
+    let condvar = state
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .completion_notify
+        .clone();
+    let mut locked = state.lock().unwrap_or_else(PoisonError::into_inner);
+    loop {
+        if locked.closed || stop.load(Ordering::Acquire) {
+            return Err("worker session closed while awaiting collective dependency".into());
+        }
+        if waits
+            .iter()
+            .all(|completion| locked.completed.contains(completion))
+        {
+            if sync_gpu {
+                for &completion in waits {
+                    locked.sync_gpu_dependency(completion)?;
+                }
+            }
+            return Ok(());
+        }
+        let now = std::time::Instant::now();
+        if now >= deadline {
+            return Err(WorkerError::with_fault(
+                "collective plan dependency wait deadline exceeded",
+                FaultCode::Dependency,
+                None,
+            ));
+        }
+        let slice = (deadline - now).min(WAIT_POLL_CAP);
+        let (guard, _) = condvar
+            .wait_timeout(locked, slice)
+            .unwrap_or_else(PoisonError::into_inner);
+        locked = guard;
+    }
+}
+
+/// Execute all dependency-ordered rounds of a `CollectivePlan` autonomously on this worker.
+///
+/// Each step waits on its local incoming completion dependencies (syncing GPU streams before
+/// snapshotting) and dispatches its peer broadcasts over the persistent peer channel pool.
+/// After all steps complete, waits for `plan.final_waits` so every expected incoming peer
+/// transfer has landed before reporting plan completion to the coordinator.
+fn execute_collective_plan(
+    state: &Arc<Mutex<WorkerState>>,
+    config: &ClusterWorkerConfig,
+    build: Digest,
+    stop: &Arc<AtomicBool>,
+    plan: &wire::CollectivePlan,
+) -> Result<(), WorkerError> {
+    let deadline = std::time::Instant::now()
+        .checked_add(Duration::from_millis(config.timeout_ms))
+        .ok_or("worker collective deadline overflow")?;
+    for step in &plan.steps {
+        wait_for_completions(state, stop, &step.wait_completions, deadline, true)?;
+        for broadcast in &step.sends {
+            if broadcast.produced.0 != 0 {
+                wait_for_completions(state, stop, &[broadcast.produced], deadline, true)?;
+            }
+            let (snapshot, lease) = snapshot_broadcast_transfer(state, config, broadcast)?;
+            let send_result = send_broadcast_to_peer(state, config, build, broadcast, &snapshot);
+            drop(lease);
+            send_result?;
+        }
+    }
+    wait_for_completions(state, stop, &plan.final_waits, deadline, false)?;
+    Ok(())
 }
 
 /// Send snapshot bytes over a persistent pooled mTLS peer channel and publish source completion.
@@ -3464,8 +3661,8 @@ fn serve_channel(
             Message::Close | Message::Cancel => {
                 let cancelled = matches!(envelope.message, Message::Cancel);
                 if identity.role == ChannelRole::Coordinator {
-                    close_worker_state(state);
                     stop.store(true, Ordering::Release);
+                    close_worker_state(state);
                 }
                 let message = if cancelled {
                     Message::Cancelled
@@ -3681,6 +3878,96 @@ fn serve_channel(
                                 },
                             ))
                             .map_err(|send_err| send_err.to_string())?;
+                    }
+                }
+            }
+            Message::BeginCollectivePlan(plan) => {
+                let reserve_result = (|| -> Result<(), WorkerError> {
+                    for step in &plan.steps {
+                        for broadcast in &step.sends {
+                            let _member = resolve_remote_broadcast_member(config, broadcast)?;
+                        }
+                    }
+                    let mut locked = state.lock().unwrap_or_else(PoisonError::into_inner);
+                    if locked.closed {
+                        return Err("collective plan rejected: worker session closed".into());
+                    }
+                    locked.reserve_completion(plan.completion)?;
+                    Ok(())
+                })();
+                if let Err(error) = reserve_result {
+                    let code = error.fault_code(FaultCode::Dependency);
+                    let terminal = error.is_context_lost();
+                    eprintln!("worker collective plan refused: {error}");
+                    channel
+                        .send(&response(
+                            config,
+                            request,
+                            Message::Fault {
+                                code,
+                                logical_call: error.logical_call,
+                                lane: None,
+                            },
+                        ))
+                        .map_err(|send_err| send_err.to_string())?;
+                    if terminal {
+                        close_worker_state(state);
+                        stop.store(true, Ordering::Release);
+                        return Err(error.to_string());
+                    }
+                    continue;
+                }
+                if let Err(error) =
+                    channel.send(&response(config, request, Message::Accepted { request }))
+                {
+                    state
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .unreserve_completion(plan.completion);
+                    return Err(error.to_string());
+                }
+                let exec_result = execute_collective_plan(state, config, build, stop, &plan)
+                    .and_then(|()| {
+                        state
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .complete(plan.completion)
+                            .map_err(WorkerError::from)
+                    });
+                match exec_result {
+                    Ok(()) => channel
+                        .send(&response(
+                            config,
+                            request,
+                            Message::Completed {
+                                completion: plan.completion,
+                            },
+                        ))
+                        .map_err(|error| error.to_string())?,
+                    Err(error) => {
+                        state
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .unreserve_completion(plan.completion);
+                        let code = error.fault_code(FaultCode::Dependency);
+                        let terminal = error.is_context_lost();
+                        eprintln!("worker collective plan failed: {error}");
+                        channel
+                            .send(&response(
+                                config,
+                                request,
+                                Message::Fault {
+                                    code,
+                                    logical_call: error.logical_call,
+                                    lane: None,
+                                },
+                            ))
+                            .map_err(|send_err| send_err.to_string())?;
+                        if terminal {
+                            close_worker_state(state);
+                            stop.store(true, Ordering::Release);
+                            return Err(error.to_string());
+                        }
                     }
                 }
             }
@@ -4102,10 +4389,10 @@ pub fn run_worker_with_listener(
                         coordinator && !coordinator_seen.swap(true, Ordering::AcqRel);
                     if let Err(error) = serve_channel(channel, &config, build, &state, &stop) {
                         eprintln!("worker channel ended: {error}");
-                        if is_primary_coordinator {
-                            close_worker_state(&state);
-                            stop.store(true, Ordering::Release);
-                        }
+                    }
+                    if is_primary_coordinator {
+                        stop.store(true, Ordering::Release);
+                        close_worker_state(&state);
                     }
                 }));
             }

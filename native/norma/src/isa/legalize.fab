@@ -67,14 +67,13 @@ an empty list.
 # Profile-driven legalization for full-LIR virtual ISA functions.
 #
 # Public import: import from "norma:isa/legalize"
-# Depends on: norma:isa/{ir,profile,validate,wide,float_ops,simd_atomic}, norma:lir/{ir,types}
+# Depends on: norma:isa/{ir,profile,validate,wide,float_ops,simd_atomic}, norma:lir/types
 import from "norma:isa/ir"
 import from "norma:isa/profile"
 import from "norma:isa/validate"
 import from "norma:isa/wide"
 import from "norma:isa/float_ops"
 import from "norma:isa/simd_atomic"
-import from "norma:lir/ir" let lir_ir
 import from "norma:lir/types"
 
 const signed V128_MIN_BYTES = 16
@@ -454,26 +453,6 @@ fn verify_float_op_decision(profile.TargetProfile p, signed func_id, ir.Inst ins
     }
 }
 
-fn map_atomic_op(ir.AtomicOp op) → lir_ir.AtomicOp {
-    match op {
-        case ir.AtomicOp.Load then return lir_ir.AtomicOp.Load
-        case ir.AtomicOp.Store then return lir_ir.AtomicOp.Store
-        case ir.AtomicOp.Add then return lir_ir.AtomicOp.Add
-        case ir.AtomicOp.Exchange then return lir_ir.AtomicOp.Exchange
-        case ir.AtomicOp.CompareExchange then return lir_ir.AtomicOp.CompareExchange
-    }
-}
-
-fn map_ordering(ir.Ordering ord) → lir_ir.Ordering {
-    match ord {
-        case ir.Ordering.Relaxed then return lir_ir.Ordering.Relaxed
-        case ir.Ordering.Acquire then return lir_ir.Ordering.Acquire
-        case ir.Ordering.Release then return lir_ir.Ordering.Release
-        case ir.Ordering.AcqRel then return lir_ir.Ordering.AcqRel
-        case ir.Ordering.SeqCst then return lir_ir.Ordering.SeqCst
-    }
-}
-
 fn atomic_width_ty(ir.Inst inst, ir.AtomicOp aop, signed ∪ none val, map<signed, ir.ScalarTy> vtypes) → ir.ScalarTy {
     if aop ≡ ir.AtomicOp.Store and val ⊭ none {
         let ir.ScalarTy ∪ none store_vty ← vtypes.get(val)
@@ -489,7 +468,7 @@ fn classify_atomic_inst(profile.TargetProfile p, signed func_id, ir.Inst inst, i
 
     let signed cid ← when inst.id ≽ 0 then inst.id else 0
     let signed fid ← when func_id ≽ 0 then func_id else 0
-    let simd_atomic.AtomicConstraint ac ← simd_atomic.AtomicConstraint { id ← cid, func_id ← fid, op ← map_atomic_op(aop), width_ty ← ir.to_lir_ty(width_ty), ordering ← map_ordering(ord), failure_ordering ← null, align ← variant types.AlignFact.Natural, offset_bytes ← 0, mem_access_id ← null, origin ← normalize_origin(inst.origin) }
+    let simd_atomic.AtomicConstraint ac ← simd_atomic.AtomicConstraint { id ← cid, func_id ← fid, op ← aop, width_ty ← ir.to_lir_ty(width_ty), ordering ← ord, failure_ordering ← null, align ← variant types.AlignFact.Natural, offset_bytes ← 0, mem_access_id ← null, origin ← normalize_origin(inst.origin) }
     let list<simd_atomic.ConstraintError> errs ← simd_atomic.verify_atomic_constraint(ac, p)
 
     if errs.is_empty() then return variant Direct

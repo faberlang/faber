@@ -144,7 +144,9 @@ impl TypeChecker<'_> {
             | Type::SymbolicSigned { .. }
             | Type::SymbolicUnsigned { .. }
             | Type::SymbolicBits { .. }
-            | Type::SymbolicDecimal { .. } => (false, None),
+            | Type::SymbolicDecimal { .. }
+            | Type::Space(_)
+            | Type::Point(_) => (false, None),
         }
     }
     /// Inspect stored fields after substituting an applied nominal's witnesses.

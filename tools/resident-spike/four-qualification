@@ -1,0 +1,25 @@
+#!/bin/bash
+# Regression controls for the opt-in portable single-entry route.
+set -euo pipefail
+root=$1
+mkdir "$root"
+awk '/\/(byte-view-endian-tensor-roundtrip|tensor-window-copy-into-writes-the-base|sort-method-direction-policy-forward|policy-generic-head-via-en|bounded-cord-textus-split-widens-to-textus)\/main.fab$/ {
+    print NR-1 "\t" $0
+}' target/four/list >"$root/jobs"
+test "$(wc -l <"$root/jobs")" -eq 5
+FOUR_NATIVE=0 tools/resident-spike/target/debug/four-way "$root" "$root/jobs" >"$root/results.tsv"
+bash tools/resident-spike/four-report "$root"
+awk -F '\t' '
+$5!=4 || $7!="pass" {exit 1}
+/sort-method-direction-policy-forward/ && $6!="pass" {exit 1}
+/bounded-cord-textus-split-widens-to-textus/ && ($6!="pass" || $8!="pass" || $9!="pass") {exit 1}
+/byte-view-endian-tensor-roundtrip|tensor-window-copy-into-writes-the-base/ {
+    if($8!="qualify" || $9!="qualify")exit 1
+    code=($2~/byte-view/ ? "E1256" : "E1847")
+    for(i=1;i<=2;i++){
+        target=(i==1?"c":"go")
+        path=ARGV[1];sub(/results.tsv$/,$1 "/" target ".err",path)
+        if((getline message <path)!=1 || index(message,target " " code " ")!=1)exit 1
+        close(path)
+    }
+}' "$root/results.tsv"

@@ -759,6 +759,110 @@ header line (`schema S { columna signatus id }`) is permitted, while
 is rejected at parse time with `E1671` (`PARSE010:schema_nested_column`). Methods
 (`schema_method`) and `implet` (`schema_inheritance`) are also parse errors.
 
+### Computational Spaces and Typed Points (planned)
+
+**Planned** (`@status planned` on `spatium_decl`, `space_*`, and `punctum_type`; parser AST and lowering follow in later tasks). A `spatium` declaration defines a finite, typed configuration or coordinate space (`spatium_decl`), and `punctum<S>` names a valid point inhabited by that space (`punctum_type`).
+
+**Core contextual reader spellings.** All space and point words are tokenless contextual keywords (except `axis`, which already carries a token identity in parameter/argument mode slots) and remain ordinary identifiers outside their grammar slots:
+
+| Canonical (`la`) | English (`en`) | Owning grammar slot | Preserved outside slot |
+| --- | --- | --- | --- |
+| la `spatium` | en `space` | statement-initial `spatium_decl` (`spatium Name ...`) | `c.space()` text predicate, variables, calls (`space(x)`) |
+| la `punctum` | en `point` | `punctum<S>` in type position; `punctum<S> { ... }` constructor head | variables, fields, class `Punctum`, calls (`point(x)`, `point<T>(x)`) |
+| la `sine` | en `without` | negative `space_constraint` inside `spatium` or `space_refinement` | variables, parameters, members |
+| la `cum` | en `with` | positive `space_constraint` inside `spatium` or `space_refinement` | lockstep `itera` / `reducta` pairing, multi-subject `discerne` |
+| la `axis` | en `axis` | `space_axis_decl` inside a `spatium` body | parameter marker (`axis signed a`), call marker (`t.mean(axis 1)`) |
+
+**Declarations (`spatium_decl`).** A space either declares axes, constraints, and methods inside `{ space_member* }`, or binds a derived domain expression after `=`:
+
+In English:
+
+```fab
+space Patch<size Side> {
+    axis size edge ∈ [2, 4, 8]
+    axis size channels ∈ [1, 3, 4]
+
+    with Side % edge ≡ 0
+    without edge ≡ 4 and channels ≡ 3
+
+    fn samples() → size ∴ edge * edge * channels
+}
+space Patches = Patch<size 16>
+space Small = Patches { with edge ≼ 4 }
+```
+
+And in Latin:
+
+```fab
+spatium Patch<magnitudo Side> {
+    axis magnitudo edge ∈ [2, 4, 8]
+    axis magnitudo channels ∈ [1, 3, 4]
+
+    cum Side % edge ≡ 0
+    sine edge ≡ 4 et channels ≡ 3
+
+    functio samples() → magnitudo ∴ edge * edge * channels
+}
+spatium Patches = Patch<magnitudo 16>
+spatium Small = Patches { cum edge ≼ 4 }
+```
+
+Inside a `spatium` body, `axis` introduces a finite coordinate axis (`axis magnitudo edge ∈ [2, 4, 8]` or `axis T name ∈ domain`), `cum` introduces a positive constraint predicate, `sine` introduces a negative constraint predicate, and `functio` methods compute derived quantities over the axes (`magnitudo` is admitted as a coordinate and return type there).
+
+**Typed points and constructors (`punctum_type`, `typed_constructor`).** `punctum<S>` is a `base_type` whose parameter is a `space_expr`. In expression position, `typed_constructor` accepts `punctum<S> { field_list }` when braced field initializers immediately follow `>`:
+
+```fab
+let point<Small> cfg ← point<Small> { edge ← 4, channels ← 1 }
+```
+
+In Latin:
+
+```fab
+sit punctum<Small> cfg ← punctum<Small> { edge ← 4, channels ← 1 }
+```
+
+A generic function call `point<T>(x)` is followed by `(`, not `{`, so it remains an ordinary call expression (`call_expr`), and `point(x)` remains an ordinary identifier call.
+
+**Derived domain expressions and set algebra (`space_expr`).** Space expressions combine spaces using specialization, refinement, Cartesian product (`×`), intersection (`∩`), union (`∪`), and set difference (`∖`, `U+2216` SET MINUS). Precedence from tightest to loosest is:
+
+1. **Postfix specialization / refinement** (`S<...>`, `S { ... }`) — left-associative postfix chain (`space_postfix_expr`). A refinement block opens on the same line (`NO_NEWLINE '{' space_constraint+ '}'`) and accepts one or more `cum` / `sine` clauses across lines without commas (`S { with ... without ... }`).
+2. **Product (`×`)** — left-associative (`space_product_expr`).
+3. **Intersection (`∩`)** — left-associative (`space_inter_expr`).
+4. **Union (`∪`) and Difference (`∖`, `U+2216`)** — same precedence level, left-associative (`space_union_expr`).
+
+Binary operators (`×`, `∩`, `∪`, `∖`) permit multiline continuations (trailing operator, leading operator on a continuation line, or parenthesized grouping):
+
+```fab
+space Domain =
+    (Patch<size 16> {
+        with edge ≼ 4
+        without edge ≡ 4 and channels ≡ 3
+    } × Batch)
+    ∩ Allowed
+    ∪ Fallback
+    ∖ Excluded
+```
+
+**Point patterns and loop binders.** Iterating over a space reuses the existing `itera_stmt` coordinate and binder slots:
+
+- **`let p`** (`sit p` via `itera_binding` `name_slot`): binds each valid `punctum<S>` value (`for from Patches let p { ... }`).
+- **`let [e, c]`** (`sit [e, c]` via `array_pattern` in `itera_binding` and `array_destruct`): destructures a point's axis coordinates in declaration order (`for from Patches let [e, c] { ... }`, or `let [e, c] ← p`; `?` discards an axis).
+- **`at [i, j]`** (`apud [i, j]` via `apud_clause`): names the point's coordinate/index slots alongside a binder (`for from Patches at [i, j] let p { ... }`).
+
+**Contextual preservation.** Overlapping spellings keep their existing readings outside space-specific grammar positions:
+
+```fab
+# `×` in expressions remains 3-vector cross product; `∪` / `∩` in types remain type union / intersection
+let vf32[3] perp ← a × b
+type Pair = Readable ∩ Seekable
+type MaybeInt = signed ∪ none
+
+# `axis` in parameters/calls, `with` in lockstep loops, and text `.space()` keep their meanings
+fn reduce_axis(axis signed dim, tensor<f32, [4, 4]> t) → tensor<f32, [4]> ∴ t.mean(axis dim)
+for from xs with ys let x with y { ... }
+let bool ws ← ' '.space()
+```
+
 ### Identifier Naming
 
 Faber has no globally reserved words. Keyword ownership is contextual per
@@ -2398,7 +2502,7 @@ A head may join several sources in lockstep with `with` (la `cum`): `reduce via 
 
 Carried-state reduction is a separate form: `reduce from xs at [i] carry initial as total let item { … }` (la `reducta ex xs apud [i] fer initial ut total sit item { … }`). It folds each iterated value into the preceding accumulator, starting with `initial`; clause modes, lockstep `with` (`cum`), nested comma clauses, range modes, and coordinate names follow the `for` head, and binders must mirror the source grouping. Written binders open with `let` or `mut` (`sit` or `varia`); omitting the binder series entirely discards all source values, and `?` discards a single slot. `per` and `thread` are refused (`reducta_carry_group_refused`, `reducta_carry_filum_refused`); an unparenthesized trailing `coalesce` is also refused, while a parenthesized carried reduction may be coalesced. `stop` (la `siste`) is a statement only at a statement boundary inside the carried body, including an `ergo` body; elsewhere both words remain ordinary names. A carried record field whose type is an unbounded list or a list range without an upper bound is refused with `E1835` (`reducta_carry_unbounded_trace`); use a finite maximum for a trace field.
 
-Sources are shaped tensors, matrices, or written ranges; lists keep their methods. `apud [coords]` optionally binds one integer per axis. A binder followed by a block or `∴` claims a body, not a following declaration such as `fixum signatus x ← 1`. Bodies must be pure and yield one `redde` term per element. Written-range `numeratio` requires a body unless the range has an implied zero start (`reducta_range_source_requires_body`). `filum lane` requires a body and kernel context; only sum is implemented, other operators fail closed by name. Without `filum`, iteration is sequential: row-major for shaped sources, iteration order for ranges. Width policies apply at stores or conversions, not inside a reduction expression.
+Sources are shaped tensors, matrices, written ranges, or spaces; lists keep their methods. Space sources bind a whole point with `sit p` or ordered axis values with `sit [x, y]`; `apud [coords]` names positions rather than axis values. Host MIR executes ungrouped space sum, product, min, max, count, all, any, and first; grouped, arg-extremum, and device space reductions remain pending. `apud [coords]` optionally binds one integer per axis. A binder followed by a block or `∴` claims a body, not a following declaration such as `fixum signatus x ← 1`. Bodies must be pure and yield one `redde` term per element. Written-range `numeratio` requires a body unless the range has an implied zero start (`reducta_range_source_requires_body`). `filum lane` requires a body and kernel context; only sum is implemented, other operators fail closed by name. Without `filum`, iteration is sequential: row-major for shaped sources, iteration order for ranges. Width policies apply at stores or conversions, not inside a reduction expression.
 
 | Operators | Term | Result | Empty source |
 | --- | --- | --- | --- |
@@ -2706,6 +2810,9 @@ en reader spelling is "at": `itera ex grid apud [r, c]` reads as iterating
 - **Tensor / matrix**: as before — one name per axis, first name = outermost
   axis, and later names walk successively inner axes; arity must equal rank
   (fewer or more names is a structured reject).
+- **`spatium` (planned)**: `apud [i, j]` names coordinate indices when walking a
+  space (`itera ex Patches apud [i, j] sit p`), while `sit p` and `sit [e, c]`
+  bind the point value or destructured axis coordinates.
 - **No index surface, no `apud`.** `copia`, cursors, generators, `textus`, and
   `sparsa` have no index to name; `apud` on any of them is a structured
   reject (`itera_apud_requires_indexed_iterable`), not a silent no-op.
@@ -2766,6 +2873,7 @@ typing, and lowering work is complete; each row records that state.
 | Superscript powers `x²`, `r⁻¹` | planned goal; the lexer rejects the superscript digits (`LEX004`) |
 | Multi-subject `discerne` lowering | parses and is coverage-checked; lowered only by the Rust emitter |
 | Run-time capacities for bounded strings and collections | target-dependent; consult the target capability matrix for support |
+| Computational spaces and typed points (`spatium`, `punctum<S>`, `space_expr`) | planned (`@status planned` in grammar; parser AST and lowering follow separately) |
 
 ---
 

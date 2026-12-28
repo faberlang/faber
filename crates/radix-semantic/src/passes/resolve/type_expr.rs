@@ -55,6 +55,7 @@ pub(super) fn resolve_type_expr(
 ) {
     match &ty.kind {
         TypeExprKind::Infer | TypeExprKind::FieldListHole | TypeExprKind::UnionHole => {}
+        TypeExprKind::Point(space) => resolve_space_expr(resolver, interner, space, errors),
         TypeExprKind::Vector(elem, figura) => {
             resolve_vector_type_expr(resolver, interner, ty, elem, figura, errors);
         }
@@ -451,6 +452,12 @@ fn resolve_named_generic_arg_ident(
     }
     if resolver.lookup_selective_import_type(ident.name).is_some() {
         resolver.mark_namespace_used(ident.name);
+        if is_selective_space(resolver, ident.name) {
+            errors.push(space_requires_point_type_error(
+                interner.resolve(ident.name),
+                ident.span,
+            ));
+        }
         return;
     }
     let Some(def_id) = resolver.lookup(ident.name) else {
@@ -464,6 +471,13 @@ fn resolve_named_generic_arg_ident(
         errors.push(undefined_type_error(ISSUE_UNKNOWN_TYPE, ident.span));
         return;
     };
+    if symbol.kind == SymbolKind::Space {
+        errors.push(space_requires_point_type_error(
+            interner.resolve(ident.name),
+            ident.span,
+        ));
+        return;
+    }
     if !matches!(
         symbol.kind,
         SymbolKind::Struct
@@ -1056,6 +1070,9 @@ fn resolve_type_ident_with_head(
             // A selective type binding used in type position counts as a
             // use of the import, like a namespace named by a qualified path.
             resolver.mark_namespace_used(ident.name);
+            if is_selective_space(resolver, ident.name) {
+                errors.push(space_requires_point_type_error(name, ident.span));
+            }
         } else {
             errors.push(unknown_type_name_error(
                 interner.resolve(ident.name),
@@ -1077,6 +1094,9 @@ fn resolve_type_ident_with_head(
         | SymbolKind::TypeAlias
         | SymbolKind::TypeParam
         | SymbolKind::Schema => {}
+        SymbolKind::Space => {
+            errors.push(space_requires_point_type_error(name, ident.span));
+        }
         _ => errors.push(undefined_type_error(ISSUE_NAME_NOT_TYPE, ident.span)),
     }
 }
@@ -1156,6 +1176,17 @@ fn resolve_qualified_type_path(
         .namespace_file_type(namespace.name, type_name.name)
         .is_some()
     {
+        if resolver
+            .namespace_file_type_def(namespace.name, type_name.name)
+            .and_then(|def_id| resolver.get_symbol(def_id))
+            .is_some_and(|sym| sym.kind == SymbolKind::Space)
+        {
+            errors.push(space_requires_point_type_error(
+                interner.resolve(type_name.name),
+                type_name.span,
+            ));
+            return;
+        }
         if let Some(dep) = resolver.imported_export_deprecation(namespace.name, type_name.name) {
             errors.push(crate::locale::deprecated_spelling_semantic_error(
                 resolver.edition(),
@@ -1172,6 +1203,223 @@ fn resolve_qualified_type_path(
         ISSUE_UNKNOWN_QUALIFIED_TYPE,
         type_name.span,
     ));
+}
+
+fn is_selective_space(resolver: &Resolver, name: radix_lexer::Symbol) -> bool {
+    resolver
+        .lookup(name)
+        .and_then(|binding| resolver.selective_import_nominal(binding))
+        .and_then(|def_id| resolver.get_symbol(def_id))
+        .is_some_and(|sym| sym.kind == SymbolKind::Space)
+}
+
+fn space_requires_point_type_error(name: &str, span: radix_lexer::Span) -> SemanticError {
+    SemanticError::from_id(
+        radix_diagnostics::DiagnosticId::SpaceRequiresPointType,
+        SemanticErrorKind::TypeMismatch,
+        span,
+    )
+    .with_arg("name", name)
+}
+
+/// Resolve space references, domain algebra operands, generic arguments, and inline refinements.
+pub(super) fn resolve_space_expr(
+    resolver: &mut Resolver,
+    interner: &Interner,
+    space: &radix_syntax::SpaceExpr,
+    errors: &mut Vec<SemanticError>,
+) {
+    match &space.kind {
+        radix_syntax::SpaceExprKind::Named(path) => match path.as_slice() {
+            [] => {}
+            [ident] => {
+                if let Some(def_id) = resolver.lookup_type(ident.name) {
+                    if resolver
+                        .get_symbol(def_id)
+                        .is_some_and(|sym| sym.kind == SymbolKind::Space)
+                    {
+                        return;
+                    }
+                    errors.push(
+                        SemanticError::from_id(
+                            radix_diagnostics::DiagnosticId::SpaceNameNotSpace,
+                            SemanticErrorKind::TypeMismatch,
+                            ident.span,
+                        )
+                        .with_arg("name", interner.resolve(ident.name)),
+                    );
+                    return;
+                }
+                if let Some(binding) = resolver.lookup(ident.name) {
+                    if let Some(def_id) = resolver.selective_import_nominal(binding)
+                        && resolver
+                            .get_symbol(def_id)
+                            .is_some_and(|sym| sym.kind == SymbolKind::Space)
+                    {
+                        resolver.mark_namespace_used(ident.name);
+                        return;
+                    }
+                    errors.push(
+                        SemanticError::from_id(
+                            radix_diagnostics::DiagnosticId::SpaceNameNotSpace,
+                            SemanticErrorKind::TypeMismatch,
+                            ident.span,
+                        )
+                        .with_arg("name", interner.resolve(ident.name)),
+                    );
+                    return;
+                }
+                errors.push(
+                    SemanticError::from_id(
+                        radix_diagnostics::DiagnosticId::SpaceUnknown,
+                        SemanticErrorKind::TypeUndefined,
+                        ident.span,
+                    )
+                    .with_arg("name", interner.resolve(ident.name)),
+                );
+            }
+            [namespace, rest @ .., member] => {
+                for segment in rest {
+                    let Some(def_id) = resolver.lookup(segment.name) else {
+                        errors.push(
+                            SemanticError::from_id(
+                                radix_diagnostics::DiagnosticId::SpaceUnknown,
+                                SemanticErrorKind::TypeUndefined,
+                                segment.span,
+                            )
+                            .with_arg("name", interner.resolve(segment.name)),
+                        );
+                        return;
+                    };
+                    if !matches!(
+                        resolver.get_symbol(def_id).map(|sym| sym.kind),
+                        Some(SymbolKind::Module)
+                    ) {
+                        errors.push(
+                            SemanticError::from_id(
+                                radix_diagnostics::DiagnosticId::SpaceNameNotSpace,
+                                SemanticErrorKind::TypeMismatch,
+                                segment.span,
+                            )
+                            .with_arg("name", interner.resolve(segment.name)),
+                        );
+                        return;
+                    }
+                }
+                let Some(ns_def) = resolver.lookup(namespace.name) else {
+                    errors.push(
+                        SemanticError::from_id(
+                            radix_diagnostics::DiagnosticId::SpaceUnknown,
+                            SemanticErrorKind::TypeUndefined,
+                            namespace.span,
+                        )
+                        .with_arg("name", interner.resolve(namespace.name)),
+                    );
+                    return;
+                };
+                if !matches!(
+                    resolver.get_symbol(ns_def).map(|sym| sym.kind),
+                    Some(SymbolKind::Module)
+                ) {
+                    errors.push(
+                        SemanticError::from_id(
+                            radix_diagnostics::DiagnosticId::SpaceNameNotSpace,
+                            SemanticErrorKind::TypeMismatch,
+                            namespace.span,
+                        )
+                        .with_arg("name", interner.resolve(namespace.name)),
+                    );
+                    return;
+                }
+                resolver.mark_namespace_used(namespace.name);
+                if let Some(def_id) = resolver.namespace_file_type_def(namespace.name, member.name)
+                {
+                    if resolver
+                        .get_symbol(def_id)
+                        .is_some_and(|sym| sym.kind == SymbolKind::Space)
+                    {
+                        if let Some(dep) =
+                            resolver.imported_export_deprecation(namespace.name, member.name)
+                        {
+                            errors.push(crate::locale::deprecated_spelling_semantic_error(
+                                resolver.edition(),
+                                crate::locale::DeprecatedSpellingKind::LibraryMember,
+                                &dep.alias,
+                                &dep.replacement,
+                                dep.retired,
+                                member.span,
+                            ));
+                        }
+                        return;
+                    }
+                    errors.push(
+                        SemanticError::from_id(
+                            radix_diagnostics::DiagnosticId::SpaceNameNotSpace,
+                            SemanticErrorKind::TypeMismatch,
+                            member.span,
+                        )
+                        .with_arg("name", interner.resolve(member.name)),
+                    );
+                } else if resolver
+                    .namespace_file_type(namespace.name, member.name)
+                    .is_some()
+                    || resolver
+                        .namespace_file_function(namespace.name, member.name)
+                        .is_some()
+                    || resolver
+                        .namespace_file_const(namespace.name, member.name)
+                        .is_some()
+                {
+                    errors.push(
+                        SemanticError::from_id(
+                            radix_diagnostics::DiagnosticId::SpaceNameNotSpace,
+                            SemanticErrorKind::TypeMismatch,
+                            member.span,
+                        )
+                        .with_arg("name", interner.resolve(member.name)),
+                    );
+                } else {
+                    errors.push(
+                        SemanticError::from_id(
+                            radix_diagnostics::DiagnosticId::SpaceUnknown,
+                            SemanticErrorKind::TypeUndefined,
+                            member.span,
+                        )
+                        .with_arg("name", interner.resolve(member.name)),
+                    );
+                }
+            }
+        },
+        radix_syntax::SpaceExprKind::Paren(inner) => {
+            resolve_space_expr(resolver, interner, inner, errors);
+        }
+        radix_syntax::SpaceExprKind::Specialize { base, args } => {
+            resolve_space_expr(resolver, interner, base, errors);
+            for arg in args {
+                resolve_generic_arg(resolver, interner, arg, errors);
+            }
+        }
+        radix_syntax::SpaceExprKind::Refine { base, refinement } => {
+            resolve_space_expr(resolver, interner, base, errors);
+            let axes = resolver.space_expr_axes(base);
+            resolver.enter_scope(crate::ScopeKind::Module);
+            for (axis_def_id, axis_name) in axes {
+                let _ = resolver.bind_name_in_current_scope(
+                    axis_name,
+                    axis_def_id,
+                    SymbolKind::SpaceAxis,
+                );
+            }
+            for constraint in &refinement.0.constraints {
+                super::expr::resolve_expr(resolver, interner, &constraint.predicate, errors);
+            }
+            resolver.exit_scope();
+        }
+        radix_syntax::SpaceExprKind::Binary { left, right, .. } => {
+            resolve_space_expr(resolver, interner, left, errors);
+            resolve_space_expr(resolver, interner, right, errors);
+        }
+    }
 }
 
 /// Recognize numeric/storage width sugar heads that need no collected lexical declaration.

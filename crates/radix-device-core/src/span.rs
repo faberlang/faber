@@ -106,6 +106,7 @@ use crate::backend::DeviceClass;
 use crate::device_handle::{DeviceHandle, DeviceHandleKind};
 use crate::discovery::DeviceDiscoverySnapshot;
 use crate::error::{E_DEVICE_OUT_OF_MEMORY, HostError, HostResult};
+use crate::mesh::DeviceMesh;
 use crate::partition::VirtualDevice;
 use crate::range_set::RangeSet;
 use crate::runtime::{
@@ -136,6 +137,8 @@ mod module_table;
 #[cfg(test)]
 #[path = "span_module_table_proof_test.rs"]
 mod module_table_proof_test;
+#[path = "span_nested.rs"]
+mod nested;
 #[path = "span_operation.rs"]
 mod operation;
 #[path = "span_peer_ledger.rs"]
@@ -180,6 +183,30 @@ pub struct ClusterTransfer {
     pub len: u64,
 }
 
+/// One partition's written slice participating in a multi-writer `AllGather` over one buffer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClusterAllGatherSlice {
+    /// Source partition index (`0..children.len()`).
+    pub from: usize,
+    /// Source child buffer handle on partition `from`.
+    pub source_handle: DeviceHandle,
+    /// Byte offset into the logical buffer (and into each replica).
+    pub offset: u64,
+    /// Nonzero byte length written by partition `from`.
+    pub len: u64,
+}
+
+/// Aggregated transfer counters reported back by an `O(P)` [`ClusterFabric`] collective.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ClusterCollectiveStats {
+    /// Total intra-node and inter-worker copy operations executed by the collective.
+    pub transfers: u64,
+    /// Bytes moved over intra-node device-to-device (`Peer` / `SameDevice`) links.
+    pub peer_bytes: u64,
+    /// Bytes moved over inter-worker (`ClusterPeer`) links.
+    pub cluster_peer_bytes: u64,
+}
+
 /// Pluggable inter-worker transfer plane for [`PeerLinkClass::ClusterPeer`] links.
 ///
 /// [`SpanningRuntime`] passes an entire synchronization step's cross-worker
@@ -208,6 +235,61 @@ pub trait ClusterFabric: Send {
     ///
     /// Returns a [`HostError`] if any transport or device transfer fails.
     fn transfer_batch(&mut self, transfers: &[ClusterTransfer]) -> HostResult<()>;
+
+    /// Optionally upload and compile `source` across worker nodes in parallel
+    /// before per-partition compilation warms each child's local handle table.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`HostError`] if any worker fails to compile `source`.
+    fn prepare_module(&mut self, _source: &ModuleSource) -> HostResult<()> {
+        Ok(())
+    }
+
+    /// Optionally synchronize every worker node in parallel.
+    ///
+    /// Returns `None` to fall back to sequential per-child `sync()`. On failure,
+    /// returns `Some(Err((child, error)))` so [`SpanningRuntime`] attributes and
+    /// poisons the failing partition identically to sequential sync.
+    fn sync_all(&mut self) -> Option<Result<(), (usize, HostError)>> {
+        None
+    }
+
+    /// Optionally read multiple `(child, handle, offset_bytes, len_bytes)` slices
+    /// across worker nodes in parallel, preserving request order.
+    ///
+    /// Returns `None` to fall back to sequential per-child reads.
+    fn read_batch(
+        &mut self,
+        _requests: &[(usize, DeviceHandle, u64, u64)],
+    ) -> Option<Result<Vec<Vec<u8>>, (usize, HostError)>> {
+        None
+    }
+
+    /// Optionally release multiple `(child, handle)` buffer allocations across
+    /// worker nodes in parallel, returning one `(child, HostResult<()>)` outcome
+    /// per input handle in the same order.
+    ///
+    /// Returns `None` to fall back to sequential per-child release.
+    fn release_batch(
+        &mut self,
+        _handles: &[(usize, DeviceHandle)],
+    ) -> Option<Vec<(usize, HostResult<()>)>> {
+        None
+    }
+
+    /// Optionally execute a multi-writer `AllGather` for one replicated buffer in `O(P)`
+    /// host planning work (avoiding `O(P^2)` pairwise [`ClusterTransfer`] expansion),
+    /// copying every slice in `slices` to every replica in `all_replicas` (`0..P`).
+    ///
+    /// Returns `None` to fall back to pairwise [`RangeMovePlan`] + [`Self::transfer_batch`].
+    fn all_gather_buffer(
+        &mut self,
+        _slices: &[ClusterAllGatherSlice],
+        _all_replicas: &[DeviceHandle],
+    ) -> Option<HostResult<ClusterCollectiveStats>> {
+        None
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -462,6 +544,210 @@ impl Drop for PeerEvents<'_> {
     }
 }
 
+/// Compact link topology and transfer counter storage.
+///
+/// Topologies up to [`SPARSE_LINKS_PARTITION_THRESHOLD`] keep a dense `P x P` matrix
+/// so small-topology diagnostics emit every ordered pair. Larger topologies (`P > 16`,
+/// up to 16k+ virtual GPUs) group partitions by peer context (worker node), probe only
+/// same-context pairs plus one cross-context sample, and track counters sparsely for
+/// active pairs so memory and startup stay `O(P)` rather than `O(P^2)`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum LinkMatrix {
+    Empty,
+    Dense {
+        links: Vec<Vec<PeerLinkClass>>,
+        counters: Vec<Vec<(u64, u64)>>,
+    },
+    Sparse {
+        contexts: Vec<Option<u64>>,
+        cross_context: PeerLinkClass,
+        intra_links: BTreeMap<(usize, usize), PeerLinkClass>,
+        counters: BTreeMap<(usize, usize), (u64, u64)>,
+    },
+    Mesh {
+        mesh: DeviceMesh,
+        axis_classes: Vec<PeerLinkClass>,
+        intra_inner: BTreeMap<(usize, usize), PeerLinkClass>,
+        counters: BTreeMap<(usize, usize), (u64, u64)>,
+    },
+}
+
+impl LinkMatrix {
+    fn link_class(&self, from: usize, to: usize) -> PeerLinkClass {
+        match self {
+            Self::Empty => PeerLinkClass::HostStaged,
+            Self::Dense { links, .. } => links
+                .get(from)
+                .and_then(|row| row.get(to))
+                .copied()
+                .unwrap_or(PeerLinkClass::HostStaged),
+            Self::Sparse {
+                contexts,
+                cross_context,
+                intra_links,
+                ..
+            } => match (
+                contexts.get(from).copied().flatten(),
+                contexts.get(to).copied().flatten(),
+            ) {
+                (Some(a), Some(b)) if a != b => *cross_context,
+                (Some(_), Some(_)) => intra_links
+                    .get(&(from, to))
+                    .copied()
+                    .unwrap_or(PeerLinkClass::HostStaged),
+                _ => PeerLinkClass::HostStaged,
+            },
+            Self::Mesh {
+                mesh,
+                axis_classes,
+                intra_inner,
+                ..
+            } => match mesh.differing_axis(from, to) {
+                Ok(None) => PeerLinkClass::SameDevice,
+                Ok(Some(axis)) if axis + 1 == mesh.rank() => intra_inner
+                    .get(&(from, to))
+                    .copied()
+                    .or_else(|| axis_classes.get(axis).copied())
+                    .unwrap_or(PeerLinkClass::HostStaged),
+                Ok(Some(axis)) => axis_classes
+                    .get(axis)
+                    .copied()
+                    .unwrap_or(PeerLinkClass::HostStaged),
+                Err(_) => PeerLinkClass::HostStaged,
+            },
+        }
+    }
+
+    fn record(&mut self, from: usize, to: usize, bytes: u64) {
+        match self {
+            Self::Empty => {}
+            Self::Dense { counters, .. } => {
+                if let Some((transfers, moved)) =
+                    counters.get_mut(from).and_then(|row| row.get_mut(to))
+                {
+                    *transfers = transfers.saturating_add(1);
+                    *moved = moved.saturating_add(bytes);
+                }
+            }
+            Self::Sparse { counters, .. } | Self::Mesh { counters, .. } => {
+                let entry = counters.entry((from, to)).or_insert((0, 0));
+                entry.0 = entry.0.saturating_add(1);
+                entry.1 = entry.1.saturating_add(bytes);
+            }
+        }
+    }
+
+    #[cfg(test)]
+    fn counter(&self, from: usize, to: usize) -> (u64, u64) {
+        match self {
+            Self::Empty => (0, 0),
+            Self::Dense { counters, .. } => counters
+                .get(from)
+                .and_then(|row| row.get(to))
+                .copied()
+                .unwrap_or((0, 0)),
+            Self::Sparse { counters, .. } | Self::Mesh { counters, .. } => {
+                counters.get(&(from, to)).copied().unwrap_or((0, 0))
+            }
+        }
+    }
+
+    #[cfg(test)]
+    fn set_counter(&mut self, from: usize, to: usize, value: (u64, u64)) {
+        match self {
+            Self::Empty => {}
+            Self::Dense { counters, .. } => {
+                if let Some(slot) = counters.get_mut(from).and_then(|row| row.get_mut(to)) {
+                    *slot = value;
+                }
+            }
+            Self::Sparse { counters, .. } | Self::Mesh { counters, .. } => {
+                counters.insert((from, to), value);
+            }
+        }
+    }
+
+    fn stats(&self) -> Vec<SpanLinkStats> {
+        match self {
+            Self::Empty => Vec::new(),
+            Self::Dense { links, counters } => links
+                .iter()
+                .enumerate()
+                .flat_map(|(from, row)| {
+                    row.iter()
+                        .enumerate()
+                        .filter_map(move |(to, class)| (from != to).then_some((from, to, *class)))
+                })
+                .map(|(from, to, class)| {
+                    let (transfers, bytes) = counters[from][to];
+                    SpanLinkStats {
+                        from: u32::try_from(from).unwrap_or(u32::MAX),
+                        to: u32::try_from(to).unwrap_or(u32::MAX),
+                        class,
+                        transfers,
+                        bytes,
+                    }
+                })
+                .collect(),
+            Self::Sparse { counters, .. } => counters
+                .iter()
+                .filter_map(|(&(from, to), &(transfers, bytes))| {
+                    if transfers == 0 || from == to {
+                        return None;
+                    }
+                    Some(SpanLinkStats {
+                        from: u32::try_from(from).unwrap_or(u32::MAX),
+                        to: u32::try_from(to).unwrap_or(u32::MAX),
+                        class: self.link_class(from, to),
+                        transfers,
+                        bytes,
+                    })
+                })
+                .collect(),
+            Self::Mesh { mesh, counters, .. } => {
+                let count = mesh.total_partitions();
+                if count <= SPARSE_LINKS_PARTITION_THRESHOLD {
+                    let mut rows =
+                        Vec::with_capacity(count.saturating_mul(count.saturating_sub(1)));
+                    for from in 0..count {
+                        for to in 0..count {
+                            if from == to {
+                                continue;
+                            }
+                            let (transfers, bytes) =
+                                counters.get(&(from, to)).copied().unwrap_or((0, 0));
+                            rows.push(SpanLinkStats {
+                                from: u32::try_from(from).unwrap_or(u32::MAX),
+                                to: u32::try_from(to).unwrap_or(u32::MAX),
+                                class: self.link_class(from, to),
+                                transfers,
+                                bytes,
+                            });
+                        }
+                    }
+                    rows
+                } else {
+                    counters
+                        .iter()
+                        .filter_map(|(&(from, to), &(transfers, bytes))| {
+                            if transfers == 0 || from == to {
+                                return None;
+                            }
+                            Some(SpanLinkStats {
+                                from: u32::try_from(from).unwrap_or(u32::MAX),
+                                to: u32::try_from(to).unwrap_or(u32::MAX),
+                                class: self.link_class(from, to),
+                                transfers,
+                                bytes,
+                            })
+                        })
+                        .collect()
+                }
+            }
+        }
+    }
+}
+
 /// One logical device over shared or private partition allocation owners.
 pub struct SpanningRuntime {
     class: DeviceClass,
@@ -500,11 +786,9 @@ pub struct SpanningRuntime {
     entries: BTreeMap<String, SpanEntryStats>,
     /// The entry the launch in progress belongs to and its sync counters.
     sync: sync::SyncLedger,
-    /// How bytes move from partition `from` to partition `to`, indexed
-    /// `[from][to]`, chosen once at open (private mode with several children).
-    links: Vec<Vec<PeerLinkClass>>,
-    /// Transport calls and bytes per directed pair, indexed `[from][to]`.
-    link_counters: Vec<Vec<(u64, u64)>>,
+    /// How bytes move between partitions and per-pair transfer counters,
+    /// chosen once at open (private mode with several children).
+    links: LinkMatrix,
     /// Whether any pair moves bytes through host memory, so a launch must
     /// wait on the children before its bytes are read.
     any_host_staged: bool,
@@ -514,6 +798,14 @@ pub struct SpanningRuntime {
     /// Optional inter-worker transfer fabric used for [`PeerLinkClass::ClusterPeer`]
     /// links when spanning pre-built remote partitions.
     fabric: Option<Box<dyn ClusterFabric>>,
+    /// Optional fixed-shape N-dimensional [`DeviceMesh`] describing the partition grid.
+    mesh: Option<DeviceMesh>,
+    /// Number of leaf partitions owned by each direct child (`1` for flat leaf children;
+    /// `mesh.strides()[0]` for nested sub-cluster children created via [`Self::from_nested_mesh`]).
+    leaf_stride: usize,
+    /// Global `(origin_bytes, global_len_bytes)` for sub-cluster slab windows allocated via
+    /// [`DeviceRuntime::alloc_slab_window`]. Empty on top-level/flat spans.
+    slab_windows: BTreeMap<u64, (u64, u64)>,
     /// Live buffers allocated on a 1-child pre-built cluster runtime, so `1x1`
     /// control runs report `capacity` and `placement` consistently with `NxM`.
     single_child_buffers: BTreeMap<u64, (u64, Layout)>,
@@ -563,11 +855,13 @@ impl SpanningRuntime {
             span: SpanStats::default(),
             entries: BTreeMap::new(),
             sync: sync::SyncLedger::new(),
-            links: Vec::new(),
-            link_counters: Vec::new(),
+            links: LinkMatrix::Empty,
             any_host_staged: false,
             gpu_timing: None,
             fabric: None,
+            mesh: None,
+            leaf_stride: 1,
+            slab_windows: BTreeMap::new(),
             single_child_buffers: BTreeMap::new(),
             peak_replicated_bytes: 0,
             peak_slab_bytes: 0,
@@ -635,17 +929,49 @@ impl SpanningRuntime {
             span: SpanStats::default(),
             entries: BTreeMap::new(),
             sync: sync::SyncLedger::new(),
-            links: Vec::new(),
-            link_counters: Vec::new(),
+            links: LinkMatrix::Empty,
             any_host_staged: false,
             gpu_timing: None,
             fabric,
+            mesh: None,
+            leaf_stride: 1,
+            slab_windows: BTreeMap::new(),
             single_child_buffers: BTreeMap::new(),
             peak_replicated_bytes: 0,
             peak_slab_bytes: 0,
             peak_placement_bytes: 0,
             peak_placement: Vec::new(),
         })
+    }
+
+    /// A private-copy spanning runtime over pre-built children organized into a
+    /// fixed-shape N-dimensional [`DeviceMesh`].
+    ///
+    /// When `mesh.is_single()` (`total_partitions == 1`), behaves identically to a
+    /// single-partition runtime with zero link probing or fabric overhead. For larger
+    /// meshes, [`Self::open_partitions`] probes intra-innermost-axis pairs plus one
+    /// representative link per outer axis, keeping link storage and startup `O(P)`
+    /// across arbitrary mesh dimensions.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HostError::invalid_args`] when `children.len() != mesh.total_partitions()`
+    /// or children mix device classes.
+    pub fn from_mesh(
+        mesh: DeviceMesh,
+        children: Vec<Box<dyn DeviceRuntime>>,
+        fabric: Option<Box<dyn ClusterFabric>>,
+    ) -> HostResult<Self> {
+        if children.len() != mesh.total_partitions() {
+            return Err(HostError::invalid_args(format!(
+                "device mesh expects {} partitions, got {} children",
+                mesh.total_partitions(),
+                children.len()
+            )));
+        }
+        let mut runtime = Self::from_children(children, fabric)?;
+        runtime.mesh = Some(mesh);
+        Ok(runtime)
     }
 
     /// A spanning runtime that binds every logical partition to one child
@@ -668,11 +994,13 @@ impl SpanningRuntime {
             span: SpanStats::default(),
             entries: BTreeMap::new(),
             sync: sync::SyncLedger::new(),
-            links: Vec::new(),
-            link_counters: Vec::new(),
+            links: LinkMatrix::Empty,
             any_host_staged: false,
             gpu_timing: None,
             fabric: None,
+            mesh: None,
+            leaf_stride: 1,
+            slab_windows: BTreeMap::new(),
             single_child_buffers: BTreeMap::new(),
             peak_replicated_bytes: 0,
             peak_slab_bytes: 0,
@@ -715,10 +1043,18 @@ impl SpanningRuntime {
             }
             return Ok(handle);
         }
+        if let Layout::Slab(spec) = layout {
+            return self.alloc_slab_window_inner(
+                len_bytes,
+                spec,
+                (0, len_bytes),
+                (0, len_bytes),
+                zeroed,
+            );
+        }
         let count = self.children.len();
         let placement = Self::place(len_bytes, layout, count)?;
-        let slab = matches!(layout, Layout::Slab(_));
-        let mut frame = lifecycle::AllocationFrame::new(&placement.extent, slab);
+        let mut frame = lifecycle::AllocationFrame::new(&placement.extent, false);
         let handles = loop {
             match frame.next() {
                 lifecycle::AllocationNext::Complete(handles) => break handles,
@@ -805,7 +1141,7 @@ impl SpanningRuntime {
                     let partition_index = if self.memory == SpanMemory::Shared {
                         0
                     } else {
-                        child
+                        child.saturating_mul(self.leaf_stride)
                     };
                     let partition = self.partitions.get(partition_index);
                     let partition_id = partition.map_or_else(
@@ -1166,15 +1502,28 @@ impl SpanningRuntime {
                 (0, 0)
             }
         };
-        if let Some((transfers, moved)) = self
-            .link_counters
-            .get_mut(from)
-            .and_then(|row| row.get_mut(to))
-        {
-            *transfers = transfers.saturating_add(1);
-            *moved = moved.saturating_add(bytes);
-        }
+        self.links.record(from, to, bytes);
         self.sync.transfer(bytes, peer_bytes, cluster_peer_bytes);
+    }
+
+    /// Account an aggregated `O(P)` collective returned by [`ClusterFabric::all_gather_buffer`].
+    fn count_collective(&mut self, stats: ClusterCollectiveStats) {
+        let total_bytes = stats.peer_bytes.saturating_add(stats.cluster_peer_bytes);
+        self.span.moved_bytes = self.span.moved_bytes.saturating_add(total_bytes);
+        self.span.transfers = self.span.transfers.saturating_add(stats.transfers);
+        self.span.peer_bytes = self.span.peer_bytes.saturating_add(stats.peer_bytes);
+        self.span.cluster_peer_bytes = self
+            .span
+            .cluster_peer_bytes
+            .saturating_add(stats.cluster_peer_bytes);
+        if stats.transfers > 0 || total_bytes > 0 {
+            self.sync.collective(
+                stats.transfers,
+                total_bytes,
+                stats.peer_bytes,
+                stats.cluster_peer_bytes,
+            );
+        }
     }
 
     /// Name the entry whose launch is about to sync, for the counters.
@@ -1230,6 +1579,12 @@ impl SpanningRuntime {
     }
 
     fn sync_children(&mut self, policy: lifecycle::SyncPolicy) -> HostResult<()> {
+        if let Some(result) = self.fabric.as_mut().and_then(|fabric| fabric.sync_all()) {
+            return match result {
+                Ok(()) => Ok(()),
+                Err((child, error)) => Err(self.poison_child_error(child, error)),
+            };
+        }
         let mut frame = lifecycle::ChildSyncFrame::new(self.children.len(), policy);
         loop {
             match frame.next() {
@@ -1270,30 +1625,7 @@ impl SpanningRuntime {
                     .syncs = sync::rows(row);
             }
         }
-        let sparse_links = self.links.len() > SPARSE_LINKS_PARTITION_THRESHOLD;
-        let links = self
-            .links
-            .iter()
-            .enumerate()
-            .flat_map(|(from, row)| {
-                row.iter()
-                    .enumerate()
-                    .filter_map(move |(to, class)| (from != to).then_some((from, to, *class)))
-            })
-            .filter_map(|(from, to, class)| {
-                let (transfers, bytes) = self.link_counters[from][to];
-                if sparse_links && transfers == 0 {
-                    return None;
-                }
-                Some(SpanLinkStats {
-                    from: u32::try_from(from).unwrap_or(u32::MAX),
-                    to: u32::try_from(to).unwrap_or(u32::MAX),
-                    class,
-                    transfers,
-                    bytes,
-                })
-            })
-            .collect();
+        let links = self.links.stats();
         SpanStats {
             partitions,
             syncs: sync::rows(&total),
@@ -1350,39 +1682,107 @@ impl SpanningRuntime {
     /// children) and writes it into each destination.
     fn move_ranges(&mut self, ranges: &[BufferTransfer]) -> HostResult<()> {
         let ranges: Vec<&BufferTransfer> = ranges.iter().filter(|range| range.len != 0).collect();
+        if ranges.is_empty() {
+            return Ok(());
+        }
         for range in &ranges {
             // A replica holding uncombined fault words would overwrite the others.
             self.flush_faults(range.buffer, range.offset, range.len)?;
         }
         let count = self.children.len();
-        let plan = peer_ledger::RangeMovePlan::new(
-            &ranges,
-            count,
-            |range| range.child,
-            |from, to| self.link_class(from, to),
-            |class| class.is_direct(),
-        );
-        for (range, destinations) in plan.host {
-            let from = range.child;
-            let bytes = self.read_child(from, range.buffer, range.offset, range.len)?;
-            for to in destinations {
-                self.transport(from, to, range.buffer, range.offset, &bytes)?;
+        let remaining = if self.fabric.is_some() && !self.any_host_staged && count > 1 {
+            let mut by_buffer: BTreeMap<u64, Vec<&BufferTransfer>> = BTreeMap::new();
+            for &range in &ranges {
+                by_buffer.entry(range.buffer).or_default().push(range);
             }
-        }
-        let mut local_peer = Vec::new();
-        let mut cluster_peer = Vec::new();
-        for pair in plan.peer {
-            if pair.3.is_cluster_peer() {
-                cluster_peer.push((pair.0, pair.1, pair.2));
-            } else {
-                local_peer.push(pair);
+            let mut fallback = Vec::new();
+            for (buffer, group) in by_buffer {
+                if group.len() > 1 {
+                    let mut slices = Vec::with_capacity(group.len());
+                    for &range in &group {
+                        let source_handle = self.replica(buffer, range.child)?;
+                        slices.push(ClusterAllGatherSlice {
+                            from: range.child,
+                            source_handle,
+                            offset: range.offset,
+                            len: range.len,
+                        });
+                    }
+                    let mut all_replicas = Vec::with_capacity(count);
+                    for child in 0..count {
+                        all_replicas.push(self.replica(buffer, child)?);
+                    }
+                    let collective = self
+                        .fabric
+                        .as_mut()
+                        .and_then(|fabric| fabric.all_gather_buffer(&slices, &all_replicas));
+                    match collective {
+                        Some(Ok(stats)) => {
+                            self.count_collective(stats);
+                            continue;
+                        }
+                        Some(Err(error)) => {
+                            return Err(self.poison_child_error(slices[0].from, error));
+                        }
+                        None => {}
+                    }
+                }
+                fallback.extend(group);
             }
+            fallback
+        } else {
+            ranges.clone()
+        };
+        if !remaining.is_empty() {
+            let plan = peer_ledger::RangeMovePlan::new(
+                &remaining,
+                count,
+                |range| range.child,
+                |from, to| self.link_class(from, to),
+                |class| class.is_direct(),
+            );
+            for (range, destinations) in plan.host {
+                let from = range.child;
+                let bytes = self.read_child(from, range.buffer, range.offset, range.len)?;
+                for to in destinations {
+                    self.transport(from, to, range.buffer, range.offset, &bytes)?;
+                }
+            }
+            let mut local_peer = Vec::new();
+            let mut cluster_peer = Vec::new();
+            for pair in plan.peer {
+                if pair.3.is_cluster_peer() {
+                    cluster_peer.push((pair.0, pair.1, pair.2));
+                } else {
+                    local_peer.push(pair);
+                }
+            }
+            self.move_peer(&local_peer)?;
+            self.move_cluster_ranges(&cluster_peer)?;
         }
-        self.move_peer(&local_peer)?;
-        self.move_cluster_ranges(&cluster_peer)?;
-        for range in &ranges {
+        if ranges.len() == 1 {
+            let range = ranges[0];
             for to in (0..count).filter(|to| *to != range.child) {
                 self.note_copied(range.buffer, to, range.offset, range.len);
+            }
+        } else {
+            let mut merged_by_buffer: BTreeMap<u64, RangeSet> = BTreeMap::new();
+            for range in &ranges {
+                merged_by_buffer
+                    .entry(range.buffer)
+                    .or_default()
+                    .insert(range.offset, range.offset.saturating_add(range.len));
+            }
+            for (buffer, merged) in merged_by_buffer {
+                for &(start, end) in merged.ranges() {
+                    let len = end.saturating_sub(start);
+                    if len == 0 {
+                        continue;
+                    }
+                    for to in 0..count {
+                        self.note_copied(buffer, to, start, len);
+                    }
+                }
             }
         }
         Ok(())
@@ -1612,11 +2012,7 @@ impl SpanningRuntime {
 
     /// How bytes move from partition `from` to partition `to`.
     fn link_class(&self, from: usize, to: usize) -> PeerLinkClass {
-        self.links
-            .get(from)
-            .and_then(|row| row.get(to))
-            .copied()
-            .unwrap_or(PeerLinkClass::HostStaged)
+        self.links.link_class(from, to)
     }
 
     /// Choose the transport of every ordered pair of children: ask each
@@ -1630,31 +2026,186 @@ impl SpanningRuntime {
             .iter()
             .map(|child| child.peer_endpoint())
             .collect();
-        let mut probe = peer_ledger::LinkProbe::new(endpoints, PeerLinkClass::HostStaged);
-        let links = loop {
-            match probe.next() {
-                peer_ledger::LinkProbeNext::Request {
-                    from: _,
-                    to,
-                    source,
-                    pending,
-                } => {
+        if let Some(mesh) = self.mesh.clone() {
+            let mesh = if self.leaf_stride > 1 {
+                DeviceMesh::new(vec![mesh.axes()[0].clone()])?
+            } else {
+                mesh
+            };
+            let rank = mesh.rank();
+            let last_axis = rank.saturating_sub(1);
+            let mut axis_classes = vec![PeerLinkClass::HostStaged; rank];
+            let mut intra_inner = BTreeMap::new();
+            let mut any_host_staged = false;
+
+            // Innermost axis: probe ordered pairs inside each local group so heterogeneous
+            // per-node non-peer GPU pairs remain exact while keeping probes `O(P * K)`.
+            if mesh.axes()[last_axis].size() > 1 {
+                let mut saw_inner = false;
+                for group in mesh.axis_groups(last_axis)? {
+                    let members = group.members();
+                    for &from in members {
+                        for &to in members {
+                            if from == to {
+                                continue;
+                            }
+                            let class = match (endpoints[from], endpoints[to]) {
+                                (Some(source), Some(_)) => {
+                                    let probed = self.children[to].link_to(source)?;
+                                    if probed.is_cluster_peer() && self.fabric.is_none() {
+                                        return Err(HostError::invalid_args(
+                                            "cluster peer links require a ClusterFabric on SpanningRuntime",
+                                        ));
+                                    }
+                                    probed
+                                }
+                                _ => PeerLinkClass::HostStaged,
+                            };
+                            if !saw_inner {
+                                axis_classes[last_axis] = class;
+                                saw_inner = true;
+                            }
+                            if class == PeerLinkClass::HostStaged {
+                                any_host_staged = true;
+                            }
+                            if class != axis_classes[last_axis] {
+                                intra_inner.insert((from, to), class);
+                            }
+                        }
+                    }
+                }
+            } else {
+                axis_classes[last_axis] = PeerLinkClass::SameDevice;
+            }
+
+            // Outer axes: probe one representative pair per axis (`0 -> stride[axis]`).
+            for axis in 0..last_axis {
+                if mesh.axes()[axis].size() <= 1 {
+                    axis_classes[axis] = PeerLinkClass::SameDevice;
+                    continue;
+                }
+                let to = mesh.strides()[axis];
+                let class = match (endpoints[0], endpoints[to]) {
+                    (Some(source), Some(_)) => {
+                        let probed = self.children[to].link_to(source)?;
+                        if probed.is_cluster_peer() && self.fabric.is_none() {
+                            return Err(HostError::invalid_args(
+                                "cluster peer links require a ClusterFabric on SpanningRuntime",
+                            ));
+                        }
+                        probed
+                    }
+                    _ => PeerLinkClass::HostStaged,
+                };
+                if class == PeerLinkClass::HostStaged {
+                    any_host_staged = true;
+                }
+                axis_classes[axis] = class;
+            }
+
+            self.any_host_staged = any_host_staged;
+            self.links = LinkMatrix::Mesh {
+                mesh,
+                axis_classes,
+                intra_inner,
+                counters: BTreeMap::new(),
+            };
+            return Ok(());
+        }
+        if count <= SPARSE_LINKS_PARTITION_THRESHOLD {
+            let mut probe = peer_ledger::LinkProbe::new(endpoints, PeerLinkClass::HostStaged);
+            let links = loop {
+                match probe.next() {
+                    peer_ledger::LinkProbeNext::Request {
+                        from: _,
+                        to,
+                        source,
+                        pending,
+                    } => {
+                        let class = self.children[to].link_to(source)?;
+                        if class.is_cluster_peer() && self.fabric.is_none() {
+                            return Err(HostError::invalid_args(
+                                "cluster peer links require a ClusterFabric on SpanningRuntime",
+                            ));
+                        }
+                        probe = pending.resolved(class);
+                    }
+                    peer_ledger::LinkProbeNext::Complete(links) => break links,
+                }
+            };
+            self.any_host_staged = (0..count).any(|from| {
+                (0..count).any(|to| from != to && links[from][to] == PeerLinkClass::HostStaged)
+            });
+            self.links = LinkMatrix::Dense {
+                links,
+                counters: vec![vec![(0, 0); count]; count],
+            };
+            return Ok(());
+        }
+
+        // Sparse probing for topologies above `SPARSE_LINKS_PARTITION_THRESHOLD`:
+        // group partitions by `endpoint.context` (worker node), probe every same-context
+        // pair and one representative cross-context pair so startup and memory stay `O(P)`.
+        let contexts: Vec<Option<u64>> = endpoints
+            .iter()
+            .map(|endpoint| endpoint.map(|ep| ep.context))
+            .collect();
+        let mut by_context: BTreeMap<u64, Vec<(usize, PeerEndpoint)>> = BTreeMap::new();
+        let mut any_missing_endpoint = false;
+        for (index, endpoint) in endpoints.into_iter().enumerate() {
+            if let Some(ep) = endpoint {
+                by_context.entry(ep.context).or_default().push((index, ep));
+            } else {
+                any_missing_endpoint = true;
+            }
+        }
+        let mut intra_links = BTreeMap::new();
+        let mut any_intra_host_staged = false;
+        for group in by_context.values() {
+            for &(from, source) in group {
+                for &(to, _) in group {
+                    if from == to {
+                        continue;
+                    }
                     let class = self.children[to].link_to(source)?;
                     if class.is_cluster_peer() && self.fabric.is_none() {
                         return Err(HostError::invalid_args(
                             "cluster peer links require a ClusterFabric on SpanningRuntime",
                         ));
                     }
-                    probe = pending.resolved(class);
+                    if class == PeerLinkClass::HostStaged {
+                        any_intra_host_staged = true;
+                    }
+                    intra_links.insert((from, to), class);
                 }
-                peer_ledger::LinkProbeNext::Complete(links) => break links,
             }
+        }
+        let mut cross_context = PeerLinkClass::HostStaged;
+        let has_multiple_contexts = by_context.len() > 1;
+        if has_multiple_contexts {
+            let mut groups = by_context.values();
+            if let (Some(first_group), Some(second_group)) = (groups.next(), groups.next())
+                && let (Some(&(_, source)), Some(&(to, _))) =
+                    (first_group.first(), second_group.first())
+            {
+                let class = self.children[to].link_to(source)?;
+                if class.is_cluster_peer() && self.fabric.is_none() {
+                    return Err(HostError::invalid_args(
+                        "cluster peer links require a ClusterFabric on SpanningRuntime",
+                    ));
+                }
+                cross_context = class;
+            }
+        }
+        self.any_host_staged = any_missing_endpoint
+            || any_intra_host_staged
+            || (has_multiple_contexts && cross_context == PeerLinkClass::HostStaged);
+        self.links = LinkMatrix::Sparse {
+            contexts,
+            cross_context,
+            intra_links,
+            counters: BTreeMap::new(),
         };
-        self.any_host_staged = (0..count).any(|from| {
-            (0..count).any(|to| from != to && links[from][to] == PeerLinkClass::HostStaged)
-        });
-        self.link_counters = vec![vec![(0, 0); count]; count];
-        self.links = links;
         Ok(())
     }
 
@@ -1876,6 +2427,13 @@ impl SpanningRuntime {
                 self.validate_binding(args, write.argument)?
             };
             let is_slab = admitted_slabs.contains(&write.argument);
+            let (slab_global_origin, effective_binding_span) = if is_slab {
+                let logical = self.logical(buffer)?;
+                let (origin, global_len) = self.slab_window(buffer, logical);
+                (origin, global_len)
+            } else {
+                (0, binding_span)
+            };
             let unit_bytes_total = units
                 .checked_mul(write.bytes_per_unit)
                 .ok_or_else(|| HostError::invalid_args("spanned own write size overflows"))?;
@@ -1919,7 +2477,7 @@ impl SpanningRuntime {
                 .checked_add(total_bytes)
                 .ok_or_else(|| HostError::invalid_args("spanned own write range overflows"))
                 .map_err(|error| error.with_arg("refusal", "own_write_range_overflows"))?;
-            if end > binding_span {
+            if end > effective_binding_span {
                 return Err(
                     HostError::invalid_args("spanned own write range exceeds its binding")
                         .with_arg("refusal", "own_write_range_exceeds_binding"),
@@ -1995,15 +2553,27 @@ impl SpanningRuntime {
                     let end = offset
                         .checked_add(len)
                         .ok_or_else(|| HostError::invalid_args("spanned write range overflows"))?;
-                    if end > binding_span {
+                    if end > effective_binding_span {
                         return Err(HostError::invalid_args(
                             "spanned write range exceeds its binding",
                         ));
                     }
-                    let abs = binding_offset
+                    let abs_global = binding_offset
                         .checked_add(offset)
                         .ok_or_else(|| HostError::invalid_args("spanned write offset overflows"))?;
-                    if len > 0 {
+                    let abs = if len == 0 {
+                        0
+                    } else {
+                        let abs = abs_global.checked_sub(slab_global_origin).ok_or_else(|| {
+                            HostError::device_not_yet(format!(
+                                "partition {child} write [{abs_global}, {}) of slab buffer {buffer} \
+                                 precedes its sub-cluster window origin {slab_global_origin}",
+                                abs_global.saturating_add(len)
+                            ))
+                            .with_arg("refusal", "slab_write_outside_owned")
+                            .with_arg("buffer", buffer.to_string())
+                            .with_arg("partition", child.to_string())
+                        })?;
                         let logical = self.logical(buffer)?;
                         let (owned_lo, owned_hi) = logical.owned[child];
                         if logical.handles.as_slice()[child].is_none()
@@ -2021,7 +2591,8 @@ impl SpanningRuntime {
                             .with_arg("buffer", buffer.to_string())
                             .with_arg("partition", child.to_string()));
                         }
-                    }
+                        abs
+                    };
                     (buffer, abs, len)
                 } else {
                     self.checked_write_range(args, write.argument, offset, len)?
@@ -2057,13 +2628,27 @@ impl SpanningRuntime {
 
     /// Each partition wrote its own range of each written binding.
     fn note_own_writes(&mut self, transfers: &[BufferTransfer]) -> HostResult<()> {
+        let mut by_buffer: BTreeMap<u64, Vec<(usize, u64, u64)>> = BTreeMap::new();
         for transfer in transfers {
-            self.note_written(
-                transfer.buffer,
+            by_buffer.entry(transfer.buffer).or_default().push((
                 transfer.child,
                 transfer.offset,
                 transfer.len,
-            )?;
+            ));
+        }
+        for (buffer, writes) in by_buffer {
+            let logical = self
+                .machine
+                .buffers
+                .entries
+                .get_mut(&buffer)
+                .ok_or_else(|| {
+                    HostError::device_invalid_handle("written spanned buffer was released")
+                })?;
+            logical
+                .residency
+                .written_batch(&writes)
+                .ok_or_else(|| HostError::internal("spanned buffer version space exhausted"))?;
         }
         Ok(())
     }
@@ -2130,6 +2715,37 @@ impl SpanningRuntime {
         self.flush_faults(buffer, offset, len)
     }
 
+    fn read_all_children(
+        &mut self,
+        buffer: u64,
+        offset: u64,
+        len: u64,
+    ) -> HostResult<Vec<Vec<u8>>> {
+        let count = self.children.len();
+        if count > 1 && self.fabric.is_some() {
+            let mut requests = Vec::with_capacity(count);
+            for child in 0..count {
+                let handle = self.replica(buffer, child)?;
+                requests.push((child, handle, offset, len));
+            }
+            if let Some(result) = self
+                .fabric
+                .as_mut()
+                .and_then(|fabric| fabric.read_batch(&requests))
+            {
+                return match result {
+                    Ok(slices) => Ok(slices),
+                    Err((child, error)) => Err(self.poison_child_error(child, error)),
+                };
+            }
+        }
+        let mut slices = Vec::with_capacity(count);
+        for child in 0..count {
+            slices.push(self.read_child(child, buffer, offset, len)?);
+        }
+        Ok(slices)
+    }
+
     /// Combine the `u32` words of `[offset, offset + len)` by the minimum
     /// nonzero word across the partitions, gathered into the first
     /// partition's replica (the one every host read comes from).
@@ -2137,9 +2753,12 @@ impl SpanningRuntime {
         if len == 0 {
             return Ok(());
         }
-        let mut combined = self.read_child(0, buffer, offset, len)?;
-        for from in 1..self.children.len() {
-            let words = self.read_child(from, buffer, offset, len)?;
+        let mut slices = self.read_all_children(buffer, offset, len)?.into_iter();
+        let Some(mut combined) = slices.next() else {
+            return Ok(());
+        };
+        for (idx, words) in slices.enumerate() {
+            let from = idx + 1;
             // Gathering partition `from`'s record to the first partition is
             // traffic too.
             self.count_transfer(from, 0, len, PeerLinkClass::HostStaged);
@@ -2171,9 +2790,12 @@ impl SpanningRuntime {
             return Ok(());
         }
         let record = FAULT_RECORD_BYTES as usize;
-        let mut combined = self.read_child(0, buffer, offset, len)?;
-        for from in 1..self.children.len() {
-            let theirs = self.read_child(from, buffer, offset, len)?;
+        let mut slices = self.read_all_children(buffer, offset, len)?.into_iter();
+        let Some(mut combined) = slices.next() else {
+            return Ok(());
+        };
+        for (idx, theirs) in slices.enumerate() {
+            let from = idx + 1;
             self.count_transfer(from, 0, len, PeerLinkClass::HostStaged);
             for (into, other) in combined
                 .chunks_exact_mut(record)
@@ -2250,7 +2872,21 @@ impl SpanningRuntime {
             let len = self.logical(buffer)?.len_bytes;
             self.fetch_missing(buffer, &RangeSet::of(0, len))?;
         }
-        let result = self.children[0].launch(child_module, entry, &child_args, geometry);
+        let result = if self.leaf_stride > 1 {
+            self.children[0].launch_spanned(
+                child_module,
+                entry,
+                &child_args,
+                geometry,
+                &LaunchSpan::First {
+                    written: written.to_vec(),
+                    local: local.to_vec(),
+                    reason,
+                },
+            )
+        } else {
+            self.children[0].launch(child_module, entry, &child_args, geometry)
+        };
         self.child_result(0, result)?;
         for transfer in &write_plan.transfers {
             self.note_written(transfer.buffer, 0, transfer.offset, transfer.len)?;
@@ -2285,8 +2921,17 @@ impl SpanningRuntime {
                 launch::ReplicatedNext::Request { child, pending } => {
                     let child_module = self.child_module(module, child)?;
                     let child_args = self.child_args(child, args, None)?;
-                    let result =
-                        self.children[child].launch(child_module, entry, &child_args, geometry);
+                    let result = if self.leaf_stride > 1 {
+                        self.children[child].launch_spanned(
+                            child_module,
+                            entry,
+                            &child_args,
+                            geometry,
+                            &LaunchSpan::Replicate,
+                        )
+                    } else {
+                        self.children[child].launch(child_module, entry, &child_args, geometry)
+                    };
                     self.child_result(child, result)?;
                     frame = pending.encoded();
                 }
@@ -2343,6 +2988,7 @@ impl SpanningRuntime {
         min_nonzero_u32: &[usize],
         fault_records: &[usize],
         slab_bindings: &[SlabBinding],
+        unit_range: Option<(u64, u64)>,
     ) -> HostResult<LaunchId> {
         let count = match self.memory {
             SpanMemory::Shared => self.partitions.len() as u64,
@@ -2369,7 +3015,18 @@ impl SpanningRuntime {
             return self.next_launch_id(entry, LaunchMode::Split);
         }
         let _next_launch = self.next_launch_candidate()?;
-        let shares = lane_shares(lanes, count);
+        let (base_unit, active_units) = match unit_range {
+            Some((first, end)) => {
+                if first > end || end > lanes {
+                    return Err(HostError::invalid_args(
+                        "sub-span lane range exceeds global lane count",
+                    ));
+                }
+                (first, end - first)
+            }
+            None => (0, lanes),
+        };
+        let shares = self.split_units(active_units, base_unit);
         let slab_plan =
             self.preflight_split_slabs(args, lane_range_arg, own_writes, slab_bindings, &shares)?;
         let transfers = self.preflight_unit_writes_with_slabs(
@@ -2381,6 +3038,14 @@ impl SpanningRuntime {
         )?;
         let fault_ranges = self.preflight_min_nonzero(args, min_nonzero_u32)?;
         let record_ranges = self.preflight_fault_records(args, fault_records)?;
+        let nested_span = (self.leaf_stride > 1).then(|| LaunchSpan::Split {
+            lane_range_arg,
+            lanes,
+            own_writes: own_writes.to_vec(),
+            min_nonzero_u32: min_nonzero_u32.to_vec(),
+            fault_records: fault_records.to_vec(),
+            slab_bindings: slab_bindings.to_vec(),
+        });
         let LaunchGeometry { grid, block } = geometry;
         let width = u64::from(block[0]).max(1);
         // Just enough workgroups to cover each share.
@@ -2392,6 +3057,7 @@ impl SpanningRuntime {
             lane_range_arg,
             &shares,
             &slab_plan,
+            nested_span.as_ref().map(|span| (span, shares.as_slice())),
             |share| share.div_ceil(width).min(u64::from(grid[0])),
         )?;
         self.note_own_writes(&transfers)?;
@@ -2565,6 +3231,7 @@ impl SpanningRuntime {
         args: &[Arg<'_>],
         geometry: LaunchGeometry,
         split: WorkgroupSplit<'_>,
+        unit_range: Option<(u64, u64)>,
     ) -> HostResult<LaunchId> {
         let workgroups = u64::from(geometry.grid[0]);
         let per_unit = u64::from(split.workgroups_per_unit);
@@ -2600,7 +3267,18 @@ impl SpanningRuntime {
             return self.next_launch_id(entry, LaunchMode::Split);
         }
         let _next_launch = self.next_launch_candidate()?;
-        let shares = lane_shares(units, count);
+        let (base_unit, active_units) = match unit_range {
+            Some((first, end)) => {
+                if first > end || end > units {
+                    return Err(HostError::invalid_args(
+                        "sub-span workgroup unit range exceeds global unit count",
+                    ));
+                }
+                (first, end - first)
+            }
+            None => (0, units),
+        };
+        let shares = self.split_units(active_units, base_unit);
         let groups: Vec<_> = shares
             .iter()
             .map(|(first, end)| (first * per_unit, end * per_unit))
@@ -2624,14 +3302,18 @@ impl SpanningRuntime {
             }
             let (buffer, _, _) = Self::buffer_arg(args, write.argument)?;
             let logical = self.logical(buffer)?;
+            let (slab_origin, _) = self.slab_window(buffer, logical);
             for (child, &(first, end)) in shares.iter().enumerate() {
                 if first == end {
                     continue;
                 }
                 let (owned_lo, owned_hi) = logical.owned[child];
+                let global_owned_lo = slab_origin.saturating_add(owned_lo);
+                let global_owned_hi = slab_origin.saturating_add(owned_hi);
                 let share_lo = first.saturating_mul(write.bytes_per_unit);
                 let share_hi = end.saturating_mul(write.bytes_per_unit);
-                let covers = share_lo == owned_lo && share_hi - owned_lo == owned_hi - owned_lo;
+                let covers = share_lo == global_owned_lo
+                    && share_hi - global_owned_lo == global_owned_hi - global_owned_lo;
                 if !covers {
                     return Err(HostError::device_not_yet(format!(
                         "partition {child} workgroup share [{first}, {end}) × {} bytes does not \
@@ -2645,6 +3327,13 @@ impl SpanningRuntime {
             }
         }
         let fault_ranges = self.preflight_min_nonzero(args, split.faults)?;
+        let nested_span = (self.leaf_stride > 1).then(|| LaunchSpan::SplitWorkgroups {
+            range_arg: split.range_arg,
+            workgroups_per_unit: split.workgroups_per_unit,
+            own_writes: split.writes.to_vec(),
+            min_nonzero_u32: split.faults.to_vec(),
+            slab_bindings: split.slabs.to_vec(),
+        });
         // Exactly the share's workgroups: the range input offsets them.
         self.launch_shares_with_slabs(
             module,
@@ -2654,6 +3343,7 @@ impl SpanningRuntime {
             range_word,
             &groups,
             &slab_plan,
+            nested_span.as_ref().map(|span| (span, shares.as_slice())),
             |share| share,
         )?;
         self.note_own_writes(&transfers)?;
@@ -2821,7 +3511,6 @@ impl SpanningRuntime {
     /// Launch every private partition's precomputed share. The host waits
     /// for them before transport only when a pair is host-staged.
     #[allow(clippy::too_many_arguments)]
-    #[allow(clippy::too_many_arguments)]
     fn launch_shares_with_slabs(
         &mut self,
         module: ModuleId,
@@ -2831,6 +3520,7 @@ impl SpanningRuntime {
         range_arg: InlineWord,
         shares: &[(u64, u64)],
         slab_plan: &SplitSlabPlan,
+        nested_dispatch: Option<(&LaunchSpan, &[(u64, u64)])>,
         groups: impl Fn(u64) -> u64,
     ) -> HostResult<()> {
         let LaunchGeometry { grid, block } = geometry;
@@ -2921,6 +3611,7 @@ impl SpanningRuntime {
             })?;
             gathered_temps = gathered;
         }
+        let empty_origins = BTreeMap::new();
         let mut launch_result = (|| -> HostResult<()> {
             let mut sequence = launch::ShareSequence::new(shares);
             loop {
@@ -2935,22 +3626,42 @@ impl SpanningRuntime {
                 };
                 let child_module = child_modules[partition];
                 let mut patched_bytes = BTreeMap::new();
-                let child_args = self.child_args_with_slabs(
-                    partition,
-                    args,
-                    Some((range_arg, &bounds[partition])),
-                    &slab_plan.per_child_origins[partition],
-                    &slab_plan.per_child_local_buffers[partition],
-                    &gathered_temps,
-                    &mut patched_bytes,
-                )?;
-                let span_grid = [span_grids[partition], 1, 1];
-                let result = self.children[partition].launch(
-                    child_module,
-                    entry,
-                    &child_args,
-                    LaunchGeometry::new(span_grid, block),
-                );
+                let result = if let Some((span, unit_shares)) = nested_dispatch {
+                    let child_args = self.child_args_with_slabs(
+                        partition,
+                        args,
+                        None,
+                        &empty_origins,
+                        &slab_plan.per_child_local_buffers[partition],
+                        &gathered_temps,
+                        &mut patched_bytes,
+                    )?;
+                    self.children[partition].launch_sub_span(
+                        child_module,
+                        entry,
+                        &child_args,
+                        geometry,
+                        span,
+                        unit_shares[partition],
+                    )
+                } else {
+                    let child_args = self.child_args_with_slabs(
+                        partition,
+                        args,
+                        Some((range_arg, &bounds[partition])),
+                        &slab_plan.per_child_origins[partition],
+                        &slab_plan.per_child_local_buffers[partition],
+                        &gathered_temps,
+                        &mut patched_bytes,
+                    )?;
+                    let span_grid = [span_grids[partition], 1, 1];
+                    self.children[partition].launch(
+                        child_module,
+                        entry,
+                        &child_args,
+                        LaunchGeometry::new(span_grid, block),
+                    )
+                };
                 self.child_result(partition, result)?;
                 sequence = pending.encoded();
             }
@@ -3110,6 +3821,35 @@ impl SpanningRuntime {
     ) -> HostResult<()> {
         self.settle_faults_for_write(buffer, offset, bytes.len() as u64)?;
         let handles = self.logical(buffer)?.handles.as_slice().to_vec();
+        // PERF: On a multi-node cluster fabric, uploading a large replica slice (>= 128 KiB)
+        // once to child 0 and fanning it out over the direct peer/binomial-tree fabric avoids
+        // O(P * bytes) serial host-to-worker upload fan-out at every tier of a hierarchical mesh
+        // while keeping smaller writes on the lower-latency direct pipelined path.
+        if self.fabric.is_some()
+            && !self.any_host_staged
+            && handles.len() > 2
+            && bytes.len() >= 128 * 1024
+        {
+            let first_handle = handles[0]
+                .clone()
+                .ok_or_else(|| HostError::internal("replica has no allocation"))?;
+            let result = if asynchronous {
+                self.children[0].write_async(first_handle, offset, bytes)
+            } else {
+                self.children[0].write(first_handle, offset, bytes)
+            };
+            self.child_result(0, result)?;
+            let len = bytes.len() as u64;
+            self.note_written(buffer, 0, offset, len)?;
+            self.move_ranges(&[BufferTransfer {
+                buffer,
+                child: 0,
+                offset,
+                len,
+            }])?;
+            self.count_write(len);
+            return Ok(());
+        }
         let mut frame = lifecycle::ReplicaWriteFrame::new(handles, offset, bytes.len() as u64);
         let completed = loop {
             match frame.next() {
@@ -3265,6 +4005,30 @@ impl SpanningRuntime {
             })?;
         if !chunks.is_empty() {
             self.host_wait(false)?;
+        }
+        if chunks.len() > 1 && self.fabric.is_some() {
+            let mut requests = Vec::with_capacity(chunks.len());
+            for &(child, local, chunk_len) in &chunks {
+                let handle = self.replica(buffer, child)?;
+                requests.push((child, handle, local, chunk_len));
+            }
+            if let Some(result) = self
+                .fabric
+                .as_mut()
+                .and_then(|fabric| fabric.read_batch(&requests))
+            {
+                let pieces = match result {
+                    Ok(pieces) => pieces,
+                    Err((child, error)) => return Err(self.poison_child_error(child, error)),
+                };
+                let mut out = Vec::with_capacity(usize::try_from(len).unwrap_or(0));
+                for piece in pieces {
+                    out.extend_from_slice(&piece);
+                }
+                self.d2h_bytes = self.d2h_bytes.saturating_add(len);
+                self.span.host_gathers += 1;
+                return Ok(out);
+            }
         }
         let mut pending: Vec<(usize, u64, u64, AsyncReadback)> = Vec::with_capacity(chunks.len());
         for &(child, local, chunk_len) in &chunks {
@@ -3825,22 +4589,37 @@ impl DeviceRuntime for SpanningRuntime {
             return Ok(());
         }
         if self.factory.is_none() {
-            if partitions.len() != self.children.len() {
+            let expected_partitions = self.children.len().saturating_mul(self.leaf_stride);
+            if partitions.len() != expected_partitions {
                 return Err(HostError::invalid_args(format!(
-                    "pre-built spanning runtime expected {} partitions, got {}",
-                    self.children.len(),
+                    "pre-built spanning runtime expected {expected_partitions} partitions, got {}",
                     partitions.len()
                 )));
             }
             let mut gpu_ordinals = Vec::with_capacity(partitions.len());
-            for (index, partition) in partitions.iter().enumerate() {
-                if let Some(enabled) = self.gpu_timing {
-                    self.children[index].set_gpu_timing(enabled);
+            if self.leaf_stride > 1 {
+                for (index, slice) in partitions.chunks_exact(self.leaf_stride).enumerate() {
+                    if let Some(enabled) = self.gpu_timing {
+                        self.children[index].set_gpu_timing(enabled);
+                    }
+                    let snapshot = self.children[index].discover()?;
+                    self.children[index].open_partitions(slice)?;
+                    for (local_idx, partition) in slice.iter().enumerate() {
+                        let global_idx = index * self.leaf_stride + local_idx;
+                        gpu_ordinals
+                            .push(Self::discovered_ordinal(&snapshot, partition, global_idx));
+                    }
                 }
-                let snapshot = self.children[index].discover()?;
-                let ordinal = Self::discovered_ordinal(&snapshot, partition, index);
-                self.children[index].open_partition(partition)?;
-                gpu_ordinals.push(ordinal);
+            } else {
+                for (index, partition) in partitions.iter().enumerate() {
+                    if let Some(enabled) = self.gpu_timing {
+                        self.children[index].set_gpu_timing(enabled);
+                    }
+                    let snapshot = self.children[index].discover()?;
+                    let ordinal = Self::discovered_ordinal(&snapshot, partition, index);
+                    self.children[index].open_partition(partition)?;
+                    gpu_ordinals.push(ordinal);
+                }
             }
             self.partitions = partitions.to_vec();
             self.gpu_ordinals = gpu_ordinals;
@@ -3918,6 +4697,9 @@ impl DeviceRuntime for SpanningRuntime {
         if let Some(id) = self.machine.modules.lookup_cached(&key) {
             return Ok(ModuleId::new(id));
         }
+        if let Some(fabric) = self.fabric.as_mut() {
+            fabric.prepare_module(source)?;
+        }
         let mut frame = lifecycle::CompilationFrame::new(self.children.len());
         let ids = loop {
             match frame.next() {
@@ -3955,6 +4737,17 @@ impl DeviceRuntime for SpanningRuntime {
         layout: &Layout,
     ) -> HostResult<DeviceHandle> {
         self.alloc_laid_out_inner(len_bytes, layout, true)
+    }
+
+    fn alloc_slab_window(
+        &mut self,
+        global_len_bytes: u64,
+        spec: &SlabSpec,
+        owned: (u64, u64),
+        extent: (u64, u64),
+        zeroed: bool,
+    ) -> HostResult<DeviceHandle> {
+        self.alloc_slab_window_inner(global_len_bytes, spec, owned, extent, zeroed)
     }
 
     fn wrap_mapped(&mut self, region: &MappedRegion) -> HostResult<DeviceHandle> {
@@ -4209,6 +5002,7 @@ impl DeviceRuntime for SpanningRuntime {
                     &[],
                     &[],
                     &[],
+                    None,
                 ),
                 LaunchSpan::SplitWorkgroups {
                     range_arg,
@@ -4226,6 +5020,7 @@ impl DeviceRuntime for SpanningRuntime {
                         faults: &[],
                         slabs: &[],
                     },
+                    None,
                 ),
             };
         }
@@ -4330,6 +5125,7 @@ impl DeviceRuntime for SpanningRuntime {
                     min_nonzero_u32,
                     fault_records,
                     slab_bindings,
+                    None,
                 ),
                 LaunchSpan::SplitWorkgroups {
                     range_arg,
@@ -4349,8 +5145,77 @@ impl DeviceRuntime for SpanningRuntime {
                         faults: min_nonzero_u32,
                         slabs: slab_bindings,
                     },
+                    None,
                 ),
             }
+        })
+    }
+
+    fn launch_sub_span(
+        &mut self,
+        module: ModuleId,
+        entry: &str,
+        args: &[Arg<'_>],
+        geometry: LaunchGeometry,
+        span: &LaunchSpan,
+        unit_range: (u64, u64),
+    ) -> HostResult<LaunchId> {
+        self.check_fatal()?;
+        if self.memory == SpanMemory::Shared {
+            return self.launch_spanned(module, entry, args, geometry, span);
+        }
+        if self.children.len() == 1 && self.children[0].spans_partitions() {
+            let result =
+                self.children[0].launch_sub_span(module, entry, args, geometry, span, unit_range);
+            return self.child_result(0, result);
+        }
+        self.in_entry(entry, |this| match span {
+            LaunchSpan::Split {
+                lane_range_arg,
+                lanes,
+                own_writes,
+                min_nonzero_u32,
+                fault_records,
+                slab_bindings,
+            } => this.launch_split(
+                module,
+                entry,
+                args,
+                geometry,
+                *lane_range_arg,
+                *lanes,
+                own_writes,
+                min_nonzero_u32,
+                fault_records,
+                slab_bindings,
+                Some(unit_range),
+            ),
+            LaunchSpan::SplitWorkgroups {
+                range_arg,
+                workgroups_per_unit,
+                own_writes,
+                min_nonzero_u32,
+                slab_bindings,
+            } => this.launch_split_workgroups(
+                module,
+                entry,
+                args,
+                geometry,
+                WorkgroupSplit {
+                    range_arg: *range_arg,
+                    workgroups_per_unit: *workgroups_per_unit,
+                    writes: own_writes,
+                    faults: min_nonzero_u32,
+                    slabs: slab_bindings,
+                },
+                Some(unit_range),
+            ),
+            LaunchSpan::Replicate => this.launch_replicated(module, entry, args, geometry),
+            LaunchSpan::First {
+                written,
+                local,
+                reason,
+            } => this.launch_first(module, entry, args, geometry, written, local, *reason),
         })
     }
 
@@ -4394,31 +5259,63 @@ impl DeviceRuntime for SpanningRuntime {
                         "unknown or released spanned buffer",
                     ));
                 };
-                let mut frame = lifecycle::BufferReleaseFrame::new();
-                loop {
-                    match frame.next(&logical.handles) {
-                        lifecycle::BufferReleaseNext::Request {
-                            child,
-                            handle,
-                            pending,
-                        } => {
-                            let result = self.children[child].release(handle.clone());
-                            // A failed release may have consumed its handle already.
-                            let still_owned =
-                                result.is_err() && self.children[child].owns_handle(&handle);
-                            frame = pending.finished(&mut logical.handles, result, still_owned);
-                        }
-                        lifecycle::BufferReleaseNext::Complete(error) => {
-                            if let Some(error) = error {
-                                errors.record(error);
+                let mut batched_done = false;
+                if self.fabric.is_some() {
+                    let targets: Vec<(usize, DeviceHandle)> = logical
+                        .handles
+                        .as_slice()
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(child, slot)| slot.as_ref().map(|h| (child, h.clone())))
+                        .collect();
+                    if targets.len() > 1
+                        && let Some(fabric) = self.fabric.as_mut()
+                        && let Some(outcomes) = fabric.release_batch(&targets)
+                    {
+                        for ((_, target_handle), (child, result)) in targets.iter().zip(outcomes) {
+                            match result {
+                                Ok(()) => logical.handles.finish_release(child, false),
+                                Err(error) => {
+                                    let still_owned =
+                                        self.children[child].owns_handle(target_handle);
+                                    logical.handles.finish_release(child, still_owned);
+                                    errors.record(lifecycle::ReleaseError::Child { child, error });
+                                }
                             }
-                            break;
+                        }
+                        batched_done = true;
+                    }
+                }
+                if !batched_done {
+                    let mut frame = lifecycle::BufferReleaseFrame::new();
+                    loop {
+                        match frame.next(&logical.handles) {
+                            lifecycle::BufferReleaseNext::Request {
+                                child,
+                                handle,
+                                pending,
+                            } => {
+                                let result = self.children[child].release(handle.clone());
+                                // A failed release may have consumed its handle already.
+                                let still_owned =
+                                    result.is_err() && self.children[child].owns_handle(&handle);
+                                frame = pending.finished(&mut logical.handles, result, still_owned);
+                            }
+                            lifecycle::BufferReleaseNext::Complete(error) => {
+                                if let Some(error) = error {
+                                    errors.record(error);
+                                }
+                                break;
+                            }
                         }
                     }
                 }
                 self.machine
                     .buffers
                     .finish_release(handle.id, |logical| logical.handles.all_released());
+                if !self.machine.buffers.entries.contains_key(&handle.id) {
+                    self.slab_windows.remove(&handle.id);
+                }
             }
             DeviceHandleKind::Module => {
                 self.release_collective_scratch(handle.id)?;
@@ -4436,7 +5333,8 @@ impl DeviceRuntime for SpanningRuntime {
                             pending,
                         } => {
                             // Each child validates its own physical identity.
-                            let partition = &self.partitions[child];
+                            let partition =
+                                &self.partitions[child.saturating_mul(self.leaf_stride)];
                             let Some(child_handle) =
                                 partition
                                     .bound_device()
@@ -4521,7 +5419,27 @@ impl DeviceRuntime for SpanningRuntime {
         // store; whatever a child reported describes one physical child, not
         // the span, so the CPU coverage block never rides a span through.
         stats.cpu_partitions = None;
-        let mut peaks = vec![stats.peak_allocated_bytes];
+        let first_child_span = if self.leaf_stride > 1 {
+            stats.span.take()
+        } else {
+            None
+        };
+        let mut peaks = if let Some(ref child_span) = first_child_span
+            && let Some(ref cap) = child_span.capacity
+            && !cap.peak_per_partition.is_empty()
+        {
+            cap.peak_per_partition.clone()
+        } else {
+            vec![stats.peak_allocated_bytes]
+        };
+        let mut child_moved_bytes = first_child_span.as_ref().map_or(0, |s| s.moved_bytes);
+        let mut child_transfers = first_child_span.as_ref().map_or(0, |s| s.transfers);
+        let mut child_peer_bytes = first_child_span.as_ref().map_or(0, |s| s.peer_bytes);
+        let mut child_cluster_peer_bytes = first_child_span
+            .as_ref()
+            .map_or(0, |s| s.cluster_peer_bytes);
+        let mut child_host_staged_bytes =
+            first_child_span.as_ref().map_or(0, |s| s.host_staged_bytes);
         if self.memory == SpanMemory::Shared {
             stats.span = Some(self.span_with_syncs(self.partitions.len() as u64));
             return stats;
@@ -4535,7 +5453,42 @@ impl DeviceRuntime for SpanningRuntime {
         }
         for child in &self.children[1..] {
             let other = child.stats();
-            peaks.push(other.peak_allocated_bytes);
+            if self.leaf_stride > 1
+                && let Some(ref child_span) = other.span
+            {
+                child_moved_bytes = child_moved_bytes.saturating_add(child_span.moved_bytes);
+                child_transfers = child_transfers.saturating_add(child_span.transfers);
+                child_peer_bytes = child_peer_bytes.saturating_add(child_span.peer_bytes);
+                child_cluster_peer_bytes =
+                    child_cluster_peer_bytes.saturating_add(child_span.cluster_peer_bytes);
+                child_host_staged_bytes =
+                    child_host_staged_bytes.saturating_add(child_span.host_staged_bytes);
+                if let Some(ref cap) = child_span.capacity
+                    && !cap.peak_per_partition.is_empty()
+                {
+                    peaks.extend_from_slice(&cap.peak_per_partition);
+                } else {
+                    peaks.push(other.peak_allocated_bytes);
+                }
+            } else {
+                peaks.push(other.peak_allocated_bytes);
+            }
+            if self.leaf_stride > 1
+                && let (Some(dst), Some(src)) = (stats.cluster.as_mut(), other.cluster)
+            {
+                dst.completed_logical_calls =
+                    dst.completed_logical_calls.max(src.completed_logical_calls);
+                dst.field_bytes = dst.field_bytes.saturating_add(src.field_bytes);
+                dst.network_field_bytes = dst
+                    .network_field_bytes
+                    .saturating_add(src.network_field_bytes);
+                dst.configured_workers = dst
+                    .configured_workers
+                    .saturating_add(src.configured_workers);
+                dst.global_partitions = dst.global_partitions.saturating_add(src.global_partitions);
+                dst.global_threads = dst.global_threads.saturating_add(src.global_threads);
+                dst.workers.extend(src.workers);
+            }
             stats.command_submit_count = stats
                 .command_submit_count
                 .saturating_add(other.command_submit_count);
@@ -4603,7 +5556,19 @@ impl DeviceRuntime for SpanningRuntime {
         // write and read once.
         stats.host_to_device_bytes = self.h2d_bytes;
         stats.device_to_host_bytes = self.d2h_bytes;
-        let mut span = self.span_with_syncs(self.children.len() as u64);
+        let reported_partitions = self.partitions.len().max(self.children.len()) as u64;
+        let mut span = self.span_with_syncs(reported_partitions);
+        if self.leaf_stride > 1 {
+            span.moved_bytes = span.moved_bytes.saturating_add(child_moved_bytes);
+            span.transfers = span.transfers.saturating_add(child_transfers);
+            span.peer_bytes = span.peer_bytes.saturating_add(child_peer_bytes);
+            span.cluster_peer_bytes = span
+                .cluster_peer_bytes
+                .saturating_add(child_cluster_peer_bytes);
+            span.host_staged_bytes = span
+                .host_staged_bytes
+                .saturating_add(child_host_staged_bytes);
+        }
         span.peer = stats.peer;
         span.capacity = Some(self.capacity(peaks));
         span.placement = self.placement();

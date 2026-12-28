@@ -11,10 +11,14 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn greet() {
-    console.out ⇇ "Hello"
-}
-
-fn double(signed n) → signed {
-    return n * 2
+main {
+    let string name ← "Mark"
+    mut signed index ← 0
+    index ↑
+    let _ inferred ← 1
+    let signed late
+    late ← 9
+    let list<string> xs ← empty
+    ref list<string> cur ← xs
+    console.out ⇇ "§ § § § §\n"(name, index, inferred, late, cur.length())
 }

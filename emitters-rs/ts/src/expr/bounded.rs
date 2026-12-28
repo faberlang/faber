@@ -120,7 +120,10 @@ pub(super) fn try_generate(
         .map(|ty| normalize_receiver_type(codegen.types.get(ty), codegen));
     match (source_ty, target) {
         (
-            Some(Type::Primitive(Primitive::Int) | Type::SizedNumeric(Primitive::Int, _)),
+            Some(
+                Type::Primitive(Primitive::Int | Primitive::Signed | Primitive::Unsigned)
+                | Type::SizedNumeric(Primitive::Int, _),
+            ),
             Type::BoundedAscii { capacity },
         ) if radix_of(codegen, params).is_some() => {
             let radix = radix_of(codegen, params).unwrap_or(16);

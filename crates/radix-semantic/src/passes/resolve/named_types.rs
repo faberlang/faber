@@ -871,6 +871,7 @@ fn lower_def_id_type(
             // resolver, not in a struct field table. This does not construct a value.
             types.intern(Type::Struct(def_id))
         }
+        SymbolKind::Space => types.intern(Type::Error),
         _ => return Err(TypeLowerError::Issue(ISSUE_TYPE_NAME_NOT_TYPE)),
     };
 

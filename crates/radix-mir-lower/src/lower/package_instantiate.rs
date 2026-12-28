@@ -1645,15 +1645,15 @@ impl PackageInstantiate<'_> {
                         .ok()?,
                     )),
                     radix_types::ExplicitSize::Name(name) => {
-                        if radix_types::parse_assoc_size(name).is_some() {
+                        let bound = shape_bindings.get(&param.name).copied()?;
+                        // A forwarded name can already be concrete in the parent instance,
+                        // so the caller need not have a runtime slot for that name.
+                        if let Some(value) = super::monomorphize::literal_size_product(self.types, bound) {
+                            MirOperand::Constant(radix_mir::MirConstant::Int(i64::try_from(value).ok()?))
+                        } else if radix_types::parse_assoc_size(name).is_some() {
                             // The projection's carrier is its resolved witness, never a
                             // caller slot spelled like the projection.
-                            let bound = shape_bindings.get(&param.name).copied()?;
-                            if let Some(value) = super::monomorphize::literal_size_product(self.types, bound) {
-                                MirOperand::Constant(radix_mir::MirConstant::Int(i64::try_from(value).ok()?))
-                            } else {
-                                self.projection_carrier_operand(call, bound)?
-                            }
+                            self.projection_carrier_operand(call, bound)?
                         } else {
                             let symbol = self.interner.lookup(name)?;
                             let local = call

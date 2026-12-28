@@ -854,7 +854,11 @@ fn generate_conversion_routes_unrounded(
             generate_decimal_parse_expr(emitter, source, *target_width, recovery)
         }
         (
-            Some(Type::Primitive(Primitive::String)),
+            Some(
+                Type::Primitive(Primitive::String | Primitive::Ascii)
+                | Type::BoundedString { .. }
+                | Type::BoundedAscii { .. },
+            ),
             Type::Primitive(Primitive::Int | Primitive::Signed | Primitive::Unsigned)
             | Type::SizedNumeric(Primitive::Int, _),
         ) => {

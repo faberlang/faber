@@ -1435,3 +1435,55 @@ fn rust_library_path_helpers_derive_paths_from_neutral_identity_and_reject_rust_
         );
     }
 }
+
+#[test]
+fn provider_resolution_reentry_reports_diagnostic_and_allows_retry() {
+    let root = temp_root("provider-reentry");
+    fs::create_dir_all(root.join("probe/src")).unwrap();
+    for name in ["a", "b"] {
+        fs::write(
+            root.join(format!("probe/src/{name}.fab")),
+            "+++\nlocale = \"en\"\n+++\nfn example() → void { }\n",
+        )
+        .unwrap();
+    }
+    let resolver = LibraryResolver::new(&root);
+    let binding = |name: &str| LibraryImportBinding {
+        binding: name.to_owned(),
+        selective: false,
+        visibility: radix_module::syntax::Visibility::Public,
+        import_span: radix_module::lexer::Span::new(0, 0),
+        module: resolver.resolve(&format!("probe:{name}")).unwrap().unwrap(),
+    };
+    let a = binding("a");
+    let b = binding("b");
+    let mut cache =
+        LibraryInterfaceCache::default().with_locale_loader(crate::test_support::test_locale_pack);
+    for import in [&a, &b] {
+        library_cached_analysis(import, &resolver, &mut cache).unwrap();
+    }
+    let key_a = library_identity_key(&library_identity(&a.module));
+    let key_b = library_identity_key(&library_identity(&b.module));
+    cache.entries.get_mut(&key_a).unwrap().direct_imports = vec![("b".into(), b.clone())];
+    cache.entries.get_mut(&key_b).unwrap().direct_imports = vec![("a".into(), a.clone())];
+    for import in [&a, &b] {
+        let error = library_cached_provider_unit(import, &resolver, &mut cache)
+            .err()
+            .expect("cycle must fail");
+        assert!(
+            error
+                .args
+                .iter()
+                .any(|arg| arg.name == "issue" && arg.value == "library_analysis_reentry")
+        );
+        assert!(cache.resolving_provider.is_empty());
+    }
+    cache
+        .entries
+        .get_mut(&key_b)
+        .unwrap()
+        .direct_imports
+        .clear();
+    assert!(library_cached_provider_unit(&a, &resolver, &mut cache).is_ok());
+    fs::remove_dir_all(root).unwrap();
+}

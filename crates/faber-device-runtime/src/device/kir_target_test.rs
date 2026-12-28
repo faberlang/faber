@@ -606,6 +606,12 @@ fn row_kernels_print_for_an_admitted_device() {
         assert!(out.refused.is_empty(), "{:?}", out.refused);
         assert!(out.units.len() >= 5, "{} units", out.units.len());
         assert!(out.units.values().all(|printed| printed.classes.len() == 3));
+        assert_eq!(out.modules.len(), 1);
+        let text = String::from_utf8(out.modules[0].source().to_vec()).unwrap();
+        assert!(text.contains("precise::exp("), "{text}");
+        assert!(text.contains("fast::exp("), "{text}");
+        assert!(!text.contains("kir_math_exp("), "{text}");
+        assert!(!text.contains("KIR_HELPER_MATH_EXP"), "{text}");
     });
 }
 
@@ -867,12 +873,15 @@ fn metal_row_classes_share_one_library() {
         }
         let kernels = text.matches("kernel void ").count();
         let first_kernel = text.find("kernel void ").unwrap();
-        // Each default-tier `radix-kir-math` helper carries one body-scoped
-        // pragma, and each deterministic kernel carries one.
+        // Each deterministic-mode `radix-kir-math` helper carries one
+        // body-scoped pragma, and each deterministic kernel carries one.
         let math_helpers = text[..first_kernel]
             .matches("#define KIR_HELPER_MATH_")
             .count();
         assert!(math_helpers >= 1, "softmax emits at least kir_math_exp");
+        assert!(text[first_kernel..].contains("kir_math_exp("), "{text}");
+        assert!(!text[first_kernel..].contains("precise::exp("), "{text}");
+        assert!(!text[first_kernel..].contains("fast::exp("), "{text}");
         assert_eq!(
             text[..first_kernel]
                 .matches("#pragma clang fp contract(off)")

@@ -11,7 +11,7 @@ fn wide_integer_corpus_emits_valid_schema_one_lir() {
         "reference/type/wide-int/wide-int.fab",
         "narrow-integer-widening/narrow-integer-widening/main.fab",
     ] {
-        let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+        let output = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
             .args(["emit", "--target", "lir"])
             .arg(corpus.join(fixture))
             .stdin(Stdio::null())

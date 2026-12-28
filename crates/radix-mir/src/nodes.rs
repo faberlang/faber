@@ -889,7 +889,8 @@ impl MirAggregateKind {
             | Self::Vector
             | Self::Matrix
             | Self::Pages
-            | Self::Complex => None,
+            | Self::Complex
+            | Self::Point => None,
         }
     }
 }
@@ -2745,6 +2746,8 @@ pub enum MirAggregateKind {
     Pages,
     /// Complex value `[re, im]` construction (`complex<T>` / `cf32` / `cf64`).
     Complex,
+    /// Typed space point coordinates in authored axis declaration order (`point<S>`).
+    Point,
 }
 
 /// Field payload shape for aggregate construction.

@@ -86,14 +86,16 @@ fn emit_tile_mma(mut msl_writer.Emitter em, body.Node stmt) → void ⇥ protoco
 }
 
 fn emit_exp_call(mut msl_writer.Emitter em, string arg) → string {
-    let bool fast ← em.ctx.determinism ≢ "Deterministic" and (em.ctx.tier ≡ "Relaxed" or em.ctx.tier ≡ "Unsafe")
-
-    if fast {
+    if em.ctx.determinism ≢ "Deterministic" and (em.ctx.tier ≡ "Relaxed" or em.ctx.tier ≡ "Unsafe") {
         return "fast::exp(§)"(arg)
     }
 
-    em.need("math_exp")
-    return "kir_math_exp(§)"(arg)
+    if em.ctx.determinism ≡ "Deterministic" {
+        em.need("math_exp")
+        return "kir_math_exp(§)"(arg)
+    }
+
+    return "precise::exp(§)"(arg)
 }
 
 # Loads an 8-element column bias vector into every row of a fragment using a

@@ -12,10 +12,10 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    let u8 port ← 42 ∷ u8
-    let signed count ← 42
-
-    if port ≅ count {
-        console.out ⇇ "§\n"("same value")
-    }
+    let list<b8> window ← |de ad be ef|
+    let u32 word ↤ window[0 ‥ 4] via le
+    let tensor<f32, [2]> floats ↤ [1.0, -2.0]
+    let list<b8> raw ↤ floats via le
+    let tensor<f32, [2]> back ↤ raw via le
+    console.out ⇇ "§ §\n"(word, back)
 }

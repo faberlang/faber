@@ -155,6 +155,23 @@ class IndentWriter {
         return parts.join("")
     }
 
+    @ private
+    fn append_segment(string segment) → void {
+        if self.at_line_start {
+            self.chunks.append(self.pad())
+            self.at_line_start ← false
+        }
+
+        self.chunks.append(segment)
+    }
+
+    @ private
+    fn append_slice(list<b8> bytes, signed start, signed end) → void {
+        if end ≼ start then return
+
+        self.append_segment(bytes[start ‥ end] ↦ string ⊥ "")
+    }
+
     fn push(string text) → void {
         if text ≡ "" then return
 
@@ -165,33 +182,18 @@ class IndentWriter {
 
         for exclusive n let i {
             if (bytes[i] ↦ u8) ↦ signed ≡ 10 {
-                if i ≻ start {
-                    if self.at_line_start {
-                        self.chunks.append(self.pad())
-                        self.at_line_start ← false
-                    }
-
-                    self.chunks.append(bytes[start ‥ i] ↦ string ⊥ "")
-                }
-
+                self.append_slice(bytes, start, i)
                 self.chunks.append("\n")
                 self.at_line_start ← true
                 start ← i + 1
             }
         }
 
-        if start ≺ n {
-            if self.at_line_start {
-                self.chunks.append(self.pad())
-                self.at_line_start ← false
-            }
-
-            if start ≡ 0 {
-                self.chunks.append(normalized)
-            }
-            else {
-                self.chunks.append(bytes[start ‥ n] ↦ string ⊥ "")
-            }
+        if start ≡ 0 {
+            self.append_segment(normalized)
+        }
+        else {
+            self.append_slice(bytes, start, n)
         }
     }
 
@@ -282,6 +284,18 @@ describe "IndentWriter" {
         out.indent()
         out.line("")
         assert out.finish() ≡ "\n"
+    }
+
+    test "consecutive push preserves mid-line state, blank lines, and trailing newlines" {
+        mut w.IndentWriter out ← w.new_writer_with("  ")
+        out.indent()
+        out.push("")
+        assert out.is_empty()
+        out.push("hello")
+        out.push(" world\r\n\nnext")
+        out.push("!\rnext2\n")
+        out.push("end")
+        assert out.finish() ≡ "  hello world\n\n  next!\n  next2\n  end"
     }
 }
 

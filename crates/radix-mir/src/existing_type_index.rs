@@ -345,6 +345,42 @@ fn structural_type_bucket(types: &TypeTable, ty: &Type) -> Option<u64> {
         Type::Tuple(elems) => {
             elems.len().hash(&mut hasher);
         }
+        Type::Space(_) => {}
+        Type::Point(space) => {
+            fn hash_space(types: &TypeTable, space: &radix_types::SpaceRef, hasher: &mut FxHasher) {
+                std::mem::discriminant(space).hash(hasher);
+                match space {
+                    radix_types::SpaceRef::Named(_) => {}
+                    radix_types::SpaceRef::Specialize { base, args } => {
+                        hash_space(types, base, hasher);
+                        args.len().hash(hasher);
+                        for arg in args {
+                            match arg {
+                                radix_types::AppliedArg::Type(_) => 0u8.hash(hasher),
+                                radix_types::AppliedArg::Size(index) => {
+                                    1u8.hash(hasher);
+                                    hash_index_expr(types, *index, hasher);
+                                }
+                                radix_types::AppliedArg::Policy(policy) => {
+                                    2u8.hash(hasher);
+                                    policy.hash(hasher);
+                                }
+                            }
+                        }
+                    }
+                    radix_types::SpaceRef::Refine { base, span } => {
+                        hash_space(types, base, hasher);
+                        span.hash(hasher);
+                    }
+                    radix_types::SpaceRef::Binary { left, op, right } => {
+                        hash_space(types, left, hasher);
+                        op.hash(hasher);
+                        hash_space(types, right, hasher);
+                    }
+                }
+            }
+            hash_space(types, space, &mut hasher);
+        }
     }
     Some(hasher.finish())
 }

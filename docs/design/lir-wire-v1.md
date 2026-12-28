@@ -128,7 +128,7 @@ Bit `OP` (`BitOp`): `and` `or` `xor` `shl` `lshr` `ashr`.
 
 Compare `OP` (`CmpOp`): `eq` `ne` `slt` `sle` `sgt` `sge` `ult` `ule` `ugt` `uge` on integers or `ptr`; `feq` `fne` `flt` `fle` `fgt` `fge` on floats.
 
-`ORDER` (`Ordering`): `relaxed` `acquire` `release` `acq-rel` `seq-cst`.
+`ORDER` (`Ordering`): `relaxed` `acquire` `release` `acq-rel` `seq-cst`. `seq-cst` provides full C11 sequential consistency on both ISA targets: AArch64 uses acquire loads and barriers after stores and RMWs; x86-64 uses fenced stores and locked RMWs.
 
 Atomic `OP` (`AtomicOp`): `load` (no val/expected, one integer result), `store` (val, no result), `add` and `xchg` (val, one result), `cmpxchg` (val and expected, one result = previous value). Requires `atomics`. `fma` requires `fma`.
 

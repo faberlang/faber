@@ -28,9 +28,10 @@ fn cli_operand_emits_nvptx_kir_to_external_cuda() {
         std::path::Path::new("/bin"),
     ])
     .unwrap();
-    let result = Command::new(env!("CARGO_BIN_EXE_faber"))
+    let result = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .args(["emit", "-t", "cuda"])
         .arg(&entry)
+        .env("FABER_BARE_PLUGIN_DIR", dir.path())
         .env("HOME", dir.path())
         .env("PATH", path)
         .env("RECEIVED", &received)

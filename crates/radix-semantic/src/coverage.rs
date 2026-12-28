@@ -297,6 +297,22 @@ fn collect_referenced_types(hir: &HirModule, types: &TypeTable) -> FxHashSet<Typ
                 }
                 walk_expr(&mut TypeRefCollector { roots: &mut roots }, &constant.value);
             }
+            HirItemKind::Space(space) => {
+                for axis in &space.axes {
+                    roots.insert(axis.ty);
+                    walk_expr(&mut TypeRefCollector { roots: &mut roots }, &axis.domain);
+                }
+                for constraint in &space.constraints {
+                    walk_expr(
+                        &mut TypeRefCollector { roots: &mut roots },
+                        &constraint.predicate,
+                    );
+                }
+                for method in &space.methods {
+                    roots.insert(method.ret_ty);
+                    walk_expr(&mut TypeRefCollector { roots: &mut roots }, &method.body);
+                }
+            }
             HirItemKind::Import(_) => {}
         }
     }
@@ -397,7 +413,33 @@ fn type_children(ty: &Type) -> Vec<TypeId> {
         | Type::Error
         | Type::Struct(_)
         | Type::Enum(_)
-        | Type::Interface(_) => Vec::new(),
+        | Type::Interface(_)
+        | Type::Space(_) => Vec::new(),
+        Type::Point(space) => {
+            fn collect_space_children(space: &radix_types::SpaceRef, out: &mut Vec<TypeId>) {
+                match space {
+                    radix_types::SpaceRef::Named(_) => {}
+                    radix_types::SpaceRef::Specialize { base, args } => {
+                        collect_space_children(base, out);
+                        for arg in args {
+                            if let radix_types::AppliedArg::Type(id) = arg {
+                                out.push(*id);
+                            }
+                        }
+                    }
+                    radix_types::SpaceRef::Refine { base, .. } => {
+                        collect_space_children(base, out);
+                    }
+                    radix_types::SpaceRef::Binary { left, right, .. } => {
+                        collect_space_children(left, out);
+                        collect_space_children(right, out);
+                    }
+                }
+            }
+            let mut out = Vec::new();
+            collect_space_children(space, &mut out);
+            out
+        }
         Type::Array(element)
         | Type::Set(element)
         | Type::Promise(element)

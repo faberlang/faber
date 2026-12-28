@@ -281,6 +281,7 @@ impl ComptimeBaselinePlan {
                     comptime_reads: comptime_manifest,
                     export_names,
                     namespace_exports,
+                    space_bodies_digest: None,
                 },
             );
         }
@@ -402,6 +403,7 @@ impl ComptimeBaselinePlan {
                     comptime_reads: entry.comptime_reads.clone(),
                     export_names,
                     namespace_exports: cur_ns,
+                    space_bodies_digest: None,
                 },
             );
         }

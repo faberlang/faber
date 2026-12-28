@@ -55,7 +55,7 @@ enum IntrinsicName {
 /// Keep declared/value-range and finite-arithmetic endpoints within `[-2^62, 2^62]`.
 /// Reject an out-of-envelope endpoint without diagnosing overflow or constraining the carrier's
 /// legal range. A bare `numerus` is unbounded for this purpose.
-fn finite(value: i128) -> Option<i128> {
+pub(super) fn finite(value: i128) -> Option<i128> {
     const LIMIT: i128 = 1 << 62;
     (-LIMIT..=LIMIT).contains(&value).then_some(value)
 }
@@ -76,7 +76,7 @@ fn const_of(endpoint: &Endpoint) -> Option<i128> {
 
 /// The lower endpoint to keep from several valid ones: the strongest absolute
 /// floor if any, else the first relation.
-fn pick_lower(candidates: impl IntoIterator<Item = Endpoint>) -> Option<Endpoint> {
+pub(super) fn pick_lower(candidates: impl IntoIterator<Item = Endpoint>) -> Option<Endpoint> {
     let candidates: Vec<Endpoint> = candidates.into_iter().collect();
     candidates
         .iter()
@@ -88,7 +88,7 @@ fn pick_lower(candidates: impl IntoIterator<Item = Endpoint>) -> Option<Endpoint
 
 /// The upper endpoint to keep from several valid ones: the first relation if
 /// any, else the strongest absolute ceiling.
-fn pick_upper(candidates: impl IntoIterator<Item = Endpoint>) -> Option<Endpoint> {
+pub(super) fn pick_upper(candidates: impl IntoIterator<Item = Endpoint>) -> Option<Endpoint> {
     let candidates: Vec<Endpoint> = candidates.into_iter().collect();
     candidates
         .iter()
@@ -948,7 +948,7 @@ impl TypeChecker<'_> {
 
     /// A `numerus` or sized integer with no `wrapping`/`saturating` policy: a
     /// store into it keeps the value or traps.
-    fn is_plain_integer(&self, ty: TypeId) -> bool {
+    pub(super) fn is_plain_integer(&self, ty: TypeId) -> bool {
         let resolved = self.resolve_inferred_type(ty);
         matches!(
             self.types.get(resolved),
@@ -960,7 +960,7 @@ impl TypeChecker<'_> {
     /// Whether a conversion target preserves every successful integer value: plain
     /// trapping integers (including `inf`) and trapping ranged integers. Modular or
     /// saturating destinations can change a value and therefore cannot carry its facts.
-    fn is_value_preserving_integer_target(&self, ty: TypeId) -> bool {
+    pub(super) fn is_value_preserving_integer_target(&self, ty: TypeId) -> bool {
         let mut resolved = self.resolve_inferred_type(ty);
         loop {
             resolved = self.types.peel_access_marker(resolved).1;
@@ -1167,11 +1167,10 @@ impl TypeChecker<'_> {
                 implicit: Some(_),
                 ..
             } if self.is_plain_integer(*slot) => self.range_of_expr(source),
-            // A standard integer conversion to a trapping target keeps its source
-            // value on the success edge. A `⊥` recovery is another normal result,
-            // so join it with the successful range rather than letting the source's
-            // proof incorrectly describe the fallback. Custom conversion routes and
-            // `via` hints have no value-preservation contract here.
+            // A standard integer conversion or convert-store (`↦` / `↤`) to a
+            // trapping target keeps its source value on the success edge. A `⊥`
+            // recovery is another normal result, so join it with the successful
+            // range rather than letting the source's proof describe the fallback.
             HirExpressionKind::Conversion {
                 source,
                 target: radix_hir::HirConversionTarget::Type(slot),
@@ -1180,19 +1179,35 @@ impl TypeChecker<'_> {
                 route: None,
                 implicit: None,
                 ..
-            } if params.is_empty()
-                && self.is_value_preserving_integer_target(*slot)
-                && self.is_integer_expr(source) =>
-            {
-                let success = self.range_of_expr(source);
-                recovery.as_deref().map_or_else(
-                    || success.clone(),
-                    |fallback| {
-                        success
-                            .hull(&self.range_of_expr(fallback))
-                            .unwrap_or_default()
-                    },
-                )
+            } => self
+                .integer_conversion_range(*slot, source, recovery.as_deref(), params, true)
+                .unwrap_or_default(),
+            HirExpressionKind::ConversionAssign {
+                target,
+                source,
+                recovery,
+                params,
+            } => {
+                let is_builtin = self.value_type(target).is_some_and(|slot| {
+                    let resolved_slot = self.resolve_inferred_type(slot);
+                    self.value_type(source).is_some_and(|src_ty| {
+                        self.resolver
+                            .conversion_row_for(self.resolve_inferred_type(src_ty), resolved_slot)
+                            .and_then(|row| row.fn_def_id)
+                            .is_none()
+                    })
+                });
+                self.value_type(target)
+                    .and_then(|slot| {
+                        self.integer_conversion_range(
+                            slot,
+                            source,
+                            recovery.as_deref(),
+                            params,
+                            is_builtin,
+                        )
+                    })
+                    .unwrap_or_default()
             }
             HirExpressionKind::MethodCall(receiver, name, _, args, _) => {
                 self.method_range(receiver, *name, args)
@@ -1286,6 +1301,28 @@ impl TypeChecker<'_> {
                         })
                         .unwrap_or_default(),
                 }
+            }
+            HirExpressionKind::If {
+                then_block,
+                then_catch,
+                else_block,
+                ..
+            } => {
+                if let Some(range) = self.store_state.flow_symbolic_expr_ranges.get(&expr.id) {
+                    return range.clone();
+                }
+                // EDGE: fallback for manually constructed HIR expressions that bypassed `check_if`.
+                if then_catch.is_none()
+                    && let Some(else_block) = else_block.as_ref()
+                    && let (Some(then_expr), Some(else_expr)) =
+                        (then_block.expr.as_deref(), else_block.expr.as_deref())
+                {
+                    return self
+                        .range_of_expr(then_expr)
+                        .hull(&self.range_of_expr(else_expr))
+                        .unwrap_or_default();
+                }
+                IntRange::default()
             }
             _ => IntRange::default(),
         }
@@ -2065,6 +2102,27 @@ impl TypeChecker<'_> {
         let resolved = self.resolve_inferred_type(dispatch_ty);
         let peeled = self.types.peel_access_marker(resolved).1;
         match self.types.get(peeled).clone() {
+            Type::Space(def_id) => {
+                let Some(domain) = self.types.space_domain(def_id) else {
+                    return;
+                };
+                let extents: Vec<_> = domain.axes.iter().map(|axis| axis.extent).collect();
+                if extents.len() != coordinates.len() {
+                    return;
+                }
+                for ((coordinate, _), extent) in coordinates.iter().zip(extents) {
+                    let hi = axis_bound(self.types, &mut self.index_infer, extent)
+                        .map(|key| Endpoint::new(key, true));
+                    self.assume_binder(
+                        *coordinate,
+                        IntRange {
+                            lo: Some(Endpoint::new(BoundKey::Const(0), false)),
+                            hi,
+                            extra_hi: Vec::new(),
+                        },
+                    );
+                }
+            }
             Type::Array(_) | Type::BoundedArray { .. } => {
                 let [(coordinate, _)] = coordinates else {
                     return;
@@ -2185,17 +2243,17 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// An immutable integer `let` holds its initializer's interval. A `wrapping`
+    /// A plain integer `let` or `mut` local holds its initializer's interval. A `wrapping`
     /// or `saturating` destination reduces at the store, so only a plain
     /// destination qualifies. Call after the local has been registered and its initializer
-    /// checked. Missing initializer/binding metadata and mutable or non-plain slots are no-ops;
+    /// checked. Missing initializer/binding metadata and non-plain slots are no-ops;
     /// ranged cells obtain their bounds from declared types rather than this seed path.
     pub(super) fn seed_let_range(&mut self, local: &radix_hir::HirLocal) {
         let Some(init) = local.init.as_ref() else {
             return;
         };
         self.seed_text_binding_facts(local.def_id, init);
-        let (false, Some(binding)) = (local.mutable, self.lookup_binding(local.def_id)) else {
+        let Some(binding) = self.lookup_binding(local.def_id) else {
             return;
         };
         if self.is_plain_integer(binding.ty) {
@@ -2207,6 +2265,117 @@ impl TypeChecker<'_> {
             self.assume_binder(local.def_id, range);
         }
     }
+
+    /// Re-seed a bare plain-integer binding after an ordinary assignment (`target ← rhs`).
+    /// Projected stores, non-plain slots, and failed stores are skipped; any self-reference
+    /// to `BoundKey::Binding(def_id)` is stripped so a variable never bounds itself.
+    pub(super) fn seed_assigned_integer_range(&mut self, target: &HirExpression, range: IntRange) {
+        let HirExpressionKind::Path(def_id) = &target.kind else {
+            return;
+        };
+        let Some(binding) = self.lookup_binding(*def_id) else {
+            return;
+        };
+        if !self.is_plain_integer(binding.ty) {
+            return;
+        }
+        let sanitized = filter_range_subjects(range, |key_def| key_def != *def_id);
+        self.assume_binder(*def_id, sanitized);
+    }
+
+    /// Static inclusive lower bound known from `def_id`'s size parameter status,
+    /// ranged-cell declaration, or immutable non-decimal integer width (e.g. `u32` -> `0`).
+    pub(super) fn declared_binding_lo(&self, def_id: DefId) -> Option<i128> {
+        self.declared_binding_lo_from_env(def_id)
+    }
+
+    fn declared_binding_lo_from_env(&self, def_id: DefId) -> Option<i128> {
+        declared_binding_lo_fields(
+            &self.fn_scope,
+            &self.scopes,
+            self.types,
+            &self.infer,
+            &self.nominals,
+            self.resolver,
+            def_id,
+        )
+    }
+}
+
+pub(super) fn declared_binding_lo_fields(
+    fn_scope: &super::state::FunctionScopeFrame,
+    scopes: &super::ScopeStack,
+    types: &super::TypeTable,
+    infer: &super::state::InferState,
+    nominals: &super::state::NominalDecls,
+    resolver: &super::Resolver,
+    def_id: DefId,
+) -> Option<i128> {
+    let size_param = fn_scope.size_params.contains_def(def_id)
+        || resolver
+            .get_symbol(def_id)
+            .is_some_and(|sym| sym.kind == crate::SymbolKind::IndexParam);
+    if size_param {
+        return Some(i128::from(
+            nominals.lane_positive_size_params.contains(&def_id),
+        ));
+    }
+    let binding = scopes.lookup(&def_id)?;
+    let mut resolved = binding.ty;
+    while let Type::Infer(var) = types.get(resolved) {
+        let Some(next) = infer.substitutions.borrow().get(var).copied() else {
+            break;
+        };
+        resolved = next;
+    }
+    let resolved_ty = types.peel_access_marker(resolved).1;
+    let cell_lo = match types.get(resolved_ty) {
+        Type::RangedInt { lo, .. } => finite(*lo),
+        Type::WitnessRangedInt { lo, .. } => super::flow_range::witness_endpoint(types, *lo, false)
+            .and_then(|ep| match ep.key {
+                BoundKey::Const(value) => {
+                    if ep.strict {
+                        value.checked_add(1)
+                    } else {
+                        Some(value)
+                    }
+                }
+                _ => None,
+            }),
+        _ => None,
+    };
+    let width_lo = (!binding.mutable)
+        .then(|| match types.get(resolved_ty) {
+            Type::SizedNumeric(Primitive::Int, width) if !width.is_decimal() => {
+                width.integer_range().map(|(lo, _)| lo)
+            }
+            _ => None,
+        })
+        .flatten();
+    match (cell_lo, width_lo) {
+        (Some(a), Some(b)) => Some(a.max(b)),
+        (a, b) => a.or(b),
+    }
+}
+
+pub(super) fn filter_range_subjects(
+    range: IntRange,
+    allow_def: impl Fn(DefId) -> bool,
+) -> IntRange {
+    let keep = |endpoint: &Endpoint| match &endpoint.key {
+        BoundKey::Binding(def_id) | BoundKey::LiveLength { source: def_id, .. } => {
+            allow_def(*def_id)
+        }
+        BoundKey::Const(_) | BoundKey::Axis(_) => true,
+    };
+    let kept_hi: Vec<Endpoint> = range.ceilings().filter(|ep| keep(ep)).cloned().collect();
+    let mut filtered = IntRange {
+        lo: range.lo.filter(&keep),
+        hi: None,
+        extra_hi: Vec::new(),
+    };
+    filtered.set_ceilings(kept_hi);
+    filtered.normalized()
 }
 
 /// `x ⋈ y` read with the operands swapped.

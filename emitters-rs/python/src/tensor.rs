@@ -172,6 +172,7 @@ fn names_carrier(
         return false;
     }
     match codegen.types.get(ty) {
+        Type::Space(_) | Type::Point(_) => false,
         Type::Tensor(_, _) => true,
         Type::SymbolicFloat { .. }
         | Type::SymbolicSigned { .. }

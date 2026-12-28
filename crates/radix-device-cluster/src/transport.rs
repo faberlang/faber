@@ -922,17 +922,20 @@ fn check_role(role: ChannelRole, message: &Message) -> Result<(), ProtocolError>
                 | Message::ArtifactChunk { .. }
                 | Message::Allocate { .. }
                 | Message::AllocZeroed { .. }
+                | Message::AllocSlabWindow { .. }
                 | Message::ClearRange { .. }
                 | Message::Write { .. }
                 | Message::Read { .. }
                 | Message::SubmitBatch { .. }
                 | Message::SubmitGpuBatch { .. }
+                | Message::SubmitSubSpan(_)
                 | Message::Sync { .. }
                 | Message::SetGpuTiming { .. }
                 | Message::LocalPeerCopy { .. }
                 | Message::Transfer(_)
                 | Message::BeginTransfer(_)
                 | Message::BeginBroadcastPeer(_)
+                | Message::BeginCollectivePlan(_)
                 | Message::RetireCompleted { .. }
                 | Message::Inspect
                 | Message::ReduceI32 { .. }

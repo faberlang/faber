@@ -452,12 +452,139 @@ fn test_width_and_literal_boundaries() → void ⇥ envelope.HirError {
     assert rejected
 }
 
+fn classify_hir_error(envelope.HirError err) → string {
+    match err {
+        case Malformed let ?, ? { return "malformed" }
+        case InvalidReference let ? { return "reference" }
+        case LimitExceeded let ? { return "limit" }
+        case _ { return "other" }
+    }
+}
+
+fn check_pattern_error(string pat_sexp, string expected_err) → void ⇥ envelope.HirError {
+    let string src ← wrap_artifact("\"x\"", stmt_node(1, "(expr " + expr_node(2, "1", "(match (subjects " + int_expr(3, 1) + ") (arms (arm (patterns " + pat_sexp + ") " + int_expr(4, 2) + " (span 0 0))) " + "#true)") + ")"), "#nil")
+    let envelope.Limits limits ← envelope.Limits { wire = sexp.Limits { bytes = 262144, nodes = 65536, children = 65536, atom_bytes = 8192, depth = 256 }, sections = 16 }
+    let envelope.Envelope artifact ← hir.decode(src ↦ list<b8>, envelope.OwnerId { value = 7 }, limits)
+    let module.Module decoded ← hir.decode_module(artifact, 0, 0)
+    let module.Unit unit ← decoded.units[0]
+    let sexp.Tree tree ← unit.tables.artifact.tree
+    let signed stmts_node ← sexp.kid_at(tree, unit.entry_body, 1)
+    let signed stmt_n ← sexp.kid_at(tree, stmts_node, 1)
+    let signed expr_payload ← sexp.kid_at(tree, stmt_n, 3)
+    let signed expr_n ← sexp.kid_at(tree, expr_payload, 1)
+    let signed match_payload ← sexp.kid_at(tree, expr_n, 4)
+    let signed arms_node ← sexp.kid_at(tree, match_payload, 2)
+    let signed arm0 ← sexp.kid_at(tree, arms_node, 1)
+    let signed pats_node ← sexp.kid_at(tree, arm0, 1)
+    let signed pat_node ← sexp.kid_at(tree, pats_node, 1)
+    mut string actual ← "ok"
+
+    do {
+        let body.Pattern ? ← hir.decode_pattern(unit.tables, pat_node)
+    }
+    catch err {
+        actual ← classify_hir_error(err)
+    }
+
+    assert actual ≡ expected_err
+}
+
+fn check_statement_error(string stmt_payload, string expected_err) → void ⇥ envelope.HirError {
+    let string src ← wrap_artifact("\"x\"", stmt_node(1, stmt_payload), "#nil")
+    let module.Unit unit ← load_unit(src, false)
+    mut string actual ← "ok"
+
+    do {
+        let body.Block ? ← hir.decode_block(unit.tables, unit.entry_body)
+    }
+    catch err {
+        actual ← classify_hir_error(err)
+    }
+
+    assert actual ≡ expected_err
+}
+
+fn check_any_statement_error(string stmt_payload, string expected_err) → void {
+    mut string actual ← "ok"
+
+    do {
+        let string src ← wrap_artifact("\"x\"", stmt_node(1, stmt_payload), "#nil")
+        let module.Unit unit ← load_unit(src, false)
+        let body.Block ? ← hir.decode_block(unit.tables, unit.entry_body)
+    }
+    catch err {
+        actual ← classify_hir_error(err)
+    }
+
+    assert actual ≡ expected_err
+}
+
+fn test_pattern_and_statement_boundaries() → void ⇥ envelope.HirError {
+    # Optional candidate and binding fields on type-test pattern accept nil.
+    let string pat_src ← wrap_artifact("\"x\"", stmt_node(1, "(expr " + expr_node(2, "1", "(match (subjects " + int_expr(3, 1) + ") (arms (arm (patterns (type-test 1 " + "#nil " + "#nil)) " + int_expr(4, 2) + " (span 0 0))) " + "#true)") + ")"), "#nil")
+    let module.Unit pat_unit ← load_unit(pat_src, false)
+    let body.Block pat_blk ← hir.decode_block(pat_unit.tables, pat_unit.entry_body)
+    let body.Expression pat_match ← hir.decode_expression(pat_unit.tables, pat_blk.statements[0].expression)
+    let sexp.Tree ptree ← pat_unit.tables.artifact.tree
+    let signed pnode ← sexp.kid_at(ptree, sexp.kid_at(ptree, sexp.kid_at(ptree, sexp.kid_at(ptree, pat_match.payload, 2), 1), 1), 1)
+    let body.Pattern tt_pat ← hir.decode_pattern(pat_unit.tables, pnode)
+
+    match tt_pat {
+        case PatternTypeTest let ?, candidate, has_binding, binding_def, binding_name {
+            assert candidate.raw ≡ -1
+            assert ¬ has_binding
+            assert binding_def.raw ≡ -1
+            assert binding_name.index ≡ -1
+        }
+        case _ { panic "expected TypeTest pattern" }
+    }
+
+    # Out-of-range pattern node must throw InvalidReference.
+    mut string range_err ← "ok"
+
+    do {
+        let body.Pattern ? ← hir.decode_pattern(pat_unit.tables, -1)
+    }
+    catch err {
+        range_err ← classify_hir_error(err)
+    }
+
+    assert range_err ≡ "reference"
+
+    # Pattern failure cases: invalid tag, variant arity < 2, bad family, type out of table, depth > 128.
+    check_pattern_error("(bogus)", "malformed")
+    check_pattern_error("(variant)", "malformed")
+    check_pattern_error("(family tuple " + "#nil " + "#nil)", "malformed")
+    check_pattern_error("(type-test 999 " + "#nil " + "#nil)", "reference")
+    mut string deep_pat ← "(wildcard)"
+
+    for range 0 ‥ 130 let ? {
+        deep_pat ← "(alias (def user 1) \"x\" " + deep_pat + ")"
+    }
+
+    check_pattern_error(deep_pat, "limit")
+
+    # Local statement without optional type/init/store and static size must succeed.
+    let string min_local ← stmt_node(1, "(local-statement (local (def user 0) \"x\" " + "#nil " + "#nil " + "#false " + "#false " + "#false " + "#nil static))")
+    let module.Unit lunit ← load_unit(wrap_artifact("\"x\"", min_local, "#nil"), false)
+    let body.Block lblk ← hir.decode_block(lunit.tables, lunit.entry_body)
+    assert lblk.statements[0].kind ≡ "local-statement"
+    assert lblk.statements[0].local_type.index ≡ -1
+    assert lblk.statements[0].expression ≡ -1
+
+    # Statement failure cases: invalid kind, invalid inc-dec op, invalid local size.
+    check_any_statement_error("(bogus)", "malformed")
+    check_statement_error("(inc-dec " + int_expr(10, 1) + " mul)", "malformed")
+    check_statement_error("(local-statement (local (def user 0) \"x\" " + "#nil " + "#nil " + "#false " + "#false " + "#false " + "#nil huge))", "malformed")
+}
+
 main {
     do {
         test_width_and_literal_boundaries()
         test_all_statements()
         test_all_literals_and_ops()
         test_all_expressions_and_patterns()
+        test_pattern_and_statement_boundaries()
         test_live_fixtures()
     }
     catch err {

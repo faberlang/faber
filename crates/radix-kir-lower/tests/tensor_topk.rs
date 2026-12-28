@@ -700,3 +700,83 @@ fn tensor_argsort_runtime_width_kir_oracle() {
         assert_eq!(memory.buffer("b2").unwrap().u32s(), expected);
     }
 }
+
+#[test]
+fn subgroup_parallel_topk_256_k8_validates_and_matches_reference() {
+    let spec = TopkSpec {
+        name: "moe_topk256".into(),
+        outer: Size::lit(2),
+        width: 256,
+        inner: Size::lit(1),
+        k: 8,
+        runtime_width: None,
+        descending: true,
+        elem: ScalarType::F32,
+        params: vec![
+            TopkParam::Input("b0".into(), ScalarType::F32),
+            TopkParam::ValuesOut("b1".into(), ScalarType::F32),
+            TopkParam::IndicesOut("b2".into()),
+        ],
+        determinism: Determinism::Bounded,
+    };
+    let mut data = Vec::with_capacity(512);
+    for slice in 0..2usize {
+        for i in 0..256usize {
+            let v = match (slice, i) {
+                (0, 7) | (0, 199) => 9.5f32, // exact tie across different lanes
+                (0, 13) => f32::NAN,
+                (0, 42) => f32::NEG_INFINITY,
+                (1, 0) => -0.0f32,
+                (1, 64) => 0.0f32,
+                (1, 255) => f32::INFINITY,
+                _ => ((i as i32 * 37 + slice as i32 * 19) % 251 - 125) as f32 * 0.05,
+            };
+            data.push(v);
+        }
+    }
+    let layout = compute_topk_layout(&[2, 256], 8, 1).unwrap();
+    let expected = select_topk_indices(&layout, true, |off| TopkKey::F32(data[off]));
+    let expected_vals: Vec<u32> = expected
+        .iter()
+        .map(|&(off, _)| data[off].to_bits())
+        .collect();
+    let expected_indices: Vec<u32> = expected.iter().map(|&(_, idx)| idx).collect();
+
+    for target in [
+        Target::metal(),
+        Target::nvptx_sm80(),
+        Target::amdgcn_gfx942(),
+    ] {
+        let program = build(&spec, &target, KernelTier::Default).unwrap().unwrap();
+        validate(&program, &target).unwrap_or_else(|e| panic!("{}: {e:?}", target.id));
+        assert_eq!(
+            program.stages[0].launch.workgroup[0].literal().unwrap(),
+            Some(u64::from(target.subgroup_width)),
+            "{}: expected subgroup-parallel topk launch",
+            target.id
+        );
+        let mut memory = Memory::new()
+            .with_buffer("b0", Buffer::from_f32(&data))
+            .with_buffer("b1", Buffer::zeroed(ScalarType::F32, 16))
+            .with_buffer("b2", Buffer::zeroed(ScalarType::U32, 16));
+        run(&program, &mut memory).unwrap_or_else(|e| panic!("oracle {}: {e}", target.id));
+        assert_eq!(
+            memory.buffer("b2").unwrap().u32s(),
+            expected_indices.as_slice(),
+            "{}: subgroup topk indices mismatch",
+            target.id
+        );
+        let got_vals: Vec<u32> = memory
+            .buffer("b1")
+            .unwrap()
+            .f32s()
+            .iter()
+            .map(|v| v.to_bits())
+            .collect();
+        assert_eq!(
+            got_vals, expected_vals,
+            "{}: subgroup topk value bits mismatch",
+            target.id
+        );
+    }
+}

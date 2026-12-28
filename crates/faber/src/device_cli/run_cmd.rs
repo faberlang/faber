@@ -345,6 +345,7 @@ pub fn cmd_run(args: &RunArgs) {
                         .device
                         .map(|choice| choice.selection().spelling().to_owned()),
                     cluster_device: args.cluster_device.clone(),
+                    cluster_mesh: args.cluster_mesh.clone(),
                     local_partitions: args.local_partitions,
                     expected_partitions: args
                         .partitions

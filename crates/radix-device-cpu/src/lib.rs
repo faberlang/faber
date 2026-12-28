@@ -60,3 +60,7 @@ pub use runtime::{CpuRuntime, LaneSplitPolicy};
 #[cfg(test)]
 #[path = "runtime_test.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "mesh_test.rs"]
+mod mesh_tests;

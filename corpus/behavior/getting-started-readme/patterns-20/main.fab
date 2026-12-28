@@ -12,11 +12,7 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    let string name ← "Ada"
-    let signed count ← 3
-    let string status ← "ok"
-    let _ anonymous ← "§ | § | §"(name, count, status)
-    let _ named ← "§{name} | §{count} | §{status}"(name: name, count: count, status: status)
-    console.out ⇇ "§\n"(anonymous)
-    console.out ⇇ "§\n"(named)
+    let tf32[2, 3] input ← tf32[2, 3] {}
+    let tensor<f32, [3, 2]> output ← input ⊺
+    console.out ⇇ "§\n"(output.rank())
 }

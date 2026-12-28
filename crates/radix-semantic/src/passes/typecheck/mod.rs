@@ -157,6 +157,9 @@ mod flow_range_index_test;
 #[path = "flow_range_len_offset_test.rs"]
 mod flow_range_len_offset_test;
 #[cfg(test)]
+#[path = "flow_range_mut_when_test.rs"]
+mod flow_range_mut_when_test;
+#[cfg(test)]
 mod flow_range_probe;
 /// Interval facts derived from typed expressions, guards, and loop binders.
 mod flow_range_produce;
@@ -314,6 +317,8 @@ mod sort_expr;
 #[cfg(test)]
 #[path = "sort_expr_test.rs"]
 mod sort_expr_test;
+/// Typed finite axis domains and specialization for computational spaces.
+pub mod space;
 mod words;
 /// Pre-intern rewrite-local names while semantic analysis still owns the mutable interner.
 pub(crate) use numeric_twin::intern_place_temporaries;
@@ -422,6 +427,24 @@ mod scan_test;
 #[cfg(test)]
 #[path = "sinking_test.rs"]
 mod sinking_test;
+#[cfg(test)]
+#[path = "space_axis_type_test.rs"]
+mod space_axis_type_test;
+#[cfg(test)]
+#[path = "space_decode_test.rs"]
+mod space_decode_test;
+#[cfg(test)]
+#[path = "space_domain_metrics_test.rs"]
+mod space_domain_metrics_test;
+#[cfg(test)]
+#[path = "space_method_test.rs"]
+mod space_method_test;
+#[cfg(test)]
+#[path = "space_point_test.rs"]
+mod space_point_test;
+#[cfg(test)]
+#[path = "space_predicate_test.rs"]
+mod space_predicate_test;
 /// Block scopes, local stores, returns, and other statement checks.
 pub mod stmt;
 /// Tensor shape relations and index constraints used by operator/intrinsic checks.
@@ -643,6 +666,8 @@ pub(crate) struct TypeChecker<'a> {
     comma_head_coord_stack: Vec<expr::CommaHeadCoordState>,
     /// Active lane domains and the owner of each shared logical destination.
     lane_destination_stack: Vec<(u32, HirId)>,
+    /// Active enclosing control destinations and forbidden boundaries.
+    control_stack: Vec<expr::ControlFrame>,
 
     /// Lowering-produced error expressions already reported during checking.
     pub errored_exprs: FxHashSet<HirId>,
@@ -782,6 +807,12 @@ pub(crate) fn typecheck_with_config(
 ) -> Result<(), Vec<SemanticError>> {
     let mut checker = TypeChecker::new(resolver, types, interner, config.target);
     checker.config.check_backend = !config.defer_backend_checks;
+    if config.target == radix_target::Target::HirFhir {
+        checker
+            .config
+            .view_requirements
+            .clone_from(&config.view_requirements);
+    }
     checker.config.erase_coordinate_ranges = config.erase_coordinate_ranges;
     checker.config.edition = config.edition;
     checker.config.locale_pack = config.locale_pack.as_ref();
@@ -816,6 +847,7 @@ pub(crate) fn typecheck_with_config(
     // Lowering retains authored distinctions outside HIR. Read the ones needed by checking
     // before any rewrite, then publish normalized witnesses only after inference has settled.
     if let Some(presentation) = presentation.as_deref() {
+        checker.presentation.destructures = presentation.bindings.destructures.clone();
         checker.const_values.compile_time_locals.extend(
             presentation
                 .decls
@@ -1048,6 +1080,8 @@ impl<'a> TypeChecker<'a> {
                 consts: FxHashMap::default(),
                 const_int_values: FxHashMap::default(),
                 const_float_values: FxHashMap::default(),
+                const_bool_values: FxHashMap::default(),
+                const_text_values: FxHashMap::default(),
                 float_store_int_values: FxHashMap::default(),
                 module_const_ints: FxHashSet::default(),
                 static_size_values: FxHashMap::default(),
@@ -1058,6 +1092,7 @@ impl<'a> TypeChecker<'a> {
                 const_text_lengths: FxHashMap::default(),
             },
             presentation: PresentationOutputs {
+                destructures: Vec::new(),
                 numeric_twin_ids: Vec::new(),
                 empty_dense_ids: Vec::new(),
                 inferred_constructor_ids: Vec::new(),
@@ -1106,6 +1141,7 @@ impl<'a> TypeChecker<'a> {
             member_name_spans: FxHashMap::default(),
             comma_head_coord_stack: Vec::new(),
             lane_destination_stack: Vec::new(),
+            control_stack: Vec::new(),
             errored_exprs: FxHashSet::default(),
             error_type,
         }
@@ -1349,7 +1385,42 @@ impl<'a> TypeChecker<'a> {
         self.collect_ad_route_types(hir);
         field_walk_specialize::mark_field_walk_templates(hir, self.types);
         for item in &mut hir.items {
-            self.check_item(item);
+            if let HirItemKind::Space(space) = &mut item.kind
+                && space.derived.is_none()
+            {
+                self.check_base_space_decl(item.def_id, item.span, space);
+            }
+        }
+        let mut derived_indices: Vec<usize> = hir
+            .items
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, item)| {
+                matches!(&item.kind, HirItemKind::Space(space) if space.derived.is_some())
+                    .then_some(idx)
+            })
+            .collect();
+        let max_rounds = derived_indices.len();
+        for round in 0..=max_rounds {
+            let final_pass = round == max_rounds;
+            let mut remaining = Vec::new();
+            for idx in derived_indices {
+                let def_id = hir.items[idx].def_id;
+                if let HirItemKind::Space(space) = &mut hir.items[idx].kind
+                    && !self.try_check_derived_space_decl(def_id, space, final_pass)
+                {
+                    remaining.push(idx);
+                }
+            }
+            derived_indices = remaining;
+            if derived_indices.is_empty() {
+                break;
+            }
+        }
+        for item in &mut hir.items {
+            if !matches!(&item.kind, HirItemKind::Space(_)) {
+                self.check_item(item);
+            }
         }
         self.warn_closable_cycles(hir);
 

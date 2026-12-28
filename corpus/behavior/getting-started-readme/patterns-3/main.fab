@@ -11,14 +11,11 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-class Config {
-    let signed count
+fn first_byte(string s) → b8 ∪ none {
+    ref list<b8> raw ← s.bytes()
+    return raw.get(0)
 }
 
 main {
-    let Config explicit ← Config { count ← 1 + 1 }
-    let Config inferred ← _ { count ← 1 + 1 }
-    let Config bare ← { count ← 1 + 1 }
-    let json data ← { "count": 2 }
-    console.out ⇇ "§\n"(explicit.count)
+    console.out ⇇ "§\n"(first_byte("abc"))
 }

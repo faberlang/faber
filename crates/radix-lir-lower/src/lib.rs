@@ -2178,24 +2178,37 @@ impl FnLowerer<'_> {
                 | MirBinOp::LtEq
                 | MirBinOp::GtEq
         );
+        let lhs_const = if matches!(base_op, MirBinOp::Div | MirBinOp::Mod) {
+            div_mod::const_int_operand(lhs_op)
+        } else {
+            None
+        };
         let hint = if is_cmp {
             self.peek_operand_info(lhs_op, &cursor.block_vals)
                 .or_else(|| self.peek_operand_info(rhs_op, &cursor.block_vals))
+        } else if matches!(base_op, MirBinOp::Div | MirBinOp::Mod) {
+            div_mod::div_mod_const_hint(
+                lhs_const,
+                self.peek_operand_info(rhs_op, &cursor.block_vals),
+                dst_info,
+            )
         } else {
             Some(dst_info)
         };
         let (lhs, lhs_info) = self.lower_scalar_operand(lhs_op, cursor, completed_blocks, hint)?;
-        let rhs_expected = if is_cmp || matches!(base_op, MirBinOp::Shl | MirBinOp::Shr) {
-            None
-        } else {
-            Some(dst_info)
-        };
         let rhs_const =
             if matches!(base_op, MirBinOp::Div | MirBinOp::Mod) && !lhs_info.ty.is_float() {
                 div_mod::const_int_operand(rhs_op)
             } else {
                 None
             };
+        let rhs_expected = if is_cmp || matches!(base_op, MirBinOp::Shl | MirBinOp::Shr) {
+            None
+        } else if matches!(base_op, MirBinOp::Div | MirBinOp::Mod) && !lhs_info.ty.is_float() {
+            div_mod::div_mod_const_hint(rhs_const, Some(lhs_info), dst_info)
+        } else {
+            Some(dst_info)
+        };
         if let Some(res) = self.try_lower_pow2_div_mod(
             base_op,
             lhs,
@@ -2893,6 +2906,7 @@ fn lower_function(
             continue;
         }
         lowerer.block_val_tys.clear();
+        lowerer.val_reprs.clear();
         lowerer.known_variants = seeded_variants
             .get(&mir_block.id)
             .cloned()
@@ -4121,3 +4135,7 @@ mod valor_text_windowing_test;
 #[cfg(test)]
 #[path = "variant_tag_check_test.rs"]
 mod variant_tag_check_test;
+
+#[cfg(test)]
+#[path = "reachability_parity_test.rs"]
+mod reachability_parity_test;

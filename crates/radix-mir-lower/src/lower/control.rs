@@ -53,6 +53,7 @@ mod range_loop;
 pub(in crate::lower) mod reduction;
 mod regions;
 mod shaped_loop;
+mod space_loop;
 
 /// Read the last visited valued `redde` type, including nested HIR.
 /// `None` means no valued return or an untyped last one; not return-path analysis.
@@ -355,6 +356,8 @@ struct RangeIteraLowering<'a> {
     fold_counter: bool,
     /// Enclosing `Itera` HIR id when this range walk came from a loop expression.
     hir_id: Option<HirId>,
+    /// Logical control destination for targeted `break`/`continue`.
+    target_id: Option<radix_hir::ControlTargetId>,
     span: Span,
 }
 
@@ -503,6 +506,8 @@ struct ArrayIteraLowering<'a> {
     materialized: Option<(MirOperand, TypeId)>,
     /// Enclosing `Itera` HIR id for carried-reduction `ReduceNext` targeting.
     hir_id: Option<HirId>,
+    /// Logical control destination for targeted `break`/`continue`.
+    target_id: Option<radix_hir::ControlTargetId>,
     capture: Option<&'a [(&'a HirExpression, MirType)]>,
 }
 
@@ -729,6 +734,12 @@ impl FunctionBuilder<'_> {
         expr: &HirExpression,
     ) -> Option<MirOperand> {
         if self.is_lane_region(expr) {
+            if iter
+                .ty
+                .is_some_and(|ty| matches!(self.normalized_type(ty), Type::Space(_)))
+            {
+                return self.lower_virtual_space_lane(coordinates, binding, iter, body, expr);
+            }
             if radix_codegen_shared::lane_region::lockstep_lane_head(expr)
                 || radix_codegen_shared::lane_region::generic_exclusive_lane_range(expr).is_some()
             {
@@ -767,8 +778,30 @@ impl FunctionBuilder<'_> {
             self.errors.push(MirError::not_yet(span, feature));
             return None;
         }
+        let filum = match &expr.kind {
+            HirExpressionKind::For { filum, .. } => *filum,
+            _ => None,
+        };
+        self.with_lane_owner(filum, expr.id, |builder, target_id| {
+            builder.lower_itera_expr_with_target(mode, coordinates, binding, name, mutable, iter, body, expr, target_id)
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn lower_itera_expr_with_target(
+        &mut self,
+        mode: HirForMode,
+        coordinates: &[(DefId, Symbol)],
+        binding: DefId,
+        name: Symbol,
+        mutable: bool,
+        iter: &HirExpression,
+        body: &HirBlock,
+        expr: &HirExpression,
+        target_id: Option<radix_hir::ControlTargetId>,
+    ) -> Option<MirOperand> {
         if !self.is_device_lowering()
-            && let Some(result) = self.try_lower_host_lane(expr)
+            && let Some(result) = self.try_lower_host_lane(expr, target_id)
         {
             return result;
         }
@@ -795,6 +828,7 @@ impl FunctionBuilder<'_> {
                         prelude: None,
                         fold_counter: false,
                         hir_id: Some(expr.id),
+                        target_id,
                         span: expr.span,
                     })?;
                 } else {
@@ -834,11 +868,20 @@ impl FunctionBuilder<'_> {
                         span: expr.span,
                         materialized: Some((materialized, element)),
                         hir_id: Some(expr.id),
+                        target_id,
                         capture: None,
                     })?;
                 }
             }
             HirForMode::From | HirForMode::Ref => {
+                if matches!(mode, HirForMode::From)
+                    && iter
+                        .ty
+                        .is_some_and(|ty| matches!(self.normalized_type(ty), Type::Space(_)))
+                {
+                    self.lower_space_itera(coordinates, binding, name, iter, body, expr, target_id)?;
+                    return Some(MirOperand::Constant(MirConstant::Unit));
+                }
                 let captures =
                     if !self.is_device_lowering() && matches!(&expr.kind, HirExpressionKind::For { filum: None, .. }) {
                         let previous = std::iter::once(binding)
@@ -862,6 +905,7 @@ impl FunctionBuilder<'_> {
                     span: expr.span,
                     materialized: None,
                     hir_id: Some(expr.id),
+                    target_id,
                     capture: (!captures.is_empty()).then_some(captures.as_slice()),
                 });
                 self.captured_head_values = saved;
@@ -983,30 +1027,60 @@ impl FunctionBuilder<'_> {
         self.assign_temp(MirValueKind::Binary { op, lhs, rhs }, ty, span)
     }
 
-    /// Release inner resources and jump to the nearest breakable exit.
-    /// Marks that exit live before terminating the current block; absent context
-    /// records an unsupported error rather than guessing a target.
-    pub(super) fn lower_rumpe(&mut self, span: Span) {
-        let Some(context) = self.scopes.breakables.last_mut() else {
-            self.errors
-                .push(MirError::unsupported(span, "rumpe without an enclosing breakable block"));
+    /// Release inner resources and jump to the nearest or targeted breakable exit.
+    /// Marks that exit live before terminating the current block; absent or invalid
+    /// context records an unsupported error rather than guessing a target.
+    pub(super) fn lower_rumpe(&mut self, target: Option<&radix_hir::HirControlTarget>, span: Span) {
+        let Some(target) = target else {
+            let Some(context) = self.scopes.breakables.last_mut() else {
+                self.errors
+                    .push(MirError::unsupported(span, "rumpe without an enclosing breakable block"));
+                return;
+            };
+            context.rumpe_used = true;
+            let exit = context.rumpe_target;
+            let resource_depth = context.resource_depth;
+            let target_len = self.scopes.breakables.len();
+            // Break releases scopes opened inside its target, not scopes retained by the loop.
+            self.emit_inner_resource_scope_releases(resource_depth, span);
+            self.emit_device_exits_to(target_len, span);
+            self.emit_eligibility_exits_to(target_len, span);
+            self.terminate_current(MirTerminatorKind::Goto(exit), span);
             return;
         };
-        context.rumpe_used = true;
-        let target = context.rumpe_target;
-        let resource_depth = context.resource_depth;
-        let target_len = self.scopes.breakables.len();
-        // Break releases scopes opened inside its target, not scopes retained by the loop.
+        let Some(target_id) = target.target_id else {
+            self.errors
+                .push(MirError::unsupported(span, "unresolved_targeted_control"));
+            return;
+        };
+        if matches!(target_id, radix_hir::ControlTargetId::Lane(_)) {
+            self.errors
+                .push(MirError::unsupported(span, "targeted_break_lane_refused"));
+            return;
+        }
+        let Some(idx) = self
+            .scopes
+            .breakables
+            .iter()
+            .rposition(|ctx| ctx.target_id == Some(target_id))
+        else {
+            self.errors
+                .push(MirError::unsupported(span, "targeted_control_destination_not_enclosing"));
+            return;
+        };
+        self.scopes.breakables[idx].rumpe_used = true;
+        let exit = self.scopes.breakables[idx].rumpe_target;
+        let resource_depth = self.scopes.breakables[idx].resource_depth;
         self.emit_inner_resource_scope_releases(resource_depth, span);
-        self.emit_device_exits_to(target_len, span);
-        self.emit_eligibility_exits_to(target_len, span);
-        self.terminate_current(MirTerminatorKind::Goto(target), span);
+        self.emit_device_exits_to(idx + 1, span);
+        self.emit_eligibility_exits_to(idx + 1, span);
+        self.terminate_current(MirTerminatorKind::Goto(exit), span);
     }
 
     /// Lower a loop body with optional head-binding prelude statements,
     /// termination guard (`while` / `dum` or `until` / `donec`), and `if` (`si`)
     /// filter guard inside the active `BreakableContext`.
-    pub(super) fn lower_guarded_loop_body(
+    pub(in crate::lower) fn lower_guarded_loop_body(
         &mut self,
         body: &HirBlock,
         guard_prelude_len: usize,
@@ -1038,7 +1112,7 @@ impl FunctionBuilder<'_> {
                         );
                         self.switch_to(cont_id);
                     } else {
-                        self.lower_rumpe(guard.cond.span);
+                        self.lower_rumpe(None, guard.cond.span);
                     }
                 }
             }
@@ -1064,7 +1138,7 @@ impl FunctionBuilder<'_> {
                         );
                         self.switch_to(body_eval_id);
                     } else {
-                        self.lower_perge(filter_expr.span);
+                        self.lower_perge(None, filter_expr.span);
                     }
                 }
             }
@@ -1100,7 +1174,7 @@ impl FunctionBuilder<'_> {
                     guard.cond.span,
                 );
                 self.switch_to(break_id);
-                self.lower_rumpe(guard.cond.span);
+                self.lower_rumpe(None, guard.cond.span);
                 self.switch_to(cont_id);
             }
         }
@@ -1117,7 +1191,7 @@ impl FunctionBuilder<'_> {
                     filter_expr.span,
                 );
                 self.switch_to(skip_id);
-                self.lower_perge(filter_expr.span);
+                self.lower_perge(None, filter_expr.span);
                 self.switch_to(body_eval_id);
             }
         }
@@ -1147,25 +1221,53 @@ impl FunctionBuilder<'_> {
     /// Breakable non-loop blocks inherit that target; matching outer contexts identify
     /// the resource depth to retain. The target may be a test, increment, or body head.
     /// Missing contexts/targets record unsupported errors without emitting a jump.
-    pub(super) fn lower_perge(&mut self, span: Span) {
-        let Some(context) = self.scopes.breakables.last().copied() else {
-            self.errors
-                .push(MirError::unsupported(span, "perge without an active loop"));
+    pub(super) fn lower_perge(&mut self, target: Option<&radix_hir::HirControlTarget>, span: Span) {
+        let Some(target) = target else {
+            let Some(context) = self.scopes.breakables.last().copied() else {
+                self.errors
+                    .push(MirError::unsupported(span, "perge without an active loop"));
+                return;
+            };
+            let Some(perge_target) = context.perge_target else {
+                self.errors
+                    .push(MirError::unsupported(span, "perge outside a loop"));
+                return;
+            };
+            let mut loop_index = self.scopes.breakables.len() - 1;
+            while loop_index > 0 && self.scopes.breakables[loop_index - 1].perge_target == Some(perge_target) {
+                loop_index -= 1;
+            }
+            let resource_depth = self.scopes.breakables[loop_index].resource_depth;
+            self.emit_inner_resource_scope_releases(resource_depth, span);
+            self.emit_device_exits_to(loop_index + 1, span);
+            self.emit_eligibility_exits_to(loop_index + 1, span);
+            self.terminate_current(MirTerminatorKind::Goto(perge_target), span);
             return;
         };
-        let Some(perge_target) = context.perge_target else {
+        let Some(target_id) = target.target_id else {
             self.errors
-                .push(MirError::unsupported(span, "perge outside a loop"));
+                .push(MirError::unsupported(span, "unresolved_targeted_control"));
             return;
         };
-        let mut loop_index = self.scopes.breakables.len() - 1;
-        while loop_index > 0 && self.scopes.breakables[loop_index - 1].perge_target == Some(perge_target) {
-            loop_index -= 1;
-        }
-        let resource_depth = self.scopes.breakables[loop_index].resource_depth;
+        let Some(idx) = self
+            .scopes
+            .breakables
+            .iter()
+            .rposition(|ctx| ctx.target_id == Some(target_id))
+        else {
+            self.errors
+                .push(MirError::unsupported(span, "targeted_control_destination_not_enclosing"));
+            return;
+        };
+        let Some(perge_target) = self.scopes.breakables[idx].perge_target else {
+            self.errors
+                .push(MirError::unsupported(span, "targeted_continue_missing_target"));
+            return;
+        };
+        let resource_depth = self.scopes.breakables[idx].resource_depth;
         self.emit_inner_resource_scope_releases(resource_depth, span);
-        self.emit_device_exits_to(loop_index + 1, span);
-        self.emit_eligibility_exits_to(loop_index + 1, span);
+        self.emit_device_exits_to(idx + 1, span);
+        self.emit_eligibility_exits_to(idx + 1, span);
         self.terminate_current(MirTerminatorKind::Goto(perge_target), span);
     }
 
@@ -1190,8 +1292,14 @@ impl FunctionBuilder<'_> {
             .last()
             .and_then(|outer| outer.perge_target);
         let resource_depth = self.scopes.resource_scopes.len();
-        let context =
-            BreakableContext { perge_target, rumpe_target: exit_id, rumpe_used: false, resource_depth, hir_id: None };
+        let context = BreakableContext {
+            perge_target,
+            rumpe_target: exit_id,
+            rumpe_used: false,
+            resource_depth,
+            hir_id: None,
+            target_id: None,
+        };
         self.scopes.breakables.push(context);
         let eligibility = self.open_eligibility_scope(block, span);
         self.begin_resource_scope();
@@ -1307,6 +1415,10 @@ fn handled_body_is_omnia(body: &HirBlock) -> bool {
             Some(HirExpressionKind::Block(inner)) if omnia_block(inner)
         )
 }
+
+#[cfg(test)]
+#[path = "control/apud_admission_test.rs"]
+mod apud_admission_test;
 
 #[cfg(test)]
 #[path = "control_test.rs"]

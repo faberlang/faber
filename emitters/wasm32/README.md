@@ -8,12 +8,16 @@ differential reference.
 
 ## Pipeline
 
-1. `src/lir_scalar.fab` — Fail-closed local scalar stack-slot promotion (mem2reg)
-   and unused leading arena-pointer elimination before `norma:lir/validate`.
-2. `norma:isa/lower` → `norma:isa/effects` (`if_convert_diamonds` → Wasm `select`)
-   → `norma:isa/legalize` (`check_encoding_ready`) → `norma:isa/validate`
-   → `norma:isa/stack_plan` (`loop + br_table` dispatcher & swap-safe edge copies)
-   → `norma:isa/stack_validate` (`VerifiedModuleStackPlan`).
+1. `src/pipeline.fab` & `src/lir_arena.fab` — Extracts `+++ sexp lir` payloads,
+   decodes via `norma:lir.decode`, strips unused leading arena pointer
+   parameters, and validates via `norma:lir.validate_proof`.
+2. `norma:isa/lower` → `norma:isa/opt_scalar` & `src/wasm_lower.fab`
+   (non-escaping scalar stack-slot promotion, wasm32 pointer/memory lowering,
+   DCE, and CFG cleanup) → `norma:isa/effects` (`if_convert_diamonds` → Wasm
+   `select`) → `norma:isa/legalize` (`check_encoding_ready`) →
+   `norma:isa/validate` → `norma:isa/stack_plan` (`loop + br_table` dispatcher &
+   swap-safe edge copies) → `norma:isa/stack_validate`
+   (`VerifiedModuleStackPlan`).
 3. `src/encode.fab` — Fail-closed proof-checked Wasm 1.0 encoder (including
    branchless floored signed division/remainder and narrow `i8`/`i16` semantics).
 4. `src/binary.fab` — Packed `list<b8>` WebAssembly 1.0 binary section, LEB128,

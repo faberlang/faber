@@ -7,6 +7,7 @@ mod validate_generated;
 const TARGET: &str = "fortran";
 
 fn main() {
+    println!("cargo:rustc-check-cfg=cfg(faber_generated_fortran)");
     println!("cargo:rerun-if-env-changed=FABER_GENERATED_EMITTERS_DIR");
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=../validate_generated.rs");
@@ -35,11 +36,12 @@ fn main() {
     }
 
     let generated = if source_path.is_file() {
+        println!("cargo:rustc-cfg=faber_generated_fortran");
         let raw = fs::read_to_string(&source_path)
             .unwrap_or_else(|err| panic!("failed to read {}: {err}", source_path.display()));
         assert!(
             validate_generated::uses_external_norma(&raw),
-            "generated emitter {} does not reference faber_gen_norma; rebuild faber-stage1 with external Norma support and regenerate the Stage-2 sources",
+            "generated emitter {} does not reference faber_gen_norma; rebuild faber-thin with external Norma support and regenerate the Stage-2 sources",
             source_path.display()
         );
         prepare_library(&raw, &source_path)

@@ -56,7 +56,7 @@ import from "norma:console"
 #   • assuming decimal arithmetic degrades to float error — the scaled
 #     integer carrier keeps 4.2 + 0.1 = 4.3 exact where f64 rounds
 #   • mixing a typed integer or float with a decimal — `a + n` with `n` an
-#     `int` or `f64` variable is `numeric_family_crossing_requires_conversio`;
+#     `signed` or `f64` variable is `numeric_family_crossing_requires_conversio`;
 #     convert it with `↦`. A written constant needs no conversion, and a
 #     constant with more than 8 fractional digits is
 #     `decimal_literal_out_of_range`, never rounded

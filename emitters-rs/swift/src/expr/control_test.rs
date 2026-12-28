@@ -2393,7 +2393,7 @@ fn itera_campi_emits_single_subject_and_step_dispatch() {
                         discipline: Default::default(),
                         statements: vec![HirStatement {
                             id: HirId(12),
-                            kind: HirStatementKind::Continue,
+                            kind: HirStatementKind::Continue(None),
                             span,
                         }],
                         expr: None,
@@ -2408,7 +2408,7 @@ fn itera_campi_emits_single_subject_and_step_dispatch() {
                         discipline: Default::default(),
                         statements: vec![HirStatement {
                             id: HirId(13),
-                            kind: HirStatementKind::Break,
+                            kind: HirStatementKind::Break(None),
                             span,
                         }],
                         expr: None,

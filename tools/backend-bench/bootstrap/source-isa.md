@@ -10,7 +10,7 @@ For example, on Apple Silicon:
 ```sh
 printf '10080003809\n' > /tmp/squares-expected
 fsh tools/backend-bench/bootstrap/source-isa.fab \
-  /absolute/generated-faber-all /absolute/control-faber-all /absolute/faber-emit-isa \
+  /absolute/generated-faber-full /absolute/control-faber-full /absolute/faber-emit-isa \
   tools/backend-bench/workloads/squares.fab /tmp/squares-expected \
   /absolute/libfaber_rt_clif.a aarch64-apple-darwin /tmp /usr/bin/cc \
   -framework Security -framework CoreFoundation

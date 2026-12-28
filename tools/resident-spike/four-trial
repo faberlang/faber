@@ -1,0 +1,25 @@
+#!/bin/bash
+# Local standalone fixtures only. Serialize once for both formats and replay
+# in separate worker pools after the producing process has terminated.
+set -euo pipefail
+p=tools/resident-spike
+base=$1
+jobs=$2
+workers=$3
+mkdir "$base"
+incomplete=0
+rustc --edition 2021 "$p/compare-snapshots.rs" -o "$base/compare"
+for mode in save compact bfab memory; do
+    /usr/bin/time -l bash "$p/four-snapshots" "$mode" "$base/$mode" "$jobs" "$workers" "$base/save" >"$base/$mode.log" 2>&1 || {
+        tail -20 "$base/$mode.log"
+        exit 1
+    }
+    head -3 "$base/$mode.log"
+    if [[ "$mode" == save ]]; then
+        while read -r id path; do
+            [[ -s "$base/save/$id/write.tsv" ]] || { echo "no snapshot for $path" >&2; incomplete=1; }
+        done <"$base/save/jobs"
+    fi
+done
+"$base/compare" "$base" >"$base/matrix.tsv"
+exit "$incomplete"

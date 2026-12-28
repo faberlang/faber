@@ -372,6 +372,7 @@ impl TypeChecker<'_> {
                 then_catch,
                 else_block,
             } => self.check_if(
+                expr.id,
                 cond,
                 then_block,
                 then_catch.as_deref_mut(),
@@ -454,7 +455,8 @@ impl TypeChecker<'_> {
                     }
                 }
                 self.record_control_destinations(expr.id, coordinates, *thread, false, 1);
-                if unclaimed.is_empty() {
+                let pushed_control = self.push_control_destinations(expr.id);
+                let lockstep_ty = if unclaimed.is_empty() {
                     super::lockstep::check_lockstep_expr(
                         self,
                         sources,
@@ -497,7 +499,9 @@ impl TypeChecker<'_> {
                     );
                     self.pop_scope();
                     ty
-                }
+                };
+                self.pop_control_frame(pushed_control);
+                lockstep_ty
             }
             HirExpressionKind::ForRange {
                 ranges,
@@ -517,7 +521,8 @@ impl TypeChecker<'_> {
                 } else {
                     Vec::new()
                 };
-                if unclaimed.is_empty() {
+                let pushed_control = self.push_control_destinations(expr.id);
+                let range_ty = if unclaimed.is_empty() {
                     super::range::check_range_product_expr(
                         self, ranges, bindings, *mutable, body, expr.span,
                     )
@@ -532,7 +537,9 @@ impl TypeChecker<'_> {
                     );
                     self.pop_scope();
                     ty
-                }
+                };
+                self.pop_control_frame(pushed_control);
+                range_ty
             }
             HirExpressionKind::ForFields {
                 source,
@@ -849,6 +856,11 @@ impl TypeChecker<'_> {
             {
                 self.check_expr_with_expected(source, Some(*target))
             }
+            HirExpressionKind::PointConstruct {
+                space,
+                target,
+                fields,
+            } => self.check_point_construct(space, *target, fields, expr.span),
             HirExpressionKind::Ascribe {
                 source,
                 target,

@@ -205,6 +205,29 @@ fn unescape_byte(signed letter) → signed {
     return -1
 }
 
+fn append_string_escape(list<b8> wire, signed backslash_index, mut list<b8> out) → signed ⇥ string {
+    if backslash_index + 1 ≽ wire.length() then throw "norma:toml.parse: truncated escape"
+
+    let signed letter ← byte_at(wire, backslash_index + 1)
+
+    if letter ≡ 117 {
+        append_utf8(mut out, parse_unicode_code(wire, backslash_index + 2, 4))
+        return backslash_index + 6
+    }
+
+    if letter ≡ 85 {
+        append_utf8(mut out, parse_unicode_code(wire, backslash_index + 2, 8))
+        return backslash_index + 10
+    }
+
+    let signed raw ← unescape_byte(letter)
+
+    if raw ≺ 0 then throw "norma:toml.parse: unknown escape"
+
+    out.append(as_b8(raw))
+    return backslash_index + 2
+}
+
 fn parse_basic_string(list<b8> wire, signed start) → cursor.Scan ⇥ string {
     let signed wire_size ← wire.length()
     mut list<b8> out ← []
@@ -218,28 +241,7 @@ fn parse_basic_string(list<b8> wire, signed start) → cursor.Scan ⇥ string {
         if c ≡ 10 then throw "norma:toml.parse: unterminated string"
 
         if c ≡ 92 {
-            if index + 1 ≽ wire_size then throw "norma:toml.parse: truncated escape"
-
-            let signed letter ← byte_at(wire, index + 1)
-
-            if letter ≡ 117 {
-                let signed code ← parse_unicode_code(wire, index + 2, 4)
-                append_utf8(mut out, code)
-                index ← index + 6
-            }
-            elif letter ≡ 85 {
-                let signed code ← parse_unicode_code(wire, index + 2, 8)
-                append_utf8(mut out, code)
-                index ← index + 10
-            }
-            else {
-                let signed raw ← unescape_byte(letter)
-
-                if raw ≺ 0 then throw "norma:toml.parse: unknown escape"
-
-                out.append(as_b8(raw))
-                index ← index + 2
-            }
+            index ← append_string_escape(wire, index, mut out)
         }
         else {
             out.append(wire[index])
@@ -486,54 +488,64 @@ fn parse_datetime(list<b8> wire, signed start) → cursor.Scan ⇥ string {
     }
 }
 
-fn parse_number(list<b8> wire, signed start) → cursor.Scan ⇥ string {
-    let signed wire_size ← wire.length()
-    mut signed index ← start
-
-    if index ≺ wire_size {
-        let signed sign ← byte_at(wire, index)
+fn skip_sign(list<b8> wire, signed start) → signed {
+    if start ≺ wire.length() {
+        let signed sign ← byte_at(wire, start)
 
         if sign ≡ 43 or sign ≡ 45 {
-            index ↑
+            return start + 1
         }
     }
 
-    if looks_like_datetime(wire, index) then return parse_datetime(wire, start)
+    return start
+}
 
-    mut bool is_float ← false
-
-    if index ≺ wire_size and byte_at(wire, index) ≡ 48 and index + 1 ≺ wire_size {
+fn prefixed_int_mark(list<b8> wire, signed index) → signed {
+    if index + 1 ≺ wire.length() and byte_at(wire, index) ≡ 48 {
         let signed mark ← byte_at(wire, index + 1)
 
         if mark ≡ 120 or mark ≡ 111 or mark ≡ 98 {
-            return parse_prefixed_int(wire, start, index + 2, mark)
+            return mark
         }
     }
 
-    index ← take_digits(wire, index)
+    return -1
+}
 
-    if index ≺ wire_size and byte_at(wire, index) ≡ 46 {
+fn take_exponent(list<b8> wire, signed start) → signed ⇥ string {
+    if start ≽ wire.length() then return start
+
+    let signed marker ← byte_at(wire, start)
+
+    if marker ≢ 101 and marker ≢ 69 {
+        return start
+    }
+
+    return take_digits(wire, skip_sign(wire, start + 1))
+}
+
+fn parse_number(list<b8> wire, signed start) → cursor.Scan ⇥ string {
+    let signed body ← skip_sign(wire, start)
+
+    if looks_like_datetime(wire, body) then return parse_datetime(wire, start)
+
+    let signed mark ← prefixed_int_mark(wire, body)
+
+    if mark ≽ 0 then return parse_prefixed_int(wire, start, body + 2, mark)
+
+    mut signed index ← take_digits(wire, body)
+    mut bool is_float ← false
+
+    if index ≺ wire.length() and byte_at(wire, index) ≡ 46 {
         is_float ← true
         index ← take_digits(wire, index + 1)
     }
 
-    if index ≺ wire_size {
-        let signed marker ← byte_at(wire, index)
+    let signed exp_end ← take_exponent(wire, index)
 
-        if marker ≡ 101 or marker ≡ 69 {
-            is_float ← true
-            index ↑
-
-            if index ≺ wire_size {
-                let signed exp_sign ← byte_at(wire, index)
-
-                if exp_sign ≡ 43 or exp_sign ≡ 45 {
-                    index ↑
-                }
-            }
-
-            index ← take_digits(wire, index)
-        }
+    if exp_end ≻ index {
+        is_float ← true
+        index ← exp_end
     }
 
     let string token ← text_range(wire, start, index).replace("_", "")
@@ -1097,5 +1109,63 @@ describe "toml open-table path and parity" {
 
         assert parse_err("a = 1\n[[a]]") ≡ "norma:toml.parse: key is not a table array"
         assert parse_err("[a]\n[[a]]") ≡ "norma:toml.parse: key is not a table array"
+    }
+
+    test "parses basic strings, escapes, unicode scalars, and rejects malformed strings" {
+        let string wire ← "empty = \"\"\nplain = \"hello\"\nesc = \"\\\"\\\\\\b\\f\\n\\r\\t\"\nu4 = \"\\u0001\\u00e9\\uD7FF\\uE000\"\nu8 = \"\\U0001F600\\U0010FFFF\"\n"
+        let value doc ← parse_ok(wire)
+        assert (value.require_string(doc, "empty") ⊥ "err") ≡ ""
+        assert (value.require_string(doc, "plain") ⊥ "") ≡ "hello"
+        assert (value.require_string(doc, "esc") ⊥ "") ≡ "\"\\\u{0008}\u{000C}\n\r\t"
+        assert (value.require_string(doc, "u4") ⊥ "") ≡ "\u{0001}é\u{D7FF}\u{E000}"
+        assert (value.require_string(doc, "u8") ⊥ "") ≡ "\u{1F600}\u{10FFFF}"
+
+        assert parse_err("a = \"unterminated") ≡ "norma:toml.parse: unterminated string"
+        assert parse_err("a = \"line\nbreak\"") ≡ "norma:toml.parse: unterminated string"
+        assert parse_err("a = \"\\") ≡ "norma:toml.parse: truncated escape"
+        assert parse_err("a = \"\\q\"") ≡ "norma:toml.parse: unknown escape"
+        assert parse_err("a = \"\\u12\"") ≡ "norma:toml.parse: truncated unicode escape"
+        assert parse_err("a = \"\\U1234\"") ≡ "norma:toml.parse: truncated unicode escape"
+        assert parse_err("a = \"\\u12GZ\"") ≡ "norma:toml.parse: invalid unicode escape"
+        assert parse_err("a = \"\\uD800\"") ≡ "norma:toml.parse: invalid unicode scalar"
+        assert parse_err("a = \"\\uDFFF\"") ≡ "norma:toml.parse: invalid unicode scalar"
+        assert parse_err("a = \"\\U00110000\"") ≡ "norma:toml.parse: invalid unicode scalar"
+    }
+
+    test "parses ints, radix prefixes, floats, exponents, and rejects invalid numbers" {
+        let string wire ← "z = 0\np = +42\nn = -17\nu = 1_000_000\nh = 0x1_aF\nnh = -0x10\no = 0o7_5_5\nb = 0b1010_0101\nf = -0.25\nfu = 1_2.3_4\ne = 1e5\npe = 1E+5\nfe = -2.5e-2\nfue = 1_0.2_0e+1_0\ndt = 2026-01-01T00:00:00Z\n"
+        let value doc ← parse_ok(wire)
+        assert (value.get(doc, "z") ↦ signed ⊥ (-1)) ≡ 0
+        assert (value.get(doc, "p") ↦ signed ⊥ (-1)) ≡ 42
+        assert (value.get(doc, "n") ↦ signed ⊥ 0) ≡ -17
+        assert (value.get(doc, "u") ↦ signed ⊥ (-1)) ≡ 1000000
+        assert (value.get(doc, "h") ↦ signed ⊥ (-1)) ≡ 431
+        assert (value.get(doc, "nh") ↦ signed ⊥ 0) ≡ -16
+        assert (value.get(doc, "o") ↦ signed ⊥ (-1)) ≡ 493
+        assert (value.get(doc, "b") ↦ signed ⊥ (-1)) ≡ 165
+        assert (value.get(doc, "f") ↦ float ⊥ 0.0) ≡ -0.25
+        assert (value.get(doc, "fu") ↦ float ⊥ 0.0) ≡ 12.34
+        assert (value.get(doc, "e") ↦ float ⊥ 0.0) ≡ 100000.0
+        assert (value.get(doc, "pe") ↦ float ⊥ 0.0) ≡ 100000.0
+        assert (value.get(doc, "fe") ↦ float ⊥ 0.0) ≡ -0.025
+        assert (value.get(doc, "fue") ↦ float ⊥ 0.0) ≡ 102000000000.0
+        assert value.is_instant(value.get(doc, "dt"))
+
+        assert parse_err("a = inf") ≡ "norma:toml.parse: unexpected token"
+        assert parse_err("a = nan") ≡ "norma:toml.parse: unexpected token"
+        assert parse_err("a = +inf") ≡ "norma:toml.parse: expected digit"
+        assert parse_err("a = -nan") ≡ "norma:toml.parse: expected digit"
+        assert parse_err("a = 1_") ≡ "norma:toml.parse: underscore must be between digits"
+        assert parse_err("a = 1__2") ≡ "norma:toml.parse: underscore must be between digits"
+        assert parse_err("a = 1._2") ≡ "norma:toml.parse: expected digit"
+        assert parse_err("a = 1e_2") ≡ "norma:toml.parse: expected digit"
+        assert parse_err("a = 0x_1") ≡ "norma:toml.parse: invalid integer prefix"
+        assert parse_err("a = 0x1_") ≡ "norma:toml.parse: underscore must be between digits"
+        assert parse_err("a = 0x1__0") ≡ "norma:toml.parse: underscore must be between digits"
+        assert parse_err("a = 0b") ≡ "norma:toml.parse: invalid integer prefix"
+        assert parse_err("a = 1.") ≡ "norma:toml.parse: expected digit"
+        assert parse_err("a = 1e") ≡ "norma:toml.parse: expected digit"
+        assert parse_err("a = 1e+") ≡ "norma:toml.parse: expected digit"
+        assert parse_err("a = 0x8000000000000000") ≡ "norma:toml.parse: integer overflow"
     }
 }

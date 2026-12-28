@@ -18,6 +18,7 @@ lexicographical order of the LLVM symbol.
 
 +++ faber
 # Centralized LLVM IR symbol naming, linkage, and declare registry.
+import from "./common"
 import from "./target"
 
 @ public
@@ -34,30 +35,6 @@ class SymbolMap {
 @ public
 fn empty_symbol_map() → SymbolMap {
     return SymbolMap {}
-}
-
-fn hex_byte(signed b) → string {
-    let list<string> digits ← ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "A", "B", "C", "D", "E", "F"]
-    return "§"(digits[(b / 16) % 16]) + digits[b % 16]
-}
-
-@ public
-fn llvm_escape_string(string s) → string {
-    let list<b8> bytes ↤ s
-    mut list<string> parts ← empty
-
-    for from bytes at [i] let raw {
-        let signed b ↤ raw ↦ u8
-
-        if b ≡ 34 or b ≡ 92 or b ≺ 32 or b ≽ 127 {
-            parts.append("\\" + hex_byte(b))
-        }
-        else {
-            parts.append(bytes[i ‥ i + 1] ↦ string ⊥ "")
-        }
-    }
-
-    return parts.join("")
 }
 
 @ public
@@ -94,7 +71,7 @@ fn data_symbol_in(SymbolMap ∪ none sym_map, signed id) → string {
 
 @ public
 fn import_symbol(string name) → string {
-    return «@"§"»(llvm_escape_string(name))
+    return «@"§"»(common.llvm_escape_string(name))
 }
 
 const list<string> NORETURN_TRAP_SYMBOLS = ["__faber_rt_v1_trap", "__faber_rt_v1_trap_kind_site", "__faber_rt_v1_trap_conversion_status", "__faber_rt_v1_trap_store", "__faber_rt_v1_trap_store_wide", "__faber_rt_v1_trap_float_store", "__faber_clif_v1_trap"]
@@ -227,15 +204,15 @@ fn format_target_attrs(string target_cpu, string target_features, string tune_cp
     mut list<string> parts ← empty
 
     if ¬ cpu.is_empty() {
-        parts.append(«"target-cpu"="§"»(llvm_escape_string(cpu)))
+        parts.append(«"target-cpu"="§"»(common.llvm_escape_string(cpu)))
     }
 
     if ¬ feats.is_empty() {
-        parts.append(«"target-features"="§"»(llvm_escape_string(feats)))
+        parts.append(«"target-features"="§"»(common.llvm_escape_string(feats)))
     }
 
     if ¬ tune.is_empty() {
-        parts.append(«"tune-cpu"="§"»(llvm_escape_string(tune)))
+        parts.append(«"tune-cpu"="§"»(common.llvm_escape_string(tune)))
     }
 
     return "attributes #0 = { § }"(parts.join(" "))

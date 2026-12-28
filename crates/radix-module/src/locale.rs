@@ -40,3 +40,7 @@ mod diagnostic_completeness_tests;
 #[cfg(test)]
 #[path = "locale_norma_sexp_test.rs"]
 mod norma_sexp_tests;
+
+#[cfg(test)]
+#[path = "keyword_omissions_test.rs"]
+mod keyword_omissions_tests;

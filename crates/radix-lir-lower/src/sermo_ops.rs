@@ -397,7 +397,7 @@ impl FnLowerer<'_> {
                 let item = self.lower_typed_operand(item_op, cursor, completed, None)?;
                 let boxed = match item {
                     LoweredValue::Void => self.emit_const(&mut cursor.insts, Constant::NullPtr),
-                    other => self.box_to_value(other, &mut cursor.insts)?,
+                    other => self.box_to_value_typed(other, None, cursor, completed, 0)?,
                 };
                 let imp = self.imports.channel_send();
                 let sent =

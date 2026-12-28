@@ -1,0 +1,17 @@
++++ toml
+locale = "en"
+
++++ faber test
+import from "./wrapper" let w
+test "generic allocator linkage" {
+    do {
+        let tf32[4] witness ← tf32[4] {}
+        let _ result ← w.construct<size 4, size 4, size 2, size 6, size 2>(witness, 1)
+        assert result.first.items.length() ≡ 4
+        assert result.second.items.length() ≡ 4
+        assert result.third.items.length() ≡ 4
+    }
+    catch err {
+        assert false
+    }
+}

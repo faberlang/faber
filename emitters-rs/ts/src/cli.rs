@@ -131,7 +131,7 @@ pub(crate) fn generate_cli_exit(
         }
         Some(CliExit::Unsupported) | None => return,
     };
-    writer.write("(globalThis as any).process.exitCode = ((code: number | bigint) => { if (code < 0 || code > 255) { (globalThis as any).console.error(\"error: main exit code outside 0..255\"); (globalThis as any).process.exit(70); } return Number(code); })(");
+    writer.write("((code: number | bigint) => { const __faberProcess = (globalThis as any).process; if (code < 0 || code > 255) { (globalThis as any).console.error(\"error: main exit code outside 0..255\"); if (__faberProcess?.exit) { __faberProcess.exit(70); } } if (__faberProcess) { __faberProcess.exitCode = globalThis.Number(code); } })(");
     writer.write(&value);
     writer.writeln(");");
 }
@@ -277,7 +277,7 @@ fn generate_dispatcher(program: &CliProgram, writer: &mut CodeWriter) {
             );
             writer.writeln(";");
         }
-        writer.writeln("const raw: string[] = ((globalThis as any).process.argv ?? []).slice(2);");
+        writer.writeln("const raw: string[] = ((globalThis as any).process?.argv ?? []).slice(2);");
         writer.writeln("const commandParts: string[] = [];");
         writer.writeln("let __cli_index = 0;");
         writer.writeln("while (__cli_index < raw.length) {");
@@ -327,8 +327,9 @@ fn generate_dispatcher(program: &CliProgram, writer: &mut CodeWriter) {
                 generate_path_dispatch_arm(program, command, &alias_path(alias), writer);
             }
         }
+        writer.writeln("const __faberProc = (globalThis as any).process;");
         writer.writeln(
-            "(globalThis as any).process.stderr.write(\"error: unknown command '\" + commandParts[0] + \"'\\n\");",
+            "if (__faberProc?.stderr?.write) { __faberProc.stderr.write(\"error: unknown command '\" + commandParts[0] + \"'\\n\"); } else { (globalThis as any).console.error(\"error: unknown command '\" + commandParts[0] + \"'\"); }",
         );
         writer.writeln("printCliHelp();");
         writer.writeln("cliExit(2);");
@@ -579,7 +580,8 @@ fn emit_parse_error(writer: &mut CodeWriter) {
     writer.writeln("}");
     writer.writeln("function cliExit(code: number): never {");
     writer.indented(|writer| {
-        writer.writeln("(globalThis as any).process.exitCode = code;");
+        writer.writeln("const __faberProcess = (globalThis as any).process;");
+        writer.writeln("if (__faberProcess) { __faberProcess.exitCode = code; }");
         writer.writeln("throw new FaberCliExit(code);");
     });
     writer.writeln("}");
@@ -587,7 +589,7 @@ fn emit_parse_error(writer: &mut CodeWriter) {
     writer.writeln("function cliParseError(message: string): never {");
     writer.indented(|writer| {
         writer.writeln("const proc = (globalThis as any).process;");
-        writer.writeln("proc.stderr.write(\"error: \" + message + \"\\n\");");
+        writer.writeln("if (proc?.stderr?.write) { proc.stderr.write(\"error: \" + message + \"\\n\"); } else { (globalThis as any).console.error(\"error: \" + message); }");
         writer.writeln("cliExit(2);");
     });
     writer.writeln("}");
@@ -779,7 +781,7 @@ fn emit_parser(
             writer.writeln(";");
         }
         writer.writeln("const positional: string[] = [];");
-        writer.writeln("const raw: string[] = ((globalThis as any).process.argv ?? []).slice(2);");
+        writer.writeln("const raw: string[] = ((globalThis as any).process?.argv ?? []).slice(2);");
         writer.writeln("let __cli_index = 0;");
         writer.writeln("while (__cli_index < raw.length) {");
         writer.indented(|writer| {

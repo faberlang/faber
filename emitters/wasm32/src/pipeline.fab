@@ -7,7 +7,14 @@ locale = "en"
 \texttt{norma:isa} compilation pipeline from validated LIR S-expressions or
 verified virtual ISA modules to packed WebAssembly 1.0 binaries:
 \begin{enumerate}
-  \item \texttt{norma:isa/lower} (optional, when starting from LIR text)
+  \item Unused leading arena-pointer pruning on target-free LIR followed by
+        \texttt{norma:lir/validate} (\texttt{validate\_proof})
+  \item \texttt{norma:isa/lower} (\texttt{lower\_for\_profile} directly on
+        slot-free LIR, or \texttt{lower\_validated} +
+        \texttt{norma:isa/opt\_scalar.promote\_stack\_slots} + wasm32 pointer
+        lowering when local scalar stack slots are present)
+  \item \texttt{norma:isa/opt\_scalar} (\texttt{optimize\_module} for DCE and
+        CFG cleanup when \texttt{enable\_select\_opt} is true)
   \item \texttt{norma:isa/effects} (\texttt{if\_convert\_diamonds} when
         \texttt{enable\_select\_opt} is true, preserving trapping arms)
   \item \texttt{norma:isa/legalize} (widening narrow \texttt{i8}/\texttt{i16}
@@ -41,10 +48,12 @@ stale, or rejected by legalization.
 # End-to-end LIR / virtual ISA -> verified stack plan -> wasm32 binary pipeline.
 # Load the ISA encoder before the LIR modules to disambiguate their ir types.
 import from "./encode"
+import from "./wasm_lower"
 import from "norma:isa/effects"
 import from "norma:isa/ir"
 import from "norma:isa/legalize"
 import from "norma:isa/lower"
+import from "norma:isa/opt_scalar"
 import from "norma:isa/profile"
 import from "norma:isa/sermo" let plan_ir
 import from "norma:isa/sermo_lower"
@@ -54,7 +63,7 @@ import from "norma:isa/validate"
 import from "norma:lir"
 import from "norma:lir/program"
 import from "norma:lir/validate" let validator
-import from "./lir_scalar"
+import from "./lir_arena"
 import from "./sermo_encode"
 
 @ public
@@ -150,33 +159,6 @@ fn count_select_conversions(list<effects.SelectTrace> traces) → signed {
     return n
 }
 
-fn decode_lir(string lir_sexp) → program.Program ⇥ PipelineError {
-    do {
-        return lir.decode(lir_sexp)
-    }
-    catch err {
-        throw pipe_err("decode", lir.format_codec_error(err))
-    }
-}
-
-fn validate_lir(program.Program prog) → validator.ValidatedLir ⇥ PipelineError {
-    do {
-        return lir.validate_proof(prog)
-    }
-    catch errs {
-        throw pipe_err("lir-validate", lir.format_error(errs[0]))
-    }
-}
-
-fn lower_lir(validator.ValidatedLir valid_lir, profile.TargetProfile p) → lower.LoweredModule ⇥ PipelineError {
-    do {
-        return lower.lower_for_profile(valid_lir, p)
-    }
-    catch err {
-        throw pipe_err("lower", lower.format_lower_error(err))
-    }
-}
-
 fn verify_isa_mod(ir.Module m) → validate.VerifiedModule ⇥ PipelineError {
     do {
         return validate.verify_module_proof(m)
@@ -184,6 +166,13 @@ fn verify_isa_mod(ir.Module m) → validate.VerifiedModule ⇥ PipelineError {
     catch errs {
         throw pipe_err("validate", validate.format_error(errs[0]))
     }
+}
+
+fn optimize_isa_module(validate.VerifiedModule vm, bool enable_opt) → validate.VerifiedModule {
+    if ¬ enable_opt then return vm
+
+    let opt_scalar.OptModuleResult res ← opt_scalar.optimize_module(vm, true)
+    return res.verified
 }
 
 fn plan_isa_mod(validate.VerifiedModule vm, profile.TargetProfile p, signed profile_revision) → stack_plan.ModuleStackPlan ⇥ PipelineError {
@@ -229,38 +218,76 @@ fn compile_verified_isa_module(validate.VerifiedModule vm, profile.TargetProfile
     }
 }
 
-@ public
-fn compile_lir_sexp(string document_or_sexp, bool enable_select_opt) → CompileResult ⇥ PipelineError {
-    return compile_scalar(decode_lir(extract_lir_sexp(document_or_sexp)), enable_select_opt)
-}
-
-fn compile_scalar(program.Program raw_prog, bool enable_select_opt) → CompileResult ⇥ PipelineError {
-    let profile.TargetProfile p ← profile.wasm32()
-    let program.Program promoted ← lir_scalar.promote_program(raw_prog)
-    let validator.ValidatedLir valid_lir ← validate_lir(promoted)
-    let lower.LoweredModule lowered ← lower_lir(valid_lir, p)
-    return compile_verified_isa_module(lowered.verified, p, 1, enable_select_opt)
-}
-
-@ public
-fn compile_bytes(string document, bool enable_select_opt) → list<b8> ⇥ PipelineError {
-    let program.Program prog ← decode_lir(extract_lir_sexp(document))
-    let bool serves ← prog.entries.any(fn (program.Entry e) capture ∴ e.name ≡ "__faber_answer")
-    let bool calls ← prog.imports.any(fn (program.Import item) capture ∴ item.name.starts_with("__faber_rt_v1_sermo_open"))
-
-    if ¬ serves and ¬ calls {
-        return compile_scalar(prog, enable_select_opt).wasm_bytes
-    }
-
-    let validator.ValidatedLir valid ← validate_lir(prog)
-    let plan_ir.VerifiedPlan plan ← lower_sermo(valid)
-
+fn decode_lir_prog(string lir_sexp) → program.Program ⇥ PipelineError {
     do {
-        return sermo_encode.encode(plan)
+        return lir.decode(lir_sexp)
     }
     catch err {
-        throw pipe_err("encode", err.message)
+        throw pipe_err("decode", lir.format_codec_error(err))
     }
+}
+
+fn validate_lir_prog(program.Program prog) → validator.ValidatedLir ⇥ PipelineError {
+    do {
+        return lir.validate_proof(prog)
+    }
+    catch errs {
+        throw pipe_err("lir-validate", lir.format_error(errs[0]))
+    }
+}
+
+fn lower_for_wasm(validator.ValidatedLir valid_lir, profile.TargetProfile p) → validate.VerifiedModule ⇥ PipelineError {
+    do {
+        let lower.LoweredModule lowered ← lower.lower_for_profile(valid_lir, p)
+        return lowered.verified
+    }
+    catch err {
+        throw pipe_err("lower", lower.format_lower_error(err))
+    }
+}
+
+fn lower_generic(validator.ValidatedLir valid_lir) → validate.VerifiedModule ⇥ PipelineError {
+    do {
+        return lower.lower_validated(valid_lir)
+    }
+    catch err {
+        throw pipe_err("lower", lower.format_lower_error(err))
+    }
+}
+
+fn check_required_features(program.Program prog, profile.TargetProfile p) → void ⇥ PipelineError {
+    let list<string> req_tags ← lir.required_feature_tags(prog)
+    let list<profile.ProfileError> perrs ← profile.check_required_tags(p, req_tags)
+    require perrs.is_empty() throw pipe_err("lower", profile.format_profile_error(perrs[0]))
+}
+
+fn lower_scalar_prog(program.Program prog, profile.TargetProfile p) → validate.VerifiedModule ⇥ PipelineError {
+    let program.Program stripped ← lir_arena.strip_unused_arena_ptrs(prog)
+    let validator.ValidatedLir valid_lir ← validate_lir_prog(stripped)
+    let bool has_slots ← stripped.functions.any(fn (program.Function f) capture ∴ ¬ f.slots.is_empty())
+
+    if ¬ has_slots then return lower_for_wasm(valid_lir, p)
+
+    check_required_features(stripped, p)
+    let validate.VerifiedModule vm ← lower_generic(valid_lir)
+
+    do {
+        let validate.VerifiedModule vm_promoted ← wasm_lower.promote_module_slots(vm)
+        return wasm_lower.lower_wasm32_module(vm_promoted)
+    }
+    catch err {
+        throw pipe_err(err.stage, err.message)
+    }
+}
+
+@ public
+fn compile_lir_sexp(string document_or_sexp, bool enable_select_opt) → CompileResult ⇥ PipelineError {
+    let string sexp ← extract_lir_sexp(document_or_sexp)
+    let profile.TargetProfile p ← profile.wasm32()
+    let program.Program prog ← decode_lir_prog(sexp)
+    let validate.VerifiedModule vm ← lower_scalar_prog(prog, p)
+    let validate.VerifiedModule vm_opt ← optimize_isa_module(vm, enable_select_opt)
+    return compile_verified_isa_module(vm_opt, p, 1, enable_select_opt)
 }
 
 fn lower_sermo(validator.ValidatedLir valid) → plan_ir.VerifiedPlan ⇥ PipelineError {
@@ -272,10 +299,38 @@ fn lower_sermo(validator.ValidatedLir valid) → plan_ir.VerifiedPlan ⇥ Pipeli
     }
 }
 
+@ public
+fn compile_bytes(string document, bool enable_select_opt) → list<b8> ⇥ PipelineError {
+    let string sexp ← extract_lir_sexp(document)
+    let profile.TargetProfile p ← profile.wasm32()
+    let program.Program prog ← decode_lir_prog(sexp)
+    let bool serves ← prog.entries.any(fn (program.Entry e) capture ∴ e.name ≡ "__faber_answer")
+    let bool calls ← prog.imports.any(fn (program.Import item) capture ∴ item.name.starts_with("__faber_rt_v1_sermo_open"))
+
+    if serves or calls {
+        let validator.ValidatedLir valid ← validate_lir_prog(prog)
+        let plan_ir.VerifiedPlan plan ← lower_sermo(valid)
+
+        do {
+            return sermo_encode.encode(plan)
+        }
+        catch err {
+            throw pipe_err("encode", err.message)
+        }
+    }
+
+    let validate.VerifiedModule vm ← lower_scalar_prog(prog, p)
+    let validate.VerifiedModule vm_opt ← optimize_isa_module(vm, enable_select_opt)
+    return compile_verified_isa_module(vm_opt, p, 1, enable_select_opt).wasm_bytes
+}
+
 +++ faber test
+import from "./encode"
 import from "norma:isa/dump"
 import from "norma:isa/effects"
 import from "norma:isa/ir"
+import from "norma:isa/lower"
+import from "norma:isa/opt_scalar"
 import from "norma:isa/profile"
 import from "norma:isa/replay"
 import from "norma:isa/stack_plan"
@@ -283,9 +338,9 @@ import from "norma:isa/stack_validate"
 import from "norma:isa/validate"
 import from "norma:isa/wasm_memory"
 import from "norma:lir"
+import from "norma:lir/program"
+import from "norma:lir/validate" let validator
 import from "./binary"
-import from "./encode"
-import from "./lir_scalar"
 import from "./pipeline"
 
 fn mk_p(signed val, ir.ScalarTy ty, signed f) → ir.FuncParam {
@@ -309,6 +364,35 @@ fn must_verify_mod(ir.Module m) → validate.VerifiedModule {
     }
 }
 
+fn lower_and_promote_isa(string sexp) → opt_scalar.OptResult {
+    mut validate.VerifiedModule vm ← validate.VerifiedModule { module ← ir.Module { name ← "", revision ← -1, functions ← empty, exports ← empty }, verified_revision ← -1 }
+
+    do {
+        let program.Program prog ← lir.decode(sexp)
+
+        do {
+            let validator.ValidatedLir valid ← lir.validate_proof(prog)
+
+            do {
+                vm ← lower.lower_validated(valid)
+            }
+            catch err {
+                panic "unexpected lower failure: §"(lower.format_lower_error(err))
+            }
+        }
+        catch errs {
+            panic "unexpected lir-validate failure: §"(lir.format_error(errs[0]))
+        }
+    }
+    catch err {
+        panic "unexpected decode failure: §"(lir.format_codec_error(err))
+    }
+
+    let ir.Func f ← vm.module.functions[0]
+    let validate.VerifiedFunc vf ← validate.VerifiedFunc { func ← f, verified_revision ← f.revision }
+    return opt_scalar.promote_stack_slots(vf)
+}
+
 fn assert_refused_at_lower(string sexp, signed expected_slots) → void {
     do {
         let _ ? ← pipeline.compile_lir_sexp(sexp, true)
@@ -318,14 +402,8 @@ fn assert_refused_at_lower(string sexp, signed expected_slots) → void {
         if err.stage ≢ "lower" then panic "expected lower refusal, got §"(pipeline.format_pipeline_error(err))
     }
 
-    do {
-        let _ prog ← lir.decode(sexp)
-        let _ promoted ← lir_scalar.promote_program(prog)
-        assert promoted.functions[0].slots.length() ≡ expected_slots
-    }
-    catch err {
-        panic "unexpected LIR decode failure: §"(lir.format_codec_error(err))
-    }
+    let opt_scalar.OptResult promoted ← lower_and_promote_isa(sexp)
+    assert promoted.verified.func.slots.length() ≡ expected_slots
 }
 
 fn has_wasm_magic(list<b8> bytes) → bool {
@@ -576,6 +654,152 @@ describe "wasm32 norma:isa scalar pipeline" {
         }
         catch err {
             assert false
+        }
+    }
+
+    test "opt_scalar remaps IntBinOvf across blocks and BitNot, IntBinSat, Call, and unpromoted Store" {
+        let string ovf_sexp ← «(lir (schema 1) (name "abs_diff_mod")↵  (entries (entry export "abs_diff" fn0))↵  (functions↵    (fn fn0 "abs_diff" (sig (cc fast) (params i64 i64) (rets i64))↵      (slots (slot s0 local (size 8) (align 8)) (slot s1 local (size 8) (align 8)))↵      (block bb0 (params (v0 i64) (v1 i64))↵        (inst (res (v2 ptr)) (stack.addr s0))↵        (inst (res) (store v2 +0 v0 natural))↵        (inst (res (v3 ptr)) (stack.addr s1))↵        (inst (res) (store v3 +0 v1 natural))↵        (inst (res (v4 ptr)) (stack.addr s0))↵        (inst (res (v5 i64)) (load i64 v4 +0 natural))↵        (inst (res (v6 ptr)) (stack.addr s1))↵        (inst (res (v7 i64)) (load i64 v6 +0 natural))↵        (inst (res (v8 i8)) (cmp slt v5 v7))↵        (br v8 (bb1) (bb2)))↵      (block bb1 (params)↵        (inst (res (v10 ptr)) (stack.addr s1))↵        (inst (res (v11 i64)) (load i64 v10 +0 natural))↵        (inst (res (v12 ptr)) (stack.addr s0))↵        (inst (res (v13 i64)) (load i64 v12 +0 natural))↵        (inst (res (v14 i64) (v15 i8)) (int.ovf ssub.ovf v11 v13))↵        (ret v14))↵      (block bb2 (params)↵        (inst (res (v20 ptr)) (stack.addr s0))↵        (inst (res (v21 i64)) (load i64 v20 +0 natural))↵        (inst (res (v22 ptr)) (stack.addr s1))↵        (inst (res (v23 i64)) (load i64 v22 +0 natural))↵        (inst (res (v24 i64) (v25 i8)) (int.ovf ssub.ovf v21 v23))↵        (ret v24)))))»
+        let opt_scalar.OptResult ovf_res ← lower_and_promote_isa(ovf_sexp)
+        assert ovf_res.verified.func.slots.is_empty()
+        let ir.Block bb1 ← ovf_res.verified.func.blocks[1]
+        assert bb1.params.length() ≡ 2
+        assert bb1.insts.length() ≡ 1
+        let ir.ScalarOp ovf_op1 ← bb1.insts[0].op
+        match ovf_op1 {
+            case ir.ScalarOp.IntBinOvf let oop, lhs, rhs {
+                assert oop ≡ ir.IntOvfOp.SSubOvf
+                assert lhs ≡ bb1.params[1].val
+                assert rhs ≡ bb1.params[0].val
+            }
+            case _ then assert false
+        }
+        let ir.Block bb2 ← ovf_res.verified.func.blocks[2]
+        assert bb2.params.length() ≡ 2
+        assert bb2.insts.length() ≡ 1
+        let ir.ScalarOp ovf_op2 ← bb2.insts[0].op
+        match ovf_op2 {
+            case ir.ScalarOp.IntBinOvf let oop, lhs, rhs {
+                assert oop ≡ ir.IntOvfOp.SSubOvf
+                assert lhs ≡ bb2.params[0].val
+                assert rhs ≡ bb2.params[1].val
+            }
+            case _ then assert false
+        }
+
+        let string ops_sexp ← «(lir (schema 1) (name "ops_mod")↵  (entries (entry export "use_ops" fn0))↵  (functions↵    (fn fn0 "use_ops" (sig (cc fast) (params ptr i64 i64) (rets i64))↵      (slots (slot s0 local (size 8) (align 8)) (slot s1 local (size 8) (align 8)))↵      (block bb0 (params (v0 ptr) (v1 i64) (v2 i64))↵        (inst (res (v3 ptr)) (stack.addr s0))↵        (inst (res) (store v3 +0 v1 natural))↵        (inst (res (v4 ptr)) (stack.addr s1))↵        (inst (res) (store v4 +0 v2 natural))↵        (inst (res (v5 ptr)) (stack.addr s0))↵        (inst (res (v6 i64)) (load i64 v5 +0 natural))↵        (inst (res (v7 ptr)) (stack.addr s1))↵        (inst (res (v8 i64)) (load i64 v7 +0 natural))↵        (inst (res (v9 i64)) (bitnot v6))↵        (inst (res (v10 i64)) (int.sat sadd.sat v9 v8))↵        (inst (res (v11 i64)) (call fn1 v6 v10))↵        (inst (res) (store v0 +0 v11 natural))↵        (ret v11)))↵    (fn fn1 "helper" (sig (cc fast) (params i64 i64) (rets i64))↵      (block bb0 (params (v0 i64) (v1 i64))↵        (inst (res (v2 i64)) (int add v0 v1))↵        (ret v2)))))»
+        let opt_scalar.OptResult ops_res ← lower_and_promote_isa(ops_sexp)
+        assert ops_res.verified.func.slots.is_empty()
+        let list<ir.Inst> insts ← ops_res.verified.func.blocks[0].insts
+        assert insts.length() ≡ 4
+        let ir.ScalarOp ops_op0 ← insts[0].op
+        match ops_op0 {
+            case ir.ScalarOp.BitNot let val then assert val ≡ 1
+            case _ then assert false
+        }
+        let ir.ScalarOp ops_op1 ← insts[1].op
+        match ops_op1 {
+            case ir.ScalarOp.IntBinSat let sop, lhs, rhs {
+                assert sop ≡ ir.IntSatOp.SAddSat
+                assert lhs ≡ 9
+                assert rhs ≡ 2
+            }
+            case _ then assert false
+        }
+        let ir.ScalarOp ops_op2 ← insts[2].op
+        match ops_op2 {
+            case ir.ScalarOp.Call let func, args {
+                assert func ≡ 1
+                assert args.length() ≡ 2
+                assert args[0] ≡ 1
+                assert args[1] ≡ 10
+            }
+            case _ then assert false
+        }
+        let ir.ScalarOp ops_op3 ← insts[3].op
+        match ops_op3 {
+            case ir.ScalarOp.Store let addr, offset, val, ? {
+                assert addr ≡ 0
+                assert offset ≡ 0
+                assert val ≡ 11
+            }
+            case _ then assert false
+        }
+    }
+
+    test "opt_scalar remaps memory, call.import, call.indirect, and atomic ops" {
+        let string sexp ← «(lir (schema 1) (name "mem_ops_mod")↵  (imports (import imp0 "ext_sink" (sig (cc fast) (params i64) (rets))))↵  (entries (entry export "mem_ops" fn0))↵  (functions↵    (fn fn0 "mem_ops" (sig (cc fast) (params ptr ptr ptr i64 i64) (rets i64))↵      (slots (slot s0 local (size 8) (align 8)) (slot s1 local (size 8) (align 8)))↵      (block bb0 (params (v0 ptr) (v1 ptr) (v2 ptr) (v3 i64) (v4 i64))↵        (inst (res (v5 ptr)) (stack.addr s0))↵        (inst (res) (store v5 +0 v3 natural))↵        (inst (res (v6 ptr)) (stack.addr s1))↵        (inst (res) (store v6 +0 v4 natural))↵        (inst (res (v7 ptr)) (stack.addr s0))↵        (inst (res (v8 i64)) (load i64 v7 +0 natural))↵        (inst (res (v9 ptr)) (stack.addr s1))↵        (inst (res (v10 i64)) (load i64 v9 +0 natural))↵        (inst (res (v11 ptr)) (ptr.add v0 v8))↵        (inst (res) (memcpy v0 v1 v8))↵        (inst (res) (memzero v11 v10))↵        (inst (res) (call.import imp0 v8))↵        (inst (res) (call.indirect (sig (cc fast) (params i64 i64) (rets)) v2 v8 v10))↵        (inst (res (v12 i64)) (atomic cmpxchg seq-cst v0 v8 v10))↵        (ret v12)))))»
+        let opt_scalar.OptResult res ← lower_and_promote_isa(sexp)
+        assert res.verified.func.slots.is_empty()
+        let list<ir.Inst> insts ← res.verified.func.blocks[0].insts
+        assert insts.length() ≡ 6
+        let ir.ScalarOp mem_op0 ← insts[0].op
+        match mem_op0 {
+            case ir.ScalarOp.PtrAdd let base, offset {
+                assert base ≡ 0
+                assert offset ≡ 3
+            }
+            case _ then assert false
+        }
+        let ir.ScalarOp mem_op1 ← insts[1].op
+        match mem_op1 {
+            case ir.ScalarOp.MemCopy let dst, src, len {
+                assert dst ≡ 0
+                assert src ≡ 1
+                assert len ≡ 3
+            }
+            case _ then assert false
+        }
+        let ir.ScalarOp mem_op2 ← insts[2].op
+        match mem_op2 {
+            case ir.ScalarOp.MemZero let dst, len {
+                assert dst ≡ 11
+                assert len ≡ 4
+            }
+            case _ then assert false
+        }
+        let ir.ScalarOp mem_op3 ← insts[3].op
+        match mem_op3 {
+            case ir.ScalarOp.CallImport let import_id, args {
+                assert import_id ≡ 0
+                assert args.length() ≡ 1
+                assert args[0] ≡ 3
+            }
+            case _ then assert false
+        }
+        let ir.ScalarOp mem_op4 ← insts[4].op
+        match mem_op4 {
+            case ir.ScalarOp.CallIndirect let callee, ?, args {
+                assert callee ≡ 2
+                assert args.length() ≡ 2
+                assert args[0] ≡ 3
+                assert args[1] ≡ 4
+            }
+            case _ then assert false
+        }
+        let ir.ScalarOp mem_op5 ← insts[5].op
+        match mem_op5 {
+            case ir.ScalarOp.Atomic let aop, addr, val, expected, ? {
+                assert aop ≡ ir.AtomicOp.CompareExchange
+                assert addr ≡ 0
+                assert val ≢ null
+                assert val ≡ 3
+                assert expected ≢ null
+                assert expected ≡ 4
+            }
+            case _ then assert false
+        }
+    }
+
+    test "switch-terminated slot-based LIR promotes via opt_scalar and encodes to valid Wasm" {
+        let string sexp ← «(lir (schema 1) (name "sw_slot")↵  (entries (entry export "sw" fn0))↵  (functions↵    (fn fn0 "sw" (sig (cc fast) (params ptr i64 i64 i64) (rets i64))↵      (slots (slot s0 local (size 8) (align 8)))↵      (block bb0 (params (v0 ptr) (v1 i64) (v2 i64) (v3 i64))↵        (switch v1 (cases (+0 (bb1)) (+1 (bb2))) (bb3)))↵      (block bb1↵        (inst (res (v4 ptr)) (stack.addr s0))↵        (inst (res) (store v4 +0 v2 natural))↵        (jmp (bb4)))↵      (block bb2↵        (inst (res (v5 ptr)) (stack.addr s0))↵        (inst (res) (store v5 +0 v3 natural))↵        (jmp (bb4)))↵      (block bb3↵        (inst (res (v6 ptr)) (stack.addr s0))↵        (inst (res (v7 i64)) (const (i64 +99)))↵        (inst (res) (store v6 +0 v7 natural))↵        (jmp (bb4)))↵      (block bb4↵        (inst (res (v8 ptr)) (stack.addr s0))↵        (inst (res (v9 i64)) (load i64 v8 +0 natural))↵        (ret v9)))))»
+        do {
+            let pipeline.CompileResult res ← pipeline.compile_lir_sexp(sexp, true)
+            assert has_wasm_magic(res.wasm_bytes)
+            assert res.verified_plan.plan.functions[0].param_tys.length() ≡ 3
+            assert res.final_module.functions[0].slots.is_empty()
+        }
+        catch err {
+            panic "unexpected switch slot promotion failure: §"(pipeline.format_pipeline_error(err))
         }
     }
 }

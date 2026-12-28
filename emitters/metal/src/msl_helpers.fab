@@ -91,7 +91,12 @@ fn sat_f2i32_helper() → HelperBlock {
 
 @ public {}
 fn float16_helper() → HelperBlock {
-    return HelperBlock { key ← "KIR_HELPER_FLOAT16", code ← «#ifndef KIR_HELPER_FLOAT16↵#define KIR_HELPER_FLOAT16↵static inline ushort kir_f32_to_f16_rtz(float x) {↵    uint bits = as_type<uint>(x);↵    ushort sign = static_cast<ushort>((bits >> 16u) & 0x8000u);↵    if (isnan(x)) {↵        uint payload = (bits >> 13u) & 0x03ffu;↵        return static_cast<ushort>(sign | 0x7c00u | (payload > 0x0200u ? payload : 0x0200u));↵    }↵    int exponent = static_cast<int>((bits >> 23u) & 0xffu);↵    uint mantissa = bits & 0x7fffffu;↵    if (exponent == 0xff) { return static_cast<ushort>(sign | 0x7c00u); }↵    int biased = exponent - 127 + 15;↵    if (biased >= 0x1f) { return static_cast<ushort>(sign | 0x7bffu); }↵    if (biased <= 0) {↵        if (biased < -10) { return sign; }↵        uint shift = static_cast<uint>(14 - biased);↵        uint half_m = mantissa | 0x800000u;↵        return static_cast<ushort>(sign | static_cast<ushort>(half_m >> shift));↵    }↵    return static_cast<ushort>(sign | static_cast<ushort>(biased << 10) | static_cast<ushort>(mantissa >> 13u));↵}↵static inline ushort kir_f32_to_bf16_rtz(float x) {↵    uint bits = as_type<uint>(x);↵    if (isnan(x)) { return static_cast<ushort>((bits >> 16u) | 0x0040u); }↵    return static_cast<ushort>(bits >> 16u);↵}↵#endif» }
+    return HelperBlock { key ← "KIR_HELPER_FLOAT16", code ← «#ifndef KIR_HELPER_FLOAT16↵#define KIR_HELPER_FLOAT16↵static inline ushort kir_f32_to_f16_rtz(float x) {↵    uint bits = as_type<uint>(x);↵    ushort sign = static_cast<ushort>((bits >> 16u) & 0x8000u);↵    if (isnan(x)) {↵        uint payload = (bits >> 13u) & 0x03ffu;↵        return static_cast<ushort>(sign | 0x7c00u | (payload > 0x0200u ? payload : 0x0200u));↵    }↵    int exponent = static_cast<int>((bits >> 23u) & 0xffu);↵    uint mantissa = bits & 0x7fffffu;↵    if (exponent == 0xff) { return static_cast<ushort>(sign | 0x7c00u); }↵    int biased = exponent - 127 + 15;↵    if (biased >= 0x1f) { return static_cast<ushort>(sign | 0x7bffu); }↵    if (biased <= 0) {↵        if (biased < -10) { return sign; }↵        uint shift = static_cast<uint>(14 - biased);↵        uint half_m = mantissa | 0x800000u;↵        return static_cast<ushort>(sign | static_cast<ushort>(half_m >> shift));↵    }↵    return static_cast<ushort>(sign | static_cast<ushort>(biased << 10) | static_cast<ushort>(mantissa >> 13u));↵}↵#endif» }
+}
+
+@ public {}
+fn bfloat16_helper() → HelperBlock {
+    return HelperBlock { key ← "KIR_HELPER_BFLOAT16", code ← «#ifndef KIR_HELPER_BFLOAT16↵#define KIR_HELPER_BFLOAT16↵static inline float kir_bf16_to_f32(bfloat x) {↵    return as_type<float>(static_cast<uint>(as_type<ushort>(x)) << 16u);↵}↵static inline float2 kir_bf16x2_to_f32(ushort2 bits) {↵    return as_type<float2>(uint2(bits) << 16u);↵}↵static inline float4 kir_bf16x4_to_f32(ushort4 bits) {↵    return as_type<float4>(uint4(bits) << 16u);↵}↵static inline ushort kir_f32_to_bf16_rne(float x) {↵    uint bits = as_type<uint>(x);↵    if ((bits & 0x7fffffffu) > 0x7f800000u) { return static_cast<ushort>((bits >> 16u) | 0x0040u); }↵    uint rounding_bias = 0x7fffu + ((bits >> 16u) & 1u);↵    return static_cast<ushort>((bits + rounding_bias) >> 16u);↵}↵static inline ushort kir_f32_to_bf16_rtz(float x) {↵    uint bits = as_type<uint>(x);↵    if ((bits & 0x7fffffffu) > 0x7f800000u) { return static_cast<ushort>((bits >> 16u) | 0x0040u); }↵    return static_cast<ushort>(bits >> 16u);↵}↵static inline ushort2 kir_f32x2_to_bf16_rne(float2 x) {↵    return ushort2(kir_f32_to_bf16_rne(x.x), kir_f32_to_bf16_rne(x.y));↵}↵static inline ushort4 kir_f32x4_to_bf16_rne(float4 x) {↵    return ushort4(kir_f32_to_bf16_rne(x.x), kir_f32_to_bf16_rne(x.y), kir_f32_to_bf16_rne(x.z), kir_f32_to_bf16_rne(x.w));↵}↵#endif» }
 }
 
 @ public {}
@@ -161,6 +166,10 @@ fn collect_conversion_helpers(map<string, bool> flags, mut list<HelperBlock> out
 
     if flags.has("float16") {
         out.append(float16_helper())
+    }
+
+    if flags.has("bfloat16") {
+        out.append(bfloat16_helper())
     }
 
     if flags.has("packed_load") {

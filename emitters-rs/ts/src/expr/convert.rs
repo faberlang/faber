@@ -1349,7 +1349,8 @@ fn write_number_conversion(
         Some(Type::SizedNumeric(Primitive::Int, source_width)) if source_width.is_decimal() => {
             let rounding = rounding_hint(codegen, params);
             let target_width = match target {
-                Type::Primitive(Primitive::Int) => Some(NumericWidth::I64),
+                Type::Primitive(Primitive::Int | Primitive::Signed) => Some(NumericWidth::I64),
+                Type::Primitive(Primitive::Unsigned) => Some(NumericWidth::U64),
                 Type::SizedNumeric(Primitive::Int, width) => Some(*width),
                 _ => None,
             };
@@ -1399,7 +1400,10 @@ fn write_number_conversion(
             write_conversion_source(codegen, source, writer)?;
             writer.write(" ? 1 : 0)");
         }
-        Some(Type::Primitive(Primitive::Int) | Type::SizedNumeric(Primitive::Int, _)) => {
+        Some(
+            Type::Primitive(Primitive::Int | Primitive::Signed | Primitive::Unsigned)
+            | Type::SizedNumeric(Primitive::Int, _),
+        ) => {
             write_conversion_source(codegen, source, writer)?;
         }
         Some(Type::ModularWord(width)) if types::is_bigint_word(*width) => {
@@ -1408,8 +1412,10 @@ fn write_number_conversion(
             generate_expr(codegen, source, writer)?;
         }
         Some(Type::Primitive(Primitive::Value))
-            if matches!(target, Type::Primitive(Primitive::Int))
-                || matches!(target, Type::SizedNumeric(Primitive::Int, width) if width.integer_range().is_some()) =>
+            if matches!(
+                target,
+                Type::Primitive(Primitive::Int | Primitive::Signed | Primitive::Unsigned)
+            ) || matches!(target, Type::SizedNumeric(Primitive::Int, width) if width.integer_range().is_some()) =>
         {
             write_checked_value_number(codegen, source, target, recovery, writer)?;
         }
@@ -1535,7 +1541,8 @@ fn write_decimal_conversion(
     } else if source_resolved.is_some_and(|ty| {
         matches!(
             ty,
-            Type::Primitive(Primitive::Int) | Type::SizedNumeric(Primitive::Int, _)
+            Type::Primitive(Primitive::Int | Primitive::Signed | Primitive::Unsigned)
+                | Type::SizedNumeric(Primitive::Int, _)
         )
     }) {
         // integer → decimal: value × 10^k, held as the `bigint` d64 carrier.
@@ -2222,7 +2229,9 @@ fn write_float_conversion(
             writer.write(" ? 1.0 : 0.0)");
         }
         Some(
-            Type::Primitive(Primitive::Int | Primitive::Float)
+            Type::Primitive(
+                Primitive::Int | Primitive::Signed | Primitive::Unsigned | Primitive::Float,
+            )
             | Type::SizedNumeric(_, _)
             // A policy word rides the same `number` carrier as its width's
             // integer: its value converts to a float as the plain numeric does.
@@ -2375,7 +2384,7 @@ fn write_instans_conversion(
         .ty
         .map(|ty| normalize_receiver_type(codegen.types.get(ty), codegen))
     {
-        Some(Type::Primitive(Primitive::Int)) => true,
+        Some(Type::Primitive(Primitive::Int | Primitive::Signed | Primitive::Unsigned)) => true,
         Some(Type::SizedNumeric(Primitive::Int, width)) => {
             !width.is_decimal() && !width.is_unbounded()
         }
@@ -2432,9 +2441,10 @@ fn write_value_conversion(
     let tag = match source_ty {
         Some(Type::Primitive(Primitive::None)) => Some(("Nihil", false)),
         Some(Type::Primitive(Primitive::Bool)) => Some(("Bivalens", false)),
-        Some(Type::Primitive(Primitive::Int) | Type::SizedNumeric(Primitive::Int, _)) => {
-            Some(("Numerus", false))
-        }
+        Some(
+            Type::Primitive(Primitive::Int | Primitive::Signed | Primitive::Unsigned)
+            | Type::SizedNumeric(Primitive::Int, _),
+        ) => Some(("Numerus", false)),
         Some(Type::Primitive(Primitive::Float) | Type::SizedNumeric(Primitive::Float, _)) => {
             Some(("Fractus", false))
         }
@@ -2639,6 +2649,8 @@ pub(super) fn type_has_natural_zero(ty: TypeId, codegen: &TsCodegen<'_>) -> bool
             Primitive::None
                 | Primitive::Bool
                 | Primitive::Int
+                | Primitive::Signed
+                | Primitive::Unsigned
                 | Primitive::Float
                 | Primitive::String
                 | Primitive::Ascii
@@ -2671,7 +2683,9 @@ pub(super) fn write_type_natural_zero(
         Type::SizedNumeric(Primitive::Int, width) if width.is_decimal() || width.is_unbounded() => {
             writer.write("0n");
         }
-        Type::Primitive(Primitive::Int | Primitive::Float)
+        Type::Primitive(
+            Primitive::Int | Primitive::Signed | Primitive::Unsigned | Primitive::Float,
+        )
         | Type::SizedNumeric(Primitive::Int | Primitive::Float, _)
         | Type::PolicyFloat(_, _)
         | Type::RangedFloat { .. } => writer.write("0"),
@@ -2910,7 +2924,9 @@ fn write_dynamic_value_extraction(
         Type::Primitive(Primitive::String | Primitive::Ascii) => {
             write_checked_dynamic_primitive(binding, "string", "String", policy, writer);
         }
-        Type::Primitive(Primitive::Int | Primitive::Float)
+        Type::Primitive(
+            Primitive::Int | Primitive::Signed | Primitive::Unsigned | Primitive::Float,
+        )
         | Type::SizedNumeric(Primitive::Int | Primitive::Float, _) => {
             write_checked_dynamic_primitive(binding, "number", "Number", policy, writer);
         }
@@ -3257,7 +3273,9 @@ fn bounded_padded_tensor_source(
     });
     let elem = normalize_receiver_type(codegen.types.get(elem), codegen);
     let numeric = match elem {
-        Type::Primitive(Primitive::Int | Primitive::Float) => true,
+        Type::Primitive(
+            Primitive::Int | Primitive::Signed | Primitive::Unsigned | Primitive::Float,
+        ) => true,
         // A decimal element rides the `bigint` carrier, whose zero is not the
         // numeric `0`; keep it on the exact-length path rather than invent a
         // decimal fill.
@@ -3752,8 +3770,9 @@ fn write_array_conversion(
                 Type::Primitive(Primitive::Value)
             ) && matches!(
                 codegen.types.get(elem),
-                Type::Primitive(Primitive::Int | Primitive::Float)
-                    | Type::SizedNumeric(Primitive::Int | Primitive::Float, _)
+                Type::Primitive(
+                    Primitive::Int | Primitive::Signed | Primitive::Unsigned | Primitive::Float
+                ) | Type::SizedNumeric(Primitive::Int | Primitive::Float, _)
             ) =>
         {
             // Dynamic container members use the same strict FromValor
@@ -3819,7 +3838,8 @@ fn write_strict_value_number(
 ) {
     let is_integer = matches!(
         codegen.types.get(elem),
-        Type::Primitive(Primitive::Int) | Type::SizedNumeric(Primitive::Int, _)
+        Type::Primitive(Primitive::Int | Primitive::Signed | Primitive::Unsigned)
+            | Type::SizedNumeric(Primitive::Int, _)
     );
     if is_integer {
         let int_carrier = format!(
@@ -3879,7 +3899,9 @@ fn write_value_array_conversion(
     }
     writer.write(", (value) => ");
     let mismatch = match normalize_receiver_type(codegen.types.get(elem), codegen) {
-        Type::Primitive(Primitive::Int | Primitive::Float)
+        Type::Primitive(
+            Primitive::Int | Primitive::Signed | Primitive::Unsigned | Primitive::Float,
+        )
         | Type::SizedNumeric(Primitive::Int | Primitive::Float, _) => {
             Some("typeof value !== \"number\" && typeof value !== \"bigint\"")
         }
@@ -3937,8 +3959,9 @@ fn write_map_conversion(
                 Type::Primitive(Primitive::Value)
             ) && matches!(
                 codegen.types.get(value_ty),
-                Type::Primitive(Primitive::Int | Primitive::Float)
-                    | Type::SizedNumeric(Primitive::Int | Primitive::Float, _)
+                Type::Primitive(
+                    Primitive::Int | Primitive::Signed | Primitive::Unsigned | Primitive::Float
+                ) | Type::SizedNumeric(Primitive::Int | Primitive::Float, _)
             )
         }
         _ => false,
@@ -4114,7 +4137,9 @@ fn write_tensor_element_conversion(
         Type::SizedNumeric(Primitive::Int, width) if width.is_decimal() => {
             writer.write(value_expr);
         }
-        Type::Primitive(Primitive::Int | Primitive::Float)
+        Type::Primitive(
+            Primitive::Int | Primitive::Signed | Primitive::Unsigned | Primitive::Float,
+        )
         | Type::SizedNumeric(Primitive::Int | Primitive::Float, _) => {
             writer.write("Number(");
             writer.write(value_expr);

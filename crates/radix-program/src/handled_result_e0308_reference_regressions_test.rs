@@ -196,8 +196,8 @@ struct HealthAndControlVisitor<'a> {
 impl HirVisitor for HealthAndControlVisitor<'_> {
     fn visit_stmt(&mut self, stmt: &HirStatement) {
         match &stmt.kind {
-            HirStatementKind::Break => self.breaks += 1,
-            HirStatementKind::Continue => self.continues += 1,
+            HirStatementKind::Break(_) => self.breaks += 1,
+            HirStatementKind::Continue(_) => self.continues += 1,
             HirStatementKind::Guard(_) => self.guards += 1,
             HirStatementKind::Return(_) => self.returns += 1,
             _ => {}

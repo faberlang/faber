@@ -13,7 +13,7 @@ fn run(label: &str, source: &str) -> (String, String, bool) {
     let dir = TempDir::new("faber-compile-time-local", label);
     let path = dir.join("main.fab");
     fs::write(&path, format!("+++\nlocale = \"en\"\n+++\n{source}")).expect("write source");
-    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+    let output = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .arg("run")
         .arg(&path)
         .output()

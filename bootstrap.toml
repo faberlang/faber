@@ -1,24 +1,21 @@
 # Stage-0 compiler bootstrap pin for `scripta/generate-native`.
 #
-# `faber-v1.41.0` predates #1419 (in-process `faber-emit-rust --library`), so
-# this pins the verified `faber-edge` release containing that commit for all
-# three host platforms. Switch `release` to the immutable `faber-v1.42.0` tag
-# once it is published.
+# Pin the immutable release with in-process Rust library emission.
 
 [stage0]
 repo = "faberlang/releases"
-release = "faber-edge"
+release = "faber-v1.42.0"
 version = "1.42.0"
-commit = "ff5e57e0947cab893052ade09e45e78109beb7d0"
+commit = "99042d2082163fd075693d37988b6843fa24ebf2"
 
 [stage0.targets."aarch64-apple-darwin"]
 archive = "faber-v1.42.0-aarch64-apple-darwin.tar.gz"
-sha256 = "a39ac59534fc92daa90cc534cddda7ce32b18ffa9b89ef3403d193e4a000ccac"
+sha256 = "50d10c335bbb872b7592168c813e52f86ac47776db574853f351feb5e7242819"
 
 [stage0.targets."x86_64-unknown-linux-gnu"]
 archive = "faber-v1.42.0-x86_64-unknown-linux-gnu.tar.gz"
-sha256 = "b23d6e656f0ebef623f6653e67a6e12298e30ac4bd33d450e32a08d3ee061029"
+sha256 = "768c2b4b4b70af1aea586cf1723a658c4cd36bf8fa58b9b55a6507c4e6ec09e9"
 
 [stage0.targets."x86_64-pc-windows-msvc"]
 archive = "faber-v1.42.0-x86_64-pc-windows-msvc.tar.gz"
-sha256 = "f0dd6e752a8c294016333e64b45bd124f27edb613aca431203aa95ecf3634988"
+sha256 = "ecd3dd961673b6758cafcc43e1d5010f7a6b6deef175015b9a82822051f65bd5"

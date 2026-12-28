@@ -373,6 +373,17 @@ pub fn load_package_unit_sexp_with_external_defs(
     reconstruct_unit_with_kernel_facts(artifact, &neutral_facts)
 }
 
+/// Restore a decoded canonical module including its separate neutral kernel facts.
+///
+/// # Errors
+/// Fails on invalid snapshots or unsupported portable inputs.
+#[doc(hidden)]
+pub fn load_canonical_snapshot(doc: radix_hir_fhir::CanonicalHirDocument) -> Result<AnalyzedModule, HirArtifactError> {
+    radix_hir_fhir::validate_hir_artifact(&doc.artifact)?;
+    portable_validity::check(&doc.artifact)?;
+    reconstruct_unit_with_kernel_facts(doc.artifact, &doc.kernel_facts)
+}
+
 /// Validate and reconstruct a standalone in-memory package artifact.
 ///
 /// # Errors
@@ -423,8 +434,8 @@ pub(crate) fn reconstruct_unit_with_kernel_facts(
 ) -> Result<AnalyzedModule, HirArtifactError> {
     let radix_hir_fhir::loaded::LoadedUnit {
         artifact,
-        types,
-        interner,
+        mut types,
+        mut interner,
         tensor_edge_policies,
         provider_units,
         shape_obligations,
@@ -437,6 +448,12 @@ pub(crate) fn reconstruct_unit_with_kernel_facts(
     // registrations. Do not resume source resolution against the resulting reset counters.
     let mut resolver = Resolver::from_snapshot(artifact.resolver);
     resolver.restore_artifact_nominals(&artifact.hir, &types, &interner);
+    resolver
+        .restore_artifact_sizes(&artifact.hir, &artifact.presentation, &types)
+        .map_err(|id| HirArtifactError::InvalidPresentation {
+            issue: "invalid_associated_size_supply",
+            anchor: id.0,
+        })?;
     if let Some(def_id) = artifact.conversation_constructor {
         resolver.restore_artifact_conversation_constructor(def_id);
     }
@@ -471,6 +488,14 @@ pub(crate) fn reconstruct_unit_with_kernel_facts(
     let kernel_tiers = crate::semantic::passes::kernel_requirements::declared_kernel_tiers(&artifact.hir, &interner);
 
     let provider_units = provider_units_live(provider_units);
+    reconstruct_unit_space_domains_with_providers(
+        &artifact.hir,
+        &mut types,
+        &mut resolver,
+        &mut interner,
+        &provider_units,
+        &BTreeMap::new(),
+    );
 
     let mut unit = AnalyzedModule::from_loaded_with_presentation(
         analysis_stamp,
@@ -831,8 +856,8 @@ fn provider_units_live(
                 LoadedProviderEntry::Unit(unit) => {
                     let radix_hir_fhir::loaded::LoadedProvider {
                         artifact,
-                        types,
-                        interner,
+                        mut types,
+                        mut interner,
                         tensor_edge_policies,
                         shape_obligations,
                         radix_lanes,
@@ -845,6 +870,15 @@ fn provider_units_live(
                     if let Some(def_id) = artifact.conversation_constructor {
                         resolver.restore_artifact_conversation_constructor(def_id);
                     }
+                    let nested = provider_units_live(nested);
+                    reconstruct_unit_space_domains_with_providers(
+                        &artifact.hir,
+                        &mut types,
+                        &mut resolver,
+                        &mut interner,
+                        &nested,
+                        &BTreeMap::new(),
+                    );
                     CarriedProviderUnit::Unit(std::sync::Arc::new(std::sync::Mutex::new(ProviderUnit {
                         hir: artifact.hir,
                         types,
@@ -855,7 +889,7 @@ fn provider_units_live(
                         radix_lanes: map_radix_lanes(radix_lanes),
                         kernel_eligibility: map_kernel_eligibility(kernel_eligibility),
                         diagnostics: Vec::new(),
-                        nested: provider_units_live(nested),
+                        nested,
                         // The wire carries no presentation, so the admission facts
                         // recorded by the provider's own analysis travel with it.
                         local_constant_facts: local_constant_facts_live(local_constant_facts),
@@ -866,6 +900,196 @@ fn provider_units_live(
         })
         .collect();
     crate::driver::ProviderUnitView { units }
+}
+
+/// Reconstruct [`radix_types::SpaceDomainSpec`] entries for imported and local `spatium`
+/// declarations on a reloaded unit given its resolved `provider_units` and optional external
+/// `FileInterface` contracts.
+pub fn reconstruct_unit_space_domains_with_providers(
+    hir: &crate::hir::HirModule,
+    types: &mut crate::semantic::TypeTable,
+    resolver: &mut Resolver,
+    interner: &mut crate::lexer::Interner,
+    provider_units: &crate::driver::ProviderUnitView,
+    extra_file_interfaces: &BTreeMap<String, crate::file_interface::FileInterface>,
+) {
+    use crate::driver::{CarriedProviderUnit, ProviderUnit};
+    use crate::file_interface::{
+        FileExportKind, InterfaceLibraryIdentity, InterfaceSpaceDomain, snapshot_space_domain_with_identity,
+    };
+    use crate::hir::HirItemKind;
+
+    fn collect_providers_flat(
+        view: &crate::driver::ProviderUnitView,
+        out: &mut Vec<std::sync::Arc<std::sync::Mutex<ProviderUnit>>>,
+    ) {
+        for carried in view.units.values() {
+            if let CarriedProviderUnit::Unit(arc) = carried {
+                out.push(std::sync::Arc::clone(arc));
+                let guard = arc.lock().expect("provider unit mutex poisoned");
+                collect_providers_flat(&guard.nested, out);
+            }
+        }
+    }
+
+    fn snapshot_from_provider(
+        provider: &ProviderUnit,
+        canonical_name: &str,
+        module_identity: Option<&InterfaceLibraryIdentity>,
+    ) -> Option<InterfaceSpaceDomain> {
+        for item in &provider.hir.items {
+            if let HirItemKind::Space(space) = &item.kind
+                && provider.interner.resolve(space.name) == canonical_name
+            {
+                let spec = provider.types.space_domain(item.def_id)?;
+                return snapshot_space_domain_with_identity(
+                    spec,
+                    &provider.types,
+                    &provider.interner,
+                    &provider.resolver,
+                    module_identity,
+                )
+                .ok();
+            }
+        }
+        for surface in provider.resolver.imported_space_surfaces() {
+            if provider.interner.resolve(surface.canonical_name) == canonical_name
+                && let Some(spec) = provider.types.space_domain(surface.space_def_id)
+            {
+                return snapshot_space_domain_with_identity(
+                    spec,
+                    &provider.types,
+                    &provider.interner,
+                    &provider.resolver,
+                    module_identity,
+                )
+                .ok();
+            }
+        }
+        None
+    }
+
+    fn provider_matches_exports(provider: &ProviderUnit, surface_names: &[String]) -> bool {
+        if surface_names.is_empty() {
+            return true;
+        }
+        let mut decl_names: FxHashSet<&str> = FxHashSet::default();
+        for item in &provider.hir.items {
+            let name = match &item.kind {
+                HirItemKind::Function(f) => Some(provider.interner.resolve(f.name)),
+                HirItemKind::Struct(s) => Some(provider.interner.resolve(s.name)),
+                HirItemKind::Enum(e) => Some(provider.interner.resolve(e.name)),
+                HirItemKind::Interface(i) => Some(provider.interner.resolve(i.name)),
+                HirItemKind::TypeAlias(a) => Some(provider.interner.resolve(a.name)),
+                HirItemKind::Constant(c) => Some(provider.interner.resolve(c.name)),
+                HirItemKind::Space(sp) => Some(provider.interner.resolve(sp.name)),
+                HirItemKind::Schema(_) | HirItemKind::Import(_) => None,
+            };
+            if let Some(n) = name {
+                decl_names.insert(n);
+            }
+        }
+        for nested in provider.resolver.imported_space_surfaces() {
+            decl_names.insert(provider.interner.resolve(nested.canonical_name));
+        }
+        surface_names
+            .iter()
+            .any(|s| decl_names.contains(s.as_str()))
+    }
+
+    fn domain_from_file_interface(
+        iface: &crate::file_interface::FileInterface,
+        canonical_name: &str,
+    ) -> Option<InterfaceSpaceDomain> {
+        if let Some(export) = iface.exports.get(canonical_name)
+            && let FileExportKind::Space(space) = &export.kind
+            && let Some(domain) = &space.domain
+        {
+            return Some(domain.clone());
+        }
+        iface
+            .exports
+            .values()
+            .find_map(|export| match &export.kind {
+                FileExportKind::Space(space) if space.name == canonical_name => space.domain.clone(),
+                _ => None,
+            })
+    }
+
+    let mut spec_by_ns: FxHashMap<String, String> = FxHashMap::default();
+    for item in &hir.items {
+        if let HirItemKind::Import(imp) = &item.kind {
+            let spec = interner.resolve(imp.path).to_owned();
+            if imp.selective {
+                spec_by_ns.entry(spec.clone()).or_insert(spec);
+            } else {
+                for imp_item in &imp.items {
+                    let ns = imp_item.alias.unwrap_or(imp_item.name);
+                    spec_by_ns.insert(interner.resolve(ns).to_owned(), spec.clone());
+                }
+            }
+        }
+    }
+
+    let mut flat_providers = Vec::new();
+    collect_providers_flat(provider_units, &mut flat_providers);
+
+    for surface in resolver.imported_space_surfaces() {
+        if types.space_domain(surface.space_def_id).is_some() {
+            continue;
+        }
+        let ns_name = interner.resolve(surface.namespace).to_owned();
+        let canonical_name = interner.resolve(surface.canonical_name).to_owned();
+        let export_surface_names: Vec<String> = surface
+            .export_surfaces
+            .iter()
+            .map(|sym| interner.resolve(*sym).to_owned())
+            .collect();
+
+        let mut domain = None;
+        if let Some(iface) = spec_by_ns
+            .get(&ns_name)
+            .and_then(|spec| extra_file_interfaces.get(spec))
+            .or_else(|| extra_file_interfaces.get(&ns_name))
+            .or_else(|| {
+                surface.identity.as_ref().and_then(|id| {
+                    extra_file_interfaces
+                        .values()
+                        .find(|iface| iface.identity.as_ref() == Some(id))
+                })
+            })
+        {
+            domain = domain_from_file_interface(iface, &canonical_name);
+        }
+
+        if domain.is_none()
+            && let Some(CarriedProviderUnit::Unit(arc)) = spec_by_ns
+                .get(&ns_name)
+                .and_then(|spec| provider_units.units.get(spec))
+                .or_else(|| provider_units.units.get(&ns_name))
+        {
+            let guard = arc.lock().expect("provider unit mutex poisoned");
+            domain = snapshot_from_provider(&guard, &canonical_name, surface.identity.as_ref());
+        }
+
+        if domain.is_none() {
+            for arc in &flat_providers {
+                let guard = arc.lock().expect("provider unit mutex poisoned");
+                if provider_matches_exports(&guard, &export_surface_names)
+                    && let Some(found) = snapshot_from_provider(&guard, &canonical_name, surface.identity.as_ref())
+                {
+                    domain = Some(found);
+                    break;
+                }
+            }
+        }
+
+        if let Some(domain) = domain {
+            resolver.install_space_domain_snapshot(surface.space_def_id, &domain, types, interner);
+        }
+    }
+
+    crate::semantic::reconstruct_space_domains_from_hir(hir, types, resolver);
 }
 
 /// Restore the original typed-body eligibility report without rerunning its checker.

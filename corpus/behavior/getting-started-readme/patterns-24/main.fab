@@ -12,11 +12,7 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    let signed left ← 3
-    let signed right ← 7
-    let list<signed> values ← [1, 5, 12]
-    let signed high ← left ⊔ right
-    let list<signed> clamped ← values ⊔ 4 ⊓ 8
-    console.out ⇇ "§\n"(high)
-    console.out ⇇ "§\n"(clamped)
+    let list<u8> out ← empty
+    let tf32[2, 2] dense ↤ [[1.0, 0.0], [0.0, 2.0]]
+    console.out ⇇ "§ §\n"(out.length(), dense.length())
 }

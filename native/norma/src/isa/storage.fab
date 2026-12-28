@@ -3,28 +3,52 @@ locale = "en"
 
 +++ latex explain
 \subsection*{Overview}
-\texttt{norma:isa/storage} defines the target-neutral storage, symbol
-reference, and memory-access constraint model for virtual ISA functions
-(\texttt{StackSlotDecl}, \texttt{DataSymbolDecl}, \texttt{MemAccess},
-\texttt{StoragePlan}) together with its verifier
-(\texttt{verify\_storage\_plan}).
+\texttt{norma:isa/storage} defines and derives the target-neutral storage, symbol
+reference, and memory-access constraint model for virtual ISA modules and
+functions (\texttt{StackSlotDecl}, \texttt{DataSymbolDecl}, \texttt{FuncSymbolDecl},
+\texttt{SymbolRef}, \texttt{MemAccess}, \texttt{BulkMemOp}, \texttt{StoragePlan})
+together with its independent fail-closed verifiers
+(\texttt{verify\_storage\_plan}, \texttt{verify\_storage\_plan\_in\_module},
+\texttt{verify\_storage\_plan\_proof}).
 
-\subsection*{Address Spaces and Invariants}
+\subsection*{Direct Module Derivation and Provenance}
+\begin{itemize}
+  \item \textbf{Direct derivation from \texttt{ir.Module}:}
+        \texttt{derive\_storage\_plan} derives \texttt{StoragePlan} directly from
+        \texttt{ir.Module.data}, \texttt{ir.Module.functions},
+        \texttt{ir.Func.slots}, and all \texttt{StackAddr}, \texttt{DataAddr},
+        \texttt{FuncAddr}, \texttt{PtrAdd}, \texttt{Copy}, \texttt{Load},
+        \texttt{Store}, \texttt{Memory}, \texttt{MemCopy}, \texttt{MemZero}, and
+        \texttt{Atomic} instructions without target-private sidecar specs.
+  \item \textbf{Escape and promotability:} \texttt{derive\_slot\_decls} marks
+        \texttt{SlotKind.Local} slots as \texttt{address\_taken = false} only
+        when their \texttt{StackAddr} pointer never escapes beyond direct
+        non-volatile \texttt{Load}/\texttt{Store}/\texttt{Memory} base
+        addresses; \texttt{is\_slot\_promotable} admits promotion only for
+        non-address-taken \texttt{Local} slots.
+  \item \textbf{Readonly and overlap enforcement:} pointer provenance tracks
+        \texttt{StackAddr}, \texttt{DataAddr}, \texttt{FuncAddr}, \texttt{Copy},
+        and \texttt{PtrAdd} through SSA values so \texttt{Store},
+        \texttt{MemCopy}, \texttt{MemZero}, and mutating \texttt{Atomic}
+        operations targeting readonly data symbols or code pointers fail closed
+        with \texttt{ReadonlyStore}, and overlapping \texttt{MemCopy} or
+        explicitly placed regions fail closed with \texttt{OverlappingRegions}.
+\end{itemize}
+
+\subsection*{Address Spaces and Verification Invariants}
 \begin{itemize}
   \item \textbf{Address width separation:} \texttt{target\_address\_bytes}
         maps \texttt{Stack}, \texttt{Data}, and \texttt{LinearMemory} to
         \texttt{p.ptr\_bytes} (4 bytes on \texttt{wasm32}, 8 bytes on native
         64-bit targets), while keeping \texttt{OpaqueHandle} at 8 bytes on every
         target so host handles are never truncated to 32-bit linear pointers.
-  \item \textbf{Slot promotability:} \texttt{is\_slot\_promotable} admits
-        register/local promotion only for \texttt{SlotStorageKind.Local} slots
-        with \texttt{address\_taken = false}; escaped slots and
-        \texttt{OutParam} slots stay memory-backed.
-  \item \textbf{Layout and access checks:} \texttt{verify\_storage\_plan}
-        rejects stale function revisions, duplicate/negative IDs, missing source
-        origins, non-positive sizes, non-power-of-two alignments (via
-        \texttt{profile.is\_power\_of\_two}), invalid widths outside
-        $\{1, 2, 4, 8, 16\}$, unknown stack slots or data symbols, stores into
+  \item \textbf{Independent fail-closed verification:}
+        \texttt{verify\_storage\_plan} and
+        \texttt{verify\_storage\_plan\_in\_module} reject invalid profiles, stale
+        function/module revisions, duplicate or negative IDs, duplicate symbol
+        names, missing source origins, non-positive sizes, non-power-of-two
+        alignments, invalid widths outside $\{1, 2, 4, 8, 16\}$, unknown stack
+        slots, data symbols, or functions, overlapping regions, stores into
         readonly data symbols, direct dereferences of \texttt{OpaqueHandle},
         out-of-range offsets (including 4\,GiB \texttt{wasm32} linear-memory
         bounds), and misaligned backed accesses.
@@ -33,24 +57,26 @@ reference, and memory-access constraint model for virtual ISA functions
 \subsection*{Known Gaps and Scope Limits}
 \begin{itemize}
   \item \textbf{Constraint model only:} this module validates logical storage
-        declarations and accesses without assigning concrete native frame
-        offsets, spill slots, or Wasm shadow-stack addresses; those live in the
-        downstream native frame-layout and Wasm memory-plan modules.
+        declarations, symbol references, and memory accesses without assigning
+        concrete native frame offsets, spill slots, or Wasm shadow-stack
+        addresses; those live in \texttt{norma:isa/frame} and
+        \texttt{norma:isa/wasm\_memory}.
   \item \textbf{Linear memory upper bound:} on 64-bit targets
         \texttt{ADDR64\_LIMIT} is clamped to signed 64-bit max ($2^{63}-1$)
         because \texttt{signed} offsets are signed 64-bit host integers.
-  \item \textbf{Dynamic base offsets:} for \texttt{LinearMemory} accesses,
-        \texttt{base\_ref} is checked only as a non-negative SSA value ID;
-        runtime pointer bounds remain dynamic.
+  \item \textbf{Dynamic base offsets:} for \texttt{LinearMemory} and
+        dynamic-\texttt{PtrAdd} accesses, runtime pointer bounds remain dynamic
+        while backing readonly and base alignment invariants are still checked.
 \end{itemize}
 
 +++ faber
 # Storage, symbol reference, and address constraint model for virtual ISA.
 #
 # Public import: import from "norma:isa/storage"
-# Depends on: norma:isa/ir, norma:isa/profile
+# Depends on: norma:isa/ir, norma:isa/profile, norma:lir/types
 import from "norma:isa/ir"
 import from "norma:isa/profile"
+import from "norma:lir/types"
 
 const signed WASM32_ADDR_LIMIT = 4294967296
 const signed ADDR64_LIMIT = 9223372036854775807
@@ -70,6 +96,19 @@ enum AddressSpace {
 }
 
 @ public
+enum AddrRefKind {
+    StackAddr,
+    DataAddr,
+    FuncAddr
+}
+
+@ public
+enum BulkMemKind {
+    MemCopy,
+    MemZero
+}
+
+@ public
 class StackSlotDecl {
     let signed id
     let signed size_bytes
@@ -77,6 +116,7 @@ class StackSlotDecl {
     let SlotStorageKind kind
     let bool address_taken
     let ir.Origin origin
+    let signed ∪ none offset_bytes = null
 }
 
 @ public
@@ -86,6 +126,25 @@ class DataSymbolDecl {
     let signed size_bytes
     let signed align_bytes
     let bool readonly
+    let ir.Origin origin
+    let string ∪ none section = null
+    let signed ∪ none offset_bytes = null
+}
+
+@ public
+class FuncSymbolDecl {
+    let signed id
+    let string name
+    let string ∪ none section
+    let ir.Origin origin
+}
+
+@ public
+class SymbolRef {
+    let signed inst_id
+    let signed result_val
+    let AddrRefKind kind
+    let signed target_id
     let ir.Origin origin
 }
 
@@ -109,12 +168,40 @@ class MemAccess {
 }
 
 @ public
+class BulkMemOp {
+    let signed id
+    let BulkMemKind kind
+    let AddressSpace dst_space
+    let signed dst_ref
+    let signed dst_offset_bytes
+    let AddressSpace src_space
+    let signed src_ref
+    let signed src_offset_bytes
+    let signed ∪ none static_len_bytes
+    let signed align_bytes
+    let ir.Origin origin
+}
+
+@ public
 class StoragePlan {
     let signed func_id
     let signed func_revision
     let list<StackSlotDecl> slots
     let list<DataSymbolDecl> symbols
     let list<MemAccess> accesses
+    let signed module_revision = 0
+    let list<FuncSymbolDecl> func_symbols = empty
+    let list<SymbolRef> addr_refs = empty
+    let list<BulkMemOp> bulk_ops = empty
+}
+
+@ public
+class VerifiedStoragePlan {
+    let StoragePlan plan
+    let signed verified_func_id
+    let signed verified_func_revision
+    let signed verified_module_revision
+    let string verified_target_id
 }
 
 @ public
@@ -125,13 +212,16 @@ enum StorageErrorKind {
     DuplicateAccess,
     UnknownSlot,
     UnknownSymbol,
+    UnknownFunc,
     InvalidSize,
     InvalidAlignment,
     RangeOverflow,
+    OverlappingRegions,
     ReadonlyStore,
     OpaqueHandleDereference,
     MissingOrigin,
-    StaleRevision
+    StaleRevision,
+    InvalidProfile
 }
 
 @ public
@@ -141,6 +231,46 @@ class StorageError {
     let signed ref_id
     let ir.Origin origin
     let string message
+}
+
+union PtrProv {
+    Stack {
+        signed slot_id
+        signed offset_bytes
+        bool dynamic_offset
+    },
+    Data {
+        signed data_id
+        signed offset_bytes
+        bool dynamic_offset
+    },
+    Func {
+        signed func_id
+    },
+    Linear {
+        signed base_val
+    }
+}
+
+class PlacedSpan {
+    let signed id
+    let signed offset_bytes
+    let signed size_bytes
+    let ir.Origin origin
+}
+
+class DeriveState {
+    let ir.Func func
+    let profile.TargetProfile profile
+    let map<signed, signed> const_ints
+    let map<signed, ir.ScalarTy> val_types
+    mut map<signed, PtrProv> provs
+    mut list<SymbolRef> addr_refs
+    mut list<MemAccess> accesses
+    mut list<BulkMemOp> bulk_ops
+    mut signed next_acc_id
+    mut signed next_bulk_id
+    mut list<StorageError> extra_errors
 }
 
 @ public
@@ -156,6 +286,23 @@ fn target_address_bytes(profile.TargetProfile p, AddressSpace space) → signed 
 }
 
 @ public
+fn addr_ref_kind_name(AddrRefKind kind) → string {
+    match kind {
+        case AddrRefKind.StackAddr then return "stack-addr"
+        case AddrRefKind.DataAddr then return "data-addr"
+        case AddrRefKind.FuncAddr then return "func-addr"
+    }
+}
+
+@ public
+fn bulk_mem_kind_name(BulkMemKind kind) → string {
+    match kind {
+        case BulkMemKind.MemCopy then return "mem-copy"
+        case BulkMemKind.MemZero then return "mem-zero"
+    }
+}
+
+@ public
 fn storage_error_kind_name(StorageErrorKind kind) → string {
     match kind {
         case StorageErrorKind.InvalidId then return "invalid-id"
@@ -164,13 +311,16 @@ fn storage_error_kind_name(StorageErrorKind kind) → string {
         case StorageErrorKind.DuplicateAccess then return "duplicate-access"
         case StorageErrorKind.UnknownSlot then return "unknown-slot"
         case StorageErrorKind.UnknownSymbol then return "unknown-symbol"
+        case StorageErrorKind.UnknownFunc then return "unknown-func"
         case StorageErrorKind.InvalidSize then return "invalid-size"
         case StorageErrorKind.InvalidAlignment then return "invalid-alignment"
         case StorageErrorKind.RangeOverflow then return "range-overflow"
+        case StorageErrorKind.OverlappingRegions then return "overlapping-regions"
         case StorageErrorKind.ReadonlyStore then return "readonly-store"
         case StorageErrorKind.OpaqueHandleDereference then return "opaque-handle-dereference"
         case StorageErrorKind.MissingOrigin then return "missing-origin"
         case StorageErrorKind.StaleRevision then return "stale-revision"
+        case StorageErrorKind.InvalidProfile then return "invalid-profile"
     }
 }
 
@@ -201,6 +351,16 @@ fn range_fits(signed offset, signed width, signed limit) → bool {
     return width ≼ limit - offset
 }
 
+fn spans_overlap(signed a_start, signed a_len, signed b_start, signed b_len) → bool {
+    if a_len ≼ 0 or b_len ≼ 0 {
+        return false
+    }
+
+    if a_start ≼ b_start then return b_start - a_start ≺ a_len
+
+    return a_start - b_start ≺ b_len
+}
+
 fn linear_memory_limit(profile.TargetProfile p) → signed {
     if target_address_bytes(p, AddressSpace.LinearMemory) ≡ 4 then return WASM32_ADDR_LIMIT
 
@@ -221,7 +381,52 @@ fn check_decl_layout(signed func_id, signed ref_id, signed size_bytes, signed al
     }
 }
 
-fn verify_slot(signed func_id, StackSlotDecl slot, mut map<signed, StackSlotDecl> seen, mut list<StorageError> errors) → void {
+fn check_placed_spans_overlap(signed func_id, list<PlacedSpan> spans, string label, mut list<StorageError> errors) → void {
+    if spans.length() ≺ 2 then return
+
+    let list<PlacedSpan> ordered ← sort via asc from spans let s {
+        return tuple<signed, signed> [s.offset_bytes, s.id]
+    }
+
+    mut signed max_end ← ordered[0].offset_bytes + ordered[0].size_bytes
+    mut signed max_id ← ordered[0].id
+
+    for range 1 ‥ ordered.length() let i {
+        let PlacedSpan sp ← ordered[i]
+
+        if sp.offset_bytes ≺ max_end {
+            emit(mut errors, StorageErrorKind.OverlappingRegions, func_id, sp.id, sp.origin, "§{label} §{a} overlaps §{label} §{b}"(label: label, a: sp.id, b: max_id))
+        }
+
+        let signed sp_end ← sp.offset_bytes + sp.size_bytes
+
+        if sp_end ≻ max_end {
+            max_end ← sp_end
+            max_id ← sp.id
+        }
+    }
+}
+
+fn check_slot_offset(signed func_id, StackSlotDecl slot, mut list<PlacedSpan> placed, mut list<StorageError> errors) → void {
+    let signed ∪ none off ← slot.offset_bytes
+
+    if off ⊨ none then return
+
+    if off ≺ 0 {
+        emit(mut errors, StorageErrorKind.RangeOverflow, func_id, slot.id, slot.origin, "stack slot § has negative offset §"(slot.id, off))
+        return
+    }
+
+    if profile.is_power_of_two(slot.align_bytes) and off % slot.align_bytes ≢ 0 {
+        emit(mut errors, StorageErrorKind.InvalidAlignment, func_id, slot.id, slot.origin, "stack slot §{id} offset §{off} is not aligned to §{al} bytes"(id: slot.id, off: off, al: slot.align_bytes))
+    }
+
+    if slot.size_bytes ≻ 0 {
+        placed.append(PlacedSpan { id ← slot.id, offset_bytes ← off, size_bytes ← slot.size_bytes, origin ← slot.origin })
+    }
+}
+
+fn verify_slot(signed func_id, StackSlotDecl slot, mut map<signed, StackSlotDecl> seen, mut list<PlacedSpan> placed, mut list<StorageError> errors) → void {
     if slot.id ≺ 0 {
         emit(mut errors, StorageErrorKind.InvalidId, func_id, slot.id, slot.origin, "negative stack slot id §"(slot.id))
     }
@@ -233,9 +438,47 @@ fn verify_slot(signed func_id, StackSlotDecl slot, mut map<signed, StackSlotDecl
     }
 
     check_decl_layout(func_id, slot.id, slot.size_bytes, slot.align_bytes, slot.origin, "stack slot", mut errors)
+    check_slot_offset(func_id, slot, mut placed, mut errors)
 }
 
-fn verify_symbol(signed func_id, DataSymbolDecl sym, mut map<signed, DataSymbolDecl> seen, mut list<StorageError> errors) → void {
+fn symbol_partition_key(DataSymbolDecl sym) → string {
+    let string ro_tag ← when sym.readonly then "ro" else "rw"
+    let string sec ← sym.section ⁇ ""
+    return "§:§"(ro_tag, sec)
+}
+
+fn append_placed_span(string pkey, PlacedSpan span, mut map<string, list<PlacedSpan>> placed_by_sec) → void {
+    let list<PlacedSpan> ∪ none prev ← placed_by_sec.get(pkey)
+    mut list<PlacedSpan> group ← empty
+
+    if prev ⊭ none {
+        group ← copy prev
+    }
+
+    group.append(span)
+    placed_by_sec[pkey] ← group
+}
+
+fn check_symbol_offset(signed func_id, DataSymbolDecl sym, mut map<string, list<PlacedSpan>> placed_by_sec, mut list<StorageError> errors) → void {
+    let signed ∪ none off ← sym.offset_bytes
+
+    if off ⊨ none then return
+
+    if off ≺ 0 {
+        emit(mut errors, StorageErrorKind.RangeOverflow, func_id, sym.id, sym.origin, "data symbol `§` has negative offset §"(sym.name, off))
+        return
+    }
+
+    if profile.is_power_of_two(sym.align_bytes) and off % sym.align_bytes ≢ 0 {
+        emit(mut errors, StorageErrorKind.InvalidAlignment, func_id, sym.id, sym.origin, "data symbol `§{sym}` offset §{off} is not aligned to §{al} bytes"(sym: sym.name, off: off, al: sym.align_bytes))
+    }
+
+    if sym.size_bytes ≻ 0 {
+        append_placed_span(symbol_partition_key(sym), PlacedSpan { id ← sym.id, offset_bytes ← off, size_bytes ← sym.size_bytes, origin ← sym.origin }, mut placed_by_sec)
+    }
+}
+
+fn verify_symbol(signed func_id, DataSymbolDecl sym, mut map<signed, DataSymbolDecl> seen, mut set<string> seen_names, mut map<string, list<PlacedSpan>> placed_by_sec, mut list<StorageError> errors) → void {
     if sym.id ≺ 0 {
         emit(mut errors, StorageErrorKind.InvalidId, func_id, sym.id, sym.origin, "negative data symbol id §"(sym.id))
     }
@@ -249,8 +492,35 @@ fn verify_symbol(signed func_id, DataSymbolDecl sym, mut map<signed, DataSymbolD
     if sym.name.is_empty() {
         emit(mut errors, StorageErrorKind.InvalidId, func_id, sym.id, sym.origin, "data symbol § has empty name"(sym.id))
     }
+    elif seen_names.has(sym.name) {
+        emit(mut errors, StorageErrorKind.DuplicateSymbol, func_id, sym.id, sym.origin, "duplicate data symbol name `§`"(sym.name))
+    }
+    else {
+        seen_names.add(sym.name)
+    }
 
     check_decl_layout(func_id, sym.id, sym.size_bytes, sym.align_bytes, sym.origin, "data symbol", mut errors)
+    check_symbol_offset(func_id, sym, mut placed_by_sec, mut errors)
+}
+
+fn verify_func_symbol(signed func_id, FuncSymbolDecl fsym, mut map<signed, FuncSymbolDecl> seen, mut list<StorageError> errors) → void {
+    if fsym.id ≺ 0 {
+        emit(mut errors, StorageErrorKind.InvalidId, func_id, fsym.id, fsym.origin, "negative function symbol id §"(fsym.id))
+    }
+    elif seen.has(fsym.id) {
+        emit(mut errors, StorageErrorKind.DuplicateSymbol, func_id, fsym.id, fsym.origin, "duplicate function symbol id §"(fsym.id))
+    }
+    else {
+        seen[fsym.id] ← fsym
+    }
+
+    if fsym.name.is_empty() {
+        emit(mut errors, StorageErrorKind.InvalidId, func_id, fsym.id, fsym.origin, "function symbol § has empty name"(fsym.id))
+    }
+
+    if ¬ has_valid_origin(fsym.origin) {
+        emit(mut errors, StorageErrorKind.MissingOrigin, func_id, fsym.id, fsym.origin, "function symbol is missing a valid source origin")
+    }
 }
 
 fn check_access_range(signed func_id, MemAccess acc, signed limit, string label, mut list<StorageError> errors) → void {
@@ -356,6 +626,149 @@ fn verify_access(signed func_id, MemAccess acc, map<signed, StackSlotDecl> slots
     }
 }
 
+fn check_addr_ref_target(signed func_id, SymbolRef sref, map<signed, StackSlotDecl> slots, map<signed, DataSymbolDecl> syms, map<signed, FuncSymbolDecl> fsyms, mut list<StorageError> errors) → void {
+    match sref.kind {
+        case AddrRefKind.StackAddr {
+            if sref.target_id ≺ 0 or ¬ slots.has(sref.target_id) {
+                emit(mut errors, StorageErrorKind.UnknownSlot, func_id, sref.inst_id, sref.origin, "stack-addr references unknown stack slot §"(sref.target_id))
+            }
+        }
+        case AddrRefKind.DataAddr {
+            if sref.target_id ≺ 0 or ¬ syms.has(sref.target_id) {
+                emit(mut errors, StorageErrorKind.UnknownSymbol, func_id, sref.inst_id, sref.origin, "data-addr references unknown data symbol §"(sref.target_id))
+            }
+        }
+        case AddrRefKind.FuncAddr {
+            if sref.target_id ≺ 0 {
+                emit(mut errors, StorageErrorKind.UnknownFunc, func_id, sref.inst_id, sref.origin, "func-addr references negative function §"(sref.target_id))
+            }
+            elif ¬ fsyms.is_empty() and ¬ fsyms.has(sref.target_id) {
+                emit(mut errors, StorageErrorKind.UnknownFunc, func_id, sref.inst_id, sref.origin, "func-addr references unknown function §"(sref.target_id))
+            }
+        }
+    }
+}
+
+fn verify_addr_ref(signed func_id, SymbolRef sref, map<signed, StackSlotDecl> slots, map<signed, DataSymbolDecl> syms, map<signed, FuncSymbolDecl> fsyms, mut set<signed> seen_insts, mut list<StorageError> errors) → void {
+    if sref.inst_id ≺ 0 or sref.result_val ≺ 0 {
+        emit(mut errors, StorageErrorKind.InvalidId, func_id, sref.inst_id, sref.origin, "symbol ref has negative inst or result id")
+    }
+    elif seen_insts.has(sref.inst_id) {
+        emit(mut errors, StorageErrorKind.DuplicateAccess, func_id, sref.inst_id, sref.origin, "duplicate symbol ref inst id §"(sref.inst_id))
+    }
+    else {
+        seen_insts.add(sref.inst_id)
+    }
+
+    if ¬ has_valid_origin(sref.origin) {
+        emit(mut errors, StorageErrorKind.MissingOrigin, func_id, sref.inst_id, sref.origin, "symbol ref is missing a valid source origin")
+    }
+
+    check_addr_ref_target(func_id, sref, slots, syms, fsyms, mut errors)
+}
+
+fn check_bulk_stack_endpoint(signed func_id, signed op_id, signed ref_id, signed offset, signed ∪ none len, map<signed, StackSlotDecl> slots, ir.Origin orig, mut list<StorageError> errors) → void {
+    let StackSlotDecl ∪ none slot ← slots.get(ref_id)
+
+    if slot ⊨ none {
+        emit(mut errors, StorageErrorKind.UnknownSlot, func_id, op_id, orig, "bulk op references unknown stack slot §"(ref_id))
+        return
+    }
+
+    if len ⊭ none and len ≻ 0 and ¬ range_fits(offset, len, slot.size_bytes) {
+        emit(mut errors, StorageErrorKind.RangeOverflow, func_id, op_id, orig, "bulk op [§{off}+§{len}) exceeds stack slot §{id} size §{sz}"(off: offset, len: len, id: ref_id, sz: slot.size_bytes))
+    }
+}
+
+fn check_bulk_data_endpoint(signed func_id, signed op_id, signed ref_id, signed offset, signed ∪ none len, bool is_write, map<signed, DataSymbolDecl> syms, ir.Origin orig, mut list<StorageError> errors) → void {
+    let DataSymbolDecl ∪ none sym ← syms.get(ref_id)
+
+    if sym ⊨ none {
+        emit(mut errors, StorageErrorKind.UnknownSymbol, func_id, op_id, orig, "bulk op references unknown data symbol §"(ref_id))
+        return
+    }
+
+    if is_write and sym.readonly {
+        emit(mut errors, StorageErrorKind.ReadonlyStore, func_id, op_id, orig, "cannot write bulk op to readonly data symbol `§`"(sym.name))
+    }
+
+    if len ⊭ none and len ≻ 0 and ¬ range_fits(offset, len, sym.size_bytes) {
+        emit(mut errors, StorageErrorKind.RangeOverflow, func_id, op_id, orig, "bulk op [§{off}+§{len}) exceeds data symbol `§{sym}` size §{sz}"(off: offset, len: len, sym: sym.name, sz: sym.size_bytes))
+    }
+}
+
+fn check_bulk_endpoint(signed func_id, signed op_id, AddressSpace space, signed ref_id, signed offset, signed ∪ none len, bool is_write, map<signed, StackSlotDecl> slots, map<signed, DataSymbolDecl> syms, profile.TargetProfile p, ir.Origin orig, mut list<StorageError> errors) → void {
+    if ref_id ≺ 0 {
+        emit(mut errors, StorageErrorKind.InvalidId, func_id, op_id, orig, "bulk op references negative id §"(ref_id))
+        return
+    }
+
+    if offset ≺ 0 {
+        emit(mut errors, StorageErrorKind.RangeOverflow, func_id, op_id, orig, "bulk op offset cannot be negative, got §"(offset))
+    }
+
+    match space {
+        case AddressSpace.Stack then check_bulk_stack_endpoint(func_id, op_id, ref_id, offset, len, slots, orig, mut errors)
+        case AddressSpace.Data then check_bulk_data_endpoint(func_id, op_id, ref_id, offset, len, is_write, syms, orig, mut errors)
+        case AddressSpace.LinearMemory {
+            if len ⊭ none and len ≻ 0 and ¬ range_fits(offset, len, linear_memory_limit(p)) {
+                emit(mut errors, StorageErrorKind.RangeOverflow, func_id, op_id, orig, "bulk op exceeds linear memory limit")
+            }
+        }
+        case AddressSpace.OpaqueHandle then emit(mut errors, StorageErrorKind.OpaqueHandleDereference, func_id, op_id, orig, "bulk op cannot dereference opaque handle")
+    }
+}
+
+fn check_bulk_meta(signed func_id, BulkMemOp op, mut set<signed> seen_ids, mut list<StorageError> errors) → void {
+    if op.id ≺ 0 {
+        emit(mut errors, StorageErrorKind.InvalidId, func_id, op.id, op.origin, "negative bulk memory op id §"(op.id))
+    }
+    elif seen_ids.has(op.id) {
+        emit(mut errors, StorageErrorKind.DuplicateAccess, func_id, op.id, op.origin, "duplicate bulk memory op id §"(op.id))
+    }
+    else {
+        seen_ids.add(op.id)
+    }
+
+    if ¬ has_valid_origin(op.origin) {
+        emit(mut errors, StorageErrorKind.MissingOrigin, func_id, op.id, op.origin, "bulk memory op is missing a valid source origin")
+    }
+
+    if ¬ profile.is_power_of_two(op.align_bytes) {
+        emit(mut errors, StorageErrorKind.InvalidAlignment, func_id, op.id, op.origin, "bulk memory op alignment must be power of two, got §"(op.align_bytes))
+    }
+
+    let signed ∪ none slen ← op.static_len_bytes
+
+    if slen ⊭ none and slen ≼ 0 {
+        emit(mut errors, StorageErrorKind.InvalidSize, func_id, op.id, op.origin, "bulk memory op length must be positive, got §"(slen))
+    }
+}
+
+fn check_bulk_overlap(signed func_id, BulkMemOp op, mut list<StorageError> errors) → void {
+    if op.dst_space ∉ [AddressSpace.Stack, AddressSpace.Data] then return
+
+    if op.dst_space ≢ op.src_space or op.dst_ref ≢ op.src_ref {
+        return
+    }
+
+    let signed ∪ none slen ← op.static_len_bytes
+
+    if slen ⊭ none and slen ≻ 0 and spans_overlap(op.dst_offset_bytes, slen, op.src_offset_bytes, slen) {
+        emit(mut errors, StorageErrorKind.OverlappingRegions, func_id, op.id, op.origin, "mem-copy dst and src regions overlap within § ref §"(bulk_mem_kind_name(op.kind), op.dst_ref))
+    }
+}
+
+fn verify_bulk_op(signed func_id, BulkMemOp op, map<signed, StackSlotDecl> slots, map<signed, DataSymbolDecl> syms, profile.TargetProfile p, mut set<signed> seen_ids, mut list<StorageError> errors) → void {
+    check_bulk_meta(func_id, op, mut seen_ids, mut errors)
+    check_bulk_endpoint(func_id, op.id, op.dst_space, op.dst_ref, op.dst_offset_bytes, op.static_len_bytes, true, slots, syms, p, op.origin, mut errors)
+
+    if op.kind ≡ BulkMemKind.MemCopy {
+        check_bulk_endpoint(func_id, op.id, op.src_space, op.src_ref, op.src_offset_bytes, op.static_len_bytes, false, slots, syms, p, op.origin, mut errors)
+        check_bulk_overlap(func_id, op, mut errors)
+    }
+}
+
 @ public
 fn verify_storage_plan(StoragePlan plan, ir.Func func, profile.TargetProfile p) → list<StorageError> {
     mut list<StorageError> errors ← empty
@@ -365,15 +778,29 @@ fn verify_storage_plan(StoragePlan plan, ir.Func func, profile.TargetProfile p) 
     }
 
     mut map<signed, StackSlotDecl> slots ← empty
+    mut list<PlacedSpan> placed_slots ← empty
 
     for from plan.slots let slot {
-        verify_slot(func.id, slot, mut slots, mut errors)
+        verify_slot(func.id, slot, mut slots, mut placed_slots, mut errors)
     }
 
+    check_placed_spans_overlap(func.id, placed_slots, "stack slot", mut errors)
     mut map<signed, DataSymbolDecl> syms ← empty
+    mut set<string> seen_sym_names ← empty
+    mut map<string, list<PlacedSpan>> placed_syms ← empty
 
     for from plan.symbols let sym {
-        verify_symbol(func.id, sym, mut syms, mut errors)
+        verify_symbol(func.id, sym, mut syms, mut seen_sym_names, mut placed_syms, mut errors)
+    }
+
+    for from placed_syms.keys() let pkey {
+        check_placed_spans_overlap(func.id, placed_syms[pkey], "data symbol", mut errors)
+    }
+
+    mut map<signed, FuncSymbolDecl> fsyms ← empty
+
+    for from plan.func_symbols let fsym {
+        verify_func_symbol(func.id, fsym, mut fsyms, mut errors)
     }
 
     mut set<signed> seen_accesses ← empty
@@ -382,5 +809,790 @@ fn verify_storage_plan(StoragePlan plan, ir.Func func, profile.TargetProfile p) 
         verify_access(func.id, acc, slots, syms, p, mut seen_accesses, mut errors)
     }
 
+    mut set<signed> seen_refs ← empty
+
+    for from plan.addr_refs let sref {
+        verify_addr_ref(func.id, sref, slots, syms, fsyms, mut seen_refs, mut errors)
+    }
+
+    mut set<signed> seen_bulks ← empty
+
+    for from plan.bulk_ops let bop {
+        verify_bulk_op(func.id, bop, slots, syms, p, mut seen_bulks, mut errors)
+    }
+
     return errors
+}
+
+fn slot_kind_from_ir(ir.SlotKind kind) → SlotStorageKind {
+    match kind {
+        case ir.SlotKind.Local then return SlotStorageKind.Local
+        case ir.SlotKind.OutParam then return SlotStorageKind.OutParam
+    }
+}
+
+fn record_stack_addr_use(signed val, bool is_safe_base, set<signed> stack_vals, map<signed, signed> addr_slot, mut set<signed> escaped_slots) → void {
+    if ¬ stack_vals.has(val) or is_safe_base {
+        return
+    }
+
+    let signed ∪ none sid ← addr_slot.get(val)
+
+    if sid ⊭ none {
+        escaped_slots.add(sid)
+    }
+}
+
+fn scan_inst_escapes(ir.Inst inst, set<signed> stack_vals, map<signed, signed> addr_slot, mut set<signed> escaped_slots) → void {
+    match inst.op {
+        case ir.ScalarOp.Load let addr, ?, ?, flags then record_stack_addr_use(addr, ¬ flags.volatile, stack_vals, addr_slot, mut escaped_slots)
+        case ir.ScalarOp.Store let addr, ?, val, flags {
+            record_stack_addr_use(addr, ¬ flags.volatile and val ≢ addr, stack_vals, addr_slot, mut escaped_slots)
+            record_stack_addr_use(val, false, stack_vals, addr_slot, mut escaped_slots)
+        }
+        case ir.ScalarOp.Memory let addr, ?, ?, stored {
+            let bool safe_base ← stored ⊨ none or stored ≢ addr
+            record_stack_addr_use(addr, safe_base, stack_vals, addr_slot, mut escaped_slots)
+
+            if stored ⊭ none {
+                record_stack_addr_use(stored, false, stack_vals, addr_slot, mut escaped_slots)
+            }
+        }
+        case _ {
+            for from ir.inst_used_vals(inst) let u {
+                record_stack_addr_use(u, false, stack_vals, addr_slot, mut escaped_slots)
+            }
+        }
+    }
+}
+
+fn collect_block_stack_addrs(ir.Block blk, mut map<signed, ir.Origin> first_orig, mut map<signed, signed> addr_slot, mut set<signed> stack_vals) → void {
+    for from blk.insts let inst {
+        match inst.op {
+            case ir.ScalarOp.StackAddr let slot {
+                if ¬ first_orig.has(slot) {
+                    first_orig[slot] ← inst.origin
+                }
+
+                if inst.result ≽ 0 {
+                    stack_vals.add(inst.result)
+                    addr_slot[inst.result] ← slot
+                }
+            }
+            case _ {}
+        }
+    }
+}
+
+fn scan_block_escapes(ir.Block blk, set<signed> stack_vals, map<signed, signed> addr_slot, mut set<signed> escaped) → void {
+    for from blk.insts let inst {
+        scan_inst_escapes(inst, stack_vals, addr_slot, mut escaped)
+    }
+
+    for from ir.term_used_vals(blk.term) let u {
+        record_stack_addr_use(u, false, stack_vals, addr_slot, mut escaped)
+    }
+}
+
+fn collect_slot_origins_and_escapes(ir.Func func) → tuple<map<signed, ir.Origin>, set<signed>> {
+    mut map<signed, ir.Origin> first_orig ← empty
+    mut map<signed, signed> addr_slot ← empty
+    mut set<signed> stack_vals ← empty
+
+    for from func.blocks let blk {
+        collect_block_stack_addrs(blk, mut first_orig, mut addr_slot, mut stack_vals)
+    }
+
+    mut set<signed> escaped ← empty
+
+    for from func.blocks let blk {
+        scan_block_escapes(blk, stack_vals, addr_slot, mut escaped)
+    }
+
+    return tuple<map<signed, ir.Origin>, set<signed>> [first_orig, escaped]
+}
+
+@ public
+fn derive_slot_decls(ir.Func func) → list<StackSlotDecl> {
+    let [first_orig, escaped] ← collect_slot_origins_and_escapes(func)
+    let ir.Origin fallback ← ir.origin(func.id, func.entry_block, -1, 0)
+    mut list<StackSlotDecl> out ← empty
+
+    for from func.slots let s {
+        let ir.Origin orig ← first_orig.get(s.id) ⁇ fallback
+        out.append(StackSlotDecl { id ← s.id, size_bytes ← s.size, align_bytes ← s.align, kind ← slot_kind_from_ir(s.kind), address_taken ← escaped.has(s.id), origin ← orig })
+    }
+
+    return out
+}
+
+fn collect_data_origins(ir.Func func) → map<signed, ir.Origin> {
+    mut map<signed, ir.Origin> first_orig ← empty
+
+    for from func.blocks let blk {
+        for from blk.insts let inst {
+            match inst.op {
+                case ir.ScalarOp.DataAddr let data {
+                    if ¬ first_orig.has(data) {
+                        first_orig[data] ← inst.origin
+                    }
+                }
+                case _ {}
+            }
+        }
+    }
+
+    return first_orig
+}
+
+fn derive_data_decls(ir.Module mod, ir.Func func) → list<DataSymbolDecl> {
+    let map<signed, ir.Origin> data_origs ← collect_data_origins(func)
+    let ir.Origin fallback ← ir.origin(func.id, func.entry_block, -1, 0)
+    mut list<DataSymbolDecl> out ← empty
+
+    for from mod.data let d {
+        let ir.Origin orig ← data_origs.get(d.id) ⁇ fallback
+        out.append(DataSymbolDecl { id ← d.id, name ← d.name, size_bytes ← d.bytes.length(), align_bytes ← d.align, readonly ← d.readonly, origin ← orig, section ← d.section })
+    }
+
+    return out
+}
+
+fn derive_func_decls(ir.Module mod) → list<FuncSymbolDecl> {
+    mut list<FuncSymbolDecl> out ← empty
+
+    for from mod.functions let f {
+        out.append(FuncSymbolDecl { id ← f.id, name ← f.name, section ← f.section, origin ← ir.origin(f.id, f.entry_block, -1, 0) })
+    }
+
+    return out
+}
+
+fn const_int_val(ir.ScalarConst c) → signed ∪ none {
+    match c {
+        case ir.ScalarConst.I8 let v then return v
+        case ir.ScalarConst.I16 let v then return v
+        case ir.ScalarConst.I32 let v then return v
+        case ir.ScalarConst.I64 let v then return v
+        case _ then return null
+    }
+}
+
+fn collect_const_ints(ir.Func func) → map<signed, signed> {
+    mut map<signed, signed> out ← empty
+
+    for from func.blocks let blk {
+        for from blk.insts let inst {
+            match inst.op {
+                case ir.ScalarOp.Const let c {
+                    let signed ∪ none iv ← const_int_val(c)
+
+                    if iv ⊭ none and inst.result ≽ 0 {
+                        out[inst.result] ← iv
+                    }
+                }
+                case _ {}
+            }
+        }
+    }
+
+    return out
+}
+
+fn collect_val_types(ir.Func func) → map<signed, ir.ScalarTy> {
+    mut map<signed, ir.ScalarTy> out ← empty
+
+    for from func.params let p {
+        out[p.val] ← p.ty
+    }
+
+    for from func.blocks let blk {
+        for from blk.params let bp {
+            out[bp.val] ← bp.ty
+        }
+
+        for from blk.insts let inst {
+            for from ir.inst_results(inst) let res {
+                out[res.val] ← res.ty
+            }
+        }
+    }
+
+    return out
+}
+
+fn effective_align_bytes(types.AlignFact fact, signed width_bytes) → signed {
+    match fact {
+        case types.AlignFact.Unaligned then return 1
+        case types.AlignFact.Natural then return width_bytes
+        case types.AlignFact.Bytes let n then return n
+    }
+}
+
+fn prov_for_val(DeriveState st, signed val) → PtrProv {
+    let PtrProv ∪ none p ← st.provs.get(val)
+
+    if p ⊭ none then return p
+
+    return variant PtrProv.Linear { base_val ← val }
+}
+
+fn advance_prov(PtrProv base, signed ∪ none delta, signed val) → PtrProv {
+    match base {
+        case PtrProv.Stack let slot_id, off, dyn {
+            if dyn or delta ⊨ none {
+                return variant PtrProv.Stack { slot_id ← slot_id, offset_bytes ← 0, dynamic_offset ← true }
+            }
+
+            return variant PtrProv.Stack { slot_id ← slot_id, offset_bytes ← off + delta, dynamic_offset ← false }
+        }
+        case PtrProv.Data let data_id, off, dyn {
+            if dyn or delta ⊨ none {
+                return variant PtrProv.Data { data_id ← data_id, offset_bytes ← 0, dynamic_offset ← true }
+            }
+
+            return variant PtrProv.Data { data_id ← data_id, offset_bytes ← off + delta, dynamic_offset ← false }
+        }
+        case PtrProv.Func let fid then return variant PtrProv.Func { func_id ← fid }
+        case PtrProv.Linear let ? then return variant PtrProv.Linear { base_val ← val }
+    }
+}
+
+fn prov_space(PtrProv prov) → AddressSpace {
+    match prov {
+        case PtrProv.Stack let ?, ?, ? then return AddressSpace.Stack
+        case PtrProv.Data let ?, ?, ? then return AddressSpace.Data
+        case PtrProv.Func let ? then return AddressSpace.OpaqueHandle
+        case PtrProv.Linear let ? then return AddressSpace.LinearMemory
+    }
+}
+
+fn prov_ref(PtrProv prov) → signed {
+    match prov {
+        case PtrProv.Stack let slot_id, ?, ? then return slot_id
+        case PtrProv.Data let data_id, ?, ? then return data_id
+        case PtrProv.Func let func_id then return func_id
+        case PtrProv.Linear let base_val then return base_val
+    }
+}
+
+fn prov_offset(PtrProv prov, signed inst_offset) → signed {
+    match prov {
+        case PtrProv.Stack let ?, off, dyn then return when dyn then inst_offset else off + inst_offset
+        case PtrProv.Data let ?, off, dyn then return when dyn then inst_offset else off + inst_offset
+        case PtrProv.Func let ? then return inst_offset
+        case PtrProv.Linear let ? then return inst_offset
+    }
+}
+
+fn record_access_from_prov(mut DeriveState st, AccessKind kind, signed addr_val, signed inst_offset, signed width_bytes, signed align_bytes, bool volatile, ir.Origin orig) → void {
+    let PtrProv prov ← prov_for_val(st, addr_val)
+
+    match prov {
+        case PtrProv.Func let fid {
+            if kind ≡ AccessKind.Store {
+                emit(mut st.extra_errors, StorageErrorKind.ReadonlyStore, st.func.id, fid, orig, "cannot write through readonly function pointer fn§"(fid))
+            }
+            else {
+                emit(mut st.extra_errors, StorageErrorKind.OpaqueHandleDereference, st.func.id, fid, orig, "cannot load directly through function pointer fn§"(fid))
+            }
+
+            return
+        }
+        case _ {}
+    }
+
+    let signed id ← st.next_acc_id
+    st.next_acc_id ↑
+    let AddressSpace space ← prov_space(prov)
+    let signed ref_id ← prov_ref(prov)
+    let signed eff_off ← prov_offset(prov, inst_offset)
+    st.accesses.append(MemAccess { id ← id, kind ← kind, space ← space, base_ref ← ref_id, offset_bytes ← eff_off, width_bytes ← width_bytes, align_bytes ← align_bytes, volatile ← volatile, origin ← orig })
+}
+
+fn record_atomic_op(mut DeriveState st, ir.Inst inst, ir.AtomicOp aop, signed addr, signed ∪ none val) → void {
+    let AccessKind kind ← when aop ≡ ir.AtomicOp.Load then AccessKind.Load else AccessKind.Store
+    mut ir.ScalarTy ty ← inst.ty
+
+    if aop ≢ ir.AtomicOp.Load and val ⊭ none {
+        ty ← st.val_types.get(val) ⁇ inst.ty
+    }
+
+    let signed width ← ir.scalar_ty_byte_size(ty, st.profile.ptr_bytes)
+    record_access_from_prov(mut st, kind, addr, 0, width, width, true, inst.origin)
+}
+
+fn record_bulk_op(mut DeriveState st, BulkMemKind kind, signed dst, signed src, signed len_val, ir.Origin orig) → void {
+    let PtrProv dst_prov ← prov_for_val(st, dst)
+    let PtrProv src_prov ← prov_for_val(st, src)
+
+    match dst_prov {
+        case PtrProv.Func let fid {
+            emit(mut st.extra_errors, StorageErrorKind.ReadonlyStore, st.func.id, fid, orig, "cannot write bulk op through function pointer fn§"(fid))
+            return
+        }
+        case _ {}
+    }
+
+    if kind ≡ BulkMemKind.MemCopy {
+        match src_prov {
+            case PtrProv.Func let fid {
+                emit(mut st.extra_errors, StorageErrorKind.OpaqueHandleDereference, st.func.id, fid, orig, "cannot copy from function pointer fn§"(fid))
+                return
+            }
+            case _ {}
+        }
+    }
+
+    let signed id ← st.next_bulk_id
+    st.next_bulk_id ↑
+    let signed ∪ none slen ← st.const_ints.get(len_val)
+    let signed dst_off ← prov_offset(dst_prov, 0)
+    let signed src_off ← when kind ≡ BulkMemKind.MemCopy then prov_offset(src_prov, 0) else 0
+    st.bulk_ops.append(BulkMemOp { id ← id, kind ← kind, dst_space ← prov_space(dst_prov), dst_ref ← prov_ref(dst_prov), dst_offset_bytes ← dst_off, src_space ← prov_space(src_prov), src_ref ← prov_ref(src_prov), src_offset_bytes ← src_off, static_len_bytes ← slen, align_bytes ← 1, origin ← orig })
+}
+
+fn derive_addr_inst(mut DeriveState st, ir.Inst inst) → bool {
+    match inst.op {
+        case ir.ScalarOp.StackAddr let slot {
+            st.addr_refs.append(SymbolRef { inst_id ← inst.id, result_val ← inst.result, kind ← AddrRefKind.StackAddr, target_id ← slot, origin ← inst.origin })
+
+            if inst.result ≽ 0 {
+                st.provs[inst.result] ← variant PtrProv.Stack { slot_id ← slot, offset_bytes ← 0, dynamic_offset ← false }
+            }
+
+            return true
+        }
+        case ir.ScalarOp.DataAddr let data {
+            st.addr_refs.append(SymbolRef { inst_id ← inst.id, result_val ← inst.result, kind ← AddrRefKind.DataAddr, target_id ← data, origin ← inst.origin })
+
+            if inst.result ≽ 0 {
+                st.provs[inst.result] ← variant PtrProv.Data { data_id ← data, offset_bytes ← 0, dynamic_offset ← false }
+            }
+
+            return true
+        }
+        case ir.ScalarOp.FuncAddr let fid {
+            st.addr_refs.append(SymbolRef { inst_id ← inst.id, result_val ← inst.result, kind ← AddrRefKind.FuncAddr, target_id ← fid, origin ← inst.origin })
+
+            if inst.result ≽ 0 {
+                st.provs[inst.result] ← variant PtrProv.Func { func_id ← fid }
+            }
+
+            return true
+        }
+        case ir.ScalarOp.Copy let src {
+            if inst.result ≽ 0 {
+                st.provs[inst.result] ← prov_for_val(st, src)
+            }
+
+            return true
+        }
+        case ir.ScalarOp.PtrAdd let base, offset {
+            if inst.result ≽ 0 {
+                let PtrProv bp ← prov_for_val(st, base)
+                st.provs[inst.result] ← advance_prov(bp, st.const_ints.get(offset), inst.result)
+            }
+
+            return true
+        }
+        case _ then return false
+    }
+}
+
+fn derive_mem_inst(mut DeriveState st, ir.Inst inst) → void {
+    match inst.op {
+        case ir.ScalarOp.Load let addr, offset, ty, flags {
+            let signed width ← ir.scalar_ty_byte_size(ty, st.profile.ptr_bytes)
+            let signed align ← effective_align_bytes(flags.align, width)
+            record_access_from_prov(mut st, AccessKind.Load, addr, offset, width, align, flags.volatile, inst.origin)
+        }
+        case ir.ScalarOp.Store let addr, offset, val, flags {
+            let ir.ScalarTy val_ty ← st.val_types.get(val) ⁇ ir.ScalarTy.I64
+            let signed width ← ir.scalar_ty_byte_size(val_ty, st.profile.ptr_bytes)
+            let signed align ← effective_align_bytes(flags.align, width)
+            record_access_from_prov(mut st, AccessKind.Store, addr, offset, width, align, flags.volatile, inst.origin)
+        }
+        case ir.ScalarOp.Memory let addr, offset, alignment, stored {
+            if stored ⊨ none {
+                let signed width ← ir.scalar_ty_byte_size(inst.ty, st.profile.ptr_bytes)
+                record_access_from_prov(mut st, AccessKind.Load, addr, offset, width, alignment, false, inst.origin)
+            }
+            else {
+                let ir.ScalarTy val_ty ← st.val_types.get(stored) ⁇ ir.ScalarTy.I64
+                let signed width ← ir.scalar_ty_byte_size(val_ty, st.profile.ptr_bytes)
+                record_access_from_prov(mut st, AccessKind.Store, addr, offset, width, alignment, false, inst.origin)
+            }
+        }
+        case ir.ScalarOp.Atomic let aop, addr, val, ?, ? then record_atomic_op(mut st, inst, aop, addr, val)
+        case ir.ScalarOp.MemCopy let dst, src, len then record_bulk_op(mut st, BulkMemKind.MemCopy, dst, src, len, inst.origin)
+        case ir.ScalarOp.MemZero let dst, len then record_bulk_op(mut st, BulkMemKind.MemZero, dst, 0, len, inst.origin)
+        case _ {}
+    }
+}
+
+fn derive_inst(mut DeriveState st, ir.Inst inst) → void {
+    if derive_addr_inst(mut st, inst) then return
+
+    derive_mem_inst(mut st, inst)
+}
+
+fn ordered_blocks_for_func(ir.Func func) → list<ir.Block> {
+    let list<signed> rpo ← ir.rpo_block_ids(func)
+    mut set<signed> seen ← empty
+    mut list<ir.Block> out ← empty
+
+    for from rpo let bid {
+        let ir.Block ∪ none b ← ir.find_block(func, bid)
+
+        if b ⊭ none and ¬ seen.has(bid) {
+            seen.add(bid)
+            out.append(b)
+        }
+    }
+
+    for from func.blocks let blk {
+        if ¬ seen.has(blk.id) {
+            seen.add(blk.id)
+            out.append(blk)
+        }
+    }
+
+    return out
+}
+
+fn build_derived_plan(ir.Module mod, ir.Func func, profile.TargetProfile p) → tuple<StoragePlan, list<StorageError>> {
+    let list<StackSlotDecl> slots ← derive_slot_decls(func)
+    let list<DataSymbolDecl> syms ← derive_data_decls(mod, func)
+    let list<FuncSymbolDecl> fsyms ← derive_func_decls(mod)
+    mut DeriveState st ← DeriveState { func ← func, profile ← p, const_ints ← collect_const_ints(func), val_types ← collect_val_types(func), provs ← empty, addr_refs ← empty, accesses ← empty, bulk_ops ← empty, next_acc_id ← 0, next_bulk_id ← 0, extra_errors ← empty }
+
+    for from ordered_blocks_for_func(func) let blk {
+        for from blk.insts let inst {
+            derive_inst(mut st, inst)
+        }
+    }
+
+    let StoragePlan plan ← StoragePlan { func_id ← func.id, func_revision ← func.revision, slots ← slots, symbols ← syms, accesses ← st.accesses, module_revision ← mod.revision, func_symbols ← fsyms, addr_refs ← st.addr_refs, bulk_ops ← st.bulk_ops }
+    return tuple<StoragePlan, list<StorageError>> [plan, st.extra_errors]
+}
+
+fn check_module_and_profile(StoragePlan plan, ir.Module mod, ir.Func func, profile.TargetProfile p, mut list<StorageError> errors) → void {
+    let ir.Origin entry ← ir.origin(func.id, func.entry_block, -1, 0)
+
+    for from profile.validate_profile(p) let pe {
+        emit(mut errors, StorageErrorKind.InvalidProfile, func.id, -1, entry, profile.format_profile_error(pe))
+    }
+
+    let ir.Func ∪ none found ← ir.find_func(mod, func.id)
+
+    if found ⊨ none {
+        emit(mut errors, StorageErrorKind.UnknownFunc, func.id, func.id, entry, "function fn§ is absent from module `§`"(func.id, mod.name))
+    }
+    elif found.revision ≢ func.revision {
+        emit(mut errors, StorageErrorKind.StaleRevision, func.id, func.revision, entry, "module function fn§{fid} rev §{mrev} does not match supplied rev §{frev}"(fid: func.id, mrev: found.revision, frev: func.revision))
+    }
+
+    if plan.module_revision ≢ mod.revision {
+        emit(mut errors, StorageErrorKind.StaleRevision, func.id, plan.module_revision, entry, "storage plan module_revision §{got} does not match module revision §{want}"(got: plan.module_revision, want: mod.revision))
+    }
+}
+
+fn check_slot_against_ir(ir.Func func, ir.StackSlot want, map<signed, StackSlotDecl> got_slots, ir.Origin entry, mut list<StorageError> errors) → void {
+    let StackSlotDecl ∪ none got ← got_slots.get(want.id)
+
+    if got ⊨ none {
+        emit(mut errors, StorageErrorKind.UnknownSlot, func.id, want.id, entry, "storage plan is missing ir.Func stack slot §"(want.id))
+        return
+    }
+
+    if got.size_bytes ≢ want.size {
+        emit(mut errors, StorageErrorKind.InvalidSize, func.id, want.id, got.origin, "stack slot §{id} size §{g} does not match ir.StackSlot §{w}"(id: want.id, g: got.size_bytes, w: want.size))
+    }
+
+    if got.align_bytes ≢ want.align {
+        emit(mut errors, StorageErrorKind.InvalidAlignment, func.id, want.id, got.origin, "stack slot §{id} align §{g} does not match ir.StackSlot §{w}"(id: want.id, g: got.align_bytes, w: want.align))
+    }
+
+    if got.kind ≢ slot_kind_from_ir(want.kind) {
+        emit(mut errors, StorageErrorKind.InvalidId, func.id, want.id, got.origin, "stack slot § kind does not match ir.StackSlot"(want.id))
+    }
+}
+
+fn check_data_against_ir(ir.Func func, ir.DataObject want, map<signed, DataSymbolDecl> got_syms, ir.Origin entry, mut list<StorageError> errors) → void {
+    let DataSymbolDecl ∪ none got ← got_syms.get(want.id)
+
+    if got ⊨ none {
+        emit(mut errors, StorageErrorKind.UnknownSymbol, func.id, want.id, entry, "storage plan is missing module DataObject § (`§`)"(want.id, want.name))
+        return
+    }
+
+    if got.name ≢ want.name or got.readonly ≢ want.readonly or got.size_bytes ≢ want.bytes.length() or got.align_bytes ≢ want.align or got.section ≢ want.section {
+        emit(mut errors, StorageErrorKind.InvalidSize, func.id, want.id, got.origin, "data symbol § (`§`) does not match ir.DataObject"(want.id, want.name))
+    }
+}
+
+fn check_module_decl_coverage(StoragePlan plan, ir.Module mod, ir.Func func, mut list<StorageError> errors) → void {
+    let ir.Origin entry ← ir.origin(func.id, func.entry_block, -1, 0)
+    mut map<signed, StackSlotDecl> slot_map ← empty
+
+    for from plan.slots let s {
+        slot_map[s.id] ← s
+    }
+
+    for from func.slots let s {
+        check_slot_against_ir(func, s, slot_map, entry, mut errors)
+    }
+
+    mut map<signed, DataSymbolDecl> sym_map ← empty
+
+    for from plan.symbols let sym {
+        sym_map[sym.id] ← sym
+    }
+
+    for from mod.data let d {
+        check_data_against_ir(func, d, sym_map, entry, mut errors)
+    }
+
+    mut map<signed, FuncSymbolDecl> fsym_map ← empty
+
+    for from plan.func_symbols let fs {
+        fsym_map[fs.id] ← fs
+    }
+
+    for from mod.functions let mf {
+        let FuncSymbolDecl ∪ none got ← fsym_map.get(mf.id)
+
+        if got ⊨ none {
+            emit(mut errors, StorageErrorKind.UnknownFunc, func.id, mf.id, entry, "storage plan is missing module function symbol fn§ (`§`)"(mf.id, mf.name))
+        }
+        elif got.name ≢ mf.name {
+            emit(mut errors, StorageErrorKind.UnknownFunc, func.id, mf.id, got.origin, "function symbol fn§{fid} name `§{g}` does not match module function `§{w}`"(fid: mf.id, g: got.name, w: mf.name))
+        }
+    }
+}
+
+fn check_derived_ref_coverage(ir.Func func, StoragePlan plan, StoragePlan expected, mut list<StorageError> errors) → void {
+    mut set<signed> have_refs ← empty
+
+    for from plan.addr_refs let r {
+        have_refs.add(r.inst_id)
+    }
+
+    for from expected.addr_refs let er {
+        if ¬ have_refs.has(er.inst_id) {
+            emit(mut errors, StorageErrorKind.DuplicateAccess, func.id, er.inst_id, er.origin, "storage plan omits § symbol ref from inst §"(addr_ref_kind_name(er.kind), er.inst_id))
+        }
+    }
+
+    if plan.accesses.length() ≺ expected.accesses.length() {
+        let MemAccess missing ← expected.accesses[plan.accesses.length()]
+        emit(mut errors, StorageErrorKind.DuplicateAccess, func.id, missing.id, missing.origin, "storage plan omits § memory access derived from IR"(when missing.kind ≡ AccessKind.Store then "store" else "load"))
+    }
+
+    if plan.bulk_ops.length() ≺ expected.bulk_ops.length() {
+        let BulkMemOp missing ← expected.bulk_ops[plan.bulk_ops.length()]
+        emit(mut errors, StorageErrorKind.DuplicateAccess, func.id, missing.id, missing.origin, "storage plan omits § bulk memory op derived from IR"(bulk_mem_kind_name(missing.kind)))
+    }
+}
+
+@ public
+fn verify_storage_plan_in_module(StoragePlan plan, ir.Module mod, ir.Func func, profile.TargetProfile p) → list<StorageError> {
+    mut list<StorageError> errors ← empty
+    check_module_and_profile(plan, mod, func, p, mut errors)
+    errors.extend(verify_storage_plan(plan, func, p))
+    check_module_decl_coverage(plan, mod, func, mut errors)
+    let [expected, derive_errs] ← build_derived_plan(mod, func, p)
+    errors.extend(derive_errs)
+    check_derived_ref_coverage(func, plan, expected, mut errors)
+    return errors
+}
+
+@ public
+fn derive_storage_plan(ir.Module mod, ir.Func func, profile.TargetProfile p) → StoragePlan ⇥ list<StorageError> {
+    let [plan, derive_errs] ← build_derived_plan(mod, func, p)
+    mut list<StorageError> errors ← empty
+    errors.extend(derive_errs)
+    errors.extend(verify_storage_plan_in_module(plan, mod, func, p))
+    require errors.is_empty() throw errors
+    return plan
+}
+
+@ public
+fn verify_storage_plan_proof(StoragePlan plan, ir.Module mod, ir.Func func, profile.TargetProfile p) → VerifiedStoragePlan ⇥ list<StorageError> {
+    let list<StorageError> errors ← verify_storage_plan_in_module(plan, mod, func, p)
+    require errors.is_empty() throw errors
+    return VerifiedStoragePlan { plan ← plan, verified_func_id ← func.id, verified_func_revision ← func.revision, verified_module_revision ← mod.revision, verified_target_id ← p.id }
+}
+
+@ public
+fn is_verified_storage_plan_current(VerifiedStoragePlan vp, ir.Module mod, ir.Func func, profile.TargetProfile p) → bool {
+    if vp.verified_func_id ≢ func.id or vp.verified_func_revision ≢ func.revision {
+        return false
+    }
+
+    if vp.verified_module_revision ≢ mod.revision or vp.verified_target_id ≢ p.id {
+        return false
+    }
+
+    return vp.plan.func_id ≡ func.id and vp.plan.func_revision ≡ func.revision and vp.plan.module_revision ≡ mod.revision
+}
+
+@ public
+fn derive_and_verify_storage_plan(ir.Module mod, ir.Func func, profile.TargetProfile p) → VerifiedStoragePlan ⇥ list<StorageError> {
+    let StoragePlan plan ← derive_storage_plan(mod, func, p)
+    return verify_storage_plan_proof(plan, mod, func, p)
+}
+
++++ faber test
+
+import from "norma:isa/ir"
+import from "norma:isa/profile"
+import from "norma:isa/storage"
+import from "norma:lir/types"
+
+fn ts_orig(signed f, signed b, signed i) → ir.Origin {
+    return ir.origin(f, b, i, 0)
+}
+
+fn ts_natural_flags() → types.MemFlags {
+    return types.MemFlags { align ← variant types.AlignFact.Natural, volatile ← false }
+}
+
+fn ts_has_kind(list<storage.StorageError> errors, storage.StorageErrorKind kind) → bool {
+    return errors.any(fn (storage.StorageError e) capture ∴ e.kind ≡ kind)
+}
+
+describe "norma:isa/storage module derivation" {
+    test "derives StoragePlan directly from ir.Module data, slots, and addr/mem ops" {
+        let ir.Origin o0 ← ts_orig(0, 0, 0)
+        let ir.Origin o1 ← ts_orig(0, 0, 1)
+        let ir.Origin o2 ← ts_orig(0, 0, 2)
+        let ir.Origin o3 ← ts_orig(0, 0, 3)
+        let ir.Origin o4 ← ts_orig(0, 0, 4)
+        let ir.Origin o5 ← ts_orig(0, 0, 5)
+        let ir.Origin o6 ← ts_orig(0, 0, 6)
+        let ir.Origin o7 ← ts_orig(0, 0, 7)
+        let ir.Origin o8 ← ts_orig(0, 0, 8)
+        let ir.Origin o9 ← ts_orig(0, 0, 9)
+        let types.MemFlags mf ← ts_natural_flags()
+        let ir.StackSlot slot_local ← ir.StackSlot { id ← 0, size ← 8, align ← 8, kind ← ir.SlotKind.Local }
+        let ir.StackSlot slot_out ← ir.StackSlot { id ← 1, size ← 16, align ← 16, kind ← ir.SlotKind.OutParam }
+        let list<ir.Inst> insts ← [
+            ir.make_scalar_inst(0, 0, ir.ScalarTy.Ptr, variant ir.ScalarOp.StackAddr { slot ← 0 }, o0),
+            ir.make_scalar_inst(1, 1, ir.ScalarTy.I64, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I64 { value ← 99 } }, o1),
+            ir.make_void_inst(2, variant ir.ScalarOp.Store { addr ← 0, offset ← 0, val ← 1, flags ← mf }, o2),
+            ir.make_scalar_inst(3, 2, ir.ScalarTy.Ptr, variant ir.ScalarOp.DataAddr { data ← 0 }, o3),
+            ir.make_scalar_inst(4, 3, ir.ScalarTy.I64, variant ir.ScalarOp.Load { addr ← 2, offset ← 0, ty ← ir.ScalarTy.I64, flags ← mf }, o4),
+            ir.make_scalar_inst(5, 4, ir.ScalarTy.Ptr, variant ir.ScalarOp.DataAddr { data ← 1 }, o5),
+            ir.make_scalar_inst(6, 5, ir.ScalarTy.Ptr, variant ir.ScalarOp.StackAddr { slot ← 1 }, o6),
+            ir.make_scalar_inst(7, 6, ir.ScalarTy.I64, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I64 { value ← 8 } }, o7),
+            ir.make_void_inst(8, variant ir.ScalarOp.MemCopy { dst ← 5, src ← 2, len ← 6 }, o8),
+            ir.make_scalar_inst(9, 7, ir.ScalarTy.Ptr, variant ir.ScalarOp.FuncAddr { func ← 1 }, o9),
+            ir.make_scalar_inst(10, 8, ir.ScalarTy.I64, variant ir.ScalarOp.Atomic { op ← ir.AtomicOp.Add, addr ← 4, val ← 1, expected ← null, ordering ← ir.Ordering.SeqCst }, o9)
+        ]
+        let ir.Block bb ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← insts, term ← variant ir.Term.Return { values ← [3] }, term_origin ← ts_orig(0, 0, -1) }
+        let ir.Func f0 ← ir.Func { id ← 0, name ← "entry", revision ← 1, params ← empty, rets ← [ir.ScalarTy.I64], slots ← [slot_local, slot_out], entry_block ← 0, blocks ← [bb] }
+        let ir.Block b1 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← empty, term ← variant ir.Term.Return { values ← empty }, term_origin ← ts_orig(1, 0, -1) }
+        let ir.Func f1 ← ir.Func { id ← 1, name ← "helper", revision ← 1, params ← empty, rets ← empty, entry_block ← 0, blocks ← [b1] }
+        let list<b8> ro_bytes ← [0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08]
+        let list<b8> rw_bytes ← [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]
+        let ir.DataObject ro_obj ← ir.DataObject { id ← 0, name ← "ro_tab", align ← 8, readonly ← true, section ← ".rodata", bytes ← ro_bytes }
+        let ir.DataObject rw_obj ← ir.DataObject { id ← 1, name ← "rw_ctr", align ← 8, readonly ← false, section ← ".data", bytes ← rw_bytes }
+        let ir.Module mod ← ir.Module { name ← "m", revision ← 3, functions ← [f0, f1], exports ← empty, data ← [ro_obj, rw_obj] }
+        let profile.TargetProfile linux ← profile.x86_64_unknown_linux_gnu()
+
+        do {
+            let storage.VerifiedStoragePlan vp ← storage.derive_and_verify_storage_plan(mod, f0, linux)
+            assert storage.is_verified_storage_plan_current(vp, mod, f0, linux)
+            assert ¬ storage.is_verified_storage_plan_current(vp, ir.bump_module_revision(mod), f0, linux)
+            assert ¬ storage.is_verified_storage_plan_current(vp, mod, ir.bump_func_revision(f0), linux)
+            assert vp.plan.slots.length() ≡ 2
+            assert storage.is_slot_promotable(vp.plan.slots[0])
+            assert ¬ storage.is_slot_promotable(vp.plan.slots[1])
+            assert vp.plan.symbols.length() ≡ 2
+            assert vp.plan.func_symbols.length() ≡ 2
+            assert vp.plan.addr_refs.length() ≡ 5
+            assert vp.plan.accesses.length() ≡ 3
+            assert vp.plan.bulk_ops.length() ≡ 1
+        }
+        catch errs {
+            panic storage.format_storage_error(errs[0])
+        }
+    }
+
+    test "rejects readonly Store, MemCopy, MemZero, and Atomic writes to readonly data" {
+        let ir.Origin o0 ← ts_orig(0, 0, 0)
+        let ir.Origin o1 ← ts_orig(0, 0, 1)
+        let ir.Origin o2 ← ts_orig(0, 0, 2)
+        let types.MemFlags mf ← ts_natural_flags()
+        let list<b8> ro_bytes ← [0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08]
+        let ir.DataObject ro_obj ← ir.DataObject { id ← 0, name ← "ro_const", align ← 8, readonly ← true, section ← ".rodata", bytes ← ro_bytes }
+        let profile.TargetProfile arm ← profile.aarch64_apple_darwin()
+
+        let list<ir.ScalarOp> bad_ops ← [
+            variant ir.ScalarOp.Store { addr ← 0, offset ← 0, val ← 1, flags ← mf },
+            variant ir.ScalarOp.MemCopy { dst ← 0, src ← 0, len ← 1 },
+            variant ir.ScalarOp.MemZero { dst ← 0, len ← 1 },
+            variant ir.ScalarOp.Atomic { op ← ir.AtomicOp.Exchange, addr ← 0, val ← 1, expected ← null, ordering ← ir.Ordering.SeqCst }
+        ]
+
+        for from bad_ops let bop {
+            let list<ir.Inst> insts ← [
+                ir.make_scalar_inst(0, 0, ir.ScalarTy.Ptr, variant ir.ScalarOp.DataAddr { data ← 0 }, o0),
+                ir.make_scalar_inst(1, 1, ir.ScalarTy.I64, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I64 { value ← 4 } }, o1),
+                ir.make_void_inst(2, bop, o2)
+            ]
+            let ir.Block bb ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← insts, term ← variant ir.Term.Return { values ← empty }, term_origin ← ts_orig(0, 0, -1) }
+            let ir.Func f ← ir.Func { id ← 0, name ← "ro_write", revision ← 1, params ← empty, rets ← empty, entry_block ← 0, blocks ← [bb] }
+            let ir.Module mod ← ir.Module { name ← "m", revision ← 1, functions ← [f], exports ← empty, data ← [ro_obj] }
+
+            do {
+                let storage.StoragePlan ? ← storage.derive_storage_plan(mod, f, arm)
+                assert false
+            }
+            catch errs {
+                assert ts_has_kind(errs, storage.StorageErrorKind.ReadonlyStore)
+            }
+        }
+    }
+
+    test "rejects overlapping MemCopy, overlapping placed slots, alignment, and stale revisions" {
+        let ir.Origin o0 ← ts_orig(0, 0, 0)
+        let ir.Origin o1 ← ts_orig(0, 0, 1)
+        let ir.Origin o2 ← ts_orig(0, 0, 2)
+        let ir.Origin o3 ← ts_orig(0, 0, 3)
+        let ir.StackSlot s0 ← ir.StackSlot { id ← 0, size ← 16, align ← 16, kind ← ir.SlotKind.Local }
+        let list<ir.Inst> insts ← [
+            ir.make_scalar_inst(0, 0, ir.ScalarTy.Ptr, variant ir.ScalarOp.StackAddr { slot ← 0 }, o0),
+            ir.make_scalar_inst(1, 1, ir.ScalarTy.I64, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I64 { value ← 4 } }, o1),
+            ir.make_scalar_inst(2, 2, ir.ScalarTy.Ptr, variant ir.ScalarOp.PtrAdd { base ← 0, offset ← 1 }, o2),
+            ir.make_scalar_inst(3, 3, ir.ScalarTy.I64, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I64 { value ← 8 } }, o3),
+            ir.make_void_inst(4, variant ir.ScalarOp.MemCopy { dst ← 2, src ← 0, len ← 3 }, o3)
+        ]
+        let ir.Block bb ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← insts, term ← variant ir.Term.Return { values ← empty }, term_origin ← ts_orig(0, 0, -1) }
+        let ir.Func f ← ir.Func { id ← 0, name ← "overlap_copy", revision ← 1, params ← empty, rets ← empty, slots ← [s0], entry_block ← 0, blocks ← [bb] }
+        let ir.Module mod ← ir.Module { name ← "m", revision ← 1, functions ← [f], exports ← empty }
+        let profile.TargetProfile arm ← profile.aarch64_apple_darwin()
+
+        do {
+            let storage.StoragePlan ? ← storage.derive_storage_plan(mod, f, arm)
+            assert false
+        }
+        catch errs {
+            assert ts_has_kind(errs, storage.StorageErrorKind.OverlappingRegions)
+        }
+
+        let storage.StackSlotDecl d0 ← storage.StackSlotDecl { id ← 0, size_bytes ← 16, align_bytes ← 8, kind ← storage.SlotStorageKind.Local, address_taken ← true, origin ← o0, offset_bytes ← 0 }
+        let storage.StackSlotDecl d1 ← storage.StackSlotDecl { id ← 1, size_bytes ← 16, align_bytes ← 8, kind ← storage.SlotStorageKind.Local, address_taken ← true, origin ← o1, offset_bytes ← 8 }
+        let storage.StoragePlan overlap_slots ← storage.StoragePlan { func_id ← 0, func_revision ← 1, slots ← [d0, d1], symbols ← empty, accesses ← empty }
+        let list<storage.StorageError> overlap_errs ← storage.verify_storage_plan(overlap_slots, f, arm)
+        assert ts_has_kind(overlap_errs, storage.StorageErrorKind.OverlappingRegions)
+
+        let storage.DataSymbolDecl sym_bad ← storage.DataSymbolDecl { id ← 0, name ← "bad_ro", size_bytes ← 8, align_bytes ← 4, readonly ← false, origin ← o0 }
+        let storage.MemAccess acc_bad ← storage.MemAccess { id ← 0, kind ← storage.AccessKind.Load, space ← storage.AddressSpace.Data, base_ref ← 0, offset_bytes ← 0, width_bytes ← 8, align_bytes ← 8, volatile ← false, origin ← o0 }
+        let storage.StoragePlan align_plan ← storage.StoragePlan { func_id ← 0, func_revision ← 1, slots ← empty, symbols ← [sym_bad], accesses ← [acc_bad] }
+        assert ts_has_kind(storage.verify_storage_plan(align_plan, f, arm), storage.StorageErrorKind.InvalidAlignment)
+        assert ts_has_kind(storage.verify_storage_plan_in_module(overlap_slots, ir.bump_module_revision(mod), f, arm), storage.StorageErrorKind.StaleRevision)
+    }
 }

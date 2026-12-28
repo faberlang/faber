@@ -480,7 +480,7 @@ fn run_clif_jit_on_device_with(
                 Route::Default {
                     cluster: Some(topology),
                     ..
-                } => AdmittedDeviceSession::open_cluster(&input_path, topology.config.clone()),
+                } => AdmittedDeviceSession::open_cluster_topology(&input_path, (*topology).clone()),
                 _ => open_selected_device_session(&input_path, selection, shape),
             };
             let mut admitted = match admitted {
@@ -2228,6 +2228,27 @@ pub mod device_test_hooks {
     use std::convert::Infallible;
 
     pub use super::DefaultKernelRoute;
+
+    /// Lane-only probe for repeated runs through the regular JIT device bridge.
+    pub fn install_resident_probe(
+        session: &crate::device_cli::mir_session::SessionDispatcher,
+        path: &Path,
+        specs: super::DispatchValueSpecs,
+    ) {
+        super::install(
+            session.dispatcher.clone(),
+            Vec::new(),
+            false,
+            path.to_owned(),
+            FailureRendering {
+                mode: radix::services::DiagnosticMode::Normal,
+                pack: None,
+            },
+            None,
+            specs,
+            super::JitBuildPhases::default(),
+        );
+    }
 
     type ReceiptHook = fn(&faber_device_runtime::device::DispatcherReceipt);
 

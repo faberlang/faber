@@ -1,16 +1,18 @@
 # HIR Source Naming and Readability
 
-Use this reference when changing or reviewing an HIR source emitter. The goal is
-for emitted code to make binding roles visible and for declarations and uses to
-remain mechanically easy to match.
+Use this reference when changing or reviewing an HIR source emitter — whether
+an in-tree Rust plugin (`emitters-rs/{c,go,python,rust,swift,ts}`), a
+pure-Faber emitter (`emitters/*`), or a Stage-2 generated library
+(`emitters-gen/*`). The goal is for emitted code to make binding roles visible
+and for declarations and uses to remain mechanically easy to match.
 
 ## Binding contract
 
 - Every parameter uses `p_` followed by its original source name.
 - Every local uses `l_` followed by its original source name.
-- Apply the prefix always, not only to reserved words or shadowing names. The
-  shared `radix_codegen_shared::names::prefixed_binding_name` defines the
-  spelling; the two prefixes distinguish kinds and prefixing is injective.
+- Apply the prefix always, not only to reserved words or shadowing names. In
+  Rust emitters, `radix_codegen_shared::names::prefixed_binding_name` defines
+  the spelling; the two prefixes distinguish kinds and prefixing is injective.
 - Keep the same spelling at the binding declaration and every reference. Use
   the HIR `DefId`/name catalog when possible, rather than reconstructing a
   spelling independently at individual emit sites.
@@ -23,7 +25,7 @@ remain mechanically easy to match.
   must forward that otherwise-discarded value.
 
 The prefix rule applies to value parameters and locals only. Do not rename
-fields, generic type parameters, function names, type names or modules with it:
+fields, generic type parameters, function names, type names, or modules with it:
 fields are serialization keys, generic parameters use their target type-name
 policy, and functions/types/modules are caller-visible names with separate API
 and export rules. Target-specific reserved-name tables may remain only for
@@ -48,19 +50,18 @@ must follow the same kind contract across targets.
 ## Review checklist
 
 1. Check that every parameter and local kind is classified, including closure,
-   loop, catch, pattern, coordinate and generated adapter bindings.
+   loop, catch, pattern, coordinate, and generated adapter bindings.
 2. Verify the emitted name is used consistently in declaration, assignment,
-   pattern extraction, captures, calls and reads.
+   pattern extraction, captures, calls, and reads.
 3. Verify the original name remains in diagnostics, runtime text, field keys,
-   API declarations and Swift argument labels.
+   API declarations, and Swift argument labels.
 4. Keep reserved-word lists and escape logic only for non-binding identifier
    categories that need them.
-5. Check output with the target's emitter tests, and compile/run target output
-   in the owning toolchain test where that test is available.
+5. Check output with the target's emitter tests (`cargo test --locked -p <emitter-crate>`
+   or `faber test --library-home native emitters/<target>`), and compile/run
+   emitted target output in the owning toolchain test where available.
 
-HIR FHIR is an analyzed-HIR serialization, not a source-language emitter, and
-must retain analyzed source names. The Faber source emitter likewise preserves
-Faber names rather than applying target-language binding prefixes.
-
-The old `scripta/e2e` driver is retired. Do not treat it as a live target lint
-stage; use current crate, toolchain and test gates instead.
+HIR FHIR (`crates/radix-hir-fhir`) is an analyzed-HIR serialization, not a
+source-language emitter, and must retain analyzed source names. The Faber
+source emitter (`crates/radix-hir-faber`) likewise preserves Faber names rather
+than applying target-language binding prefixes.

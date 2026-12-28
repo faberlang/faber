@@ -1,6 +1,6 @@
 //! `axis_concat`: checked host concatenation along an axis and its per-input slice.
 
-use crate::dense::DenseStorage;
+use crate::dense::{DenseKind, DenseStorage};
 use crate::tensor_concat::{AxisConcatError, concat_axis, slice_axis};
 use crate::value::{TensorValue, Value};
 use std::sync::Arc;
@@ -227,5 +227,168 @@ fn axis_concat_mixed_f32_and_boxed_floats() {
     assert_eq!(
         concat_axis(&[&bad, &dense], 0),
         Err(AxisConcatError::ElementType)
+    );
+}
+
+fn deferred_zeros_tensor(kind: DenseKind, shape: &[i64]) -> TensorValue {
+    let len = usize::try_from(shape.iter().product::<i64>()).unwrap();
+    let storage = DenseStorage::filled_exact(&Value::Float(0.0), kind, len).unwrap();
+    assert!(storage.is_deferred_zeros());
+    TensorValue::try_contiguous_typed(storage, shape.to_vec()).unwrap()
+}
+
+fn dense_floats(kind: DenseKind, shape: &[i64], values: &[f64]) -> TensorValue {
+    let storage = DenseStorage::from_values(
+        values.iter().copied().map(Value::Float).collect(),
+        Some(kind),
+    );
+    assert!(!storage.is_deferred_zeros());
+    TensorValue::try_contiguous_typed(storage, shape.to_vec()).unwrap()
+}
+
+fn float_values(tensor: &TensorValue) -> Vec<f64> {
+    tensor
+        .logical_values()
+        .unwrap()
+        .into_iter()
+        .map(|value| match value {
+            Value::Float(x) => x,
+            other => panic!("expected float, found {other:?}"),
+        })
+        .collect()
+}
+
+#[test]
+fn axis_concat_and_slice_admit_deferred_zeros_for_half_and_f32() {
+    for kind in [DenseKind::F16, DenseKind::BF16, DenseKind::F32] {
+        // All-deferred-zeros concat along an interior axis keeps input cells deferred.
+        let zero_a = deferred_zeros_tensor(kind, &[2, 2, 2]);
+        let zero_b = deferred_zeros_tensor(kind, &[2, 1, 2]);
+        let all_zeros = concat_axis(&[&zero_a, &zero_b], 1).unwrap();
+        assert_eq!(all_zeros.shape, [2, 3, 2]);
+        assert_eq!(all_zeros.data.kind(), Some(kind));
+        assert!(all_zeros.is_dense_row_major());
+        assert_eq!(float_values(&all_zeros), vec![0.0; 12]);
+        assert!(zero_a.data.is_deferred_zeros());
+        assert!(zero_b.data.is_deferred_zeros());
+
+        // Mixed deferred-zero + materialized concat in both operand orders.
+        let nonzero = dense_floats(kind, &[2, 1, 2], &[1.5, -2.0, 3.25, 4.5]);
+        let zero_first = concat_axis(&[&zero_a, &nonzero], 1).unwrap();
+        assert_eq!(zero_first.shape, [2, 3, 2]);
+        assert_eq!(zero_first.data.kind(), Some(kind));
+        assert!(zero_first.is_dense_row_major());
+        assert_eq!(
+            float_values(&zero_first),
+            vec![0.0, 0.0, 0.0, 0.0, 1.5, -2.0, 0.0, 0.0, 0.0, 0.0, 3.25, 4.5]
+        );
+        assert!(zero_a.data.is_deferred_zeros());
+
+        let nonzero_first = concat_axis(&[&nonzero, &zero_a], 1).unwrap();
+        assert_eq!(nonzero_first.shape, [2, 3, 2]);
+        assert_eq!(nonzero_first.data.kind(), Some(kind));
+        assert_eq!(
+            float_values(&nonzero_first),
+            vec![1.5, -2.0, 0.0, 0.0, 0.0, 0.0, 3.25, 4.5, 0.0, 0.0, 0.0, 0.0]
+        );
+
+        // Slice a deferred-zero source directly and slice a mixed output with a deferred witness.
+        let zero_source = deferred_zeros_tensor(kind, &[2, 3, 2]);
+        let sliced_from_zeros = slice_axis(&zero_source, &[&zero_a, &nonzero], 1, 1).unwrap();
+        assert_eq!(sliced_from_zeros.shape, nonzero.shape);
+        assert_eq!(sliced_from_zeros.data.kind(), Some(kind));
+        assert!(sliced_from_zeros.is_dense_row_major());
+        assert_eq!(float_values(&sliced_from_zeros), vec![0.0; 4]);
+        assert!(zero_source.data.is_deferred_zeros());
+
+        let sliced_zero_witness = slice_axis(&zero_first, &[&zero_a, &nonzero], 1, 0).unwrap();
+        assert_eq!(sliced_zero_witness.shape, zero_a.shape);
+        assert_eq!(sliced_zero_witness.data.kind(), Some(kind));
+        assert_eq!(float_values(&sliced_zero_witness), vec![0.0; 8]);
+
+        let sliced_nonzero_witness = slice_axis(&zero_first, &[&zero_a, &nonzero], 1, 1).unwrap();
+        assert_eq!(sliced_nonzero_witness.shape, nonzero.shape);
+        assert_eq!(sliced_nonzero_witness.data.kind(), Some(kind));
+        assert_eq!(
+            float_values(&sliced_nonzero_witness),
+            vec![1.5, -2.0, 3.25, 4.5]
+        );
+
+        // Zero-width deferred-zero peer and strided view over deferred zeros.
+        let zero_empty = deferred_zeros_tensor(kind, &[2, 0, 2]);
+        let with_empty = concat_axis(&[&zero_empty, &nonzero], 1).unwrap();
+        assert_eq!(with_empty.shape, nonzero.shape);
+        assert_eq!(with_empty.data.kind(), Some(kind));
+        assert_eq!(float_values(&with_empty), vec![1.5, -2.0, 3.25, 4.5]);
+
+        let strided_base = deferred_zeros_tensor(kind, &[2, 2]);
+        let strided_view = strided_base.sliced_axis_zero(1, 2, 1).unwrap();
+        let row = dense_floats(kind, &[1, 2], &[2.5, -1.0]);
+        let strided_out = concat_axis(&[&strided_view, &row], 0).unwrap();
+        assert_eq!(strided_out.shape, [2, 2]);
+        assert_eq!(strided_out.data.kind(), Some(kind));
+        assert_eq!(float_values(&strided_out), vec![0.0, 0.0, 2.5, -1.0]);
+    }
+}
+
+#[test]
+fn axis_concat_deferred_zeros_preserves_type_and_storage_validation() {
+    let f16_zeros = deferred_zeros_tensor(DenseKind::F16, &[2, 2]);
+    let bf16_zeros = deferred_zeros_tensor(DenseKind::BF16, &[2, 2]);
+    let f32_zeros = deferred_zeros_tensor(DenseKind::F32, &[2, 2]);
+    let f64_zeros = deferred_zeros_tensor(DenseKind::F64, &[2, 2]);
+    let f32_dense = dense_floats(DenseKind::F32, &[2, 2], &[1.0, 2.0, 3.0, 4.0]);
+
+    assert_eq!(
+        concat_axis(&[&f16_zeros, &bf16_zeros], 0),
+        Err(AxisConcatError::ElementType)
+    );
+    assert_eq!(
+        concat_axis(&[&f16_zeros, &f32_dense], 0),
+        Err(AxisConcatError::ElementType)
+    );
+    assert_eq!(
+        concat_axis(&[&f32_zeros, &f64_zeros], 0),
+        Err(AxisConcatError::ElementType)
+    );
+
+    let boxed_floats = TensorValue::try_contiguous_typed(
+        DenseStorage::Values(vec![Value::Float(1.1), Value::Float(2.2)]),
+        vec![2],
+    )
+    .unwrap();
+    let f16_vec = deferred_zeros_tensor(DenseKind::F16, &[2]);
+    assert_eq!(
+        concat_axis(&[&f16_vec, &boxed_floats], 0),
+        Err(AxisConcatError::ElementType)
+    );
+
+    let f32_vec = deferred_zeros_tensor(DenseKind::F32, &[2]);
+    let mixed = concat_axis(&[&f32_vec, &boxed_floats], 0).unwrap();
+    assert_eq!(mixed.shape, [4]);
+    assert_eq!(float_values(&mixed), vec![0.0, 0.0, 1.1, 2.2]);
+
+    let bad_boxed = TensorValue::try_contiguous_typed(
+        DenseStorage::Values(vec![Value::Int(1), Value::Float(2.2)]),
+        vec![2],
+    )
+    .unwrap();
+    assert_eq!(
+        concat_axis(&[&f32_vec, &bad_boxed], 0),
+        Err(AxisConcatError::ElementType)
+    );
+
+    let deferred_vec = TensorValue::try_contiguous_typed(
+        DenseStorage::fresh_zeros_vector(DenseKind::F32, 2, 2),
+        vec![2],
+    )
+    .unwrap();
+    assert_eq!(
+        concat_axis(&[&deferred_vec, &deferred_vec], 0),
+        Err(AxisConcatError::UnsupportedStorage)
+    );
+    assert_eq!(
+        slice_axis(&deferred_vec, &[&deferred_vec], 0, 0),
+        Err(AxisConcatError::UnsupportedStorage)
     );
 }

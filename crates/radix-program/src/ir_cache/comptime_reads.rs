@@ -1615,6 +1615,22 @@ fn hash_hir_callable(
                     item_names.insert(entry.def_id.0, format!("import:{path}:{alias}"));
                 }
             }
+            HirItemKind::Space(space) => {
+                let sname = interner.resolve(space.name);
+                item_names.insert(item.def_id.0, format!("space:{sname}"));
+                for axis in &space.axes {
+                    item_names.insert(
+                        axis.def_id.0,
+                        format!("space-axis:{sname}.{}", interner.resolve(axis.name)),
+                    );
+                }
+                for method in &space.methods {
+                    item_names.insert(
+                        method.def_id.0,
+                        format!("space-method:{sname}.{}", interner.resolve(method.name)),
+                    );
+                }
+            }
             HirItemKind::Schema(_) => {}
         }
     }
@@ -2076,8 +2092,14 @@ impl<'a> BodyHasher<'a> {
             }
             HirStatementKind::ReduceStop => self.tag(6),
             HirStatementKind::UnsupportedReduceStop => self.tag(7),
-            HirStatementKind::Break => self.tag(8),
-            HirStatementKind::Continue => self.tag(9),
+            HirStatementKind::Break(target) => {
+                self.tag(8);
+                self.hash_control_target(target.as_ref());
+            }
+            HirStatementKind::Continue(target) => {
+                self.tag(9);
+                self.hash_control_target(target.as_ref());
+            }
             HirStatementKind::Pass => self.tag(10),
             HirStatementKind::IncDec(inc) => {
                 self.tag(11);
@@ -2092,6 +2114,35 @@ impl<'a> BodyHasher<'a> {
                     self.hash_expr(&clause.cond);
                     self.hash_block(&clause.body);
                 }
+            }
+        }
+    }
+
+    fn hash_control_target(&mut self, target: Option<&radix_module::hir::HirControlTarget>) {
+        let Some(target) = target else {
+            self.tag(0);
+            return;
+        };
+        self.tag(1);
+        self.hash_usize(target.coordinates.len());
+        for (def_id, sym) in &target.coordinates {
+            self.hash_def(*def_id);
+            self.hash_sym(*sym);
+        }
+        match target.target_id {
+            None => self.tag(0),
+            Some(radix_module::hir::ControlTargetId::Sequential(id, level)) => {
+                self.tag(1);
+                self.hash_usize(id.0 as usize);
+                self.hash_usize(level);
+            }
+            Some(radix_module::hir::ControlTargetId::Lane(id)) => {
+                self.tag(2);
+                self.hash_usize(id.0 as usize);
+            }
+            Some(radix_module::hir::ControlTargetId::Breakable(id)) => {
+                self.tag(3);
+                self.hash_usize(id.0 as usize);
             }
         }
     }
@@ -2905,6 +2956,37 @@ impl<'a> BodyHasher<'a> {
                     self.hash_expr(r);
                 } else {
                     self.tag(0);
+                }
+            }
+            HirExpressionKind::PointConstruct { target, fields, .. } => {
+                self.tag(64);
+                self.hash_opt_type(Some(*target));
+                self.hash_usize(fields.len());
+                for field in fields {
+                    match &field.key {
+                        radix_module::hir::HirObjectKey::Ident(s) => {
+                            self.tag(1);
+                            self.hash_sym(*s);
+                        }
+                        radix_module::hir::HirObjectKey::String(s) => {
+                            self.tag(2);
+                            self.hash_sym(*s);
+                        }
+                        radix_module::hir::HirObjectKey::Computed(e) => {
+                            self.tag(3);
+                            self.hash_expr(e);
+                        }
+                        radix_module::hir::HirObjectKey::Spread(e) => {
+                            self.tag(4);
+                            self.hash_expr(e);
+                        }
+                    }
+                    if let Some(value) = &field.value {
+                        self.tag(1);
+                        self.hash_expr(value);
+                    } else {
+                        self.tag(0);
+                    }
                 }
             }
         }

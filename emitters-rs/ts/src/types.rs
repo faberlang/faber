@@ -56,6 +56,11 @@ fn symbolic_int_not_yet_error(spelling: &str) -> CodegenError {
 /// Returns [`CodegenError`] if a nested type cannot be spelled.
 pub fn type_to_ts(codegen: &TsCodegen<'_>, type_id: TypeId) -> Result<String, CodegenError> {
     Ok(match codegen.types.get(type_id) {
+        Type::Space(_) | Type::Point(_) => {
+            return Err(radix_codegen_shared::space_loop_unsupported(
+                radix_target::Target::HirTypeScript,
+            ));
+        }
         Type::Bits(radix_types::BitsWidth::Width(1024)) => "Uint32Array".to_owned(),
         ty @ (Type::Bits(_)
         | Type::TensorEdgePolicy(_)
@@ -244,7 +249,9 @@ fn scalar_type_to_ts(codegen: &TsCodegen<'_>, ty: &Type) -> Result<String, Codeg
         Type::Primitive(Primitive::Int | Primitive::Signed | Primitive::Unsigned) => {
             "number | bigint".to_owned()
         }
-        Type::SizedNumeric(Primitive::Int, width) if is_bigint_word(*width) => {
+        Type::SizedNumeric(Primitive::Int | Primitive::Signed | Primitive::Unsigned, width)
+            if is_bigint_word(*width) =>
+        {
             "number | bigint".to_owned()
         }
         Type::Primitive(Primitive::Decimal)
@@ -620,14 +627,20 @@ pub(crate) fn is_bigint_word(width: NumericWidth) -> bool {
 pub(crate) fn is_dynamic_integer_type(ty: &Type) -> bool {
     matches!(
         ty,
-        Type::Primitive(Primitive::Int)
+        Type::Primitive(Primitive::Int | Primitive::Signed | Primitive::Unsigned)
             | Type::ModularWord(NumericWidth::I64 | NumericWidth::U64)
             | Type::SaturatingWord(NumericWidth::I64 | NumericWidth::U64)
             | Type::RangedInt {
                 width: NumericWidth::I64 | NumericWidth::U64,
                 ..
             }
-    ) || matches!(ty, Type::SizedNumeric(Primitive::Int, width) if is_bigint_word(*width))
+    ) || matches!(
+        ty,
+        Type::SizedNumeric(
+            Primitive::Int | Primitive::Signed | Primitive::Unsigned,
+            width,
+        ) if is_bigint_word(*width)
+    )
 }
 
 /// Element type of an interval expression, following reference and alias

@@ -3549,3 +3549,142 @@ fn worker_invalid_peer_transfer_and_broadcast_destinations_do_not_poison_retire_
         }]
     );
 }
+
+#[test]
+fn worker_exits_promptly_when_primary_coordinator_closes_channel_with_clean_eof() {
+    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../radix-device-cluster/tests/fixtures");
+    let identity_files = |name: &str| IdentityFiles {
+        certificate: fixtures.join(format!("{name}.cert.der")),
+        key: fixtures.join(format!("{name}.key.der")),
+        ca: fixtures.join("ca.cert.der"),
+        inline: None,
+    };
+    let listener = wire::Listener::loopback(0).unwrap();
+    let addr = listener.local_addr().unwrap();
+    let coord_id = identity_files("coordinator");
+    let worker_id = identity_files("worker");
+    let coord_fp = Digest::of(&std::fs::read(&coord_id.certificate).unwrap());
+    let worker_fp = Digest::of(&std::fs::read(&worker_id.certificate).unwrap());
+    let worker_inc = Incarnation([9; 16]);
+    let job = JobId([91; 16]);
+    let session = SessionId([92; 16]);
+    let members = vec![
+        MemberConfig {
+            worker: WorkerId(0),
+            incarnation: Incarnation([0; 16]),
+            endpoint: String::new(),
+            certificate_sha256: coord_fp,
+            server_name: None,
+        },
+        MemberConfig {
+            worker: WorkerId(1),
+            incarnation: worker_inc,
+            endpoint: addr.to_string(),
+            certificate_sha256: worker_fp,
+            server_name: None,
+        },
+    ];
+    let cfg = ClusterWorkerConfig {
+        job,
+        session,
+        worker: WorkerId(1),
+        incarnation: worker_inc,
+        device: WorkerDeviceKind::FakeCuda,
+        endpoint: addr.to_string(),
+        allow_non_loopback: false,
+        timeout_ms: 5_000,
+        partitions: vec![PartitionConfig {
+            id: 0,
+            threads: 0,
+            budget_bytes: 1 << 20,
+            device_ordinal: Some(0),
+        }],
+        identity: worker_id,
+        members,
+    };
+    let worker_cfg = cfg.clone();
+    let worker_thread = std::thread::spawn(move || {
+        run_worker_with_listener(
+            &worker_cfg,
+            Some(listener),
+            None,
+            Some(Duration::from_secs(5)),
+        )
+    });
+
+    // Connect and admit as primary coordinator, then send clean TLS close_notify without
+    // sending Message::Close: the worker must still stop promptly rather than looping forever.
+    let tls = wire::TlsClientConfig::new(coord_id.credentials().unwrap(), [worker_fp]).unwrap();
+    let mut channel = Channel::connect(
+        addr,
+        "localhost",
+        &tls,
+        wire::Limits::default(),
+        Duration::from_secs(5),
+    )
+    .unwrap();
+    let build = executable_digest().unwrap();
+    let mut worker_caps = cfg
+        .admission(
+            Identity {
+                worker: WorkerId(1),
+                incarnation: worker_inc,
+                role: ChannelRole::Worker,
+            },
+            build,
+        )
+        .unwrap();
+    worker_caps.partition_descriptors = vec![wire::PartitionDescriptor {
+        id: 0,
+        memory_bytes: 1 << 20,
+        compute_major: 9,
+        compute_minor: 0,
+        sm_count: 132,
+        max_threads_per_workgroup: 1024,
+        shared_memory_min_bytes: 49_152,
+        shared_memory_max_bytes: 232_448,
+        collective_width: 32,
+        unified_memory: false,
+        supports_fp16: true,
+        supports_bf16: true,
+        supports_fp64: true,
+    }];
+    channel
+        .authorize(wire::transport::PeerAuthorization {
+            job,
+            session,
+            identity: Identity {
+                worker: WorkerId(1),
+                incarnation: worker_inc,
+                role: ChannelRole::Worker,
+            },
+            certificate: worker_fp,
+            capabilities: worker_caps,
+        })
+        .unwrap();
+    let coord_admit = cfg
+        .admission(
+            Identity {
+                worker: WorkerId(0),
+                incarnation: Incarnation([0; 16]),
+                role: ChannelRole::Coordinator,
+            },
+            build,
+        )
+        .unwrap();
+    channel
+        .send(&Envelope {
+            job,
+            session,
+            request: RequestId(1),
+            message: Message::Admit(coord_admit),
+        })
+        .unwrap();
+    let admitted = channel.receive().unwrap();
+    assert!(matches!(admitted.message, Message::Admitted(_)));
+    channel.close();
+
+    let result = worker_thread.join().expect("worker thread exits cleanly");
+    assert_eq!(result, Ok(()));
+}

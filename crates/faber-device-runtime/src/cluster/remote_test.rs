@@ -462,6 +462,56 @@ fn open_gpu_cluster_retires_completions_during_launch_stream_exceeding_collectio
 }
 
 #[test]
+fn local_peer_batch_keeps_sources_across_completion_retirement() {
+    if std::env::var_os("FABER_TEST_WORKER_CONFIG").is_some() {
+        return;
+    }
+    let (config, _dir, mut child1, mut child2) = spawn_two_by_four_fake_cuda();
+    let (mut opened, _, nodes) = open_gpu_cluster(config).unwrap();
+    let buf = opened.runtime.alloc_zeroed(128).unwrap();
+    opened.runtime.write(buf.clone(), 0, &[42; 32]).unwrap();
+    opened.runtime.sync().unwrap();
+    {
+        let mut node = nodes[&wire::WorkerId(1)].lock().unwrap();
+        let handle = |partition| DeviceHandle {
+            class: DeviceClass::Backend(DeviceBackend::Cuda),
+            kind: DeviceHandleKind::Buffer { len_bytes: 128 },
+            id: node
+                .allocations
+                .keys()
+                .find(|(p, _)| *p == partition)
+                .unwrap()
+                .1,
+            device: physical_id_for_remote_partition(
+                wire::WorkerId(1),
+                partition,
+                WorkerDeviceKind::FakeCuda,
+            ),
+            partition: VirtualDevicePartitionId::new(u64::from(partition)),
+        };
+        let (src, dst) = (handle(0), handle(1));
+        let source = node.register_peer_source(0, &src, 0, 32).unwrap();
+        // The planner reuses a source across the barrier in a fan-out.
+        node.unretired_completions = COMPLETION_RETIRE_THRESHOLD - 1;
+        for offset in [32, 64, 96] {
+            node.enqueue_local_peer_copy(1, &dst, offset, &source)
+                .unwrap();
+        }
+        node.sync_for_partition(1, false).unwrap();
+        assert!(node.peer_sources.is_empty());
+        assert_eq!(
+            node.read_for_partition(1, dst.id, 32, 96).unwrap(),
+            [42; 96]
+        );
+    }
+    opened.runtime.release(buf).unwrap();
+    drop(nodes);
+    drop(opened);
+    child1.wait_success();
+    child2.wait_success();
+}
+
+#[test]
 fn deferred_alloc_zeroed_worker_budget_fault_preserves_channel_and_recovers() {
     if std::env::var_os("FABER_TEST_WORKER_CONFIG").is_some() {
         return;
@@ -635,9 +685,9 @@ fn deferred_alloc_zeroed_worker_budget_fault_preserves_channel_and_recovers() {
 #[test]
 fn remote_gpu_cluster_propagates_terminal_context_lost_and_poisons_node() {
     use wire::{
-        ARTIFACT_ABI, Admission, Channel, ChannelRole, Envelope, FEATURE_GPU_ASYNC,
-        FEATURE_PEER_FANOUT, Identity, Limits, Message, PROTOCOL_VERSION, PartitionDescriptor,
-        TlsServerConfig,
+        ARTIFACT_ABI, Admission, Channel, ChannelRole, Envelope, FEATURE_AXIS_COLLECTIVE,
+        FEATURE_GPU_ASYNC, FEATURE_PEER_FANOUT, Identity, Limits, Message, PROTOCOL_VERSION,
+        PartitionDescriptor, TlsServerConfig,
     };
 
     let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -730,7 +780,7 @@ fn remote_gpu_cluster_propagates_terminal_context_lost_and_poisons_node() {
             partitions: 1,
             memory_bytes: 1 << 20,
             threads: 0,
-            features: FEATURE_GPU_ASYNC | FEATURE_PEER_FANOUT,
+            features: FEATURE_GPU_ASYNC | FEATURE_PEER_FANOUT | FEATURE_AXIS_COLLECTIVE,
             limits: Limits::default(),
             partition_descriptors: vec![PartitionDescriptor {
                 id: 0,
@@ -1576,9 +1626,9 @@ fn cluster_telemetry_reports_zero_allocated_post_teardown_gpu_busy_ns_h2d_d2h_an
 #[test]
 fn remote_partition_link_to_reports_host_staged_from_worker_admission() {
     use wire::{
-        ARTIFACT_ABI, Admission, Channel, ChannelRole, Envelope, FEATURE_GPU_ASYNC,
-        FEATURE_PEER_FANOUT, Identity, Limits, Message, PROTOCOL_VERSION, PartitionDescriptor,
-        TlsServerConfig,
+        ARTIFACT_ABI, Admission, Channel, ChannelRole, Envelope, FEATURE_AXIS_COLLECTIVE,
+        FEATURE_GPU_ASYNC, FEATURE_PEER_FANOUT, Identity, Limits, Message, PROTOCOL_VERSION,
+        PartitionDescriptor, TlsServerConfig,
     };
 
     let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -1694,7 +1744,7 @@ fn remote_partition_link_to_reports_host_staged_from_worker_admission() {
             partitions: 2,
             memory_bytes: 2 << 20,
             threads: 0,
-            features: FEATURE_GPU_ASYNC | FEATURE_PEER_FANOUT,
+            features: FEATURE_GPU_ASYNC | FEATURE_PEER_FANOUT | FEATURE_AXIS_COLLECTIVE,
             limits: Limits::default(),
             partition_descriptors: vec![descriptor(0), descriptor(1)],
             non_peer_pairs: vec![(0, 1)],
@@ -1851,6 +1901,675 @@ fn sync_wait_timing_accounts_for_pipelined_flush_and_alloc_ack_drain_on_early_re
     }
 
     opened.runtime.release(buf).expect("release");
+    drop(nodes);
+    drop(opened);
+    for guard in &mut guards {
+        guard.wait_success();
+    }
+}
+
+#[test]
+fn plan_binomial_tree_rounds_reaches_every_destination_once_in_log_rounds() {
+    for dest_count in [0usize, 1, 2, 7, 8, 9, 15, 16, 255, 511, 2047] {
+        let rounds = plan_binomial_tree_rounds(dest_count);
+        let expected_rounds = if dest_count == 0 {
+            0
+        } else {
+            usize::BITS as usize - dest_count.leading_zeros() as usize
+        };
+        assert_eq!(
+            rounds.len(),
+            expected_rounds,
+            "dest_count={dest_count} must take ceil(log2(M+1))={expected_rounds} rounds"
+        );
+        let mut reached = BTreeSet::from([0usize]);
+        let mut root_sends = 0usize;
+        for round in &rounds {
+            let mut round_senders = BTreeSet::new();
+            let mut round_receivers = BTreeSet::new();
+            for &(sender, receiver) in round {
+                assert!(
+                    reached.contains(&sender),
+                    "sender {sender} must hold payload before forwarding"
+                );
+                assert!(
+                    !reached.contains(&receiver),
+                    "receiver {receiver} must not be reached twice"
+                );
+                assert!(
+                    round_senders.insert(sender),
+                    "sender {sender} must send at most once per round"
+                );
+                assert!(
+                    round_receivers.insert(receiver),
+                    "receiver {receiver} must receive at most once per round"
+                );
+                if sender == 0 {
+                    root_sends += 1;
+                }
+            }
+            reached.extend(round_receivers);
+        }
+        assert_eq!(reached.len(), dest_count + 1);
+        assert!(root_sends <= expected_rounds);
+    }
+}
+
+#[test]
+fn tcp_cluster_fabric_binomial_tree_broadcast_delivers_payload_across_ten_workers() {
+    if std::env::var_os("FABER_TEST_WORKER_CONFIG").is_some() {
+        return;
+    }
+    // 10 workers * 2 partitions = 20 partitions (9 destinations > TREE_BROADCAST_MIN_PEERS = 8)
+    // exercises the O(log W) binomial tree broadcast end-to-end across real FakeCuda workers,
+    // plus parallel prepare_module, sync_all, read_batch, and release_batch.
+    const WORKERS: usize = 10;
+    const PARTS_PER_WORKER: u32 = 2;
+    let dir = tempfile::tempdir().unwrap();
+    let pki = wire::bootstrap::EphemeralPki::generate().expect("ephemeral pki");
+    let job = pki.job();
+    let session = pki.session();
+
+    let write_identity = |prefix: &str, creds: &wire::Credentials| -> IdentityFiles {
+        let cert_path = dir.path().join(format!("{prefix}.cert.der"));
+        let key_path = dir.path().join(format!("{prefix}.key.der"));
+        let ca_path = dir.path().join(format!("{prefix}.ca.der"));
+        std::fs::write(&cert_path, &creds.certificate_chain[0]).unwrap();
+        std::fs::write(&key_path, &creds.private_key_der).unwrap();
+        std::fs::write(&ca_path, &creds.trust_roots[0]).unwrap();
+        IdentityFiles {
+            certificate: cert_path,
+            key: key_path,
+            ca: ca_path,
+            inline: None,
+        }
+    };
+
+    let coord_fp = pki.coordinator_digest();
+    let coord_id = write_identity("coord", pki.coordinator_credentials());
+
+    let mut members = vec![MemberConfig {
+        worker: wire::WorkerId(0),
+        incarnation: pki.coordinator_incarnation(),
+        endpoint: String::new(),
+        certificate_sha256: coord_fp,
+        server_name: None,
+    }];
+    let mut addrs = Vec::with_capacity(WORKERS);
+    let mut ids = Vec::with_capacity(WORKERS);
+    let mut incs = Vec::with_capacity(WORKERS);
+    let san = vec!["127.0.0.1".to_owned()];
+    for idx in 0..WORKERS {
+        let worker_num = (idx + 1) as u64;
+        let (creds, fp, inc) = pki
+            .issue_worker(wire::WorkerId(worker_num), &san)
+            .expect("worker creds");
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        drop(listener);
+        members.push(MemberConfig {
+            worker: wire::WorkerId(worker_num),
+            incarnation: inc,
+            endpoint: addr.clone(),
+            certificate_sha256: fp,
+            server_name: None,
+        });
+        addrs.push(addr);
+        ids.push(write_identity(&format!("w{worker_num}"), &creds));
+        incs.push(inc);
+    }
+
+    let exe = std::env::current_exe().unwrap();
+    let mut worker_cfgs = Vec::with_capacity(WORKERS);
+    let mut guards = Vec::with_capacity(WORKERS);
+    for idx in 0..WORKERS {
+        let worker_num = (idx + 1) as u64;
+        let base_part = (idx as u32) * PARTS_PER_WORKER;
+        let partitions = (0..PARTS_PER_WORKER)
+            .map(|local| PartitionConfig {
+                id: base_part + local,
+                threads: 0,
+                budget_bytes: 1 << 20,
+                device_ordinal: Some(local),
+            })
+            .collect();
+        let cfg = ClusterWorkerConfig {
+            job,
+            session,
+            worker: wire::WorkerId(worker_num),
+            incarnation: incs[idx],
+            device: WorkerDeviceKind::FakeCuda,
+            endpoint: addrs[idx].clone(),
+            allow_non_loopback: false,
+            timeout_ms: 15_000,
+            partitions,
+            identity: ids[idx].clone(),
+            members: members.clone(),
+        };
+        let cfg_path = dir.path().join(format!("w{worker_num}.json"));
+        std::fs::write(&cfg_path, serde_json::to_vec(&cfg).unwrap()).unwrap();
+        let child = std::process::Command::new(&exe)
+            .args([
+                "--exact",
+                "cluster::worker::tests::worker_subprocess_helper",
+                "--nocapture",
+            ])
+            .env("FABER_TEST_WORKER_CONFIG", &cfg_path)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("spawn tree fake-cuda worker");
+        guards.push(TestChildGuard(Some(child)));
+        worker_cfgs.push(cfg);
+    }
+
+    let config = ClusterConfig {
+        coordinator: coord_id,
+        workers: worker_cfgs,
+        spawn_local: false,
+        local: false,
+        colocated_worker: None,
+    };
+    let (mut opened, _receipt, nodes) = open_gpu_cluster(config).expect("open 10x2 FakeCuda");
+    let ptx = b".version 8.0\n.target sm_80\n.visible .entry k_tree(.param .u64 p0) { ret; }\n";
+    let module = opened
+        .runtime
+        .compile(&ModuleSource::new(ptx.to_vec(), vec!["k_tree".to_owned()]))
+        .expect("parallel compile across 10 workers");
+
+    let payload_len = 64 * 1024u64;
+    let buf = opened
+        .runtime
+        .alloc_zeroed(payload_len)
+        .expect("alloc replica");
+    let payload: Vec<u8> = (0..(payload_len as usize))
+        .map(|i| ((i * 29 + 11) % 251) as u8)
+        .collect();
+    opened
+        .runtime
+        .write_async(buf.clone(), 0, &payload)
+        .expect("write_async");
+
+    let span = LaunchSpan::First {
+        written: vec![BindingWriteRange {
+            argument: 0,
+            offset_bytes: 0,
+            len_bytes: payload_len,
+        }],
+        local: Vec::new(),
+        reason: radix_device_core::runtime::SpanFallback::Recipe,
+    };
+    let args = [Arg::Buffer {
+        id: buf.id,
+        offset_bytes: 0,
+        span_bytes: payload_len,
+    }];
+    opened
+        .runtime
+        .launch_spanned(
+            module,
+            "k_tree",
+            &args,
+            LaunchGeometry::new([1, 1, 1], [32, 1, 1]),
+            &span,
+        )
+        .expect("10-worker binomial tree broadcast");
+
+    // In a 10-worker binomial tree (9 destinations), ceil(log2(10)) = 4 rounds:
+    // root worker 1 sends ONLY 4 peer broadcasts (not 9), while intermediate workers
+    // forward the remaining 5 so total cross-node broadcasts equal 9.
+    let w1_broadcasts = nodes[&wire::WorkerId(1)]
+        .lock()
+        .unwrap()
+        .cross_node_broadcast_count();
+    assert_eq!(
+        w1_broadcasts, 4,
+        "root worker must send only log2(W)=4 tree hops instead of W-1=9"
+    );
+    let total_broadcasts: u64 = nodes
+        .values()
+        .map(|n| n.lock().unwrap().cross_node_broadcast_count())
+        .sum();
+    let total_sent_bytes: u64 = nodes
+        .values()
+        .map(|n| n.lock().unwrap().cross_node_sent_bytes())
+        .sum();
+    assert_eq!(total_broadcasts, (WORKERS - 1) as u64);
+    assert_eq!(total_sent_bytes, ((WORKERS - 1) as u64) * payload_len);
+
+    // Every destination partition across all 9 remote workers must hold the exact payload.
+    for idx in 1..WORKERS {
+        let worker_id = wire::WorkerId((idx + 1) as u64);
+        let base_part = (idx as u32) * PARTS_PER_WORKER;
+        let mut node = nodes[&worker_id].lock().unwrap();
+        for local in 0..PARTS_PER_WORKER {
+            let part = base_part + local;
+            let (&(_, hid), _) = node
+                .allocations
+                .iter()
+                .find(|&(&(p, _), _)| p == part)
+                .expect("partition allocation");
+            let got = node
+                .read_for_partition(part, hid, 0, payload_len)
+                .expect("read broadcast payload");
+            assert_eq!(
+                got, payload,
+                "tree broadcast payload mismatch on worker {} part {part}",
+                worker_id.0
+            );
+        }
+    }
+
+    opened.runtime.sync().expect("parallel sync_all");
+    opened.runtime.release(buf).expect("parallel release_batch");
+    for node_arc in nodes.values() {
+        assert_eq!(
+            node_arc
+                .lock()
+                .unwrap()
+                .cluster_worker_stats()
+                .allocated_bytes,
+            0
+        );
+    }
+
+    drop(nodes);
+    drop(opened);
+    for guard in &mut guards {
+        guard.wait_success();
+    }
+}
+
+#[test]
+fn plan_bruck_allgather_rounds_covers_all_blocks_in_log_rounds_for_power_and_non_power_of_two() {
+    assert!(plan_bruck_allgather_rounds(0).is_empty());
+    assert!(plan_bruck_allgather_rounds(1).is_empty());
+
+    for workers in [2usize, 3, 5, 6, 8, 10, 16, 255, 512, 2048] {
+        let rounds = plan_bruck_allgather_rounds(workers);
+        let expected_rounds = (usize::BITS - (workers - 1).leading_zeros()) as usize;
+        assert_eq!(
+            rounds.len(),
+            expected_rounds,
+            "unexpected Bruck round count for W={workers}"
+        );
+
+        let mut sent_blocks = vec![0usize; workers];
+        if workers <= 64 {
+            let mut owned: Vec<BTreeSet<usize>> =
+                (0..workers).map(|w| BTreeSet::from([w])).collect();
+            for (r_idx, round) in rounds.iter().enumerate() {
+                assert_eq!(round.len(), workers);
+                let mut next_owned = owned.clone();
+                for hop in round {
+                    assert_ne!(hop.sender, hop.receiver);
+                    assert_eq!(hop.block_start, hop.sender);
+                    assert!(hop.block_count > 0 && hop.block_count < workers);
+                    sent_blocks[hop.sender] += hop.block_count;
+                    for offset in 0..hop.block_count {
+                        let block = (hop.block_start + offset) % workers;
+                        assert!(
+                            owned[hop.sender].contains(&block),
+                            "W={workers} round {r_idx}: sender {} lacks block {block}",
+                            hop.sender
+                        );
+                        assert!(
+                            next_owned[hop.receiver].insert(block),
+                            "W={workers} round {r_idx}: receiver {} got duplicate block {block}",
+                            hop.receiver
+                        );
+                    }
+                }
+                owned = next_owned;
+            }
+            for (w, set) in owned.iter().enumerate() {
+                assert_eq!(
+                    set.len(),
+                    workers,
+                    "W={workers}: worker {w} missing blocks after Bruck AllGather"
+                );
+            }
+        } else {
+            for round in &rounds {
+                assert_eq!(round.len(), workers);
+                for hop in round {
+                    assert_ne!(hop.sender, hop.receiver);
+                    sent_blocks[hop.sender] += hop.block_count;
+                }
+            }
+        }
+        for (w, &count) in sent_blocks.iter().enumerate() {
+            assert_eq!(
+                count,
+                workers - 1,
+                "W={workers}: worker {w} sent {count} blocks, expected optimal W-1={}",
+                workers - 1
+            );
+        }
+    }
+}
+
+#[test]
+fn plan_mesh_ring_allgather_rounds_covers_all_blocks_with_bounded_peers_and_zero_wrap() {
+    assert_eq!(factor_worker_mesh(6), None);
+    assert_eq!(factor_worker_mesh(32), None);
+    assert_eq!(factor_worker_mesh(64), Some(vec![8, 8]));
+    assert_eq!(factor_worker_mesh(128), Some(vec![16, 8]));
+    assert_eq!(factor_worker_mesh(256), Some(vec![16, 16]));
+    assert_eq!(factor_worker_mesh(512), Some(vec![8, 8, 8]));
+    assert_eq!(factor_worker_mesh(1024), Some(vec![16, 8, 8]));
+    assert_eq!(factor_worker_mesh(2048), Some(vec![16, 16, 8]));
+
+    for axes in [
+        vec![2, 3],
+        vec![4, 4],
+        vec![8, 8],
+        vec![8, 8, 8],
+        vec![16, 8, 8],
+        vec![16, 16, 8],
+    ] {
+        let workers: usize = axes.iter().product();
+        let expected_rounds: usize = axes.iter().map(|&d| d - 1).sum();
+        let rounds = plan_mesh_ring_allgather_rounds(&axes);
+        assert_eq!(rounds.len(), expected_rounds, "axes={axes:?}");
+
+        let mut sent_blocks = vec![0usize; workers];
+        let mut distinct_peers: Vec<BTreeSet<usize>> =
+            (0..workers).map(|_| BTreeSet::new()).collect();
+        if workers <= 64 {
+            let mut owned: Vec<BTreeSet<usize>> =
+                (0..workers).map(|w| BTreeSet::from([w])).collect();
+            for (r_idx, round) in rounds.iter().enumerate() {
+                assert_eq!(round.len(), workers);
+                let mut next_owned = owned.clone();
+                for hop in round {
+                    assert_ne!(hop.sender, hop.receiver);
+                    assert!(
+                        hop.block_start + hop.block_count <= workers,
+                        "axes={axes:?} round {r_idx}: mesh ring hop must never wrap"
+                    );
+                    distinct_peers[hop.sender].insert(hop.receiver);
+                    sent_blocks[hop.sender] += hop.block_count;
+                    for block in hop.block_start..(hop.block_start + hop.block_count) {
+                        assert!(
+                            owned[hop.sender].contains(&block),
+                            "axes={axes:?} round {r_idx}: sender {} lacks block {block}",
+                            hop.sender
+                        );
+                        assert!(
+                            next_owned[hop.receiver].insert(block),
+                            "axes={axes:?} round {r_idx}: receiver {} got duplicate block {block}",
+                            hop.receiver
+                        );
+                    }
+                }
+                owned = next_owned;
+            }
+            for (w, set) in owned.iter().enumerate() {
+                assert_eq!(set.len(), workers, "axes={axes:?}: worker {w} incomplete");
+            }
+        } else {
+            for round in &rounds {
+                assert_eq!(round.len(), workers);
+                for hop in round {
+                    assert_ne!(hop.sender, hop.receiver);
+                    assert!(hop.block_start + hop.block_count <= workers);
+                    distinct_peers[hop.sender].insert(hop.receiver);
+                    sent_blocks[hop.sender] += hop.block_count;
+                }
+            }
+        }
+        for w in 0..workers {
+            assert_eq!(sent_blocks[w], workers - 1, "axes={axes:?} worker {w}");
+            assert!(
+                distinct_peers[w].len() <= axes.len(),
+                "axes={axes:?} worker {w} opened {} peers > rank {}",
+                distinct_peers[w].len(),
+                axes.len()
+            );
+        }
+    }
+}
+
+#[test]
+fn tcp_cluster_fabric_autonomous_bruck_allgather_delivers_exact_slices_across_six_workers() {
+    use radix_device_core::runtime::{InlineWord, LaunchSpan, SpanSyncKind, UnitExtent, UnitWrite};
+
+    if std::env::var_os("FABER_TEST_WORKER_CONFIG").is_some() {
+        return;
+    }
+
+    const WORKERS: usize = 6;
+    const PARTS_PER_WORKER: u32 = 2;
+    const TOTAL_PARTS: usize = WORKERS * (PARTS_PER_WORKER as usize);
+    const LANES_PER_PART: u64 = 1024;
+    const SLICE_BYTES: u64 = LANES_PER_PART * 4;
+    const TOTAL_BYTES: u64 = (TOTAL_PARTS as u64) * SLICE_BYTES;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let pki = wire::bootstrap::EphemeralPki::generate().expect("ephemeral pki");
+    let job = pki.job();
+    let session = pki.session();
+
+    let write_identity = |prefix: &str, creds: &wire::Credentials| -> IdentityFiles {
+        let cert = dir.path().join(format!("{prefix}.cert.der"));
+        let key = dir.path().join(format!("{prefix}.key.der"));
+        let ca = dir.path().join(format!("{prefix}.ca.der"));
+        std::fs::write(&cert, &creds.certificate_chain[0]).unwrap();
+        std::fs::write(&key, &creds.private_key_der).unwrap();
+        std::fs::write(&ca, &creds.trust_roots[0]).unwrap();
+        IdentityFiles {
+            certificate: cert,
+            key,
+            ca,
+            inline: None,
+        }
+    };
+
+    let coord_fp = pki.coordinator_digest();
+    let coord_id = write_identity("coord", pki.coordinator_credentials());
+
+    let mut members = vec![MemberConfig {
+        worker: wire::WorkerId(0),
+        incarnation: pki.coordinator_incarnation(),
+        endpoint: String::new(),
+        certificate_sha256: coord_fp,
+        server_name: None,
+    }];
+    let mut addrs = Vec::with_capacity(WORKERS);
+    let mut ids = Vec::with_capacity(WORKERS);
+    let mut incs = Vec::with_capacity(WORKERS);
+    let san = vec!["127.0.0.1".to_owned()];
+    for idx in 0..WORKERS {
+        let worker_num = (idx + 1) as u64;
+        let (creds, fp, inc) = pki
+            .issue_worker(wire::WorkerId(worker_num), &san)
+            .expect("worker creds");
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        drop(listener);
+        members.push(MemberConfig {
+            worker: wire::WorkerId(worker_num),
+            incarnation: inc,
+            endpoint: addr.clone(),
+            certificate_sha256: fp,
+            server_name: None,
+        });
+        addrs.push(addr);
+        ids.push(write_identity(&format!("w{worker_num}"), &creds));
+        incs.push(inc);
+    }
+
+    let exe = std::env::current_exe().unwrap();
+    let mut worker_cfgs = Vec::with_capacity(WORKERS);
+    let mut guards = Vec::with_capacity(WORKERS);
+    for idx in 0..WORKERS {
+        let worker_num = (idx + 1) as u64;
+        let base_part = (idx as u32) * PARTS_PER_WORKER;
+        let partitions = (0..PARTS_PER_WORKER)
+            .map(|local| PartitionConfig {
+                id: base_part + local,
+                threads: 0,
+                budget_bytes: 1 << 20,
+                device_ordinal: Some(local),
+            })
+            .collect();
+        let cfg = ClusterWorkerConfig {
+            job,
+            session,
+            worker: wire::WorkerId(worker_num),
+            incarnation: incs[idx],
+            device: WorkerDeviceKind::FakeCuda,
+            endpoint: addrs[idx].clone(),
+            allow_non_loopback: false,
+            timeout_ms: 15_000,
+            partitions,
+            identity: ids[idx].clone(),
+            members: members.clone(),
+        };
+        let cfg_path = dir.path().join(format!("w{worker_num}.json"));
+        std::fs::write(&cfg_path, serde_json::to_vec(&cfg).unwrap()).unwrap();
+        let child = std::process::Command::new(&exe)
+            .args([
+                "--exact",
+                "cluster::worker::tests::worker_subprocess_helper",
+                "--nocapture",
+            ])
+            .env("FABER_TEST_WORKER_CONFIG", &cfg_path)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("spawn bruck fake-cuda worker");
+        guards.push(TestChildGuard(Some(child)));
+        worker_cfgs.push(cfg);
+    }
+
+    let config = ClusterConfig {
+        coordinator: coord_id,
+        workers: worker_cfgs,
+        spawn_local: false,
+        local: false,
+        colocated_worker: None,
+    };
+    let (mut opened, _receipt, nodes) = open_gpu_cluster(config).expect("open 6x2 FakeCuda");
+    let ptx =
+        b".version 8.0\n.target sm_80\n.visible .entry k_allgather(.param .u64 p0, .param .u64 p1) { ret; }\n";
+    let module = opened
+        .runtime
+        .compile(&ModuleSource::new(
+            ptx.to_vec(),
+            vec!["k_allgather".to_owned()],
+        ))
+        .expect("compile across 6 workers");
+
+    let buf = opened
+        .runtime
+        .alloc_zeroed(TOTAL_BYTES)
+        .expect("alloc replicated output");
+
+    // Seed each partition's own slice directly on its worker so the subsequent Split launch's
+    // OwnWriteGather must assemble all 12 distinct 4 KiB slices via Stage 1 local NVLink +
+    // Stage 2 autonomous 3-round Bruck AllGather across the 6 workers (non-power-of-two).
+    let mut expected = vec![0u8; TOTAL_BYTES as usize];
+    for part in 0..TOTAL_PARTS {
+        let worker_id = wire::WorkerId((part / (PARTS_PER_WORKER as usize) + 1) as u64);
+        let offset = (part as u64) * SLICE_BYTES;
+        let slice_data: Vec<u8> = (0..(SLICE_BYTES as usize))
+            .map(|i| (((part + 1) * 37 + i * 13) % 251) as u8)
+            .collect();
+        expected[(offset as usize)..((offset + SLICE_BYTES) as usize)].copy_from_slice(&slice_data);
+        let mut node = nodes[&worker_id].lock().unwrap();
+        let (&(_, hid), _) = node
+            .allocations
+            .iter()
+            .find(|&(&(p, _), _)| p == part as u32)
+            .expect("partition allocation");
+        node.write_for_partition(part as u32, hid, offset, &slice_data, true)
+            .expect("seed partition slice");
+    }
+
+    let lane_range = [0u8; 8];
+    let total_lanes = (TOTAL_PARTS as u64) * LANES_PER_PART;
+    let span = LaunchSpan::Split {
+        lane_range_arg: InlineWord {
+            argument: 1,
+            offset_bytes: 0,
+        },
+        lanes: total_lanes,
+        own_writes: vec![UnitWrite {
+            argument: 0,
+            base_bytes: 0,
+            bytes_per_unit: 4,
+            extent: UnitExtent::Whole,
+        }],
+        min_nonzero_u32: Vec::new(),
+        fault_records: Vec::new(),
+        slab_bindings: Vec::new(),
+    };
+    let args = [
+        Arg::Buffer {
+            id: buf.id,
+            offset_bytes: 0,
+            span_bytes: TOTAL_BYTES,
+        },
+        Arg::Bytes(&lane_range),
+    ];
+    opened
+        .runtime
+        .launch_spanned(
+            module,
+            "k_allgather",
+            &args,
+            LaunchGeometry::new([(total_lanes / 64) as u32, 1, 1], [64, 1, 1]),
+            &span,
+        )
+        .expect("6-worker autonomous Bruck AllGather");
+
+    // Verify exact Bruck optimal cross-node byte volume `(W - 1) * TOTAL_BYTES` and
+    // O(W log W) broadcast count (20 sends across 3 rounds for W=6, including wrap-around).
+    let expected_cluster_bytes = ((WORKERS - 1) as u64) * TOTAL_BYTES;
+    let total_broadcasts: u64 = nodes
+        .values()
+        .map(|n| n.lock().unwrap().cross_node_broadcast_count())
+        .sum();
+    let total_sent_bytes: u64 = nodes
+        .values()
+        .map(|n| n.lock().unwrap().cross_node_sent_bytes())
+        .sum();
+    assert_eq!(total_broadcasts, 20);
+    assert_eq!(total_sent_bytes, expected_cluster_bytes);
+
+    // Every partition on every worker must hold the exact gathered 48 KiB buffer.
+    for part in 0..TOTAL_PARTS {
+        let worker_id = wire::WorkerId((part / (PARTS_PER_WORKER as usize) + 1) as u64);
+        let mut node = nodes[&worker_id].lock().unwrap();
+        let (&(_, hid), _) = node
+            .allocations
+            .iter()
+            .find(|&(&(p, _), _)| p == part as u32)
+            .expect("partition allocation");
+        let got = node
+            .read_for_partition(part as u32, hid, 0, TOTAL_BYTES)
+            .expect("read gathered buffer");
+        assert_eq!(
+            got, expected,
+            "Bruck AllGather mismatch on worker {} part {part}",
+            worker_id.0
+        );
+    }
+
+    let stats = opened.runtime.stats();
+    let span_stats = stats.span.as_ref().expect("span stats");
+    let gather_sync = span_stats
+        .syncs
+        .iter()
+        .find(|sync| sync.kind == SpanSyncKind::OwnWriteGather)
+        .expect("OwnWriteGather sync row");
+    assert_eq!(gather_sync.cluster_peer_bytes, expected_cluster_bytes);
+    assert!(gather_sync.peer_bytes > 0);
+
+    opened.runtime.sync().expect("sync_all");
+    opened.runtime.release(buf).expect("release_batch");
     drop(nodes);
     drop(opened);
     for guard in &mut guards {

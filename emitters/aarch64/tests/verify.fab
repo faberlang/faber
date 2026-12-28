@@ -1,0 +1,1803 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Overview}
+\texttt{emitters/aarch64/tests/verify.fab} runs the batched pure-Faber parity
+and Darwin arm64 / Linux AArch64 verification suite for \texttt{faber-emit-aarch64}.
+It verifies CLI capabilities and fail-closed refusals, Darwin arm64 Mach-O
+headers/load-commands/sections/symbols/relocations, Linux AArch64 ELF64
+headers/sections/symbols/relocations, \texttt{--asm} assembly output, canonical
+vs schema-1 equivalence across all core and native \texttt{pthread} fixtures
+under both \texttt{--opt none} and \texttt{--opt basic}, differential parity
+against frozen \texttt{emitters/isa} when available, and native Darwin arm64
+compilation, linking (including \texttt{fixtures/lir/foreign/*.c} and
+\texttt{libfaber\_rt\_clif.a}), and execution parity against
+\texttt{radix-lir-oracle} (explicitly reporting non-host skips on non-Darwin
+hosts).
+
++++ faber
+# Pure-Faber differential & native Darwin Mach-O / Linux AArch64 ELF64 parity harness for emitters/aarch64.
+
+import from "norma:console"
+import from "norma:fs"
+import from "norma:json"
+import from "norma:process"
+import from "norma:value"
+
+const list<string> CORE_FIXTURES = ["abi-c-interop", "abi-large-frames", "abi-spilled-int", "abi-spilled-mixed", "add-checked", "atomic", "call-indirect-matrix", "float-ops", "fma", "func-addr-globals", "i128-edge-cases", "i128-ops", "scalar-int-ops", "v128"]
+
+const list<string> PTHREAD_FIXTURES = ["pthread-add", "pthread-cas", "pthread-message", "pthread-xchg", "pthread-xchg-seqcst-i64"]
+
+const string ALL_FEATURES = "atomics-v1 float-32-v1 float-64-v1 fma-v1 func-addr-v1 i128-arith-v1 int-64-v1 int-div-v1 mul-ovf-64-v1 multi-return-v1 saturating-arith-v1 simd-128-v1"
+const string PTHREAD_ADD_OUT = "00000000000000200000000000000000002000000000000001999990000000000000000000000000"
+const string PTHREAD_CAS_OUT = "00000000000000080000000000000000000000000000000000000000000000000000000000000000"
+const string PTHREAD_MSG_OUT = "00055191171904050000000000000000000000000000000000000000000000000000000000000000"
+const string PTHREAD_XCHG_OUT = "00000000000000080000000000000000000000000000000000000000000000000000000000000000"
+const string PTHREAD_SEQCST_OUT = "00000000000000080000000000000000000000000000000000000000000000000000000000000000"
+
+const signed MACHO_MAGIC_64 = 0xfeedfacf
+const signed MACHO_CPU_ARM64 = 0x0100000c
+const signed MACHO_MH_OBJECT = 1
+const signed MACHO_LC_SEGMENT_64 = 0x19
+const signed MACHO_LC_SYMTAB = 0x02
+const signed MACHO_LC_BUILD_VERSION = 0x32
+const signed MACHO_PLATFORM_MACOS = 1
+
+const signed ELF_ET_REL = 1
+const signed ELF_EM_AARCH64 = 183
+const signed ELF_SHT_PROGBITS = 1
+const signed ELF_SHT_SYMTAB = 2
+const signed ELF_SHT_STRTAB = 3
+const signed ELF_SHT_RELA = 4
+const signed ELF_SHT_NOBITS = 8
+
+class Config {
+    mut string emitter = ""
+    mut string isa_emitter = ""
+    mut string runtime_archive = ""
+}
+
+class RunResult {
+    let signed status
+    let string stdout
+    let string stderr
+}
+
+class Tools {
+    let string os_name
+    let string arch_name
+    let string cc
+    let string objdump
+    let string aarch64_objdump
+    let string nm
+    let string readelf
+    let string otool
+    let bool is_darwin_arm64
+}
+
+class Stats {
+    mut signed cli_checks = 0
+    mut signed object_checks = 0
+    mut signed asm_checks = 0
+    mut signed canonical_checks = 0
+    mut signed disasm_checks = 0
+    mut signed disasm_skipped = 0
+    mut signed diff_isa_checks = 0
+    mut signed diff_isa_skipped = 0
+    mut signed native_checks = 0
+    mut signed native_skipped = 0
+}
+
+@ public
+class RelocInfo {
+    let signed offset
+    let signed kind
+    let string symbol
+}
+
+@ public
+class ParsedObject {
+    let set<string> sections
+    let map<string, string> symbols
+    let list<RelocInfo> text_relocs
+    let list<RelocInfo> data_relocs
+    let signed text_size
+}
+
+class SymTable {
+    let list<string> names
+    let map<string, string> syms
+}
+
+class SymtabCmd {
+    let signed symoff
+    let signed nsyms
+    let signed stroff
+    let signed strsize
+}
+
+class ElfSections {
+    let set<string> sections
+    let signed sym_idx
+    let signed str_idx
+    let signed rela_text_idx
+    let signed rela_data_idx
+    let signed text_size
+}
+
+class EntryCase {
+    let string name
+    let string lir
+    let signed exit_code
+    let string stdout_sub
+    let string stderr_sub
+    let list<string> extra_flags
+    let bool expect_trap_ref
+    let bool expect_user_main
+}
+
+fn say(string msg) → void {
+    console.write_line(msg) ⊥ pass
+}
+
+fn cleanup_dir(string dir) → void {
+    if dir.is_empty() then return
+
+    do {
+        if fs.is_directory(dir) {
+            fs.remove_tree(dir)
+        }
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
+
+fn fail_with(string scratch, string msg) → never {
+    cleanup_dir(scratch)
+    console.warn_line("FAIL: §"(msg)) ⊥ pass
+    process.exit_process(1)
+}
+
+fn ensure_dir(string scratch, string path) → void {
+    if path.is_empty() or fs.is_directory(path) {
+        return
+    }
+
+    let string parent_dir ← fs.parent(path)
+
+    if ¬ parent_dir.is_empty() and parent_dir ≢ path and ¬ fs.is_directory(parent_dir) {
+        ensure_dir(scratch, parent_dir)
+    }
+
+    do {
+        fs.create_dir(path)
+    }
+    catch err {
+        if ¬ fs.is_directory(path) {
+            fail_with(scratch, "mkdir §: §"(path, err))
+        }
+    }
+}
+
+fn write_text(string scratch, string path, string content) → void {
+    do {
+        fs.write_file(path, content)
+    }
+    catch err {
+        fail_with(scratch, "write §: §"(path, err))
+    }
+}
+
+fn read_text(string scratch, string path) → string {
+    do {
+        return fs.read_file<string>(path)
+    }
+    catch err {
+        fail_with(scratch, "read §: §"(path, err))
+    }
+}
+
+fn read_bytes_ok(string scratch, string path) → list<b8> {
+    do {
+        return fs.read_bytes(path)
+    }
+    catch err {
+        fail_with(scratch, "read_bytes §: §"(path, err))
+    }
+}
+
+fn run_capture(list<string> args) → RunResult {
+    do {
+        let value res ← process.capture_with(args, process.CaptureOptions { timeout_ms ← 30000 })
+        let signed status ↤ (value.get(res, "status")) ⊥ -1
+        let string stdout ↤ (value.get(res, "stdout")) ⊥ ""
+        let string stderr ↤ (value.get(res, "stderr")) ⊥ ""
+        return RunResult { status ← status, stdout ← stdout, stderr ← stderr }
+    }
+    catch err {
+        return RunResult { status ← -1, stdout ← "", stderr ← "spawn failed: §"(err) }
+    }
+}
+
+fn run_capture_stdin(list<string> args, string input) → RunResult {
+    do {
+        let value res ← process.capture_with(args, process.CaptureOptions { stdin ← input, timeout_ms ← 30000 })
+        let signed status ↤ (value.get(res, "status")) ⊥ -1
+        let string stdout ↤ (value.get(res, "stdout")) ⊥ ""
+        let string stderr ↤ (value.get(res, "stderr")) ⊥ ""
+        return RunResult { status ← status, stdout ← stdout, stderr ← stderr }
+    }
+    catch err {
+        return RunResult { status ← -1, stdout ← "", stderr ← "spawn failed: §"(err) }
+    }
+}
+
+fn run_ok(string scratch, list<string> args, string label) → RunResult {
+    let RunResult res ← run_capture(args)
+
+    if res.status ≢ 0 {
+        fail_with(scratch, "§ failed (status §)\nstdout:\n§\nstderr:\n§"(label, res.status, res.stdout, res.stderr))
+    }
+
+    return res
+}
+
+fn run_fail(string scratch, list<string> args, string label, string stderr_needle) → RunResult {
+    let RunResult res ← run_capture(args)
+
+    if res.status ≡ 0 {
+        fail_with(scratch, "§ unexpectedly succeeded"(label))
+    }
+
+    if ¬ stderr_needle.is_empty() and ¬ res.stderr.contains(stderr_needle) {
+        fail_with(scratch, "§ stderr missing `§`: got:\n§"(label, stderr_needle, res.stderr))
+    }
+
+    return res
+}
+
+fn run_fail_stdin(string scratch, list<string> args, string input, string label, string stderr_needle) → RunResult {
+    let RunResult res ← run_capture_stdin(args, input)
+
+    if res.status ≡ 0 {
+        fail_with(scratch, "§ unexpectedly succeeded"(label))
+    }
+
+    if ¬ stderr_needle.is_empty() and ¬ res.stderr.contains(stderr_needle) {
+        fail_with(scratch, "§ stderr missing `§`: got:\n§"(label, stderr_needle, res.stderr))
+    }
+
+    return res
+}
+
+fn find_tool(list<string> candidates) → string {
+    for from candidates let cand {
+        let RunResult r ← run_capture(["which", cand])
+
+        if r.status ≡ 0 {
+            let string p ← r.stdout.trim()
+
+            if ¬ p.is_empty() then return p
+        }
+    }
+
+    return ""
+}
+
+fn detect_aarch64_objdump(string llvm_obj, string gnu_a64_obj, string plain_obj) → string {
+    if ¬ llvm_obj.is_empty() then return llvm_obj
+
+    if ¬ gnu_a64_obj.is_empty() then return gnu_a64_obj
+
+    if ¬ plain_obj.is_empty() {
+        let RunResult info ← run_capture([plain_obj, "--info"])
+
+        if info.status ≡ 0 and info.stdout.contains("aarch64") {
+            return plain_obj
+        }
+    }
+
+    return ""
+}
+
+fn detect_tools() → Tools {
+    let string os_name ← run_capture(["uname", "-s"]).stdout.trim()
+    let string arch_name ← run_capture(["uname", "-m"]).stdout.trim()
+    let string cc ← find_tool(["cc", "clang", "gcc"])
+    let string llvm_obj ← find_tool(["llvm-objdump"])
+    let string gnu_a64_obj ← find_tool(["aarch64-linux-gnu-objdump"])
+    let string plain_obj ← find_tool(["objdump"])
+    let string a64_obj ← detect_aarch64_objdump(llvm_obj, gnu_a64_obj, plain_obj)
+    let string nm ← find_tool(["llvm-nm", "nm"])
+    let string readelf ← find_tool(["readelf"])
+    let string otool ← find_tool(["otool"])
+    let bool is_darwin ← os_name ≡ "Darwin" and arch_name ∈ ["arm64", "aarch64"]
+    return Tools { os_name ← os_name, arch_name ← arch_name, cc ← cc, objdump ← llvm_obj, aarch64_objdump ← a64_obj, nm ← nm, readelf ← readelf, otool ← otool, is_darwin_arm64 ← is_darwin }
+}
+
+fn read_env_non_empty(string name) → string {
+    let string ∪ none val ← process.read_env(name)
+
+    if val ⊨ string {
+        let string s ↤ val
+
+        if ¬ s.is_empty() then return s
+    }
+
+    return ""
+}
+
+fn default_emitter_path() → string {
+    let string env_em ← read_env_non_empty("AARCH64_EMITTER")
+
+    if ¬ env_em.is_empty() then return env_em
+
+    if fs.is_regular("target/plugins/faber-emit-aarch64") then return "target/plugins/faber-emit-aarch64"
+
+    return "target/debug/faber-emit-aarch64"
+}
+
+fn default_isa_path() → string {
+    let string env_isa ← read_env_non_empty("ISA_EMITTER")
+
+    if ¬ env_isa.is_empty() then return env_isa
+
+    let string env_short ← read_env_non_empty("ISA")
+
+    if ¬ env_short.is_empty() then return env_short
+
+    if fs.is_regular("target/plugins/faber-emit-isa") then return "target/plugins/faber-emit-isa"
+
+    if fs.is_regular("target/faber-emit-isa") then return "target/faber-emit-isa"
+
+    return ""
+}
+
+fn default_runtime_path() → string {
+    return read_env_non_empty("FABER_RT_CLIF")
+}
+
+fn take_flag_value(list<string> argv, signed i, string flag) → string ⇥ string {
+    require i + 1 ≺ argv.length() and ¬ argv[i + 1].is_empty() throw "§ requires a path"(flag)
+    return argv[i + 1]
+}
+
+fn take_eq_value(string arg, signed prefix_len, string flag) → string ⇥ string {
+    let string val ← arg.slice(prefix_len, arg.length()) ⊥ ""
+    require ¬ val.is_empty() throw "§= requires a path"(flag)
+    return val
+}
+
+fn step_cli_arg(list<string> argv, signed i, mut Config cfg) → signed ⇥ string {
+    let string arg ← argv[i]
+
+    if arg ≡ "--" then return i + 1
+
+    if arg ≡ "--emitter" {
+        cfg.emitter ← take_flag_value(argv, i, "--emitter")
+        return i + 2
+    }
+
+    if arg.starts_with("--emitter=") {
+        cfg.emitter ← take_eq_value(arg, 10, "--emitter")
+        return i + 1
+    }
+
+    if arg ≡ "--isa" {
+        cfg.isa_emitter ← take_flag_value(argv, i, "--isa")
+        return i + 2
+    }
+
+    if arg.starts_with("--isa=") {
+        cfg.isa_emitter ← take_eq_value(arg, 6, "--isa")
+        return i + 1
+    }
+
+    if arg ≡ "--runtime" {
+        cfg.runtime_archive ← take_flag_value(argv, i, "--runtime")
+        return i + 2
+    }
+
+    if arg.starts_with("--runtime=") {
+        cfg.runtime_archive ← take_eq_value(arg, 10, "--runtime")
+        return i + 1
+    }
+
+    throw "unknown argument: §"(arg)
+}
+
+fn apply_cli_defaults(mut Config cfg) → void {
+    if cfg.emitter.is_empty() {
+        cfg.emitter ← default_emitter_path()
+    }
+
+    if cfg.isa_emitter.is_empty() {
+        cfg.isa_emitter ← default_isa_path()
+    }
+
+    if cfg.runtime_archive.is_empty() {
+        cfg.runtime_archive ← default_runtime_path()
+    }
+}
+
+fn parse_cli(list<string> argv) → Config ⇥ string {
+    mut Config cfg ← Config {}
+    mut signed i ← 0
+
+    for ∞ while i ≺ argv.length() {
+        i ← step_cli_arg(argv, i, mut cfg)
+    }
+
+    apply_cli_defaults(mut cfg)
+    return cfg
+}
+
+fn byte_at(list<b8> bytes, signed off) → signed {
+    return ((bytes[off] ↦ u8) ↦ signed) ∧ 0xff
+}
+
+@ public
+fn le_u16(list<b8> bytes, signed off) → signed {
+    return byte_at(bytes, off) ∨ (byte_at(bytes, off + 1) ⇐ 8)
+}
+
+@ public
+fn le_u32(list<b8> bytes, signed off) → signed {
+    let signed lo ← le_u16(bytes, off)
+    let signed hi ← le_u16(bytes, off + 2)
+    return lo ∨ (hi ⇐ 16)
+}
+
+@ public
+fn le_u64(list<b8> bytes, signed off) → signed {
+    mut signed acc ← 0
+
+    for range 0 ‥ 8 let i {
+        acc ← acc ∨ (byte_at(bytes, off + i) ⇐ (i * 8))
+    }
+
+    return acc
+}
+
+fn read_cstr(list<b8> bytes, signed off, signed max_end) → string {
+    mut signed pos ← off
+
+    for ∞ while pos ≺ max_end and pos ≺ bytes.length() {
+        if byte_at(bytes, pos) ≡ 0 then break
+
+        pos ↑
+    }
+
+    if pos ≼ off then return ""
+
+    let list<b8> raw ← bytes.slice(off, pos) ⊥ empty
+    return raw ↦ string ⊥ ""
+}
+
+fn read_fixed_cstr(list<b8> bytes, signed off, signed width) → string {
+    return read_cstr(bytes, off, off + width)
+}
+
+fn parse_macho_relocs(list<b8> bytes, signed reloff, signed nreloc, list<string> sym_names) → list<RelocInfo> ⇥ string {
+    require reloff ≽ 0 and nreloc ≽ 0 and reloff + nreloc * 8 ≼ bytes.length() throw "Mach-O relocations out of bounds"
+    mut list<RelocInfo> out ← empty
+
+    for range 0 ‥ nreloc let ri {
+        let signed pos ← reloff + ri * 8
+        let signed r_addr ← le_u32(bytes, pos)
+        let signed r_info ← le_u32(bytes, pos + 4)
+        let signed r_sym ← r_info ∧ 0xffffff
+        let signed r_ext ← (r_info ⇒ 27) ∧ 1
+        let signed r_type ← (r_info ⇒ 28) ∧ 0xf
+        require r_type ∈ [0, 2, 3, 4] throw "unexpected Mach-O ARM64 reloc type §"(r_type)
+        mut string sym ← ""
+
+        if r_ext ≡ 1 {
+            require r_sym ≽ 0 and r_sym ≺ sym_names.length() throw "Mach-O reloc symbol index § out of bounds"(r_sym)
+            sym ← sym_names[r_sym]
+        }
+
+        out.append(RelocInfo { offset ← r_addr, kind ← r_type, symbol ← sym })
+    }
+
+    return out
+}
+
+fn macho_sym_kind(signed n_type) → string {
+    let signed kind ← n_type ∧ 0x0e
+    let bool ext ← n_type ∧ 0x01 ≢ 0
+
+    if kind ≡ 0x0e then return when ext then "T" else "t"
+
+    if kind ≡ 0 and ext {
+        return "U"
+    }
+
+    return ""
+}
+
+fn macho_symtab_names(list<b8> bytes, signed symoff, signed nsyms, signed stroff, signed strsize) → SymTable ⇥ string {
+    require symoff ≽ 0 and nsyms ≽ 0 and symoff + nsyms * 16 ≼ bytes.length() throw "Mach-O symtab out of bounds"
+    require stroff ≽ 0 and strsize ≽ 0 and stroff + strsize ≼ bytes.length() throw "Mach-O strtab out of bounds"
+    mut list<string> names ← empty
+    mut map<string, string> syms ← empty
+
+    for range 0 ‥ nsyms let si {
+        let signed pos ← symoff + si * 16
+        let signed strx ← le_u32(bytes, pos)
+        require strx ≽ 0 and strx ≺ strsize throw "Mach-O symbol strx § out of bounds"(strx)
+        let string name ← read_cstr(bytes, stroff + strx, stroff + strsize)
+        names.append(name)
+        let string sym_tag ← macho_sym_kind(byte_at(bytes, pos + 4))
+
+        if ¬ sym_tag.is_empty() {
+            syms[name] ← sym_tag
+        }
+    }
+
+    return SymTable { names ← names, syms ← syms }
+}
+
+fn parse_macho_symtab_cmd(list<b8> bytes) → SymtabCmd ⇥ string {
+    let signed ncmds ← le_u32(bytes, 16)
+    let signed sizeofcmds ← le_u32(bytes, 20)
+    require 32 + sizeofcmds ≼ bytes.length() throw "Mach-O load commands truncated"
+    mut signed off ← 32
+
+    for range 0 ‥ ncmds {
+        require off + 8 ≼ bytes.length() throw "Mach-O load command header truncated"
+        let signed cmd ← le_u32(bytes, off)
+        let signed cmdsize ← le_u32(bytes, off + 4)
+        require cmdsize ≽ 8 and off + cmdsize ≼ 32 + sizeofcmds throw "Mach-O load command size invalid"
+
+        if cmd ≡ MACHO_LC_SYMTAB {
+            require cmdsize ≽ 24 throw "Mach-O LC_SYMTAB truncated"
+            return SymtabCmd { symoff ← le_u32(bytes, off + 8), nsyms ← le_u32(bytes, off + 12), stroff ← le_u32(bytes, off + 16), strsize ← le_u32(bytes, off + 20) }
+        }
+
+        off ← off + cmdsize
+    }
+
+    throw "Mach-O missing LC_SYMTAB"
+}
+
+fn validate_macho_section(list<b8> bytes, signed soff, list<string> sym_names, mut set<string> sections, mut list<RelocInfo> text_relocs, mut list<RelocInfo> data_relocs) → signed ⇥ string {
+    let string sect ← read_fixed_cstr(bytes, soff, 16)
+    let string seg ← read_fixed_cstr(bytes, soff + 16, 16)
+    let string full ← "§,§"(seg, sect)
+    let signed size ← le_u64(bytes, soff + 40)
+    let signed offset ← le_u32(bytes, soff + 48)
+    let signed reloff ← le_u32(bytes, soff + 56)
+    let signed nreloc ← le_u32(bytes, soff + 60)
+    let signed flags ← le_u32(bytes, soff + 64)
+    sections.add(full)
+
+    if full ≡ "__DATA,__bss" {
+        require flags ∧ 0xff ≡ 1 throw "__DATA,__bss missing S_ZEROFILL"
+        return 0
+    }
+
+    require offset + size ≼ bytes.length() throw "Mach-O section § out of bounds"(full)
+    let list<RelocInfo> rels ← parse_macho_relocs(bytes, reloff, nreloc, sym_names)
+
+    if full ≡ "__TEXT,__text" {
+        require flags ∧ 0x80000400 ≡ 0x80000400 throw "__TEXT,__text missing instruction flags"
+        require size % 4 ≡ 0 throw "__TEXT,__text size not 4-byte aligned"
+        text_relocs.extend(rels)
+        return size
+    }
+
+    if full ≡ "__DATA,__data" {
+        data_relocs.extend(rels)
+    }
+
+    return 0
+}
+
+class MachoScanState {
+    mut set<string> sections = empty
+    mut list<RelocInfo> text_relocs = empty
+    mut list<RelocInfo> data_relocs = empty
+    mut signed text_size = -1
+    mut bool saw_seg = false
+    mut bool saw_build = false
+}
+
+fn process_macho_load_cmd(list<b8> bytes, signed off, signed cmd, signed cmdsize, list<string> sym_names, mut MachoScanState st) → void ⇥ string {
+    if cmd ≡ MACHO_LC_SEGMENT_64 {
+        require cmdsize ≽ 72 throw "LC_SEGMENT_64 truncated"
+        let signed nsects ← le_u32(bytes, off + 64)
+        require off + 72 + nsects * 80 ≼ off + cmdsize throw "LC_SEGMENT_64 sections overflow"
+        st.saw_seg ← true
+
+        for range 0 ‥ nsects let si {
+            let signed sz ← validate_macho_section(bytes, off + 72 + si * 80, sym_names, mut st.sections, mut st.text_relocs, mut st.data_relocs)
+
+            if sz ≻ 0 {
+                st.text_size ← sz
+            }
+        }
+    }
+    elif cmd ≡ MACHO_LC_BUILD_VERSION {
+        require cmdsize ≽ 24 throw "LC_BUILD_VERSION truncated"
+        require le_u32(bytes, off + 8) ≡ MACHO_PLATFORM_MACOS throw "expected PLATFORM_MACOS"
+        st.saw_build ← true
+    }
+}
+
+@ public
+fn parse_macho_arm64(list<b8> bytes) → ParsedObject ⇥ string {
+    require bytes.length() ≽ 32 throw "Mach-O object truncated (§ bytes)"(bytes.length())
+    require le_u32(bytes, 0) ≡ MACHO_MAGIC_64 throw "invalid Mach-O magic"
+    require le_u32(bytes, 4) ≡ MACHO_CPU_ARM64 throw "expected CPU_TYPE_ARM64"
+    require le_u32(bytes, 12) ≡ MACHO_MH_OBJECT throw "expected MH_OBJECT"
+    let signed ncmds ← le_u32(bytes, 16)
+    let signed sizeofcmds ← le_u32(bytes, 20)
+    require ncmds ≽ 3 and 32 + sizeofcmds ≼ bytes.length() throw "Mach-O load commands invalid"
+    let _ sym_cmd ← parse_macho_symtab_cmd(bytes)
+    let _ sym_tbl ← macho_symtab_names(bytes, sym_cmd.symoff, sym_cmd.nsyms, sym_cmd.stroff, sym_cmd.strsize)
+    mut MachoScanState st ← MachoScanState {}
+    mut signed off ← 32
+
+    for range 0 ‥ ncmds {
+        let signed cmd ← le_u32(bytes, off)
+        let signed cmdsize ← le_u32(bytes, off + 4)
+        process_macho_load_cmd(bytes, off, cmd, cmdsize, sym_tbl.names, mut st)
+        off ← off + cmdsize
+    }
+
+    require st.saw_seg and st.saw_build and st.sections.has("__TEXT,__text") throw "Mach-O missing segment, build version, or __TEXT,__text"
+    return ParsedObject { sections ← st.sections, symbols ← sym_tbl.syms, text_relocs ← st.text_relocs, data_relocs ← st.data_relocs, text_size ← st.text_size }
+}
+
+fn verify_elf64_header(list<b8> bytes) → void ⇥ string {
+    require bytes.length() ≽ 64 throw "ELF64 object truncated (§ bytes)"(bytes.length())
+    require byte_at(bytes, 0) ≡ 127 and byte_at(bytes, 1) ≡ 69 and byte_at(bytes, 2) ≡ 76 and byte_at(bytes, 3) ≡ 70 throw "invalid ELF magic"
+    require byte_at(bytes, 4) ≡ 2 and byte_at(bytes, 5) ≡ 1 throw "expected ELF64 little-endian"
+    require le_u16(bytes, 16) ≡ ELF_ET_REL and le_u16(bytes, 18) ≡ ELF_EM_AARCH64 throw "expected ET_REL EM_AARCH64 (183)"
+    let signed shoff ← le_u64(bytes, 40)
+    let signed shentsize ← le_u16(bytes, 58)
+    let signed shnum ← le_u16(bytes, 60)
+    let signed shstrndx ← le_u16(bytes, 62)
+    require shentsize ≡ 64 and shnum ≽ 4 and shstrndx ≺ shnum throw "invalid ELF section header table"
+    require shoff ≽ 64 and shoff + shnum * 64 ≼ bytes.length() throw "ELF section headers out of bounds"
+}
+
+fn elf_sym_kind(signed st_info, signed st_shndx) → string {
+    if st_shndx ≡ 0 then return "U"
+
+    let signed bind ← (st_info ⇒ 4) ∧ 0xf
+    return when bind ≡ 1 then "T" else "t"
+}
+
+fn parse_elf_symtab(list<b8> bytes, signed sym_off, signed sym_size, signed str_off, signed str_size) → SymTable ⇥ string {
+    require sym_size % 24 ≡ 0 and sym_off + sym_size ≼ bytes.length() throw "ELF symtab out of bounds"
+    require str_off + str_size ≼ bytes.length() throw "ELF strtab out of bounds"
+    let signed count ← sym_size / 24
+    mut list<string> names ← empty
+    mut map<string, string> syms ← empty
+
+    for range 0 ‥ count let si {
+        let signed pos ← sym_off + si * 24
+        let signed st_name ← le_u32(bytes, pos)
+        require st_name ≺ str_size throw "ELF symbol name offset out of bounds"
+        let string name ← read_cstr(bytes, str_off + st_name, str_off + str_size)
+        names.append(name)
+
+        if si ≻ 0 and ¬ name.is_empty() {
+            syms[name] ← elf_sym_kind(byte_at(bytes, pos + 4), le_u16(bytes, pos + 6))
+        }
+    }
+
+    return SymTable { names ← names, syms ← syms }
+}
+
+fn parse_elf_rela(list<b8> bytes, signed off, signed size, list<string> sym_names) → list<RelocInfo> ⇥ string {
+    require size % 24 ≡ 0 and off + size ≼ bytes.length() throw "ELF rela table out of bounds"
+    let signed count ← size / 24
+    mut list<RelocInfo> out ← empty
+
+    for range 0 ‥ count let ri {
+        let signed pos ← off + ri * 24
+        let signed r_offset ← le_u64(bytes, pos)
+        let signed r_type ← le_u32(bytes, pos + 8)
+        let signed r_sym ← le_u32(bytes, pos + 12)
+        require r_type ∈ [257, 275, 277, 283] throw "unexpected ELF AArch64 reloc type §"(r_type)
+        require r_sym ≽ 0 and r_sym ≺ sym_names.length() throw "ELF reloc symbol index § out of bounds"(r_sym)
+        out.append(RelocInfo { offset ← r_offset, kind ← r_type, symbol ← sym_names[r_sym] })
+    }
+
+    return out
+}
+
+class ElfScanState {
+    mut set<string> sections = empty
+    mut signed sym_idx = -1
+    mut signed str_idx = -1
+    mut signed rela_text_idx = -1
+    mut signed rela_data_idx = -1
+    mut signed text_size = -1
+}
+
+fn record_elf_section(mut ElfScanState st, signed si, string name, signed sh_type, signed sh_size) → void ⇥ string {
+    if ¬ name.is_empty() {
+        st.sections.add(name)
+    }
+
+    if name ≡ ".text" {
+        require sh_type ≡ ELF_SHT_PROGBITS and sh_size % 4 ≡ 0 throw "invalid ELF .text section"
+        st.text_size ← sh_size
+    }
+    elif name ≡ ".symtab" and sh_type ≡ ELF_SHT_SYMTAB {
+        st.sym_idx ← si
+    }
+    elif name ≡ ".strtab" and sh_type ≡ ELF_SHT_STRTAB {
+        st.str_idx ← si
+    }
+    elif name ≡ ".rela.text" and sh_type ≡ ELF_SHT_RELA {
+        st.rela_text_idx ← si
+    }
+    elif name ≡ ".rela.data" and sh_type ≡ ELF_SHT_RELA {
+        st.rela_data_idx ← si
+    }
+}
+
+fn find_elf_section_indices(list<b8> bytes, signed shoff, signed shnum, signed shstr_off, signed shstr_size) → ElfSections ⇥ string {
+    mut ElfScanState st ← ElfScanState {}
+
+    for range 0 ‥ shnum let si {
+        let signed hdr ← shoff + si * 64
+        let signed sh_name ← le_u32(bytes, hdr)
+        let signed sh_type ← le_u32(bytes, hdr + 4)
+        let signed sh_size ← le_u64(bytes, hdr + 32)
+        require sh_name ≺ shstr_size throw "ELF section name offset out of bounds"
+        let string name ← read_cstr(bytes, shstr_off + sh_name, shstr_off + shstr_size)
+        record_elf_section(mut st, si, name, sh_type, sh_size)
+    }
+
+    require st.sections.has(".text") and st.sym_idx ≽ 0 and st.str_idx ≽ 0 throw "ELF missing .text, .symtab, or .strtab"
+    return ElfSections { sections ← st.sections, sym_idx ← st.sym_idx, str_idx ← st.str_idx, rela_text_idx ← st.rela_text_idx, rela_data_idx ← st.rela_data_idx, text_size ← st.text_size }
+}
+
+@ public
+fn parse_elf64_aarch64(list<b8> bytes) → ParsedObject ⇥ string {
+    verify_elf64_header(bytes)
+    let signed shoff ← le_u64(bytes, 40)
+    let signed shnum ← le_u16(bytes, 60)
+    let signed shstrndx ← le_u16(bytes, 62)
+    let signed shstr_hdr ← shoff + shstrndx * 64
+    let signed shstr_off ← le_u64(bytes, shstr_hdr + 24)
+    let signed shstr_size ← le_u64(bytes, shstr_hdr + 32)
+    require shstr_off + shstr_size ≼ bytes.length() throw "ELF .shstrtab out of bounds"
+    let _ info ← find_elf_section_indices(bytes, shoff, shnum, shstr_off, shstr_size)
+    let signed sym_hdr ← shoff + info.sym_idx * 64
+    let signed str_hdr ← shoff + info.str_idx * 64
+    let _ sym_tbl ← parse_elf_symtab(bytes, le_u64(bytes, sym_hdr + 24), le_u64(bytes, sym_hdr + 32), le_u64(bytes, str_hdr + 24), le_u64(bytes, str_hdr + 32))
+    mut list<RelocInfo> text_relocs ← empty
+    mut list<RelocInfo> data_relocs ← empty
+
+    if info.rela_text_idx ≽ 0 {
+        let signed rt_hdr ← shoff + info.rela_text_idx * 64
+        text_relocs ← parse_elf_rela(bytes, le_u64(bytes, rt_hdr + 24), le_u64(bytes, rt_hdr + 32), sym_tbl.names)
+    }
+
+    if info.rela_data_idx ≽ 0 {
+        let signed rd_hdr ← shoff + info.rela_data_idx * 64
+        data_relocs ← parse_elf_rela(bytes, le_u64(bytes, rd_hdr + 24), le_u64(bytes, rd_hdr + 32), sym_tbl.names)
+    }
+
+    return ParsedObject { sections ← info.sections, symbols ← sym_tbl.syms, text_relocs ← text_relocs, data_relocs ← data_relocs, text_size ← info.text_size }
+}
+
+fn verify_macho_ok(string scratch, list<b8> bytes, string label) → ParsedObject {
+    do {
+        return parse_macho_arm64(bytes)
+    }
+    catch err {
+        fail_with(scratch, "§ Mach-O check: §"(label, err))
+    }
+}
+
+fn verify_elf_ok(string scratch, list<b8> bytes, string label) → ParsedObject {
+    do {
+        return parse_elf64_aarch64(bytes)
+    }
+    catch err {
+        fail_with(scratch, "§ ELF64 check: §"(label, err))
+    }
+}
+
+fn has_reloc(list<RelocInfo> relocs, string sym, signed kind) → bool {
+    for from relocs let r {
+        if r.symbol ≡ sym and r.kind ≡ kind {
+            return true
+        }
+    }
+
+    return false
+}
+
+fn verify_cli_capabilities(string scratch, string emitter, mut Stats stats) → void {
+    let RunResult cap ← run_ok(scratch, [emitter, "capabilities"], "capabilities")
+
+    do {
+        let value root ↤ json.parse(cap.stdout)
+        require value.get(root, "protocol_version") ↦ signed ⊥ 0 ≡ 1 throw "protocol_version"
+        require value.get(root, "target") ↦ string ⊥ "" ≡ "aarch64" throw "target"
+        require value.get(root, "output_extension") ↦ string ⊥ "" ≡ "o" throw "output_extension"
+        require value.get(root, "supports_package") ↦ bool ⊥ false throw "supports_package"
+        require ¬ (value.get(root, "supports_run") ↦ bool ⊥ true) throw "supports_run"
+        let list<value> tiers ↤ (value.get(root, "input_tiers")) ⊥ empty
+        require tiers.length() ≡ 1 throw "input_tiers"
+        require value.get(tiers[0], "tier") ↦ string ⊥ "" ≡ "lir" throw "tier"
+        require value.get(tiers[0], "schema_version") ↦ signed ⊥ 0 ≡ 1 throw "schema_version"
+    }
+    catch err {
+        fail_with(scratch, "capabilities JSON invalid (§):\n§"(err, cap.stdout))
+    }
+
+    stats.cli_checks ↑
+}
+
+fn verify_cli_and_refusals(string scratch, string emitter, mut Stats stats) → void {
+    verify_cli_capabilities(scratch, emitter, mut stats)
+    run_fail(scratch, [emitter, "emit", "--bogus"], "unknown flag refusal", "target_refusal")
+    run_fail(scratch, [emitter, "emit", "--arch", "x86_64-unknown-linux-gnu", "fixtures/lir/add-checked.lir"], "x86_64 arch refusal", "target_refusal")
+    run_fail(scratch, [emitter, "emit", "--arch", "wasm32-unknown-unknown", "fixtures/lir/add-checked.lir"], "wasm32 arch refusal", "target_refusal")
+    run_fail(scratch, [emitter, "emit", "--opt", "O2", "fixtures/lir/add-checked.lir"], "invalid opt refusal", "target_refusal")
+
+    let list<string> bad_inputs ← ["not valid lir", «+++ toml↵locale = "en"↵», «+++ sexp lir↵(lir (schema 1) (name "a") (functions))↵+++ sexp lir↵(lir (schema 1) (name "b") (functions))↵», «(lir (format 1) (requires (bogus-feature-v1)) (name "bad") (functions (fn fn0 "f" (sig (cc fast) (params) (rets)) (block bb0 (ret)))))», «(lir (schema 2) (name "bad") (functions))», «(lir (format 2) (requires ()) (name "bad") (functions))», «(lir (schema 1) (name "badp") (entries (entry main "main" fn0)) (functions (fn fn0 "main" (sig (cc fast) (params i32) (rets i64)) (block bb0 (params (v0 i32)) (inst (res (v1 i64)) (const (i64 0))) (ret v1)))))», «(lir (schema 1) (name "badr") (entries (entry main "main" fn0)) (functions (fn fn0 "main" (sig (cc fast) (params) (rets i8)) (block bb0 (inst (res (v0 i8)) (const (i8 0))) (ret v0)))))»]
+
+    for from bad_inputs let payload {
+        run_fail_stdin(scratch, [emitter, "emit", "--arch", "aarch64-apple-darwin"], payload, "bad LIR refusal", "target_refusal")
+        stats.cli_checks ↑
+    }
+
+    stats.cli_checks ← stats.cli_checks + 4
+    say("ok cli capabilities + § fail-closed refusals"(stats.cli_checks))
+}
+
+fn canonicalize_lir(string src) → string {
+    return src.replace("(schema 1)", "(format 1) (requires (§))"(ALL_FEATURES))
+}
+
+fn darwin_asm_needles(string name) → list<string> {
+    switch name {
+        case "fma" then return ["_fma_f32:", "_fma_f64:", "fmadd"]
+        case "atomic" then return ["_at_add_i32_acqrel:", "_at_xchg_i64_seqcst:", "_at_cas_i64_acq:", "ldaddal", "swpal", "casal"]
+        case "v128" then return ["_v128_copy_unaligned:", "_v128_large_frame:"]
+        case "call-indirect-matrix" then return ["_call_ind_fast_pair:", "_call_ind_table_loop:", "blr "]
+        case "i128-ops" then return ["_i128_arith:", "___faber_isa_i128_sdiv_floor", "adds", "adc"]
+        case "i128-edge-cases" then return ["_i128_sdiv:", "_i128_swap_loop:", "___faber_isa_sitofp_i128_f64"]
+        case "scalar-int-ops" then return ["_sdiv_i64:", "_do_fences:", "___faber_rt_v1_trap_kind_site", "sdiv", "udiv", "dmb ish"]
+        case "add-checked" then return ["_add_checked:", "___faber_rt_v1_trap_kind_site"]
+        case "float-ops" then return ["_f32_arith:", "_f64_cmp_mask:", "fcmp"]
+        case "func-addr-globals" then return ["_run_func_addr_globals:", "@PAGE", "@PAGEOFF"]
+        default then return empty
+    }
+}
+
+fn linux_asm_needles(string name) → list<string> {
+    switch name {
+        case "fma" then return ["fma_f32:", "fma_f64:", "fmadd"]
+        case "atomic" then return ["at_add_i32_acqrel:", "at_xchg_i64_seqcst:", "at_cas_i64_acq:", "ldaddal", "swpal", "casal"]
+        case "v128" then return ["v128_copy_unaligned:", "v128_large_frame:"]
+        case "call-indirect-matrix" then return ["call_ind_fast_pair:", "call_ind_table_loop:", "blr "]
+        case "i128-ops" then return ["i128_arith:", "__faber_isa_i128_sdiv_floor", "adds", "adc"]
+        case "i128-edge-cases" then return ["i128_sdiv:", "i128_swap_loop:", "__faber_isa_sitofp_i128_f64"]
+        case "scalar-int-ops" then return ["sdiv_i64:", "do_fences:", "__faber_rt_v1_trap_kind_site", "sdiv", "udiv", "dmb ish"]
+        case "add-checked" then return ["add_checked:", "__faber_rt_v1_trap_kind_site"]
+        case "float-ops" then return ["f32_arith:", "f64_cmp_mask:", "fcmp"]
+        case "func-addr-globals" then return ["run_func_addr_globals:", ":lo12:"]
+        default then return empty
+    }
+}
+
+fn assert_asm_valid(string scratch, string emitter, string arch, string lir_path, string opt, list<string> needles, string label, mut Stats stats) → void {
+    let RunResult res ← run_ok(scratch, [emitter, "emit", "--arch", arch, "--opt", opt, "--asm", lir_path], "asm § § §"(label, arch, opt))
+    let bool is_darwin ← arch ≡ "aarch64-apple-darwin"
+    let string header_marker ← when is_darwin then ".globl _" else ".type "
+
+    if ¬ res.stdout.contains(".text\n") or ¬ res.stdout.contains(header_marker) {
+        fail_with(scratch, "§ (§ --opt §) --asm missing expected header/symbol directive"(label, arch, opt))
+    }
+
+    if res.stdout.contains("\n    .long ") {
+        fail_with(scratch, "§ (§ --opt §) --asm contains unencoded .long fallback"(label, arch, opt))
+    }
+
+    for from needles let needle {
+        if ¬ res.stdout.contains(needle) {
+            fail_with(scratch, "§ (§ --opt §) --asm missing `§`"(label, arch, opt, needle))
+        }
+    }
+
+    stats.asm_checks ↑
+}
+
+fn verify_external_elf_tools(string scratch, Tools tools, string obj_path, string label, mut Stats stats) → void {
+    if ¬ tools.readelf.is_empty() {
+        let RunResult re ← run_ok(scratch, [tools.readelf, "-h", "-S", "-r", "-s", obj_path], "readelf §"(label))
+
+        if ¬ re.stdout.contains("AArch64") or ¬ re.stdout.contains(".text") {
+            fail_with(scratch, "readelf § missing AArch64/.text:\n§"(label, re.stdout))
+        }
+
+        stats.disasm_checks ↑
+    }
+    else {
+        stats.disasm_skipped ↑
+    }
+
+    if ¬ tools.aarch64_objdump.is_empty() {
+        let RunResult dis ← run_ok(scratch, [tools.aarch64_objdump, "-dr", obj_path], "objdump §"(label))
+
+        if dis.stdout.contains("<unknown>") {
+            fail_with(scratch, "objdump § decoded <unknown> instruction"(label))
+        }
+
+        stats.disasm_checks ↑
+    }
+    else {
+        stats.disasm_skipped ↑
+    }
+}
+
+fn verify_external_macho_tools(string scratch, Tools tools, string obj_path, string label, mut Stats stats) → void {
+    if ¬ tools.objdump.is_empty() {
+        let RunResult dis ← run_ok(scratch, [tools.objdump, "-dr", obj_path], "llvm-objdump §"(label))
+
+        if dis.stdout.contains("<unknown>") {
+            fail_with(scratch, "llvm-objdump § decoded <unknown> instruction"(label))
+        }
+
+        stats.disasm_checks ↑
+    }
+    else {
+        stats.disasm_skipped ↑
+    }
+}
+
+fn sym_kind(map<string, string> syms, string name) → string {
+    return syms.get(name) ⁇ ""
+}
+
+fn assert_func_addr_globals(string scratch, ParsedObject d_obj, ParsedObject l_obj) → void {
+    let bool darwin_secs ← d_obj.sections.has("__TEXT,__const") and d_obj.sections.has("__DATA,__data") and d_obj.sections.has("__DATA,__bss")
+    let bool darwin_rels ← has_reloc(d_obj.text_relocs, "_add_bias", 3) and has_reloc(d_obj.text_relocs, "_ro_bias", 4)
+
+    if ¬ (darwin_secs and darwin_rels) {
+        fail_with(scratch, "func-addr-globals Mach-O missing sections/relocs")
+    }
+
+    let bool linux_secs ← l_obj.sections.has(".rodata") and l_obj.sections.has(".data") and l_obj.sections.has(".bss")
+    let bool linux_rels ← has_reloc(l_obj.text_relocs, "add_bias", 275) and has_reloc(l_obj.text_relocs, "ro_bias", 277)
+
+    if ¬ (linux_secs and linux_rels) {
+        fail_with(scratch, "func-addr-globals ELF64 missing sections/relocs")
+    }
+}
+
+fn verify_core_fixture_pair(string scratch, string emitter, Tools tools, string obj_dir, string name, string opt, mut Stats stats) → void {
+    let string lir_path ← "fixtures/lir/§.lir"(name)
+    let string darwin_o ← fs.join([obj_dir, "§-darwin-§.o"(name, opt)])
+    let string linux_o ← fs.join([obj_dir, "§-linux-§.o"(name, opt)])
+    run_ok(scratch, [emitter, "emit", "--arch", "aarch64-apple-darwin", "--opt", opt, "-o", darwin_o, lir_path], "emit darwin § --opt §"(name, opt))
+    run_ok(scratch, [emitter, "emit", "--arch", "aarch64-unknown-linux-gnu", "--opt", opt, "-o", linux_o, lir_path], "emit linux § --opt §"(name, opt))
+    let list<b8> d_bytes ← read_bytes_ok(scratch, darwin_o)
+    let list<b8> l_bytes ← read_bytes_ok(scratch, linux_o)
+    let ParsedObject d_obj ← verify_macho_ok(scratch, d_bytes, "§(darwin --opt §)"(name, opt))
+    let ParsedObject l_obj ← verify_elf_ok(scratch, l_bytes, "§(linux --opt §)"(name, opt))
+
+    if name ≡ "abi-large-frames" and (d_bytes.length() ≽ 8192 or l_bytes.length() ≽ 8192) {
+        fail_with(scratch, "abi-large-frames object too large (darwin=§ linux=§)"(d_bytes.length(), l_bytes.length()))
+    }
+
+    if name ≡ "func-addr-globals" {
+        assert_func_addr_globals(scratch, d_obj, l_obj)
+    }
+
+    stats.object_checks ← stats.object_checks + 2
+    assert_asm_valid(scratch, emitter, "aarch64-apple-darwin", lir_path, opt, darwin_asm_needles(name), name, mut stats)
+    assert_asm_valid(scratch, emitter, "aarch64-unknown-linux-gnu", lir_path, opt, linux_asm_needles(name), name, mut stats)
+    verify_external_macho_tools(scratch, tools, darwin_o, "§-§"(name, opt), mut stats)
+    verify_external_elf_tools(scratch, tools, linux_o, "§-§"(name, opt), mut stats)
+}
+
+fn verify_pthread_fixture_pair(string scratch, string emitter, Tools tools, string obj_dir, string name, string opt, mut Stats stats) → void {
+    let string lir_path ← "fixtures/lir/native/§.lir"(name)
+    let string darwin_o ← fs.join([obj_dir, "§-darwin-§.o"(name, opt)])
+    let string linux_o ← fs.join([obj_dir, "§-linux-§.o"(name, opt)])
+    run_ok(scratch, [emitter, "emit", "--arch", "aarch64-apple-darwin", "--opt", opt, "-o", darwin_o, lir_path], "emit darwin § --opt §"(name, opt))
+    run_ok(scratch, [emitter, "emit", "--arch", "aarch64-unknown-linux-gnu", "--opt", opt, "-o", linux_o, lir_path], "emit linux § --opt §"(name, opt))
+    let ParsedObject d_obj ← verify_macho_ok(scratch, read_bytes_ok(scratch, darwin_o), "§(darwin --opt §)"(name, opt))
+    let ParsedObject l_obj ← verify_elf_ok(scratch, read_bytes_ok(scratch, linux_o), "§(linux --opt §)"(name, opt))
+
+    if sym_kind(d_obj.symbols, "___faber_program_entry_v1") ≢ "T" or sym_kind(d_obj.symbols, "_pthread_create") ≢ "U" {
+        fail_with(scratch, "pthread § Mach-O missing entry or pthread_create symbol"(name))
+    }
+
+    if sym_kind(l_obj.symbols, "__faber_program_entry_v1") ≢ "T" or sym_kind(l_obj.symbols, "pthread_create") ≢ "U" {
+        fail_with(scratch, "pthread § ELF64 missing entry or pthread_create symbol"(name))
+    }
+
+    stats.object_checks ← stats.object_checks + 2
+    assert_asm_valid(scratch, emitter, "aarch64-apple-darwin", lir_path, opt, ["___faber_program_entry_v1:", "_pthread_create"], name, mut stats)
+    assert_asm_valid(scratch, emitter, "aarch64-unknown-linux-gnu", lir_path, opt, ["__faber_program_entry_v1:", "pthread_create"], name, mut stats)
+    verify_external_elf_tools(scratch, tools, linux_o, "§-§"(name, opt), mut stats)
+}
+
+fn check_canonical_arch(string scratch, string emitter, string obj_dir, string name, string canon_path, string opt, string arch, mut Stats stats) → void {
+    let string tag ← when arch ≡ "aarch64-apple-darwin" then "darwin" else "linux"
+    let string o_schema ← fs.join([obj_dir, "§-§-§.o"(name, tag, opt)])
+    let string o_canon ← fs.join([obj_dir, "§-§-canon-§.o"(name, tag, opt)])
+    run_ok(scratch, [emitter, "emit", "--arch", arch, "--opt", opt, "-o", o_canon, canon_path], "emit canonical § § §"(name, tag, opt))
+
+    if read_bytes_ok(scratch, o_schema) ≢ read_bytes_ok(scratch, o_canon) {
+        fail_with(scratch, "canonical vs schema-1 mismatch on § (§ --opt §)"(name, tag, opt))
+    }
+
+    stats.canonical_checks ↑
+}
+
+fn verify_canonical_parity(string scratch, string emitter, string obj_dir, mut Stats stats) → void {
+    for from CORE_FIXTURES let name {
+        let string src ← read_text(scratch, "fixtures/lir/§.lir"(name))
+        let string canon_path ← fs.join([scratch, "§.canon.lir"(name)])
+        write_text(scratch, canon_path, canonicalize_lir(src))
+
+        for from ["none", "basic"] let opt {
+            check_canonical_arch(scratch, emitter, obj_dir, name, canon_path, opt, "aarch64-apple-darwin", mut stats)
+            check_canonical_arch(scratch, emitter, obj_dir, name, canon_path, opt, "aarch64-unknown-linux-gnu", mut stats)
+        }
+    }
+}
+
+fn lir_main_doc(string name, string sig_p, string blk_p, string ret_s, string body, string extra_fn, string extra_ent) → string {
+    return "+++ sexp lir\n(lir (schema 1) (name \"§\")\n  (entries (entry main \"main\" fn0)§)\n  (functions\n    (fn fn0 \"main\" (sig (cc fast) (params§) (rets§))\n      (block bb0§\n§      ))\n§  ))\n"(name, extra_ent, sig_p, ret_s, blk_p, body, extra_fn)
+}
+
+fn build_entry_cases() → list<EntryCase> {
+    let string coll_fn ← «    (fn fn1 "main" (sig (cc fast) (params) (rets i64))↵      (block bb0 (inst (res (v0 i64)) (const (i64 +7))) (ret v0)))»
+    return [EntryCase { name ← "void_no_arena", lir ← lir_main_doc("void_no_arena", "", "", "", "        (ret)", "", ""), exit_code ← 0, stdout_sub ← "tokens=true|false|none|tuple", stderr_sub ← "", extra_flags ← empty, expect_trap_ref ← false, expect_user_main ← false }, EntryCase { name ← "void_arena", lir ← lir_main_doc("void_arena", " ptr", " (params (v0 ptr))", "", "        (ret)", "", ""), exit_code ← 0, stdout_sub ← "tokens=true|false|none|tuple", stderr_sub ← "", extra_flags ← empty, expect_trap_ref ← false, expect_user_main ← false }, EntryCase { name ← "exit_i64_42", lir ← lir_main_doc("exit_i64_42", " ptr", " (params (v0 ptr))", " i64", "        (inst (res (v1 i64)) (const (i64 +42)))\n        (ret v1)", "", ""), exit_code ← 42, stdout_sub ← "tokens=true|false|none|tuple", stderr_sub ← "", extra_flags ← empty, expect_trap_ref ← true, expect_user_main ← false }, EntryCase { name ← "exit_i64_neg1", lir ← lir_main_doc("exit_i64_neg1", " ptr", " (params (v0 ptr))", " i64", "        (inst (res (v1 i64)) (const (i64 -1)))\n        (ret v1)", "", ""), exit_code ← 70, stdout_sub ← "", stderr_sub ← "error: main exit code outside 0..255", extra_flags ← empty, expect_trap_ref ← true, expect_user_main ← false }, EntryCase { name ← "exit_i64_256", lir ← lir_main_doc("exit_i64_256", " ptr", " (params (v0 ptr))", " i64", "        (inst (res (v1 i64)) (const (i64 +256)))\n        (ret v1)", "", ""), exit_code ← 70, stdout_sub ← "", stderr_sub ← "error: main exit code outside 0..255", extra_flags ← empty, expect_trap_ref ← true, expect_user_main ← false }, EntryCase { name ← "custom_tokens", lir ← lir_main_doc("custom_tokens", " ptr", " (params (v0 ptr))", "", "        (ret)", "", ""), exit_code ← 0, stdout_sub ← "tokens=verum|falsum|nihil|iuncta", stderr_sub ← "", extra_flags ← ["--token-true", "verum", "--token-false", "falsum", "--token-none", "nihil", "--token-tuple", "iuncta"], expect_trap_ref ← false, expect_user_main ← false }, EntryCase { name ← "export_main_collision", lir ← lir_main_doc("export_main_collision", "", "", "", "        (ret)", coll_fn, « (entry export "main" fn1)»), exit_code ← 0, stdout_sub ← "tokens=true|false|none|tuple", stderr_sub ← "", extra_flags ← empty, expect_trap_ref ← false, expect_user_main ← true }]
+}
+
+fn verify_one_entry_object(string scratch, string emitter, string dir, string arch, EntryCase ec, mut Stats stats) → void {
+    let bool is_darwin ← arch ≡ "aarch64-apple-darwin"
+    let string pfx ← when is_darwin then "_" else ""
+    let string lp ← fs.join([dir, "§.lir"(ec.name)])
+    let string op ← fs.join([dir, "§-§.o"(ec.name, arch)])
+    write_text(scratch, lp, ec.lir)
+    mut list<string> cmd ← [emitter, "emit", "--arch", arch]
+    cmd.extend(ec.extra_flags)
+    cmd.extend(["-o", op, lp])
+    run_ok(scratch, cmd, "entry § §"(ec.name, arch))
+    let list<b8> bytes ← read_bytes_ok(scratch, op)
+    let ParsedObject obj ← when is_darwin then verify_macho_ok(scratch, bytes, ec.name) else verify_elf_ok(scratch, bytes, ec.name)
+
+    if pfx + "main" ∈ obj.symbols or "main" ∈ obj.symbols {
+        fail_with(scratch, "entry object § (§) must not define main"(ec.name, arch))
+    }
+
+    if sym_kind(obj.symbols, pfx + "__faber_program_entry_v1") ≢ "T" or sym_kind(obj.symbols, pfx + "__faber_clif_v1_set_display_tokens") ≢ "U" {
+        fail_with(scratch, "entry object § (§) missing entry adapter symbols"(ec.name, arch))
+    }
+
+    if ec.expect_trap_ref and sym_kind(obj.symbols, pfx + "__faber_clif_v1_trap") ≢ "U" {
+        fail_with(scratch, "entry object § (§) missing trap ref"(ec.name, arch))
+    }
+
+    if ec.expect_user_main and sym_kind(obj.symbols, pfx + "faber_user_main") ≢ "T" {
+        fail_with(scratch, "entry object § (§) missing faber_user_main collision rename"(ec.name, arch))
+    }
+
+    stats.object_checks ↑
+}
+
+fn verify_wide_fast_returns(string scratch, string emitter, string dir, mut Stats stats) → void {
+    let string wide_p ← fs.join([dir, "wide_fast_ret.lir"])
+    let string wide_doc ← «+++ sexp lir↵(lir (schema 1) (name "cc_fast_wide_return")↵  (entries↵    (entry export "wide_i128_pair" fn0)↵    (entry export "wide_i128_byte" fn1))↵  (functions↵    (fn fn0 "wide_i128_pair"↵      (sig (cc fast) (params) (rets i128 i128))↵      (block bb0↵        (inst (res (v0 i128)) (const (i128 +1)))↵        (inst (res (v1 i128)) (const (i128 +2)))↵        (ret v0 v1)))↵    (fn fn1 "wide_i128_byte"↵      (sig (cc fast) (params) (rets i128 i8))↵      (block bb0↵        (inst (res (v0 i128)) (const (i128 +3)))↵        (inst (res (v1 i8)) (const (i8 +7)))↵        (ret v0 v1)))))↵»
+    write_text(scratch, wide_p, wide_doc)
+
+    for from ["none", "basic"] let opt {
+        assert_asm_valid(scratch, emitter, "aarch64-apple-darwin", wide_p, opt, ["_wide_i128_pair:", "_wide_i128_byte:"], "cc_fast_wide_return", mut stats)
+        assert_asm_valid(scratch, emitter, "aarch64-unknown-linux-gnu", wide_p, opt, ["wide_i128_pair:", "wide_i128_byte:"], "cc_fast_wide_return", mut stats)
+        let string do_p ← fs.join([dir, "wide-darwin-§.o"(opt)])
+        let string lo_p ← fs.join([dir, "wide-linux-§.o"(opt)])
+        run_ok(scratch, [emitter, "emit", "--arch", "aarch64-apple-darwin", "--opt", opt, "-o", do_p, wide_p], "wide darwin §"(opt))
+        run_ok(scratch, [emitter, "emit", "--arch", "aarch64-unknown-linux-gnu", "--opt", opt, "-o", lo_p, wide_p], "wide linux §"(opt))
+        let ParsedObject dobj ← verify_macho_ok(scratch, read_bytes_ok(scratch, do_p), "wide darwin")
+        let ParsedObject lobj ← verify_elf_ok(scratch, read_bytes_ok(scratch, lo_p), "wide linux")
+
+        if sym_kind(dobj.symbols, "_wide_i128_pair") ≢ "T" or sym_kind(lobj.symbols, "wide_i128_pair") ≢ "T" {
+            fail_with(scratch, "wide_i128_pair missing export")
+        }
+
+        stats.object_checks ← stats.object_checks + 2
+    }
+}
+
+fn verify_entry_objects_and_wide_returns(string scratch, string emitter, mut Stats stats) → void {
+    let string dir ← fs.join([scratch, "entry_objs"])
+    ensure_dir(scratch, dir)
+    let list<EntryCase> cases ← build_entry_cases()
+
+    for from ["aarch64-apple-darwin", "aarch64-unknown-linux-gnu"] let arch {
+        for from cases let ec {
+            verify_one_entry_object(scratch, emitter, dir, arch, ec, mut stats)
+        }
+    }
+
+    verify_wide_fast_returns(scratch, emitter, dir, mut stats)
+}
+
+fn verify_fixture_matrix(string scratch, string emitter, Tools tools, mut Stats stats) → void {
+    let string obj_dir ← fs.join([scratch, "objs"])
+    ensure_dir(scratch, obj_dir)
+
+    for from ["none", "basic"] let opt {
+        for from CORE_FIXTURES let name {
+            verify_core_fixture_pair(scratch, emitter, tools, obj_dir, name, opt, mut stats)
+        }
+
+        for from PTHREAD_FIXTURES let name {
+            verify_pthread_fixture_pair(scratch, emitter, tools, obj_dir, name, opt, mut stats)
+        }
+    }
+
+    verify_canonical_parity(scratch, emitter, obj_dir, mut stats)
+    verify_entry_objects_and_wide_returns(scratch, emitter, mut stats)
+    say("ok 19/19 core+pthread Mach-O & ELF64 checks, canonical parity, entry contracts, and --asm checks (none + basic)")
+}
+
+fn global_symbols_of(ParsedObject obj) → set<string> {
+    mut set<string> out ← empty
+
+    for from obj.symbols.keys() let name {
+        if sym_kind(obj.symbols, name) ≡ "T" {
+            out.add(name)
+        }
+    }
+
+    return out
+}
+
+fn undef_symbols_of(ParsedObject obj) → set<string> {
+    mut set<string> out ← empty
+
+    for from obj.symbols.keys() let name {
+        if sym_kind(obj.symbols, name) ≡ "U" {
+            out.add(name)
+        }
+    }
+
+    return out
+}
+
+fn sets_equal(set<string> a, set<string> b) → bool {
+    if a.length() ≢ b.length() then return false
+
+    for from a let item {
+        if ¬ b.has(item) then return false
+    }
+
+    return true
+}
+
+fn diff_one_fixture_vs_isa(string scratch, string emitter, string isa_bin, string lir_path, string name, string opt, mut Stats stats) → void {
+    let string cand_o ← fs.join([scratch, "diff-cand-§-§.o"(name, opt)])
+    let string isa_o ← fs.join([scratch, "diff-isa-§-§.o"(name, opt)])
+    run_ok(scratch, [emitter, "emit", "--arch", "aarch64-apple-darwin", "--opt", opt, "-o", cand_o, lir_path], "diff cand § §"(name, opt))
+    run_ok(scratch, [isa_bin, "emit", "--arch", "aarch64-apple-darwin", "--opt", opt, "-o", isa_o, lir_path], "diff isa § §"(name, opt))
+    let ParsedObject cand ← verify_macho_ok(scratch, read_bytes_ok(scratch, cand_o), "diff cand §"(name))
+    let ParsedObject ref_obj ← verify_macho_ok(scratch, read_bytes_ok(scratch, isa_o), "diff isa §"(name))
+
+    if ¬ sets_equal(cand.sections, ref_obj.sections) {
+        fail_with(scratch, "differential Mach-O sections mismatch on § (--opt §)"(name, opt))
+    }
+
+    if ¬ sets_equal(global_symbols_of(cand), global_symbols_of(ref_obj)) {
+        fail_with(scratch, "differential Mach-O global symbols mismatch on § (--opt §)"(name, opt))
+    }
+
+    if ¬ sets_equal(undef_symbols_of(cand), undef_symbols_of(ref_obj)) {
+        fail_with(scratch, "differential Mach-O undef symbols mismatch on § (--opt §)"(name, opt))
+    }
+
+    stats.diff_isa_checks ↑
+}
+
+fn verify_isa_differential(string scratch, string emitter, string isa_bin, mut Stats stats) → void {
+    if isa_bin.is_empty() or ¬ fs.is_regular(isa_bin) {
+        stats.diff_isa_skipped ← (CORE_FIXTURES.length() + PTHREAD_FIXTURES.length()) * 2
+        say("[SKIP] differential parity vs frozen emitters/isa skipped (§ cases; pass --isa <path> to enable)"(stats.diff_isa_skipped))
+        return
+    }
+
+    let string diff_dir ← fs.join([scratch, "diff_isa"])
+    ensure_dir(scratch, diff_dir)
+
+    for from ["none", "basic"] let opt {
+        for from CORE_FIXTURES let name {
+            diff_one_fixture_vs_isa(diff_dir, emitter, isa_bin, "fixtures/lir/§.lir"(name), name, opt, mut stats)
+        }
+
+        for from PTHREAD_FIXTURES let name {
+            diff_one_fixture_vs_isa(diff_dir, emitter, isa_bin, "fixtures/lir/native/§.lir"(name), name, opt, mut stats)
+        }
+    }
+
+    say("ok differential Mach-O parity vs frozen emitters/isa (§/§ cases)"(stats.diff_isa_checks, stats.diff_isa_checks))
+}
+
+fn rt_i128_helpers_c() → string {
+    return «#include <fenv.h>↵#include <math.h>↵#include <stdint.h>↵#include <stddef.h>↵↵typedef __int128 i128;↵typedef unsigned __int128 u128;↵↵extern void __faber_rt_v1_trap_kind_site(void *arena, int64_t kind, int64_t site);↵↵static i128 min_i128(void) { return (i128)((u128)1 << 127); }↵↵i128 __faber_isa_i128_sdiv_floor(i128 a, i128 b) {↵    if (b == 0) __faber_rt_v1_trap_kind_site(NULL, 4, 0);↵    if (a == min_i128() && b == -1) __faber_rt_v1_trap_kind_site(NULL, 3, 0);↵    i128 q = a / b;↵    i128 r = a % b;↵    if (r != 0 && ((a < 0) != (b < 0))) q -= 1;↵    return q;↵}↵↵i128 __faber_isa_i128_srem_floor(i128 a, i128 b) {↵    if (b == 0) __faber_rt_v1_trap_kind_site(NULL, 4, 0);↵    if (a == min_i128() && b == -1) return 0;↵    i128 r = a % b;↵    if (r != 0 && ((a < 0) != (b < 0))) r += b;↵    return r;↵}↵↵u128 __faber_isa_i128_udiv(u128 a, u128 b) {↵    if (b == 0) __faber_rt_v1_trap_kind_site(NULL, 4, 0);↵    return a / b;↵}↵↵u128 __faber_isa_i128_urem(u128 a, u128 b) {↵    if (b == 0) __faber_rt_v1_trap_kind_site(NULL, 4, 0);↵    return a % b;↵}↵↵float __faber_isa_sitofp_i128_f32(i128 v) { return (float)v; }↵double __faber_isa_sitofp_i128_f64(i128 v) { return (double)v; }↵float __faber_isa_uitofp_i128_f32(u128 v) { return (float)v; }↵double __faber_isa_uitofp_i128_f64(u128 v) { return (double)v; }↵↵static double r_half_even_d(double x) { int m = fegetround(); fesetround(FE_TONEAREST); double y = rint(x); fesetround(m); return y; }↵static float r_half_even_f(float x) { int m = fegetround(); fesetround(FE_TONEAREST); float y = rintf(x); fesetround(m); return y; }↵↵static i128 f64_to_i128_rounded(double r) {↵    double lo = -ldexp(1.0, 127);↵    double hi = ldexp(1.0, 127);↵    if (!isfinite(r) || r < lo || r >= hi) __faber_rt_v1_trap_kind_site(NULL, 1, 0);↵    if (r == lo) return min_i128();↵    return (i128)r;↵}↵↵static u128 f64_to_u128_rounded(double r) {↵    double hi = ldexp(1.0, 128);↵    if (!isfinite(r) || r < 0.0 || r >= hi) __faber_rt_v1_trap_kind_site(NULL, 1, 0);↵    return (u128)r;↵}↵↵static i128 f32_to_i128_rounded(float r) {↵    float lo = -ldexpf(1.0f, 127);↵    float hi = ldexpf(1.0f, 127);↵    if (!isfinite(r) || r < lo || r >= hi) __faber_rt_v1_trap_kind_site(NULL, 1, 0);↵    if (r == lo) return min_i128();↵    return (i128)r;↵}↵↵static u128 f32_to_u128_rounded(float r) {↵    float hi = ldexpf(1.0f, 128);↵    if (!isfinite(r) || r < 0.0f || r >= hi) __faber_rt_v1_trap_kind_site(NULL, 1, 0);↵    return (u128)r;↵}↵↵i128 __faber_isa_fptosi_f64_i128_half_even(double x) { return f64_to_i128_rounded(r_half_even_d(x)); }↵i128 __faber_isa_fptosi_f64_i128_floor(double x) { return f64_to_i128_rounded(floor(x)); }↵i128 __faber_isa_fptosi_f64_i128_ceil(double x) { return f64_to_i128_rounded(ceil(x)); }↵i128 __faber_isa_fptosi_f64_i128_trunc(double x) { return f64_to_i128_rounded(trunc(x)); }↵↵u128 __faber_isa_fptoui_f64_i128_half_even(double x) { return f64_to_u128_rounded(r_half_even_d(x)); }↵u128 __faber_isa_fptoui_f64_i128_floor(double x) { return f64_to_u128_rounded(floor(x)); }↵u128 __faber_isa_fptoui_f64_i128_ceil(double x) { return f64_to_u128_rounded(ceil(x)); }↵u128 __faber_isa_fptoui_f64_i128_trunc(double x) { return f64_to_u128_rounded(trunc(x)); }↵↵i128 __faber_isa_fptosi_f32_i128_half_even(float x) { return f32_to_i128_rounded(r_half_even_f(x)); }↵i128 __faber_isa_fptosi_f32_i128_floor(float x) { return f32_to_i128_rounded(floorf(x)); }↵i128 __faber_isa_fptosi_f32_i128_ceil(float x) { return f32_to_i128_rounded(ceilf(x)); }↵i128 __faber_isa_fptosi_f32_i128_trunc(float x) { return f32_to_i128_rounded(truncf(x)); }↵↵u128 __faber_isa_fptoui_f32_i128_half_even(float x) { return f32_to_u128_rounded(r_half_even_f(x)); }↵u128 __faber_isa_fptoui_f32_i128_floor(float x) { return f32_to_u128_rounded(floorf(x)); }↵u128 __faber_isa_fptoui_f32_i128_ceil(float x) { return f32_to_u128_rounded(ceilf(x)); }↵u128 __faber_isa_fptoui_f32_i128_trunc(float x) { return f32_to_u128_rounded(truncf(x)); }↵»
+}
+
+fn entry_harness_c() → string {
+    return «#include <stdint.h>↵#include <stdio.h>↵#include <stdlib.h>↵#include <string.h>↵↵extern int32_t __faber_program_entry_v1(void *arena);↵↵static void *g_expected_arena = NULL;↵static char g_tok_true[256];↵static char g_tok_false[256];↵static char g_tok_none[256];↵static char g_tok_tuple[256];↵static int g_tokens_installed = 0;↵↵static void copy_tok(char *dst, size_t cap, const uint8_t *ptr, int64_t len) {↵    if (len == 0) {↵        if (ptr != NULL) { fprintf(stderr, "harness: expected null pointer\n"); exit(91); }↵        dst[0] = '\0';↵        return;↵    }↵    if (len < 0 || (size_t)len >= cap || ptr == NULL) {↵        fprintf(stderr, "harness: invalid token slice len=%lld\n", (long long)len);↵        exit(92);↵    }↵    memcpy(dst, ptr, (size_t)len);↵    dst[len] = '\0';↵}↵↵void __faber_clif_v1_set_display_tokens(↵    void *arena,↵    const uint8_t *t_ptr, int64_t t_len,↵    const uint8_t *f_ptr, int64_t f_len,↵    const uint8_t *n_ptr, int64_t n_len,↵    const uint8_t *u_ptr, int64_t u_len↵) {↵    if (arena != g_expected_arena) { fprintf(stderr, "arena mismatch\n"); exit(90); }↵    copy_tok(g_tok_true, sizeof(g_tok_true), t_ptr, t_len);↵    copy_tok(g_tok_false, sizeof(g_tok_false), f_ptr, f_len);↵    copy_tok(g_tok_none, sizeof(g_tok_none), n_ptr, n_len);↵    copy_tok(g_tok_tuple, sizeof(g_tok_tuple), u_ptr, u_len);↵    g_tokens_installed = 1;↵}↵↵void __faber_clif_v1_trap(void *arena, const uint8_t *msg, int64_t len) {↵    if (arena != g_expected_arena) { fprintf(stderr, "trap arena mismatch\n"); exit(93); }↵    if (g_tokens_installed) {↵        printf("tokens=%s|%s|%s|%s\n", g_tok_true, g_tok_false, g_tok_none, g_tok_tuple);↵        fflush(stdout);↵    }↵    if (msg != NULL && len > 0) {↵        fprintf(stderr, "error: ");↵        fwrite(msg, 1, (size_t)len, stderr);↵        fprintf(stderr, "\n");↵    }↵    fflush(stderr);↵    exit(70);↵}↵↵void __faber_rt_v1_trap_kind_site(void *arena, int64_t kind, int64_t site) {↵    (void)arena;↵    fprintf(stderr, "trap kind=%lld site=%lld\n", (long long)kind, (long long)site);↵    exit(71);↵}↵↵int main(int argc, char **argv) {↵    uintptr_t arena_val = 42;↵    if (argc > 1) arena_val = (uintptr_t)strtoull(argv[1], NULL, 10);↵    g_expected_arena = (void *)arena_val;↵    int32_t status = __faber_program_entry_v1(g_expected_arena);↵    if (!g_tokens_installed) { fprintf(stderr, "tokens not installed\n"); return 94; }↵    printf("tokens=%s|%s|%s|%s\n", g_tok_true, g_tok_false, g_tok_none, g_tok_tuple);↵    fflush(stdout);↵    return status;↵}↵»
+}
+
+fn pthread_entry_main_c() → string {
+    return «#include <stdint.h>↵#include <stdio.h>↵#include <stdlib.h>↵↵extern int32_t __faber_program_entry_v1(void *arena);↵↵void __faber_clif_v1_set_display_tokens(↵    void *a, const uint8_t *t, int64_t tl, const uint8_t *f, int64_t fl,↵    const uint8_t *n, int64_t nl, const uint8_t *u, int64_t ul↵) { (void)a; (void)t; (void)tl; (void)f; (void)fl; (void)n; (void)nl; (void)u; (void)ul; }↵↵void __faber_clif_v1_trap(void *arena, const uint8_t *msg, int64_t len) {↵    (void)arena;↵    if (msg != NULL && len > 0) fwrite(msg, 1, (size_t)len, stderr);↵    fprintf(stderr, "\n");↵    exit(70);↵}↵↵void __faber_rt_v1_trap_kind_site(void *arena, int64_t kind, int64_t site) {↵    (void)arena;↵    fprintf(stderr, "trap kind=%lld site=%lld\n", (long long)kind, (long long)site);↵    exit(71);↵}↵↵int main(void) {↵    return __faber_program_entry_v1(NULL);↵}↵»
+}
+
+fn rt_trampoline_c() → string {
+    return «#include <stdint.h>↵extern int32_t __faber_program_entry_v1(void *arena);↵extern int32_t __faber_rt_v1_main(int32_t argc, char **argv, int32_t (*incipit)(void *arena));↵int main(int argc, char **argv) { return __faber_rt_v1_main((int32_t)argc, argv, __faber_program_entry_v1); }↵»
+}
+
+fn add_checked_harness_c() → string {
+    return «#include <limits.h>↵#include <setjmp.h>↵#include <stdint.h>↵#include <stdio.h>↵#include <stdlib.h>↵↵typedef struct { int64_t sum; int32_t tag; } AddRes;↵extern AddRes add_checked(void *arena, int64_t a, int64_t b);↵↵static sigjmp_buf g_jmp;↵static volatile int g_armed = 0;↵static volatile int64_t g_kind = -1;↵static volatile int64_t g_site = -1;↵↵void __faber_rt_v1_trap_kind_site(void *arena, int64_t kind, int64_t site) {↵    (void)arena;↵    g_kind = kind;↵    g_site = site;↵    if (g_armed) {↵        g_armed = 0;↵        siglongjmp(g_jmp, 1);↵    }↵    fprintf(stderr, "unexpected trap\n");↵    _Exit(99);↵}↵↵int main(void) {↵    AddRes r = add_checked(NULL, 10, 32);↵    if (r.sum != 42 || r.tag != 0) return 1;↵    g_armed = 1;↵    if (sigsetjmp(g_jmp, 0) == 0) {↵        (void)add_checked(NULL, INT64_MAX, 1);↵        return 2;↵    }↵    if (g_kind != 3 || g_site != 1) return 3;↵    return 0;↵}↵»
+}
+
+fn abi_spilled_int_harness_c() → string {
+    return «#include <stdint.h>↵#include <stdio.h>↵↵typedef struct { int64_t sum; int32_t tag; } Pair;↵extern Pair spilled_int_callee(↵    int64_t, int32_t, uint16_t, uint8_t, void *, int64_t, int32_t, uint16_t,↵    uint8_t, uint16_t, int32_t, int64_t↵);↵extern Pair spilled_int_caller(void);↵extern void legacy_int_caller(Pair *out);↵extern void legacy_int_callee(Pair *out);↵↵int main(void) {↵    int64_t exp =↵        101LL * 1 + 202LL * 2 + 4660LL * 3 + 90LL * 4 + 268443648LL * 5 +↵        606LL * 6 + 707LL * 7 + 13398LL * 8 + 126LL * 9 + 11085LL * 10 +↵        324478056LL * 11 + 72623859790382856LL * 12;↵    Pair p_call = spilled_int_caller();↵    Pair p_c = spilled_int_callee(↵        101, 202, 4660, 90, (void *)268443648ULL, 606, 707, 13398,↵        126, 11085, 324478056, 72623859790382856LL↵    );↵    if (p_call.sum != exp || p_call.tag != 23130) return 1;↵    if (p_c.sum != exp || p_c.tag != 23130) return 2;↵    Pair l1 = {0, 0}, l2 = {0, 0};↵    legacy_int_caller(&l1);↵    legacy_int_callee(&l2);↵    if (l1.sum != exp || l1.tag != 23130 || l2.sum != exp || l2.tag != 23130) return 3;↵    return 0;↵}↵»
+}
+
+fn abi_spilled_mixed_harness_c() → string {
+    return «#include <stdint.h>↵#include <stdio.h>↵#include <string.h>↵↵typedef struct { int64_t sum; int32_t tag; } Pair;↵extern Pair call_with_out_param(void *arena);↵extern Pair fill_out_param(↵    void *arena, void *out_buf, void *err_out,↵    int64_t, int32_t, uint16_t, uint8_t,↵    double, float, double, float, double, float, double, float,↵    float, uint16_t, double, uint8_t, int32_t, void *, int64_t↵);↵extern void legacy_mixed_caller(Pair *out);↵extern void legacy_mixed_callee(Pair *out, uint64_t *out_buf, int32_t *err_out);↵↵static uint64_t f32_bits(float v) { uint32_t b; memcpy(&b, &v, 4); return (uint64_t)b; }↵static uint64_t f64_bits(double v) { uint64_t b; memcpy(&b, &v, 8); return b; }↵↵int main(void) {↵    uint64_t expected_sum =↵        101ULL + 202ULL + 4660ULL + 90ULL +↵        f64_bits(1.25) + f32_bits(2.5f) +↵        f32_bits(9.75f) + 11085ULL + f64_bits(10.625) +↵        60ULL + 324478056ULL + 244837814042640ULL + 72623859790382856ULL;↵    Pair p = call_with_out_param(NULL);↵    if ((uint64_t)p.sum != expected_sum * 2ULL || p.tag != 7) return 1;↵    uint64_t out_buf[2] = { 0xdeadbeefULL, 0xdeadbeefULL };↵    int32_t err_out = 99;↵    Pair pc = fill_out_param(↵        NULL, out_buf, &err_out,↵        101, 202, 4660, 90,↵        1.25, 2.5f, 3.75, 4.125f, 5.5, 6.25f, 7.875, 8.5f,↵        9.75f, 11085, 10.625, 60, 324478056, (void *)244837814042640ULL, 72623859790382856LL↵    );↵    if ((uint64_t)pc.sum != expected_sum || pc.tag != 7 ||↵        out_buf[0] != expected_sum || out_buf[1] != f64_bits(10.625) || err_out != 0) return 2;↵    Pair lp = {0, 0};↵    legacy_mixed_caller(&lp);↵    if ((uint64_t)lp.sum != expected_sum * 2ULL || lp.tag != 7) return 3;↵    out_buf[0] = 0; out_buf[1] = 0; err_out = 99;↵    legacy_mixed_callee(&lp, out_buf, &err_out);↵    if ((uint64_t)lp.sum != expected_sum || lp.tag != 7 ||↵        out_buf[0] != expected_sum || out_buf[1] != f64_bits(10.625) || err_out != 0) return 4;↵    return 0;↵}↵»
+}
+
+fn abi_large_frames_harness_c() → string {
+    return «#include <stdint.h>↵extern int64_t frame_8k(int64_t x);↵extern int64_t frame_128k(int64_t x);↵extern int64_t frame_1m(int64_t x);↵↵int main(void) {↵    int64_t exp = 42LL + 1234605616436508552LL + 72623859790382856LL;↵    if (frame_8k(42) != exp) return 1;↵    if (frame_128k(42) != exp) return 2;↵    if (frame_1m(42) != exp) return 3;↵    return 0;↵}↵»
+}
+
+fn abi_c_interop_harness_c() → string {
+    return «#include <stdint.h>↵#include <string.h>↵↵typedef int64_t (*MixedFn)(↵    int64_t, int32_t, uint16_t, uint8_t, void *, int64_t, int32_t, uint16_t,↵    uint8_t, double, float, double, float, double, float, double, float,↵    float, uint16_t, double, uint8_t, int32_t, void *, int64_t↵);↵extern int64_t call_c_import(void);↵extern int64_t call_c_indirect(MixedFn fn);↵extern int64_t c_mixed_sum(↵    int64_t, int32_t, uint16_t, uint8_t, void *, int64_t, int32_t, uint16_t,↵    uint8_t, double, float, double, float, double, float, double, float,↵    float, uint16_t, double, uint8_t, int32_t, void *, int64_t↵);↵↵int main(void) {↵    int64_t exp = c_mixed_sum(↵        101, 202, 4660, 90, (void *)268443648ULL, 606, 707, 13398, 126,↵        1.25, 2.5f, 3.75, 4.125f, 5.5, 6.25f, 7.875, 8.5f,↵        9.75f, 11085, 10.625, 60, 324478056, (void *)244837814042640ULL, 72623859790382856LL↵    );↵    if (call_c_import() != exp) return 1;↵    if (call_c_indirect(c_mixed_sum) != exp) return 2;↵    return 0;↵}↵»
+}
+
+fn fma_harness_c() → string {
+    return «#include <stdint.h>↵#include <string.h>↵↵extern float fma_f32(float a, float b, float c);↵extern double fma_f64(double a, double b, double c);↵↵static float f32_from_bits(uint32_t b) { float v; memcpy(&v, &b, 4); return v; }↵static uint32_t f32_to_bits(float v) { uint32_t b; memcpy(&b, &v, 4); return b; }↵static double f64_from_bits(uint64_t b) { double v; memcpy(&v, &b, 8); return v; }↵static uint64_t f64_to_bits(double v) { uint64_t b; memcpy(&b, &v, 8); return b; }↵↵int main(void) {↵    float a32 = f32_from_bits(0x3f800800u);↵    uint32_t got32 = f32_to_bits(fma_f32(a32, a32, -1.0f));↵    uint32_t unfused32 = f32_to_bits(a32 * a32 + (-1.0f));↵    if (got32 == unfused32 || got32 != 0x3a000400u) return 1;↵    float m32 = f32_from_bits(0x7f7fffffu);↵    if (f32_to_bits(fma_f32(m32, 2.0f, -m32)) != 0x7f7fffffu) return 2;↵↵    double a64 = f64_from_bits(0x3ff0000002000000ull);↵    uint64_t got64 = f64_to_bits(fma_f64(a64, a64, -1.0));↵    uint64_t unfused64 = f64_to_bits(a64 * a64 + (-1.0));↵    if (got64 == unfused64 || got64 != 0x3e50000001000000ull) return 3;↵    double m64 = f64_from_bits(0x7fefffffffffffffull);↵    if (f64_to_bits(fma_f64(m64, 2.0, -m64)) != 0x7fefffffffffffffull) return 4;↵    return 0;↵}↵»
+}
+
+fn atomic_harness_c() → string {
+    return «#include <pthread.h>↵#include <stdint.h>↵#include <stdlib.h>↵↵extern uint8_t at_load_i8_rlx(uint8_t *p);↵extern void at_store_i16_rel(uint16_t *p, uint16_t v);↵extern uint32_t at_add_i32_acqrel(uint32_t *p, uint32_t v);↵extern uint64_t at_xchg_i64_seqcst(uint64_t *p, uint64_t v);↵extern uint64_t at_cas_i64_acq(uint64_t *p, uint64_t v, uint64_t exp);↵extern void at_cas_loop_i64(int64_t *counter, int64_t iters);↵↵#define NTHREADS 4↵#define ADD_ITERS 50000↵#define CAS_ITERS 20000↵#define XCHG_ITERS 20000↵↵static uint32_t g_add_i32 = 0;↵static int64_t g_cas_i64 = 0;↵static uint64_t g_lock = 0;↵static int64_t g_protected = 0;↵↵static void *worker_add(void *arg) { (void)arg; for (int i = 0; i < ADD_ITERS; i++) at_add_i32_acqrel(&g_add_i32, 1U); return NULL; }↵static void *worker_cas(void *arg) { (void)arg; at_cas_loop_i64(&g_cas_i64, CAS_ITERS); return NULL; }↵static void *worker_xchg(void *arg) {↵    (void)arg;↵    for (int i = 0; i < XCHG_ITERS; i++) {↵        while (at_xchg_i64_seqcst(&g_lock, 1ULL) != 0ULL) {}↵        g_protected += 1;↵        at_xchg_i64_seqcst(&g_lock, 0ULL);↵    }↵    return NULL;↵}↵↵int main(void) {↵    uint8_t b = 0x5A;↵    if (at_load_i8_rlx(&b) != 0x5A) return 1;↵    uint16_t h = 0;↵    at_store_i16_rel(&h, 0xBEEF);↵    if (h != 0xBEEF) return 2;↵    uint64_t cell = 10;↵    if (at_xchg_i64_seqcst(&cell, 42) != 10 || cell != 42) return 3;↵    if (at_cas_i64_acq(&cell, 99, 11) != 42 || cell != 42) return 4;↵    if (at_cas_i64_acq(&cell, 99, 42) != 42 || cell != 99) return 5;↵↵    pthread_t ts[NTHREADS];↵    for (int i = 0; i < NTHREADS; i++) pthread_create(&ts[i], NULL, worker_add, NULL);↵    for (int i = 0; i < NTHREADS; i++) pthread_join(ts[i], NULL);↵    if (g_add_i32 != (uint32_t)(NTHREADS * ADD_ITERS)) return 6;↵↵    for (int i = 0; i < NTHREADS; i++) pthread_create(&ts[i], NULL, worker_cas, NULL);↵    for (int i = 0; i < NTHREADS; i++) pthread_join(ts[i], NULL);↵    if (g_cas_i64 != (int64_t)(NTHREADS * CAS_ITERS)) return 7;↵↵    for (int i = 0; i < NTHREADS; i++) pthread_create(&ts[i], NULL, worker_xchg, NULL);↵    for (int i = 0; i < NTHREADS; i++) pthread_join(ts[i], NULL);↵    if (g_protected != (int64_t)(NTHREADS * XCHG_ITERS)) return 8;↵    return 0;↵}↵»
+}
+
+fn v128_harness_c() → string {
+    return «#include <stdint.h>↵#include <string.h>↵↵typedef int32_t v4i32 __attribute__((vector_size(16)));↵typedef int64_t v2i64 __attribute__((vector_size(16)));↵typedef float v4f32 __attribute__((vector_size(16)));↵typedef double v2f64 __attribute__((vector_size(16)));↵↵extern void v128_copy_unaligned(const uint8_t *src, uint8_t *dst);↵extern void v128_select_and_swap_c(v4i32 a, v4i32 b, uint8_t cond, int64_t swaps, v4i32 *out0, v4i32 *out1);↵extern v2f64 v128_spilled_caller(↵    v2f64 a0, v2f64 a1, v4f32 a2, v2i64 a3, int32_t sel,↵    v2f64 a4, v2f64 a5, v2f64 a6, v2f64 a7, v2f64 sp0, v2f64 sp1↵);↵extern v2i64 v128_large_frame(v2i64 x);↵↵static int eq16(const void *a, const void *b) { return memcmp(a, b, 16) == 0; }↵↵int main(void) {↵    uint8_t src[32], dst[32];↵    for (int i = 0; i < 32; i++) { src[i] = (uint8_t)(i * 7 + 13); dst[i] = 0xAA; }↵    v128_copy_unaligned(src, dst);↵    if (memcmp(src + 3, dst + 5, 16) != 0 || dst[4] != 0xAA || dst[21] != 0xAA) return 1;↵↵    v4i32 a = { 10, -20, 30, -40 };↵    v4i32 b = { 100, 200, 300, 400 };↵    v4i32 o0 = {0}, o1 = {0};↵    v128_select_and_swap_c(a, b, 1, 3, &o0, &o1);↵    if (!eq16(&o0, &b) || !eq16(&o1, &a)) return 2;↵    v128_select_and_swap_c(a, b, 0, 4, &o0, &o1);↵    if (!eq16(&o0, &b) || !eq16(&o1, &b)) return 3;↵↵    v2f64 z = { 0.0, 0.0 };↵    v4f32 zf = { 0.0f, 0.0f, 0.0f, 0.0f };↵    v2i64 zi = { 0, 0 };↵    v2f64 sp0 = { 123.5, -456.25 };↵    v2f64 sp1 = { 789.125, -0.0625 };↵    v2f64 r0 = v128_spilled_caller(z, z, zf, zi, 0, z, z, z, z, sp0, sp1);↵    v2f64 r1 = v128_spilled_caller(z, z, zf, zi, 1, z, z, z, z, sp0, sp1);↵    if (!eq16(&r0, &sp0) || !eq16(&r1, &sp1)) return 4;↵↵    v2i64 big = { 0x0123456789ABCDEFLL, -0x0FEDCBA987654321LL };↵    v2i64 got_big = v128_large_frame(big);↵    if (!eq16(&got_big, &big)) return 5;↵    return 0;↵}↵»
+}
+
+fn call_indirect_harness_c() → string {
+    return «#include <stdint.h>↵#include <string.h>↵↵typedef float v4f32 __attribute__((vector_size(16)));↵typedef struct { int64_t a; int32_t b; } Pair;↵typedef int64_t (*UnaryFn)(int64_t);↵↵extern Pair fast_pair_target(int64_t a, int32_t b);↵extern Pair call_ind_fast_pair(void *fp, int64_t a, int32_t b);↵extern void call_ind_fast_v128_ret_c(void *fp, v4f32 v, int32_t tag, v4f32 *out_v, int32_t *out_tag);↵extern void vec_pair_target_fast(void);↵extern int64_t call_ind_table_loop(UnaryFn *table, int64_t count, int64_t x);↵↵static int64_t op_add3(int64_t x) { return x + 3; }↵static int64_t op_mul5(int64_t x) { return x * 5; }↵static int64_t op_sub1(int64_t x) { return x - 1; }↵↵int main(void) {↵    Pair p = call_ind_fast_pair((void *)fast_pair_target, 1000, -42);↵    if (p.a != 958 || p.b != -49) return 1;↵↵    v4f32 in = { 1.0f, 2.0f, 3.0f, 4.0f };↵    v4f32 exp_v = { 1.0f, 2.0f, 3.0f, 4.0f };↵    v4f32 got_v = { 0.0f, 0.0f, 0.0f, 0.0f };↵    int32_t got_tag = 0;↵    call_ind_fast_v128_ret_c((void *)vec_pair_target_fast, in, 7, &got_v, &got_tag);↵    if (memcmp(&got_v, &exp_v, 16) != 0 || got_tag != 107) return 2;↵↵    UnaryFn tbl[3] = { op_add3, op_mul5, op_sub1 };↵    if (call_ind_table_loop(tbl, 3, 10) != 64) return 3;↵    return 0;↵}↵»
+}
+
+fn func_addr_globals_harness_c() → string {
+    return «#include <stdint.h>↵↵extern int64_t run_func_addr_globals(int64_t x);↵↵int main(void) {↵    if (run_func_addr_globals(5) != 45) return 1;↵    if (run_func_addr_globals(3) != 95) return 2;↵    return 0;↵}↵»
+}
+
+fn float_ops_harness_c() → string {
+    return «#include <math.h>↵#include <setjmp.h>↵#include <stdint.h>↵#include <stdio.h>↵#include <stdlib.h>↵#include <string.h>↵↵extern float f32_arith(float a, float b);↵extern double f64_arith(double a, double b);↵extern int32_t f32_cmp_mask(float a, float b);↵extern int32_t f64_cmp_mask(double a, double b);↵extern double f64_cmp_br_select(double a, double b);↵extern double sitofp_sum_f64(int8_t a, int16_t b, int32_t c, int64_t d);↵extern double uitofp_sum_f64(uint8_t a, uint16_t b, uint32_t c, uint64_t d);↵extern double u64_to_f64(uint64_t d);↵extern float u64_to_f32(uint64_t d);↵extern float s64_to_f32(int64_t d);↵extern double f32_promote(float x);↵extern float f64_demote(double x);↵extern uint32_t f32_bitcast_rt(float x);↵extern uint64_t f64_bitcast_rt(double x);↵extern uint8_t f64_to_i8_he(double x);↵extern uint16_t f64_to_i16_fl(double x);↵extern int32_t f64_to_i32_ce(double x);↵extern int64_t f64_to_i64_tr(double x);↵extern int64_t f64_to_i64_he(double x);↵extern int64_t f64_to_i64_fl(double x);↵extern int64_t f64_to_i64_ce(double x);↵extern uint8_t f64_to_u8_he(double x);↵extern uint8_t f64_to_u8_fl(double x);↵extern uint16_t f64_to_u16_ce(double x);↵extern uint32_t f64_to_u32_tr(double x);↵extern uint64_t f64_to_u64_tr(double x);↵extern int32_t f32_to_i32_he(float x);↵extern uint64_t f32_to_u64_he(float x);↵↵static sigjmp_buf g_trap_jmp;↵static volatile int g_trap_armed = 0;↵static volatile int64_t g_last_trap_kind = -1;↵↵void __faber_rt_v1_trap_kind_site(void *arena, int64_t kind, int64_t site) {↵    (void)arena; (void)site;↵    g_last_trap_kind = kind;↵    if (g_trap_armed) {↵        g_trap_armed = 0;↵        siglongjmp(g_trap_jmp, 1);↵    }↵    fprintf(stderr, "unexpected trap kind=%lld\n", (long long)kind);↵    _Exit(99);↵}↵↵static uint32_t f32_bits(float v) { uint32_t b; memcpy(&b, &v, 4); return b; }↵static uint64_t f64_bits(double v) { uint64_t b; memcpy(&b, &v, 8); return b; }↵↵#define EXPECT_CONV_TRAP(expr, code) do { \↵    g_last_trap_kind = -1; g_trap_armed = 1; \↵    if (sigsetjmp(g_trap_jmp, 0) == 0) { (void)(expr); g_trap_armed = 0; return (code); } \↵    if (g_last_trap_kind != 1) return (code); \↵} while (0)↵↵int main(void) {↵    float e32 = ((6.5f + 2.0f) - (6.5f * 2.0f)) / 2.0f;↵    if (f32_bits(f32_arith(6.5f, 2.0f)) != f32_bits(e32)) return 1;↵    double e64 = ((-3.75 + 1.5) - (-3.75 * 1.5)) / 1.5;↵    if (f64_bits(f64_arith(-3.75, 1.5)) != f64_bits(e64)) return 2;↵↵    float nan32 = NAN; double nan64 = NAN;↵    if (f32_cmp_mask(1.5f, 2.5f) != (2 | 4 | 8)) return 3;↵    if (f32_cmp_mask(2.5f, 2.5f) != (1 | 8 | 32)) return 4;↵    if (f32_cmp_mask(3.5f, 2.5f) != (2 | 16 | 32)) return 5;↵    if (f32_cmp_mask(-0.0f, 0.0f) != (1 | 8 | 32)) return 6;↵    if (f32_cmp_mask(nan32, 1.0f) != 2 || f32_cmp_mask(1.0f, nan32) != 2 || f32_cmp_mask(nan32, nan32) != 2) return 7;↵    if (f64_cmp_mask(-5.0, 2.0) != (2 | 4 | 8)) return 8;↵    if (f64_cmp_mask(0.0, -0.0) != (1 | 8 | 32)) return 9;↵    if (f64_cmp_mask(7.25, 2.0) != (2 | 16 | 32)) return 10;↵    if (f64_cmp_mask(nan64, 0.0) != 2 || f64_cmp_mask(0.0, nan64) != 2 || f64_cmp_mask(nan64, nan64) != 2) return 11;↵↵    if (f64_bits(f64_cmp_br_select(2.0, 5.5)) != f64_bits(3.5)) return 12;↵    if (f64_bits(f64_cmp_br_select(4.0, 4.0)) != f64_bits(4.0)) return 13;↵    if (f64_bits(f64_cmp_br_select(9.0, 4.0)) != f64_bits(4.0)) return 14;↵    if (f64_bits(f64_cmp_br_select(nan64, 4.0)) != f64_bits(4.0)) return 15;↵↵    double s_exp = (double)(-128) + (double)(-32768) + (double)(-100000) + (double)(-1000000000LL);↵    if (f64_bits(sitofp_sum_f64(-128, -32768, -100000, -1000000000LL)) != f64_bits(s_exp)) return 16;↵    double u_exp = (double)255u + (double)65535u + (double)3000000000u + (double)1000000000000ULL;↵    if (f64_bits(uitofp_sum_f64(255u, 65535u, 3000000000u, 1000000000000ULL)) != f64_bits(u_exp)) return 17;↵↵    uint64_t big_u = (1ULL << 63) + 12345ULL;↵    if (f64_bits(u64_to_f64(big_u)) != f64_bits((double)big_u)) return 18;↵    if (f32_bits(u64_to_f32(big_u)) != f32_bits((float)big_u)) return 19;↵    if (f32_bits(s64_to_f32(-9223372036854775807LL - 1)) != f32_bits((float)(-9223372036854775807LL - 1))) return 20;↵↵    if (f64_bits(f32_promote(1.5f)) != f64_bits((double)1.5f)) return 21;↵    if (f32_bits(f64_demote(1.5)) != f32_bits((float)1.5)) return 22;↵    if (f32_bitcast_rt(-2.5f) != 0xC0200000u) return 23;↵    if (f64_bitcast_rt(-3.75) != 0xC00E000000000000ULL) return 24;↵↵    if ((int8_t)f64_to_i8_he(2.5) != 2 || (int8_t)f64_to_i8_he(3.5) != 4 || (int8_t)f64_to_i8_he(-128.0) != -128) return 25;↵    if ((int16_t)f64_to_i16_fl(-2.1) != -3 || f64_to_i32_ce(2.1) != 3) return 26;↵    if (f64_to_i64_tr(-2.9) != -2 || f64_to_i64_he(2.5) != 2 || f64_to_i64_he(3.5) != 4) return 27;↵    if (f64_to_i64_fl(-2.3) != -3 || f64_to_i64_ce(-2.3) != -2 || f64_to_i64_ce(2.3) != 3) return 28;↵    if (f64_to_u8_he(-0.0) != 0 || f64_to_u8_he(-0.4) != 0 || f64_to_u8_fl(255.9) != 255) return 29;↵    if (f64_to_u16_ce(65534.1) != 65535 || f64_to_u32_tr(4294967295.9) != 4294967295u) return 30;↵    if (f64_to_u64_tr(-0.9) != 0ULL || f32_to_i32_he(-3.5f) != -4 || f32_to_u64_he(16777216.0f) != 16777216ULL) return 31;↵↵    EXPECT_CONV_TRAP(f64_to_i64_he(NAN), 32);↵    EXPECT_CONV_TRAP(f64_to_i64_he(INFINITY), 33);↵    EXPECT_CONV_TRAP(f64_to_i64_tr(9223372036854775808.0), 34);↵    EXPECT_CONV_TRAP(f64_to_u64_tr(-1.0), 35);↵    EXPECT_CONV_TRAP(f64_to_u8_he(-0.6), 36);↵    EXPECT_CONV_TRAP(f64_to_u8_fl(-0.1), 37);↵    EXPECT_CONV_TRAP(f64_to_i8_he(128.0), 38);↵    EXPECT_CONV_TRAP(f32_to_i32_he(NAN), 39);↵    EXPECT_CONV_TRAP(f32_to_u64_he(-1.0f), 40);↵    return 0;↵}↵»
+}
+
+fn scalar_int_ops_harness_c() → string {
+    return «#include <limits.h>↵#include <math.h>↵#include <setjmp.h>↵#include <stdint.h>↵#include <stdio.h>↵#include <stdlib.h>↵#include <string.h>↵↵typedef struct { uint64_t val; uint64_t ovf; } OvfPair;↵extern uint8_t sdiv_i8(uint8_t a, uint8_t b);↵extern uint8_t srem_i8(uint8_t a, uint8_t b);↵extern uint16_t sdiv_i16(uint16_t a, uint16_t b);↵extern uint16_t srem_i16(uint16_t a, uint16_t b);↵extern int32_t sdiv_i32(int32_t a, int32_t b);↵extern int32_t srem_i32(int32_t a, int32_t b);↵extern int64_t sdiv_i64(int64_t a, int64_t b);↵extern int64_t srem_i64(int64_t a, int64_t b);↵extern uint8_t udiv_i8(uint8_t a, uint8_t b);↵extern uint8_t urem_i8(uint8_t a, uint8_t b);↵extern uint16_t udiv_i16(uint16_t a, uint16_t b);↵extern uint16_t urem_i16(uint16_t a, uint16_t b);↵extern uint32_t udiv_i32(uint32_t a, uint32_t b);↵extern uint32_t urem_i32(uint32_t a, uint32_t b);↵extern uint64_t udiv_i64(uint64_t a, uint64_t b);↵extern uint64_t urem_i64(uint64_t a, uint64_t b);↵extern OvfPair smul_ovf_i32(int32_t a, int32_t b);↵extern OvfPair umul_ovf_i32(uint32_t a, uint32_t b);↵extern OvfPair smul_ovf_i64(int64_t a, int64_t b);↵extern OvfPair umul_ovf_i64(uint64_t a, uint64_t b);↵extern OvfPair sadd_ovf_i8(uint8_t a, uint8_t b);↵extern OvfPair ssub_ovf_i8(uint8_t a, uint8_t b);↵extern OvfPair smul_ovf_i8(uint8_t a, uint8_t b);↵extern OvfPair uadd_ovf_i8(uint8_t a, uint8_t b);↵extern OvfPair usub_ovf_i8(uint8_t a, uint8_t b);↵extern OvfPair umul_ovf_i8(uint8_t a, uint8_t b);↵extern OvfPair sadd_ovf_i16(uint16_t a, uint16_t b);↵extern OvfPair ssub_ovf_i16(uint16_t a, uint16_t b);↵extern OvfPair smul_ovf_i16(uint16_t a, uint16_t b);↵extern OvfPair uadd_ovf_i16(uint16_t a, uint16_t b);↵extern OvfPair usub_ovf_i16(uint16_t a, uint16_t b);↵extern OvfPair umul_ovf_i16(uint16_t a, uint16_t b);↵extern uint8_t sadd_sat_i8(uint8_t a, uint8_t b);↵extern uint8_t ssub_sat_i8(uint8_t a, uint8_t b);↵extern uint8_t uadd_sat_i8(uint8_t a, uint8_t b);↵extern uint8_t usub_sat_i8(uint8_t a, uint8_t b);↵extern uint16_t sadd_sat_i16(uint16_t a, uint16_t b);↵extern uint16_t ssub_sat_i16(uint16_t a, uint16_t b);↵extern uint16_t uadd_sat_i16(uint16_t a, uint16_t b);↵extern uint16_t usub_sat_i16(uint16_t a, uint16_t b);↵extern int32_t sadd_sat_i32(int32_t a, int32_t b);↵extern int32_t ssub_sat_i32(int32_t a, int32_t b);↵extern uint32_t uadd_sat_i32(uint32_t a, uint32_t b);↵extern uint32_t usub_sat_i32(uint32_t a, uint32_t b);↵extern int64_t sadd_sat_i64(int64_t a, int64_t b);↵extern int64_t ssub_sat_i64(int64_t a, int64_t b);↵extern uint64_t uadd_sat_i64(uint64_t a, uint64_t b);↵extern uint64_t usub_sat_i64(uint64_t a, uint64_t b);↵extern int64_t switch_i64_args(int64_t v, int64_t extra);↵extern int32_t switch_i8_signed(uint8_t v);↵extern void do_memcpy_i64(void *dst, const void *src, uint64_t len);↵extern void do_memcpy_i32(void *dst, const void *src, uint32_t len);↵extern void do_memzero_i64(void *dst, uint64_t len);↵extern int64_t do_fences(int64_t v);↵extern double f64_pos_inf(void);↵extern double f64_neg_inf(void);↵extern double f64_payload_nan(void);↵extern float f32_neg_inf(void);↵extern float f32_canon_nan(void);↵extern double f64_neg_one(void);↵extern double f64_neg_frac(void);↵extern double f64_neg_zero(void);↵extern double f64_neg_payload_nan(void);↵extern float f32_neg_payload_nan(void);↵extern int64_t cfg_ooo_live_in(int64_t a, int64_t b, int64_t c, int64_t d);↵↵static sigjmp_buf g_trap_env;↵static volatile int g_trap_armed = 0;↵static volatile int64_t g_last_trap_kind = -1;↵↵void __faber_rt_v1_trap_kind_site(void *arena, int64_t kind, int64_t site) {↵    (void)arena; (void)site;↵    g_last_trap_kind = kind;↵    if (g_trap_armed) { g_trap_armed = 0; siglongjmp(g_trap_env, 1); }↵    fprintf(stderr, "unexpected trap kind=%lld\n", (long long)kind);↵    _Exit(99);↵}↵↵static uint32_t f32_bits(float v) { uint32_t b; memcpy(&b, &v, 4); return b; }↵static uint64_t f64_bits(double v) { uint64_t b; memcpy(&b, &v, 8); return b; }↵↵#define EXPECT_TRAP(expr, expected_kind, code) do { \↵    g_last_trap_kind = -1; g_trap_armed = 1; \↵    if (sigsetjmp(g_trap_env, 0) == 0) { (void)(expr); g_trap_armed = 0; return (code); } \↵    if (g_last_trap_kind != (expected_kind)) return (code); \↵} while (0)↵↵int main(void) {↵    if ((int8_t)sdiv_i8((uint8_t)-7, 3) != -3 || (int8_t)srem_i8((uint8_t)-7, 3) != 2) return 1;↵    if ((int8_t)sdiv_i8(7, (uint8_t)-3) != -3 || (int8_t)srem_i8(7, (uint8_t)-3) != -2) return 2;↵    if ((int8_t)sdiv_i8((uint8_t)-7, (uint8_t)-3) != 2 || (int8_t)srem_i8((uint8_t)-7, (uint8_t)-3) != -1) return 3;↵    if ((int8_t)sdiv_i8((uint8_t)-6, 3) != -2 || (int8_t)srem_i8((uint8_t)-6, 3) != 0) return 4;↵    if ((int8_t)srem_i8((uint8_t)-128, (uint8_t)-1) != 0) return 5;↵    EXPECT_TRAP(sdiv_i8((uint8_t)-128, (uint8_t)-1), 3, 6);↵    EXPECT_TRAP(sdiv_i8(7, 0), 4, 7);↵    EXPECT_TRAP(srem_i8(7, 0), 4, 8);↵    if ((int16_t)sdiv_i16((uint16_t)-7, 3) != -3 || (int16_t)srem_i16((uint16_t)-7, 3) != 2) return 9;↵    if ((int16_t)srem_i16((uint16_t)-32768, (uint16_t)-1) != 0) return 10;↵    EXPECT_TRAP(sdiv_i16((uint16_t)-32768, (uint16_t)-1), 3, 11);↵    if (sdiv_i32(-7, 3) != -3 || srem_i32(-7, 3) != 2 || sdiv_i32(7, -3) != -3 || srem_i32(7, -3) != -2) return 12;↵    if (sdiv_i32(-7, -3) != 2 || srem_i32(-7, -3) != -1 || srem_i32(INT32_MIN, -1) != 0) return 13;↵    EXPECT_TRAP(sdiv_i32(INT32_MIN, -1), 3, 14);↵    EXPECT_TRAP(sdiv_i32(1, 0), 4, 15);↵    if (sdiv_i64(-7, 3) != -3 || srem_i64(-7, 3) != 2 || sdiv_i64(7, -3) != -3 || srem_i64(7, -3) != -2) return 16;↵    if (sdiv_i64(-7, -3) != 2 || srem_i64(-7, -3) != -1 || sdiv_i64(0, -3) != 0 || srem_i64(INT64_MIN, -1) != 0) return 17;↵    EXPECT_TRAP(sdiv_i64(INT64_MIN, -1), 3, 18);↵    EXPECT_TRAP(sdiv_i64(1, 0), 4, 19);↵    EXPECT_TRAP(srem_i64(1, 0), 4, 20);↵    if (udiv_i8(255u, 2u) != 127u || urem_i8(255u, 2u) != 1u) return 21;↵    if (udiv_i16(65535u, 3u) != 21845u || urem_i16(65535u, 4u) != 3u) return 22;↵    if (udiv_i32(0xFFFFFFFFu, 3u) != 0x55555555u || urem_i32(0xFFFFFFFFu, 10u) != 5u) return 23;↵    if (udiv_i64(0xFFFFFFFFFFFFFFFFULL, 3ULL) != 0x5555555555555555ULL || urem_i64(0x8000000000000001ULL, 2ULL) != 1ULL) return 24;↵    EXPECT_TRAP(udiv_i64(42, 0), 4, 25);↵    EXPECT_TRAP(urem_i32(42, 0), 4, 26);↵    OvfPair p = smul_ovf_i32(1000, -2000);↵    if ((int32_t)p.val != -2000000 || (p.ovf & 0xFF) != 0) return 27;↵    p = smul_ovf_i32(INT32_MIN, -1);↵    if ((int32_t)p.val != INT32_MIN || (p.ovf & 0xFF) != 1) return 28;↵    p = umul_ovf_i32(0x10000u, 0x10000u);↵    if ((uint32_t)p.val != 0u || (p.ovf & 0xFF) != 1) return 29;↵    p = smul_ovf_i64(INT64_MIN, -1);↵    if ((int64_t)p.val != INT64_MIN || (p.ovf & 0xFF) != 1) return 30;↵    p = umul_ovf_i64(0x100000000ULL, 0x100000000ULL);↵    if (p.val != 0ULL || (p.ovf & 0xFF) != 1) return 31;↵    p = sadd_ovf_i8(127u, 1u); if ((uint8_t)p.val != 128u || (p.ovf & 0xFF) != 1) return 32;↵    p = ssub_ovf_i8(128u, 1u); if ((uint8_t)p.val != 127u || (p.ovf & 0xFF) != 1) return 33;↵    p = smul_ovf_i8(20u, 10u); if ((uint8_t)p.val != 200u || (p.ovf & 0xFF) != 1) return 34;↵    p = uadd_ovf_i8(255u, 1u); if ((uint8_t)p.val != 0u || (p.ovf & 0xFF) != 1) return 35;↵    p = usub_ovf_i8(0u, 1u); if ((uint8_t)p.val != 255u || (p.ovf & 0xFF) != 1) return 36;↵    p = umul_ovf_i8(200u, 2u); if ((uint8_t)p.val != 144u || (p.ovf & 0xFF) != 1) return 37;↵    p = sadd_ovf_i16(32767u, 1u); if ((uint16_t)p.val != 32768u || (p.ovf & 0xFF) != 1) return 38;↵    p = ssub_ovf_i16(32768u, 1u); if ((uint16_t)p.val != 32767u || (p.ovf & 0xFF) != 1) return 39;↵    p = smul_ovf_i16(300u, 200u); if ((uint16_t)p.val != 60000u || (p.ovf & 0xFF) != 1) return 40;↵    p = uadd_ovf_i16(65535u, 1u); if ((uint16_t)p.val != 0u || (p.ovf & 0xFF) != 1) return 41;↵    p = usub_ovf_i16(0u, 1u); if ((uint16_t)p.val != 65535u || (p.ovf & 0xFF) != 1) return 42;↵    p = umul_ovf_i16(65535u, 65535u); if ((uint16_t)p.val != 1u || (p.ovf & 0xFF) != 1) return 43;↵    if ((int8_t)sadd_sat_i8(100u, 50u) != 127 || (int8_t)ssub_sat_i8((uint8_t)-100, 50u) != -128) return 44;↵    if (uadd_sat_i8(200u, 100u) != 255u || usub_sat_i8(10u, 50u) != 0u) return 45;↵    if ((int16_t)sadd_sat_i16(30000u, 10000u) != 32767 || (int16_t)ssub_sat_i16((uint16_t)-30000, 10000u) != -32768) return 46;↵    if (uadd_sat_i16(60000u, 10000u) != 65535u || usub_sat_i16(5u, 100u) != 0u) return 47;↵    if (sadd_sat_i32(INT32_MAX, 10) != INT32_MAX || ssub_sat_i32(INT32_MIN, 10) != INT32_MIN) return 48;↵    if (uadd_sat_i32(0xFFFFFFFFu, 1u) != 0xFFFFFFFFu || usub_sat_i32(0u, 1u) != 0u) return 49;↵    if (sadd_sat_i64(INT64_MAX, 1) != INT64_MAX || ssub_sat_i64(INT64_MIN, 1) != INT64_MIN) return 50;↵    if (uadd_sat_i64(UINT64_MAX, 1ULL) != UINT64_MAX || usub_sat_i64(0ULL, 1ULL) != 0ULL) return 51;↵    if (switch_i64_args(-5, 3) != 13 || switch_i64_args(0, 3) != 777 || switch_i64_args(42, 7) != 27) return 52;↵    if (switch_i64_args(5000000000LL, 5) != 35 || switch_i64_args(12345, 1) != 100) return 53;↵    if (switch_i8_signed((uint8_t)-1) != 11 || switch_i8_signed((uint8_t)-128) != 22 || switch_i8_signed(127u) != 33 || switch_i8_signed(0u) != 44) return 54;↵    uint8_t src[80], dst[80];↵    for (int i = 0; i < 80; i++) { src[i] = (uint8_t)(0xA0 + (i % 53)); dst[i] = 0x55; }↵    do_memcpy_i64(dst + 4, src + 4, 13);↵    if (dst[3] != 0x55 || dst[17] != 0x55 || memcmp(dst + 4, src + 4, 13) != 0) return 55;↵    do_memcpy_i32(dst + 20, src + 20, 48u);↵    if (dst[19] != 0x55 || dst[68] != 0x55 || memcmp(dst + 20, src + 20, 48) != 0) return 56;↵    do_memzero_i64(dst + 8, 25);↵    if (dst[7] != src[7] || dst[33] != src[33]) return 57;↵    for (int i = 8; i < 33; i++) if (dst[i] != 0) return 58;↵    if (do_fences(0x123456789ABCDEF0LL) != 0x123456789ABCDEF0LL) return 59;↵    if (f64_bits(f64_pos_inf()) != 0x7FF0000000000000ULL || f64_bits(f64_neg_inf()) != 0xFFF0000000000000ULL) return 60;↵    if (f64_bits(f64_payload_nan()) != 0x7FF8000000000123ULL || f32_bits(f32_neg_inf()) != 0xFF800000u) return 61;↵    if (f32_bits(f32_canon_nan()) != 0x7FC00000u || f64_bits(f64_neg_one()) != 0xBFF0000000000000ULL) return 62;↵    if (f64_bits(f64_neg_frac()) != 0xC004000000000000ULL || f64_bits(f64_neg_zero()) != 0x8000000000000000ULL) return 63;↵    if (f64_bits(f64_neg_payload_nan()) != 0xFFF8000000000456ULL || f32_bits(f32_neg_payload_nan()) != 0xFFC00000u) return 64;↵    if (cfg_ooo_live_in(100, 0, 300, 400) != 927 || cfg_ooo_live_in(100, 200, 300, 400) != 1127 || cfg_ooo_live_in(0, 200, 300, 400) != 0) return 65;↵    return 0;↵}↵»
+}
+
+fn i128_ops_harness_c() → string {
+    return «#include <stdint.h>↵#include <stdio.h>↵#include <stdlib.h>↵↵typedef __int128 i128;↵typedef unsigned __int128 u128;↵↵extern i128 i128_arith(i128 a, i128 b);↵extern void i128_ovf_sat_c(i128 a, i128 b, i128 *out_val, uint8_t *out_ovf);↵extern i128 i128_bits_cmp_conv(i128 a, i128 b);↵extern void legacy_i128_call_arith(uint64_t alo, uint64_t ahi, uint64_t blo, uint64_t bhi, uint64_t *out);↵extern void legacy_i128_call_bits(uint64_t alo, uint64_t ahi, uint64_t blo, uint64_t bhi, uint64_t *out);↵extern void legacy_i128_call_overflow(uint64_t alo, uint64_t ahi, uint64_t blo, uint64_t bhi, uint64_t *out, uint8_t *overflow);↵↵void __faber_rt_v1_trap_kind_site(void *arena, int64_t kind, int64_t site) {↵    (void)arena; (void)site;↵    fprintf(stderr, "unexpected trap kind=%lld in i128-ops\n", (long long)kind);↵    _Exit(99);↵}↵↵static i128 make_i128(uint64_t hi, uint64_t lo) { return (i128)(((u128)hi << 64) | (u128)lo); }↵static i128 sdiv_floor_ref(i128 a, i128 b) {↵    i128 q = a / b; i128 r = a % b;↵    if (r != 0 && ((a < 0) != (b < 0))) q -= 1;↵    return q;↵}↵↵int main(void) {↵    i128 a = make_i128(0x0123456789abcdefULL, 0x1122334455667788ULL);↵    i128 b = -make_i128(0x0000000100000002ULL, 0x0000000300000004ULL);↵    i128 v5 = (i128)((u128)a + (u128)b - (u128)b);↵    i128 v7 = (i128)((u128)v5 * 3u);↵    i128 v8 = sdiv_floor_ref(v7, 3);↵    i128 v9 = (i128)((u128)v7 - (u128)v8 * 3u);↵    i128 v10 = (i128)((u128)v8 + (u128)v9);↵    i128 v11 = (i128)((u128)v10 / 3u);↵    i128 v12 = (i128)((u128)v10 % 3u);↵    i128 exp0 = (i128)((u128)v11 + (u128)v12);↵    if (i128_arith(a, b) != exp0) return 1;↵↵    i128 i128_max = make_i128(0x7fffffffffffffffULL, 0xffffffffffffffffULL);↵    i128 x = i128_max - 5; i128 y = 10;↵    u128 ux = (u128)x, uy = (u128)y;↵    i128 exp1 = (i128)((u128)(ux + uy) + (u128)(ux - uy) + (u128)(ux * uy) +↵                       (u128)(ux + uy) + (u128)(ux - uy) + (u128)(ux * uy) +↵                       (u128)i128_max + (u128)(x - y) + (u128)(ux + uy) + (u128)(ux - uy));↵    i128 got1 = 0; uint8_t got1_ovf = 0xff;↵    i128_ovf_sat_c(x, y, &got1, &got1_ovf);↵    if (got1 != exp1 || got1_ovf != 1) return 2;↵↵    i128 shl = (i128)((u128)a << 65);↵    i128 lshr = (i128)((u128)b >> 65);↵    i128 ashr = a >> 65;↵    i128 sel = (a < b) ? shl : lshr;↵    int64_t tr = (int64_t)(uint64_t)(u128)sel;↵    i128 exp2 = (a & b) ^ (a | b) ^ (a ^ b) ^ (~a) ^ ashr ^ (i128)tr ^ (i128)(u128)(uint64_t)tr;↵    if (i128_bits_cmp_conv(a, b) != exp2) return 3;↵↵    uint64_t outw[2] = {0, 0}; uint8_t lovf = 0;↵    legacy_i128_call_arith((uint64_t)a, (uint64_t)((u128)a >> 64), (uint64_t)b, (uint64_t)((u128)b >> 64), outw);↵    if (make_i128(outw[1], outw[0]) != exp0) return 4;↵    legacy_i128_call_bits((uint64_t)a, (uint64_t)((u128)a >> 64), (uint64_t)b, (uint64_t)((u128)b >> 64), outw);↵    if (make_i128(outw[1], outw[0]) != exp2) return 5;↵    legacy_i128_call_overflow((uint64_t)x, (uint64_t)((u128)x >> 64), (uint64_t)y, (uint64_t)((u128)y >> 64), outw, &lovf);↵    if (make_i128(outw[1], outw[0]) != exp1 || lovf != 1) return 6;↵    return 0;↵}↵»
+}
+
+fn i128_edge_cases_harness_c() → string {
+    return «#include <math.h>↵#include <setjmp.h>↵#include <stdint.h>↵#include <stdio.h>↵#include <stdlib.h>↵#include <string.h>↵↵typedef __int128 i128;↵typedef unsigned __int128 u128;↵↵extern void i128_const_extremes(i128 *out);↵extern i128 i128_sdiv(i128 a, i128 b);↵extern i128 i128_srem(i128 a, i128 b);↵extern i128 i128_udiv(i128 a, i128 b);↵extern i128 i128_urem(i128 a, i128 b);↵extern void i128_sadd_ovf_out(i128 a, i128 b, i128 *out_v, uint8_t *out_o);↵extern void i128_ssub_ovf_out(i128 a, i128 b, i128 *out_v, uint8_t *out_o);↵extern void i128_smul_ovf_out(i128 a, i128 b, i128 *out_v, uint8_t *out_o);↵extern void i128_uadd_ovf_out(i128 a, i128 b, i128 *out_v, uint8_t *out_o);↵extern void i128_usub_ovf_out(i128 a, i128 b, i128 *out_v, uint8_t *out_o);↵extern void i128_umul_ovf_out(i128 a, i128 b, i128 *out_v, uint8_t *out_o);↵extern i128 i128_sadd_sat(i128 a, i128 b);↵extern i128 i128_ssub_sat(i128 a, i128 b);↵extern i128 i128_uadd_sat(i128 a, i128 b);↵extern i128 i128_usub_sat(i128 a, i128 b);↵extern i128 i128_shl(i128 a, i128 b);↵extern i128 i128_lshr(i128 a, i128 b);↵extern i128 i128_ashr(i128 a, i128 b);↵extern int32_t i128_cmp_mask(i128 a, i128 b);↵extern void i128_sext_all(int8_t a, int16_t b, int32_t c, int64_t d, i128 *out);↵extern void i128_zext_all(uint8_t a, uint16_t b, uint32_t c, uint64_t d, i128 *out);↵extern void i128_trunc_all(i128 v, uint8_t *p8, uint16_t *p16, uint32_t *p32, uint64_t *p64);↵extern double i128_sitofp_f64(i128 v);↵extern float i128_sitofp_f32(i128 v);↵extern double i128_uitofp_f64(i128 v);↵extern float i128_uitofp_f32(i128 v);↵extern i128 f64_to_i128_he(double x);↵extern i128 f64_to_i128_fl(double x);↵extern i128 f64_to_i128_ce(double x);↵extern i128 f64_to_i128_tr(double x);↵extern i128 f32_to_i128_he(float x);↵extern i128 f64_to_u128_he(double x);↵extern i128 f64_to_u128_fl(double x);↵extern i128 f64_to_u128_ce(double x);↵extern i128 f64_to_u128_tr(double x);↵extern i128 f32_to_u128_he(float x);↵extern i128 i128_spilled_callee(int64_t p0, i128 a0, i128 a1, i128 a2, i128 a3, i128 a4, int64_t p6);↵extern i128 i128_spilled_caller(void);↵extern i128 i128_swap_loop(i128 a, i128 b, int64_t n);↵↵static sigjmp_buf g_trap_env;↵static volatile int g_trap_armed = 0;↵static volatile int64_t g_last_trap_kind = -1;↵↵void __faber_rt_v1_trap_kind_site(void *arena, int64_t kind, int64_t site) {↵    (void)arena; (void)site;↵    g_last_trap_kind = kind;↵    if (g_trap_armed) { g_trap_armed = 0; siglongjmp(g_trap_env, 1); }↵    fprintf(stderr, "unexpected trap kind=%lld\n", (long long)kind);↵    _Exit(99);↵}↵↵#define EXPECT_TRAP(expr, expected_kind, code) do { \↵    g_last_trap_kind = -1; g_trap_armed = 1; \↵    if (sigsetjmp(g_trap_env, 0) == 0) { (void)(expr); g_trap_armed = 0; return (code); } \↵    if (g_last_trap_kind != (expected_kind)) return (code); \↵} while (0)↵↵static i128 make_i128(uint64_t hi, uint64_t lo) { return (i128)(((u128)hi << 64) | (u128)lo); }↵static uint32_t f32_bits(float v) { uint32_t b; memcpy(&b, &v, 4); return b; }↵static uint64_t f64_bits(double v) { uint64_t b; memcpy(&b, &v, 8); return b; }↵static double f64_from_bits(uint64_t b) { double v; memcpy(&v, &b, 8); return v; }↵static int32_t ref_cmp_mask(i128 a, i128 b) {↵    u128 ua = (u128)a, ub = (u128)b;↵    return ((a == b) << 0) | ((a != b) << 1) |↵           ((a < b) << 2) | ((a <= b) << 3) | ((a > b) << 4) | ((a >= b) << 5) |↵           ((ua < ub) << 6) | ((ua <= ub) << 7) | ((ua > ub) << 8) | ((ua >= ub) << 9);↵}↵↵int main(void) {↵    const i128 I128_MIN = make_i128(0x8000000000000000ULL, 0ULL);↵    const i128 I128_MAX = make_i128(0x7fffffffffffffffULL, 0xffffffffffffffffULL);↵    const i128 TWO64 = make_i128(1ULL, 0ULL);↵    const i128 U128_MAX = (i128)(~(u128)0);↵↵    i128 ext[6];↵    i128_const_extremes(ext);↵    if (ext[0] != I128_MIN || ext[1] != I128_MAX || ext[2] != -1 || ext[3] != 0 || ext[4] != 1 || ext[5] != TWO64) return 1;↵↵    if (i128_sdiv(-7, 3) != -3 || i128_srem(-7, 3) != 2) return 2;↵    if (i128_sdiv(7, -3) != -3 || i128_srem(7, -3) != -2) return 3;↵    if (i128_sdiv(-7, -3) != 2 || i128_srem(-7, -3) != -1) return 4;↵    if (i128_sdiv(-6, 3) != -2 || i128_srem(-6, 3) != 0) return 5;↵    if (i128_sdiv(0, -5) != 0 || i128_srem(0, -5) != 0) return 6;↵    if (i128_srem(I128_MIN, -1) != 0) return 7;↵    if (i128_sdiv(I128_MIN, 2) != make_i128(0xc000000000000000ULL, 0ULL)) return 8;↵    if (i128_sdiv(I128_MAX, 1000000000000000000LL) != I128_MAX / (i128)1000000000000000000LL) return 9;↵    if (i128_srem(I128_MAX, 1000000000000000000LL) != I128_MAX % (i128)1000000000000000000LL) return 10;↵    if ((u128)i128_udiv(U128_MAX, 3) != (~(u128)0) / 3u) return 11;↵    if ((u128)i128_urem(U128_MAX, 10) != (~(u128)0) % 10u) return 12;↵    if ((u128)i128_udiv(I128_MIN, TWO64) != 0x8000000000000000ULL) return 13;↵    EXPECT_TRAP(i128_sdiv(I128_MIN, -1), 3, 14);↵    EXPECT_TRAP(i128_sdiv(7, 0), 4, 15);↵    EXPECT_TRAP(i128_srem(7, 0), 4, 16);↵    EXPECT_TRAP(i128_udiv(7, 0), 4, 17);↵    EXPECT_TRAP(i128_urem(7, 0), 4, 18);↵↵    i128 ov = 0; uint8_t fl = 0;↵    i128_sadd_ovf_out(I128_MAX, 1, &ov, &fl);↵    if (ov != I128_MIN || fl != 1) return 19;↵    i128_sadd_ovf_out(I128_MIN, -1, &ov, &fl);↵    if (ov != I128_MAX || fl != 1) return 20;↵    i128_sadd_ovf_out(TWO64, -1, &ov, &fl);↵    if (ov != make_i128(0ULL, 0xffffffffffffffffULL) || fl != 0) return 21;↵    i128_ssub_ovf_out(I128_MIN, 1, &ov, &fl);↵    if (ov != I128_MAX || fl != 1) return 22;↵    i128_ssub_ovf_out(I128_MAX, -1, &ov, &fl);↵    if (ov != I128_MIN || fl != 1) return 23;↵    i128_ssub_ovf_out(0, TWO64, &ov, &fl);↵    if (ov != -TWO64 || fl != 0) return 24;↵    i128_uadd_ovf_out(U128_MAX, 1, &ov, &fl);↵    if (ov != 0 || fl != 1) return 25;↵    i128_uadd_ovf_out(make_i128(0ULL, 0xffffffffffffffffULL), 1, &ov, &fl);↵    if (ov != TWO64 || fl != 0) return 26;↵    i128_usub_ovf_out(0, 1, &ov, &fl);↵    if (ov != U128_MAX || fl != 1) return 27;↵    i128_usub_ovf_out(TWO64, 1, &ov, &fl);↵    if (ov != make_i128(0ULL, 0xffffffffffffffffULL) || fl != 0) return 28;↵↵    i128_smul_ovf_out(I128_MIN, -1, &ov, &fl);↵    if (ov != I128_MIN || fl != 1) return 29;↵    i128_smul_ovf_out(I128_MIN, 1, &ov, &fl);↵    if (ov != I128_MIN || fl != 0) return 30;↵    i128_smul_ovf_out(I128_MIN, 0, &ov, &fl);↵    if (ov != 0 || fl != 0) return 31;↵    i128_smul_ovf_out(-(i128)0x8000000000000000ULL, TWO64, &ov, &fl);↵    if (ov != I128_MIN || fl != 0) return 32;↵    i128_smul_ovf_out(-(i128)0x8000000000000000ULL, -TWO64, &ov, &fl);↵    if (ov != I128_MIN || fl != 1) return 33;↵    i128_smul_ovf_out(-1, -1, &ov, &fl);↵    if (ov != 1 || fl != 0) return 34;↵    i128_smul_ovf_out(I128_MAX, 2, &ov, &fl);↵    if (ov != -2 || fl != 1) return 35;↵    i128_smul_ovf_out(-2, -3, &ov, &fl);↵    if (ov != 6 || fl != 0) return 36;↵    i128_smul_ovf_out(make_i128(0ULL, 0x7fffffffffffffffULL), -TWO64, &ov, &fl);↵    if (ov != make_i128(0x8000000000000001ULL, 0ULL) || fl != 0) return 37;↵↵    i128_umul_ovf_out(TWO64, TWO64, &ov, &fl);↵    if (ov != 0 || fl != 1) return 38;↵    i128_umul_ovf_out(make_i128(0ULL, 0xffffffffffffffffULL), TWO64, &ov, &fl);↵    if (ov != make_i128(0xffffffffffffffffULL, 0ULL) || fl != 0) return 39;↵    i128_umul_ovf_out(U128_MAX, 1, &ov, &fl);↵    if (ov != U128_MAX || fl != 0) return 40;↵    i128_umul_ovf_out(U128_MAX, 2, &ov, &fl);↵    if (ov != (i128)((u128)U128_MAX * 2u) || fl != 1) return 41;↵↵    if (i128_sadd_sat(I128_MAX, 1) != I128_MAX || i128_sadd_sat(I128_MIN, -1) != I128_MIN) return 42;↵    if (i128_sadd_sat(100, -40) != 60) return 43;↵    if (i128_ssub_sat(I128_MAX, -1) != I128_MAX || i128_ssub_sat(I128_MIN, 1) != I128_MIN) return 44;↵    if (i128_ssub_sat(100, 40) != 60) return 45;↵    if (i128_uadd_sat(U128_MAX, 1) != U128_MAX || i128_uadd_sat(10, 20) != 30) return 46;↵    if (i128_usub_sat(0, 1) != 0 || i128_usub_sat(50, 12) != 38) return 47;↵↵    i128 pat = make_i128(0x8123456789abcdefULL, 0xfedcba9876543211ULL);↵    int shifts[9] = { 0, 1, 63, 64, 65, 127, 128, 129, -1 };↵    for (int i = 0; i < 9; i++) {↵        int s = shifts[i] & 127;↵        i128 exp_shl = (i128)((u128)pat << s);↵        i128 exp_lshr = (i128)((u128)pat >> s);↵        i128 exp_ashr = pat >> s;↵        if (i128_shl(pat, shifts[i]) != exp_shl) return 48;↵        if (i128_lshr(pat, shifts[i]) != exp_lshr) return 49;↵        if (i128_ashr(pat, shifts[i]) != exp_ashr) return 50;↵    }↵↵    i128 vals[6] = { I128_MIN, make_i128(0xffffffffffffffffULL, 0ULL), -1, 0, make_i128(0ULL, 0xffffffffffffffffULL), I128_MAX };↵    for (int i = 0; i < 6; i++) {↵        for (int j = 0; j < 6; j++) {↵            if (i128_cmp_mask(vals[i], vals[j]) != ref_cmp_mask(vals[i], vals[j])) return 51;↵        }↵    }↵↵    i128 s_out[4], z_out[4];↵    i128_sext_all(-42, -1000, -100000, -1000000000000LL, s_out);↵    if (s_out[0] != -42 || s_out[1] != -1000 || s_out[2] != -100000 || s_out[3] != -1000000000000LL) return 52;↵    i128_zext_all(0xfe, 0xfedc, 0xfedcba98u, 0xfedcba9876543210ULL, z_out);↵    if (z_out[0] != 0xfe || z_out[1] != 0xfedc || z_out[2] != (i128)0xfedcba98ULL || z_out[3] != make_i128(0ULL, 0xfedcba9876543210ULL)) return 53;↵    uint8_t t8 = 0; uint16_t t16 = 0; uint32_t t32 = 0; uint64_t t64 = 0;↵    i128_trunc_all(make_i128(0xdeadbeefcafebabeULL, 0x0123456789abcdefULL), &t8, &t16, &t32, &t64);↵    if (t8 != 0xef || t16 != 0xcdef || t32 != 0x89abcdefu || t64 != 0x0123456789abcdefULL) return 54;↵↵    i128 fp_cases[10] = { 0, 1, -1, 42, -42, TWO64, -TWO64, make_i128(0x123456789abcdef0ULL, 0xfedcba9876543211ULL), I128_MIN, I128_MAX };↵    for (int i = 0; i < 10; i++) {↵        i128 v = fp_cases[i]; u128 u = (u128)v;↵        if (f64_bits(i128_sitofp_f64(v)) != f64_bits((double)v)) return 55;↵        if (f32_bits(i128_sitofp_f32(v)) != f32_bits((float)v)) return 56;↵        if (f64_bits(i128_uitofp_f64(v)) != f64_bits((double)u)) return 57;↵        if (f32_bits(i128_uitofp_f32(v)) != f32_bits((float)u)) return 58;↵    }↵↵    if (f64_to_i128_he(2.5) != 2 || f64_to_i128_he(3.5) != 4) return 59;↵    if (f64_to_i128_he(-2.5) != -2 || f64_to_i128_he(-3.5) != -4) return 60;↵    if (f64_to_i128_fl(2.3) != 2 || f64_to_i128_fl(-2.3) != -3) return 61;↵    if (f64_to_i128_ce(2.3) != 3 || f64_to_i128_ce(-2.3) != -2) return 62;↵    if (f64_to_i128_tr(2.9) != 2 || f64_to_i128_tr(-2.9) != -2) return 63;↵    if (f64_to_i128_tr(-0.0) != 0 || f64_to_i128_tr(0.0) != 0) return 64;↵    if (f64_to_i128_tr(f64_from_bits(0xc7e0000000000000ULL)) != I128_MIN) return 65;↵    if (f64_to_i128_tr(f64_from_bits(0x47dfffffffffffffULL)) != make_i128(0x7ffffffffffffc00ULL, 0ULL)) return 66;↵    if (f32_to_i128_he(-42.5f) != -42) return 67;↵    if (f64_to_u128_he(-0.0) != 0 || f64_to_u128_he(-0.4) != 0) return 68;↵    if ((u128)f64_to_u128_tr(f64_from_bits(0x47efffffffffffffULL)) != ((u128)0xfffffffffffff800ULL << 64)) return 69;↵    if ((u128)f64_to_u128_ce(18446744073709551616.0) != ((u128)1 << 64)) return 70;↵    if ((u128)f32_to_u128_he(16777216.0f) != 16777216u) return 71;↵↵    EXPECT_TRAP(f64_to_i128_he(NAN), 1, 72);↵    EXPECT_TRAP(f64_to_i128_he(INFINITY), 1, 73);↵    EXPECT_TRAP(f64_to_i128_he(-INFINITY), 1, 74);↵    EXPECT_TRAP(f64_to_i128_tr(f64_from_bits(0x47e0000000000000ULL)), 1, 75);↵    EXPECT_TRAP(f64_to_i128_tr(f64_from_bits(0xc7e0000000000001ULL)), 1, 76);↵    EXPECT_TRAP(f64_to_u128_he(-0.6), 1, 77);↵    EXPECT_TRAP(f64_to_u128_fl(-0.1), 1, 78);↵    EXPECT_TRAP(f64_to_u128_tr(f64_from_bits(0x47f0000000000000ULL)), 1, 79);↵    EXPECT_TRAP(f32_to_i128_he(NAN), 1, 80);↵↵    i128 a0 = make_i128(1ULL, 1ULL);↵    i128 a1 = -make_i128(1ULL, 0xfffffffffffffffeULL);↵    i128 a2 = make_i128(3ULL, 3ULL);↵    i128 a3 = -make_i128(3ULL, 0xfffffffffffffffcULL);↵    i128 a4 = make_i128(5ULL, 5ULL);↵    i128 exp_sp = (i128)11 + a0 * 2 + a1 * 3 + a2 * 4 + a3 * 5 + a4 * 6 + (i128)(-77);↵    if (i128_spilled_caller() != exp_sp) return 81;↵    if (i128_spilled_callee(11, a0, a1, a2, a3, a4, -77) != exp_sp) return 82;↵    if (i128_swap_loop(a0, a2, 0) != a0) return 83;↵    if (i128_swap_loop(a0, a2, 1) != a2) return 84;↵    if (i128_swap_loop(a0, a2, 5) != a2) return 85;↵    if (i128_swap_loop(a0, a2, 6) != a0) return 86;↵    return 0;↵}»
+}
+
+fn compile_foreign_helpers(string scratch, Tools tools, string fdir) → void {
+    ensure_dir(scratch, fdir)
+    run_ok(scratch, [tools.cc, "-c", "-O2", "-ffunction-sections", "-fdata-sections", "fixtures/lir/foreign/abi_legacy.c", "-o", fs.join([fdir, "abi_legacy.o"])], "cc abi_legacy.c")
+    run_ok(scratch, [tools.cc, "-c", "-O2", "fixtures/lir/foreign/abi_tokens.c", "-o", fs.join([fdir, "abi_tokens.o"])], "cc abi_tokens.c")
+    run_ok(scratch, [tools.cc, "-c", "-O2", "fixtures/lir/foreign/abi_vector_caller.c", "-o", fs.join([fdir, "abi_vector_caller.o"])], "cc abi_vector_caller.c")
+    run_ok(scratch, [tools.cc, "-c", "-O2", "fixtures/lir/foreign/legacy_i128_callers.c", "-o", fs.join([fdir, "legacy_i128_callers.o"])], "cc legacy_i128_callers.c")
+    run_ok(scratch, [tools.cc, "-c", "-O2", "fixtures/lir/foreign/legacy_i128_edge_callers.c", "-o", fs.join([fdir, "legacy_i128_edge_callers.o"])], "cc legacy_i128_edge_callers.c")
+    run_ok(scratch, [tools.cc, "-c", "-O2", "fixtures/lir/foreign/abi_helpers.c", "-o", fs.join([fdir, "abi_helpers.o"])], "cc abi_helpers.c")
+    run_ok(scratch, [tools.cc, "-c", "-O2", "fixtures/lir/foreign/abi_callers.c", "-o", fs.join([fdir, "abi_callers.o"])], "cc abi_callers.c")
+    run_ok(scratch, [tools.cc, "-c", "-O2", "fixtures/lir/foreign/abi_legacy_callers.c", "-o", fs.join([fdir, "abi_legacy_callers.o"])], "cc abi_legacy_callers.c")
+}
+
+fn link_and_run_c_case(string scratch, Tools tools, string name, string opt, string obj_path, string c_src, list<string> extra_objs, list<string> cc_flags, mut Stats stats) → void {
+    let string c_path ← fs.join([scratch, "§-§.c"(name, opt)])
+    let string exe_path ← fs.join([scratch, "§-§.exe"(name, opt)])
+    write_text(scratch, c_path, c_src)
+    mut list<string> cmd ← [tools.cc, "-O2"]
+    cmd.extend(cc_flags)
+    cmd.extend(["-o", exe_path, obj_path, c_path])
+    cmd.extend(extra_objs)
+    cmd.append("-lm")
+    run_ok(scratch, cmd, "link § --opt §"(name, opt))
+    run_ok(scratch, [exe_path], "exec § --opt §"(name, opt))
+    stats.native_checks ↑
+}
+
+fn make_i128_wrapped_lir(string scratch) → string {
+    let string raw ← read_text(scratch, "fixtures/lir/i128-ops.lir")
+    let string ins_entry ← «(entry export "i128_bits_cmp_conv" fn2)↵    (entry export "i128_ovf_sat_c" fn3))»
+    let string ins_fn ← «(ret v20)))↵    (fn fn3 "i128_ovf_sat_c" (sig (cc fast) (params i128 i128 ptr ptr) (rets))↵      (block bb0 (params (v0 i128) (v1 i128) (v2 ptr) (v3 ptr))↵        (inst (res (v4 i128) (v5 i8)) (call fn1 v0 v1))↵        (inst (res) (store v2 +0 v4 natural))↵        (inst (res) (store v3 +0 v5 natural))↵        (ret)))))»
+    let string wrapped ← raw.replace(«(entry export "i128_bits_cmp_conv" fn2))», ins_entry).replace("(ret v20)))))", ins_fn)
+    let string out_p ← fs.join([scratch, "i128-ops-wrapped.lir"])
+    write_text(scratch, out_p, wrapped)
+    return out_p
+}
+
+fn make_v128_wrapped_lir(string scratch) → string {
+    let string raw ← read_text(scratch, "fixtures/lir/v128.lir")
+    let string ins_entry ← «(entry export "v128_large_frame" fn4)↵    (entry export "v128_select_and_swap_c" fn5))»
+    let string ins_fn ← «(ret v2)))↵    (fn fn5 "v128_select_and_swap_c" (sig (cc c) (params v128.i32 v128.i32 i8 i64 ptr ptr) (rets))↵      (block bb0 (params (v0 v128.i32) (v1 v128.i32) (v2 i8) (v3 i64) (v4 ptr) (v5 ptr))↵        (inst (res (v6 v128.i32) (v7 v128.i32)) (call fn1 v0 v1 v2 v3))↵        (inst (res) (store v4 0 v6 natural))↵        (inst (res) (store v5 0 v7 natural))↵        (ret)))))»
+    let string wrapped ← raw.replace(«(entry export "v128_large_frame" fn4))», ins_entry).replace("(ret v2)))))", ins_fn)
+    let string out_p ← fs.join([scratch, "v128-wrapped.lir"])
+    write_text(scratch, out_p, wrapped)
+    return out_p
+}
+
+fn make_call_indirect_wrapped_lir(string scratch) → string {
+    let string raw ← read_text(scratch, "fixtures/lir/call-indirect-matrix.lir")
+    let string ins_entry ← «(entry export "call_ind_table_loop" fn3)↵    (entry export "vec_pair_target_fast" fn4)↵    (entry export "call_ind_fast_v128_ret_c" fn5))»
+    let string ins_fn ← «(ret v7)))↵    (fn fn4 "vec_pair_target_fast" (sig (cc fast) (params v128.f32 i32) (rets v128.f32 i32))↵      (block bb0 (params (v0 v128.f32) (v1 i32))↵        (inst (res (v2 i32)) (const (i32 +100)))↵        (inst (res (v3 i32)) (int add v1 v2))↵        (ret v0 v3)))↵    (fn fn5 "call_ind_fast_v128_ret_c" (sig (cc c) (params ptr v128.f32 i32 ptr ptr) (rets))↵      (block bb0 (params (v0 ptr) (v1 v128.f32) (v2 i32) (v3 ptr) (v4 ptr))↵        (inst (res (v5 v128.f32) (v6 i32)) (call fn2 v0 v1 v2))↵        (inst (res) (store v3 0 v5 natural))↵        (inst (res) (store v4 0 v6 natural))↵        (ret)))))»
+    let string wrapped ← raw.replace(«(entry export "call_ind_table_loop" fn3))», ins_entry).replace("(ret v7)))))", ins_fn)
+    let string out_p ← fs.join([scratch, "call-indirect-wrapped.lir"])
+    write_text(scratch, out_p, wrapped)
+    return out_p
+}
+
+fn expected_pthread_stdout(string name) → string {
+    switch name {
+        case "pthread-add" then return PTHREAD_ADD_OUT
+        case "pthread-cas" then return PTHREAD_CAS_OUT
+        case "pthread-message" then return PTHREAD_MSG_OUT
+        case "pthread-xchg" then return PTHREAD_XCHG_OUT
+        case "pthread-xchg-seqcst-i64" then return PTHREAD_SEQCST_OUT
+        default then return ""
+    }
+}
+
+fn verify_one_entry_native(string scratch, string emitter, Tools tools, string ent_dir, string ent_o, string opt, EntryCase ec, mut Stats stats) → void {
+    let string lir_p ← fs.join([ent_dir, "§.lir"(ec.name)])
+    let string obj_p ← fs.join([ent_dir, "§.o"(ec.name)])
+    let string exe_p ← fs.join([ent_dir, ec.name])
+    write_text(scratch, lir_p, ec.lir)
+    mut list<string> cmd ← [emitter, "emit", "--arch", "aarch64-apple-darwin", "--opt", opt]
+    cmd.extend(ec.extra_flags)
+    cmd.extend(["-o", obj_p, lir_p])
+    run_ok(scratch, cmd, "emit entry § §"(ec.name, opt))
+    run_ok(scratch, [tools.cc, obj_p, ent_o, "-o", exe_p], "link entry § §"(ec.name, opt))
+    let RunResult ex ← run_capture([exe_p, "42"])
+
+    if ex.status ≢ ec.exit_code {
+        fail_with(scratch, "entry § (--opt §) exit=§ want=§\nerr: §"(ec.name, opt, ex.status, ec.exit_code, ex.stderr))
+    }
+
+    if ¬ ec.stdout_sub.is_empty() and ¬ ex.stdout.contains(ec.stdout_sub) {
+        fail_with(scratch, "entry § (--opt §) stdout missing `§`: got:\n§"(ec.name, opt, ec.stdout_sub, ex.stdout))
+    }
+
+    if ¬ ec.stderr_sub.is_empty() and ¬ ex.stderr.contains(ec.stderr_sub) {
+        fail_with(scratch, "entry § (--opt §) stderr missing `§`: got:\n§"(ec.name, opt, ec.stderr_sub, ex.stderr))
+    }
+
+    stats.native_checks ↑
+}
+
+fn verify_entry_native(string scratch, string emitter, Tools tools, string opt, mut Stats stats) → void {
+    let string ent_dir ← fs.join([scratch, "entry_§"(opt)])
+    ensure_dir(scratch, ent_dir)
+    let string ent_c ← fs.join([ent_dir, "entry_harness.c"])
+    let string ent_o ← fs.join([ent_dir, "entry_harness.o"])
+    write_text(scratch, ent_c, entry_harness_c())
+    run_ok(scratch, [tools.cc, "-c", "-O2", ent_c, "-o", ent_o], "cc entry_harness.c")
+
+    for from build_entry_cases() let ec {
+        verify_one_entry_native(scratch, emitter, tools, ent_dir, ent_o, opt, ec, mut stats)
+    }
+}
+
+fn verify_runtime_archive_link(string scratch, string emitter, Tools tools, string rt_archive, mut Stats stats) → void {
+    if rt_archive.is_empty() or ¬ fs.is_regular(rt_archive) {
+        stats.native_skipped ↑
+        say("[SKIP] libfaber_rt_clif.a trampoline linkage skipped (pass --runtime <path> on Darwin arm64 to enable)")
+        return
+    }
+
+    let string rt_dir ← fs.join([scratch, "rt_link"])
+    ensure_dir(scratch, rt_dir)
+    let string lir_p ← fs.join([rt_dir, "exit42.lir"])
+    let string obj_p ← fs.join([rt_dir, "exit42.o"])
+    let string tramp_c ← fs.join([rt_dir, "tramp.c"])
+    let string exe_p ← fs.join([rt_dir, "exit42"])
+    write_text(scratch, lir_p, lir_main_doc("rt_exit42", " ptr", " (params (v0 ptr))", " i64", "        (inst (res (v1 i64)) (const (i64 +42)))\n        (ret v1)", "", ""))
+    write_text(scratch, tramp_c, rt_trampoline_c())
+    run_ok(scratch, [emitter, "emit", "--arch", "aarch64-apple-darwin", "-o", obj_p, lir_p], "emit rt_exit42")
+    run_ok(scratch, [tools.cc, "-Wl,-dead_strip", obj_p, tramp_c, rt_archive, "-o", exe_p], "link libfaber_rt_clif.a")
+    let RunResult res ← run_capture([exe_p])
+
+    if res.status ≢ 42 {
+        fail_with(scratch, "libfaber_rt_clif.a trampoline exit=§ want=42\nerr: §"(res.status, res.stderr))
+    }
+
+    stats.native_checks ↑
+}
+
+fn verify_native_darwin(string scratch, string emitter, Tools tools, string rt_archive, mut Stats stats) → void {
+    if ¬ tools.is_darwin_arm64 or tools.cc.is_empty() {
+        let signed per_opt ← build_entry_cases().length() + CORE_FIXTURES.length() + PTHREAD_FIXTURES.length()
+        stats.native_skipped ← per_opt * 2 + 1
+        say("[SKIP] Darwin arm64 native compilation, linking, and execution skipped on non-Darwin host (§ §; § non-host-skipped cases)"(tools.os_name, tools.arch_name, stats.native_skipped))
+        return
+    }
+
+    let string fdir ← fs.join([scratch, "foreign"])
+    let string obj_dir ← fs.join([scratch, "objs"])
+    compile_foreign_helpers(scratch, tools, fdir)
+    let string rt_c ← fs.join([scratch, "rt_i128.c"])
+    let string rt_o ← fs.join([scratch, "rt_i128.o"])
+    let string pt_c ← fs.join([scratch, "pthread_main.c"])
+    let string pt_o ← fs.join([scratch, "pthread_main.o"])
+    write_text(scratch, rt_c, rt_i128_helpers_c())
+    write_text(scratch, pt_c, pthread_entry_main_c())
+    run_ok(scratch, [tools.cc, "-c", "-O2", rt_c, "-o", rt_o], "cc rt_i128.c")
+    run_ok(scratch, [tools.cc, "-c", "-O2", pt_c, "-o", pt_o], "cc pthread_main.c")
+    let string i128_wrap_lir ← make_i128_wrapped_lir(scratch)
+    let string v128_wrap_lir ← make_v128_wrapped_lir(scratch)
+    let string cind_wrap_lir ← make_call_indirect_wrapped_lir(scratch)
+    let string legacy_o ← fs.join([fdir, "abi_legacy.o"])
+    let string li128_o ← fs.join([fdir, "legacy_i128_callers.o"])
+
+    for from ["none", "basic"] let opt {
+        verify_entry_native(scratch, emitter, tools, opt, mut stats)
+        let string i128_wrap_o ← fs.join([obj_dir, "i128-ops-wrapped-darwin-§.o"(opt)])
+        let string v128_wrap_o ← fs.join([obj_dir, "v128-wrapped-darwin-§.o"(opt)])
+        let string cind_wrap_o ← fs.join([obj_dir, "call-indirect-wrapped-darwin-§.o"(opt)])
+        run_ok(scratch, [emitter, "emit", "--arch", "aarch64-apple-darwin", "--opt", opt, "-o", i128_wrap_o, i128_wrap_lir], "emit i128-ops-wrapped §"(opt))
+        run_ok(scratch, [emitter, "emit", "--arch", "aarch64-apple-darwin", "--opt", opt, "-o", v128_wrap_o, v128_wrap_lir], "emit v128-wrapped §"(opt))
+        run_ok(scratch, [emitter, "emit", "--arch", "aarch64-apple-darwin", "--opt", opt, "-o", cind_wrap_o, cind_wrap_lir], "emit call-indirect-wrapped §"(opt))
+        link_and_run_c_case(scratch, tools, "add-checked", opt, fs.join([obj_dir, "add-checked-darwin-§.o"(opt)]), add_checked_harness_c(), empty, empty, mut stats)
+        link_and_run_c_case(scratch, tools, "abi-spilled-int", opt, fs.join([obj_dir, "abi-spilled-int-darwin-§.o"(opt)]), abi_spilled_int_harness_c(), [legacy_o], ["-Wl,-dead_strip"], mut stats)
+        link_and_run_c_case(scratch, tools, "abi-spilled-mixed", opt, fs.join([obj_dir, "abi-spilled-mixed-darwin-§.o"(opt)]), abi_spilled_mixed_harness_c(), [legacy_o], ["-Wl,-dead_strip"], mut stats)
+        link_and_run_c_case(scratch, tools, "abi-large-frames", opt, fs.join([obj_dir, "abi-large-frames-darwin-§.o"(opt)]), abi_large_frames_harness_c(), empty, empty, mut stats)
+        link_and_run_c_case(scratch, tools, "abi-c-interop", opt, fs.join([obj_dir, "abi-c-interop-darwin-§.o"(opt)]), abi_c_interop_harness_c(), [legacy_o], ["-Wl,-dead_strip"], mut stats)
+        link_and_run_c_case(scratch, tools, "fma", opt, fs.join([obj_dir, "fma-darwin-§.o"(opt)]), fma_harness_c(), empty, ["-ffp-contract=off"], mut stats)
+        link_and_run_c_case(scratch, tools, "atomic", opt, fs.join([obj_dir, "atomic-darwin-§.o"(opt)]), atomic_harness_c(), empty, empty, mut stats)
+        link_and_run_c_case(scratch, tools, "v128", opt, v128_wrap_o, v128_harness_c(), empty, empty, mut stats)
+        link_and_run_c_case(scratch, tools, "call-indirect-matrix", opt, cind_wrap_o, call_indirect_harness_c(), empty, empty, mut stats)
+        link_and_run_c_case(scratch, tools, "func-addr-globals", opt, fs.join([obj_dir, "func-addr-globals-darwin-§.o"(opt)]), func_addr_globals_harness_c(), empty, empty, mut stats)
+        link_and_run_c_case(scratch, tools, "float-ops", opt, fs.join([obj_dir, "float-ops-darwin-§.o"(opt)]), float_ops_harness_c(), empty, empty, mut stats)
+        link_and_run_c_case(scratch, tools, "scalar-int-ops", opt, fs.join([obj_dir, "scalar-int-ops-darwin-§.o"(opt)]), scalar_int_ops_harness_c(), empty, empty, mut stats)
+        link_and_run_c_case(scratch, tools, "i128-ops", opt, i128_wrap_o, i128_ops_harness_c(), [rt_o, li128_o], empty, mut stats)
+        link_and_run_c_case(scratch, tools, "i128-edge-cases", opt, fs.join([obj_dir, "i128-edge-cases-darwin-§.o"(opt)]), i128_edge_cases_harness_c(), [rt_o], empty, mut stats)
+
+        for from PTHREAD_FIXTURES let name {
+            let string pt_exe ← fs.join([scratch, "§-§.exe"(name, opt)])
+            run_ok(scratch, [tools.cc, "-o", pt_exe, fs.join([obj_dir, "§-darwin-§.o"(name, opt)]), pt_o], "link § --opt §"(name, opt))
+            let RunResult res ← run_ok(scratch, [pt_exe], "exec § --opt §"(name, opt))
+            let string want ← expected_pthread_stdout(name)
+
+            if res.stdout ≢ want {
+                fail_with(scratch, "§ (--opt §) stdout mismatch\nwant: §\ngot:  §"(name, opt, want, res.stdout))
+            }
+
+            stats.native_checks ↑
+        }
+
+        say("ok native Darwin arm64 Mach-O execution parity (--opt §): entry + 14 core + 5 pthread + foreign C"(opt))
+    }
+
+    verify_runtime_archive_link(scratch, emitter, tools, rt_archive, mut stats)
+}
+
+main {
+    mut Config cfg ← Config {}
+
+    do {
+        cfg ← parse_cli(process.argv())
+    }
+    catch err {
+        console.warn_line("usage: fsh emitters/aarch64/tests/verify.fab -- [--emitter <path>] [--isa <path>] [--runtime <path>]\nerror: §"(err)) ⊥ pass
+        process.exit_process(64)
+    }
+
+    if ¬ fs.is_regular(cfg.emitter) {
+        console.warn_line("emitter binary not found: §"(cfg.emitter)) ⊥ pass
+        process.exit_process(66)
+    }
+
+    let string scratch ← fs.join([fs.temp_dir(), "faber-aarch64-verify"])
+    cleanup_dir(scratch)
+    ensure_dir(scratch, scratch)
+    let Tools tools ← detect_tools()
+    mut Stats stats ← Stats {}
+    verify_cli_and_refusals(scratch, cfg.emitter, mut stats)
+    verify_fixture_matrix(scratch, cfg.emitter, tools, mut stats)
+    verify_isa_differential(scratch, cfg.emitter, cfg.isa_emitter, mut stats)
+    verify_native_darwin(scratch, cfg.emitter, tools, cfg.runtime_archive, mut stats)
+    cleanup_dir(scratch)
+    let signed total_verified ← stats.cli_checks + stats.object_checks + stats.asm_checks + stats.canonical_checks + stats.disasm_checks + stats.diff_isa_checks + stats.native_checks
+    let signed total_skipped ← stats.disasm_skipped + stats.diff_isa_skipped + stats.native_skipped
+    say("SUMMARY verified=§ (cli=§ object=§ asm=§ canonical=§ disasm=§ isa_diff=§ native=§) non_host_or_tool_skipped=§ (disasm=§ isa_diff=§ native=§)"(total_verified, stats.cli_checks, stats.object_checks, stats.asm_checks, stats.canonical_checks, stats.disasm_checks, stats.diff_isa_checks, stats.native_checks, total_skipped, stats.disasm_skipped, stats.diff_isa_skipped, stats.native_skipped))
+    say("ALL aarch64 VERIFICATION CHECKS PASSED")
+    process.exit_process(0)
+}
+
++++ faber test
+import from "./verify"
+
+fn push_u32_le(mut list<b8> out, signed v) → void {
+    out.append((v ∧ 0xff) ↦ u8 ↦ b8)
+    out.append(((v ⇒ 8) ∧ 0xff) ↦ u8 ↦ b8)
+    out.append(((v ⇒ 16) ∧ 0xff) ↦ u8 ↦ b8)
+    out.append(((v ⇒ 24) ∧ 0xff) ↦ u8 ↦ b8)
+}
+
+fn push_u64_le(mut list<b8> out, signed v) → void {
+    push_u32_le(mut out, v)
+    push_u32_le(mut out, v ⇒ 32)
+}
+
+fn push_zeros(mut list<b8> out, signed count) → void {
+    for range 0 ‥ count let ? {
+        out.append(|00|[0])
+    }
+}
+
+fn push_fixed_str(mut list<b8> out, string s, signed width) → void {
+    let list<b8> raw ← s ↦ list<b8>
+    mut signed i ← 0
+
+    for ∞ while i ≺ width {
+        if i ≺ raw.length() {
+            out.append(raw[i])
+        }
+        else {
+            out.append(|00|[0])
+        }
+
+        i ↑
+    }
+}
+
+fn build_sample_macho_arm64() → list<b8> {
+    # Header (32) + LC_SEGMENT_64 (72 + 80*2 = 232) + LC_BUILD_VERSION (24) + LC_SYMTAB (24) = 312
+    # Text (4) at 312, Relocs (8) at 316, Symtab (2*16 = 32) at 324, Strtab ("\0_entry\0_helper\0" = 16) at 356
+    mut list<b8> out ← empty
+    push_u32_le(mut out, 0xfeedfacf)
+    push_u32_le(mut out, 0x0100000c)
+    push_u32_le(mut out, 0)
+    push_u32_le(mut out, 1)
+    push_u32_le(mut out, 3)
+    push_u32_le(mut out, 280)
+    push_u32_le(mut out, 0)
+    push_u32_le(mut out, 0)
+    # LC_SEGMENT_64
+    push_u32_le(mut out, 0x19)
+    push_u32_le(mut out, 232)
+    push_zeros(mut out, 16)
+    push_u64_le(mut out, 0)
+    push_u64_le(mut out, 4)
+    push_u64_le(mut out, 312)
+    push_u64_le(mut out, 4)
+    push_u32_le(mut out, 7)
+    push_u32_le(mut out, 7)
+    push_u32_le(mut out, 2)
+    push_u32_le(mut out, 0)
+    # Section 0: __TEXT,__text
+    push_fixed_str(mut out, "__text", 16)
+    push_fixed_str(mut out, "__TEXT", 16)
+    push_u64_le(mut out, 0)
+    push_u64_le(mut out, 4)
+    push_u32_le(mut out, 312)
+    push_u32_le(mut out, 2)
+    push_u32_le(mut out, 316)
+    push_u32_le(mut out, 1)
+    push_u32_le(mut out, 0x80000400)
+    push_u32_le(mut out, 0)
+    push_u32_le(mut out, 0)
+    push_u32_le(mut out, 0)
+    # Section 1: __DATA,__bss
+    push_fixed_str(mut out, "__bss", 16)
+    push_fixed_str(mut out, "__DATA", 16)
+    push_u64_le(mut out, 4)
+    push_u64_le(mut out, 8)
+    push_u32_le(mut out, 0)
+    push_u32_le(mut out, 3)
+    push_u32_le(mut out, 0)
+    push_u32_le(mut out, 0)
+    push_u32_le(mut out, 1)
+    push_u32_le(mut out, 0)
+    push_u32_le(mut out, 0)
+    push_u32_le(mut out, 0)
+    # LC_BUILD_VERSION
+    push_u32_le(mut out, 0x32)
+    push_u32_le(mut out, 24)
+    push_u32_le(mut out, 1)
+    push_u32_le(mut out, 0x000e0000)
+    push_u32_le(mut out, 0x000e0000)
+    push_u32_le(mut out, 0)
+    # LC_SYMTAB
+    push_u32_le(mut out, 0x02)
+    push_u32_le(mut out, 24)
+    push_u32_le(mut out, 324)
+    push_u32_le(mut out, 2)
+    push_u32_le(mut out, 356)
+    push_u32_le(mut out, 16)
+    # Text (ret = 0xd65f03c0) at 312
+    push_u32_le(mut out, 0xd65f03c0)
+    # Reloc at 316: offset=0, sym=1, ext=1, length=2, type=2 (BRANCH26)
+    push_u32_le(mut out, 0)
+    push_u32_le(mut out, 0x2c000001)
+    # Symtab at 324: sym0 (_entry, ext T, n_type=0x0f), sym1 (_helper, ext U, n_type=0x01)
+    push_u32_le(mut out, 1)
+    out.append(|0f|[0])
+    out.append(|01|[0])
+    push_zeros(mut out, 2)
+    push_u64_le(mut out, 0)
+    push_u32_le(mut out, 8)
+    out.append(|01|[0])
+    out.append(|00|[0])
+    push_zeros(mut out, 2)
+    push_u64_le(mut out, 0)
+    # Strtab at 356: "\0_entry\0_helper\0" (16 bytes)
+    out.append(|00|[0])
+    out.extend("_entry" ↦ list<b8>)
+    out.append(|00|[0])
+    out.extend("_helper" ↦ list<b8>)
+    out.append(|00|[0])
+    return out
+}
+
+fn push_elf_shdr(mut list<b8> out, signed sh_name, signed sh_type, signed sh_offset, signed sh_size, signed sh_entsize) → void {
+    push_u32_le(mut out, sh_name)
+    push_u32_le(mut out, sh_type)
+    push_u64_le(mut out, 0)
+    push_u64_le(mut out, 0)
+    push_u64_le(mut out, sh_offset)
+    push_u64_le(mut out, sh_size)
+    push_u32_le(mut out, 0)
+    push_u32_le(mut out, 0)
+    push_u64_le(mut out, 8)
+    push_u64_le(mut out, sh_entsize)
+}
+
+fn build_sample_elf64_aarch64() → list<b8> {
+    # Header (64)
+    # Text (4) at 64, Symtab (3*24 = 72) at 68, Strtab ("\0entry\0helper\0" = 14) at 140
+    # Rela.text (24) at 154, Shstrtab ("\0.text\0.symtab\0.strtab\0.rela.text\0.shstrtab\0" = 45) at 178
+    # Section headers (6*64 = 384) at 224 (pad 1 byte at 223)
+    mut list<b8> out ← empty
+    out.extend(|7f 45 4c 46 02 01 01 00|)
+    push_zeros(mut out, 8)
+    out.append(|01|[0])
+    out.append(|00|[0])
+    out.append(|b7|[0])
+    out.append(|00|[0])
+    push_u32_le(mut out, 1)
+    push_u64_le(mut out, 0)
+    push_u64_le(mut out, 0)
+    push_u64_le(mut out, 224)
+    push_u32_le(mut out, 0)
+    out.append(|40|[0])
+    out.append(|00|[0])
+    push_zeros(mut out, 2)
+    push_zeros(mut out, 2)
+    out.append(|40|[0])
+    out.append(|00|[0])
+    out.append(|06|[0])
+    out.append(|00|[0])
+    out.append(|05|[0])
+    out.append(|00|[0])
+    # .text (4 bytes) at 64
+    push_u32_le(mut out, 0xd65f03c0)
+    # .symtab (72 bytes) at 68: null, entry (T, STB_GLOBAL=1 => 0x12), helper (U, STB_GLOBAL=1 => 0x10)
+    push_zeros(mut out, 24)
+    push_u32_le(mut out, 1)
+    out.append(|12|[0])
+    out.append(|00|[0])
+    out.append(|01|[0])
+    out.append(|00|[0])
+    push_u64_le(mut out, 0)
+    push_u64_le(mut out, 4)
+    push_u32_le(mut out, 7)
+    out.append(|10|[0])
+    out.append(|00|[0])
+    push_zeros(mut out, 2)
+    push_u64_le(mut out, 0)
+    push_u64_le(mut out, 0)
+    # .strtab (14 bytes) at 140
+    out.append(|00|[0])
+    out.extend("entry" ↦ list<b8>)
+    out.append(|00|[0])
+    out.extend("helper" ↦ list<b8>)
+    out.append(|00|[0])
+    # .rela.text (24 bytes) at 154: offset=0, r_type=283 (CALL26), r_sym=2 (helper)
+    push_u64_le(mut out, 0)
+    push_u32_le(mut out, 283)
+    push_u32_le(mut out, 2)
+    push_u64_le(mut out, 0)
+    # .shstrtab (44 bytes) at 178 + 2 pad bytes -> 224
+    out.append(|00|[0])
+    out.extend(".text" ↦ list<b8>)
+    out.append(|00|[0])
+    out.extend(".symtab" ↦ list<b8>)
+    out.append(|00|[0])
+    out.extend(".strtab" ↦ list<b8>)
+    out.append(|00|[0])
+    out.extend(".rela.text" ↦ list<b8>)
+    out.append(|00|[0])
+    out.extend(".shstrtab" ↦ list<b8>)
+    out.append(|00|[0])
+    push_zeros(mut out, 2)
+    # Shdrs at 224: 0=null, 1=.text, 2=.symtab, 3=.strtab, 4=.rela.text, 5=.shstrtab
+    push_zeros(mut out, 64)
+    push_elf_shdr(mut out, 1, 1, 64, 4, 0)
+    push_elf_shdr(mut out, 7, 2, 68, 72, 24)
+    push_elf_shdr(mut out, 15, 3, 140, 14, 0)
+    push_elf_shdr(mut out, 23, 4, 154, 24, 24)
+    push_elf_shdr(mut out, 34, 3, 178, 44, 0)
+    return out
+}
+
+describe "aarch64 verify binary parsers" {
+    test "parses Mach-O ARM64 and ELF64 AArch64 objects" {
+        do {
+            let verify.ParsedObject mobj ← verify.parse_macho_arm64(build_sample_macho_arm64())
+            assert mobj.sections.has("__TEXT,__text")
+            assert mobj.sections.has("__DATA,__bss")
+            assert (mobj.symbols.get("_entry") coalesce "") ≡ "T"
+            assert (mobj.symbols.get("_helper") coalesce "") ≡ "U"
+            assert mobj.text_relocs.length() ≡ 1 and mobj.text_relocs[0].kind ≡ 2
+
+            let verify.ParsedObject eobj ← verify.parse_elf64_aarch64(build_sample_elf64_aarch64())
+            assert eobj.sections.has(".text")
+            assert eobj.sections.has(".symtab")
+            assert eobj.sections.has(".rela.text")
+            assert (eobj.symbols.get("entry") coalesce "") ≡ "T"
+            assert (eobj.symbols.get("helper") coalesce "") ≡ "U"
+            assert eobj.text_relocs.length() ≡ 1 and eobj.text_relocs[0].kind ≡ 283
+        }
+        catch err {
+            panic "unexpected parser failure: §"(err)
+        }
+    }
+
+    test "rejects truncated or wrong-magic Mach-O and ELF64 inputs fail-closed" {
+        mut bool macho_bad ← false
+        mut bool elf_bad ← false
+
+        do {
+            let _ ? ← verify.parse_macho_arm64(|7f 45 4c 46|)
+        }
+        catch err {
+            let _ ? ← err
+            macho_bad ← true
+        }
+
+        do {
+            let _ ? ← verify.parse_elf64_aarch64(|cf fa ed fe|)
+        }
+        catch err {
+            let _ ? ← err
+            elf_bad ← true
+        }
+
+        assert macho_bad and elf_bad
+    }
+}

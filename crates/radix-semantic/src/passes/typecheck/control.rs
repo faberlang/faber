@@ -973,6 +973,7 @@ impl TypeChecker<'_> {
     /// exhaustiveness proof, nor a guarantee that all inference is solved.
     pub fn check_if(
         &mut self,
+        expr_id: radix_hir::HirId,
         cond: &mut HirExpression,
         then_block: &mut HirBlock,
         then_catch: Option<&mut HirCatch>,
@@ -1009,10 +1010,11 @@ impl TypeChecker<'_> {
         let incoming_loop_aliases = self.loop_facts.loop_aliases.clone();
         let field_before_branches = self.flow.field_facts.clone();
         let persistent_before_branches = self.flow.persistent_field_facts.clone();
-        let (then_ty, then_state, then_diverges) = self.with_flow_frame(|tc| {
+        let has_then_catch = then_catch.is_some();
+        let (then_ty, then_state, then_diverges, then_tail_range) = self.with_flow_frame(|tc| {
             if let Some(catch) = then_catch {
                 let slot = tc.fresh_catch_slot();
-                let (ty, state) = tc.with_error_sink(Some(ErrorSink::Local(slot)), |tc| {
+                let (ty, state, _) = tc.with_error_sink(Some(ErrorSink::Local(slot)), |tc| {
                     tc.check_block_with_refinement(then_block, block_expected, then_refine)
                 });
                 let protected = tc.exit_analysis().block(then_block);
@@ -1045,12 +1047,17 @@ impl TypeChecker<'_> {
                 } else {
                     ty
                 };
-                (ty, state, !protected.handled_by(handler).has(Exits::NORMAL))
+                (
+                    ty,
+                    state,
+                    !protected.handled_by(handler).has(Exits::NORMAL),
+                    None,
+                )
             } else {
-                let (ty, state) =
+                let (ty, state, tail_range) =
                     tc.check_block_with_refinement(then_block, block_expected, then_refine);
                 let diverges = !tc.exit_analysis().block(then_block).has(Exits::NORMAL);
-                (ty, state, diverges)
+                (ty, state, diverges, tail_range)
             }
         });
 
@@ -1071,18 +1078,19 @@ impl TypeChecker<'_> {
             std::mem::replace(&mut self.loop_facts.loop_aliases, incoming_loop_aliases);
         // A missing else is still a real normal edge: it carries the incoming
         // facts plus any refinement proven by the negated condition.
-        let (else_ty, else_state, else_diverges) =
+        let (else_ty, else_state, else_diverges, else_tail_range) =
             self.with_flow_frame(|tc| match else_block.as_deref_mut() {
                 Some(block) => {
-                    let (ty, state) =
+                    let (ty, state, tail_range) =
                         tc.check_block_with_refinement(block, block_expected, else_refine);
                     let diverges = !tc.exit_analysis().block(block).has(Exits::NORMAL);
-                    (ty, state, diverges)
+                    (ty, state, diverges, tail_range)
                 }
                 None => (
                     tc.vacuum_type(),
                     tc.state_with_refinement(else_refine),
                     false,
+                    None,
                 ),
             });
         match (then_diverges, else_diverges) {
@@ -1100,6 +1108,14 @@ impl TypeChecker<'_> {
             }
             (true, false) | (true, true) => {}
         }
+
+        self.record_if_expr_symbolic_range(
+            expr_id,
+            &incoming,
+            !has_then_catch && else_block.is_some(),
+            (then_diverges, then_tail_range, &then_state),
+            (else_diverges, else_tail_range, &else_state),
+        );
 
         // Apply the normal-edge join to the statement's continuation. The
         // second frame pop already restored the incoming edge. Diverging
@@ -2147,7 +2163,7 @@ impl TypeChecker<'_> {
         block: &mut HirBlock,
         expected: Option<TypeId>,
         refine: Facts,
-    ) -> (TypeId, FlowEdgeState) {
+    ) -> (TypeId, FlowEdgeState, Option<super::flow_range::IntRange>) {
         let mut saved: Vec<(DefId, Option<BindingInfo>)> = Vec::new();
         // Interval facts are scoped to the branch the same way: whatever the
         // block establishes or kills is captured in `state` below, and the
@@ -2191,6 +2207,11 @@ impl TypeChecker<'_> {
             self.vacuum_type()
         };
         let ty = self.normal_block_type(block, ty);
+        let tail_range = block
+            .expr
+            .as_deref()
+            .filter(|tail| self.is_integer_expr(tail))
+            .map(|tail| self.range_of_expr(tail));
         let mut state = self.capture_flow_edge_state();
         state.mark_all_invalidated(assignment_targets_in_block(block));
         self.pop_assert_refinement_frame();
@@ -2203,7 +2224,56 @@ impl TypeChecker<'_> {
                 self.restore_binding(def_id, original);
             }
         }
-        (ty, state)
+        (ty, state, tail_range)
+    }
+
+    fn record_if_expr_symbolic_range(
+        &mut self,
+        expr_id: radix_hir::HirId,
+        incoming: &FlowEdgeState,
+        eligible: bool,
+        then_branch: (bool, Option<super::flow_range::IntRange>, &FlowEdgeState),
+        else_branch: (bool, Option<super::flow_range::IntRange>, &FlowEdgeState),
+    ) {
+        self.store_state.flow_symbolic_expr_ranges.remove(&expr_id);
+        if !eligible {
+            return;
+        }
+        let (then_diverges, then_range, then_state) = then_branch;
+        let (else_diverges, else_range, else_state) = else_branch;
+        let joined = match (then_diverges, else_diverges) {
+            (false, false) => {
+                let (Some(tr), Some(er)) = (then_range.as_ref(), else_range.as_ref()) else {
+                    return;
+                };
+                RangeSnapshot::hull_with_edges(
+                    &[(tr, &then_state.ranges), (er, &else_state.ranges)],
+                    &|def_id| self.declared_binding_lo(def_id),
+                )
+            }
+            (false, true) => then_range,
+            (true, false) => else_range,
+            (true, true) => None,
+        };
+        let Some(joined) = joined else {
+            return;
+        };
+        // WHY: a branch block may return or bind a block-local `let`; strip any
+        // `DefId` not visible before the `if`/`when` so branch-local names never escape.
+        let sanitized = super::flow_range_produce::filter_range_subjects(joined, |def_id| {
+            incoming.bindings.contains_key(&def_id)
+                || self.fn_scope.size_params.contains_def(def_id)
+                || self.const_values.consts.contains_key(&def_id)
+                || self
+                    .resolver
+                    .get_symbol(def_id)
+                    .is_some_and(|sym| sym.kind == crate::SymbolKind::IndexParam)
+        });
+        if !sanitized.is_unbounded() {
+            self.store_state
+                .flow_symbolic_expr_ranges
+                .insert(expr_id, sanitized);
+        }
     }
 
     /// Check a loop body without a condition-derived entry refinement.
@@ -2458,7 +2528,21 @@ impl TypeChecker<'_> {
         };
         // Interval facts join by hull, independently of the type facts below.
         let edge_ranges: Vec<&RangeSnapshot> = states.iter().map(|state| &state.ranges).collect();
-        let ranges = self.flow.range_flow.join(&incoming.ranges, &edge_ranges);
+        let fn_scope = &self.fn_scope;
+        let scopes = &self.scopes;
+        let types: &super::TypeTable = self.types;
+        let infer = &self.infer;
+        let nominals = &self.nominals;
+        let resolver = &self.resolver;
+        let ranges = self.flow.range_flow.join_with_binding_floor(
+            &incoming.ranges,
+            &edge_ranges,
+            |def_id| {
+                super::flow_range_produce::declared_binding_lo_fields(
+                    fn_scope, scopes, types, infer, nominals, resolver, def_id,
+                )
+            },
+        );
         if states.len() == 1 {
             // One normal edge: its own state is the join. Only bindings it
             // assigned fall back to the declared base, since the refined fact
@@ -2699,6 +2783,10 @@ impl TypeChecker<'_> {
         // A store re-points the cell: its interval and every fact bounded by
         // its old live length are dead whether or not a type fact existed.
         self.flow.range_flow.drop_subject(def_id);
+        self.invalidate_non_range_flow_fact(def_id);
+    }
+
+    fn invalidate_non_range_flow_fact(&mut self, def_id: DefId) {
         self.flow
             .assert_stack
             .retain_equal_lengths(|pair| pair.0.0 != def_id && pair.1.0 != def_id);
@@ -2778,7 +2866,13 @@ impl TypeChecker<'_> {
     pub(crate) fn invalidate_assignments_in_expr(&mut self, expr: &HirExpression) {
         let effects = assignment_targets_in_expr(expr);
         for def_id in effects.targets {
-            self.invalidate_flow_fact(def_id);
+            self.invalidate_non_range_flow_fact(def_id);
+        }
+        // WHY: `check_assign` already invalidates/re-seeds bare integer targets and `check_if`
+        // joins edge intervals cleanly. Only unjoined multi-arm/handler forms (`Match`,
+        // `PolicyDispatch`, `Handled`) need post-hoc `range_flow` invalidation here.
+        for def_id in unjoined_range_targets_in_expr(expr) {
+            self.flow.range_flow.drop_subject(def_id);
         }
         for base in effects.field_roots {
             self.drop_field_facts_rooted_at(base);
@@ -3267,6 +3361,30 @@ impl AssignmentTargetCollector<'_> {
             None => self.kills_ranges = true,
         }
     }
+}
+
+fn unjoined_range_targets_in_expr(expr: &HirExpression) -> FxHashSet<DefId> {
+    #[derive(Default)]
+    struct UnjoinedCollector(FxHashSet<DefId>);
+
+    impl HirVisitor for UnjoinedCollector {
+        fn visit_expr(&mut self, expr: &HirExpression) {
+            match &expr.kind {
+                HirExpressionKind::Match { .. }
+                | HirExpressionKind::PolicyDispatch { .. }
+                | HirExpressionKind::Handled { .. }
+                | HirExpressionKind::Trap(_)
+                | HirExpressionKind::CallDefault { .. } => {
+                    self.0.extend(assignment_targets_in_expr(expr).targets);
+                }
+                _ => walk_expr(self, expr),
+            }
+        }
+    }
+
+    let mut collector = UnjoinedCollector::default();
+    collector.visit_expr(expr);
+    collector.0
 }
 
 #[cfg(test)]

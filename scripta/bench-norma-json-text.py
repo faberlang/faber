@@ -9,12 +9,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 LIBRARY_SOURCE = ROOT / "native" / "norma" / "src"
-FABER = ROOT / "target" / "debug" / "faber"
+FABER = ROOT / "target" / "debug" / "faber-bare"
 
 
 def main() -> int:
     if not FABER.is_file():
-        raise SystemExit("missing target/debug/faber; build it with `cargo build -p faber`")
+        raise SystemExit("missing target/debug/faber-bare; build it with `cargo build -p faber`")
 
     wire = '{"value":"' + ("a" * (1 << 20)) + '"}'
     source = f'''+++ toml\nlocale = "en"\n+++ faber\nimport from "./json" json_codec

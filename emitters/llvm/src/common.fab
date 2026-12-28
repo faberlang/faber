@@ -1,0 +1,161 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Overview}
+\texttt{emitters/llvm/src/common.fab} is the shared leaf module for
+\texttt{faber-emit-llvm}. It defines the unified \texttt{LlvmError} type and
+protocol-v1 refusal adapter alongside shared LLVM type/calling-convention
+spellings, ASCII section/case helpers, and byte-level LLVM string escaping.
+
++++ faber
+# Shared error type, protocol refusal adapter, and LLVM IR text helpers.
+import from "norma:emitter/protocol"
+import from "norma:lir/types"
+
+@ public
+class LlvmError {
+    let string category
+    let string issue
+    let string shape
+    let string message
+    let signed exit_code
+}
+
+@ public
+fn make_error(string category, string issue, string shape, string message, signed exit_code) → LlvmError {
+    return LlvmError { category ← category, issue ← issue, shape ← shape, message ← message, exit_code ← exit_code }
+}
+
+@ public
+fn to_refusal(LlvmError err) → protocol.Refusal {
+    return protocol.target_refusal("llvm", err.category, err.issue, err.shape, err.message)
+}
+
+@ public
+fn llvm_ty(types.Ty ty) → string {
+    match ty {
+        case types.Ty.I8 then return "i8"
+        case types.Ty.I16 then return "i16"
+        case types.Ty.I32 then return "i32"
+        case types.Ty.I64 then return "i64"
+        case types.Ty.I128 then return "i128"
+        case types.Ty.F32 then return "float"
+        case types.Ty.F64 then return "double"
+        case types.Ty.Ptr then return "ptr"
+        case types.Ty.V128 let lane {
+            match lane {
+                case types.LaneTy.I8 then return "<16 x i8>"
+                case types.LaneTy.I16 then return "<8 x i16>"
+                case types.LaneTy.I32 then return "<4 x i32>"
+                case types.LaneTy.I64 then return "<2 x i64>"
+                case types.LaneTy.F32 then return "<4 x float>"
+                case types.LaneTy.F64 then return "<2 x double>"
+            }
+        }
+    }
+}
+
+@ public
+fn llvm_cc(types.CallConv cc) → string {
+    match cc {
+        case FaberFast then return "fastcc"
+        case PlatformC then return "ccc"
+    }
+}
+
+@ public
+fn is_printable_section_ascii(string s) → bool {
+    if s.is_empty() then return false
+
+    let list<b8> bytes ↤ s
+    return bytes.all(fn (b8 raw) capture → bool {
+        let signed b ↤ raw ↦ u8
+        return b ≽ 33 and b ≼ 126
+    })
+}
+
+@ public
+fn escape_bytes(list<b8> bytes) → string {
+    mut list<b8> out ← empty
+
+    for from bytes let raw {
+        let signed b ↤ raw ↦ u8
+
+        if b ≺ 32 or b ≻ 126 or b ≡ 34 or b ≡ 92 {
+            let list<b8> esc ↤ "\\§"(b ¶ "02X")
+            out.extend(esc)
+        }
+        else {
+            out.append(raw)
+        }
+    }
+
+    return out ↦ string ⊥ ""
+}
+
+@ public
+fn llvm_escape_string(string s) → string {
+    let list<b8> bytes ↤ s
+    return escape_bytes(bytes)
+}
+
+@ public
+fn ascii_lower(string text) → string {
+    let list<b8> bytes ↤ text
+    mut list<b8> out ← empty
+
+    for from bytes let raw {
+        let signed b ↤ raw ↦ u8
+
+        if b ≽ 65 and b ≼ 90 {
+            let u8 low ↤ b + 32 ⊥ 0
+            let b8 low_b ↤ low
+            out.append(low_b)
+        }
+        else {
+            out.append(raw)
+        }
+    }
+
+    return out ↦ string ⊥ text
+}
+
++++ faber test
+import from "./common"
+import from "norma:emitter/protocol"
+import from "norma:lir/types"
+
+describe "shared LLVM emitter helpers" {
+    test "formats scalar and V128 types and calling conventions" {
+        assert common.llvm_ty(variant types.Ty.I32) ≡ "i32"
+        assert common.llvm_ty(variant types.Ty.F64) ≡ "double"
+        assert common.llvm_ty(variant types.Ty.Ptr) ≡ "ptr"
+        assert common.llvm_ty(variant types.Ty.V128 { lane ← types.LaneTy.F32 }) ≡ "<4 x float>"
+        assert common.llvm_cc(types.CallConv.FaberFast) ≡ "fastcc"
+        assert common.llvm_cc(types.CallConv.PlatformC) ≡ "ccc"
+    }
+
+    test "escapes strings and raw byte lists with uppercase hex" {
+        assert common.llvm_escape_string(«a"b\c») ≡ «a\22b\5Cc»
+        let list<b8> raw ← [0x00, 0x41, 0xFF, 0x7F]
+        assert common.escape_bytes(raw) ≡ «\00A\FF\7F»
+    }
+
+    test "lowercases ASCII and validates printable section names" {
+        assert common.ascii_lower("AArch64-APPLE-Darwin_123") ≡ "aarch64-apple-darwin_123"
+        assert common.is_printable_section_ascii(".rodata")
+        assert ¬ common.is_printable_section_ascii("")
+        assert ¬ common.is_printable_section_ascii("bad section")
+    }
+
+    test "converts LlvmError to protocol Refusal" {
+        let _ err ← common.make_error("usage", "llvm_invalid_option", "cli", "bad flag", protocol.EXIT_USAGE)
+        let protocol.Refusal r ← common.to_refusal(err)
+        assert r.target ≡ "llvm"
+        assert r.category ≡ "usage"
+        assert r.code ≡ "llvm_invalid_option"
+        assert r.item ≡ "cli"
+        assert r.message ≡ "bad flag"
+    }
+}

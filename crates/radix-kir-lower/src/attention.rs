@@ -343,8 +343,9 @@ pub fn build(
         .checked_mul(spec.q_per_kv)
         .and_then(|heads| u32::try_from(heads).ok())
         .ok_or(shape("an attention head count above 2^32 - 1"))?;
-    let head_dim =
-        u32::try_from(spec.head_dim).map_err(|_| shape("a head width above 2^32 - 1"))?;
+    if u32::try_from(spec.head_dim).is_err() {
+        return Err(shape("a head width above 2^32 - 1"));
+    }
     let q_per_kv =
         u32::try_from(spec.q_per_kv).map_err(|_| shape("a GQA grouping factor above 2^32 - 1"))?;
 
@@ -462,10 +463,14 @@ pub fn build(
             )
         };
         let group = b.bind(div(head.clone(), lit_u32(q_per_kv)));
+        let ring_mul = |a: Expr, c: Expr| Expr::arith(ArithOp::WrapMul, a, c);
+        let ring_add = |a: Expr, c: Expr| Expr::arith(ArithOp::WrapAdd, a, c);
         // The tokens this row reads.
+        // WHY: `position` (nonnegative i32 or u32) and `row` (`u32`) sum to at most
+        // `2 * u32::MAX + 1 < 2^33 << 2^64`, so `WrapAdd` in `u64` cannot overflow.
         let token_end = if let Some((position, valid_len)) = &cursor_scalars {
-            let causal_end = add(
-                add(u64_of(position.clone()), u64_of(row.clone())),
+            let causal_end = ring_add(
+                ring_add(u64_of(position.clone()), u64_of(row.clone())),
                 lit_u64(1),
             );
             convert(
@@ -479,7 +484,7 @@ pub fn build(
             let position = cursor.load(lit_u32(0));
             let valid_len = cursor.load(lit_u32(1));
             let invocation_rows = cursor.load(lit_u32(2));
-            let causal_end = add(add(u64_of(position), u64_of(row.clone())), lit_u64(1));
+            let causal_end = ring_add(ring_add(u64_of(position), u64_of(row.clone())), lit_u64(1));
             let bounded = convert(
                 min(min(causal_end, u64_of(valid_len)), u64_of(capacity.clone())),
                 ScalarType::U32,
@@ -490,7 +495,13 @@ pub fn build(
             );
             select(readable, bounded, lit_u32(0))
         } else {
-            min(index(add(row.clone(), lit_u32(1))), capacity.clone())
+            convert(
+                min(
+                    ring_add(u64_of(row.clone()), lit_u64(1)),
+                    u64_of(capacity.clone()),
+                ),
+                ScalarType::U32,
+            )
         };
         let token_end = b.bind(token_end);
         // Flat offsets, `u64`: the query row's first element, the KV head's
@@ -499,8 +510,6 @@ pub fn build(
         // their tensors, so every product is an offset inside the buffer's
         // index domain, below 2^63, where the ring word is exact — and the
         // capability gate asks no wide carrier for it.
-        let ring_mul = |a: Expr, c: Expr| Expr::arith(ArithOp::WrapMul, a, c);
-        let ring_add = |a: Expr, c: Expr| Expr::arith(ArithOp::WrapAdd, a, c);
         // `head * query_rows + row` in 64 bits: a packed launch admits more
         // than 2^32 pairs, so the u32 product of the row and head counts
         // would wrap and read another head's row.
@@ -525,13 +534,30 @@ pub fn build(
             .collect();
         // This lane's output element of slot `i`; a ragged head clamps it in
         // range for the load and guards the store.
-        let element = |i: u32| index(add(lane.clone(), lit_u32(i * width)));
-        let clamped = |i: u32| {
-            if whole {
-                element(i)
-            } else {
-                min(element(i), lit_u32(head_dim - 1))
-            }
+        // WHY: `lane < width <= 32` and `i * width < head_dim + width` (`head_dim <= 1024`),
+        // so `lane + i * width` in `u64` cannot overflow; binding `slot_offsets` outside the
+        // token loop avoids repeating offset additions and conversions inside `valid_len`.
+        let element_u64 = |i: u32| {
+            ring_add(
+                u64_of(lane.clone()),
+                lit_u64(u64::from(i) * u64::from(width)),
+            )
+        };
+        let slot_offsets: Vec<_> = (0..slots)
+            .map(|i| {
+                b.bind(if whole {
+                    element_u64(i)
+                } else {
+                    min(element_u64(i), lit_u64(spec.head_dim - 1))
+                })
+            })
+            .collect();
+        let slot_in_bounds: Vec<_> = if whole {
+            Vec::new()
+        } else {
+            (0..slots)
+                .map(|i| b.bind(lt(element_u64(i), hd_u64())))
+                .collect()
         };
         // Packed: this lane's query slot loads, hoisted out of the token
         // loop. Lane `l` owns the dot's partial `l` (the elements
@@ -539,14 +565,9 @@ pub fn build(
         // below reproduces the fold's halving tree bit for bit: each partial
         // starts from +0.0 and adds its elements ascending, and a ragged
         // tail adds +0.0, which never changes a partial that started at +0.0.
-        let q_slots: Vec<_> = (0..slots)
-            .map(|i| {
-                b.bind(qb.load(Expr::arith(
-                    ArithOp::WrapAdd,
-                    q_base.clone(),
-                    u64_of(clamped(i)),
-                )))
-            })
+        let q_slots: Vec<_> = slot_offsets
+            .iter()
+            .map(|offset| b.bind(qb.load(ring_add(q_base.clone(), offset.clone()))))
             .collect();
 
         b.for_serial(
@@ -554,11 +575,8 @@ pub fn build(
             lit_u32(0),
             token_end.clone(),
             |b, token| {
-                let token_offset = b.bind(Expr::arith(
-                    ArithOp::WrapAdd,
-                    kv_base.clone(),
-                    Expr::arith(ArithOp::WrapMul, u64_of(token), hd_u64()),
-                ));
+                let token_offset =
+                    b.bind(ring_add(kv_base.clone(), ring_mul(u64_of(token), hd_u64())));
                 let dot = if packed {
                     // The shuffle butterfly in the `Defined(width)` order:
                     // the per-lane partial sums its elements ascending from
@@ -568,20 +586,12 @@ pub fn build(
                     // clamped loads are in bounds even where the select
                     // discards them.
                     let partial = b.var(ScalarType::F32, lit_f32(0.0));
-                    for (i, q) in (0..slots).zip(&q_slots) {
-                        let key = kb.load(Expr::arith(
-                            ArithOp::WrapAdd,
-                            token_offset.clone(),
-                            u64_of(clamped(i)),
-                        ));
+                    for (i, (q, offset)) in q_slots.iter().zip(&slot_offsets).enumerate() {
+                        let key = kb.load(ring_add(token_offset.clone(), offset.clone()));
                         let term = if whole {
                             mul(q.clone(), key)
                         } else {
-                            select(
-                                lt(element(i), lit_u32(head_dim)),
-                                mul(q.clone(), key),
-                                lit_f32(0.0),
-                            )
+                            select(slot_in_bounds[i].clone(), mul(q.clone(), key), lit_f32(0.0))
                         };
                         b.assign(partial, add(partial.get(), term));
                     }
@@ -608,16 +618,8 @@ pub fn build(
                             // tensors, inside the index domain, so each address
                             // sum stays below 2^63 and the ring word is exact.
                             mul(
-                                qb.load(Expr::arith(
-                                    ArithOp::WrapAdd,
-                                    q_base.clone(),
-                                    u64_of(d.clone()),
-                                )),
-                                kb.load(Expr::arith(
-                                    ArithOp::WrapAdd,
-                                    token_offset.clone(),
-                                    u64_of(d),
-                                )),
+                                qb.load(ring_add(q_base.clone(), u64_of(d.clone()))),
+                                kb.load(ring_add(token_offset.clone(), u64_of(d))),
                             )
                         },
                     )
@@ -648,8 +650,8 @@ pub fn build(
                     |b| {
                         let old_scale = b.bind(math1(MathFn::Exp, sub(m.get(), shift)));
                         b.assign(s, add(mul(s.get(), old_scale.clone()), token_scale.clone()));
-                        for (i, acc) in (0..slots).zip(&acc) {
-                            let value = vb.load(add(token_offset.clone(), u64_of(clamped(i))));
+                        for (offset, acc) in slot_offsets.iter().zip(&acc) {
+                            let value = vb.load(ring_add(token_offset.clone(), offset.clone()));
                             b.assign(
                                 *acc,
                                 add(
@@ -661,8 +663,8 @@ pub fn build(
                     },
                     |b| {
                         b.assign(s, add(s.get(), token_scale.clone()));
-                        for (i, acc) in (0..slots).zip(&acc) {
-                            let value = vb.load(add(token_offset.clone(), u64_of(clamped(i))));
+                        for (offset, acc) in slot_offsets.iter().zip(&acc) {
+                            let value = vb.load(ring_add(token_offset.clone(), offset.clone()));
                             b.assign(*acc, add(acc.get(), mul(token_scale.clone(), value)));
                         }
                     },
@@ -672,17 +674,25 @@ pub fn build(
         );
         let reads_tokens = lt(lit_u32(0), token_end);
         let inv_s = b.bind(div(lit_f32(1.0), s.get()));
-        for (i, acc) in (0..slots).zip(&acc) {
+        for (i, acc) in acc.iter().enumerate() {
             let value = select(
                 reads_tokens.clone(),
                 mul(acc.get(), inv_s.clone()),
                 lit_f32(0.0),
             );
-            let target = out.at(add(out_base.clone(), u64_of(element(i))));
+            let slot = u32::try_from(i).unwrap_or(0);
+            let target = out.at(ring_add(
+                out_base.clone(),
+                if whole {
+                    slot_offsets[i].clone()
+                } else {
+                    element_u64(slot)
+                },
+            ));
             if whole {
                 b.store(target, value);
             } else {
-                b.if_then(lt(element(i), lit_u32(head_dim)), |b| {
+                b.if_then(slot_in_bounds[i].clone(), |b| {
                     b.store(target, value);
                 });
             }

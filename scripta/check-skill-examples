@@ -6,6 +6,8 @@ throwaway directory and handed to `faber check`.  The info string carries the
 block's contract:
 
   ```fab               the block must pass `faber check`
+  ```fab run           the block must pass `faber check` and execute cleanly via `faber run`
+                       (if it contains a `+++ text stdout` section, stdout must match exactly)
   ```fab file=a/b.fab  stage the block at `a/b.fab` (enabling sibling imports) and check it
   ```fab reject=CODE   the block must fail, and CODE must appear in the output
   ```fab fragment      an incomplete excerpt; skipped and listed
@@ -36,22 +38,34 @@ from pathlib import Path
 
 FENCE = re.compile(r"^(?P<indent>\s{0,3})(?P<fence>`{3,}|~{3,})(?P<info>.*)$")
 TEST_SECTION = re.compile(r"^\+\+\+\s+faber\s+test\b", re.MULTILINE)
+SECTION_MARKER = re.compile(r"^\+\+\+(?:\s|$)")
+STDOUT_SECTION = re.compile(r"^\+\+\+\s+text\s+stdout\s*$")
 
 SELF_TEST_FIXTURES = (
     (
         "a plain fab block passes",
-        "```fab\nmain {\n    print \"hi\"\n}\n```\n",
+        '```fab\nimport from "norma:console"\n\nmain {\n    console.out ⇇ "hi\\n"\n}\n```\n',
         "pass",
     ),
     (
-        "a reject=SEM010 block rejects with SEM010",
-        "```fab reject=SEM010\nfn run() → void {\n    return thread\n}\n\nmain {\n    run()\n}\n```\n",
+        "a reject=E1038 block rejects with E1038",
+        "```fab reject=E1038\nfn run() → void {\n    return thread\n}\n\nmain {\n    run()\n}\n```\n",
         "reject",
     ),
     (
-        "a reject=SEM010 block failing with another code is a failure",
-        "```fab reject=SEM010\nmain {\n    let int x ← 1\n    if x ≠ 2 {\n        print \"no\"\n    }\n}\n```\n",
+        "a reject=E1038 block failing with another code is a failure",
+        '```fab reject=E1038\nimport from "norma:console"\n\nmain {\n    let signed x ← 1\n    if x == 2 {\n        console.out ⇇ "no\\n"\n    }\n}\n```\n',
         "wrong-code",
+    ),
+    (
+        "a fab run block with matching stdout passes",
+        '```fab run\n+++ faber\nimport from "norma:console"\n\nmain {\n    console.out ⇇ "hi\\n"\n}\n\n+++ text stdout\nhi\n```\n',
+        "pass",
+    ),
+    (
+        "a fab run block with mismatched stdout fails",
+        '```fab run\n+++ faber\nimport from "norma:console"\n\nmain {\n    console.out ⇇ "hi\\n"\n}\n\n+++ text stdout\nbye\n```\n',
+        "run-fail",
     ),
 )
 
@@ -67,13 +81,14 @@ class Block:
 
 @dataclass(frozen=True)
 class Contract:
-    """What a block's info string demands of `faber check`."""
+    """What a block's info string demands of `faber check` (and optional `faber run`)."""
 
     ok: bool
     skipped: bool
     detail: str
     valid: bool = True
     file: str | None = None
+    run: bool = False
 
 
 @dataclass(frozen=True)
@@ -124,9 +139,15 @@ def contract_for(info: str) -> Contract:
         return Contract(ok=True, skipped=False, detail="must pass")
     staged_file: str | None = None
     reject_code: str | None = None
+    run_program = False
+    is_fragment = False
     for token in tokens:
         if token == "fragment":
-            return Contract(ok=True, skipped=True, detail="fragment")
+            is_fragment = True
+            continue
+        if token == "run":
+            run_program = True
+            continue
         if token.startswith("file="):
             rel = token[len("file=") :]
             rel_path = Path(rel)
@@ -141,9 +162,26 @@ def contract_for(info: str) -> Contract:
             reject_code = code
             continue
         return Contract(ok=False, skipped=False, detail=f"unknown attribute `{token}`", valid=False)
+    if is_fragment:
+        if run_program or reject_code is not None:
+            return Contract(
+                ok=False,
+                skipped=False,
+                detail="cannot combine `fragment` with `run` or `reject=`",
+                valid=False,
+            )
+        return Contract(ok=True, skipped=True, detail="fragment")
     if reject_code is not None:
+        if run_program:
+            return Contract(
+                ok=False,
+                skipped=False,
+                detail="cannot combine `run` with `reject=`",
+                valid=False,
+            )
         return Contract(ok=False, skipped=False, detail=f"reject={reject_code}", file=staged_file)
-    return Contract(ok=True, skipped=False, detail="must pass", file=staged_file)
+    detail = "must pass and run" if run_program else "must pass"
+    return Contract(ok=True, skipped=False, detail=detail, file=staged_file, run=run_program)
 
 
 def block_path(directory: Path, line: int, contract: Contract) -> Path:
@@ -154,6 +192,49 @@ def block_path(directory: Path, line: int, contract: Contract) -> Path:
 
 def is_test_block(path: Path, source: str) -> bool:
     return path.suffix == ".proba" or TEST_SECTION.search(source) is not None
+
+
+def extract_expected_stdout(source: str) -> str | None:
+    """Return the payload of a `+++ text stdout` section, or None if absent."""
+    lines = source.splitlines(keepends=True)
+    for index, line in enumerate(lines):
+        if STDOUT_SECTION.match(line.rstrip("\r\n")):
+            body: list[str] = []
+            followed_by_section = False
+            for rest in lines[index + 1 :]:
+                if SECTION_MARKER.match(rest):
+                    followed_by_section = True
+                    break
+                body.append(rest)
+            if followed_by_section and body and body[-1] in ("\n", "\r\n"):
+                body.pop()
+            return "".join(body)
+    return None
+
+
+def run_block_program(faber: str, path: Path, source: str) -> tuple[bool, str]:
+    try:
+        run_result = subprocess.run(
+            [faber, "run", str(path)],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
+        )
+    except subprocess.TimeoutExpired:
+        return (False, "run timed out after 30s")
+    run_output = run_result.stdout + run_result.stderr
+    if run_result.returncode != 0:
+        return (False, f"run exited {run_result.returncode}: {first_line(run_output)}")
+    expected = extract_expected_stdout(source)
+    if expected is not None:
+        if run_result.stdout != expected:
+            return (
+                False,
+                f"run stdout mismatch: expected {expected!r}, got {run_result.stdout!r}",
+            )
+        return (True, "passed (check + run stdout)")
+    return (True, "passed (check + run)")
 
 
 def run_block_tests(faber: str, path: Path) -> tuple[bool, str]:
@@ -167,6 +248,28 @@ def run_block_tests(faber: str, path: Path) -> tuple[bool, str]:
     if test_result.returncode != 0:
         return (False, f"test exited {test_result.returncode}: {first_line(test_output)}")
     return (True, "passed (check + test)")
+
+
+def execute_post_checks(
+    faber: str, path: Path, source: str, contract: Contract
+) -> tuple[bool, str]:
+    """Run optional `faber run` and/or `faber test` post-checks for a checked block."""
+    needs_run = contract.run
+    needs_test = is_test_block(path, source)
+    if not needs_run and not needs_test:
+        return (True, "passed")
+    details: list[str] = ["check"]
+    if needs_run:
+        passed, detail = run_block_program(faber, path, source)
+        if not passed:
+            return (False, detail)
+        details.append("run stdout" if "stdout" in detail else "run")
+    if needs_test:
+        passed, detail = run_block_tests(faber, path)
+        if not passed:
+            return (False, detail)
+        details.append("test")
+    return (True, f"passed ({' + '.join(details)})")
 
 
 def check_block(
@@ -203,8 +306,8 @@ def check_block(
                 passed=False,
                 detail=f"check exited {result.returncode}: {first_line(output)}",
             )
-        if run_tests and is_test_block(path, source):
-            passed, detail = run_block_tests(faber, path)
+        if run_tests and (contract.run or is_test_block(path, source)):
+            passed, detail = execute_post_checks(faber, path, source, contract)
             return Outcome(contract=contract, passed=passed, detail=detail)
         return Outcome(contract=contract, passed=True, detail="passed")
 
@@ -257,12 +360,14 @@ def check_file(faber: str, path: Path, directory: Path) -> tuple[int, int]:
         if (
             outcome.passed
             and outcome.contract.ok
-            and is_test_block(staged_path, block.source)
+            and (outcome.contract.run or is_test_block(staged_path, block.source))
         ):
             previous = staged_path.read_text(encoding="utf-8") if staged_path.exists() else None
             try:
                 staged_path.write_text(block.source, encoding="utf-8")
-                passed, detail = run_block_tests(faber, staged_path)
+                passed, detail = execute_post_checks(
+                    faber, staged_path, block.source, outcome.contract
+                )
             finally:
                 if previous is not None:
                     staged_path.write_text(previous, encoding="utf-8")
@@ -290,6 +395,8 @@ def self_test(faber: str, directory: Path) -> int:
             ok = outcome.passed and outcome.contract.ok
         elif expectation == "reject":
             ok = outcome.passed and not outcome.contract.ok
+        elif expectation == "run-fail":
+            ok = not outcome.passed and outcome.contract.ok and outcome.contract.run
         else:
             ok = not outcome.passed and not outcome.contract.ok
         if ok:

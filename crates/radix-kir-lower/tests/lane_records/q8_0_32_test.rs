@@ -147,7 +147,7 @@ fn q8_0_32_field_layout_decodes_on_oracle_and_backends() {
             function: &function,
             signature: &signature,
             context: &context,
-            domain: 0,
+            domain: Some(0),
             rank: 1,
             nested_workgroup: None,
             functions: &[],

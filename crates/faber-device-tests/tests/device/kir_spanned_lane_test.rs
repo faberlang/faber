@@ -334,7 +334,7 @@ main {}
         signature.output.access = radix_mir::MirKernelResourceAccess::ReadWrite;
         let mut role_unit = unit.clone();
         role_unit.plan = radix_kir_lower::CollectionKernelPlan::LaneGrid {
-            source_resource,
+            source_resource: Some(source_resource),
             rank,
             nested_workgroup: None,
             group_outer_axes: None,
@@ -352,7 +352,7 @@ main {}
             function: &function,
             signature: &signature,
             context,
-            domain: source_resource,
+            domain: Some(source_resource),
             rank,
             nested_workgroup: None,
             functions: &[],

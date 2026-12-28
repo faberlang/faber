@@ -7,7 +7,7 @@ into a temporary native CLIF executable and verifies all 63 H2 golden vectors
 against `docs/design/bfab-v1-vectors/manifest.json`.
 
 Usage:
-  FABER=./target/debug/faber python3 -B -m unittest -v emitters/wasm/tests/bfab_v1_faber_test.py
+  FABER=./target/debug/faber-full python3 -B -m unittest -v emitters/wasm/tests/bfab_v1_faber_test.py
 """
 
 from __future__ import annotations
@@ -35,7 +35,7 @@ def _resolve_faber() -> str:
     env = os.environ.get("FABER")
     if env:
         return env
-    local_debug = REPO_ROOT / "target" / "debug" / "faber"
+    local_debug = REPO_ROOT / "target" / "debug" / "faber-full"
     if local_debug.exists():
         return str(local_debug)
     return shutil.which("faber") or "faber"

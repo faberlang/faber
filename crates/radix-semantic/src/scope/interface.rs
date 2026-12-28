@@ -548,10 +548,76 @@ impl Resolver {
                 }
                 Some(imported)
             }
+            FileExportKind::Space(space) => {
+                let name = interner.intern(&space.name);
+                if let Some(path) = local_key
+                    && let Some(&(existing_ty, existing_def)) =
+                        local_source_nominals.get(&(path, InterfaceNominalKind::Space, name))
+                {
+                    return Some(ImportedFileExport::Type(ImportedFileType {
+                        ty: existing_ty,
+                        def_id: Some(existing_def),
+                        methods: Vec::new(),
+                        decl_param_kinds: InterfaceGenericParam::kinds(&space.params),
+                    }));
+                }
+                let imported =
+                    self.install_space_file_export_shell(space, types, interner, export_identity);
+                if let Some(path) = local_key
+                    && let ImportedFileExport::Type(ImportedFileType {
+                        ty,
+                        def_id: Some(def_id),
+                        ..
+                    }) = &imported
+                {
+                    local_source_nominals
+                        .insert((path, InterfaceNominalKind::Space, name), (*ty, *def_id));
+                }
+                Some(imported)
+            }
             FileExportKind::TypeAlias(_)
             | FileExportKind::Const(..)
             | FileExportKind::Function(_) => None,
         }
+    }
+
+    /// Install an imported `spatium` shell and register its axes and methods under the canonical `DefId`.
+    fn install_space_file_export_shell(
+        &mut self,
+        space: &crate::file_interface::InterfaceSpaceExport,
+        types: &mut TypeTable,
+        interner: &mut radix_lexer::Interner,
+        export_identity: Option<&InterfaceLibraryIdentity>,
+    ) -> ImportedFileExport {
+        let imported = self.import_nominal_file_export(
+            interner.intern(&space.name),
+            SymbolKind::Space,
+            types,
+            Type::Space,
+            Vec::new(),
+            export_identity,
+            InterfaceGenericParam::kinds(&space.params),
+        );
+        if let ImportedFileExport::Type(ImportedFileType {
+            def_id: Some(def_id),
+            ..
+        }) = &imported
+            && !self.declarations.spaces.contains_key(def_id)
+        {
+            self.ensure_space_metadata(*def_id);
+            if space.is_derived {
+                self.register_space_derived(*def_id, Vec::new());
+            }
+            for axis in &space.axes {
+                let axis_name = interner.intern(&axis.name);
+                self.define_space_axis(*def_id, axis_name, Span::default());
+            }
+            for method in &space.methods {
+                let method_name = interner.intern(&method.name);
+                self.define_space_method(*def_id, method_name, Span::default());
+            }
+        }
+        imported
     }
 
     /// Install an imported `implendum` shell and record its parameter names and contract role.
@@ -764,9 +830,177 @@ impl Resolver {
                     same_package,
                     skipped,
                 ),
+                FileExportKind::Space(space) => {
+                    self.install_space_export_members(ctx, imported, space, &projected);
+                }
                 _ => {}
             }
         }
+    }
+
+    fn install_space_export_members(
+        &mut self,
+        ctx: &mut InterfaceInstallContext<'_>,
+        imported: &ImportedFileInterface,
+        space: &crate::file_interface::InterfaceSpaceExport,
+        projected: &ProjectedTopLevelMember,
+    ) {
+        let Some(space_def_id) = projected.projected_members.iter().find_map(|member| {
+            let member_sym = ctx.interner.intern(member);
+            match imported.exports.get(&member_sym) {
+                Some(ImportedFileExport::Type(ImportedFileType {
+                    def_id: Some(def_id),
+                    ..
+                })) => Some(*def_id),
+                _ => None,
+            }
+        }) else {
+            return;
+        };
+        for axis in &space.axes {
+            let axis_name = ctx.interner.intern(&axis.name);
+            if let Some(axis_def_id) = self.space_axis_def_id(space_def_id, axis_name)
+                && let Ok(ty) =
+                    import_interface_type_with_resolver(&axis.ty, ctx.types, ctx.interner, self)
+                && let Some(sym) = self.get_symbol_mut(axis_def_id)
+                && sym.ty.is_none()
+            {
+                sym.ty = Some(ty);
+            }
+        }
+        for method in &space.methods {
+            let method_name = ctx.interner.intern(&method.name);
+            if let Some(method_def_id) = self.space_method_def_id(space_def_id, method_name)
+                && let Ok(ret) =
+                    import_interface_type_with_resolver(&method.ret, ctx.types, ctx.interner, self)
+                && let Some(sym) = self.get_symbol_mut(method_def_id)
+                && sym.ty.is_none()
+            {
+                sym.ty = Some(ret);
+            }
+        }
+        if let Some(domain) = &space.domain {
+            self.install_space_domain_snapshot(space_def_id, domain, ctx.types, ctx.interner);
+        }
+    }
+
+    /// Reconstruct and register an imported [`radix_types::SpaceDomainSpec`] from a portable
+    /// [`crate::file_interface::InterfaceSpaceDomain`] snapshot when not already registered.
+    pub fn install_space_domain_snapshot(
+        &mut self,
+        space_def_id: DefId,
+        snapshot: &crate::file_interface::InterfaceSpaceDomain,
+        types: &mut TypeTable,
+        interner: &mut radix_lexer::Interner,
+    ) {
+        if types.space_domain(space_def_id).is_some() {
+            return;
+        }
+        let Ok(parts) =
+            crate::file_interface::import_space_domain_parts(snapshot, types, interner, self)
+        else {
+            return;
+        };
+        let mut axes = Vec::with_capacity(parts.axes.len());
+        let mut axis_defs_by_order = Vec::with_capacity(parts.axes.len());
+        for axis in parts.axes {
+            let axis_def_id = self
+                .space_axis_def_id(space_def_id, axis.name)
+                .or_else(|| self.define_space_axis(space_def_id, axis.name, Span::default()));
+            let Some(axis_def_id) = axis_def_id else {
+                return;
+            };
+            if let Some(sym) = self.get_symbol_mut(axis_def_id)
+                && sym.ty.is_none()
+            {
+                sym.ty = Some(axis.ty);
+            }
+            axis_defs_by_order.push(axis_def_id);
+            axes.push(radix_types::SpaceAxisSpec {
+                def_id: axis_def_id,
+                origin: axis.origin,
+                name: axis.name,
+                order: axis.order,
+                ty: axis.ty,
+                domain: axis.domain,
+                extent: axis.extent,
+                requires_runtime_uniqueness_check: axis.requires_runtime_uniqueness_check,
+            });
+        }
+        let mut methods = Vec::with_capacity(parts.methods.len());
+        for method in parts.methods {
+            let method_def_id = self
+                .space_method_def_id(space_def_id, method.name)
+                .or_else(|| self.define_space_method(space_def_id, method.name, Span::default()));
+            let Some(method_def_id) = method_def_id else {
+                return;
+            };
+            if let Some(sym) = self.get_symbol_mut(method_def_id)
+                && sym.ty.is_none()
+            {
+                sym.ty = Some(method.return_ty);
+            }
+            let axis_deps = method
+                .axis_deps
+                .into_iter()
+                .filter_map(|ord| axis_defs_by_order.get(ord as usize).copied())
+                .collect();
+            methods.push(radix_types::SpaceMethodSpec {
+                def_id: method_def_id,
+                origin: method.origin,
+                name: method.name,
+                order: method.order,
+                return_ty: method.return_ty,
+                axis_deps,
+                size_bindings: method.size_bindings,
+            });
+        }
+        types.register_space_domain(
+            space_def_id,
+            radix_types::SpaceDomainSpec {
+                space_def_id,
+                type_param_names: parts.type_param_names,
+                axes,
+                methods,
+                predicate: parts.predicate,
+            },
+        );
+    }
+
+    /// Enumerate every imported `spatium` surface recorded in this resolver's file interfaces.
+    #[must_use]
+    pub fn imported_space_surfaces(&self) -> Vec<ImportedSpaceImportSurface> {
+        let mut out = Vec::new();
+        for (&namespace, interface) in &self.imported_interfaces.file_interfaces {
+            let export_surfaces: Vec<LexSymbol> = interface.exports.keys().copied().collect();
+            for (&surface, export) in &interface.exports {
+                let ImportedFileExport::Type(ty) = export else {
+                    continue;
+                };
+                let Some(def_id) = ty.def_id else {
+                    continue;
+                };
+                if !self
+                    .get_symbol(def_id)
+                    .is_some_and(|sym| sym.kind == SymbolKind::Space)
+                {
+                    continue;
+                }
+                let canonical_name = interface
+                    .canonical_exports
+                    .iter()
+                    .find_map(|(&canon, &proj)| (proj == surface).then_some(canon))
+                    .unwrap_or(surface);
+                out.push(ImportedSpaceImportSurface {
+                    namespace,
+                    identity: interface.identity.clone(),
+                    space_def_id: def_id,
+                    canonical_name,
+                    export_surfaces: export_surfaces.clone(),
+                });
+            }
+        }
+        out
     }
 
     fn install_struct_export_members(
@@ -1316,6 +1550,7 @@ impl Resolver {
             SymbolKind::Struct => Some(InterfaceNominalKind::Struct),
             SymbolKind::Enum => Some(InterfaceNominalKind::Enum),
             SymbolKind::Interface => Some(InterfaceNominalKind::Interface),
+            SymbolKind::Space => Some(InterfaceNominalKind::Space),
             _ => None,
         };
         // Canonical duplicate-reuse: the same module installed under a second
@@ -3427,6 +3662,40 @@ impl Resolver {
                 }
 
                 HirItemKind::Interface(def) => (def.name, SymbolKind::Interface),
+                HirItemKind::Space(def) => {
+                    self.ensure_space_metadata(item.def_id);
+                    for axis in &def.axes {
+                        self.symbols.entry(axis.def_id).or_insert(Symbol {
+                            def_id: axis.def_id,
+                            name: axis.name,
+                            kind: SymbolKind::SpaceAxis,
+                            ty: Some(axis.ty),
+                            mutable: false,
+                            span: axis.span,
+                        });
+                        let meta = self.declarations.spaces.entry(item.def_id).or_default();
+                        if !meta.axis_lookup.contains_key(&axis.name) {
+                            meta.axes.push((axis.def_id, axis.name));
+                            meta.axis_lookup.insert(axis.name, axis.def_id);
+                        }
+                    }
+                    for method in &def.methods {
+                        self.symbols.entry(method.def_id).or_insert(Symbol {
+                            def_id: method.def_id,
+                            name: method.name,
+                            kind: SymbolKind::Method,
+                            ty: Some(method.ret_ty),
+                            mutable: false,
+                            span: method.span,
+                        });
+                        let meta = self.declarations.spaces.entry(item.def_id).or_default();
+                        if !meta.method_lookup.contains_key(&method.name) {
+                            meta.methods.push((method.def_id, method.name));
+                            meta.method_lookup.insert(method.name, method.def_id);
+                        }
+                    }
+                    (def.name, SymbolKind::Space)
+                }
                 _ => continue,
             };
             let symbol = Symbol {
@@ -3471,6 +3740,9 @@ impl Resolver {
                     }
                     Type::Interface(id) if *id == def_id => {
                         (InterfaceNominalKind::Interface, SymbolKind::Interface)
+                    }
+                    Type::Space(id) if *id == def_id => {
+                        (InterfaceNominalKind::Space, SymbolKind::Space)
                     }
                     _ => continue,
                 };

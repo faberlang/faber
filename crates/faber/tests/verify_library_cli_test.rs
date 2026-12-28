@@ -55,7 +55,7 @@ fn verify_library_accepts_dot_and_relative_manifest_paths() {
         vec!["library", "verify", "./faber.toml", "--target", "wgsl-text"],
         vec!["library", "verify", "faber.toml", "--target", "wgsl-text"],
     ] {
-        let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+        let output = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
             .args(&args)
             .current_dir(root.path())
             .output()

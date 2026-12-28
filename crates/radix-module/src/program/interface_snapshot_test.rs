@@ -31,6 +31,7 @@ fn roundtrip_interface_contract_role(source: &str, interface_name: &str) -> Opti
             radix_hir::HirItemKind::Interface(i) => Some(i.name),
             radix_hir::HirItemKind::TypeAlias(t) => Some(t.name),
             radix_hir::HirItemKind::Constant(c) => Some(c.name),
+            radix_hir::HirItemKind::Space(s) => Some(s.name),
             radix_hir::HirItemKind::Schema(s) => Some(s.name),
             radix_hir::HirItemKind::Import(_) => None,
         })

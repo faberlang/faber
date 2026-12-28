@@ -9,10 +9,14 @@ check_only = true
 diagnostics = ["E1765"]
 
 +++ faber
-import from "norma:console"
+@ public
+fn classify(signed x) → string {
+    if x ≺ 0 then return "negative"
 
-main {
-    let tf32[2, 3] input ← tf32[2, 3] {}
-    let tensor<f32, [3, 2]> output ← input ⊺
-    console.out ⇇ "§\n"(output.rank())
+    return "non-negative"
+}
+
+@ public
+fn doubled(list<signed> xs) → list<signed> {
+    return xs.map(fn (signed x) ∴ x * 2)
 }

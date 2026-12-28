@@ -200,9 +200,26 @@ fn generate_option_branch_expr_with_emitter(
     }
 
     emitter.writer.write("Some(");
-    emitter.expr_unwrapped(expr)?;
-    if matches!(expr.kind, HirExpressionKind::Literal(HirLiteral::String(_))) {
-        super::super::literal::write_owned_text_suffix(emitter.writer);
+    if super::super::expr_requires_narrowed_option_unwrap(emitter.codegen, emitter.types, expr) {
+        emitter.generate_narrowed_owned(expr)?;
+    } else {
+        emitter.expr_unwrapped(expr)?;
+        if matches!(expr.kind, HirExpressionKind::Literal(HirLiteral::String(_))) {
+            super::super::literal::write_owned_text_suffix(emitter.writer);
+        } else if matches!(
+            expr.kind,
+            HirExpressionKind::Path(_)
+                | HirExpressionKind::Field(..)
+                | HirExpressionKind::Index(..)
+        ) && !expr.ty.is_some_and(|ty| {
+            super::super::collection::type_is_trivially_copy_for_move(ty, emitter.types)
+        }) {
+            emitter.writer.write(super::super::owned_clone_suffix(
+                emitter.codegen,
+                expr,
+                emitter.types,
+            ));
+        }
     }
     emitter.writer.write(")");
     Ok(())

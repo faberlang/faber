@@ -103,7 +103,7 @@ fn manifest_check_package(label: &str, check_section: Option<&str>) -> TempDir {
 }
 
 fn run_faber_check(args: &[&str], package: &Path) -> (String, String, Option<i32>) {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_faber"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_faber-bare"));
     command.args(args).arg(package);
     let output = command
         .stdin(Stdio::null())
@@ -282,7 +282,7 @@ fn manifest_check_budget_honored_by_external_plugin_emit_package() {
 
     let quiet_pkg =
         manifest_check_package("ext-emit-quiet", Some("[check]\ncomplexity-budget = 45\n"));
-    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+    let output = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .env("PATH", &path_env)
         .args(["emit", "-t", "mockbudget", "--package"])
         .arg(&*quiet_pkg)

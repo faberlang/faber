@@ -1,0 +1,21 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "tensor set invalid index"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+fn store(mut tensor<f64, [2, 3]> grid, signed column) → void {
+    grid[[0, column]] ← 9.0
+}
+
+main {
+    mut tensor<f64, [2, 3]> grid ← empty
+
+    # The flat ordinal 3 is in bounds, but column 3 is outside the first row.
+    store(mut grid, 3)
+}

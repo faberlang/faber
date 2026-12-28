@@ -21,17 +21,20 @@
 
 use crate::{SemanticError, SemanticErrorKind};
 use radix_hir::visit::{HirVisitor, walk_block, walk_expr, walk_stmt};
-use radix_hir::{HirBlock, HirExpression, HirExpressionKind, HirStatement, HirStatementKind};
+use radix_hir::{
+    ControlTargetId, HirBlock, HirExpression, HirExpressionKind, HirId, HirStatement,
+    HirStatementKind,
+};
 
 /// What a `rumpe` at this point would leave.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Target {
     /// The innermost exit scope is the thread body itself: a `rumpe` here
     /// ends the whole `filum` loop.
-    Thread,
+    Thread { owner: HirId, domain: u32 },
     /// The innermost exit scope is a loop or block scope inside the lane: a
     /// `rumpe` here leaves that sequential construct only.
-    Sequential,
+    Sequential(Option<HirId>),
 }
 
 /// Walks the body of one `filum` loop, collecting one error per illegal
@@ -47,14 +50,34 @@ pub(super) struct Ends {
 }
 
 impl Ends {
-    /// Start with one thread target and no diagnostics.
+    /// Start with one thread target for the lane `owner` / `domain` and no diagnostics.
     /// Visit exactly the lane body to be checked, rather than its enclosing
     /// iteration expression, so surrounding sequential scopes cannot capture its breaks.
-    pub(super) fn new() -> Self {
+    pub(super) fn for_lane(owner: HirId, domain: u32) -> Self {
         Self {
-            targets: vec![Target::Thread],
+            targets: vec![Target::Thread { owner, domain }],
             errors: Vec::new(),
         }
+    }
+
+    fn current_lane_domain(&self) -> Option<u32> {
+        self.targets.iter().rev().find_map(|target| match *target {
+            Target::Thread { domain, .. } => Some(domain),
+            Target::Sequential(_) => None,
+        })
+    }
+
+    fn is_in_current_lane(&self, owner: HirId) -> bool {
+        for target in self.targets.iter().rev() {
+            match *target {
+                Target::Sequential(Some(id)) if id == owner => return true,
+                Target::Sequential(_) => {}
+                Target::Thread {
+                    owner: lane_owner, ..
+                } => return lane_owner == owner,
+            }
+        }
+        false
     }
 
     /// Record one refusal: the exit statement `stmt` with diagnostic ID `id`.
@@ -73,7 +96,7 @@ impl HirVisitor for Ends {
         // it targets that scope, not the `filum` loop around it.
         let scope = block.breakable.is_some();
         if scope {
-            self.targets.push(Target::Sequential);
+            self.targets.push(Target::Sequential(None));
         }
         walk_block(self, block);
         if scope {
@@ -83,10 +106,41 @@ impl HirVisitor for Ends {
 
     fn visit_stmt(&mut self, stmt: &HirStatement) {
         match &stmt.kind {
-            HirStatementKind::Break if self.targets.last() == Some(&Target::Thread) => {
+            HirStatementKind::Break(None)
+                if matches!(self.targets.last(), Some(Target::Thread { .. })) =>
+            {
                 // Only while the thread body is the innermost exit scope:
                 // deeper scopes take the `_` arm and stay legal.
                 self.refuse(radix_diagnostics::DiagnosticId::BreakInThreadBody, stmt);
+            }
+            HirStatementKind::Break(Some(target)) => {
+                if let Some(id) = target.target_id {
+                    match id {
+                        ControlTargetId::Lane(_) => {
+                            self.refuse(radix_diagnostics::DiagnosticId::BreakInThreadBody, stmt);
+                        }
+                        other => {
+                            let owner = crate::passes::normal_exit::control_target_owner(other);
+                            if !self.is_in_current_lane(owner) {
+                                self.refuse(
+                                    radix_diagnostics::DiagnosticId::TargetedControlCrossesBoundary,
+                                    stmt,
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+            HirStatementKind::Continue(Some(target)) => {
+                if let Some(id) = target.target_id {
+                    let owner = crate::passes::normal_exit::control_target_owner(id);
+                    if !self.is_in_current_lane(owner) {
+                        self.refuse(
+                            radix_diagnostics::DiagnosticId::TargetedControlCrossesBoundary,
+                            stmt,
+                        );
+                    }
+                }
             }
             // `redde` produces the enclosing function's value; a lane cannot
             // do that for the other lanes, so every nesting depth refuses it.
@@ -108,20 +162,29 @@ impl HirVisitor for Ends {
             | HirExpressionKind::Scan { .. }
             | HirExpressionKind::Sort { .. } => {}
             HirExpressionKind::For {
-                filum: Some(_),
+                filum: Some(filum),
                 iter,
                 body,
                 ..
             } => {
                 // The iteration source is evaluated outside the lanes and
-                // keeps the enclosing scope; the body is a new thread body.
+                // keeps the enclosing scope; the body shares the lane owner if
+                // it is an inner clause of the same comma head.
                 self.visit_expr(iter);
-                self.targets.push(Target::Thread);
+                let pushed = self.current_lane_domain() != Some(filum.domain);
+                if pushed {
+                    self.targets.push(Target::Thread {
+                        owner: expr.id,
+                        domain: filum.domain,
+                    });
+                }
                 self.visit_block(body);
-                self.targets.pop();
+                if pushed {
+                    self.targets.pop();
+                }
             }
             HirExpressionKind::ForLockstep {
-                thread: Some(_),
+                thread: Some(filum),
                 sources,
                 guard,
                 filter,
@@ -131,7 +194,13 @@ impl HirVisitor for Ends {
                 for source in sources {
                     self.visit_expr(source);
                 }
-                self.targets.push(Target::Thread);
+                let pushed = self.current_lane_domain() != Some(filum.domain);
+                if pushed {
+                    self.targets.push(Target::Thread {
+                        owner: expr.id,
+                        domain: filum.domain,
+                    });
+                }
                 if let Some(guard) = guard {
                     self.visit_expr(&guard.cond);
                 }
@@ -139,7 +208,9 @@ impl HirVisitor for Ends {
                     self.visit_expr(filter);
                 }
                 self.visit_block(body);
-                self.targets.pop();
+                if pushed {
+                    self.targets.pop();
+                }
             }
             // Every other loop form is sequential inside the lane: a `rumpe`
             // in one of them leaves only that loop.
@@ -147,7 +218,7 @@ impl HirVisitor for Ends {
             | HirExpressionKind::ForLockstep { .. }
             | HirExpressionKind::ForFields { .. }
             | HirExpressionKind::ForRange { .. } => {
-                self.targets.push(Target::Sequential);
+                self.targets.push(Target::Sequential(Some(expr.id)));
                 walk_expr(self, expr);
                 self.targets.pop();
             }

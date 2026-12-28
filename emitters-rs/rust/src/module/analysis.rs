@@ -369,6 +369,8 @@ pub(super) fn type_contains_unresolved_hole(type_id: TypeId, types: &TypeTable) 
             | Type::Enum(_)
             | Type::Interface(_)
             | Type::Param(_)
+            | Type::Space(_)
+            | Type::Point(_)
             | Type::Error => false,
         }
     }

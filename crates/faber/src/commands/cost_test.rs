@@ -541,7 +541,7 @@ fn cli_cost_json_and_min_class_on_fixture() {
     let binary = cost_faber_binary();
     assert!(
         binary.is_file(),
-        "faber binary must exist at {} (build -p faber --bin faber)",
+        "faber binary must exist at {} (build -p faber --bin faber-bare)",
         binary.display()
     );
 

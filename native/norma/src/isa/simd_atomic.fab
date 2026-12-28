@@ -7,8 +7,8 @@ locale = "en"
 (\texttt{v128}) and atomic memory operation constraints against a concrete
 \texttt{profile.TargetProfile} and optional \texttt{storage.StoragePlan}. It
 reuses \texttt{norma:lir/types} (\texttt{LaneTy}, \texttt{Ty},
-\texttt{AlignFact}), \texttt{norma:lir/ir} (\texttt{AtomicOp},
-\texttt{Ordering}), \texttt{norma:isa/ir} (\texttt{Origin}),
+\texttt{AlignFact}), \texttt{norma:isa/ir} (\texttt{Origin}, \texttt{AtomicOp},
+\texttt{Ordering}),
 \texttt{norma:isa/profile} (\texttt{Feature}, \texttt{is\_power\_of\_two},
 \texttt{validate\_profile}), and \texttt{norma:isa/storage}.
 
@@ -76,11 +76,10 @@ reuses \texttt{norma:lir/types} (\texttt{LaneTy}, \texttt{Ty},
 # Verified vector (v128) and atomic feature/constraint model for virtual ISA.
 #
 # Public import: import from "norma:isa/simd_atomic"
-# Depends on: norma:isa/ir, norma:isa/profile, norma:isa/storage, norma:lir/ir, norma:lir/types
+# Depends on: norma:isa/ir, norma:isa/profile, norma:isa/storage, norma:lir/types
 import from "norma:isa/ir"
 import from "norma:isa/profile"
 import from "norma:isa/storage"
-import from "norma:lir/ir" let lir_ir
 import from "norma:lir/types"
 
 const signed V128_BITS = 128
@@ -127,10 +126,10 @@ class VectorConstraint {
 class AtomicConstraint {
     let signed id
     let signed func_id
-    let lir_ir.AtomicOp op
+    let ir.AtomicOp op
     let types.Ty width_ty
-    let lir_ir.Ordering ordering
-    let lir_ir.Ordering ∪ none failure_ordering
+    let ir.Ordering ordering
+    let ir.Ordering ∪ none failure_ordering
     let types.AlignFact align
     let signed offset_bytes
     let signed ∪ none mem_access_id
@@ -265,25 +264,45 @@ fn is_atomic_width_supported(types.Ty ty) → bool {
     }
 }
 
-@ public
-fn is_ordering_valid_for_op(lir_ir.AtomicOp op, lir_ir.Ordering ordering) → bool {
+fn atomic_name(ir.AtomicOp op) → string {
     match op {
-        case lir_ir.AtomicOp.Load then return ordering ∈ [lir_ir.Ordering.Relaxed, lir_ir.Ordering.Acquire, lir_ir.Ordering.SeqCst]
-        case lir_ir.AtomicOp.Store then return ordering ∈ [lir_ir.Ordering.Relaxed, lir_ir.Ordering.Release, lir_ir.Ordering.SeqCst]
+        case ir.AtomicOp.Load then return "load"
+        case ir.AtomicOp.Store then return "store"
+        case ir.AtomicOp.Add then return "add"
+        case ir.AtomicOp.Exchange then return "xchg"
+        case ir.AtomicOp.CompareExchange then return "cmpxchg"
+    }
+}
+
+fn ordering_name(ir.Ordering ordering) → string {
+    match ordering {
+        case ir.Ordering.Relaxed then return "relaxed"
+        case ir.Ordering.Acquire then return "acquire"
+        case ir.Ordering.Release then return "release"
+        case ir.Ordering.AcqRel then return "acq-rel"
+        case ir.Ordering.SeqCst then return "seq-cst"
+    }
+}
+
+@ public
+fn is_ordering_valid_for_op(ir.AtomicOp op, ir.Ordering ordering) → bool {
+    match op {
+        case ir.AtomicOp.Load then return ordering ∈ [ir.Ordering.Relaxed, ir.Ordering.Acquire, ir.Ordering.SeqCst]
+        case ir.AtomicOp.Store then return ordering ∈ [ir.Ordering.Relaxed, ir.Ordering.Release, ir.Ordering.SeqCst]
         case _ then return true
     }
 }
 
 @ public
-fn is_cas_failure_ordering_valid(lir_ir.Ordering success, lir_ir.Ordering failure) → bool {
-    if failure ∈ [lir_ir.Ordering.Release, lir_ir.Ordering.AcqRel] then return false
+fn is_cas_failure_ordering_valid(ir.Ordering success, ir.Ordering failure) → bool {
+    if failure ∈ [ir.Ordering.Release, ir.Ordering.AcqRel] then return false
 
     match success {
-        case lir_ir.Ordering.Relaxed then return failure ≡ lir_ir.Ordering.Relaxed
-        case lir_ir.Ordering.Release then return failure ≡ lir_ir.Ordering.Relaxed
-        case lir_ir.Ordering.Acquire then return failure ∈ [lir_ir.Ordering.Relaxed, lir_ir.Ordering.Acquire]
-        case lir_ir.Ordering.AcqRel then return failure ∈ [lir_ir.Ordering.Relaxed, lir_ir.Ordering.Acquire]
-        case lir_ir.Ordering.SeqCst then return failure ∈ [lir_ir.Ordering.Relaxed, lir_ir.Ordering.Acquire, lir_ir.Ordering.SeqCst]
+        case ir.Ordering.Relaxed then return failure ≡ ir.Ordering.Relaxed
+        case ir.Ordering.Release then return failure ≡ ir.Ordering.Relaxed
+        case ir.Ordering.Acquire then return failure ∈ [ir.Ordering.Relaxed, ir.Ordering.Acquire]
+        case ir.Ordering.AcqRel then return failure ∈ [ir.Ordering.Relaxed, ir.Ordering.Acquire]
+        case ir.Ordering.SeqCst then return failure ∈ [ir.Ordering.Relaxed, ir.Ordering.Acquire, ir.Ordering.SeqCst]
     }
 }
 
@@ -458,18 +477,18 @@ fn check_atomic_width(AtomicConstraint c, profile.TargetProfile p, mut list<Cons
 
 fn check_atomic_ordering(AtomicConstraint c, mut list<ConstraintError> errors) → void {
     if ¬ is_ordering_valid_for_op(c.op, c.ordering) {
-        emit(mut errors, ConstraintErrorKind.InvalidOrdering, c.func_id, c.id, c.origin, "atomic §{op} cannot use §{ord} ordering"(op: lir_ir.atomic_name(c.op), ord: lir_ir.ordering_name(c.ordering)))
+        emit(mut errors, ConstraintErrorKind.InvalidOrdering, c.func_id, c.id, c.origin, "atomic §{op} cannot use §{ord} ordering"(op: atomic_name(c.op), ord: ordering_name(c.ordering)))
     }
 
-    let lir_ir.Ordering ∪ none fail_ord ← c.failure_ordering
+    let ir.Ordering ∪ none fail_ord ← c.failure_ordering
 
-    if c.op ≡ lir_ir.AtomicOp.CompareExchange {
+    if c.op ≡ ir.AtomicOp.CompareExchange {
         if fail_ord ⊭ none and ¬ is_cas_failure_ordering_valid(c.ordering, fail_ord) {
-            emit(mut errors, ConstraintErrorKind.InvalidOrdering, c.func_id, c.id, c.origin, "atomic cmpxchg failure ordering §{fail} is invalid for success ordering §{succ}"(fail: lir_ir.ordering_name(fail_ord), succ: lir_ir.ordering_name(c.ordering)))
+            emit(mut errors, ConstraintErrorKind.InvalidOrdering, c.func_id, c.id, c.origin, "atomic cmpxchg failure ordering §{fail} is invalid for success ordering §{succ}"(fail: ordering_name(fail_ord), succ: ordering_name(c.ordering)))
         }
     }
     elif fail_ord ⊭ none {
-        emit(mut errors, ConstraintErrorKind.InvalidOrdering, c.func_id, c.id, c.origin, "atomic § cannot specify a failure ordering"(lir_ir.atomic_name(c.op)))
+        emit(mut errors, ConstraintErrorKind.InvalidOrdering, c.func_id, c.id, c.origin, "atomic § cannot specify a failure ordering"(atomic_name(c.op)))
     }
 }
 
@@ -482,7 +501,7 @@ fn check_atomic_align(AtomicConstraint c, profile.TargetProfile p, mut list<Cons
     }
 
     if is_unaligned_fact(c.align) {
-        emit(mut errors, ConstraintErrorKind.MisalignedAccess, c.func_id, c.id, c.origin, "atomic § requires natural alignment, got unaligned"(lir_ir.atomic_name(c.op)))
+        emit(mut errors, ConstraintErrorKind.MisalignedAccess, c.func_id, c.id, c.origin, "atomic § requires natural alignment, got unaligned"(atomic_name(c.op)))
         return
     }
 
@@ -574,8 +593,8 @@ fn expected_vector_access_kind(VectorOp op) → storage.AccessKind {
     return storage.AccessKind.Load
 }
 
-fn expected_atomic_access_kind(lir_ir.AtomicOp op) → storage.AccessKind {
-    if op ≡ lir_ir.AtomicOp.Load then return storage.AccessKind.Load
+fn expected_atomic_access_kind(ir.AtomicOp op) → storage.AccessKind {
+    if op ≡ ir.AtomicOp.Load then return storage.AccessKind.Load
 
     return storage.AccessKind.Store
 }
@@ -623,7 +642,7 @@ fn check_atomic_storage_link(AtomicConstraint c, map<signed, storage.MemAccess> 
     }
 
     if acc.kind ≢ expected_atomic_access_kind(c.op) {
-        emit(mut errors, ConstraintErrorKind.StorageViolation, c.func_id, c.id, c.origin, "atomic § kind mismatches storage access §"(lir_ir.atomic_name(c.op), acc.id))
+        emit(mut errors, ConstraintErrorKind.StorageViolation, c.func_id, c.id, c.origin, "atomic § kind mismatches storage access §"(atomic_name(c.op), acc.id))
     }
 
     if ¬ is_atomic_width_supported(c.width_ty) then return

@@ -9,47 +9,61 @@ into relocatable ELF64 objects (\texttt{norma:object/elf}) and synchronized
 Intel-syntax assembly listings (\texttt{./asm}):
 \begin{enumerate}
   \item Extract \texttt{+++ sexp lir} payloads and decode with
-        \texttt{norma:lir.decode\_bounded\_with\_header}.
+        \texttt{norma:lir/decode}.
   \item Validate wire format versions, required feature tags against
         \texttt{norma:isa/profile}, and structural LIR invariants via
-        \texttt{norma:lir.validate\_proof}.
-  \item Lower and legalize via \texttt{norma:isa/lower},
-        \texttt{norma:isa/effects}, \texttt{norma:isa/legalize},
-        \texttt{norma:isa/reg\_plan}/\texttt{reg\_validate}, and
-        \texttt{norma:isa/frame}.
-  \item Dispatch instruction selection to \texttt{./select\_int},
-        \texttt{./select\_wide\_fp}, and \texttt{./select\_abi}, then assemble
-        or disassemble the resulting \texttt{elf.ElfInput} through a clean
-        container switch (\texttt{Container.Elf} $\to$
-        \texttt{elf.emit\_x86\_64\_object}; \texttt{Container.Coff} reserved for
-        \texttt{\#1569}).
+        \texttt{norma:lir/validate}.
+  \item Lower to verified virtual ISA IR via \texttt{./lir\_lower}, apply
+        optional \texttt{norma:isa/opt\_scalar}, \texttt{norma:isa/opt\_loop},
+        and \texttt{norma:isa/effects} passes when \texttt{opt\_basic} is true,
+        and run \texttt{norma:isa/legalize},
+        \texttt{norma:isa/reg\_plan}/\texttt{reg\_validate},
+        \texttt{norma:isa/storage}/\texttt{frame}, and
+        \texttt{norma:isa/calls}/\texttt{call\_abi}/\texttt{copies}.
+  \item Dispatch instruction selection across \texttt{./select\_int},
+        \texttt{./select\_wide\_fp}, and \texttt{./select\_abi}, emit
+        \texttt{\_\_faber\_program\_entry\_v1} adapters when \texttt{Main}
+        entries exist, and assemble or disassemble the resulting
+        \texttt{elf.ElfInput} through a clean container switch
+        (\texttt{Container.Elf} $\to$ \texttt{elf.emit\_x86\_64\_object};
+        \texttt{Container.Coff} reserved for \texttt{\#1569}).
 \end{enumerate}
 
 +++ faber
 # Pure-Faber x86-64 compilation pipeline over norma:isa, norma:lir, and norma:object/elf.
 
-import from "./encode"
 import from "./asm"
+import from "./encode"
+import from "./select_abi"
 import from "./select_int"
 import from "./select_wide_fp"
-import from "./select_abi"
 import from "norma:emitter/protocol"
+import from "norma:isa/call_abi"
+import from "norma:isa/calls"
+import from "norma:isa/copies"
 import from "norma:isa/effects"
 import from "norma:isa/frame"
 import from "norma:isa/ir"
 import from "norma:isa/legalize"
-import from "norma:isa/lower"
+import from "norma:isa/opt_loop"
+import from "norma:isa/opt_scalar"
 import from "norma:isa/profile"
 import from "norma:isa/reg_plan"
 import from "norma:isa/reg_validate"
+import from "norma:isa/storage"
 import from "norma:isa/validate"
-import from "norma:lir"
+import from "norma:object/elf"
+import from "./lir_flatten"
+import from "./lir_lower"
+import from "norma:lir/decode" let decoder
+import from "norma:lir/encode" let encoder
 import from "norma:lir/program"
 import from "norma:lir/types"
 import from "norma:lir/validate" let validator
-import from "norma:object/elf"
 
 const string TARGET_NAME = "x86_64"
+const string PROGRAM_ENTRY_SYM = "__faber_program_entry_v1"
+const string PRIVATE_ENTRY_BODY_SYM = "__faber_entry_body"
 
 @ public
 class PipelineError {
@@ -63,6 +77,25 @@ class DisplayTokens {
     mut string false_token = "false"
     mut string none_token = "none"
     mut string tuple_token = "tuple"
+}
+
+class ModuleSymbols {
+    let map<signed, string> fn_syms
+    let map<signed, bool> fn_globals
+    let map<signed, string> import_syms_by_id
+    let bool has_main
+    let signed main_func_id
+    let string entry_body_sym
+    let map<signed, signed> export_aliases
+}
+
+class CompiledFuncPlans {
+    let legalize.LegalizedFunc lf
+    let validate.VerifiedFunc vf
+    let reg_validate.VerifiedRegPlan vrp
+    let frame.VerifiedFramePlan vfp
+    let calls.VerifiedCallPlan vcalls
+    let call_abi.VerifiedNativeCallAbiPlan vabi
 }
 
 @ public
@@ -83,7 +116,7 @@ fn pipe_err(string stage, string message) → PipelineError {
 fn refusal_from_error(PipelineError err) → protocol.Refusal {
     if err.stage ∈ ["extract", "decode", "lir-validate"] then return protocol.target_refusal(TARGET_NAME, "input", "x86_64_input_error", err.stage, err.message)
 
-    if err.stage ∈ ["select-int", "select-wide-fp", "select-abi", "container"] then return protocol.not_yet(TARGET_NAME, err.stage, err.message)
+    if err.stage ≡ "container" then return protocol.not_yet(TARGET_NAME, err.stage, err.message)
 
     return protocol.target_refusal(TARGET_NAME, "codegen", "x86_64_§_error"(err.stage), err.stage, err.message)
 }
@@ -145,49 +178,6 @@ fn extract_lir_sexp(string document) → string ⇥ PipelineError {
     return payload
 }
 
-fn decode_lir_header(string payload) → types.LirHeader ⇥ PipelineError {
-    do {
-        return lir.decode_header(payload)
-    }
-    catch err {
-        throw pipe_err("decode", lir.format_codec_error(err))
-    }
-}
-
-fn check_lir_header(string payload, program.Program prog, profile.TargetProfile p) → void ⇥ PipelineError {
-    let types.LirHeader hdr ← decode_lir_header(payload)
-
-    if hdr.family ≡ types.WireFamily.Canonical {
-        if hdr.version ≢ lir.CANONICAL_FORMAT_VERSION then throw pipe_err("decode", "unsupported canonical LIR format §"(hdr.version))
-    }
-    elif hdr.version ≢ lir.SCHEMA_VERSION {
-        throw pipe_err("decode", "unsupported LIR schema §"(hdr.version))
-    }
-
-    let list<string> tags ← when hdr.requires.is_empty() then lir.required_feature_tags(prog) else hdr.requires
-    let list<profile.ProfileError> errs ← profile.check_required_tags(p, tags)
-
-    if ¬ errs.is_empty() then throw pipe_err("profile", profile.format_profile_error(errs[0]))
-}
-
-fn decode_lir_bounded(string payload) → program.Program ⇥ PipelineError {
-    do {
-        return lir.decode_bounded(payload ↦ list<b8>, lir.default_limits())
-    }
-    catch err {
-        throw pipe_err("decode", lir.format_codec_error(err))
-    }
-}
-
-fn validate_lir_program(program.Program prog) → validator.ValidatedLir ⇥ PipelineError {
-    do {
-        return lir.validate_proof(prog)
-    }
-    catch errs {
-        throw pipe_err("lir-validate", lir.format_error(errs[0]))
-    }
-}
-
 fn check_target_profile(profile.TargetProfile p) → void ⇥ PipelineError {
     let list<profile.ProfileError> errs ← profile.validate_profile(p)
 
@@ -196,12 +186,62 @@ fn check_target_profile(profile.TargetProfile p) → void ⇥ PipelineError {
     if p.arch ≢ profile.Arch.X86_64 then throw pipe_err("profile", "expected x86_64 target profile, got `§`"(p.id))
 }
 
-fn lower_to_isa(validator.ValidatedLir valid_lir, profile.TargetProfile p) → lower.LoweredModule ⇥ PipelineError {
+fn check_container_supported(profile.TargetProfile p) → void ⇥ PipelineError {
+    if p.container ≡ profile.Container.Coff then throw pipe_err("container", "COFF object emission for target `§` is not yet implemented (#1569)"(p.id))
+
+    if p.container ≢ profile.Container.Elf then throw pipe_err("container", "unsupported container `§` for x86_64 target `§`"(profile.container_name(p.container), p.id))
+}
+
+fn decode_lir_with_header(string payload) → decoder.DecodedLir ⇥ PipelineError {
     do {
-        return lower.lower_for_profile(valid_lir, p)
+        return decoder.decode_bounded_with_header(payload ↦ list<b8>, types.default_limits())
     }
     catch err {
-        throw pipe_err("lower", lower.format_lower_error(err))
+        throw pipe_err("decode", types.format_codec_error(err))
+    }
+}
+
+fn check_header_and_tags(types.LirHeader hdr, program.Program prog, profile.TargetProfile p) → void ⇥ PipelineError {
+    if hdr.family ≡ types.WireFamily.Canonical {
+        if hdr.version ≢ 1 then throw pipe_err("decode", "unsupported canonical LIR format §"(hdr.version))
+    }
+    elif hdr.version ≢ 1 {
+        throw pipe_err("decode", "unsupported LIR schema §"(hdr.version))
+    }
+
+    let list<string> tags ← when hdr.requires.is_empty() then encoder.required_feature_tags(prog) else hdr.requires
+    let list<profile.ProfileError> errs ← profile.check_required_tags(p, tags)
+
+    if ¬ errs.is_empty() then throw pipe_err("profile", profile.format_profile_error(errs[0]))
+}
+
+fn validate_lir_program(program.Program prog) → validator.ValidatedLir ⇥ PipelineError {
+    do {
+        return validator.validate_proof(prog)
+    }
+    catch errs {
+        throw pipe_err("lir-validate", validator.format_error(errs[0]))
+    }
+}
+
+fn validate_and_lower_program(program.Program prog) → validate.VerifiedModule ⇥ PipelineError {
+    let validator.ValidatedLir valid_lir ← validate_lir_program(prog)
+
+    do {
+        let lir_flatten.FlatProgram fp ← lir_flatten.flatten_program(valid_lir.program)
+        return lir_lower.lower_flat_to_isa(fp)
+    }
+    catch msg {
+        throw pipe_err("lower", msg)
+    }
+}
+
+fn verify_isa_module(ir.Module mod) → validate.VerifiedModule ⇥ PipelineError {
+    do {
+        return validate.verify_module_proof(mod)
+    }
+    catch errs {
+        throw pipe_err("validate", validate.format_error(errs[0]))
     }
 }
 
@@ -214,11 +254,229 @@ fn verify_isa_func(ir.Func f) → validate.VerifiedFunc ⇥ PipelineError {
     }
 }
 
-fn plan_and_verify_regs(validate.VerifiedFunc vf, profile.TargetProfile p) → reg_validate.VerifiedRegPlan ⇥ PipelineError {
+fn apply_opt_passes(validate.VerifiedModule vm_in, profile.TargetProfile p, bool opt_basic) → validate.VerifiedModule ⇥ PipelineError {
+    if ¬ opt_basic then return vm_in
+
+    let opt_scalar.OptModuleResult sres ← opt_scalar.optimize_module(vm_in, true)
+    let opt_loop.LoopOptModuleResult lres ← opt_loop.optimize_module(sres.verified, true)
+    mut list<ir.Func> ef_funcs ← empty
+
+    for from lres.verified.module.functions let f {
+        let validate.VerifiedFunc vf ← verify_isa_func(f)
+        let effects.SelectResult sr ← effects.if_convert_diamonds(vf, p, true)
+        ef_funcs.append(sr.verified.func)
+    }
+
+    let ir.Module updated ← ir.Module { revision ← lres.verified.module.revision + 1, functions ← ef_funcs } from lres.verified.module
+    return verify_isa_module(updated)
+}
+
+fn reject_authored_sections(ir.Module mod) → void ⇥ PipelineError {
+    for from mod.data let d {
+        if d.section ⊭ none then throw pipe_err("validate", "data object `§` specifies unsupported section `§`"(d.name, d.section))
+    }
+
+    for from mod.functions let f {
+        if f.section ⊭ none then throw pipe_err("validate", "function `§` specifies unsupported section `§`"(f.name, f.section))
+    }
+}
+
+fn sanitize_symbol(string name) → string {
+    mut string out ← ""
+
+    for range 0 ‥ name.length() let i {
+        let string ch ← name.slice(i, i + 1) ⊥ "_"
+        let bool is_alpha ← (ch ≽ "a" and ch ≼ "z") or (ch ≽ "A" and ch ≼ "Z")
+        let bool is_digit_or_under ← (ch ≽ "0" and ch ≼ "9") or ch ≡ "_"
+
+        if is_alpha or is_digit_or_under {
+            out ← out + ch
+        }
+        else {
+            out ← out + "_"
+        }
+    }
+
+    return out
+}
+
+fn is_reserved_entry_symbol(string name) → bool {
+    return name ∈ ["main", "_main", "__faber_program_entry_v1", "___faber_program_entry_v1", "__faber_entry_body", "___faber_entry_body", "__faber_clif_v1_set_display_tokens", "__faber_clif_v1_trap"]
+}
+
+fn find_main_func_id(ir.Module mod) → signed ⇥ PipelineError {
+    mut signed found ← -1
+
+    for from mod.entries let e {
+        if e.kind ⊭ none and e.kind ≡ ir.EntryKind.Main {
+            if found ≽ 0 then throw pipe_err("validate", "multiple main entries in LIR program")
+
+            found ← e.func_id
+        }
+    }
+
+    return found
+}
+
+fn resolve_entry_body_sym(bool has_main, set<string> import_syms) → string {
+    if ¬ has_main then return PRIVATE_ENTRY_BODY_SYM
+
+    mut string cand ← PRIVATE_ENTRY_BODY_SYM
+    mut signed disambig ← 0
+
+    for ∞ while import_syms.has(cand) {
+        disambig ↑
+        cand ← "§_§"(PRIVATE_ENTRY_BODY_SYM, disambig)
+    }
+
+    return cand
+}
+
+fn disambiguate_candidate(string base, signed func_id, signed prev_cnt, set<string> import_syms, set<string> used_syms) → tuple<string, bool> {
+    let string id_tag ← "fn§"(func_id)
+    mut string cand ← when prev_cnt ≡ 0 then base else "§_§"(base, id_tag)
+    mut bool disambiguated ← false
+    mut signed disambig ← 0
+
+    for ∞ while import_syms.has(cand) or used_syms.has(cand) {
+        disambiguated ← true
+        disambig ↑
+
+        if disambig ≡ 1 and prev_cnt ≡ 0 {
+            cand ← "§_§"(base, id_tag)
+        }
+        else {
+            cand ← "§_§_§"(base, id_tag, disambig)
+        }
+    }
+
+    return tuple<string, bool> [cand, disambiguated]
+}
+
+fn apply_func_symbol_prefix(string raw_base, string fname, bool is_reserved, bool is_primary_export, bool has_main, bool is_import_collision) → string {
+    if is_reserved then return "faber_user_" + raw_base
+
+    if ¬ fname.is_empty() and ¬ is_primary_export and (has_main or is_import_collision) then return "faber_fn_" + raw_base
+
+    return raw_base
+}
+
+fn is_func_sym_global(bool is_reserved, bool has_explicit_exports, bool has_main, bool is_import_collision, bool disambiguated, string cand, string raw_base) → bool {
+    if is_reserved then return ¬ disambiguated
+
+    if has_explicit_exports then return false
+
+    return ¬ has_main and ¬ is_import_collision and ¬ disambiguated and cand ≡ raw_base
+}
+
+fn resolve_single_func_symbol(ir.Func f, bool has_main, bool has_explicit_exports, set<string> export_pairs, mut set<string> claimed_exports, set<string> import_syms, mut map<string, signed> used_names, mut set<string> used_syms) → tuple<string, bool> {
+    let string raw_base ← when f.name.is_empty() then "faber_fn_fn§"(f.id) else sanitize_symbol(f.name)
+    let bool is_reserved ← is_reserved_entry_symbol(raw_base)
+    let bool is_primary_export ← has_explicit_exports and export_pairs.has("fn§:§"(f.id, raw_base)) and ¬ claimed_exports.has(raw_base)
+    let bool is_import_collision ← import_syms.has(raw_base) and ¬ is_primary_export
+    let string base ← apply_func_symbol_prefix(raw_base, f.name, is_reserved, is_primary_export, has_main, is_import_collision)
+    let signed cnt ← used_names.get(base) ⁇ 0
+    used_names[base] ← cnt + 1
+
+    if is_primary_export {
+        claimed_exports.add(raw_base)
+        used_syms.add(raw_base)
+        return tuple<string, bool> [raw_base, true]
+    }
+
+    let [cand, disambiguated] ← disambiguate_candidate(base, f.id, cnt, import_syms, used_syms)
+    used_syms.add(cand)
+    let bool is_glob ← is_func_sym_global(is_reserved, has_explicit_exports, has_main, is_import_collision, disambiguated, cand, raw_base)
+    return tuple<string, bool> [cand, is_glob]
+}
+
+fn collect_import_syms(ir.Module mod) → tuple<set<string>, map<signed, string>> {
+    mut set<string> import_syms ← empty
+    mut map<signed, string> import_syms_by_id ← empty
+
+    for from mod.imports let imp {
+        let string sym ← sanitize_symbol(imp.name)
+        import_syms.add(sym)
+        import_syms_by_id[imp.id] ← sym
+    }
+
+    return tuple<set<string>, map<signed, string>> [import_syms, import_syms_by_id]
+}
+
+fn collect_export_pairs(ir.Module mod, mut set<string> used_syms) → set<string> {
+    mut set<string> export_pairs ← empty
+
+    for from mod.entries let e {
+        if e.kind ⊭ none and e.kind ≡ ir.EntryKind.Main then continue
+
+        let string ename ← sanitize_symbol(e.name)
+
+        if is_reserved_entry_symbol(ename) then continue
+
+        export_pairs.add("fn§:§"(e.func_id, ename))
+        used_syms.add(ename)
+    }
+
+    return export_pairs
+}
+
+fn build_module_symbols(ir.Module mod) → ModuleSymbols ⇥ PipelineError {
+    let signed main_fid ← find_main_func_id(mod)
+    let bool has_main ← main_fid ≽ 0
+    let bool has_explicit_exports ← ¬ has_main and ¬ mod.entries.is_empty()
+    let [import_syms, import_syms_by_id] ← collect_import_syms(mod)
+    let string entry_body ← resolve_entry_body_sym(has_main, import_syms)
+    mut set<string> used_syms ← empty
+
+    if has_main {
+        used_syms.add(entry_body)
+        used_syms.add(PROGRAM_ENTRY_SYM)
+    }
+
+    let set<string> export_pairs ← when has_explicit_exports then collect_export_pairs(mod, mut used_syms) else empty
+    mut map<signed, string> fn_syms ← empty
+    mut map<signed, bool> fn_globals ← empty
+    mut map<string, signed> used_names ← empty
+    mut set<string> claimed_exports ← empty
+
+    for from mod.functions let f {
+        if main_fid ≽ 0 and f.id ≡ main_fid {
+            fn_syms[f.id] ← entry_body
+            fn_globals[f.id] ← false
+            continue
+        }
+
+        let [sym, glob] ← resolve_single_func_symbol(f, has_main, has_explicit_exports, export_pairs, mut claimed_exports, import_syms, mut used_names, mut used_syms)
+        fn_syms[f.id] ← sym
+        fn_globals[f.id] ← glob
+    }
+
+    return ModuleSymbols { fn_syms ← fn_syms, fn_globals ← fn_globals, import_syms_by_id ← import_syms_by_id, has_main ← has_main, main_func_id ← main_fid, entry_body_sym ← entry_body, export_aliases ← empty }
+}
+
+fn check_legalize_ready(legalize.LegalizedFunc lf) → void ⇥ PipelineError {
+    if ¬ lf.refusals.is_empty() then throw pipe_err("legalize", legalize.format_legalize_error(lf.refusals[0]))
+
+    for from lf.requirements let req {
+        if ¬ req.symbol.starts_with("__faber_isa_") {
+            throw pipe_err("legalize", "unresolved runtime requirement `§{sym}`: §{reason}"(sym: req.symbol, reason: req.reason))
+        }
+    }
+}
+
+fn plan_and_verify_regs(validate.VerifiedFunc vf, profile.TargetProfile p, bool opt_basic) → reg_validate.VerifiedRegPlan ⇥ PipelineError {
+    let reg_plan.AllocMode mode ← when opt_basic then reg_plan.AllocMode.Optimized else reg_plan.AllocMode.Baseline
+    mut list<reg_plan.FixedConstraint> cs ← empty
+
     do {
-        let reg_plan.RegPlan rp ← reg_plan.plan_func_regs(vf, p, 0, reg_plan.AllocMode.Baseline)
-        let _ ? ← reg_plan.assignment_for_val(rp, 0)
-        let _ ? ← reg_plan.spill_for_val(rp, 0)
+        cs ← reg_plan.derive_abi_and_op_constraints(vf.func, p)
+    }
+    catch err {
+        throw pipe_err("reg-plan", "failed deriving constraints for fn `§`: §"(vf.func.name, err.message))
+    }
+
+    do {
+        let reg_plan.RegPlan rp ← reg_plan.plan_func_regs_with_constraints(vf, p, 0, mode, cs)
         return reg_validate.verify_reg_plan_proof(rp, vf.func, p, 0)
     }
     catch errs {
@@ -226,57 +484,713 @@ fn plan_and_verify_regs(validate.VerifiedFunc vf, profile.TargetProfile p) → r
     }
 }
 
-fn build_and_verify_frame(ir.Func f, reg_plan.RegPlan rp, profile.TargetProfile p) → frame.VerifiedFramePlan ⇥ PipelineError {
+fn build_and_verify_frame(ir.Module mod, ir.Func f, reg_plan.RegPlan rp, profile.TargetProfile p) → frame.VerifiedFramePlan ⇥ PipelineError {
+    mut storage.StoragePlan ∪ none sp ← null
+
     do {
-        let frame.FramePlan fp ← frame.build_frame_plan(f, rp, null, 0, p, 0)
-        return frame.verify_frame_plan_proof(fp, f, rp, null, p, 0)
+        let storage.VerifiedStoragePlan vsp ← storage.derive_and_verify_storage_plan(mod, f, p)
+        sp ← vsp.plan
+    }
+    catch errs {
+        throw pipe_err("frame", "storage planning failed for fn `§`"(f.name))
+    }
+
+    do {
+        let frame.FramePlan fp ← frame.build_frame_plan_from_module(mod, f, rp, sp, p, 0)
+        return frame.verify_frame_plan_module_proof(fp, mod, f, rp, sp, p, 0)
     }
     catch errs {
         throw pipe_err("frame", "frame planning/verification failed for fn `§`"(f.name))
     }
 }
 
-fn lower_func_to_code(mut encode.CodeBuf buf, validate.VerifiedFunc vf_in, profile.TargetProfile p, bool opt_basic) → void ⇥ PipelineError {
-    buf.align_to(1)
-    let effects.SelectResult sr ← effects.if_convert_diamonds(vf_in, p, opt_basic)
-    let legalize.LegalizedFunc lf ← legalize.legalize_func(p, sr.verified)
-    let list<legalize.LegalizeError> gate_errs ← legalize.check_encoding_ready(lf)
+fn build_default_runtime_bindings(ir.Module mod) → list<calls.RuntimeBinding> {
+    mut list<calls.RuntimeBinding> bindings ← empty
 
-    if ¬ gate_errs.is_empty() then throw pipe_err("legalize", legalize.format_legalize_error(gate_errs[0]))
+    for from mod.imports let imp {
+        bindings.append(calls.RuntimeBinding { namespace ← "runtime", canonical_symbol ← imp.name, sig ← calls.call_sig_from_ir(imp.sig), provides_arena ← false })
+    }
 
-    let validate.VerifiedFunc vf ← verify_isa_func(lf.func)
-    let reg_validate.VerifiedRegPlan vrp ← plan_and_verify_regs(vf, p)
-    let frame.VerifiedFramePlan vfp ← build_and_verify_frame(vf.func, vrp.plan, p)
+    return bindings
+}
+
+fn derive_verified_call_plan(ir.Module mod, ir.Func f, profile.TargetProfile p) → calls.VerifiedCallPlan ⇥ PipelineError {
+    let list<calls.RuntimeBinding> bindings ← build_default_runtime_bindings(mod)
 
     do {
-        select_int.select_int_func(mut buf, vf, lf, vrp, vfp, empty, p)
+        let calls.CallPlan cp ← calls.derive_call_plan(mod, f)
+        return calls.verify_call_plan_proof(cp, mod, f, p, bindings)
     }
-    catch msg {
-        throw pipe_err("select-int", msg)
+    catch errs {
+        throw pipe_err("calls", "call planning failed for fn `§`: §"(f.name, calls.format_call_error(errs[0])))
     }
 }
 
-fn check_wide_fp_stub_ready(validate.VerifiedFunc vf, legalize.LegalizedFunc lf, reg_validate.VerifiedRegPlan vrp, frame.VerifiedFramePlan vfp, profile.TargetProfile p) → void ⇥ PipelineError {
-    mut encode.CodeBuf scratch ← encode.new_code_buf()
+fn plan_and_verify_calls(ir.Module mod, ir.Func f, reg_validate.VerifiedRegPlan vrp, frame.VerifiedFramePlan vfp, profile.TargetProfile p) → tuple<calls.VerifiedCallPlan, call_abi.VerifiedNativeCallAbiPlan> ⇥ PipelineError {
+    let calls.VerifiedCallPlan vcalls ← derive_verified_call_plan(mod, f, p)
 
     do {
-        select_wide_fp.select_wide_fp_func(mut scratch, vf, lf, empty, empty, null, vrp, vfp, p)
+        let call_abi.NativeCallAbiPlan ap ← call_abi.derive_native_call_abi_plan(vcalls, vrp, vfp, f, p, 0)
+        let call_abi.VerifiedNativeCallAbiPlan vabi ← call_abi.verify_native_call_abi_plan_proof(ap, vcalls, vrp, vfp, f, p, 0)
+        return tuple<calls.VerifiedCallPlan, call_abi.VerifiedNativeCallAbiPlan> [vcalls, vabi]
+    }
+    catch errs {
+        throw pipe_err("call-abi", "call ABI planning failed for fn `§`: §"(f.name, call_abi.format_call_abi_error(errs[0])))
+    }
+}
+
+fn prepare_func_plans(ir.Module mod, ir.Func f, profile.TargetProfile p, bool opt_basic) → CompiledFuncPlans ⇥ PipelineError {
+    let validate.VerifiedFunc vf0 ← verify_isa_func(f)
+    let legalize.LegalizedFunc lf ← legalize.legalize_func(p, vf0)
+    check_legalize_ready(lf)
+    let validate.VerifiedFunc vf ← verify_isa_func(lf.func)
+    let reg_validate.VerifiedRegPlan vrp ← plan_and_verify_regs(vf, p, opt_basic)
+    let frame.VerifiedFramePlan vfp ← build_and_verify_frame(mod, vf.func, vrp.plan, p)
+    let [vcalls, vabi] ← plan_and_verify_calls(mod, vf.func, vrp, vfp, p)
+    return CompiledFuncPlans { lf ← lf, vf ← vf, vrp ← vrp, vfp ← vfp, vcalls ← vcalls, vabi ← vabi }
+}
+
+fn is_fp_or_vec(ir.ScalarTy ty) → bool {
+    match ty {
+        case ir.ScalarTy.F32 then return true
+        case ir.ScalarTy.F64 then return true
+        case ir.ScalarTy.V128 let ? then return true
+        case _ then return false
+    }
+}
+
+fn normalize_fp_edge_ty(ir.ScalarTy ty) → ir.ScalarTy {
+    match ty {
+        case ir.ScalarTy.V128 let ? then return variant ir.ScalarTy.V128 { lane ← types.LaneTy.I64 }
+        case _ then return ty
+    }
+}
+
+fn copy_loc_pair_lo(signed val, ir.ScalarTy ty, reg_validate.VerifiedRegPlan regs, frame.VerifiedFramePlan frame_plan) → copies.Location ⇥ PipelineError {
+    let reg_plan.RegAssignment ∪ none assign ← reg_plan.assignment_for_val(regs.plan, val)
+    require assign ⊭ none throw pipe_err("copies", "missing RegAssignment for v§"(val))
+
+    match assign.location {
+        case reg_plan.ValueLocation.Reg let phys then return copies.Location { kind ← copies.LocationKind.Register, index ← phys.id, ty ← ty }
+        case reg_plan.ValueLocation.Spill let ?, ?, ? {
+            let frame.FrameSlot ∪ none fs ← frame.slot_for_spill_val(frame_plan.plan, val)
+            require fs ⊭ none throw pipe_err("copies", "missing spill slot for v§"(val))
+            return copies.Location { kind ← copies.LocationKind.StackSlot, index ← fs.offset_bytes, ty ← ty }
+        }
+    }
+}
+
+fn copy_loc_pair_hi(signed val, reg_validate.VerifiedRegPlan regs, frame.VerifiedFramePlan frame_plan) → copies.Location ⇥ PipelineError {
+    let reg_plan.RegAssignment ∪ none assign ← reg_plan.assignment_for_val(regs.plan, val)
+    require assign ⊭ none throw pipe_err("copies", "missing i128 RegAssignment for v§"(val))
+
+    match assign.location {
+        case reg_plan.ValueLocation.Reg let ? {
+            let reg_plan.PhysReg ∪ none hi ← assign.pair_hi
+            require hi ⊭ none throw pipe_err("copies", "missing pair_hi for v§"(val))
+            return copies.Location { kind ← copies.LocationKind.Register, index ← hi.id, ty ← ir.ScalarTy.I64 }
+        }
+        case reg_plan.ValueLocation.Spill let ?, ?, ? {
+            let frame.FrameSlot ∪ none fs ← frame.slot_for_spill_val(frame_plan.plan, val)
+            require fs ⊭ none throw pipe_err("copies", "missing i128 spill slot for v§"(val))
+            return copies.Location { kind ← copies.LocationKind.StackSlot, index ← fs.offset_bytes + 8, ty ← ir.ScalarTy.I64 }
+        }
+    }
+}
+
+fn append_edge_transfer(signed arg_val, ir.BlockParam param, ir.Origin orig, reg_validate.VerifiedRegPlan regs, frame.VerifiedFramePlan frame_plan, mut list<copies.ParallelCopy> gpr_list, mut list<copies.ParallelCopy> fp_list) → void ⇥ PipelineError {
+    if param.ty ≡ ir.ScalarTy.I128 {
+        let copies.Location s_lo ← copy_loc_pair_lo(arg_val, ir.ScalarTy.I64, regs, frame_plan)
+        let copies.Location d_lo ← copy_loc_pair_lo(param.val, ir.ScalarTy.I64, regs, frame_plan)
+        gpr_list.append(copies.ParallelCopy { src ← s_lo, dst ← d_lo, origin ← orig })
+        let copies.Location s_hi ← copy_loc_pair_hi(arg_val, regs, frame_plan)
+        let copies.Location d_hi ← copy_loc_pair_hi(param.val, regs, frame_plan)
+        gpr_list.append(copies.ParallelCopy { src ← s_hi, dst ← d_hi, origin ← orig })
+        return
+    }
+
+    if is_fp_or_vec(param.ty) {
+        let ir.ScalarTy nty ← normalize_fp_edge_ty(param.ty)
+        let copies.Location sl ← copy_loc_pair_lo(arg_val, nty, regs, frame_plan)
+        let copies.Location dl ← copy_loc_pair_lo(param.val, nty, regs, frame_plan)
+        fp_list.append(copies.ParallelCopy { src ← sl, dst ← dl, origin ← orig })
+        return
+    }
+
+    let copies.Location sl ← copy_loc_pair_lo(arg_val, param.ty, regs, frame_plan)
+    let copies.Location dl ← copy_loc_pair_lo(param.val, param.ty, regs, frame_plan)
+    gpr_list.append(copies.ParallelCopy { src ← sl, dst ← dl, origin ← orig })
+}
+
+fn plan_typed_bucket(signed edge_id, signed target_bid, list<copies.ParallelCopy> bucket, signed scratch_reg, ir.ScalarTy scratch_ty, profile.TargetProfile p) → copies.EdgeCopyPlan ⇥ PipelineError {
+    let copies.Location scr ← copies.Location { kind ← copies.LocationKind.Register, index ← scratch_reg, ty ← scratch_ty }
+
+    do {
+        return copies.plan_edge_copies(edge_id, target_bid, bucket, scr, p)
+    }
+    catch errs {
+        throw pipe_err("copies", "edge § copy planning failed: §"(edge_id, copies.format_copy_error(errs[0])))
+    }
+}
+
+fn bucket_has_mixed_ty(list<copies.ParallelCopy> transfers) → bool {
+    mut ir.ScalarTy ∪ none first_ty ← null
+
+    for from transfers let t {
+        if copies.loc_eq(t.src, t.dst) then continue
+
+        if first_ty ⊨ none {
+            first_ty ← t.src.ty
+        }
+        elif first_ty ≢ t.src.ty {
+            return true
+        }
+    }
+
+    return false
+}
+
+fn first_moving_ty(list<copies.ParallelCopy> transfers) → ir.ScalarTy {
+    for from transfers let t {
+        if ¬ copies.loc_eq(t.src, t.dst) then return t.src.ty
+    }
+
+    return transfers[0].src.ty
+}
+
+fn append_grouped_edge_plans(signed edge_id, signed target_bid, list<copies.ParallelCopy> transfers, signed scratch_reg, profile.TargetProfile p, mut list<copies.EdgeCopyPlan> out) → void ⇥ PipelineError {
+    mut map<string, list<copies.ParallelCopy>> groups ← empty
+    mut list<string> keys ← empty
+
+    for from transfers let t {
+        if copies.loc_eq(t.src, t.dst) then continue
+
+        let string k ← ir.scalar_ty_name(t.src.ty)
+
+        if ¬ groups.has(k) {
+            groups[k] ← empty
+            keys.append(k)
+        }
+
+        mut list<copies.ParallelCopy> grp ← copy groups[k]
+        grp.append(t)
+        groups[k] ← grp
+    }
+
+    for from keys let k {
+        let list<copies.ParallelCopy> grp ← groups[k]
+        let copies.EdgeCopyPlan plan ← plan_typed_bucket(edge_id, target_bid, grp, scratch_reg, grp[0].src.ty, p)
+
+        if ¬ plan.steps.is_empty() {
+            out.append(plan)
+        }
+    }
+}
+
+fn append_bank_edge_plans(signed edge_id, signed target_bid, list<copies.ParallelCopy> transfers, signed scratch_reg, profile.TargetProfile p, mut list<copies.EdgeCopyPlan> out) → void ⇥ PipelineError {
+    if transfers.is_empty() then return
+
+    if ¬ bucket_has_mixed_ty(transfers) {
+        let copies.EdgeCopyPlan plan ← plan_typed_bucket(edge_id, target_bid, transfers, scratch_reg, first_moving_ty(transfers), p)
+
+        if ¬ plan.steps.is_empty() {
+            out.append(plan)
+        }
+
+        return
+    }
+
+    append_grouped_edge_plans(edge_id, target_bid, transfers, scratch_reg, p, mut out)
+}
+
+fn plan_single_edge(ir.Func f, ir.Edge edge, ir.Origin origin, reg_validate.VerifiedRegPlan vrp, frame.VerifiedFramePlan vfp, profile.TargetProfile p) → list<copies.EdgeCopyPlan> ⇥ PipelineError {
+    if edge.args.is_empty() then return empty
+
+    let ir.Block ∪ none tbb ← ir.find_block(f, edge.target)
+    require tbb ⊭ none throw pipe_err("copies", "missing target bb§ for edge §"(edge.target, edge.id))
+    require edge.args.length() ≡ tbb.params.length() throw pipe_err("copies", "edge § arg/param arity mismatch"(edge.id))
+    mut list<copies.ParallelCopy> gpr_list ← empty
+    mut list<copies.ParallelCopy> fp_list ← empty
+
+    for from edge.args at [i] let arg_val {
+        append_edge_transfer(arg_val, tbb.params[i], origin, vrp, vfp, mut gpr_list, mut fp_list)
+    }
+
+    mut list<copies.EdgeCopyPlan> eplans ← empty
+    append_bank_edge_plans(edge.id, edge.target, gpr_list, encode.SCRATCH1, p, mut eplans)
+    append_bank_edge_plans(edge.id, edge.target, fp_list, encode.FP_SCRATCH0, p, mut eplans)
+    return eplans
+}
+
+fn build_func_edge_plans(ir.Func f, reg_validate.VerifiedRegPlan vrp, frame.VerifiedFramePlan vfp, profile.TargetProfile p) → tuple<map<signed, list<copies.EdgeCopyPlan>>, set<signed>> ⇥ PipelineError {
+    mut map<signed, list<copies.EdgeCopyPlan>> plans ← empty
+    mut set<signed> copy_edges ← empty
+
+    for from f.blocks let bb {
+        for from ir.term_edges(bb.term) let edge {
+            let list<copies.EdgeCopyPlan> eplans ← plan_single_edge(f, edge, bb.term_origin, vrp, vfp, p)
+
+            if ¬ eplans.is_empty() {
+                plans[edge.id] ← eplans
+                copy_edges.add(edge.id)
+            }
+        }
+    }
+
+    return tuple<map<signed, list<copies.EdgeCopyPlan>>, set<signed>> [plans, copy_edges]
+}
+
+fn find_loop_headers(ir.Func f, list<signed> block_order) → set<signed> {
+    mut map<signed, signed> pos ← empty
+
+    for from block_order at [i] let bid {
+        pos[bid] ← i
+    }
+
+    mut set<signed> headers ← empty
+
+    for from block_order at [i] let bid {
+        let ir.Block ∪ none b ← ir.find_block(f, bid)
+
+        if b ⊨ none then continue
+
+        for from ir.term_edges(b.term) let e {
+            let signed ∪ none tpos ← pos.get(e.target)
+
+            if tpos ⊭ none and tpos ≼ i {
+                headers.add(e.target)
+            }
+        }
+    }
+
+    return headers
+}
+
+fn build_call_site_map(calls.VerifiedCallPlan vcalls) → map<signed, calls.CallSite> {
+    mut map<signed, calls.CallSite> out ← empty
+
+    for from vcalls.plan.sites let site {
+        out[site.inst_id] ← site
+    }
+
+    return out
+}
+
+fn emit_edge_plan_list(mut encode.CodeBuf fn_buf, signed edge_id, map<signed, list<copies.EdgeCopyPlan>> edge_plans, reg_validate.VerifiedRegPlan vrp, frame.VerifiedFramePlan vfp, profile.TargetProfile p) → void ⇥ PipelineError {
+    let list<copies.EdgeCopyPlan> ∪ none plans ← edge_plans.get(edge_id)
+
+    if plans ⊨ none then return
+
+    do {
+        for from plans let plan {
+            select_abi.emit_edge_copies(mut fn_buf, plan, vrp, vfp, p)
+        }
+    }
+    catch msg {
+        throw pipe_err("select-abi", msg)
+    }
+}
+
+fn call_symbol_for_site(calls.CallSite site, ModuleSymbols syms) → string ∪ none ⇥ PipelineError {
+    match site.kind {
+        case calls.CallKind.Direct {
+            let string ∪ none sym ← syms.fn_syms.get(site.target_id)
+            require sym ⊭ none throw pipe_err("calls", "unknown direct call target fn§"(site.target_id))
+            return sym
+        }
+        case calls.CallKind.RuntimeImport {
+            let string ∪ none sym ← syms.import_syms_by_id.get(site.target_id)
+            require sym ⊭ none throw pipe_err("calls", "unknown runtime import imp§"(site.target_id))
+            return sym
+        }
+        case calls.CallKind.Indirect then return null
+    }
+}
+
+fn emit_abi_mem_inst(mut encode.CodeBuf fn_buf, ir.Inst inst, CompiledFuncPlans plans, select_abi.DataLayoutResult data, ModuleSymbols syms, profile.TargetProfile p) → bool ⇥ PipelineError {
+    do {
+        match inst.op {
+            case ir.ScalarOp.StackAddr let slot_id {
+                select_abi.select_stack_addr(mut fn_buf, slot_id, inst.result, plans.vrp, plans.vfp, p)
+                return true
+            }
+            case ir.ScalarOp.DataAddr let data_id {
+                let string sym ← data.sym_names.get(data_id) ⁇ ""
+                require ¬ sym.is_empty() throw "unknown data object §"(data_id)
+                select_abi.select_data_addr(mut fn_buf, sym, inst.result, plans.vrp, plans.vfp, 0, p)
+                return true
+            }
+            case ir.ScalarOp.FuncAddr let fid {
+                let string sym ← syms.fn_syms.get(fid) ⁇ ""
+                require ¬ sym.is_empty() throw "unknown function address target fn§"(fid)
+                select_abi.select_func_addr(mut fn_buf, sym, inst.result, plans.vrp, plans.vfp, 0, p)
+                return true
+            }
+            case ir.ScalarOp.PtrAdd let ptr_val, off_val {
+                select_abi.select_ptr_add(mut fn_buf, ptr_val, off_val, inst.result, plans.vrp, plans.vfp, p)
+                return true
+            }
+            case ir.ScalarOp.Load let addr, offset, ty, ? {
+                select_abi.select_load(mut fn_buf, addr, offset, ty, inst.result, plans.vrp, plans.vfp, p)
+                return true
+            }
+            case ir.ScalarOp.Store let addr, offset, val, ? {
+                let ir.Func f ← plans.vf.func
+                let map<signed, ir.ScalarTy> vt ← select_wide_fp.build_val_types_for_func(f)
+                let ir.ScalarTy vty ← vt.get(val) ⁇ ir.ScalarTy.I64
+                select_abi.select_store(mut fn_buf, addr, offset, vty, val, plans.vrp, plans.vfp, p)
+                return true
+            }
+            case ir.ScalarOp.MemCopy let dst, src, len {
+                select_abi.select_memcopy(mut fn_buf, dst, src, null, len, plans.vrp, plans.vfp, p)
+                return true
+            }
+            case ir.ScalarOp.MemZero let dst, len {
+                select_abi.select_memzero(mut fn_buf, dst, null, len, plans.vrp, plans.vfp, p)
+                return true
+            }
+            case _ then return false
+        }
+    }
+    catch msg {
+        throw pipe_err("select-abi", msg)
+    }
+}
+
+fn emit_call_inst(mut encode.CodeBuf fn_buf, ir.Inst inst, map<signed, calls.CallSite> call_sites, CompiledFuncPlans plans, ModuleSymbols syms, profile.TargetProfile p) → bool ⇥ PipelineError {
+    match inst.op {
+        case ir.ScalarOp.Call let ?, ? {}
+        case ir.ScalarOp.CallImport let ?, ? {}
+        case ir.ScalarOp.CallIndirect let ?, ?, ? {}
+        case _ then return false
+    }
+
+    let calls.CallSite ∪ none site ← call_sites.get(inst.id)
+    require site ⊭ none throw pipe_err("calls", "missing CallSite plan for inst§"(inst.id))
+    let string ∪ none sym ← call_symbol_for_site(site, syms)
+
+    do {
+        select_abi.select_call_site_with_symbol(mut fn_buf, plans.vf.func, site, sym, plans.vrp, plans.vfp, plans.vabi, 0, p)
+    }
+    catch msg {
+        throw pipe_err("select-abi", msg)
+    }
+
+    return true
+}
+
+fn is_scalar_int_inst_typed(ir.Inst inst, map<signed, ir.ScalarTy> val_tys) → bool {
+    if ¬ select_int.supports_int_inst(inst) then return false
+
+    for from ir.inst_used_vals(inst) let u {
+        let ir.ScalarTy ∪ none uty ← val_tys.get(u)
+
+        if uty ⊭ none and (uty ≡ ir.ScalarTy.I128 or is_fp_or_vec(uty)) then return false
+    }
+
+    return true
+}
+
+fn emit_single_inst(mut encode.CodeBuf fn_buf, ir.Inst inst, select_int.SelectCtx ictx, map<signed, ir.ScalarTy> val_tys, map<signed, calls.CallSite> call_sites, CompiledFuncPlans plans, select_abi.DataLayoutResult data, ModuleSymbols syms, profile.TargetProfile p) → void ⇥ PipelineError {
+    if emit_call_inst(mut fn_buf, inst, call_sites, plans, syms, p) then return
+
+    if emit_abi_mem_inst(mut fn_buf, inst, plans, data, syms, p) then return
+
+    if is_scalar_int_inst_typed(inst, val_tys) {
+        do {
+            select_int.emit_int_inst_with_ctx(mut fn_buf, ictx, inst)
+        }
+        catch msg {
+            throw pipe_err("select-int", msg)
+        }
+
+        return
+    }
+
+    do {
+        select_wide_fp.select_wide_fp_inst(mut fn_buf, inst, val_tys, plans.vrp, plans.vfp, p)
     }
     catch msg {
         throw pipe_err("select-wide-fp", msg)
     }
 }
 
-fn check_abi_stub_ready(ir.Func f, profile.TargetProfile p) → select_abi.DataLayoutResult ⇥ PipelineError {
-    mut encode.CodeBuf scratch ← encode.new_code_buf()
+fn emit_branch_with_cond(mut encode.CodeBuf fn_buf, signed func_id, signed cond, ir.Edge te, ir.Edge ee, signed next_bid, set<signed> copy_edges, map<signed, list<copies.EdgeCopyPlan>> edge_plans, reg_validate.VerifiedRegPlan vrp, frame.VerifiedFramePlan vfp, profile.TargetProfile p) → void ⇥ PipelineError {
+    let string then_lbl ← select_int.block_label(func_id, te.target)
+    let string else_lbl ← select_int.block_label(func_id, ee.target)
+
+    if ¬ copy_edges.has(te.id) and ¬ copy_edges.has(ee.id) {
+        if te.target ≡ next_bid and ee.target ≢ next_bid {
+            fn_buf.jcc_label(encode.invert_cond(cond), else_lbl)
+        }
+        else {
+            fn_buf.jcc_label(cond, then_lbl)
+
+            if ee.target ≢ next_bid {
+                fn_buf.jmp_label(else_lbl)
+            }
+        }
+
+        return
+    }
+
+    let string then_stub ← ".L_fn§_edge§_§"(func_id, te.id, fn_buf.offset())
+    fn_buf.jcc_label(cond, then_stub)
+    emit_edge_plan_list(mut fn_buf, ee.id, edge_plans, vrp, vfp, p)
+    fn_buf.jmp_label(else_lbl)
+    fn_buf.bind(then_stub)
+    emit_edge_plan_list(mut fn_buf, te.id, edge_plans, vrp, vfp, p)
+
+    if te.target ≢ next_bid {
+        fn_buf.jmp_label(then_lbl)
+    }
+}
+
+fn emit_switch_with_trampolines(mut encode.CodeBuf fn_buf, select_int.SelectCtx ictx, signed val, list<ir.SwitchCase> cases, ir.Edge default_edge, signed next_bid, set<signed> copy_edges, map<signed, list<copies.EdgeCopyPlan>> edge_plans, reg_validate.VerifiedRegPlan vrp, frame.VerifiedFramePlan vfp, profile.TargetProfile p) → void ⇥ PipelineError {
+    mut list<select_int.SwitchTrampoline> tramps ← empty
 
     do {
-        select_abi.emit_entry_adapter(mut scratch, f, 0, p)
-        return select_abi.layout_module_data(empty, p)
+        tramps ← select_int.emit_switch_dispatch(mut fn_buf, ictx, val, cases, default_edge, copy_edges, next_bid)
+    }
+    catch msg {
+        throw pipe_err("select-int", msg)
+    }
+
+    for from tramps at [ti] let tr {
+        fn_buf.bind(tr.label)
+        emit_edge_plan_list(mut fn_buf, tr.edge_id, edge_plans, vrp, vfp, p)
+
+        if ti + 1 ≺ tramps.length() or tr.target_block ≢ next_bid {
+            fn_buf.jmp_label(select_int.block_label(ictx.func.id, tr.target_block))
+        }
+    }
+}
+
+fn emit_block_term(mut encode.CodeBuf fn_buf, select_int.SelectCtx ictx, ir.Term term, signed next_bid, set<signed> copy_edges, map<signed, list<copies.EdgeCopyPlan>> edge_plans, CompiledFuncPlans plans, profile.TargetProfile p) → void ⇥ PipelineError {
+    match term {
+        case ir.Term.Jump let edge {
+            emit_edge_plan_list(mut fn_buf, edge.id, edge_plans, plans.vrp, plans.vfp, p)
+
+            if edge.target ≢ next_bid {
+                fn_buf.jmp_label(select_int.block_label(ictx.func.id, edge.target))
+            }
+        }
+        case ir.Term.Branch let cond_val, te, ee {
+            mut signed cond ← 0
+
+            do {
+                cond ← select_int.emit_branch_test_flags(mut fn_buf, ictx, cond_val)
+            }
+            catch msg {
+                throw pipe_err("select-int", msg)
+            }
+
+            emit_branch_with_cond(mut fn_buf, ictx.func.id, cond, te, ee, next_bid, copy_edges, edge_plans, plans.vrp, plans.vfp, p)
+        }
+        case ir.Term.Switch let val, cases, default_edge then emit_switch_with_trampolines(mut fn_buf, ictx, val, cases, default_edge, next_bid, copy_edges, edge_plans, plans.vrp, plans.vfp, p)
+        case ir.Term.Return let values {
+            do {
+                select_abi.emit_return(mut fn_buf, plans.vf.func, values, plans.vrp, plans.vfp, plans.vabi, p)
+            }
+            catch msg {
+                throw pipe_err("select-abi", msg)
+            }
+        }
+        case ir.Term.Trap let kind, site then select_int.emit_trap_kind_site(mut fn_buf, kind, site, p)
+        case ir.Term.Unreachable then fn_buf.ud2()
+    }
+}
+
+fn try_emit_fused_block_branch(mut encode.CodeBuf fn_buf, select_int.SelectCtx ictx, ir.Block bb, signed inst_count, signed next_bid, set<signed> copy_edges, map<signed, list<copies.EdgeCopyPlan>> edge_plans, CompiledFuncPlans plans, profile.TargetProfile p) → void ⇥ PipelineError {
+    mut signed ∪ none fcond ← null
+
+    do {
+        fcond ← select_int.try_emit_fused_branch_cond(mut fn_buf, ictx, bb.insts[inst_count], bb.term)
+    }
+    catch msg {
+        throw pipe_err("select-int", msg)
+    }
+
+    require fcond ⊭ none throw pipe_err("select-int", "internal fused branch mismatch in bb§"(bb.id))
+
+    match bb.term {
+        case ir.Term.Branch let ?, te, ee then emit_branch_with_cond(mut fn_buf, ictx.func.id, fcond, te, ee, next_bid, copy_edges, edge_plans, plans.vrp, plans.vfp, p)
+        case _ {}
+    }
+}
+
+fn try_emit_int_pair(mut encode.CodeBuf fn_buf, select_int.SelectCtx ictx, list<ir.Inst> insts, signed i, signed inst_count, map<signed, ir.ScalarTy> val_tys) → bool ⇥ PipelineError {
+    if i + 1 ≽ inst_count then return false
+
+    if ¬ is_scalar_int_inst_typed(insts[i], val_tys) or ¬ is_scalar_int_inst_typed(insts[i + 1], val_tys) then return false
+
+    do {
+        return select_int.try_select_int_inst_pair(mut fn_buf, ictx, insts[i], insts[i + 1])
+    }
+    catch msg {
+        throw pipe_err("select-int", msg)
+    }
+}
+
+fn emit_block(mut encode.CodeBuf fn_buf, ir.Block bb, signed next_bid, select_int.SelectCtx ictx, map<signed, ir.ScalarTy> val_tys, map<signed, calls.CallSite> call_sites, set<signed> copy_edges, map<signed, list<copies.EdgeCopyPlan>> edge_plans, CompiledFuncPlans plans, select_abi.DataLayoutResult data, ModuleSymbols syms, profile.TargetProfile p) → void ⇥ PipelineError {
+    let bool fused_term ← select_int.can_fuse_branch_term(ictx, bb)
+    let signed inst_count ← when fused_term then bb.insts.length() - 1 else bb.insts.length()
+    mut signed i ← 0
+
+    for ∞ while i ≺ inst_count {
+        if try_emit_int_pair(mut fn_buf, ictx, bb.insts, i, inst_count, val_tys) {
+            i ← i + 2
+            continue
+        }
+
+        emit_single_inst(mut fn_buf, bb.insts[i], ictx, val_tys, call_sites, plans, data, syms, p)
+        i ↑
+    }
+
+    if fused_term {
+        try_emit_fused_block_branch(mut fn_buf, ictx, bb, inst_count, next_bid, copy_edges, edge_plans, plans, p)
+        return
+    }
+
+    emit_block_term(mut fn_buf, ictx, bb.term, next_bid, copy_edges, edge_plans, plans, p)
+}
+
+fn align_code_nops(mut encode.CodeBuf buf, signed align) → void {
+    let signed rem ← buf.offset() % align
+
+    if rem ≡ 0 then return
+
+    let signed pad ← align - rem
+
+    for range 0 ‥ pad {
+        buf.nop()
+    }
+}
+
+fn merge_func_buf(mut encode.CodeBuf mod_buf, mut encode.CodeBuf fn_buf, signed base_off) → void ⇥ PipelineError {
+    do {
+        fn_buf.patch_labels()
+    }
+    catch err {
+        throw pipe_err("encode", encode.format_encode_error(err))
+    }
+
+    mod_buf.bytes.extend(fn_buf.bytes)
+
+    for from fn_buf.relocs let rel {
+        mod_buf.relocs.append(elf.ElfReloc { offset ← base_off + rel.offset, symbol ← rel.symbol, kind ← rel.kind, addend ← rel.addend })
+    }
+}
+
+fn prepare_int_ctx_checked(ir.Func f, reg_validate.VerifiedRegPlan vrp, frame.VerifiedFramePlan vfp, profile.TargetProfile p) → select_int.SelectCtx ⇥ PipelineError {
+    do {
+        return select_int.prepare_int_ctx(f, vrp, vfp, p)
+    }
+    catch msg {
+        throw pipe_err("select-int", msg)
+    }
+}
+
+fn compile_func_into_buf(mut encode.CodeBuf mod_buf, ir.Module mod, ir.Func f_in, profile.TargetProfile p, bool opt_basic, select_abi.DataLayoutResult data, ModuleSymbols syms) → tuple<signed, signed> ⇥ PipelineError {
+    let CompiledFuncPlans plans ← prepare_func_plans(mod, f_in, p, opt_basic)
+    let ir.Func f ← plans.vf.func
+
+    do {
+        select_wide_fp.verify_wide_fp_context(plans.vf, plans.lf, plans.vrp, plans.vfp, p)
+    }
+    catch msg {
+        throw pipe_err("select-wide-fp", msg)
+    }
+
+    let select_int.SelectCtx ictx ← prepare_int_ctx_checked(f, plans.vrp, plans.vfp, p)
+
+    let map<signed, ir.ScalarTy> val_tys ← select_wide_fp.build_val_types_for_func(f)
+    let map<signed, calls.CallSite> call_sites ← build_call_site_map(plans.vcalls)
+    let [edge_plans, copy_edges] ← build_func_edge_plans(f, plans.vrp, plans.vfp, p)
+    align_code_nops(mut mod_buf, 16)
+    let signed fn_off ← mod_buf.offset()
+    mut encode.CodeBuf fn_buf ← encode.new_code_buf()
+
+    do {
+        select_abi.emit_prologue(mut fn_buf, plans.vfp, plans.vabi, p)
+        select_abi.emit_entry_params(mut fn_buf, f, plans.vrp, plans.vfp, p)
     }
     catch msg {
         throw pipe_err("select-abi", msg)
     }
+
+    let list<signed> rpo ← ir.rpo_block_ids(f)
+    let set<signed> loop_headers ← find_loop_headers(f, rpo)
+
+    for from rpo at [oi] let bid {
+        if loop_headers.has(bid) {
+            fn_buf.align_to(16)
+        }
+
+        let ir.Block ∪ none bb ← ir.find_block(f, bid)
+        require bb ⊭ none throw pipe_err("validate", "missing block bb§ in fn `§`"(bid, f.name))
+        fn_buf.bind(select_int.block_label(f.id, bid))
+        let signed next_bid ← when oi + 1 ≺ rpo.length() then rpo[oi + 1] else -1
+        emit_block(mut fn_buf, bb, next_bid, ictx, val_tys, call_sites, copy_edges, edge_plans, plans, data, syms, p)
+    }
+
+    merge_func_buf(mut mod_buf, mut fn_buf, fn_off)
+    return tuple<signed, signed> [fn_off, fn_buf.bytes.length()]
+}
+
+fn layout_ir_data(ir.Module mod, profile.TargetProfile p) → select_abi.DataLayoutResult ⇥ PipelineError {
+    mut list<select_abi.DataObjectDecl> decls ← empty
+
+    for from mod.data let d {
+        let signed al ← when d.align ≻ 1 then d.align else 1
+        decls.append(select_abi.DataObjectDecl { id ← d.id, name ← ".Lfaber_data§"(d.id), align_bytes ← al, readonly ← d.readonly, section ← null, bytes ← d.bytes })
+    }
+
+    do {
+        return select_abi.layout_module_data_objects(decls, p)
+    }
+    catch msg {
+        throw pipe_err("select-abi", msg)
+    }
+}
+
+fn append_export_alias_syms(ir.Module mod, ModuleSymbols syms, map<signed, signed> fn_offsets, map<signed, signed> fn_sizes, mut list<elf.DefinedSym> text_syms) → void {
+    if syms.has_main then return
+
+    for from mod.entries let ex {
+        if ex.kind ⊭ none and ex.kind ≡ ir.EntryKind.Main then continue
+
+        let string ename ← sanitize_symbol(ex.name)
+
+        if is_reserved_entry_symbol(ename) then continue
+
+        let string ∪ none primary ← syms.fn_syms.get(ex.func_id)
+
+        if primary ⊭ none and ename ≢ primary {
+            text_syms.append(elf.DefinedSym { name ← ename, section ← elf.SectionKind.Text, offset ← fn_offsets[ex.func_id], size ← fn_sizes[ex.func_id], global ← true })
+        }
+    }
+}
+
+fn emit_program_entry_if_present(mut encode.CodeBuf mod_buf, ir.Module mod, ModuleSymbols syms, DisplayTokens tokens, profile.TargetProfile p, mut list<elf.DefinedSym> text_syms) → void ⇥ PipelineError {
+    if ¬ syms.has_main then return
+
+    let ir.Func ∪ none main_fn ← ir.find_func(mod, syms.main_func_id)
+    require main_fn ⊭ none throw pipe_err("validate", "missing main function id §"(syms.main_func_id))
+    align_code_nops(mut mod_buf, 16)
+    let signed adapter_off ← mod_buf.offset()
+    mut encode.CodeBuf adapter_buf ← encode.new_code_buf()
+    let list<string> tok_list ← [tokens.true_token, tokens.false_token, tokens.none_token, tokens.tuple_token]
+
+    do {
+        select_abi.emit_entry_adapter_with_tokens(mut adapter_buf, main_fn, syms.entry_body_sym, tok_list, 0, p)
+    }
+    catch msg {
+        throw pipe_err("select-abi", msg)
+    }
+
+    merge_func_buf(mut mod_buf, mut adapter_buf, adapter_off)
+    text_syms.append(elf.DefinedSym { name ← PROGRAM_ENTRY_SYM, section ← elf.SectionKind.Text, offset ← adapter_off, size ← adapter_buf.bytes.length(), global ← true })
 }
 
 @ public
@@ -325,50 +1239,50 @@ fn render_elf_assembly(elf.ElfInput input) → string ⇥ PipelineError {
     }
 }
 
-fn compile_verified_module_to_elf_input(validate.VerifiedModule vm, profile.TargetProfile p, bool opt_basic, DisplayTokens tokens) → elf.ElfInput ⇥ PipelineError {
-    let string ? ← tokens.true_token
+fn compile_verified_module_to_elf_input(validate.VerifiedModule vm_in, profile.TargetProfile p, bool opt_basic, DisplayTokens tokens) → elf.ElfInput ⇥ PipelineError {
     check_target_profile(p)
-    require vm.module.functions.length() ≻ 0 throw pipe_err("validate", "module contains no functions")
-
-    if p.container ≡ profile.Container.Coff then throw pipe_err("container", "COFF object emission for target `§` is not yet implemented (#1569)"(p.id))
-
-    mut encode.CodeBuf buf ← encode.new_code_buf()
+    check_container_supported(p)
+    require vm_in.module.functions.length() ≻ 0 throw pipe_err("validate", "module contains no functions")
+    reject_authored_sections(vm_in.module)
+    let validate.VerifiedModule vm ← apply_opt_passes(vm_in, p, opt_basic)
+    let ir.Module mod ← vm.module
+    let select_abi.DataLayoutResult data ← layout_ir_data(mod, p)
+    let ModuleSymbols syms ← build_module_symbols(mod)
+    mut encode.CodeBuf mod_buf ← encode.new_code_buf()
     mut list<elf.DefinedSym> text_syms ← empty
-    let ir.Func first_fn ← vm.module.functions[0]
-    let _ ? ← ir.find_func(vm.module, first_fn.id)
-    let _ ? ← ir.block_ids(first_fn)
-    let select_abi.DataLayoutResult data ← check_abi_stub_ready(first_fn, p)
+    mut map<signed, signed> fn_offsets ← empty
+    mut map<signed, signed> fn_sizes ← empty
 
-    for from vm.module.functions let f {
-        let validate.VerifiedFunc vf ← verify_isa_func(f)
-        let signed fn_off ← buf.offset()
-        lower_func_to_code(mut buf, vf, p, opt_basic)
-        let legalize.LegalizedFunc lf ← legalize.legalize_func(p, vf)
-        let reg_validate.VerifiedRegPlan vrp ← plan_and_verify_regs(vf, p)
-        let frame.VerifiedFramePlan vfp ← build_and_verify_frame(vf.func, vrp.plan, p)
-        check_wide_fp_stub_ready(vf, lf, vrp, vfp, p)
-        text_syms.append(elf.DefinedSym { name ← f.name, section ← elf.SectionKind.Text, offset ← fn_off, size ← buf.offset() - fn_off, global ← true })
+    for from mod.functions let f {
+        let [fn_off, fn_len] ← compile_func_into_buf(mut mod_buf, mod, f, p, opt_basic, data, syms)
+        fn_offsets[f.id] ← fn_off
+        fn_sizes[f.id] ← fn_len
+        text_syms.append(elf.DefinedSym { name ← syms.fn_syms[f.id], section ← elf.SectionKind.Text, offset ← fn_off, size ← fn_len, global ← syms.fn_globals[f.id] })
     }
 
-    return build_elf_input_from_code(mut buf, data, text_syms)
+    append_export_alias_syms(mod, syms, fn_offsets, fn_sizes, mut text_syms)
+    emit_program_entry_if_present(mut mod_buf, mod, syms, tokens, p, mut text_syms)
+    return build_elf_input_from_code(mut mod_buf, data, text_syms)
 }
 
 fn compile_program_to_elf_input(program.Program prog, profile.TargetProfile p, bool opt_basic, DisplayTokens tokens) → elf.ElfInput ⇥ PipelineError {
     check_target_profile(p)
-    let list<profile.ProfileError> tag_errs ← profile.check_required_tags(p, lir.required_feature_tags(prog))
+    check_container_supported(p)
+    let list<profile.ProfileError> tag_errs ← profile.check_required_tags(p, encoder.required_feature_tags(prog))
 
     if ¬ tag_errs.is_empty() then throw pipe_err("profile", profile.format_profile_error(tag_errs[0]))
 
-    let validator.ValidatedLir valid_lir ← validate_lir_program(prog)
-    let lower.LoweredModule lowered ← lower_to_isa(valid_lir, p)
-    return compile_verified_module_to_elf_input(lowered.verified, p, opt_basic, tokens)
+    let validate.VerifiedModule vm ← validate_and_lower_program(prog)
+    return compile_verified_module_to_elf_input(vm, p, opt_basic, tokens)
 }
 
 fn compile_payload_to_elf_input(string payload, profile.TargetProfile p, bool opt_basic, DisplayTokens tokens) → elf.ElfInput ⇥ PipelineError {
     check_target_profile(p)
-    let program.Program prog ← decode_lir_bounded(payload)
-    check_lir_header(payload, prog, p)
-    return compile_program_to_elf_input(prog, p, opt_basic, tokens)
+    check_container_supported(p)
+    let decoder.DecodedLir dec ← decode_lir_with_header(payload)
+    check_header_and_tags(dec.header, dec.prog, p)
+    let validate.VerifiedModule vm ← validate_and_lower_program(dec.prog)
+    return compile_verified_module_to_elf_input(vm, p, opt_basic, tokens)
 }
 
 @ public
@@ -435,22 +1349,22 @@ fn u16_le(list<b8> raw, signed off) → signed {
 
 describe "x86_64 pipeline ELF and assembly integration" {
     test "assembles valid ELF64 EM_X86_64 objects and matching Intel assembly from CodeBuf" {
-        mut encode.CodeBuf buf ← encode.new_code_buf()
-        buf.push(encode.RBP)
-        buf.mov_reg(true, encode.RBP, encode.RSP)
-        buf.lea_rip_symbol(0, encode.RAX, "msg_ro")
-        buf.call_symbol(0, "callee")
-        buf.pop(encode.RBP)
-        buf.ret()
+        mut encode.CodeBuf mut_buf ← encode.new_code_buf()
+        mut_buf.push(encode.RBP)
+        mut_buf.mov_reg(true, encode.RBP, encode.RSP)
+        mut_buf.lea_rip_symbol(0, encode.RAX, "msg_ro")
+        mut_buf.call_symbol(0, "callee")
+        mut_buf.pop(encode.RBP)
+        mut_buf.ret()
 
         let select_abi.DataLayoutResult data ← select_abi.DataLayoutResult { rodata ← elf.bytes_from_signed([0x48, 0x69]) ⊥ empty, rodata_align ← 8, rw_data ← empty, rw_data_align ← 8, bss_size ← 16, bss_align ← 8, defined ← [elf.DefinedSym { name ← "msg_ro", section ← elf.SectionKind.Rodata, offset ← 0, size ← 2, global ← false }], data_relocs ← empty, sym_names ← empty }
-        let list<elf.DefinedSym> text_syms ← [elf.DefinedSym { name ← "main", section ← elf.SectionKind.Text, offset ← 0, size ← buf.bytes.length(), global ← true }]
+        let list<elf.DefinedSym> text_syms ← [elf.DefinedSym { name ← "main", section ← elf.SectionKind.Text, offset ← 0, size ← mut_buf.bytes.length(), global ← true }]
 
         mut list<b8> obj ← empty
         mut string listing ← ""
 
         do {
-            let elf.ElfInput input ← pipeline.build_elf_input_from_code(mut buf, data, text_syms)
+            let elf.ElfInput input ← pipeline.build_elf_input_from_code(mut mut_buf, data, text_syms)
             obj ← pipeline.assemble_elf_object(input)
             listing ← pipeline.render_elf_assembly(input)
         }
@@ -491,7 +1405,7 @@ describe "x86_64 pipeline ELF and assembly integration" {
     }
 }
 
-describe "x86_64 pipeline fail-closed front-end and stub boundaries" {
+describe "x86_64 pipeline end-to-end LIR emission and fail-closed front-end" {
     test "extracts +++ sexp lir sections and rejects missing or duplicate sections" {
         let string doc ← "+++ toml\n+++ sexp lir\n(lir (format 1) (requires ()) (name \"ex\"))\n+++ faber\n"
 
@@ -517,39 +1431,32 @@ locale = "en"
         assert err_stage ≡ "extract"
     }
 
-    test "routes valid LIR documents through lower/reg/frame and fails closed on selector stubs" {
+    test "emits real ELF64 objects and Intel assembly end-to-end for valid LIR documents" {
         let string doc ← «+++ sexp lir
-(lir (format 1) (requires ()) (name "ret42") (functions (fn fn0 "main" (sig (cc fast) (params) (rets i64)) (block bb0 (inst (res (v0 i64)) (const (i64 42))) (ret v0)))))»
-        mut string stage_obj ← ""
-        mut string msg_obj ← ""
+(lir (format 1) (requires ()) (name "ret42") (entries (entry export "ret42" fn0)) (functions (fn fn0 "ret42" (sig (cc fast) (params) (rets i64)) (block bb0 (inst (res (v0 i64)) (const (i64 42))) (ret v0)))))»
+        mut list<b8> obj ← empty
+        mut string listing ← ""
 
         do {
-            let _ ? ← pipeline.emit_document(doc, "x86_64-unknown-linux-gnu", true, pipeline.default_display_tokens())
+            obj ← pipeline.emit_document(doc, "x86_64-unknown-linux-gnu", true, pipeline.default_display_tokens())
+            listing ← pipeline.emit_assembly_document(doc, "", false, pipeline.default_display_tokens())
         }
         catch err {
-            stage_obj ← err.stage
-            msg_obj ← err.message
-            let protocol.Refusal r ← pipeline.refusal_from_error(err)
-            assert r.target ≡ "x86_64"
-            assert r.category ≡ "not_yet"
+            panic pipeline.format_pipeline_error(err)
         }
 
-        assert stage_obj ∈ ["select-abi", "select-int", "select-wide-fp"]
-        assert msg_obj.contains("#270")
-
-        mut string stage_asm ← ""
-
-        do {
-            let _ ? ← pipeline.emit_assembly_document(doc, "", false, pipeline.default_display_tokens())
-        }
-        catch err {
-            stage_asm ← err.stage
-        }
-
-        assert stage_asm ∈ ["select-abi", "select-int", "select-wide-fp"]
+        assert obj.length() ≻ 64
+        assert (obj[0] ↦ signed) ≡ 0x7F
+        assert (obj[1] ↦ signed) ≡ 0x45
+        assert (obj[2] ↦ signed) ≡ 0x4C
+        assert (obj[3] ↦ signed) ≡ 0x46
+        assert u16_le(obj, 16) ≡ 1
+        assert u16_le(obj, 18) ≡ 62
+        assert listing.contains(".globl ret42")
+        assert listing.contains("ret")
     }
 
-    test "rejects unsupported arch and unknown LIR feature tags cleanly" {
+    test "rejects unsupported arch, COFF container, and unknown LIR feature tags cleanly" {
         mut string arch_stage ← ""
 
         do {
@@ -572,5 +1479,19 @@ locale = "en"
         }
 
         assert req_stage ∈ ["decode", "profile"]
+
+        let string coff_doc ← «(lir (schema 1) (name "ret1") (functions (fn fn0 "ret1" (sig (cc fast) (params) (rets i64)) (block bb0 (inst (res (v0 i64)) (const (i64 1))) (ret v0)))))»
+        mut string coff_stage ← ""
+
+        do {
+            let _ ? ← pipeline.emit_payload(coff_doc, "x86_64-pc-windows-msvc", false, pipeline.default_display_tokens())
+        }
+        catch err {
+            coff_stage ← err.stage
+            let protocol.Refusal r ← pipeline.refusal_from_error(err)
+            assert r.category ≡ "not_yet"
+        }
+
+        assert coff_stage ≡ "container"
     }
 }

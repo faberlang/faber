@@ -169,6 +169,41 @@ impl TypeChecker<'_> {
         if self.flow.range_flow.proves_at_most(range, bound, strict) {
             return true;
         }
+        if let BoundKey::Axis(super::flow_range::AxisIdentity::Param(name)) = bound
+            && let Some(param_def) = self.fn_scope.size_params.def_for_name(*name)
+            && let Some(param_range) = self.flow.range_flow.get(param_def)
+            && let Some(param_lo) = param_range.lo.as_ref().and_then(|ep| match ep.key {
+                BoundKey::Const(value) => {
+                    if ep.strict {
+                        value.checked_add(1)
+                    } else {
+                        Some(value)
+                    }
+                }
+                _ => None,
+            })
+        {
+            let proven_by_param_lo = range.ceilings().any(|ep| {
+                let BoundKey::Const(c_val) = ep.key else {
+                    return false;
+                };
+                let Some(c_eff) = (if ep.strict {
+                    c_val.checked_sub(1)
+                } else {
+                    Some(c_val)
+                }) else {
+                    return false;
+                };
+                if strict {
+                    c_eff < param_lo
+                } else {
+                    c_eff <= param_lo
+                }
+            });
+            if proven_by_param_lo {
+                return true;
+            }
+        }
         for endpoint in range.ceilings() {
             let intermediate = match &endpoint.key {
                 BoundKey::Binding(intermediate) => *intermediate,

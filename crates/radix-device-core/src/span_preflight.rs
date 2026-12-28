@@ -41,12 +41,13 @@ impl SpanningRuntime {
         slab_bindings: &[SlabBinding],
         shares: &[(u64, u64)],
     ) -> HostResult<SplitSlabPlan> {
-        self.preflight_context().split_slabs(
+        self.preflight_context().split_slabs_with_windows(
             args,
             lane_range_arg,
             own_writes,
             slab_bindings,
             shares,
+            &self.slab_windows,
         )
     }
 
@@ -65,6 +66,7 @@ impl<H: AllocationId> Preflight<'_, H> {
             .ok_or_else(|| HostError::device_invalid_handle("unknown or released spanned buffer"))
     }
 
+    #[cfg(test)]
     pub(super) fn split_slabs(
         &self,
         args: &[Arg<'_>],
@@ -72,6 +74,26 @@ impl<H: AllocationId> Preflight<'_, H> {
         own_writes: &[UnitWrite],
         slab_bindings: &[SlabBinding],
         shares: &[(u64, u64)],
+    ) -> HostResult<SplitSlabPlan> {
+        let empty = BTreeMap::new();
+        self.split_slabs_with_windows(
+            args,
+            lane_range_arg,
+            own_writes,
+            slab_bindings,
+            shares,
+            &empty,
+        )
+    }
+
+    pub(super) fn split_slabs_with_windows(
+        &self,
+        args: &[Arg<'_>],
+        lane_range_arg: InlineWord,
+        own_writes: &[UnitWrite],
+        slab_bindings: &[SlabBinding],
+        shares: &[(u64, u64)],
+        slab_windows: &BTreeMap<u64, (u64, u64)>,
     ) -> HostResult<SplitSlabPlan> {
         let children = self.children;
         let mut plan = SplitSlabPlan {
@@ -142,7 +164,11 @@ impl<H: AllocationId> Preflight<'_, H> {
             }
             plan.admitted_args.insert(binding.argument);
             plan.admitted_buffers.insert(buffer);
-            self.plan_split_slab_binding(binding, buffer, logical, shares, &mut plan)?;
+            let window = slab_windows
+                .get(&buffer)
+                .copied()
+                .unwrap_or((0, logical.len_bytes));
+            self.plan_split_slab_binding(binding, buffer, logical, window, shares, &mut plan)?;
         }
         // Buffers without slab-origin metadata are globally addressed by the
         // lowered kernel. A read-only slab therefore needs a whole temporary
@@ -199,29 +225,55 @@ impl<H: AllocationId> Preflight<'_, H> {
         binding: &SlabBinding,
         buffer: u64,
         logical: &Logical<H>,
+        window: (u64, u64),
         shares: &[(u64, u64)],
         plan: &mut SplitSlabPlan,
     ) -> HostResult<()> {
+        let sorted_owned = logical
+            .owned
+            .windows(2)
+            .all(|pair| pair[0].0 <= pair[1].0 && pair[0].1 <= pair[1].1);
         for (child, &(first, end)) in shares.iter().enumerate() {
             if first == end {
                 continue;
             }
-            self.plan_split_slab_child(binding, buffer, logical, child, (first, end), plan)?;
+            self.plan_split_slab_child(
+                binding,
+                buffer,
+                logical,
+                window,
+                child,
+                (first, end),
+                sorted_owned,
+                plan,
+            )?;
         }
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn plan_split_slab_child(
         &self,
         binding: &SlabBinding,
         buffer: u64,
         logical: &Logical<H>,
+        window: (u64, u64),
         child: usize,
         share: (u64, u64),
+        sorted_owned: bool,
         plan: &mut SplitSlabPlan,
     ) -> HostResult<()> {
         let (ext_lo, ext_hi) = logical.residency.extent[child];
-        if Self::plan_split_slab_read(binding, buffer, logical, child, share, plan)? {
+        if Self::plan_split_slab_read(
+            binding,
+            buffer,
+            logical,
+            window,
+            child,
+            share,
+            sorted_owned,
+            plan,
+        )? {
             return Ok(());
         }
         let Some(handle) = &logical.handles.as_slice()[child] else {
@@ -232,16 +284,20 @@ impl<H: AllocationId> Preflight<'_, H> {
             .with_arg("buffer", buffer.to_string())
             .with_arg("partition", child.to_string()));
         };
-        if ext_lo % binding.element_bytes != 0 {
+        let global_ext_lo = window.0.checked_add(ext_lo).ok_or_else(|| {
+            HostError::invalid_args("slab extent origin overflows")
+                .with_arg("refusal", "slab_origin_overflow")
+        })?;
+        if global_ext_lo % binding.element_bytes != 0 {
             return Err(HostError::device_not_yet(format!(
-                "partition {child} slab extent origin {ext_lo} is not aligned to \
+                "partition {child} slab extent origin {global_ext_lo} is not aligned to \
                  {} bytes",
                 binding.element_bytes
             ))
             .with_arg("refusal", "slab_origin_unaligned")
             .with_arg("buffer", buffer.to_string()));
         }
-        let origin = ext_lo / binding.element_bytes;
+        let origin = global_ext_lo / binding.element_bytes;
         let words = slab_origin_bytes(origin, binding.local_stride);
         plan.per_child_origins[child].insert(binding.origin_argument, words);
         plan.per_child_local_buffers[child]
@@ -250,17 +306,21 @@ impl<H: AllocationId> Preflight<'_, H> {
     }
 
     /// Returns true when this child needs a whole-buffer temporary.
+    #[allow(clippy::too_many_arguments)]
     fn plan_split_slab_read(
         binding: &SlabBinding,
         buffer: u64,
         logical: &Logical<H>,
+        window: (u64, u64),
         child: usize,
         share: (u64, u64),
+        sorted_owned: bool,
         plan: &mut SplitSlabPlan,
     ) -> HostResult<bool> {
         let Some(read_window) = binding.read_window else {
             return Ok(false);
         };
+        let (global_origin, global_len_bytes) = window;
         let (first, end) = share;
         let (ext_lo, ext_hi) = logical.residency.extent[child];
         let (req_lo, req_hi) = match read_window {
@@ -281,15 +341,33 @@ impl<H: AllocationId> Preflight<'_, H> {
                     HostError::invalid_args("slab read window overflows byte offsets")
                         .with_arg("refusal", "slab_read_window_overflow")
                 };
-                let req_lo = first
+                let req_lo_global = first
                     .checked_mul(bytes_per_unit)
                     .ok_or_else(overflow)?
                     .saturating_sub(before_bytes);
-                let req_hi = end
+                let req_hi_global = end
                     .checked_mul(bytes_per_unit)
                     .and_then(|end| end.checked_add(after_bytes))
                     .ok_or_else(overflow)?
-                    .min(logical.len_bytes);
+                    .min(global_len_bytes);
+                let Some(req_lo) = req_lo_global.checked_sub(global_origin) else {
+                    return Err(HostError::device_not_yet(format!(
+                        "partition {child} read [{req_lo_global}, {req_hi_global}) of slab buffer \
+                         {buffer} precedes its sub-cluster window origin {global_origin}"
+                    ))
+                    .with_arg("refusal", "slab_read_outside_extent")
+                    .with_arg("buffer", buffer.to_string())
+                    .with_arg("partition", child.to_string()));
+                };
+                let Some(req_hi) = req_hi_global.checked_sub(global_origin) else {
+                    return Err(HostError::device_not_yet(format!(
+                        "partition {child} read [{req_lo_global}, {req_hi_global}) of slab buffer \
+                         {buffer} precedes its sub-cluster window origin {global_origin}"
+                    ))
+                    .with_arg("refusal", "slab_read_outside_extent")
+                    .with_arg("buffer", buffer.to_string())
+                    .with_arg("partition", child.to_string()));
+                };
                 if req_lo < ext_lo || req_hi > ext_hi {
                     return Err(HostError::device_not_yet(format!(
                         "partition {child} read [{req_lo}, {req_hi}) of slab buffer \
@@ -302,18 +380,33 @@ impl<H: AllocationId> Preflight<'_, H> {
                 (req_lo, req_hi)
             }
             SlabReadWindow::ExplicitGather {
-                offset_bytes: req_lo,
+                offset_bytes: req_lo_global,
                 len_bytes,
             } => {
-                let req_hi = req_lo
+                let req_hi_global = req_lo_global
                     .checked_add(len_bytes)
                     .ok_or_else(|| HostError::invalid_args("slab gather range overflows"))?;
-                if req_hi > logical.len_bytes {
+                if req_hi_global > global_len_bytes {
                     return Err(HostError::invalid_args(
                         "slab gather range exceeds buffer length",
                     ));
                 }
-                if req_lo < ext_lo || req_hi > ext_hi {
+                let local_range = req_lo_global
+                    .checked_sub(global_origin)
+                    .zip(req_hi_global.checked_sub(global_origin));
+                let covered_locally = local_range.is_some_and(|(lo, hi)| {
+                    lo >= ext_lo && hi <= ext_hi && hi <= logical.len_bytes
+                });
+                if !covered_locally {
+                    if global_origin != 0 || global_len_bytes != logical.len_bytes {
+                        return Err(HostError::device_not_yet(format!(
+                            "partition {child} explicit gather [{req_lo_global}, {req_hi_global}) \
+                             exceeds sub-cluster slab window"
+                        ))
+                        .with_arg("refusal", "slab_read_outside_extent")
+                        .with_arg("buffer", buffer.to_string())
+                        .with_arg("partition", child.to_string()));
+                    }
                     for (owner, &(o_lo, o_hi)) in logical.owned.iter().enumerate() {
                         if o_lo < o_hi && !logical.residency.valid[owner].covers(o_lo, o_hi) {
                             return Err(HostError::internal(format!(
@@ -333,7 +426,7 @@ impl<H: AllocationId> Preflight<'_, H> {
                     plan.per_child_origins[child].insert(binding.origin_argument, [0u8; 16]);
                     return Ok(true);
                 }
-                (req_lo, req_hi)
+                local_range.unwrap_or((0, 0))
             }
         };
         if req_lo < req_hi && !logical.residency.valid[child].covers(req_lo, req_hi) {
@@ -343,6 +436,7 @@ impl<H: AllocationId> Preflight<'_, H> {
                 child,
                 req_lo,
                 req_hi,
+                sorted_owned,
                 &mut plan.halo_transfers,
             )?;
         }
@@ -355,6 +449,7 @@ impl<H: AllocationId> Preflight<'_, H> {
         dest_child: usize,
         req_lo: u64,
         req_hi: u64,
+        sorted_owned: bool,
         out: &mut Vec<WindowTransfer>,
     ) -> HostResult<()> {
         let mut missing = RangeSet::of(req_lo, req_hi);
@@ -364,7 +459,15 @@ impl<H: AllocationId> Preflight<'_, H> {
         let dest_ext_lo = logical.residency.extent[dest_child].0;
         for &(m_lo, m_hi) in missing.ranges() {
             let mut covered = m_lo;
-            for (owner, &(o_lo, o_hi)) in logical.owned.iter().enumerate() {
+            let start_owner = if sorted_owned {
+                logical.owned.partition_point(|&(_, o_hi)| o_hi <= m_lo)
+            } else {
+                0
+            };
+            for (owner, &(o_lo, o_hi)) in logical.owned.iter().enumerate().skip(start_owner) {
+                if sorted_owned && o_lo >= m_hi {
+                    break;
+                }
                 if o_lo >= o_hi || owner == dest_child {
                     continue;
                 }

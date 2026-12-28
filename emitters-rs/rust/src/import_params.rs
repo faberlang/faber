@@ -57,6 +57,10 @@ pub struct ImportedNamespaceInfo<'a> {
     /// Consumer-locale surface → canonical export, keyed by import binding `DefId`.
     pub canonical_members: FxHashMap<DefId, FxHashMap<String, String>>,
     pub struct_fields: FxHashMap<DefId, Vec<ImportedStructFieldInfo>>,
+    /// Carried producer-side struct field defaults and voluntary fields keyed
+    /// by importer-local struct `DefId`.
+    pub struct_field_defaults:
+        FxHashMap<DefId, Vec<crate::carried_defaults::CarriedStructFieldDefault>>,
     /// Carried producer-side nominal declaration field types remapped into the
     /// importer's `TypeTable` arena, keyed by importer-local nominal `DefId`.
     ///
@@ -329,6 +333,7 @@ pub fn build_local_import_namespaces<'entry>(
     let mut type_paths = FxHashMap::default();
     let mut canonical_members = FxHashMap::default();
     let mut struct_fields = FxHashMap::default();
+    let mut struct_field_defaults = FxHashMap::default();
     let mut imported_nominals = FxHashMap::default();
     let mut specialized_nominals = FxHashSet::default();
     let mut struct_methods = FxHashMap::default();
@@ -374,6 +379,15 @@ pub fn build_local_import_namespaces<'entry>(
                     entry_types,
                     entry_interner,
                     &mut imported_nominals,
+                );
+                crate::carried_defaults::collect_sibling_struct_defaults(
+                    sibling,
+                    &nominal_defs,
+                    resolver,
+                    import.path,
+                    entry_types,
+                    entry_interner,
+                    &mut struct_field_defaults,
                 );
                 collect_sibling_type_paths(
                     entry_interner,
@@ -491,6 +505,15 @@ pub fn build_local_import_namespaces<'entry>(
                 entry_interner,
                 &mut imported_nominals,
             );
+            crate::carried_defaults::collect_sibling_struct_defaults(
+                sibling,
+                &nominal_defs,
+                resolver,
+                binding,
+                entry_types,
+                entry_interner,
+                &mut struct_field_defaults,
+            );
             collect_namespace_function_params(
                 import_item.def_id,
                 sibling,
@@ -547,6 +570,7 @@ pub fn build_local_import_namespaces<'entry>(
         type_paths,
         canonical_members,
         struct_fields,
+        struct_field_defaults,
         imported_nominals,
         interface_methods: resolver
             .imported_file_interface_methods()
@@ -1291,6 +1315,7 @@ pub fn build_file_import_namespaces(
         type_paths,
         canonical_members,
         struct_fields,
+        struct_field_defaults: FxHashMap::default(),
         imported_nominals: FxHashMap::default(),
         interface_methods: resolver
             .imported_file_interface_methods()
@@ -1572,6 +1597,11 @@ fn remap_type(
     remap: &TypeRemap<'_>,
 ) -> TypeId {
     match from_types.get(from_ty) {
+        Type::Space(def) => to_types.space(*remap.nominal_defs.get(def).unwrap_or(def)),
+        Type::Point(space) => {
+            let space = remap_space_ref(space, from_types, to_types, remap);
+            to_types.point(space)
+        }
         Type::TensorEdgePolicy(policy) => to_types.tensor_edge_policy(*policy),
         Type::Primitive(primitive) => to_types.primitive(*primitive),
         Type::SizedNumeric(primitive, width) => to_types.sized_numeric(*primitive, *width),
@@ -1842,6 +1872,31 @@ fn remap_type(
         Type::Infer(_) | Type::InferUnion(_) | Type::MarkerHole { .. } => {
             to_types.primitive(Primitive::Unknown)
         }
+    }
+}
+
+fn remap_space_ref(
+    space: &radix_types::SpaceRef,
+    from_types: &TypeTable,
+    to_types: &mut TypeTable,
+    remap: &TypeRemap<'_>,
+) -> radix_types::SpaceRef {
+    use radix_types::SpaceRef;
+    match space {
+        SpaceRef::Named(def) => SpaceRef::Named(*remap.nominal_defs.get(def).unwrap_or(def)),
+        SpaceRef::Specialize { base, args } => SpaceRef::Specialize {
+            base: Box::new(remap_space_ref(base, from_types, to_types, remap)),
+            args: remap_applied_args(args, from_types, to_types, remap),
+        },
+        SpaceRef::Refine { base, span } => SpaceRef::Refine {
+            base: Box::new(remap_space_ref(base, from_types, to_types, remap)),
+            span: *span,
+        },
+        SpaceRef::Binary { left, op, right } => SpaceRef::Binary {
+            left: Box::new(remap_space_ref(left, from_types, to_types, remap)),
+            op: *op,
+            right: Box::new(remap_space_ref(right, from_types, to_types, remap)),
+        },
     }
 }
 

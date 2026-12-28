@@ -107,7 +107,9 @@ fn collect_blocks(region: &Region, out: &mut Vec<MirBlockId>) {
         | Region::Fault(_)
         | Region::Unreachable
         | Region::Break
-        | Region::Continue => {}
+        | Region::Continue
+        | Region::BreakOuter(_)
+        | Region::ContinueOuter(_) => {}
     }
 }
 
@@ -130,7 +132,9 @@ fn collect_duplicated_blocks(region: &Region, seen: &mut Vec<MirBlockId>) {
         | Region::Fault(_)
         | Region::Unreachable
         | Region::Break
-        | Region::Continue => {}
+        | Region::Continue
+        | Region::BreakOuter(_)
+        | Region::ContinueOuter(_) => {}
     }
 }
 
@@ -153,7 +157,9 @@ fn collect_fault_ordinals(region: &Region, out: &mut Vec<u32>) {
         | Region::Return(_)
         | Region::Unreachable
         | Region::Break
-        | Region::Continue => {}
+        | Region::Continue
+        | Region::BreakOuter(_)
+        | Region::ContinueOuter(_) => {}
     }
 }
 
@@ -531,7 +537,7 @@ fn loop_with_a_second_entry_is_irreducible_by_name() {
 }
 
 #[test]
-fn continue_of_an_outer_loop_from_an_inner_loop_fails_closed_by_name() {
+fn continue_of_an_outer_loop_from_an_inner_loop_structures_as_continue_outer() {
     // inner body bb4 jumps straight to the outer header bb1.
     let f = function(vec![
         goto(1),
@@ -543,8 +549,239 @@ fn continue_of_an_outer_loop_from_an_inner_loop_fails_closed_by_name() {
         ret(None),
     ]);
     assert_eq!(
-        structurize(&f),
-        Err(StructurizeError::MultiLevelExit { target: bb(1) })
+        tree(&f, &[0, 1, 2, 3, 4, 5, 6]),
+        seq(vec![
+            block(0),
+            loop_(seq(vec![
+                block(1),
+                if_(
+                    1,
+                    seq(vec![
+                        block(2),
+                        loop_(seq(vec![
+                            block(3),
+                            if_(
+                                2,
+                                seq(vec![
+                                    block(4),
+                                    if_(
+                                        3,
+                                        seq(vec![Region::ContinueOuter(1)]),
+                                        seq(vec![Region::Continue]),
+                                    ),
+                                ]),
+                                seq(vec![Region::Break]),
+                            ),
+                        ])),
+                        block(5),
+                        Region::Continue,
+                    ]),
+                    seq(vec![Region::Break]),
+                ),
+            ])),
+            block(6),
+            returns(None),
+        ])
+    );
+}
+
+#[test]
+fn break_to_outer_loop_exit_alongside_inner_exit() {
+    // outer: bb1 -> bb2 | bb7(outer exit)
+    // bb2 -> bb3(inner)
+    // inner: bb3 -> bb4 | bb6(inner exit -> outer header bb1)
+    // bb4 -> bb7(BreakOuter(1)) | bb5(-> inner header bb3)
+    let f = function(vec![
+        goto(1),
+        branch(1, 2, 7),
+        goto(3),
+        branch(2, 4, 6),
+        branch(3, 7, 5),
+        goto(3),
+        goto(1),
+        ret(None),
+    ]);
+    assert_eq!(
+        tree(&f, &[0, 1, 2, 3, 4, 5, 6, 7]),
+        seq(vec![
+            block(0),
+            loop_(seq(vec![
+                block(1),
+                if_(
+                    1,
+                    seq(vec![
+                        block(2),
+                        loop_(seq(vec![
+                            block(3),
+                            if_(
+                                2,
+                                seq(vec![
+                                    block(4),
+                                    if_(
+                                        3,
+                                        seq(vec![Region::BreakOuter(1)]),
+                                        seq(vec![block(5), Region::Continue]),
+                                    ),
+                                ]),
+                                seq(vec![Region::Break]),
+                            ),
+                        ])),
+                        block(6),
+                        Region::Continue,
+                    ]),
+                    seq(vec![Region::Break]),
+                ),
+            ])),
+            block(7),
+            returns(None),
+        ])
+    );
+}
+
+#[test]
+fn break_to_outer_loop_exit_as_sole_inner_exit() {
+    // inner loop has NO local exit: its only exit jumps directly to outer exit bb6.
+    // bb0 -> bb1(outer) -> bb2 | bb6
+    // bb2 -> bb3(inner) -> bb4 | bb6
+    // bb4 -> bb3
+    let f = function(vec![
+        goto(1),
+        branch(1, 2, 6),
+        goto(3),
+        branch(2, 4, 6),
+        goto(3),
+        ret(None), // unreachable
+        ret(None),
+    ]);
+    assert_eq!(
+        tree(&f, &[0, 1, 2, 3, 4, 6]),
+        seq(vec![
+            block(0),
+            loop_(seq(vec![
+                block(1),
+                if_(
+                    1,
+                    seq(vec![
+                        block(2),
+                        loop_(seq(vec![
+                            block(3),
+                            if_(
+                                2,
+                                seq(vec![block(4), Region::Continue]),
+                                seq(vec![Region::BreakOuter(1)]),
+                            ),
+                        ])),
+                    ]),
+                    seq(vec![Region::Break]),
+                ),
+            ])),
+            block(6),
+            returns(None),
+        ])
+    );
+}
+
+#[test]
+fn three_level_nested_loops_with_mixed_outer_breaks_and_continues() {
+    // bb0 -> bb1
+    // bb1 -> bb2 | bb12  (outer exit = 12)
+    // bb2 -> bb3
+    // bb3 -> bb4 | bb11  (mid exit = 11)
+    // bb4 -> bb5
+    // bb5 -> bb6 | bb10  (inner exit = 10)
+    // bb6 -> bb12 (BreakOuter(2)) | bb7
+    // bb7 -> bb11 (BreakOuter(1)) | bb8
+    // bb8 -> bb1  (ContinueOuter(2)) | bb9
+    // bb9 -> bb3  (ContinueOuter(1)) | bb5 (Continue)
+    // bb10 -> bb3 (mid Continue)
+    // bb11 -> bb1 (outer Continue)
+    // bb12 -> return
+    let f = function(vec![
+        goto(1),
+        branch(1, 2, 12),
+        goto(3),
+        branch(2, 4, 11),
+        goto(5),
+        branch(3, 6, 10),
+        branch(4, 12, 7),
+        branch(5, 11, 8),
+        branch(6, 1, 9),
+        branch(7, 3, 5),
+        goto(3),
+        goto(1),
+        ret(None),
+    ]);
+    assert_eq!(
+        tree(&f, &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]),
+        seq(vec![
+            block(0),
+            loop_(seq(vec![
+                block(1),
+                if_(
+                    1,
+                    seq(vec![
+                        block(2),
+                        loop_(seq(vec![
+                            block(3),
+                            if_(
+                                2,
+                                seq(vec![
+                                    block(4),
+                                    loop_(seq(vec![
+                                        block(5),
+                                        if_(
+                                            3,
+                                            seq(vec![
+                                                block(6),
+                                                if_(
+                                                    4,
+                                                    seq(vec![Region::BreakOuter(2)]),
+                                                    seq(vec![
+                                                        block(7),
+                                                        if_(
+                                                            5,
+                                                            seq(vec![Region::BreakOuter(1)]),
+                                                            seq(vec![
+                                                                block(8),
+                                                                if_(
+                                                                    6,
+                                                                    seq(vec![Region::ContinueOuter(2)]),
+                                                                    seq(vec![
+                                                                        block(9),
+                                                                        if_(
+                                                                            7,
+                                                                            seq(vec![
+                                                                                Region::ContinueOuter(1),
+                                                                            ]),
+                                                                            seq(vec![
+                                                                                Region::Continue,
+                                                                            ]),
+                                                                        ),
+                                                                    ]),
+                                                                ),
+                                                            ]),
+                                                        ),
+                                                    ]),
+                                                ),
+                                            ]),
+                                            seq(vec![Region::Break]),
+                                        ),
+                                    ])),
+                                    block(10),
+                                    Region::Continue,
+                                ]),
+                                seq(vec![Region::Break]),
+                            ),
+                        ])),
+                        block(11),
+                        Region::Continue,
+                    ]),
+                    seq(vec![Region::Break]),
+                ),
+            ])),
+            block(12),
+            returns(None),
+        ])
     );
 }
 

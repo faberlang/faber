@@ -9,7 +9,7 @@ category = "set"
 canonical = true
 summary = "Built-in set collection type: membership and the set algebra method surface."
 syntax = "set<T> | s.add(x) | s.has(x) | s.union(t) | s.intersection(t) | s.length()"
-aliases = ["set"]
+aliases = ["set", "∖"]
 related = ["lista", "tabula", "∈"]
 locale = "en"
 

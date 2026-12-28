@@ -1,24 +1,40 @@
 # Language Overview
 
-Faber is a statically typed language that compiles to reviewable output and runs on the host through a Cranelift JIT. Its source is deliberately explicit: every binding names its type, every store uses one arrow, and every operator that changes meaning between mainstream languages has its own glyph. This chapter gives the mental model for reading and writing Faber; the chapters that follow take each area in depth, and `faber explain <term>` documents each individual construct.
+Faber is a statically typed language that compiles to native executables and reviewable targets, and runs directly on the host through a Cranelift JIT. Its source is deliberately explicit: every binding names its type, every store uses one arrow, and every operator that changes meaning between mainstream languages has its own glyph. This chapter gives the mental model for reading and writing Faber; the chapters that follow take each area in depth, and `faber explain <term>` documents each individual construct.
 
-> Faber 1.x is experimental. The language changes between minor releases, so treat the installed compiler as the authority: when this chapter and `faber check` disagree, the compiler wins.
+> Faber 1.x is experimental. The language evolves between minor releases, so treat the installed compiler as the authority: when this chapter and `faber check` disagree, the compiler wins.
 
 ## A Program Is a Package of Declarations plus One Entry Block
 
-A source file is a list of top-level declarations (`import`, `fn`, `class`, `enum`, `union`, `const`) and at most one entry block, `main { ... }`. `main { ... }` is the canonical entry point (it cannot be mixed with top-level executable statements, and top-level `let`/`mut` runtime bindings are disallowed); a top-level function named `main` is not an entry point.
+A source file is a list of top-level declarations (`import`, `fn`, `class`, `enum`, `union`, `interface`, `const`) and at most one entry block, `main { ... }`. `main { ... }` is the canonical entry point (it cannot be mixed with top-level executable statements, and top-level `let`/`mut` runtime bindings are disallowed); a top-level function named `main` is not an entry point.
 
-```fab
-import from "norma:console" let console
+```fab run
++++ faber
+import from "norma:console"
 
 main {
-    console.print("hello")
+    console.out ⇇ "Hello, world!\n"
 }
+
++++ text stdout
+Hello, world!
 ```
 
-Program output goes through `norma:console`. Standard-library modules are imported by their English source names (`norma:console`, `norma:fs`, `norma:text`, and so on) in every locale; run `faber doc norma:<module>` to read live signatures rather than guessing them.
+Standard-library modules are imported by their English names (`norma:console`, `norma:fs`, `norma:text`, ...) in every locale; a bare `import from "norma:console"` binds the namespace `console` automatically. Run `faber doc norma:<module>` to read live signatures rather than guessing them.
 
-## Declarations: The Type Slot and Three Binding Words
+### Choosing a Console Output Form
+
+`norma:console` offers three output forms with distinct contracts:
+
+| Form | Newline | Error channel | Use it when |
+| --- | --- | --- | --- |
+| `console.out ⇇ "§\n"(x)` | raw (you write `\n`) | traps on failure (no `⇥`) | default output anywhere, including infallible helpers |
+| `console.print("§"(x))` | appends `\n` | `⇥ fault.IoFault` | line output inside `main` or a `⇥ fault.IoFault` handler |
+| `console.out.sink("§\n"(x))` | raw | `⇥ fault.IoFault` | raw output where broken-pipe errors must be caught |
+
+`console.err ⇇ "§\n"(x)` writes raw text to standard error with the same trap-on-failure contract. The older bare `print x` statement is deprecated (`W0064`).
+
+## Declarations: The Type Slot, Arrows, and `pass`
 
 Every binding writes a type slot before its name. The slot is never optional, but it may be the inference hole `_`:
 
@@ -27,11 +43,14 @@ Every binding writes a type slot before its name. The slot is never optional, bu
 | `let signed n ← 1` | write-once run-time binding with an explicit type |
 | `let _ n ← 1` | the same, with the type inferred from the initializer |
 | `mut signed n ← 1` | writable binding; later stores use `n ← 2` |
+| `let f64 x ↤ n` | conversion-directed store: converts into the destination type |
 | `const signed N = 5` | compile-time value, written with `=` rather than `←` |
 
 Two different holes fill two different slots. `_` is the *type* hole (`let _ n ← 1`). `?` is the *name* hole: it occupies a name position and binds nothing (`let signed ? ← compute()`, or a discarded loop binder `for from xs let ? { ... }`). They never substitute for each other, and `let n ← 1` with no type slot is a compile error (`E0288`).
 
-The only run-time store is `←`. Writing `=` for a store, `+=`, or `x++` is not Faber. Postfix `x ↑` and `x ↓` exist as statements, and `=` appears only where a value is a compile-time fact (constants, field defaults, enum members).
+The unit type `void` has one literal value: `pass`. `pass` also acts as the explicit no-op statement in an empty branch or fallback (`flush() ⊥ pass`, `let void done ← pass`).
+
+The only plain run-time store is `←`, conversion-directed store is `↤`, and in-place write or sink delivery is `⇇`. Writing `=` for a store, `+=`, or `x++` is not Faber. Postfix `x ↑` and `x ↓` increment or decrement an integer in place, and `=` appears only where a value is a compile-time fact (constants, field defaults, enum members).
 
 ## Operators Are Glyphs and Words
 
@@ -39,26 +58,28 @@ Faber replaces overloaded ASCII symbols with distinct ones, so a reader never ha
 
 | Concept | Faber | Mainstream habit |
 | --- | --- | --- |
-| store | `←` | `=` |
+| store / convert-store / sink | `←` / `↤` / `⇇` | `=` / cast-assign / write |
 | equal / not equal | `≡` / `≢` | `==` / `!=` |
 | order | `≺` `≼` `≻` `≽` | `<` `<=` `>` `>=` |
 | logic | `and`, `or`, `¬` | `&&`, `\|\|`, `!` |
-| return type | `→ T` | `-> T`, `: T` |
-| error channel | `⇥ E` | exceptions, `Result` |
+| return type / error channel | `→ T` / `⇥ E` | `-> T` / exceptions, `Result` |
 | half-open / closed range | `a ‥ b` / `a … b` | `a..b` / `a..=b` |
 | optional type | `T ∪ none` | `T?` |
 | conditional value | `when c then a else b` | `c ? a : b` |
 | convert | `x ↦ T` | cast |
+| quote-safe string | `«quoted "text"»` | `"quoted \"text\""` (`W0055`) |
 
-`and` and `or` stay words because they short-circuit: they decide whether the right side runs at all, which makes them control flow rather than value operators. `¬` only computes a value, so it is a glyph like every other value operator, and `not` stays free as an ordinary name.
+`and` and `or` stay words because they short-circuit: they decide whether the right side runs at all, which makes them control flow rather than value operators. `¬` only computes a value, so it is a glyph like every other value operator, and `not` stays free as an ordinary name. Use `«…»` guillemets when a string contains double quotes rather than escaping `\"` (`W0055`).
 
 Using `==` is diagnosed with a recovery to `≡` (`E0381`):
 
 ```fab reject=E0381
+import from "norma:console"
+
 main {
     let signed x ← 5
     if x == 5 {
-        print x
+        console.out ⇇ "§\n"(x)
     }
 }
 ```
@@ -73,8 +94,9 @@ So `-7 / 2` is $\lfloor -3.5 \rfloor = -4$ and `-7 % 2` is $-7 - 2 \cdot (-4) = 
 
 The clearest case of a value with no width until it is stored is `π`. It is an exact real, rounded once, into whatever stores it: `f16` holds 3.140625, `f32` holds 3.1415927, `f64` holds 3.141592653589793, and `d64` holds 3.14159265.
 
-```fab
-import from "norma:console" let console
+```fab run
++++ faber
+import from "norma:console"
 
 fn describe(signed n) → string {
     if n ≺ 0 {
@@ -91,11 +113,11 @@ fn describe(signed n) → string {
 main {
     let _ a ← -7
     let signed b ← 2
-    console.print("floor: §, rem: §, true: §"(a / b, a % b, a ÷ b))
-    console.print(describe(a))
+    console.out ⇇ "floor: §, rem: §, true: §\n"(a / b, a % b, a ÷ b)
+    console.out ⇇ "§\n"(describe(a))
 
     let string size ← when b ≻ 1 then "big" else "small"
-    console.print(size)
+    console.out ⇇ "§\n"(size)
 
     mut signed total ← 0
     for inclusive 4 let i {
@@ -104,39 +126,56 @@ main {
     for range 2 ‥ 5 let i {
         total ← total + i
     }
-    console.print("total §"(total))
+    console.out ⇇ "total §\n"(total)
 }
+
++++ text stdout
+floor: -4, rem: 1, true: -3.5
+negative
+big
+total 19
 ```
 
-Text formatting has no interpolation. A string with `§` holes is applied to arguments, as in `"total §"(total)`; `+` joins strings only.
+Text formatting has no interpolation. A string with `§` holes is applied to arguments, as in `"total §\n"(total)`; `+` joins strings only.
 
-## Control Flow and Ranges
+## Control Flow, Ranges, and Loop Guards
 
-Conditions take no parentheses and normally take a block: `if c { } elif c { } else { }` (single-statement and return-expression arms may also use `then <stmt>` or `∴ <expr>`). The value-producing conditional is the expression `when c then a else b`.
+Conditions take no parentheses and normally take a block: `if c { } elif c { } else { }`. Standalone early-exit guards (`return`, `throw`, `break`, `continue`) may also use `if c then return x`, and `when c then a else b` is the value-producing conditional.
 
-Loops are one family with a head and an optional list of binders:
+Loops are one family with a head, optional binders, and optional `while`/`until` and `if` guards:
 
 | Head | Walks |
 | --- | --- |
-| `for from xs let x { }` | the elements of a collection |
+| `for from xs let x { }` | elements of a collection |
 | `for from xs at [i] let x { }` | elements with their coordinates |
 | `for from m at [key] let value { }` | a map's keys and values |
 | `for exclusive n let i { }` | $0, 1, \dots, n-1$ |
 | `for inclusive n let i { }` | $0, 1, \dots, n$ |
 | `for range a ‥ b let i { }` | $a, a+1, \dots, b-1$ (ascending) |
 | `for reverse a ‥ b let i { }` | $b-1, b-2, \dots, a$ (descending) |
+| `for from xs let x until stop if keep { }` | breaks on `stop`, skips when `¬keep` |
 
-For a two-bound range, `‥` excludes the upper end and `…` includes it; all ranges are ascending and empty when $a \ge b$ (for `‥`) or $a > b$ (for `…`). Use `for reverse` to walk the same interval downward: `for reverse 1 … 5` yields `5, 4, 3, 2, 1`, and `for reverse 0 ‥ 5` yields `4, 3, 2, 1, 0`. The implied zero-start forms always ascend, and a negative bound simply runs zero times. ASCII `..` and `...` are not range operators.
+For a two-bound range, `‥` excludes the upper end and `…` includes it; all ranges are strictly ascending and empty when $a \ge b$ (for `‥`) or $a > b$ (for `…`). Use `for reverse` to walk the same interval downward: `for reverse 1 … 5` yields `5, 4, 3, 2, 1`, and `for reverse 0 ‥ 5` yields `4, 3, 2, 1, 0`. The implied zero-start forms always ascend, and a negative bound runs zero times. ASCII `..` and `...` are not range operators.
 
-## Functions, Closures, and Collections
+## Functions, `arena`, Closures, and Collections
 
-A function declares typed parameters, a return type after `→`, and a body that uses `return`. Closures use the same shape, with `∴` introducing a returned expression:
+A function declares typed parameters, a return type after `→`, and a body that uses `return`. Adding the contextual `arena` modifier (`fn summary(...) arena → string`) runs the body inside a pooled child arena and promotes only its returned (or thrown) value on exit, reclaiming scratch collections without leaking memory across loops. Closures use `∴` to introduce a single returned expression:
 
-```fab
-import from "norma:console" let console
+```fab run
++++ faber
+import from "norma:console"
 
 fn double(signed n) → signed {
     return n * 2
+}
+
+fn format_stock(map<string, signed> stock) arena → string {
+    mut list<string> rows ← empty
+    for from stock at [name] let count {
+        rows.append("§=§"(name, count))
+    }
+    rows.sort()
+    return rows.join(", ")
 }
 
 main {
@@ -144,21 +183,20 @@ main {
     let list<signed> evens ← xs.filter(fn (signed x) → bool ∴ x % 2 ≡ 0)
     let list<signed> doubled ← evens.map(fn (signed x) → signed ∴ double(x))
     let signed total ← doubled.reduce(fn (signed acc, signed x) → signed ∴ acc + x, 0)
-    console.print("§ §"(doubled, total))
+    console.out ⇇ "§ §\n"(doubled, total)
 
     mut map<string, signed> stock ← empty
     stock["pear"] ← 3
     stock["apple"] ← 5
-    mut list<string> rows ← empty
-    for from stock at [name] let count {
-        rows.append("§=§"(name, count))
-    }
-    rows.sort()
-    console.print("§"(rows))
+    console.out ⇇ "§\n"(format_stock(stock))
 }
+
++++ text stdout
+[4, 8, 12] 24
+apple=5, pear=3
 ```
 
-Closure parameters are typed, and `empty` initializes an empty collection of the declared type. Lists, maps, sets, tensors, and bounded buffers are covered in the collections chapter.
+Closure parameters are typed, and `empty` initializes an empty collection of the declared type. Lists, maps, sets, heaps, tensors, and bounded buffers are covered in the collections chapter.
 
 ## Absence Is a Type
 
@@ -173,8 +211,9 @@ A value that may be missing has the union type `T ∪ none`, and the absent valu
 
 `coalesce` handles *absence* only. It is not an error handler; failure has its own channel, described in the errors chapter.
 
-```fab
-import from "norma:console" let console
+```fab run
++++ faber
+import from "norma:console"
 
 fn find_age(map<string, signed> ages, string name) → signed ∪ none {
     return ages.get(name)
@@ -185,13 +224,17 @@ main {
     ages["ada"] ← 36
 
     let signed ∪ none missing ← find_age(ages, "bob")
-    console.print("bob: §"(missing coalesce -1))
+    console.out ⇇ "bob: §\n"(missing coalesce -1)
 
     let signed ∪ none ada ← find_age(ages, "ada")
     if ada ≢ null {
-        console.print("ada next year: §"(ada + 1))
+        console.out ⇇ "ada next year: §\n"(ada + 1)
     }
 }
+
++++ text stdout
+bob: -1
+ada next year: 37
 ```
 
 Indexing makes the same distinction explicit. `xs[i]` out of range is fatal, `xs.get(i)` returns `T ∪ none`, and `xs.at(i)` reports a bounds failure on the error channel.
@@ -200,12 +243,12 @@ Indexing makes the same distinction explicit. `xs[i]` out of range is fatal, `xs
 
 Faber has one grammar with several reader-localized *surfaces*. A locale pack maps each stable keyword identity to its spelling in that language: the identity for a function is spelled `fn` in English and `functio` in Latin. Only the selected pack's spellings are accepted, so a Latin type name in an English file is an error (`E0438`), and mixing `fn` with `functio` in one file is not a dialect, it is two foreign vocabularies. English is the default. A Latin file declares its locale in frontmatter:
 
-```fab
+```fab run
 +++ toml
 locale = "la"
 
 +++ faber
-importa ex "norma:console" sit console
+importa ex "norma:console"
 
 functio duplica(signatus n) → signatus {
     redde n * 2
@@ -213,32 +256,38 @@ functio duplica(signatus n) → signatus {
 
 incipit {
     sit signatus x ← duplica(21)
-    console.scribe("§"(x))
+    console.out ⇇ "§\n"(x)
 }
+
++++ text stdout
+42
 ```
 
-Everything in this file, including the `console` method name, uses the Latin pack. Printed words follow the code locale as well: the same booleans print as `true` and `false` in English and `verum` and `falsum` in Latin.
+Printed words follow the code locale as well: the same booleans format as `true` and `false` in English and `verum` and `falsum` in Latin. `faber convert --to <locale>` converts a complete source file cleanly from one reader locale to another.
 
-## The Working Loop
+## Scripts, Formatting, and the Working Loop
 
-Faber looks like other languages often enough to trigger wrong priors and differs mechanically often enough that those priors fail. The reliable workflow is to let the toolchain teach the language:
+Faber ships with `fsh` (`faber shell`) for running `.fab` or extensionless scripts directly on the Cranelift JIT: put `#!/usr/bin/env fsh` on line 1 (before `+++ toml`), run `fsh script.fab --flag value`, evaluate quick statements with `fsh -c '<statements>'` or a complete program with `fsh -e '<program>'`, or start an interactive paste sandbox by running `fsh` on a TTY.
+
+The reliable workflow is to let the toolchain verify every step:
 
 1. Write a complete `.fab` file and run `faber check` immediately; read the diagnostic instead of guessing the next spelling.
 2. Run `faber explain E####` for an unfamiliar diagnostic and `faber explain <term>` for a keyword, glyph, or type.
 3. Run `faber corpus search <term>` for a version-matched, compiler-verified program to adapt, and `faber doc norma:<module>` for standard-library signatures.
-4. Run with `faber run`, test with `faber test`, and report formatting drift with `faber format` (`--write` applies it).
+4. Run with `faber run` or `fsh`, test co-located `+++ faber test` sections with `faber test`, audit static runtime cost classes with `faber cost`, and manage the local IR cache with `faber cache status|clean|gc|doctor`.
+5. Format with `faber format --common --write` (or `--canonical` / `--compact` / default layout-preserving check) and upgrade across editions with `faber migrate`.
 
 ## Where to Go Next
 
 | Topic | Chapter or skill |
 | --- | --- |
-| Types, conversions, ownership, numeric policies | `faber-types` |
-| Lists, maps, tensors, slices, ranges | `faber-collections` |
-| Manifests, packages, builds | `faber-packages` |
-| Checked errors and recovery | `faber-errors` |
-| The standard library | `faber-norma` |
-| Compute kernels and devices | `faber-kernels` |
+| Types, conversions, ownership, numeric policies, `arena` | `faber-types` |
+| Lists, maps, heaps, slices, text, ranges | `faber-collections` |
+| Manifests, packages, scripts, targets, builds | `faber-packages` |
+| Checked errors, prelude fault unions, recovery | `faber-errors` |
+| The standard library (`norma:*`) | `faber-norma` |
+| Compute kernels, devices, and clusters | `faber-kernels` |
 | Editor LSP and read-only MCP server | `faber-ide` |
-| Canonical idioms and review style | `faber` (`IDIOMS.md`) |
+| Canonical idioms, lints, and performance habits | `faber` (`IDIOMS.md`) |
 
 Read any of them from the binary with `faber skill read <name>`, its narrative chapter with `faber skill read <name> README.md`, or the idioms chapter with `faber skill read faber IDIOMS.md`.

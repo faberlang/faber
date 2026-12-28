@@ -1,6 +1,9 @@
 //! Format 2 expression envelope and supported expression kinds.
 
-use radix_hir::{HirBinOp, HirCallArg, HirConversionTarget, HirExpression, HirExpressionKind};
+use radix_hir::{
+    HirArrayElement, HirBinOp, HirCallArg, HirConversionTarget, HirExpression, HirExpressionKind,
+    HirRangeKind, HirRangeStepFact,
+};
 use radix_lexer::Interner;
 use radix_sexp::sexp::Sexp;
 use radix_types::DefId;
@@ -135,6 +138,7 @@ fn expression_kind_name(kind: &HirExpressionKind) -> &'static str {
         K::ShapedCompare(_) => "shaped-compare",
         K::ShapedConversion(_) => "shaped-conversion",
         K::ShapedConversionAssign(_) => "shaped-conversion-assign",
+        K::PointConstruct { .. } => "point-construct",
     }
 }
 
@@ -202,6 +206,31 @@ fn encode_expression_kind(
         K::Assert(condition, message) => {
             encode_assert(condition, message.as_deref(), interner, path)
         }
+        K::PointConstruct {
+            space,
+            target,
+            fields,
+        } => encode_point_construct(space, *target, fields, interner, path),
+        K::Array(elements) => encode_array(elements, interner, path),
+        K::Range {
+            start,
+            end,
+            step,
+            step_fact,
+            implied_start,
+            descending,
+            kind,
+        } => encode_range(
+            start,
+            end,
+            step.as_deref(),
+            *step_fact,
+            *implied_start,
+            *descending,
+            *kind,
+            interner,
+            path,
+        ),
         other => Err(fail(
             path,
             format!(
@@ -339,5 +368,158 @@ fn encode_assert(
             encode_expression(message, interner, &child(&assert_path, "message"))?,
         );
     }
+    record.build()
+}
+
+fn encode_point_construct(
+    space: &radix_hir::HirSpaceExpr,
+    target: radix_types::TypeId,
+    fields: &[radix_hir::HirObjectField],
+    interner: &Interner,
+    path: &str,
+) -> Result<Sexp, HirArtifactError> {
+    let pc_path = child(path, "point-construct");
+    let mut record = RecordBuilder::new("point-construct", &pc_path)?;
+    let encoded_fields = fields
+        .iter()
+        .enumerate()
+        .map(|(index, field)| {
+            encode_object_field(
+                field,
+                interner,
+                &indexed(&child(&pc_path, "fields"), "field", index),
+            )
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    record.opt("fields", list_field(encoded_fields));
+    record.field(
+        "space",
+        super::hir::encode_space_expr(space, interner, &child(&pc_path, "space"))?,
+    );
+    record.field("target", encode_type_id(target));
+    record.build()
+}
+
+fn encode_object_field(
+    field: &radix_hir::HirObjectField,
+    interner: &Interner,
+    path: &str,
+) -> Result<Sexp, HirArtifactError> {
+    use radix_hir::HirObjectKey as K;
+
+    let mut record = RecordBuilder::new("object-field", path)?;
+    let key_path = child(path, "key");
+    let key = match &field.key {
+        K::Ident(sym) => Sexp::List(vec![
+            Sexp::Symbol("ident".to_owned()),
+            crate::sexp::encode_symbol(*sym, interner),
+        ]),
+        K::String(sym) => Sexp::List(vec![
+            Sexp::Symbol("string".to_owned()),
+            crate::sexp::encode_symbol(*sym, interner),
+        ]),
+        K::Computed(expr) => Sexp::List(vec![
+            Sexp::Symbol("computed".to_owned()),
+            encode_expression(expr, interner, &child(&key_path, "computed"))?,
+        ]),
+        K::Spread(expr) => Sexp::List(vec![
+            Sexp::Symbol("spread".to_owned()),
+            encode_expression(expr, interner, &child(&key_path, "spread"))?,
+        ]),
+    };
+    record.field("key", key);
+    if let Some(value) = &field.value {
+        record.field(
+            "value",
+            encode_expression(value, interner, &child(path, "value"))?,
+        );
+    }
+    record.build()
+}
+
+fn encode_array(
+    elements: &[HirArrayElement],
+    interner: &Interner,
+    path: &str,
+) -> Result<Sexp, HirArtifactError> {
+    let array_path = child(path, "array-lit");
+    let mut record = RecordBuilder::new("array-lit", &array_path)?;
+    let encoded = elements
+        .iter()
+        .enumerate()
+        .map(|(index, element)| {
+            let elem_path = indexed(&child(&array_path, "elements"), "element", index);
+            match element {
+                HirArrayElement::Expr(expr) => Ok(crate::sexp::node(
+                    "element",
+                    [encode_expression(expr, interner, &elem_path)?],
+                )),
+                HirArrayElement::Spread(expr) => Ok(crate::sexp::node(
+                    "spread",
+                    [encode_expression(expr, interner, &elem_path)?],
+                )),
+                HirArrayElement::Infer(span) => Ok(crate::sexp::node(
+                    "infer",
+                    [crate::sexp::encode_span(*span)],
+                )),
+            }
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    record.opt("elements", list_field(encoded));
+    record.build()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn encode_range(
+    start: &HirExpression,
+    end: &HirExpression,
+    step: Option<&HirExpression>,
+    step_fact: HirRangeStepFact,
+    implied_start: bool,
+    descending: bool,
+    kind: HirRangeKind,
+    interner: &Interner,
+    path: &str,
+) -> Result<Sexp, HirArtifactError> {
+    let range_path = child(path, "range-expr");
+    let mut record = RecordBuilder::new("range-expr", &range_path)?;
+    record.flag("descending", descending);
+    record.field(
+        "end",
+        encode_expression(end, interner, &child(&range_path, "end"))?,
+    );
+    record.flag("implied-start", implied_start);
+    record.field(
+        "kind",
+        Sexp::Symbol(
+            match kind {
+                HirRangeKind::Inclusive => "inclusive",
+                HirRangeKind::Exclusive => "exclusive",
+            }
+            .into(),
+        ),
+    );
+    record.field(
+        "start",
+        encode_expression(start, interner, &child(&range_path, "start"))?,
+    );
+    if let Some(step) = step {
+        record.field(
+            "step",
+            encode_expression(step, interner, &child(&range_path, "step"))?,
+        );
+    }
+    record.field(
+        "step-fact",
+        Sexp::Symbol(
+            match step_fact {
+                HirRangeStepFact::Absent => "absent",
+                HirRangeStepFact::KnownPositive => "known-positive",
+                HirRangeStepFact::KnownNonpositive => "known-nonpositive",
+                HirRangeStepFact::Unknown => "unknown",
+            }
+            .into(),
+        ),
+    );
     record.build()
 }

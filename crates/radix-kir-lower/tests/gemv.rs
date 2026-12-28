@@ -624,3 +624,67 @@ fn the_oracle_runs_every_case_within_the_bound() {
         }
     }
 }
+
+#[test]
+fn small_m_wide_k_gemv_uses_workgroup_per_row_and_matches_oracle() {
+    let small_wide = case(
+        &[256, 4],
+        1024,
+        false,
+        (BF16, F32, F32),
+        CrossLaneFold::Defined,
+        Determinism::Bounded,
+    );
+    let large_m = case(
+        &[2048],
+        4096,
+        false,
+        (BF16, F32, F32),
+        CrossLaneFold::Defined,
+        Determinism::Bounded,
+    );
+    for target in [
+        Target::metal(),
+        Target::nvptx_sm80(),
+        Target::amdgcn_gfx942(),
+    ] {
+        let p_small = program_for(&small_wide, &target);
+        validate(&p_small, &target).expect("workgroup-per-row GEMV validates");
+        assert_eq!(
+            p_small.stages[0].launch.grid[0].literal().unwrap(),
+            Some(260),
+            "{}: expected 260 workgroups (1 row/WG)",
+            target.id
+        );
+        let p_large = program_for(&large_m, &target);
+        validate(&p_large, &target).expect("subgroup-per-row GEMV validates");
+        let expected_large_grid = 2048 / u64::from(128 / target.subgroup_width);
+        assert_eq!(
+            p_large.stages[0].launch.grid[0].literal().unwrap(),
+            Some(expected_large_grid),
+            "{}: large M stays subgroup-per-row",
+            target.id
+        );
+    }
+    let inputs = memory(&small_wide);
+    let p_metal = program_for(&small_wide, &Target::metal());
+    let mut exact = inputs.clone();
+    run(&p_metal, &mut exact).expect("oracle runs workgroup-per-row GEMV");
+    let mut reference = inputs.clone();
+    run_reference(&p_metal, &mut reference).expect("reference runs");
+    for (index, (_, _, output)) in small_wide.products.iter().enumerate() {
+        let want = reference.reference(output).unwrap();
+        let got = f32s(exact.buffer(output).unwrap());
+        let bounds = tolerances(&small_wide, &inputs, index);
+        for (r, (&g, &w)) in got.iter().zip(want).enumerate() {
+            let Tolerance::Reduction { n, sum_abs } = bounds[r] else {
+                unreachable!()
+            };
+            let bound = (n as f64).sqrt() * 2f64.powi(-24) * sum_abs;
+            assert!(
+                (f64::from(g) - w).abs() <= bound + 1e-12,
+                "workgroup GEMV output {index} row {r}: {g} vs {w}"
+            );
+        }
+    }
+}

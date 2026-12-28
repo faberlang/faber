@@ -109,7 +109,7 @@ fn lane_grid_unit(types: &mut radix::module::semantic::TypeTable, shape: &[u64])
         entry: "k".to_owned(),
         library_operation: LibraryOperation::Generated,
         plan: CollectionKernelPlan::LaneGrid {
-            source_resource: 0,
+            source_resource: Some(0),
             rank: u8::try_from(shape.len()).expect("small rank"),
             nested_workgroup: None,
             group_outer_axes: None,

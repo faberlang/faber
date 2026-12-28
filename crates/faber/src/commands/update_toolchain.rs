@@ -549,13 +549,34 @@ pub(super) fn try_run_versioned_uninstall(
                 bin_dir.join(release_binary_file_name(&ver)),
             ));
         }
-        for name in ["faber", "fsh"] {
+        for name in ["faber", "faber-full", "fsh"] {
             let link = bin_dir.join(name);
-            if fs::symlink_metadata(&link).is_ok_and(|m| m.file_type().is_symlink()) {
+            let Ok(target) = fs::read_link(&link) else {
+                continue;
+            };
+            let managed = match name {
+                "faber" => toolchain::managed_faber_link(&target),
+                "faber-full" => target == Path::new("../current/bin/faber"), // radix-self-contained: allow(relative symlink inside installed PREFIX)
+                _ => target == Path::new("faber") || target == Path::new("../current/bin/fsh"), // radix-self-contained: allow(relative symlink inside installed PREFIX)
+            };
+            if managed {
                 fs::remove_file(&link)
                     .map_err(|err| format!("cannot remove {}: {err}", link.display()))?;
                 println!("removed {}", link.display());
             }
+        }
+        #[cfg(windows)]
+        if bin_dir.join(".faber-active").is_file() {
+            let path = bin_dir.join("faber.exe");
+            if path.exists() {
+                fs::remove_file(&path)
+                    .map_err(|err| format!("cannot remove {}: {err}", path.display()))?;
+            }
+        }
+        #[cfg(windows)]
+        if bin_dir.join(".faber-full-managed").is_file() {
+            drop(fs::remove_file(bin_dir.join("faber-full.exe")));
+            drop(fs::remove_file(bin_dir.join(".faber-full-managed")));
         }
         drop(fs::remove_file(bin_dir.join(".faber-active")));
     }

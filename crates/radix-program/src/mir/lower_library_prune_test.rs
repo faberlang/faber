@@ -442,3 +442,193 @@ fn library_pruning_drops_dead_and_reindexes_live_proven_int_ranges() {
         Some(&MirIntRange { min: 10, max: 20 })
     );
 }
+
+#[test]
+fn shared_reachability_matches_package_library_prune_on_equivalent_inputs() {
+    use radix_mir::{
+        ArtifactRootKind, ArtifactRoots, MirClosureValue, MirConstant, MirCursorStream,
+        MirEdgePolicy, MirHostLaneCaptureMode, MirHostLaneLaunch, MirLocalId, MirPlaceBase,
+        MirValueId, ReachabilityReason, program_reachability,
+    };
+    use radix_module::lexer::Span;
+    use std::collections::BTreeSet;
+
+    let span = Span::default();
+    let closure = MirStatement {
+        kind: MirStatementKind::Assign {
+            place: MirPlace {
+                base: MirPlaceBase::Local(MirLocalId(0)),
+                projections: Vec::new(),
+            },
+            value: MirValue {
+                id: MirValueId(0),
+                kind: MirValueKind::Closure(MirClosureValue {
+                    function: MirFunctionId(4),
+                    environment: MirOperand::Constant(MirConstant::Unit),
+                    environment_id: MirClosureEnvironmentId(0),
+                }),
+                ty: MirType::semantic(TypeId(0)),
+                span,
+            },
+        },
+        span,
+    };
+    let launch = MirStatement {
+        kind: MirStatementKind::RuntimeCall {
+            destination: None,
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::HostLaneLaunch(MirHostLaneLaunch {
+                    body: MirFunctionId(5),
+                    captures: vec![MirHostLaneCaptureMode::Owned],
+                    min_parallel_lanes: 1,
+                }),
+                args: vec![MirOperand::Constant(MirConstant::Function(MirFunctionId(
+                    6,
+                )))],
+                return_ty: MirType::semantic(TypeId(0)),
+            },
+        },
+        span,
+    };
+    let edge_policy = MirStatement {
+        kind: MirStatementKind::RuntimeCall {
+            destination: None,
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::TensorEdgePolicy(MirEdgePolicy::Custom {
+                    policy_def: DefId(800),
+                    remap: MirFunctionId(7),
+                    transform: None,
+                }),
+                args: Vec::new(),
+                return_ty: MirType::semantic(TypeId(0)),
+            },
+        },
+        span,
+    };
+
+    // Exported library fn 0 (DefId 100) -> 1 -> 2 -> 1 (cycle), intra-lib DefId(103) -> 3,
+    // closure 4, HostLaneLaunch 5, fn const 6, custom edge policy 7; uncalled helper 8 (DefId 108).
+    let program = MirProgram {
+        functions: vec![
+            reachability_function(
+                0,
+                100,
+                vec![
+                    reachability_call(MirCallee::Function(MirFunctionId(1))),
+                    reachability_call(MirCallee::Definition {
+                        source: DefId(103),
+                        type_args: Vec::new(),
+                    }),
+                    closure,
+                    launch,
+                    edge_policy,
+                ],
+            ),
+            reachability_function(
+                1,
+                101,
+                vec![reachability_call(MirCallee::Function(MirFunctionId(2)))],
+            ),
+            reachability_function(
+                2,
+                102,
+                vec![reachability_call(MirCallee::Function(MirFunctionId(1)))],
+            ),
+            reachability_function(3, 103, Vec::new()),
+            reachability_function(4, 104, Vec::new()),
+            reachability_function(5, 105, Vec::new()),
+            reachability_function(6, 106, Vec::new()),
+            reachability_function(7, 107, Vec::new()),
+            reachability_function(8, 108, Vec::new()), // uncalled private helper
+        ],
+    };
+
+    let mut libraries = vec![reachability_library(program.functions.clone(), Vec::new())];
+    let mut seed = HashSet::from([DefId(100)]);
+    prune_unreachable_library_functions(&mut libraries, &mut seed);
+    let pkg_sources: BTreeSet<u32> = libraries[0]
+        .program
+        .functions
+        .iter()
+        .filter_map(|function| function.source.map(|source| source.0))
+        .collect();
+
+    let shared = program_reachability(
+        &program,
+        &ArtifactRoots::library_exports_for_defs(&program, [DefId(100)]),
+    );
+    let shared_sources: BTreeSet<u32> = shared
+        .reachable_ids()
+        .filter_map(|id| {
+            program
+                .functions
+                .iter()
+                .find(|function| function.id == id)
+                .and_then(|function| function.source.map(|source| source.0))
+        })
+        .collect();
+
+    assert_eq!(shared_sources, pkg_sources);
+    assert!(!shared.is_reachable(MirFunctionId(8)));
+    assert_eq!(
+        shared.reason(MirFunctionId(0)),
+        Some(ReachabilityReason::Root(ArtifactRootKind::LibraryExport))
+    );
+    assert_eq!(
+        shared.reason(MirFunctionId(7)),
+        Some(ReachabilityReason::EdgePolicyCallback {
+            caller: MirFunctionId(0),
+        })
+    );
+
+    // Conservative difference: package pruning's custom scanner ignores CursorStream,
+    // whereas program_reachability (via MirVisitor) conservatively retains its producer.
+    let mut with_cursor = program;
+    with_cursor
+        .functions
+        .push(reachability_function(9, 109, Vec::new()));
+    with_cursor.functions[0].blocks[0]
+        .statements
+        .push(MirStatement {
+            kind: MirStatementKind::RuntimeCall {
+                destination: None,
+                call: MirRuntimeCall {
+                    intrinsic: MirIntrinsic::CursorStream(MirCursorStream {
+                        callee: DefId(109),
+                        stepped: false,
+                    }),
+                    args: Vec::new(),
+                    return_ty: MirType::semantic(TypeId(0)),
+                },
+            },
+            span,
+        });
+    let mut cursor_libraries = vec![reachability_library(
+        with_cursor.functions.clone(),
+        Vec::new(),
+    )];
+    let mut cursor_seed = HashSet::from([DefId(100)]);
+    prune_unreachable_library_functions(&mut cursor_libraries, &mut cursor_seed);
+    let pkg_cursor_sources: BTreeSet<u32> = cursor_libraries[0]
+        .program
+        .functions
+        .iter()
+        .filter_map(|function| function.source.map(|source| source.0))
+        .collect();
+    let shared_cursor_sources: BTreeSet<u32> = program_reachability(
+        &with_cursor,
+        &ArtifactRoots::library_exports_for_defs(&with_cursor, [DefId(100)]),
+    )
+    .reachable_ids()
+    .filter_map(|id| {
+        with_cursor
+            .functions
+            .iter()
+            .find(|function| function.id == id)
+            .and_then(|function| function.source.map(|source| source.0))
+    })
+    .collect();
+    assert!(pkg_cursor_sources.is_subset(&shared_cursor_sources));
+    assert!(!pkg_cursor_sources.contains(&109));
+    assert!(shared_cursor_sources.contains(&109));
+}

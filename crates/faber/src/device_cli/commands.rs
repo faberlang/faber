@@ -5,8 +5,8 @@ use std::ffi::OsString;
 use std::path::Path;
 
 use crate::cli_surface::{
-    BuildArgs, CheckArgs, DeviceKernelsArgs, EmitArgs, FaberCliTarget, Providers, RunArgs,
-    WorkerArgs,
+    BuildArgs, CheckArgs, ControllerArgs, DeviceKernelsArgs, EmitArgs, FaberCliTarget, Providers,
+    RunArgs, WorkerArgs,
 };
 use crate::device_cli::{
     device_advice, device_kernels, metal_text, run_cmd, validate_diagnostic_args,
@@ -38,6 +38,27 @@ pub fn cmd_worker(args: &WorkerArgs) {
     };
     if let Err(error) = result {
         eprintln!("worker: {error}");
+        std::process::exit(1);
+    }
+}
+
+/// Run a recursive sub-cluster controller daemon (`faber controller ...`).
+pub fn cmd_controller(args: &ControllerArgs) {
+    let device = args.device.clone().unwrap_or_else(|| "cuda".to_owned());
+    let result = faber_device_runtime::cluster::run_controller(
+        &faber_device_runtime::cluster::ControllerJoinOptions {
+            join: args.join.clone(),
+            listen: args.listen.clone(),
+            mesh_slice: args.mesh_slice.clone(),
+            device,
+            bind: args.bind.clone(),
+            token_file: args.token_file.clone(),
+            rank: args.rank,
+            join_timeout_ms: args.join_timeout_ms,
+        },
+    );
+    if let Err(error) = result {
+        eprintln!("controller: {error}");
         std::process::exit(1);
     }
 }
@@ -563,6 +584,7 @@ pub fn cmd_shell_file(path: &Path, script_args: &[String], device: Option<packag
         stream_chunk_bytes: None,
         cluster: None,
         cluster_device: None,
+        cluster_mesh: None,
         local_partitions: None,
         token_file: None,
         join_timeout_ms: None,

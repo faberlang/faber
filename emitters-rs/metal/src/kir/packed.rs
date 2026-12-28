@@ -111,7 +111,10 @@ impl KernelPrinter<'_> {
         }
         let text = match format {
             FloatBits::Half => format!("uint(as_type<ushort>(half({value})))"),
-            FloatBits::Brain => format!("uint(as_type<ushort>(bfloat({value})))"),
+            FloatBits::Brain => {
+                self.helpers.insert(Helper::Bfloat16);
+                format!("uint(kir_f32_to_bf16_rne({value}))")
+            }
         };
         Ok((text, Ty::U32))
     }

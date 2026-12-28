@@ -187,6 +187,7 @@ fn kind_name(kind: &StmtKind) -> &'static str {
         StmtKind::Interface(_) => "interface",
         StmtKind::TypeAlias(_) => "type-alias",
         StmtKind::Schema(_) => "schema",
+        StmtKind::Space(_) => "space",
         StmtKind::Enum(_) => "enum",
         StmtKind::Union(_) => "union",
         StmtKind::Import(_) => "import",

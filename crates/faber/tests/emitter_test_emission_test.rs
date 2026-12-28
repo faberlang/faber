@@ -14,7 +14,7 @@ const INLINE_TARGET: &str = "mockinline";
 const NO_TEST_TARGET: &str = "mocknotest";
 
 fn faber_bin() -> &'static str {
-    env!("CARGO_BIN_EXE_faber")
+    env!("CARGO_BIN_EXE_faber-bare")
 }
 
 fn fixture_root(name: &str) -> PathBuf {

@@ -24,6 +24,7 @@ impl FunctionLower<'_, '_> {
         let resolved = resolve(self.state.input.types, target_ty.semantic_id());
         let (policy_code, dst_width, ranged) = match resolved {
             Type::Primitive(Primitive::Int | Primitive::Signed) => (0_i64, NumericWidth::I64, None),
+            Type::Primitive(Primitive::Unsigned) => (0_i64, NumericWidth::U64, None),
             Type::SizedNumeric(Primitive::Int, w) => (0_i64, *w, None),
             Type::ModularWord(w) => (1_i64, *w, None),
             Type::SaturatingWord(w) => (2_i64, *w, None),
@@ -101,6 +102,7 @@ impl FunctionLower<'_, '_> {
             Type::Primitive(Primitive::Int | Primitive::Signed) => {
                 (0_i64, NumericWidth::I64, None, None)
             }
+            Type::Primitive(Primitive::Unsigned) => (0_i64, NumericWidth::U64, None, None),
             Type::SizedNumeric(Primitive::Int, w) => (0_i64, *w, None, None),
             Type::ModularWord(w) => (1_i64, *w, None, None),
             Type::SaturatingWord(w) => (2_i64, *w, None, None),

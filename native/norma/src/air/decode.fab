@@ -1175,51 +1175,63 @@ fn expect_no_attrs(string op_sym, list<signed> attrs) → void ⇥ types.CodecEr
     if attrs.length() ≢ 0 then throw malformed("tensor op " + op_sym + " takes no attributes")
 }
 
-fn decode_rms_norm(sexp.Tree tree, list<signed> attrs) → ir.TensorOp ⇥ types.CodecError {
-    mut signed axis ← 0
-    mut bool has_axis ← false
-    mut string ∪ none epsilon_bits ← null
-    mut bool epsilon_operand ← false
+class RmsNormAttrs {
+    mut signed axis = 0
+    mut bool has_axis = false
+    mut string ∪ none epsilon_bits = null
+    mut bool epsilon_operand = false
 
-    for from attrs let attr_id {
+    fn apply_epsilon_bits(sexp.Tree tree, signed attr_id) → void ⇥ types.CodecError {
+        if self.epsilon_operand then throw malformed("rms-norm cannot mix epsilon-bits and epsilon-operand")
+
+        if self.epsilon_bits ≢ null then throw malformed("duplicate rms-norm epsilon-bits")
+
+        self.epsilon_bits ← decode_named_u64_text(tree, attr_id, "rms-norm epsilon-bits")
+    }
+
+    fn apply_epsilon_operand(signed a_arity) → void ⇥ types.CodecError {
+        if a_arity ≢ 1 then throw malformed("epsilon-operand takes no arguments")
+
+        if self.epsilon_bits ≢ null then throw malformed("rms-norm cannot mix epsilon-bits and epsilon-operand")
+
+        if self.epsilon_operand then throw malformed("duplicate rms-norm epsilon-operand")
+
+        self.epsilon_operand ← true
+    }
+
+    fn apply_attr(sexp.Tree tree, signed attr_id) → void ⇥ types.CodecError {
         let signed a_arity ← w_arity(tree, attr_id, "rms-norm attribute")
 
         if a_arity ≺ 1 then throw malformed("rms-norm attribute must start with a symbol")
 
         let string name ← w_bare_sym(tree, w_child(tree, attr_id, 0, "rms-norm attribute"), "rms-norm attribute")
 
-        if name ≡ "axis" {
-            if has_axis then throw malformed("duplicate rms-norm axis")
+        switch name {
+            case "axis" {
+                if self.has_axis then throw malformed("duplicate rms-norm axis")
 
-            axis ← decode_named_i64(tree, attr_id, "rms-norm axis")
-            has_axis ← true
-        }
-        elif name ≡ "epsilon-bits" {
-            if epsilon_operand then throw malformed("rms-norm cannot mix epsilon-bits and epsilon-operand")
-
-            if epsilon_bits ≢ null then throw malformed("duplicate rms-norm epsilon-bits")
-
-            epsilon_bits ← decode_named_u64_text(tree, attr_id, "rms-norm epsilon-bits")
-        }
-        elif name ≡ "epsilon-operand" {
-            if a_arity ≢ 1 then throw malformed("epsilon-operand takes no arguments")
-
-            if epsilon_bits ≢ null then throw malformed("rms-norm cannot mix epsilon-bits and epsilon-operand")
-
-            if epsilon_operand then throw malformed("duplicate rms-norm epsilon-operand")
-
-            epsilon_operand ← true
-        }
-        else {
-            throw malformed("unknown rms-norm attribute " + name)
+                self.axis ← decode_named_i64(tree, attr_id, "rms-norm axis")
+                self.has_axis ← true
+            }
+            case "epsilon-bits" then self.apply_epsilon_bits(tree, attr_id)
+            case "epsilon-operand" then self.apply_epsilon_operand(a_arity)
+            default then throw malformed("unknown rms-norm attribute " + name)
         }
     }
+}
 
-    if ¬ has_axis then throw malformed("rms-norm requires (axis K)")
+fn decode_rms_norm(sexp.Tree tree, list<signed> attrs) → ir.TensorOp ⇥ types.CodecError {
+    mut RmsNormAttrs state ← RmsNormAttrs {}
 
-    if ¬ epsilon_operand and epsilon_bits ≡ null then throw malformed("rms-norm requires (epsilon-bits U) or (epsilon-operand)")
+    for from attrs let attr_id {
+        state.apply_attr(tree, attr_id)
+    }
 
-    return variant ir.TensorOp.RmsNorm { axis ← axis, epsilon_bits ← epsilon_bits }
+    if ¬ state.has_axis then throw malformed("rms-norm requires (axis K)")
+
+    if ¬ state.epsilon_operand and state.epsilon_bits ≡ null then throw malformed("rms-norm requires (epsilon-bits U) or (epsilon-operand)")
+
+    return variant ir.TensorOp.RmsNorm { axis ← state.axis, epsilon_bits ← state.epsilon_bits }
 }
 
 fn decode_tensor_op(sexp.Tree tree, string op_sym, list<signed> attrs) → ir.TensorOp ⇥ types.CodecError {
@@ -1478,6 +1490,45 @@ fn decode_axis_size(sexp.Tree tree, signed id, bool allow_runtime) → ir.AxisSi
     throw malformed("unknown axis size head: " + head)
 }
 
+class QuotientAttrs {
+    mut string ∪ none coeff = null
+    mut list<string> factors = []
+
+    fn apply_field(sexp.Tree tree, signed f_id) → void ⇥ types.CodecError {
+        let signed f_arity ← w_arity(tree, f_id, "quotient field")
+
+        if f_arity ≺ 1 then throw malformed("quotient field must start with a symbol")
+
+        let string fname ← w_bare_sym(tree, w_child(tree, f_id, 0, "quotient field"), "quotient field")
+
+        switch fname {
+            case "coefficient" {
+                if self.coeff ≢ null then throw malformed("duplicate quotient coefficient")
+
+                self.coeff ← decode_named_u64_text(tree, f_id, "coefficient")
+            }
+            case "factor" then self.factors.append(decode_named_str(tree, f_id, "factor"))
+            default then throw malformed("unknown quotient field " + fname)
+        }
+    }
+}
+
+fn decode_group_width_quotient(sexp.Tree tree, signed id, signed n) → ir.GroupWidth ⇥ types.CodecError {
+    if n ≺ 2 then throw malformed("quotient expects (coefficient U)")
+
+    mut QuotientAttrs state ← QuotientAttrs {}
+
+    for range 1 ‥ n let i {
+        state.apply_field(tree, w_child(tree, id, i, "quotient field"))
+    }
+
+    let string ∪ none coeff ← state.coeff
+
+    if coeff ≡ null then throw malformed("quotient missing coefficient")
+
+    return variant ir.GroupWidth.Quotient { coefficient ← coeff, factors ← state.factors }
+}
+
 fn decode_group_width(sexp.Tree tree, signed id) → ir.GroupWidth ⇥ types.CodecError {
     let signed n ← w_arity(tree, id, "group-width")
 
@@ -1487,37 +1538,7 @@ fn decode_group_width(sexp.Tree tree, signed id) → ir.GroupWidth ⇥ types.Cod
 
     if head ≡ "literal" and n ≡ 2 then return variant ir.GroupWidth.Literal { value ← w_uint_text(tree, w_child(tree, id, 1, "group-width"), "group-width") }
 
-    if head ≡ "quotient" {
-        if n ≺ 2 then throw malformed("quotient expects (coefficient U)")
-
-        mut string ∪ none coeff ← null
-        mut list<string> factors ← []
-
-        for range 1 ‥ n let i {
-            let signed f_id ← w_child(tree, id, i, "quotient field")
-            let signed f_arity ← w_arity(tree, f_id, "quotient field")
-
-            if f_arity ≺ 1 then throw malformed("quotient field must start with a symbol")
-
-            let string fname ← w_bare_sym(tree, w_child(tree, f_id, 0, "quotient field"), "quotient field")
-
-            if fname ≡ "coefficient" {
-                if coeff ≢ null then throw malformed("duplicate quotient coefficient")
-
-                coeff ← decode_named_u64_text(tree, f_id, "coefficient")
-            }
-            elif fname ≡ "factor" {
-                factors.append(decode_named_str(tree, f_id, "factor"))
-            }
-            else {
-                throw malformed("unknown quotient field " + fname)
-            }
-        }
-
-        if coeff ≡ null then throw malformed("quotient missing coefficient")
-
-        return variant ir.GroupWidth.Quotient { coefficient ← coeff, factors ← factors }
-    }
+    if head ≡ "quotient" then return decode_group_width_quotient(tree, id, n)
 
     throw malformed("unknown group-width head: " + head)
 }
@@ -1538,11 +1559,48 @@ fn decode_scaled_orientation(sexp.Tree tree, signed field_id) → ir.ScaledOrien
     }
 }
 
-fn decode_scaled_contraction(sexp.Tree tree, signed id) → ir.AirExpr ⇥ types.CodecError {
-    let signed n ← w_arity(tree, id, "scaled-contraction")
+class ScaledItems {
+    let list<signed> meta
+    let list<signed> args
+}
 
-    if n ≺ 2 then throw malformed("scaled-contraction expects metadata and args")
+class ScaledOperand {
+    mut signed weights = -1
+    mut signed scales = -1
+    mut signed ∪ none biases = null
 
+    fn apply_field(sexp.Tree tree, signed f_id) → void ⇥ types.CodecError {
+        let string fname ← w_bare_sym(tree, w_child(tree, f_id, 0, "operand field"), "operand field")
+
+        switch fname {
+            case "weights" {
+                if self.weights ≽ 0 then throw malformed("duplicate operand weights")
+
+                self.weights ← decode_named_type_handle(tree, f_id, "weights")
+            }
+            case "scales" {
+                if self.scales ≽ 0 then throw malformed("duplicate operand scales")
+
+                self.scales ← decode_named_type_handle(tree, f_id, "scales")
+            }
+            case "biases" {
+                if self.biases ≢ null then throw malformed("duplicate operand biases")
+
+                self.biases ← decode_named_type_handle(tree, f_id, "biases")
+            }
+            default then throw malformed("unknown operand field " + fname)
+        }
+    }
+}
+
+class ScaledEvidence {
+    let ir.AxisSize rows
+    let ir.AxisSize contracted
+    let string groups
+    let ir.GroupWidth group_width
+}
+
+fn split_scaled_contraction_items(sexp.Tree tree, signed id, signed n) → ScaledItems ⇥ types.CodecError {
     mut list<signed> meta ← []
     mut list<signed> args ← []
     mut bool seen_args ← false
@@ -1561,44 +1619,26 @@ fn decode_scaled_contraction(sexp.Tree tree, signed id) → ir.AirExpr ⇥ types
         meta.append(item)
     }
 
-    let list<signed> matched ← match_attr_ids(tree, meta, ["orientation", "peer", "element", "operand", "evidence"], "scaled-contraction")
-    let ir.ScaledOrientation orientation ← decode_scaled_orientation(tree, matched[0])
-    let signed peer ← decode_named_type_handle(tree, matched[1], "peer")
-    let signed element ← decode_named_type_handle(tree, matched[2], "element")
-    let signed op_arity ← w_arity(tree, matched[3], "operand")
-    mut signed weights ← -1
-    mut signed scales ← -1
-    mut signed ∪ none biases ← null
+    return ScaledItems { meta ← meta, args ← args }
+}
+
+fn decode_scaled_operand(sexp.Tree tree, signed operand_id) → ScaledOperand ⇥ types.CodecError {
+    let signed op_arity ← w_arity(tree, operand_id, "operand")
+    mut ScaledOperand operand ← ScaledOperand {}
 
     for range 1 ‥ op_arity let i {
-        let signed f_id ← w_child(tree, matched[3], i, "operand field")
-        let string fname ← w_bare_sym(tree, w_child(tree, f_id, 0, "operand field"), "operand field")
-
-        if fname ≡ "weights" {
-            if weights ≽ 0 then throw malformed("duplicate operand weights")
-
-            weights ← decode_named_type_handle(tree, f_id, "weights")
-        }
-        elif fname ≡ "scales" {
-            if scales ≽ 0 then throw malformed("duplicate operand scales")
-
-            scales ← decode_named_type_handle(tree, f_id, "scales")
-        }
-        elif fname ≡ "biases" {
-            if biases ≢ null then throw malformed("duplicate operand biases")
-
-            biases ← decode_named_type_handle(tree, f_id, "biases")
-        }
-        else {
-            throw malformed("unknown operand field " + fname)
-        }
+        operand.apply_field(tree, w_child(tree, operand_id, i, "operand field"))
     }
 
-    if weights ≺ 0 then throw malformed("operand missing weights")
+    if operand.weights ≺ 0 then throw malformed("operand missing weights")
 
-    if scales ≺ 0 then throw malformed("operand missing scales")
+    if operand.scales ≺ 0 then throw malformed("operand missing scales")
 
-    let list<signed> ev ← match_named_fields(tree, matched[4], 1, ["rows", "contracted", "groups", "group-width"], "evidence")
+    return operand
+}
+
+fn decode_scaled_evidence(sexp.Tree tree, signed evidence_id) → ScaledEvidence ⇥ types.CodecError {
+    let list<signed> ev ← match_named_fields(tree, evidence_id, 1, ["rows", "contracted", "groups", "group-width"], "evidence")
 
     if w_arity(tree, ev[0], "rows") ≢ 2 then throw malformed("axis size field expects one payload")
 
@@ -1610,14 +1650,29 @@ fn decode_scaled_contraction(sexp.Tree tree, signed id) → ir.AirExpr ⇥ types
     let ir.AxisSize contracted ← decode_axis_size(tree, w_child(tree, ev[1], 1, "contracted"), false)
     let string groups ← decode_named_u64_text(tree, ev[2], "groups")
     let ir.GroupWidth group_width ← decode_group_width(tree, w_child(tree, ev[3], 1, "group-width"))
+    return ScaledEvidence { rows ← rows, contracted ← contracted, groups ← groups, group_width ← group_width }
+}
+
+fn decode_scaled_contraction(sexp.Tree tree, signed id) → ir.AirExpr ⇥ types.CodecError {
+    let signed n ← w_arity(tree, id, "scaled-contraction")
+
+    if n ≺ 2 then throw malformed("scaled-contraction expects metadata and args")
+
+    let ScaledItems items ← split_scaled_contraction_items(tree, id, n)
+    let list<signed> matched ← match_attr_ids(tree, items.meta, ["orientation", "peer", "element", "operand", "evidence"], "scaled-contraction")
+    let ir.ScaledOrientation orientation ← decode_scaled_orientation(tree, matched[0])
+    let signed peer ← decode_named_type_handle(tree, matched[1], "peer")
+    let signed element ← decode_named_type_handle(tree, matched[2], "element")
+    let ScaledOperand operand ← decode_scaled_operand(tree, matched[3])
+    let ScaledEvidence evidence ← decode_scaled_evidence(tree, matched[4])
     mut signed expected ← 3
 
-    if biases ≢ null then expected ↑
+    if operand.biases ≢ null then expected ↑
 
-    if args.length() ≢ expected then throw malformed("scaled-contraction expects § value args"(expected))
+    if items.args.length() ≢ expected then throw malformed("scaled-contraction expects § value args"(expected))
 
-    let ir.ScaledContraction contract ← ir.ScaledContraction { orientation ← orientation, peer ← peer, element ← element, weights ← weights, scales ← scales, biases ← biases, rows ← rows, contracted ← contracted, groups ← groups, group_width ← group_width }
-    return variant ir.AirExpr.ScaledContraction { contract ← contract, args ← args }
+    let ir.ScaledContraction contract ← ir.ScaledContraction { orientation ← orientation, peer ← peer, element ← element, weights ← operand.weights, scales ← operand.scales, biases ← operand.biases, rows ← evidence.rows, contracted ← evidence.contracted, groups ← evidence.groups, group_width ← evidence.group_width }
+    return variant ir.AirExpr.ScaledContraction { contract ← contract, args ← items.args }
 }
 
 fn decode_routed_contraction(sexp.Tree tree, signed id) → ir.AirExpr ⇥ types.CodecError {
@@ -2449,3 +2504,151 @@ describe "air/decode/integers-and-handles" {
         expect_literal_error("(float (bits |#x١23456789ABCDEF|))", "float bits must be 16 uppercase hex digits")
     }
 }
+
+fn expr_document(string expr) → string {
+    return «(air (schema 1)
+      (types (t0 (exact)))
+      (origins (o0 (def 1) (span 0 1) (role primal)))
+      (functions (fn f0 (name "f") (source (def 1)) (origin o0) (span 0 1)
+        (device false) (params) (ret t0)
+        (body (block (span 0 1)
+          (bind v0 (ty t0) (origin o0) (span 0 1) (literal (int 0)))
+          (bind v1 (ty t0) (origin o0) (span 0 1) (literal (int 1)))
+          (bind v2 (ty t0) (origin o0) (span 0 1) (literal (int 2)))
+          (bind v3 (ty t0) (origin o0) (span 0 1) (literal (int 3)))
+          (bind v4 (ty t0) (origin o0) (span 0 1) §)
+          (result v4)))))
+      (companions))»(expr)
+}
+
+describe "air/decode/rms-norm" {
+    test "decodes epsilon-bits and epsilon-operand forms" {
+        do {
+            let ir.AirDocument bits_doc ← decoder.decode(expr_document("(tensor rms-norm v0 v1 (axis -1) (epsilon-bits 973279855))"))
+            let ir.AirExpr bits_expr ← bits_doc.functions[0].exprs[4]
+
+            match bits_expr {
+                case ir.AirExpr.TensorOp let op, args {
+                    assert args.length() ≡ 2
+
+                    match op {
+                        case ir.TensorOp.RmsNorm let axis, epsilon_bits {
+                            assert axis ≡ -1
+
+                            if epsilon_bits ≡ null {
+                                assert false
+                            }
+                            else {
+                                assert epsilon_bits ≡ "973279855"
+                            }
+                        }
+                        case _ then assert false
+                    }
+                }
+                case _ then assert false
+            }
+
+            let ir.AirDocument op_doc ← decoder.decode(expr_document("(tensor rms-norm v0 v1 v2 (axis 1) (epsilon-operand))"))
+            let ir.AirExpr op_expr ← op_doc.functions[0].exprs[4]
+
+            match op_expr {
+                case ir.AirExpr.TensorOp let op, args {
+                    assert args.length() ≡ 3
+
+                    match op {
+                        case ir.TensorOp.RmsNorm let axis, epsilon_bits {
+                            assert axis ≡ 1
+                            assert epsilon_bits ≡ null
+                        }
+                        case _ then assert false
+                    }
+                }
+                case _ then assert false
+            }
+        }
+        catch err {
+            panic types.format_codec_error(err)
+        }
+    }
+
+    test "rejects missing, duplicate, mixed, and unknown attributes" {
+        expect_malformed_doc(expr_document("(tensor rms-norm v0 v1 (epsilon-bits 1))"), "rms-norm requires (axis K)")
+        expect_malformed_doc(expr_document("(tensor rms-norm v0 v1 (axis 0))"), "rms-norm requires (epsilon-bits U) or (epsilon-operand)")
+        expect_malformed_doc(expr_document("(tensor rms-norm v0 v1 (axis 0) (axis 1) (epsilon-bits 1))"), "duplicate rms-norm axis")
+        expect_malformed_doc(expr_document("(tensor rms-norm v0 v1 (axis 0) (epsilon-bits 1) (epsilon-bits 2))"), "duplicate rms-norm epsilon-bits")
+        expect_malformed_doc(expr_document("(tensor rms-norm v0 v1 v2 (axis 0) (epsilon-operand) (epsilon-operand))"), "duplicate rms-norm epsilon-operand")
+        expect_malformed_doc(expr_document("(tensor rms-norm v0 v1 (axis 0) (epsilon-bits 1) (epsilon-operand))"), "rms-norm cannot mix epsilon-bits and epsilon-operand")
+        expect_malformed_doc(expr_document("(tensor rms-norm v0 v1 (axis 0) (epsilon-operand) (epsilon-bits 1))"), "rms-norm cannot mix epsilon-bits and epsilon-operand")
+        expect_malformed_doc(expr_document("(tensor rms-norm v0 v1 (axis 0) (epsilon-operand 1))"), "epsilon-operand takes no arguments")
+        expect_malformed_doc(expr_document("(tensor rms-norm v0 v1 (axis 0) (extra 1))"), "unknown rms-norm attribute extra")
+        expect_malformed_doc(expr_document("(tensor rms-norm v0 v1 ())"), "rms-norm attribute must start with a symbol")
+    }
+}
+
+describe "air/decode/group-width-and-scaled-contraction" {
+    test "decodes literal and quotient group widths in 3-arg and 4-arg scaled contractions" {
+        do {
+            let string c3 ← "(scaled-contraction (orientation left) (peer t0) (element t0) (operand (weights t0) (scales t0)) (evidence (rows (literal 4)) (contracted (literal 8)) (groups 1) (group-width (literal 32))) v0 v1 v2)"
+            let ir.AirDocument doc3 ← decoder.decode(expr_document(c3))
+            let ir.AirExpr expr3 ← doc3.functions[0].exprs[4]
+
+            match expr3 {
+                case ir.AirExpr.ScaledContraction let contract, args {
+                    assert args.length() ≡ 3
+                    assert contract.biases ≡ null
+                    assert contract.groups ≡ "1"
+                    let ir.GroupWidth gw3 ← contract.group_width
+
+                    match gw3 {
+                        case ir.GroupWidth.Literal let value then assert value ≡ "32"
+                        case _ then assert false
+                    }
+                }
+                case _ then assert false
+            }
+
+            let string c4 ← «(scaled-contraction (orientation transposed-right) (peer t0) (element t0) (operand (weights t0) (scales t0) (biases t0)) (evidence (rows (literal 4)) (contracted (literal 8)) (groups 2) (group-width (quotient (coefficient 4) (factor "k") (factor "g")))) v0 v1 v2 v3)»
+            let ir.AirDocument doc4 ← decoder.decode(expr_document(c4))
+            let ir.AirExpr expr4 ← doc4.functions[0].exprs[4]
+
+            match expr4 {
+                case ir.AirExpr.ScaledContraction let contract, args {
+                    assert args.length() ≡ 4
+                    assert contract.biases ≢ null
+                    assert contract.groups ≡ "2"
+                    let ir.GroupWidth gw4 ← contract.group_width
+
+                    match gw4 {
+                        case ir.GroupWidth.Quotient let coefficient, factors {
+                            assert coefficient ≡ "4"
+                            assert factors.length() ≡ 2
+                            assert factors[0] ≡ "k"
+                            assert factors[1] ≡ "g"
+                        }
+                        case _ then assert false
+                    }
+                }
+                case _ then assert false
+            }
+        }
+        catch err {
+            panic types.format_codec_error(err)
+        }
+    }
+
+    test "rejects malformed group-width and scaled-contraction payloads" {
+        let string prefix ← "(scaled-contraction (orientation left) (peer t0) (element t0) (operand (weights t0) (scales t0)) (evidence (rows (literal 4)) (contracted (literal 8)) (groups 1) (group-width "
+        expect_malformed_doc(expr_document(prefix + "(quotient))) v0 v1 v2)"), "quotient expects (coefficient U)")
+        expect_malformed_doc(expr_document(prefix + «(quotient (factor "k")))) v0 v1 v2)»), "quotient missing coefficient")
+        expect_malformed_doc(expr_document(prefix + "(quotient (coefficient 4) (coefficient 8)))) v0 v1 v2)"), "duplicate quotient coefficient")
+        expect_malformed_doc(expr_document(prefix + "(quotient (coefficient 4) (bogus 1)))) v0 v1 v2)"), "unknown quotient field bogus")
+        expect_malformed_doc(expr_document(prefix + "(mystery 4))) v0 v1 v2)"), "unknown group-width head: mystery")
+        expect_malformed_doc(expr_document("(scaled-contraction (orientation left) (peer t0) (element t0) (operand (weights t0) (scales t0)) (evidence (rows (literal 4)) (contracted (literal 8)) (groups 1) (group-width (literal 8))) v0 v1)"), "scaled-contraction expects 3 value args")
+        expect_malformed_doc(expr_document("(scaled-contraction (orientation left) (peer t0) (element t0) (operand (weights t0) (scales t0) (biases t0)) (evidence (rows (literal 4)) (contracted (literal 8)) (groups 1) (group-width (literal 8))) v0 v1 v2)"), "scaled-contraction expects 4 value args")
+        expect_malformed_doc(expr_document("(scaled-contraction (orientation left) v0 (peer t0) (element t0) (operand (weights t0) (scales t0)) (evidence (rows (literal 4)) (contracted (literal 8)) (groups 1) (group-width (literal 8))) v1 v2)"), "scaled-contraction metadata must precede value args")
+        expect_malformed_doc(expr_document("(scaled-contraction (orientation left) (peer t0) (element t0) (operand (scales t0)) (evidence (rows (literal 4)) (contracted (literal 8)) (groups 1) (group-width (literal 8))) v0 v1 v2)"), "operand missing weights")
+        expect_malformed_doc(expr_document("(scaled-contraction (orientation left) (peer t0) (element t0) (operand (weights t0) (weights t0) (scales t0)) (evidence (rows (literal 4)) (contracted (literal 8)) (groups 1) (group-width (literal 8))) v0 v1 v2)"), "duplicate operand weights")
+        expect_malformed_doc(expr_document("(scaled-contraction (orientation left) (peer t0) (element t0) (operand (weights t0) (scales t0) (extra t0)) (evidence (rows (literal 4)) (contracted (literal 8)) (groups 1) (group-width (literal 8))) v0 v1 v2)"), "unknown operand field extra")
+    }
+}
+

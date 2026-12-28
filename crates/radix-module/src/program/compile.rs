@@ -1537,6 +1537,7 @@ fn cached_import_target(
     let mut interface = cached.interface.clone();
     if let Some(unit) = provider_unit.lock_unit() {
         apply_tensor_edge_policy_requirements(&mut interface, &unit);
+        apply_checked_space_exports(&mut interface, &unit, target_program, target_interner);
     }
     let const_values = provider_const_values(&provider_unit);
     apply_const_values(&mut interface, &const_values);
@@ -1574,6 +1575,101 @@ fn cached_import_target(
         interface,
         ..cached
     }))
+}
+
+/// Add checked space contracts from the same provider analysis used for this import edge.
+fn apply_checked_space_exports(
+    interface: &mut FileInterface,
+    unit: &crate::driver::ProviderUnit,
+    program: &Program,
+    interner: &crate::lexer::Interner,
+) {
+    use crate::file_interface::{InterfaceSpaceAxis, InterfaceSpaceExport, InterfaceSpaceMethod};
+    use crate::semantic::file_interface::{
+        snapshot_interface_generic_params_with_identity, snapshot_space_domain_with_identity,
+    };
+    if unit.diagnostics.iter().any(crate::Diagnostic::is_error) {
+        return;
+    }
+    let allowed: BTreeSet<_> = program
+        .statements
+        .iter()
+        .filter_map(|stmt| {
+            let StmtKind::Space(space) = &stmt.kind else {
+                return None;
+            };
+            (!crate::semantic::passes::visibility_annotation::has_private_visibility_annotation(stmt, interner))
+                .then(|| interner.resolve(space.name.name).to_owned())
+        })
+        .collect();
+    for item in &unit.hir.items {
+        let HirItemKind::Space(space) = &item.kind else {
+            continue;
+        };
+        let name = unit.interner.resolve(space.name).to_owned();
+        if !allowed.contains(&name) {
+            continue;
+        }
+        let Some(spec) = unit.types.space_domain(item.def_id) else {
+            continue;
+        };
+        let Ok(domain) = snapshot_space_domain_with_identity(
+            spec,
+            &unit.types,
+            &unit.interner,
+            &unit.resolver,
+            interface.identity.as_ref(),
+        ) else {
+            continue;
+        };
+        let descriptors = unit
+            .resolver
+            .generic_param_descriptors(item.def_id)
+            .map(<[_]>::to_vec)
+            .unwrap_or_else(|| crate::hir::HirTypeParam::descriptors(&space.type_params));
+        let Ok(params) = snapshot_interface_generic_params_with_identity(
+            &descriptors,
+            &unit.types,
+            &unit.interner,
+            &unit.resolver,
+            interface.identity.as_ref(),
+        ) else {
+            continue;
+        };
+        let axes = domain
+            .axes
+            .iter()
+            .filter(|axis| {
+                space
+                    .axes
+                    .iter()
+                    .any(|a| unit.interner.resolve(a.name) == axis.name)
+            })
+            .map(|axis| InterfaceSpaceAxis { name: axis.name.clone(), ty: axis.ty.clone() })
+            .collect();
+        let methods = domain
+            .methods
+            .iter()
+            .filter(|method| {
+                space
+                    .methods
+                    .iter()
+                    .any(|m| unit.interner.resolve(m.name) == method.name)
+            })
+            .map(|method| InterfaceSpaceMethod { name: method.name.clone(), ret: method.return_ty.clone() })
+            .collect();
+        interface.insert(FileExport {
+            name: name.clone(),
+            kind: FileExportKind::Space(InterfaceSpaceExport {
+                name,
+                params,
+                axes,
+                methods,
+                is_derived: space.derived.is_some(),
+                domain: Some(domain),
+            }),
+        });
+    }
 }
 
 /// Collect representable folded module constants by declaration name from provider-owned arenas.
@@ -1908,7 +2004,7 @@ fn provider_unit_for_target_with_form(
         .flatten()
         .or_else(|| config.locale_pack.clone())
         .or_else(|| crate::driver::default_code_pack(&config).ok());
-    let pack_key = reader_pack.map(|pack| pack.metadata.id);
+    let pack_key = reader_pack.map(|pack| pack.metadata.id.clone());
     let path_key = std::fs::canonicalize(target_path).unwrap_or_else(|_| lexical_normalized_path(target_path));
     let key = (pack_key, source_form, path_key);
     if let Some(carried) = session.memos.provider_units.borrow().get(&key) {
@@ -2456,7 +2552,11 @@ fn collect_transitive_same_package_interfaces(
     visited: &mut BTreeSet<PathBuf>,
     out: &mut Vec<(String, FileInterface)>,
 ) {
-    let Ok(source) = std::fs::read_to_string(from_file) else {
+    let source = if let Some(overlay) = session.config.overlay_source_for(from_file) {
+        overlay.to_owned()
+    } else if let Ok(disk_source) = std::fs::read_to_string(from_file) {
+        disk_source
+    } else {
         return;
     };
     let pack = import_target_locale_pack(session, from_file, &source, None);
@@ -2861,7 +2961,10 @@ pub fn package_identity_facts_for_path(
     // threads the driver's own session through
     // `package_identity_facts_for_parsed_file` instead.
     let session = crate::driver::Session::new(config.clone());
-    let source = std::fs::read_to_string(path).ok()?;
+    let source = config
+        .overlay_source_for(path)
+        .map(str::to_owned)
+        .or_else(|| std::fs::read_to_string(path).ok())?;
     let code_pack = package_effective_reader_pack(path, &source, config);
     package_identity_facts_for_file(&session, path, &source, code_pack.as_ref(), None)
 }

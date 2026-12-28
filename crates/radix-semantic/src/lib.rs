@@ -125,6 +125,8 @@ pub mod tuple_labels;
 pub mod types;
 /// Single-dimensional vector width lowering and validation.
 pub mod vector_width;
+#[doc(hidden)]
+pub mod view_qualification;
 
 /// Compiler-injected types, builtin definitions, and conversion rows.
 pub mod builtins;
@@ -314,6 +316,8 @@ pub use numeric_width::{
     TENSOR_INDEX_VECTOR_MSG,
 };
 use passes::companion_predeclare::CompanionPredeclarations;
+/// Deterministic [`TypeTable::space_domain`] reconstruction from validated HIR.
+pub use passes::typecheck::space::reconstruct_space_domains_from_hir;
 /// Portable identity builders/carriers owned by [`qualified_identity`].
 pub use qualified_identity::{
     QualifiedDeclKind, QualifiedIdentity, QualifiedIdentityTable, build_qualified_identities,
@@ -501,6 +505,9 @@ pub struct PassConfig {
     /// Common checking sets this without selecting an execution backend; `target`
     /// still controls HIR rewrite policy. Declared access/mode checks always run.
     pub defer_backend_checks: bool,
+    /// Optional evidence sink for the portable multi-target probe only.
+    #[doc(hidden)]
+    pub view_requirements: Option<view_qualification::ViewRequirements>,
     /// Select the legacy combined mode/borrow path instead of mode-only checks.
     /// Both consume the same region facts; mode checks are never disabled.
     pub borrow_analysis: bool,
@@ -648,6 +655,7 @@ impl PassConfig {
             edition: radix_diagnostics::Edition::DEFAULT,
             target: Target::HirFaber,
             defer_backend_checks: false,
+            view_requirements: None,
             borrow_analysis: false,
             exhaustiveness: true,
             lint: true,

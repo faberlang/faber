@@ -32,7 +32,7 @@ Faber release leakage scan — private-radix leakage gate (§4).
 Scans the binary for absolute repository paths, cargo-registry paths, and
 cargo-git paths, prints the count for each class, and exits nonzero on any hit.
 
-Default binary: target/release/faber
+Default binary: target/release/faber-full
 EOF
 }
 
@@ -42,7 +42,7 @@ case "${1:-}" in
     exit 0
     ;;
   "")
-    BIN="target/release/faber"
+    BIN="target/release/faber-full"
     ;;
   *)
     BIN="$1"

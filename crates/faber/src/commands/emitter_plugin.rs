@@ -320,7 +320,11 @@ pub(crate) fn discover_all() -> Vec<Discovered> {
         }
     }
     for name in faber_emitter_api::registered_targets() {
-        if !valid_name(name) || is_builtin_target(name) || !seen.insert(name.to_owned()) {
+        if !allows_linked_target(name)
+            || !valid_name(name)
+            || is_builtin_target(name)
+            || !seen.insert(name.to_owned())
+        {
             continue;
         }
         found.push(Discovered {
@@ -3868,6 +3872,7 @@ pub(crate) fn dispatch_external_run(
         || args.worker_port.is_some()
         || args.advertise_addr.is_some()
         || args.cluster_device.is_some()
+        || args.cluster_mesh.is_some()
         || diagnostics.no_diagnostics
         || diagnostics.diagnostics_locale.is_some()
         || diagnostics.deny_warnings

@@ -117,56 +117,71 @@ fn base64(list<b8> data) → string {
     return out ↦ string ⊥ ""
 }
 
-# Decode base64 string to bytes (throws on invalid input)
-@ public
-fn decode_base64(string data) → list<b8> ⇥ string {
-    let list<b8> bytes ↤ data
-    let signed blen ← bytes.length()
-    mut list<signed> sextets ← []
-    mut signed i ← 0
+class Base64DecodeState {
+    let list<b8> bytes
+    let signed blen
+    mut list<signed> sextets = []
+    mut signed pos = 0
+    mut signed pads = 0
+}
 
-    for ∞ while i ≺ blen {
-        let signed b ← byte_at(bytes, i)
+@ private
+fn scan_base64_sextets(mut Base64DecodeState state) → void ⇥ string {
+    for ∞ while state.pos ≺ state.blen {
+        let signed b ← byte_at(state.bytes, state.pos)
 
         if is_b64_space(b) {
-            i ↑
+            state.pos ↑
             continue
         }
 
-        if b ≡ 61 then break
+        if b ≡ 61 then return
 
         let signed idx ← base64_byte_value(b)
 
         if idx ≺ 0 then throw "norma:encoding.decode_base64: invalid character"
 
-        sextets.append(idx)
-        i ↑
+        state.sextets.append(idx)
+        state.pos ↑
     }
+}
 
-    mut signed pads ← 0
-
-    for ∞ while i ≺ blen {
-        let signed b ← byte_at(bytes, i)
+@ private
+fn scan_base64_padding(mut Base64DecodeState state) → void ⇥ string {
+    for ∞ while state.pos ≺ state.blen {
+        let signed b ← byte_at(state.bytes, state.pos)
 
         if b ≡ 61 {
-            pads ↑
+            state.pads ↑
         }
         elif ¬ is_b64_space(b) {
             throw "norma:encoding.decode_base64: invalid character after padding"
         }
 
-        i ↑
+        state.pos ↑
     }
+}
 
-    if sextets.length() % 4 ≡ 1 then throw "norma:encoding.decode_base64: truncated input"
+@ private
+fn validate_base64_counts(signed sextet_count, signed pads) → void ⇥ string {
+    let signed remainder ← sextet_count % 4
 
-    let signed remainder ← sextets.length() % 4
+    if remainder ≡ 1 then throw "norma:encoding.decode_base64: truncated input"
 
     if pads ≻ 0 and (remainder ≡ 0 or pads + remainder ≢ 4) {
         throw "norma:encoding.decode_base64: invalid padding"
     }
+}
 
-    return pack_base64(sextets)
+# Decode base64 string to bytes (throws on invalid input)
+@ public
+fn decode_base64(string data) → list<b8> ⇥ string {
+    let list<b8> bytes ↤ data
+    mut Base64DecodeState state ← Base64DecodeState { bytes ← bytes, blen ← bytes.length() }
+    scan_base64_sextets(mut state)
+    scan_base64_padding(mut state)
+    validate_base64_counts(state.sextets.length(), state.pads)
+    return pack_base64(state.sextets)
 }
 
 @ private
@@ -335,59 +350,77 @@ fn check_escape_length(signed remaining) → void ⇥ string {
     if remaining ≺ 3 then throw "norma:encoding.decode_url: truncated escape"
 }
 
+class PercentDecodeState {
+    let string data
+    let signed blen
+    let bool plus_space
+    mut list<b8> out = []
+    mut signed pending = 0
+    mut signed hi = 0
+    mut signed pos = 0
+    mut signed run_start = 0
+}
+
 @ private
-fn decode_percent(string data, bool plus_space) → string ⇥ string {
-    let signed blen ← data.length()
-    mut list<b8> out ← []
-    let b8 space ← as_b8(32)
-    mut signed pending ← 0
-    mut signed hi ← 0
-    mut signed pos ← 0
-    mut signed run_start ← 0
+fn flush_percent_run(mut PercentDecodeState state, signed end) → void ⇥ string {
+    let list<b8> run ↤ state.data.slice(state.run_start, end)
+    state.out.extend(run)
+}
 
-    for from data let ch {
-        if pending ≢ 0 {
-            let signed value ← percent_digit("§"(ch))
+@ private
+fn step_percent_escape(mut PercentDecodeState state, string[1] ch) → void ⇥ string {
+    let signed value ← percent_digit("§"(ch))
 
-            if pending ≡ 2 {
-                hi ← value
-                pending ← 1
-            }
-            else {
-                out.append(as_b8(hi * 16 + value))
-                run_start ← pos + 1
-                pending ← 0
-            }
-
-            pos ↑
-            continue
-        }
-
-        let u32 cp ↤ ch ↦ u32 via code
-
-        if plus_space and cp ≡ 43 {
-            let list<b8> run ↤ data.slice(run_start, pos)
-            out.extend(run)
-            out.append(space)
-            run_start ← pos + 1
-        }
-        elif cp ≡ 37 {
-            check_escape_length(blen - pos)
-
-            let list<b8> run ↤ data.slice(run_start, pos)
-            out.extend(run)
-            pending ← 2
-        }
-
-        pos ↑
+    if state.pending ≡ 2 {
+        state.hi ← value
+        state.pending ← 1
+        return
     }
 
-    if pending ≢ 0 then throw "norma:encoding.decode_url: truncated escape"
+    state.out.append(as_b8(state.hi * 16 + value))
+    state.run_start ← state.pos + 1
+    state.pending ← 0
+}
 
-    let list<b8> run ↤ data.slice(run_start, blen)
-    out.extend(run)
+@ private
+fn step_percent_char(mut PercentDecodeState state, string[1] ch) → void ⇥ string {
+    if state.pending ≢ 0 {
+        step_percent_escape(mut state, ch)
+        state.pos ↑
+        return
+    }
 
-    return out ↦ string
+    let u32 cp ↤ ch ↦ u32 via code
+
+    if state.plus_space and cp ≡ 43 {
+        let signed end ← state.pos
+        flush_percent_run(mut state, end)
+        state.out.append(as_b8(32))
+        state.run_start ← state.pos + 1
+    }
+    elif cp ≡ 37 {
+        check_escape_length(state.blen - state.pos)
+        let signed end ← state.pos
+        flush_percent_run(mut state, end)
+        state.pending ← 2
+    }
+
+    state.pos ↑
+}
+
+@ private
+fn decode_percent(string data, bool plus_space) → string ⇥ string {
+    mut PercentDecodeState state ← PercentDecodeState { data ← data, blen ← data.length(), plus_space ← plus_space }
+
+    for from data let ch {
+        step_percent_char(mut state, ch)
+    }
+
+    if state.pending ≢ 0 then throw "norma:encoding.decode_url: truncated escape"
+
+    let signed end ← state.blen
+    flush_percent_run(mut state, end)
+    return state.out ↦ string
 }
 
 # Decode URL-encoded text

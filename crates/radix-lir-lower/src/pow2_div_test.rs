@@ -1499,3 +1499,349 @@ fn guarded_i64_and_u64_div_mod_execute_at_native_width() {
         Outcome::Returned(vec![Scalar::I128(2)])
     );
 }
+
+#[test]
+fn widest_int_op_info_div_mod_preserves_width_and_signedness() {
+    let mut types = TypeTable::new();
+    let i8_ty = MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::I8));
+    let i56_ty =
+        MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::SignedBits(56)));
+    let i64_ty = MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::I64));
+    let u56_ty =
+        MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::UnsignedBits(56)));
+    let u64_ty = MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::U64));
+    let i128_ty =
+        MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::SignedBits(128)));
+    let u128_ty =
+        MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::UnsignedBits(128)));
+
+    // 1. Sub-carrier narrow destination: u64 / 256 -> u56 must not mask lhs to 56 bits before shift.
+    let u64_div_256_u56 = make_param_binop_lir(
+        types.clone(),
+        u64_ty,
+        u56_ty,
+        MirBinOp::Div,
+        MirOperand::Constant(MirConstant::UInt(256)),
+    );
+    for (lhs, expected) in [
+        (u64::MAX, (1_u64 << 56) - 1),
+        (1_u64 << 56, 1_u64 << 48),
+        ((1_u64 << 56) + 512, (1_u64 << 48) + 2),
+    ] {
+        assert_eq!(
+            run_lir_scalar(
+                &u64_div_256_u56,
+                &[Scalar::Ptr(0), Scalar::I64(lhs.cast_signed())]
+            ),
+            Outcome::Returned(vec![Scalar::I64(expected.cast_signed())]),
+            "u64 {lhs} / 256 -> u56"
+        );
+    }
+
+    // Non-power-of-two u64 / 10 -> u56 preserves full 64-bit dividend and traps only when quotient overflows u56.
+    let u64_div_10_u56 = make_param_binop_lir(
+        types.clone(),
+        u64_ty,
+        u56_ty,
+        MirBinOp::Div,
+        MirOperand::Constant(MirConstant::UInt(10)),
+    );
+    assert_eq!(
+        run_lir_scalar(
+            &u64_div_10_u56,
+            &[Scalar::Ptr(0), Scalar::I64((1_u64 << 56).cast_signed())]
+        ),
+        Outcome::Returned(vec![Scalar::I64(((1_u64 << 56) / 10).cast_signed())])
+    );
+    assert_eq!(
+        run_lir_scalar(
+            &u64_div_10_u56,
+            &[Scalar::Ptr(0), Scalar::I64(u64::MAX.cast_signed())]
+        ),
+        Outcome::Trapped {
+            kind: TrapKind::StoreOverflow,
+            site: 0,
+        }
+    );
+
+    // Signed sub-carrier i64 / 256 -> i56 preserves full 64-bit signed dividend.
+    let i64_div_256_i56 = make_param_binop_lir(
+        types.clone(),
+        i64_ty,
+        i56_ty,
+        MirBinOp::Div,
+        MirOperand::Constant(MirConstant::Int(256)),
+    );
+    for (lhs, expected) in [
+        (i64::MIN, -(1_i64 << 55)),
+        (i64::MAX, (1_i64 << 55) - 1),
+        (-(1_i64 << 56), -(1_i64 << 48)),
+    ] {
+        assert_eq!(
+            run_lir_scalar(&i64_div_256_i56, &[Scalar::Ptr(0), Scalar::I64(lhs)]),
+            Outcome::Returned(vec![Scalar::I64(expected)]),
+            "i64 {lhs} / 256 -> i56"
+        );
+    }
+
+    // 2. Signed dividend into unsigned wide destination: i8 % 10 -> u128 gives floor remainder 7 for -3.
+    for rhs_const in [MirConstant::Int(10), MirConstant::UInt(10)] {
+        let i8_mod_10_u128 = make_param_binop_lir(
+            types.clone(),
+            i8_ty,
+            u128_ty,
+            MirBinOp::Mod,
+            MirOperand::Constant(rhs_const),
+        );
+        for (lhs, expected) in [(-3_i8, 7_i128), (-128, 2), (0, 0), (13, 3)] {
+            assert_eq!(
+                run_lir_scalar(&i8_mod_10_u128, &[Scalar::Ptr(0), Scalar::I8(lhs)]),
+                Outcome::Returned(vec![Scalar::I128(expected)]),
+                "i8 {lhs} % 10 -> u128"
+            );
+        }
+    }
+
+    for rhs_const in [MirConstant::Int(2), MirConstant::UInt(2)] {
+        let i8_mod_2_u128 = make_param_binop_lir(
+            types.clone(),
+            i8_ty,
+            u128_ty,
+            MirBinOp::Mod,
+            MirOperand::Constant(rhs_const.clone()),
+        );
+        assert_eq!(
+            run_lir_scalar(&i8_mod_2_u128, &[Scalar::Ptr(0), Scalar::I8(-3)]),
+            Outcome::Returned(vec![Scalar::I128(1)])
+        );
+
+        let i8_div_2_u128 = make_param_binop_lir(
+            types.clone(),
+            i8_ty,
+            u128_ty,
+            MirBinOp::Div,
+            MirOperand::Constant(rhs_const),
+        );
+        assert_eq!(
+            run_lir_scalar(&i8_div_2_u128, &[Scalar::Ptr(0), Scalar::I8(-3)]),
+            Outcome::Trapped {
+                kind: TrapKind::StoreOverflow,
+                site: 0,
+            }
+        );
+        assert_eq!(
+            run_lir_scalar(&i8_div_2_u128, &[Scalar::Ptr(0), Scalar::I8(6)]),
+            Outcome::Returned(vec![Scalar::I128(3)])
+        );
+    }
+
+    let u8_ty = MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::U8));
+    for (dst_ty, expected) in [
+        (u8_ty, Scalar::I8(7)),
+        (u64_ty, Scalar::I64(7)),
+        (u56_ty, Scalar::I64(7)),
+    ] {
+        let i8_mod_10_dst = make_param_binop_lir(
+            types.clone(),
+            i8_ty,
+            dst_ty,
+            MirBinOp::Mod,
+            MirOperand::Constant(MirConstant::UInt(10)),
+        );
+        assert_eq!(
+            run_lir_scalar(&i8_mod_10_dst, &[Scalar::Ptr(0), Scalar::I8(-3)]),
+            Outcome::Returned(vec![expected])
+        );
+    }
+
+    for rhs_const in [MirConstant::Int(10), MirConstant::UInt(10)] {
+        let i128_mod_10_u128 = make_param_binop_lir(
+            types.clone(),
+            i128_ty,
+            u128_ty,
+            MirBinOp::Mod,
+            MirOperand::Constant(rhs_const),
+        );
+        assert_eq!(
+            run_lir_scalar(&i128_mod_10_u128, &[Scalar::Ptr(0), Scalar::I128(-3)]),
+            Outcome::Returned(vec![Scalar::I128(7)])
+        );
+    }
+
+    // 3. Unsigned u128 dividend with positive constant divisor and signed destination keeps unsigned op.
+    for rhs_const in [MirConstant::Int(2), MirConstant::UInt(2)] {
+        let u128_div_2_i128 = make_param_binop_lir(
+            types.clone(),
+            u128_ty,
+            i128_ty,
+            MirBinOp::Div,
+            MirOperand::Constant(rhs_const.clone()),
+        );
+        assert_eq!(
+            run_lir_scalar(
+                &u128_div_2_i128,
+                &[Scalar::Ptr(0), Scalar::I128((1_u128 << 127).cast_signed())]
+            ),
+            Outcome::Returned(vec![Scalar::I128(1_i128 << 126)])
+        );
+        assert_eq!(
+            run_lir_scalar(
+                &u128_div_2_i128,
+                &[Scalar::Ptr(0), Scalar::I128(u128::MAX.cast_signed())]
+            ),
+            Outcome::Returned(vec![Scalar::I128(i128::MAX)])
+        );
+
+        let u128_div_2_i8 = make_param_binop_lir(
+            types.clone(),
+            u128_ty,
+            i8_ty,
+            MirBinOp::Div,
+            MirOperand::Constant(rhs_const.clone()),
+        );
+        assert_eq!(
+            run_lir_scalar(
+                &u128_div_2_i8,
+                &[Scalar::Ptr(0), Scalar::I128(u128::MAX.cast_signed())]
+            ),
+            Outcome::Trapped {
+                kind: TrapKind::StoreOverflow,
+                site: 0,
+            }
+        );
+        assert_eq!(
+            run_lir_scalar(&u128_div_2_i8, &[Scalar::Ptr(0), Scalar::I128(200)]),
+            Outcome::Returned(vec![Scalar::I8(100)])
+        );
+
+        let u128_mod_2_i8 = make_param_binop_lir(
+            types.clone(),
+            u128_ty,
+            i8_ty,
+            MirBinOp::Mod,
+            MirOperand::Constant(rhs_const),
+        );
+        assert_eq!(
+            run_lir_scalar(
+                &u128_mod_2_i8,
+                &[Scalar::Ptr(0), Scalar::I128(u128::MAX.cast_signed())]
+            ),
+            Outcome::Returned(vec![Scalar::I8(1)])
+        );
+    }
+
+    for rhs_const in [MirConstant::Int(10), MirConstant::UInt(10)] {
+        let u128_mod_10_i8 = make_param_binop_lir(
+            types.clone(),
+            u128_ty,
+            i8_ty,
+            MirBinOp::Mod,
+            MirOperand::Constant(rhs_const.clone()),
+        );
+        assert_eq!(
+            run_lir_scalar(
+                &u128_mod_10_i8,
+                &[Scalar::Ptr(0), Scalar::I128(u128::MAX.cast_signed())]
+            ),
+            Outcome::Returned(vec![Scalar::I8(5)])
+        );
+
+        let u128_mod_10_i128 = make_param_binop_lir(
+            types.clone(),
+            u128_ty,
+            i128_ty,
+            MirBinOp::Mod,
+            MirOperand::Constant(rhs_const),
+        );
+        assert_eq!(
+            run_lir_scalar(
+                &u128_mod_10_i128,
+                &[Scalar::Ptr(0), Scalar::I128(u128::MAX.cast_signed())]
+            ),
+            Outcome::Returned(vec![Scalar::I128(5)])
+        );
+    }
+
+    // 4. Positive constant lhs divided by u128 variable into signed i8 keeps unsigned division.
+    let span = Span::default();
+    let const_lhs_fn = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: vec![MirParam {
+            local: MirLocalId(0),
+            name: None,
+            ty: u128_ty,
+            mode: MirParamMode::Owned,
+            span,
+        }],
+        locals: vec![
+            MirLocal {
+                id: MirLocalId(0),
+                name: None,
+                ty: u128_ty,
+                mutable: false,
+                span,
+            },
+            MirLocal {
+                id: MirLocalId(1),
+                name: None,
+                ty: i8_ty,
+                mutable: true,
+                span,
+            },
+        ],
+        temps: vec![],
+        return_ty: i8_ty,
+        error_ty: None,
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![MirStatement {
+                kind: MirStatementKind::Assign {
+                    place: MirPlace::local(MirLocalId(1)),
+                    value: MirValue {
+                        id: MirValueId(0),
+                        kind: MirValueKind::Binary {
+                            op: MirBinOp::Div,
+                            lhs: MirOperand::Constant(MirConstant::Int(10)),
+                            rhs: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                        },
+                        ty: i8_ty,
+                        span,
+                    },
+                },
+                span,
+            }],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
+                    MirLocalId(1),
+                )))),
+                span,
+            },
+            span,
+        }],
+        is_async: false,
+        is_arena: false,
+        is_generator: false,
+        shader_stage: None,
+        span,
+    };
+    let program = MirProgram {
+        functions: vec![const_lhs_fn],
+        ..MirProgram::default()
+    };
+    let interner = Interner::new();
+    let mut ctx = MirValidationContext::new(&types);
+    ctx.interner = radix_mir::MirInterner::Borrowed(&interner);
+    let validated =
+        ValidatedMir::new(program, ctx).unwrap_or_else(|e| panic!("MIR validation failed: {e:?}"));
+    let const_lhs_lir = lower_program_with_config(&validated, LowerConfig::canonical())
+        .unwrap_or_else(|e| panic!("LIR lowering failed: {e}"));
+    assert_eq!(
+        run_lir_scalar(
+            &const_lhs_lir,
+            &[Scalar::Ptr(0), Scalar::I128(u128::MAX.cast_signed())]
+        ),
+        Outcome::Returned(vec![Scalar::I8(0)])
+    );
+}

@@ -14,7 +14,7 @@ fn lowered(
         function: &function,
         signature: &signature,
         context: &context,
-        domain: 0,
+        domain: Some(0),
         rank: 2,
         nested_workgroup: None,
         functions: &[],

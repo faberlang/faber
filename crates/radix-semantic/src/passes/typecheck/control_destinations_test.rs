@@ -61,6 +61,56 @@ functio f(matrix<f32, [2, 3]> a) → vacuum { itera ex a sit x { tacet } }",
             vec![vec![1], vec![1]],
             None,
         ),
+        (
+            "functio f() → vacuum { itera ab 5‥10 apud [i] sit x { tacet } }",
+            vec![vec![1]],
+            None,
+        ),
+        (
+            "functio f() → vacuum { itera ab 2…10 per 3 apud [i] sit x { tacet } }",
+            vec![vec![1]],
+            None,
+        ),
+        (
+            "functio f() → vacuum { itera retro 0…6 per 2 apud [i] sit x { tacet } }",
+            vec![vec![1]],
+            None,
+        ),
+        (
+            "functio f(lista<signatus> xs) → vacuum { itera de xs apud [i] sit k { tacet } }",
+            vec![vec![1]],
+            None,
+        ),
+        (
+            "functio f(tensor<f32, [2, 3]> a) → vacuum { itera de a apud [i, j] sit idx { tacet } }",
+            vec![vec![1, 1]],
+            None,
+        ),
+        (
+            "functio f(tabula<textus, signatus> m) → vacuum { itera de m apud [k] sit key { tacet } }",
+            vec![vec![1]],
+            None,
+        ),
+        (
+            "functio f(copia<signatus> s) → vacuum { itera ex s apud [i] sit x { tacet } }",
+            vec![vec![1]],
+            None,
+        ),
+        (
+            "functio f(queue<signatus> q) → vacuum { itera ex q apud [i] sit x { tacet } }",
+            vec![vec![1]],
+            None,
+        ),
+        (
+            "functio f(stack<signatus> st) → vacuum { itera ex st apud [i] sit x { tacet } }",
+            vec![vec![1]],
+            None,
+        ),
+        (
+            "functio f(textus s) → vacuum { itera ex s apud [i] sit ch { tacet } }",
+            vec![vec![1]],
+            None,
+        ),
     ];
     for (source, expected, diagnostic) in cases {
         let result = test_support::analyze_source_la(source);

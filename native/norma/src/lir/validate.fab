@@ -239,31 +239,32 @@ fn get_int_or(map<signed, signed> m, signed key, signed fallback) → signed {
     return m.get(key) ⁇ fallback
 }
 
+fn walk_finger_above(signed finger, signed target_pos, map<signed, signed> idom, map<signed, signed> rpo_pos) → signed {
+    mut signed cur ← finger
+    mut signed pos ← get_int_or(rpo_pos, cur, 0)
+
+    for ∞ while pos ≻ target_pos {
+        let signed next_id ← get_int_or(idom, cur, cur)
+
+        if next_id ≡ cur then break
+
+        cur ← next_id
+        pos ← get_int_or(rpo_pos, cur, 0)
+    }
+
+    return cur
+}
+
 fn intersect_idom(signed b1, signed b2, map<signed, signed> idom, map<signed, signed> rpo_pos) → signed {
     mut signed f1 ← b1
     mut signed f2 ← b2
 
     for ∞ while f1 ≢ f2 {
-        mut signed p1 ← get_int_or(rpo_pos, f1, 0)
-        mut signed p2 ← get_int_or(rpo_pos, f2, 0)
+        f1 ← walk_finger_above(f1, get_int_or(rpo_pos, f2, 0), idom, rpo_pos)
+        f2 ← walk_finger_above(f2, get_int_or(rpo_pos, f1, 0), idom, rpo_pos)
 
-        for ∞ while p1 ≻ p2 {
-            let signed next1 ← get_int_or(idom, f1, f1)
-
-            if next1 ≡ f1 then break
-
-            f1 ← next1
-            p1 ← get_int_or(rpo_pos, f1, 0)
-        }
-
-        for ∞ while p2 ≻ p1 {
-            let signed next2 ← get_int_or(idom, f2, f2)
-
-            if next2 ≡ f2 then break
-
-            f2 ← next2
-            p2 ← get_int_or(rpo_pos, f2, 0)
-        }
+        let signed p1 ← get_int_or(rpo_pos, f1, 0)
+        let signed p2 ← get_int_or(rpo_pos, f2, 0)
 
         if p1 ≡ p2 and f1 ≢ f2 {
             let signed next1 ← get_int_or(idom, f1, f1)
@@ -281,7 +282,41 @@ fn intersect_idom(signed b1, signed b2, map<signed, signed> idom, map<signed, si
     return f1
 }
 
-fn compute_dom_tree(program.Function func) → DomTree {
+class CfgGraph {
+    let map<signed, bool> valid_blocks
+    let map<signed, list<signed>> preds
+    let map<signed, list<signed>> succs
+}
+
+class DfsState {
+    let map<signed, list<signed>> succs
+    mut map<signed, bool> reachable = empty
+    mut list<signed> postorder = []
+    mut list<signed> stack_bid = []
+    mut list<signed> stack_idx = []
+}
+
+class RpoOrder {
+    let list<signed> rpo
+    let map<signed, signed> rpo_pos
+}
+
+fn add_block_edges(ir.Block b, map<signed, bool> valid_blocks, mut map<signed, list<signed>> preds, mut map<signed, list<signed>> succs) → void {
+    mut list<signed> s ← []
+
+    for from term_successors(b.term) let target {
+        if valid_blocks.has(target) {
+            s.append(target)
+            mut list<signed> pl ← get_int_list(preds, target)
+            pl.append(b.id)
+            preds[target] ← pl
+        }
+    }
+
+    succs[b.id] ← s
+}
+
+fn build_cfg(program.Function func) → CfgGraph {
     mut map<signed, bool> valid_blocks ← empty
 
     for from func.blocks let b {
@@ -292,53 +327,53 @@ fn compute_dom_tree(program.Function func) → DomTree {
     mut map<signed, list<signed>> succs ← empty
 
     for from func.blocks let b {
-        mut list<signed> s ← []
-
-        for from term_successors(b.term) let target {
-            if valid_blocks.has(target) {
-                s.append(target)
-                mut list<signed> pl ← get_int_list(preds, target)
-                pl.append(b.id)
-                preds[target] ← pl
-            }
-        }
-
-        succs[b.id] ← s
+        add_block_edges(b, valid_blocks, mut preds, mut succs)
     }
 
-    # Iterative DFS post-order from entry block 0 for fast Cooper-Harvey-Kennedy convergence.
-    mut map<signed, bool> reachable ← empty
-    mut list<signed> postorder ← []
+    return CfgGraph { valid_blocks ← valid_blocks, preds ← preds, succs ← succs }
+}
 
-    if valid_blocks.has(0) {
-        mut list<signed> dfs_bid ← [0]
-        mut list<signed> dfs_idx ← [0]
-        reachable[0] ← true
+fn step_dfs(mut DfsState state) → void {
+    let signed top ← state.stack_bid.length() - 1
+    let signed cur ← state.stack_bid[top]
+    let signed ci ← state.stack_idx[top]
+    let list<signed> nexts ← get_int_list(state.succs, cur)
 
-        for ∞ while dfs_bid.length() ≻ 0 {
-            let signed top ← dfs_bid.length() - 1
-            let signed cur ← dfs_bid[top]
-            let signed ci ← dfs_idx[top]
-            let list<signed> nexts ← get_int_list(succs, cur)
+    if ci ≺ nexts.length() {
+        state.stack_idx[top] ← ci + 1
+        let signed nx ← nexts[ci]
 
-            if ci ≺ nexts.length() {
-                dfs_idx[top] ← ci + 1
-                let signed nx ← nexts[ci]
-
-                if ¬ reachable.has(nx) {
-                    reachable[nx] ← true
-                    dfs_bid.append(nx)
-                    dfs_idx.append(0)
-                }
-            }
-            else {
-                let _ ? ← dfs_bid.remove_last()
-                let _ ? ← dfs_idx.remove_last()
-                postorder.append(cur)
-            }
+        if ¬ state.reachable.has(nx) {
+            state.reachable[nx] ← true
+            state.stack_bid.append(nx)
+            state.stack_idx.append(0)
         }
     }
+    else {
+        let _ ? ← state.stack_bid.remove_last()
+        let _ ? ← state.stack_idx.remove_last()
+        state.postorder.append(cur)
+    }
+}
 
+# Iterative DFS post-order from entry block 0 for fast Cooper-Harvey-Kennedy convergence.
+fn compute_dfs_postorder(map<signed, list<signed>> succs, bool has_entry) → DfsState {
+    mut DfsState state ← DfsState { succs ← succs }
+
+    if ¬ has_entry then return state
+
+    state.reachable[0] ← true
+    state.stack_bid.append(0)
+    state.stack_idx.append(0)
+
+    for ∞ while state.stack_bid.length() ≻ 0 {
+        step_dfs(mut state)
+    }
+
+    return state
+}
+
+fn build_rpo(list<signed> postorder) → RpoOrder {
     mut list<signed> rpo ← []
     mut map<signed, signed> rpo_pos ← empty
 
@@ -348,44 +383,63 @@ fn compute_dom_tree(program.Function func) → DomTree {
         rpo.append(bid)
     }
 
-    mut map<signed, signed> idom ← empty
+    return RpoOrder { rpo ← rpo, rpo_pos ← rpo_pos }
+}
 
-    if reachable.has(0) {
-        idom[0] ← 0
-        mut bool changed ← true
+fn compute_block_idom(list<signed> p_list, map<signed, signed> idom, map<signed, signed> rpo_pos) → signed {
+    mut signed new_idom ← -1
 
-        for ∞ while changed {
-            changed ← false
+    for from p_list let p {
+        if ¬ idom.has(p) then continue
 
-            for range 1 ‥ rpo.length() let ri {
-                let signed b ← rpo[ri]
-                let list<signed> p_list ← get_int_list(preds, b)
-                mut signed new_idom ← -1
+        if new_idom ≺ 0 {
+            new_idom ← p
+        }
+        else {
+            new_idom ← intersect_idom(p, new_idom, idom, rpo_pos)
+        }
+    }
 
-                for from p_list let p {
-                    if ¬ idom.has(p) then continue
+    return new_idom
+}
 
-                    if new_idom ≺ 0 {
-                        new_idom ← p
-                    }
-                    else {
-                        new_idom ← intersect_idom(p, new_idom, idom, rpo_pos)
-                    }
-                }
+fn run_idom_pass(RpoOrder order, map<signed, list<signed>> preds, mut map<signed, signed> idom) → bool {
+    mut bool changed ← false
 
-                if new_idom ≽ 0 {
-                    let signed ∪ none old_v ← idom.get(b)
+    for range 1 ‥ order.rpo.length() let ri {
+        let signed b ← order.rpo[ri]
+        let signed new_idom ← compute_block_idom(get_int_list(preds, b), idom, order.rpo_pos)
 
-                    if old_v ≡ null or old_v ≢ new_idom {
-                        idom[b] ← new_idom
-                        changed ← true
-                    }
-                }
+        if new_idom ≽ 0 {
+            let signed ∪ none old_v ← idom.get(b)
+
+            if old_v ≡ null or old_v ≢ new_idom {
+                idom[b] ← new_idom
+                changed ← true
             }
         }
     }
 
-    # Build children in func.blocks order for deterministic error ordering.
+    return changed
+}
+
+fn compute_idom(RpoOrder order, map<signed, list<signed>> preds, bool entry_reachable) → map<signed, signed> {
+    mut map<signed, signed> idom ← empty
+
+    if ¬ entry_reachable then return idom
+
+    idom[0] ← 0
+    mut bool changed ← true
+
+    for ∞ while changed {
+        changed ← run_idom_pass(order, preds, mut idom)
+    }
+
+    return idom
+}
+
+# Build children in func.blocks order for deterministic error ordering.
+fn build_dom_children(program.Function func, map<signed, signed> idom) → map<signed, list<signed>> {
     mut map<signed, list<signed>> children ← empty
     mut map<signed, bool> seen_child ← empty
 
@@ -406,7 +460,16 @@ fn compute_dom_tree(program.Function func) → DomTree {
         }
     }
 
-    return DomTree { reachable ← reachable, children ← children }
+    return children
+}
+
+fn compute_dom_tree(program.Function func) → DomTree {
+    let CfgGraph cfg ← build_cfg(func)
+    let DfsState dfs ← compute_dfs_postorder(cfg.succs, cfg.valid_blocks.has(0))
+    let RpoOrder order ← build_rpo(dfs.postorder)
+    let map<signed, signed> idom ← compute_idom(order, cfg.preds, dfs.reachable.has(0))
+    let map<signed, list<signed>> children ← build_dom_children(func, idom)
+    return DomTree { reachable ← dfs.reachable, children ← children }
 }
 
 fn lookup_val(string fname, signed bid, signed v, map<signed, types.Ty> available, mut list<ValidationError> errors) → types.Ty ∪ none {
@@ -1546,5 +1609,13 @@ describe "LIR validator schema-1 invariants" {
         assert has_err(«(lir (schema 1) (name "sw") (functions (fn fn0 "f" (sig (cc fast) (params i32) (rets)) (block bb0 (params (v0 i32)) (switch v0 (cases (+0 (bb1))) (bb1))) (block bb1 (params (v1 i32)) (ret)))))», "block-arg-mismatch")
         assert has_err(«(lir (schema 1) (name "at") (functions (fn fn0 "f" (sig (cc fast) (params ptr f32) (rets f32)) (block bb0 (params (v0 ptr) (v1 f32)) (inst (res (v2 f32)) (atomic cmpxchg seq-cst v0 v1 v1)) (ret v2)))))», "type-mismatch")
         assert has_err(«(lir (schema 1) (name "at") (functions (fn fn0 "f" (sig (cc fast) (params ptr) (rets i64)) (block bb0 (params (v0 ptr)) (inst (res (v1 i64)) (atomic load relaxed v0 v0 §)) (ret v1)))))»(hn), "type-mismatch")
+    }
+
+    test "dominance tree handles single blocks, diamonds, loops, and unreachable blocks" {
+        assert is_valid_doc(«(lir (schema 1) (name "s") (functions (fn fn0 "single" (sig (cc fast) (params) (rets)) (block bb0 (ret)))))»)
+        assert is_valid_doc(«(lir (schema 1) (name "d") (functions (fn fn0 "diamond" (sig (cc fast) (params i8) (rets i8)) (block bb0 (params (v0 i8)) (br v0 (bb1) (bb2))) (block bb1 (inst (res (v1 i8)) (const (i8 +1))) (jmp (bb3))) (block bb2 (jmp (bb3))) (block bb3 (ret v0)))))»)
+        assert has_err(«(lir (schema 1) (name "d") (functions (fn fn0 "diamond" (sig (cc fast) (params i8) (rets i8)) (block bb0 (params (v0 i8)) (br v0 (bb1) (bb2))) (block bb1 (inst (res (v1 i8)) (const (i8 +1))) (jmp (bb3))) (block bb2 (jmp (bb3))) (block bb3 (ret v1)))))», "undefined-value")
+        assert is_valid_doc(«(lir (schema 1) (name "l") (functions (fn fn0 "loop" (sig (cc fast) (params i8) (rets i8)) (block bb0 (params (v0 i8)) (jmp (bb1))) (block bb1 (inst (res (v1 i8)) (const (i8 +1))) (br v0 (bb1) (bb2))) (block bb2 (ret v1)))))»)
+        assert has_err(«(lir (schema 1) (name "u") (functions (fn fn0 "unreach" (sig (cc fast) (params i8) (rets i8)) (block bb0 (params (v0 i8)) (ret v0)) (block bb1 (ret v0)))))», "undefined-value")
     }
 }

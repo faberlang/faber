@@ -149,9 +149,9 @@ class NormaRustProofTest(unittest.TestCase):
         self.assertEqual(data["summary"]["failed"], 0)
         self.assertEqual(run.call_count, 2)
         self.assertEqual(data["commands"][0]["argv"],
-                         ["cargo", "build", "-p", "faber", "--target-dir", "target"])
+                         ["./scripta/build-faber-full"])
         self.assertEqual(data["commands"][1]["argv"],
-                         ["target/debug/faber", "corpus", "corpus/norma", "--target", "rust"])
+                         ["target/debug/faber-full", "corpus", "corpus/norma", "--target", "rust"])
         self.assertEqual(set(data["sha256"]),
                          {"build.stdout", "build.stderr", "rust.stdout", "rust.stderr"})
         self.assertEqual(data["sha256"]["rust.stdout"],

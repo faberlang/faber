@@ -1634,3 +1634,218 @@ fn gpu_entry_index_scales_with_distinct_names() {
         assert_eq!(totals.len(), n);
     }
 }
+
+#[test]
+fn mesh_placement_span_stats_match_modeled_communication_counts() {
+    // 2 x 2 cluster mesh (2 hosts x 2 GPUs per host) with 6 uneven rows aligned
+    // by `align_rows = 2` (`row_bytes = 16`, `halo_bytes = 16`, total `96 B`,
+    // `3` aligned chunks across `4` leaf partitions).
+    let cuda = DeviceClass::Backend(DeviceBackend::Cuda);
+    let mesh = crate::mesh::DeviceMesh::hosts_and_devices(
+        2,
+        2,
+        crate::mesh::MeshLinkTier::IntraPodFabric,
+        crate::mesh::MeshLinkTier::IntraNodePeer,
+    )
+    .expect("2x2 mesh");
+    let rig = ClusterRig::new(2);
+    let children: Vec<Box<dyn DeviceRuntime>> = (0..4)
+        .map(|i| {
+            Box::new(MockClusterChild::new(rig.clone(), cuda, i, true)) as Box<dyn DeviceRuntime>
+        })
+        .collect();
+    let fabric = Box::new(MockClusterFabric { rig: rig.clone() });
+    let mut runtime =
+        SpanningRuntime::from_mesh(mesh.clone(), children, Some(fabric)).expect("from_mesh");
+    let partitions = worker_partitions(4, 2, cuda);
+    runtime
+        .open_partitions(&partitions)
+        .expect("open_partitions");
+    let module = runtime
+        .compile(&ModuleSource::new(
+            "mock-ptx",
+            vec!["fill_lane".to_owned(), "noop".to_owned()],
+        ))
+        .expect("compile");
+
+    let placement =
+        crate::mesh::AxisPlacement::leaf_balanced(&mesh, "row", 2).expect("leaf_balanced");
+    // Chunks = ceil(6 / 2) = 3 across 4 leaves -> leaf chunk shares `[(0, 1), (1, 2), (2, 3), (3, 3)]`,
+    // leaving partition 3 empty (`[6, 6)` rows) and outer axis shares `[(0, 4), (4, 6)]`.
+    assert_eq!(placement.shares(6), vec![(0, 4), (4, 6)]);
+
+    let slab_layout = Layout::Slab(SlabSpec {
+        row_bytes: 16,
+        align_rows: 2,
+        halo_bytes: 16,
+    });
+    let len_bytes = 6 * 16;
+    let src = runtime
+        .alloc_laid_out(len_bytes, &slab_layout)
+        .expect("src");
+    let dst = runtime
+        .alloc_laid_out(len_bytes, &slab_layout)
+        .expect("dst");
+    let init = vec![1u8; len_bytes as usize];
+    runtime.write(src.clone(), 0, &init).expect("init src");
+
+    // Verify SpanStats placement metadata reflects LeafBalanced alignment shares
+    // (partitions 0..=2 own 32 B each; partition 3 is an empty owner `[96, 96)`).
+    let pre_stats = runtime.stats().span.expect("pre span stats");
+    assert_eq!(pre_stats.partitions, 4);
+    assert_eq!(pre_stats.host_scatters, 1);
+    let src_place = pre_stats
+        .placement
+        .iter()
+        .find(|p| p.buffer == src.id)
+        .expect("src placement");
+    assert_eq!(src_place.shares, vec![32, 32, 32, 0]);
+    assert_eq!(src_place.align_rows, Some(2));
+
+    let run_stencil = |rt: &mut SpanningRuntime, in_id: u64, out_id: u64| {
+        let range = [0u8; 8];
+        let origin = [0u8; 16];
+        rt.launch_spanned(
+            module,
+            "noop",
+            &[
+                Arg::Buffer {
+                    id: in_id,
+                    offset_bytes: 0,
+                    span_bytes: len_bytes,
+                },
+                Arg::Buffer {
+                    id: out_id,
+                    offset_bytes: 0,
+                    span_bytes: len_bytes,
+                },
+                Arg::Bytes(&range),
+                Arg::Bytes(&origin),
+                Arg::Bytes(&origin),
+            ],
+            LaunchGeometry::new([1, 1, 1], [3, 1, 1]),
+            &LaunchSpan::Split {
+                lane_range_arg: InlineWord {
+                    argument: 2,
+                    offset_bytes: 0,
+                },
+                lanes: 3,
+                own_writes: vec![UnitWrite {
+                    argument: 1,
+                    base_bytes: 0,
+                    bytes_per_unit: 32,
+                    extent: UnitExtent::Whole,
+                }],
+                min_nonzero_u32: Vec::new(),
+                fault_records: Vec::new(),
+                slab_bindings: vec![
+                    SlabBinding {
+                        argument: 0,
+                        origin_argument: InlineWord {
+                            argument: 3,
+                            offset_bytes: 0,
+                        },
+                        element_bytes: 16,
+                        local_stride: 0,
+                        read_window: Some(SlabReadWindow::LocalHalo {
+                            bytes_per_unit: 32,
+                            before_bytes: 16,
+                            after_bytes: 16,
+                            align_units: 1,
+                        }),
+                    },
+                    SlabBinding {
+                        argument: 1,
+                        origin_argument: InlineWord {
+                            argument: 4,
+                            offset_bytes: 0,
+                        },
+                        element_bytes: 16,
+                        local_stride: 0,
+                        read_window: None,
+                    },
+                ],
+            },
+        )
+        .expect("stencil launch");
+    };
+
+    // Step 1 writes `dst` across active partitions `0..=2` (0 peer transfers).
+    run_stencil(&mut runtime, src.id, dst.id);
+    let after_write = runtime.stats().span.expect("after write");
+    assert_eq!(after_write.split_launches, 1);
+    assert_eq!(after_write.replicated_launches, 0);
+    assert_eq!(after_write.moved_bytes, 0);
+    assert_eq!(after_write.transfers, 0);
+
+    // Step 2 reads `dst` with 16 B halos across non-empty owners `0, 1, 2`:
+    // - Seam (0 <-> 1) on host 0 (`PeerLinkClass::Peer`): 2 transfers * 16 B = 32 B `peer_bytes`.
+    // - Seam (1 <-> 2) across hosts 0 <-> 1 (`PeerLinkClass::ClusterPeer`): 2 transfers * 16 B = 32 B `cluster_peer_bytes`.
+    // - Partition 3 owns `(96, 96)` empty share -> zero halo transfers.
+    run_stencil(&mut runtime, dst.id, src.id);
+    let after_halo = runtime.stats().span.expect("after halo");
+    assert_eq!(after_halo.split_launches, 2);
+    assert_eq!(after_halo.transfers, 4);
+    assert_eq!(after_halo.peer_bytes, 32);
+    assert_eq!(after_halo.cluster_peer_bytes, 32);
+    assert_eq!(after_halo.host_staged_bytes, 0);
+    assert_eq!(
+        after_halo.moved_bytes,
+        after_halo.peer_bytes + after_halo.cluster_peer_bytes + after_halo.host_staged_bytes
+    );
+    assert_eq!(after_halo.moved_bytes, 64);
+
+    // Now test replica-backed `OwnWrite` gather over the same 2 x 2 mesh:
+    // Launching `fill_lane` with 6 lanes on a 4-partition replica copies each
+    // partition's owned slice (`2, 2, 1, 1` lanes * 4 B) to the 3 sibling replicas:
+    // Total transfers = 4 * 3 = 12; total moved bytes = 24 B * 3 = 72 B
+    // (`peer_bytes` for intra-host pairs (0<->1, 2<->3) = 24 B;
+    //  `cluster_peer_bytes` for cross-host pairs = 48 B).
+    let replica = runtime
+        .alloc_laid_out(24, &Layout::replica())
+        .expect("replica");
+    let range = [0u8; 8];
+    runtime
+        .launch_spanned(
+            module,
+            "fill_lane",
+            &[
+                Arg::Buffer {
+                    id: replica.id,
+                    offset_bytes: 0,
+                    span_bytes: 24,
+                },
+                Arg::Bytes(&range),
+            ],
+            LaunchGeometry::new([1, 1, 1], [6, 1, 1]),
+            &LaunchSpan::Split {
+                lane_range_arg: InlineWord {
+                    argument: 1,
+                    offset_bytes: 0,
+                },
+                lanes: 6,
+                own_writes: vec![UnitWrite {
+                    argument: 0,
+                    base_bytes: 0,
+                    bytes_per_unit: 4,
+                    extent: UnitExtent::Whole,
+                }],
+                min_nonzero_u32: Vec::new(),
+                fault_records: Vec::new(),
+                slab_bindings: Vec::new(),
+            },
+        )
+        .expect("fill_lane split");
+    let _gathered = runtime
+        .read(replica, 0, 24)
+        .expect("readback triggers gather");
+    let after_gather = runtime.stats().span.expect("after gather");
+    assert_eq!(after_gather.transfers - after_halo.transfers, 12);
+    assert_eq!(after_gather.peer_bytes - after_halo.peer_bytes, 24);
+    assert_eq!(
+        after_gather.cluster_peer_bytes - after_halo.cluster_peer_bytes,
+        48
+    );
+    assert_eq!(after_gather.host_staged_bytes, 0);
+    assert_eq!(after_gather.moved_bytes - after_halo.moved_bytes, 72);
+}

@@ -1,59 +1,54 @@
 ---
 name: faber-packages
-description: "Set up packages, imports, command-line arguments, tests, and builds."
+description: "Set up packages, faber.toml manifests, fsh scripts, tests, caches, and native/plugin builds."
 ---
 
-# Packages and programs
+# Packages, scripts, manifests, and builds
 
-`faber init .` initializes the current directory; `faber init my-app` creates
-or initializes the named directory. The generated `faber.toml` is the package
-authority, with `[package]` name/version/edition, `[paths]` source and entry,
-and `[build]` kind. Typical source layout is `src/main.fab` plus sibling
-modules.
+`faber init .` initializes the current directory; `faber init my-app` creates a
+new package with `faber.toml`, `src/main.fab`, and a starter test. Single-file
+scripts also run directly with **`fsh`** (`faber shell`): put `#!/usr/bin/env fsh`
+on line 1 (before `+++ toml`), run `fsh script.fab --flag`, or evaluate
+snippets with `fsh -c '<stmts>'` / `fsh -e '<program>'` (trailing args pass
+verbatim to `process.argv()`).
 
-Mark exported declarations in a sibling module with `@ public`, then import
-them with `import from "./port" let { parse_port }`. Do not assume adding
-`public` before a selective `let { ... }` makes those members importable from
-a facade: the three-module selective case is rejected with `E0578`. A public
-namespace import uses `import from "./port" public let port`; it does not make
-private declarations public. A consumer of a local facade cannot assume that
-`facade.port.parse_port()` resolves: the three-module namespace case currently
-rejects with `E0543` and `E0547`. Import the producer directly instead. Unmarked
-top-level declarations are private to their file. Use the same locale within
-each source file.
+## Visibility and imports
 
-## Entry, arguments, exit codes, and tests
+Top-level declarations are private unless marked `@ public`. Three import forms:
+- Bare namespace: `import from "./port"` binds `port` implicitly (`import from "norma:console"` binds `console`).
+- Renamed namespace: `import from "./port" let p`.
+- Selective: `import from "./port" let { parse_port, Host as H }`.
 
-`main { ... }` is an entry point. `main args args { ... }` binds the argument
-list: **`args[0]` is the first user argument, not the executable name**.
-Check `args.length()` or use `args.get(0)` before indexing an optional input.
-For a dynamic non-zero exit code (such as CLI argument or I/O errors), call
-`process.exit_process(1)` from `norma:process` (`faber doc norma:process`); a
-fixed exit code can also be written on the header (`main args args exit 1 { ... }`).
+Do not assume adding `public` before selective `let { … }` or chaining
+`facade.port.fn()` re-exports a local module cleanly (`E0578`, `E0543`,
+`E0547`): import producers directly.
 
-Write `test "description" { assert condition }` in a `+++ faber test` section
-beside the program or in a `.proba` / test-only `.fab` file (prefer test
-sections for new tests). Test sections (`+++ faber test`) and `.proba` files
-are compiled as **separate test modules**: they do **not** inherit imports or
-private declarations from the `+++ faber` section above them. Mark any tested
-declaration `@ public`; `+++ faber test` implicitly imports `@ public` top-level
-declarations from its own file's `+++ faber` section, while imports of other
-modules (and all imports in `.proba` files, e.g. `import from "./main" let { helper }`)
-must be written explicitly inside the test section or `.proba` file.
+## Manifest tables (`faber.toml`)
 
-This two-file package exports `parse_port` from `src/port.fab`, imports it in
-`src/main.fab`, handles `main args` and dynamic `exit_process(1)`, and imports
-it again inside `+++ faber test` to test both success and failable errors:
+`faber.toml` is strict (unknown keys fail with exit `78`):
+- Core: `[package]` (`name`, `version`, `edition`), `[paths]` (`source`, `entry`, `library_home`) + `[paths.templates]` (named `§name/rest` mounts), `[library]` (`provider`), `[build]` (`kind = "bin"|"lib"`, `target`, `targets`), `[locale]` (`locale`, `pack`), `[dependencies]`, `[workspace]` (`members`).
+- Policy & tooling: `[check]` (`complexity-budget`, `kernel-complexity-budget`, `header-comment-budget`), `[format]` (`style = "preserve"|"canonical"|"compact"|"common"`, `width`), `[diagnostics]` (`allow`/`warn`/`deny`), `[routes]` (bare prefix → `@owner/pkg` aliases).
+- Execution & targets: `[device]` (`device`, `threads`, `safe`, `deterministic`, `providers`, `stream_chunk_bytes`, `cuda_libdevice`, `amd_device_libs`, `inputs`), `[target.<name>]` (e.g. `[target.llvm]` `opt = "O3"`, `cgu_count`, `thinlto`, `llvm_dir`, `clang`, `linker`), `[emitter]`, `[lifter]`, `[product]`, `[dispatch]`.
+
+## Entry, arguments, exit codes, and co-located tests
+
+`main args args { ... }` receives user arguments (`args[0]` is the first user
+argument, not the binary name). Set dynamic exit codes with
+`process.exit_process(code)` (or fixed `main args args exit 1 { ... }`).
+
+Prefer co-located **`+++ faber test`** sections (or `.proba` files) run with
+`faber test` (parallelized via `-j`/`--jobs N`; use `--forbid-only` and
+`--fail-fast` in CI). A `+++ faber test` section is a separate module: it sees
+`@ public` items from its own file's `+++ faber` section, while imports of
+other modules must be written inside the test section.
 
 `src/port.fab`:
 
 ```fab file=src/port.fab
 @ public
 fn parse_port(string raw) → signed ⇥ string {
-    let signed port ← raw ↦ signed ⊥ (-1)
-    if port ≼ 0 {
-        throw "invalid port"
-    }
+    let signed port ↤ raw ⊥ (-1)
+    throw "invalid port" if port ≼ 0
     return port
 }
 ```
@@ -62,8 +57,8 @@ fn parse_port(string raw) → signed ⇥ string {
 
 ```fab file=src/main.fab
 +++ faber
-import from "norma:console" let console
-import from "norma:process" let process
+import from "norma:console"
+import from "norma:process"
 import from "./port" let { parse_port }
 
 main args args {
@@ -77,10 +72,10 @@ main args args {
         err_msg ← err
     }
     if err_msg ≢ "" {
-        console.print("error: §"(err_msg))
+        console.err ⇇ "error: §\n"(err_msg)
         process.exit_process(1)
     }
-    console.print("§"(port))
+    console.out ⇇ "§\n"(port)
 }
 
 +++ faber test
@@ -102,10 +97,18 @@ test "rejects invalid port" {
 }
 ```
 
-## Testing and building
+## Targets, caches, and toolchain commands
 
-Run `faber test` from the package root. Test-only files are not importable and
-are not program entry files. `assert` is fatal, not a catchable error. Run
-`faber check` before `faber build -o dist`; see `faber build --help` for target
-options.
-
+- **Built-in targets:** `clif` (default fast native executable; `clif-jit` for
+  `run`/`test`/`fsh`), `metal`, `faber`, `fhir`, and IR docs (`hir`, `air`,
+  `lir`, `kir`, `ptx-text`).
+- **Bundled / plugin targets (`faber targets`):**
+  - `-t llvm`: optimizing native executables (~2–3.8× faster than `clif`, ~30%
+    smaller binaries). **Caveat:** `--release` maps to `O2`; set
+    `[target.llvm] opt = "O3"` (and omit `--release`) for `-O3`. (`faber run -t llvm` is not yet wired.)
+  - `-t isa`: fast zero-LLVM native builds (`faber run -t isa`; `faber emit -t isa --asm`).
+  - Source/Wasm/GPU plugins: `rust`, `c`, `ts`, `go`, `swift`, `python`, `wasm`, `wasm32`, `cuda`, `amd`. Pass `--with-tests` on `build`/`emit` where supported.
+- **IR cache & diagnostics:** the local v2 IR cache is **default-on** (`faber cache status|clean|gc|doctor`); pass **`--no-ir-cache`** for clean cold timings.
+- **Companion commands:** `faber format --common --write`, `faber convert --to <locale>`,
+  `faber migrate --list|--to-edition`, `faber cost`, `faber perf`, `faber ir`,
+  `faber versions`, `faber uninstall`.

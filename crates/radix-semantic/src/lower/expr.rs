@@ -600,28 +600,46 @@ fn lower_reducta(lowerer: &mut Lowerer, reduction: &radix_syntax::ReduceExpr) ->
     // body reference resolves outside the head (an outer `lane` stays itself).
     let mut prelude = Vec::new();
     let mut raw_binding = None;
-    let binding = reduction.binding.as_ref().map(|ident| {
-        if let Some(tail) = &reduction.binding_conversion {
-            let raw_id = lowerer.next_def_id();
-            let raw_name = lowerer
-                .interner
-                .intern(&format!("__reducta_raw_{}", raw_id.0));
-            // The synthetic path uses its DefId directly; do not shadow authored names.
-            let (stmt, local_id) = lowerer.lower_itera_conversio_tail(
-                ident,
-                raw_id,
-                tail,
-                reduction.mutability == radix_syntax::AstMutability::Mutable,
-            );
-            let binding = (local_id, ident.name);
-            prelude.push(stmt);
-            raw_binding = Some((raw_id, raw_name));
-            binding
-        } else {
-            let id = lowerer.next_def_id();
-            lowerer.bind_local(ident.name, id);
-            (id, ident.name)
-        }
+    let pattern_binding = reduction.binding_pattern.as_ref().map(|pattern| {
+        let id = lowerer.next_def_id();
+        let name = lowerer.fresh_itera_binding_name(pattern);
+        lowerer.bind_local(name, id);
+        let subject = radix_syntax::Expr {
+            id: u32::MAX,
+            kind: radix_syntax::ExprKind::Ident(radix_syntax::Ident {
+                name,
+                span: reduction.source.span,
+            }),
+            span: reduction.source.span,
+        };
+        prelude =
+            lowerer.lower_array_destructure_pattern(pattern, &subject, reduction.mutability, false);
+        (id, name)
+    });
+    let binding = pattern_binding.or_else(|| {
+        reduction.binding.as_ref().map(|ident| {
+            if let Some(tail) = &reduction.binding_conversion {
+                let raw_id = lowerer.next_def_id();
+                let raw_name = lowerer
+                    .interner
+                    .intern(&format!("__reducta_raw_{}", raw_id.0));
+                // The synthetic path uses its DefId directly; do not shadow authored names.
+                let (stmt, local_id) = lowerer.lower_itera_conversio_tail(
+                    ident,
+                    raw_id,
+                    tail,
+                    reduction.mutability == radix_syntax::AstMutability::Mutable,
+                );
+                let binding = (local_id, ident.name);
+                prelude.push(stmt);
+                raw_binding = Some((raw_id, raw_name));
+                binding
+            } else {
+                let id = lowerer.next_def_id();
+                lowerer.bind_local(ident.name, id);
+                (id, ident.name)
+            }
+        })
     });
     let lockstep = reduction
         .lockstep_bindings
@@ -2801,6 +2819,20 @@ impl Lowerer<'_> {
                 source: Box::new(placeholder),
                 target,
                 entries: Some(Vec::new()),
+            }
+        } else if let radix_syntax::TypeExprKind::Point(space_expr) = &verte.ty.kind
+            && let radix_syntax::ExprKind::Object(object) = &verte.expr.kind
+        {
+            let space = self.lower_space_expr_for_point(space_expr);
+            let fields = object
+                .fields
+                .iter()
+                .map(|field| self.lower_object_field(field))
+                .collect();
+            HirExpressionKind::PointConstruct {
+                space,
+                target,
+                fields,
             }
         } else if let Some(object) = match &verte.expr.kind {
             radix_syntax::ExprKind::Object(object) => Some(object),

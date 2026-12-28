@@ -35,11 +35,11 @@ fn main() {
             .unwrap_or_else(|err| panic!("failed to read {}: {err}", source_path.display()));
         let digest = norma_fingerprint::inputs(&manifest_dir.join("../.."), true);
         let raw = norma_fingerprint::verify(&raw, &digest).unwrap_or_else(|reason| {
-            panic!("stale Norma artifact {} ({reason}). Rebuild faber-stage1 and run scripta/generate-fab-emitters", source_path.display())
+            panic!("stale Norma artifact {} ({reason}). Rebuild faber-thin and run scripta/generate-fab-emitters", source_path.display())
         });
         assert!(
             validate_generated::valid_norma_library(raw),
-            "invalid generated Norma source {}; expected an exported module, no entry main and no external Norma reexports; regenerate with the current faber-stage1",
+            "invalid generated Norma source {}; expected an exported module, no entry main and no external Norma reexports; regenerate with the current faber-thin",
             source_path.display()
         );
         prepare_library(raw, &source_path)

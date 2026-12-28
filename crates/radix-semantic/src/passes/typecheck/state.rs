@@ -1420,6 +1420,7 @@ pub(crate) struct CheckerConfig<'a> {
     pub(crate) target: Target,
     /// Whether backend-specific refusals apply, independently of rewrite policy.
     pub(crate) check_backend: bool,
+    pub(crate) view_requirements: Option<crate::view_qualification::ViewRequirements>,
     /// Whether `apud` coordinate binders erase their loop-proven `0 ‥ E` range.
     pub(crate) erase_coordinate_ranges: bool,
     /// Active Faber language edition for edition-gated semantic checks.
@@ -1443,6 +1444,7 @@ impl CheckerConfig<'_> {
         Self {
             target,
             check_backend: true,
+            view_requirements: None,
             erase_coordinate_ranges: false,
             edition: radix_diagnostics::Edition::DEFAULT,
             locale_pack: None,
@@ -1467,6 +1469,9 @@ pub(crate) struct StoreCheckState {
     /// Flow-refined constant integer bounds per expression `HirId`, kept separate
     /// from `exact_host_exprs` during typechecking and merged at finalization.
     pub(super) flow_expr_ranges: FxHashMap<HirId, radix_types::numeric_range::ExactRange>,
+    /// Flow-derived symbolic integer intervals for conditional (`If` / `when`)
+    /// expressions, keyed by `HirId` and captured from branch tails before unwinding.
+    pub(super) flow_symbolic_expr_ranges: FxHashMap<HirId, super::flow_range::IntRange>,
     /// For an inferred local (`_`): span of the inferring expression quoted in an implicit-store trap.
     pub(crate) inferred_slot_sources: FxHashMap<DefId, Span>,
 }
@@ -1801,6 +1806,10 @@ pub(crate) struct ConstValueDecls {
     pub(crate) const_int_values: FxHashMap<radix_hir::DefId, i128>,
     /// Stored values of known compile-time float bindings.
     pub(crate) const_float_values: FxHashMap<DefId, f64>,
+    /// Stored values of known compile-time boolean constants.
+    pub(crate) const_bool_values: FxHashMap<DefId, bool>,
+    /// Stored values of known compile-time string/ASCII constants.
+    pub(crate) const_text_values: FxHashMap<DefId, Symbol>,
     /// Stored integer values known specifically for float-store checks.
     pub(crate) float_store_int_values: FxHashMap<DefId, i128>,
     /// The module constants among `const_int_values`: with the
@@ -1832,6 +1841,8 @@ pub(crate) struct ConstValueDecls {
 /// Cohesive `TypeChecker` sub-table: PresentationOutputs.
 #[derive(Default)]
 pub(crate) struct PresentationOutputs {
+    /// Authored destructuring runs retained to resolve space loop projections.
+    pub(crate) destructures: Vec<radix_hir::HirDestructureBinding>,
     /// Node IDs of expressions normalized from numeric twin methods: the outer operator,
     /// assignment, or effect-hoisted block retains the authored call's identity. Appended to
     /// presentation when supplied, even after diagnostics; empty means no rewrite was recorded,

@@ -30,6 +30,11 @@ pub struct Emitter;
 /// Global static plugin instance registered by `faber-bundle`.
 pub static PLUGIN: Emitter = Emitter;
 
+/// Whether this build includes the generated emitter rather than a stub.
+pub const fn is_available() -> bool {
+    cfg!(faber_generated_wgsl)
+}
+
 impl faber_emitter_api::InProcessEmitter for Emitter {
     fn target(&self) -> &'static str {
         TARGET

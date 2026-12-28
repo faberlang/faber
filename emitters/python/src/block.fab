@@ -1,0 +1,65 @@
++++ toml
+locale = "en"
+
++++ faber
+# Block expression inspection for the Python emitter.
+
+import from "./hir"
+import from "./state"
+
+@ public
+fn tail(state.Emitter em, signed block_node) → string {
+    let _ parts ← em.kids(block_node)
+
+    if em.tag(block_node) ≢ "block" or parts.length() ≺ 3 {
+        return ""
+    }
+
+    if ¬ hir.is_nil(em.tree, parts[2]) then return em.expr_type(parts[2])
+
+    let _ stmts ← em.kids(parts[1])
+
+    for range 1 ‥ stmts.length() let step {
+        let _ idx ← stmts.length() - step
+        let _ st ← em.kids(stmts[idx])
+
+        if st.length() ≽ 4 and em.tag(st[3]) ≡ "return" {
+            let _ ret ← em.kids(st[3])
+
+            if ret.length() ≡ 2 then return em.expr_type(ret[1])
+        }
+    }
+
+    return ""
+}
+
+fn block_value_expr(state.Emitter em, signed block_node) → signed ⇥ string {
+    let _ parts ← em.kids(block_node)
+
+    if em.tag(block_node) ≢ "block" or parts.length() ≺ 3 {
+        throw "malformed block"
+    }
+
+    let _ stmts ← em.kids(parts[1])
+
+    if stmts.length() ≡ 1 and ¬ hir.is_nil(em.tree, parts[2]) {
+        return parts[2]
+    }
+
+    if stmts.length() ≡ 2 and hir.is_nil(em.tree, parts[2]) {
+        let _ st ← em.kids(stmts[1])
+
+        if st.length() ≽ 4 and em.tag(st[3]) ≡ "return" {
+            let _ ret ← em.kids(st[3])
+
+            if ret.length() ≡ 2 then return ret[1]
+        }
+    }
+
+    throw "unsupported expression block"
+}
+
+@ public
+fn trap(string ret_kind, string body, string ret_label, string thr_kind, string thr_label) → string ⇥ string {
+    return "_recover(lambda: _Object(§, {'value': (§)}, §, True), lambda: _Object(§, {'error': str(sys.exc_info()[1])}, §, True))"(state.literal(ret_kind), body, state.literal(ret_label), state.literal(thr_kind), state.literal(thr_label))
+}

@@ -1,0 +1,33 @@
+name: Bug Review
+on:
+  schedule:
+    - cron: "15 * * * *"
+  workflow_dispatch:
+    inputs:
+      max_issues:
+        description: Maximum unactioned bug issues to review in this run
+        required: false
+        default: "5"
+      dry_run:
+        description: List candidate issues without calling the LLM or mutating GitHub
+        required: false
+        default: "false"
+permissions:
+  contents: read
+  issues: write
+jobs:
+  bug-review:
+    name: Hourly unactioned-bug review
+    timeout-minutes: 45
+    steps:
+      - name: Run hourly bug review
+        env:
+          MAX_ISSUES: ${{ inputs.max_issues }}
+          BUG_REVIEW_DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          export PATH="$HOME/.faber/bin:$HOME/.local/bin:$PATH"
+          if ! command -v fsh >/dev/null 2>&1; then
+            echo "fsh not found on runner PATH" >&2
+            exit 127
+          fi
+          fsh .github/airmada/bug-review.fab

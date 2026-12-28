@@ -9,12 +9,13 @@ use radix_hir::{
 };
 use radix_hir_fhir::{
     CANONICAL_FORMAT_VERSION, ContractRolesWire, DisplayTokensWire, EligibilityReasonWire,
-    EligibilityStatusWire, FEATURE_RATIONAL_V1, FunctionEligibilityWire, FunctionFactTableWire,
-    FunctionProvenanceTableWire, HirArtifact, HirArtifactError, KernelEligibilityWire,
-    KernelNumericPolicyWire, KernelPrimitiveWire, KernelRequirementFailureWire,
-    KernelRequirementWire, KernelRequirementsWire, KernelTargetRequirementWire, KernelTargetWire,
-    KernelWidthRequirementWire, ProviderCarriageEntryWire, ProviderUnitWire, ResolverSnapshot,
-    SCHEMA_VERSION, ShapeObligationTableWire, SourceIdentity, TensorEdgePolicyTableWire,
+    EligibilityStatusWire, FEATURE_RATIONAL_V1, FEATURE_TARGETED_BREAK_V1, FunctionEligibilityWire,
+    FunctionFactTableWire, FunctionProvenanceTableWire, HirArtifact, HirArtifactError,
+    KernelEligibilityWire, KernelNumericPolicyWire, KernelPrimitiveWire,
+    KernelRequirementFailureWire, KernelRequirementWire, KernelRequirementsWire,
+    KernelTargetRequirementWire, KernelTargetWire, KernelWidthRequirementWire,
+    ProviderCarriageEntryWire, ProviderUnitWire, ResolverSnapshot, SCHEMA_VERSION,
+    ShapeObligationTableWire, SourceIdentity, TensorEdgePolicyTableWire,
     compute_required_feature_tags, compute_required_features, decode_canonical_bfab,
     decode_canonical_header_bfab, decode_canonical_header_sexp, decode_canonical_sexp, decode_sexp,
     encode_canonical_bfab, encode_canonical_sexp, encode_canonical_sexp_compact, encode_sexp,
@@ -392,8 +393,8 @@ fn collect_function_nodes(root: &Sexp) -> Vec<&[Sexp]> {
 #[test]
 fn canonical_format_1_roundtrips_text_and_bfab_without_wire_shape_or_legacy_slots() {
     assert_eq!(CANONICAL_FORMAT_VERSION, 1);
-    assert_eq!(SCHEMA_VERSION, 169);
-    assert_eq!(wire_shape_hash(), 8_636_301_201_451_487_047);
+    assert_eq!(SCHEMA_VERSION, 171);
+    assert_eq!(wire_shape_hash(), 8_886_903_966_102_475_540);
 
     for is_arena in [false, true] {
         let artifact = sample_canonical_artifact(is_arena, false, false);
@@ -517,12 +518,12 @@ fn canonical_format_1_roundtrips_text_and_bfab_without_wire_shape_or_legacy_slot
         };
         assert_eq!(decoded_struct.methods[0].func.is_arena, is_arena);
 
-        // Legacy schema-169 codec continues working unchanged on the same artifact.
-        let legacy_text = encode_sexp(&artifact).expect("encode legacy 169");
+        // Legacy schema-171 codec continues working unchanged on the same artifact.
+        let legacy_text = encode_sexp(&artifact).expect("encode legacy 171");
         assert!(legacy_text.contains("artifact"));
-        assert!(legacy_text.contains("(header 169"));
-        let decoded_legacy = decode_sexp(&legacy_text).expect("decode legacy 169");
-        assert_eq!(decoded_legacy.schema_version, 169);
+        assert!(legacy_text.contains("(header 171"));
+        let decoded_legacy = decode_sexp(&legacy_text).expect("decode legacy 171");
+        assert_eq!(decoded_legacy.schema_version, 171);
     }
 }
 
@@ -698,4 +699,81 @@ fn canonical_decoder_rejects_legacy_envelopes_wrong_format_and_bad_requires() {
         ty: None,
         span: Span::default(),
     };
+}
+
+#[test]
+fn canonical_requires_tracks_targeted_break_v1_only_for_targeted_jumps() {
+    use radix_hir::{ControlTargetId, HirBlock, HirControlTarget, HirStatement, HirStatementKind};
+
+    let mut plain = sample_canonical_artifact(false, false, false);
+    plain.hir.entry = Some(HirBlock::simple(
+        vec![
+            HirStatement {
+                id: HirId(10),
+                kind: HirStatementKind::Break(None),
+                span: Span::new(5, 10),
+            },
+            HirStatement {
+                id: HirId(11),
+                kind: HirStatementKind::Continue(None),
+                span: Span::new(12, 20),
+            },
+        ],
+        None,
+        Span::new(0, 22),
+    ));
+    assert!(compute_required_feature_tags(&plain).is_empty());
+
+    let targeted_stmt = HirStatement {
+        id: HirId(12),
+        kind: HirStatementKind::Break(Some(HirControlTarget {
+            coordinates: vec![(DefId(USER_DEF_ID_BASE), Symbol(0))],
+            target_id: Some(ControlTargetId::Sequential(HirId(0), 0)),
+        })),
+        span: Span::new(25, 39),
+    };
+
+    let mut targeted = sample_canonical_artifact(false, false, false);
+    targeted.hir.entry = Some(HirBlock::simple(
+        vec![targeted_stmt.clone()],
+        None,
+        Span::new(20, 40),
+    ));
+    let reqs = compute_required_features(&targeted);
+    assert_eq!(reqs.len(), 1);
+    assert_eq!(reqs[0].tag, FEATURE_TARGETED_BREAK_V1);
+    assert_eq!(reqs[0].span, Some(Span::new(25, 39)));
+    let encoded = encode_canonical_sexp(&targeted).expect("encode targeted");
+    assert!(
+        encoded.contains("(requires (targeted-break-v1))"),
+        "{encoded}"
+    );
+    let decoded = decode_canonical_sexp(&encoded).expect("decode targeted");
+    assert_eq!(decoded.requires, vec![FEATURE_TARGETED_BREAK_V1.to_owned()]);
+
+    let mut both = sample_canonical_artifact(false, true, false);
+    both.hir.entry = Some(HirBlock::simple(
+        vec![HirStatement {
+            id: HirId(13),
+            kind: HirStatementKind::Continue(Some(HirControlTarget {
+                coordinates: vec![(DefId(USER_DEF_ID_BASE), Symbol(0))],
+                target_id: Some(ControlTargetId::Lane(HirId(0))),
+            })),
+            span: Span::new(41, 60),
+        }],
+        None,
+        Span::new(40, 62),
+    ));
+    assert_eq!(
+        compute_required_feature_tags(&both),
+        vec![
+            FEATURE_RATIONAL_V1.to_owned(),
+            FEATURE_TARGETED_BREAK_V1.to_owned(),
+        ]
+    );
+    let both_encoded = encode_canonical_sexp(&both).expect("encode both");
+    assert!(
+        both_encoded.contains("(requires (rational-v1 targeted-break-v1))"),
+        "{both_encoded}"
+    );
 }

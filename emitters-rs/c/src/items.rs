@@ -771,6 +771,7 @@ impl Emitter<'_> {
                 return Err(self.annotation_refusal(annotation));
             }
             match &item.kind {
+                HirItemKind::Space(_) => {},
                 // A test function is not part of the program: `faber run`
                 // runs the entry block only, and `faber test` is another route.
                 HirItemKind::Function(function)

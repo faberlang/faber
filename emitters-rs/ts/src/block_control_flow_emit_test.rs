@@ -130,7 +130,7 @@ fn statement_breakable_block_emits_plain_braces() {
     let interner = Interner::new();
     let scoped = block(
         1,
-        vec![stmt(3, HirStatementKind::Break)],
+        vec![stmt(3, HirStatementKind::Break(None))],
         None,
         Some(HirBreakableKind::Do),
         None,
@@ -208,7 +208,7 @@ fn value_block_refuses_break_without_a_destination() {
     let vacuum = types.primitive(Primitive::Void);
     let value = block(
         1,
-        vec![stmt(3, HirStatementKind::Break)],
+        vec![stmt(3, HirStatementKind::Break(None))],
         None,
         None,
         Some(vacuum),
@@ -233,7 +233,7 @@ fn value_do_block_owns_its_break() {
     let interner = Interner::new();
     let value = block(
         1,
-        vec![stmt(3, HirStatementKind::Break)],
+        vec![stmt(3, HirStatementKind::Break(None))],
         None,
         Some(HirBreakableKind::Do),
         Some(types.primitive(Primitive::Void)),
@@ -256,7 +256,7 @@ fn value_block_keeps_a_break_inside_its_nested_loop() {
     let mut interner = Interner::new();
     let item = interner.intern("x");
     let vacuum = types.primitive(Primitive::Void);
-    let loop_body = HirBlock::simple(vec![stmt(4, HirStatementKind::Break)], None, span());
+    let loop_body = HirBlock::simple(vec![stmt(4, HirStatementKind::Break(None))], None, span());
     let value = block(
         1,
         vec![stmt(
@@ -323,7 +323,7 @@ fn value_block_refuses_continue_without_a_destination() {
     let vacuum = types.primitive(Primitive::Void);
     let value = block(
         1,
-        vec![stmt(3, HirStatementKind::Continue)],
+        vec![stmt(3, HirStatementKind::Continue(None))],
         None,
         None,
         Some(vacuum),
@@ -483,7 +483,7 @@ fn catching_else_allows_nested_loop_break_and_closure_return() {
     let mut interner = Interner::new();
     let number = types.primitive(Primitive::Int);
     let boolean = types.primitive(Primitive::Bool);
-    let loop_body = HirBlock::simple(vec![stmt(4, HirStatementKind::Break)], None, span());
+    let loop_body = HirBlock::simple(vec![stmt(4, HirStatementKind::Break(None))], None, span());
     let closure_body = block(
         7,
         vec![stmt(8, HirStatementKind::Return(Some(int(9, number))))],
@@ -541,7 +541,10 @@ fn statement_handlers_refuse_jumps_out_of_their_wrapped_body() {
     let types = TypeTable::new();
     let mut interner = Interner::new();
     let boolean = types.primitive(Primitive::Bool);
-    for jump in [HirStatementKind::Break, HirStatementKind::Continue] {
+    for jump in [
+        HirStatementKind::Break(None),
+        HirStatementKind::Continue(None),
+    ] {
         for conditional in [false, true] {
             let body = HirBlock::simple(vec![stmt(3, jump.clone())], None, span());
             let empty = HirBlock::simple(Vec::new(), None, span());
@@ -596,7 +599,7 @@ fn value_loop_refuses_function_return_but_keeps_loop_local_break() {
     let breaking = for_loop(
         3,
         item,
-        HirBlock::simple(vec![stmt(4, HirStatementKind::Break)], None, span()),
+        HirBlock::simple(vec![stmt(4, HirStatementKind::Break(None))], None, span()),
         None,
     );
     with_codegen(&types, &interner, |codegen| {
@@ -617,7 +620,11 @@ fn value_loop_refuses_function_return_but_keeps_loop_local_break() {
 fn statement_handler_refuses_unrouted_continue_in_breakable_body() {
     let types = TypeTable::new();
     let mut interner = Interner::new();
-    let mut body = HirBlock::simple(vec![stmt(3, HirStatementKind::Continue)], None, span());
+    let mut body = HirBlock::simple(
+        vec![stmt(3, HirStatementKind::Continue(None))],
+        None,
+        span(),
+    );
     body.breakable = Some(HirBreakableKind::Do);
     let handler = catch(
         &mut interner,

@@ -20,7 +20,7 @@ import from "norma:console"
 # =============================================================================
 #
 # What this teaches:
-#   • A field may have a function type: `let (int) → int apply` holds a
+#   • A field may have a function type: `let (signed) → signed apply` holds a
 #     closure, and `box.apply(3)` calls it
 #   • The closure in the field keeps the outer binding it captured: it
 #     reads `offset` as it is when the call runs

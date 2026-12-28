@@ -21,7 +21,7 @@ fn run_faber(args: &[&str]) -> (String, String, bool) {
 }
 
 fn run_faber_status(args: &[&str]) -> (String, String, std::process::ExitStatus) {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_faber"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_faber-bare"));
     command
         .args(args)
         .stdout(Stdio::piped())
@@ -47,7 +47,7 @@ fn run_faber_status(args: &[&str]) -> (String, String, std::process::ExitStatus)
 fn run_faber_clean_room(args: &[&str]) -> (String, String, bool) {
     // The child inherits this process's environment; the clean-room gate must
     // not see a Rust toolchain on PATH.
-    let mut command = Command::new(env!("CARGO_BIN_EXE_faber"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_faber-bare"));
     command
         .args(args)
         .stdout(Stdio::piped())

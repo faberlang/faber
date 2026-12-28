@@ -104,7 +104,7 @@ fn kernel_complexity_package(label: &str, check_section: Option<&str>) -> TempDi
 }
 
 fn run_faber_check(args: &[&str], package: &Path) -> (String, String, Option<i32>) {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_faber"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_faber-bare"));
     command.args(args).arg(package);
     let output = command
         .stdin(Stdio::null())

@@ -77,6 +77,17 @@ impl Parser {
         Ok(ty)
     }
 
+    /// Parse a coordinate or result type inside a `spatium` declaration,
+    /// admitting `magnitudo` (`size`) alongside ordinary types.
+    pub(super) fn parse_space_type(&mut self) -> Result<TypeExpr, ParseError> {
+        let size_type = self.check_keyword_ident(TokenKind::Magnitudo);
+        let mut ty = self.parse_type()?;
+        if size_type && matches!(&ty.kind, TypeExprKind::Named(_, args) if args.is_empty()) {
+            ty.builtin_head = Some(radix_syntax::SyntaxBuiltinTypeHead::Unsigned);
+        }
+        Ok(ty)
+    }
+
     /// Returns structured errors for missing type components, malformed lists/shapes,
     /// invalid local forms, or exhausted depth. Recoverable locale and numeric-wrapper
     /// diagnostics may also be appended while returning a type; callers must retain them.
@@ -328,6 +339,14 @@ impl Parser {
                 ));
             }
             TypeExprKind::UnionHole
+        } else if self.is_keyword_key(radix_lexer::KeywordId::Punctum)
+            && self.peek_at(1).kind == TokenKind::LtAscii
+        {
+            self.advance();
+            self.advance();
+            let space = self.parse_space_expr()?;
+            self.expect_issue(&TokenKind::GtAscii, DiagnosticId::TypeArgumentsEnd)?;
+            TypeExprKind::Point(Box::new(space))
         } else {
             let is_stream = self.check_keyword_ident(TokenKind::Flumen);
             let (name, path, name_str, authored_word, head_kind) = self.parse_type_head()?;

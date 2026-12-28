@@ -266,7 +266,9 @@ impl NestedFailableScan<'_, '_> {
             ))
         );
         let integer_target = match self.codegen.types.get(target) {
-            radix_types::Type::Primitive(Primitive::Int) => true,
+            radix_types::Type::Primitive(
+                Primitive::Int | Primitive::Signed | Primitive::Unsigned,
+            ) => true,
             radix_types::Type::SizedNumeric(Primitive::Int, width) => !width.is_decimal(),
             _ => false,
         };
@@ -412,7 +414,9 @@ impl HirVisitor for NestedFailableScan<'_, '_> {
                     radix_types::Type::Tensor(..) => {
                         crate::expr::is_bytes_carrier_expr(source, self.codegen)
                     }
-                    radix_types::Type::Primitive(Primitive::Int) => true,
+                    radix_types::Type::Primitive(
+                        Primitive::Int | Primitive::Signed | Primitive::Unsigned,
+                    ) => true,
                     radix_types::Type::SizedNumeric(Primitive::Int, width) => {
                         width.integer_range().is_some()
                     }

@@ -1575,6 +1575,34 @@ pub trait DeviceRuntime: Send {
         }
     }
 
+    /// Allocate a contiguous slice `owned = (owned_lo, owned_hi)` (with allocation
+    /// window `extent = (extent_lo, extent_hi)`) of a global `global_len_bytes`
+    /// axis-0 slab buffer.
+    ///
+    /// Leaf runtimes simply allocate `extent.1 - extent.0` bytes via [`Self::alloc`]
+    /// or [`Self::alloc_zeroed`]. Nested [`crate::span::SpanningRuntime`] and
+    /// sub-cluster controllers recursively cut `owned` across their own children
+    /// while preserving exact global byte origins.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::alloc`] / [`Self::alloc_zeroed`], or invalid window arguments.
+    fn alloc_slab_window(
+        &mut self,
+        _global_len_bytes: u64,
+        _spec: &SlabSpec,
+        _owned: (u64, u64),
+        extent: (u64, u64),
+        zeroed: bool,
+    ) -> HostResult<DeviceHandle> {
+        let len = extent.1.saturating_sub(extent.0);
+        if zeroed {
+            self.alloc_zeroed(len)
+        } else {
+            self.alloc(len)
+        }
+    }
+
     /// Explicit zero-copy import of a mapped region.
     ///
     /// # Errors
@@ -1812,6 +1840,28 @@ pub trait DeviceRuntime: Send {
         args: &[Arg<'_>],
         geometry: LaunchGeometry,
         _span: &LaunchSpan,
+    ) -> HostResult<LaunchId> {
+        self.launch(module, entry, args, geometry)
+    }
+
+    /// Launch a contiguous sub-range `unit_range = (first, end)` of `span` on a
+    /// nested spanning runtime or sub-cluster controller.
+    ///
+    /// Leaf runtimes ignore `span` and `unit_range` and delegate to [`Self::launch`].
+    /// Nested spanning runtimes recursively split `[first, end)` across their inner
+    /// children using exact global lane/workgroup coordinates.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::launch_spanned`].
+    fn launch_sub_span(
+        &mut self,
+        module: ModuleId,
+        entry: &str,
+        args: &[Arg<'_>],
+        geometry: LaunchGeometry,
+        _span: &LaunchSpan,
+        _unit_range: (u64, u64),
     ) -> HostResult<LaunchId> {
         self.launch(module, entry, args, geometry)
     }

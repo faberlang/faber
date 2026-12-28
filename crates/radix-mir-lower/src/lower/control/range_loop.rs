@@ -353,156 +353,162 @@ impl FunctionBuilder<'_> {
             });
         }
 
-        let (lowered_body, _) = self.with_breakable(Some(increment_id), after_id, range.hir_id, |builder| {
-            builder.switch_to(body_id);
-            let first_element = primary_extra.map_or(binder.unwrap_or(index), |n| extra_locals[n]);
-            builder.with_first_reduction_element(first_element, |builder| {
-                if let Some(binder) = binder {
-                    if binder_ty == index_ty {
-                        builder.copy_range_binder(binder, index, index_ty, range.span);
-                    } else {
-                        let value = builder.convert_operand_to(
-                            MirOperand::Place(MirPlace::local(index)),
-                            index_ty,
-                            binder_ty.semantic_id(),
-                            range.span,
-                        );
-                        builder.assign(MirPlace::local(binder), value, binder_ty, range.span);
-                    }
-                }
-                if let Some(ordinal) = ordinal {
-                    for (extra, local) in range.extras.iter().zip(&extra_locals) {
-                        let (member, member_ty) = match &extra.kind {
-                            RangeLockstepExtraKind::Range { start, end, stride, kind, descending, ty, .. } => {
-                                // Advance only when another member is actually needed: the
-                                // last member may already lie at the carrier edge.
-                                let number = MirType::semantic(self.types.primitive(Primitive::Int));
-                                let advance = builder.binary_temp(
-                                    MirBinOp::Gt,
-                                    MirOperand::Place(MirPlace::local(ordinal)),
-                                    MirOperand::Constant(MirConstant::Int(0)),
-                                    bivalens,
-                                    range.span,
-                                );
-                                let next = builder.fresh_block(range.span);
-                                let first = builder.fresh_block(range.span);
-                                let ready = builder.fresh_block(range.span);
-                                builder.terminate_current(
-                                    MirTerminatorKind::Branch {
-                                        condition: advance,
-                                        then_block: next,
-                                        else_block: first,
-                                    },
-                                    range.span,
-                                );
-                                builder.switch_to(first);
-                                if *descending {
-                                    let seeded = if matches!(kind, HirRangeKind::Exclusive) {
-                                        builder.binary_temp(
-                                            MirBinOp::Sub,
-                                            MirOperand::Place(MirPlace::local(*end)),
-                                            MirOperand::Constant(MirConstant::Int(1)),
-                                            number,
-                                            range.span,
-                                        )
-                                    } else {
-                                        MirOperand::Place(MirPlace::local(*end))
-                                    };
-                                    builder.assign(MirPlace::local(*start), seeded, number, range.span);
-                                }
-                                builder.terminate_current(MirTerminatorKind::Goto(ready), range.span);
-                                builder.switch_to(next);
-                                let value = builder.binary_temp(
-                                    if *descending { MirBinOp::Sub } else { MirBinOp::Add },
-                                    MirOperand::Place(MirPlace::local(*start)),
-                                    MirOperand::Place(MirPlace::local(*stride)),
-                                    number,
-                                    range.span,
-                                );
-                                builder.assign(MirPlace::local(*start), value, number, range.span);
-                                builder.terminate_current(MirTerminatorKind::Goto(ready), range.span);
-                                builder.switch_to(ready);
-                                let member = MirOperand::Place(MirPlace::local(*start));
-                                let member = if builder.types.equals(*ty, number.semantic_id()) {
-                                    member
-                                } else {
-                                    builder.convert_operand_to(member, number, *ty, range.span)
-                                };
-                                (member, MirType::semantic(*ty))
-                            }
-                            RangeLockstepExtraKind::Tensor { base, element, flat } => {
-                                let ty = MirType::semantic(*element);
-                                if *flat {
-                                    let mut place = base.clone();
-                                    place
-                                        .projections
-                                        .push(super::MirProjection::Index(MirOperand::Place(MirPlace::local(ordinal))));
-                                    (MirOperand::Place(place), ty)
-                                } else {
-                                    let indexes = builder.scan_index_list(
-                                        vec![MirOperand::Place(MirPlace::local(ordinal))],
-                                        range.span,
-                                    )?;
-                                    (
-                                        builder.runtime_call_value(
-                                            MirIntrinsic::Collection(MirCollectionOp::TensorGet),
-                                            vec![MirOperand::Place(base.clone()), indexes],
-                                            ty,
-                                            range.span,
-                                        ),
-                                        ty,
-                                    )
-                                }
-                            }
-                        };
-                        builder.assign(MirPlace::local(*local), member, member_ty, range.span);
-                    }
-                }
-                match (binder, range.body) {
-                    (Some(_), Some(body)) => {
-                        // A binder-conversion prelude runs once per iteration, after the raw
-                        // counter lands in the binder copy and before the filter reads the
-                        // converted binder: each statement initializes one local, and the
-                        // last local is the authored binder the filter and term see.
-                        if let Some(prelude) = range.prelude {
-                            for stmt in prelude {
-                                builder.visit_stmt(stmt);
-                            }
-                        }
-                        if builder.current_is_open() {
-                            builder.lower_guarded_loop_body(
-                                body,
-                                range.guard_prelude_len,
-                                range.guard,
-                                range.filter,
-                            )?;
-                        }
-                        Some(())
-                    }
-                    (None, None) if range.fold_counter => {
-                        let value = if builder
-                            .scopes
-                            .return_target
-                            .reduction_fold()
-                            .is_some_and(|fold| {
-                                matches!(fold.op, radix_hir::HirReductionOp::First | radix_hir::HirReductionOp::Count)
-                            }) {
-                            MirOperand::Constant(MirConstant::Bool(true))
+        let (lowered_body, _) =
+            self.with_breakable(Some(increment_id), after_id, range.hir_id, range.target_id, |builder| {
+                builder.switch_to(body_id);
+                let first_element = primary_extra.map_or(binder.unwrap_or(index), |n| extra_locals[n]);
+                builder.with_first_reduction_element(first_element, |builder| {
+                    if let Some(binder) = binder {
+                        if binder_ty == index_ty {
+                            builder.copy_range_binder(binder, index, index_ty, range.span);
                         } else {
-                            MirOperand::Place(MirPlace::local(first_element))
-                        };
-                        builder.fold_reduction_value(value, range.span);
-                        Some(())
+                            let value = builder.convert_operand_to(
+                                MirOperand::Place(MirPlace::local(index)),
+                                index_ty,
+                                binder_ty.semantic_id(),
+                                range.span,
+                            );
+                            builder.assign(MirPlace::local(binder), value, binder_ty, range.span);
+                        }
                     }
-                    _ => {
-                        builder
-                            .errors
-                            .push(MirError::unsupported(range.span, "range walk without a body"));
-                        None
+                    if let Some(ordinal) = ordinal {
+                        for (extra, local) in range.extras.iter().zip(&extra_locals) {
+                            let (member, member_ty) = match &extra.kind {
+                                RangeLockstepExtraKind::Range { start, end, stride, kind, descending, ty, .. } => {
+                                    // Advance only when another member is actually needed: the
+                                    // last member may already lie at the carrier edge.
+                                    let number = MirType::semantic(self.types.primitive(Primitive::Int));
+                                    let advance = builder.binary_temp(
+                                        MirBinOp::Gt,
+                                        MirOperand::Place(MirPlace::local(ordinal)),
+                                        MirOperand::Constant(MirConstant::Int(0)),
+                                        bivalens,
+                                        range.span,
+                                    );
+                                    let next = builder.fresh_block(range.span);
+                                    let first = builder.fresh_block(range.span);
+                                    let ready = builder.fresh_block(range.span);
+                                    builder.terminate_current(
+                                        MirTerminatorKind::Branch {
+                                            condition: advance,
+                                            then_block: next,
+                                            else_block: first,
+                                        },
+                                        range.span,
+                                    );
+                                    builder.switch_to(first);
+                                    if *descending {
+                                        let seeded = if matches!(kind, HirRangeKind::Exclusive) {
+                                            builder.binary_temp(
+                                                MirBinOp::Sub,
+                                                MirOperand::Place(MirPlace::local(*end)),
+                                                MirOperand::Constant(MirConstant::Int(1)),
+                                                number,
+                                                range.span,
+                                            )
+                                        } else {
+                                            MirOperand::Place(MirPlace::local(*end))
+                                        };
+                                        builder.assign(MirPlace::local(*start), seeded, number, range.span);
+                                    }
+                                    builder.terminate_current(MirTerminatorKind::Goto(ready), range.span);
+                                    builder.switch_to(next);
+                                    let value = builder.binary_temp(
+                                        if *descending { MirBinOp::Sub } else { MirBinOp::Add },
+                                        MirOperand::Place(MirPlace::local(*start)),
+                                        MirOperand::Place(MirPlace::local(*stride)),
+                                        number,
+                                        range.span,
+                                    );
+                                    builder.assign(MirPlace::local(*start), value, number, range.span);
+                                    builder.terminate_current(MirTerminatorKind::Goto(ready), range.span);
+                                    builder.switch_to(ready);
+                                    let member = MirOperand::Place(MirPlace::local(*start));
+                                    let member = if builder.types.equals(*ty, number.semantic_id()) {
+                                        member
+                                    } else {
+                                        builder.convert_operand_to(member, number, *ty, range.span)
+                                    };
+                                    (member, MirType::semantic(*ty))
+                                }
+                                RangeLockstepExtraKind::Tensor { base, element, flat } => {
+                                    let ty = MirType::semantic(*element);
+                                    if *flat {
+                                        let mut place = base.clone();
+                                        place
+                                            .projections
+                                            .push(super::MirProjection::Index(MirOperand::Place(MirPlace::local(
+                                                ordinal,
+                                            ))));
+                                        (MirOperand::Place(place), ty)
+                                    } else {
+                                        let indexes = builder.scan_index_list(
+                                            vec![MirOperand::Place(MirPlace::local(ordinal))],
+                                            range.span,
+                                        )?;
+                                        (
+                                            builder.runtime_call_value(
+                                                MirIntrinsic::Collection(MirCollectionOp::TensorGet),
+                                                vec![MirOperand::Place(base.clone()), indexes],
+                                                ty,
+                                                range.span,
+                                            ),
+                                            ty,
+                                        )
+                                    }
+                                }
+                            };
+                            builder.assign(MirPlace::local(*local), member, member_ty, range.span);
+                        }
                     }
-                }
-            })
-        });
+                    match (binder, range.body) {
+                        (Some(_), Some(body)) => {
+                            // A binder-conversion prelude runs once per iteration, after the raw
+                            // counter lands in the binder copy and before the filter reads the
+                            // converted binder: each statement initializes one local, and the
+                            // last local is the authored binder the filter and term see.
+                            if let Some(prelude) = range.prelude {
+                                for stmt in prelude {
+                                    builder.visit_stmt(stmt);
+                                }
+                            }
+                            if builder.current_is_open() {
+                                builder.lower_guarded_loop_body(
+                                    body,
+                                    range.guard_prelude_len,
+                                    range.guard,
+                                    range.filter,
+                                )?;
+                            }
+                            Some(())
+                        }
+                        (None, None) if range.fold_counter => {
+                            let value = if builder
+                                .scopes
+                                .return_target
+                                .reduction_fold()
+                                .is_some_and(|fold| {
+                                    matches!(
+                                        fold.op,
+                                        radix_hir::HirReductionOp::First | radix_hir::HirReductionOp::Count
+                                    )
+                                }) {
+                                MirOperand::Constant(MirConstant::Bool(true))
+                            } else {
+                                MirOperand::Place(MirPlace::local(first_element))
+                            };
+                            builder.fold_reduction_value(value, range.span);
+                            Some(())
+                        }
+                        _ => {
+                            builder
+                                .errors
+                                .push(MirError::unsupported(range.span, "range walk without a body"));
+                            None
+                        }
+                    }
+                })
+            });
         lowered_body?;
         self.terminate_open_current(MirTerminatorKind::Goto(increment_id), range.span);
 
@@ -672,6 +678,7 @@ impl FunctionBuilder<'_> {
             rumpe_used: false,
             resource_depth: self.scopes.resource_scopes.len(),
             hir_id: range.hir_id,
+            target_id: range.target_id,
         });
         self.switch_to(body_id);
         if track_counter && let Some(binder) = binder {
@@ -732,6 +739,7 @@ impl FunctionBuilder<'_> {
         let mut current = expr;
         let mut ranges = Vec::new();
         let mut bindings = Vec::new();
+        let mut clause_ids = Vec::new();
         let mut mutable_head = None;
         let mut prefix_body = None;
         loop {
@@ -763,6 +771,7 @@ impl FunctionBuilder<'_> {
             mutable_head = Some(*mutable);
             ranges.push((**iter).clone());
             bindings.push((*binding, *binding_name));
+            clause_ids.push(current.id);
             let nested = if body.end.is_none() && body.breakable.is_none() && body.expr.is_none() {
                 match body.statements.as_slice() {
                     [statement] => match &statement.kind {
@@ -835,6 +844,7 @@ impl FunctionBuilder<'_> {
                 expr,
                 (*guard_prelude_len, guard.as_ref(), filter.as_deref()),
                 lockstep.as_deref(),
+                Some(&clause_ids),
             ));
         }
         if ranges.len() >= 2 {
@@ -852,6 +862,7 @@ impl FunctionBuilder<'_> {
                 expr,
                 (0, None, None),
                 (!captures.is_empty()).then_some(captures.as_slice()),
+                Some(&clause_ids),
             ));
         }
         None
@@ -1148,9 +1159,13 @@ impl FunctionBuilder<'_> {
         body: &HirBlock,
         expr: &HirExpression,
     ) -> Option<MirOperand> {
-        self.lower_itera_range_expr_guarded(ranges, bindings, mutable, body, expr, (0, None, None), None)
+        self.lower_itera_range_expr_guarded(ranges, bindings, mutable, body, expr, (0, None, None), None, None)
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "guarded range product carries optional flattened clause ids"
+    )]
     fn lower_itera_range_expr_guarded(
         &mut self,
         ranges: &[HirExpression],
@@ -1160,6 +1175,7 @@ impl FunctionBuilder<'_> {
         expr: &HirExpression,
         body_guard: (usize, Option<&radix_hir::HirLoopGuard>, Option<&HirExpression>),
         lockstep: Option<&[(&HirExpression, MirType)]>,
+        clause_ids: Option<&[HirId]>,
     ) -> Option<MirOperand> {
         let ty = self.expr_ty(expr)?;
         if !self.is_vacuum(ty) {
@@ -1312,7 +1328,8 @@ impl FunctionBuilder<'_> {
             }
         }
         let after_id = self.fresh_block(span);
-        let result = self.lower_range_product_level(&axes, body, 0, nest_entry, after_id, expr.id, span, body_guard);
+        let result =
+            self.lower_range_product_level(&axes, body, 0, nest_entry, after_id, expr.id, clause_ids, span, body_guard);
         self.captured_head_values = saved_captures;
         result?;
         self.switch_to(after_id);
@@ -1424,6 +1441,7 @@ impl FunctionBuilder<'_> {
         entry: MirBlockId,
         continuation: MirBlockId,
         hir_id: HirId,
+        clause_ids: Option<&[HirId]>,
         span: Span,
         body_guard: (usize, Option<&radix_hir::HirLoopGuard>, Option<&HirExpression>),
     ) -> Option<()> {
@@ -1506,23 +1524,39 @@ impl FunctionBuilder<'_> {
 
         self.switch_to(then_target);
         self.copy_range_binder(range_axis.binder, range_axis.index, numerus, span);
-        if innermost {
-            self.scopes.breakables.push(BreakableContext {
-                perge_target: Some(increment_id),
-                rumpe_target: loop_after_id,
-                rumpe_used: false,
-                resource_depth: self.scopes.resource_scopes.len(),
-                hir_id: Some(hir_id),
-            });
-            let body_ok = self.lower_guarded_loop_body(body, body_guard.0, body_guard.1, body_guard.2);
-            self.scopes.breakables.pop();
-            body_ok?;
-            self.terminate_open_current(MirTerminatorKind::Goto(increment_id), span);
+        let axis_target_id = Some(clause_ids.map_or(radix_hir::ControlTargetId::Sequential(hir_id, level), |ids| {
+            radix_hir::ControlTargetId::Sequential(ids[level], 0)
+        }));
+        self.scopes.breakables.push(BreakableContext {
+            perge_target: Some(increment_id),
+            rumpe_target: loop_after_id,
+            rumpe_used: false,
+            resource_depth: self.scopes.resource_scopes.len(),
+            hir_id: innermost.then_some(hir_id),
+            target_id: axis_target_id,
+        });
+        let level_result = if innermost {
+            self.lower_guarded_loop_body(body, body_guard.0, body_guard.1, body_guard.2)
+                .map(|()| {
+                    self.terminate_open_current(MirTerminatorKind::Goto(increment_id), span);
+                })
         } else {
             let next_entry = self.fresh_block(span);
             self.terminate_current(MirTerminatorKind::Goto(next_entry), span);
-            self.lower_range_product_level(axes, body, level + 1, next_entry, increment_id, hir_id, span, body_guard)?;
-        }
+            self.lower_range_product_level(
+                axes,
+                body,
+                level + 1,
+                next_entry,
+                increment_id,
+                hir_id,
+                clause_ids,
+                span,
+                body_guard,
+            )
+        };
+        self.scopes.breakables.pop();
+        level_result?;
 
         if self.range_increment_has_predecessor(increment_id) {
             self.switch_to(increment_id);

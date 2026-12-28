@@ -3,7 +3,7 @@
 use std::process::{Command, Output};
 
 fn faber() -> String {
-    std::env::var("CARGO_BIN_EXE_faber").expect("cargo supplies the faber test binary path")
+    std::env::var("CARGO_BIN_EXE_faber-bare").expect("cargo supplies the faber test binary path")
 }
 
 fn run(args: &[&str]) -> Output {

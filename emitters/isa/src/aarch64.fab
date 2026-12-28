@@ -1598,6 +1598,49 @@ fn zero_ext_to_64(mut ArmEmitter fe, string ty, signed r) → void {
     }
 }
 
+fn switch_bounds_for_ty(string ty) → tuple<signed, signed, signed> ∪ none {
+    switch ty {
+        case "i8" then return tuple<signed, signed, signed> [-128, 127, 255]
+        case "i16" then return tuple<signed, signed, signed> [-32768, 32767, 65535]
+        case "i32" then return tuple<signed, signed, signed> [-2147483648, 2147483647, 4294967295]
+        default then return null
+    }
+}
+
+fn switch_uses_unsigned_ext(string ty, list<lir.LirSwitchCase> cases) → bool ⇥ string {
+    require ty ∈ ["i8", "i16", "i32", "i64", "ptr"] throw "aarch64: unsupported switch scrutinee type " + ty
+    let tuple<signed, signed, signed> ∪ none bounds ← switch_bounds_for_ty(ty)
+
+    if bounds ⊨ none then return false
+
+    let [signed_min, signed_max, unsigned_max] ← bounds
+    mut bool has_neg ← false
+    mut bool has_high_unsigned ← false
+
+    for from cases let sc {
+        require sc.value ≽ signed_min and sc.value ≼ unsigned_max throw "aarch64: switch case key § out of range for §"(sc.value, ty)
+
+        if sc.value ≺ 0 {
+            has_neg ← true
+        }
+        elif sc.value ≻ signed_max {
+            has_high_unsigned ← true
+        }
+    }
+
+    reject has_neg and has_high_unsigned throw "aarch64: switch mixes negative and unsigned case keys for §"(ty)
+    return has_high_unsigned
+}
+
+fn extend_switch_scrutinee(mut ArmEmitter fe, string ty, signed reg, bool use_unsigned_ext) → void {
+    if use_unsigned_ext {
+        zero_ext_to_64(mut fe, ty, reg)
+    }
+    else {
+        sign_ext_to_64(mut fe, ty, reg)
+    }
+}
+
 fn lower_int_sat(mut ArmEmitter fe, string subop, string ty) → void ⇥ string {
     if ty ≡ "i8" or ty ≡ "i16" or ty ≡ "i32" {
         if subop ≡ "sadd.sat" or subop ≡ "ssub.sat" {
@@ -2616,6 +2659,91 @@ fn lower_convert_inst(mut ArmEmitter fe, opt.AllocPlan plan, lir.LirInst inst, s
     store_val(mut fe, plan, rv, SCRATCH0)
 }
 
+fn atomic_byte_size(string ty) → signed ⇥ string {
+    if ty ≡ "i128" then throw "unsupported atomic width in AArch64: i128"
+
+    return lir.ty_byte_size(ty)
+}
+
+fn lower_atomic_load(mut ArmEmitter fe, opt.AllocPlan plan, lir.LirInst inst, string ord) → void ⇥ string {
+    let string rv ← inst.res_names[0]
+    let signed sz ← atomic_byte_size(inst.res_tys[0])
+    let signed r_addr ← val_in_reg(mut fe, plan, inst.a, SCRATCH0)
+    let signed dst ← dest_reg_or(plan, rv, SCRATCH1)
+
+    # Full C11 SC on both ISA targets: SC loads use acquire LDAR.
+    if ord ≡ "relaxed" then fe.ldr_uoff(sz, dst, r_addr, 0)
+    else then fe.ldar(sz, dst, r_addr)
+
+    store_if_spilled(mut fe, plan, rv, dst)
+}
+
+fn lower_atomic_store(mut ArmEmitter fe, opt.AllocPlan plan, lir.LirInst inst, string ord) → void ⇥ string {
+    let signed sz ← atomic_byte_size(plan.val_types[inst.b])
+    let signed r_addr ← val_in_reg(mut fe, plan, inst.a, SCRATCH0)
+    let signed r_val ← val_in_reg(mut fe, plan, inst.b, SCRATCH1)
+
+    if ord ≡ "relaxed" then fe.str_uoff(sz, r_val, r_addr, 0)
+    else {
+        fe.stlr(sz, r_val, r_addr)
+
+        # Full C11 SC requires the store-to-load edge after STLR.
+        if ord ≡ "seq-cst" then fe.dmb_ish()
+    }
+}
+
+fn lower_atomic_inst(mut ArmEmitter fe, opt.AllocPlan plan, lir.LirInst inst) → void ⇥ string {
+    let string ord ← inst.ty
+    let bool acq ← ord ∈ ["acquire", "acq-rel", "seq-cst"]
+    let bool rel ← ord ∈ ["release", "acq-rel", "seq-cst"]
+
+    switch inst.subop {
+        case "load" then lower_atomic_load(mut fe, plan, inst, ord)
+        case "store" then lower_atomic_store(mut fe, plan, inst, ord)
+        case "add" {
+            let string rv ← inst.res_names[0]
+            let signed sz ← atomic_byte_size(inst.res_tys[0])
+            let signed r_addr ← val_in_reg(mut fe, plan, inst.a, SCRATCH2)
+            let signed r_val ← val_in_reg(mut fe, plan, inst.b, SCRATCH1)
+            let signed dst ← dest_reg_or(plan, rv, SCRATCH0)
+            fe.ldadd(sz, acq, rel, r_val, dst, r_addr)
+
+            # Complete the full C11 SC ordering used by both ISA targets.
+            if ord ≡ "seq-cst" then fe.dmb_ish()
+
+            store_if_spilled(mut fe, plan, rv, dst)
+        }
+        case "xchg" {
+            let string rv ← inst.res_names[0]
+            let signed sz ← atomic_byte_size(inst.res_tys[0])
+            let signed r_addr ← val_in_reg(mut fe, plan, inst.a, SCRATCH2)
+            let signed r_val ← val_in_reg(mut fe, plan, inst.b, SCRATCH1)
+            let signed dst ← dest_reg_or(plan, rv, SCRATCH0)
+            fe.swp(sz, acq, rel, r_val, dst, r_addr)
+
+            # Complete the full C11 SC ordering used by both ISA targets.
+            if ord ≡ "seq-cst" then fe.dmb_ish()
+
+            store_if_spilled(mut fe, plan, rv, dst)
+        }
+        case "cmpxchg" {
+            let string rv ← inst.res_names[0]
+            let signed sz ← atomic_byte_size(inst.res_tys[0])
+            load_val(mut fe, plan, inst.c, SCRATCH0)
+            load_val(mut fe, plan, inst.b, SCRATCH1)
+            load_val(mut fe, plan, inst.a, SCRATCH2)
+            fe.cas(sz, acq, rel, SCRATCH0, SCRATCH1, SCRATCH2)
+
+            # Complete the full C11 SC ordering used by both ISA targets.
+            if ord ≡ "seq-cst" then fe.dmb_ish()
+
+            # ARMv8.1 CAS writes the observed memory value back into Rs (SCRATCH0), not Rt.
+            store_val(mut fe, plan, rv, SCRATCH0)
+        }
+        default then throw "unsupported atomic op in AArch64: " + inst.subop
+    }
+}
+
 fn lower_inst(mut ArmEmitter fe, opt.AllocPlan plan, map<string, Imm12> imm_consts, map<string, signed> const_ints, lir.LirInst inst, signed base_byte_off, map<string, string> fn_sym_map, map<string, string> data_sym_map, map<string, list<string>> fn_param_tys_map) → void ⇥ string {
     switch inst.op {
         case "const" {
@@ -3242,82 +3370,7 @@ fn lower_inst(mut ArmEmitter fe, opt.AllocPlan plan, map<string, Imm12> imm_cons
             fe.fmov_to_gpr(is64, dst, FP_SCRATCH0)
             store_if_spilled(mut fe, plan, rv, dst)
         }
-        case "atomic" {
-            let string ord ← inst.ty
-            let bool acq ← ord ≡ "acquire" or ord ≡ "acq-rel" or ord ≡ "seq-cst"
-            let bool rel ← ord ≡ "release" or ord ≡ "acq-rel" or ord ≡ "seq-cst"
-
-            switch inst.subop {
-                case "load" {
-                    let string rv ← inst.res_names[0]
-                    let string ty ← inst.res_tys[0]
-
-                    if ty ≡ "i128" then throw "unsupported atomic width in AArch64: i128"
-
-                    let signed sz ← lir.ty_byte_size(ty)
-                    let signed r_addr ← val_in_reg(mut fe, plan, inst.a, SCRATCH0)
-                    let signed dst ← dest_reg_or(plan, rv, SCRATCH1)
-
-                    if ord ≡ "relaxed" then fe.ldr_uoff(sz, dst, r_addr, 0)
-                    else then fe.ldar(sz, dst, r_addr)
-
-                    store_if_spilled(mut fe, plan, rv, dst)
-                }
-                case "store" {
-                    let string ty ← plan.val_types[inst.b]
-
-                    if ty ≡ "i128" then throw "unsupported atomic width in AArch64: i128"
-
-                    let signed sz ← lir.ty_byte_size(ty)
-                    let signed r_addr ← val_in_reg(mut fe, plan, inst.a, SCRATCH0)
-                    let signed r_val ← val_in_reg(mut fe, plan, inst.b, SCRATCH1)
-
-                    if ord ≡ "relaxed" then fe.str_uoff(sz, r_val, r_addr, 0)
-                    else then fe.stlr(sz, r_val, r_addr)
-                }
-                case "add" {
-                    let string rv ← inst.res_names[0]
-                    let string ty ← inst.res_tys[0]
-
-                    if ty ≡ "i128" then throw "unsupported atomic width in AArch64: i128"
-
-                    let signed sz ← lir.ty_byte_size(ty)
-                    let signed r_addr ← val_in_reg(mut fe, plan, inst.a, SCRATCH2)
-                    let signed r_val ← val_in_reg(mut fe, plan, inst.b, SCRATCH1)
-                    let signed dst ← dest_reg_or(plan, rv, SCRATCH0)
-                    fe.ldadd(sz, acq, rel, r_val, dst, r_addr)
-                    store_if_spilled(mut fe, plan, rv, dst)
-                }
-                case "xchg" {
-                    let string rv ← inst.res_names[0]
-                    let string ty ← inst.res_tys[0]
-
-                    if ty ≡ "i128" then throw "unsupported atomic width in AArch64: i128"
-
-                    let signed sz ← lir.ty_byte_size(ty)
-                    let signed r_addr ← val_in_reg(mut fe, plan, inst.a, SCRATCH2)
-                    let signed r_val ← val_in_reg(mut fe, plan, inst.b, SCRATCH1)
-                    let signed dst ← dest_reg_or(plan, rv, SCRATCH0)
-                    fe.swp(sz, acq, rel, r_val, dst, r_addr)
-                    store_if_spilled(mut fe, plan, rv, dst)
-                }
-                case "cmpxchg" {
-                    let string rv ← inst.res_names[0]
-                    let string ty ← inst.res_tys[0]
-
-                    if ty ≡ "i128" then throw "unsupported atomic width in AArch64: i128"
-
-                    let signed sz ← lir.ty_byte_size(ty)
-                    load_val(mut fe, plan, inst.c, SCRATCH0)
-                    load_val(mut fe, plan, inst.b, SCRATCH1)
-                    load_val(mut fe, plan, inst.a, SCRATCH2)
-                    fe.cas(sz, acq, rel, SCRATCH0, SCRATCH1, SCRATCH2)
-                    # ARMv8.1 CAS writes the observed memory value back into Rs (SCRATCH0), not Rt.
-                    store_val(mut fe, plan, rv, SCRATCH0)
-                }
-                default then throw "unsupported atomic op in AArch64: " + inst.subop
-            }
-        }
+        case "atomic" then lower_atomic_inst(mut fe, plan, inst)
         case "select" {
             let string rv ← inst.res_names[0]
             let string ty ← inst.res_tys[0]
@@ -3744,8 +3797,9 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, signed base_byte_off, ma
         }
         elif blk.term_op ≡ "switch" {
             let string sw_ty ← plan.val_types[blk.term_cond]
+            let bool use_unsigned_ext ← switch_uses_unsigned_ext(sw_ty, blk.term_cases)
             load_val(mut fe, plan, blk.term_cond, SCRATCH0)
-            sign_ext_to_64(mut fe, sw_ty, SCRATCH0)
+            extend_switch_scrutinee(mut fe, sw_ty, SCRATCH0, use_unsigned_ext)
             mut list<signed> tramp_idxs ← []
             mut list<string> tramp_lbls ← []
 
@@ -4351,6 +4405,7 @@ describe "isa-aarch64 encoder regression" {
 
 import from "norma:fs"
 import from "./isa_lir" let lir
+import from "./protocol"
 
 fn contains_bytes(list<signed> haystack, list<signed> needle) → bool {
     if haystack.length() ≺ needle.length() then return false
@@ -4715,6 +4770,156 @@ describe "direct tst w_cond #0xff on select and br" {
                 assert asm_edge.contains("ubfm w9, w9, #0, #7")
                 assert asm_edge.contains("cbnz w9, ")
             }
+        }
+        catch err { panic err }
+    }
+}
+
+describe "seq-cst atomic store barrier lowering" {
+    test "seq-cst RMWs have trailing barriers, unlike weaker orderings" {
+        do {
+            for from [false, true] let basic {
+                for from ["add", "xchg", "cmpxchg"] let op {
+                    for from ["relaxed", "acquire", "release", "acq-rel", "seq-cst"] let order {
+                        mut string expected ← "#nil"
+                        if op ≡ "cmpxchg" then expected ← "v2"
+                        let string src ← «(lir (schema 1) (name "rmw") (entries (entry export "rmw" fn0)) (functions (fn fn0 "rmw" (sig (cc fast) (params ptr i64 i64) (rets i64)) (slots) (block bb0 (params (v0 ptr) (v1 i64) (v2 i64)) (inst (res (v3 i64)) (atomic §0 §1 v0 v1 §2)) (ret v3)))))»(op, order, expected)
+                        let string asm ← compile_lir_asm(src, basic, lir.default_display_tokens())
+                        if order ≡ "seq-cst" {
+                            assert arm_count_substr(asm, "dmb ish") ≡ 1
+                            let list<string> parts ← asm.split("dmb ish")
+                            let list<string> lines ← parts[0].trim().split("\n")
+                            mut string mnemonic ← "cas"
+                            if op ≡ "add" then mnemonic ← "ldadd"
+                            elif op ≡ "xchg" then mnemonic ← "swp"
+                            assert lines[lines.length() - 1].contains(mnemonic)
+                        }
+                        else then assert ¬ asm.contains("dmb ish")
+                    }
+                }
+            }
+        }
+        catch err { panic err }
+    }
+
+    test "seq-cst store emits stlr followed by dmb ish while release, acquire, and relaxed omit dmb ish" {
+        let string sc_store_64 ← «(lir (schema 1) (name "sc_st") (entries (entry export "sc_st" fn0)) (functions (fn fn0 "sc_st" (sig (cc fast) (params ptr i64) (rets)) (slots) (block bb0 (params (v0 ptr) (v1 i64)) (inst (res) (atomic store seq-cst v0 v1 #nil)) (ret)))))»
+        let string sc_store_8 ← «(lir (schema 1) (name "sc_st8") (entries (entry export "sc_st8" fn0)) (functions (fn fn0 "sc_st8" (sig (cc fast) (params ptr i8) (rets)) (slots) (block bb0 (params (v0 ptr) (v1 i8)) (inst (res) (atomic store seq-cst v0 v1 #nil)) (ret)))))»
+        let string rel_store_64 ← «(lir (schema 1) (name "rel_st") (entries (entry export "rel_st" fn0)) (functions (fn fn0 "rel_st" (sig (cc fast) (params ptr i64) (rets)) (slots) (block bb0 (params (v0 ptr) (v1 i64)) (inst (res) (atomic store release v0 v1 #nil)) (ret)))))»
+        let string rlx_store_64 ← «(lir (schema 1) (name "rlx_st") (entries (entry export "rlx_st" fn0)) (functions (fn fn0 "rlx_st" (sig (cc fast) (params ptr i64) (rets)) (slots) (block bb0 (params (v0 ptr) (v1 i64)) (inst (res) (atomic store relaxed v0 v1 #nil)) (ret)))))»
+        let string acq_load_64 ← «(lir (schema 1) (name "acq_ld") (entries (entry export "acq_ld" fn0)) (functions (fn fn0 "acq_ld" (sig (cc fast) (params ptr) (rets i64)) (slots) (block bb0 (params (v0 ptr)) (inst (res (v1 i64)) (atomic load acquire v0 #nil #nil)) (ret v1)))))»
+        let string rlx_load_64 ← «(lir (schema 1) (name "rlx_ld") (entries (entry export "rlx_ld" fn0)) (functions (fn fn0 "rlx_ld" (sig (cc fast) (params ptr) (rets i64)) (slots) (block bb0 (params (v0 ptr)) (inst (res (v1 i64)) (atomic load relaxed v0 #nil #nil)) (ret v1)))))»
+        let string sc_store_load ← «(lir (schema 1) (name "sc_sl") (entries (entry export "sc_sl" fn0)) (functions (fn fn0 "sc_sl" (sig (cc fast) (params ptr i64 ptr) (rets i64)) (slots) (block bb0 (params (v0 ptr) (v1 i64) (v2 ptr)) (inst (res) (atomic store seq-cst v0 v1 #nil)) (inst (res (v3 i64)) (atomic load seq-cst v2 #nil #nil)) (ret v3)))))»
+
+        do {
+            for from [false, true] let basic {
+                let string asm_sc64 ← compile_lir_asm(sc_store_64, basic, lir.default_display_tokens())
+                assert ¬ asm_sc64.contains(".long")
+                assert asm_sc64.contains("stlr ")
+                assert asm_sc64.contains("dmb ish")
+                let list<signed> obj_sc64 ← compile_lir_sexp_to_macho(sc_store_64, basic)
+                assert contains_bytes(obj_sc64, [0xbf, 0x3b, 0x03, 0xd5])
+
+                let string asm_sc8 ← compile_lir_asm(sc_store_8, basic, lir.default_display_tokens())
+                assert ¬ asm_sc8.contains(".long")
+                assert asm_sc8.contains("stlrb ")
+                assert asm_sc8.contains("dmb ish")
+
+                let string asm_rel ← compile_lir_asm(rel_store_64, basic, lir.default_display_tokens())
+                assert asm_rel.contains("stlr ")
+                assert ¬ asm_rel.contains("dmb ish")
+                let list<signed> obj_rel ← compile_lir_sexp_to_macho(rel_store_64, basic)
+                assert ¬ contains_bytes(obj_rel, [0xbf, 0x3b, 0x03, 0xd5])
+
+                let string asm_rlx_st ← compile_lir_asm(rlx_store_64, basic, lir.default_display_tokens())
+                assert asm_rlx_st.contains("str ")
+                assert ¬ asm_rlx_st.contains("stlr")
+                assert ¬ asm_rlx_st.contains("dmb ish")
+
+                let string asm_acq_ld ← compile_lir_asm(acq_load_64, basic, lir.default_display_tokens())
+                assert asm_acq_ld.contains("ldar ")
+                assert ¬ asm_acq_ld.contains("dmb ish")
+
+                let string asm_rlx_ld ← compile_lir_asm(rlx_load_64, basic, lir.default_display_tokens())
+                assert asm_rlx_ld.contains("ldr ")
+                assert ¬ asm_rlx_ld.contains("ldar")
+                assert ¬ asm_rlx_ld.contains("dmb ish")
+
+                let string asm_sl ← compile_lir_asm(sc_store_load, basic, lir.default_display_tokens())
+                assert arm_count_substr(asm_sl, "dmb ish") ≡ 1
+                let list<string> sl_parts ← asm_sl.split("dmb ish")
+                assert sl_parts.length() ≡ 2
+                let list<string> before_lines ← sl_parts[0].trim().split("\n")
+                assert before_lines[before_lines.length() - 1].contains("stlr ")
+                assert sl_parts[1].contains("ldar ")
+            }
+        }
+        catch err { panic err }
+    }
+}
+
+fn switch_lir_src(string name, string scrut_ty, list<string> keys) → string {
+    mut list<string> arms ← []
+
+    for from keys let k {
+        arms.append("(§ (bb1))"(k))
+    }
+
+    return «(lir (schema 1) (name "§0") (entries (entry export "§0" fn0)) (functions (fn fn0 "§0" (sig (cc fast) (params §1) (rets i64)) (slots) (block bb0 (params (v0 §1)) (switch v0 (cases §2) (bb2))) (block bb1 (params) (inst (res (v1 i64)) (const (i64 +1))) (ret v1)) (block bb2 (params) (inst (res (v2 i64)) (const (i64 +0))) (ret v2)))))»(name, scrut_ty, arms.join(" "))
+}
+
+fn switch_asm_err(string src, bool basic) → string {
+    do {
+        let string ? ← compile_lir_asm(src, basic, lir.default_display_tokens())
+        return ""
+    }
+    catch err {
+        return err
+    }
+}
+
+describe "aarch64 switch key validation and extension" {
+    test "rejects mixed signed/unsigned and out-of-range switch keys fail-closed" {
+        for from [false, true] let basic {
+            assert switch_asm_err(switch_lir_src("i8_mixed", "i8", ["-1", "200"]), basic).contains("mixes negative and unsigned")
+            assert switch_asm_err(switch_lir_src("i16_mixed", "i16", ["-1", "40000"]), basic).contains("mixes negative and unsigned")
+            assert switch_asm_err(switch_lir_src("i32_mixed", "i32", ["-1", "3000000000"]), basic).contains("mixes negative and unsigned")
+            assert switch_asm_err(switch_lir_src("i8_under", "i8", ["-129"]), basic).contains("out of range")
+            assert switch_asm_err(switch_lir_src("i8_over", "i8", ["256"]), basic).contains("out of range")
+            assert switch_asm_err(switch_lir_src("i16_under", "i16", ["-32769"]), basic).contains("out of range")
+            assert switch_asm_err(switch_lir_src("i16_over", "i16", ["65536"]), basic).contains("out of range")
+            assert switch_asm_err(switch_lir_src("i32_under", "i32", ["-2147483649"]), basic).contains("out of range")
+            assert switch_asm_err(switch_lir_src("i32_over", "i32", ["4294967296"]), basic).contains("out of range")
+        }
+    }
+
+    test "sign-extends signed switches, zero-extends unsigned switches, and emits scalar-int-ops switch fixtures" {
+        do {
+            for from [false, true] let basic {
+                let string asm_i8_s ← compile_lir_asm(switch_lir_src("i8_s", "i8", ["-1", "127"]), basic, lir.default_display_tokens())
+                assert asm_i8_s.contains("sbfm x9, x9, #0, #7")
+                assert ¬ asm_i8_s.contains("ubfm w9, w9, #0, #7")
+
+                let string asm_i8_u ← compile_lir_asm(switch_lir_src("i8_u", "i8", ["0", "200"]), basic, lir.default_display_tokens())
+                assert asm_i8_u.contains("ubfm w9, w9, #0, #7")
+                assert ¬ asm_i8_u.contains("sbfm x9, x9, #0, #7")
+
+                let string asm_i16_s ← compile_lir_asm(switch_lir_src("i16_s", "i16", ["-1", "32767"]), basic, lir.default_display_tokens())
+                assert asm_i16_s.contains("sbfm x9, x9, #0, #15")
+                assert ¬ asm_i16_s.contains("ubfm w9, w9, #0, #15")
+
+                let string asm_i16_u ← compile_lir_asm(switch_lir_src("i16_u", "i16", ["0", "40000"]), basic, lir.default_display_tokens())
+                assert asm_i16_u.contains("ubfm w9, w9, #0, #15")
+                assert ¬ asm_i16_u.contains("sbfm x9, x9, #0, #15")
+
+                let string asm_i32_u ← compile_lir_asm(switch_lir_src("i32_u", "i32", ["0", "3000000000"]), basic, lir.default_display_tokens())
+                assert ¬ asm_i32_u.contains("sbfm x9, x9, #0, #31")
+            }
+
+            let string scalar_raw ← fs.read_file<string>("emitters/isa/tests/fixtures/scalar-int-ops.lir")
+            let string scalar_ops ← protocol.extract_lir_section(scalar_raw).replace("(functions", «(entries (entry export "switch_i8_signed" fn49) (entry export "switch_i64_args" fn48)) (functions»)
+            let string ops_asm ← compile_lir_asm(scalar_ops, true, lir.default_display_tokens())
+            assert ops_asm.contains("sbfm x9, x9, #0, #7")
         }
         catch err { panic err }
     }

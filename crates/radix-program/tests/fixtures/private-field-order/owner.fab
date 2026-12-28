@@ -1,0 +1,33 @@
++++ toml
+locale = "en"
+
++++ faber
+class Entry {
+    let signed value
+}
+
+@ public
+class Catalog {
+    @ private
+    mut list<Entry> entries
+    let signed marker
+
+    fn add(signed value) → void {
+        self.entries.append(Entry { value ← value })
+    }
+
+    fn total() → signed {
+        mut signed result ← 0
+
+        for from self.entries let entry {
+            result ← result + entry.value
+        }
+
+        return result
+    }
+}
+
+@ public
+fn make_catalog() → Catalog {
+    return Catalog { entries ← [Entry { value ← 7 }], marker ← 11 }
+}

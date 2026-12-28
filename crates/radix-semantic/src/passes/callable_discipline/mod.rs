@@ -123,6 +123,7 @@ pub fn settled_static_defs(hir: &HirModule, report: &CallableDisciplineReport) -
             | HirItemKind::Enum(_)
             | HirItemKind::TypeAlias(_)
             | HirItemKind::Schema(_)
+            | HirItemKind::Space(_)
             | HirItemKind::Constant(_)
             | HirItemKind::Import(_) => {}
         }
@@ -223,6 +224,7 @@ pub(crate) fn verify(
             HirItemKind::Enum(_)
             | HirItemKind::TypeAlias(_)
             | HirItemKind::Schema(_)
+            | HirItemKind::Space(_)
             | HirItemKind::Constant(_)
             | HirItemKind::Import(_) => {}
         }

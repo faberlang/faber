@@ -291,7 +291,7 @@ fn the_production_read_window_wrapper_restores_on_ok_and_err() {
         function: &function,
         signature: &signature,
         context: &context,
-        domain: 0,
+        domain: Some(0),
         rank: 1,
         nested_workgroup: None,
         functions: &[],

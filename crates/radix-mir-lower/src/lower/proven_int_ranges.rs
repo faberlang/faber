@@ -15,11 +15,12 @@
 //!   width) materialize a fresh temp copy so branch-local bounds never leak outside their branch.
 
 use super::{
-    DefId, FunctionBuilder, FxHashMap, FxHashSet, HirExpression, MirCallee, MirFunction, MirFunctionId, MirLocalId,
-    MirOperand, MirParamMode, MirPlace, MirPlaceBase, MirProgram, MirStatementKind, MirTempId, MirTerminatorKind,
+    DefId, FunctionBuilder, FxHashMap, FxHashSet, HirExpression, MirCallee, MirCollectionOp, MirFunction,
+    MirFunctionId, MirIntrinsic, MirLocalId, MirOperand, MirOptionChainLink, MirOptionOp, MirParamMode, MirPlace,
+    MirPlaceBase, MirProgram, MirRuntimeCall, MirStatement, MirStatementKind, MirTempId, MirTerminatorKind, MirValue,
     MirValueKind, NumericWidth, Primitive, RuntimeSizeBinding, ShapeRelation, Type, TypeId, TypeTable,
 };
-use radix_mir::{MirFunctionIntRanges, MirIntRange};
+use radix_mir::{MirAtomicOp, MirFunctionIntRanges, MirHostLaneCaptureMode, MirHostLaneLaunch, MirIntRange};
 use radix_types::numeric_range::ExactRange;
 
 /// Pre-analyzed shape obligations, proven-index facts, and exact host integer intervals
@@ -208,6 +209,185 @@ impl FunctionBuilder<'_> {
     }
 }
 
+#[derive(Clone, Copy)]
+enum CollectionArgPosture {
+    /// All arguments are read strictly by value.
+    AllByValue,
+    /// Argument 0 is mutated in place or borrowed; trailing arguments are passed by value.
+    ReceiverMutOrBorrow,
+}
+
+fn collection_arg_posture(op: MirCollectionOp) -> CollectionArgPosture {
+    match op {
+        MirCollectionOp::Append
+        | MirCollectionOp::AppendEncodedBytes { .. }
+        | MirCollectionOp::Put
+        | MirCollectionOp::Delete
+        | MirCollectionOp::RemoveFirst
+        | MirCollectionOp::RemoveLast
+        | MirCollectionOp::ReverseInPlace
+        | MirCollectionOp::HeapPush
+        | MirCollectionOp::HeapPop
+        | MirCollectionOp::TensorSet
+        | MirCollectionOp::TensorFill
+        | MirCollectionOp::TensorCopyInto
+        | MirCollectionOp::TensorSliceView
+        | MirCollectionOp::SparseSet
+        | MirCollectionOp::ByteView
+        | MirCollectionOp::ByteViewChecked => CollectionArgPosture::ReceiverMutOrBorrow,
+        MirCollectionOp::ArrayAdd
+        | MirCollectionOp::ArraySub
+        | MirCollectionOp::ArrayMul
+        | MirCollectionOp::ArrayDiv
+        | MirCollectionOp::ArrayMod
+        | MirCollectionOp::ArrayTrueDiv
+        | MirCollectionOp::ArrayNeg
+        | MirCollectionOp::ArrayLt
+        | MirCollectionOp::ArrayGt
+        | MirCollectionOp::ArrayLtEq
+        | MirCollectionOp::ArrayGtEq
+        | MirCollectionOp::ArrayValueEq
+        | MirCollectionOp::ArrayValueNotEq
+        | MirCollectionOp::ArrayAnd
+        | MirCollectionOp::ArrayOr
+        | MirCollectionOp::ArrayNot
+        | MirCollectionOp::AppendImmutable
+        | MirCollectionOp::Index
+        | MirCollectionOp::IsEmpty
+        | MirCollectionOp::Length
+        | MirCollectionOp::Contains
+        | MirCollectionOp::First
+        | MirCollectionOp::Last
+        | MirCollectionOp::Reverse
+        | MirCollectionOp::Sort
+        | MirCollectionOp::SortByKeys
+        | MirCollectionOp::Compare
+        | MirCollectionOp::Union
+        | MirCollectionOp::Intersection
+        | MirCollectionOp::Difference
+        | MirCollectionOp::SymmetricDifference
+        | MirCollectionOp::IsSubset
+        | MirCollectionOp::IsSuperset
+        | MirCollectionOp::IsStrictSubset
+        | MirCollectionOp::IsStrictSuperset
+        | MirCollectionOp::Slice
+        | MirCollectionOp::SliceFrom
+        | MirCollectionOp::TextSliceBytes
+        | MirCollectionOp::TextByteLen
+        | MirCollectionOp::Take
+        | MirCollectionOp::TakeLast
+        | MirCollectionOp::DropFirst
+        | MirCollectionOp::StartsWith
+        | MirCollectionOp::EndsWith
+        | MirCollectionOp::Uppercase
+        | MirCollectionOp::Lowercase
+        | MirCollectionOp::Trim
+        | MirCollectionOp::Split
+        | MirCollectionOp::Replace
+        | MirCollectionOp::Find
+        | MirCollectionOp::Join
+        | MirCollectionOp::Absolute
+        | MirCollectionOp::Signum
+        | MirCollectionOp::Minimum
+        | MirCollectionOp::Maximum
+        | MirCollectionOp::Approximate
+        | MirCollectionOp::Round
+        | MirCollectionOp::Floor
+        | MirCollectionOp::Ceiling
+        | MirCollectionOp::Truncate
+        | MirCollectionOp::ScalarMath(_)
+        | MirCollectionOp::SinCos
+        | MirCollectionOp::Atan2
+        | MirCollectionOp::Hypot
+        | MirCollectionOp::Ldexp
+        | MirCollectionOp::Fma
+        | MirCollectionOp::Sum
+        | MirCollectionOp::ArgMax
+        | MirCollectionOp::ArgMin
+        | MirCollectionOp::Argsort
+        | MirCollectionOp::TopK
+        | MirCollectionOp::TensorSumAxis
+        | MirCollectionOp::TensorShape
+        | MirCollectionOp::TensorReshape
+        | MirCollectionOp::TensorGet
+        | MirCollectionOp::TensorCreate
+        | MirCollectionOp::TensorFromFlat
+        | MirCollectionOp::TensorFlatten
+        | MirCollectionOp::TensorMaterialize
+        | MirCollectionOp::TensorSlice
+        | MirCollectionOp::TensorSliceNd
+        | MirCollectionOp::TensorRank
+        | MirCollectionOp::TensorNorm
+        | MirCollectionOp::TensorAdd
+        | MirCollectionOp::TensorSub
+        | MirCollectionOp::TensorMul
+        | MirCollectionOp::TensorMatMul
+        | MirCollectionOp::TensorMean
+        | MirCollectionOp::TensorMax
+        | MirCollectionOp::TensorMin
+        | MirCollectionOp::TensorLayerNorm
+        | MirCollectionOp::TensorRmsNorm
+        | MirCollectionOp::TensorRope
+        | MirCollectionOp::TensorRopeHalf
+        | MirCollectionOp::TensorGather
+        | MirCollectionOp::TensorScatterAdd
+        | MirCollectionOp::TensorCausalMaskedSoftmax
+        | MirCollectionOp::TensorQuantizedMatMul
+        | MirCollectionOp::TensorGroupedMatMul
+        | MirCollectionOp::TensorBatchedAttention
+        | MirCollectionOp::TensorSsmConv1d
+        | MirCollectionOp::TensorSsmScan
+        | MirCollectionOp::TensorDiv
+        | MirCollectionOp::TensorNeg
+        | MirCollectionOp::TensorMath(_)
+        | MirCollectionOp::TensorMath2(_)
+        | MirCollectionOp::TensorLdexp
+        | MirCollectionOp::TensorFma
+        | MirCollectionOp::TensorGelu
+        | MirCollectionOp::TensorRelu
+        | MirCollectionOp::TensorSoftmax
+        | MirCollectionOp::TensorTranspose
+        | MirCollectionOp::TensorCruxEntropia
+        | MirCollectionOp::TensorCruxEntropiaInteger
+        | MirCollectionOp::TensorCruxEntropiaIntegerVjp
+        | MirCollectionOp::TensorLogSumExp
+        | MirCollectionOp::TensorLogSumExpVjp
+        | MirCollectionOp::TensorConcat
+        | MirCollectionOp::TensorSliceAxis
+        | MirCollectionOp::TensorExpand
+        | MirCollectionOp::TensorShift
+        | MirCollectionOp::TensorIndexedGather
+        | MirCollectionOp::TensorIndexedScatter
+        | MirCollectionOp::TensorTopk
+        | MirCollectionOp::SparseNonzeroCount
+        | MirCollectionOp::SparseDensify
+        | MirCollectionOp::SparseGet
+        | MirCollectionOp::IntervalIntersect
+        | MirCollectionOp::IntervalUnion
+        | MirCollectionOp::IntervalLength
+        | MirCollectionOp::IntervalContains
+        | MirCollectionOp::IntervalClamp
+        | MirCollectionOp::IntervalMaterialize
+        | MirCollectionOp::Keys
+        | MirCollectionOp::Values
+        | MirCollectionOp::RegexMatches
+        | MirCollectionOp::RegexFind
+        | MirCollectionOp::MatchText
+        | MirCollectionOp::MatchStart
+        | MirCollectionOp::MatchEnd
+        | MirCollectionOp::MatchGroup
+        | MirCollectionOp::MatchNamed
+        | MirCollectionOp::RegexFindAll
+        | MirCollectionOp::RegexSplit
+        | MirCollectionOp::RegexReplace
+        | MirCollectionOp::TextEscape
+        | MirCollectionOp::RegexReplaceEach
+        | MirCollectionOp::CordCursor
+        | MirCollectionOp::HeapPeek
+        | MirCollectionOp::HeapIsFull => CollectionArgPosture::AllByValue,
+    }
+}
+
 #[derive(Default)]
 struct WriteScan {
     local_writes: FxHashMap<MirLocalId, usize>,
@@ -253,6 +433,95 @@ impl WriteScan {
         }
     }
 
+    fn poison_all(&mut self, operands: &[MirOperand]) {
+        for operand in operands {
+            self.poison_operand(operand);
+        }
+    }
+
+    fn scan_statement(
+        &mut self,
+        stmt: &MirStatement,
+        fn_modes: &FxHashMap<MirFunctionId, Vec<MirParamMode>>,
+        def_modes: &FxHashMap<DefId, Option<Vec<MirParamMode>>>,
+    ) {
+        match &stmt.kind {
+            MirStatementKind::Assign { place, value } => {
+                self.record_write(place);
+                self.scan_value(value, fn_modes, def_modes);
+            }
+            MirStatementKind::Construct { destination, aggregate: _ } => {
+                self.record_write(destination);
+            }
+            MirStatementKind::Call { destination, callee, args } => {
+                if let Some(dest) = destination {
+                    self.record_write(dest);
+                }
+                self.scan_call_args(callee, args, fn_modes, def_modes);
+            }
+            MirStatementKind::RuntimeCall { destination, call } => {
+                if let Some(dest) = destination {
+                    self.record_write(dest);
+                }
+                self.scan_runtime_call(call, fn_modes, def_modes);
+            }
+        }
+    }
+
+    fn scan_terminator(
+        &mut self,
+        kind: &MirTerminatorKind,
+        fn_modes: &FxHashMap<MirFunctionId, Vec<MirParamMode>>,
+        def_modes: &FxHashMap<DefId, Option<Vec<MirParamMode>>>,
+    ) {
+        match kind {
+            MirTerminatorKind::Return(_)
+            | MirTerminatorKind::ReturnError(_)
+            | MirTerminatorKind::Goto(_)
+            | MirTerminatorKind::Branch { .. }
+            | MirTerminatorKind::Switch { .. }
+            | MirTerminatorKind::Unreachable => {}
+            MirTerminatorKind::TryCall { destination, callee, args, error_place, .. } => {
+                if let Some(dest) = destination {
+                    self.record_write(dest);
+                }
+                self.record_write(error_place);
+                self.scan_call_args(callee, args, fn_modes, def_modes);
+            }
+        }
+    }
+
+    fn scan_value(
+        &mut self,
+        value: &MirValue,
+        fn_modes: &FxHashMap<MirFunctionId, Vec<MirParamMode>>,
+        def_modes: &FxHashMap<DefId, Option<Vec<MirParamMode>>>,
+    ) {
+        match &value.kind {
+            MirValueKind::Operand(_)
+            | MirValueKind::Closure(_)
+            | MirValueKind::Unary { .. }
+            | MirValueKind::Binary { .. }
+            | MirValueKind::TensorExtent { .. } => {}
+            MirValueKind::Option(op) => match op {
+                MirOptionOp::None
+                | MirOptionOp::Some(_)
+                | MirOptionOp::IsNil(_)
+                | MirOptionOp::IsNotNil(_)
+                | MirOptionOp::Unwrap { .. }
+                | MirOptionOp::Coalesce { .. } => {}
+                MirOptionOp::Chain { base: _, link } => match link {
+                    MirOptionChainLink::Field(_)
+                    | MirOptionChainLink::VariantField { .. }
+                    | MirOptionChainLink::Index(_) => {}
+                    MirOptionChainLink::Call { callee, args } => {
+                        self.scan_call_args(callee, args, fn_modes, def_modes);
+                    }
+                },
+            },
+        }
+    }
+
     fn scan_call_args(
         &mut self,
         callee: &MirCallee,
@@ -266,14 +535,119 @@ impl WriteScan {
             MirCallee::Closure(_) | MirCallee::Value(_) => None,
         };
         let Some(modes) = modes else {
-            for arg in args {
-                self.poison_operand(arg);
-            }
+            self.poison_all(args);
             return;
         };
         for (idx, arg) in args.iter().enumerate() {
             if matches!(modes.get(idx), None | Some(MirParamMode::MutRef)) {
                 self.poison_operand(arg);
+            }
+        }
+    }
+
+    fn scan_runtime_call(
+        &mut self,
+        call: &MirRuntimeCall,
+        fn_modes: &FxHashMap<MirFunctionId, Vec<MirParamMode>>,
+        def_modes: &FxHashMap<DefId, Option<Vec<MirParamMode>>>,
+    ) {
+        match &call.intrinsic {
+            // WHY: These intrinsics read their operands strictly by value and never mutate or
+            // alias any passed place.
+            MirIntrinsic::Assert
+            | MirIntrinsic::FormatString { .. }
+            | MirIntrinsic::FormatValue { .. }
+            | MirIntrinsic::Convert(_)
+            | MirIntrinsic::CharClassification(_)
+            | MirIntrinsic::Panic
+            | MirIntrinsic::Abort
+            | MirIntrinsic::TypeCheck(_)
+            | MirIntrinsic::TensorShapeCheck(_)
+            | MirIntrinsic::TensorShapeSize(_)
+            | MirIntrinsic::Duplicate
+            | MirIntrinsic::TensorLift(_)
+            | MirIntrinsic::Pow
+            | MirIntrinsic::VectorOp(_)
+            | MirIntrinsic::Complex(_)
+            | MirIntrinsic::ShapedCompare(_)
+            | MirIntrinsic::TensorPermute(_)
+            | MirIntrinsic::ScaledContraction(_)
+            | MirIntrinsic::RoutedContraction(_)
+            | MirIntrinsic::WordBit(_) => {}
+            MirIntrinsic::Collection(op) => self.scan_collection_args(*op, &call.args),
+            MirIntrinsic::Atomic(op) => self.scan_atomic_args(*op, &call.args),
+            MirIntrinsic::HostLaneLaunch(launch) => self.scan_host_lane_args(launch, &call.args),
+            MirIntrinsic::ThreadReduce(reduce_op) => {
+                // EDGE: `ThreadReduce` captures operands in `call.args` and embeds inline
+                // per-element statements referencing enclosing locals/temps in `term_body`.
+                self.poison_all(&call.args);
+                for stmt in &reduce_op.term_body {
+                    self.scan_statement(stmt, fn_modes, def_modes);
+                }
+            }
+            // WHY: Fail closed for intrinsics that write/borrow passed places (`DeviceBlock::Enter`,
+            // `TextBytesView`), dispatch to opaque external/channel/generator/gradient state, or
+            // carry 0-arg markers where any unexpected argument must lose its retained bound.
+            MirIntrinsic::DeviceBlock(_)
+            | MirIntrinsic::Provider(_)
+            | MirIntrinsic::ChannelOpen
+            | MirIntrinsic::ChannelSetOpener
+            | MirIntrinsic::Channel(_)
+            | MirIntrinsic::ReadAll
+            | MirIntrinsic::Suspend
+            | MirIntrinsic::GpuBuiltin(_)
+            | MirIntrinsic::CursorStream(_)
+            | MirIntrinsic::Gradient(_)
+            | MirIntrinsic::Scan(_)
+            | MirIntrinsic::TensorEdgePolicy(_)
+            | MirIntrinsic::EligibilityScope(_)
+            | MirIntrinsic::TextBytesView => {
+                self.poison_all(&call.args);
+            }
+        }
+    }
+
+    fn scan_collection_args(&mut self, op: MirCollectionOp, args: &[MirOperand]) {
+        match collection_arg_posture(op) {
+            CollectionArgPosture::AllByValue => {}
+            CollectionArgPosture::ReceiverMutOrBorrow => {
+                if let Some(receiver) = args.first() {
+                    self.poison_operand(receiver);
+                }
+            }
+        }
+    }
+
+    fn scan_atomic_args(&mut self, op: MirAtomicOp, args: &[MirOperand]) {
+        let expected_arity = match op {
+            MirAtomicOp::Load => 1,
+            MirAtomicOp::Store | MirAtomicOp::Exchange => 2,
+            MirAtomicOp::CompareExchange => 3,
+        };
+        // EDGE: Fail closed when arity disagrees with the atomic intrinsic contract.
+        if args.len() != expected_arity {
+            self.poison_all(args);
+            return;
+        }
+        // WHY: Argument 0 names the atomic cell storage; remaining operands are scalar values.
+        if let Some(cell) = args.first() {
+            self.poison_operand(cell);
+        }
+    }
+
+    fn scan_host_lane_args(&mut self, launch: &MirHostLaneLaunch, args: &[MirOperand]) {
+        let Some((_, capture_args)) = args.split_first() else {
+            return;
+        };
+        // EDGE: Fail closed when launch capture count does not match explicit arguments.
+        if capture_args.len() != launch.captures.len() {
+            self.poison_all(args);
+            return;
+        }
+        for (arg, mode) in capture_args.iter().zip(&launch.captures) {
+            match mode {
+                MirHostLaneCaptureMode::Owned | MirHostLaneCaptureMode::Ref => {}
+                MirHostLaneCaptureMode::MutRef => self.poison_operand(arg),
             }
         }
     }
@@ -291,29 +665,9 @@ fn filter_function_ranges(
     let mut scan = WriteScan::default();
     for block in &func.blocks {
         for stmt in &block.statements {
-            match &stmt.kind {
-                MirStatementKind::Assign { place, .. } => scan.record_write(place),
-                MirStatementKind::Construct { destination, .. } => scan.record_write(destination),
-                MirStatementKind::Call { destination, callee, args } => {
-                    if let Some(dest) = destination {
-                        scan.record_write(dest);
-                    }
-                    scan.scan_call_args(callee, args, fn_modes, def_modes);
-                }
-                MirStatementKind::RuntimeCall { destination, .. } => {
-                    if let Some(dest) = destination {
-                        scan.record_write(dest);
-                    }
-                }
-            }
+            scan.scan_statement(stmt, fn_modes, def_modes);
         }
-        if let MirTerminatorKind::TryCall { destination, callee, args, error_place, .. } = &block.terminator.kind {
-            if let Some(dest) = destination {
-                scan.record_write(dest);
-            }
-            scan.record_write(error_place);
-            scan.scan_call_args(callee, args, fn_modes, def_modes);
-        }
+        scan.scan_terminator(&block.terminator.kind, fn_modes, def_modes);
     }
 
     let immutable_locals: FxHashSet<MirLocalId> = func

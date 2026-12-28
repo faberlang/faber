@@ -230,6 +230,9 @@ pub trait HirExpressionLoweringVisitor {
             HirExpressionKind::TypeCheck { positive, expr: inner, ty, .. } => {
                 self.visit_type_check_expr(*positive, *ty, inner, expr)
             }
+            HirExpressionKind::PointConstruct { space, target, fields } => {
+                self.visit_point_construct_expr(space, *target, fields, expr)
+            }
             other => self.visit_unsupported_expr(other, expr),
         }
     }
@@ -762,6 +765,15 @@ pub trait HirExpressionLoweringVisitor {
 
     /// Lower a carried-state reduction expression (`CarriedReduce`) as an inline CFG fold.
     fn visit_carried_reduce_expr(&mut self, expr: &HirExpression) -> Option<MirOperand>;
+
+    /// Lower a checked `point<S> { ... } [from p]` construction expression.
+    fn visit_point_construct_expr(
+        &mut self,
+        space: &radix_hir::HirSpaceExpr,
+        target: TypeId,
+        fields: &[radix_hir::HirObjectField],
+        expr: &HirExpression,
+    ) -> Option<MirOperand>;
 }
 
 impl HirExpressionLoweringVisitor for FunctionBuilder<'_> {
@@ -1369,5 +1381,15 @@ impl HirExpressionLoweringVisitor for FunctionBuilder<'_> {
 
     fn visit_carried_reduce_expr(&mut self, expr: &HirExpression) -> Option<MirOperand> {
         self.lower_carried_reduce_expr(expr)
+    }
+
+    fn visit_point_construct_expr(
+        &mut self,
+        space: &radix_hir::HirSpaceExpr,
+        target: TypeId,
+        fields: &[radix_hir::HirObjectField],
+        expr: &HirExpression,
+    ) -> Option<MirOperand> {
+        self.lower_point_construct(space, target, fields, expr)
     }
 }

@@ -196,6 +196,7 @@ pub(super) fn interface_nominal_kind_from_wire(
         radix_hir_fhir::NominalKind::Struct => InterfaceNominalKind::Struct,
         radix_hir_fhir::NominalKind::Enum => InterfaceNominalKind::Enum,
         radix_hir_fhir::NominalKind::Interface => InterfaceNominalKind::Interface,
+        radix_hir_fhir::NominalKind::Space => InterfaceNominalKind::Space,
     }
 }
 
@@ -208,6 +209,7 @@ pub(super) fn interface_nominal_kind_to_wire(
         InterfaceNominalKind::Struct => radix_hir_fhir::NominalKind::Struct,
         InterfaceNominalKind::Enum => radix_hir_fhir::NominalKind::Enum,
         InterfaceNominalKind::Interface => radix_hir_fhir::NominalKind::Interface,
+        InterfaceNominalKind::Space => radix_hir_fhir::NominalKind::Space,
     }
 }
 
@@ -218,5 +220,6 @@ pub(super) fn nominal_kind_wire_sort_key(kind: radix_hir_fhir::NominalKind) -> u
         radix_hir_fhir::NominalKind::Struct => 0,
         radix_hir_fhir::NominalKind::Enum => 1,
         radix_hir_fhir::NominalKind::Interface => 2,
+        radix_hir_fhir::NominalKind::Space => 3,
     }
 }

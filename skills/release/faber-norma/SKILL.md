@@ -1,42 +1,60 @@
 ---
 name: faber-norma
-description: "Find and use common Norma modules with version-matched signatures."
+description: "Find and use all Norma standard-library modules with version-matched signatures."
 ---
 
-# Norma quick start
+# Norma standard library
 
-Use `faber doc norma` for the module index and `faber doc norma:<module>`
-for the live signatures of the installed version. Module paths stay English
-in all reader locales; member names follow the locale. Import a namespace with
-`import from "norma:fs" let fs`, or individual members with
-`import from "norma:console" let { print }`. The core guide has a complete
-console example. Handle failable calls (`E1137`) with `do`/`catch`, `⊥`, or a
-compatible `⇥` channel; do not assume every module uses the same error type.
-In particular, `console.print` fails with `fault.IoFault` — calling it inside a
-helper function outside `main` requires `⇥ fault.IoFault`, `do`/`catch`, or `⊥`.
+Use `faber doc norma` for the module index and `faber doc norma:<module>` for
+live signatures of the installed version. Module paths stay English in every
+locale (`norma:fs`, `norma:json`, ...); `faber:` is an alias for the same
+embedded standard library (`faber:fs` ≡ `norma:fs`). A bare
+`import from "norma:fs"` binds `fs` implicitly; add `let alias` to rename or
+`let { member }` for selective imports.
 
-| Module | Starting point |
-| --- | --- |
-| `norma:console` | `console.print(...)` / `write_line(...)` output (`⇥ fault.IoFault`); `read_line()` returns optional input. |
-| `norma:fs` | `read_file` into a typed `string`, `read_bytes`, `read_lines`, and write operations. File operations can fail. |
-| `norma:process` | `argv()` for arguments, `exit_process(code)` for exit status, `read_env(name)` for optional env, `cwd()` for working directory. |
-| `norma:text` | `join(segments, separator)`, `reverse`, `chars`; string methods cover trim/split/case. |
-| `norma:json` | `parse(wire)` is failable; `try_parse(wire)` returns an optional; `stringify(document)` renders JSON. |
-| `norma:csv` | `parse(wire)` yields rows of strings; `stringify(rows)` renders them. |
-| `norma:time` | `now()`, `parse(wire)` and `render(instant)`; parsing may fail. |
-| Scalar math | Built-in float methods, `π`, operators, and `x.maximum(lo).minimum(hi)`. |
+## Console output contract
 
-For complete examples, search `faber corpus search norma:fs` or the relevant
-module. File formats and I/O errors matter: never silently replace a failed read
-with an empty document unless that is the application's intended policy.
+- `console.out ⇇ "§\n"(x)` and `console.err ⇇ "§\n"(x)`: **preferred default**.
+  Raw sink write (no newline) that traps on write failure — requires no `⇥`
+  channel, so it works directly in infallible helpers.
+- `console.print("§"(x))`: appends `\n` and returns `void ⇥ fault.IoFault`.
+- `console.out.sink("§\n"(x))`: raw write returning `void ⇥ fault.IoFault`.
+- TTY helpers: `stdin_is_tty()`, `stdout_is_tty()`, `stderr_is_tty()`,
+  `tty_size()`, `tty_raw(bool)`, `tty_key()`.
+
+## User-facing modules (26)
+
+| Family | Module | Key entry points |
+| --- | --- | --- |
+| Devices | `norma:console` | `out`/`err` sinks (`⇇`), `print`, `read_line`, `read_bytes`, TTY helpers |
+| Devices | `norma:fs` (+ `fs/path`, `fs/lock`) | `read_file<T>`, `read_bytes`, `Reader`/`reader`, `write_file_durably`, `digest_file`, `create_temp_dir`, `fs/lock.with_lock`, `stat`, `glob` |
+| Devices | `norma:process` | `argv`, `script_path`, `read_env`, `cwd`, `exit_process`, `capture`/`capture_with`, `spawn`/`spawn_with` |
+| Devices | `norma:time` | `now() → instant<ns>`, `Ticker`/`interval`, `parse`, `render`, `construct`, `sleep`, `monotonic` |
+| Devices | `norma:random` | `random_int`, `random_float`, `random_bytes`, `uuid`, `seed` |
+| Devices | `norma:net` (+ `net/unix`) | TCP `listen`/`connect`; Unix-domain `net/unix` (`listen_unix`, `connect_unix`) |
+| Devices | `norma:http` (+ `http/sse`) | HTTP client/server, headers, chunked codec, `http/sse` (`Event`, `parse`, `stringify`) |
+| Devices | `norma:websocket` | WebSocket client and HTTP-upgrade accept |
+| Devices | `norma:db` | SQLite `open`, `query`, `Connection`, `Transaction`, `RowCursor`; errors use **`class DbFault`** (not a union) |
+| Devices | `norma:machine` | `sample(deadline_ms) → Sample ⇥ fault.IoFault` (CPU cores, memory, top procs) |
+| Wire & crypto | `norma:text` | `reverse`, `chars`, `count`, `split_n`, UTF-8 byte encode/decode (use `list.join(sep)` for joining) |
+| Wire & crypto | `norma:json` | `parse` (`⇥ string`), `try_parse` (`json ∪ none`), `stringify`, `stringify_pretty(doc, indent)` |
+| Wire & crypto | `norma:csv` | `parse`, `stringify`, streaming `Decoder` and `Reader`/`reader(fs.Reader, chunk_size)` |
+| Wire & crypto | `norma:toml`, `norma:sexp`, `norma:encoding` | TOML/S-expr codecs; base64/hex/URL encodings |
+| Wire & crypto | `norma:crypto` | `digest<via Alg>`, `hmac<via Alg>`, `verify_ed25519(pk, msg, sig)` |
+| Containers | `norma:sorted_map`, `norma:deque` | Key-ordered `SortedMap<K, V>`; double-ended `Deque<T>` (`deque.empty<T>()`, `append`, `prepend`) |
+| Contracts | `norma:sink`, `norma:order`, `norma:fault`, `norma:value` | `Sink<T>`, `Order`, `IoFault` union, dynamic `value` helpers |
+| Compute | `norma:tensor`, `norma:vector`, `norma:kernel` | Native tensor/vector/kernel helper bridges (scalar math is built-in; `norma:math` is retired `E1873`) |
+
+`faber doc norma` also lists 9 compiler/IR/emitter namespaces (`emitter`, `ir/*`,
+`hir`, `mir`, `air`, `kir`, `lir`, `isa`, `object/*`) for building emitters and
+IR tooling. Handle failable calls (`E1137`) with `do`/`catch`, `⊥`, or `⇥ E`;
+most device modules fail with `fault.IoFault` (`norma:db` uses `DbFault`).
 
 ## Reading a file
 
-Read text with `read_file<string>` and handle the I/O error at the boundary:
-
 ```fab
-import from "norma:console" let console
-import from "norma:fs" let fs
+import from "norma:console"
+import from "norma:fs"
 
 main {
     mut string output ← ""
@@ -46,18 +64,15 @@ main {
     catch err {
         output ← "§"(err)
     }
-    console.print(output)
+    console.out ⇇ "§\n"(output)
 }
 ```
 
-## JSON with local recovery
-
-This complete example serializes a document, parses it back and handles a
-parse or conversion error without confusing it with an optional:
+## JSON roundtrip with local recovery
 
 ```fab
-import from "norma:console" let console
-import from "norma:json" let json
+import from "norma:console"
+import from "norma:json"
 
 @ json
 class Payload {
@@ -67,25 +82,23 @@ class Payload {
 
 main {
     let json literal ← { "wire_name": "Ada", "items": [1, { "ok": true }] }
-    let value broad ← literal ↦ value
-    let json narrowed ← broad ↦ json
-    let Payload payload ← narrowed ↦ Payload
-    let json encoded ← payload ↦ json
+    let value broad ↤ literal
+    let json narrowed ↤ broad
+    let Payload payload ↤ narrowed
+    let json encoded ↤ payload
     let string wire ← json.stringify(encoded)
-    let json ∪ none tentativa ← json.try_parse(wire)
-    console.print(payload.name)
-    console.print(wire)
-    console.print("§"(tentativa))
+    let json ∪ none maybe ← json.try_parse(wire)
+    console.out ⇇ "§ § §\n"(payload.name, wire, maybe)
 
     mut string roundtrip_name ← ""
     do {
         let json reparsed ← json.parse(wire)
-        let Payload roundtrip ← reparsed ↦ Payload
+        let Payload roundtrip ↤ reparsed
         roundtrip_name ← roundtrip.name
     }
     catch err {
         roundtrip_name ← "§"(err)
     }
-    console.print(roundtrip_name)
+    console.out ⇇ "§\n"(roundtrip_name)
 }
 ```

@@ -49,7 +49,15 @@ impl KernelPrinter<'_> {
             }
         };
         let load = if elem == Ty::Bf16 {
-            format!("float{lanes}(*({space} const packed_bfloat{lanes}*)(&{place}))")
+            self.helpers.insert(Helper::Bfloat16);
+            let fn_name = match lanes {
+                2 => "kir_bf16x2_to_f32",
+                4 => "kir_bf16x4_to_f32",
+                _ => {
+                    return Err(not_yet(format!("a wide load of {lanes} bf16 elements")));
+                }
+            };
+            format!("{fn_name}(ushort{lanes}(*({space} const packed_ushort{lanes}*)(&{place})))")
         } else if elem == Ty::F16 {
             format!("float{lanes}(*({space} const packed_half{lanes}*)(&{place}))")
         } else {

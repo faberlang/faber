@@ -243,15 +243,19 @@ pub(super) fn suffix_domain(
         ));
     };
     let domain_source = kernel
-        .signature
-        .resources_by_binding()
-        .filter(|resource| {
-            matches!(
-                resource.kind,
-                radix_mir::MirKernelResourceKind::StorageBuffer
-            )
+        .domain
+        .and_then(|domain| {
+            kernel
+                .signature
+                .resources_by_binding()
+                .filter(|resource| {
+                    matches!(
+                        resource.kind,
+                        radix_mir::MirKernelResourceKind::StorageBuffer
+                    )
+                })
+                .nth(domain)
         })
-        .nth(kernel.domain)
         .and_then(|resource| resource.source_local);
     if domain_source != Some(*source_local) {
         return Err(unsupported(

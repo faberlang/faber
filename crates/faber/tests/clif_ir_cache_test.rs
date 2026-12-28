@@ -96,7 +96,7 @@ fn build_clif_with_phases(
 ) -> (std::process::Output, serde_json::Value) {
     let phase_dir = tempfile::tempdir().expect("phase tempdir");
     let phase_file = phase_dir.path().join("phases.json");
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_faber"));
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_faber-bare"));
     cmd.current_dir(pkg_root)
         .env("FABER_PHASE_COUNTS_PATH", &phase_file)
         .args(["build", "--target", "clif", "-o"])
@@ -145,7 +145,7 @@ fn build_and_run_clif_expect_objects(
     bypass: Option<&str>,
     expected_objects: Option<usize>,
 ) -> String {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_faber"));
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_faber-bare"));
     cmd.current_dir(pkg_root)
         .args(["build", "--target", "clif", "-o"])
         .arg(out_dir);
@@ -626,13 +626,13 @@ main {
     )
     .expect("write main.fab");
 
-    let uncached = Command::new(env!("CARGO_BIN_EXE_faber"))
+    let uncached = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .current_dir(&pkg)
         .args(["build", "--target", "clif", "--no-ir-cache", "-o"])
         .arg(temp.path().join("out-uncached"))
         .output()
         .expect("spawn uncached kernel build");
-    let cached = Command::new(env!("CARGO_BIN_EXE_faber"))
+    let cached = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .current_dir(&pkg)
         .args(["build", "--target", "clif", "-o"])
         .arg(temp.path().join("out-cached"))
@@ -940,7 +940,7 @@ fn clif_l1_output_cache_invalidates_on_imported_library_edit() {
     .expect("write consumer main");
 
     let run_build = |out: &Path| {
-        let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+        let output = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
             .current_dir(&pkg)
             .args(["build", "--target", "clif", "-o"])
             .arg(out)
@@ -992,7 +992,7 @@ fn clif_l1_output_cache_doctor_healthy_and_clean_zero_bytes() {
     assert!(cold_out.status.success());
     assert!(store.is_dir());
 
-    let doctor = Command::new(env!("CARGO_BIN_EXE_faber"))
+    let doctor = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .current_dir(&pkg)
         .args(["cache", "doctor", "--json"])
         .arg(&pkg)
@@ -1012,7 +1012,7 @@ fn clif_l1_output_cache_doctor_healthy_and_clean_zero_bytes() {
         "doctor must audit CLIF L1 output index: {doctor_json}"
     );
 
-    let clean = Command::new(env!("CARGO_BIN_EXE_faber"))
+    let clean = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .current_dir(&pkg)
         .args(["cache", "clean", "--json"])
         .arg(&pkg)

@@ -100,7 +100,7 @@ pub fn is_breakable(block: &HirBlock) -> bool {
 #[must_use]
 pub fn block_is_immediate_rumpe(block: &HirBlock) -> bool {
     block.statements.len() == 1
-        && matches!(block.statements[0].kind, HirStatementKind::Break)
+        && matches!(block.statements[0].kind, HirStatementKind::Break(None))
         && block.expr.is_none()
 }
 
@@ -119,7 +119,7 @@ pub fn block_contains_rumpe(block: &HirBlock) -> bool {
             if self.found {
                 return;
             }
-            if matches!(stmt.kind, HirStatementKind::Break) {
+            if matches!(stmt.kind, HirStatementKind::Break(_)) {
                 self.found = true;
                 return;
             }
@@ -204,7 +204,7 @@ fn perge_sites(statements: &[HirStatement], tail: Option<&HirExpression>) -> Vec
 
     impl HirVisitor for PergeSites {
         fn visit_stmt(&mut self, stmt: &HirStatement) {
-            if matches!(stmt.kind, HirStatementKind::Continue) {
+            if matches!(stmt.kind, HirStatementKind::Continue(_)) {
                 self.sites.push(stmt.id);
                 return;
             }

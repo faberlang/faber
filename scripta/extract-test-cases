@@ -4,7 +4,7 @@
 stdout" or "this program checks / is refused" into single-file corpus cases.
 
     scripta/extract-test-cases <test.rs> <out-dir> [--locale la] [--report report.json]
-                               [--faber target/debug/faber] [--delete-converted]
+                               [--faber target/debug/faber-bare] [--delete-converted]
 
 Each extracted test becomes a case directory `<out-dir>/<test-name>/main.fab`
 (`<out-dir>` is a subject group such as `corpus/behavior/<subject>`): a

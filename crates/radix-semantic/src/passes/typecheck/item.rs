@@ -119,6 +119,7 @@ impl TypeChecker<'_> {
             for (idx, param) in func.params.iter_mut().enumerate() {
                 tc.reject_tensor_edge_policy_value_type(param.ty, param.span);
                 tc.validate_applied_policy_args(param.ty, param.span);
+                tc.validate_point_types_in_type(param.ty, param.span);
                 tc.reject_signature_value_name_extents(param.ty, &value_param_names, param.span);
                 if let Some(default) = &mut param.default {
                     let site = StoreSite::new(HirStoreKind::ParameterDefault).named(param.name);
@@ -181,6 +182,7 @@ impl TypeChecker<'_> {
                 if let Some(ret) = func.ret_ty {
                     tc.reject_tensor_edge_policy_value_type(ret, radix_lexer::Span::default());
                     tc.validate_applied_policy_args(ret, radix_lexer::Span::default());
+                    tc.validate_point_types_in_type(ret, radix_lexer::Span::default());
                     // Return extents cannot remotely bind runtime value parameters any
                     // more than parameter extents can.
                     tc.reject_signature_value_name_extents(
@@ -192,6 +194,7 @@ impl TypeChecker<'_> {
                 if let Some(err) = func.err_ty {
                     tc.reject_tensor_edge_policy_value_type(err, radix_lexer::Span::default());
                     tc.validate_applied_policy_args(err, radix_lexer::Span::default());
+                    tc.validate_point_types_in_type(err, radix_lexer::Span::default());
                 }
                 if !func.field_walk_template
                     && let Some(body) = &mut func.body
@@ -257,6 +260,7 @@ impl TypeChecker<'_> {
         if let Some(ty) = const_item.ty {
             self.reject_tensor_edge_policy_value_type(ty, const_item.value.span);
             self.validate_applied_policy_args(ty, const_item.value.span);
+            self.validate_point_types_in_type(ty, const_item.value.span);
         }
         let ty = if let Some(annotated) = const_item.ty {
             // A typed static initializer states a compile-time fact; a typed
@@ -395,6 +399,7 @@ impl TypeChecker<'_> {
                         for field in &mut struct_item.fields {
                             tc.reject_tensor_edge_policy_value_type(field.ty, item.span);
                             tc.validate_applied_policy_args(field.ty, item.span);
+                            tc.validate_point_types_in_type(field.ty, item.span);
                             tc.check_hashable_keys(field.ty, item.span);
                             if let Some(init) = &mut field.init {
                                 let site = StoreSite::new(HirStoreKind::Field)
@@ -435,10 +440,12 @@ impl TypeChecker<'_> {
                 self.validate_numeric_type_param_defaults(&enum_item.type_params);
                 for field in &enum_item.commune_fields {
                     self.validate_applied_policy_args(field.ty, field.span);
+                    self.validate_point_types_in_type(field.ty, field.span);
                 }
                 for variant in &enum_item.variants {
                     for field in &variant.fields {
                         self.validate_applied_policy_args(field.ty, field.span);
+                        self.validate_point_types_in_type(field.ty, field.span);
                     }
                 }
             }
@@ -447,18 +454,29 @@ impl TypeChecker<'_> {
                 for method in &interface_item.methods {
                     for param in &method.params {
                         self.validate_applied_policy_args(param.ty, param.span);
+                        self.validate_point_types_in_type(param.ty, param.span);
                     }
                     if let Some(ret) = method.ret_ty {
                         self.validate_applied_policy_args(ret, method.span);
+                        self.validate_point_types_in_type(ret, method.span);
                     }
                     if let Some(err) = method.err_ty {
                         self.validate_applied_policy_args(err, method.span);
+                        self.validate_point_types_in_type(err, method.span);
                     }
                 }
             }
             HirItemKind::TypeAlias(alias_item) => {
                 self.validate_numeric_type_param_defaults(&alias_item.type_params);
                 self.validate_applied_policy_args(alias_item.ty, item.span);
+                self.validate_point_types_in_type(alias_item.ty, item.span);
+            }
+            HirItemKind::Space(space) => {
+                if space.derived.is_some() {
+                    let _ = self.try_check_derived_space_decl(item.def_id, space, true);
+                } else {
+                    self.check_base_space_decl(item.def_id, item.span, space);
+                }
             }
             _ => {}
         }
@@ -466,7 +484,7 @@ impl TypeChecker<'_> {
 }
 
 /// Collect HIR type parameter identities and families for the active generic scope.
-fn width_params(
+pub(super) fn width_params(
     genus_params: &[radix_hir::HirTypeParam],
     function_params: &[radix_hir::HirTypeParam],
 ) -> FxHashMap<DefId, (Symbol, Option<radix_syntax::NumericParamKind>)> {
@@ -484,7 +502,7 @@ fn width_params(
 }
 
 /// Numeric-family markers declared on one generic row, keyed by parameter name.
-fn numeric_type_param_families(
+pub(super) fn numeric_type_param_families(
     params: &[radix_hir::HirTypeParam],
 ) -> FxHashMap<Symbol, radix_syntax::NumericParamKind> {
     params

@@ -18,6 +18,16 @@ HERE = Path(__file__).resolve().parent.parent
 MOCK_BINARY = r'''#!/usr/bin/env python3
 import os
 import sys
+for flag, message in {
+    "--invalid-regex-find": "regex syntax error",
+    "--invalid-regex-split": "regex syntax error",
+    "--nul-char-text": "text character contains NUL",
+    "--decimal-align-overflow": "integer overflow",
+    "--decimal-power-overflow": "integer overflow",
+}.items():
+    if flag in sys.argv:
+        print("error: " + message, file=sys.stderr)
+        sys.exit(70)
 if "--trap-class" in sys.argv:
     class_index = sys.argv.index("--trap-class")
     status = int(sys.argv[class_index + 1])
@@ -41,7 +51,7 @@ with open(os.environ["MOCK_LOG"], "a") as log:
     log.write(json.dumps([name, *args]) + "\n")
 if name == "cargo":
     sys.exit(0)
-if name == "faber":
+if name == "faber-full":
     if args[0] == "emit":
         print("/* fake translation unit */")
     else:
@@ -65,18 +75,18 @@ class DiffcheckTest(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        self.here = self.root / "crates/radix-hir-c"
-        (self.here / "scripta").mkdir(parents=True)
-        (self.here / "tests/fixtures/run").mkdir(parents=True)
-        self.script = self.here / "scripta/diffcheck"
-        shutil.copyfile(HERE / "scripta/diffcheck", self.script)
+        self.here = self.root / "emitters-rs/c"
+        (self.here / "scripts").mkdir(parents=True)
+        (self.here / "reference-tests/integration/fixtures/run").mkdir(parents=True)
+        self.script = self.here / "scripts/diffcheck"
+        shutil.copyfile(HERE / "scripts/diffcheck", self.script)
         scripta = self.root / "scripta"
         scripta.mkdir()
         for name in ("fab-section", "fab_sections.py"):
             shutil.copyfile(HERE.parents[1] / "scripta" / name, scripta / name)
         (scripta / "fab-section").chmod(0o755)
-        self.manifest = self.here / "tests/genus-list-corpus.txt"
-        shutil.copyfile(HERE / "tests/genus-list-corpus.txt", self.manifest)
+        self.manifest = self.here / "reference-tests/integration/genus-list-corpus.txt"
+        shutil.copyfile(HERE / "reference-tests/integration/genus-list-corpus.txt", self.manifest)
         self.sources = [
             line for line in self.manifest.read_text().splitlines()
             if line and not line.startswith("#")
@@ -85,19 +95,19 @@ class DiffcheckTest(unittest.TestCase):
             source = self.root / relative
             source.parent.mkdir(parents=True, exist_ok=True)
             source.write_text("+++ text stdout\nok\n\n+++ faber\nprint 1\n")
-        (self.here / "tests/fixtures/run/genus_list_storage.fab").touch()
+        (self.here / "reference-tests/integration/fixtures/run/genus_list_storage.fab").touch()
         tools = self.root / "tools"
         tools.mkdir()
         for name in ["cc", "cargo"]:
             tool = tools / name
             tool.write_text(MOCK_TOOL)
             tool.chmod(0o755)
-        faber = self.root / "target/debug/faber"
+        faber = self.root / "target/debug/faber-full"
         faber.parent.mkdir(parents=True)
         faber.write_text(MOCK_TOOL)
         faber.chmod(0o755)
         self.log = self.root / "calls.jsonl"
-        self.env = dict(os.environ, CC=str(tools / "cc"), MOCK_LOG=str(self.log), TMPDIR=str(self.root))
+        self.env = dict(os.environ, FABER_FULL_BIN=str(faber), CC=str(tools / "cc"), MOCK_LOG=str(self.log), TMPDIR=str(self.root))
         self.env["PATH"] = str(tools) + os.pathsep + os.environ["PATH"]
 
     def run_diffcheck(self, *args, **env):
@@ -114,11 +124,11 @@ class DiffcheckTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("diffcheck: 7 matched, 0 differ", result.stdout)
         calls = self.calls()
-        emitted = {call[-1] for call in calls if call[:2] == ["faber", "emit"]}
+        emitted = {call[-1] for call in calls if call[:2] == ["faber-full", "emit"]}
         expected = {str(self.root / relative) for relative in self.sources}
-        expected.add(str(self.here / "tests/fixtures/run/genus_list_storage.fab"))
+        expected.add(str(self.here / "reference-tests/integration/fixtures/run/genus_list_storage.fab"))
         self.assertEqual(emitted, expected)
-        ran = {call[-1] for call in calls if call[:2] == ["faber", "run"]}
+        ran = {call[-1] for call in calls if call[:2] == ["faber-full", "run"]}
         self.assertEqual(ran, expected)
         for call in calls:
             if call[0] == "cc" and "--version" not in call:

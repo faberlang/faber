@@ -6,7 +6,11 @@ use radix_mir::{MirHostLaneCaptureMode, MirHostLaneLaunch};
 
 impl FunctionBuilder<'_> {
     /// Return `None` before emitting anything when this loop needs ordinary lowering.
-    pub(super) fn try_lower_host_lane(&mut self, expr: &HirExpression) -> Option<Option<MirOperand>> {
+    pub(super) fn try_lower_host_lane(
+        &mut self,
+        expr: &HirExpression,
+        target_id: Option<radix_hir::ControlTargetId>,
+    ) -> Option<Option<MirOperand>> {
         let HirExpressionKind::For {
             coordinates,
             filum: Some(filum),
@@ -229,9 +233,14 @@ impl FunctionBuilder<'_> {
             written_root,
             min_parallel_lanes,
             &captures,
+            target_id,
         )
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "host lane extraction passes resolved lane target id"
+    )]
     fn lower_host_lane_list(
         &mut self,
         expr: &HirExpression,
@@ -248,6 +257,7 @@ impl FunctionBuilder<'_> {
         written_root: DefId,
         min_parallel_lanes: u64,
         captures: &[MirClosureCapture],
+        target_id: Option<radix_hir::ControlTargetId>,
     ) -> Option<Option<MirOperand>> {
         #[expect(clippy::cast_possible_truncation, reason = "synthetic function IDs are u32")]
         let id = MirFunctionId(self.signature.parent_function_id.0 + 1 + self.synthetics.functions.len() as u32);
@@ -311,8 +321,20 @@ impl FunctionBuilder<'_> {
                 nested.bindings.get(&coordinate)?.local,
             ))));
         nested.assign(MirPlace::local(local), MirOperand::Place(place), element_ty, expr.span);
-        nested.visit_block(body);
-        nested.terminate_open_current(MirTerminatorKind::Return(None), body.span);
+        if let Some(target_id) = target_id {
+            let done_id = nested.fresh_block(body.span);
+            let _ = nested.with_breakable(Some(done_id), done_id, None, Some(target_id), |nested| {
+                nested.visit_block(body);
+            });
+            let body_reaches = nested.terminate_open_current(MirTerminatorKind::Goto(done_id), body.span);
+            if body_reaches || nested.range_increment_has_predecessor(done_id) {
+                nested.switch_to(done_id);
+                nested.terminate_current(MirTerminatorKind::Return(None), body.span);
+            }
+        } else {
+            nested.visit_block(body);
+            nested.terminate_open_current(MirTerminatorKind::Return(None), body.span);
+        }
         let blocks = nested.finish_blocks();
         let synthetics = nested.take_synthetic_functions();
         let environments = nested.take_closure_environments();

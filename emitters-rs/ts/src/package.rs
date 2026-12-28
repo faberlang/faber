@@ -664,15 +664,47 @@ fn register_imported_names_from_resolver(
     libraries: Option<&radix_hir::LibraryRegistry>,
 ) {
     let mut bindings = HashSet::new();
+    let mut selective_items = Vec::new();
     for item in &hir.items {
         if let HirItemKind::Import(import) = &item.kind {
-            for item in &import.items {
-                bindings.insert(item.alias.unwrap_or(item.name));
+            if import.selective {
+                let path = generator.resolve_symbol(import.path);
+                let stem = Path::new(path)
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .or_else(|| path.rsplit([':', '/']).next())
+                    .map(str::to_owned);
+                for import_item in &import.items {
+                    selective_items.push((
+                        stem.clone(),
+                        import_item.def_id,
+                        import_item.name,
+                        import_item.alias.unwrap_or(import_item.name),
+                    ));
+                }
+            } else {
+                for import_item in &import.items {
+                    bindings.insert(import_item.alias.unwrap_or(import_item.name));
+                }
             }
         }
     }
     for (namespace, interface) in &resolver.file_interfaces {
+        let ns_name = generator.resolve_symbol(*namespace).to_owned();
+        let has_namespace_binding = bindings.contains(namespace);
         for (member, export) in &interface.exports {
+            if let FileExportSnapshot::Type { def_id, .. } = export
+                && !interface.const_members.contains(member)
+            {
+                for (stem, import_def, import_name, _) in &selective_items {
+                    let matches_def = def_id.is_some_and(|def| def == *import_def);
+                    let matches_name =
+                        stem.as_deref() == Some(ns_name.as_str()) && import_name == member;
+                    if matches_def || matches_name {
+                        generator.register_type_only_import(*import_def);
+                    }
+                }
+            }
             let def = match export {
                 FileExportSnapshot::Type {
                     def_id: Some(def), ..
@@ -686,7 +718,7 @@ fn register_imported_names_from_resolver(
                 .iter()
                 .find_map(|(canonical, visible)| (visible == member).then_some(*canonical))
                 .unwrap_or(*member);
-            if bindings.contains(namespace) {
+            if has_namespace_binding {
                 generator.register_external_def(def, canonical, *namespace);
             }
             if !libraries.is_some_and(|lib| lib.items.contains_key(&def)) {
@@ -698,6 +730,15 @@ fn register_imported_names_from_resolver(
                 ..
             } = export
             {
+                for (stem, import_def, import_name, local_binding) in &selective_items {
+                    let matches_def = def == *import_def;
+                    let matches_name =
+                        stem.as_deref() == Some(ns_name.as_str()) && import_name == member;
+                    if matches_def || matches_name {
+                        generator.register_selective_enum_binding(def, *local_binding);
+                    }
+                }
+                let enum_module = (!has_namespace_binding).then_some(ns_name.as_str());
                 for variant in variants {
                     let fields = shared_fields
                         .iter()
@@ -706,11 +747,11 @@ fn register_imported_names_from_resolver(
                         .collect();
                     generator.register_external_variant(
                         def,
-                        None,
+                        enum_module,
                         variant.def_id,
                         variant.name,
                         fields,
-                        bindings.contains(namespace).then_some(*namespace),
+                        has_namespace_binding.then_some(*namespace),
                     );
                 }
             }

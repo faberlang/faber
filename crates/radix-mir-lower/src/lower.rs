@@ -93,6 +93,7 @@ mod kernel_call_body;
 mod kernel_eligibility;
 /// Device launch-grid lowering for pre-scanned lane loops and whole-grid reductions.
 pub mod lane_form;
+mod virtual_space_lane;
 
 /// Local generic instantiation and concrete shape finalization.
 pub mod monomorphize;
@@ -110,6 +111,10 @@ pub mod runtime;
 mod runtime_size_carrier;
 mod scan;
 mod scan_device;
+/// Reusable concrete space coordinate, stride, and membership descriptor over [`radix_types::SpaceDomainSpec`].
+pub mod space;
+mod space_query;
+pub use space::{SpaceLoweringDescriptor, SpaceLoweringRefError};
 mod stmt;
 mod tensor_edge;
 mod tensor_lift;
@@ -656,6 +661,8 @@ pub fn lower_analyzed_unit(
     types.resolved_generic_calls = unit.types.resolved_generic_calls.clone();
     // The scaled-view evidence is keyed by HIR identity and is not in the arena snapshot.
     types.scaled_contractions = unit.types.scaled_contractions.clone();
+    // Checked space domain specs and inline refinements live on the analyzed TypeTable and must travel to MIR/CLIF.
+    types.copy_space_metadata_from(unit.types);
     // Same law for the interner: lowering-added runtime and diagnostic symbols intern into this
     // clone, so the analyzed unit's interner keeps exactly the symbols upstream phases produced.
     let mut interner = unit.interner.clone();
@@ -681,6 +688,7 @@ pub fn lower_analyzed_unit(
     ensure_runtime_scalar_parameter_indices(unit.hir, &mut types);
     ensure_applied_genus_self_types(unit.hir, &mut types);
     ensure_discerne_variant_member_types(unit.hir, &mut types);
+    ensure_space_variant_member_types(&mut types);
     if options.kernel_lowering == KernelLowering::Device && unit_may_need_device_word_type(unit, &options) {
         lane_form::ensure_lane_word_type(&mut types);
         control::ensure_carried_stop_flag_type(&mut types);
@@ -769,6 +777,7 @@ pub fn lower_analyzed_unit(
         ranged_remove_below_minimum: interner.intern("list length range: removal below the minimum"),
         bounded_push_past_capacity: interner
             .intern(radix_runtime_contract::trap::text::BOUNDED_COLLECTION_PUSH_AT_CAPACITY),
+        point_membership_failed: interner.intern("point coordinate fails space membership"),
         rounding_hints: [
             interner.intern("floor"),
             interner.intern("ceil"),
@@ -1811,6 +1820,31 @@ fn ensure_enum_iteration_array_types(hir: &radix_hir::HirModule, types: &mut Typ
     }
 }
 
+/// Pre-intern variant tag types needed for inverse queries on enum-valued space axes.
+fn ensure_space_variant_member_types(types: &mut TypeTable) {
+    let variants: Vec<_> = (0..types.type_count())
+        .filter_map(|index| match types.get(TypeId(u32::try_from(index).ok()?)) {
+            Type::Space(def) => types.space_domain(*def),
+            _ => None,
+        })
+        .flat_map(|domain| &domain.axes)
+        .filter_map(|axis| match &axis.domain {
+            radix_types::SpaceAxisDomain::Values(values) => Some(values),
+            _ => None,
+        })
+        .flatten()
+        .filter_map(|value| match value {
+            radix_types::SpaceAxisValue::EnumVariant(def) => Some(*def),
+            _ => None,
+        })
+        .collect();
+    for variant in variants {
+        if types.find_struct(variant).is_none() {
+            types.intern(Type::Struct(variant));
+        }
+    }
+}
+
 /// Pre-intern each discerne pattern's variant member type (`Type::Struct(variant_def)`).
 ///
 /// Tag probes compare variant definitions, not payload equality: a NaN payload must still match
@@ -1992,6 +2026,8 @@ struct DiagnosticSymbols {
     ranged_remove_below_minimum: Symbol,
     /// A push at the fixed capacity of a bounded collection.
     bounded_push_past_capacity: Symbol,
+    /// A runtime coordinate violates space domain or membership predicate rules.
+    point_membership_failed: Symbol,
     /// Pre-interned rounding hints `[floor, ceil, half_even, trunc]` for failable float rounding.
     rounding_hints: [Symbol; 4],
 }
@@ -2024,6 +2060,7 @@ impl DiagnosticSymbols {
             ranged_push_past_maximum: Symbol(0),
             ranged_remove_below_minimum: Symbol(0),
             bounded_push_past_capacity: Symbol(0),
+            point_membership_failed: Symbol(0),
             rounding_hints: [Symbol(0); 4],
         }
     }
@@ -3491,6 +3528,8 @@ struct BreakableContext {
     /// Source HIR id of the loop expression that pushed this context, when it came from an
     /// `Itera*` expression. Carried reductions match this to continue their innermost nest loop.
     hir_id: Option<HirId>,
+    /// Logical control destination owned by this breakable scope for targeted jumps.
+    target_id: Option<radix_hir::ControlTargetId>,
 }
 
 /// Active carried-state reduction fold (`reduce <head> with <init> as <carry> { ... }`).
@@ -3925,6 +3964,8 @@ pub(in crate::lower) struct DivergenceMark {
 /// likewise does not prove the frontier is open. The whole-module coordinator, rather than this
 /// construction API, owns final diagnostic rejection and the validation token.
 pub struct FunctionBuilder<'a> {
+    /// Active lazy caches for eligible point-method callsites in a space reduction.
+    space_projection_caches: FxHashMap<HirId, SpaceProjectionCache>,
     // Cached range components and collection sources of synthetic comma heads.
     captured_head_values: FxHashMap<HirId, (MirLocalId, MirType)>,
     lazy_cursor_bindings: FxHashSet<DefId>,
@@ -3985,6 +4026,7 @@ impl<'a> FunctionBuilder<'a> {
         Self {
             types,
             context,
+            space_projection_caches: FxHashMap::default(),
             captured_head_values: FxHashMap::default(),
             lazy_cursor_bindings: FxHashSet::default(),
             lazy_cursor_temps: FxHashMap::default(),
@@ -4243,6 +4285,15 @@ impl<'a> FunctionBuilder<'a> {
     }
 }
 
+#[derive(Clone, Copy)]
+struct SpaceProjectionCache {
+    index: MirLocalId,
+    stride: i64,
+    end: MirLocalId,
+    value: MirLocalId,
+    value_ty: MirType,
+}
+
 /// Canonicalize decimal big-integer digits to `Int`/`UInt` when they fit, else `Magnus`; parse
 /// failure preserves the digits.
 pub(super) fn inf_literal_constant(digits: &str) -> MirConstant {
@@ -4400,7 +4451,8 @@ fn unsupported_expr_kind_name(kind: &HirExpressionKind) -> &'static str {
         | HirExpressionKind::SinkInto { .. }
         | HirExpressionKind::ShapedConversion(_)
         | HirExpressionKind::ShapedConversionAssign(_)
-        | HirExpressionKind::TypeCheck { .. } => "primitive expression",
+        | HirExpressionKind::TypeCheck { .. }
+        | HirExpressionKind::PointConstruct { .. } => "primitive expression",
     }
 }
 
@@ -4644,3 +4696,7 @@ mod slice_lowering_test;
 #[cfg(test)]
 #[path = "lower/arena_test.rs"]
 mod arena_test;
+
+#[cfg(test)]
+#[path = "lower/targeted_control_test.rs"]
+mod targeted_control_test;

@@ -9,22 +9,13 @@ check_only = true
 diagnostics = ["E1765"]
 
 +++ faber
-import from "norma:console"
-
-fn fill(mut tf32[2, 2] target, tf32[2, 2] source) → void {
-    target ⇇ source.transpose()
-}
-
-main {
-    let list<f32> flat_source ← [1.0, 2.0, 3.0, 4.0]
-    let list<f32> flat_target ← [10.0, 20.0, 30.0, 40.0]
-    let tf32[2, 2] source ↤ flat_source
-    mut tf32[2, 2] target ↤ flat_target
-    # `←` makes an alias of the same storage
-    let tf32[2, 2] alias ← target
-
-    fill(mut target, source)
-    # writes in place; `alias` sees it
-    target ⇇ source + source
-    console.out ⇇ "§\n"(alias.flatten())
+interface Measured { const size D }
+class Fixed implements Measured { const size D = 4 }
+class Box<size N> implements Measured { const size D = N }
+class Slot<size N> {}
+fn consume<size N>() {}
+@ public
+fn use<M implements Measured>(Slot<size M.D> ?, tensor<f32, [M.D]> ?) → signed {
+    consume<size M.D>()
+    return size M.D
 }

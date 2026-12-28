@@ -9,15 +9,15 @@
 
 ## 1. Environment & Toolchain
 
-All measurements were collected directly on the dedicated Linux `x86_64` DevBox VM using the installed `faber` release toolchain (`fsh` + `faber`), in-tree `emitters/llvm` compiled to native `clif`, and LLVM/Clang/LLD `18.1.3`. Zero fabricated or extrapolated numbers appear in this report.
+All measurements were collected directly on a dedicated Linux `x86_64` VM using the installed `faber` release toolchain (`fsh` + `faber`), in-tree `emitters/llvm` compiled to native `clif`, and LLVM/Clang/LLD `18.1.3`. Zero fabricated or extrapolated numbers appear in this report.
 
 | Component | Measured Value |
 | :--- | :--- |
-| **OS / Kernel** | `Linux devbox 6.18.65 #1-DevBox SMP PREEMPT_DYNAMIC @1795419406 x86_64 GNU/Linux` |
+| **OS / Kernel** | `Linux 6.18.65 SMP PREEMPT_DYNAMIC x86_64 GNU/Linux` |
 | **CPU** | `Intel(R) Xeon(R) CPU @ 2.30GHz` (4 vCPUs, 1 thread/core, KVM, L1d 64 KiB × 2, L2 512 KiB × 2, L3 45 MiB) |
 | **Memory** | 15 GiB RAM (8.0 GiB swap) |
-| **Compiler (`faber` / `fsh`)** | `faber 1.42.0` (`/home/antigravity/.faber/bin/faber`) |
-| **LLVM / Clang / LLD** | `Ubuntu clang version 18.1.3 (1ubuntu1)` / `Ubuntu LLD 18.1.3` (`/home/antigravity/.local/llvm-18/bin`) |
+| **Compiler (`faber` / `fsh`)** | `faber 1.42.0` (`faber` / `fsh`) |
+| **LLVM / Clang / LLD** | `Ubuntu clang version 18.1.3 (1ubuntu1)` / `Ubuntu LLD 18.1.3` |
 | **LLVM Emitter Plugin** | Built from `emitters/llvm/src/main.fab` via `faber 1.42.0` (`clif`) |
 | **`norma:isa` Mode** | `builtin_emit` (`in-process://faber-emit-isa` via `faber emit -t isa`, linked against `entry.o` + `libfaber_rt_clif`) |
 | **Runtime Static Archive** | `libfaber_rt_clif-x86_64-unknown-linux-gnu-26242515...a` (`54,519,614` bytes / `52.0 MiB`) |
@@ -25,7 +25,7 @@ All measurements were collected directly on the dedicated Linux `x86_64` DevBox 
 
 ### Tooling Notes Observed on `faber 1.42.0` + Ubuntu LLVM 18.1.3
 
-1. **Ubuntu `lld --version` driver behavior:** In `/home/antigravity/.local/llvm-18/bin`, `lld` is symlinked to `/usr/bin/ld.lld-18` (LLVM's multi-call binary). Invoking it as `lld --version` prints `"lld is a generic driver..."` and exits with code `1`, failing the companion-tool probe in [`emitters/llvm/src/toolchain.fab`](../../emitters/llvm/src/toolchain.fab). `bench.fab` automatically stages a clean symlink `llvm_home/bin` omitting `lld` while keeping `ld.lld`, `clang`, `opt`, `llvm-as`, and `llc`.
+1. **Ubuntu `lld --version` driver behavior:** On Ubuntu LLVM 18 installations where `lld` is symlinked to `/usr/bin/ld.lld-18` (LLVM's multi-call binary), invoking it as `lld --version` prints `"lld is a generic driver..."` and exits with code `1`, failing the companion-tool probe in [`emitters/llvm/src/toolchain.fab`](../../emitters/llvm/src/toolchain.fab). `bench.fab` automatically stages a clean symlink `llvm_home/bin` omitting `lld` while keeping `ld.lld`, `clang`, `opt`, `llvm-as`, and `llc`.
 2. **`faber 1.42.0` vs worktree `1.43.0` CLI:** Installed `faber 1.42.0` predates native `faber build -t llvm` package dispatch and bundles an in-process `isa` emitter (`builtin_emit`) that compiles single-file workloads via `faber emit -t isa` + explicit link, while rejecting multi-module packages (`plugin 'isa' does not support packages`). `bench.fab` drives the three-stage pipeline (`faber emit -t lir --internal-lir-canonical` → `faber-emit-llvm` → `clang`/`ld.lld`) explicitly and supports `--isa-plugin <path>` when a standalone `faber-emit-isa` binary from `1.43.0+` is supplied.
 
 ---
@@ -35,8 +35,8 @@ All measurements were collected directly on the dedicated Linux `x86_64` DevBox 
 Run the full quiet median-of-5 suite cleanly via `fsh`:
 
 ```sh
-/home/antigravity/.faber/bin/fsh --library-home native emitters/llvm/tests/bench.fab \
-  --llvm-dir /home/antigravity/.local/llvm-18/bin \
+fsh --library-home native emitters/llvm/tests/bench.fab \
+  --llvm-dir <llvm-18-bin> \
   --iterations 5 \
   --out-json /tmp/bench-2450-results.json
 ```
@@ -45,21 +45,21 @@ To avoid shell command timeouts on heavily loaded VMs, heavy package runs can be
 
 ```sh
 # Single-file suite (all 5 backends)
-/home/antigravity/.faber/bin/fsh --library-home native emitters/llvm/tests/bench.fab \
-  --llvm-dir /home/antigravity/.local/llvm-18/bin \
+fsh --library-home native emitters/llvm/tests/bench.fab \
+  --llvm-dir <llvm-18-bin> \
   --filter scalar_fp_loop,ovf_hot_cold,rt_adt_collections \
   --iterations 5 --out-json /tmp/bench-single.json
 
 # Multi-module m36 and m80 shards (oracle parity automatically verified against clif)
 for w in m36 m80; do
-  /home/antigravity/.faber/bin/fsh --library-home native emitters/llvm/tests/bench.fab \
-    --llvm-dir /home/antigravity/.local/llvm-18/bin \
+  fsh --library-home native emitters/llvm/tests/bench.fab \
+    --llvm-dir <llvm-18-bin> \
     --filter "$w" --backends clif,isa,llvm-O0 --iterations 5 --out-json "/tmp/bench-${w}-a.json"
-  /home/antigravity/.faber/bin/fsh --library-home native emitters/llvm/tests/bench.fab \
-    --llvm-dir /home/antigravity/.local/llvm-18/bin \
+  fsh --library-home native emitters/llvm/tests/bench.fab \
+    --llvm-dir <llvm-18-bin> \
     --filter "$w" --backends llvm-O3 --iterations 5 --out-json "/tmp/bench-${w}-b.json"
-  /home/antigravity/.faber/bin/fsh --library-home native emitters/llvm/tests/bench.fab \
-    --llvm-dir /home/antigravity/.local/llvm-18/bin \
+  fsh --library-home native emitters/llvm/tests/bench.fab \
+    --llvm-dir <llvm-18-bin> \
     --filter "$w" --backends llvm-O3-thinlto --iterations 5 --out-json "/tmp/bench-${w}-c.json"
 done
 ```
@@ -67,8 +67,8 @@ done
 Verification gates on `bench.fab`:
 
 ```sh
-/home/antigravity/.faber/bin/faber format --common --check emitters/llvm/tests/bench.fab
-/home/antigravity/.faber/bin/faber check --library-home native --deny W0046 --deny-warnings emitters/llvm/tests/bench.fab
+faber format --common --check emitters/llvm/tests/bench.fab
+faber check --library-home native --deny W0046 --deny-warnings emitters/llvm/tests/bench.fab
 ```
 
 ---

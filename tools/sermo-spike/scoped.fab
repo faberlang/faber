@@ -1,0 +1,32 @@
++++ toml
+locale = "en"
+
++++ faber
+answer '@bench/streams:sequence' (signed id) generator → signed {
+    for exclusive 100 let i {
+        yield id * 100 + i
+    }
+}
+
+fn consume(signed id) arena → signed {
+    let channel<signed, signed> stream ← open '@bench/streams:sequence' (id)
+    let receive<signed> rx ← stream.receive<signed>()
+    mut signed total ← 0
+
+    for exclusive 100 let i {
+        let frame<signed> ∪ none item ← rx.get()
+        let signed value ← item?data ⁇ (-1)
+        assert value ≡ id * 100 + i
+        total ← total + value
+    }
+
+    assert rx.get() ⊨ none
+    assert rx.finish() ≡ status.done
+    return total
+}
+
+main {
+    for exclusive 1000 let id {
+        assert consume(id) ≡ id * 10000 + 4950
+    }
+}

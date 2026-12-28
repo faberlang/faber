@@ -244,8 +244,13 @@ pub(super) fn peel<'a>(mut ty: &'a Type, types: &'a TypeTable) -> &'a Type {
 
 fn type_shape(ty: &Type) -> Option<IntShape> {
     let (width, policy) = match ty {
-        Type::Primitive(Primitive::Int) => (NumericWidth::I64, Policy::Trapping),
-        Type::SizedNumeric(Primitive::Int, width) => (*width, Policy::Trapping),
+        Type::Primitive(Primitive::Int | Primitive::Signed) => {
+            (NumericWidth::I64, Policy::Trapping)
+        }
+        Type::Primitive(Primitive::Unsigned) => (NumericWidth::U64, Policy::Trapping),
+        Type::SizedNumeric(Primitive::Int | Primitive::Signed | Primitive::Unsigned, width) => {
+            (*width, Policy::Trapping)
+        }
         Type::ModularWord(width) => (*width, Policy::Wrapping),
         Type::SaturatingWord(width) => (*width, Policy::Saturating),
         _ => return None,
@@ -1423,7 +1428,7 @@ fn widened_product<'a>(
     let widened = source.ty.is_some_and(|ty| {
         matches!(
             peel(codegen.types.get(ty), codegen.types),
-            Type::Primitive(Primitive::Int)
+            Type::Primitive(Primitive::Int | Primitive::Signed | Primitive::Unsigned)
                 | Type::SizedNumeric(Primitive::Int, NumericWidth::I64 | NumericWidth::U64)
         )
     });
@@ -1783,9 +1788,9 @@ fn word_source(types: &TypeTable, expr: &HirExpression) -> Option<WordSource> {
         Type::ModularWord(word) if types::is_bigint_word(*word) => Some(WordSource::Big),
         // The bigint word keeps its `Big` carrier above; every other modular or
         // saturating word, and a plain `number`, rides a JS number.
-        Type::Primitive(Primitive::Int) | Type::ModularWord(_) | Type::SaturatingWord(_) => {
-            Some(WordSource::Number)
-        }
+        Type::Primitive(Primitive::Int | Primitive::Signed | Primitive::Unsigned)
+        | Type::ModularWord(_)
+        | Type::SaturatingWord(_) => Some(WordSource::Number),
         _ => None,
     }
 }

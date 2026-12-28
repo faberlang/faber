@@ -1,0 +1,20 @@
++++ toml
+locale = "en"
+
++++ faber
+@ public
+class Part<size A, size B, size C, size D, size E> {
+    let tensor<f32, [A, E]> one
+    let tensor<f32, [E, B]> two
+    let tensor<f32, [E, C]> three
+    let tensor<f32, [D, E]> four
+}
+
+@ public
+fn make<size A, size B, size C, size D, size E>() → Part<size A, size B, size C, size D, size E> {
+    let tensor<f32, [A, E]> one ← tensor<f32, [A, E]> {}
+    let tensor<f32, [E, B]> two ← tensor<f32, [E, B]> {}
+    let tensor<f32, [E, C]> three ← tensor<f32, [E, C]> {}
+    let tensor<f32, [D, E]> four ← tensor<f32, [D, E]> {}
+    return Part<size A, size B, size C, size D, size E> { one ← one, two ← two, three ← three, four ← four }
+}

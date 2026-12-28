@@ -113,7 +113,8 @@ impl HirVisitor for ItemLoweringPass<'_, '_, '_> {
             | HirItemKind::TypeAlias(_)
             | HirItemKind::Schema(_)
             | HirItemKind::Constant(_)
-            | HirItemKind::Import(_) => {}
+            | HirItemKind::Import(_)
+            | HirItemKind::Space(_) => {}
         }
     }
 }

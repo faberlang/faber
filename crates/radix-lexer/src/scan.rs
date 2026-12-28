@@ -556,6 +556,7 @@ impl<'a> Lexer<'a> {
             '∴' => TokenKind::Therefore,
             '∪' => TokenKind::Cup,
             '∩' => TokenKind::Cap,
+            '∖' => TokenKind::SetMinus,
             // Membership `x ∈ xs` / `x ∉ xs` and inclusion `a ⊂ b` / `a ⊆ b` / `a ⊃ b` / `a ⊇ b`.
             // One spelling in every locale, no ASCII alias.
             '∈' => TokenKind::ElementOf,

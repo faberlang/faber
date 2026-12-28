@@ -39,7 +39,7 @@ def _default_faber() -> str | None:
     env = os.environ.get("FABER")
     if env:
         return env
-    lane_debug = REPO_ROOT / "target" / "debug" / "faber"
+    lane_debug = REPO_ROOT / "target" / "debug" / "faber-full"
     if lane_debug.exists():
         return str(lane_debug)
     installed = pathlib.Path.home() / ".faber" / "bin" / "faber"

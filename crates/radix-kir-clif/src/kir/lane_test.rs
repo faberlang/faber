@@ -3254,3 +3254,127 @@ fn reassigned_lane_coordinate_does_not_certify_a_stripe() {
         "{stripes:?}"
     );
 }
+
+/// Counted `Stmt::Loop` over a runtime `ExtentOf` bound (including a vectorized
+/// `d < ExtentOf - 3` prefix followed by a `d < ExtentOf` scalar tail) proves a
+/// per-lane runtime row stripe so read-after-write sees this lane's own writes.
+#[test]
+fn runtime_row_stripe_certifies_counted_and_vectorized_loops() {
+    let lit_i64 = |v: i64| lit_int(ScalarType::I64, i128::from(v));
+    let mut k = KernelBuilder::new("runtime_counted_stripe");
+    let src = k.buffer("src", ScalarType::F32, Access::Read);
+    let buf = k.buffer("buf", ScalarType::F32, Access::ReadWrite);
+    let out = k.buffer("out", ScalarType::F32, Access::Write);
+    let hp = k.declare(ScalarType::I64);
+    k.assign(
+        hp,
+        convert(
+            add(mul(expr::group_x(), expr::group_size_x()), thread_x()),
+            ScalarType::I64,
+        ),
+    );
+    let extent = convert(k.extent(&buf, 1), ScalarType::I64);
+    let d = k.declare(ScalarType::I64);
+
+    // Phase 1: write `buf[hp * DH + d] = src[d] + hp` via a plain counted `Stmt::Loop`.
+    k.assign(d, lit_i64(0));
+    k.loop_(|k| {
+        k.if_else(
+            lt(d.get(), extent.clone()),
+            |k| {
+                let idx = add(mul(hp.get(), extent.clone()), d.get());
+                let val = add(src.load(d.get()), convert(hp.get(), ScalarType::F32));
+                k.store(buf.at(idx), val);
+                k.assign(d, add(d.get(), lit_i64(1)));
+            },
+            |k| k.break_(),
+        );
+    });
+
+    // Phase 2: read-modify-write `buf[hp * DH + d] *= 2` via a 2-wide prefix loop + scalar tail.
+    k.assign(d, lit_i64(0));
+    k.if_then(gt(extent.clone(), lit_i64(i64::MIN + 1)), |k| {
+        k.loop_(|k| {
+            k.if_else(
+                lt(d.get(), sub(extent.clone(), lit_i64(1))),
+                |k| {
+                    for _ in 0..2 {
+                        let idx = add(mul(hp.get(), extent.clone()), d.get());
+                        let val = mul(buf.load(idx.clone()), lit_f32(2.0));
+                        k.store(buf.at(idx), val);
+                        k.assign(d, add(d.get(), lit_i64(1)));
+                    }
+                },
+                |k| k.break_(),
+            );
+        });
+    });
+    k.loop_(|k| {
+        k.if_else(
+            lt(d.get(), extent.clone()),
+            |k| {
+                let idx = add(mul(hp.get(), extent.clone()), d.get());
+                let val = mul(buf.load(idx.clone()), lit_f32(2.0));
+                k.store(buf.at(idx), val);
+                k.assign(d, add(d.get(), lit_i64(1)));
+            },
+            |k| k.break_(),
+        );
+    });
+
+    // Phase 3: read back `buf[hp * DH + 0]` into `out[hp]`.
+    let head = mul(hp.get(), extent.clone());
+    k.store(out.at(hp.get()), buf.load(head));
+
+    let program = one_stage(k.finish(), grid(4));
+    let stripes = super::stripe::runtime_row_stripes(&program.stages[0]);
+    assert_eq!(
+        stripes.get(&(radix_kir::ir::MemorySpace::Global, "buf".into())),
+        Some(&Size::extent("buf", 1)),
+        "counted + vectorized runtime loops must certify `buf`'s row stripe: {stripes:?}"
+    );
+    let memory = Memory::new()
+        .with_buffer("src", f32_buffer(&[1.0, 2.0, 3.0, 4.0, 5.0]))
+        .with_buffer("buf", f32_buffer(&[0.0; 20]))
+        .with_buffer("out", f32_buffer(&[0.0; 4]))
+        .with_extent("buf", 1, 5);
+    assert_matches_oracle(&program, &memory, &[(0, 4)]);
+    assert_matches_oracle(&program, &memory, &[(0, 2), (2, 4)]);
+}
+
+/// A counted runtime loop that starts negative or over-steps past `ExtentOf` must not certify
+/// a runtime row stripe.
+#[test]
+fn uncertified_runtime_counted_loop_does_not_certify_a_stripe() {
+    let lit_i64 = |v: i64| lit_int(ScalarType::I64, i128::from(v));
+    let mut k = KernelBuilder::new("runtime_negative_start");
+    let buf = k.buffer("buf", ScalarType::F32, Access::ReadWrite);
+    let hp = k.declare(ScalarType::I64);
+    k.assign(
+        hp,
+        convert(
+            add(mul(expr::group_x(), expr::group_size_x()), thread_x()),
+            ScalarType::I64,
+        ),
+    );
+    let extent = convert(k.extent(&buf, 1), ScalarType::I64);
+    let d = k.declare(ScalarType::I64);
+    k.assign(d, lit_i64(-1));
+    k.loop_(|k| {
+        k.if_else(
+            lt(d.get(), extent.clone()),
+            |k| {
+                let idx = add(mul(hp.get(), extent.clone()), d.get());
+                k.store(buf.at(idx), lit_f32(1.0));
+                k.assign(d, add(d.get(), lit_i64(1)));
+            },
+            |k| k.break_(),
+        );
+    });
+    let program = one_stage(k.finish(), grid(4));
+    let stripes = super::stripe::runtime_row_stripes(&program.stages[0]);
+    assert!(
+        !stripes.contains_key(&(radix_kir::ir::MemorySpace::Global, "buf".into())),
+        "negative counter start must not certify runtime stripe: {stripes:?}"
+    );
+}

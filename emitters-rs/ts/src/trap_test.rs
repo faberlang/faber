@@ -18,12 +18,13 @@ fn generated_ts_trap_helpers_match_the_shared_trap_contract() {
     );
     assert!(
         generated.contains(
-            "Object.assign(new Error(text), { __faberTrap: true, __faberClass: cls, __faberAbortLine: abort })"
+            "globalThis.Object.assign(new globalThis.Error(text), { __faberTrap: true, __faberClass: cls, __faberAbortLine: abort })"
         ),
         "the raise must carry the shared tagged-Error shape the runtime package's `raise` produces"
     );
     assert!(
-        generated.contains("const __faberAbortClassTable: Map<string, number> = new Map([\n"),
+        generated
+            .contains("const __faberAbortClassTable: Map<string, number> = new globalThis.Map([\n"),
         "generated TypeScript must use a prototype-free string-to-number abort class table"
     );
     assert!(generated.contains("for (const ch of text) {"));
@@ -36,7 +37,7 @@ fn generated_ts_trap_helpers_match_the_shared_trap_contract() {
     assert!(generated.contains(&format!("  return {fallback};\n}}")));
 
     let table_text = generated
-        .split_once("const __faberAbortClassTable: Map<string, number> = new Map([\n")
+        .split_once("const __faberAbortClassTable: Map<string, number> = new globalThis.Map([\n")
         .expect("generated abort class table")
         .1
         .split_once("]);\nconst __faberWhitespace")
@@ -60,7 +61,7 @@ fn generated_ts_trap_helpers_match_the_shared_trap_contract() {
         .collect();
 
     let whitespace_text = generated
-        .split_once("const __faberWhitespace: Set<number> = new Set([")
+        .split_once("const __faberWhitespace: Set<number> = new globalThis.Set([")
         .expect("generated whitespace set")
         .1
         .split_once("]);\nfunction __faberAbortClass")
@@ -395,4 +396,603 @@ fn node_major() -> Option<u32> {
         .next()?
         .parse()
         .ok()
+}
+
+#[test]
+fn entry_fault_report_guards_global_process() {
+    let node_report = crate::module::entry_fault_report(false, true);
+    assert!(
+        node_report.contains("const __faberProcess = (globalThis as any).process;"),
+        "node entry report must capture globalThis.process: {node_report}"
+    );
+    assert!(
+        node_report.contains("if (__faberProcess) { __faberProcess.exitCode = __c; }"),
+        "node entry report must guard process.exitCode: {node_report}"
+    );
+    assert!(
+        !node_report.contains("(globalThis as any).process.exitCode"),
+        "node entry report must not write unguarded globalThis.process.exitCode: {node_report}"
+    );
+    assert!(
+        node_report.contains("globalThis.String("),
+        "failable arm must qualify String via globalThis: {node_report}"
+    );
+
+    let browser_report = crate::module::entry_fault_report(true, true);
+    assert!(
+        !browser_report.contains("process"),
+        "browser entry report must not touch process: {browser_report}"
+    );
+}
+
+fn run_tsc_strict_check(files: &[(&str, &str)]) {
+    let dir = tempfile::tempdir().expect("create tsc tempdir");
+    let runtime_index = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("runtime/index.ts")
+        .to_string_lossy()
+        .into_owned();
+    let tsconfig = serde_json::json!({
+        "compilerOptions": {
+            "target": "ES2020",
+            "module": "ESNext",
+            "moduleResolution": "Bundler",
+            "strict": true,
+            "noEmit": true,
+            "allowImportingTsExtensions": true,
+            "paths": {
+                "@faber/runtime": [runtime_index]
+            }
+        },
+        "include": files.iter().map(|(name, _)| *name).collect::<Vec<_>>()
+    });
+    std::fs::write(
+        dir.path().join("tsconfig.json"),
+        serde_json::to_string_pretty(&tsconfig).expect("serialize tsconfig"),
+    )
+    .expect("write tsconfig.json");
+    for (name, content) in files {
+        std::fs::write(dir.path().join(name), content).expect("write ts file");
+    }
+    let output = std::process::Command::new("tsc")
+        .current_dir(dir.path())
+        .arg("-p")
+        .arg("tsconfig.json")
+        .output()
+        .expect("run tsc");
+    assert!(
+        output.status.success(),
+        "tsc --strict failed:\n{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn enum_variants_named_set_and_map_load_and_trap_cleanly_under_node() {
+    use crate::module::TsCodegen;
+    use radix_codegen_shared::Codegen;
+    use radix_hir::{
+        DefId, HirBlock, HirEnum, HirExpression, HirExpressionKind, HirId, HirItem, HirItemKind,
+        HirLiteral, HirLocal, HirModule, HirStatement, HirStatementKind, HirVariant,
+    };
+    use radix_lexer::{Interner, Span};
+    use radix_types::{Primitive, Type, TypeTable};
+
+    let span = Span::new(0, 1);
+    let make_enum_module = |should_trap: bool| {
+        let mut interner = Interner::new();
+        let mut types = TypeTable::new();
+        let string_ty = types.primitive(Primitive::String);
+        let bool_ty = types.primitive(Primitive::Bool);
+        let enum_def = DefId(1);
+        let set_def = DefId(2);
+        let map_def = DefId(3);
+        let error_def = DefId(4);
+        let object_def = DefId(5);
+        let string_variant_def = DefId(6);
+        let enum_ty = types.intern(Type::Enum(enum_def));
+
+        let enum_item = HirItem {
+            annotations: Vec::new(),
+            id: HirId(1),
+            def_id: enum_def,
+            kind: HirItemKind::Enum(HirEnum {
+                name: interner.intern("Action"),
+                type_params: Vec::new(),
+                commune_fields: Vec::new(),
+                variants: vec![
+                    HirVariant {
+                        def_id: set_def,
+                        name: interner.intern("Set"),
+                        fields: Vec::new(),
+                        span,
+                    },
+                    HirVariant {
+                        def_id: map_def,
+                        name: interner.intern("Map"),
+                        fields: Vec::new(),
+                        span,
+                    },
+                    HirVariant {
+                        def_id: error_def,
+                        name: interner.intern("Error"),
+                        fields: Vec::new(),
+                        span,
+                    },
+                    HirVariant {
+                        def_id: object_def,
+                        name: interner.intern("Object"),
+                        fields: Vec::new(),
+                        span,
+                    },
+                    HirVariant {
+                        def_id: string_variant_def,
+                        name: interner.intern("String"),
+                        fields: Vec::new(),
+                        span,
+                    },
+                ],
+            }),
+            span,
+        };
+
+        let panic_expr = HirExpression {
+            id: HirId(10),
+            kind: HirExpressionKind::Panic(Box::new(HirExpression {
+                id: HirId(11),
+                kind: HirExpressionKind::Literal(HirLiteral::String(
+                    interner.intern("ERR001 variant trap"),
+                )),
+                ty: Some(string_ty),
+                span,
+            })),
+            ty: Some(types.primitive(Primitive::Void)),
+            span,
+        };
+        let guarded_panic = HirStatement {
+            id: HirId(12),
+            kind: HirStatementKind::Expr(HirExpression {
+                id: HirId(13),
+                kind: HirExpressionKind::If {
+                    cond: Box::new(HirExpression {
+                        id: HirId(14),
+                        kind: HirExpressionKind::Literal(HirLiteral::Bool(should_trap)),
+                        ty: Some(bool_ty),
+                        span,
+                    }),
+                    then_block: HirBlock::simple(
+                        vec![HirStatement {
+                            id: HirId(15),
+                            kind: HirStatementKind::Expr(panic_expr),
+                            span,
+                        }],
+                        None,
+                        span,
+                    ),
+                    then_catch: None,
+                    else_block: None,
+                },
+                ty: Some(types.primitive(Primitive::Void)),
+                span,
+            }),
+            span,
+        };
+        let bind_set = HirStatement {
+            id: HirId(16),
+            kind: HirStatementKind::Local(HirLocal {
+                def_id: DefId(20),
+                name: interner.intern("s"),
+                ty: Some(enum_ty),
+                init: Some(HirExpression {
+                    id: HirId(17),
+                    kind: HirExpressionKind::Path(set_def),
+                    ty: Some(enum_ty),
+                    span,
+                }),
+                mutable: false,
+                is_await: false,
+                runtime_provided: false,
+                await_store: None,
+                size: radix_hir::HirLocalSize::None,
+            }),
+            span,
+        };
+        let bind_map = HirStatement {
+            id: HirId(18),
+            kind: HirStatementKind::Local(HirLocal {
+                def_id: DefId(21),
+                name: interner.intern("m"),
+                ty: Some(enum_ty),
+                init: Some(HirExpression {
+                    id: HirId(19),
+                    kind: HirExpressionKind::Path(map_def),
+                    ty: Some(enum_ty),
+                    span,
+                }),
+                mutable: false,
+                is_await: false,
+                runtime_provided: false,
+                await_store: None,
+                size: radix_hir::HirLocalSize::None,
+            }),
+            span,
+        };
+
+        let hir = HirModule {
+            items: vec![enum_item],
+            entry: Some(HirBlock::simple(
+                vec![bind_set, bind_map, guarded_panic],
+                None,
+                span,
+            )),
+            entry_annotations: Vec::new(),
+            entry_args_name: None,
+            entry_is_async: false,
+        };
+        TsCodegen::new(&hir, &types, &interner)
+            .generate(&hir, &types, &interner)
+            .expect("enum Set/Map module emits")
+            .code
+    };
+
+    let ok_ts = make_enum_module(false);
+    let trap_ts = make_enum_module(true);
+    assert!(ok_ts.contains("new globalThis.Map("), "{ok_ts}");
+    assert!(ok_ts.contains("new globalThis.Set("), "{ok_ts}");
+    assert!(ok_ts.contains("const Set: Action ="), "{ok_ts}");
+    assert!(ok_ts.contains("const Map: Action ="), "{ok_ts}");
+
+    run_tsc_strict_check(&[("ok.ts", &ok_ts), ("trap.ts", &trap_ts)]);
+
+    let dir = tempfile::tempdir().expect("create node tempdir");
+    let ok_mjs = crate::node_artifact::build(&ok_ts).expect("build ok artifact");
+    let ok_path = dir.path().join("ok.mjs");
+    std::fs::write(&ok_path, ok_mjs).expect("write ok.mjs");
+    let ok_out = std::process::Command::new("node")
+        .arg(&ok_path)
+        .output()
+        .expect("run ok.mjs");
+    assert!(
+        ok_out.status.success(),
+        "module with Set/Map enum variants must load without TDZ ReferenceError: {}",
+        String::from_utf8_lossy(&ok_out.stderr)
+    );
+
+    let trap_mjs = crate::node_artifact::build(&trap_ts).expect("build trap artifact");
+    let trap_path = dir.path().join("trap.mjs");
+    std::fs::write(&trap_path, trap_mjs).expect("write trap.mjs");
+    let trap_out = std::process::Command::new("node")
+        .arg(&trap_path)
+        .output()
+        .expect("run trap.mjs");
+    assert_eq!(
+        trap_out.status.code(),
+        Some(66),
+        "ERR001 trap must preserve exit class 66: {}",
+        String::from_utf8_lossy(&trap_out.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&trap_out.stderr),
+        "abort: ERR001 variant trap\n"
+    );
+}
+
+#[test]
+fn browser_vm_without_process_does_not_throw_type_error_on_trap_exit_or_cli() {
+    use crate::module::TsCodegen;
+    use radix_codegen_shared::Codegen;
+    use radix_codegen_shared::cli_ir::{CliExit, CliMode, CliOption, CliProgram, CliType};
+    use radix_hir::{
+        DefId, HirBlock, HirExpression, HirExpressionKind, HirId, HirLiteral, HirModule,
+        HirStatement, HirStatementKind,
+    };
+    use radix_lexer::{Interner, Span};
+    use radix_types::{Primitive, TypeTable};
+
+    let span = Span::new(0, 1);
+
+    // 1. Trapping script (HostEnvironment::Process).
+    let trap_ts = {
+        let mut interner = Interner::new();
+        let types = TypeTable::new();
+        let str_ty = types.primitive(Primitive::String);
+        let void_ty = types.primitive(Primitive::Void);
+        let hir = HirModule {
+            items: Vec::new(),
+            entry: Some(HirBlock::simple(
+                vec![HirStatement {
+                    id: HirId(1),
+                    kind: HirStatementKind::Expr(HirExpression {
+                        id: HirId(2),
+                        kind: HirExpressionKind::Panic(Box::new(HirExpression {
+                            id: HirId(3),
+                            kind: HirExpressionKind::Literal(HirLiteral::String(
+                                interner.intern("ERR001 browser trap"),
+                            )),
+                            ty: Some(str_ty),
+                            span,
+                        })),
+                        ty: Some(void_ty),
+                        span,
+                    }),
+                    span,
+                }],
+                None,
+                span,
+            )),
+            entry_annotations: Vec::new(),
+            entry_args_name: None,
+            entry_is_async: false,
+        };
+        TsCodegen::new(&hir, &types, &interner)
+            .generate(&hir, &types, &interner)
+            .expect("trap script emits")
+            .code
+    };
+
+    // 2. Sync `main exit` scripts (42 and out-of-range 300).
+    let make_exit_script = |code_val: u64, is_async: bool| {
+        let interner = Interner::new();
+        let types = TypeTable::new();
+        let int_ty = types.primitive(Primitive::Int);
+        let lit = HirExpression {
+            id: HirId(2),
+            kind: HirExpressionKind::Literal(HirLiteral::Int(code_val)),
+            ty: Some(int_ty),
+            span,
+        };
+        let ret_expr = if is_async {
+            HirExpression {
+                id: HirId(3),
+                kind: HirExpressionKind::Await(Box::new(lit)),
+                ty: Some(int_ty),
+                span,
+            }
+        } else {
+            lit
+        };
+        let hir = HirModule {
+            items: Vec::new(),
+            entry: Some(HirBlock::simple(Vec::new(), Some(Box::new(ret_expr)), span)),
+            entry_annotations: Vec::new(),
+            entry_args_name: None,
+            entry_is_async: is_async,
+        };
+        TsCodegen::new(&hir, &types, &interner)
+            .generate(&hir, &types, &interner)
+            .expect("exit script emits")
+            .code
+    };
+    let sync_exit_42_ts = make_exit_script(42, false);
+    let sync_exit_300_ts = make_exit_script(300, false);
+    let async_exit_300_ts = make_exit_script(300, true);
+
+    // 3. Entry-less script.
+    let no_entry_ts = {
+        let interner = Interner::new();
+        let types = TypeTable::new();
+        let hir = HirModule {
+            items: Vec::new(),
+            entry: None,
+            entry_annotations: Vec::new(),
+            entry_args_name: None,
+            entry_is_async: false,
+        };
+        TsCodegen::new(&hir, &types, &interner)
+            .generate(&hir, &types, &interner)
+            .expect("no-entry script emits")
+            .code
+    };
+
+    // 4. CLI script with CliExit::Fixed(300).
+    let cli_ts = {
+        let mut interner = Interner::new();
+        let types = TypeTable::new();
+        let args_sym = interner.intern("args");
+        let flag_sym = interner.intern("flag");
+        let hir = HirModule {
+            items: Vec::new(),
+            entry: Some(HirBlock::simple(
+                vec![HirStatement {
+                    id: HirId(1),
+                    kind: HirStatementKind::Local(radix_hir::HirLocal {
+                        def_id: DefId(10),
+                        name: args_sym,
+                        ty: None,
+                        init: None,
+                        mutable: false,
+                        is_await: false,
+                        runtime_provided: true,
+                        await_store: None,
+                        size: radix_hir::HirLocalSize::None,
+                    }),
+                    span,
+                }],
+                None,
+                span,
+            )),
+            entry_annotations: Vec::new(),
+            entry_args_name: Some(args_sym),
+            entry_is_async: false,
+        };
+        let cli_program = CliProgram {
+            name: "demo".to_owned(),
+            version: Some("1.0.0".to_owned()),
+            description: None,
+            mode: CliMode::SingleCommand,
+            entry_args: "args".to_owned(),
+            options: vec![CliOption {
+                binding: "flag".to_owned(),
+                binding_symbol: flag_sym,
+                short: Some("f".to_owned()),
+                long: Some("flag".to_owned()),
+                description: None,
+                ty: CliType::Bool,
+                flag: true,
+                global: false,
+                default: None,
+                span,
+            }],
+            operands: Vec::new(),
+            global_options: Vec::new(),
+            global_operands: Vec::new(),
+            commands: Vec::new(),
+            exit: Some(CliExit::Fixed(300)),
+        };
+        TsCodegen::new(&hir, &types, &interner)
+            .generate_cli(&hir, &types, &interner, &cli_program)
+            .expect("cli script emits")
+            .code
+    };
+
+    run_tsc_strict_check(&[
+        ("trap.ts", &trap_ts),
+        ("exit42.ts", &sync_exit_42_ts),
+        ("exit300.ts", &sync_exit_300_ts),
+        ("async_exit300.ts", &async_exit_300_ts),
+        ("no_entry.ts", &no_entry_ts),
+        ("cli.ts", &cli_ts),
+    ]);
+
+    // Browser-like VM simulation (globalThis.process === undefined).
+    let runner = r#"
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { stripTypeScriptTypes } from 'node:module';
+import vm from 'node:vm';
+
+const scripts = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+
+async function evalBrowser(tsCode) {
+  const js = stripTypeScriptTypes(tsCode, { mode: 'transform' });
+  const errors = [];
+  const logs = [];
+  const sandbox = {
+    Map,
+    Set,
+    Error,
+    Object,
+    String,
+    Number,
+    console: {
+      error: (...args) => errors.push(args.join(' ')),
+      log: (...args) => logs.push(args.join(' ')),
+    },
+    process: undefined,
+  };
+  sandbox.globalThis = sandbox;
+  vm.createContext(sandbox);
+  const result = vm.runInContext(js, sandbox);
+  // Drain microtasks in case the entry uses Promise.then(...)
+  await new Promise((r) => setImmediate(r));
+  return { result, errors, logs };
+}
+
+const trapRes = await evalBrowser(scripts.trap);
+assert.deepEqual(trapRes.errors, ['abort: ERR001 browser trap']);
+
+const exit42Res = await evalBrowser(scripts.exit42);
+assert.deepEqual(exit42Res.errors, []);
+
+const exit300Res = await evalBrowser(scripts.exit300);
+assert.deepEqual(exit300Res.errors, ['error: main exit code outside 0..255']);
+
+const asyncExit300Res = await evalBrowser(scripts.asyncExit300);
+assert.deepEqual(asyncExit300Res.errors, ['error: main exit code outside 0..255']);
+
+const noEntryRes = await evalBrowser(scripts.noEntry);
+assert.deepEqual(noEntryRes.errors, ['error: no entry function in MIR program']);
+
+const cliRes = await evalBrowser(scripts.cli);
+assert.deepEqual(cliRes.errors, ['error: main exit code outside 0..255']);
+"#;
+
+    let dir = tempfile::tempdir().expect("create vm tempdir");
+    let payload_path = dir.path().join("scripts.json");
+    let runner_path = dir.path().join("runner.mjs");
+    let payload = serde_json::json!({
+        "trap": trap_ts,
+        "exit42": sync_exit_42_ts,
+        "exit300": sync_exit_300_ts,
+        "asyncExit300": async_exit_300_ts,
+        "noEntry": no_entry_ts,
+        "cli": cli_ts,
+    });
+    std::fs::write(&payload_path, payload.to_string()).expect("write payload");
+    std::fs::write(&runner_path, runner).expect("write runner");
+
+    let vm_out = std::process::Command::new("node")
+        .arg(&runner_path)
+        .arg(&payload_path)
+        .output()
+        .expect("run browser vm harness");
+    assert!(
+        vm_out.status.success(),
+        "browser VM harness failed:\n{}\n{}",
+        String::from_utf8_lossy(&vm_out.stdout),
+        String::from_utf8_lossy(&vm_out.stderr)
+    );
+
+    // Verify identical Node exit-code semantics when process IS present.
+    let run_node_ts = |name: &str, ts: &str| {
+        let p = dir.path().join(name);
+        std::fs::write(&p, ts).expect("write node ts");
+        std::process::Command::new("node")
+            .arg(&p)
+            .output()
+            .expect("run node ts")
+    };
+
+    let node_trap = run_node_ts("node_trap.ts", &trap_ts);
+    assert_eq!(node_trap.status.code(), Some(66));
+    assert_eq!(
+        String::from_utf8_lossy(&node_trap.stderr),
+        "abort: ERR001 browser trap\n"
+    );
+
+    let node_exit42 = run_node_ts("node_exit42.ts", &sync_exit_42_ts);
+    assert_eq!(node_exit42.status.code(), Some(42));
+
+    let node_exit300 = run_node_ts("node_exit300.ts", &sync_exit_300_ts);
+    assert_eq!(node_exit300.status.code(), Some(70));
+    assert_eq!(
+        String::from_utf8_lossy(&node_exit300.stderr),
+        "error: main exit code outside 0..255\n"
+    );
+
+    let node_async_exit300 = run_node_ts("node_async_exit300.ts", &async_exit_300_ts);
+    assert_eq!(node_async_exit300.status.code(), Some(70));
+    assert_eq!(
+        String::from_utf8_lossy(&node_async_exit300.stderr),
+        "error: main exit code outside 0..255\n"
+    );
+
+    let node_no_entry = run_node_ts("node_no_entry.ts", &no_entry_ts);
+    assert_eq!(node_no_entry.status.code(), Some(70));
+    assert_eq!(
+        String::from_utf8_lossy(&node_no_entry.stderr),
+        "error: no entry function in MIR program\n"
+    );
+
+    let node_cli_help = std::process::Command::new("node")
+        .arg({
+            let p = dir.path().join("node_cli.ts");
+            std::fs::write(&p, &cli_ts).expect("write node cli");
+            p
+        })
+        .arg("--help")
+        .output()
+        .expect("run node cli --help");
+    assert_eq!(node_cli_help.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&node_cli_help.stdout).contains("Usage: demo"));
+
+    let node_cli_bad = std::process::Command::new("node")
+        .arg(dir.path().join("node_cli.ts"))
+        .arg("--bogus")
+        .output()
+        .expect("run node cli --bogus");
+    assert_eq!(node_cli_bad.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&node_cli_bad.stderr).contains("error: unknown option '--bogus'")
+    );
 }

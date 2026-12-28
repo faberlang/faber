@@ -650,42 +650,64 @@ fn identity_key(list<string> parts) → string {
     return encoded.join("")
 }
 
-# State 1 is inside a string; state 2 follows an unconsumed backslash.
-fn quoted_state(signed state, signed b) → signed {
-    if state ≡ 2 then return 1
+class DepthState {
+    mut signed depth = 0
+    mut bool quoted = false
+    mut bool escaped = false
+}
 
-    if b ≡ 92 then return 2
+fn step_quoted(mut DepthState st, signed b) → void {
+    if st.escaped {
+        st.escaped ← false
+        return
+    }
 
-    if b ≡ 34 then return 0
+    if b ≡ 92 {
+        st.escaped ← true
+        return
+    }
 
-    return 1
+    if b ≡ 34 {
+        st.quoted ← false
+    }
+}
+
+fn step_unquoted(mut DepthState st, signed b) → void ⇥ PackageError {
+    if b ≡ 34 {
+        st.quoted ← true
+        return
+    }
+
+    if b ∈ [91, 123] {
+        st.depth ↑
+
+        if st.depth ≻ 128 then throw variant Limit { resource = "depth" }
+
+        return
+    }
+
+    if b ∈ [93, 125] and st.depth ≻ 0 {
+        st.depth ↓
+    }
+}
+
+fn step_depth_byte(mut DepthState st, signed b) → void ⇥ PackageError {
+    if st.quoted {
+        step_quoted(mut st, b)
+    }
+    else {
+        step_unquoted(mut st, b)
+    }
 }
 
 # The JSON parser is recursive. Bound nesting before invoking it, ignoring
 # delimiters inside strings; malformed syntax is left to the JSON parser.
 fn check_depth(list<b8> bytes) → void ⇥ PackageError {
-    mut signed depth ← 0
-    mut signed state ← 0
+    mut DepthState st ← DepthState {}
 
     for from bytes let raw {
         let signed b ↤ raw ↦ u8
-
-        if state ≢ 0 {
-            state ← quoted_state(state, b)
-        }
-        elif b ≡ 34 {
-            state ← 1
-        }
-        elif b ∈ [91, 123] {
-            depth ↑
-
-            if depth ≻ 128 then throw variant Limit { resource = "depth" }
-        }
-        elif b ≡ 93 or b ≡ 125 {
-            if depth ≻ 0 {
-                depth ↓
-            }
-        }
+        step_depth_byte(mut st, b)
     }
 }
 
@@ -1075,5 +1097,22 @@ describe "package decoding" {
         assert decode_error("{\"version\":2}", limits) ≡ "version"
         let Limits small ← Limits { bytes = 3, modules = 10, imports = 10, providers = 10 }
         assert decode_error("éé", small) ≡ "bytes"
+    }
+
+    test "depth bound skips quoted escapes and enforces 128 cap" {
+        let Limits limits ← Limits { bytes = 10000, modules = 10, imports = 10, providers = 10 }
+        mut string boundary ← ""
+
+        for exclusive 128 let ? {
+            boundary ← boundary + "["
+        }
+
+        let string deep ← boundary + "["
+        assert decode_error(boundary, limits) ≡ "invalid"
+        assert decode_error("]" + boundary, limits) ≡ "invalid"
+        assert decode_error(deep, limits) ≡ "depth"
+        assert decode_error("]" + deep, limits) ≡ "depth"
+        assert decode_error("\"\\\"" + deep + "\"", limits) ≡ "invalid"
+        assert decode_error("\"\\\\\"" + deep, limits) ≡ "depth"
     }
 }

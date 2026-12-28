@@ -278,6 +278,41 @@ pub(super) fn file_export_snapshot(
                 ),
             ],
         ),
+        FileExportSnapshot::Space {
+            def_id,
+            ty,
+            axes,
+            methods,
+        } => node(
+            "space",
+            [
+                encode_def_id(*def_id)?,
+                ty_id(*ty),
+                node(
+                    "axes",
+                    axes.iter()
+                        .map(|(name, axis_def)| {
+                            Ok(node(
+                                "axis",
+                                [encode_symbol(*name, interner), encode_def_id(*axis_def)?],
+                            ))
+                        })
+                        .collect::<Result<Vec<_>, _>>()?,
+                ),
+                node(
+                    "methods",
+                    methods
+                        .iter()
+                        .map(|(name, method_def)| {
+                            Ok(node(
+                                "method",
+                                [encode_symbol(*name, interner), encode_def_id(*method_def)?],
+                            ))
+                        })
+                        .collect::<Result<Vec<_>, _>>()?,
+                ),
+            ],
+        ),
     })
 }
 
@@ -292,6 +327,7 @@ pub(super) fn read_file_export_snapshot(
         "type" => 2,
         "enum" => 4,
         "struct" => 7,
+        "space" => 4,
         _ => return Err(invalid("unknown node variant")),
     };
     if rest.len() != expected {
@@ -389,6 +425,46 @@ pub(super) fn read_file_export_snapshot(
                 methods,
                 is_json: read_bool(&rest[5])?,
                 implements,
+            }
+        }
+        "space" => {
+            let axes = {
+                let (axes_tag, axis_nodes) = index_tag(&rest[2])?;
+                if axes_tag != "axes" {
+                    return Err(invalid("expected axes node"));
+                }
+                axis_nodes
+                    .iter()
+                    .map(|axis| {
+                        let entry = children(axis, "axis", 2)?;
+                        Ok((
+                            decode_symbol(&entry[0], interner)?,
+                            decode_def_id(&entry[1])?,
+                        ))
+                    })
+                    .collect::<Result<_, HirArtifactError>>()?
+            };
+            let methods = {
+                let (methods_tag, method_nodes) = index_tag(&rest[3])?;
+                if methods_tag != "methods" {
+                    return Err(invalid("expected methods node"));
+                }
+                method_nodes
+                    .iter()
+                    .map(|method| {
+                        let entry = children(method, "method", 2)?;
+                        Ok((
+                            decode_symbol(&entry[0], interner)?,
+                            decode_def_id(&entry[1])?,
+                        ))
+                    })
+                    .collect::<Result<_, HirArtifactError>>()?
+            };
+            FileExportSnapshot::Space {
+                def_id: decode_def_id(&rest[0])?,
+                ty: read_ty_id(&rest[1])?,
+                axes,
+                methods,
             }
         }
         _ => return Err(invalid("unknown file export")),

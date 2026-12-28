@@ -25,7 +25,7 @@ Each workspace member lives at top-level `<target>/` with its own `faber.toml`:
 | [`sexp/`](sexp/) | `faber-emit-sexp` | `+++ sexp hir` + `+++ sexp mir` | Racket validation subset |
 | [`isa/`](isa/) | `faber-emit-isa` | `+++ sexp lir` | Native objects; also the source of the [bundled provider](../emitters-gen/isa/README.md) |
 | [`metal/`](metal/) | `faber-emit-metal` | `+++ sexp kir` | Implemented |
-| [`llvm/`](llvm/) | `faber-emit-llvm` | `+++ sexp lir` | Preview, scalar scaffold (textual `.ll`) |
+| [`llvm/`](llvm/) | `faber-emit-llvm` | `+++ sexp lir` | Implemented, opt-in (`.ll`, `.bc`/ThinLTO, `.o`, `.s`; LLVM 18+) |
 
 ## Building and testing
 

@@ -824,27 +824,29 @@ impl MetalDriver for FakeMetalDriver {
 #[cfg(target_os = "macos")]
 pub fn system_devices() -> Vec<MetalDeviceInfo> {
     let macos_major = probe_macos_major();
-    metal::Device::all()
-        .iter()
-        .map(|device| {
-            let shared = mtl_nsuinteger_as_u32(device.max_threadgroup_memory_length());
-            let apple_gpu_family = probe_apple_gpu_family(device);
-            MetalDeviceInfo {
-                name: device.name().to_owned(),
-                registry_id: device.registry_id(),
-                api_total_bytes: device.recommended_max_working_set_size(),
-                max_threads_per_workgroup: mtl_nsuinteger_as_u32(
-                    device.max_threads_per_threadgroup().width,
-                ),
-                workgroup_shared_memory_min_bytes: shared,
-                workgroup_shared_memory_max_bytes: shared,
-                collective_width: METAL_COLLECTIVE_WIDTH,
-                unified_memory: device.has_unified_memory(),
-                macos_major,
-                apple_gpu_family,
-            }
-        })
-        .collect()
+    autoreleasepool(|| {
+        metal::Device::all()
+            .iter()
+            .map(|device| {
+                let shared = mtl_nsuinteger_as_u32(device.max_threadgroup_memory_length());
+                let apple_gpu_family = probe_apple_gpu_family(device);
+                MetalDeviceInfo {
+                    name: device.name().to_owned(),
+                    registry_id: device.registry_id(),
+                    api_total_bytes: device.recommended_max_working_set_size(),
+                    max_threads_per_workgroup: mtl_nsuinteger_as_u32(
+                        device.max_threads_per_threadgroup().width,
+                    ),
+                    workgroup_shared_memory_min_bytes: shared,
+                    workgroup_shared_memory_max_bytes: shared,
+                    collective_width: METAL_COLLECTIVE_WIDTH,
+                    unified_memory: device.has_unified_memory(),
+                    macos_major,
+                    apple_gpu_family,
+                }
+            })
+            .collect()
+    })
 }
 
 #[cfg(target_os = "macos")]
@@ -910,6 +912,8 @@ fn set_msl_4_language_version(options: &metal::CompileOptionsRef) {
 /// CUDA `CU_DEVICE_ATTRIBUTE_WARP_SIZE`; simdgroups are 32 threads.
 #[cfg(target_os = "macos")]
 use metal::foreign_types::ForeignType;
+#[cfg(target_os = "macos")]
+use metal::objc::rc::autoreleasepool;
 
 #[cfg(target_os = "macos")]
 const METAL_COLLECTIVE_WIDTH: u32 = 32;
@@ -1005,12 +1009,14 @@ impl StagingRing {
             }
         }
         let dedicated = len > STAGING_CHUNK_BYTES;
-        let buffer = device.new_buffer(
-            if dedicated { len } else { STAGING_CHUNK_BYTES },
-            metal::MTLResourceOptions::StorageModeShared,
-        );
-        let failed = buffer.as_ptr().is_null();
-        let buffer = require_allocation(buffer, failed)?;
+        let buffer = autoreleasepool(|| {
+            let buffer = device.new_buffer(
+                if dedicated { len } else { STAGING_CHUNK_BYTES },
+                metal::MTLResourceOptions::StorageModeShared,
+            );
+            let failed = buffer.as_ptr().is_null();
+            require_allocation(buffer, failed)
+        })?;
         counters.staging_allocations += 1;
         self.chunks.push(StagingChunk {
             buffer,
@@ -1168,19 +1174,21 @@ struct MetalWindowOps<'a> {
 impl MetalWindowOps<'_> {
     fn new_sample_buffer(&self) -> Option<SampleStore> {
         let counter_set = self.counter_set.as_ref()?;
-        let descriptor = metal::CounterSampleBufferDescriptor::new();
-        descriptor.set_counter_set(counter_set);
-        descriptor.set_storage_mode(metal::MTLStorageMode::Shared);
-        descriptor.set_sample_count(COUNTER_SAMPLE_CAPACITY);
-        let samples = self
-            .device
-            .new_counter_sample_buffer_with_descriptor(&descriptor)
-            .ok()?;
-        let resolved = self.device.new_buffer(
-            COUNTER_SAMPLE_CAPACITY * std::mem::size_of::<u64>() as u64,
-            metal::MTLResourceOptions::StorageModeShared,
-        );
-        (!resolved.as_ptr().is_null()).then_some(SampleStore { samples, resolved })
+        autoreleasepool(|| {
+            let descriptor = metal::CounterSampleBufferDescriptor::new();
+            descriptor.set_counter_set(counter_set);
+            descriptor.set_storage_mode(metal::MTLStorageMode::Shared);
+            descriptor.set_sample_count(COUNTER_SAMPLE_CAPACITY);
+            let samples = self
+                .device
+                .new_counter_sample_buffer_with_descriptor(&descriptor)
+                .ok()?;
+            let resolved = self.device.new_buffer(
+                COUNTER_SAMPLE_CAPACITY * std::mem::size_of::<u64>() as u64,
+                metal::MTLResourceOptions::StorageModeShared,
+            );
+            (!resolved.as_ptr().is_null()).then_some(SampleStore { samples, resolved })
+        })
     }
 
     fn account_window(&mut self, window: &SealedWindow<metal::CommandBuffer, SampleStore>) -> bool {
@@ -1224,17 +1232,19 @@ impl WindowOps<metal::CommandBuffer, metal::ComputeCommandEncoder, SampleStore>
         } else {
             return None;
         };
-        let sets = self.device.counter_sets();
-        let counter_set = sets
-            .iter()
-            .find(|set| set.name() == TIMESTAMP_COUNTER_SET)
-            .or_else(|| {
-                sets.iter()
-                    .find(|set| set.name() == LEGACY_TIMESTAMP_COUNTER_SET)
-            })?;
-        *self.counter_set = Some(counter_set.to_owned());
-        let first = self.new_sample_buffer()?;
-        Some((point, first))
+        autoreleasepool(|| {
+            let sets = self.device.counter_sets();
+            let counter_set = sets
+                .iter()
+                .find(|set| set.name() == TIMESTAMP_COUNTER_SET)
+                .or_else(|| {
+                    sets.iter()
+                        .find(|set| set.name() == LEGACY_TIMESTAMP_COUNTER_SET)
+                })?;
+            *self.counter_set = Some(counter_set.to_owned());
+            let first = self.new_sample_buffer()?;
+            Some((point, first))
+        })
     }
 
     fn alloc_sample_store(&mut self) -> Option<SampleStore> {
@@ -1242,24 +1252,26 @@ impl WindowOps<metal::CommandBuffer, metal::ComputeCommandEncoder, SampleStore>
     }
 
     fn new_command_buffer(&mut self) -> metal::CommandBuffer {
-        self.queue.new_command_buffer().to_owned()
+        autoreleasepool(|| self.queue.new_command_buffer().to_owned())
     }
 
     fn new_serial_encoder(
         &mut self,
         command_buffer: &metal::CommandBuffer,
     ) -> metal::ComputeCommandEncoder {
-        command_buffer
-            .compute_command_encoder_with_dispatch_type(metal::MTLDispatchType::Serial)
-            .to_owned()
+        autoreleasepool(|| {
+            command_buffer
+                .compute_command_encoder_with_dispatch_type(metal::MTLDispatchType::Serial)
+                .to_owned()
+        })
     }
 
     fn end_encoder(&mut self, encoder: metal::ComputeCommandEncoder) {
-        encoder.end_encoding();
+        autoreleasepool(|| encoder.end_encoding());
     }
 
     fn commit_command_buffer(&mut self, command_buffer: &metal::CommandBuffer) {
-        command_buffer.commit();
+        autoreleasepool(|| command_buffer.commit());
     }
 
     fn wait_and_resolve(
@@ -1268,90 +1280,97 @@ impl WindowOps<metal::CommandBuffer, metal::ComputeCommandEncoder, SampleStore>
         point: Option<SamplingPoint>,
         is_full_settle: bool,
     ) -> SettledBatch<SampleStore> {
-        let window_count = windows.len() as u64;
-        let waited = std::time::Instant::now();
-        for window in &windows {
-            window.command_buffer.wait_until_completed();
-        }
-        self.counters.blocking_wait_ns +=
-            u64::try_from(waited.elapsed().as_nanos()).unwrap_or(u64::MAX);
-        if is_full_settle {
-            self.pending_bound.clear();
-            self.retired_buffers.clear();
-            self.retired_modules.clear();
-            self.staging.reset_all();
-        } else {
-            self.retired_buffers
-                .retain(|retired| !retired.reclaimable());
-        }
-        let mut completed_ok = true;
-        for window in &windows {
-            if !self.account_window(window) {
-                completed_ok = false;
-            }
-        }
-        let mut points = Vec::new();
-        let mut resolves = Vec::new();
-        if point == Some(SamplingPoint::StageBoundary) {
+        autoreleasepool(|| {
+            let window_count = windows.len() as u64;
+            let waited = std::time::Instant::now();
             for window in &windows {
-                let Some(store) = window.samples.as_ref().filter(|_| window.launches > 0) else {
-                    continue;
-                };
-                let length = window
-                    .launches
-                    .saturating_mul(2)
-                    .min(COUNTER_SAMPLE_CAPACITY);
-                let resolve = self.resolve_queue.new_command_buffer().to_owned();
-                let blit = resolve.new_blit_command_encoder();
-                blit.resolve_counters(
-                    &store.samples,
-                    metal::NSRange::new(0, length),
-                    &store.resolved,
-                    0,
-                );
-                blit.end_encoding();
-                resolve.commit();
-                resolves.push(resolve);
+                window.command_buffer.wait_until_completed();
             }
-            for resolve in &resolves {
-                resolve.wait_until_completed();
+            self.counters.blocking_wait_ns +=
+                u64::try_from(waited.elapsed().as_nanos()).unwrap_or(u64::MAX);
+            if is_full_settle {
+                self.pending_bound.clear();
+                self.retired_buffers.clear();
+                self.retired_modules.clear();
+                self.staging.reset_all();
+            } else {
+                self.retired_buffers
+                    .retain(|retired| !retired.reclaimable());
             }
-        }
-        let mut returned_stores = Vec::new();
-        for window in windows {
-            let Some(store) = window.samples else {
-                continue;
-            };
-            if window.launches > 0 {
-                let length = window
-                    .launches
-                    .saturating_mul(2)
-                    .min(COUNTER_SAMPLE_CAPACITY);
-                if point == Some(SamplingPoint::StageBoundary) {
-                    let contents = store.resolved.contents().cast::<u64>();
-                    if !contents.is_null() {
-                        // SAFETY: the shared buffer holds `COUNTER_SAMPLE_CAPACITY`
-                        // u64 values and the resolve above wrote the first `length`.
-                        points.extend_from_slice(unsafe {
-                            std::slice::from_raw_parts(contents, length as usize)
-                        });
-                    }
-                } else {
-                    points.extend(
-                        store
-                            .samples
-                            .resolve_counter_range(metal::NSRange::new(0, length)),
-                    );
+            let mut completed_ok = true;
+            for window in &windows {
+                if !self.account_window(window) {
+                    completed_ok = false;
                 }
             }
-            returned_stores.push(store);
-        }
-        SettledBatch {
-            completed_ok,
-            points,
-            returned_stores,
-            window_count,
-        }
+            let mut points = Vec::new();
+            let mut resolves = Vec::new();
+            if point == Some(SamplingPoint::StageBoundary) {
+                for window in &windows {
+                    let Some(store) = window.samples.as_ref().filter(|_| window.launches > 0)
+                    else {
+                        continue;
+                    };
+                    let length = window
+                        .launches
+                        .saturating_mul(2)
+                        .min(COUNTER_SAMPLE_CAPACITY);
+                    let resolve = autoreleasepool(|| {
+                        let resolve = self.resolve_queue.new_command_buffer().to_owned();
+                        let blit = resolve.new_blit_command_encoder();
+                        blit.resolve_counters(
+                            &store.samples,
+                            metal::NSRange::new(0, length),
+                            &store.resolved,
+                            0,
+                        );
+                        blit.end_encoding();
+                        resolve.commit();
+                        resolve
+                    });
+                    resolves.push(resolve);
+                }
+                for resolve in &resolves {
+                    resolve.wait_until_completed();
+                }
+            }
+            let mut returned_stores = Vec::new();
+            for window in windows {
+                let Some(store) = window.samples else {
+                    continue;
+                };
+                if window.launches > 0 {
+                    let length = window
+                        .launches
+                        .saturating_mul(2)
+                        .min(COUNTER_SAMPLE_CAPACITY);
+                    if point == Some(SamplingPoint::StageBoundary) {
+                        let contents = store.resolved.contents().cast::<u64>();
+                        if !contents.is_null() {
+                            // SAFETY: the shared buffer holds `COUNTER_SAMPLE_CAPACITY`
+                            // u64 values and the resolve above wrote the first `length`.
+                            points.extend_from_slice(unsafe {
+                                std::slice::from_raw_parts(contents, length as usize)
+                            });
+                        }
+                    } else {
+                        let resolved_points = autoreleasepool(|| {
+                            store
+                                .samples
+                                .resolve_counter_range(metal::NSRange::new(0, length))
+                        });
+                        points.extend(resolved_points);
+                    }
+                }
+                returned_stores.push(store);
+            }
+            SettledBatch {
+                completed_ok,
+                points,
+                returned_stores,
+                window_count,
+            }
+        })
     }
 }
 
@@ -1370,6 +1389,62 @@ impl WindowOps<metal::CommandBuffer, metal::ComputeCommandEncoder, SampleStore>
 /// that last names them completes; retired buffers reclaim asynchronously by
 /// noticing that completion, with no byte cap and no host wait. Handle ids
 /// are never reused, so a retired id cannot alias a later allocation.
+/// Per-process Metal device, bounded command queues, and compiled pipeline cache shared
+/// across logical partitions hosted by one worker process on the same physical Metal GPU.
+///
+/// Sharing `MTLDevice`, command queues, and compiled `MTLComputePipelineState`s keeps
+/// `MTLCommandQueue` counts and MSL shader compilations bounded (`O(K / 64)` queues and
+/// 1 compile per worker) while preserving strict per-partition private buffers, memory
+/// budgets, window machines, and staging rings.
+#[cfg(target_os = "macos")]
+#[derive(Clone)]
+pub struct SharedMetalContext {
+    device: metal::Device,
+    queue: metal::CommandQueue,
+    pipelines: std::sync::Arc<
+        std::sync::Mutex<BTreeMap<Vec<u8>, BTreeMap<String, metal::ComputePipelineState>>>,
+    >,
+    zero_fill: std::sync::Arc<std::sync::Mutex<Option<metal::ComputePipelineState>>>,
+}
+
+#[cfg(target_os = "macos")]
+impl SharedMetalContext {
+    /// Open one shared Metal context sized for `partitions` logical partitions on `registry_id`.
+    ///
+    /// Allocates a single `MTLCommandQueue` with `max(64, partitions * 4)` command-buffer slots
+    /// so lazy per-partition encoding never exhausts Metal's default 64-buffer queue cap while
+    /// keeping system-wide live Metal queues strictly `1` per worker process.
+    ///
+    /// # Errors
+    ///
+    /// Returns `E_METAL_UNAVAILABLE` when no physical device reports `registry_id`.
+    pub fn open_for_partitions(registry_id: u64, partitions: u32) -> MetalResult<Self> {
+        const SLOTS_PER_PARTITION: u64 = 4;
+        autoreleasepool(|| {
+            let device = metal::Device::all()
+                .into_iter()
+                .find(|device| device.registry_id() == registry_id)
+                .ok_or_else(|| {
+                    MetalError::new(
+                        E_METAL_UNAVAILABLE,
+                        format!("Metal device {registry_id} is unavailable"),
+                        false,
+                    )
+                })?;
+            let max_buffers = u64::from(partitions.max(1))
+                .saturating_mul(SLOTS_PER_PARTITION)
+                .max(64);
+            let queue = device.new_command_queue_with_max_command_buffer_count(max_buffers);
+            Ok(Self {
+                device,
+                queue,
+                pipelines: std::sync::Arc::new(std::sync::Mutex::new(BTreeMap::new())),
+                zero_fill: std::sync::Arc::new(std::sync::Mutex::new(None)),
+            })
+        })
+    }
+}
+
 #[cfg(target_os = "macos")]
 pub struct SystemMetalDriver {
     device: metal::Device,
@@ -1377,6 +1452,8 @@ pub struct SystemMetalDriver {
     /// Counter resolves are independent of newer launch windows and must not
     /// be ordered behind them on the window queue.
     resolve_queue: metal::CommandQueue,
+    /// Optional per-process shared pipeline/queue context for multi-partition workers.
+    shared: Option<SharedMetalContext>,
     modules: BTreeMap<HandleId, MetalModule>,
     buffers: BTreeMap<HandleId, MetalBufferSlot>,
     next: u64,
@@ -1411,22 +1488,53 @@ impl SystemMetalDriver {
     /// Returns `E_METAL_UNAVAILABLE` when no physical device reports the
     /// requested `registry_id`.
     pub fn open(registry_id: u64) -> MetalResult<Self> {
-        let device = metal::Device::all()
-            .into_iter()
-            .find(|device| device.registry_id() == registry_id)
-            .ok_or_else(|| {
-                MetalError::new(
-                    E_METAL_UNAVAILABLE,
-                    format!("Metal device {registry_id} is unavailable"),
-                    false,
-                )
-            })?;
-        let queue = device.new_command_queue();
-        let resolve_queue = device.new_command_queue();
-        Ok(Self {
-            device,
-            queue,
-            resolve_queue,
+        autoreleasepool(|| {
+            let device = metal::Device::all()
+                .into_iter()
+                .find(|device| device.registry_id() == registry_id)
+                .ok_or_else(|| {
+                    MetalError::new(
+                        E_METAL_UNAVAILABLE,
+                        format!("Metal device {registry_id} is unavailable"),
+                        false,
+                    )
+                })?;
+            let queue = device.new_command_queue();
+            let resolve_queue = device.new_command_queue();
+            Ok(Self {
+                device,
+                queue,
+                resolve_queue,
+                shared: None,
+                modules: BTreeMap::new(),
+                buffers: BTreeMap::new(),
+                next: 1,
+                windows: WindowMachine::new(WindowConfig {
+                    timed_window_cap: GPU_SAMPLE_LAUNCH_CAPACITY,
+                    untimed_window_cap: UNTIMED_WINDOW_LAUNCHES,
+                    max_in_flight: MAX_IN_FLIGHT_WINDOWS,
+                }),
+                pending_bound: BTreeSet::new(),
+                retired_buffers: Vec::new(),
+                retired_modules: Vec::new(),
+                staging: StagingRing::default(),
+                counter_set: None,
+                zero_fill_pipeline: None,
+                counters: DriverCounters::default(),
+                compile_timing: radix_device_core::runtime::ModuleCompileTiming::default(),
+            })
+        })
+    }
+
+    /// Construct a private-buffer [`SystemMetalDriver`] sharing its `MTLDevice`, bounded
+    /// command queue, and compiled pipeline cache from `shared`.
+    #[must_use]
+    pub fn open_shared(shared: &SharedMetalContext, _slot: usize) -> Self {
+        Self {
+            device: shared.device.clone(),
+            queue: shared.queue.clone(),
+            resolve_queue: shared.queue.clone(),
+            shared: Some(shared.clone()),
             modules: BTreeMap::new(),
             buffers: BTreeMap::new(),
             next: 1,
@@ -1443,7 +1551,7 @@ impl SystemMetalDriver {
             zero_fill_pipeline: None,
             counters: DriverCounters::default(),
             compile_timing: radix_device_core::runtime::ModuleCompileTiming::default(),
-        })
+        }
     }
 
     /// Whether this driver could create its timestamp counter sample buffer,
@@ -1564,7 +1672,7 @@ impl SystemMetalDriver {
                 false,
             ));
         }
-        {
+        autoreleasepool(|| {
             let mut ops = MetalWindowOps {
                 device: &self.device,
                 queue: &self.queue,
@@ -1665,7 +1773,7 @@ impl SystemMetalDriver {
             if per_launch_encoder {
                 encoder.end_encoding();
             }
-        }
+        });
         self.pending_bound.extend(
             args.iter()
                 .enumerate()
@@ -1691,35 +1799,53 @@ impl SystemMetalDriver {
         if let Some(pipeline) = &self.zero_fill_pipeline {
             return Ok(pipeline.clone());
         }
-        let options = metal::CompileOptions::new();
-        options.set_fast_math_enabled(false);
-        let library = self
-            .device
-            .new_library_with_source(ZERO_FILL_MSL, &options)
-            .map_err(|message| {
+        let cached = self.shared.as_ref().and_then(|shared| {
+            shared
+                .zero_fill
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone()
+        });
+        if let Some(cached) = cached {
+            self.zero_fill_pipeline = Some(cached.clone());
+            return Ok(cached);
+        }
+        let pipeline = autoreleasepool(|| {
+            let options = metal::CompileOptions::new();
+            options.set_fast_math_enabled(false);
+            let library = self
+                .device
+                .new_library_with_source(ZERO_FILL_MSL, &options)
+                .map_err(|message| {
+                    MetalError::new(
+                        E_METAL_COMPILE,
+                        format!("internal zero-fill MSL compile failed: {message}"),
+                        false,
+                    )
+                })?;
+            let function = library.get_function("zero_fill", None).map_err(|message| {
                 MetalError::new(
                     E_METAL_COMPILE,
-                    format!("internal zero-fill MSL compile failed: {message}"),
+                    format!("internal zero-fill entry lookup failed: {message}"),
                     false,
                 )
             })?;
-        let function = library.get_function("zero_fill", None).map_err(|message| {
-            MetalError::new(
-                E_METAL_COMPILE,
-                format!("internal zero-fill entry lookup failed: {message}"),
-                false,
-            )
+            self.device
+                .new_compute_pipeline_state_with_function(&function)
+                .map_err(|message| {
+                    MetalError::new(
+                        E_METAL_COMPILE,
+                        format!("internal zero-fill pipeline creation failed: {message}"),
+                        false,
+                    )
+                })
         })?;
-        let pipeline = self
-            .device
-            .new_compute_pipeline_state_with_function(&function)
-            .map_err(|message| {
-                MetalError::new(
-                    E_METAL_COMPILE,
-                    format!("internal zero-fill pipeline creation failed: {message}"),
-                    false,
-                )
-            })?;
+        if let Some(shared) = &self.shared {
+            *shared
+                .zero_fill
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(pipeline.clone());
+        }
         self.zero_fill_pipeline = Some(pipeline.clone());
         Ok(pipeline)
     }
@@ -1735,37 +1861,39 @@ impl SystemMetalDriver {
         let Ok(pipeline) = self.zero_fill_pipeline() else {
             return false;
         };
-        let mut ops = MetalWindowOps {
-            device: &self.device,
-            queue: &self.queue,
-            resolve_queue: &self.resolve_queue,
-            counter_set: &mut self.counter_set,
-            counters: &mut self.counters,
-            pending_bound: &mut self.pending_bound,
-            retired_buffers: &mut self.retired_buffers,
-            retired_modules: &mut self.retired_modules,
-            staging: &mut self.staging,
-        };
-        let Some(encoder) = self.windows.prepare_internal_dispatch(&mut ops) else {
-            return false;
-        };
-        encoder.set_compute_pipeline_state(&pipeline);
-        encoder.set_buffer(0, Some(buffer), 0);
-        let range = [offset, len];
-        encoder.set_bytes(
-            1,
-            std::mem::size_of_val(&range) as u64,
-            range.as_ptr().cast(),
-        );
-        // One thread per 16-byte word, plus one group that also carries the
-        // byte tail when the range is short or not a multiple of 16.
-        const THREADS_PER_GROUP: u64 = 64;
-        let groups = len.div_ceil(16).div_ceil(THREADS_PER_GROUP).max(1);
-        encoder.dispatch_thread_groups(
-            metal::MTLSize::new(groups, 1, 1),
-            metal::MTLSize::new(THREADS_PER_GROUP, 1, 1),
-        );
-        true
+        autoreleasepool(|| {
+            let mut ops = MetalWindowOps {
+                device: &self.device,
+                queue: &self.queue,
+                resolve_queue: &self.resolve_queue,
+                counter_set: &mut self.counter_set,
+                counters: &mut self.counters,
+                pending_bound: &mut self.pending_bound,
+                retired_buffers: &mut self.retired_buffers,
+                retired_modules: &mut self.retired_modules,
+                staging: &mut self.staging,
+            };
+            let Some(encoder) = self.windows.prepare_internal_dispatch(&mut ops) else {
+                return false;
+            };
+            encoder.set_compute_pipeline_state(&pipeline);
+            encoder.set_buffer(0, Some(buffer), 0);
+            let range = [offset, len];
+            encoder.set_bytes(
+                1,
+                std::mem::size_of_val(&range) as u64,
+                range.as_ptr().cast(),
+            );
+            // One thread per 16-byte word, plus one group that also carries the
+            // byte tail when the range is short or not a multiple of 16.
+            const THREADS_PER_GROUP: u64 = 64;
+            let groups = len.div_ceil(16).div_ceil(THREADS_PER_GROUP).max(1);
+            encoder.dispatch_thread_groups(
+                metal::MTLSize::new(groups, 1, 1),
+                metal::MTLSize::new(THREADS_PER_GROUP, 1, 1),
+            );
+            true
+        })
     }
 
     /// Drop retired buffers whose fence has finished. Reclamation is
@@ -1803,7 +1931,7 @@ impl SystemMetalDriver {
     }
 
     pub fn device_name(&self) -> String {
-        self.device.name().to_owned()
+        autoreleasepool(|| self.device.name().to_owned())
     }
 
     fn token(&mut self) -> MetalResult<HandleId> {
@@ -1815,7 +1943,7 @@ impl SystemMetalDriver {
     }
 
     fn commit_pending(&mut self) -> MetalResult<()> {
-        let outcome = {
+        let outcome = autoreleasepool(|| {
             let mut ops = MetalWindowOps {
                 device: &self.device,
                 queue: &self.queue,
@@ -1828,7 +1956,7 @@ impl SystemMetalDriver {
                 staging: &mut self.staging,
             };
             self.windows.commit_step(&mut ops)
-        };
+        });
         match outcome {
             CommitOutcome::NothingPending => Ok(()),
             CommitOutcome::Committed { submits } => {
@@ -1855,7 +1983,7 @@ impl Drop for SystemMetalDriver {
         // A caller may discard unsubmitted work, but Metal still requires an
         // open encoder to end before its last owned reference is released.
         if let Some(encoder) = self.windows.take_pending_encoder() {
-            encoder.end_encoding();
+            autoreleasepool(|| encoder.end_encoding());
         }
     }
 }
@@ -1882,64 +2010,89 @@ impl MetalDriver for SystemMetalDriver {
     }
 
     fn load_module(&mut self, source: &[u8]) -> MetalResult<HandleId> {
-        let (source, entries) = msl_source_and_entries(source)?;
-        let options = metal::CompileOptions::new();
-        // Fast math stays off for the whole module: it conforms to the device float
-        // contract (the default tier is IEEE-correct with three permitted deviations,
-        // per `radix-kir`'s charter section "The default tier" and
-        // `radix_syntax::KernelTier`: a kernel result is conforming inside
-        // atol/rtol 1e-6, and an exact result is inside any tolerance), whole-module
-        // fast math puts `exp` outside rtol 1e-6 for large |x| (tests/
-        // metal_float_contract.rs), and it assumes no NaN or infinity. Correctly
-        // rounded division is
-        // 46% of A2's solve time (95% of the safe-to-relaxed difference; 132.7 -> 70.3 s,
-        // and 139.56 -> 75.33 s on 2026-10-27), so relaxed math is selected
-        // per operation from each kernel's tier by the emitter. The library-wide
-        // fast-math option stays off so kernels of different tiers may share it.
-        options.set_fast_math_enabled(false);
-        if source.contains(tensor_ops::MPP_HEADER) {
-            set_msl_4_language_version(&options);
+        let cached = self.shared.as_ref().and_then(|shared| {
+            shared
+                .pipelines
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get(source)
+                .cloned()
+        });
+        if let Some(cached) = cached {
+            let id = self.token()?;
+            self.modules.insert(id, MetalModule { pipelines: cached });
+            self.counters.module_loads += 1;
+            return Ok(id);
         }
-        let library_started = std::time::Instant::now();
-        let library = self
-            .device
-            .new_library_with_source(source, &options)
-            .map_err(|message| {
-                MetalError::new(
-                    E_METAL_COMPILE,
-                    format!("MSL compile failed: {message}"),
-                    false,
-                )
-            })?;
-        self.compile_timing.library_compile_ns =
-            self.compile_timing.library_compile_ns.saturating_add(
-                u64::try_from(library_started.elapsed().as_nanos()).unwrap_or(u64::MAX),
-            );
-        let mut pipelines = BTreeMap::new();
-        for entry in entries {
-            let function = library.get_function(&entry, None).map_err(|message| {
-                MetalError::new(
-                    E_METAL_COMPILE,
-                    format!("Metal entry lookup failed for {entry}: {message}"),
-                    false,
-                )
-            })?;
-            let pipeline_started = std::time::Instant::now();
-            let pipeline = self
+        let raw_key = source;
+        let (source, entries) = msl_source_and_entries(source)?;
+        let pipelines = autoreleasepool(|| {
+            let options = metal::CompileOptions::new();
+            // Fast math stays off for the whole module: it conforms to the device float
+            // contract (the default tier is IEEE-correct with three permitted deviations,
+            // per `radix-kir`'s charter section "The default tier" and
+            // `radix_syntax::KernelTier`: a kernel result is conforming inside
+            // atol/rtol 1e-6, and an exact result is inside any tolerance), whole-module
+            // fast math puts `exp` outside rtol 1e-6 for large |x| (tests/
+            // metal_float_contract.rs), and it assumes no NaN or infinity. Correctly
+            // rounded division is
+            // 46% of A2's solve time (95% of the safe-to-relaxed difference; 132.7 -> 70.3 s,
+            // and 139.56 -> 75.33 s on 2026-10-27), so relaxed math is selected
+            // per operation from each kernel's tier by the emitter. The library-wide
+            // fast-math option stays off so kernels of different tiers may share it.
+            options.set_fast_math_enabled(false);
+            if source.contains(tensor_ops::MPP_HEADER) {
+                set_msl_4_language_version(&options);
+            }
+            let library_started = std::time::Instant::now();
+            let library = self
                 .device
-                .new_compute_pipeline_state_with_function(&function)
+                .new_library_with_source(source, &options)
                 .map_err(|message| {
                     MetalError::new(
                         E_METAL_COMPILE,
-                        format!("compute pipeline creation failed for {entry}: {message}"),
+                        format!("MSL compile failed: {message}"),
                         false,
                     )
                 })?;
-            self.compile_timing.pipeline_compile_ns =
-                self.compile_timing.pipeline_compile_ns.saturating_add(
-                    u64::try_from(pipeline_started.elapsed().as_nanos()).unwrap_or(u64::MAX),
+            self.compile_timing.library_compile_ns =
+                self.compile_timing.library_compile_ns.saturating_add(
+                    u64::try_from(library_started.elapsed().as_nanos()).unwrap_or(u64::MAX),
                 );
-            pipelines.insert(entry, pipeline);
+            let mut pipelines = BTreeMap::new();
+            for entry in entries {
+                let function = library.get_function(&entry, None).map_err(|message| {
+                    MetalError::new(
+                        E_METAL_COMPILE,
+                        format!("Metal entry lookup failed for {entry}: {message}"),
+                        false,
+                    )
+                })?;
+                let pipeline_started = std::time::Instant::now();
+                let pipeline = self
+                    .device
+                    .new_compute_pipeline_state_with_function(&function)
+                    .map_err(|message| {
+                        MetalError::new(
+                            E_METAL_COMPILE,
+                            format!("compute pipeline creation failed for {entry}: {message}"),
+                            false,
+                        )
+                    })?;
+                self.compile_timing.pipeline_compile_ns =
+                    self.compile_timing.pipeline_compile_ns.saturating_add(
+                        u64::try_from(pipeline_started.elapsed().as_nanos()).unwrap_or(u64::MAX),
+                    );
+                pipelines.insert(entry, pipeline);
+            }
+            Ok(pipelines)
+        })?;
+        if let Some(shared) = &self.shared {
+            shared
+                .pipelines
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(raw_key.to_vec(), pipelines.clone());
         }
         let id = self.token()?;
         self.modules.insert(id, MetalModule { pipelines });
@@ -1951,12 +2104,14 @@ impl MetalDriver for SystemMetalDriver {
         let length = u64::try_from(bytes).map_err(|_| {
             MetalError::new(E_METAL_DRIVER, "Metal buffer length exceeds u64", false)
         })?;
-        let buffer = self.device.new_buffer(
-            length.max(MIN_BUFFER_BYTES),
-            metal::MTLResourceOptions::StorageModeShared,
-        );
-        let allocation_failed = buffer.as_ptr().is_null();
-        let buffer = require_allocation(buffer, allocation_failed)?;
+        let buffer = autoreleasepool(|| {
+            let buffer = self.device.new_buffer(
+                length.max(MIN_BUFFER_BYTES),
+                metal::MTLResourceOptions::StorageModeShared,
+            );
+            let allocation_failed = buffer.as_ptr().is_null();
+            require_allocation(buffer, allocation_failed)
+        })?;
         let id = self.token()?;
         self.buffers.insert(id, MetalBufferSlot { buffer });
         self.counters.buffer_allocations += 1;
@@ -2020,30 +2175,32 @@ impl MetalDriver for SystemMetalDriver {
                     false,
                 )
             })?;
-        let mut ops = MetalWindowOps {
-            device: &self.device,
-            queue: &self.queue,
-            resolve_queue: &self.resolve_queue,
-            counter_set: &mut self.counter_set,
-            counters: &mut self.counters,
-            pending_bound: &mut self.pending_bound,
-            retired_buffers: &mut self.retired_buffers,
-            retired_modules: &mut self.retired_modules,
-            staging: &mut self.staging,
-        };
-        let open = self.windows.prepare_blit(&mut ops);
-        let fence = open.to_owned();
-        let blit = open.new_blit_command_encoder();
-        blit.copy_from_buffer(
-            &staging,
-            staging_offset,
-            &target,
-            u64::try_from(offset).unwrap_or(u64::MAX),
-            bytes.len() as u64,
-        );
-        blit.end_encoding();
-        self.pending_bound.insert(id);
-        self.staging.chunks[chunk].last_fence = Some(fence);
+        autoreleasepool(|| {
+            let mut ops = MetalWindowOps {
+                device: &self.device,
+                queue: &self.queue,
+                resolve_queue: &self.resolve_queue,
+                counter_set: &mut self.counter_set,
+                counters: &mut self.counters,
+                pending_bound: &mut self.pending_bound,
+                retired_buffers: &mut self.retired_buffers,
+                retired_modules: &mut self.retired_modules,
+                staging: &mut self.staging,
+            };
+            let open = self.windows.prepare_blit(&mut ops);
+            let fence = open.to_owned();
+            let blit = open.new_blit_command_encoder();
+            blit.copy_from_buffer(
+                &staging,
+                staging_offset,
+                &target,
+                u64::try_from(offset).unwrap_or(u64::MAX),
+                bytes.len() as u64,
+            );
+            blit.end_encoding();
+            self.pending_bound.insert(id);
+            self.staging.chunks[chunk].last_fence = Some(fence);
+        });
         Ok(())
     }
 
@@ -2135,18 +2292,20 @@ impl MetalDriver for SystemMetalDriver {
     }
 
     fn submit(&mut self) -> MetalResult<()> {
-        let mut ops = MetalWindowOps {
-            device: &self.device,
-            queue: &self.queue,
-            resolve_queue: &self.resolve_queue,
-            counter_set: &mut self.counter_set,
-            counters: &mut self.counters,
-            pending_bound: &mut self.pending_bound,
-            retired_buffers: &mut self.retired_buffers,
-            retired_modules: &mut self.retired_modules,
-            staging: &mut self.staging,
-        };
-        self.windows.seal_window(&mut ops);
+        autoreleasepool(|| {
+            let mut ops = MetalWindowOps {
+                device: &self.device,
+                queue: &self.queue,
+                resolve_queue: &self.resolve_queue,
+                counter_set: &mut self.counter_set,
+                counters: &mut self.counters,
+                pending_bound: &mut self.pending_bound,
+                retired_buffers: &mut self.retired_buffers,
+                retired_modules: &mut self.retired_modules,
+                staging: &mut self.staging,
+            };
+            self.windows.seal_window(&mut ops);
+        });
         Ok(())
     }
 
@@ -2216,21 +2375,23 @@ impl MetalDriver for SystemMetalDriver {
             self.pending_bound.insert(id);
             return Ok(());
         }
-        let mut ops = MetalWindowOps {
-            device: &self.device,
-            queue: &self.queue,
-            resolve_queue: &self.resolve_queue,
-            counter_set: &mut self.counter_set,
-            counters: &mut self.counters,
-            pending_bound: &mut self.pending_bound,
-            retired_buffers: &mut self.retired_buffers,
-            retired_modules: &mut self.retired_modules,
-            staging: &mut self.staging,
-        };
-        let command_buffer = self.windows.prepare_blit(&mut ops);
-        let blit = command_buffer.new_blit_command_encoder();
-        blit.fill_buffer(&buffer, metal::NSRange::new(0, length), 0);
-        blit.end_encoding();
+        autoreleasepool(|| {
+            let mut ops = MetalWindowOps {
+                device: &self.device,
+                queue: &self.queue,
+                resolve_queue: &self.resolve_queue,
+                counter_set: &mut self.counter_set,
+                counters: &mut self.counters,
+                pending_bound: &mut self.pending_bound,
+                retired_buffers: &mut self.retired_buffers,
+                retired_modules: &mut self.retired_modules,
+                staging: &mut self.staging,
+            };
+            let command_buffer = self.windows.prepare_blit(&mut ops);
+            let blit = command_buffer.new_blit_command_encoder();
+            blit.fill_buffer(&buffer, metal::NSRange::new(0, length), 0);
+            blit.end_encoding();
+        });
         // A later host write or read of this buffer commits (and waits)
         // before touching it, as it does after a launch.
         self.pending_bound.insert(id);
@@ -2285,21 +2446,23 @@ impl MetalDriver for SystemMetalDriver {
                 // write commits (and waits) before touching it.
                 return Ok(());
             }
-            let mut ops = MetalWindowOps {
-                device: &self.device,
-                queue: &self.queue,
-                resolve_queue: &self.resolve_queue,
-                counter_set: &mut self.counter_set,
-                counters: &mut self.counters,
-                pending_bound: &mut self.pending_bound,
-                retired_buffers: &mut self.retired_buffers,
-                retired_modules: &mut self.retired_modules,
-                staging: &mut self.staging,
-            };
-            let command_buffer = self.windows.prepare_blit(&mut ops);
-            let blit = command_buffer.new_blit_command_encoder();
-            blit.fill_buffer(&buffer, metal::NSRange::new(offset as u64, len as u64), 0);
-            blit.end_encoding();
+            autoreleasepool(|| {
+                let mut ops = MetalWindowOps {
+                    device: &self.device,
+                    queue: &self.queue,
+                    resolve_queue: &self.resolve_queue,
+                    counter_set: &mut self.counter_set,
+                    counters: &mut self.counters,
+                    pending_bound: &mut self.pending_bound,
+                    retired_buffers: &mut self.retired_buffers,
+                    retired_modules: &mut self.retired_modules,
+                    staging: &mut self.staging,
+                };
+                let command_buffer = self.windows.prepare_blit(&mut ops);
+                let blit = command_buffer.new_blit_command_encoder();
+                blit.fill_buffer(&buffer, metal::NSRange::new(offset as u64, len as u64), 0);
+                blit.end_encoding();
+            });
             // `pending_bound` already names this buffer, so a later host
             // write commits (and waits) before touching it.
             return Ok(());

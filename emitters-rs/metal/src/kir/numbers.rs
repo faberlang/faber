@@ -229,7 +229,10 @@ impl KernelPrinter<'_> {
                 Ok(())
             }
             (Ty::F32, Ty::Bf16) => {
-                self.line(&format!("{place} = bfloat({value});"));
+                self.helpers.insert(Helper::Bfloat16);
+                self.line(&format!(
+                    "{place} = as_type<bfloat>(kir_f32_to_bf16_rne({value}));"
+                ));
                 Ok(())
             }
             (from, to) if from.is_integer() && to.is_integer() => {

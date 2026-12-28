@@ -63,6 +63,7 @@ fn bootstrap_token_redacts_secret_and_rejects_wrong_token_and_tampering() {
             threads: 0,
         }],
         build: Digest::of(b"test-build"),
+        sub_cluster: None,
     };
 
     let auth = authenticate_join_request(&req, &nonce, &token).expect("sign join request");
@@ -221,6 +222,7 @@ fn bootstrap_frames_reject_trailing_bytes_overflow_timeout_and_pre_auth_oversize
             threads: 1,
         }],
         build: Digest::of(b"test"),
+        sub_cluster: None,
     };
     let mut bad_payload = postcard::to_allocvec(&req).expect("encode req");
     bad_payload.push(0xaa);
@@ -286,4 +288,41 @@ fn bootstrap_frames_reject_trailing_bytes_overflow_timeout_and_pre_auth_oversize
         receive_join_reply(&mut reader, Duration::from_secs(2)).expect("read large reply");
     assert_eq!(received, expected);
     sender.join().expect("sender thread");
+}
+
+#[test]
+fn join_sub_cluster_spec_validates_shape_product_and_budgets() {
+    let token = BootstrapToken::new("test-bootstrap-secret-token").expect("token");
+    let nonce = [0x77u8; 32];
+    let mut req = JoinRequest {
+        protocol: BOOTSTRAP_PROTOCOL_VERSION,
+        node_rank: Some(0),
+        worker_endpoint: "127.0.0.1:42000".to_owned(),
+        server_name: None,
+        device: DeviceClass::Cuda,
+        device_variant: "fake-cuda".to_owned(),
+        partitions: vec![JoinPartitionSpec {
+            device_ordinal: None,
+            budget_bytes: 8 * 1024 * 1024,
+            threads: 0,
+        }],
+        build: Digest::of(b"test-build"),
+        sub_cluster: Some(JoinSubClusterSpec {
+            mesh_shape: vec![64, 8],
+            total_partitions: 512,
+            per_partition_budget_bytes: 8 * 1024 * 1024,
+            total_budget_bytes: 512 * 8 * 1024 * 1024,
+        }),
+    };
+    let auth = authenticate_join_request(&req, &nonce, &token).expect("sign");
+    let verified = verify_join_request(&auth, &nonce, &token).expect("verify");
+    assert_eq!(verified, req);
+
+    // Mismatched product fails closed.
+    req.sub_cluster.as_mut().unwrap().total_partitions = 500;
+    let auth_bad = authenticate_join_request(&req, &nonce, &token).expect("sign bad");
+    assert!(matches!(
+        verify_join_request(&auth_bad, &nonce, &token),
+        Err(BootstrapError::Protocol(_))
+    ));
 }

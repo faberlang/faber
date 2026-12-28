@@ -1241,6 +1241,15 @@ fn is_memory(stack_plan.StackInst si) → bool {
     }
 }
 
+fn try_verify_func(ir.Func f) → validate.VerifiedFunc ∪ none {
+    do {
+        return validate.verify_func_proof(f)
+    }
+    catch err {
+        return null
+    }
+}
+
 # A balanced stack alone cannot detect a different same-width operand, a
 # deleted store or a load moved across a branch. Replay the SSA assignment.
 fn memory_consistent(stack_plan.FuncStackPlan plan, ir.Func current, profile.TargetProfile p) → bool {
@@ -1252,8 +1261,11 @@ fn memory_consistent(stack_plan.FuncStackPlan plan, ir.Func current, profile.Tar
         return false
     }
 
+    let validate.VerifiedFunc ∪ none vf ← try_verify_func(current)
+
+    if vf ⊨ none then return false
+
     do {
-        let validate.VerifiedFunc vf ← validate.verify_func_proof(current)
         let stack_plan.FuncStackPlan expected ← stack_plan.plan_func(vf, p, plan.profile_revision)
         return plan.locals ≡ expected.locals and plan.insts ≡ expected.insts
     }

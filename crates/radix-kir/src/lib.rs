@@ -134,7 +134,8 @@
 //! are bitwise exact at every tier. Bounded float `Max`/`Min` may differ in
 //! signed-zero ties and NaN payloads; deterministic extrema retain the ordered
 //! law. `Math` lowers per printer: Metal
-//! `precise::` (`fast::` under `relaxed`), NVPTX libdevice (the LLVM path) or
+//! `precise::` at Default Bounded (`kir_math_*` under `--deterministic`,
+//! `fast::` under `relaxed`), NVPTX libdevice (the LLVM path) or
 //! the `radix-kir-math` expansions (the PTX printer; bounds in
 //! [`math_bounds`]), AMDGCN ocml,
 //! Cranelift the host's exact math, WGSL built-ins.

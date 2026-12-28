@@ -47,7 +47,7 @@ fn native_16_corpus_kernels_lower_to_two_byte_abi() {
                     function,
                     signature: &signature,
                     context: validated.validation(),
-                    domain: 0,
+                    domain: Some(0),
                     rank: 1,
                     nested_workgroup: None,
                     functions: &validated.program().functions,

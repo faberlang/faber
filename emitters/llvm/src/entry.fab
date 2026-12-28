@@ -35,9 +35,9 @@ invariant~9 so Phase~4 can emit entries into an uncached \texttt{entry} CGU.
 import from "norma:emitter/protocol"
 import from "norma:lir/program"
 import from "norma:lir/types"
+import from "./common"
 import from "./ops_call"
 import from "./ops_checked"
-import from "./ops_mem"
 import from "./symbols"
 import from "./target"
 
@@ -59,19 +59,16 @@ class DisplayTokens {
 }
 
 @ public
-class EntryError {
-    let string category
-    let string issue
-    let string shape
-    let string message
-    let signed exit_code
-}
-
-@ public
 class EmittedEntries {
     let list<string> globals
     let list<string> texts
     let signed next_meta
+}
+
+class EntryContext {
+    let target.LlvmTarget ∪ none profile
+    let DisplayTokens tokens
+    let symbols.SymbolMap ∪ none sym_map
 }
 
 @ public
@@ -79,37 +76,26 @@ fn default_display_tokens() → DisplayTokens {
     return DisplayTokens {}
 }
 
-fn make_error(string category, string issue, string shape, string message, signed exit_code) → EntryError {
-    return EntryError { category ← category, issue ← issue, shape ← shape, message ← message, exit_code ← exit_code }
-}
-
-@ public
-fn to_refusal(EntryError err) → protocol.Refusal {
-    return protocol.target_refusal("llvm", err.category, err.issue, err.shape, err.message)
-}
-
 @ public
 fn is_reserved_entry_symbol(string name) → bool {
     return RESERVED_ENTRY_SYMBOLS.contains(name) or name.starts_with("__faber_rt_v1_") or name.starts_with("__faber_clif_v1_")
 }
 
-fn validate_main_sig(types.Sig sig, string entry_name) → void ⇥ EntryError {
+fn validate_main_sig(types.Sig sig, string entry_name) → void ⇥ common.LlvmError {
     let signed param_count ← sig.params.length()
-
-    if param_count ≻ 1 then throw make_error("lowering", "llvm_unsupported_entry_sig", entry_name, "Main entry `§` accepts only [] or [ptr] parameters, got §"(entry_name, param_count), protocol.EXIT_DATA_ERROR)
+    reject param_count ≻ 1 throw common.make_error("lowering", "llvm_unsupported_entry_sig", entry_name, "Main entry `§` accepts only [] or [ptr] parameters, got §"(entry_name, param_count), protocol.EXIT_DATA_ERROR)
 
     if param_count ≡ 1 {
         let types.Ty param_ty ← sig.params[0]
 
         match param_ty {
             case types.Ty.Ptr {}
-            case _ then throw make_error("lowering", "llvm_unsupported_entry_sig", entry_name, "Main entry `§` parameter must be ptr, got `§`"(entry_name, types.ty_name(param_ty)), protocol.EXIT_DATA_ERROR)
+            case _ then throw common.make_error("lowering", "llvm_unsupported_entry_sig", entry_name, "Main entry `§` parameter must be ptr, got `§`"(entry_name, types.ty_name(param_ty)), protocol.EXIT_DATA_ERROR)
         }
     }
 
     let signed ret_count ← sig.rets.length()
-
-    if ret_count ≻ 1 then throw make_error("lowering", "llvm_unsupported_entry_sig", entry_name, "Main entry `§` accepts only [], [i32], or [i64] return, got § values"(entry_name, ret_count), protocol.EXIT_DATA_ERROR)
+    reject ret_count ≻ 1 throw common.make_error("lowering", "llvm_unsupported_entry_sig", entry_name, "Main entry `§` accepts only [], [i32], or [i64] return, got § values"(entry_name, ret_count), protocol.EXIT_DATA_ERROR)
 
     if ret_count ≡ 1 {
         let types.Ty ret_ty ← sig.rets[0]
@@ -117,7 +103,7 @@ fn validate_main_sig(types.Sig sig, string entry_name) → void ⇥ EntryError {
         match ret_ty {
             case types.Ty.I32 {}
             case types.Ty.I64 {}
-            case _ then throw make_error("lowering", "llvm_unsupported_entry_sig", entry_name, "Main entry `§` return must be i32 or i64, got `§`"(entry_name, types.ty_name(ret_ty)), protocol.EXIT_DATA_ERROR)
+            case _ then throw common.make_error("lowering", "llvm_unsupported_entry_sig", entry_name, "Main entry `§` return must be i32 or i64, got `§`"(entry_name, types.ty_name(ret_ty)), protocol.EXIT_DATA_ERROR)
         }
     }
 }
@@ -127,13 +113,13 @@ fn emit_token_global(string sym, string value, mut list<string> globals) → str
 
     if bytes.is_empty() then return "ptr null, i64 0"
 
-    globals.append(«§ = private constant [§ x i8] c"§", align 1»(sym, bytes.length(), ops_mem.escape_bytes(bytes)))
+    globals.append(«§ = private constant [§ x i8] c"§", align 1»(sym, bytes.length(), common.escape_bytes(bytes)))
     return "ptr §, i64 §"(sym, bytes.length())
 }
 
 fn emit_trap_msg_global(mut list<string> globals) → signed {
     let list<b8> bytes ↤ MAIN_EXIT_TRAP_MSG
-    globals.append(«§ = private constant [§ x i8] c"§", align 1»(MAIN_EXIT_TRAP_GLOBAL, bytes.length(), ops_mem.escape_bytes(bytes)))
+    globals.append(«§ = private constant [§ x i8] c"§", align 1»(MAIN_EXIT_TRAP_GLOBAL, bytes.length(), common.escape_bytes(bytes)))
     return bytes.length()
 }
 
@@ -145,35 +131,31 @@ fn main_header_prefix(target.LlvmTarget ∪ none profile) → string {
     return vis + " "
 }
 
-fn emit_main_entry(program.Function func, string entry_name, target.LlvmTarget ∪ none profile, DisplayTokens tokens, symbols.SymbolMap ∪ none sym_map, mut symbols.DeclareRegistry decls, mut list<string> globals, signed meta_start) → EmittedEntries ⇥ EntryError {
+fn note_entry_callee_declare(EntryContext ctx, mut symbols.DeclareRegistry decls, string fn_sym, types.Sig sig) → void ⇥ common.LlvmError {
+    if ctx.sym_map ≢ null {
+        symbols.note_declare(mut decls, fn_sym, ops_call.fn_declare_line(fn_sym, sig))
+    }
+}
+
+fn emit_main_entry(program.Function func, string entry_name, EntryContext ctx, mut symbols.DeclareRegistry decls, mut list<string> globals, signed meta_start) → EmittedEntries ⇥ common.LlvmError {
     validate_main_sig(func.sig, entry_name)
     let bool takes_arena ← func.sig.params.length() ≡ 1
     let bool has_ret ← func.sig.rets.length() ≡ 1
-    let string cc ← ops_call.llvm_cc(func.sig.cc)
-    let string fn_sym ← symbols.fn_symbol_in(sym_map, func.id)
-
-    if sym_map ≢ null {
-        do {
-            let string decl_line ← ops_call.fn_declare_line(fn_sym, func.sig)
-            symbols.note_declare(mut decls, fn_sym, decl_line)
-        }
-        catch err {
-            throw make_error(err.category, err.issue, err.shape, err.message, err.exit_code)
-        }
-    }
-
-    let string tok_true_arg ← emit_token_global("@__faber_entry_tok_true", tokens.token_true, mut globals)
-    let string tok_false_arg ← emit_token_global("@__faber_entry_tok_false", tokens.token_false, mut globals)
-    let string tok_none_arg ← emit_token_global("@__faber_entry_tok_none", tokens.token_none, mut globals)
-    let string tok_tuple_arg ← emit_token_global("@__faber_entry_tok_tuple", tokens.token_tuple, mut globals)
+    let string cc ← common.llvm_cc(func.sig.cc)
+    let string fn_sym ← symbols.fn_symbol_in(ctx.sym_map, func.id)
+    note_entry_callee_declare(ctx, mut decls, fn_sym, func.sig)
+    let string tok_true_arg ← emit_token_global("@__faber_entry_tok_true", ctx.tokens.token_true, mut globals)
+    let string tok_false_arg ← emit_token_global("@__faber_entry_tok_false", ctx.tokens.token_false, mut globals)
+    let string tok_none_arg ← emit_token_global("@__faber_entry_tok_none", ctx.tokens.token_none, mut globals)
+    let string tok_tuple_arg ← emit_token_global("@__faber_entry_tok_tuple", ctx.tokens.token_tuple, mut globals)
     symbols.note_declare(mut decls, SET_DISPLAY_TOKENS_SYMBOL, SET_DISPLAY_TOKENS_DECLARE)
     let string call_args ← when takes_arena then "ptr %arena" else ""
     mut list<string> lines ← empty
     mut signed next_meta ← meta_start
     mut list<string> meta_lines ← empty
-    lines.append("define §ccc i32 §(ptr %arena) {"(main_header_prefix(profile), PROGRAM_ENTRY_SYMBOL))
+    lines.append("define §ccc i32 §(ptr %arena) {"(main_header_prefix(ctx.profile), PROGRAM_ENTRY_SYMBOL))
     lines.append("entry:")
-    lines.append("  call ccc void §(ptr %arena, §, §, §, §)"(SET_DISPLAY_TOKENS_SYMBOL, tok_true_arg, tok_false_arg, tok_none_arg, tok_tuple_arg))
+    lines.append("  call ccc void §{sym}(ptr %arena, §{t}, §{f}, §{n}, §{tup})"(sym: SET_DISPLAY_TOKENS_SYMBOL, t: tok_true_arg, f: tok_false_arg, n: tok_none_arg, tup: tok_tuple_arg))
 
     if ¬ has_ret {
         lines.append("  call § void §(§)"(cc, fn_sym, call_args))
@@ -181,7 +163,7 @@ fn emit_main_entry(program.Function func, string entry_name, target.LlvmTarget �
     }
     else {
         let types.Ty ret_ty ← func.sig.rets[0]
-        let string llvm_ret ← ops_mem.llvm_ty(ret_ty)
+        let string llvm_ret ← common.llvm_ty(ret_ty)
         let signed trap_len ← emit_trap_msg_global(mut globals)
         symbols.note_declare(mut decls, RUNTIME_TRAP_SYMBOL, RUNTIME_TRAP_DECLARE)
         let signed meta_id ← next_meta
@@ -218,45 +200,17 @@ fn export_header_prefix(target.LlvmTarget ∪ none profile) → string {
     return vis + " "
 }
 
-fn format_arg_list(list<types.Ty> params) → string {
-    mut list<string> parts ← empty
+fn emit_export_or_test_entry(program.Function func, string entry_name, EntryContext ctx, mut symbols.DeclareRegistry decls) → string ⇥ common.LlvmError {
+    reject is_reserved_entry_symbol(entry_name) throw common.make_error("lowering", "llvm_reserved_entry_symbol", entry_name, "entry symbol `§` collides with a reserved runtime/entry symbol"(entry_name), protocol.EXIT_DATA_ERROR)
 
-    for range 0 ‥ params.length() let i {
-        parts.append("§ %arg§"(ops_mem.llvm_ty(params[i]), i))
-    }
-
-    return parts.join(", ")
-}
-
-fn emit_export_or_test_entry(program.Function func, string entry_name, target.LlvmTarget ∪ none profile, symbols.SymbolMap ∪ none sym_map, mut symbols.DeclareRegistry decls) → string ⇥ EntryError {
-    if is_reserved_entry_symbol(entry_name) then throw make_error("lowering", "llvm_reserved_entry_symbol", entry_name, "entry symbol `§` collides with a reserved runtime/entry symbol"(entry_name), protocol.EXIT_DATA_ERROR)
-
-    mut string ret_ty ← ""
-
-    do {
-        ret_ty ← ops_call.ret_ty_of(func.sig)
-    }
-    catch err {
-        throw make_error(err.category, err.issue, err.shape, err.message, err.exit_code)
-    }
-
-    let string cc ← ops_call.llvm_cc(func.sig.cc)
-    let string params ← format_arg_list(func.sig.params)
-    let string fn_sym ← symbols.fn_symbol_in(sym_map, func.id)
-
-    if sym_map ≢ null {
-        do {
-            let string decl_line ← ops_call.fn_declare_line(fn_sym, func.sig)
-            symbols.note_declare(mut decls, fn_sym, decl_line)
-        }
-        catch err {
-            throw make_error(err.category, err.issue, err.shape, err.message, err.exit_code)
-        }
-    }
-
-    let string vis_prefix ← export_header_prefix(profile)
+    let string ret_ty ← ops_call.ret_ty_of(func.sig)
+    let string cc ← common.llvm_cc(func.sig.cc)
+    let string params ← ops_call.format_named_params(func.sig.params)
+    let string fn_sym ← symbols.fn_symbol_in(ctx.sym_map, func.id)
+    note_entry_callee_declare(ctx, mut decls, fn_sym, func.sig)
+    let string vis_prefix ← export_header_prefix(ctx.profile)
     mut list<string> lines ← empty
-    lines.append(«define §§ § @"§"(§) {»(vis_prefix, cc, ret_ty, symbols.llvm_escape_string(entry_name), params))
+    lines.append(«define §{vis}§{cc} §{ret} @"§{name}"(§{params}) {»(vis: vis_prefix, cc: cc, ret: ret_ty, name: common.llvm_escape_string(entry_name), params: params))
     lines.append("entry:")
 
     if func.sig.rets.is_empty() {
@@ -273,7 +227,8 @@ fn emit_export_or_test_entry(program.Function func, string entry_name, target.Ll
 }
 
 @ public
-fn emit_entries_with_symbols(program.Program prog, target.LlvmTarget ∪ none profile, DisplayTokens tokens, symbols.SymbolMap ∪ none sym_map, mut symbols.DeclareRegistry decls, signed meta_start) → EmittedEntries ⇥ EntryError {
+fn emit_entries_with_symbols(program.Program prog, target.LlvmTarget ∪ none profile, DisplayTokens tokens, symbols.SymbolMap ∪ none sym_map, mut symbols.DeclareRegistry decls, signed meta_start) → EmittedEntries ⇥ common.LlvmError {
+    let EntryContext ctx ← EntryContext { profile ← profile, tokens ← tokens, sym_map ← sym_map }
     mut list<string> globals ← empty
     mut list<string> texts ← empty
     mut signed next_meta ← meta_start
@@ -281,23 +236,22 @@ fn emit_entries_with_symbols(program.Program prog, target.LlvmTarget ∪ none pr
 
     for from prog.entries let entry {
         let program.Function ∪ none found ← program.find_function(prog, entry.func)
-
-        if found ≡ null then throw make_error("validation", "llvm_validation_failed", "unknown-entry-function", "entry `§` references unknown function fn§"(entry.name, entry.func), protocol.EXIT_DATA_ERROR)
+        require found ≢ null throw common.make_error("validation", "llvm_validation_failed", "unknown-entry-function", "entry `§` references unknown function fn§"(entry.name, entry.func), protocol.EXIT_DATA_ERROR)
 
         let program.Function func ← found
 
         match entry.kind {
             case Main {
-                if saw_main then throw make_error("validation", "llvm_validation_failed", "duplicate-main-entry", "program defines multiple Main entries", protocol.EXIT_DATA_ERROR)
+                reject saw_main throw common.make_error("validation", "llvm_validation_failed", "duplicate-main-entry", "program defines multiple Main entries", protocol.EXIT_DATA_ERROR)
 
                 saw_main ← true
-                let EmittedEntries emitted ← emit_main_entry(func, entry.name, profile, tokens, sym_map, mut decls, mut globals, next_meta)
+                let EmittedEntries emitted ← emit_main_entry(func, entry.name, ctx, mut decls, mut globals, next_meta)
                 globals ← emitted.globals
                 texts.extend(emitted.texts)
                 next_meta ← emitted.next_meta
             }
-            case Export then texts.append(emit_export_or_test_entry(func, entry.name, profile, sym_map, mut decls))
-            case Test then texts.append(emit_export_or_test_entry(func, entry.name, profile, sym_map, mut decls))
+            case Export then texts.append(emit_export_or_test_entry(func, entry.name, ctx, mut decls))
+            case Test then texts.append(emit_export_or_test_entry(func, entry.name, ctx, mut decls))
         }
     }
 
@@ -305,7 +259,7 @@ fn emit_entries_with_symbols(program.Program prog, target.LlvmTarget ∪ none pr
 }
 
 @ public
-fn emit_entries(program.Program prog, target.LlvmTarget ∪ none profile, DisplayTokens tokens, mut symbols.DeclareRegistry decls, signed meta_start) → EmittedEntries ⇥ EntryError {
+fn emit_entries(program.Program prog, target.LlvmTarget ∪ none profile, DisplayTokens tokens, mut symbols.DeclareRegistry decls, signed meta_start) → EmittedEntries ⇥ common.LlvmError {
     return emit_entries_with_symbols(prog, profile, tokens, null, mut decls, meta_start)
 }
 

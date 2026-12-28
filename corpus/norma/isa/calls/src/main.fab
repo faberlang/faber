@@ -177,11 +177,39 @@ fn check_targets_ids_and_revision() → void {
     assert has_kind(errs, calls.CallErrorKind.UnsupportedIndirectCall)
 }
 
+fn check_ir_derived_calls() → void {
+    let ir.Origin o ← ir.origin(10, 0, 0, 0)
+    let ir.Func callee ← ir.Func { id ← 20, name ← "ir_callee", revision ← 1, params ← [mk_param(0, ir.ScalarTy.I128, 20, 0), mk_param(1, ir.ScalarTy.Ptr, 20, 0)], rets ← [ir.ScalarTy.I128, ir.ScalarTy.I128], cc ← types.CallConv.FaberFast, entry_block ← 0, blocks ← [ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [], insts ← [], term ← variant ir.Term.Return { values ← [0, 0] }, term_origin ← o }] }
+    let ir.FuncSig imp_sig ← ir.FuncSig { params ← [ir.ScalarTy.Ptr, ir.ScalarTy.I64], rets ← [ir.ScalarTy.I64], cc ← types.CallConv.PlatformC }
+    let ir.Import imp ← ir.Import { id ← 3, name ← "rt_probe", sig ← imp_sig }
+    let ir.Inst c0 ← ir.make_inst(0, [ir.ValBinding { val ← 10, ty ← ir.ScalarTy.I128 }, ir.ValBinding { val ← 11, ty ← ir.ScalarTy.I128 }], variant ir.ScalarOp.Call { func ← 20, args ← [0, 1] }, o)
+    let ir.Inst c1 ← ir.make_scalar_inst(1, 12, ir.ScalarTy.I64, variant ir.ScalarOp.CallImport { import_id ← 3, args ← [1, 2] }, ir.origin(10, 0, 1, 0))
+    let ir.Block b0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [], insts ← [c0, c1], term ← variant ir.Term.Return { values ← [12] }, term_origin ← o }
+    let ir.Func caller ← ir.Func { id ← 10, name ← "ir_caller", revision ← 1, params ← [mk_param(0, ir.ScalarTy.I128, 10, 0), mk_param(1, ir.ScalarTy.Ptr, 10, 0), mk_param(2, ir.ScalarTy.I64, 10, 0)], rets ← [ir.ScalarTy.I64], cc ← types.CallConv.FaberFast, entry_block ← 0, blocks ← [b0] }
+    let ir.Module m ← ir.Module { name ← "calls_ir_proof", revision ← 1, functions ← [callee, caller], imports ← [imp], exports ← [] }
+    let calls.CallSig converted_sig ← calls.call_sig_from_ir(imp_sig)
+    let calls.RuntimeImportDecl ov ← calls.RuntimeImportDecl { symbol ← calls.SymbolIdentity { id ← 3, canonical_symbol ← "rt_probe", display_name ← "rt_probe" }, namespace ← "rt", sig ← converted_sig, needs_arena ← false, effects ← [calls.CallEffect.HostEffect], origin ← o }
+
+    do {
+        let calls.CallPlan p_default ← calls.derive_call_plan(m, caller)
+        let calls.CallPlan p_ov ← calls.derive_call_plan_with_imports(m, caller, [ov])
+        assert p_default.derived_from_ir
+        assert p_ov.sites.length() ≡ 2
+        let list<calls.RuntimeBinding> bindings ← [calls.RuntimeBinding { namespace ← "rt", canonical_symbol ← "rt_probe", sig ← converted_sig, provides_arena ← false }]
+        let calls.VerifiedCallPlan proof ← calls.verify_call_plan_proof(p_ov, m, caller, profile.aarch64_apple_darwin(), bindings)
+        assert calls.is_call_plan_proof_current(proof, caller)
+    }
+    catch err {
+        assert false
+    }
+}
+
 main {
     check_valid_plan()
     check_missing_and_incompatible()
     check_runtime_binding_failures()
     check_targets_ids_and_revision()
+    check_ir_derived_calls()
 }
 
 +++ faber test

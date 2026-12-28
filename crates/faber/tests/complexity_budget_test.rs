@@ -89,7 +89,7 @@ entry = "main.fab"
 }
 
 fn run_faber_check(args: &[&str], package: &Path) -> (String, String, Option<i32>) {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_faber"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_faber-bare"));
     command.args(args).arg(package);
     let output = command
         .stdin(Stdio::null())
@@ -206,7 +206,7 @@ main {
 "#;
 
 fn run_faber_check_stdin(args: &[&str], source: &str) -> (String, String, Option<i32>) {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_faber"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_faber-bare"));
     command
         .args(args)
         .arg("-")
@@ -364,7 +364,7 @@ entry = "main.fab"
 }
 
 fn run_faber_format_stdout(path: &Path, style: &str) -> String {
-    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+    let output = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .args(["format", "--stdout", style])
         .arg(path)
         .output()

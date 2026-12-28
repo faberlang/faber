@@ -1,0 +1,25 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+enum Color {
+    Red,
+    Green
+}
+
+class Samples {
+    mut list<f32> values
+}
+
+main {
+    let Color color ← Color.Green
+    console.out ⇇ "§\n"(color)
+    let Samples samples ← Samples { values ← [1.0, -2.5, 3.0] }
+    console.out ⇇ "§\n"(samples)
+}
+
++++ text stdout
+Color.Green
+Samples { values = [1.0, -2.5, 3.0] }

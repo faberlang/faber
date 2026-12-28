@@ -143,6 +143,27 @@ pub fn collect(
                     SymbolKind::Schema,
                 );
             }
+            StmtKind::Space(decl) => {
+                if let Some(space_def) = define_symbol(
+                    resolver,
+                    &mut errors,
+                    decl.name.name,
+                    decl.name.span,
+                    SymbolKind::Space,
+                ) {
+                    resolver.ensure_space_metadata(space_def);
+                    if decl.derived.is_some() {
+                        resolver.register_space_derived(space_def, Vec::new());
+                    }
+                    for axis in &decl.axes {
+                        let _ = resolver.define_space_axis(space_def, axis.name.name, axis.span);
+                    }
+                    for method in &decl.methods {
+                        let _ =
+                            resolver.define_space_method(space_def, method.name.name, method.span);
+                    }
+                }
+            }
             StmtKind::Enum(decl) => {
                 let enum_def = define_symbol(
                     resolver,

@@ -307,6 +307,32 @@ fn try_lower_alias_entry(
 /// the visible name when no column source alias is written. Duplicate visible
 /// or source names are diagnosed but still included in the stored rows.
 ///
+/// Populate `Type::Space(def_id)` on each collected local `spatium` symbol.
+pub(super) fn resolve_space_decls(
+    program: &Program,
+    resolver: &mut Resolver,
+    types: &mut TypeTable,
+) {
+    for stmt in &program.statements {
+        let StmtKind::Space(decl) = &stmt.kind else {
+            continue;
+        };
+        let Some(def_id) = resolver.lookup(decl.name.name) else {
+            continue;
+        };
+        if resolver
+            .get_symbol(def_id)
+            .is_none_or(|sym| sym.kind != SymbolKind::Space)
+        {
+            continue;
+        }
+        let space_ty = types.space(def_id);
+        if let Some(symbol) = resolver.get_symbol_mut(def_id) {
+            symbol.ty = Some(space_ty);
+        }
+    }
+}
+
 /// Column type-lowering failures become `schema_unknown_type`, except for
 /// words/pages count range errors, and use a `Type::Error` recovery row. Direct schema carriers produce
 /// `schema_nested_column`; `is_schema_type` does not unwrap aliases, options,
@@ -543,6 +569,12 @@ fn lower_type_expr_with_context(
         }
         TypeExprKind::ParamWords { count } => lower_param_words_type_expr(count, resolver, types)?,
         TypeExprKind::ParamPages { count } => lower_param_pages_type_expr(count, resolver, types)?,
+        TypeExprKind::Point(space) => {
+            match lower_space_expr_to_ref(space, resolver, interner, types)? {
+                Some(space_ref) => types.point(space_ref),
+                None => types.intern(Type::Error),
+            }
+        }
         TypeExprKind::Atomic(elem) => lower_atomic_type_expr(elem, resolver, interner, types)?,
         TypeExprKind::AsyncCursor(item, alternate) => {
             let item = lower_type_expr(item, resolver, interner, types)?;
@@ -581,6 +613,58 @@ fn lower_type_expr_with_context(
     };
 
     apply_type_modifiers(base_ty, ty, allow_scalar_ref_mut, types)
+}
+
+fn lower_space_expr_to_ref(
+    space: &radix_syntax::SpaceExpr,
+    resolver: &Resolver,
+    interner: &Interner,
+    types: &mut TypeTable,
+) -> Result<Option<radix_types::SpaceRef>, TypeLowerError> {
+    match &space.kind {
+        radix_syntax::SpaceExprKind::Named(path) => Ok(resolver
+            .resolve_space_path_def_id(path)
+            .map(radix_types::SpaceRef::Named)),
+        radix_syntax::SpaceExprKind::Paren(inner) => {
+            lower_space_expr_to_ref(inner, resolver, interner, types)
+        }
+        radix_syntax::SpaceExprKind::Specialize { base, args } => {
+            let Some(base_ref) = lower_space_expr_to_ref(base, resolver, interner, types)? else {
+                return Ok(None);
+            };
+            let lowered_args = args
+                .iter()
+                .map(|arg| super::named_types::lower_applied_arg(arg, resolver, interner, types))
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(Some(radix_types::SpaceRef::Specialize {
+                base: Box::new(base_ref),
+                args: lowered_args,
+            }))
+        }
+        radix_syntax::SpaceExprKind::Refine { base, refinement } => {
+            let Some(base_ref) = lower_space_expr_to_ref(base, resolver, interner, types)? else {
+                return Ok(None);
+            };
+            let span = refinement.0.span;
+            Ok(Some(radix_types::SpaceRef::Refine {
+                base: Box::new(base_ref),
+                span: (span.start, span.end),
+            }))
+        }
+        radix_syntax::SpaceExprKind::Binary { left, op, right } => {
+            let Some(left_ref) = lower_space_expr_to_ref(left, resolver, interner, types)? else {
+                return Ok(None);
+            };
+            let Some(right_ref) = lower_space_expr_to_ref(right, resolver, interner, types)? else {
+                return Ok(None);
+            };
+            Ok(Some(radix_types::SpaceRef::Binary {
+                left: Box::new(left_ref),
+                op: *op,
+                right: Box::new(right_ref),
+            }))
+        }
+    }
 }
 
 /// Lower a function type signature with parameter access modes and optional error type.

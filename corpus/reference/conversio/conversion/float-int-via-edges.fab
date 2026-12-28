@@ -28,7 +28,7 @@ import from "norma:console"
 #     92233720368, ceil and half_even reach 92233720369.
 #   • A value the integer cannot hold takes the `⊥` default. An explicit `↦`
 #     is recoverable; a store trap is not. Nothing clamps and nothing traps.
-#   • The bare `x ↦ int` (no `via`) stays a compile error
+#   • The bare `x ↦ signed` (no `via`) stays a compile error
 #     (SEM016 float_to_integer_requires_rounding) — see
 #     float-to-int-reject.fab.
 #

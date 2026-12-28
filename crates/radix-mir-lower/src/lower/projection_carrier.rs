@@ -491,6 +491,8 @@ fn collect_type_projection_symbols(
         | Type::Infer(_)
         | Type::InferUnion(_)
         | Type::MarkerHole { .. }
+        | Type::Space(_)
+        | Type::Point(_)
         | Type::Error => {}
     }
 }

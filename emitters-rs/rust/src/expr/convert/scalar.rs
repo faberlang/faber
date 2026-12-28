@@ -20,7 +20,7 @@ use super::{
 use crate::runtime_spelling::runtime_helper;
 use radix_codegen_shared::hints;
 use radix_codegen_shared::runtime_api::REGEX_COMPILE_OR_TRAP;
-use radix_types::DefId;
+use radix_types::{DefId, TypeTable};
 
 pub(super) use radix_codegen_shared::hints::EndianHint;
 
@@ -454,10 +454,15 @@ pub(super) fn generate_parse_expr(
         ));
         return Ok(());
     }
+    let bounded_text = source_is_bounded_text(source, emitter.types);
     if let Some(exact_range) = exact_range {
         emitter.writer.write("{ let __parse_val = (");
         emitter.generate_narrowed_use(source)?;
-        emitter.writer.write(").parse::<");
+        if bounded_text {
+            emitter.writer.write(").to_textus().parse::<");
+        } else {
+            emitter.writer.write(").parse::<");
+        }
         emitter.writer.write(target);
         emitter.writer.write(">(); ");
         write_parse_exact_guard(emitter, exact_range);
@@ -465,11 +470,28 @@ pub(super) fn generate_parse_expr(
         write_parse_outcome(emitter, mark, target_ty, recovery, ParseOutcomeStyle::Plain)?;
         return Ok(());
     }
-    emitter.generate_narrowed_use(source)?;
-    emitter.writer.write(".parse::<");
+    if bounded_text {
+        emitter.writer.write("(");
+        emitter.generate_narrowed_use(source)?;
+        emitter.writer.write(").to_textus().parse::<");
+    } else {
+        emitter.generate_narrowed_use(source)?;
+        emitter.writer.write(".parse::<");
+    }
 
     emitter.writer.write(target);
     write_parse_outcome(emitter, mark, target_ty, recovery, ParseOutcomeStyle::Angle)
+}
+
+fn source_is_bounded_text(source: &HirExpression, types: &TypeTable) -> bool {
+    source.ty.is_some_and(|ty| {
+        let (_, payload) = types.peel_access_marker(ty);
+        let payload = crate::type_shape::option_inner_or_self(payload, types);
+        matches!(
+            type_from_id(payload, types),
+            Type::BoundedString { .. } | Type::BoundedAscii { .. }
+        )
+    })
 }
 
 pub(super) fn generate_radix_parse_expr(
@@ -488,13 +510,19 @@ pub(super) fn generate_radix_parse_expr(
         emitter.writer.write(&value);
         return Ok(());
     }
+    let bounded_text = source_is_bounded_text(source, emitter.types);
     let mark = begin_handled_conversion_match(emitter, recovery);
     if let Some(exact_range) = exact_range {
         emitter.writer.write("{ let __parse_val = ");
         emitter.writer.write(width);
         emitter.writer.write("::from_str_radix(&(");
         emitter.generate_narrowed_use(source)?;
-        emitter.writer.write(&format!("), {radix}); "));
+        if bounded_text {
+            emitter.writer.write(").to_textus()");
+        } else {
+            emitter.writer.write(")");
+        }
+        emitter.writer.write(&format!(", {radix}); "));
         write_parse_exact_guard(emitter, exact_range);
         emitter.writer.write("__parse_val }");
         write_parse_outcome(emitter, mark, target_ty, recovery, ParseOutcomeStyle::Plain)?;
@@ -503,7 +531,11 @@ pub(super) fn generate_radix_parse_expr(
     emitter.writer.write(width);
     emitter.writer.write("::from_str_radix(&(");
     emitter.generate_narrowed_use(source)?;
-    emitter.writer.write("), ");
+    if bounded_text {
+        emitter.writer.write(").to_textus(), ");
+    } else {
+        emitter.writer.write("), ");
+    }
 
     emitter.writer.write(&radix.to_string());
     write_parse_outcome(emitter, mark, target_ty, recovery, ParseOutcomeStyle::Paren)

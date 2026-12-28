@@ -1308,6 +1308,38 @@ fn list_widening_narrowing_and_ranged_conversion() {
         max: Some(4),
     }));
 
+    let sat_i32 = types.intern(Type::SaturatingWord(NumericWidth::I32));
+    let list_sat_i32 = MirType::semantic(types.intern(Type::Array(sat_i32)));
+    let sat_prog = mk_fn(
+        vec![param(0, list_i64)],
+        vec![local(1, list_sat_i32)],
+        vec![mk_convert(
+            MirPlace::local(MirLocalId(1)),
+            place(0),
+            list_i64,
+            list_sat_i32,
+            vec![],
+            None,
+        )],
+        Some(place(1)),
+        list_sat_i32,
+    );
+    let sat_lir = lower_decode(&types, &interner, sat_prog);
+    let mut sat_host = RegroupHost::new();
+    let src = sat_host.mk_array(vec![
+        (i64::from(i32::MAX) + 1) as u64,
+        (i64::from(i32::MIN) - 1) as u64,
+        42,
+    ]);
+    let out = ret_ptr(run_decoded(&sat_lir, &[Scalar::Ptr(src)], &mut sat_host));
+    assert_eq!(
+        sat_host.arrays[&out]
+            .iter()
+            .map(|w| *w as i64)
+            .collect::<Vec<_>>(),
+        vec![i64::from(i32::MAX), i64::from(i32::MIN), 42]
+    );
+
     // Widening: list<i32> -> list<i64>
     let widen_prog = mk_fn(
         vec![param(0, list_i32)],

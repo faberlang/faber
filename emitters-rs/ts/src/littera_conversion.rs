@@ -138,7 +138,7 @@ fn write_checked_arrow(
 
 fn is_integer(ty: &Type) -> bool {
     match ty {
-        Type::Primitive(Primitive::Int) => true,
+        Type::Primitive(Primitive::Int | Primitive::Signed | Primitive::Unsigned) => true,
         Type::SizedNumeric(Primitive::Int, width) => !width.is_decimal(),
         _ => false,
     }

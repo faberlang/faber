@@ -15,7 +15,7 @@ indexing engine:
 | --- | --- | --- |
 | Primary user | Human developers inside an editor | Coding agents, IDEs, and sandboxed LLM harnesses |
 | Transport | `stdio` with LSP `Content-Length` headers | `stdio` with newline-delimited JSON-RPC 2.0 |
-| State model | Stateful open buffers (`didOpen`/`didChange`/`didClose`) | Request/response over confined workspace files or inline source |
+| State model | Stateful open buffers (`didOpen`/`didChange`/`didClose`) + incremental `WorkspaceSemanticCache` | Request/response over confined workspace files or inline source |
 | Coordinates | 0-based UTF-16 `(line, character)` per LSP 3.17 | 1-based `(line, column)` or symbolic names (`Point.sum`) |
 | Side effects | Read-only analysis over in-memory buffers and workspace files | Strictly read-only; no writes, no code execution, root-confined |
 
@@ -51,15 +51,24 @@ startup or transport error goes to standard error.
 | Find all references | `textDocument/references` | Workspace-wide references across packages and sibling test sections |
 | Document outline | `textDocument/documentSymbol` | Hierarchical tree of classes, enums, interfaces, functions, fields, methods, variants, and constants |
 | Workspace search | `workspace/symbol` | Fast project-wide symbol lookup across all `.fab` files |
-| Semantic highlighting | `textDocument/semanticTokens/full` | Multi-locale, multi-section syntax and semantic highlighting without Tree-sitter |
+| Semantic highlighting | `textDocument/semanticTokens/full` | Multi-locale, `#!` shebang, and multi-section syntax/semantic highlighting without Tree-sitter |
 | On-demand IR preview | `faber/viewIr` (custom) | Read-only `hir`, `mir`, `kir`, or `lir` S-expression view of the live buffer |
 
-### Dual-Section and Cross-File Awareness
+**Incremental workspace caching & methods not yet implemented:** `faber lsp`
+maintains an in-memory `WorkspaceSemanticCache` of per-module declaration
+summaries and semantic interface digests to drive fail-closed incremental
+re-analysis on edits. Methods such as `textDocument/completion`,
+`textDocument/formatting`, `textDocument/codeAction`, and `textDocument/rename`
+are not yet implemented in `faber lsp`; use `faber format --write` (or MCP
+`faber_format_source`) to format buffers.
 
-A single `.fab` file can contain `+++ toml` frontmatter, a `+++ faber` program
-section, an embedded `+++ faber test` suite, and `+++ sexp ...` IR sections.
-The language server indexes both `+++ faber` and `+++ faber test` together and
-resolves cross-file imports automatically from the nearest `faber.toml`.
+### Dual-Section, Shebang, and Cross-File Awareness
+
+A single `.fab` file can open with a `#!` shebang (such as `#!/usr/bin/env fsh`),
+followed by `+++ toml` frontmatter, a `+++ faber` program section, an embedded
+`+++ faber test` suite, and `+++ sexp ...` IR sections. The language server
+indexes both `+++ faber` and `+++ faber test` together and resolves cross-file
+imports automatically from the nearest `faber.toml`.
 
 In the following complete file, `faber lsp` validates both sections, resolves
 `double` from the test section back to its `@ public` declaration, distinguishes
@@ -84,10 +93,10 @@ test "doubles positive integers" {
 }
 ```
 
-Cross-file imports (such as `import from "./math" let math` or package-qualified
-imports defined in `faber.toml`) resolve against unsaved in-memory buffers first
-and fall back to on-disk workspace files, so editing a library file updates
-hover, diagnostics, and navigation in its callers before you save.
+Cross-file imports (such as `import from "./math"` or package-qualified imports
+defined in `faber.toml`) resolve against unsaved in-memory buffers first and
+fall back to on-disk workspace files, so editing a library file updates hover,
+diagnostics, and navigation in its callers before you save.
 
 ## Tree-Sitter-Free Semantic Highlighting
 
@@ -97,17 +106,18 @@ Tree-sitter or TextMate grammar brittle. Instead, `faber lsp` provides complete
 highlighting directly through standard LSP `textDocument/semanticTokens/full`
 using a two-layer pipeline:
 
-1. **Layer 1 — Section scanner + real compiler lexer (always active):**
-   - Scans `+++` section boundaries directly (`+++ toml`, `+++ faber`,
-     `+++ faber test`, `+++ sexp ...`; unknown sections remain unstyled).
-   - Highlights `#!` shebangs, TOML frontmatter keys/values/tables/comments, and
-     embedded S-expression head forms/strings/numbers/comments.
-   - Lexes every Faber code and test section with the real locale-aware compiler
-     lexer (`radix-lexer`) using the file's active reader locale pack. Keywords,
-     built-in types, numeric and tensor width sugars (`f32`, `bf16`, `tf32`, …),
-     literals, comments, decorators (`@ public`), and Unicode operators (`←`,
-     `→`, `∷`, `↦`, `≡`, `⋅`, …) stay highlighted even mid-keystroke when the
-     file does not yet parse.
+1. **Layer 1 — Section scanner + locale-aware compiler lexer (always active):**
+   - Scans line-1 `#!` shebangs (including `#!/usr/bin/env fsh`) and `+++`
+     section boundaries (`+++ toml`, `+++ faber`, `+++ faber test`,
+     `+++ sexp ...`; unknown sections remain unstyled).
+   - Highlights TOML frontmatter keys/values/tables/comments and embedded
+     S-expression head forms/strings/numbers/comments.
+   - Lexes every Faber code and test section with the locale-aware compiler
+     lexer using the file's active reader locale pack. Keywords, built-in types,
+     numeric and tensor width sugars (`f32`, `bf16`, `tf32`, …), literals,
+     comments, decorators (`@ public`), and Unicode operators (`←`, `→`, `↦`,
+     `≡`, `⋅`, …) stay highlighted even mid-keystroke when the file does not yet
+     parse.
 2. **Layer 2 — Exact-span semantic upgrade (when HIR is available):**
    - Upgrades resolved identifier spans using the semantic index so
      user-defined classes, enums, interfaces, enum variants, functions, methods,
@@ -168,8 +178,10 @@ S-expression IR in a side preview buffer without modifying source files:
 }
 ```
 
-`profile` is optional and applies to `"kir"` (`cranelift`, `metal`,
-`nvptx-sm80`, `amdgcn-gfx942`, or `wgsl`; defaults to `cranelift`).
+`profile` is optional and applies to `"kir"` using built-in KIR target profile
+ids (`cranelift` default, `metal`, `metal4`, `nvptx-sm80`, `amdgcn-gfx942`, or
+`wgsl`; on the CLI, `faber emit -t kir --kir-target` also accepts the short
+aliases `nvptx` and `amdgcn`).
 
 **Response payload:**
 
@@ -212,10 +224,15 @@ parser installed.
 
 ### Emacs (`eglot`)
 
+Define a dedicated `faber-mode` derived from `prog-mode` so attaching `faber lsp`
+only affects `.fab` buffers and never hijacks other `prog-mode` languages:
+
 ```elisp
-(add-to-list 'auto-mode-alist '("\\.fab\\'" . prog-mode))
+(define-derived-mode faber-mode prog-mode "Faber"
+  "Major mode for editing Faber source files.")
+(add-to-list 'auto-mode-alist '("\\.fab\\'" . faber-mode))
 (with-eval-after-load 'eglot
-  (add-to-list 'eglot-server-programs '(prog-mode . ("faber" "lsp"))))
+  (add-to-list 'eglot-server-programs '(faber-mode . ("faber" "lsp"))))
 ```
 
 ### Zed
@@ -275,11 +292,11 @@ faber mcp serve --root /path/to/workspace
 | --- | --- | --- |
 | `faber_check_source` | `source`, optional `name` | Typecheck and lint an in-memory `.fab` snippet; returns structured diagnostics with codes, severities, help text, and 1-based line/column spans |
 | `faber_check_file` | `path` | Typecheck and lint a `.fab` file inside `--root` with full `faber.toml` import resolution |
-| `faber_document_symbols` | `path` or `source` (optional `name`) | Return the hierarchical outline of classes, enums, interfaces, functions, methods, fields, variants, and constants |
+| `faber_document_symbols` | `path` or `source` (optional `name` with `source`) | Return the hierarchical outline of classes, enums, interfaces, functions, methods, fields, variants, and constants |
 | `faber_workspace_symbols` | optional `query` | Case-insensitive substring search for symbols across all `.fab` files under `--root` |
-| `faber_hover` | `path` or `source`, plus `symbol` or `line` + `column` | Return inferred type, callable signature, and `#` doc comment |
-| `faber_definition` | `path` or `source`, plus `symbol` or `line` + `column` | Return declaration file path and 1-based line/column range (including cross-file definitions) |
-| `faber_references` | `path` or `source`, plus `symbol` or `line` + `column`, optional `include_declaration` | Return all reference locations and source line snippets across the workspace |
+| `faber_hover` | `path` or `source` (optional `name`), plus `symbol` or `line` + `column` | Return inferred type, callable signature, and `#` doc comment |
+| `faber_definition` | `path` or `source` (optional `name`), plus `symbol` or `line` + `column` | Return declaration file path and 1-based line/column range (including cross-file definitions) |
+| `faber_references` | `path` or `source` (optional `name`), plus `symbol` or `line` + `column`, optional `include_declaration` (default `true`) | Return all reference locations and source line snippets across the workspace |
 | `faber_format_source` | `source`, optional `name` | Format a `.fab` document into canonical source text in memory without writing to disk |
 | `faber_emit_ir` | `path` or `source`, `stage` (`hir`/`mir`/`kir`/`lir`), optional `profile` (`kir` requires a workspace `path`) | Lower to canonical S-expression IR in memory without modifying disk or running code |
 | `faber_explain` | `query`, optional `locale` | Look up embedded diagnostic codes (`E0308`, `W0014`), keywords, operators, glyphs, or built-in types |
@@ -293,8 +310,7 @@ coordinates, so agents do not have to count columns manually.
 
 ### Connecting an MCP Client
 
-Most MCP-compatible clients (Claude Desktop, Claude Code, Cursor, Antigravity,
-Zed, and custom harnesses) accept a standard `mcpServers` entry:
+Most MCP-compatible clients accept a standard `mcpServers` entry:
 
 ```json
 {

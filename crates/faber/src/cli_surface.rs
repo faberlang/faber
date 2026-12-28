@@ -594,6 +594,11 @@ pub struct RunArgs {
     #[arg(long, hide = true, value_name = "DEVICE")]
     pub cluster_device: Option<String>,
 
+    /// Explicit N-dimensional device mesh shape for hierarchical `--cluster env` runs
+    /// (for example `32x64x8`, `16x16x256`, or `2x2x2x2`; rank >= 3 admits recursive controllers)
+    #[arg(long = "cluster-mesh", value_name = "SHAPE")]
+    pub cluster_mesh: Option<String>,
+
     /// Shared kernel admission and lowering policy.
     #[command(flatten)]
     pub kernel: KernelPolicyArgs,
@@ -723,6 +728,42 @@ pub struct WorkerArgs {
     /// Optional per-partition memory budget override in bytes when using `--join`
     #[arg(long, value_name = "BYTES", requires = "join")]
     pub partition_budget_bytes: Option<u64>,
+}
+
+/// Configuration for a recursive sub-cluster controller daemon (`faber controller`).
+#[derive(clap::Args, Debug)]
+pub struct ControllerArgs {
+    /// Parent coordinator or parent controller rendezvous address (`<host:port>`)
+    #[arg(long, value_name = "HOST:PORT")]
+    pub join: String,
+
+    /// Local rendezvous listen address (`<ip:port>`) where child workers or sub-controllers join
+    #[arg(long, value_name = "HOST:PORT")]
+    pub listen: String,
+
+    /// Inner device mesh slice owned by this controller (for example `64x8` or `2x2x2`)
+    #[arg(long = "mesh-slice", value_name = "SHAPE")]
+    pub mesh_slice: String,
+
+    /// Device backend hosted by leaf workers under this controller (`cuda`, `metal`, `fake-cuda`)
+    #[arg(long, value_name = "DEVICE")]
+    pub device: Option<String>,
+
+    /// Optional parent/peer-facing listen address (`<ip:port>` or `<ip>`)
+    #[arg(long, value_name = "ADDR")]
+    pub bind: Option<String>,
+
+    /// File containing the shared cluster bootstrap secret
+    #[arg(long, value_name = "FILE")]
+    pub token_file: Option<PathBuf>,
+
+    /// Optional explicit outer coordinate rank (`0..parent_axis_size - 1`)
+    #[arg(long, value_name = "RANK")]
+    pub rank: Option<u32>,
+
+    /// Startup deadline in milliseconds for child rendezvous and parent join
+    #[arg(long, value_name = "MS")]
+    pub join_timeout_ms: Option<u64>,
 }
 
 /// Arguments for `faber test`, whose handler runs each selected case on the Cranelift JIT.

@@ -20,20 +20,20 @@ canonical \texttt{+++ sexp lir} input.
         (\texttt{aarch64-apple-darwin}, \texttt{aarch64-unknown-linux-gnu},
         \texttt{aarch64}, \texttt{arm64}, \texttt{arm64-apple-darwin}), and
         input readability via \texttt{norma:emitter/cli}.
-  \item \textbf{Fail-closed refusals:} until Wave 4 wires ARM64 instruction
-        encoding and \texttt{norma:object/\{macho,elf\}} emission, \texttt{emit}
-        emits a structured \texttt{target\_refusal} JSON record via
-        \texttt{norma:emitter/protocol} and exits with
+  \item \textbf{Fail-closed refusals:} invalid targets, feature tags, LIR
+        proofs, or selector/object bounds emit a structured \texttt{Refusal} JSON
+        record via \texttt{norma:emitter/protocol} and exit with
         \texttt{protocol.EXIT\_REFUSAL} (65) without writing partial output.
 \end{itemize}
 
 +++ faber
-# Pure-Faber aarch64 external emitter plugin scaffold over norma:emitter/protocol and norma:emitter/cli.
+# Pure-Faber aarch64 external emitter plugin over norma:emitter/protocol and norma:emitter/cli.
 import from "norma:console"
 import from "norma:emitter/cli"
 import from "norma:emitter/protocol"
 import from "norma:fs"
 import from "norma:process"
+import from "./encode"
 import from "./pipeline"
 
 const string TARGET_NAME = "aarch64"
@@ -86,7 +86,7 @@ fn pipeline_refusal(string stage, string message) → protocol.Refusal {
 
     if stage ≡ "target" then return protocol.target_refusal(TARGET_NAME, "unsupported_target", "aarch64_unsupported_target", "target", message)
 
-    if stage ∈ ["extract", "decode", "validate"] then return protocol.target_refusal(TARGET_NAME, "validation", "aarch64_invalid_lir", stage, message)
+    if stage ∈ ["extract", "decode", "validate", "profile", "lir-validate"] then return protocol.target_refusal(TARGET_NAME, "validation", "aarch64_invalid_lir", stage, message)
 
     return protocol.target_refusal(TARGET_NAME, "codegen", "aarch64_emit_error", stage, message)
 }
@@ -349,12 +349,13 @@ main {
 
     let string target_arch ← when opts.arch.is_empty() then detect_default_arch() else opts.arch
     let signed opt_code ← opt_level_code(opts.opt_level)
+    let encode.DisplayTokens tokens ← encode.DisplayTokens { true_tok ← opts.token_true, false_tok ← opts.token_false, none_tok ← opts.token_none, tuple_tok ← opts.token_tuple }
 
     if opts.assembly {
         mut string listing ← ""
 
         do {
-            listing ← pipeline.emit_assembly_document(document, target_arch, opt_code)
+            listing ← pipeline.emit_assembly_document_with_tokens(document, target_arch, opt_code, tokens)
         }
         catch err {
             protocol.write_refusal(pipeline_refusal(err.stage, err.message))
@@ -375,7 +376,7 @@ main {
     mut list<b8> obj_bytes ← empty
 
     do {
-        obj_bytes ← pipeline.emit_document(document, target_arch, opt_code)
+        obj_bytes ← pipeline.emit_document_with_tokens(document, target_arch, opt_code, tokens)
     }
     catch err {
         protocol.write_refusal(pipeline_refusal(err.stage, err.message))

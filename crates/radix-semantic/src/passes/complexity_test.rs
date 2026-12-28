@@ -546,12 +546,12 @@ fn row_loop_jumps_break_continue_do_not_count() {
     let mut body = block(vec![]);
     body.statements.push(HirStatement {
         id: HirId(0),
-        kind: HirStatementKind::Break,
+        kind: HirStatementKind::Break(None),
         span: test_span(),
     });
     body.statements.push(HirStatement {
         id: HirId(0),
-        kind: HirStatementKind::Continue,
+        kind: HirStatementKind::Continue(None),
         span: test_span(),
     });
     assert_eq!(

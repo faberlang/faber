@@ -241,6 +241,369 @@ fn digest_of(string marker, string tier) → string ⇥ string {
     return suffix
 }
 
+class SelectState {
+    let list<b8> bytes
+    let string tier
+    let signed n
+    let signed max_sections
+    mut signed end
+    mut signed pos = 0
+    mut signed count = 0
+    mut bool selected = false
+    mut bool active = false
+    mut bool ir_active = false
+    mut signed ir_start = 0
+    mut signed section_start = 0
+    mut signed start = 0
+    mut string digest = ""
+    mut list<string> seen = []
+    mut list<string> other_seen = []
+    mut list<string> license_seen = []
+    mut string other_kind = ""
+    mut string other_hash = ""
+    mut signed other_start = 0
+    mut bool legacy = false
+    mut bool legacy_closed = false
+    mut bool program = false
+    mut signed line_number = 0
+    mut signed first_header = 1
+    mut signed content_start = 0
+    mut bool faber = true
+    mut signed literal = 0
+    mut signed depth = 0
+    mut signed quote = 0
+    mut bool previous_empty = true
+    mut signed previous_start = 0
+
+    fn byte(signed i) → signed {
+        return (self.bytes[i] ↦ u8) ↦ signed
+    }
+
+    fn skip_shebang() → void {
+        if self.n ≺ 2 or self.byte(0) ≢ 35 or self.byte(1) ≢ 33 {
+            return
+        }
+
+        self.first_header ← 2
+        mut signed c ← 0
+
+        for ∞ while c ≺ self.n and self.byte(c) ≢ 10 {
+            c ↑
+        }
+
+        if c ≺ self.n {
+            c ↑
+        }
+
+        self.content_start ← c
+    }
+
+    fn reject_bom() → void ⇥ string {
+        if self.n ≽ 3 and self.byte(0) ≡ 239 and self.byte(1) ≡ 187 and self.byte(2) ≡ 191 {
+            throw "byte order mark"
+        }
+    }
+
+    fn read_line_end(signed line_start) → signed {
+        for ∞ while self.pos ≺ self.n and self.byte(self.pos) ≢ 10 {
+            self.pos ↑
+        }
+
+        mut signed line_end ← self.pos
+
+        if self.pos ≺ self.n {
+            self.pos ↑
+        }
+
+        if line_end ≻ line_start and self.byte(line_end - 1) ≡ 13 {
+            line_end ↓
+        }
+
+        return line_end
+    }
+
+    fn is_marker_line(signed line_start, signed line_end) → bool {
+        if line_end - line_start ≺ 3 then return false
+
+        if self.byte(line_start) ≢ 43 then return false
+
+        if ¬ line_starts_with_marker(self.bytes, line_start, line_end) then return false
+
+        return ¬ self.faber or self.literal ≡ 0
+    }
+
+    fn validate_prior_body(signed section_end) → void ⇥ string {
+        if self.other_kind ≡ "base64" {
+            check_base64(self.bytes, self.other_start, section_end, self.other_hash)
+        }
+
+        if self.other_kind ≡ "nonempty" and blank(self.bytes, self.other_start, section_end) {
+            throw "empty section"
+        }
+
+        if self.ir_active {
+            if blank(self.bytes, self.ir_start, section_end) then throw "empty IR section"
+
+            self.ir_active ← false
+        }
+
+        if self.active {
+            self.end ← section_end
+            self.active ← false
+        }
+    }
+
+    fn close_previous_section(signed line_start) → void ⇥ string {
+        if self.count ≽ self.max_sections then throw "section limit exceeded"
+
+        self.count ↑
+        mut signed section_end ← line_start
+
+        if self.count ≻ 1 and self.previous_empty and self.previous_start ≽ self.section_start {
+            section_end ← self.previous_start
+        }
+
+        if self.count ≡ 1 and line_start ≽ self.content_start and ¬ blank(self.bytes, self.content_start, line_start) {
+            self.program ← true
+        }
+
+        self.validate_prior_body(section_end)
+        self.other_kind ← ""
+        self.section_start ← self.pos
+    }
+
+    fn open_legacy_or_check(string line) → void ⇥ string {
+        self.faber ← ["+++ faber", "+++ faber test"].contains(line)
+
+        if line ≡ "+++" and self.count ≡ 1 and self.line_number ≡ self.first_header {
+            self.legacy ← true
+        }
+        elif self.legacy and ¬ self.legacy_closed {
+            if line ≢ "+++" then throw "malformed legacy header"
+
+            self.legacy_closed ← true
+            self.faber ← true
+            self.program ← true
+            self.other_kind ← "nonempty"
+            self.other_start ← self.pos
+        }
+        elif line ≡ "+++" {
+            throw "malformed section marker"
+        }
+
+        self.literal ← 0
+        self.depth ← 0
+    }
+
+    fn open_sexp_section(string line) → void ⇥ string {
+        let list<string> words ← line.split(" ")
+
+        if words.length() ≺ 3 then throw "malformed IR section marker"
+
+        let string found ← words[2]
+
+        if ¬ valid_tier(found) then throw "malformed IR section marker"
+
+        let string hash ← digest_of(line, found)
+
+        if self.seen.contains(found) then throw "duplicate IR section"
+
+        self.seen.append(found)
+        self.ir_active ← true
+        self.ir_start ← self.pos
+
+        if found ≡ self.tier {
+            self.selected ← true
+            self.active ← true
+            self.start ← self.pos
+            self.digest ← hash
+        }
+    }
+
+    fn record_other_seen(string line, string key) → void ⇥ string {
+        if line.starts_with("+++ license ") {
+            if self.license_seen.contains(key) then throw "duplicate section"
+
+            self.license_seen.append(key)
+        }
+        elif line ≢ "+++" {
+            if self.other_seen.contains(key) then throw "duplicate section"
+
+            self.other_seen.append(key)
+        }
+    }
+
+    fn open_other_body(string line) → void {
+        if line ≡ "+++ faber test" or line.starts_with("+++ lean ") or line.starts_with("+++ license ") {
+            self.other_kind ← "nonempty"
+            self.other_start ← self.pos
+            return
+        }
+
+        if line.starts_with("+++ base64 ") {
+            let list<string> words ← line.split(" ")
+            let list<b8> hash_bytes ↤ words[3]
+            self.other_hash ↤ hash_bytes[7 ‥ 71] ⊥ ""
+            self.other_kind ← "base64"
+            self.other_start ← self.pos
+        }
+    }
+
+    fn open_other_section(string line) → void ⇥ string {
+        let string key ← check_other_marker(line)
+        self.record_other_seen(line, key)
+
+        if line ≡ "+++ toml" {
+            if self.program or self.line_number ≢ self.first_header {
+                throw "misplaced toml section"
+            }
+        }
+
+        if line ≡ "+++ faber" {
+            if self.program then throw "duplicate section"
+
+            self.program ← true
+            self.other_kind ← "nonempty"
+            self.other_start ← self.pos
+        }
+
+        self.open_other_body(line)
+    }
+
+    fn handle_marker(string line, signed line_start) → void ⇥ string {
+        self.close_previous_section(line_start)
+        self.open_legacy_or_check(line)
+
+        if line.starts_with("+++ sexp") {
+            self.open_sexp_section(line)
+        }
+        else {
+            self.open_other_section(line)
+        }
+    }
+
+    fn step_backtick(signed b, signed i) → signed {
+        if b ≡ 92 then return i + 2
+
+        if b ≡ 96 {
+            self.literal ← 0
+        }
+
+        return i + 1
+    }
+
+    fn step_guillemet(signed b, signed i, signed line_end) → signed {
+        if b ≢ 194 or i + 1 ≽ line_end {
+            return i + 1
+        }
+
+        let signed next ← self.byte(i + 1)
+
+        if next ≡ 171 {
+            self.depth ↑
+            return i + 2
+        }
+
+        if next ≡ 187 {
+            self.depth ↓
+
+            if self.depth ≡ 0 {
+                self.literal ← 0
+            }
+
+            return i + 2
+        }
+
+        return i + 1
+    }
+
+    fn step_quote(signed b, signed i) → signed {
+        if b ≡ 92 then return i + 2
+
+        if b ≡ self.quote {
+            self.quote ← 0
+        }
+
+        return i + 1
+    }
+
+    fn step_plain(signed b, signed i, signed line_end) → signed {
+        if b ≡ 35 then return line_end
+
+        if b ≡ 34 or b ≡ 39 {
+            self.quote ← b
+            return i + 1
+        }
+
+        if b ≡ 96 {
+            self.literal ← 1
+            return i + 1
+        }
+
+        if b ≡ 194 and i + 1 ≺ line_end and self.byte(i + 1) ≡ 171 {
+            self.literal ← 2
+            self.depth ← 1
+            return i + 2
+        }
+
+        return i + 1
+    }
+
+    fn step_faber_byte(signed i, signed line_end) → signed {
+        let signed b ← self.byte(i)
+
+        if self.literal ≡ 1 then return self.step_backtick(b, i)
+
+        if self.literal ≡ 2 then return self.step_guillemet(b, i, line_end)
+
+        if self.quote ≢ 0 then return self.step_quote(b, i)
+
+        return self.step_plain(b, i, line_end)
+    }
+
+    fn scan_faber_line(signed line_start, signed line_end) → void {
+        self.quote ← 0
+        mut signed i ← line_start
+
+        for ∞ while i ≺ line_end {
+            i ← self.step_faber_byte(i, line_end)
+        }
+    }
+
+    fn step_line() → void ⇥ string {
+        self.line_number ↑
+        let signed line_start ← self.pos
+        let signed line_end ← self.read_line_end(line_start)
+
+        if self.is_marker_line(line_start, line_end) {
+            let string line ↤ self.bytes[line_start ‥ line_end] ⊥ ""
+            self.handle_marker(line, line_start)
+        }
+        elif self.faber {
+            self.scan_faber_line(line_start, line_end)
+        }
+
+        self.previous_empty ← line_end ≡ line_start
+        self.previous_start ← line_start
+    }
+
+    fn finish() → Selection ⇥ string {
+        if self.legacy and ¬ self.legacy_closed {
+            throw "unterminated legacy header"
+        }
+
+        self.validate_prior_body(self.n)
+
+        if self.count ≡ 0 then return Selection { tier = self.tier, start = 0, end = self.n, digest = "" }
+
+        if ¬ self.selected then throw "missing IR section"
+
+        if self.start ≽ self.end then throw "empty IR section"
+
+        return Selection { tier = self.tier, start = self.start, end = self.end, digest = self.digest }
+    }
+}
+
 # `max_bytes` includes markers; `max_sections` counts every marker. Marker-free
 # input is raw IR for the requested tier. Invalid UTF-8 is rejected. An empty
 # digest denotes absent metadata; no tier schema or version is decoded here.
@@ -260,289 +623,13 @@ fn select(list<b8> bytes, string tier, signed max_bytes, signed max_sections) �
 
     validate_utf8_bytes(bytes, n)
 
-    mut signed pos ← 0
-    mut signed count ← 0
-    mut bool selected ← false
-    mut bool active ← false
-    mut bool ir_active ← false
-    mut signed ir_start ← 0
-    mut signed section_start ← 0
-    mut signed start ← 0
-    mut signed end ← n
-    mut string digest ← ""
-    mut list<string> seen ← []
-    mut list<string> other_seen ← []
-    mut list<string> license_seen ← []
-    mut string other_kind ← ""
-    mut string other_hash ← ""
-    mut signed other_start ← 0
-    mut bool legacy ← false
-    mut bool legacy_closed ← false
-    mut bool program ← false
-    mut signed line_number ← 0
-    mut signed first_header ← 1
-    mut signed content_start ← 0
+    mut SelectState state ← SelectState { bytes = bytes, tier = tier, n = n, max_sections = max_sections, end = n }
+    state.skip_shebang()
+    state.reject_bom()
 
-    if n ≽ 2 and (bytes[0] ↦ u8) ↦ signed ≡ 35 and (bytes[1] ↦ u8) ↦ signed ≡ 33 {
-        first_header ← 2
-
-        for ∞ while content_start ≺ n and (bytes[content_start] ↦ u8) ↦ signed ≢ 10 {
-            content_start ↑
-        }
-
-        if content_start ≺ n {
-            content_start ↑
-        }
+    for ∞ while state.pos ≺ n {
+        state.step_line()
     }
 
-    if n ≽ 3 and (bytes[0] ↦ u8) ↦ signed ≡ 239 and (bytes[1] ↦ u8) ↦ signed ≡ 187 and (bytes[2] ↦ u8) ↦ signed ≡ 191 {
-        throw "byte order mark"
-    }
-
-    mut bool faber ← true
-    mut signed literal ← 0
-    mut signed depth ← 0
-    mut bool previous_empty ← true
-    mut signed previous_start ← 0
-
-    for ∞ while pos ≺ n {
-        line_number ↑
-        let signed line_start ← pos
-
-        for ∞ while pos ≺ n and (bytes[pos] ↦ u8) ↦ signed ≢ 10 {
-            pos ↑
-        }
-
-        mut signed line_end ← pos
-
-        if pos ≺ n {
-            pos ↑
-        }
-
-        if line_end ≻ line_start and (bytes[line_end - 1] ↦ u8) ↦ signed ≡ 13 {
-            line_end ↓
-        }
-
-        if line_end - line_start ≽ 3 and (bytes[line_start] ↦ u8) ↦ signed ≡ 43 and line_starts_with_marker(bytes, line_start, line_end) and (¬ faber or literal ≡ 0) {
-            let string line ↤ bytes[line_start ‥ line_end] ⊥ ""
-
-            if count ≽ max_sections then throw "section limit exceeded"
-
-            count ↑
-
-            mut signed section_end ← line_start
-
-            if count ≻ 1 and previous_empty and previous_start ≽ section_start {
-                section_end ← previous_start
-            }
-
-            if count ≡ 1 and line_start ≽ content_start and ¬ blank(bytes, content_start, line_start) {
-                program ← true
-            }
-
-            if other_kind ≡ "base64" {
-                check_base64(bytes, other_start, section_end, other_hash)
-            }
-
-            if other_kind ≡ "nonempty" and blank(bytes, other_start, section_end) {
-                throw "empty section"
-            }
-
-            other_kind ← ""
-            section_start ← pos
-
-            if ir_active {
-                if blank(bytes, ir_start, section_end) then throw "empty IR section"
-
-                ir_active ← false
-            }
-
-            if active {
-                end ← section_end
-                active ← false
-            }
-
-            faber ← ["+++ faber", "+++ faber test"].contains(line)
-
-            if line ≡ "+++" and count ≡ 1 and line_number ≡ first_header {
-                legacy ← true
-            }
-            elif legacy and ¬ legacy_closed {
-                if line ≢ "+++" then throw "malformed legacy header"
-
-                legacy_closed ← true
-                faber ← true
-                program ← true
-                other_kind ← "nonempty"
-                other_start ← pos
-            }
-            elif line ≡ "+++" {
-                throw "malformed section marker"
-            }
-
-            literal ← 0
-            depth ← 0
-
-            if line.starts_with("+++ sexp") {
-                let list<string> words ← line.split(" ")
-
-                if words.length() ≺ 3 then throw "malformed IR section marker"
-
-                let string found ← words[2]
-
-                if ¬ valid_tier(found) then throw "malformed IR section marker"
-
-                let string hash ← digest_of(line, found)
-
-                if seen.contains(found) then throw "duplicate IR section"
-
-                seen.append(found)
-                ir_active ← true
-                ir_start ← pos
-
-                if found ≡ tier {
-                    selected ← true
-                    active ← true
-                    start ← pos
-                    digest ← hash
-                }
-            }
-            else {
-                let string key ← check_other_marker(line)
-
-                if line.starts_with("+++ license ") {
-                    if license_seen.contains(key) then throw "duplicate section"
-
-                    license_seen.append(key)
-                }
-                elif line ≢ "+++" {
-                    if other_seen.contains(key) then throw "duplicate section"
-
-                    other_seen.append(key)
-                }
-
-                if line ≡ "+++ toml" {
-                    if program or line_number ≢ first_header {
-                        throw "misplaced toml section"
-                    }
-                }
-
-                if line ≡ "+++ faber" {
-                    if program then throw "duplicate section"
-
-                    program ← true
-                    other_kind ← "nonempty"
-                    other_start ← pos
-                }
-
-                if line ≡ "+++ faber test" {
-                    other_kind ← "nonempty"
-                    other_start ← pos
-                }
-
-                if line.starts_with("+++ lean ") or line.starts_with("+++ license ") {
-                    other_kind ← "nonempty"
-                    other_start ← pos
-                }
-
-                if line.starts_with("+++ base64 ") {
-                    let list<string> words ← line.split(" ")
-                    let list<b8> hash_bytes ↤ words[3]
-                    other_hash ↤ hash_bytes[7 ‥ 71] ⊥ ""
-                    other_kind ← "base64"
-                    other_start ← pos
-                }
-            }
-        }
-        elif faber {
-            mut signed i ← line_start
-            mut signed quote ← 0
-
-            for ∞ while i ≺ line_end {
-                let signed b ↤ bytes[i] ↦ u8
-
-                if literal ≡ 1 {
-                    if b ≡ 92 {
-                        i ↑
-                    }
-                    elif b ≡ 96 {
-                        literal ← 0
-                    }
-                }
-                elif literal ≡ 2 {
-                    if b ≡ 194 and i + 1 ≺ line_end {
-                        let signed next ↤ bytes[i + 1] ↦ u8
-
-                        if next ≡ 171 {
-                            depth ↑
-                            i ↑
-                        }
-                        elif next ≡ 187 {
-                            depth ↓
-                            i ↑
-
-                            if depth ≡ 0 {
-                                literal ← 0
-                            }
-                        }
-                    }
-                }
-                elif quote ≢ 0 {
-                    if b ≡ 92 {
-                        i ↑
-                    }
-                    elif b ≡ quote {
-                        quote ← 0
-                    }
-                }
-                elif b ≡ 35 {
-                    i ← line_end
-                }
-                elif b ≡ 34 or b ≡ 39 {
-                    quote ← b
-                }
-                elif b ≡ 96 {
-                    literal ← 1
-                }
-                elif b ≡ 194 and i + 1 ≺ line_end and (bytes[i + 1] ↦ u8) ↦ signed ≡ 171 {
-                    literal ← 2
-                    depth ← 1
-                    i ↑
-                }
-
-                i ↑
-            }
-        }
-
-        previous_empty ← line_end ≡ line_start
-        previous_start ← line_start
-    }
-
-    if legacy and ¬ legacy_closed {
-        throw "unterminated legacy header"
-    }
-
-    if other_kind ≡ "base64" {
-        check_base64(bytes, other_start, n, other_hash)
-    }
-
-    if other_kind ≡ "nonempty" and blank(bytes, other_start, n) {
-        throw "empty section"
-    }
-
-    if ir_active and blank(bytes, ir_start, n) {
-        throw "empty IR section"
-    }
-
-    if count ≡ 0 then return Selection { tier = tier, start = 0, end = n, digest = "" }
-
-    if ¬ selected then throw "missing IR section"
-
-    if active {
-        end ← n
-    }
-
-    if start ≽ end then throw "empty IR section"
-
-    return Selection { tier = tier, start = start, end = end, digest = digest }
+    return state.finish()
 }

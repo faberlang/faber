@@ -433,3 +433,334 @@ pub(super) fn read_constant(
         })?,
     })
 }
+
+pub(super) fn space(v: &radix_hir::HirSpaceDecl, i: &Interner) -> Result<Sexp, HirArtifactError> {
+    let mut axis_lookup: Vec<(Symbol, DefId)> =
+        v.axis_lookup.iter().map(|(k, d)| (*k, *d)).collect();
+    axis_lookup
+        .sort_by(|(la, ld), (ra, rd)| i.resolve(*la).cmp(i.resolve(*ra)).then(ld.0.cmp(&rd.0)));
+
+    let mut method_lookup: Vec<(Symbol, DefId)> =
+        v.method_lookup.iter().map(|(k, d)| (*k, *d)).collect();
+    method_lookup
+        .sort_by(|(la, ld), (ra, rd)| i.resolve(*la).cmp(i.resolve(*ra)).then(ld.0.cmp(&rd.0)));
+
+    Ok(node(
+        "space",
+        [
+            encode_symbol(v.name, i),
+            params(&v.type_params, i)?,
+            opt(&v.derived, |expr| encode_space_expr(expr, i))?,
+            node(
+                "axes",
+                v.axes
+                    .iter()
+                    .map(|axis| encode_space_axis(axis, i))
+                    .collect::<Result<Vec<_>, _>>()?,
+            ),
+            node(
+                "axis-lookup",
+                axis_lookup
+                    .iter()
+                    .map(|(sym, def)| {
+                        Ok(node(
+                            "entry",
+                            [encode_symbol(*sym, i), encode_def_id(*def)?],
+                        ))
+                    })
+                    .collect::<Result<Vec<_>, HirArtifactError>>()?,
+            ),
+            node(
+                "constraints",
+                v.constraints
+                    .iter()
+                    .map(|c| encode_space_constraint(c, i))
+                    .collect::<Result<Vec<_>, _>>()?,
+            ),
+            node(
+                "methods",
+                v.methods
+                    .iter()
+                    .map(|m| encode_space_method(m, i))
+                    .collect::<Result<Vec<_>, _>>()?,
+            ),
+            node(
+                "method-lookup",
+                method_lookup
+                    .iter()
+                    .map(|(sym, def)| {
+                        Ok(node(
+                            "entry",
+                            [encode_symbol(*sym, i), encode_def_id(*def)?],
+                        ))
+                    })
+                    .collect::<Result<Vec<_>, HirArtifactError>>()?,
+            ),
+        ],
+    ))
+}
+
+pub(super) fn read_space(
+    v: &Sexp,
+    i: &mut Interner,
+    t: &TypeTable,
+) -> Result<radix_hir::HirSpaceDecl, HirArtifactError> {
+    let a = children(v, "space", 8)?;
+    let name = decode_symbol(&a[0], i)?;
+    let type_params = read_params(&a[1], i, t)?;
+    let derived = read_opt(&a[2], |expr| decode_space_expr(expr, i, t))?;
+    let axes = rows(&a[3], "axes")?
+        .iter()
+        .map(|row| decode_space_axis(row, i, t))
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut axis_lookup = handroll::FxHashMap::default();
+    for row in rows(&a[4], "axis-lookup")? {
+        let entry = children(row, "entry", 2)?;
+        let sym = decode_symbol(&entry[0], i)?;
+        let def = decode_def_id(&entry[1])?;
+        if axis_lookup.insert(sym, def).is_some() {
+            return Err(invalid("duplicate axis-lookup entry in space"));
+        }
+    }
+    let constraints = rows(&a[5], "constraints")?
+        .iter()
+        .map(|row| decode_space_constraint(row, i, t))
+        .collect::<Result<Vec<_>, _>>()?;
+    let methods = rows(&a[6], "methods")?
+        .iter()
+        .map(|row| decode_space_method(row, i, t))
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut method_lookup = handroll::FxHashMap::default();
+    for row in rows(&a[7], "method-lookup")? {
+        let entry = children(row, "entry", 2)?;
+        let sym = decode_symbol(&entry[0], i)?;
+        let def = decode_def_id(&entry[1])?;
+        if method_lookup.insert(sym, def).is_some() {
+            return Err(invalid("duplicate method-lookup entry in space"));
+        }
+    }
+    Ok(radix_hir::HirSpaceDecl {
+        name,
+        type_params,
+        derived,
+        axes,
+        axis_lookup,
+        constraints,
+        methods,
+        method_lookup,
+    })
+}
+
+fn encode_space_axis(
+    axis: &radix_hir::HirSpaceAxis,
+    i: &Interner,
+) -> Result<Sexp, HirArtifactError> {
+    Ok(node(
+        "axis",
+        [
+            encode_def_id(axis.def_id)?,
+            encode_symbol(axis.name, i),
+            encode_u64(axis.ty.0.into()),
+            encode_hir_expression(&axis.domain, i)?,
+            annotations(&axis.annotations, i)?,
+            encode_u64(u64::from(axis.order)),
+            encode_span(axis.span),
+        ],
+    ))
+}
+
+fn decode_space_axis(
+    v: &Sexp,
+    i: &mut Interner,
+    t: &TypeTable,
+) -> Result<radix_hir::HirSpaceAxis, HirArtifactError> {
+    let a = children(v, "axis", 7)?;
+    Ok(radix_hir::HirSpaceAxis {
+        def_id: decode_def_id(&a[0])?,
+        name: decode_symbol(&a[1], i)?,
+        ty: type_id(&a[2], t)?,
+        domain: decode_hir_expression(&a[3], i, t)?,
+        annotations: read_annotations(&a[4], i, t)?,
+        order: index_number(&a[5])?,
+        span: decode_span(&a[6])?,
+    })
+}
+
+fn encode_space_constraint(
+    c: &radix_hir::HirSpaceConstraint,
+    i: &Interner,
+) -> Result<Sexp, HirArtifactError> {
+    Ok(node(
+        "constraint",
+        [
+            super::leaf::encode_space_constraint_polarity(c.polarity),
+            annotations(&c.annotations, i)?,
+            encode_hir_expression(&c.predicate, i)?,
+            encode_span(c.span),
+        ],
+    ))
+}
+
+fn decode_space_constraint(
+    v: &Sexp,
+    i: &mut Interner,
+    t: &TypeTable,
+) -> Result<radix_hir::HirSpaceConstraint, HirArtifactError> {
+    let a = children(v, "constraint", 4)?;
+    Ok(radix_hir::HirSpaceConstraint {
+        polarity: super::leaf::decode_space_constraint_polarity(&a[0])?,
+        annotations: read_annotations(&a[1], i, t)?,
+        predicate: decode_hir_expression(&a[2], i, t)?,
+        span: decode_span(&a[3])?,
+    })
+}
+
+fn encode_space_method(
+    m: &radix_hir::HirSpaceMethod,
+    i: &Interner,
+) -> Result<Sexp, HirArtifactError> {
+    let deps = m
+        .axis_deps
+        .iter()
+        .map(|d| encode_def_id(*d))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(node(
+        "method",
+        [
+            encode_def_id(m.def_id)?,
+            encode_symbol(m.name, i),
+            encode_u64(m.ret_ty.0.into()),
+            encode_hir_expression(&m.body, i)?,
+            annotations(&m.annotations, i)?,
+            encode_span(m.span),
+            node("axis-deps", deps),
+        ],
+    ))
+}
+
+fn decode_space_method(
+    v: &Sexp,
+    i: &mut Interner,
+    t: &TypeTable,
+) -> Result<radix_hir::HirSpaceMethod, HirArtifactError> {
+    let a = children(v, "method", 7)?;
+    let axis_deps = rows(&a[6], "axis-deps")?
+        .iter()
+        .map(decode_def_id)
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(radix_hir::HirSpaceMethod {
+        def_id: decode_def_id(&a[0])?,
+        name: decode_symbol(&a[1], i)?,
+        ret_ty: type_id(&a[2], t)?,
+        body: decode_hir_expression(&a[3], i, t)?,
+        annotations: read_annotations(&a[4], i, t)?,
+        span: decode_span(&a[5])?,
+        axis_deps,
+    })
+}
+
+pub(super) fn encode_space_expr(
+    expr: &radix_hir::HirSpaceExpr,
+    i: &Interner,
+) -> Result<Sexp, HirArtifactError> {
+    use radix_hir::HirSpaceExprKind as K;
+
+    let kind = match &expr.kind {
+        K::Named { def_id, path } => node(
+            "named",
+            [
+                opt(def_id, |d| encode_def_id(*d))?,
+                node("path", path.iter().map(|s| encode_symbol(*s, i))),
+            ],
+        ),
+        K::Paren(inner) => node("paren", [encode_space_expr(inner, i)?]),
+        K::Specialize { base, args } => node(
+            "specialize",
+            [
+                encode_space_expr(base, i)?,
+                node(
+                    "args",
+                    args.iter()
+                        .map(|arg| super::generic::encode_applied_arg(arg, i))
+                        .collect::<Vec<_>>(),
+                ),
+            ],
+        ),
+        K::Refine { base, constraints } => node(
+            "refine",
+            [
+                encode_space_expr(base, i)?,
+                node(
+                    "constraints",
+                    constraints
+                        .iter()
+                        .map(|c| encode_space_constraint(c, i))
+                        .collect::<Result<Vec<_>, _>>()?,
+                ),
+            ],
+        ),
+        K::Binary { left, op, right } => node(
+            "binary",
+            [
+                encode_space_expr(left, i)?,
+                super::leaf::encode_space_bin_op(*op),
+                encode_space_expr(right, i)?,
+            ],
+        ),
+    };
+    Ok(node(
+        "space-expr",
+        [encode_u64(expr.id.0.into()), kind, encode_span(expr.span)],
+    ))
+}
+
+pub(super) fn decode_space_expr(
+    v: &Sexp,
+    i: &mut Interner,
+    t: &TypeTable,
+) -> Result<radix_hir::HirSpaceExpr, HirArtifactError> {
+    use radix_hir::HirSpaceExprKind as K;
+
+    let a = children(v, "space-expr", 3)?;
+    let id = HirId(index_number(&a[0])?);
+    let span = decode_span(&a[2])?;
+    let (tag, args) = index_tag(&a[1])?;
+    let kind = match (tag, args) {
+        ("named", [def_opt, path_node]) => {
+            let def_id = read_opt(def_opt, decode_def_id)?;
+            let path = rows(path_node, "path")?
+                .iter()
+                .map(|s| decode_symbol(s, i))
+                .collect::<Result<Vec<_>, _>>()?;
+            K::Named { def_id, path }
+        }
+        ("paren", [inner]) => K::Paren(Box::new(decode_space_expr(inner, i, t)?)),
+        ("specialize", [base, args_node]) => {
+            let decoded_args = rows(args_node, "args")?
+                .iter()
+                .map(|arg| super::generic::decode_applied_arg(arg, i))
+                .collect::<Result<Vec<_>, _>>()?;
+            K::Specialize {
+                base: Box::new(decode_space_expr(base, i, t)?),
+                args: decoded_args,
+            }
+        }
+        ("refine", [base, constraints_node]) => {
+            let constraints = rows(constraints_node, "constraints")?
+                .iter()
+                .map(|c| decode_space_constraint(c, i, t))
+                .collect::<Result<Vec<_>, _>>()?;
+            K::Refine {
+                base: Box::new(decode_space_expr(base, i, t)?),
+                constraints,
+            }
+        }
+        ("binary", [left, op, right]) => K::Binary {
+            left: Box::new(decode_space_expr(left, i, t)?),
+            op: super::leaf::decode_space_bin_op(op)?,
+            right: Box::new(decode_space_expr(right, i, t)?),
+        },
+        _ => return Err(invalid("unexpected space-expr kind or arity")),
+    };
+    Ok(radix_hir::HirSpaceExpr { id, kind, span })
+}

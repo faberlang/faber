@@ -1,0 +1,16 @@
+#!/bin/bash
+# Each generated probe is built in its scratch directory, with pinned versions.
+set -euo pipefail
+cd "$(dirname "$0")"
+case "$1" in
+    native) package=sermo-probe ;;
+    control) cd control; package=sermo-generator-control ;;
+    *) echo "expected native or control" >&2; exit 2 ;;
+esac
+action=$2
+shift 2
+mkdir -p target/package
+for f in Cargo.toml Cargo.lock; do
+    cmp -s "$f.in" "target/package/$f" || cp "$f.in" "target/package/$f"
+done
+cargo "$action" --locked --manifest-path target/package/Cargo.toml --target-dir "$PWD/target" -p "$package" "$@"

@@ -819,13 +819,13 @@ fn specialize_with_requests_impl(
                 &mut report.unmatched_policy_dispatches,
                 &mut source_expr_ids,
             );
+            let expr_id_pairs: Vec<(HirId, HirId)> = source_expr_ids
+                .iter()
+                .map(|(&fresh, &source)| (source, fresh))
+                .collect();
+            remap_control_target_ids(&mut function, &expr_id_pairs);
             report.cloned_bindings.push(bindings.clone());
-            report.cloned_expr_ids.push(
-                source_expr_ids
-                    .iter()
-                    .map(|(&fresh, &source)| (source, fresh))
-                    .collect(),
-            );
+            report.cloned_expr_ids.push(expr_id_pairs);
             if is_numeric_selector(selector) {
                 function.name = unique_numeric_instance_name(
                     template.function.name,
@@ -1627,8 +1627,51 @@ fn contains_unresolved_type(
         | Type::Struct(_)
         | Type::Enum(_)
         | Type::Interface(_)
+        | Type::Space(_)
         | Type::SizedNumeric(_, _)
         | Type::Error => false,
+        Type::Point(space) => {
+            fn space_unresolved(
+                space: &radix_types::SpaceRef,
+                types: &TypeTable,
+                seen: &mut FxHashSet<TypeId>,
+                require_concrete_sizes: bool,
+            ) -> bool {
+                match space {
+                    radix_types::SpaceRef::Named(_) => false,
+                    radix_types::SpaceRef::Specialize { base, args } => {
+                        space_unresolved(base, types, seen, require_concrete_sizes)
+                            || args.iter().any(|arg| match arg {
+                                radix_types::AppliedArg::Type(ty) => contains_unresolved_type(
+                                    *ty,
+                                    types,
+                                    seen,
+                                    require_concrete_sizes,
+                                ),
+                                radix_types::AppliedArg::Size(size) => !index_is_specializable(
+                                    *size,
+                                    types,
+                                    &mut FxHashSet::default(),
+                                    require_concrete_sizes,
+                                ),
+                                radix_types::AppliedArg::Policy(policy) => matches!(
+                                    policy,
+                                    radix_types::GenericPolicyArg::Param(_)
+                                        | radix_types::GenericPolicyArg::Infer(_)
+                                ),
+                            })
+                    }
+                    radix_types::SpaceRef::Refine { base, .. } => {
+                        space_unresolved(base, types, seen, require_concrete_sizes)
+                    }
+                    radix_types::SpaceRef::Binary { left, right, .. } => {
+                        space_unresolved(left, types, seen, require_concrete_sizes)
+                            || space_unresolved(right, types, seen, require_concrete_sizes)
+                    }
+                }
+            }
+            space_unresolved(space, types, seen, require_concrete_sizes)
+        }
         Type::Array(inner)
         | Type::Queue(inner)
         | Type::Stack(inner)
@@ -2550,6 +2593,39 @@ impl HirVisitorMut for InstanceRewriter<'_> {
             self.visit_expr_mut(init);
         }
     }
+}
+
+/// Remap `ControlTargetId` owners inside targeted `break`/`continue` statements of a cloned body.
+fn remap_control_target_ids(function: &mut HirFunction, expr_id_pairs: &[(HirId, HirId)]) {
+    use radix_hir::ControlTargetId;
+    struct Remapper<'a>(&'a FxHashMap<HirId, HirId>);
+    impl HirVisitorMut for Remapper<'_> {
+        fn visit_stmt_mut(&mut self, stmt: &mut HirStatement) {
+            if let radix_hir::HirStatementKind::Break(Some(target))
+            | radix_hir::HirStatementKind::Continue(Some(target)) = &mut stmt.kind
+                && let Some(target_id) = &mut target.target_id
+            {
+                let remap = |id: HirId| self.0.get(&id).copied().unwrap_or(id);
+                *target_id = match *target_id {
+                    ControlTargetId::Sequential(id, level) => {
+                        ControlTargetId::Sequential(remap(id), level)
+                    }
+                    ControlTargetId::Lane(id) => ControlTargetId::Lane(remap(id)),
+                    ControlTargetId::Breakable(id) => ControlTargetId::Breakable(remap(id)),
+                };
+            }
+            radix_hir::visit::walk_stmt_mut(self, stmt);
+        }
+    }
+    if expr_id_pairs.is_empty() {
+        return;
+    }
+    let Some(body) = &mut function.body else {
+        return;
+    };
+    let map: FxHashMap<HirId, HirId> = expr_id_pairs.iter().copied().collect();
+    let mut remapper = Remapper(&map);
+    remapper.visit_block_mut(body);
 }
 
 /// Rebuild supported structural types with type/size/policy substitutions, interning the result.

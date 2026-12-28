@@ -34,7 +34,7 @@ def check(script, stdout, *args, stderr=b"", status=0):
 with tempfile.TemporaryDirectory() as directory:
     root = Path(directory)
     check(build(root, "promise_local", r"""
-fn pair() async → list<int> { return [3, 12] }
+fn pair() async → list<signed> { return [3, 12] }
 main async {
     let _ task ← pair()
     let [left, right] ← await task
@@ -76,7 +76,7 @@ locale = "la"
 importa ex "norma:console"
 incipit {
     sit textus name ← "abc"
-    sit littera ∪ nihil x ← name.accipe(9)
+    sit textus[1] ∪ nihil x ← name.accipe(9)
     console.out ⇇ "§ § §\\n"(x, 2 ≅ 2, 3 ≅ 4)
 }
 ''')
@@ -97,10 +97,10 @@ main {
 
     check(build(root, "choices", r'''
 union Choice {
-    Value { int amount },
+    Value { signed amount },
     Missing
 }
-fn amount_of(record<cost: int> ∪ Choice choice) → int {
+fn amount_of(record<cost: signed> ∪ Choice choice) → signed {
     match choice {
         case record as row { return row.cost }
         case Value let amount { return amount }
@@ -111,25 +111,25 @@ fn amount_of(record<cost: int> ∪ Choice choice) → int {
 main {
     let Choice full ← variant Value { amount = 9 } ∷ Choice
     let Choice absent ← variant Missing ∷ Choice
-    let record<cost: int> row ← record<cost: int> { cost = 18 }
+    let record<cost: signed> row ← record<cost: signed> { cost = 18 }
     console.out ⇇ "§ § §\n"(amount_of(full), amount_of(absent), amount_of(row))
 }
 '''), b"9 -1 18\n")
 
     check(build(root, "captures", r'''
 class Meter {
-    mut int level
+    mut signed level
 }
-fn tick(mut Meter meter, mut int total, mut list<int> log) → void {
+fn tick(mut Meter meter, mut signed total, mut list<signed> log) → void {
     meter.level ← meter.level + 2
     total ← total + meter.level
     log.append(total)
 }
 main {
     mut Meter meter ← Meter { level = 1 }
-    mut int total ← 0
-    mut list<int> log ← []
-    let () capture → int action ← fn () capture → int {
+    mut signed total ← 0
+    mut list<signed> log ← []
+    let () capture → signed action ← fn () capture → signed {
         tick(mut meter, mut total, mut log)
         return log.length()
     }
@@ -140,8 +140,8 @@ main {
 
     check(build(root, "recovery", r'''
 class Bin {
-    mut int left
-    fn take(int n) → int ⇥ string {
+    mut signed left
+    fn take(signed n) → signed ⇥ string {
         if self.left ≺ n { throw "empty" }
         self.left ← self.left - n
         return self.left
@@ -185,7 +185,7 @@ main {
 
     check(build(root, "widths", r'''
 fn expand(u8 value) → u16 { return value + value }
-fn small(int value) → i8 {
+fn small(signed value) → i8 {
     let i8 result ← value
     return result
 }
@@ -197,13 +197,13 @@ main {
     console.out ⇇ "§\n"(small(-129))
 }
 '''), b"280 24 255\n", status=70,
-          stderr=b"error: -129 does not fit in `i8` (declaration of `result`)\n")
+          stderr=b"error: -129 does not fit in `i8` (declaration of `result`) (integer overflow)\n")
 
     check(build(root, "paths", r'''
 main {
-    let list<int> lhs ← [1, 4, 7]
-    let list<int> rhs ← [9, 3, 2]
-    mut list<int> kept ← []
+    let list<signed> lhs ← [1, 4, 7]
+    let list<signed> rhs ← [9, 3, 2]
+    mut list<signed> kept ← []
     for from lhs with rhs let a with b if a ≻ b {
         kept.append(a)
     }
@@ -216,15 +216,15 @@ main {
 '''), b"3210 [5, 7]\n")
 
     check(build(root, "awaited", r'''
-fn require_positive(int n) async → int ⇥ string {
+fn require_positive(signed n) async → signed ⇥ string {
     if n ≺ 1 { throw "positive required" }
     return n
 }
 main async {
     do {
-        let int first ↢ require_positive(8)
+        let signed first ↢ require_positive(8)
         console.out ⇇ "§"(first)
-        let int next ↢ require_positive(0)
+        let signed next ↢ require_positive(0)
         console.out ⇇ "§"(next)
     }
     catch reason { console.err ⇇ reason }
@@ -232,23 +232,23 @@ main async {
 '''), b"8", stderr=b"positive required")
 
     check(build(root, "async_forward", r"""
-fn next_value(int n) async → int { return n + 3 }
-fn forward(int n) async → int { return await next_value(n) }
+fn next_value(signed n) async → signed { return n + 3 }
+fn forward(signed n) async → signed { return await next_value(n) }
 main async {
-    let int answer ↢ forward(9)
+    let signed answer ↢ forward(9)
     console.out ⇇ "§\n"(answer)
 }
 """), b"12\n")
 
     check(build(root, "optional_lookup", r"""
-fn fallback() → int {
+fn fallback() → signed {
     console.err ⇇ "missing"
     return 9
 }
 main {
-    let list<int> values ← [0, 3]
-    let int first ← values.get(0) coalesce fallback()
-    let int last ← values.get(4) coalesce fallback()
+    let list<signed> values ← [0, 3]
+    let signed first ← values.get(0) coalesce fallback()
+    let signed last ← values.get(4) coalesce fallback()
     console.out ⇇ "§ § §\n"(first, last, values.slice(0, 1) ⊥ [7])
 }
 """), b"0 9 [0]\n", stderr=b"missing")
@@ -256,8 +256,8 @@ main {
     check(build(root, "optional_character", r"""
 main {
     let string word ← "az"
-    let char ∪ none present ← word.get(1)
-    let char ∪ none absent ← word.get(3)
+    let string[1] ∪ none present ← word.get(1)
+    let string[1] ∪ none absent ← word.get(3)
     console.out ⇇ "§ § § §\n"(present ≡ null, present ≢ null, absent ≡ null, absent ≢ null)
 }
 """), b"false true true false\n")
@@ -272,8 +272,8 @@ main {
 
     check(build(root, "indexed_pairs", r"""
 main {
-    let list<int> left ← [5, 7]
-    let list<int> right ← [4, 9]
+    let list<signed> left ← [5, 7]
+    let list<signed> right ← [4, 9]
     for from left with right at [i] let mut a with b {
         a ← a + b
         console.out ⇇ "§=§ "(i, a)
@@ -285,8 +285,8 @@ main {
     check(build(root, "windows", r'''
 main {
     let string text ← "aø🌿yz"
-    let int stride ← 2
-    let list<int> data ← [8, 6, 4, 2]
+    let signed stride ← 2
+    let list<signed> data ← [8, 6, 4, 2]
     console.out ⇇ "§ § §\n"(text[1 … 4 step stride], text[2 ‥ 3], data[1 ‥ 3])
 }
 '''), "øy 🌿 [6, 4]\n".encode())
@@ -321,8 +321,8 @@ main {
 """), b"[0x0b, 0xff] [0x07]\n")
 
     check(build(root, "decimal_text", r"""
-fn decode(string raw) → int {
-    do { return raw ↦ int }
+fn decode(string raw) → i64 {
+    do { return raw ↦ i64 }
     catch reason { console.err ⇇ "§\n"(reason) return 0 }
 }
 main {
@@ -331,21 +331,21 @@ main {
     }
 }
 """), b"9\n-9223372036854775808\n0\n0\n0\n",
-          stderr=b"text to integer conversion out of range\n" +
-                 b"text to integer conversion failed\n" * 2)
+          stderr=b"[ERR017] text to integer conversion out of range\n" +
+                 b"[ERR016] text to integer conversion failed\n" * 2)
 
     check(build(root, "invalid_decimal", r"""
 main {
     let string raw ← "-"
-    let int result ↤ raw
+    let i64 result ↤ raw
     console.out ⇇ "§\n"(result)
 }
-"""), b"", stderr=b"error: text to integer conversion failed\n", status=70)
+"""), b"", stderr=b"error[ERR016]: text to integer conversion failed\n", status=65)
 
     check(build(root, "text_index", r'''
 main {
     let string word ← "naïve"
-    let int index ← -1
+    let signed index ← -1
     console.out ⇇ "§\n"(word[index])
 }
 '''), b"", stderr=b"error: expected non-negative integer index\n", status=70)
@@ -365,7 +365,7 @@ main {
 
     check(build(root, "nested", r'''
 union Shade {
-    Tint { int level },
+    Tint { signed level },
     Clear
 }
 class Sample {

@@ -43,6 +43,20 @@ use super::tensor_index::PartialBind;
 use super::*;
 use radix_hir::HirStoreKind;
 
+/// Active control-flow destination frame pushed during typecheck body traversal.
+#[derive(Debug, Clone)]
+pub(super) enum ControlFrame {
+    Targetable {
+        descriptors: Vec<radix_hir::TargetDescriptor>,
+        /// True for `thread lane` frames: searchable as a target AND a forbidden
+        /// boundary for jumps aimed outside the lane.
+        is_lane: bool,
+    },
+    /// Forbidden control-flow boundary (closure, reduction, carried reduction,
+    /// scan, sort, or `thread group`).
+    Boundary,
+}
+
 /// Classify the stored shape's rank without resolving index substitutions.
 ///
 /// Scalar index forms (literal, parameter, runtime, affine, division) denote
@@ -195,7 +209,26 @@ fn comma_head_source_rank(types: &TypeTable, dispatch_ty: TypeId) -> SourceCoord
         Type::Error | Type::Infer(_) => SourceCoordRank::Error,
         Type::Param(_) => SourceCoordRank::UnresolvedParam,
         Type::Record(_) | Type::Struct(_) => SourceCoordRank::RecordOrStruct,
-        Type::Array(_) => SourceCoordRank::Rank(1),
+        Type::Space(def_id) => match types.space_domain(*def_id) {
+            Some(domain) => SourceCoordRank::Rank(domain.axes.len()),
+            None => SourceCoordRank::Unindexed,
+        },
+        Type::Array(_)
+        | Type::BoundedArray { .. }
+        | Type::RangedArray { .. }
+        | Type::Set(_)
+        | Type::Queue(_)
+        | Type::BoundedQueue { .. }
+        | Type::Stack(_)
+        | Type::BoundedStack { .. }
+        | Type::Heap { .. }
+        | Type::Primitive(Primitive::String | Primitive::Ascii | Primitive::Bytes)
+        | Type::BoundedString { .. }
+        | Type::BoundedAscii { .. }
+        | Type::BoundedBytes { .. }
+        | Type::Cursor(_)
+        | Type::AsyncCursor(_, _)
+        | Type::Enum(_) => SourceCoordRank::Rank(1),
         Type::Map(key, _) | Type::Ledger(key, _) => {
             let mut peeled = *key;
             while let Type::Alias(_, inner) = types.get(peeled) {
@@ -272,7 +305,28 @@ fn itera_apud_coordinates(
     coordinate_count: usize,
 ) -> IteraApud {
     let index_types = match types.get(dispatch_ty) {
-        Type::Array(_) => vec![number],
+        Type::Space(def_id) => {
+            let Some(domain) = types.space_domain(*def_id) else {
+                return IteraApud::RequiresIndexed;
+            };
+            vec![number; domain.axes.len()]
+        }
+        Type::Array(_)
+        | Type::BoundedArray { .. }
+        | Type::RangedArray { .. }
+        | Type::Set(_)
+        | Type::Queue(_)
+        | Type::BoundedQueue { .. }
+        | Type::Stack(_)
+        | Type::BoundedStack { .. }
+        | Type::Heap { .. }
+        | Type::Primitive(Primitive::String | Primitive::Ascii | Primitive::Bytes)
+        | Type::BoundedString { .. }
+        | Type::BoundedAscii { .. }
+        | Type::BoundedBytes { .. }
+        | Type::Cursor(_)
+        | Type::AsyncCursor(_, _)
+        | Type::Enum(_) => vec![number],
         Type::Map(key, _) | Type::Ledger(key, _) => {
             let mut peeled = *key;
             while let Type::Alias(_, inner) = types.get(peeled) {
@@ -377,14 +431,19 @@ impl TypeChecker<'_> {
         self.types.array(coordinate);
         self.types.array(number);
         let peeled = self.types.peel_access_marker(dispatch_ty).1;
-        let shape = match self.types.get(peeled) {
-            Type::Tensor(_, shape) | Type::Matrix(_, shape) => *shape,
+        let dims: Vec<IndexId> = match self.types.get(peeled) {
+            Type::Space(def_id) => {
+                let Some(domain) = self.types.space_domain(*def_id) else {
+                    return;
+                };
+                domain.axes.iter().map(|axis| axis.extent).collect()
+            }
+            Type::Tensor(_, shape) | Type::Matrix(_, shape) => match self.types.get_index(*shape) {
+                IndexExpr::Tuple(parts) => parts.clone(),
+                IndexExpr::Infer(_) | IndexExpr::Unspecified => return,
+                _ => vec![*shape],
+            },
             _ => return,
-        };
-        let dims: Vec<IndexId> = match self.types.get_index(shape) {
-            IndexExpr::Tuple(parts) => parts.clone(),
-            IndexExpr::Infer(_) | IndexExpr::Unspecified => return,
-            _ => vec![shape],
         };
         if dims.len() != coordinate_types.len() {
             // A strict-prefix group head or its suffix lane head binds part of
@@ -1672,6 +1731,178 @@ impl TypeChecker<'_> {
         }
     }
 
+    /// Push the control destination or boundary frame recorded for `owner`.
+    pub(super) fn push_control_destinations(&mut self, owner: HirId) -> bool {
+        let Some((_, destinations)) = self
+            .presentation
+            .control_destinations
+            .iter()
+            .find(|(id, _)| *id == owner)
+        else {
+            return false;
+        };
+        match destinations {
+            radix_hir::ControlDestinations::NonTargetable => {
+                self.control_stack.push(ControlFrame::Boundary);
+                true
+            }
+            radix_hir::ControlDestinations::Targetable(descriptors) => {
+                let mut descriptors = descriptors.clone();
+                let is_lane = descriptors
+                    .iter()
+                    .any(|d| matches!(d.target_id, radix_hir::ControlTargetId::Lane(_)));
+                if is_lane {
+                    let lane_id = descriptors[0].target_id;
+                    // Inner clauses of a comma-head `thread lane` share the single
+                    // atomic destination already pushed by the outer clause.
+                    if self.control_stack.iter().rev().any(|frame| match frame {
+                        ControlFrame::Targetable { descriptors, .. } => {
+                            descriptors.iter().any(|d| d.target_id == lane_id)
+                        }
+                        ControlFrame::Boundary => false,
+                    }) {
+                        return false;
+                    }
+                    // Use the full comma-head coordinate tuple before the body is checked.
+                    if let Some(state) = self.comma_head_coord_stack.last()
+                        && state.clause_ids.contains(&owner)
+                    {
+                        let tuple: Vec<_> =
+                            state.all_coordinates.iter().map(|(id, _)| *id).collect();
+                        for descriptor in &mut descriptors {
+                            if matches!(descriptor.target_id, radix_hir::ControlTargetId::Lane(_)) {
+                                descriptor.coordinates.clone_from(&tuple);
+                            }
+                        }
+                    }
+                }
+                self.control_stack.push(ControlFrame::Targetable {
+                    descriptors,
+                    is_lane,
+                });
+                true
+            }
+        }
+    }
+
+    pub(super) fn pop_control_frame(&mut self, pushed: bool) {
+        if pushed {
+            self.control_stack.pop();
+        }
+    }
+
+    pub(super) fn current_control_owner(&self) -> Option<HirId> {
+        self.control_stack
+            .iter()
+            .rev()
+            .find_map(|frame| match frame {
+                ControlFrame::Targetable { descriptors, .. } => descriptors
+                    .first()
+                    .map(|d| crate::passes::normal_exit::control_target_owner(d.target_id)),
+                ControlFrame::Boundary => None,
+            })
+    }
+
+    /// Resolve a targeted `break at [...]` or `continue at [...]` against the active
+    /// control-destination stack and emit E2033 / E2034 / E2035 / E0847 on refusal.
+    pub(super) fn check_targeted_control(
+        &mut self,
+        is_break: bool,
+        target: &mut radix_hir::HirControlTarget,
+        span: Span,
+    ) {
+        use radix_hir::{ControlOperations, ControlTargetId};
+        target.target_id = None;
+        let requested: Vec<DefId> = target.coordinates.iter().map(|(id, _)| *id).collect();
+
+        // Phase 1: search within the current legal boundary.
+        let mut saw_in_boundary_coord = false;
+        let mut exact_match: Option<(ControlTargetId, ControlOperations)> = None;
+        let mut boundary_idx = None;
+        for (idx, frame) in self.control_stack.iter().enumerate().rev() {
+            match frame {
+                ControlFrame::Boundary => {
+                    boundary_idx = Some(idx);
+                    break;
+                }
+                ControlFrame::Targetable {
+                    descriptors,
+                    is_lane,
+                } => {
+                    for descriptor in descriptors {
+                        if !descriptor.coordinates.is_empty() && descriptor.coordinates == requested
+                        {
+                            exact_match = Some((descriptor.target_id, descriptor.operations));
+                            break;
+                        }
+                        if requested
+                            .iter()
+                            .any(|id| descriptor.coordinates.contains(id))
+                        {
+                            saw_in_boundary_coord = true;
+                        }
+                    }
+                    if exact_match.is_some() {
+                        break;
+                    }
+                    if *is_lane {
+                        boundary_idx = Some(idx);
+                        break;
+                    }
+                }
+            }
+        }
+
+        if let Some((target_id, operations)) = exact_match {
+            if is_break && operations == ControlOperations::ContinueOnly {
+                self.error_id(
+                    SemanticErrorKind::TypeMismatch,
+                    radix_diagnostics::DiagnosticId::BreakInThreadBody,
+                    span,
+                );
+            } else {
+                target.target_id = Some(target_id);
+            }
+            return;
+        }
+
+        if saw_in_boundary_coord {
+            self.error_id(
+                SemanticErrorKind::TypeMismatch,
+                radix_diagnostics::DiagnosticId::TargetedControlGroupMismatch,
+                span,
+            );
+            return;
+        }
+
+        // Phase 2: check whether any requested coordinate belongs beyond a boundary.
+        if let Some(limit) = boundary_idx {
+            for frame in self.control_stack[..limit].iter().rev() {
+                if let ControlFrame::Targetable { descriptors, .. } = frame
+                    && descriptors.iter().any(|descriptor| {
+                        requested
+                            .iter()
+                            .any(|id| descriptor.coordinates.contains(id))
+                    })
+                {
+                    self.error_id(
+                        SemanticErrorKind::TypeMismatch,
+                        radix_diagnostics::DiagnosticId::TargetedControlCrossesBoundary,
+                        span,
+                    );
+                    return;
+                }
+            }
+        }
+
+        // Phase 3: no enclosing `at [...]` coordinate matches.
+        self.error_id(
+            SemanticErrorKind::TypeMismatch,
+            radix_diagnostics::DiagnosticId::TargetedControlUnknownCoordinate,
+            span,
+        );
+    }
+
     /// Begin comma-head `apud` splitting if `expr` is the outermost loop of a
     /// comma head carrying coordinates from lowering.
     fn enter_comma_head_coords(&mut self, expr: &mut HirExpression) -> bool {
@@ -1850,6 +2081,7 @@ impl TypeChecker<'_> {
             None
         } else {
             self.enum_iteration_source_type(iter)
+                .or_else(|| self.space_iteration_source_type(iter))
         };
         let iter_ty = if matches!(mode, radix_hir::HirForMode::Range) {
             self.check_expr_allowing_unbounded_intervallum(iter)
@@ -1880,7 +2112,7 @@ impl TypeChecker<'_> {
                     *coordinate_bindings = claimed;
                     comma_head_unclaimed = unclaimed;
                 }
-                radix_hir::HirForMode::From => {
+                radix_hir::HirForMode::From | radix_hir::HirForMode::Ref => {
                     match comma_head_source_rank(self.types, dispatch_ty) {
                         SourceCoordRank::Rank(rank) => {
                             let (claimed, unclaimed) =
@@ -1920,14 +2152,6 @@ impl TypeChecker<'_> {
                         }
                     }
                 }
-                radix_hir::HirForMode::Ref => {
-                    self.error_id(
-                        SemanticErrorKind::TypeMismatch,
-                        radix_diagnostics::DiagnosticId::ForLoopApudRequiresOwn,
-                        iter.span,
-                    );
-                    comma_head_unclaimed = self.claim_comma_head_coordinates(0, true).1;
-                }
             }
             if self.has_more_comma_head_clauses() {
                 let prefix_len = block.statements.len().saturating_sub(1);
@@ -1945,8 +2169,6 @@ impl TypeChecker<'_> {
                     HirExpressionKind::Literal(radix_hir::HirLiteral::Int(0))
                 ) && step.is_none()
         );
-        let has_range_coord = matches!(mode, radix_hir::HirForMode::Range)
-            && (!coordinate_bindings.is_empty() || in_comma_head);
         if matches!(mode, radix_hir::HirForMode::Range) {
             super::range::check_range_extent_binder_shadowing(self, iter, binding_name);
             let is_unbounded = radix_hir::is_unbounded_intervallum(iter);
@@ -1965,16 +2187,6 @@ impl TypeChecker<'_> {
                     SemanticErrorKind::LoweringError,
                     iter.span,
                 ));
-            } else if !lane_domain
-                && has_range_coord
-                && self.intervallum_bound_type(iter_ty).is_some()
-                && !is_zero_origin_unstepped
-            {
-                self.error_id(
-                    SemanticErrorKind::TypeMismatch,
-                    radix_diagnostics::DiagnosticId::ForLoopApudRangeRequiresZeroOrigin,
-                    iter.span,
-                );
             }
         }
         let has_coordinates = !coordinate_bindings.is_empty();
@@ -2000,6 +2212,7 @@ impl TypeChecker<'_> {
                 Type::Record(_) | Type::Struct(_)
             )
         {
+            let pushed_control = self.push_control_destinations(expr_id);
             *field_walk = super::for_fields::check_field_walk(
                 self,
                 dispatch_ty,
@@ -2013,6 +2226,7 @@ impl TypeChecker<'_> {
                 block,
                 iter.span,
             );
+            self.pop_control_frame(pushed_control);
             return self.vacuum_type();
         }
 
@@ -2029,16 +2243,6 @@ impl TypeChecker<'_> {
                 &[("type", ty_name)],
             );
             return self.vacuum_type();
-        }
-
-        // Mode checking is independent of source/arity checking so a bad
-        // coordinate clause does not prevent binding and checking the body.
-        if has_coordinates && matches!(mode, radix_hir::HirForMode::Ref) {
-            self.error_id(
-                SemanticErrorKind::TypeMismatch,
-                radix_diagnostics::DiagnosticId::ForLoopApudRequiresOwn,
-                iter.span,
-            );
         }
 
         if !in_comma_head
@@ -2066,9 +2270,11 @@ impl TypeChecker<'_> {
         // reject `apud` fail-closed.
         let number = self.number_type();
         let mut coordinate_types = vec![number; coordinate_bindings.len()];
-        let check_ex_coordinates = matches!(mode, radix_hir::HirForMode::From)
-            && (!in_comma_head
-                || ex_head_rank.is_some_and(|rank| rank == coordinate_bindings.len()));
+        let check_ex_coordinates = matches!(
+            mode,
+            radix_hir::HirForMode::From | radix_hir::HirForMode::Ref
+        ) && (!in_comma_head
+            || ex_head_rank.is_some_and(|rank| rank == coordinate_bindings.len()));
         // Strict-prefix group admission records `(rank, prefix)`; the storage root
         // is resolved when the frame is pushed so a nested suffix lane matches by
         // source identity, not TypeId alone.
@@ -2166,6 +2372,72 @@ impl TypeChecker<'_> {
             self.itera_element_type(dispatch_ty, mode, iter.span)
         };
 
+        // Array loop binders lower to numeric projections of a hidden element.
+        // For a point, those positions denote named axes in declaration order.
+        if let Type::Space(def_id) = self.types.get(dispatch_ty).clone()
+            && let Some(domain) = self.types.space_domain(def_id)
+        {
+            let axes: Vec<_> = domain.axes.iter().map(|axis| axis.name).collect();
+            let witness = block.statements.first().and_then(|first| {
+                self.presentation
+                    .destructures
+                    .iter()
+                    .find(|entry| {
+                        entry.stmt_ids.first() == Some(&first.id)
+                            && entry.stmt_ids.len() <= *guard_prelude_len
+                            && block
+                                .statements
+                                .iter()
+                                .zip(&entry.stmt_ids)
+                                .all(|(stmt, id)| stmt.id == *id)
+                    })
+                    .cloned()
+            });
+            if let Some(witness) = witness
+                && let radix_hir::HirDestructurePattern::Array { elements, rest } = witness.pattern
+            {
+                if elements.len() != axes.len() || rest.is_some() {
+                    self.error_id(
+                        SemanticErrorKind::TypeMismatch,
+                        radix_diagnostics::DiagnosticId::SpaceLoopBinderArity,
+                        iter.span,
+                    );
+                }
+                let subject = if witness.hoisted {
+                    match &block.statements[0].kind {
+                        HirStatementKind::Local(local)
+                            if local.init.as_ref().is_some_and(|init|
+                                matches!(init.kind, HirExpressionKind::Path(id) if id == binding)) => Some(local.def_id),
+                        _ => None,
+                    }
+                } else {
+                    Some(binding)
+                };
+                for stmt in block.statements.iter_mut().take(witness.stmt_ids.len()) {
+                    let HirStatementKind::Local(local) = &mut stmt.kind else {
+                        continue;
+                    };
+                    let Some(init) = &mut local.init else {
+                        continue;
+                    };
+                    let HirExpressionKind::Index(object, index) = &mut init.kind else {
+                        continue;
+                    };
+                    if !matches!(object.kind, HirExpressionKind::Path(id) if Some(id) == subject) {
+                        continue;
+                    }
+                    let HirExpressionKind::Literal(radix_hir::HirLiteral::Int(position)) =
+                        &index.kind
+                    else {
+                        continue;
+                    };
+                    if let Some(&name) = axes.get(*position as usize) {
+                        init.kind = HirExpressionKind::Field(object.clone(), name);
+                    }
+                }
+            }
+        }
+
         // A valid zero-origin unstepped range coordinate lowers as an immutable
         // local at the top of the loop body initialized from the range binder,
         // keeping `coordinates` empty on the range HIR node so every backend
@@ -2180,8 +2452,7 @@ impl TypeChecker<'_> {
         let mut materialized_range_coord: Option<DefId> = None;
         if matches!(mode, radix_hir::HirForMode::Range)
             && coordinate_bindings.len() == 1
-            && is_zero_origin_unstepped
-            && !(lane_domain && is_descending_range)
+            && !(lane_domain && (!is_zero_origin_unstepped || is_descending_range))
             && self.intervallum_bound_type(iter_ty).is_some()
         {
             let (coord_def, coord_name) = coordinate_bindings[0];
@@ -2276,7 +2547,9 @@ impl TypeChecker<'_> {
                     self.loop_facts.computed_range_binders.insert(binding);
                 }
             }
-            radix_hir::HirForMode::From if !coordinate_bindings.is_empty() => {
+            radix_hir::HirForMode::From | radix_hir::HirForMode::Ref
+                if !coordinate_bindings.is_empty() =>
+            {
                 self.seed_coordinates_partial(
                     dispatch_ty,
                     Some(iter),
@@ -2323,7 +2596,14 @@ impl TypeChecker<'_> {
                         .map(|(def_id, _)| *def_id)
                         .collect()
                 }
-                radix_hir::HirForMode::Ref if !mutable => vec![binding],
+                radix_hir::HirForMode::Ref => {
+                    let mut keys = Vec::new();
+                    if !mutable {
+                        keys.push(binding);
+                    }
+                    keys.extend(coordinate_bindings.iter().map(|(def_id, _)| *def_id));
+                    keys
+                }
                 _ => Vec::new(),
             }
         } else {
@@ -2344,6 +2624,7 @@ impl TypeChecker<'_> {
                 .push((root, rank, prefix));
             true
         });
+        let pushed_control = self.push_control_destinations(expr_id);
         self.check_loop_block_guarded_over_with_map_key(
             iter,
             proven_map_key,
@@ -2352,6 +2633,7 @@ impl TypeChecker<'_> {
             filter,
             block,
         );
+        self.pop_control_frame(pushed_control);
         if pushed_group_prefix {
             self.loop_facts.group_prefix_stack.pop();
         }
@@ -2367,15 +2649,32 @@ impl TypeChecker<'_> {
         self.vacuum_type()
     }
 
-    /// Enum type of an `itera ex` / `itera de` source that is exactly a bare
-    /// `ordo` name, or `None` for every other expression.
-    ///
-    /// `Color` in `itera ex Color` names the enum's member series, not a
-    /// value; the ordinary expression checker would reject the type-kind name
-    /// before element dispatch could type the members. The caller uses this to
-    /// keep the source type and let `itera_element_type` decide the mode
-    /// (members for `ex`, refusal for `de`). This helper interns the enum type
-    /// but does not check or annotate the source expression itself.
+    /// Resolve a bare or module-qualified space source or relation operand without treating it as a value.
+    pub(in crate::passes::typecheck) fn space_iteration_source_type(
+        &mut self,
+        iter: &HirExpression,
+    ) -> Option<TypeId> {
+        let def_id = match &iter.kind {
+            HirExpressionKind::Path(def_id) => *def_id,
+            HirExpressionKind::Field(base, member) => {
+                let HirExpressionKind::Path(namespace_def) = &base.kind else {
+                    return None;
+                };
+                let namespace = self.resolver.get_symbol(*namespace_def)?;
+                if namespace.kind != crate::SymbolKind::Module {
+                    return None;
+                }
+                self.resolver.namespace_file_type(namespace.name, *member)?;
+                self.resolver
+                    .namespace_file_type_def(namespace.name, *member)?
+            }
+            _ => return None,
+        };
+        let symbol = self.resolver.get_symbol(def_id)?;
+        (symbol.kind == crate::SymbolKind::Space).then(|| self.types.intern(Type::Space(def_id)))
+    }
+
+    /// Resolve a bare enum iteration source before ordinary value checking.
     fn enum_iteration_source_type(&mut self, iter: &HirExpression) -> Option<TypeId> {
         let HirExpressionKind::Path(def_id) = &iter.kind else {
             return None;

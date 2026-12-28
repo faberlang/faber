@@ -229,6 +229,8 @@ pub(crate) fn tensor_element_info(
         Type::Primitive(Primitive::Bool) => (Some(1), Some("bool")),
         Type::Primitive(Primitive::Bytes) => (Some(1), Some("u8")),
         Type::Primitive(Primitive::Int) => (Some(8), Some("num")),
+        Type::Primitive(Primitive::Signed) => (Some(8), Some("i64")),
+        Type::Primitive(Primitive::Unsigned) => (Some(8), Some("u64")),
         Type::Primitive(Primitive::Float) => (Some(8), Some("f64")),
         Type::Bits(width) => {
             let bytes = (width.bits() / 8) as usize;

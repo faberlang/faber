@@ -64,6 +64,7 @@ mod access;
 mod access_tests;
 mod block;
 pub(crate) mod call;
+mod carried_default;
 mod collection;
 mod control;
 mod conversion_outcome;
@@ -1378,6 +1379,11 @@ fn generate_expr_with_emitter_inner(
     }
 
     match &expr.kind {
+        HirExpressionKind::PointConstruct { .. } => {
+            return Err(radix_codegen_shared::space_loop_unsupported(
+                radix_target::Target::HirRust,
+            ));
+        }
         // inf-wn: the bounded operand keeps its own type; widen it exactly.
         HirExpressionKind::Widen { operand, .. } => big_integer_int::write_owned(emitter, operand)?,
         HirExpressionKind::Path(def_id) => {
@@ -1827,6 +1833,8 @@ fn generate_expr_with_emitter_inner(
                 emitter.writer.write(&suffix);
             } else if write_fixed_list_view_copy(emitter, inner)? {
                 // A copy is an explicit owned boundary; it must not clone the slice handle.
+            } else if expr_requires_narrowed_option_unwrap(emitter.codegen, emitter.types, inner) {
+                emitter.generate_narrowed_owned(inner)?;
             } else {
                 emitter.expr_unwrapped(inner)?;
                 if source_expr_is_tensor(emitter, inner) {
@@ -2858,6 +2866,29 @@ fn generate_call_default_expr_with_emitter(
         .as_deref()
         .and_then(|expr| expr.ty)
         .unwrap_or_else(|| types.primitive(Primitive::Void));
+    let success_ty = if matches!(type_from_id(success_ty, types), Type::BoundedString { .. })
+        && body.expr.as_deref().is_some_and(|expr| {
+            matches!(
+                &expr.kind,
+                HirExpressionKind::MethodCall(recv, method, _, args, _)
+                    if recv.ty.is_some_and(|rty| {
+                        let (_, rty) = types.peel_access_marker(rty);
+                        matches!(type_from_id(rty, types), Type::Primitive(Primitive::String))
+                            && crate::intrinsics::lookup_method_for_type_id(
+                                rty,
+                                types,
+                                emitter.codegen.resolve_symbol(*method),
+                                args.len(),
+                            )
+                            .and_then(radix_intrinsics::mir_collection_op)
+                            .is_some_and(|op| matches!(op, radix_types::MirCollectionOp::Slice))
+                    })
+            )
+        }) {
+        types.primitive(Primitive::String)
+    } else {
+        success_ty
+    };
     let success_rust = handled_success_rust(emitter, success_ty);
     let err_rust = super::types::failable_error_type_to_rust(emitter.codegen, err_ty, types)?;
     let success_is_unit = matches!(
@@ -3585,7 +3616,7 @@ pub(super) fn inc_dec_needs_element_store(target: &HirExpression, types: &TypeTa
         || exact_int::is_exact_inc_dec(target, types)
 }
 
-fn generate_vacua_expr(
+pub(super) fn generate_vacua_expr(
     expr: &HirExpression,
     emitter: &mut ExprEmitter<'_, '_>,
 ) -> Result<(), CodegenError> {
@@ -4093,6 +4124,21 @@ fn generate_expr_as_type(
             return big_integer_int::write_owned(emitter, expr);
         }
         return generate_parenthesized_as_cast(emitter, expr, &cast_ty);
+    }
+
+    // Text iteration and indexing yield a Rust char. Stored string[1]
+    // values already have the wrapper and must pass through unchanged.
+    if let Type::BoundedString { capacity } = type_from_id(target_ty, emitter.types)
+        && matches!(
+            emitter.types.get_index(capacity),
+            radix_types::IndexExpr::Literal(1)
+        )
+        && is_scalar_char_carrier(emitter, expr)
+    {
+        emitter.writer.write("faber::TextusN::<1>::from(");
+        generate_expr_unwrapped(emitter, expr)?;
+        emitter.writer.write(")");
+        return Ok(());
     }
 
     generate_expr_unwrapped(emitter, expr)?;

@@ -79,6 +79,7 @@ impl super::FunctionBuilder<'_> {
                 ));
                 return;
             };
+            self.signature.hidden_size_start.get_or_insert(ordinal);
             let shape = (0..self.types.index_count()).find_map(|index| {
                 let Ok(index) = u32::try_from(index) else {
                     return None;

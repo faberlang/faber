@@ -54,6 +54,9 @@ fn write_value(
     writer: &mut CodeWriter,
 ) -> Result<(), CodegenError> {
     match &expr.kind {
+        HirExpressionKind::PointConstruct { .. } => Err(
+            radix_codegen_shared::space_loop_unsupported(radix_target::Target::HirPython),
+        ),
         HirExpressionKind::Path(..)
         | HirExpressionKind::Literal(..)
         | HirExpressionKind::Binary(..)

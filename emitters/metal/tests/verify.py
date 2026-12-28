@@ -763,12 +763,24 @@ def verify_math_tiers_and_determinism(generated_units: list[tuple[str, str]]):
 
     env_default = make_math_env("math_default", "Default", "Bounded")
     env_det = make_math_env("math_det", "Default", "Deterministic")
+    env_det_relaxed = make_math_env("math_det_relaxed", "Relaxed", "Deterministic")
     env_relaxed = make_math_env("math_relaxed", "Relaxed", "Bounded")
+    env_unsafe = make_math_env("math_unsafe", "Unsafe", "Bounded")
 
     msl_default = run_plugin("emit", stdin_bytes=make_batch_doc([env_default])).stdout.decode("utf-8")
     msl_det = run_plugin("emit", stdin_bytes=make_batch_doc([env_det])).stdout.decode("utf-8")
+    msl_det_relaxed = run_plugin("emit", stdin_bytes=make_batch_doc([env_det_relaxed])).stdout.decode("utf-8")
     msl_relaxed = run_plugin("emit", stdin_bytes=make_batch_doc([env_relaxed])).stdout.decode("utf-8")
-    generated_units.extend([("math_default", msl_default), ("math_det", msl_det), ("math_relaxed", msl_relaxed)])
+    msl_unsafe = run_plugin("emit", stdin_bytes=make_batch_doc([env_unsafe])).stdout.decode("utf-8")
+    generated_units.extend(
+        [
+            ("math_default", msl_default),
+            ("math_det", msl_det),
+            ("math_det_relaxed", msl_det_relaxed),
+            ("math_relaxed", msl_relaxed),
+            ("math_unsafe", msl_unsafe),
+        ]
+    )
 
     for snippet in (
         "fabs(",
@@ -777,15 +789,15 @@ def verify_math_tiers_and_determinism(generated_units: list[tuple[str, str]]):
         "trunc(",
         "precise::sqrt(",
         "(1.0f / precise::sqrt(",
-        "kir_math_exp(",
-        "kir_math_exp2(",
-        "kir_math_log(",
-        "kir_math_log2(",
+        "precise::exp(",
+        "precise::exp2(",
+        "precise::log(",
+        "precise::log2(",
         "precise::sin(",
         "precise::cos(",
-        "kir_math_tanh(",
+        "precise::tanh(",
         "kir_math_erf(",
-        "kir_math_pow(",
+        "precise::pow(",
         "fmod(",
         "precise::atan2(",
         "kir_math_hypot(",
@@ -795,39 +807,71 @@ def verify_math_tiers_and_determinism(generated_units: list[tuple[str, str]]):
         "metal::fma(float2(",
     ):
         assert snippet in msl_default, f"missing {snippet!r} in Default/Bounded MSL"
-    assert msl_default.index("KIR_HELPER_MATH_SCALE") < msl_default.index("KIR_HELPER_MATH_EXP")
-    assert msl_default.index("KIR_HELPER_MATH_LOG_PARTS") < msl_default.index("KIR_HELPER_MATH_LOG\n")
     assert "fast::" not in msl_default
+    for forbidden in (
+        "kir_math_exp(",
+        "kir_math_exp2(",
+        "kir_math_log(",
+        "kir_math_log2(",
+        "kir_math_tanh(",
+        "kir_math_pow(",
+        "KIR_HELPER_MATH_EXP",
+    ):
+        assert forbidden not in msl_default, f"unexpected {forbidden!r} in Default/Bounded MSL"
 
+    for det_msl in (msl_det, msl_det_relaxed):
+        for snippet in (
+            "#pragma clang fp contract(off)",
+            "kir_math_exp(",
+            "kir_math_exp2(",
+            "kir_math_log(",
+            "kir_math_log2(",
+            "kir_math_tanh(",
+            "kir_math_erf(",
+            "kir_math_pow(",
+            "kir_math_atan2(",
+            "KIR_HELPER_MATH_SCALE",
+            "KIR_HELPER_MATH_EXP",
+            "KIR_HELPER_MATH_EXP2",
+            "KIR_HELPER_MATH_LOG_PARTS",
+            "KIR_HELPER_MATH_LOG",
+            "KIR_HELPER_MATH_LOG2",
+            "KIR_HELPER_MATH_TANH",
+            "KIR_HELPER_MATH_ERF",
+            "KIR_HELPER_MATH_POW",
+            "KIR_HELPER_MATH_SINCOS",
+            "KIR_HELPER_MATH_ATAN2",
+        ):
+            assert snippet in det_msl, f"missing {snippet!r} in Deterministic MSL"
+        assert "fast::" not in det_msl
     for snippet in (
-        "#pragma clang fp contract(off)",
         "kir_math_sincos(v14).x",
         "kir_math_sincos(v15).y",
         "kir_math_sincos(v24)",
-        "kir_math_atan2(",
-        "KIR_HELPER_MATH_SINCOS",
-        "KIR_HELPER_MATH_ATAN2",
     ):
-        assert snippet in msl_det, f"missing {snippet!r} in Deterministic MSL"
-    assert "fast::" not in msl_det
+        assert snippet in msl_det, f"missing {snippet!r} in Default/Deterministic MSL"
+    assert msl_det.index("KIR_HELPER_MATH_SCALE") < msl_det.index("KIR_HELPER_MATH_EXP")
+    assert msl_det.index("KIR_HELPER_MATH_LOG_PARTS") < msl_det.index("KIR_HELPER_MATH_LOG\n")
 
-    for snippet in (
-        "fast::sqrt(",
-        "fast::rsqrt(",
-        "fast::exp(",
-        "fast::exp2(",
-        "fast::log(",
-        "fast::log2(",
-        "fast::sin(",
-        "fast::cos(",
-        "fast::tanh(",
-        "kir_math_erf(",
-        "fast::pow(",
-        "fast::atan2(",
-        "kir_math_sincos_fast(",
-    ):
-        assert snippet in msl_relaxed, f"missing {snippet!r} in Relaxed/Bounded MSL"
-    assert "kir_math_exp(" not in msl_relaxed
+    for fast_msl in (msl_relaxed, msl_unsafe):
+        for snippet in (
+            "fast::sqrt(",
+            "fast::rsqrt(",
+            "fast::exp(",
+            "fast::exp2(",
+            "fast::log(",
+            "fast::log2(",
+            "fast::sin(",
+            "fast::cos(",
+            "fast::tanh(",
+            "kir_math_erf(",
+            "fast::pow(",
+            "fast::atan2(",
+            "kir_math_sincos_fast(",
+        ):
+            assert snippet in fast_msl, f"missing {snippet!r} in Relaxed/Unsafe Bounded MSL"
+        assert "kir_math_exp(" not in fast_msl
+        assert "precise::exp(" not in fast_msl
 
     mod = json.loads(
         run_plugin("emit", "--json", "--module", stdin_bytes=make_batch_doc([env_default, env_det])).stdout
@@ -843,6 +887,10 @@ def verify_math_tiers_and_determinism(generated_units: list[tuple[str, str]]):
         "#ifndef KIR_HELPER_MATH_HYPOT\n",
     ):
         assert mod["msl"].count(guard) == 1, f"expected single {guard!r} in merged module"
+    for mode_msl in (msl_det, msl_det_relaxed, msl_relaxed, msl_unsafe):
+        assert "kir_math_hypot(" in mode_msl
+    assert "if (uh < 0x08000000u)" in mod["msl"]
+    assert mod["msl"].index("uy == 0x7f800000u || ux == 0x7f800000u") < mod["msl"].index("uy > 0x7f800000u || ux > 0x7f800000u")
     generated_units.append(("math_module", mod["msl"]))
 
 
@@ -935,28 +983,146 @@ def verify_f16_bf16_and_narrowing(generated_units: list[tuple[str, str]]):
         "device half* b_out_f16 [[buffer(3)]]",
         "device bfloat* b_out_bf16 [[buffer(4)]]",
         "KIR_HELPER_FLOAT16",
+        "KIR_HELPER_BFLOAT16",
         "float(b_in_f16[",
         "float4((*(device const half4*)(b_in_f16 + (",
-        "float(b_in_bf16[",
-        "float2(*(device const packed_bfloat2*)(b_in_bf16 + (",
+        "kir_bf16_to_f32(b_in_bf16[",
+        "kir_bf16x2_to_f32(ushort2(*(device const packed_ushort2*)(b_in_bf16 + (",
         "(*(device half4*)(b_out_f16 + (",
-        "(*(device packed_bfloat2*)(b_out_bf16 + (",
+        "(*(device packed_ushort2*)(b_out_bf16 + (",
+        "kir_f32x2_to_bf16_rne(",
         "half(",
         "kir_f32_to_f16_rtz(",
-        "bfloat(",
+        "kir_f32_to_bf16_rne(",
+        "as_type<bfloat>(kir_t",
         "0x7c00u",
         "0x7f80u",
         "float(as_type<half>(ushort((",
         "as_type<float>(((",
         "uint(as_type<ushort>(half(",
-        "uint(as_type<ushort>(bfloat(",
+        "uint(kir_f32_to_bf16_rne(",
     ):
         assert snippet in msl, f"missing {snippet!r} in narrow_floats MSL:\n{msl}"
+    assert "bfloat(" not in msl, f"unexpected bare bfloat(...) cast in narrow_floats MSL:\n{msl}"
+    assert "bfloat2(" not in msl, f"unexpected bare bfloat2(...) cast in narrow_floats MSL:\n{msl}"
     assert "kir_f32_to_f16_rne" not in msl
     assert "kir_bf16_bits_to_f32" not in msl
 
     bindings = progs[0]["dispatch"]["stages"][0]["bindings"]
     assert bindings[-1]["source"] == "FaultRecord", bindings[-1]
+
+
+def verify_bf16_subnormal_safety(generated_units: list[tuple[str, str]]):
+    tid = s_var("ThreadId", s_str("X"))
+    # f64 bits for smallest positive bf16 subnormal (2^-133 = 0x0001 << 16 in f32): 0x37a0_0000_0000_0000 = 4008203594179248128
+    priv_bf16_lut = s_obj(
+        ("name", s_str("bf16_subnormals")),
+        ("elem", ty_scalar("Bf16")),
+        ("len", s_var("Literal", s_num(2))),
+        ("max_len", "(null)"),
+        ("init", s_arr(s_var("Float", s_obj(("ty", s_str("F32")), ("value", s_num(4008203594179248128)))), s_var("Float", s_obj(("ty", s_str("F32")), ("value", s_num(0)))))),
+    )
+    env = build_kernel_envelope(
+        prog_name="bf16_subnormals",
+        stage_name="bf16_subnormals",
+        determinism="Deterministic",
+        private_arrays=[priv_bf16_lut],
+        params=[
+            param_buf("in_bf16", ty_scalar("Bf16"), "Read"),
+            param_buf("in_u32", ty_scalar("U32"), "Read"),
+            param_buf("out_bf16", ty_scalar("Bf16"), "Write"),
+            param_buf("out_u32", ty_scalar("U32"), "Write"),
+        ],
+        body=[
+            stmt_let(0, expr_load(place_buf("in_bf16", tid))),
+            stmt_let(1, expr_load(place_buf("in_bf16", tid), width="W2", align=s_var("Bytes", s_num(4)))),
+            stmt_let(2, expr_load(place_buf("in_bf16", tid), width="W4", align=s_str("Element"))),
+            stmt_let(3, expr_load(place_priv("bf16_subnormals", expr_const_int("U32", "0")))),
+            stmt_let(4, expr_float_from_bits(expr_load(place_buf("in_u32", tid)), "Brain")),
+            stmt_let(
+                5,
+                s_var(
+                    "Convert",
+                    s_obj(
+                        ("value", expr_var(4)),
+                        ("to", s_str("Bf16")),
+                        ("policy", s_str("Plain")),
+                        ("rounding", s_str("NearestEven")),
+                    ),
+                ),
+            ),
+            stmt_let(
+                6,
+                s_var(
+                    "Convert",
+                    s_obj(
+                        ("value", expr_var(4)),
+                        ("to", s_str("Bf16")),
+                        ("policy", s_str("Trapping")),
+                        ("rounding", s_str("TowardZero")),
+                    ),
+                ),
+            ),
+            stmt_let(
+                7,
+                s_var(
+                    "Convert",
+                    s_obj(
+                        ("value", expr_var(5)),
+                        ("to", s_str("F32")),
+                        ("policy", s_str("Plain")),
+                        ("rounding", s_str("NearestEven")),
+                    ),
+                ),
+            ),
+            stmt_let(8, expr_float_to_bits(s_var("Arith", s_arr(s_str("Add"), expr_var(0), expr_var(7))), "Brain")),
+            stmt_store(place_buf("out_u32", tid), expr_var(8)),
+            stmt_store(place_buf("out_bf16", tid), expr_var(3)),
+            stmt_store(place_buf("out_bf16", tid), expr_var(1), width="W2", align=s_var("Bytes", s_num(4))),
+            stmt_store(place_buf("out_bf16", tid), expr_var(2), width="W4", align=s_str("Element")),
+            stmt_store(place_buf("out_bf16", tid), expr_var(6)),
+        ],
+    )
+    progs = json.loads(run_plugin("emit", "--json", stdin_bytes=make_batch_doc([env])).stdout)
+    msl = progs[0]["msl"]
+    generated_units.append(("bf16_subnormals", msl))
+
+    for snippet in (
+        "KIR_HELPER_BFLOAT16",
+        "as_type<bfloat>(static_cast<ushort>(0x0001u))",
+        "as_type<bfloat>(static_cast<ushort>(0x0000u))",
+        "static inline float kir_bf16_to_f32(bfloat x)",
+        "as_type<float>(static_cast<uint>(as_type<ushort>(x)) << 16u);",
+        "if ((bits & 0x7fffffffu) > 0x7f800000u)",
+        "uint rounding_bias = 0x7fffu + ((bits >> 16u) & 1u);",
+        "kir_bf16_to_f32(b_in_bf16[",
+        "kir_bf16x2_to_f32(*(device const ushort2*)(b_in_bf16 + (",
+        "kir_bf16x4_to_f32(ushort4(*(device const packed_ushort4*)(b_in_bf16 + (",
+        "kir_bf16_to_f32(kir_bf16_subnormals_c_bf16_subnormals[",
+        "as_type<float>(((",
+        "as_type<bfloat>(kir_f32_to_bf16_rne(",
+        "kir_f32_to_bf16_rtz(",
+        "kir_bf16_to_f32(v5)",
+        "uint(kir_f32_to_bf16_rne(",
+        "(*(device ushort2*)(b_out_bf16 + (",
+        "kir_f32x2_to_bf16_rne(",
+        "(*(device packed_ushort4*)(b_out_bf16 + (",
+        "kir_f32x4_to_bf16_rne(",
+    ):
+        assert snippet in msl, f"missing {snippet!r} in bf16_subnormals MSL:\n{msl}"
+
+    for forbidden in (
+        "bfloat(",
+        "bfloat2(",
+        "bfloat4(",
+        "float(b_",
+        "float(v",
+        "float2(",
+        "float4(",
+    ):
+        assert forbidden not in msl, f"forbidden bare narrow cast {forbidden!r} in bf16_subnormals MSL:\n{msl}"
+
+    assert "KIR_HELPER_FLOAT16" not in msl, f"unexpected F16 helper in bf16-only unit:\n{msl}"
 
 
 def verify_packed_buffers_and_int_dot(generated_units: list[tuple[str, str]]):
@@ -1456,7 +1622,35 @@ def verify_tiles_epilogues_and_matmul2d(generated_units: list[tuple[str, str]]):
         ],
     )
     tile_msl = run_plugin("emit", stdin_bytes=make_batch_doc([tile_env])).stdout.decode("utf-8")
-    generated_units.append(("tile_gemm", tile_msl))
+    tile_det_env = build_kernel_envelope(
+        prog_name="tile_gemm_det",
+        stage_name="tile_gemm_det",
+        domain="Cooperative",
+        workgroup=(128, 1, 1),
+        determinism="Deterministic",
+        shared_arrays=[shared_arr("sa", ty_scalar("F32"), 64), shared_arr("sb", ty_scalar("F32"), 64)],
+        params=[param_buf("out_f32", ty_scalar("F32"), "Write")],
+        body=[
+            s_var("FragFill", s_obj(("frag", s_num(0)), ("spec", spec_f32), ("value", expr_const_f32_bits(0)))),
+            s_var("FragStore", s_obj(("frag", s_num(0)), ("to", place_buf("out_f32", zero)), ("pitch", pitch8), ("epilogue", s_str("Silu")))),
+        ],
+    )
+    tile_rel_env = build_kernel_envelope(
+        prog_name="tile_gemm_rel",
+        stage_name="tile_gemm_rel",
+        domain="Cooperative",
+        workgroup=(128, 1, 1),
+        tier="Relaxed",
+        shared_arrays=[shared_arr("sa", ty_scalar("F32"), 64), shared_arr("sb", ty_scalar("F32"), 64)],
+        params=[param_buf("out_f32", ty_scalar("F32"), "Write")],
+        body=[
+            s_var("FragFill", s_obj(("frag", s_num(0)), ("spec", spec_f32), ("value", expr_const_f32_bits(0)))),
+            s_var("FragStore", s_obj(("frag", s_num(0)), ("to", place_buf("out_f32", zero)), ("pitch", pitch8), ("epilogue", s_str("Silu")))),
+        ],
+    )
+    tile_det_msl = run_plugin("emit", stdin_bytes=make_batch_doc([tile_det_env])).stdout.decode("utf-8")
+    tile_rel_msl = run_plugin("emit", stdin_bytes=make_batch_doc([tile_rel_env])).stdout.decode("utf-8")
+    generated_units.extend([("tile_gemm", tile_msl), ("tile_gemm_det", tile_det_msl), ("tile_gemm_rel", tile_rel_msl)])
 
     for snippet in (
         "simdgroup_float8x8 kir_frag0 = make_filled_simdgroup_matrix<float, 8>(",
@@ -1467,11 +1661,14 @@ def verify_tiles_epilogues_and_matmul2d(generated_units: list[tuple[str, str]]):
         "simdgroup_store(kir_frag0, &b_out_f32[static_cast<uint>(0u)], static_cast<ulong>(8u));",
         ".thread_elements()[",
         ", 0ul);",
-        "kir_math_exp(",
+        "precise::exp(",
         "simdgroup_half8x8 ",
         "half(kir_frag4.thread_elements()[",
     ):
         assert snippet in tile_msl, f"missing {snippet!r} in tile_gemm MSL:\n{tile_msl}"
+    assert "kir_math_exp(" not in tile_msl, tile_msl
+    assert "kir_math_exp(" in tile_det_msl, tile_det_msl
+    assert "fast::exp(" in tile_rel_msl, tile_rel_msl
     assert "kir_ep_stage" not in tile_msl, tile_msl
     assert "kir_ep_gate" not in tile_msl, tile_msl
     assert "simdgroup_barrier(" not in tile_msl, tile_msl
@@ -1705,7 +1902,7 @@ def find_faber_bin() -> str | None:
     faber_bin = os.environ.get("FABER_BIN")
     if faber_bin:
         return faber_bin
-    candidate = REPO_ROOT / "target" / "debug" / "faber"
+    candidate = REPO_ROOT / "target" / "debug" / "faber-full"
     if candidate.is_file():
         return str(candidate)
     return shutil.which("faber")
@@ -2231,6 +2428,7 @@ def main():
     verify_arith_control_flow_and_policies(generated_units)
     verify_math_tiers_and_determinism(generated_units)
     verify_f16_bf16_and_narrowing(generated_units)
+    verify_bf16_subnormal_safety(generated_units)
     verify_packed_buffers_and_int_dot(generated_units)
     verify_decimal_d64_and_sqrt(single_envelope, generated_units)
     verify_cooperative_folds_scans_atomics(generated_units)

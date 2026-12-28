@@ -36,32 +36,9 @@ scalar memory accesses.
 import from "norma:emitter/protocol"
 import from "norma:lir/ir"
 import from "norma:lir/types"
+import from "./common"
 import from "./ops_int"
 import from "./ops_mem"
-
-@ public
-class AtomicSimdError {
-    let string category
-    let string issue
-    let string shape
-    let string message
-    let signed exit_code
-}
-
-fn make_error(string category, string issue, string shape, string message, signed exit_code) → AtomicSimdError {
-    return AtomicSimdError { category ← category, issue ← issue, shape ← shape, message ← message, exit_code ← exit_code }
-}
-
-@ public
-fn to_refusal(AtomicSimdError err) → protocol.Refusal {
-    return protocol.target_refusal("llvm", err.category, err.issue, err.shape, err.message)
-}
-
-fn fresh(mut ops_int.IntCursor cur, string tag) → string {
-    let signed n ← cur.tmp
-    cur.tmp ← n + 1
-    return "%__§_bb§_§"(tag, cur.bb_id, n)
-}
 
 @ public
 fn atomic_ordering_name(ir.Ordering ordering) → string {
@@ -91,56 +68,56 @@ fn is_atomic_int_ty(types.Ty ty) → bool {
 }
 
 @ public
-fn atomic_ty(types.Ty ty) → string ⇥ AtomicSimdError {
+fn atomic_ty(types.Ty ty) → string ⇥ common.LlvmError {
     match ty {
         case types.Ty.I8 then return "i8"
         case types.Ty.I16 then return "i16"
         case types.Ty.I32 then return "i32"
         case types.Ty.I64 then return "i64"
         case types.Ty.I128 then return "i128"
-        case _ then throw make_error("validation", "llvm_validation_failed", "atomic-ty", "atomic operand must be an integer type, got `§`"(types.ty_name(ty)), protocol.EXIT_DATA_ERROR)
+        case _ then throw common.make_error("validation", "llvm_validation_failed", "atomic-ty", "atomic operand must be an integer type, got `§`"(types.ty_name(ty)), protocol.EXIT_DATA_ERROR)
     }
 }
 
 @ public
-fn atomic_align(types.Ty ty) → signed ⇥ AtomicSimdError {
-    if ¬ is_atomic_int_ty(ty) then throw make_error("validation", "llvm_validation_failed", "atomic-ty", "atomic operand must be an integer type, got `§`"(types.ty_name(ty)), protocol.EXIT_DATA_ERROR)
+fn atomic_align(types.Ty ty) → signed ⇥ common.LlvmError {
+    require is_atomic_int_ty(ty) throw common.make_error("validation", "llvm_validation_failed", "atomic-ty", "atomic operand must be an integer type, got `§`"(types.ty_name(ty)), protocol.EXIT_DATA_ERROR)
 
     return types.ty_canonical_byte_size(ty)
 }
 
 @ public
-fn emit_atomic_load(mut ops_int.IntCursor cur, types.Ty ty, string addr, ir.Ordering ordering, string dest) → void ⇥ AtomicSimdError {
+fn emit_atomic_load(mut ops_int.IntCursor cur, types.Ty ty, string addr, ir.Ordering ordering, string dest) → void ⇥ common.LlvmError {
     let string ty_s ← atomic_ty(ty)
     let signed align ← atomic_align(ty)
 
     match ordering {
-        case ir.Ordering.Release then throw make_error("lowering", "llvm_unsupported_atomic_ordering", "load:release", "atomic load does not support ordering `release` in LLVM IR", protocol.EXIT_DATA_ERROR)
-        case ir.Ordering.AcqRel then throw make_error("lowering", "llvm_unsupported_atomic_ordering", "load:acq-rel", "atomic load does not support ordering `acq-rel` in LLVM IR", protocol.EXIT_DATA_ERROR)
+        case ir.Ordering.Release then throw common.make_error("lowering", "llvm_unsupported_atomic_ordering", "load:release", "atomic load does not support ordering `release` in LLVM IR", protocol.EXIT_DATA_ERROR)
+        case ir.Ordering.AcqRel then throw common.make_error("lowering", "llvm_unsupported_atomic_ordering", "load:acq-rel", "atomic load does not support ordering `acq-rel` in LLVM IR", protocol.EXIT_DATA_ERROR)
         case _ {}
     }
 
     let string ord ← atomic_ordering_name(ordering)
-    cur.lines.append("  § = load atomic §, ptr § §, align §"(dest, ty_s, addr, ord, align))
+    cur.lines.append("  §{dest} = load atomic §{ty}, ptr §{addr} §{ord}, align §{align}"(dest: dest, ty: ty_s, addr: addr, ord: ord, align: align))
 }
 
 @ public
-fn emit_atomic_store(mut ops_int.IntCursor cur, types.Ty ty, string addr, string val, ir.Ordering ordering) → void ⇥ AtomicSimdError {
+fn emit_atomic_store(mut ops_int.IntCursor cur, types.Ty ty, string addr, string val, ir.Ordering ordering) → void ⇥ common.LlvmError {
     let string ty_s ← atomic_ty(ty)
     let signed align ← atomic_align(ty)
 
     match ordering {
-        case ir.Ordering.Acquire then throw make_error("lowering", "llvm_unsupported_atomic_ordering", "store:acquire", "atomic store does not support ordering `acquire` in LLVM IR", protocol.EXIT_DATA_ERROR)
-        case ir.Ordering.AcqRel then throw make_error("lowering", "llvm_unsupported_atomic_ordering", "store:acq-rel", "atomic store does not support ordering `acq-rel` in LLVM IR", protocol.EXIT_DATA_ERROR)
+        case ir.Ordering.Acquire then throw common.make_error("lowering", "llvm_unsupported_atomic_ordering", "store:acquire", "atomic store does not support ordering `acquire` in LLVM IR", protocol.EXIT_DATA_ERROR)
+        case ir.Ordering.AcqRel then throw common.make_error("lowering", "llvm_unsupported_atomic_ordering", "store:acq-rel", "atomic store does not support ordering `acq-rel` in LLVM IR", protocol.EXIT_DATA_ERROR)
         case _ {}
     }
 
     let string ord ← atomic_ordering_name(ordering)
-    cur.lines.append("  store atomic § §, ptr § §, align §"(ty_s, val, addr, ord, align))
+    cur.lines.append("  store atomic §{ty} §{val}, ptr §{addr} §{ord}, align §{align}"(ty: ty_s, val: val, addr: addr, ord: ord, align: align))
 }
 
 @ public
-fn emit_atomic_rmw(mut ops_int.IntCursor cur, ir.AtomicOp op, types.Ty ty, string addr, string val, ir.Ordering ordering, string dest) → void ⇥ AtomicSimdError {
+fn emit_atomic_rmw(mut ops_int.IntCursor cur, ir.AtomicOp op, types.Ty ty, string addr, string val, ir.Ordering ordering, string dest) → void ⇥ common.LlvmError {
     let string ty_s ← atomic_ty(ty)
     let signed align ← atomic_align(ty)
     let string ord ← atomic_ordering_name(ordering)
@@ -149,58 +126,48 @@ fn emit_atomic_rmw(mut ops_int.IntCursor cur, ir.AtomicOp op, types.Ty ty, strin
     match op {
         case ir.AtomicOp.Add then rmw_op ← "add"
         case ir.AtomicOp.Exchange then rmw_op ← "xchg"
-        case _ then throw make_error("validation", "llvm_validation_failed", "atomic-rmw", "expected atomic add or xchg operation", protocol.EXIT_DATA_ERROR)
+        case _ then throw common.make_error("validation", "llvm_validation_failed", "atomic-rmw", "expected atomic add or xchg operation", protocol.EXIT_DATA_ERROR)
     }
 
-    cur.lines.append("  § = atomicrmw § ptr §, § § §, align §"(dest, rmw_op, addr, ty_s, val, ord, align))
+    cur.lines.append("  §{dest} = atomicrmw §{op} ptr §{addr}, §{ty} §{val} §{ord}, align §{align}"(dest: dest, op: rmw_op, addr: addr, ty: ty_s, val: val, ord: ord, align: align))
 }
 
 @ public
-fn emit_atomic_cmpxchg(mut ops_int.IntCursor cur, types.Ty ty, string addr, string expected, string val, ir.Ordering ordering, string dest) → void ⇥ AtomicSimdError {
+fn emit_atomic_cmpxchg(mut ops_int.IntCursor cur, types.Ty ty, string addr, string expected, string val, ir.Ordering ordering, string dest) → void ⇥ common.LlvmError {
     let string ty_s ← atomic_ty(ty)
     let signed align ← atomic_align(ty)
     let string succ ← atomic_ordering_name(ordering)
     let string fail ← cmpxchg_failure_ordering(ordering)
-    let string pair ← fresh(mut cur, "cx")
-    cur.lines.append("  § = cmpxchg ptr §, § §, § § § §, align §"(pair, addr, ty_s, expected, ty_s, val, succ, fail, align))
+    let string pair ← ops_int.fresh(mut cur, "cx")
+    cur.lines.append("  §{pair} = cmpxchg ptr §{addr}, §{ty} §{expected}, §{ty} §{val} §{succ} §{fail}, align §{align}"(pair: pair, addr: addr, ty: ty_s, expected: expected, val: val, succ: succ, fail: fail, align: align))
     cur.lines.append("  § = extractvalue { §, i1 } §, 0"(dest, ty_s, pair))
 }
 
 @ public
-fn emit_atomic(mut ops_int.IntCursor cur, ir.AtomicOp op, types.Ty ty, string addr, string ∪ none val, string ∪ none expected, ir.Ordering ordering, string ∪ none dest) → void ⇥ AtomicSimdError {
+fn emit_atomic(mut ops_int.IntCursor cur, ir.AtomicOp op, types.Ty ty, string addr, string ∪ none val, string ∪ none expected, ir.Ordering ordering, string ∪ none dest) → void ⇥ common.LlvmError {
     match op {
         case ir.AtomicOp.Load {
-            if val ≢ null or expected ≢ null or dest ≡ null {
-                throw make_error("validation", "llvm_validation_failed", "atomic-load", "atomic load requires dest and takes no val or expected", protocol.EXIT_DATA_ERROR)
-            }
+            reject val ≢ null or expected ≢ null or dest ≡ null throw common.make_error("validation", "llvm_validation_failed", "atomic-load", "atomic load requires dest and takes no val or expected", protocol.EXIT_DATA_ERROR)
 
             emit_atomic_load(mut cur, ty, addr, ordering, dest)
         }
         case ir.AtomicOp.Store {
-            if val ≡ null or expected ≢ null or dest ≢ null {
-                throw make_error("validation", "llvm_validation_failed", "atomic-store", "atomic store requires val and takes no expected or dest", protocol.EXIT_DATA_ERROR)
-            }
+            reject val ≡ null or expected ≢ null or dest ≢ null throw common.make_error("validation", "llvm_validation_failed", "atomic-store", "atomic store requires val and takes no expected or dest", protocol.EXIT_DATA_ERROR)
 
             emit_atomic_store(mut cur, ty, addr, val, ordering)
         }
         case ir.AtomicOp.Add {
-            if val ≡ null or expected ≢ null or dest ≡ null {
-                throw make_error("validation", "llvm_validation_failed", "atomic-add", "atomic add requires val and dest and takes no expected", protocol.EXIT_DATA_ERROR)
-            }
+            reject val ≡ null or expected ≢ null or dest ≡ null throw common.make_error("validation", "llvm_validation_failed", "atomic-add", "atomic add requires val and dest and takes no expected", protocol.EXIT_DATA_ERROR)
 
             emit_atomic_rmw(mut cur, ir.AtomicOp.Add, ty, addr, val, ordering, dest)
         }
         case ir.AtomicOp.Exchange {
-            if val ≡ null or expected ≢ null or dest ≡ null {
-                throw make_error("validation", "llvm_validation_failed", "atomic-xchg", "atomic xchg requires val and dest and takes no expected", protocol.EXIT_DATA_ERROR)
-            }
+            reject val ≡ null or expected ≢ null or dest ≡ null throw common.make_error("validation", "llvm_validation_failed", "atomic-xchg", "atomic xchg requires val and dest and takes no expected", protocol.EXIT_DATA_ERROR)
 
             emit_atomic_rmw(mut cur, ir.AtomicOp.Exchange, ty, addr, val, ordering, dest)
         }
         case ir.AtomicOp.CompareExchange {
-            if val ≡ null or expected ≡ null or dest ≡ null {
-                throw make_error("validation", "llvm_validation_failed", "atomic-cmpxchg", "atomic cmpxchg requires val, expected, and dest", protocol.EXIT_DATA_ERROR)
-            }
+            reject val ≡ null or expected ≡ null or dest ≡ null throw common.make_error("validation", "llvm_validation_failed", "atomic-cmpxchg", "atomic cmpxchg requires val, expected, and dest", protocol.EXIT_DATA_ERROR)
 
             emit_atomic_cmpxchg(mut cur, ty, addr, expected, val, ordering, dest)
         }
@@ -228,36 +195,37 @@ fn v128_lane_ty(types.LaneTy lane) → string {
 }
 
 @ public
-fn v128_ty(types.Ty ty) → string ⇥ AtomicSimdError {
+fn v128_ty(types.Ty ty) → string ⇥ common.LlvmError {
     match ty {
         case types.Ty.V128 let lane then return v128_lane_ty(lane)
-        case _ then throw make_error("validation", "llvm_validation_failed", "v128-ty", "expected v128 vector type, got `§`"(types.ty_name(ty)), protocol.EXIT_DATA_ERROR)
+        case _ then throw common.make_error("validation", "llvm_validation_failed", "v128-ty", "expected v128 vector type, got `§`"(types.ty_name(ty)), protocol.EXIT_DATA_ERROR)
     }
 }
 
 @ public
-fn emit_v128_load(mut ops_int.IntCursor cur, string addr, signed offset, types.Ty ty, types.MemFlags flags, string dest) → void ⇥ AtomicSimdError {
-    if ¬ is_v128(ty) then throw make_error("validation", "llvm_validation_failed", "v128-load", "expected v128 vector type for load, got `§`"(types.ty_name(ty)), protocol.EXIT_DATA_ERROR)
+fn emit_v128_load(mut ops_int.IntCursor cur, string addr, signed offset, types.Ty ty, types.MemFlags flags, string dest) → void ⇥ common.LlvmError {
+    require is_v128(ty) throw common.make_error("validation", "llvm_validation_failed", "v128-load", "expected v128 vector type for load, got `§`"(types.ty_name(ty)), protocol.EXIT_DATA_ERROR)
 
     ops_mem.emit_load(mut cur, addr, offset, ty, flags, dest)
 }
 
 @ public
-fn emit_v128_store(mut ops_int.IntCursor cur, string addr, signed offset, types.Ty ty, string val, types.MemFlags flags) → void ⇥ AtomicSimdError {
-    if ¬ is_v128(ty) then throw make_error("validation", "llvm_validation_failed", "v128-store", "expected v128 vector type for store, got `§`"(types.ty_name(ty)), protocol.EXIT_DATA_ERROR)
+fn emit_v128_store(mut ops_int.IntCursor cur, string addr, signed offset, types.Ty ty, string val, types.MemFlags flags) → void ⇥ common.LlvmError {
+    require is_v128(ty) throw common.make_error("validation", "llvm_validation_failed", "v128-store", "expected v128 vector type for store, got `§`"(types.ty_name(ty)), protocol.EXIT_DATA_ERROR)
 
     ops_mem.emit_store(mut cur, addr, offset, ty, val, flags)
 }
 
 @ public
-fn emit_v128_select(mut ops_int.IntCursor cur, types.Ty ty, string cond, string when_true, string when_false, string dest) → void ⇥ AtomicSimdError {
+fn emit_v128_select(mut ops_int.IntCursor cur, types.Ty ty, string cond, string when_true, string when_false, string dest) → void ⇥ common.LlvmError {
     let string vec_ty ← v128_ty(ty)
-    let string c ← fresh(mut cur, "vc")
+    let string c ← ops_int.fresh(mut cur, "vc")
     cur.lines.append("  § = icmp ne i8 §, 0"(c, cond))
-    cur.lines.append("  § = select i1 §, § §, § §"(dest, c, vec_ty, when_true, vec_ty, when_false))
+    cur.lines.append("  §{dest} = select i1 §{cond}, §{ty} §{t}, §{ty} §{f}"(dest: dest, cond: c, ty: vec_ty, t: when_true, f: when_false))
 }
 
 +++ faber test
+import from "./common"
 import from "./ops_atomic_simd" let oas
 import from "./ops_int" let oi
 import from "norma:emitter/protocol"
@@ -481,9 +449,9 @@ describe "V128 SIMD lowering" {
         }
     }
 
-    test "converts AtomicSimdError to protocol Refusal" {
-        let oas.AtomicSimdError err ← oas.AtomicSimdError { category ← "lowering", issue ← "llvm_unsupported_atomic_ordering", shape ← "load:release", message ← "illegal ordering", exit_code ← protocol.EXIT_DATA_ERROR }
-        let protocol.Refusal r ← oas.to_refusal(err)
+    test "converts LlvmError to protocol Refusal" {
+        let common.LlvmError err ← common.make_error("lowering", "llvm_unsupported_atomic_ordering", "load:release", "atomic load does not support ordering `release` in LLVM IR", protocol.EXIT_DATA_ERROR)
+        let protocol.Refusal r ← common.to_refusal(err)
         assert r.target ≡ "llvm"
         assert r.category ≡ "lowering"
         assert r.code ≡ "llvm_unsupported_atomic_ordering"

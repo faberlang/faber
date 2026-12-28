@@ -764,9 +764,9 @@ genus WithDefault {
 #[test]
 fn unknown_missing_and_invalid_schema_versions_are_refused() {
     assert_eq!(
-        DeclarationSummary::from_canonical_json(r#"{"schema_version":2,"future":"ignored"}"#),
+        DeclarationSummary::from_canonical_json(r#"{"schema_version":4,"future":"ignored"}"#),
         Err(DeclarationSummaryError::UnsupportedVersion {
-            found: 2,
+            found: 4,
             expected: DECLARATION_SUMMARY_SCHEMA_VERSION,
         })
     );
@@ -786,7 +786,7 @@ fn unknown_missing_and_invalid_schema_versions_are_refused() {
         Err(DeclarationSummaryError::InvalidVersion { .. })
     ));
     assert!(matches!(
-        DeclarationSummary::from_canonical_json(r#"{"schema_version":1,"unexpected":true}"#),
+        DeclarationSummary::from_canonical_json(r#"{"schema_version":3,"unexpected":true}"#),
         Err(DeclarationSummaryError::InvalidEncoding { .. })
     ));
 
@@ -989,4 +989,66 @@ fn known_empty_vs_missing_metadata_and_reexports_round_trip_exactly() {
         canonical_interface_identity_for_module(&m2)
     );
     assert!(matches!(SummaryEligibility::SelfContained.reasons(), []));
+}
+
+#[test]
+fn space_export_roundtrips_preserving_axis_and_method_order() {
+    use radix_semantic::file_interface::{
+        InterfaceSpaceAxis, InterfaceSpaceExport, InterfaceSpaceMethod,
+    };
+
+    let mut iface = FileInterface::new();
+    iface.insert(FileExport {
+        name: "Grid".to_owned(),
+        kind: FileExportKind::Space(InterfaceSpaceExport {
+            name: "Grid".to_owned(),
+            params: vec![InterfaceGenericParam {
+                name: "N".to_owned(),
+                kind: GenericParamKind::Size,
+                default: None,
+                domain: None,
+                domain_named: false,
+            }],
+            axes: vec![
+                InterfaceSpaceAxis {
+                    name: "row".to_owned(),
+                    ty: InterfaceTypeSnapshot::Primitive(Primitive::Int),
+                },
+                InterfaceSpaceAxis {
+                    name: "col".to_owned(),
+                    ty: InterfaceTypeSnapshot::Primitive(Primitive::Int),
+                },
+            ],
+            methods: vec![InterfaceSpaceMethod {
+                name: "area".to_owned(),
+                ret: InterfaceTypeSnapshot::Primitive(Primitive::Int),
+            }],
+            is_derived: false,
+            domain: None,
+        }),
+    });
+    iface
+        .comparable_type_params
+        .insert("Grid".to_owned(), vec![false]);
+
+    let mod_id = module_id("spaces", "1.0.0", "root", "src/grid.fab");
+    let summary =
+        round_trip_json(&DeclarationSummary::from_file_interface(mod_id, &iface).expect("summary"));
+    assert_eq!(summary.inventory().spaces, 1);
+    assert_eq!(
+        summary.exports["Grid"].id.kind,
+        SummaryDeclarationKind::Space
+    );
+
+    let reloaded = summary.to_file_interface().expect("reload");
+    let Some(FileExportKind::Space(restored)) = reloaded.exports.get("Grid").map(|e| &e.kind)
+    else {
+        panic!("expected restored space export");
+    };
+    assert_eq!(restored.axes.len(), 2);
+    assert_eq!(restored.axes[0].name, "row");
+    assert_eq!(restored.axes[1].name, "col");
+    assert_eq!(restored.methods.len(), 1);
+    assert_eq!(restored.methods[0].name, "area");
+    assert!(!restored.is_derived);
 }

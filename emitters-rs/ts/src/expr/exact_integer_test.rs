@@ -227,3 +227,405 @@ fn division_by_a_wrapping_word_preserves_the_quotient_and_floors_the_remainder()
         String::from_utf8_lossy(&output.stderr)
     );
 }
+
+#[test]
+fn signed_and_unsigned_arithmetic_emits_exact_helpers_and_matches_i64_u64() {
+    use std::{fs, process::Command};
+
+    let mut types = TypeTable::new();
+    let signed_ty = types.primitive(Primitive::Signed);
+    let unsigned_ty = types.primitive(Primitive::Unsigned);
+    let i64_ty = types.intern(Type::SizedNumeric(Primitive::Int, NumericWidth::I64));
+    let u64_ty = types.intern(Type::SizedNumeric(Primitive::Int, NumericWidth::U64));
+    let interner = Interner::new();
+    let mod_hir = module();
+    let codegen = TsCodegen::new(&mod_hir, &types, &interner);
+
+    let emit_bin = |op, lhs_val: u64, rhs_val: u64, ty: TypeId| {
+        let mut writer = CodeWriter::new();
+        let binary = expr(
+            3,
+            Kind::Binary(
+                op,
+                Box::new(expr(1, Kind::Literal(HirLiteral::Int(lhs_val)), ty)),
+                Box::new(expr(2, Kind::Literal(HirLiteral::Int(rhs_val)), ty)),
+            ),
+            ty,
+        );
+        super::generate_expr(&codegen, &binary, &mut writer).unwrap();
+        writer.finish()
+    };
+
+    for (op, expected_substr) in [
+        (HirBinOp::Add, "exact.add("),
+        (HirBinOp::Sub, "exact.sub("),
+        (HirBinOp::Mul, "(24n * 7n)"),
+        (HirBinOp::Div, "exact.div("),
+        (HirBinOp::Mod, "exact.mod("),
+    ] {
+        let signed_ts = emit_bin(op, 24, 7, signed_ty);
+        let i64_ts = emit_bin(op, 24, 7, i64_ty);
+        assert!(signed_ts.contains(expected_substr), "{signed_ts}");
+        assert_eq!(signed_ts, i64_ts, "op {op:?} mismatch for signed vs i64");
+
+        let unsigned_ts = emit_bin(op, 24, 7, unsigned_ty);
+        let u64_ts = emit_bin(op, 24, 7, u64_ty);
+        assert!(unsigned_ts.contains(expected_substr), "{unsigned_ts}");
+        assert_eq!(
+            unsigned_ts, u64_ts,
+            "op {op:?} mismatch for unsigned vs u64"
+        );
+    }
+
+    // Minimal reproducer from #10: `((24 / 4294967296) / 16777216) % 256` must
+    // emit exact integer helpers and evaluate to 0 instead of a float / trap.
+    let emit_div_mod = |ty: TypeId| {
+        let total_bits = Box::new(expr(1, Kind::Literal(HirLiteral::Int(24)), ty));
+        let pow32 = Box::new(expr(2, Kind::Literal(HirLiteral::Int(4_294_967_296)), ty));
+        let hi = Box::new(expr(3, Kind::Binary(HirBinOp::Div, total_bits, pow32), ty));
+        let pow24 = Box::new(expr(4, Kind::Literal(HirLiteral::Int(16_777_216)), ty));
+        let shifted = Box::new(expr(5, Kind::Binary(HirBinOp::Div, hi, pow24), ty));
+        let byte_mod = Box::new(expr(6, Kind::Literal(HirLiteral::Int(256)), ty));
+        let rem = expr(7, Kind::Binary(HirBinOp::Mod, shifted, byte_mod), ty);
+        let mut writer = CodeWriter::new();
+        super::generate_expr(&codegen, &rem, &mut writer).unwrap();
+        writer.finish()
+    };
+
+    let signed_div_mod = emit_div_mod(signed_ty);
+    let unsigned_div_mod = emit_div_mod(unsigned_ty);
+    assert!(
+        signed_div_mod.starts_with("exact.mod(exact.div(exact.div("),
+        "{signed_div_mod}"
+    );
+    assert_eq!(signed_div_mod, emit_div_mod(i64_ty));
+    assert_eq!(unsigned_div_mod, emit_div_mod(u64_ty));
+
+    let script = format!(
+        r#"
+        import {{ exact }} from "@faber/runtime";
+        import assert from "node:assert/strict";
+        assert.equal({signed_div_mod}, 0);
+        assert.equal({unsigned_div_mod}, 0);
+    "#
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("signed_unsigned_div_mod.mjs");
+    fs::write(&file, crate::node_artifact::build(&script).unwrap()).unwrap();
+    let output = Command::new("node").arg(file).output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn signed_and_unsigned_emit_numerus_display_hint() {
+    let mut types = TypeTable::new();
+    let signed_ty = types.primitive(Primitive::Signed);
+    let unsigned_ty = types.primitive(Primitive::Unsigned);
+    let int_ty = types.primitive(Primitive::Int);
+    let i64_ty = types.intern(Type::SizedNumeric(Primitive::Int, NumericWidth::I64));
+    let u64_ty = types.intern(Type::SizedNumeric(Primitive::Int, NumericWidth::U64));
+    let opt_signed = types.option(signed_ty);
+    let opt_unsigned = types.option(unsigned_ty);
+    let interner = Interner::new();
+    let mod_hir = module();
+    let codegen = TsCodegen::new(&mod_hir, &types, &interner);
+
+    let hint_of = |ty: TypeId| {
+        let mut writer = CodeWriter::new();
+        super::write_display_hint_for_type(ty, &codegen, &mut writer);
+        writer.finish()
+    };
+
+    assert_eq!(hint_of(signed_ty), "\"numerus\"");
+    assert_eq!(hint_of(unsigned_ty), "\"numerus\"");
+    assert_eq!(hint_of(int_ty), "\"numerus\"");
+    assert_eq!(hint_of(i64_ty), "\"numerus\"");
+    assert_eq!(hint_of(u64_ty), "\"numerus\"");
+    assert_eq!(
+        hint_of(opt_signed),
+        "{ kind: \"nullable\", inner: \"numerus\" }"
+    );
+    assert_eq!(
+        hint_of(opt_unsigned),
+        "{ kind: \"nullable\", inner: \"numerus\" }"
+    );
+}
+
+#[test]
+fn signed_and_unsigned_failable_scalar_arith_methods_match_i64_u64() {
+    use radix_hir::{HirCatch, HirStatement, HirStatementKind};
+    use radix_types::SemanticMutability;
+    use std::{fs, process::Command};
+
+    let mut types = TypeTable::new();
+    let signed_ty = types.primitive(Primitive::Signed);
+    let unsigned_ty = types.primitive(Primitive::Unsigned);
+    let i64_ty = types.intern(Type::SizedNumeric(Primitive::Int, NumericWidth::I64));
+    let u64_ty = types.intern(Type::SizedNumeric(Primitive::Int, NumericWidth::U64));
+    let sized_signed_i64_ty =
+        types.intern(Type::SizedNumeric(Primitive::Signed, NumericWidth::I64));
+    let sized_unsigned_u64_ty =
+        types.intern(Type::SizedNumeric(Primitive::Unsigned, NumericWidth::U64));
+    let sized_signed_i32_ty =
+        types.intern(Type::SizedNumeric(Primitive::Signed, NumericWidth::I32));
+    let i32_ty = types.intern(Type::SizedNumeric(Primitive::Int, NumericWidth::I32));
+    let sized_unsigned_u32_ty =
+        types.intern(Type::SizedNumeric(Primitive::Unsigned, NumericWidth::U32));
+    let u32_ty = types.intern(Type::SizedNumeric(Primitive::Int, NumericWidth::U32));
+    let inf_signed_ty = types.intern(Type::SizedNumeric(Primitive::Signed, NumericWidth::Inf));
+    let dec_unsigned_ty = types.intern(Type::SizedNumeric(Primitive::Unsigned, NumericWidth::D64));
+    let ref_signed_ty = types.reference(SemanticMutability::Mutable, signed_ty);
+    let text_ty = types.primitive(Primitive::String);
+    let void_ty = types.primitive(Primitive::Void);
+
+    let mut interner = Interner::new();
+    let alias_unsigned_ty = types.intern(Type::Alias(radix_hir::DefId(99), unsigned_ty));
+
+    let methods = [
+        ("divisa", "exact.div("),
+        ("modulata", "exact.mod("),
+        ("power", "exact.pow("),
+        ("sinistrata", "exact.shl("),
+        ("dextrata", "exact.shr("),
+    ];
+    let mutating_methods = [
+        ("divida", "exact.div("),
+        ("modula", "exact.mod("),
+        ("sinistra", "exact.shl("),
+        ("dextra", "exact.shr("),
+    ];
+
+    let method_syms: Vec<(&str, &str, radix_lexer::Symbol)> = methods
+        .iter()
+        .map(|(name, expected)| (*name, *expected, interner.intern(name)))
+        .collect();
+    let mutating_syms: Vec<(&str, &str, radix_lexer::Symbol)> = mutating_methods
+        .iter()
+        .map(|(name, expected)| (*name, *expected, interner.intern(name)))
+        .collect();
+
+    let err_sym = interner.intern("err");
+    let x_def = radix_hir::DefId(10);
+    let mod_hir = module();
+    let codegen = TsCodegen::new(&mod_hir, &types, &interner);
+
+    for (_, _, sym) in method_syms.iter().chain(mutating_syms.iter()) {
+        assert!(codegen.is_failable_scalar_arith_method_call(Some(signed_ty), *sym));
+        assert!(codegen.is_failable_scalar_arith_method_call(Some(unsigned_ty), *sym));
+        assert!(codegen.is_failable_scalar_arith_method_call(Some(sized_signed_i64_ty), *sym));
+        assert!(codegen.is_failable_scalar_arith_method_call(Some(sized_unsigned_u64_ty), *sym));
+        assert!(codegen.is_failable_scalar_arith_method_call(Some(sized_signed_i32_ty), *sym));
+        assert!(codegen.is_failable_scalar_arith_method_call(Some(sized_unsigned_u32_ty), *sym));
+        assert!(codegen.is_failable_scalar_arith_method_call(Some(ref_signed_ty), *sym));
+        assert!(codegen.is_failable_scalar_arith_method_call(Some(alias_unsigned_ty), *sym));
+        assert!(!codegen.is_failable_scalar_arith_method_call(Some(inf_signed_ty), *sym));
+        assert!(!codegen.is_failable_scalar_arith_method_call(Some(dec_unsigned_ty), *sym));
+    }
+
+    let emit_value_call = |sym: radix_lexer::Symbol, lhs: u64, rhs: u64, ty: TypeId, raw: bool| {
+        let base = expr(1, Kind::Literal(HirLiteral::Int(lhs)), ty);
+        let arg = HirCallArg {
+            name: None,
+            spread: false,
+            marker: None,
+            span: base.span,
+            expr: expr(2, Kind::Literal(HirLiteral::Int(rhs)), ty),
+        };
+        let call = expr(
+            3,
+            Kind::MethodCall(Box::new(base), sym, vec![], vec![arg], None),
+            ty,
+        );
+        if raw {
+            codegen.mark_result_call(&call);
+        }
+        let mut writer = CodeWriter::new();
+        super::generate_expr(&codegen, &call, &mut writer).unwrap();
+        if raw {
+            codegen.unmark_result_call(&call);
+        }
+        writer.finish()
+    };
+
+    let emit_mutating_call = |sym: radix_lexer::Symbol, rhs: u64, ty: TypeId| {
+        let receiver = expr(1, Kind::Path(x_def), ty);
+        let arg = HirCallArg {
+            name: None,
+            spread: false,
+            marker: None,
+            span: receiver.span,
+            expr: expr(2, Kind::Literal(HirLiteral::Int(rhs)), ty),
+        };
+        let call = expr(
+            3,
+            Kind::MethodCall(Box::new(receiver), sym, vec![], vec![arg], None),
+            void_ty,
+        );
+        let mut writer = CodeWriter::new();
+        super::generate_expr(&codegen, &call, &mut writer).unwrap();
+        writer.finish()
+    };
+
+    for (name, expected_helper, sym) in &method_syms {
+        for raw in [true, false] {
+            let signed_ts = emit_value_call(*sym, 24, 3, signed_ty, raw);
+            let i64_ts = emit_value_call(*sym, 24, 3, i64_ty, raw);
+            assert!(
+                signed_ts.contains(expected_helper),
+                "{name} (raw={raw}): {signed_ts}"
+            );
+            assert_eq!(signed_ts, i64_ts, "{name} mismatch for signed vs i64");
+            assert_eq!(
+                emit_value_call(*sym, 24, 3, sized_signed_i64_ty, raw),
+                i64_ts,
+                "{name} mismatch for sized signed i64 vs i64"
+            );
+            assert_eq!(
+                emit_value_call(*sym, 24, 3, sized_signed_i32_ty, raw),
+                emit_value_call(*sym, 24, 3, i32_ty, raw),
+                "{name} mismatch for sized signed i32 vs i32"
+            );
+
+            let unsigned_ts = emit_value_call(*sym, 24, 3, unsigned_ty, raw);
+            let u64_ts = emit_value_call(*sym, 24, 3, u64_ty, raw);
+            assert!(
+                unsigned_ts.contains(expected_helper),
+                "{name} (raw={raw}): {unsigned_ts}"
+            );
+            assert_eq!(unsigned_ts, u64_ts, "{name} mismatch for unsigned vs u64");
+            assert_eq!(
+                emit_value_call(*sym, 24, 3, sized_unsigned_u64_ty, raw),
+                u64_ts,
+                "{name} mismatch for sized unsigned u64 vs u64"
+            );
+            assert_eq!(
+                emit_value_call(*sym, 24, 3, sized_unsigned_u32_ty, raw),
+                emit_value_call(*sym, 24, 3, u32_ty, raw),
+                "{name} mismatch for sized unsigned u32 vs u32"
+            );
+        }
+    }
+
+    for (name, expected_helper, sym) in &mutating_syms {
+        let signed_ts = emit_mutating_call(*sym, 3, signed_ty);
+        let i64_ts = emit_mutating_call(*sym, 3, i64_ty);
+        assert!(signed_ts.contains(expected_helper), "{name}: {signed_ts}");
+        assert_eq!(signed_ts, i64_ts, "{name} mismatch for signed vs i64");
+        assert_eq!(
+            emit_mutating_call(*sym, 3, sized_signed_i64_ty),
+            i64_ts,
+            "{name} mismatch for sized signed i64 vs i64"
+        );
+        assert_eq!(
+            emit_mutating_call(*sym, 3, ref_signed_ty),
+            i64_ts,
+            "{name} mismatch for ref(signed) vs i64"
+        );
+
+        let unsigned_ts = emit_mutating_call(*sym, 3, unsigned_ty);
+        let u64_ts = emit_mutating_call(*sym, 3, u64_ty);
+        assert!(
+            unsigned_ts.contains(expected_helper),
+            "{name}: {unsigned_ts}"
+        );
+        assert_eq!(unsigned_ts, u64_ts, "{name} mismatch for unsigned vs u64");
+        assert_eq!(
+            emit_mutating_call(*sym, 3, sized_unsigned_u64_ty),
+            u64_ts,
+            "{name} mismatch for sized unsigned u64 vs u64"
+        );
+    }
+
+    // Verify a nested failable scalar arith call on `signed` inside `fac`/`cape`
+    // wraps the region with the error-channel sentinel catch instead of failing closed.
+    let handled_call = |ty: TypeId, sym: radix_lexer::Symbol, rhs: u64| {
+        let base = expr(11, Kind::Literal(HirLiteral::Int(24)), ty);
+        let arg = HirCallArg {
+            name: None,
+            spread: false,
+            marker: None,
+            span: base.span,
+            expr: expr(12, Kind::Literal(HirLiteral::Int(rhs)), ty),
+        };
+        let call = expr(
+            13,
+            Kind::MethodCall(Box::new(base), sym, vec![], vec![arg], None),
+            ty,
+        );
+        expr(
+            14,
+            Kind::Handled {
+                body: HirBlock::simple(
+                    vec![HirStatement {
+                        id: HirId(15),
+                        kind: HirStatementKind::Expr(call),
+                        span: Span::new(0, 1),
+                    }],
+                    Some(Box::new(expr(16, Kind::Literal(HirLiteral::Int(1)), ty))),
+                    Span::new(0, 1),
+                ),
+                catch: Box::new(HirCatch {
+                    binding_def_id: radix_hir::DefId(20),
+                    binding_name: err_sym,
+                    binding_ty: Some(text_ty),
+                    body: HirBlock::simple(
+                        vec![],
+                        Some(Box::new(expr(17, Kind::Literal(HirLiteral::Int(99)), ty))),
+                        Span::new(0, 1),
+                    ),
+                    span: Span::new(0, 1),
+                }),
+            },
+            ty,
+        )
+    };
+    let div_sym = method_syms[0].2;
+    let mut handled_writer = CodeWriter::new();
+    super::generate_expr(
+        &codegen,
+        &handled_call(signed_ty, div_sym, 0),
+        &mut handled_writer,
+    )
+    .unwrap();
+    let handled_ts = handled_writer.finish();
+    assert!(handled_ts.contains("__faberFail"), "{handled_ts}");
+
+    // Execute raw `result.Result` expressions in Node to verify both success and
+    // error-channel failures for `signed` and `unsigned`.
+    let signed_div_ok = emit_value_call(method_syms[0].2, 24, 5, signed_ty, true);
+    let signed_div_zero = emit_value_call(method_syms[0].2, 24, 0, signed_ty, true);
+    let unsigned_mod_ok = emit_value_call(method_syms[1].2, 24, 5, unsigned_ty, true);
+    let unsigned_mod_zero = emit_value_call(method_syms[1].2, 24, 0, unsigned_ty, true);
+    let signed_pow_ok = emit_value_call(method_syms[2].2, 2, 60, signed_ty, true);
+    let unsigned_shl_ok = emit_value_call(method_syms[3].2, 1, 63, unsigned_ty, true);
+    let unsigned_shl_ovf = emit_value_call(method_syms[3].2, 1, 64, unsigned_ty, true);
+    let signed_shr_ok = emit_value_call(method_syms[4].2, 24, 2, signed_ty, true);
+
+    let script = format!(
+        r#"
+        import {{ exact, result }} from "@faber/runtime";
+        import assert from "node:assert/strict";
+        assert.deepEqual({signed_div_ok}, {{ ok: true, value: 4 }});
+        assert.deepEqual({signed_div_zero}, {{ ok: false, error: "integer division failed" }});
+        assert.deepEqual({unsigned_mod_ok}, {{ ok: true, value: 4 }});
+        assert.deepEqual({unsigned_mod_zero}, {{ ok: false, error: "integer division failed" }});
+        assert.deepEqual({signed_pow_ok}, {{ ok: true, value: 1152921504606846976n }});
+        assert.deepEqual({unsigned_shl_ok}, {{ ok: true, value: 9223372036854775808n }});
+        assert.deepEqual({unsigned_shl_ovf}, {{ ok: false, error: "integer overflow" }});
+        assert.deepEqual({signed_shr_ok}, {{ ok: true, value: 6 }});
+    "#
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("signed_unsigned_failable_arith.mjs");
+    fs::write(&file, crate::node_artifact::build(&script).unwrap()).unwrap();
+    let output = Command::new("node").arg(file).output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}

@@ -403,6 +403,7 @@ pub(super) fn nominal_kind(v: &NominalKind) -> Sexp {
         NominalKind::Struct => "struct",
         NominalKind::Enum => "enum",
         NominalKind::Interface => "interface",
+        NominalKind::Space => "space",
     };
     Sexp::Symbol(tag.into())
 }
@@ -415,6 +416,7 @@ pub(super) fn read_nominal_kind(v: &Sexp) -> Result<NominalKind, HirArtifactErro
         "struct" => NominalKind::Struct,
         "enum" => NominalKind::Enum,
         "interface" => NominalKind::Interface,
+        "space" => NominalKind::Space,
         _ => return Err(invalid("unknown nominal kind")),
     })
 }
