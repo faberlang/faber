@@ -112,3 +112,25 @@ fn shaped_conversion_reemits_authored_glyphs_and_tails() {
     assert!(reparsed.success(), "{:?}\n{emitted}", reparsed.errors);
     assert_eq!(reparsed.program.unwrap().shaped_operator_spans.len(), 2);
 }
+
+#[test]
+fn conversion_assignment_preserves_code_and_hex_hints() {
+    let source = "functio f(signatus n) → signatus { sit ascii[1] ch ↤ n via code ⊥ '?'\n sit signatus value ↤ ch via hex ⊥ 256\n redde value }";
+    let mut parsed = parse(lex(source));
+    assert!(parsed.success(), "{:?}", parsed.errors);
+    let program = parsed.program.take().expect("program");
+    let mut interner = parsed.interner;
+    let analysis = radix_semantic::analyze(&program, &PassConfig::base(), &mut interner);
+    assert!(analysis.success(), "{:?}", analysis.diagnostics);
+    let emitted = FaberCodegen::new(&analysis.types, &interner)
+        .generate(
+            analysis.hir.as_ref().expect("HIR"),
+            &analysis.presentation,
+            &LaSurface,
+        )
+        .expect("emission")
+        .code;
+    assert!(emitted.contains("via code"), "{emitted}");
+    assert!(emitted.contains("via hex"), "{emitted}");
+    assert!(parse(lex(&emitted)).success(), "{emitted}");
+}

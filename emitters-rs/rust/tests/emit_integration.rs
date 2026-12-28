@@ -3196,3 +3196,51 @@ fn probe(list<signed> raw, list<signed> values, u8 b) → bool {
     );
     assert_eq!(code.matches("as u8").count(), 2, "{code}");
 }
+
+#[test]
+fn scalar_hex_and_code_conversions() {
+    let source = r#"+++ toml
+locale = "en"
+
++++ faber
+fn code_return(signed n) → string[1] {
+    return n ↦ string[1] via code ⊥ "?"
+}
+fn verify() → signed {
+    let string[1] bounded ↤ 102 via code ⊥ "?"
+    let signed parsed ↤ bounded via hex ⊥ 256
+    if parsed ≢ 15 { return 1 }
+    if code_return(65) ≢ "A" { return 2 }
+    mut u32 index ← 0
+    for from "0123456789abcdefABCDEFg" let ch {
+        let u32 digit ↤ ch via hex ⊥ 256
+        mut u32 expected ← index
+        if index ≽ 16 { expected ← index - 6 }
+        if index ≽ 22 { expected ← 256 }
+        if digit ≢ expected { return 3 }
+        index ← index + 1
+    }
+    return 0
+}
+main exit verify() {}
+"#;
+    let hir = prepare_hir(source).expect("faber is required for this regression");
+    let out = emit_rust_document(&hir).expect("emit conversions");
+    assert!(out.code.contains(".to_digit(16)"), "{}", out.code);
+    assert!(out.code.contains("char::from_u32"), "{}", out.code);
+    let built = faber_emit_rust::build::build_rust_document(&hir).expect("build conversions");
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("case");
+    std::fs::write(&bin, built.bytes).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let run = Command::new(bin).output().unwrap();
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+}

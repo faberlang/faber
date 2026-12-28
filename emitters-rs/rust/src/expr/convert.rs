@@ -670,6 +670,21 @@ fn generate_conversion_routes_unrounded(
         return Ok(());
     }
 
+    // D10.6: `littera` text rows and the `code` hint.
+    if let Some(source_resolved) = source_ty
+        && character::try_emit_character_conversion(
+            emitter,
+            source,
+            source_resolved,
+            *target_id,
+            target_resolved,
+            params,
+            recovery,
+        )?
+    {
+        return Ok(());
+    }
+
     if generate_exact_root_conversion(emitter, source, *target_id, recovery)? {
         return Ok(());
     }
@@ -731,21 +746,6 @@ fn generate_conversion_routes_unrounded(
     {
         super::generate_postfix_receiver(emitter, source)?;
         emitter.writer.write(".to_string()");
-        return Ok(());
-    }
-
-    // D10.6: `littera` text rows and the `code` hint.
-    if let Some(source_resolved) = source_ty
-        && character::try_emit_character_conversion(
-            emitter,
-            source,
-            source_resolved,
-            *target_id,
-            target_resolved,
-            params,
-            recovery,
-        )?
-    {
         return Ok(());
     }
 

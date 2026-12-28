@@ -25,6 +25,44 @@ pub(super) fn try_emit_character_conversion(
     let code = params
         .iter()
         .any(|param| radix_types::is_code_point_hint(emitter.codegen.resolve_symbol(*param)));
+    let scalar = super::super::is_scalar_char_carrier(emitter, source);
+    if scalar && is_integer(target) {
+        let width = type_to_rust(emitter.codegen, target_id, emitter.types);
+        let radix = super::scalar::radix_hint(emitter.codegen, params).unwrap_or(10);
+        emit_option(
+            emitter,
+            recovery,
+            "character to integer conversion failed",
+            |e| {
+                if code {
+                    e.writer.write("Some(");
+                    super::super::generate_postfix_receiver(e, source)?;
+                    e.writer.write(&format!(" as {width})"));
+                } else {
+                    super::super::generate_postfix_receiver(e, source)?;
+                    e.writer
+                        .write(&format!(".to_digit({radix}).map(|digit| digit as {width})"));
+                }
+                Ok(())
+            },
+        )?;
+        return Ok(true);
+    }
+    if scalar && is_single_scalar_text(target, emitter.types) {
+        emit_option(
+            emitter,
+            recovery,
+            "text to character conversion failed",
+            |e| {
+                e.writer.write("Some(");
+                e.expr(source)?;
+                e.writer.write(")");
+                write_char_option_to_target(e, target);
+                Ok(())
+            },
+        )?;
+        return Ok(true);
+    }
     match (source_ty, target) {
         (src, tgt)
             if code
@@ -79,12 +117,9 @@ pub(super) fn try_emit_character_conversion(
                 },
             )?;
         }
-        (src, tgt)
-            if super::scalar::radix_hint(emitter.codegen, params).is_none()
-                && is_single_scalar_text(src, emitter.types)
-                && is_integer(tgt) =>
-        {
+        (src, tgt) if is_single_scalar_text(src, emitter.types) && is_integer(tgt) => {
             let width = type_to_rust(emitter.codegen, target_id, emitter.types);
+            let radix = super::scalar::radix_hint(emitter.codegen, params).unwrap_or(10);
             emit_option(
                 emitter,
                 recovery,
@@ -92,8 +127,9 @@ pub(super) fn try_emit_character_conversion(
                 |e| {
                     e.writer.write("faber::textus::single_scalar(&(");
                     super::super::generate_postfix_receiver(e, source)?;
-                    e.writer
-                        .write(")).and_then(|__ch| __ch.to_digit(10)).map(|digit| digit as ");
+                    e.writer.write(&format!(
+                        ")).and_then(|__ch| __ch.to_digit({radix})).map(|digit| digit as "
+                    ));
                     e.writer.write(&width);
                     e.writer.write(")");
                     Ok(())
