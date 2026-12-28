@@ -1334,26 +1334,24 @@ pub(super) fn judge_diagnostics_against_contract(
             }
             return ("refused", Some(RefusalClass::Designed), None, phase);
         }
-        if let Some((name, class)) = parse_capability_refusal(diagnostics)
-            && !contract
-                .reject_tokens
-                .iter()
-                .any(|token| diagnostic_tokens_match(token, &name))
-        {
-            return (
-                "refused",
-                Some(class),
-                Some(format!("{phase} refused: {name}: {diagnostics}")),
-                phase,
-            );
-        }
-        if let Some(class) = default_class
-            && !contract
-                .reject_tokens
-                .iter()
-                .any(|token| diagnostics_contain_token(diagnostics, token))
-        {
-            return ("refused", Some(class), Some(diagnostics.to_owned()), phase);
+        let any_reject_matched = missing.len() < contract.reject_tokens.len();
+        if !any_reject_matched {
+            if let Some((name, class)) = parse_capability_refusal(diagnostics)
+                && !contract
+                    .reject_tokens
+                    .iter()
+                    .any(|token| diagnostic_tokens_match(token, &name))
+            {
+                return (
+                    "refused",
+                    Some(class),
+                    Some(format!("{phase} refused: {name}: {diagnostics}")),
+                    phase,
+                );
+            }
+            if let Some(class) = default_class {
+                return ("refused", Some(class), Some(diagnostics.to_owned()), phase);
+            }
         }
         return (
             "fail",

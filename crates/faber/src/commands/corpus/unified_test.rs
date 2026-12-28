@@ -1144,7 +1144,8 @@ fn json_refusals_classify_and_judge_identically_to_external_judge() {
     assert_eq!(status, "refused");
     assert_eq!(class, Some(RefusalClass::Never));
 
-    // Partial match on reject_tokens still fails for the missing token even with default_class.
+    // Partial match on reject_tokens still fails for the missing token even with default_class
+    // or an unrelated JSON capability refusal present in diagnostics.
     let pair_path = dir.path().join("pair.fab");
     write_file(
         &pair_path,
@@ -1160,6 +1161,23 @@ fn json_refusals_classify_and_judge_identically_to_external_judge() {
         "error[E1765]: partial diagnostic",
         Some(RefusalClass::Never),
         "build",
+    );
+    assert_eq!(status, "fail");
+    assert_eq!(class, None);
+    assert!(
+        reason
+            .as_deref()
+            .unwrap_or("")
+            .contains("reject diagnostic token(s) missing: E9999"),
+        "unexpected reason: {reason:?}"
+    );
+
+    let mixed_diag = format!("error[E1765]: partial diagnostic\n{json_not_yet}\n");
+    let (status, class, reason, _) = judge_diagnostics_against_contract(
+        pair_contract,
+        &mixed_diag,
+        Some(RefusalClass::NotYet),
+        "emit",
     );
     assert_eq!(status, "fail");
     assert_eq!(class, None);
