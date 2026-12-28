@@ -995,6 +995,10 @@ fn emit_bulk_bits_list_conv(
 
     let signed be ← conv_endian_be(htree, conv_node)
 
+    # Hint-free integer-to-integer list conversions stay checked in
+    # `emit_bounded_array_conv_tail` (`emit_checked_int_range_throw`); only
+    # `bits` conversions or endian-hinted (`via le`/`via be`) forms reinterpret
+    # raw bit patterns here.
     if src_spec[0] ≢ 1 and dst_spec[0] ≢ 1 and be ≺ 0 then return false
 
     if sbw ≢ dbw {
