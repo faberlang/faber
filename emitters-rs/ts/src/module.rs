@@ -899,10 +899,12 @@ impl<'a> TsCodegen<'a> {
         let HirExpressionKind::Path(module) = namespace.kind else {
             return false;
         };
-        self.import_paths
-            .get(&module)
-            .is_some_and(|path| self.resolve_symbol(*path) == "norma:console")
-            && matches!(self.resolve_symbol(*member), "out" | "err")
+        self.import_paths.get(&module).is_some_and(|path| {
+            matches!(
+                self.resolve_symbol(*path),
+                "norma:console" | "faber:console"
+            )
+        }) && matches!(self.resolve_symbol(*member), "out" | "err")
     }
 
     /// Intrinsic routing reads the source binding, never its hygienic target spelling.

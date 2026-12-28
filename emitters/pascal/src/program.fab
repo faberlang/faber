@@ -63,25 +63,19 @@ fn emit_from_emitter(state.Emitter em) → EmitOutput {
 }
 
 fn validate_artifact_module(sexp.Tree tree, signed root, signed mod_node, list<signed> type_nodes) → EmitOutput ∪ none {
-    if hir.has_hir_error(tree, mod_node) {
-        return emit_err(protocol.ISSUE_UNSUPPORTED, "error placeholder", "unsupported on target pascal: error placeholder")
-    }
+    if hir.has_hir_error(tree, mod_node) then return emit_err(protocol.ISSUE_UNSUPPORTED, "error placeholder", "unsupported on target pascal: error placeholder")
 
     let types.GateResult gate ← types.check_int_width_gate(tree, root, type_nodes)
 
-    if ¬gate.ok then return emit_err(gate.issue, gate.shape, gate.message)
+    if ¬ gate.ok then return emit_err(gate.issue, gate.shape, gate.message)
 
-    if hir.has_family_pattern(tree, mod_node) {
-        return emit_err(protocol.ISSUE_NOT_YET, "family pattern", "unsupported on target pascal: family pattern")
-    }
+    if hir.has_family_pattern(tree, mod_node) then return emit_err(protocol.ISSUE_NOT_YET, "family pattern", "unsupported on target pascal: family pattern")
 
     let list<signed> mks ← hir.kids_or_empty(tree, mod_node)
 
-    if mks.length() ≺ 6 {
-        return emit_err("pascal_schema_error", "module", "malformed (module ...) section in HIR artifact")
-    }
+    if mks.length() ≺ 6 then return emit_err("pascal_schema_error", "module", "malformed (module ...) section in HIR artifact")
 
-    if ¬hir.is_nil(tree, mks[4]) or hir.parse_bool_atom(tree, mks[5]) or hir.kids_or_empty(tree, mks[3]).length() ≻ 1 {
+    if ¬ hir.is_nil(tree, mks[4]) or hir.parse_bool_atom(tree, mks[5]) or hir.kids_or_empty(tree, mks[3]).length() ≻ 1 {
         return emit_err(protocol.ISSUE_NOT_YET, "entry with arguments, async, or annotations", "unsupported on target pascal: entry with arguments, async, or annotations")
     }
 
@@ -95,19 +89,7 @@ fn emit_module_body(sexp.Tree tree, signed root, signed mod_node) → EmitOutput
     let signed items_node ← mks[1]
     let signed entry_node ← mks[2]
     let names.Namer scope ← names.program_scope()
-    mut state.Emitter em ← state.Emitter {
-        tree ← tree,
-        type_nodes ← type_nodes,
-        display ← display,
-        scope ← scope,
-        named ← types.empty_named_types(),
-        fns ← {},
-        globals ← {},
-        used_helpers ← {},
-        err_issue ← "",
-        err_shape ← "",
-        err_msg ← ""
-    }
+    mut state.Emitter em ← state.Emitter { tree ← tree, type_nodes ← type_nodes, display ← display, scope ← scope, named ← types.empty_named_types(), fns ← {}, globals ← {}, used_helpers ← {}, err_issue ← "", err_shape ← "", err_msg ← "" }
     mut list<effects.FnEntry> fn_items ← []
     mut list<ConstEntry> const_items ← []
     collect_items(mut em, items_node, mut fn_items, mut const_items)
@@ -116,9 +98,7 @@ fn emit_module_body(sexp.Tree tree, signed root, signed mod_node) → EmitOutput
 
     em.named ← types.build_named_types(em.tree, em.type_nodes, items_node, em.scope)
 
-    if em.named.has_err() {
-        return emit_err(em.named.err_issue, em.named.err_shape, "unsupported on target pascal: §"(em.named.err_shape))
-    }
+    if em.named.has_err() then return emit_err(em.named.err_issue, em.named.err_shape, "unsupported on target pascal: §"(em.named.err_shape))
 
     let string constants ← emit_constant_section(mut em, const_items)
 
@@ -151,15 +131,11 @@ fn emit_module_body(sexp.Tree tree, signed root, signed mod_node) → EmitOutput
 fn emit_hir_tree(sexp.Tree tree) → EmitOutput {
     let signed root ← tree.root
 
-    if hir.head_sym(tree, root) ≢ "artifact" {
-        return emit_err("pascal_schema_error", "artifact", "expected top-level (artifact ...) HIR document")
-    }
+    if hir.head_sym(tree, root) ≢ "artifact" then return emit_err("pascal_schema_error", "artifact", "expected top-level (artifact ...) HIR document")
 
     let signed mod_node ← hir.find_child_by_tag(tree, root, "module")
 
-    if mod_node ≺ 0 {
-        return emit_err("pascal_schema_error", "module", "missing (module ...) section in HIR artifact")
-    }
+    if mod_node ≺ 0 then return emit_err("pascal_schema_error", "module", "missing (module ...) section in HIR artifact")
 
     let list<signed> type_nodes ← hir.extract_type_nodes(tree, root)
     let EmitOutput ∪ none err ← validate_artifact_module(tree, root, mod_node, type_nodes)
@@ -182,7 +158,9 @@ fn benign_annotation(sexp.Tree tree, signed annot_node) → bool {
     let string fam ← hir.unquote_string(tree, aks[1])
     let list<signed> fields ← hir.kids_or_empty(tree, aks[2])
 
-    if fam ≡ "publica" or fam ≡ "privata" then return fields.length() ≼ 1
+    if fam ≡ "publica" or fam ≡ "privata" {
+        return fields.length() ≼ 1
+    }
 
     if fam ≡ "radix" or fam ≡ "faber" {
         if fields.length() ≡ 2 {
@@ -199,14 +177,14 @@ fn is_console_import(sexp.Tree tree, signed import_node) → bool {
 
     if iks.length() ≺ 2 then return false
 
-    return hir.unquote_string(tree, iks[1]) ≡ "norma:console"
+    return hir.unquote_string(tree, iks[1]) ≡ "norma:console" or hir.unquote_string(tree, iks[1]) ≡ "faber:console"
 }
 
 fn check_item_annotations(mut state.Emitter em, signed annots_node) → bool {
     let list<signed> annots ← hir.kids_or_empty(em.tree, annots_node)
 
     for range 1 ‥ annots.length() let i {
-        if ¬benign_annotation(em.tree, annots[i]) {
+        if ¬ benign_annotation(em.tree, annots[i]) {
             em.fail_not_yet("annotation")
             return false
         }
@@ -215,28 +193,22 @@ fn check_item_annotations(mut state.Emitter em, signed annots_node) → bool {
     return true
 }
 
-fn collect_one_item(
-    mut state.Emitter em,
-    signed def_id,
-    signed payload,
-    mut list<effects.FnEntry> fn_items,
-    mut list<ConstEntry> const_items
-) → void {
+fn collect_one_item(mut state.Emitter em, signed def_id, signed payload, mut list<effects.FnEntry> fn_items, mut list<ConstEntry> const_items) → void {
     switch hir.head_sym(em.tree, payload) {
         case "function" {
             let list<signed> fks ← hir.kids_or_empty(em.tree, payload)
             let list<signed> flags ← hir.kids_or_empty(em.tree, fks[9])
-            let bool has_test ← fks.length() ≽ 11 and ¬hir.is_nil(em.tree, fks[10])
+            let bool has_test ← fks.length() ≽ 11 and ¬ hir.is_nil(em.tree, fks[10])
             let bool is_fw_template ← flags.length() ≽ 9 and hir.parse_bool_atom(em.tree, flags[8])
 
-            if ¬has_test and ¬is_fw_template {
+            if ¬ has_test and ¬ is_fw_template {
                 fn_items.append(effects.FnEntry { def_id ← def_id, fn_node ← payload })
             }
         }
-        case "constant" { const_items.append(ConstEntry { def_id ← def_id, const_node ← payload }) }
+        case "constant" then const_items.append(ConstEntry { def_id ← def_id, const_node ← payload })
         case "struct" {}
         case "enum" {}
-        case "interface" { em.fail_not_yet("interface declaration") }
+        case "interface" then em.fail_not_yet("interface declaration")
         case "type-alias" {
             let list<signed> taks ← hir.kids_or_empty(em.tree, payload)
 
@@ -244,9 +216,9 @@ fn collect_one_item(
                 em.fail_not_yet("generic type alias")
             }
         }
-        case "schema" { em.fail_not_yet("schema declaration") }
+        case "schema" then em.fail_not_yet("schema declaration")
         case "import" {
-            if ¬is_console_import(em.tree, payload) {
+            if ¬ is_console_import(em.tree, payload) {
                 em.fail_not_yet("import (library modules)")
             }
         }
@@ -254,12 +226,7 @@ fn collect_one_item(
     }
 }
 
-fn collect_items(
-    mut state.Emitter em,
-    signed items_node,
-    mut list<effects.FnEntry> fn_items,
-    mut list<ConstEntry> const_items
-) → void {
+fn collect_items(mut state.Emitter em, signed items_node, mut list<effects.FnEntry> fn_items, mut list<ConstEntry> const_items) → void {
     let list<signed> ikids ← hir.kids_or_empty(em.tree, items_node)
 
     for range 1 ‥ ikids.length() let idx {
@@ -267,7 +234,7 @@ fn collect_items(
 
         if ks.length() ≺ 5 then continue
 
-        if ¬check_item_annotations(mut em, ks[3]) then return
+        if ¬ check_item_annotations(mut em, ks[3]) then return
 
         let signed def_id ← hir.decode_def_id(em.tree, ks[2])
         collect_one_item(mut em, def_id, ks[4], mut fn_items, mut const_items)
@@ -282,7 +249,7 @@ fn validate_const_cls(mut state.Emitter em, list<signed> cks) → types.Ty {
         return types.ty_simple(types.TY_ERR)
     }
 
-    let signed slot_ty ← when ¬hir.is_nil(em.tree, cks[2]) then hir.parse_int_atom(em.tree, cks[2]) else hir.expr_ty(em.tree, cks[3])
+    let signed slot_ty ← when ¬ hir.is_nil(em.tree, cks[2]) then hir.parse_int_atom(em.tree, cks[2]) else hir.expr_ty(em.tree, cks[3])
 
     if slot_ty ≺ 0 {
         em.fail_unsupported("module constant without a resolved type")
@@ -312,7 +279,7 @@ fn emit_one_constant(mut state.Emitter em, ConstEntry entry, mut list<string> ou
 
     let signed val_node ← cks[3]
 
-    if ¬hir.plain_literal(em.tree, val_node) {
+    if ¬ hir.plain_literal(em.tree, val_node) {
         em.fail_not_yet("module constant that is not a plain literal")
         return
     }
@@ -348,9 +315,13 @@ fn render_opt_nil_constant(mut state.Emitter em, types.Ty cls) → string {
         return ""
     }
 
-    if cls.sub ≡ types.OPT_INT or cls.sub ≡ types.OPT_NARROW then return "(faber_some: False; faber_val: 0)"
+    if cls.sub ≡ types.OPT_INT or cls.sub ≡ types.OPT_NARROW {
+        return "(faber_some: False; faber_val: 0)"
+    }
 
-    if cls.sub ≡ types.OPT_FLOAT or cls.sub ≡ types.OPT_SINGLE then return "(faber_some: False; faber_val: 0.0)"
+    if cls.sub ≡ types.OPT_FLOAT or cls.sub ≡ types.OPT_SINGLE {
+        return "(faber_some: False; faber_val: 0.0)"
+    }
 
     if cls.sub ≡ types.OPT_BOOL then return "(faber_some: False; faber_val: False)"
 
@@ -374,20 +345,15 @@ fn render_opt_nil_constant(mut state.Emitter em, types.Ty cls) → string {
 }
 
 fn is_nil_const_expr(sexp.Tree tree, signed vk) → bool {
-    if vk ≺ 0 or hir.head_sym(tree, vk) ≢ "literal" then return false
+    if vk ≺ 0 or hir.head_sym(tree, vk) ≢ "literal" {
+        return false
+    }
 
     let list<signed> lks ← sexp.kids_of(tree, vk)
     return lks.length() ≽ 2 and hir.head_sym(tree, lks[1]) ≡ "nil"
 }
 
-fn render_opt_payload_constant(
-    mut state.Emitter em,
-    mut state.Routine scratch,
-    types.Ty cls,
-    signed vk,
-    signed val_node,
-    signed before_helpers
-) → string {
+fn render_opt_payload_constant(mut state.Emitter em, mut state.Routine scratch, types.Ty cls, signed vk, signed val_node, signed before_helpers) → string {
     mut expr.Operand val ← expr.op_err()
 
     if vk ≽ 0 and hir.head_sym(em.tree, vk) ≡ "literal" {
@@ -400,7 +366,7 @@ fn render_opt_payload_constant(
 
     if em.has_err() then return ""
 
-    if ¬val.ty.eq_ty(cls.opt_payload_value()) or val.fx.halts or em.helper_count() ≢ before_helpers {
+    if ¬ val.ty.eq_ty(cls.opt_payload_value()) or val.fx.halts or em.helper_count() ≢ before_helpers {
         em.fail_not_yet("module constant that is not a plain literal")
         return ""
     }
@@ -408,13 +374,7 @@ fn render_opt_payload_constant(
     return "(faber_some: True; faber_val: §)"(val.text)
 }
 
-fn render_opt_constant_value(
-    mut state.Emitter em,
-    mut state.Routine scratch,
-    types.Ty cls,
-    signed val_node,
-    signed before_helpers
-) → string {
+fn render_opt_constant_value(mut state.Emitter em, mut state.Routine scratch, types.Ty cls, signed val_node, signed before_helpers) → string {
     if cls.sub ≡ types.OPT_RECORD {
         em.fail_not_yet("module constant of optional record type")
         return ""
@@ -442,7 +402,9 @@ fn render_opt_constant_value(
         if iv ⊭ none {
             let signed v ↤ iv
 
-            if v ≽ types.narrow_lo(cls.index) and v ≼ types.narrow_hi(cls.index) then return "(faber_some: True; faber_val: §)"(v)
+            if v ≽ types.narrow_lo(cls.index) and v ≼ types.narrow_hi(cls.index) {
+                return "(faber_some: True; faber_val: §)"(v)
+            }
         }
 
         em.fail_not_yet("sized optional module constant outside its range")
@@ -452,13 +414,7 @@ fn render_opt_constant_value(
     return render_opt_payload_constant(mut em, mut scratch, cls, vk, val_node, before_helpers)
 }
 
-fn render_constant_value(
-    mut state.Emitter em,
-    mut state.Routine scratch,
-    types.Ty cls,
-    signed val_node,
-    signed before_helpers
-) → string {
+fn render_constant_value(mut state.Emitter em, mut state.Routine scratch, types.Ty cls, signed val_node, signed before_helpers) → string {
     if cls.kind ≡ types.TY_OPTION then return render_opt_constant_value(mut em, mut scratch, cls, val_node, before_helpers)
 
     if cls.kind ≡ types.TY_SINGLE {
@@ -477,7 +433,7 @@ fn render_constant_value(
 
     if em.has_err() then return ""
 
-    if ¬val.ty.eq_ty(cls.value_ty()) or val.fx.halts or em.helper_count() ≢ before_helpers {
+    if ¬ val.ty.eq_ty(cls.value_ty()) or val.fx.halts or em.helper_count() ≢ before_helpers {
         em.fail_not_yet("module constant that is not a plain literal")
         return ""
     }
@@ -485,17 +441,13 @@ fn render_constant_value(
     return val.text
 }
 
-fn claim_function_names(
-    mut state.Emitter em,
-    list<effects.FnEntry> fn_items,
-    map<string, effects.FnEffects> fx_map
-) → void {
+fn claim_function_names(mut state.Emitter em, list<effects.FnEntry> fn_items, map<string, effects.FnEffects> fx_map) → void {
     for from fn_items let entry {
         let list<signed> fks ← hir.kids_or_empty(em.tree, entry.fn_node)
         let string fname ← em.scope.claim(hir.unquote_string(em.tree, fks[1]))
         mut types.Ty ret ← types.ty_simple(types.TY_VOID)
 
-        if ¬hir.is_nil(em.tree, fks[5]) {
+        if ¬ hir.is_nil(em.tree, fks[5]) {
             let signed rty_id ← hir.parse_int_atom(em.tree, fks[5])
             ret ← when types.is_single(em.tree, em.type_nodes, rty_id) then types.ty_simple(types.TY_SINGLE) else em.class_of(rty_id)
 
@@ -521,7 +473,7 @@ fn collect_one_param(mut state.Emitter em, signed pnode) → state.ParamInfo ∪
 
     if pks.length() ≺ 8 then return null
 
-    if hir.parse_bool_atom(em.tree, pks[5]) or hir.parse_bool_atom(em.tree, pks[6]) or ¬hir.is_nil(em.tree, pks[7]) {
+    if hir.parse_bool_atom(em.tree, pks[5]) or hir.parse_bool_atom(em.tree, pks[6]) or ¬ hir.is_nil(em.tree, pks[7]) {
         em.fail_not_yet("optional or defaulted parameter")
         return null
     }
@@ -576,7 +528,7 @@ fn validate_function_node(mut state.Emitter em, list<signed> fks) → bool {
         return false
     }
 
-    if ¬hir.is_nil(em.tree, fks[6]) {
+    if ¬ hir.is_nil(em.tree, fks[6]) {
         em.fail_not_yet("error channel (failable function)")
         return false
     }
@@ -593,7 +545,7 @@ fn validate_function_node(mut state.Emitter em, list<signed> fks) → bool {
         return false
     }
 
-    if (fks.length() ≽ 11 and ¬hir.is_nil(em.tree, fks[10])) or ¬hir.is_nil(em.tree, fks[4]) {
+    if (fks.length() ≽ 11 and ¬ hir.is_nil(em.tree, fks[10])) or ¬ hir.is_nil(em.tree, fks[4]) {
         em.fail_not_yet("test or command-line entry function")
         return false
     }
@@ -609,7 +561,7 @@ fn validate_function_node(mut state.Emitter em, list<signed> fks) → bool {
 fn emit_function(mut state.Emitter em, signed def_id, signed fn_node) → EmittedFn {
     let list<signed> fks ← hir.kids_or_empty(em.tree, fn_node)
 
-    if ¬validate_function_node(mut em, fks) then return empty_emitted_fn(def_id)
+    if ¬ validate_function_node(mut em, fks) then return empty_emitted_fn(def_id)
 
     let string fkey ← "§"(def_id)
 
@@ -656,7 +608,7 @@ fn emit_entry(mut state.Emitter em, signed entry_node) → EntryResult {
     mut state.CodeWriter w ← state.new_writer()
     w.indent()
 
-    if ¬hir.is_nil(em.tree, entry_node) {
+    if ¬ hir.is_nil(em.tree, entry_node) {
         stmt.emit_block(mut em, mut w, mut rt, entry_node, false)
     }
 
@@ -705,12 +657,7 @@ fn forward_declarations(list<EmittedFn> emitted) → string {
     return out.join("")
 }
 
-fn assemble_program(
-    state.Emitter em,
-    string constants,
-    list<EmittedFn> emitted,
-    EntryResult er
-) → string {
+fn assemble_program(state.Emitter em, string constants, list<EmittedFn> emitted, EntryResult er) → string {
     mut bool needs_goto ← er.labels.length() ≻ 0
 
     for from emitted let f {

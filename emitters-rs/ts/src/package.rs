@@ -477,7 +477,14 @@ fn first_provider_failure(providers: &BTreeMap<String, LoadedProviderEntry>) -> 
 fn is_inline_runtime_provider(name: &str) -> bool {
     matches!(
         name,
-        "norma:console" | "norma:fault" | "norma:time" | "norma:json"
+        "norma:console"
+            | "faber:console"
+            | "norma:fault"
+            | "faber:fault"
+            | "norma:time"
+            | "faber:time"
+            | "norma:json"
+            | "faber:json"
     )
 }
 

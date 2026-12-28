@@ -854,7 +854,7 @@ pub fn generate_import(
             ));
             return Ok(());
         }
-        if path == "norma:console" {
+        if matches!(path, "norma:console" | "faber:console") {
             let runtime = format!("__faber_console_{}", import.items[0].def_id.0);
             writer.writeln(&format!(
                 "import {{ console as {runtime} }} from \"@faber/runtime\";"
@@ -1009,7 +1009,12 @@ fn generate_norma_console_selective_import(
     import: &HirImport,
     writer: &mut CodeWriter,
 ) -> bool {
-    if !import.selective || codegen.resolve_symbol(import.path) != "norma:console" {
+    if !import.selective
+        || !matches!(
+            codegen.resolve_symbol(import.path),
+            "norma:console" | "faber:console"
+        )
+    {
         return false;
     }
     let Some(first) = import.items.first() else {

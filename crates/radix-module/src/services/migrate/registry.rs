@@ -2,7 +2,8 @@
 
 use radix_diagnostics::{
     DiagnosticId, Edition, MIGRATION_DEPRECATED_SPELLINGS, MIGRATION_DIAGNOSTIC_FIXES, MIGRATION_INT_TO_SIGNED,
-    MIGRATION_NORMALIZE_KERNEL_HEADS, MIGRATION_RADIX_TO_FABER, MIGRATION_RETIRED_GLYPHS, MigrationId, TextEdit,
+    MIGRATION_NORMA_TO_FABER, MIGRATION_NORMALIZE_KERNEL_HEADS, MIGRATION_RADIX_TO_FABER, MIGRATION_RETIRED_GLYPHS,
+    MigrationId, TextEdit,
 };
 
 use crate::locale::LocalePack;
@@ -73,6 +74,14 @@ const INT_TO_SIGNED_DIAGNOSTICS: &[DiagnosticId] = &[DiagnosticId::IntTypeSpelli
 
 /// Built-in migrations available through `faber migrate`.
 pub const REGISTERED_MIGRATIONS: &[MigrationEntry] = &[
+    MigrationEntry {
+        id: MIGRATION_NORMA_TO_FABER,
+        tier: MigrationTier::TextEdit,
+        target_edition: None,
+        summary: "Rewrite stdlib import paths from norma: to faber:",
+        diagnostic_ids: &[],
+        custom_pass: Some(super::norma_to_faber::rewrite),
+    },
     MigrationEntry {
         id: MIGRATION_DIAGNOSTIC_FIXES,
         tier: MigrationTier::TextEdit,

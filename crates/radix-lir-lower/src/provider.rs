@@ -71,21 +71,25 @@ fn resolve_leaf_route(
     let fs_latin = radix_lexer::KeywordId::Solum.canonical_key();
     let family = match (provider.kind, mod_head) {
         (MirProviderKind::Kernel(KernelModule::Console), _)
-        | (MirProviderKind::Package, "norma:console" | "console" | "consolum") => {
+        | (MirProviderKind::Package, "norma:console" | "faber:console" | "console" | "consolum") => {
             LeafFamily::Console
         }
         (MirProviderKind::Kernel(KernelModule::Filesystem), _)
-        | (MirProviderKind::Package, "norma:fs" | "fs") => LeafFamily::Fs,
+        | (MirProviderKind::Package, "norma:fs" | "faber:fs" | "fs") => LeafFamily::Fs,
         (MirProviderKind::Package, head) if head == fs_latin => LeafFamily::Fs,
         (MirProviderKind::Kernel(KernelModule::Process), _)
-        | (MirProviderKind::Package, "norma:process" | "process" | "processus") => {
+        | (MirProviderKind::Package, "norma:process" | "faber:process" | "process" | "processus") => {
             LeafFamily::Process
         }
         (MirProviderKind::Kernel(KernelModule::Random), _)
-        | (MirProviderKind::Package, "norma:random" | "random" | "aleator") => LeafFamily::Random,
-        (MirProviderKind::Package, "norma:time" | "time" | "tempus") => LeafFamily::Time,
-        (MirProviderKind::Package, "norma:net" | "net" | "caelum") => LeafFamily::Net,
-        (MirProviderKind::Package, "norma:db" | "db") => LeafFamily::Db,
+        | (MirProviderKind::Package, "norma:random" | "faber:random" | "random" | "aleator") => {
+            LeafFamily::Random
+        }
+        (MirProviderKind::Package, "norma:time" | "faber:time" | "time" | "tempus") => {
+            LeafFamily::Time
+        }
+        (MirProviderKind::Package, "norma:net" | "faber:net" | "net" | "caelum") => LeafFamily::Net,
+        (MirProviderKind::Package, "norma:db" | "faber:db" | "db") => LeafFamily::Db,
         _ => return None,
     };
     let (verb, append_newline) = match (family, op) {

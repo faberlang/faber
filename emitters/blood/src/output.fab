@@ -49,7 +49,9 @@ fn validate_import(sexp.Tree tree, signed item) → void ⇥ string {
 
     if ¬ hir.tagged(tree, imp, "import", 6) then throw "unsupported import"
 
-    if ¬ str_is(tree, hir.child(tree, imp, 1), "norma:console") then throw "unsupported import"
+    if ¬ str_is(tree, hir.child(tree, imp, 1), "norma:console") and ¬ str_is(tree, hir.child(tree, imp, 1), "faber:console") {
+        throw "unsupported import"
+    }
 
     if ¬ hir.tagged(tree, hir.child(tree, imp, 2), "private", 1) then throw "unsupported import"
 

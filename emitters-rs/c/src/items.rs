@@ -912,7 +912,7 @@ impl Emitter<'_> {
                 }
                 HirItemKind::Import(import) => {
                     if import.target.is_none() && !import.selective
-                        && self.names.resolve_symbol(import.path) == "norma:console"
+                        && matches!(self.names.resolve_symbol(import.path), "norma:console" | "faber:console")
                     {
                         self.console_bindings.extend(import.items.iter().map(|item| item.def_id));
                     } else if let Some(rejection) = self.import_rejection(import) {

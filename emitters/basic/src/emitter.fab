@@ -2102,7 +2102,7 @@ class BasicEmitter {
         # "console"], name: "print" }). Match the complete provider
         # identity so an unrelated provider is never silently emitted as
         # BASIC output.
-        if n ≡ 3 and self.sym_str(call.symbol_refs[0]) ≡ "norma:console" and self.sym_str(call.symbol_refs[1]) ≡ "console" and provider_name ≡ "print" {
+        if n ≡ 3 and (self.sym_str(call.symbol_refs[0]) ≡ "norma:console" or self.sym_str(call.symbol_refs[0]) ≡ "faber:console") and self.sym_str(call.symbol_refs[1]) ≡ "console" and provider_name ≡ "print" {
             if call.args.length() ≡ 1 {
                 let string source_slot ← analysis.operand_slot(call.args[0])
 

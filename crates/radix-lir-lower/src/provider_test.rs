@@ -1241,3 +1241,32 @@ fn cli_optional_byte_list_option_and_rest_lower_to_record_field_array() {
         "optional/nested list<b8> must unpack via cli_record_field_array: {imports:?}"
     );
 }
+
+#[test]
+fn stdlib_aliases_resolve_to_same_leaf_routes() {
+    for (module, operation) in [
+        ("console", "print"),
+        ("fs", "read_file"),
+        ("process", "argv"),
+        ("random", "random_int"),
+        ("time", "now"),
+        ("net", "connect"),
+        ("db", "execute"),
+    ] {
+        let mut interner = Interner::new();
+        let name = interner.intern(operation);
+        let norma = MirProvider {
+            kind: MirProviderKind::Package,
+            module: vec![interner.intern(&format!("norma:{module}"))],
+            name,
+        };
+        let faber = MirProvider {
+            kind: MirProviderKind::Package,
+            module: vec![interner.intern(&format!("faber:{module}"))],
+            name,
+        };
+        let a = super::resolve_leaf_route(&norma, &interner).unwrap();
+        let b = super::resolve_leaf_route(&faber, &interner).unwrap();
+        assert_eq!((a.route, a.append_newline), (b.route, b.append_newline));
+    }
+}
