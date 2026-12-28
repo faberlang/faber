@@ -23,6 +23,9 @@ mod packed_words_test;
 #[path = "lower_test/mut_ref_list_test.rs"]
 mod mut_ref_list_test;
 
+#[path = "lower_test/tensor_coordinate_words_test.rs"]
+mod tensor_coordinate_words_test;
+
 #[path = "lower_test/matrix_coordinates_test.rs"]
 mod matrix_coordinates_test;
 
