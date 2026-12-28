@@ -5043,6 +5043,7 @@ pub fn expr_may_already_produce_option(
                         .flatten()
                         .and_then(|effects| effects.ret_ty)
                 })
+                .filter(|ty| !matches!(type_from_id(*ty, types), Type::Param(_)))
                 .or(expr.ty)
                 .is_some_and(|ty| type_is_option_or_none(ty, types)),
             _ => expr.ty.is_some_and(|ty| type_is_option_or_none(ty, types)),
@@ -5086,7 +5087,11 @@ pub fn expr_may_already_produce_option(
                 .method_call_return_ty(receiver, *method)
                 .or(namespace_return)
             {
-                type_is_option_or_none(return_ty, types)
+                if matches!(type_from_id(return_ty, types), Type::Param(_)) {
+                    expr.ty.is_some_and(|ty| type_is_option_or_none(ty, types))
+                } else {
+                    type_is_option_or_none(return_ty, types)
+                }
             } else if intrinsic_method_returns_option(codegen, receiver, *method, expr, types)
                 || directional_view_method_returns_option(codegen, receiver, *method, types)
             {
