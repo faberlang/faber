@@ -200,6 +200,18 @@ fn numeric_conversion_source_compiles_and_preserves_text_parsing() {
     assert_matches_record("numeric-conversion-source.fab", &code, run);
 }
 
+#[test]
+fn bare_decimal_conversion_rounds_and_does_not_parse() {
+    let Some((code, run)) = emit_and_run("decimal-conversion-source.fab") else {
+        return;
+    };
+    assert!(
+        !code.contains(".parse::<i64>()"),
+        "decimal must not parse as text: {code}"
+    );
+    assert_matches_record("decimal-conversion-source.fab", &code, run);
+}
+
 /// A mut loop binder rebound inside a value closure gets a closure-private
 /// `Cell` (E0594 otherwise); a read-only capture of the same binder stays a
 /// plain move copy.

@@ -792,10 +792,13 @@ fn generate_conversion_routes_unrounded(
         // decimal-widths D5: decimal → integer rounds half-even to the
         // integer carrier, then range-checks the target width.
         (
-            Some(Type::SizedNumeric(Primitive::Int, source_width)),
+            Some(source_type),
             Type::Primitive(Primitive::Int | Primitive::Signed | Primitive::Unsigned)
             | Type::SizedNumeric(Primitive::Int, _),
-        ) if source_width.is_decimal() && is_number_target(target_resolved) => {
+        ) if (matches!(source_type, Type::Primitive(Primitive::Decimal))
+            || matches!(source_type, Type::SizedNumeric(Primitive::Int, width) if width.is_decimal()))
+            && (is_number_target(target_resolved)
+                || matches!(target_resolved, Type::Primitive(Primitive::Signed | Primitive::Unsigned))) => {
             let target_text = type_to_rust(emitter.codegen, *target_id, emitter.types);
             let rounding = rounding_hint_of(emitter, params);
             emit_decimal_to_integer(emitter, source, &target_text, recovery, rounding)
