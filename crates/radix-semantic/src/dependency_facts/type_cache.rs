@@ -6,7 +6,9 @@
 
 use handroll::{FxHashMap, FxHashSet};
 use radix_hir::DefId;
-use radix_types::{AppliedArg, SpaceRef, Type, TypeId, TypeTable};
+use radix_types::{
+    AppliedArg, SemanticGenericParamDefault, SpaceRef, Type, TypeId, TypeParamConstraint, TypeTable,
+};
 use std::collections::BTreeSet;
 
 const EMPTY_SUMMARY_ID: usize = 0;
@@ -298,6 +300,34 @@ fn extract_direct_type_info(types: &TypeTable, types_len: usize, ty: TypeId) -> 
             }
         }
         Type::Func(sig) => {
+            for tp in &sig.type_params {
+                if let Some(SemanticGenericParamDefault::Type(id)) = tp.default {
+                    push(id, &mut out);
+                }
+                match &tp.constraint {
+                    TypeParamConstraint::OneOf(members) => {
+                        for &id in members {
+                            push(id, &mut out);
+                        }
+                    }
+                    TypeParamConstraint::Implements(contracts) => {
+                        for contract in contracts {
+                            out.defs.push(contract.contract);
+                            for &id in &contract.args {
+                                push(id, &mut out);
+                            }
+                        }
+                    }
+                    TypeParamConstraint::Any
+                    | TypeParamConstraint::Float
+                    | TypeParamConstraint::Signed
+                    | TypeParamConstraint::Unsigned
+                    | TypeParamConstraint::Bits
+                    | TypeParamConstraint::Word
+                    | TypeParamConstraint::Page
+                    | TypeParamConstraint::Decimal => {}
+                }
+            }
             for param in &sig.params {
                 push(param.ty, &mut out);
             }

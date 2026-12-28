@@ -86,9 +86,9 @@ pub struct TypeDependencyFact {
     pub phase: DependencyPhase,
 }
 
-/// Per-owner projection helper that deduplicates repeated `(TypeId, role)` mentions.
+/// Per-owner projection helper that deduplicates repeated `(TypeId, role, in_handled)` mentions.
 pub(super) struct OwnerTypeProjector {
-    seen_type_roles: FxHashSet<(u32, TypeDemandRole)>,
+    seen_type_roles: FxHashSet<(u32, TypeDemandRole, bool)>,
 }
 
 impl OwnerTypeProjector {
@@ -111,7 +111,7 @@ impl OwnerTypeProjector {
         role: TypeDemandRole,
         in_handled_region: bool,
     ) {
-        if !self.seen_type_roles.insert((ty.0, role)) {
+        if !self.seen_type_roles.insert((ty.0, role, in_handled_region)) {
             return;
         }
         let summary = cache.summary_for(ty);
@@ -485,6 +485,7 @@ pub(super) fn record_expr_types<'input>(
                 rec(ty, sig);
             }
         }
+        HirExpressionKind::ShapedConversion(conv) => rec(conv.target_element, active_role),
         HirExpressionKind::PointConstruct { space, target, .. } => {
             rec(*target, active_role);
             proj.record_space_expr_types(ctx, cache, row, routes, space, in_handled, walk_pred);

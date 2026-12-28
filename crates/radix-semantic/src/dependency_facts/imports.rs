@@ -6,6 +6,7 @@
 use super::table::{DependencyFactTable, ImportBindingKind, ImportDeclarationFact};
 use super::types::{DependencyEdgeKind, DependencyModuleKey, DependencyTarget, decl_kind_label};
 use crate::analyzed_application::PackageImportIdentities;
+use crate::file_interface::InterfaceNominalKind;
 use crate::qualified_identity::QualifiedIdentityTable;
 use crate::{Resolver, SymbolKind};
 use radix_hir::{DefId, HirImport, HirItemKind, HirModule, LibraryItemKind, LibraryRegistry};
@@ -26,6 +27,14 @@ struct SelectiveImportInfo {
     decl_kind: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct ImportedNominalInfo {
+    module: DependencyModuleKey,
+    decl_kind: &'static str,
+    exported_name: String,
+    portable_key: String,
+}
+
 /// Deterministic lookup index built before walking owner bodies.
 pub(super) struct DependencyContext<'a> {
     unit_module: DependencyModuleKey,
@@ -36,6 +45,7 @@ pub(super) struct DependencyContext<'a> {
     namespaces: BTreeMap<u32, NamespaceImportInfo>,
     selective: BTreeMap<u32, SelectiveImportInfo>,
     reexports: BTreeMap<(u32, String), DependencyModuleKey>,
+    imported_nominals: BTreeMap<u32, ImportedNominalInfo>,
     constants: BTreeSet<u32>,
 }
 
@@ -63,6 +73,7 @@ impl<'a> DependencyContext<'a> {
             namespaces: BTreeMap::new(),
             selective: BTreeMap::new(),
             reexports: BTreeMap::new(),
+            imported_nominals: BTreeMap::new(),
             constants: BTreeSet::new(),
         };
         ctx.index_libraries_and_constants(input.hir);
@@ -99,6 +110,25 @@ impl<'a> DependencyContext<'a> {
             if matches!(item.kind, HirItemKind::Constant(_)) {
                 self.constants.insert(item.def_id.0);
             }
+        }
+        for (def_id, kind, identity, name_sym) in self.resolver.imported_nominal_identities() {
+            let module = DependencyModuleKey::from_interface_identity(identity);
+            let exported_name = symbol_text(self.interner, name_sym);
+            let portable_key = format!("{}::{exported_name}", module.display_key());
+            let info = ImportedNominalInfo {
+                module,
+                decl_kind: interface_nominal_kind_label(kind),
+                exported_name,
+                portable_key,
+            };
+            self.imported_nominals
+                .entry(def_id.0)
+                .and_modify(|cur| {
+                    if info < *cur {
+                        *cur = info.clone();
+                    }
+                })
+                .or_insert(info);
         }
     }
 
@@ -404,6 +434,21 @@ impl<'a> DependencyContext<'a> {
             };
         }
 
+        if let Some(nom) = self.imported_nominals.get(&def_id.0) {
+            return ResolvedDefTarget {
+                target: DependencyTarget {
+                    module: nom.module.clone(),
+                    local_def: Some(def_id),
+                    portable_key: Some(nom.portable_key.clone()),
+                    decl_kind: Some(nom.decl_kind.to_owned()),
+                    member_name: Some(nom.exported_name.clone()),
+                    namespace_binding: None,
+                },
+                kind: DependencyEdgeKind::ImportedMemberUse,
+                secondary_kind: None,
+            };
+        }
+
         let kind = if self.constants.contains(&def_id.0) {
             DependencyEdgeKind::ConstantRef
         } else if self.resolver.variant_parent(def_id).is_some() {
@@ -453,6 +498,15 @@ impl<'a> DependencyContext<'a> {
             member_name: Some(member_name),
             namespace_binding: Some(ns_def),
         }
+    }
+}
+
+const fn interface_nominal_kind_label(kind: InterfaceNominalKind) -> &'static str {
+    match kind {
+        InterfaceNominalKind::Struct => "struct",
+        InterfaceNominalKind::Enum => "enum",
+        InterfaceNominalKind::Interface => "interface",
+        InterfaceNominalKind::Space => "space",
     }
 }
 

@@ -41,6 +41,9 @@ mod soundness_tests;
 #[path = "dependency_facts_test.rs"]
 mod tests;
 #[cfg(test)]
+#[path = "type_refs_soundness_test.rs"]
+mod type_refs_soundness_tests;
+#[cfg(test)]
 #[path = "type_refs_test.rs"]
 mod type_refs_tests;
 

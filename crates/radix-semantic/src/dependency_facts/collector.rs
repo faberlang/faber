@@ -220,7 +220,8 @@ fn walk_expr_with_role<'input>(
     expr: &HirExpression,
     role_override: Option<TypeDemandRole>,
 ) {
-    let mut v = DirectBodyVisitor::new(ctx, cache, projector, row, routes, DependencyPhase::Runtime);
+    let mut v =
+        DirectBodyVisitor::new(ctx, cache, projector, row, routes, DependencyPhase::Runtime);
     v.type_role_override = role_override;
     v.visit_expr(expr);
 }
@@ -570,7 +571,9 @@ impl HirVisitor for DirectBodyVisitor<'_, '_, '_, '_, '_> {
                 }
             }
             HirExpressionKind::Comptime(inner) => {
-                self.with_phase(DependencyPhase::CompileTime, |v| v.visit_expr(inner));
+                self.with_role_override(None, |v| {
+                    v.with_phase(DependencyPhase::CompileTime, |v| v.visit_expr(inner));
+                });
             }
             HirExpressionKind::Handled { body, catch } => {
                 self.with_handled(true, |v| v.visit_block(body));
