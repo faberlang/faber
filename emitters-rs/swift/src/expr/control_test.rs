@@ -2795,3 +2795,67 @@ fn lane_return_exits_nested_loop_not_the_function() {
     assert!(out.contains("_fab_lane_exit1: do {"), "{out}");
     assert!(out.contains("break _fab_lane_exit1"), "{out}");
 }
+
+#[test]
+fn matrix_display_and_endian_words_use_simple_swift_expressions() {
+    use radix_types::{BitsWidth, IndexExpr, NumericWidth, Type};
+    let mut types = TypeTable::new();
+    let float = types.sized_numeric(Primitive::Float, NumericWidth::F64);
+    let shape = types.intern_index(IndexExpr::Tuple(vec![]));
+    let matrix = types.intern(Type::Matrix(float, shape));
+    let b8 = types.intern(Type::Bits(BitsWidth::B8));
+    let b64 = types.intern(Type::Bits(BitsWidth::B64));
+    let bytes = types.array(b8);
+    let words = types.array(b64);
+    let (codegen, hints) = codegen_with_names(&["be", "le"], &types);
+    let shown = crate::show::show_member(&codegen, "$0", matrix, false);
+    assert!(
+        shown.contains("(_fabmatrix: FaberMatrix<Double>) -> String"),
+        "{shown}"
+    );
+    assert!(shown.contains("for _fabrow"), "{shown}");
+    assert!(shown.ends_with("($0)"), "{shown}");
+    let source = HirExpression {
+        id: HirId(1),
+        kind: HirExpressionKind::Array(vec![]),
+        ty: Some(bytes),
+        span: Span::new(0, 0),
+    };
+    for (hint, first, last) in [(hints[0], 56, 0), (hints[1], 0, 56)] {
+        for target in [float, words] {
+            let mut writer = CodeWriter::new();
+            super::generate_conversio_expr(
+                &codegen,
+                &source,
+                &radix_hir::HirConversionTarget::Type(target),
+                &[hint],
+                None,
+                &mut writer,
+            )
+            .unwrap();
+            let out = writer.finish();
+            assert!(out.contains("var _fabword: UInt64 = 0"), "{out}");
+            let prefix = if target == float { "" } else { "_faboffset + " };
+            assert!(
+                out.contains(&format!(
+                    "_fabword |= UInt64(_fabbytes[{prefix}0]) << {first}"
+                )),
+                "{out}"
+            );
+            assert!(
+                out.contains(&format!(
+                    "_fabword |= UInt64(_fabbytes[{prefix}7]) << {last}"
+                )),
+                "{out}"
+            );
+            assert!(
+                out.contains(if target == float {
+                    "Double(bitPattern: _fabword)"
+                } else {
+                    "UInt64(truncatingIfNeeded: _fabword)"
+                }),
+                "{out}"
+            );
+        }
+    }
+}
