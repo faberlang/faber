@@ -94,6 +94,8 @@ pub(super) struct TargetReport {
     pub(super) refusal_class: Option<RefusalClass>,
     pub(super) reason: Option<String>,
     pub(super) diagnostics: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) preflight_note: Option<String>,
     pub(super) exit_code: Option<i32>,
     pub(super) reanalyses: u64,
     pub(super) elapsed_ms: f64,
@@ -117,6 +119,7 @@ impl TargetReport {
             controls: None,
             cleanup: None,
             tests: None,
+            preflight_note: None,
         }
     }
 
@@ -140,6 +143,7 @@ impl TargetReport {
             controls: None,
             cleanup: None,
             tests: None,
+            preflight_note: None,
         }
     }
 
@@ -157,6 +161,7 @@ impl TargetReport {
             controls: None,
             cleanup: None,
             tests: None,
+            preflight_note: None,
         }
     }
 
@@ -191,6 +196,9 @@ impl TargetReport {
         }
         if let Some(diagnostics) = &self.diagnostics {
             row["diagnostics"] = json!(diagnostics);
+        }
+        if let Some(note) = &self.preflight_note {
+            row["static_preflight"] = json!(note);
         }
         if let Some(code) = self.exit_code {
             row["exit"] = json!(code);
@@ -653,6 +661,7 @@ pub(super) fn run_single_case<H: BackendHooks>(
                         controls: None,
                         cleanup: None,
                         tests: None,
+                        preflight_note: None,
                     },
                 );
             }
@@ -693,6 +702,7 @@ pub(super) fn run_single_case<H: BackendHooks>(
                     controls: None,
                     cleanup: None,
                     tests: None,
+                    preflight_note: None,
                 },
             );
         }
@@ -713,6 +723,7 @@ pub(super) fn run_single_case<H: BackendHooks>(
     }
 
     let mut queued: Vec<QueuedRun> = Vec::new();
+    let mut preflight_notes = BTreeMap::new();
     let mut dispatched_reanalyses: u64 = 0;
 
     // Step 2: Independently qualify, emit, and build external HIR targets (C and Go) BEFORE
@@ -759,6 +770,9 @@ pub(super) fn run_single_case<H: BackendHooks>(
                 continue;
             };
             let branch_start = Instant::now();
+            if let Some(checker) = preflight.as_deref_mut() {
+                let _ = checker.take_note();
+            }
             let (prep, counts) = analyze::phase_counts::measure(|| {
                 if let Err((class, text)) = view_refusals_for_graph(&graph, hir_target) {
                     return TargetPrep::Refused {
@@ -818,6 +832,12 @@ pub(super) fn run_single_case<H: BackendHooks>(
                     },
                 }
             });
+            if let Some(note) = preflight
+                .as_deref_mut()
+                .and_then(|checker| checker.take_note())
+            {
+                preflight_notes.insert(contract.target.clone(), note);
+            }
             dispatched_reanalyses += counts.modules_analyzed;
             record_prep(
                 entry,
@@ -1019,6 +1039,7 @@ pub(super) fn run_single_case<H: BackendHooks>(
                             controls: None,
                             cleanup: None,
                             tests: None,
+                            preflight_note: None,
                         },
                     );
                 }
@@ -1108,6 +1129,11 @@ pub(super) fn run_single_case<H: BackendHooks>(
         }
     }
 
+    for (target, note) in preflight_notes {
+        if let Some(report) = target_reports.get_mut(&target) {
+            report.preflight_note = Some(note);
+        }
+    }
     CaseReport {
         index: entry.index,
         case_id: entry.id.clone(),
@@ -1221,6 +1247,7 @@ fn record_prep(
                 controls: None,
                 cleanup: None,
                 tests: None,
+                preflight_note: None,
             },
         );
         return;
@@ -1309,6 +1336,7 @@ fn record_prep(
                     controls: None,
                     cleanup: None,
                     tests: None,
+                    preflight_note: None,
                 },
             );
         }
@@ -1334,6 +1362,7 @@ fn record_prep(
                     controls: None,
                     cleanup: None,
                     tests: None,
+                    preflight_note: None,
                 },
             );
         }
@@ -1355,6 +1384,7 @@ fn record_prep(
                     controls: None,
                     cleanup: None,
                     tests: None,
+                    preflight_note: None,
                 },
             );
         }
@@ -1421,6 +1451,7 @@ fn judge_terminal(
                 controls,
                 cleanup,
                 tests: None,
+                preflight_note: None,
             }
         }
         TerminalStatus::Failed(failure) => TargetReport {
@@ -1436,6 +1467,7 @@ fn judge_terminal(
             controls,
             cleanup,
             tests: None,
+            preflight_note: None,
         },
     }
 }

@@ -9,60 +9,70 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::time::Duration;
 
+fn bounded(message: &str) -> String {
+    message
+        .chars()
+        .take(256)
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect()
+}
+
 pub(super) struct Preflight {
     #[cfg(unix)]
     resident: Option<unix::Resident>,
     identity: Option<Value>,
     c_context: Option<(PathBuf, String, Value)>,
     go_context: Option<(PathBuf, String, Value)>,
-    c_noted: bool,
-    go_noted: bool,
+    c_unavailable: bool,
+    go_unavailable: bool,
+    failure: Option<String>,
+    note: Option<String>,
 }
 
 impl Preflight {
     pub(super) fn new(path: &Path) -> Self {
         #[cfg(unix)]
         {
-            let resident = match unix::Resident::spawn(path) {
-                Ok(resident) => Some(resident),
-                Err(error) => {
-                    eprintln!("static preflight unavailable ({error}); using ordinary builds");
-                    None
-                }
+            let (resident, failure) = match unix::Resident::spawn(path) {
+                Ok(resident) => (Some(resident), None),
+                Err(error) => (None, Some(format!("unavailable: {}", bounded(&error)))),
             };
             Self {
                 resident,
                 identity: None,
                 c_context: None,
                 go_context: None,
-                c_noted: false,
-                go_noted: false,
+                c_unavailable: false,
+                go_unavailable: false,
+                failure,
+                note: None,
             }
         }
         #[cfg(not(unix))]
         {
             let _ = path;
-            eprintln!("static preflight unavailable on this host; using ordinary builds");
             Self {
                 identity: None,
                 c_context: None,
                 go_context: None,
-                c_noted: false,
-                go_noted: false,
+                c_unavailable: false,
+                go_unavailable: false,
+                failure: Some("unavailable on this host".to_owned()),
+                note: None,
             }
         }
     }
 
-    pub(super) fn note_fallback(&mut self, language: &str) {
-        let noted = if language == "c" {
-            &mut self.c_noted
-        } else {
-            &mut self.go_noted
-        };
-        if !*noted {
-            eprintln!("static preflight {language}: no definitive rejection; using ordinary build");
-            *noted = true;
+    pub(super) fn note_fallback(&mut self, _language: &str) {
+        if self.note.is_none() {
+            self.note = Some(self.failure.clone().unwrap_or_else(|| {
+                "unavailable: incompatible context or diagnostic oracle".to_owned()
+            }));
         }
+    }
+
+    pub(super) fn take_note(&mut self) -> Option<String> {
+        self.note.take()
     }
 
     fn request(
@@ -81,7 +91,7 @@ impl Preflight {
             match result {
                 Ok(value) => Some(value),
                 Err(error) => {
-                    eprintln!("static preflight unavailable ({error}); using ordinary builds");
+                    self.failure = Some(format!("unavailable: {}", bounded(&error)));
                     self.resident = None;
                     None
                 }
@@ -98,7 +108,7 @@ impl Preflight {
         if self.identity.is_none() {
             let response = self.request("identity", "", json!({}), Duration::from_secs(5))?;
             if response["status"] != "identity" {
-                eprintln!("static preflight identity unavailable; using ordinary builds");
+                self.failure = Some("unavailable: helper identity unsupported".to_owned());
                 #[cfg(unix)]
                 {
                     self.resident = None;
@@ -117,6 +127,9 @@ impl Preflight {
         context: Value,
         contract: &TargetContract,
     ) -> Option<String> {
+        if (language == "c" && self.c_unavailable) || (language == "go" && self.go_unavailable) {
+            return None;
+        }
         // A checker diagnostic cannot prove the ordinary compiler's token or refusal oracle.
         if !contract.reject_tokens.is_empty()
             || !contract.stderr_contains.is_empty()
@@ -136,13 +149,23 @@ impl Preflight {
                 if diag.is_empty() || super::named_capability_refusal(diag).is_some() {
                     return None;
                 }
+                self.note = Some("rejected: skipped ordinary build".to_owned());
                 Some(format!("{language} static preflight rejected: {diag}"))
             }
             "unavailable" => {
-                eprintln!(
-                    "static preflight {language} unavailable: {}; using ordinary build",
-                    response["diagnostic"].as_str().unwrap_or("unknown")
-                );
+                if language == "c" {
+                    self.c_unavailable = true;
+                } else {
+                    self.go_unavailable = true;
+                }
+                self.note = Some(format!(
+                    "unavailable: {}",
+                    bounded(response["diagnostic"].as_str().unwrap_or("unknown"))
+                ));
+                None
+            }
+            "accepted" => {
+                self.note = Some("accepted: using ordinary build".to_owned());
                 None
             }
             _ => None,
@@ -159,6 +182,9 @@ impl Preflight {
         work: &Path,
         limits: &ResourceLimits,
     ) -> Option<String> {
+        if super::named_capability_refusal(&work.to_string_lossy()).is_some() {
+            return None;
+        }
         let source = std::str::from_utf8(source).ok()?;
         let pch = header?.with_extension("h.pch");
         if !pch.is_file() {
@@ -219,6 +245,9 @@ impl Preflight {
         build_dir: &Path,
         limits: &ResourceLimits,
     ) -> Option<String> {
+        if super::named_capability_refusal(&work.to_string_lossy()).is_some() {
+            return None;
+        }
         let runtime = runtime?.canonicalize().ok()?;
         // Different module graphs can change import data. Restrict reuse to the dependency-free
         // runtime module and the same workspace/toolchain settings as the staged build.
@@ -349,34 +378,34 @@ fn fingerprint(root: &Path) -> Option<String> {
                 return None;
             }
             let path = entry.path();
-            data.extend_from_slice(path.strip_prefix(root).ok()?.as_os_str().as_encoded_bytes());
-            data.push(0);
+            let name = path.strip_prefix(root).ok()?.as_os_str().as_encoded_bytes();
+            data.extend_from_slice(&name.len().to_le_bytes());
+            data.extend_from_slice(name);
+            let meta = entry.metadata().ok()?;
+            data.extend_from_slice(&meta.len().to_le_bytes());
+            data.extend_from_slice(
+                &meta
+                    .modified()
+                    .ok()?
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .ok()?
+                    .as_nanos()
+                    .to_le_bytes(),
+            );
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt;
+                data.extend_from_slice(&meta.dev().to_le_bytes());
+                data.extend_from_slice(&meta.ino().to_le_bytes());
+                data.extend_from_slice(&meta.ctime().to_le_bytes());
+                data.extend_from_slice(&meta.ctime_nsec().to_le_bytes());
+            }
+            if data.len() > 4 * 1024 * 1024 {
+                return None;
+            }
             if ty.is_dir() {
                 visit(root, &path, data)?;
-            } else if ty.is_file() {
-                if path
-                    .extension()
-                    .is_some_and(|ext| ext == "pch" || ext == "gch")
-                {
-                    let meta = std::fs::metadata(path).ok()?;
-                    data.extend_from_slice(&meta.len().to_le_bytes());
-                    data.extend_from_slice(
-                        &meta
-                            .modified()
-                            .ok()?
-                            .duration_since(std::time::UNIX_EPOCH)
-                            .ok()?
-                            .as_nanos()
-                            .to_le_bytes(),
-                    );
-                    continue;
-                }
-                let bytes = std::fs::read(path).ok()?;
-                if data.len().checked_add(bytes.len())? > 32 * 1024 * 1024 {
-                    return None;
-                }
-                data.extend_from_slice(&bytes);
-            } else {
+            } else if !ty.is_file() {
                 return None;
             }
         }
@@ -390,15 +419,29 @@ fn fingerprint(root: &Path) -> Option<String> {
 fn tool_stamp(path: &Path) -> Option<String> {
     let path = path.canonicalize().ok()?;
     let meta = std::fs::metadata(&path).ok()?;
+    #[cfg(unix)]
+    let identity = {
+        use std::os::unix::fs::MetadataExt;
+        format!(
+            "{}:{}:{}:{}",
+            meta.dev(),
+            meta.ino(),
+            meta.ctime(),
+            meta.ctime_nsec()
+        )
+    };
+    #[cfg(not(unix))]
+    let identity = String::new();
     Some(format!(
-        "{}:{}:{}",
+        "{}:{}:{}:{}",
         path.display(),
         meta.len(),
         meta.modified()
             .ok()?
             .duration_since(std::time::UNIX_EPOCH)
             .ok()?
-            .as_nanos()
+            .as_nanos(),
+        identity
     ))
 }
 
@@ -419,6 +462,7 @@ mod unix {
         child: Child,
         input: ChildStdin,
         output: ChildStdout,
+        _control_fds: super::super::fork_control::ControlFdGuard,
         next_id: u64,
     }
 
@@ -426,6 +470,12 @@ mod unix {
         // SAFETY: fcntl only reads and updates flags on this live owned descriptor.
         let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
         if flags == -1 || unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } == -1
+        {
+            return Err(std::io::Error::last_os_error());
+        }
+        let descriptor_flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
+        if descriptor_flags == -1
+            || unsafe { libc::fcntl(fd, libc::F_SETFD, descriptor_flags | libc::FD_CLOEXEC) } == -1
         {
             return Err(std::io::Error::last_os_error());
         }
@@ -451,10 +501,22 @@ mod unix {
                 let _ = child.wait();
                 return Err(e.to_string());
             }
+            let control_fds = match super::super::fork_control::register_preflight(
+                input.as_raw_fd(),
+                output.as_raw_fd(),
+            ) {
+                Ok(guard) => guard,
+                Err(error) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(error.to_owned());
+                }
+            };
             Ok(Self {
                 child,
                 input,
                 output,
+                _control_fds: control_fds,
                 next_id: 0,
             })
         }
@@ -565,101 +627,5 @@ mod unix {
 }
 
 #[cfg(all(test, unix))]
-mod tests {
-    use super::{Preflight, unix::Resident};
-    use serde_json::json;
-    use std::os::unix::fs::PermissionsExt;
-    use std::time::Duration;
-
-    #[test]
-    fn clang_driver_context_is_read_without_guessing_escaped_arguments() {
-        let output = "clang version\n \"clang\" \"-cc1\" \"-triple\" \"arm64-apple-macosx15.0.0\" \"-isysroot\" \"/sdk path\"";
-        assert_eq!(
-            super::driver_arg(output, "-triple"),
-            Some("arm64-apple-macosx15.0.0")
-        );
-        assert_eq!(super::driver_arg(output, "-isysroot"), Some("/sdk path"));
-        assert_eq!(
-            super::driver_arg("\"clang\" \"-cc1\" \"-isysroot\" \"/a\\\"b\"", "-isysroot"),
-            None
-        );
-    }
-
-    fn script(body: &str) -> (tempfile::TempDir, std::path::PathBuf) {
-        let dir = tempfile::tempdir().expect("temporary checker directory");
-        let path = dir.path().join("checker");
-        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).expect("write checker");
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
-            .expect("chmod checker");
-        (dir, path)
-    }
-
-    #[test]
-    fn resident_reuses_process_and_checks_ids() {
-        let (_dir, path) = script(
-            "read line; printf '%s\\n' '{\"version\":1,\"id\":\"1\",\"status\":\"rejected\",\"diagnostic\":\"error\"}'; read line; printf '%s\\n' '{\"version\":1,\"id\":\"2\",\"status\":\"accepted\",\"diagnostic\":\"\"}'",
-        );
-        let mut checker = Resident::spawn(&path).expect("spawn");
-        assert_eq!(
-            checker
-                .request("go", "first", json!({}), Duration::from_secs(2))
-                .unwrap()["status"],
-            "rejected"
-        );
-        assert_eq!(
-            checker
-                .request("go", "second", json!({}), Duration::from_secs(2))
-                .unwrap()["status"],
-            "accepted"
-        );
-    }
-
-    #[test]
-    fn resident_handles_timeout_crash_and_bad_id() {
-        for body in [
-            "read line; exec sleep 5",
-            "exit 1",
-            "read line; printf '%s\\n' '{\"version\":1,\"id\":\"wrong\",\"status\":\"accepted\",\"diagnostic\":\"\"}'",
-        ] {
-            let (_dir, path) = script(body);
-            let mut checker = Resident::spawn(&path).expect("spawn");
-            assert!(
-                checker
-                    .request("go", "x", json!({}), Duration::from_millis(100))
-                    .is_err()
-            );
-        }
-    }
-
-    #[test]
-    fn rejection_is_failed_and_reused_checker_accepts_next_case() {
-        let (_dir, path) = script(
-            "read line; printf '%s\\n' '{\"version\":1,\"id\":\"1\",\"status\":\"rejected\",\"diagnostic\":\"ordinary source error\"}'; read line; printf '%s\\n' '{\"version\":1,\"id\":\"2\",\"status\":\"accepted\",\"diagnostic\":\"\"}'",
-        );
-        let input = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(
-            "../../corpus/behavior/byte-slice-view/byte-view-endian-tensor-roundtrip/main.fab",
-        );
-        let manifest = super::super::manifest::load_single_manifest(&input, &["go"])
-            .ok()
-            .expect("manifest");
-        let contract = manifest.cases[0].target("go").expect("contract");
-        let mut checker = Preflight::new(&path);
-        let diagnostic = checker
-            .judge("go", "package main", json!({}), contract)
-            .expect("definitive rejection");
-        let (status, class, _, _) =
-            super::super::unified_targets::judge_diagnostics_against_contract(
-                contract,
-                &diagnostic,
-                None,
-                "build",
-            );
-        assert_eq!(status, "fail");
-        assert!(class.is_none());
-        assert!(
-            checker
-                .judge("go", "package main", json!({}), contract)
-                .is_none()
-        );
-    }
-}
+#[path = "static_preflight_test.rs"]
+mod tests;

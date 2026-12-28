@@ -1436,6 +1436,19 @@ fn static_preflight_skips_only_rejected_go_builds() {
         TargetPrep::Failed { .. }
     ));
     assert!(matches!(build(None), TargetPrep::Failed { .. }));
+    let mut pinned = contract.clone();
+    pinned.reject_tokens.push("E0001".to_owned());
+    assert!(matches!(
+        ProductionBackends.build_external_preflight(
+            "go",
+            b"package main\nfunc main() {}\n",
+            &pinned,
+            &root,
+            &limits,
+            Some(&mut preflight)
+        ),
+        TargetPrep::Failed { .. }
+    ));
     drop(preflight);
     let mut missing = super::super::static_preflight::Preflight::new(&root.join("missing"));
     assert!(matches!(
@@ -1472,7 +1485,7 @@ fn static_preflight_skips_only_rejected_go_builds() {
             .expect("build log")
             .lines()
             .count(),
-        5
+        6
     );
 }
 
@@ -1569,4 +1582,18 @@ fn static_preflight_skips_only_rejected_c_builds() {
         root.join("build.log").exists(),
         "acceptance must invoke clang"
     );
+    let before = fs::read_to_string(root.join("build.log"))
+        .expect("build log")
+        .lines()
+        .count();
+    write_file(&root.join("include/faber.h.pch"), "changed PCH");
+    assert!(matches!(
+        build(Some(&mut preflight)),
+        TargetPrep::Failed { .. }
+    ));
+    let after = fs::read_to_string(root.join("build.log"))
+        .expect("build log")
+        .lines()
+        .count();
+    assert!(after > before, "stale PCH must use ordinary build");
 }
