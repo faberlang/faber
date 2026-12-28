@@ -4,7 +4,8 @@ Fixture-level verification ledger for `#3008` under Epic `#2980` (*Resolve cross
 
 ## Environment, Revision & Toolchains
 
-- **Compiler revision:** `cb077e50d` (`main`, `faber 1.45.0` built as `target/release/faber-full` with `all-emitters,prebuilt-clif-runtime`, in-process `faber-emit-c`, `faber-emit-go`, `faber-gen-isa`, and `clif-jit`)
+- **Baseline reference:** `98a27e25c` (`#2975`, `1,622`-fixture cohort)
+- **Current compiler revision:** `cb077e50d` (`main`, `faber 1.45.0` built as `target/release/faber-full` with `all-emitters,prebuilt-clif-runtime`, in-process `faber-emit-c`, `faber-emit-go`, `faber-gen-isa`, and `clif-jit`)
 - **Toolchains:**
   - `clang`: `Homebrew clang version 23.1.5`
   - `libclang` / `llvm-config`: `23.1.5`
@@ -23,20 +24,20 @@ Fixture-level verification ledger for `#3008` under Epic `#2980` (*Resolve cross
   target/services/bin/probe c run "$n" staged >target/services/joint.tsv 2>target/services/joint.log
   ```
 
-## Baseline vs. Current Cohort Comparison
+## Baseline (`98a27e25c`) vs. Current (`cb077e50d`) Cohort Comparison
 
-| Metric | Original `#2975` Baseline | Current (`cb077e50d`) | Delta / Notes |
+| Metric | Original `#2975` (`98a27e25c`) | Current (`cb077e50d`) | Delta / Notes |
 | --- | ---: | ---: | --- |
-| Full selected cohort | 1,622 | **1,606** | `-16` leaked `kernel`/`comptime` fixtures excluded in `#3404` |
+| Full selected cohort | 1,622 | **1,606** | `-32` excluded by `#3404` selector fix + `+16` newly eligible (`1,622 - 32 + 16 = 1,606`; exact paths below) |
 | Paired static-checked cohort | 800 | **800** | Checksum-ordered first 800 fixtures where both C & Go emitted |
 | C static API rejections (`800` pair) | — | **8** | `790.2 ms` wall (`controls passed`) |
 | Go static API rejections (`800` pair) | — | **121** | `65.7 ms` wall (`controls passed`); `105/217` Go compile errors across full `1,606` cohort match `#2834` (`int` vs `int64`) |
 | Passed both C & Go static checks (`800` pair) | 664 | **672** | `+8` statically accepted |
 | Both static + CLIF passed (`800` pair) | 661 | **669** | `+8` eligible for execution parity |
 | **Execution disagreements (both static + CLIF pass)** | **78** | **54** | **`-24` eliminated (`30.8%` reduction)** |
-| — C only failed | 36 | **26** | `-10` (fixed by `#2981`, `#2982`, `#2983`, `#2984`, `#2985`, `#3015`, `#3016`) |
-| — Go only failed | 31 | **22** | `-9` (fixed by `#3013`, `#3015`, `#3017`, plus `int`/import/emission fixes) |
-| — Both C & Go failed | 11 | **6** | `-5` (fixed by `#3015`, `#3016`/`#3017`, and `#2981`–`#2985`) |
+| — C only failed | 36 | **26** | `-10` |
+| — Go only failed | 31 | **22** | `-9` |
+| — Both C & Go failed | 11 | **6** | `-5` |
 | Disagreements carrying `[case.targets.c]` pin | — | **53 / 54** | Only `1` unpinned case (`id=1450`, `caught-regex-error-text`) |
 | Additional both-static + CLIF disagreements outside `800` pair | — | **0** | `0` extra disagreements across the remaining `806` cohort entries |
 | Full `1,606` independent run (`matched_all`, wall) | — | **618** (`59.57 s`) | C: `pass=804`, `no-source=751`, `nonzero=22`, `wrong=20`, `build=9`; Go: `pass=941`, `no-source=394`, `compile=217`, `wrong=31`, `nonzero=23`; CLIF: `pass=1591`, `nonzero=15` |
@@ -48,15 +49,96 @@ Every row of `target/services/joint.tsv` (`1,606` independent `faber-full` invoc
 - **Shared vs. independent discrepancies across all `1,606` fixtures (C, Go, and CLIF):** **`0`**
 - **Attribution conclusion:** None of the `54` remaining disagreements originate in the shared frontend analysis or HIR handoff. Every remaining failure is an emitter-local (C or Go) lowering, formatting, or runtime issue.
 
-## Accounting Summary: Excluded, Fixed, Unstable, Pinned & Still Failing
+## Fixed Fixtures: Baseline (`#2975` / `#2980`) → Current (`cb077e50d`)
 
-- **Excluded (`16`):** `kernel` and `comptime` fixtures leaked by the earlier GNU-awk `\b` regex in `tools/resident-spike/select` were excluded in `#3404` (`1,622 → 1,606`).
-- **Fixed (`-24` disagreements resolved since `#2975`):**
-  - C memory/crash & display fixes: `#2981` (`#3424`), `#2982` (`#3426`), `#2983` (`#3429`), `#2984` (`#3480`), `#2985` (`#3486`), `#3015` (`#3498`), `#3016` (`#3495`).
-  - Go alias, import & display fixes: `#3013` (`#3428`), `#3015` (`#3498`), `#3017` (`#3481`).
-  - Static compile-time Go rejections (`int` vs `int64` loop locals): `105` of `217` Go compile failures across the `1,606` cohort remain tracked by `#2834`.
-- **Unstable (`1` of `54`):** `id=1431` (`corpus/behavior/template-holes/a-repeated-numbered-hole-reads-one-argument/main.fab`) flips between C `exit70` (`error: invalid Unicode scalar`) and C `wrong` (garbage UTF-8) depending on ASLR because `emitters-rs/c/src/text.rs` casts a `const char *` pointer to `uint32_t` (`#3527`).
-- **Fixture pins vs. unpinned:** `53` of the `54` remaining disagreements declare a `[case.targets.c]` diagnostic pin (`E1765` or target refusal) independent of the shared stdout oracle; `1` case (`id=1450`, `corpus/behavior/regex-conversio-failable/caught-regex-error-text/main.fab`) is unpinned (`#3530`).
+Each `#2980` C/Go execution defect tracked from the `#2975` cohort was re-verified on `cb077e50d` in `target/services/joint.tsv`:
+
+| Fix Issue (PR) | ID (`cb077e50d`) | Baseline Observation (`98a27e25c`) | Current (`C` / `Go` / `CLIF`) | `C-pin` | Static API (`C`/`Go`) | Fixture |
+| --- | ---: | --- | --- | :---: | :---: | --- |
+| `#2981` (`#3424`) | 517 | C RSS OOM (`>512 MiB`) | `pass` / `pass` / `pass` | yes | `true`/`true` | `corpus/behavior/empty-dense/empty-vector-and-matrix-run-as-their-typed-zeros/main.fab` |
+| `#2982` (`#3426`) | 1567 | C RSS OOM (`>512 MiB`) | `pass` / `compile` / `pass` | yes | `true`/`false` | `corpus/behavior/text-get/text-get-is-an-optional-character/main.fab` |
+| `#2983` (`#3429`) | 85 | C `SIGSEGV` | `pass` / `pass` / `pass` | yes | `true`/`true` | `corpus/behavior/register-lane/runner-traps-a-vector-lane-scalar-add/main.fab` |
+| `#2983` (`#3429`) | 886 | C `SIGSEGV` | `pass` / `pass` / `pass` | yes | `true`/`true` | `corpus/behavior/register-lane/runner-traps-a-vector-lane-scalar-sub/main.fab` |
+| `#2983` (`#3429`) | 316 | C `SIGSEGV` | `pass` / `pass` / `pass` | yes | `true`/`true` | `corpus/behavior/register-lane/runner-traps-a-vector-lane-scalar-mul/main.fab` |
+| `#2983` (`#3429`) | 1093 | C `SIGSEGV` | `pass` / `pass` / `pass` | yes | `true`/`true` | `corpus/behavior/register-lane/runner-traps-a-vector-lane-scalar-mul-reversed/main.fab` |
+| `#2983` (`#3429`) | 650 | C `SIGSEGV` | `pass` / `pass` / `pass` | yes | `true`/`true` | `corpus/behavior/register-lane/runner-keeps-in-range-integer-vector-lanes-exact/main.fab` |
+| `#2984` (`#3480`) | 507 | C native crash | `pass` / `pass` / `pass` | yes | `true`/`true` | `corpus/behavior/vector-coordinates/reads/main.fab` |
+| `#2984` (`#3480`) | 840 | C crash / nondeterministic stdout | `pass` / `pass` / `pass` | yes | `true`/`true` | `corpus/behavior/matrix-display/a-non-square-float-matrix-prints-nested-rows/main.fab` |
+| `#2985` (`#3486`) | 1239 | C `SIGSEGV` (Go `exit2`) | `pass` / `nonzero` (2, `#3533`) / `pass` | yes | `true`/`true` | `corpus/behavior/conversio-runtime/textus-numerus-width-overflow-is-a-catchable-conversio-error/main.fab` |
+| `#3013` (`#3428`) | 95 | Go wrong (`1,1,1,1,90,1,2`) | `pass` / `pass` / `pass` | yes | `true`/`true` | `corpus/behavior/optional/list-multiarg-call-result-alias/main.fab` |
+| `#3015` (`#3498`) | 116 | C & Go decimal bytes (`222 173 190 239`) | `pass` / `pass` / `pass` | yes | `true`/`true` | `corpus/behavior/float-bit-patterns/a-non-canonical-f32-pattern-survives-the-byte-round-trip/main.fab` |
+| `#3015` (`#3498`) | 289 | C & Go decimal bytes | `pass` / `pass` / `pass` | yes | `true`/`true` | `corpus/behavior/float-bit-patterns/a-quiet-nan-payload-and-negative-zero-survive/main.fab` |
+| `#3015` (`#3498`) | 763 | C & Go decimal bytes | `pass` / `pass` / `pass` | yes | `true`/`true` | `corpus/behavior/float-bit-patterns/a-signaling-f32-nan-keeps-its-payload/main.fab` |
+| `#3016` (`#3495`) & `#3017` (`#3481`) | 9 | C wrong (`78` vs `48`); Go missing `strconv` | `pass` / `pass` / `pass` | yes | `true`/`true` | `corpus/behavior/c-hazards/recovery-effects-sequence-with-sibling-argument/main.fab` |
+
+*(Additional disagreement reductions between `98a27e25c` and `cb077e50d` reflect concurrent C/Go emitter updates and the `32`-excluded / `16`-added cohort transition detailed below; static Go `int`-vs-`int64` compile rejections remain tracked by `#2834` (`105` of `217` Go compile errors across the `1,606` cohort).)*
+
+## Excluded & Newly Included Cohort Fixtures (`1,622 → 1,606`)
+
+Comparing `tools/resident-spike/targets/select` at `98a27e25c` (`1,622` fixtures) against `cb077e50d` (`1,606` fixtures) yields an exact symmetric diff of **32 excluded** and **16 newly included** fixtures (`1,622 - 32 + 16 = 1,606`).
+
+### Excluded (`32` fixtures removed by `#3404`'s `kernel`/`comptime`/`thread` selector fix)
+
+| # | Exclusion Reason | Fixture |
+| ---: | --- | --- |
+| 1 | `kernel` / device program | `corpus/behavior/ad-activation/cross-entropy-primal-companion/main.fab` |
+| 2 | `kernel` / device program (fixed on Metal in `#3408`) | `corpus/behavior/cross-entropy-batch-precision/main.fab` |
+| 3 | `kernel` / device program | `corpus/behavior/cross-entropy-extreme/main.fab` |
+| 4 | `kernel` / device program | `corpus/behavior/device-math/elementwise-tensor-tanh-tracks-the-precise-value/main.fab` |
+| 5 | `kernel` / device program | `corpus/behavior/device-math/f64-sin-cos-track-the-precise-value-across-both-reductions/main.fab` |
+| 6 | `kernel` / device program | `corpus/behavior/device-programs/empty-attention-runtime/main.fab` |
+| 7 | `kernel` / device program | `corpus/behavior/device-programs/empty-attention/main.fab` |
+| 8 | `kernel` / device program | `corpus/behavior/device-programs/empty-batched-matmul/main.fab` |
+| 9 | `kernel` / device program | `corpus/behavior/device-programs/empty-literal-rope/main.fab` |
+| 10 | `kernel` / device program | `corpus/behavior/device-programs/empty-literal-shared-gemv/main.fab` |
+| 11 | `kernel` / device program | `corpus/behavior/device-programs/empty-matmul/main.fab` |
+| 12 | `kernel` / device program | `corpus/behavior/device-programs/empty-runtime-rope/main.fab` |
+| 13 | `kernel` / device program (checked independently in `#2998`) | `corpus/behavior/device-programs/exact-axis-sum/main.fab` |
+| 14 | `kernel` / device program (checked independently in `#2998`) | `corpus/behavior/device-programs/generic-axis-extrema/main.fab` |
+| 15 | `kernel` / device program | `corpus/behavior/device-programs/runtime-rope-half-kernel-dispatches-on-cpu-kir/main.fab` |
+| 16 | `kernel` / device program | `corpus/behavior/device-programs/runtime-rope-kernel-dispatches-on-cpu-kir/main.fab` |
+| 17 | `kernel` / device program | `corpus/behavior/device-programs/runtime-shaped-product-is-refused-before-any-cpu-launch/main.fab` |
+| 18 | `kernel` / device program | `corpus/behavior/device-programs/runtime-shaped-product-launches-through-the-cpu-kir-dispatch/main.fab` |
+| 19 | `kernel` / device program | `corpus/behavior/device-scatter-add/scatter-add-backward-accumulates-repeated-ids/main.fab` |
+| 20 | `kernel` / `thread` program | `corpus/behavior/generic-params/policy-generic-scan-via-la/main.fab` |
+| 21 | `kernel` / device program | `corpus/behavior/host-kernel/shaped-sign/main.fab` |
+| 22 | `kernel` / device program | `corpus/behavior/kernel-call-default/single-lane-vector-two/main.fab` |
+| 23 | `kernel` / device program | `corpus/behavior/kernel-launch/scalar-entry-return-with-independent-outputs/main.fab` |
+| 24 | `kernel` / device program | `corpus/behavior/kernel-launch/three-sums-distinct-shapes/main.fab` |
+| 25 | `kernel` / device program | `corpus/behavior/kernel-launch/two-whole-tensor-outputs-run-one-kernel-per-output/main.fab` |
+| 26 | `kernel` / device program | `corpus/behavior/kernel-launch/u32-scalar-entry-return/main.fab` |
+| 27 | `kernel` / device program | `corpus/behavior/kernel-size-arithmetic/runtime-size-binding-feeds-kernel-i64-size-arithmetic/main.fab` |
+| 28 | `comptime` keyword (previously leaked via `\b` awk bug) | `corpus/behavior/policy-float/comptime-saturating-clamps/main.fab` |
+| 29 | `kernel` / device program | `corpus/behavior/set-key-carriers/typed-set-keys-feed-tensor-indices/main.fab` |
+| 30 | `kernel` / device program | `corpus/behavior/tensor-shift/span-stencil-four-point/main.fab` |
+| 31 | `kernel` / device program | `corpus/behavior/tensor-shift/static-empty-whole-tensor/main.fab` |
+| 32 | `thread` / `kernel` collectives | `corpus/behavior/thread-ordered/la-collectives/main.fab` |
+
+### Newly Included (`16` fixtures added or eligible after `98a27e25c`)
+
+| # | Status | Fixture |
+| ---: | --- | --- |
+| 1 | Eligible after `faber:console` selector support (`#3404`) | `corpus/behavior/console-selective-import/members-bind-under-aliases/main.fab` |
+| 2 | Added after `98a27e25c` | `corpus/behavior/copy-duplicate/collection-intrinsic-copy-arg-duplicates-deeply/main.fab` |
+| 3 | Eligible after `faber:console` selector support | `corpus/behavior/faber-stdlib/dual-faber-and-norma-import/main.fab` |
+| 4 | Eligible after `faber:console` / prelude updates | `corpus/behavior/fault-prelude/conversion-fault-constructs-and-matches-en/main.fab` |
+| 5 | Eligible after `faber:console` / prelude updates | `corpus/behavior/fault-prelude/conversion-fault-constructs-and-matches-without-import/main.fab` |
+| 6 | Eligible after `faber:console` selector support | `corpus/behavior/getting-started-readme/public-1/main.fab` |
+| 7 | Eligible after `faber:console` selector support | `corpus/behavior/getting-started-readme/public-3/main.fab` |
+| 8 | Eligible after `faber:console` selector support | `corpus/behavior/getting-started-readme/public-4/main.fab` |
+| 9 | Eligible after `faber:console` selector support | `corpus/behavior/getting-started-readme/public-8/main.fab` |
+| 10 | Added after `98a27e25c` | `corpus/behavior/json-genus/missing-fields-use-declared-defaults/main.fab` |
+| 11 | Eligible after `faber:console` selector support | `corpus/behavior/non-native-ints/accept-packed-word-and-byte-conversions/main.fab` |
+| 12 | Eligible after `faber:console` selector support | `corpus/behavior/regex-consentit/regex-consentit-handles-wave3-lint-pattern-shapes/main.fab` |
+| 13 | Eligible after `faber:console` selector support | `corpus/behavior/reserved-target-names/go-keywords-and-packages-as-faber-names/main.fab` |
+| 14 | Eligible after `faber:console` selector support | `corpus/behavior/reserved-target-names/package-names-in-text-and-comments/main.fab` |
+| 15 | Added after `98a27e25c` | `corpus/behavior/tensor/dense-f64-loop/main.fab` |
+| 16 | Added after `98a27e25c` | `corpus/behavior/tensor/dense-f64-rmw-nonfinite/main.fab` |
+
+## Unstable Case (`1 / 54`) & Pin Breakdown
+
+- **Unstable (`1`):** `id=1431` (`corpus/behavior/template-holes/a-repeated-numbered-hole-reads-one-argument/main.fab`) flips between C `nonzero` (`exit 70`, `error: invalid Unicode scalar`) and C `wrong` (garbage UTF-8 output) across runs of byte-identical C source due to ASLR on a `(uint32_t)(const char *)` cast in `emitters-rs/c/src/text.rs` (tracked by `#3527`).
+- **Pinned vs. unpinned:** `53` of the `54` remaining disagreements declare a `[case.targets.c]` diagnostic pin (`diagnostics = ["E1765"]`) independent of the shared stdout oracle; `1` case (`id=1450`, `corpus/behavior/regex-conversio-failable/caught-regex-error-text/main.fab`) carries no C pin (`#3530`).
 
 ## Owner-Specific Failure Groups (`54 / 54` Linked)
 
