@@ -2054,32 +2054,7 @@ fn split_exit_status(status: ExitStatus) -> (Option<i32>, Option<i32>) {
     (status.code(), None)
 }
 
-/// Kill the worker's process group (and direct PID) without spawning a helper binary on Unix.
-#[cfg(unix)]
+/// Kill the worker's process group (and direct PID) via the shared corpus isolation helper.
 fn kill_process_group(leader: u32) {
-    let Ok(pid) = libc::pid_t::try_from(leader) else {
-        return;
-    };
-    if pid <= 0 {
-        return;
-    }
-    // SAFETY: `pid` is a positive child PID returned by `Child::id`, which leads its own
-    // process group via `CommandExt::process_group(0)`. Signaling `-pid` and `pid` with
-    // `SIGKILL` touches no Rust memory and ignores already-exited groups.
-    unsafe {
-        let _group_rc = libc::kill(-pid, libc::SIGKILL);
-        let _direct_rc = libc::kill(pid, libc::SIGKILL);
-    }
-}
-
-#[cfg(not(unix))]
-fn kill_process_group(leader: u32) {
-    drop(
-        Command::new("taskkill")
-            .args(["/F", "/T", "/PID"])
-            .arg(leader.to_string())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status(),
-    );
+    let _signaled = super::isolation::kill_process_group(leader);
 }
