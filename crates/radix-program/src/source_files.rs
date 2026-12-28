@@ -885,7 +885,7 @@ fn load_peeled_body(
 ///
 /// Declared frontmatter `edition` values are always validated even when `config.edition_explicit`
 /// wins for selection, so malformed or unknown declared editions never pass silently.
-fn resolve_source_edition(
+pub(crate) fn resolve_source_edition(
     path: &Path,
     config: &Config,
     manifest: Option<&FaberManifest>,
@@ -948,7 +948,7 @@ fn resolve_source_edition(
 /// when that explicit selection contains no pack. This selection step does not
 /// perform the caller's default-pack lookup. Otherwise a frontmatter declaration
 /// must load successfully, and loader diagnostics are preserved without relabeling.
-fn resolve_locale_pack(
+pub(crate) fn resolve_locale_pack(
     path: &Path,
     config: &Config,
     locale_loader: LocaleLoader,

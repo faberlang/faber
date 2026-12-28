@@ -129,7 +129,7 @@ fn native_16_lane_copy_lowers_and_preserves_odd_buffer_bytes() {
             function,
             signature: &signature,
             context: validated.validation(),
-            domain: 0,
+            domain: Some(0),
             rank: 1,
             nested_workgroup: None,
             functions: &[],

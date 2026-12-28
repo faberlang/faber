@@ -249,7 +249,7 @@ fn a_loop_kernel_still_plans_a_lane_grid() {
     assert_eq!(
         program.kernels[0].plan,
         CollectionKernelPlan::LaneGrid {
-            source_resource: 0,
+            source_resource: Some(0),
             rank: 2,
             nested_workgroup: None,
             group_outer_axes: None,
@@ -269,7 +269,7 @@ fn a_nested_reduce_plans_one_cooperative_workgroup_per_outer_coordinate() {
     assert_eq!(
         program.kernels[0].plan,
         CollectionKernelPlan::LaneGrid {
-            source_resource: 0,
+            source_resource: Some(0),
             rank: 2,
             nested_workgroup: Some(radix_kir_lower::kernel_plan::GRID_REDUCE_WORKGROUP),
             group_outer_axes: None,

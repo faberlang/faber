@@ -785,8 +785,7 @@ pub const MAX_REDIRECTS: usize = 5;
 /// Returns [`LeafError`] on URL/port rejection, connect, TLS, parse, checked body-limit, or I/O
 /// failure; an unusable/missing redirect `Location`; or exhaustion of [`MAX_REDIRECTS`]. Helpers
 /// can identify `http:request` rather than `http:fetch`. Earlier network requests are not undone.
-/// A declared-length short read is an error, but EOF before the next chunk-size line currently
-/// returns the chunk payloads accumulated so far rather than rejecting the truncated message.
+/// A declared-length short read or EOF before the next chunk-size line is an error.
 ///
 /// # Panics
 ///
@@ -1995,10 +1994,7 @@ fn read_chunked_body(
                 .read(&mut scratch)
                 .map_err(|err| LeafError::from_io(route, "", &err))?;
             if n == 0 {
-                if route == "http:accept" {
-                    return Err(LeafError::closed(route, "truncated chunk size"));
-                }
-                break;
+                return Err(LeafError::closed(route, "truncated chunk size"));
             }
             pending.extend_from_slice(&scratch[..n]);
             continue;

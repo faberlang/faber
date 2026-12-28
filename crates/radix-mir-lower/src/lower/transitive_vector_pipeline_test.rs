@@ -52,7 +52,7 @@ fn transitive_vector_return_lowers() {
                 function,
                 signature: &signature,
                 context: validated.validation(),
-                domain: 0,
+                domain: Some(0),
                 rank: 1,
                 nested_workgroup: None,
                 functions,

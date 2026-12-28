@@ -674,15 +674,19 @@ impl Body<'_> {
         // parameters must share one name for its dispatch bound to apply.
         let domain_binding = self
             .kernel()
-            .signature
-            .resources_by_binding()
-            .filter(|resource| {
-                matches!(
-                    resource.kind,
-                    radix_mir::MirKernelResourceKind::StorageBuffer
-                )
+            .domain
+            .and_then(|domain| {
+                self.kernel()
+                    .signature
+                    .resources_by_binding()
+                    .filter(|resource| {
+                        matches!(
+                            resource.kind,
+                            radix_mir::MirKernelResourceKind::StorageBuffer
+                        )
+                    })
+                    .nth(domain)
             })
-            .nth(self.kernel().domain)
             .map(|resource| super::super::param_name(resource.binding));
         let extent_buffer = self
             .bindings()

@@ -20,7 +20,7 @@ import from "norma:console"
 # =============================================================================
 #
 # What this teaches:
-#   • `list<int> ↦ Pair`, with `type Pair = list<int, [2]>`, checks the source
+#   • `list<signed> ↦ Pair`, with `type Pair = list<signed, [2]>`, checks the source
 #     length against the alias's capacity when the conversion runs.
 #   • A source longer than the capacity takes the `⊥` recovery value.
 #

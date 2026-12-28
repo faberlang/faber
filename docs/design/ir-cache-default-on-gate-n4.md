@@ -6,8 +6,8 @@
 - **Binary profile**: **Debug** (`target/debug/faber`, `faber 1.40.0`, default features `["run", "prebuilt-clif-runtime", "hir-faber", "hir-fhir"]`, SHA-256 `4b1578c73af37cd000b9647b66dee1b4ca710dad1ba43b50a7315be883ee5827`)
 - **Matched Wasm emitter plugin**: In-tree `emitters/wasm` built outside the repo with the matched debug `faber` binary (SHA-256 `db41c73581e0d00d767e52e8c8656e0a516e8df54ea35cbe74f7654c2c068622`; protocol `1`, HIR schema `169`, `package_omit_local_providers: true`, `package_compact_hir: true`, `package_bfab_versions: [1]`, `package_module_digests: true`)
 - **Host / Runtimes**: `Darwin`, `arm64`, Python `3.13.18`, Node `v24.22.1`
-- **Default behavior**: **Unchanged.** `FABER_IR_CACHE` remains **strictly opt-in** (`FABER_IR_CACHE=1`). Do **not** flip default-on until the cutover blockers in §7 are closed.
-- **Recommendation**: **`CONDITIONAL GO`** — **0 false hits** across every live differential check, concurrency race, signed-input probe, sustained edit loop, and fault injection; hold default-on until `faber clean --ir-cache` / GC covers all cache subtrees (`wasm-fragments/`, `check/`, `test/`, `outputs/`) and the 8 pre-existing `faber --test integration` failures on `main` are resolved or reconciled.
+- **Current default behavior**: IR caching is default-on; `--no-ir-cache` disables it. The measurements and recommendation below describe the historical tested revision, except where explicitly marked as current.
+- **Recommendation**: **`CONDITIONAL GO`** — **0 false hits** across every live differential check, concurrency race, signed-input probe, sustained edit loop, and fault injection; at the tested revision, hold default-on until `faber clean --ir-cache` / GC covers all cache subtrees (`wasm-fragments/`, `check/`, `test/`, `outputs/`) and the 8 pre-existing `faber --test integration` failures on `main` are resolved or reconciled.
 
 ---
 
@@ -39,7 +39,7 @@ Executed `emitters/wasm/tests/verify_combined_invalidation_g5.py` against the ma
   - Revert (`06_edit_and_revert`): `bw/bd=0/9` (100% blob deduplication), restored exact baseline SHA-12 `27a1f5e79d3e`.
   - Live G1 (`07`/`07b`), G2 (`08`/`08b`), G4 warning replay (`09`/`09b`): all cold-published and served live exact hits (`H=1, A=0, E=0`).
   - Live G3 device demand (`09c`–`09g`): cold publish with `device_demand_digest` (`44150381ab66`), warm exact hit (`H=1`), corrupt-blob fail-closed rebuild (`bw/bd=0/3`), caller-edit transport reuse (`E/R=1/1`, `afe1be6df126`), and post-edit exact hit (`H=1`).
-  - Modes & exclusions: `10a` `build --deny-warnings` (`64/64`), `10b` `check --deny-warnings` (`65/65`), `11` `emit` route isolation (`bw/bd=1/8`), `12` `FABER_IR_CACHE_BYPASS=1` (`miss=bypassed`), `13` `check` isolated `ir/v1/check` subtree, `19` `build -t clif` ignored Wasm store.
+  - Modes & exclusions: `10a` `build --deny-warnings` (`64/64`), `10b` `check --deny-warnings` (`65/65`), `11` `emit` route isolation (`bw/bd=1/8`), `12` historical environment bypass (`miss=bypassed`), `13` `check` isolated `ir/v1/check` subtree, `19` `build -t clif` ignored Wasm store.
   - Errors & recovery: `14` syntax error (`65/65`), `15` type error (`65/65`), `16` deleted provider (`65/65`), `17` repair (`H=1`, `27a1f5e79d3e`), `18` post-repair warm hit (`H=1`).
 
 ---
@@ -48,7 +48,9 @@ Executed `emitters/wasm/tests/verify_combined_invalidation_g5.py` against the ma
 
 Legend: `t` = wall time (s), `ref` = isolated uncached clean invocation wall time (s), `rss` = per-invocation peak RSS via POSIX `wait4` (MiB), `plug` = `plugin.launches`, `H` = `exact_hits`, `A/S/L` = `analyzed/skipped/reloaded`, `E/R` = `encoded/transport_modules_reused`, `bw/bd` = `blobs_written/blobs_deduped`.
 
-All 40 steps passed (`ok=True`, `false_hits=0`, exit code / `.wasm` SHA-256 / normalized stdout & stderr exact parity with clean reference).
+At the tested revision, all 40 steps passed (`ok=True`, `false_hits=0`, exit code / `.wasm` SHA-256 / normalized stdout & stderr exact parity with clean reference).
+
+The AIR rows below describe the current contract rather than measured results from that historical run; see `crates/faber/tests/standalone_air_ir_cache_cli_test.rs:233` and `:298` (see also the canonical and shared-slot tests at `:306` and `:420`) for the test receipt.
 
 | Step | Route | Exit (c/r) | `t` / `ref` (s) | RSS (MiB) | `plug` | `H` | `A/S/L` | `E/R` | `bw/bd` | Notes |
 | --- | --- | :---: | :---: | ---: | :---: | :---: | :---: | :---: | :---: | --- |
@@ -62,7 +64,7 @@ All 40 steps passed (`ok=True`, `false_hits=0`, exit code / `.wasm` SHA-256 / no
 | `wasm_build_revert_warm` | `build-wasm` | `0/0` | **`0.078 / 0.492`** | **`36.5`** | **`0`** | **`1`** | **`0/0/0`** | `0/0` | `0/0` | **6.3× vs clean** (L1 hit) |
 | `wasm_emit_cold` | `emit-wasm` | `0/0` | `0.729 / 0.486` | `112.6` | `1` | `0` | `8/0/0` | `8/0` | `1/8` | Route-isolated from `build` |
 | `wasm_emit_warm_noop` | `emit-wasm` | `0/0` | **`0.080 / 0.487`** | **`36.5`** | **`0`** | **`1`** | **`0/0/0`** | `0/0` | `0/0` | **6.1× vs clean** (L1 hit) |
-| `wasm_emit_bypass` | `emit-wasm` | `0/0` | `0.487 / 0.482` | `109.6` | `1` | `0` | `8/0/0` | `8/0` | `0/0` | `FABER_IR_CACHE_BYPASS=1` |
+| `wasm_emit_bypass` | `emit-wasm` | `0/0` | `0.487 / 0.482` | `109.6` | `1` | `0` | `8/0/0` | `8/0` | `0/0` | Historical environment bypass (retired) |
 | `wasm_emit_no_ir_cache_flag` | `emit-wasm` | `0/0` | `0.488 / 0.483` | `109.5` | `1` | `0` | `8/0/0` | `8/0` | `0/0` | `--no-ir-cache` flag |
 | `check_cold` | `check` | `0/0` | `0.707 / 0.426` | `116.1` | `0` | `0` | `8/0/0` | `8/0` | `9/0` | Isolated `ir/v1/check` |
 | `check_warm_noop` | `check` | `0/0` | **`0.040 / 0.420`** | **`37.0`** | `0` | **`1`** | **`0/0/0`** | `0/0` | `0/0` | **10.5× vs clean, 17.7× vs cold** |
@@ -86,7 +88,8 @@ All 40 steps passed (`ok=True`, `false_hits=0`, exit code / `.wasm` SHA-256 / no
 | `run_warm_noop` | `run` | `0/0` | `0.952 / 0.931` | `101.5` | `0` | **`1`** | **`0/0/0`** | `0/0` | `0/0` | stdout `37` |
 | `run_leaf_edit` | `run` | `0/0` | `1.320 / 0.929` | `107.6` | `0` | `0` | `2/0/0` | `2/0` | `2/1` | stdout `38` |
 | `run_revert` | `run` | `0/0` | `1.294 / 0.927` | `107.6` | `0` | `0` | `2/0/0` | `2/0` | `0/3` | stdout `37` |
-| `emit_air_cold` / `warm` | `emit-air` | `0/0` | `0.021 / 0.021` | `37.9` | `0` | `0` | `0/0/0` | `0/0` | `0/0` | `miss=authored_exact` (`#198` guardrail) |
+| `emit_air_canonical_cold` / `emit_air_canonical_warm` | `emit-air` | — | — | — | — | `0` / `1` | — | — | — | Current contract: cold publishes one generation to `target/faber/ir/v2` (`heads/air.json`); warm exact-hits with byte-identical output; `--no-ir-cache` touches nothing. |
+| `emit_air_standalone_cold` / `emit_air_standalone_warm` | `emit-air-standalone` | — | — | — | — | `0` / `1` | — | — | — | Current harness checks cold miss, warm hit and uncached parity; standalone and canonical routes share the AIR slot. |
 | `emit_lir_cold` / `warm` | `emit-lir` | `69/69` | `0.011 / 0.010` | `12.2` | `0` | `0` | `0/0/0` | `0/0` | `0/0` | Optional `--features lir` absent in default build |
 | `emit_kir_cold` / `warm` | `emit-kir` | `0/0` | `0.509 / 0.496` | `103.3` | `0` | `0` | `0/0/0` | `0/0` | `0/0` | `store_exists=false` (fail-closed bypass on fixture) |
 
@@ -133,7 +136,7 @@ All 40 steps passed (`ok=True`, `false_hits=0`, exit code / `.wasm` SHA-256 / no
 
 ## 5. Sustained Edit Loop, Disk Usage, and `faber clean --ir-cache` Audit
 
-Ran 20 consecutive distinct edits to `leaf.fab` on `m8-x2-b16` with `FABER_IR_CACHE=1` (default hardcoded `StorageBudget::default().max_bytes = 256 MiB`, 80% GC trigger = `204.8 MiB`):
+Ran 20 consecutive distinct edits to `leaf.fab` on `m8-x2-b16` with caching enabled (default hardcoded `StorageBudget::default().max_bytes = 256 MiB`, 80% GC trigger = `204.8 MiB`):
 
 | Iteration | Total Store (B) | `blobs/` (B) | `generations/` (B) | `outputs/` (B) | `wasm-fragments/` (B) | Wall Time (s) |
 | :---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -193,13 +196,13 @@ Result: **`56 passed; 8 failed; 0 ignored`** (`23.88s`, **0 false hits**). Every
 
 - **`emitter_package.rs` pre-policy diagnostic severity**: Retained per [ir-cache-allowlist-g5.md](ir-cache-allowlist-g5.md) §8 item 2 — `capture_diagnostic_replay_record` fails closed whenever `DiagnosticReplayPolicy::resolve_severity` disagrees with the producer diagnostic severity (e.g., soft deprecations such as `W0059`).
 - **Track O (BFAB v1)**: Remains parked/experimental (`FABER_EXPERIMENTAL_BFAB=1`) pending `#645` and H6 re-entry criteria ([bfab-production-decision-h6.md](bfab-production-decision-h6.md)).
-- **`emit --target air` / `lir` / `kir`**: Standalone AIR refuses `AirMathPolicy::AuthoredExact` (`#198`); `emit --target lir` requires `--features lir`; package KIR fails closed whenever any key dimension cannot be proven.
+- **`emit --target air` / `lir` / `kir`**: Canonical and standalone AIR require `AirMathPolicy::AuthoredExact` and refuse `MaterializedExecutable`; cold canonical emission publishes one generation to `target/faber/ir/v2/heads/air.json`, warm emission exact-hits byte-identically, and `--no-ir-cache` touches nothing (see `crates/faber/tests/standalone_air_ir_cache_cli_test.rs:233` and `:298`); `emit --target lir` requires `--features lir`; package KIR fails closed whenever any key dimension cannot be proven.
 
 ---
 
 ## 7. Recommendation & Operator Cutover Checklist
 
-**Verdict: `CONDITIONAL GO`.** Correctness and fail-closed safety are verified (`0` false hits across G5, N4 multi-command matrix, signed inputs, concurrency, sustained edits, and fault injection). Keep `FABER_IR_CACHE` opt-in until the checklist items below are completed:
+**Verdict: `CONDITIONAL GO`.** Correctness and fail-closed safety are verified (`0` false hits across G5, N4 multi-command matrix, signed inputs, concurrency, sustained edits, and fault injection). The following checklist records the recommendation at the tested revision; default-on has since landed:
 
 - [ ] **Extend `faber clean --ir-cache` to clean all store subtrees** (`wasm-fragments/`, `check/`, `test/`) under lock while respecting active pins and symlinks.
 - [ ] **Bound `outputs/` and `wasm-fragments/` under automatic GC** so sustained builds of large packages cannot exhaust disk or starve output caching at the `256 MiB` ceiling.
@@ -209,7 +212,7 @@ Result: **`56 passed; 8 failed; 0 ignored`** (`23.88s`, **0 false hits**). Every
   - Restore `frontend-skip` library facts on the `package_module_digests` path (4 tests) or confirm intended fallback.
   - Investigate why `faber test` skipped publication in the 2 `ir_cache_run_and_test` cases (warnings + local library).
 - [ ] **Re-run the N4 gate on a matched release binary** (and note `emit --target lir` with `--features lir`) and confirm `0` false hits, `0` leftover bytes after `faber clean --ir-cache`, and green integration tests.
-- [ ] **Flip default-on in a dedicated follow-up PR** behind explicit operator approval, keeping `--no-ir-cache` and `FABER_IR_CACHE_BYPASS=1` (and `FABER_IR_CACHE=0` opt-out) documented as emergency bypasses.
+- [x] **Default-on landed**; `--no-ir-cache` remains the opt-out.
 - [ ] **Keep Track O (BFAB v1) excluded** from default-on until `#645` and H6 re-entry pass.
 
 ---

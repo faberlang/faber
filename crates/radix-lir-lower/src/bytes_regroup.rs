@@ -1907,7 +1907,11 @@ impl FnLowerer<'_> {
             };
             return (out, Some(bad));
         }
-        let s_ext = self.fit_extend(&mut cur.insts, sv, si, Ty::I64);
+        let mut s_ext = self.fit_extend(&mut cur.insts, sv, si, Ty::I64);
+        let saturating = matches!(
+            di.policy,
+            ScalarPolicy::SaturatingSigned | ScalarPolicy::SaturatingUnsigned
+        );
         let bad = if let (Some((slo, shi)), Some((dlo, dhi))) = (si.int_range(), di.int_range())
             && (slo < dlo || shi > dhi)
         {
@@ -1920,6 +1924,10 @@ impl FnLowerer<'_> {
                 };
                 let lt = self.cmp_i(&mut cur.insts, op, s_ext, dlo as i64);
                 oob = self.or_i8(&mut cur.insts, oob, lt);
+                if saturating {
+                    let bound = self.emit_const(&mut cur.insts, Constant::I64(dlo as i64));
+                    s_ext = self.emit_select(&mut cur.insts, Ty::I64, lt, bound, s_ext);
+                }
             }
             if shi > dhi {
                 let op = if si.is_unsigned() {
@@ -1929,8 +1937,12 @@ impl FnLowerer<'_> {
                 };
                 let gt = self.cmp_i(&mut cur.insts, op, s_ext, dhi as i64);
                 oob = self.or_i8(&mut cur.insts, oob, gt);
+                if saturating {
+                    let bound = self.emit_const(&mut cur.insts, Constant::I64(dhi as i64));
+                    s_ext = self.emit_select(&mut cur.insts, Ty::I64, gt, bound, s_ext);
+                }
             }
-            Some(oob)
+            if saturating { None } else { Some(oob) }
         } else {
             None
         };

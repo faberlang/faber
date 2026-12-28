@@ -220,7 +220,17 @@ impl FunctionBuilder<'_> {
         if let Some(result) = self.lower_union_field_read(object, name, expr) {
             return result.ok();
         }
-        let mut place = self.lower_projectable_place(object)?;
+        let mut place = if matches!(object.kind, HirExpressionKind::Index(..))
+            && object
+                .ty
+                .is_some_and(|ty| matches!(self.normalized_type(ty), Type::Point(_)))
+        {
+            let ty = self.expr_ty(object)?;
+            let value = self.lower_expr_value(object)?;
+            self.assign_temp_place(MirValueKind::Operand(value), ty, object.span)
+        } else {
+            self.lower_projectable_place(object)?
+        };
         place
             .projections
             .push(self.lower_field_projection(object.ty, name));
@@ -338,6 +348,12 @@ impl FunctionBuilder<'_> {
         index: &HirExpression,
         expr: &HirExpression,
     ) -> Option<MirOperand> {
+        if object
+            .ty
+            .is_some_and(|ty| matches!(self.normalized_type(ty), Type::Space(_)))
+        {
+            return self.lower_space_lookup(object, index, expr);
+        }
         let object_is_coordinate = object
             .ty
             .is_some_and(|ty| radix_semantic::tensor_bracket::is_coordinate_bracket_receiver(self.types, ty));

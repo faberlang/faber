@@ -31,6 +31,7 @@ use radix_module::lexer::{
 };
 use radix_module::locale::LocalePack;
 use radix_module::parser::{ParseOptions, parse_with_options};
+use radix_module::semantic::types::SpaceRef;
 use radix_module::semantic::{
     Resolver, SemanticResult, Type, TypeId, TypeTable, format_faber_type_for_locale,
 };
@@ -176,6 +177,7 @@ pub struct DocumentIndex {
     body_coords: Option<BodyCoordinates>,
     symbols: Vec<OutlineSymbol>,
     defs: BTreeMap<u32, DefRecord>,
+    space_member_aliases: BTreeMap<String, DefId>,
     param_defs: BTreeSet<u32>,
     occurrences: Vec<SpanOccurrence>,
     external_refs: Vec<ExternalRef>,
@@ -278,6 +280,7 @@ impl DocumentIndex {
             body_coords,
             symbols,
             defs: BTreeMap::new(),
+            space_member_aliases: BTreeMap::new(),
             param_defs: BTreeSet::new(),
             occurrences: Vec::new(),
             external_refs: Vec::new(),
@@ -699,12 +702,70 @@ impl DocumentIndex {
                 exact.then_some(DefId(raw_id))
             })
             .collect();
+        if let Some(&id) = self.space_member_aliases.get(trimmed)
+            && !ids.contains(&id)
+        {
+            ids.push(id);
+        }
         ids.sort_by_key(|id| {
             self.defs.get(&id.0).map_or((u32::MAX, u32::MAX), |rec| {
                 (rec.selection_span.start, rec.selection_span.end)
             })
         });
         ids
+    }
+
+    pub(crate) fn equivalent_reference_names(&self, name: &str) -> Vec<String> {
+        let ids = if name.contains('.') {
+            self.matching_def_ids(name)
+        } else {
+            self.defs
+                .iter()
+                .filter_map(|(&id, record)| {
+                    (record.qualified_name.is_none() && record.name == name).then_some(DefId(id))
+                })
+                .collect()
+        };
+        self.reference_names_for_ids(name, ids)
+    }
+
+    pub(crate) fn equivalent_reference_names_at_byte(
+        &self,
+        raw_byte: usize,
+        fallback: &str,
+    ) -> Vec<String> {
+        let id =
+            raw_byte_to_body(self.body_coords, raw_byte).and_then(|offset| self.def_at(offset));
+        if let Some(id) = id {
+            return self.reference_names_for_ids(fallback, vec![id]);
+        }
+        if let Some(test) = self.test_section.as_deref()
+            && let Some(offset) = raw_byte_to_body(test.body_coords, raw_byte)
+            && let Some(id) = test.def_at(offset)
+        {
+            return test.reference_names_for_ids(fallback, vec![id]);
+        }
+        self.equivalent_reference_names(fallback)
+    }
+
+    fn reference_names_for_ids(&self, name: &str, ids: Vec<DefId>) -> Vec<String> {
+        let mut names = BTreeSet::from([name.to_owned()]);
+        for id in ids {
+            if let Some(record) = self.defs.get(&id.0) {
+                names.insert(
+                    record
+                        .qualified_name
+                        .clone()
+                        .unwrap_or_else(|| record.name.clone()),
+                );
+            }
+            names.extend(
+                self.space_member_aliases
+                    .iter()
+                    .filter_map(|(alias, target)| (*target == id).then(|| alias.clone())),
+            );
+        }
+        names.into_iter().collect()
     }
 
     fn references_for_def(&self, target_def: DefId, include_declaration: bool) -> Vec<TextSpan> {
@@ -874,6 +935,7 @@ struct HirIndexer<'a> {
     self_program_items_by_name: BTreeMap<String, String>,
     symbols: Vec<OutlineSymbol>,
     defs: BTreeMap<u32, DefRecord>,
+    space_member_aliases: BTreeMap<String, DefId>,
     param_defs: BTreeSet<u32>,
     occurrences: Vec<SpanOccurrence>,
     external_refs: Vec<ExternalRef>,
@@ -926,6 +988,7 @@ fn build_from_hir(input: HirBuildInput<'_>) -> DocumentIndex {
         self_program_items_by_name: BTreeMap::new(),
         symbols: Vec::new(),
         defs: BTreeMap::new(),
+        space_member_aliases: BTreeMap::new(),
         param_defs: BTreeSet::new(),
         occurrences: Vec::new(),
         external_refs: Vec::new(),
@@ -937,6 +1000,7 @@ fn build_from_hir(input: HirBuildInput<'_>) -> DocumentIndex {
         body_coords: input.body_coords,
         symbols: indexer.symbols,
         defs: indexer.defs,
+        space_member_aliases: indexer.space_member_aliases,
         param_defs: indexer.param_defs,
         occurrences: indexer.occurrences,
         external_refs: indexer.external_refs,
@@ -948,6 +1012,14 @@ fn build_from_hir(input: HirBuildInput<'_>) -> DocumentIndex {
 
 type MemberDefMap = BTreeMap<(u32, String), DefId>;
 
+fn named_space_def(space: &SpaceRef) -> Option<DefId> {
+    match space {
+        SpaceRef::Named(def) => Some(*def),
+        SpaceRef::Specialize { base, .. } | SpaceRef::Refine { base, .. } => named_space_def(base),
+        SpaceRef::Binary { .. } => None,
+    }
+}
+
 fn collect_struct_member_maps(
     hir: &HirModule,
     interner: &Interner,
@@ -955,7 +1027,20 @@ fn collect_struct_member_maps(
     let mut fields = BTreeMap::new();
     let mut methods = BTreeMap::new();
     for item in &hir.items {
-        if let HirItemKind::Struct(strukt) = &item.kind {
+        if let HirItemKind::Space(space) = &item.kind {
+            for axis in &space.axes {
+                fields.insert(
+                    (item.def_id.0, interner.resolve(axis.name).to_owned()),
+                    axis.def_id,
+                );
+            }
+            for method in &space.methods {
+                methods.insert(
+                    (item.def_id.0, interner.resolve(method.name).to_owned()),
+                    method.def_id,
+                );
+            }
+        } else if let HirItemKind::Struct(strukt) = &item.kind {
             for field in &strukt.fields {
                 fields.insert(
                     (item.def_id.0, interner.resolve(field.name).to_owned()),
@@ -1412,9 +1497,28 @@ impl HirIndexer<'_> {
         doc: Option<&str>,
     ) {
         let name = self.interner.resolve(space.name).to_owned();
+        if space.derived.is_some()
+            && let Some(domain) = self.semantic.types.space_domain(item.def_id)
+        {
+            for axis in &domain.axes {
+                self.space_member_aliases.insert(
+                    format!("{name}.{}", self.interner.resolve(axis.name)),
+                    axis.def_id,
+                );
+            }
+            for method in &domain.methods {
+                self.space_member_aliases.insert(
+                    format!("{name}.{}", self.interner.resolve(method.name)),
+                    method.def_id,
+                );
+            }
+        }
         let selection_span = self.exact_decl_name_span(item.span, &name);
+        let keyword = self
+            .locale_pack
+            .map_or("spatium", |pack| pack.contextual_keyword_surface("spatium"));
         let header = format!(
-            "spatium {name}{}",
+            "{keyword} {name}{}",
             self.format_type_params(&space.type_params)
         );
         let hover = build_hover_markdown(&header, doc, None);
@@ -2121,6 +2225,7 @@ impl HirIndexer<'_> {
         loop {
             match self.semantic.types.get(ty) {
                 Type::Struct(def_id) => return Some(*def_id),
+                Type::Point(space) => return named_space_def(space),
                 Type::Alias(_, inner) | Type::Applied(inner, _) => ty = *inner,
                 _ => return None,
             }
@@ -2128,6 +2233,35 @@ impl HirIndexer<'_> {
     }
 
     fn register_self_program_member(&mut self, struct_def: DefId, name: &str, span: Span) {
+        let mut member_owner = struct_def;
+        if let Some(owner) =
+            def_name_in_resolver(struct_def, &self.semantic.resolver, self.interner)
+            && self.type_defs_by_name.get(&owner) == Some(&struct_def)
+            && let Some(&member) = self.space_member_aliases.get(&format!("{owner}.{name}"))
+        {
+            if self.defs.contains_key(&member.0) {
+                self.register_ref(member, span);
+                return;
+            }
+            if let Some(imported_owner) = self.semantic.resolver.space_member_owner(member) {
+                member_owner = imported_owner;
+            }
+        }
+        for surface in self.semantic.resolver.imported_space_surfaces() {
+            if surface.space_def_id == member_owner {
+                let namespace = self.interner.resolve(surface.namespace);
+                if let Some(path) = self
+                    .resolved_imports
+                    .get(namespace)
+                    .cloned()
+                    .or_else(|| self.imported_namespaces_by_name.get(namespace).cloned())
+                {
+                    let owner = self.interner.resolve(surface.canonical_name);
+                    self.register_external_ref(span, path, Some(format!("{owner}.{name}")));
+                    return;
+                }
+            }
+        }
         if let Some(local_name) =
             def_name_in_resolver(struct_def, &self.semantic.resolver, self.interner)
             && !self.type_defs_by_name.contains_key(&local_name)

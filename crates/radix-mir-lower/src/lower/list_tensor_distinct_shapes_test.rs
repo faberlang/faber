@@ -315,7 +315,7 @@ fn real_lowered_static_view_device_program() {
             function: &emission.function,
             signature: &emission.signature,
             context: &context,
-            domain: 0,
+            domain: Some(0),
             rank: 2,
             nested_workgroup: None,
             functions: &[],
@@ -439,7 +439,7 @@ fn real_lowered_repeated_static_view_reads_reuse_producer() {
             function: &emissions[index].function,
             signature: &emissions[index].signature,
             context: &context,
-            domain: 0,
+            domain: Some(0),
             rank: 2,
             nested_workgroup: None,
             functions: &[],
@@ -508,7 +508,7 @@ fn scalar_entry_return_keeps_independent_output_kernels() {
             function: &emission.function,
             signature: &emission.signature,
             context: validated.validation(),
-            domain: 0,
+            domain: Some(0),
             rank: 0,
             nested_workgroup: None,
             functions: &[],
@@ -800,3 +800,6 @@ fn multiple_intersection_witness_lowers() {
         );
     }
 }
+
+#[path = "space_lane_test.rs"]
+mod space_lane_test;

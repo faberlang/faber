@@ -135,7 +135,7 @@ fn elementwise_gt_zero_program(count: u64, target: &Target) -> radix_kir::Progra
         function: &function,
         signature: &signature,
         context: &context,
-        domain: 0,
+        domain: Some(0),
         rank: 1,
         nested_workgroup: None,
         functions: &[],

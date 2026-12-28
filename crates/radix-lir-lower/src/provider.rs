@@ -676,7 +676,7 @@ impl FnLowerer<'_> {
                     kind: HandleKind::Text,
                 };
             }
-            let boxed = self.box_to_value(lowered, &mut cursor.insts)?;
+            let boxed = self.box_to_value_typed(lowered, None, cursor, completed, 0)?;
             let encoded = self.emit_convert(&mut cursor.insts, ConvertOp::Bitcast, boxed, Ty::I64);
             args_arr = self.emit_array_push(&mut cursor.insts, args_arr, encoded);
         }

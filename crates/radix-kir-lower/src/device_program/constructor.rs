@@ -4887,25 +4887,39 @@ fn lane_grid_plan(
             partial_layout,
         }));
     }
-    let lane_domain_local = lane_domain_local
-        .map(|local| radix_mir::abi::ParameterAliases::new(function).resolve(local))
-        .ok_or_else(|| "lane kernel has no carried lane-domain source identity".to_owned())?;
-    let Some((source_resource, source)) = resources.iter().enumerate().find(|(_, resource)| {
-        resource.source_local == Some(lane_domain_local)
-            && resource.source_field() == lane_domain_field
-    }) else {
-        return Err("lane-domain source has no storage-buffer resource".to_owned());
+    let head_axes = if head_product {
+        lane_head_plan::head_axes(function, &resources)?
+            .ok_or_else(|| "lane head is missing its product guard".to_owned())?
+    } else {
+        Vec::new()
     };
-    let rank = radix_mir::class_param::resource_tensor_type(
-        source.source_local,
-        source.source_field(),
-        function,
-        validation,
-    )
-    .and_then(|ty| tensor_param_rank(ty, validation))
-    .and_then(|rank| u8::try_from(rank).ok())
-    .filter(|rank| *rank > 0)
-    .ok_or_else(|| "lane kernel source tensor has no static rank".to_owned())?;
+    let (source_resource, rank) = if let Some(local) = lane_domain_local {
+        let local = radix_mir::abi::ParameterAliases::new(function).resolve(local);
+        let (index, source) = resources
+            .iter()
+            .enumerate()
+            .find(|(_, resource)| {
+                resource.source_local == Some(local) && resource.source_field() == lane_domain_field
+            })
+            .ok_or_else(|| "lane-domain source has no storage-buffer resource".to_owned())?;
+        let rank = radix_mir::class_param::resource_tensor_type(
+            source.source_local,
+            source.source_field(),
+            function,
+            validation,
+        )
+        .and_then(|ty| tensor_param_rank(ty, validation))
+        .and_then(|rank| u8::try_from(rank).ok())
+        .filter(|rank| *rank > 0)
+        .ok_or_else(|| "lane kernel source tensor has no static rank".to_owned())?;
+        (Some(index), rank)
+    } else {
+        let rank = u8::try_from(head_axes.len())
+            .ok()
+            .filter(|rank| *rank > 0)
+            .ok_or_else(|| "source-free lane kernel has no domain axes".to_owned())?;
+        (None, rank)
+    };
     let group_outer_axes = if group_region {
         Some(
             group_outer_axes
@@ -4942,12 +4956,6 @@ fn lane_grid_plan(
             return Err("a thread group region cannot carry a nested lane reduction".to_owned());
         }
         (_, nested_workgroup) => nested_workgroup,
-    };
-    let head_axes = if head_product {
-        lane_head_plan::head_axes(function, &resources)?
-            .ok_or_else(|| "lockstep lane head is missing its product guard".to_owned())?
-    } else {
-        Vec::new()
     };
     if !head_axes.is_empty() && (group_region || nested_workgroup.is_some()) {
         return Err("a lockstep lane head has no cooperative launch form".to_owned());

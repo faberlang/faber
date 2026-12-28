@@ -2671,6 +2671,7 @@ fn lower_atomic_load(mut ArmEmitter fe, opt.AllocPlan plan, lir.LirInst inst, st
     let signed r_addr ← val_in_reg(mut fe, plan, inst.a, SCRATCH0)
     let signed dst ← dest_reg_or(plan, rv, SCRATCH1)
 
+    # Full C11 SC on both ISA targets: SC loads use acquire LDAR.
     if ord ≡ "relaxed" then fe.ldr_uoff(sz, dst, r_addr, 0)
     else then fe.ldar(sz, dst, r_addr)
 
@@ -2686,6 +2687,7 @@ fn lower_atomic_store(mut ArmEmitter fe, opt.AllocPlan plan, lir.LirInst inst, s
     else {
         fe.stlr(sz, r_val, r_addr)
 
+        # Full C11 SC requires the store-to-load edge after STLR.
         if ord ≡ "seq-cst" then fe.dmb_ish()
     }
 }
@@ -2705,6 +2707,10 @@ fn lower_atomic_inst(mut ArmEmitter fe, opt.AllocPlan plan, lir.LirInst inst) �
             let signed r_val ← val_in_reg(mut fe, plan, inst.b, SCRATCH1)
             let signed dst ← dest_reg_or(plan, rv, SCRATCH0)
             fe.ldadd(sz, acq, rel, r_val, dst, r_addr)
+
+            # Complete the full C11 SC ordering used by both ISA targets.
+            if ord ≡ "seq-cst" then fe.dmb_ish()
+
             store_if_spilled(mut fe, plan, rv, dst)
         }
         case "xchg" {
@@ -2714,6 +2720,10 @@ fn lower_atomic_inst(mut ArmEmitter fe, opt.AllocPlan plan, lir.LirInst inst) �
             let signed r_val ← val_in_reg(mut fe, plan, inst.b, SCRATCH1)
             let signed dst ← dest_reg_or(plan, rv, SCRATCH0)
             fe.swp(sz, acq, rel, r_val, dst, r_addr)
+
+            # Complete the full C11 SC ordering used by both ISA targets.
+            if ord ≡ "seq-cst" then fe.dmb_ish()
+
             store_if_spilled(mut fe, plan, rv, dst)
         }
         case "cmpxchg" {
@@ -2723,6 +2733,10 @@ fn lower_atomic_inst(mut ArmEmitter fe, opt.AllocPlan plan, lir.LirInst inst) �
             load_val(mut fe, plan, inst.b, SCRATCH1)
             load_val(mut fe, plan, inst.a, SCRATCH2)
             fe.cas(sz, acq, rel, SCRATCH0, SCRATCH1, SCRATCH2)
+
+            # Complete the full C11 SC ordering used by both ISA targets.
+            if ord ≡ "seq-cst" then fe.dmb_ish()
+
             # ARMv8.1 CAS writes the observed memory value back into Rs (SCRATCH0), not Rt.
             store_val(mut fe, plan, rv, SCRATCH0)
         }
@@ -4762,6 +4776,32 @@ describe "direct tst w_cond #0xff on select and br" {
 }
 
 describe "seq-cst atomic store barrier lowering" {
+    test "seq-cst RMWs have trailing barriers, unlike weaker orderings" {
+        do {
+            for from [false, true] let basic {
+                for from ["add", "xchg", "cmpxchg"] let op {
+                    for from ["relaxed", "acquire", "release", "acq-rel", "seq-cst"] let order {
+                        mut string expected ← "#nil"
+                        if op ≡ "cmpxchg" then expected ← "v2"
+                        let string src ← «(lir (schema 1) (name "rmw") (entries (entry export "rmw" fn0)) (functions (fn fn0 "rmw" (sig (cc fast) (params ptr i64 i64) (rets i64)) (slots) (block bb0 (params (v0 ptr) (v1 i64) (v2 i64)) (inst (res (v3 i64)) (atomic §0 §1 v0 v1 §2)) (ret v3)))))»(op, order, expected)
+                        let string asm ← compile_lir_asm(src, basic, lir.default_display_tokens())
+                        if order ≡ "seq-cst" {
+                            assert arm_count_substr(asm, "dmb ish") ≡ 1
+                            let list<string> parts ← asm.split("dmb ish")
+                            let list<string> lines ← parts[0].trim().split("\n")
+                            mut string mnemonic ← "cas"
+                            if op ≡ "add" then mnemonic ← "ldadd"
+                            elif op ≡ "xchg" then mnemonic ← "swp"
+                            assert lines[lines.length() - 1].contains(mnemonic)
+                        }
+                        else then assert ¬ asm.contains("dmb ish")
+                    }
+                }
+            }
+        }
+        catch err { panic err }
+    }
+
     test "seq-cst store emits stlr followed by dmb ish while release, acquire, and relaxed omit dmb ish" {
         let string sc_store_64 ← «(lir (schema 1) (name "sc_st") (entries (entry export "sc_st" fn0)) (functions (fn fn0 "sc_st" (sig (cc fast) (params ptr i64) (rets)) (slots) (block bb0 (params (v0 ptr) (v1 i64)) (inst (res) (atomic store seq-cst v0 v1 #nil)) (ret)))))»
         let string sc_store_8 ← «(lir (schema 1) (name "sc_st8") (entries (entry export "sc_st8" fn0)) (functions (fn fn0 "sc_st8" (sig (cc fast) (params ptr i8) (rets)) (slots) (block bb0 (params (v0 ptr) (v1 i8)) (inst (res) (atomic store seq-cst v0 v1 #nil)) (ret)))))»

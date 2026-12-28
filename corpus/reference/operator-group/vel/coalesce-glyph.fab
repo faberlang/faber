@@ -48,7 +48,7 @@ $a\;\texttt{⁇}\;(f()\;\texttt{⊥}\;e)$.
   \item \textbf{Writing \texttt{??} (\texttt{E1851}):} the glyph is the
         single scalar \texttt{⁇}, not two ASCII question marks.
   \item \textbf{Using \texttt{⁇} as a conversion default (\texttt{E0391}):}
-        \texttt{s ↦ int ⁇ 0} needs \texttt{⊥}: \texttt{s ↦ int ⊥ 0}.
+        \texttt{s ↦ signed ⁇ 0} needs \texttt{⊥}: \texttt{s ↦ signed ⊥ 0}.
   \item \textbf{Coalescing a non-optional (\texttt{E0877}):}
         \texttt{1 ⁇ 2} has nothing to default; the left side must be
         \texttt{T ∪ none}.

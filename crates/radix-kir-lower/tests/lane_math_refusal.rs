@@ -148,7 +148,7 @@ fn tensor_math_error(function: MirMathFunction) -> LowerError {
         function: &function_body,
         signature: &signature,
         context: &context,
-        domain: 0,
+        domain: Some(0),
         rank: 1,
         nested_workgroup: None,
         functions: &[],

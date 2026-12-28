@@ -181,7 +181,7 @@ pub(super) fn plan_span(
     match plan {
         CollectionKernelPlan::SingleLane => PlanSpan::Replicate,
         CollectionKernelPlan::LaneGrid {
-            source_resource,
+            source_resource: Some(source_resource),
             head_axes,
             ..
         } if lane_range && head_axes.is_empty() => PlanSpan::LaneGrid {
@@ -1678,7 +1678,8 @@ impl PlacementPlan {
                 };
                 let reader_lanes = match &kernel.unit.plan {
                     CollectionKernelPlan::LaneGrid {
-                        source_resource, ..
+                        source_resource: Some(source_resource),
+                        ..
                     } if *source_resource != slot => {
                         let source_lanes = kernel
                             .unit

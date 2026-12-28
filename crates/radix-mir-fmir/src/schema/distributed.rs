@@ -769,7 +769,7 @@ fn wire_kernel_plan(plan: &WireCollectionKernelPlan) -> CollectionKernelPlan {
         }),
         WireCollectionKernelPlan::SingleLane => CollectionKernelPlan::SingleLane,
         WireCollectionKernelPlan::LaneGrid(plan) => CollectionKernelPlan::LaneGrid {
-            source_resource: usize::try_from(plan.source_resource).unwrap_or(usize::MAX),
+            source_resource: Some(usize::try_from(plan.source_resource).unwrap_or(usize::MAX)),
             rank: plan.rank,
             nested_workgroup: plan.nested_workgroup,
             group_outer_axes: plan.group_outer_axes,

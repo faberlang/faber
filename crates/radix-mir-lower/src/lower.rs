@@ -93,6 +93,7 @@ mod kernel_call_body;
 mod kernel_eligibility;
 /// Device launch-grid lowering for pre-scanned lane loops and whole-grid reductions.
 pub mod lane_form;
+mod virtual_space_lane;
 
 /// Local generic instantiation and concrete shape finalization.
 pub mod monomorphize;
@@ -112,6 +113,7 @@ mod scan;
 mod scan_device;
 /// Reusable concrete space coordinate, stride, and membership descriptor over [`radix_types::SpaceDomainSpec`].
 pub mod space;
+mod space_query;
 pub use space::{SpaceLoweringDescriptor, SpaceLoweringRefError};
 mod stmt;
 mod tensor_edge;
@@ -686,6 +688,7 @@ pub fn lower_analyzed_unit(
     ensure_runtime_scalar_parameter_indices(unit.hir, &mut types);
     ensure_applied_genus_self_types(unit.hir, &mut types);
     ensure_discerne_variant_member_types(unit.hir, &mut types);
+    ensure_space_variant_member_types(&mut types);
     if options.kernel_lowering == KernelLowering::Device && unit_may_need_device_word_type(unit, &options) {
         lane_form::ensure_lane_word_type(&mut types);
         control::ensure_carried_stop_flag_type(&mut types);
@@ -1814,6 +1817,31 @@ fn ensure_enum_iteration_array_types(hir: &radix_hir::HirModule, types: &mut Typ
     drop(collector);
     for element in elements {
         types.ensure_array(element);
+    }
+}
+
+/// Pre-intern variant tag types needed for inverse queries on enum-valued space axes.
+fn ensure_space_variant_member_types(types: &mut TypeTable) {
+    let variants: Vec<_> = (0..types.type_count())
+        .filter_map(|index| match types.get(TypeId(u32::try_from(index).ok()?)) {
+            Type::Space(def) => types.space_domain(*def),
+            _ => None,
+        })
+        .flat_map(|domain| &domain.axes)
+        .filter_map(|axis| match &axis.domain {
+            radix_types::SpaceAxisDomain::Values(values) => Some(values),
+            _ => None,
+        })
+        .flatten()
+        .filter_map(|value| match value {
+            radix_types::SpaceAxisValue::EnumVariant(def) => Some(*def),
+            _ => None,
+        })
+        .collect();
+    for variant in variants {
+        if types.find_struct(variant).is_none() {
+            types.intern(Type::Struct(variant));
+        }
     }
 }
 
@@ -3936,6 +3964,8 @@ pub(in crate::lower) struct DivergenceMark {
 /// likewise does not prove the frontier is open. The whole-module coordinator, rather than this
 /// construction API, owns final diagnostic rejection and the validation token.
 pub struct FunctionBuilder<'a> {
+    /// Active lazy caches for eligible point-method callsites in a space reduction.
+    space_projection_caches: FxHashMap<HirId, SpaceProjectionCache>,
     // Cached range components and collection sources of synthetic comma heads.
     captured_head_values: FxHashMap<HirId, (MirLocalId, MirType)>,
     lazy_cursor_bindings: FxHashSet<DefId>,
@@ -3996,6 +4026,7 @@ impl<'a> FunctionBuilder<'a> {
         Self {
             types,
             context,
+            space_projection_caches: FxHashMap::default(),
             captured_head_values: FxHashMap::default(),
             lazy_cursor_bindings: FxHashSet::default(),
             lazy_cursor_temps: FxHashMap::default(),
@@ -4252,6 +4283,15 @@ impl<'a> FunctionBuilder<'a> {
             _ => None,
         }
     }
+}
+
+#[derive(Clone, Copy)]
+struct SpaceProjectionCache {
+    index: MirLocalId,
+    stride: i64,
+    end: MirLocalId,
+    value: MirLocalId,
+    value_ty: MirType,
 }
 
 /// Canonicalize decimal big-integer digits to `Int`/`UInt` when they fit, else `Magnus`; parse

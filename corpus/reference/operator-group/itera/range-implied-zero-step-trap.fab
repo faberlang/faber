@@ -26,7 +26,7 @@ import from "norma:console"
 # What this teaches:
 #   • An implied range (exclusive/inclusive) always ascends from 0, so a
 #     negative bound walks zero times — but a written step is still checked
-#     once at entry. `for exclusive 0 step s` with `mut int s ← -2` never
+#     once at entry. `for exclusive 0 step s` with `mut signed s ← -2` never
 #     runs its body and still aborts the run with
 #     "range step must be positive"; the earlier prints are already on
 #     stdout.

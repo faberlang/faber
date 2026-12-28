@@ -1186,7 +1186,7 @@ fn lane_grid(rank: u8) -> KernelUnit {
     use MirKernelResourceAccess::{Read, Write};
     unit(
         CollectionKernelPlan::LaneGrid {
-            source_resource: 0,
+            source_resource: Some(0),
             rank,
             nested_workgroup: None,
             group_outer_axes: None,
@@ -1200,7 +1200,7 @@ fn nested_lane_grid(rank: u8, workgroup: u32) -> KernelUnit {
     use MirKernelResourceAccess::{Read, Write};
     unit(
         CollectionKernelPlan::LaneGrid {
-            source_resource: 0,
+            source_resource: Some(0),
             rank,
             nested_workgroup: Some(workgroup),
             group_outer_axes: None,
@@ -1214,7 +1214,7 @@ fn nested_lane_grid(rank: u8, workgroup: u32) -> KernelUnit {
 fn group_lane_grid_geometry_uses_named_source_coordinates() {
     let unit = unit(
         CollectionKernelPlan::LaneGrid {
-            source_resource: 1,
+            source_resource: Some(1),
             rank: 1,
             nested_workgroup: None,
             group_outer_axes: Some(1),
@@ -1311,7 +1311,7 @@ fn lane_grid_geometry_names_its_failures() {
 fn lane_grid_is_not_admitted_to_the_generic_1d_list() {
     assert!(!crate::device_program::is_generic_1d_plan(
         &CollectionKernelPlan::LaneGrid {
-            source_resource: 0,
+            source_resource: Some(0),
             rank: 2,
             nested_workgroup: None,
             group_outer_axes: None,
@@ -1416,7 +1416,7 @@ fn nested_lane_grid_geometry_uses_the_named_source_not_the_first_resource() {
     use MirKernelResourceAccess::{Read, Write};
     let unit = unit(
         CollectionKernelPlan::LaneGrid {
-            source_resource: 1,
+            source_resource: Some(1),
             rank: 2,
             nested_workgroup: Some(256),
             group_outer_axes: None,
@@ -2238,6 +2238,20 @@ fn lane_head_geometry_counts_each_aligned_axis_once() {
     );
     assert!(super::lane_head_elements(&axes, &[vec![99]]).is_err());
     assert!(super::lane_head_elements(&axes, &[vec![99], vec![u64::MAX]]).is_err());
+    assert_eq!(
+        super::lane_head_elements(&[Literal(u32::MAX), Literal(1)], &[]).unwrap(),
+        u64::from(u32::MAX)
+    );
+    assert_eq!(
+        super::lane_head_elements(&[Literal(u32::MAX), Literal(2)], &[])
+            .unwrap_err()
+            .code,
+        GEOMETRY_EXTENT_OVERFLOW
+    );
+    assert_eq!(
+        super::lane_head_elements(&[Literal(u32::MAX), Literal(0)], &[]).unwrap(),
+        0
+    );
 }
 
 #[test]

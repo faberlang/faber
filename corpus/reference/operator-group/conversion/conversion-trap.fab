@@ -24,7 +24,7 @@ import from "norma:console"
 # =============================================================================
 #
 # What this teaches:
-#   • `text ↦ int` parses the digits: a well-formed text converts and
+#   • `text ↦ signed` parses the digits: a well-formed text converts and
 #     prints
 #   • A text that is not a number fails the conversion; with no `⊥
 #     default` and no `do … catch`, `main` ends on it and exits non-zero
@@ -33,7 +33,7 @@ import from "norma:console"
 #
 # Common mistakes:
 #   • Expecting a failed conversion to give `0` or `none`: it fails; write
-#     `↦ int ⊥ 0` for a fallback
+#     `↦ signed ⊥ 0` for a fallback
 #   • Reading the abort as a style choice: outside `main` the same
 #     unhandled conversion is a compile error
 #
