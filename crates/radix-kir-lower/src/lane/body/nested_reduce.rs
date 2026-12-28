@@ -21,7 +21,7 @@ use crate::lane::types::{Carrier, carrier, half_float_format, internal, not_yet}
 use crate::lane::{LoweredTerm, TermConfig, TermParam};
 use radix_kir::build::expr;
 use radix_kir::fold::{FoldOp, FoldOrder, FoldScope};
-use radix_kir::ir::ArithOp;
+use radix_kir::ir::{ArithOp, StorePolicyKind};
 use radix_kir::param::AlignFact;
 use radix_kir::size::Size;
 use radix_kir::types::AccessWidth;
@@ -91,10 +91,12 @@ pub(super) fn pure_term_expr(lowered: &LoweredTerm) -> Option<Expr> {
 }
 
 /// Inline a pure, fault-free, acyclic term helper block (`Var`, `Let`, `Assign`,
-/// and `If` branches over pure expressions) into a single KIR expression for a
-/// strict-prefix `thread group` fold element. Fails closed on faults, loops,
-/// stores, collectives, or non-inlinable statements so GPU lanes always reach
-/// the workgroup fold uniformly.
+/// and `If` branches over syntactically pure, load-free, non-trapping
+/// expressions) into a single KIR expression for a strict-prefix `thread group`
+/// fold element. Fails closed on faults, loops, stores, collectives,
+/// branch-guarded loads or trapping ops, or non-inlinable statements so GPU
+/// lanes always reach the workgroup fold uniformly without speculating guarded
+/// accesses.
 pub(in crate::lane) fn inline_pure_term_expr(
     block: &[Stmt],
     value: &Expr,
@@ -104,7 +106,7 @@ pub(in crate::lane) fn inline_pure_term_expr(
     }
     let mut env = HashMap::new();
     let mut declared = HashSet::new();
-    inline_pure_term_block(block, &mut env, &mut declared)?;
+    inline_pure_term_block(block, &mut env, &mut declared, false)?;
     inline_term_subst(value, &env, &declared)
 }
 
@@ -121,10 +123,95 @@ fn faults_stmt(stmt: &Stmt) -> bool {
     }
 }
 
+/// Whether `expr_in` can be evaluated unconditionally when if-converting a
+/// `Stmt::If` branch arm into `Expr::Select`.
+///
+/// Fails closed on memory reads (`Load`/`PackedLoad`), which may rely on the
+/// enclosing branch guard for in-bounds safety, and on trapping or
+/// guard-dependent arithmetic/conversions (`Div`, `Rem`, shifts, non-total
+/// conversions, collectives). Pre-branch `Var` references remain allowed
+/// because their defining expressions already executed unconditionally before
+/// the branch.
+fn expr_is_speculatable(expr_in: &Expr) -> bool {
+    match expr_in {
+        Expr::Const(_)
+        | Expr::Var(_)
+        | Expr::ScalarOf(_)
+        | Expr::FieldOf { .. }
+        | Expr::ThreadId(_)
+        | Expr::GroupId(_)
+        | Expr::GroupSize(_)
+        | Expr::SubgroupLane
+        | Expr::SubgroupWidth
+        | Expr::ExtentOf { .. }
+        | Expr::RangeOf(_)
+        | Expr::SlabOriginOf(_) => true,
+        Expr::Load { .. }
+        | Expr::PackedLoad { .. }
+        | Expr::Word { .. }
+        | Expr::Overflows { .. }
+        | Expr::SubgroupBroadcast { .. }
+        | Expr::WorkgroupBroadcast { .. }
+        | Expr::SubgroupShuffle { .. } => false,
+        Expr::Arith(op, a, b) => match op {
+            ArithOp::Div | ArithOp::Rem | ArithOp::Shl | ArithOp::Shr | ArithOp::WrapShl => false,
+            ArithOp::Add
+            | ArithOp::Sub
+            | ArithOp::Mul
+            | ArithOp::BitAnd
+            | ArithOp::BitOr
+            | ArithOp::BitXor
+            | ArithOp::And
+            | ArithOp::Or
+            | ArithOp::WrapAdd
+            | ArithOp::WrapSub
+            | ArithOp::WrapMul => expr_is_speculatable(a) && expr_is_speculatable(b),
+        },
+        Expr::Convert {
+            value, to, policy, ..
+        } => {
+            let total = match policy.kind() {
+                StorePolicyKind::Saturating => true,
+                StorePolicyKind::Plain => matches!(to, ScalarType::F32 | ScalarType::F64),
+                StorePolicyKind::Wrapping | StorePolicyKind::Trapping => false,
+            };
+            total && expr_is_speculatable(value)
+        }
+        Expr::Unary(_, value)
+        | Expr::Bitcast { value, .. }
+        | Expr::FloatFromBits { bits: value, .. }
+        | Expr::FloatToBits { value, .. }
+        | Expr::Extract { vector: value, .. } => expr_is_speculatable(value),
+        Expr::Fma(a, b, c) => {
+            expr_is_speculatable(a) && expr_is_speculatable(b) && expr_is_speculatable(c)
+        }
+        Expr::Compare(_, a, b) | Expr::Dot { a, b, .. } | Expr::MulHi(a, b) => {
+            expr_is_speculatable(a) && expr_is_speculatable(b)
+        }
+        Expr::Select {
+            cond,
+            then,
+            otherwise,
+        } => {
+            expr_is_speculatable(cond)
+                && expr_is_speculatable(then)
+                && expr_is_speculatable(otherwise)
+        }
+        Expr::IntDot { a, b, acc, .. } => {
+            expr_is_speculatable(a) && expr_is_speculatable(b) && expr_is_speculatable(acc)
+        }
+        Expr::Math { args, .. } | Expr::Decimal { args, .. } => {
+            args.iter().all(expr_is_speculatable)
+        }
+        Expr::Pack { lanes } => lanes.iter().all(expr_is_speculatable),
+    }
+}
+
 fn inline_pure_term_block(
     block: &[Stmt],
     env: &mut HashMap<VarId, Expr>,
     declared: &mut HashSet<VarId>,
+    in_branch: bool,
 ) -> Result<(), LowerError> {
     for stmt in block {
         match stmt {
@@ -133,12 +220,18 @@ fn inline_pure_term_block(
                 env.remove(var);
             }
             Stmt::Let { var, value } => {
+                if in_branch && !expr_is_speculatable(value) {
+                    return Err(not_yet("a thread group fold whose term must be staged"));
+                }
                 let value = inline_term_subst(value, env, declared)?;
                 declared.insert(*var);
                 env.insert(*var, value);
             }
             Stmt::Assign { var, value } => {
                 if !declared.contains(var) {
+                    return Err(not_yet("a thread group fold whose term must be staged"));
+                }
+                if in_branch && !expr_is_speculatable(value) {
                     return Err(not_yet("a thread group fold whose term must be staged"));
                 }
                 let value = inline_term_subst(value, env, declared)?;
@@ -149,14 +242,17 @@ fn inline_pure_term_block(
                 then_block,
                 else_block,
             } => {
+                if in_branch && !expr_is_speculatable(cond) {
+                    return Err(not_yet("a thread group fold whose term must be staged"));
+                }
                 let cond = inline_term_subst(cond, env, declared)?;
                 let outer_declared = declared.clone();
                 let mut then_env = env.clone();
                 let mut then_declared = outer_declared.clone();
-                inline_pure_term_block(then_block, &mut then_env, &mut then_declared)?;
+                inline_pure_term_block(then_block, &mut then_env, &mut then_declared, true)?;
                 let mut else_env = env.clone();
                 let mut else_declared = outer_declared.clone();
-                inline_pure_term_block(else_block, &mut else_env, &mut else_declared)?;
+                inline_pure_term_block(else_block, &mut else_env, &mut else_declared, true)?;
                 for var in outer_declared {
                     match (then_env.get(&var), else_env.get(&var)) {
                         (Some(t), Some(e)) if t == e => {
@@ -570,10 +666,24 @@ impl Body<'_> {
             },
             element_carrier,
         )?;
-        term_args.push(TermParam::Scalar {
-            expr: coerced,
-            scalar: Some(element_carrier.scalar()),
-        });
+        // For strict-prefix group folds, pass the already-loaded source element
+        // through a pre-branch `Stmt::Let` binding so pure branches referencing
+        // `v` do not appear as branch-guarded loads during if-conversion, while
+        // `resolve_proven_and_simplify` still sees the source load's range.
+        let mut pre_bindings = Vec::new();
+        if allow_const_private {
+            let elem_var = self.fresh();
+            term_args.push(TermParam::Scalar {
+                expr: Expr::Var(elem_var),
+                scalar: Some(element_carrier.scalar()),
+            });
+            pre_bindings.push((elem_var, coerced));
+        } else {
+            term_args.push(TermParam::Scalar {
+                expr: coerced,
+                scalar: Some(element_carrier.scalar()),
+            });
+        }
         let first_var = self.fresh().0;
         let first_private = if allow_const_private {
             self.private.next_id
@@ -599,6 +709,7 @@ impl Body<'_> {
                 proven_context: proven_ctx
                     .as_ref()
                     .map(|(params, assumptions)| (params.as_slice(), assumptions.as_slice())),
+                pre_bindings,
             },
         )?;
         // The helper's variables start at `first_var`, which the body consumed
@@ -867,24 +978,17 @@ impl Body<'_> {
         let fold_index = self.fresh();
         // A group fold reads its own row: the physical cell is the row base
         // `group_x() * lane_total` plus the row-local fold index, which also
-        // supplies the term's row-local coordinates. Arithmetic inside the fold
-        // element wraps so legalizing symbolic extents never emits overflow preambles.
+        // supplies the term's row-local coordinates.
         let local_index = convert(Expr::Var(fold_index), ScalarType::U64);
-        let fold_total_expr = domain
-            .extent_exprs
-            .iter()
-            .cloned()
-            .reduce(|prev, extent| stage_mul(prev, extent, false))
-            .unwrap_or_else(|| expr::lit_u64(1));
         let index = match group_suffix {
             Some(_) => stage_add(
                 stage_mul(
                     convert(expr::group_x(), ScalarType::U64),
-                    fold_total_expr,
-                    false,
+                    domain.total_expr.clone(),
+                    cpu,
                 ),
                 local_index.clone(),
-                false,
+                cpu,
             ),
             None => local_index.clone(),
         };

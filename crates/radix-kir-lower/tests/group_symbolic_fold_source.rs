@@ -402,13 +402,16 @@ kernel lut_branch_fold<size Rows, size Groups, size Wpg>(
             let u32 c0 ← 0
             let u32 c1 ← 1
             let u32 c2 ← 2
+            let f32 l0 ← lut[[0]]
+            let f32 l1 ← lut[[1]]
+            let f32 l2 ← lut[[2]]
             mut f32 lut_w ← lut[[3]]
             if code ≡ c0 {
-                lut_w ← lut[[0]]
+                lut_w ← l0
             } elif code ≡ c1 {
-                lut_w ← lut[[1]]
+                lut_w ← l1
             } elif code ≡ c2 {
-                lut_w ← lut[[2]]
+                lut_w ← l2
             }
             let f32 s ← scales[[row, g]]
             let f32 b ← biases[[row, g]]
@@ -718,6 +721,69 @@ fn q4_gemv_bf16_symbolic_group_fold_matches_scalar_reference() {
                 for (r, (g, w)) in got.iter().zip(&expected).enumerate() {
                     assert!((g - w).abs() < 1e-4, "{}: row {r}: {g} != {w}", target.id);
                 }
+            }
+        },
+    );
+}
+
+const BRANCH_GUARDED_LOAD_CASE: &str = r#"+++ toml
+locale = "en"
+
++++ faber
+@ public
+kernel branch_guarded_load_fold<size Rows, size Cols>(
+    tensor<f32, [Rows, Cols]> src,
+    tensor<f32, [4]> weights,
+    mut tensor<f32, [Rows]> dst
+) → void {
+    for from src at [row] thread group {
+        let f32 acc ← reduce via sum from src at [j] thread lane let v {
+            mut f32 factor ← 1.0
+            if j ≺ 4 {
+                factor ← weights[[j]]
+            }
+            return v * factor
+        }
+        dst[[row]] ← acc
+    }
+}
+
+main {
+    let size Rows ← 2
+    let size Cols ← 6
+    let tensor<f32, [size Rows, size Cols]> src ← tf32[size Rows, size Cols] {}
+    let tensor<f32, [4]> ws ← [1.0, 2.0, 3.0, 4.0] ↦ tensor<f32, [4]>
+    mut tensor<f32, [size Rows]> dst ← tf32[size Rows] {}
+    branch_guarded_load_fold(src, ws, mut dst)
+}
+"#;
+
+#[test]
+fn branch_guarded_load_in_group_fold_is_refused_not_speculated() {
+    with_group_kernel(
+        BRANCH_GUARDED_LOAD_CASE,
+        "branch_guarded_load_fold",
+        1,
+        |validated, metadata, unit, emission| {
+            for target in [Target::metal(), Target::nvptx_sm80(), Target::cranelift()] {
+                let err = radix_kir_lower::profile::lower_kernel(
+                    validated,
+                    metadata,
+                    unit,
+                    emission,
+                    &target,
+                    Determinism::Bounded,
+                )
+                .unwrap_err();
+                assert_eq!(
+                    err,
+                    radix_kir_lower::LowerError::Unsupported {
+                        form: "a thread group fold whose term must be staged".into(),
+                        class: radix_kir_lower::RefusalClass::NotYet,
+                    },
+                    "{}: expected refusal for branch-guarded load",
+                    target.id
+                );
             }
         },
     );

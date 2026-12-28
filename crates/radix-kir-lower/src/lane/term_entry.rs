@@ -35,6 +35,7 @@ pub(super) struct TermConfig<'a> {
     pub(super) allow_const_private: bool,
     pub(super) first_private: u32,
     pub(super) proven_context: Option<(&'a [radix_kir::Param], &'a [radix_kir::Expr])>,
+    pub(super) pre_bindings: Vec<(radix_kir::VarId, radix_kir::Expr)>,
 }
 
 /// Lower a reduction or scan term helper to a KIR block and result expression.
@@ -65,6 +66,7 @@ pub(crate) fn lower_term(
             allow_const_private: false,
             first_private: 0,
             proven_context: None,
+            pre_bindings: Vec::new(),
         },
     )
 }
@@ -182,6 +184,14 @@ pub(super) fn lower_term_with_config(
         first_private: config.first_private,
         capture_proven: config.proven_context.is_some(),
     })?;
+    if !config.pre_bindings.is_empty() {
+        let mut prefixed = Vec::with_capacity(config.pre_bindings.len() + term.block.len());
+        for (var, value) in config.pre_bindings {
+            prefixed.push(radix_kir::Stmt::Let { var, value });
+        }
+        prefixed.extend(term.block);
+        term.block = prefixed;
+    }
     if let Some((params, assumptions)) = config.proven_context {
         term.resolve_proven_and_simplify(params, assumptions);
     }

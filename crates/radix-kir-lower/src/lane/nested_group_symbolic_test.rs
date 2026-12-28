@@ -163,6 +163,197 @@ fn inline_pure_term_expr_refuses_faults_stores_loops_and_collectives() {
     );
 }
 
+#[test]
+fn inline_pure_term_expr_refuses_branch_guarded_loads_and_trapping_ops() {
+    let idx = VarId(1);
+    let tmp = VarId(2);
+    let result = VarId(10);
+    let expected_err = LowerError::Unsupported {
+        form: "a thread group fold whose term must be staged".into(),
+        class: RefusalClass::NotYet,
+    };
+    let guard = Expr::compare(CompareOp::Lt, Expr::Var(idx), expr::lit_u32(4));
+
+    // Branch-guarded buffer load in `then_block` must not be speculated via `Select`.
+    let guarded_buffer_load = vec![
+        Stmt::Var {
+            var: result,
+            ty: Type::Scalar(ScalarType::F32),
+        },
+        Stmt::If {
+            cond: guard.clone(),
+            then_block: vec![Stmt::Assign {
+                var: result,
+                value: Expr::load(
+                    Place::Buffer {
+                        param: "b1".to_owned(),
+                        index: Box::new(Expr::Var(idx)),
+                    },
+                    AccessWidth::W1,
+                    AlignFact::Element,
+                ),
+            }],
+            else_block: vec![Stmt::Assign {
+                var: result,
+                value: expr::lit_f32(0.0),
+            }],
+        },
+    ];
+    assert_eq!(
+        inline_pure_term_expr(&guarded_buffer_load, &Expr::Var(result)).unwrap_err(),
+        expected_err
+    );
+
+    // Branch-guarded private array load in `else_block` must also be refused.
+    let guarded_private_load = vec![
+        Stmt::Var {
+            var: result,
+            ty: Type::Scalar(ScalarType::F32),
+        },
+        Stmt::If {
+            cond: guard.clone(),
+            then_block: vec![Stmt::Assign {
+                var: result,
+                value: expr::lit_f32(0.0),
+            }],
+            else_block: vec![Stmt::Assign {
+                var: result,
+                value: Expr::load(
+                    Place::Private {
+                        array: "lut_0".to_owned(),
+                        index: Box::new(Expr::Var(idx)),
+                    },
+                    AccessWidth::W1,
+                    AlignFact::Element,
+                ),
+            }],
+        },
+    ];
+    assert_eq!(
+        inline_pure_term_expr(&guarded_private_load, &Expr::Var(result)).unwrap_err(),
+        expected_err
+    );
+
+    // Branch-guarded `PackedLoad` bound by a branch-local `Let` must be refused.
+    let guarded_packed_load = vec![
+        Stmt::Var {
+            var: result,
+            ty: Type::Scalar(ScalarType::U32),
+        },
+        Stmt::If {
+            cond: guard.clone(),
+            then_block: vec![
+                Stmt::Let {
+                    var: tmp,
+                    value: Expr::PackedLoad {
+                        from: Place::Buffer {
+                            param: "b1".to_owned(),
+                            index: Box::new(Expr::Var(idx)),
+                        },
+                        width: AccessWidth::W1,
+                        align: AlignFact::Bytes(1),
+                    },
+                },
+                Stmt::Assign {
+                    var: result,
+                    value: Expr::Var(tmp),
+                },
+            ],
+            else_block: vec![Stmt::Assign {
+                var: result,
+                value: expr::lit_u32(0),
+            }],
+        },
+    ];
+    assert_eq!(
+        inline_pure_term_expr(&guarded_packed_load, &Expr::Var(result)).unwrap_err(),
+        expected_err
+    );
+
+    // Branch-guarded load inside a nested `If` condition must be refused.
+    let guarded_nested_cond_load = vec![
+        Stmt::Var {
+            var: result,
+            ty: Type::Scalar(ScalarType::F32),
+        },
+        Stmt::Assign {
+            var: result,
+            value: expr::lit_f32(0.0),
+        },
+        Stmt::If {
+            cond: guard.clone(),
+            then_block: vec![Stmt::If {
+                cond: Expr::compare(
+                    CompareOp::Gt,
+                    Expr::load(
+                        Place::Buffer {
+                            param: "b1".to_owned(),
+                            index: Box::new(Expr::Var(idx)),
+                        },
+                        AccessWidth::W1,
+                        AlignFact::Element,
+                    ),
+                    expr::lit_f32(0.0),
+                ),
+                then_block: vec![Stmt::Assign {
+                    var: result,
+                    value: expr::lit_f32(1.0),
+                }],
+                else_block: Vec::new(),
+            }],
+            else_block: Vec::new(),
+        },
+    ];
+    assert_eq!(
+        inline_pure_term_expr(&guarded_nested_cond_load, &Expr::Var(result)).unwrap_err(),
+        expected_err
+    );
+
+    // Trapping or guard-dependent arithmetic/conversions inside branch arms must be refused.
+    let unsafe_branch_exprs = [
+        Expr::arith(ArithOp::Div, expr::lit_u32(10), Expr::Var(idx)),
+        Expr::arith(ArithOp::Rem, expr::lit_u32(10), Expr::Var(idx)),
+        Expr::arith(ArithOp::Shl, expr::lit_u32(1), Expr::Var(idx)),
+        Expr::arith(ArithOp::Shr, expr::lit_u32(16), Expr::Var(idx)),
+        Expr::arith(ArithOp::WrapShl, expr::lit_u32(1), Expr::Var(idx)),
+        Expr::Convert {
+            value: Box::new(Expr::Var(idx)),
+            to: ScalarType::U8,
+            policy: radix_kir::ir::StorePolicy::Plain,
+            rounding: radix_kir::ir::Rounding::NearestEven,
+        },
+        Expr::Convert {
+            value: Box::new(Expr::Var(idx)),
+            to: ScalarType::U32,
+            policy: radix_kir::ir::StorePolicy::Trapping,
+            rounding: radix_kir::ir::Rounding::NearestEven,
+        },
+    ];
+    for expr_val in unsafe_branch_exprs {
+        let block = vec![
+            Stmt::Var {
+                var: result,
+                ty: Type::Scalar(ScalarType::U32),
+            },
+            Stmt::If {
+                cond: guard.clone(),
+                then_block: vec![Stmt::Assign {
+                    var: result,
+                    value: expr_val,
+                }],
+                else_block: vec![Stmt::Assign {
+                    var: result,
+                    value: expr::lit_u32(0),
+                }],
+            },
+        ];
+        assert_eq!(
+            inline_pure_term_expr(&block, &Expr::Var(result)).unwrap_err(),
+            expected_err
+        );
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn symbolic_group_fold_fixture(
     types: &mut TypeTable,
@@ -455,6 +646,41 @@ fn symbolic_two_axis_group_fold_lowers_and_runs_across_targets() {
                 Box::new(Size::extent("b0", 2)),
             )
         );
+        // Verify row-base and extent-product arithmetic: exact on CPU
+        // (`ArithOp::Add`/`ArithOp::Mul`), wrapping on GPU (`WrapAdd`/`WrapMul`).
+        let Expr::Load {
+            from: Place::Buffer { param, index },
+            ..
+        } = fold.domain.elem.as_ref()
+        else {
+            panic!(
+                "{}: expected buffer load in fold elem: {:?}",
+                target.id, fold.domain.elem
+            );
+        };
+        assert_eq!(param, "b0");
+        let (expected_add, expected_mul) = if target == Target::cranelift() {
+            (ArithOp::Add, ArithOp::Mul)
+        } else {
+            (ArithOp::WrapAdd, ArithOp::WrapMul)
+        };
+        match index.as_ref() {
+            Expr::Arith(add_op, row_base, _) => {
+                assert_eq!(*add_op, expected_add, "{}: row add op", target.id);
+                match row_base.as_ref() {
+                    Expr::Arith(mul_op, _, total_expr) => {
+                        assert_eq!(*mul_op, expected_mul, "{}: row base mul op", target.id);
+                        assert!(
+                            matches!(total_expr.as_ref(), Expr::Arith(op, _, _) if *op == expected_mul),
+                            "{}: expected {expected_mul:?} in fold extent product, got {total_expr:?}",
+                            target.id
+                        );
+                    }
+                    other => panic!("{}: expected mul for row base, got {other:?}", target.id),
+                }
+            }
+            other => panic!("{}: expected add for row address, got {other:?}", target.id),
+        }
         let input_vals = [
             1.0_f32, 2.0, 3.0, 4.0, 5.0, 6.0, 10.0, 20.0, 30.0, 40.0, 50.0, 60.0,
         ];
