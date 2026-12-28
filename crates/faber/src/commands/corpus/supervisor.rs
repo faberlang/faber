@@ -40,6 +40,9 @@ mod supervisor_test;
 
 use super::isolation::{self, ControlReport, JobKey, JobWorkspace, ResourceLimits, RunOutcome};
 use super::manifest::{ManifestCase, TargetContract};
+use super::stream_drain::{
+    BoundedStreamBuffer, DRAIN_CHUNK_BYTES, ThreadDone, format_overflow, join_bounded,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
@@ -77,8 +80,6 @@ const MAX_POLL_WAIT: Duration = Duration::from_millis(50);
 const EOF_REAP_GRACE: Duration = Duration::from_millis(250);
 /// Poll interval inside bounded child reaping.
 const REAP_POLL_INTERVAL: Duration = Duration::from_millis(5);
-/// Read chunk size for concurrent stderr draining.
-const DRAIN_CHUNK_BYTES: usize = 16_384;
 
 /// Controls whether the supervised pool may run multiple concurrent worker processes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -268,6 +269,35 @@ pub(super) struct CapturedStreams {
     pub(super) stderr: Vec<u8>,
     pub(super) stdout_truncated: bool,
     pub(super) stderr_truncated: bool,
+    pub(super) stdout_discarded_bytes: u64,
+    pub(super) stderr_discarded_bytes: u64,
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+impl CapturedStreams {
+    /// Human-readable overflow diagnostics for any stream that exceeded its capture limit.
+    pub(super) fn overflow_reports(&self, policy: StreamPolicy) -> Vec<String> {
+        let mut reports = Vec::new();
+        if let Some(msg) = format_overflow(
+            "stdout",
+            self.stdout.len(),
+            self.stdout_discarded_bytes,
+            self.stdout_truncated,
+            policy.max_stdout_bytes,
+        ) {
+            reports.push(msg);
+        }
+        if let Some(msg) = format_overflow(
+            "stderr",
+            self.stderr.len(),
+            self.stderr_discarded_bytes,
+            self.stderr_truncated,
+            policy.max_stderr_bytes,
+        ) {
+            reports.push(msg);
+        }
+        reports
+    }
 }
 
 /// Successful protocol-level completion returned by a worker for one job.
@@ -1537,68 +1567,9 @@ pub(super) struct ProcessWorkerConfig {
     pub(super) streams: StreamPolicy,
 }
 
-struct BoundedStderrBuffer {
-    bytes: Vec<u8>,
-    truncated: bool,
-    limit: usize,
-}
-
-impl BoundedStderrBuffer {
-    fn new(limit: usize) -> Self {
-        Self {
-            bytes: Vec::new(),
-            truncated: false,
-            limit,
-        }
-    }
-
-    fn append(&mut self, chunk: &[u8]) {
-        let room = self.limit.saturating_sub(self.bytes.len());
-        if room > 0 {
-            let take = chunk.len().min(room);
-            self.bytes.extend_from_slice(&chunk[..take]);
-            if take < chunk.len() {
-                self.truncated = true;
-            }
-        } else if !chunk.is_empty() {
-            self.truncated = true;
-        }
-    }
-
-    fn drain(&mut self) -> (Vec<u8>, bool) {
-        let bytes = std::mem::take(&mut self.bytes);
-        let truncated = self.truncated;
-        self.truncated = false;
-        (bytes, truncated)
-    }
-}
-
 enum WriterCommand {
     Frame(Vec<u8>),
     Shutdown,
-}
-
-struct ThreadDone(SyncSender<()>);
-
-impl Drop for ThreadDone {
-    fn drop(&mut self) {
-        let _notified = self.0.try_send(());
-    }
-}
-
-fn join_bounded(handle: Option<JoinHandle<()>>, done: Option<Receiver<()>>, deadline: Instant) {
-    let Some(handle) = handle else {
-        return;
-    };
-    if let Some(done) = done {
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        if done.recv_timeout(remaining).is_ok() {
-            drop(handle.join());
-            return;
-        }
-    }
-    // Detach if a descendant still holds a pipe open past the grace deadline.
-    drop(handle);
 }
 
 /// Optional per-job workspace isolation and resource limits for [`ProcessWorkerBackend`].
@@ -1616,7 +1587,7 @@ struct ProcessWorkerHandle {
     controls: Option<ControlReport>,
     active_workspace: Option<JobWorkspace>,
     writer_tx: Option<SyncSender<WriterCommand>>,
-    stderr_buf: Arc<Mutex<BoundedStderrBuffer>>,
+    stderr_buf: Arc<Mutex<BoundedStreamBuffer>>,
     shutting_down: Arc<AtomicBool>,
     writer_thread: Option<JoinHandle<()>>,
     writer_done: Option<Receiver<()>>,
@@ -1720,7 +1691,7 @@ impl WorkerBackend<Vec<u8>> for ProcessWorkerBackend {
             return Err("worker child missing stdout control pipe".to_owned());
         };
         let stderr = child.stderr.take();
-        let stderr_buf = Arc::new(Mutex::new(BoundedStderrBuffer::new(
+        let stderr_buf = Arc::new(Mutex::new(BoundedStreamBuffer::new(
             self.config.streams.max_stderr_bytes,
         )));
         let shutting_down = Arc::new(AtomicBool::new(false));
@@ -1774,12 +1745,14 @@ impl WorkerBackend<Vec<u8>> for ProcessWorkerBackend {
                     let mut chunk = [0_u8; DRAIN_CHUNK_BYTES];
                     loop {
                         match pipe.read(&mut chunk) {
-                            Ok(0) | Err(_) => break,
+                            Ok(0) => break,
                             Ok(n) => {
                                 if let Ok(mut guard) = buffer.lock() {
                                     guard.append(&chunk[..n]);
                                 }
                             }
+                            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                            Err(_) => break,
                         }
                     }
                 });
@@ -1876,7 +1849,7 @@ impl WorkerBackend<Vec<u8>> for ProcessWorkerBackend {
             ));
         }
         if let Ok(mut guard) = handle.stderr_buf.lock() {
-            drop(guard.drain());
+            guard.reset();
         }
         let Some(writer_tx) = handle.writer_tx.as_ref() else {
             return Err("worker stdin writer already closed".to_owned());
@@ -2034,7 +2007,7 @@ fn response_to_event(
     worker_generation: u64,
     response: ControlResponse,
     max_stdout_bytes: usize,
-    stderr_buf: &Arc<Mutex<BoundedStderrBuffer>>,
+    stderr_buf: &Arc<Mutex<BoundedStreamBuffer>>,
 ) -> WorkerEvent {
     let kind = match response {
         ControlResponse::Completed {
@@ -2060,15 +2033,19 @@ fn response_to_event(
                     .to_string(),
                 }
             } else {
+                let mut stdout_discarded_bytes = 0_u64;
                 if stdout.len() > max_stdout_bytes {
+                    stdout_discarded_bytes = (stdout.len() - max_stdout_bytes) as u64;
                     stdout.truncate(max_stdout_bytes);
                     stdout_truncated = true;
                 }
+                let mut stderr_discarded_bytes = 0_u64;
                 if let Ok(mut guard) = stderr_buf.lock() {
-                    let (captured, truncated) = guard.drain();
-                    if stderr.is_empty() && !captured.is_empty() {
-                        stderr = captured;
-                        stderr_truncated |= truncated;
+                    let captured = guard.finish();
+                    if stderr.is_empty() && (!captured.bytes.is_empty() || captured.truncated) {
+                        stderr = captured.bytes;
+                        stderr_truncated |= captured.truncated;
+                        stderr_discarded_bytes = captured.discarded_bytes;
                     }
                 }
                 WorkerEventKind::Completed {
@@ -2086,6 +2063,8 @@ fn response_to_event(
                             stderr,
                             stdout_truncated,
                             stderr_truncated,
+                            stdout_discarded_bytes,
+                            stderr_discarded_bytes,
                         },
                     },
                     released,
@@ -2252,6 +2231,8 @@ impl WorkerBackend<IsolatedCommandJob> for IsolatedCommandBackend {
                                     stderr: run.stderr,
                                     stdout_truncated: run.stdout_truncated,
                                     stderr_truncated: run.stderr_truncated,
+                                    stdout_discarded_bytes: run.stdout_discarded_bytes,
+                                    stderr_discarded_bytes: run.stderr_discarded_bytes,
                                 },
                             },
                             released: true,

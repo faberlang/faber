@@ -1,6 +1,6 @@
 use super::*;
 use std::io::Write;
-use std::sync::Barrier;
+use std::sync::{Arc, Barrier};
 
 const HELPER_ENV: &str = "FABER_ISOLATION_TEST_HELPER";
 const HELPER_FILTER: &str = "commands::corpus::isolation::isolation_test::helper_entrypoint";
