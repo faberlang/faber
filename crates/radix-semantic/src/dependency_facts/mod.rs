@@ -1,0 +1,49 @@
+//! Read-only, owner-indexed direct dependency facts for analyzed HIR.
+//!
+//! [`analyze_dependency_facts`] complements [`crate::function_facts::FunctionFactTable`]
+//! and [`crate::resolved_use::ResolvedUseIndex`] without altering failure propagation,
+//! callable discipline, diagnostics, or enabling any pruning.
+//!
+//! Key invariants:
+//! - Functions, struct methods, constant initializers, module entry, and nested
+//!   callables have distinct [`DependencyOwner`] keys so edges never migrate.
+//! - Import declarations are stored in [`DependencyFactTable::imports`] separately
+//!   from owner edges; merely declaring an import creates no owner dependency.
+//! - Missing owner rows (`get(owner) == None`) denote absent evidence and must
+//!   not authorize pruning; only present rows marked [`EvidenceStatus::Complete`]
+//!   with empty edge sets are verified empty for the analyzed aspects.
+//! - Calls inside handled regions (`fac`/`cape`, `capta`, `call ⊥ default`,
+//!   `if ... catch`, and conversion recovery) are always recorded with
+//!   [`DependencyEdgeProvenance::inside_handled_region`] set, even though
+//!   `FunctionFact.call_edges` suppresses them for failure propagation.
+//! - Every map and set in [`DependencyFactTable`] uses ordered collections so
+//!   enumeration is deterministic regardless of input item order or hash seeds.
+
+mod collector;
+mod imports;
+mod table;
+mod types;
+
+#[cfg(test)]
+#[path = "dependency_facts_soundness_test.rs"]
+mod soundness_tests;
+#[cfg(test)]
+#[path = "dependency_facts_test.rs"]
+mod tests;
+
+pub use collector::DependencyAnalysisInput;
+pub use table::{DependencyFactTable, ImportBindingKind, ImportDeclarationFact};
+pub use types::{
+    DependencyEdge, DependencyEdgeKind, DependencyEdgeProvenance, DependencyModuleKey,
+    DependencyOwner, DependencyPhase, DependencyTarget, EvidenceStatus, IncompleteEvidenceReason,
+    OwnerDependencyRow,
+};
+
+/// Build deterministic, owner-indexed direct dependency facts for one analyzed unit.
+///
+/// This read-only analysis does not mutate HIR, emit diagnostics, access files,
+/// alter `FunctionFactTable` or `ResolvedUseIndex`, or perform pruning.
+#[must_use]
+pub fn analyze_dependency_facts(input: &DependencyAnalysisInput<'_>) -> DependencyFactTable {
+    collector::collect_dependency_facts(input)
+}

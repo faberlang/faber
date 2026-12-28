@@ -127,6 +127,24 @@ pub struct AnalyzedModuleApplicationView<'a> {
     pub interner: &'a radix_lexer::Interner,
 }
 
+impl AnalyzedModuleApplicationView<'_> {
+    /// Read-only, owner-indexed direct dependency facts computed on demand.
+    #[must_use]
+    pub fn dependency_facts(&self) -> crate::dependency_facts::DependencyFactTable {
+        crate::dependency_facts::analyze_dependency_facts(
+            &crate::dependency_facts::DependencyAnalysisInput {
+                hir: self.hir,
+                types: self.types,
+                resolver: self.resolver,
+                libraries: self.libraries,
+                qualified_identities: self.qualified_identities,
+                package_import_identities: self.package_import_identities,
+                interner: self.interner,
+            },
+        )
+    }
+}
+
 /// Opaque run label used to detect mismatched analyzed-application records.
 ///
 /// Fresh construction uses a process-local atomic counter starting at 1. Zero is available
@@ -481,6 +499,27 @@ impl AnalyzedApplication {
     #[must_use]
     pub fn resolved_uses(&self) -> &ResolvedUseIndex {
         &self.resolved_uses
+    }
+
+    /// Read-only, owner-indexed direct dependency facts computed on demand.
+    ///
+    /// Keeps existing snapshot layout and serialization contracts unchanged.
+    #[must_use]
+    pub fn dependency_facts(
+        &self,
+        interner: &radix_lexer::Interner,
+    ) -> crate::dependency_facts::DependencyFactTable {
+        crate::dependency_facts::analyze_dependency_facts(
+            &crate::dependency_facts::DependencyAnalysisInput {
+                hir: &self.hir,
+                types: &self.types,
+                resolver: &self.resolver,
+                libraries: &self.libraries,
+                qualified_identities: &self.qualified_identities,
+                package_import_identities: None,
+                interner,
+            },
+        )
     }
 
     /// Portable import/export identities.

@@ -56,6 +56,8 @@ pub use radix_types::companion_abi;
 pub use radix_types::{AirForwardOriginFacts, AirUnrollOrigin};
 /// Checks that resolved references belong to a consumer's definition table.
 pub mod def_id_closure;
+/// Read-only, owner-indexed direct dependency facts for analyzed snapshots.
+pub mod dependency_facts;
 /// Concrete operand classification for integer dot products.
 pub mod dot4;
 /// Driver-supplied embed contents/rejections and literal payload encoding.
@@ -284,6 +286,13 @@ pub use capability::{
 pub use def_id_closure::{
     DEF_ID_CLOSURE_CODE, DEF_ID_CLOSURE_ISSUE, check_def_id_closure, def_id_closure_gaps,
     emit_def_table_name, missing_emit_def_diagnostic, resolved_reference_defs,
+};
+/// Owner-indexed direct dependency facts owned by [`dependency_facts`].
+pub use dependency_facts::{
+    DependencyAnalysisInput, DependencyEdge, DependencyEdgeKind, DependencyEdgeProvenance,
+    DependencyFactTable, DependencyModuleKey, DependencyOwner, DependencyPhase, DependencyTarget,
+    EvidenceStatus, ImportBindingKind, ImportDeclarationFact, IncompleteEvidenceReason,
+    OwnerDependencyRow, analyze_dependency_facts,
 };
 /// Diagnostic taxonomy owned by [`error`]; warnings share the error carrier.
 pub use error::{SemanticError, SemanticErrorKind, WarningKind};
