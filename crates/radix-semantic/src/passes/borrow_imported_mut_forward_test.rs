@@ -7,7 +7,8 @@
 use crate::file_interface::{
     FileExport, FileExportKind, FileInterface, InterfaceBodyChannel, InterfaceCallable,
     InterfaceDeviceContract, InterfaceDeviceRole, InterfaceDeviceVisibility,
-    InterfaceIndexSnapshot, InterfaceParam, InterfaceTypeSnapshot,
+    InterfaceIndexSnapshot, InterfaceNominalKind, InterfaceNominalType, InterfaceParam,
+    InterfaceStructExport, InterfaceTypeSnapshot,
 };
 use crate::passes::visibility_annotation::VisibilityTier;
 use crate::test_support::analyze_source_with_config;
@@ -227,6 +228,89 @@ main {}
             warning_count(&result),
             expected,
             "{body}: {:?}",
+            result.diagnostics
+        );
+    }
+}
+
+#[test]
+fn mut_class_forwarding_through_file_namespace_counts_only_mut_callee() {
+    let buffer_type = InterfaceTypeSnapshot::Nominal(InterfaceNominalType {
+        kind: InterfaceNominalKind::Struct,
+        name: "Buffer".to_owned(),
+        identity: None,
+        kind_guessed: false,
+    });
+    let mut interface = FileInterface::new();
+    interface.insert(FileExport {
+        name: "Buffer".to_owned(),
+        kind: FileExportKind::Struct(InterfaceStructExport {
+            is_json: false,
+            implements: Vec::new(),
+            name: "Buffer".to_owned(),
+            params: Vec::new(),
+            fields: Vec::new(),
+            methods: Vec::new(),
+            annotation_contract: None,
+        }),
+    });
+    for (name, mode) in [
+        ("write", SemanticParamMode::MutRef),
+        ("read", SemanticParamMode::Owned),
+    ] {
+        let ty = if mode == SemanticParamMode::MutRef {
+            InterfaceTypeSnapshot::Ref(SemanticMutability::Mutable, Box::new(buffer_type.clone()))
+        } else {
+            buffer_type.clone()
+        };
+        interface.insert(FileExport {
+            name: name.to_owned(),
+            kind: FileExportKind::Function(InterfaceCallable {
+                mutates_receiver: Some(false),
+                type_params: Vec::new(),
+                tensor_edge_policy_requirements: Vec::new(),
+                params: vec![param(ty, mode)],
+                ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Void)),
+                err: None,
+                is_async: false,
+                is_generator: false,
+                eligibility: None,
+                device: None,
+                is_capturing: false,
+                is_pure: false,
+                is_readonly: false,
+                is_static: false,
+            }),
+        });
+    }
+    for (call, expected) in [("buffer.write(mut buf)", 0), ("buffer.read(buf)", 1)] {
+        let mut config = PassConfig::for_target(Target::HirRust);
+        config.locale_pack = Some(
+            crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(
+                "en",
+            ))
+            .expect("load English locale pack"),
+        );
+        config.namespace_exports = BTreeMap::from([(
+            "buffer".to_owned(),
+            ["Buffer", "write", "read"]
+                .into_iter()
+                .map(|name| (name.to_owned(), VisibilityTier::Public))
+                .collect(),
+        )]);
+        config.file_interfaces = BTreeMap::from([
+            ("buffer".to_owned(), interface.clone()),
+            ("./buffer".to_owned(), interface.clone()),
+        ]);
+        let source = format!(
+            "import from \"./buffer\" buffer\nfn forward(mut buffer.Buffer buf) → void {{ {call} }}\nmain {{}}\n"
+        );
+        let result = analyze_source_with_config(&source, config);
+        assert_no_errors(&result);
+        assert_eq!(
+            warning_count(&result),
+            expected,
+            "{call}: {:?}",
             result.diagnostics
         );
     }
