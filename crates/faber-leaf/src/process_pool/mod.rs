@@ -497,6 +497,11 @@ mod unix_client {
     }
 }
 
+/// Look up the static route name owned by the process pool leaf.
+pub(crate) fn static_route(route: &str) -> Option<&'static str> {
+    ROUTES.iter().copied().find(|&candidate| candidate == route)
+}
+
 /// Dispatch a `processus:pool_*` route.
 #[cfg(unix)]
 pub(crate) fn serve(route: &str, args: &[Arg]) -> Option<Result<Reply, LeafError>> {
@@ -506,14 +511,11 @@ pub(crate) fn serve(route: &str, args: &[Arg]) -> Option<Result<Reply, LeafError
 /// Non-Unix stub rejecting `processus:pool_*` with `Unavailable`.
 #[cfg(not(unix))]
 pub(crate) fn serve(route: &str, _args: &[Arg]) -> Option<Result<Reply, LeafError>> {
-    if ROUTES.contains(&route) {
-        Some(Err(LeafError::unavailable(
-            route,
-            "non-blocking process pool requires Unix",
-        )))
-    } else {
-        None
-    }
+    let static_route = static_route(route)?;
+    Some(Err(LeafError::unavailable(
+        static_route,
+        "non-blocking process pool requires Unix",
+    )))
 }
 
 /// Reset process-pool state between test or execution runs.

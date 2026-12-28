@@ -70,10 +70,15 @@ pub(crate) const ROUTES: &[&str] = &[
     "channel:set_default_peer",
 ];
 
+/// Look up the static route name owned by the channel transport leaf.
+pub(crate) fn static_route(route: &str) -> Option<&'static str> {
+    ROUTES.iter().copied().find(|&candidate| candidate == route)
+}
+
 /// Whether `route` belongs to the channel transport leaf.
 #[must_use]
 pub fn is_route(route: &str) -> bool {
-    ROUTES.contains(&route)
+    static_route(route).is_some()
 }
 
 #[cfg(unix)]
@@ -240,14 +245,11 @@ pub fn serve(route: &str, args: &[Arg]) -> Option<Result<Reply, LeafError>> {
 /// Non-Unix stub rejecting `channel:*` routes with `Unavailable`.
 #[cfg(not(unix))]
 pub fn serve(route: &str, _args: &[Arg]) -> Option<Result<Reply, LeafError>> {
-    if is_route(route) {
-        Some(Err(LeafError::unavailable(
-            route,
-            "channel UDS transport requires Unix",
-        )))
-    } else {
-        None
-    }
+    let static_route = static_route(route)?;
+    Some(Err(LeafError::unavailable(
+        static_route,
+        "channel UDS transport requires Unix",
+    )))
 }
 
 /// Whether a default fallback peer is currently registered for unmatched scoped routes.

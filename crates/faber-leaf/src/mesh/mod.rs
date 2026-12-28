@@ -64,10 +64,15 @@ pub(crate) const ROUTES: &[&str] = &[
     "mesh:stats",
 ];
 
+/// Look up the static route name owned by the mesh routing leaf.
+pub(crate) fn static_route(route: &str) -> Option<&'static str> {
+    ROUTES.iter().copied().find(|&candidate| candidate == route)
+}
+
 /// Whether `route` belongs to the mesh routing leaf.
 #[must_use]
 pub fn is_route(route: &str) -> bool {
-    ROUTES.contains(&route)
+    static_route(route).is_some()
 }
 
 /// Dispatch a `mesh:*` route.
@@ -79,14 +84,11 @@ pub fn serve(route: &str, args: &[Arg]) -> Option<Result<Reply, LeafError>> {
 /// Non-Unix stub rejecting `mesh:*` routes with `Unavailable`.
 #[cfg(not(unix))]
 pub fn serve(route: &str, _args: &[Arg]) -> Option<Result<Reply, LeafError>> {
-    if is_route(route) {
-        Some(Err(LeafError::unavailable(
-            route,
-            "mesh transport requires Unix",
-        )))
-    } else {
-        None
-    }
+    let static_route = static_route(route)?;
+    Some(Err(LeafError::unavailable(
+        static_route,
+        "mesh transport requires Unix",
+    )))
 }
 
 /// Whether an active local mesh node is registered to forward unmatched scoped `@owner/pkg:*` routes.

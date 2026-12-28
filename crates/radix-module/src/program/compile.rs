@@ -3227,12 +3227,13 @@ impl SnapshotContext {
 
 /// Derive a portable identity from import spelling and, for local edges, an enclosing identity.
 ///
-/// Provider form creates a new identity with `package: None` and slash-separated module segments.
-/// Relative `./` form appends segments to `module_identity`; bare source-root form replaces its
-/// module path while preserving provider/package. Those forms need an enclosing identity, otherwise
-/// return `None`. Templates also return `None`. No filesystem, extension normalization, or
-/// traversal validation occurs here; callers must admit only spellings appropriate to their
-/// discovery route.
+/// Provider form creates a new identity with `package: None` and slash-separated module segments,
+/// canonicalizing the built-in `faber` stdlib alias to `norma` so single-file and package analyses
+/// agree on Norma nominal identities. Relative `./` form appends segments to `module_identity`;
+/// bare source-root form replaces its module path while preserving provider/package. Those forms
+/// need an enclosing identity, otherwise return `None`. Templates also return `None`. No
+/// filesystem, extension normalization, or traversal validation occurs here; callers must admit
+/// only spellings appropriate to their discovery route.
 fn import_target_identity(
     import_path: &str,
     module_identity: Option<&InterfaceLibraryIdentity>,
@@ -3242,8 +3243,9 @@ fn import_target_identity(
         && !module.is_empty()
         && !module.contains(':')
     {
+        let canonical_provider = if provider == "faber" { "norma" } else { provider };
         let module_path = module.split('/').map(str::to_owned).collect();
-        return Some(InterfaceLibraryIdentity { provider: provider.to_owned(), package: None, module_path });
+        return Some(InterfaceLibraryIdentity { provider: canonical_provider.to_owned(), package: None, module_path });
     }
     if let Some(relative) = import_path.strip_prefix("./") {
         // Relative sibling import: shares the exporting module's provider and
