@@ -365,6 +365,13 @@ impl FunctionBuilder<'_> {
         else {
             return false;
         };
+        if source
+            .ty
+            .is_some_and(|source_ty| matches!(self.normalized_type(source_ty), Type::Space(_)))
+        {
+            let payload = self.types.nullable_inner(ty).unwrap_or(ty);
+            return matches!(self.normalized_type(payload), Type::Point(_));
+        }
         let Some(source_rank) = source.ty.and_then(|ty| tensor_rank(self.types, ty)) else {
             return false;
         };

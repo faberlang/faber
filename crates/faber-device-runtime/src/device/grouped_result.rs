@@ -43,7 +43,10 @@ pub(super) fn reconstruct_grouped_coordinates(
             value => return Err(GroupedResultError::InvalidPresence { index, value }),
         }
     }
-    TensorValue::try_contiguous(cells, shape.to_vec()).ok_or(GroupedResultError::InvalidShape)
+    let mut tensor = TensorValue::try_contiguous(cells, shape.to_vec())
+        .ok_or(GroupedResultError::InvalidShape)?;
+    tensor.optional_elements = true;
+    Ok(tensor)
 }
 
 #[cfg(test)]
