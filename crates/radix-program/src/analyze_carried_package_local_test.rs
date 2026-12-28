@@ -201,13 +201,28 @@ fn rejects_alternate_existing_resolution_candidate() {
     let root = dir.path();
     fs::write(root.join("faber.toml"), "[package]\nname = \"local\"\n[paths]\nsource = \".\"\nentry = \"main.fab\"\n[build]\nkind = \"bin\"\n").expect("manifest");
     fs::create_dir_all(root.join("helper")).expect("helper directory");
-    fs::write(root.join("main.fab"), "+++ faber\nimport from \"./helper\" let helper\nmain {\n    assert helper.value() ≡ 1\n}\n").expect("entry");
+    fs::write(root.join("main.fab"), "+++ faber\nimport from \"./helper\" let helper\nimport from \"./helper/main.fab\" let alternate\nmain {\n    assert helper.value() ≡ 1\n    assert alternate.value() ≡ 1\n}\n").expect("entry");
     let module = "+++ faber\n@ public\nfn value() → signed {\n    return 1\n}\n";
     fs::write(root.join("helper.fab"), module).expect("first candidate");
     fs::write(root.join("helper/main.fab"), module).expect("alternate candidate");
     let cfg = Config::default().with_target(Target::HirFhir);
     let (program, _) = analyze_package_retaining_library_cache(&cfg, root, &test_analysis_seams())
         .expect("analyze");
+    let entry_id = program.entry.as_ref().expect("entry id");
+    let edges: BTreeMap<_, _> = program
+        .imports
+        .local_edges(entry_id)
+        .iter()
+        .cloned()
+        .collect();
+    assert_eq!(
+        program.nodes[&edges["helper"]].path,
+        root.join("helper.fab")
+    );
+    assert_eq!(
+        program.nodes[&edges["alternate"]].path,
+        root.join("helper/main.fab")
+    );
     let hashes = program
         .nodes
         .values()
