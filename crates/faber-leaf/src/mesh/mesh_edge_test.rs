@@ -7,7 +7,7 @@ use super::tests::{
 #[cfg(unix)]
 use super::types::NodeCmd;
 #[cfg(unix)]
-use crate::channel::transport::Endpoint;
+use crate::channel::transport::ResolvedEndpoint;
 #[cfg(unix)]
 use crate::{Arg, Reply, TEST_LOCK, serve};
 #[cfg(unix)]
@@ -38,7 +38,7 @@ fn node_id_65535_routes_and_splices_multihop_traffic() {
     // Chain: n0 -- n65535 (u16::MAX transit router) -- n2.
     let n0 = spawn_node_instance(
         0,
-        Endpoint::Unix(s0.clone()),
+        ResolvedEndpoint::Unix(s0.clone()),
         vec!["@mesh/n-0:compute".to_owned()],
         None,
         None,
@@ -46,7 +46,7 @@ fn node_id_65535_routes_and_splices_multihop_traffic() {
     .unwrap();
     let nmax = spawn_node_instance(
         u16::MAX,
-        Endpoint::Unix(smax.clone()),
+        ResolvedEndpoint::Unix(smax.clone()),
         vec!["@mesh/n-65535:compute".to_owned()],
         None,
         None,
@@ -54,7 +54,7 @@ fn node_id_65535_routes_and_splices_multihop_traffic() {
     .unwrap();
     let n2 = spawn_node_instance(
         2,
-        Endpoint::Unix(s2.clone()),
+        ResolvedEndpoint::Unix(s2.clone()),
         vec!["@mesh/n-2:compute".to_owned()],
         None,
         None,

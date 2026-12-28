@@ -4,7 +4,7 @@
 use super::conn::{INITIAL_STREAM_WINDOW, WINDOW_UPDATE_THRESHOLD, WireConn};
 use super::engine::ChannelEngine;
 use super::tls::TlsServerBundle;
-use super::transport::{Endpoint, TransportListener};
+use super::transport::{ResolvedEndpoint, TransportListener};
 use super::types::{KIND_LISTENER, KIND_SERVER_CLIENT, ListenerEntry, ServerClient, make_token};
 use faber_channel_wire::protocol::{FLAG_END_STREAM, FrameKind, RawFrame, Value, encode_value_vec};
 use faber_channel_wire::sys::{
@@ -48,7 +48,7 @@ impl ChannelEngine {
     pub(super) fn cmd_listen(
         &mut self,
         name: String,
-        endpoint: &Endpoint,
+        target: &ResolvedEndpoint,
         same_uid_only: bool,
         managed: bool,
         tls: Option<TlsServerBundle>,
@@ -57,7 +57,7 @@ impl ChannelEngine {
         if self.name_to_listener.contains_key(&name) {
             self.stop_listener_by_name(&name);
         }
-        let mut listener = match TransportListener::bind(endpoint, tls) {
+        let mut listener = match TransportListener::bind(target, tls) {
             Ok(l) => l,
             Err(err) => {
                 drop(tx.send(Err(err)));

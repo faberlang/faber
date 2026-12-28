@@ -117,12 +117,12 @@ impl ChannelEngine {
             ChannelCmd::GrantCredit { grants } => self.cmd_grant_credit(grants),
             ChannelCmd::Listen {
                 name,
-                endpoint,
+                target,
                 same_uid_only,
                 managed,
                 tls,
                 tx,
-            } => self.cmd_listen(name, &endpoint, same_uid_only, managed, tls, &tx),
+            } => self.cmd_listen(name, &target, same_uid_only, managed, tls, &tx),
             ChannelCmd::ListenerAddr { name, tx } => {
                 tx.send(self.listener_addr(&name)).ok();
             }

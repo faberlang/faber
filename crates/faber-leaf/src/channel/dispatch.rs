@@ -6,7 +6,7 @@ use super::codec::{
 };
 use super::conn::is_unix_socket;
 use super::tls::{TlsClientBundle, build_client_bundle, build_server_bundle, parse_tls_options};
-use super::transport::{ResolvedEndpoint, parse_endpoint, resolve_endpoint};
+use super::transport::{ResolvedEndpoint, resolve_bind_endpoint, resolve_endpoint};
 use super::types::ChannelCmd;
 use super::unix_client::{client, default_peer_name, set_default_peer};
 use crate::error::{LeafError, LeafErrorKind};
@@ -302,6 +302,13 @@ fn serve_next_events(args: &[Arg]) -> Result<Reply, LeafError> {
 }
 
 fn serve_listen(args: &[Arg]) -> Result<Reply, LeafError> {
+    serve_listen_with_resolver(args, resolve_bind_endpoint)
+}
+
+pub(super) fn serve_listen_with_resolver(
+    args: &[Arg],
+    resolver: impl FnOnce(&str) -> io::Result<ResolvedEndpoint>,
+) -> Result<Reply, LeafError> {
     const R: &str = "channel:listen";
     let name = arg_str(R, args, 0, "name")?.to_owned();
     let raw_endpoint = arg_str(R, args, 1, "endpoint")?.to_owned();
@@ -316,15 +323,22 @@ fn serve_listen(args: &[Arg]) -> Result<Reply, LeafError> {
         Some(_) => return Err(LeafError::invalid_argument(R, "managed must be bool")),
     };
     let tls_opts = parse_tls_options(R, args.get(4))?;
-    let endpoint = parse_endpoint(&raw_endpoint)
-        .map_err(|err| LeafError::invalid_argument(R, err.to_string()))?;
-    if !endpoint.is_tls() && tls_opts.is_some() {
+    // Resolve hostnames on the caller thread before dispatching `ChannelCmd::Listen`
+    // so a slow DNS lookup never stalls active connections on the reactor thread.
+    let target = resolver(&raw_endpoint).map_err(|err| {
+        if err.kind() == io::ErrorKind::InvalidInput {
+            LeafError::invalid_argument(R, err.to_string())
+        } else {
+            LeafError::from_io(R, &raw_endpoint, &err)
+        }
+    })?;
+    if !target.is_tls() && tls_opts.is_some() {
         return Err(LeafError::invalid_argument(
             R,
             "tls config requires a tls:// endpoint",
         ));
     }
-    let tls = if endpoint.is_tls() {
+    let tls = if target.is_tls() {
         let opts = tls_opts.ok_or_else(|| {
             LeafError::invalid_argument(R, "tls:// listener requires TlsConfig with cert and key")
         })?;
@@ -336,7 +350,7 @@ fn serve_listen(args: &[Arg]) -> Result<Reply, LeafError> {
     let (tx, rx) = mpsc::channel();
     ch.send_cmd(ChannelCmd::Listen {
         name,
-        endpoint,
+        target,
         same_uid_only,
         managed,
         tls,

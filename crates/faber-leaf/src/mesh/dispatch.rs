@@ -7,7 +7,7 @@ use crate::channel::codec::{
     arg_to_value, encode_fallback_payload, transport_call_error, unpack_args, value_to_reply,
 };
 use crate::channel::tls::{build_client_bundle, build_server_bundle, parse_tls_options};
-use crate::channel::transport::{ResolvedEndpoint, parse_endpoint, resolve_endpoint};
+use crate::channel::transport::{ResolvedEndpoint, resolve_bind_endpoint, resolve_endpoint};
 use crate::error::{LeafError, LeafErrorKind};
 use crate::value::{Arg, Reply};
 use faber_channel_wire::Value;
@@ -257,15 +257,20 @@ fn serve_start_node(args: &[Arg]) -> Result<Reply, LeafError> {
         }
     };
     let tls_opts = parse_tls_options(R, args.get(3))?;
-    let endpoint = parse_endpoint(&raw_endpoint)
-        .map_err(|err| LeafError::invalid_argument(R, err.to_string()))?;
-    if !endpoint.is_tls() && tls_opts.is_some() {
+    let target = resolve_bind_endpoint(&raw_endpoint).map_err(|err| {
+        if err.kind() == io::ErrorKind::InvalidInput {
+            LeafError::invalid_argument(R, err.to_string())
+        } else {
+            LeafError::from_io(R, &raw_endpoint, &err)
+        }
+    })?;
+    if !target.is_tls() && tls_opts.is_some() {
         return Err(LeafError::invalid_argument(
             R,
             "tls config requires a tls:// endpoint",
         ));
     }
-    let (tls_server, tls_client) = if endpoint.is_tls() {
+    let (tls_server, tls_client) = if target.is_tls() {
         let opts = tls_opts.ok_or_else(|| {
             LeafError::invalid_argument(R, "tls:// mesh node requires TlsConfig with cert and key")
         })?;
@@ -276,7 +281,7 @@ fn serve_start_node(args: &[Arg]) -> Result<Reply, LeafError> {
     } else {
         (None, None)
     };
-    let handle = spawn_node_instance(node_id, endpoint, routes, tls_server, tls_client)
+    let handle = spawn_node_instance(node_id, target, routes, tls_server, tls_client)
         .map_err(|err| LeafError::from_io(R, &raw_endpoint, &err))?;
     let mut guard = match registry().lock() {
         Ok(g) => g,

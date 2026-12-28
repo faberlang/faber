@@ -6,7 +6,7 @@ use super::types::{
     TOKEN_LISTENER, TOKEN_WAKE,
 };
 use crate::channel::tls::{TlsClientBundle, TlsServerBundle};
-use crate::channel::transport::{Endpoint, TransportListener};
+use crate::channel::transport::{ResolvedEndpoint, TransportListener};
 use faber_channel_wire::protocol::{FLAG_END_STREAM, FrameKind, RawFrame, Value, encode_value_vec};
 use faber_channel_wire::reactor::{Event, Reactor};
 use faber_channel_wire::routing::{encode_lsa, fnv1a_64};
@@ -62,13 +62,13 @@ pub(super) struct NodeState {
 impl NodeState {
     fn new(
         my_id: u16,
-        endpoint: &Endpoint,
+        target: &ResolvedEndpoint,
         local_routes_list: Vec<String>,
         tls_server: Option<TlsServerBundle>,
         tls_client: Option<TlsClientBundle>,
         events: Arc<(Mutex<VecDeque<Value>>, Condvar)>,
     ) -> io::Result<Self> {
-        let mut listener = TransportListener::bind(endpoint, tls_server)?;
+        let mut listener = TransportListener::bind(target, tls_server)?;
         let mut reactor = match Reactor::new() {
             Ok(r) => r,
             Err(err) => {
@@ -376,10 +376,10 @@ impl NodeState {
     }
 }
 
-/// Spawn a standalone mesh node reactor thread bound to `endpoint`.
+/// Spawn a standalone mesh node reactor thread bound to pre-resolved `target`.
 pub(super) fn spawn_node_instance(
     my_id: u16,
-    endpoint: Endpoint,
+    target: ResolvedEndpoint,
     local_routes: Vec<String>,
     tls_server: Option<TlsServerBundle>,
     tls_client: Option<TlsClientBundle>,
@@ -397,7 +397,7 @@ pub(super) fn spawn_node_instance(
         .spawn(move || {
             let state = match NodeState::new(
                 my_id,
-                &endpoint,
+                &target,
                 local_routes,
                 tls_server,
                 tls_client,

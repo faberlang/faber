@@ -2,7 +2,7 @@
 
 use super::conn::WireConn;
 use super::tls::{TlsClientBundle, TlsServerBundle};
-use super::transport::{Endpoint, ResolvedEndpoint, TransportListener, TransportStream};
+use super::transport::{ResolvedEndpoint, TransportListener, TransportStream};
 use faber_channel_wire::Value;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io;
@@ -87,7 +87,7 @@ pub(super) enum ChannelCmd {
     },
     Listen {
         name: String,
-        endpoint: Endpoint,
+        target: ResolvedEndpoint,
         same_uid_only: bool,
         managed: bool,
         tls: Option<TlsServerBundle>,

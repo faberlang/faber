@@ -8,7 +8,7 @@ use super::tests::{
 #[cfg(unix)]
 use super::types::NodeCmd;
 #[cfg(unix)]
-use crate::channel::transport::{Endpoint, ResolvedEndpoint};
+use crate::channel::transport::ResolvedEndpoint;
 #[cfg(unix)]
 use crate::{Arg, LeafErrorKind, Reply, TEST_LOCK, serve};
 #[cfg(unix)]
@@ -42,7 +42,7 @@ fn link_erasure_tears_down_inflight_splice_without_leaks_and_heals_via_alternate
         let route = format!("@mesh/n-{id}:compute");
         let handle = spawn_node_instance(
             u16::try_from(id).unwrap(),
-            Endpoint::Unix(sock.clone()),
+            ResolvedEndpoint::Unix(sock.clone()),
             vec![route],
             None,
             None,
@@ -326,7 +326,7 @@ fn uturn_guard_and_ttl_zero_reject_loops_cleanly() {
     let sock = dir.path().join("n-1.sock").to_string_lossy().into_owned();
     let node = spawn_node_instance(
         1,
-        Endpoint::Unix(sock.clone()),
+        ResolvedEndpoint::Unix(sock.clone()),
         vec!["@mesh/n-1:local".to_owned()],
         None,
         None,

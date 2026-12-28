@@ -3,7 +3,7 @@ use super::node::spawn_node_instance;
 #[cfg(unix)]
 use super::types::{NodeCmd, NodeHandle};
 #[cfg(unix)]
-use crate::channel::transport::{Endpoint, ResolvedEndpoint};
+use crate::channel::transport::ResolvedEndpoint;
 #[cfg(unix)]
 use crate::{Reply, TEST_LOCK};
 #[cfg(unix)]
@@ -145,7 +145,7 @@ fn four_node_chain_converges_and_zero_copy_splices_large_payload() {
         let route = format!("@mesh/n-{id}:compute");
         let handle = spawn_node_instance(
             u16::try_from(id).unwrap(),
-            Endpoint::Unix(sock.clone()),
+            ResolvedEndpoint::Unix(sock.clone()),
             vec![route],
             None,
             None,
@@ -365,7 +365,7 @@ fn anycast_selects_shortest_path_and_deterministic_lowest_origin_tiebreak() {
         }
         let handle = spawn_node_instance(
             u16::try_from(id).unwrap(),
-            Endpoint::Unix(sock.clone()),
+            ResolvedEndpoint::Unix(sock.clone()),
             routes,
             None,
             None,

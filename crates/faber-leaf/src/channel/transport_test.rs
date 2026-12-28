@@ -535,3 +535,124 @@ fn channel_tls_and_mtls_with_pinning_and_fail_closed_validation() {
 
     crate::channel::reset_handles();
 }
+
+#[cfg(unix)]
+#[test]
+fn stalled_listener_dns_resolver_does_not_block_existing_channel_traffic() {
+    use super::dispatch::serve_listen_with_resolver;
+    use super::transport::resolve_bind_endpoint;
+    use std::sync::mpsc;
+
+    let _guard = TEST_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    crate::channel::reset_handles();
+
+    // Establish an active TCP channel connection before starting the slow listener resolve.
+    assert_eq!(
+        serve(
+            "faber:channel/listen",
+            &[
+                Arg::Str("live".into()),
+                Arg::Str("tcp://127.0.0.1:0".into()),
+                Arg::Bool(true),
+            ],
+        )
+        .unwrap()
+        .unwrap(),
+        Reply::Bool(true)
+    );
+    let Reply::Str(live_addr) = serve("faber:channel/listener_addr", &[Arg::Str("live".into())])
+        .unwrap()
+        .unwrap()
+    else {
+        panic!("expected bound live_addr");
+    };
+    assert_eq!(
+        serve(
+            "faber:channel/connect",
+            &[Arg::Str("live".into()), Arg::Str(live_addr)],
+        )
+        .unwrap()
+        .unwrap(),
+        Reply::Bool(true)
+    );
+
+    // Launch a concurrent listen whose resolver blocks until explicitly released.
+    let (entered_tx, entered_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let slow_listener = std::thread::spawn(move || {
+        serve_listen_with_resolver(
+            &[
+                Arg::Str("slow_dns".into()),
+                Arg::Str("tcp://127.0.0.1:0".into()),
+                Arg::Bool(true),
+            ],
+            |raw| {
+                entered_tx.send(()).unwrap();
+                release_rx.recv().unwrap();
+                resolve_bind_endpoint(raw)
+            },
+        )
+    });
+    entered_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("slow resolver never entered");
+
+    // While the slow listener resolver is stalled, existing channel RPC traffic must proceed
+    // immediately on the shared reactor thread.
+    let caller = std::thread::spawn(move || {
+        serve(
+            "faber:channel/call",
+            &[
+                Arg::Str("live".into()),
+                Arg::Str("@tcp/live:ping".into()),
+                Arg::Int(7),
+            ],
+        )
+        .unwrap()
+        .unwrap()
+    });
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let mut served_live = false;
+    while !served_live && Instant::now() < deadline {
+        let Reply::List(evs) = serve("faber:channel/next_events", &[Arg::Int(50), Arg::Int(16)])
+            .unwrap()
+            .unwrap()
+        else {
+            panic!("expected event list");
+        };
+        for ev in evs {
+            if field_str(&ev, "kind") == Some("inbound_open")
+                && field_str(&ev, "route") == Some("@tcp/live:ping")
+            {
+                let in_id = field_i64(&ev, "in_id").unwrap();
+                let n = field_i64(&ev, "data").unwrap();
+                serve("faber:channel/reply", &[Arg::Int(in_id), Arg::Int(n * 6)])
+                    .unwrap()
+                    .unwrap();
+                served_live = true;
+            }
+        }
+    }
+    assert!(
+        served_live,
+        "stalled listener DNS resolution blocked existing channel traffic"
+    );
+    assert_eq!(caller.join().unwrap(), Reply::Int(42));
+
+    // Unblock the slow resolver and verify the second listener binds cleanly afterward.
+    release_tx.send(()).unwrap();
+    assert_eq!(slow_listener.join().unwrap().unwrap(), Reply::Bool(true));
+    let Reply::Str(slow_addr) = serve(
+        "faber:channel/listener_addr",
+        &[Arg::Str("slow_dns".into())],
+    )
+    .unwrap()
+    .unwrap() else {
+        panic!("expected slow_dns addr");
+    };
+    assert!(slow_addr.starts_with("tcp://127.0.0.1:"));
+
+    crate::channel::reset_handles();
+}

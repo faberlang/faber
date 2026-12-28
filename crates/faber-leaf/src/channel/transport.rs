@@ -22,13 +22,7 @@ pub(crate) enum Endpoint {
     Tls { host: String, port: u16 },
 }
 
-impl Endpoint {
-    pub(crate) const fn is_tls(&self) -> bool {
-        matches!(self, Self::Tls { .. })
-    }
-}
-
-/// Pre-resolved outbound dial target so DNS resolution never stalls a reactor thread.
+/// Pre-resolved dial or bind target so DNS resolution never stalls a reactor thread.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ResolvedEndpoint {
     Unix(String),
@@ -37,6 +31,12 @@ pub(crate) enum ResolvedEndpoint {
         addrs: Vec<SocketAddr>,
         tls: bool,
     },
+}
+
+impl ResolvedEndpoint {
+    pub(crate) const fn is_tls(&self) -> bool {
+        matches!(self, Self::Tcp { tls: true, .. })
+    }
 }
 
 /// Unified non-blocking stream transport (Unix, TCP, or TLS 1.3 / mTLS over TCP).
@@ -163,13 +163,14 @@ pub(crate) enum TransportListener {
 }
 
 impl TransportListener {
-    /// Bind a non-blocking listener for `endpoint`, returning the listener and canonical address.
+    /// Bind a non-blocking listener for pre-resolved `target` (performing no DNS on the reactor),
+    /// returning the listener and canonical address.
     pub(crate) fn bind(
-        endpoint: &Endpoint,
+        target: &ResolvedEndpoint,
         tls_server: Option<TlsServerBundle>,
     ) -> io::Result<Self> {
-        match endpoint {
-            Endpoint::Unix(raw_path) => {
+        match target {
+            ResolvedEndpoint::Unix(raw_path) => {
                 if tls_server.is_some() {
                     return Err(io::Error::new(
                         io::ErrorKind::InvalidInput,
@@ -198,28 +199,32 @@ impl TransportListener {
                     bound_addr: raw_path.clone(),
                 })
             }
-            Endpoint::Tcp { host, port } => {
+            ResolvedEndpoint::Tcp {
+                addrs, tls: false, ..
+            } => {
                 if tls_server.is_some() {
                     return Err(io::Error::new(
                         io::ErrorKind::InvalidInput,
                         "TLS configuration requires a tls:// endpoint",
                     ));
                 }
-                let listener = bind_tcp_listener(host, *port)?;
+                let listener = bind_tcp_listener(addrs)?;
                 let local = listener.local_addr()?;
                 Ok(Self::Tcp {
                     listener,
                     bound_addr: format!("tcp://{local}"),
                 })
             }
-            Endpoint::Tls { host, port } => {
+            ResolvedEndpoint::Tcp {
+                addrs, tls: true, ..
+            } => {
                 let tls = tls_server.ok_or_else(|| {
                     io::Error::new(
                         io::ErrorKind::InvalidInput,
                         "tls:// listener requires TlsConfig with cert and key",
                     )
                 })?;
-                let listener = bind_tcp_listener(host, *port)?;
+                let listener = bind_tcp_listener(addrs)?;
                 let local = listener.local_addr()?;
                 Ok(Self::Tls {
                     listener,
@@ -366,12 +371,21 @@ fn parse_host_port(authority: &str) -> io::Result<(String, u16)> {
     Ok((host.to_owned(), port))
 }
 
-/// Resolve an outbound endpoint on the caller thread so DNS never blocks a reactor loop.
+/// Resolve an outbound connect endpoint on the caller thread (`port` must be `1..=65535`).
 pub(crate) fn resolve_endpoint(raw: &str) -> io::Result<ResolvedEndpoint> {
+    resolve_with_port_policy(raw, false)
+}
+
+/// Resolve a listener bind endpoint on the caller thread (`port == 0` allowed for ephemeral bind).
+pub(crate) fn resolve_bind_endpoint(raw: &str) -> io::Result<ResolvedEndpoint> {
+    resolve_with_port_policy(raw, true)
+}
+
+fn resolve_with_port_policy(raw: &str, allow_ephemeral: bool) -> io::Result<ResolvedEndpoint> {
     match parse_endpoint(raw)? {
         Endpoint::Unix(path) => Ok(ResolvedEndpoint::Unix(path)),
         Endpoint::Tcp { host, port } => {
-            if port == 0 {
+            if !allow_ephemeral && port == 0 {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidInput,
                     "connect port must be 1..=65535",
@@ -385,7 +399,7 @@ pub(crate) fn resolve_endpoint(raw: &str) -> io::Result<ResolvedEndpoint> {
             })
         }
         Endpoint::Tls { host, port } => {
-            if port == 0 {
+            if !allow_ephemeral && port == 0 {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidInput,
                     "connect port must be 1..=65535",
@@ -415,10 +429,9 @@ fn resolve_tcp_addrs(host: &str, port: u16) -> io::Result<Vec<SocketAddr>> {
     Ok(addrs)
 }
 
-fn bind_tcp_listener(host: &str, port: u16) -> io::Result<TcpListener> {
-    let addrs = resolve_tcp_addrs(host, port)?;
+fn bind_tcp_listener(addrs: &[SocketAddr]) -> io::Result<TcpListener> {
     let mut last_err = None;
-    for addr in addrs {
+    for &addr in addrs {
         match TcpListener::bind(addr) {
             Ok(listener) => {
                 set_nonblocking(listener.as_raw_fd())?;
