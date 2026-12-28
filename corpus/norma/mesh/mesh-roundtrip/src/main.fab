@@ -166,6 +166,65 @@ fn check_inflight_drop_and_healing(mesh.Node n0, mesh.Node n1, mesh.Node n2, mes
     return st2.active_splices ≡ 0
 }
 
+fn serve_handle_once(signed h_dst, bool fail_reply) arena → bool {
+    let list<mesh.Event> evs ← mesh.next_events(h_dst, 25, 16) ⊥ empty
+
+    for from evs let ev {
+        if ev.kind ≡ "request" {
+            if fail_reply {
+                let void ? ← mesh.reply_error(h_dst, ev.in_id, "arena-boom") ⊥ pass
+            }
+            else {
+                let void ? ← mesh.reply(h_dst, ev.in_id, "arena-pong" ↦ value) ⊥ pass
+            }
+
+            return true
+        }
+    }
+
+    return false
+}
+
+fn wait_handle_reply(signed h_src, signed req_id, bool want_ok) arena → bool {
+    let list<mesh.Event> evs ← mesh.next_events(h_src, 25, 16) ⊥ empty
+
+    for from evs let ev {
+        if ev.kind ≡ "reply" and ev.req_id ≡ req_id {
+            return ev.ok ≡ want_ok and ev.hops ≡ 2
+        }
+    }
+
+    return false
+}
+
+fn probe_handle_roundtrip(signed h_src, signed h_dst, signed req_id, bool fail_reply) arena → bool {
+    let void ? ← mesh.call_async(h_src, req_id, "@mesh/n-3:compute", "arena-ping" ↦ value) ⊥ pass
+    mut bool served ← false
+
+    for exclusive 150 {
+        if ¬ served {
+            served ← serve_handle_once(h_dst, fail_reply)
+        }
+
+        if wait_handle_reply(h_src, req_id, ¬ fail_reply) then return true
+    }
+
+    return false
+}
+
+fn check_arena_handle_helpers(signed h0, signed h3) arena → bool {
+    let list<mesh.RouteEntry> rows ← mesh.routes(h0) ⊥ empty
+
+    if find_route(rows, "@mesh/n-3:compute") ⊨ none then return false
+
+    if ¬ probe_handle_roundtrip(h0, h3, 10, false) then return false
+
+    if ¬ probe_handle_roundtrip(h0, h3, 11, true) then return false
+
+    let mesh.NodeStats st ← mesh.stats(h0) ⊥ mesh.NodeStats {}
+    return st.node_id ≡ 0 and st.routes_count ≻ 0
+}
+
 main {
     let string dir ← fs.create_temp_dir("", "fmesh-")
     let string s0 ← fs.join([dir, "n-0.sock"])
@@ -181,6 +240,7 @@ main {
     assert link_pair(n0, 0, s0, n2, 2, s2)
     assert link_pair(n2, 2, s2, n3, 3, s3)
     assert check_anycast_and_transit(n0, n1, n3)
+    assert check_arena_handle_helpers(n0.handle, n3.handle)
     assert check_inflight_drop_and_healing(n0, n1, n2, n3)
     assert probe_admin_batch(s0, s3)
     n0.set_default()

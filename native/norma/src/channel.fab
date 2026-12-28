@@ -165,14 +165,13 @@ fn reply_error(signed in_id, string message) → void ⇥ fault.IoFault {
     return call 'faber:channel/reply_error' ([in_id ↦ value, message ↦ value]) ↦ void
 }
 
-# Push one streaming item frame on inbound conversation `in_id` (returns false if shed).
+# Push one streaming item frame on inbound conversation `in_id`.
+# When `shed_on_backpressure` is true (default), items rejected under credit or
+# buffer backpressure are accounted as `lagged`; when false, returns false
+# without shedding or recording lag so the caller can retain and retry losslessly.
 @ public
-fn push_item(signed in_id, value payload) → bool ⇥ fault.IoFault {
-    return call 'faber:channel/push_item' ([in_id ↦ value, payload]) ↦ bool
-}
-
-fn push_item_no_shed(signed in_id, value payload) → bool ⇥ fault.IoFault {
-    return call 'faber:channel/push_item' ([in_id ↦ value, payload, false ↦ value]) ↦ bool
+fn push_item(signed in_id, value payload, bool shed_on_backpressure coalesce true) → bool ⇥ fault.IoFault {
+    return call 'faber:channel/push_item' ([in_id ↦ value, payload, shed_on_backpressure ↦ value]) ↦ bool
 }
 
 # Complete inbound streaming conversation `in_id` normally.
@@ -286,7 +285,7 @@ class Listener {
 
         for ∞ while idx ≺ total {
             do {
-                let bool sent ← push_item_no_shed(in_id, items[idx])
+                let bool sent ← push_item(in_id, items[idx], false)
 
                 if ¬ sent {
                     self.pending_offsets[in_id] ← idx
