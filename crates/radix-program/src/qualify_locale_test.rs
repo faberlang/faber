@@ -92,7 +92,7 @@ fn lowered_mir_signature(
     config: &Config,
     program: AnalyzedProgram,
     cache: Option<crate::library::LibraryInterfaceCache>,
-) -> Vec<(String, usize)> {
+) -> Vec<(String, usize, usize)> {
     let mut out = Vec::new();
     crate::mir::with_check_lowered_package_mir_qualified(
         config,
@@ -110,7 +110,9 @@ fn lowered_mir_signature(
                         .name
                         .map(|sym| lowered.interner.resolve(sym).to_owned())
                         .unwrap_or_default();
-                    (name, function.blocks.len())
+                    let stmt_count: usize =
+                        function.blocks.iter().map(|b| b.statements.len()).sum();
+                    (name, function.blocks.len(), stmt_count)
                 })
                 .collect();
             out.sort();
@@ -118,6 +120,144 @@ fn lowered_mir_signature(
     )
     .expect("MIR lowering and validation should succeed");
     out
+}
+
+#[cfg(feature = "mir-clif")]
+const CLIF_CHILD_ENV: &str = "RADIX_QUALIFY_LOCALE_CLIF_CHILD";
+#[cfg(feature = "mir-clif")]
+const CLIF_STDOUT_MARKER: &str = "RADIX_QUALIFY_LOCALE_STDOUT_BEGIN\n";
+
+#[cfg(feature = "mir-clif")]
+fn expected_stdout_section(fixture: &Path) -> Vec<String> {
+    let text = std::fs::read_to_string(fixture)
+        .unwrap_or_else(|err| panic!("read fixture {}: {err}", fixture.display()));
+    let (_, rest) = text
+        .split_once("\n+++ text stdout\n")
+        .unwrap_or_else(|| panic!("fixture {} missing +++ text stdout", fixture.display()));
+    let body = rest.split("\n+++ ").next().unwrap_or(rest);
+    body.trim_end_matches('\n')
+        .lines()
+        .map(ToOwned::to_owned)
+        .collect()
+}
+
+#[cfg(feature = "mir-clif")]
+fn run_fixture_clif_mode(fixture: &Path, mode: &str) -> Vec<String> {
+    let spec = format!("{mode}\n{}", fixture.display());
+    let output = std::process::Command::new(std::env::current_exe().expect("current test exe"))
+        .args([
+            "--exact",
+            "qualify::locale_tests::qualify_locale_clif_child",
+            "--nocapture",
+            "--quiet",
+        ])
+        .env(CLIF_CHILD_ENV, spec)
+        .output()
+        .unwrap_or_else(|err| panic!("spawn CLIF child for {mode}: {err}"));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "CLIF child failed for {} mode={mode} status={:?}\nstderr:\n{stderr}",
+        fixture.display(),
+        output.status.code(),
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let (_, body) = stdout.split_once(CLIF_STDOUT_MARKER).unwrap_or_else(|| {
+        panic!(
+            "CLIF child missing stdout marker for {} mode={mode}\nstdout:\n{stdout}\nstderr:\n{stderr}",
+            fixture.display()
+        )
+    });
+    body.lines().map(ToOwned::to_owned).collect()
+}
+
+#[cfg(feature = "mir-clif")]
+#[test]
+fn qualify_locale_clif_child() {
+    use std::io::Write;
+
+    let Some(raw) = std::env::var_os(CLIF_CHILD_ENV) else {
+        return;
+    };
+    let raw = raw.to_string_lossy();
+    let (mode, path_str) = raw.split_once('\n').expect("mode\\npath child spec");
+    let entry = PathBuf::from(path_str);
+    let seams = test_analysis_seams();
+
+    let (mut program, cache) = match mode {
+        "portable" | "portable_mismatched" => {
+            let cfg = Config::default().with_target(Target::HirFhir);
+            analyze_package_retaining_library_cache(&cfg, &entry, &seams)
+                .unwrap_or_else(|diags| panic!("portable analyze failed: {diags:?}"))
+        }
+        "native" => {
+            let cfg = Config::default().with_target(Target::MirClif);
+            analyze_package_retaining_library_cache(&cfg, &entry, &seams)
+                .unwrap_or_else(|diags| panic!("native analyze failed: {diags:?}"))
+        }
+        other => panic!("unknown mode: {other}"),
+    };
+    let qualify_cfg = if mode == "portable_mismatched" {
+        Config::default()
+            .with_target(Target::MirClif)
+            .with_resolved_locale_pack(latin_locale_pack())
+    } else {
+        Config::default().with_target(Target::MirClif)
+    };
+    qualify_program(&mut program, &qualify_cfg)
+        .unwrap_or_else(|diags| panic!("qualify failed for mode={mode}: {diags:?}"));
+
+    crate::mir::with_check_lowered_package_mir_qualified(
+        &qualify_cfg,
+        program,
+        Some(cache),
+        &crate::test_support::test_mir_seams(),
+        |lowered| {
+            let validated = &lowered.validated;
+            let entry_id = radix_mir::MirNames::new(
+                validated.program(),
+                validated.validation().types.as_table(),
+                &lowered.interner,
+            )
+            .explicit_entry_function()
+            .map(|f| f.id)
+            .expect("explicit entry function");
+
+            faber_cli::package::register_clif_runtime();
+            let runtime = radix_module::installed_clif_runtime().expect("linked CLIF runtime");
+            let host_ops = radix_module::installed_clif_host_ops().expect("linked CLIF host ops");
+            if let Ok(jit) = radix_mir_clif::emit_jit_function(
+                validated,
+                &lowered.interner,
+                &runtime.symbols(),
+                None,
+                entry_id,
+            ) {
+                print!("{CLIF_STDOUT_MARKER}");
+                let _ = std::io::stdout().flush();
+                let mut status = 0;
+                // SAFETY: runtime and host_ops come from the same linked CLIF runtime.
+                unsafe {
+                    (host_ops.run_with_arena)(Vec::new(), &mut |arena| {
+                        status = (jit.incipit())(arena.cast_mut());
+                    });
+                }
+                let _ = std::io::stdout().flush();
+                let _ = std::io::stderr().flush();
+                std::process::exit(status);
+            }
+            let session = faber_cli::package::CaseDeviceSession::Absent;
+            print!("{CLIF_STDOUT_MARKER}");
+            let _ = std::io::stdout().flush();
+            match faber_cli::package::run_test_case(
+                validated,
+                &lowered.interner,
+                entry_id,
+                &session,
+            ) {}
+        },
+    )
+    .unwrap_or_else(|diags| panic!("MIR lowering failed for mode={mode}: {diags:?}"));
 }
 
 #[test]
@@ -231,6 +371,37 @@ fn portable_first_qualifies_corpus_policy_fixtures_matching_native_first() {
             assert_eq!(
                 portable_mir, native_mir,
                 "portable-first and native-first lowered MIR must match for {rel}"
+            );
+        }
+
+        #[cfg(feature = "mir-clif")]
+        {
+            let golden = expected_stdout_section(&entry);
+            let (portable_out, mismatched_out, native_out) = std::thread::scope(|scope| {
+                let p = scope.spawn(|| run_fixture_clif_mode(&entry, "portable"));
+                let m = scope.spawn(|| run_fixture_clif_mode(&entry, "portable_mismatched"));
+                let n = scope.spawn(|| run_fixture_clif_mode(&entry, "native"));
+                (
+                    p.join().expect("portable CLIF thread"),
+                    m.join().expect("mismatched CLIF thread"),
+                    n.join().expect("native CLIF thread"),
+                )
+            });
+            assert_eq!(
+                portable_out, golden,
+                "portable-first stdout must match golden for {rel}"
+            );
+            assert_eq!(
+                mismatched_out, golden,
+                "portable-first stdout with mismatched config pack must match golden for {rel}"
+            );
+            assert_eq!(
+                native_out, golden,
+                "native-first stdout must match golden for {rel}"
+            );
+            assert_eq!(
+                portable_out, native_out,
+                "portable-first and native-first behavior must match for {rel}"
             );
         }
     }
