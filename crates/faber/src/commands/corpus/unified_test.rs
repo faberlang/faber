@@ -1693,6 +1693,42 @@ fn real_static_preflight_preserves_c_go_verdicts_across_cases() {
             "matching clang unavailable: {}",
             clang.display()
         );
+        let go_env = std::process::Command::new("go")
+            .args(["env", "GOROOT"])
+            .output()
+            .expect("resolve Go toolchain");
+        assert!(go_env.status.success());
+        let go = PathBuf::from(String::from_utf8_lossy(&go_env.stdout).trim()).join("bin/go");
+        assert!(go.is_file(), "Go executable unavailable");
+        let wrappers = root.path().join("wrappers");
+        fs::create_dir_all(&wrappers).expect("wrapper directory");
+        let shell_path =
+            |path: &Path| format!("'{}'", path.display().to_string().replace('\'', "'\\''"));
+        let cc_wrapper = wrappers.join("clang");
+        let go_wrapper = wrappers.join("go");
+        write_file(
+            &cc_wrapper,
+            &format!(
+                "#!/bin/sh\nif [ \"$1\" = -O0 ]; then printf '%s\\n' \"$*\" >> \"${{{PROBE}}}/c-builds.log\"; fi\nexec {} \"$@\"\n",
+                shell_path(&clang)
+            ),
+        );
+        write_file(
+            &go_wrapper,
+            &format!(
+                "#!/bin/sh\nif [ \"$1\" = build ]; then pwd >> \"${{{PROBE}}}/go-builds.log\"; fi\nexec {} \"$@\"\n",
+                shell_path(&go)
+            ),
+        );
+        use std::os::unix::fs::PermissionsExt;
+        for path in [&cc_wrapper, &go_wrapper] {
+            fs::set_permissions(path, fs::Permissions::from_mode(0o755))
+                .expect("chmod compiler wrapper");
+        }
+        let mut paths = vec![wrappers];
+        paths.extend(std::env::split_paths(
+            &std::env::var_os("PATH").unwrap_or_default(),
+        ));
         let include_dir = root.path().join("include");
         fs::create_dir_all(&include_dir).expect("include dir");
         let source_dir = repo_root().join("emitters-rs/c/runtime/c");
@@ -1724,7 +1760,8 @@ fn real_static_preflight_preserves_c_go_verdicts_across_cases() {
         );
         let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
             .args(["--exact", "commands::corpus::unified::unified_test::real_static_preflight_preserves_c_go_verdicts_across_cases"])
-            .env(PROBE, root.path()).env("CC", clang)
+            .env(PROBE, root.path()).env("CC", cc_wrapper)
+            .env("PATH", std::env::join_paths(paths).expect("test PATH"))
             .env("FABER_GO_RUNTIME_DIR", repo_root().join("emitters-rs/go/runtime"))
             .env_remove("FABER_C_RUNTIME_DIR")
             .env("GOWORK", "off")
@@ -1860,5 +1897,30 @@ fn real_static_preflight_preserves_c_go_verdicts_across_cases() {
         assert_eq!(enabled.cases[index].dispatched_reanalyses, 0);
         assert_eq!(ordinary.cases[index].dispatched_reanalyses, 0);
         assert_eq!(fallback.cases[index].dispatched_reanalyses, 0);
+    }
+    for (log, suffix) in [("c-builds.log", "build-c"), ("go-builds.log", "build-go")] {
+        let log = fs::read_to_string(root.join(log)).expect("compiler invocation log");
+        let contains = |mode: &str, index: usize| {
+            log.lines()
+                .any(|line| line.contains(&format!("/{mode}/case-{index:04}/{suffix}")))
+        };
+        assert!(
+            contains("ordinary", 1),
+            "baseline error must invoke compiler: {log}"
+        );
+        assert!(
+            !contains("enabled", 1),
+            "real rejection must skip compiler: {log}"
+        );
+        for index in [0, 2, 3] {
+            assert!(
+                contains("enabled", index),
+                "acceptance/unavailability must invoke compiler: {log}"
+            );
+        }
+        assert!(
+            contains("fallback", 1),
+            "missing-helper fallback must invoke compiler: {log}"
+        );
     }
 }
