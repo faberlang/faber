@@ -39,6 +39,9 @@
 pub(crate) mod analyze_carried;
 #[doc(hidden)]
 pub use analyze_carried::link_snapshot_entry;
+#[cfg(feature = "hir-fhir")]
+#[path = "analyze_carried_package.rs"]
+pub mod analyze_carried_package;
 #[path = "analyze_frontend_skip.rs"]
 mod analyze_frontend_skip;
 /// Opt-in thread-local counters for package analysis phases.
