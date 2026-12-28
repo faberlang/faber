@@ -142,6 +142,16 @@ fn native_multiple_providers_reuse_and_recheck_behavior() {
     assert_eq!(edited["verdicts_reused"], false);
 
     write(&leaf, leaf_v1);
+    let provider = home.join("second/src/lib.fab");
+    let provider_v1 = fs::read_to_string(&provider).expect("provider source");
+    write(&provider, &provider_v1.replace("return 3", "return 4"));
+    let (status, changed_provider) = run(&entry, &home, &cache);
+    assert!(!status.success(), "changed provider: {changed_provider}");
+    assert_eq!(changed_provider["status"], "fail");
+    assert_eq!(changed_provider["cache_status"], "miss");
+    assert_ne!(changed_provider["frontend_analyses"], 0);
+    assert_eq!(changed_provider["verdicts_reused"], false);
+    write(&provider, &provider_v1);
     write(&metadata, "{ invalid metadata");
     let (status, repaired) = run(&entry, &home, &cache);
     assert!(status.success(), "repaired: {repaired}");

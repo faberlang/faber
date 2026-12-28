@@ -4,7 +4,7 @@
 //! (compact S-expression, BFAB, evidence JSON, and reader locale pack images), enforcing atomic
 //! temp-file commits and digest verification on every read.
 
-use super::{CacheProfile, UNIFIED_CACHE_SCHEMA_VERSION, default_norma_identity, sha256_file};
+use super::{CacheProfile, UNIFIED_CACHE_SCHEMA_VERSION, sha256_file};
 use radix::module::hir::HirItemKind;
 use radix::module::hir::serialize::from_analyzed_with_omitted_providers;
 use radix::program::analyze::analyze_carried_package::{
@@ -230,7 +230,9 @@ pub(super) fn persist_fresh_entry(
         spec: &program.spec,
         library_resolver: &program.library_resolver,
         include_proba: false,
-        norma_identity: default_norma_identity(),
+        norma_identity: super::super::super::ir_cache_driver::resolve_norma_identity(
+            &program.library_resolver,
+        )?,
         extra_package_files: &[],
         parsed_files: &[],
         observed_imports: &observed_imports,

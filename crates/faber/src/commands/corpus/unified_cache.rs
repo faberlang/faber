@@ -258,13 +258,17 @@ fn compute_policy_digests(
     (profile_digest, diag_digest, policy_digest)
 }
 
-pub(super) fn default_norma_identity() -> NormaIdentity {
-    NormaIdentity::new(
-        env!("CARGO_PKG_VERSION"),
-        "embedded",
-        Sha256Hex::of_bytes(concat!("norma-", env!("CARGO_PKG_VERSION")).as_bytes()),
-    )
-    .expect("valid default norma identity")
+fn current_norma_identity(
+    cfg: &Config,
+    entry: &Path,
+    seams: &AnalysisSeams,
+) -> Result<NormaIdentity, String> {
+    let effective = analyze::effective_package_config(cfg, entry, seams.locale_loader)
+        .map_err(|diags| format!("resolve package config: {diags:?}"))?;
+    let root = analyze::package_root_for_input(entry);
+    let resolver = (seams.resolver_for_package)(&effective, &root)
+        .map_err(|diags| format!("resolve library inputs: {diags:?}"))?;
+    super::super::ir_cache_driver::resolve_norma_identity(&resolver)
 }
 
 pub(super) fn sha256_file(path: &Path) -> Result<String, String> {
@@ -454,6 +458,22 @@ pub(super) fn load_or_analyze_case(
     };
 
     // Step 7: Attempt verified #339 frontend-skip incremental analysis.
+    let norma_identity = match current_norma_identity(&analysis_cfg, canonical_entry, seams) {
+        Ok(identity) => identity,
+        Err(detail) => {
+            return fresh_fallback(
+                &analysis_cfg,
+                canonical_entry,
+                seams,
+                CacheMissReason::PolicyMismatch { detail },
+                None,
+                profile,
+                &target_profile_digest,
+                &diag_policy_digest,
+                &policy_digest,
+            );
+        }
+    };
     let live_baseline = record.baseline.to_baseline();
     let (attempt_res, inc_counts) = analyze::phase_counts::measure(|| {
         analyze::analyze_package_with_frontend_skip(
@@ -462,7 +482,7 @@ pub(super) fn load_or_analyze_case(
             seams,
             &record.package_id,
             &live_baseline,
-            default_norma_identity(),
+            norma_identity,
         )
     });
 
