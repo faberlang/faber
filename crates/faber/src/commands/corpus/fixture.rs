@@ -163,7 +163,7 @@ pub(super) fn normalize_section_stdin(text: &str) -> String {
 }
 
 /// The streams a `.fab` input declares through its stream sections, and its raw file header.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(super) struct InputSections {
     /// `+++ <format> stdin`, fed to the child.
     pub(super) stdin: Option<Fixture>,
