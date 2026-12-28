@@ -24,7 +24,7 @@ import from "norma:console"
 # ties going to the even neighbour. `print` of a float shows its shortest
 # exact form.
 #
-# An int in a float slot without `↦` is SEM010:
+# An integer in a float slot without `↦` is SEM010:
 # integer_to_float_requires_conversio.
 
 main {

@@ -43,6 +43,20 @@ use super::tensor_index::PartialBind;
 use super::*;
 use radix_hir::HirStoreKind;
 
+/// Active control-flow destination frame pushed during typecheck body traversal.
+#[derive(Debug, Clone)]
+pub(super) enum ControlFrame {
+    Targetable {
+        descriptors: Vec<radix_hir::TargetDescriptor>,
+        /// True for `thread lane` frames: searchable as a target AND a forbidden
+        /// boundary for jumps aimed outside the lane.
+        is_lane: bool,
+    },
+    /// Forbidden control-flow boundary (closure, reduction, carried reduction,
+    /// scan, sort, or `thread group`).
+    Boundary,
+}
+
 /// Classify the stored shape's rank without resolving index substitutions.
 ///
 /// Scalar index forms (literal, parameter, runtime, affine, division) denote
@@ -417,14 +431,19 @@ impl TypeChecker<'_> {
         self.types.array(coordinate);
         self.types.array(number);
         let peeled = self.types.peel_access_marker(dispatch_ty).1;
-        let shape = match self.types.get(peeled) {
-            Type::Tensor(_, shape) | Type::Matrix(_, shape) => *shape,
+        let dims: Vec<IndexId> = match self.types.get(peeled) {
+            Type::Space(def_id) => {
+                let Some(domain) = self.types.space_domain(*def_id) else {
+                    return;
+                };
+                domain.axes.iter().map(|axis| axis.extent).collect()
+            }
+            Type::Tensor(_, shape) | Type::Matrix(_, shape) => match self.types.get_index(*shape) {
+                IndexExpr::Tuple(parts) => parts.clone(),
+                IndexExpr::Infer(_) | IndexExpr::Unspecified => return,
+                _ => vec![*shape],
+            },
             _ => return,
-        };
-        let dims: Vec<IndexId> = match self.types.get_index(shape) {
-            IndexExpr::Tuple(parts) => parts.clone(),
-            IndexExpr::Infer(_) | IndexExpr::Unspecified => return,
-            _ => vec![shape],
         };
         if dims.len() != coordinate_types.len() {
             // A strict-prefix group head or its suffix lane head binds part of
@@ -1712,6 +1731,178 @@ impl TypeChecker<'_> {
         }
     }
 
+    /// Push the control destination or boundary frame recorded for `owner`.
+    pub(super) fn push_control_destinations(&mut self, owner: HirId) -> bool {
+        let Some((_, destinations)) = self
+            .presentation
+            .control_destinations
+            .iter()
+            .find(|(id, _)| *id == owner)
+        else {
+            return false;
+        };
+        match destinations {
+            radix_hir::ControlDestinations::NonTargetable => {
+                self.control_stack.push(ControlFrame::Boundary);
+                true
+            }
+            radix_hir::ControlDestinations::Targetable(descriptors) => {
+                let mut descriptors = descriptors.clone();
+                let is_lane = descriptors
+                    .iter()
+                    .any(|d| matches!(d.target_id, radix_hir::ControlTargetId::Lane(_)));
+                if is_lane {
+                    let lane_id = descriptors[0].target_id;
+                    // Inner clauses of a comma-head `thread lane` share the single
+                    // atomic destination already pushed by the outer clause.
+                    if self.control_stack.iter().rev().any(|frame| match frame {
+                        ControlFrame::Targetable { descriptors, .. } => {
+                            descriptors.iter().any(|d| d.target_id == lane_id)
+                        }
+                        ControlFrame::Boundary => false,
+                    }) {
+                        return false;
+                    }
+                    // Use the full comma-head coordinate tuple before the body is checked.
+                    if let Some(state) = self.comma_head_coord_stack.last()
+                        && state.clause_ids.contains(&owner)
+                    {
+                        let tuple: Vec<_> =
+                            state.all_coordinates.iter().map(|(id, _)| *id).collect();
+                        for descriptor in &mut descriptors {
+                            if matches!(descriptor.target_id, radix_hir::ControlTargetId::Lane(_)) {
+                                descriptor.coordinates.clone_from(&tuple);
+                            }
+                        }
+                    }
+                }
+                self.control_stack.push(ControlFrame::Targetable {
+                    descriptors,
+                    is_lane,
+                });
+                true
+            }
+        }
+    }
+
+    pub(super) fn pop_control_frame(&mut self, pushed: bool) {
+        if pushed {
+            self.control_stack.pop();
+        }
+    }
+
+    pub(super) fn current_control_owner(&self) -> Option<HirId> {
+        self.control_stack
+            .iter()
+            .rev()
+            .find_map(|frame| match frame {
+                ControlFrame::Targetable { descriptors, .. } => descriptors
+                    .first()
+                    .map(|d| crate::passes::normal_exit::control_target_owner(d.target_id)),
+                ControlFrame::Boundary => None,
+            })
+    }
+
+    /// Resolve a targeted `break at [...]` or `continue at [...]` against the active
+    /// control-destination stack and emit E2033 / E2034 / E2035 / E0847 on refusal.
+    pub(super) fn check_targeted_control(
+        &mut self,
+        is_break: bool,
+        target: &mut radix_hir::HirControlTarget,
+        span: Span,
+    ) {
+        use radix_hir::{ControlOperations, ControlTargetId};
+        target.target_id = None;
+        let requested: Vec<DefId> = target.coordinates.iter().map(|(id, _)| *id).collect();
+
+        // Phase 1: search within the current legal boundary.
+        let mut saw_in_boundary_coord = false;
+        let mut exact_match: Option<(ControlTargetId, ControlOperations)> = None;
+        let mut boundary_idx = None;
+        for (idx, frame) in self.control_stack.iter().enumerate().rev() {
+            match frame {
+                ControlFrame::Boundary => {
+                    boundary_idx = Some(idx);
+                    break;
+                }
+                ControlFrame::Targetable {
+                    descriptors,
+                    is_lane,
+                } => {
+                    for descriptor in descriptors {
+                        if !descriptor.coordinates.is_empty() && descriptor.coordinates == requested
+                        {
+                            exact_match = Some((descriptor.target_id, descriptor.operations));
+                            break;
+                        }
+                        if requested
+                            .iter()
+                            .any(|id| descriptor.coordinates.contains(id))
+                        {
+                            saw_in_boundary_coord = true;
+                        }
+                    }
+                    if exact_match.is_some() {
+                        break;
+                    }
+                    if *is_lane {
+                        boundary_idx = Some(idx);
+                        break;
+                    }
+                }
+            }
+        }
+
+        if let Some((target_id, operations)) = exact_match {
+            if is_break && operations == ControlOperations::ContinueOnly {
+                self.error_id(
+                    SemanticErrorKind::TypeMismatch,
+                    radix_diagnostics::DiagnosticId::BreakInThreadBody,
+                    span,
+                );
+            } else {
+                target.target_id = Some(target_id);
+            }
+            return;
+        }
+
+        if saw_in_boundary_coord {
+            self.error_id(
+                SemanticErrorKind::TypeMismatch,
+                radix_diagnostics::DiagnosticId::TargetedControlGroupMismatch,
+                span,
+            );
+            return;
+        }
+
+        // Phase 2: check whether any requested coordinate belongs beyond a boundary.
+        if let Some(limit) = boundary_idx {
+            for frame in self.control_stack[..limit].iter().rev() {
+                if let ControlFrame::Targetable { descriptors, .. } = frame
+                    && descriptors.iter().any(|descriptor| {
+                        requested
+                            .iter()
+                            .any(|id| descriptor.coordinates.contains(id))
+                    })
+                {
+                    self.error_id(
+                        SemanticErrorKind::TypeMismatch,
+                        radix_diagnostics::DiagnosticId::TargetedControlCrossesBoundary,
+                        span,
+                    );
+                    return;
+                }
+            }
+        }
+
+        // Phase 3: no enclosing `at [...]` coordinate matches.
+        self.error_id(
+            SemanticErrorKind::TypeMismatch,
+            radix_diagnostics::DiagnosticId::TargetedControlUnknownCoordinate,
+            span,
+        );
+    }
+
     /// Begin comma-head `apud` splitting if `expr` is the outermost loop of a
     /// comma head carrying coordinates from lowering.
     fn enter_comma_head_coords(&mut self, expr: &mut HirExpression) -> bool {
@@ -2021,6 +2212,7 @@ impl TypeChecker<'_> {
                 Type::Record(_) | Type::Struct(_)
             )
         {
+            let pushed_control = self.push_control_destinations(expr_id);
             *field_walk = super::for_fields::check_field_walk(
                 self,
                 dispatch_ty,
@@ -2034,6 +2226,7 @@ impl TypeChecker<'_> {
                 block,
                 iter.span,
             );
+            self.pop_control_frame(pushed_control);
             return self.vacuum_type();
         }
 
@@ -2431,6 +2624,7 @@ impl TypeChecker<'_> {
                 .push((root, rank, prefix));
             true
         });
+        let pushed_control = self.push_control_destinations(expr_id);
         self.check_loop_block_guarded_over_with_map_key(
             iter,
             proven_map_key,
@@ -2439,6 +2633,7 @@ impl TypeChecker<'_> {
             filter,
             block,
         );
+        self.pop_control_frame(pushed_control);
         if pushed_group_prefix {
             self.loop_facts.group_prefix_stack.pop();
         }
@@ -2454,8 +2649,11 @@ impl TypeChecker<'_> {
         self.vacuum_type()
     }
 
-    /// Resolve a bare or module-qualified space iteration source without treating it as a value.
-    fn space_iteration_source_type(&mut self, iter: &HirExpression) -> Option<TypeId> {
+    /// Resolve a bare or module-qualified space source or relation operand without treating it as a value.
+    pub(in crate::passes::typecheck) fn space_iteration_source_type(
+        &mut self,
+        iter: &HirExpression,
+    ) -> Option<TypeId> {
         let def_id = match &iter.kind {
             HirExpressionKind::Path(def_id) => *def_id,
             HirExpressionKind::Field(base, member) => {

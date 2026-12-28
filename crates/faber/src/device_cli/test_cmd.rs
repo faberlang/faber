@@ -38,7 +38,7 @@ use crate::package::{ForkAttemptSpec, JitCaseExecutor, run_attempts_parallel};
 use proba::{
     Attempt, AttemptVerdict, CaseOutcome, CaseResult, CaseRunOptions, PlannedCase, ProbaReport,
     TestCase, TestSelection, finish_attempt, format_summary, has_solum_cases, inventory_cases,
-    plan_case, run_proba_cases, source_skip_reason,
+    inventory_parsed_cases, plan_case, run_proba_cases, source_skip_reason,
 };
 use radix::module::driver::{Config, Session};
 use radix::program::mir::DeviceSelection;
@@ -68,6 +68,8 @@ pub struct TestRunOptions {
     exact: bool,
     /// Inventory and report selection without MIR lowering or execution.
     list: bool,
+    /// Force package-wide discovery (`--package`) even when `input` is a single source file.
+    package_wide: bool,
     /// Stop execution after a failed or blocked case; unit failures produce a whole blocked report.
     fail_fast: bool,
     /// CLI `--test-timeout` wall-clock default (seconds) for cases without a
@@ -252,6 +254,7 @@ pub fn cmd_test(args: &TestArgs) {
         name: args.name.clone(),
         exact: args.exact,
         list: args.list,
+        package_wide: args.routing.package,
         fail_fast: args.fail_fast,
         default_timeout_secs: args.test_timeout,
         jobs,
@@ -563,6 +566,20 @@ fn run_single_file_with_options(
 /// outcomes, not errors on this channel. Each proba call receives one case so fail-fast can stop
 /// between cases; recorded wall time includes that call's setup, repeats, and capture overhead.
 /// Output and meter snapshots describe only the last attempted repetition, unlike that duration.
+fn single_source_list_locale_loader(
+    path: &Path,
+    locale: Option<&str>,
+) -> Result<Option<radix::module::locale::LocalePack>, Box<radix::module::diagnostics::Diagnostic>>
+{
+    if path.is_file() {
+        package::load_locale_pack_for_input(path, locale)
+    } else if let Some(locale) = locale {
+        package::embedded_conversion_locale_pack(locale.trim()).map(Some)
+    } else {
+        Ok(None)
+    }
+}
+
 fn run_source_with_options(
     session: &Session,
     name: &str,
@@ -571,6 +588,29 @@ fn run_source_with_options(
     include_ignored: bool,
     focused: bool,
 ) -> Result<(ProbaReport, RunMetadata), SourceRunError> {
+    if options.list {
+        let loaded = radix::program::test_list::parse_single_source_for_test_list(
+            &session.config,
+            name,
+            source,
+            single_source_list_locale_loader,
+        )
+        .map_err(SourceRunError::Frontend)?;
+        let all_cases = inventory_parsed_cases(&loaded.program, &loaded.interner);
+        let focused = focused || (!proba::forbid_solum() && has_solum_cases(&all_cases));
+        let available = if focused {
+            focused_cases(&all_cases)
+        } else {
+            all_cases
+        };
+        let cases: Vec<_> = available
+            .iter()
+            .filter(|case| case_matches_options(Path::new(name), case, options))
+            .cloned()
+            .collect();
+        return Ok((list_report(Path::new(name), &cases), RunMetadata::default()));
+    }
+
     let mut analysis = radix::program::analyze_prepared_program_name(session, name, source)
         .map_err(SourceRunError::Frontend)?;
     let all_cases = inventory_cases(&analysis.hir, &analysis.interner);
@@ -587,9 +627,6 @@ fn run_source_with_options(
         .filter(|case| case_matches_options(Path::new(name), case, options))
         .cloned()
         .collect();
-    if options.list {
-        return Ok((list_report(Path::new(name), &cases), RunMetadata::default()));
-    }
     if cases.is_empty() {
         return Ok((ProbaReport::default(), RunMetadata::default()));
     }
@@ -928,6 +965,73 @@ fn focused_cases(cases: &[TestCase]) -> Vec<TestCase> {
 /// print diagnostics and synthesize blocked results, preserving source skips, so unrelated units
 /// can continue. Fail-fast stops between cases on successful setup, or after a blocked-unit batch.
 /// The returned metadata includes only proba calls actually made, not synthesized blocked rows.
+/// Select single-file closure scoping for a named source file unless `--package` forced package-wide mode.
+fn effective_test_scope(
+    input: &Path,
+    package_wide: bool,
+) -> radix::program::analyze::TestDiscoveryScope {
+    if !package_wide && input.is_file() && input.file_name().is_none_or(|name| name != "faber.toml")
+    {
+        radix::program::analyze::TestDiscoveryScope::SingleFile
+    } else {
+        radix::program::analyze::TestDiscoveryScope::PackageWide
+    }
+}
+
+/// Enumerate `--list` cases directly from parsed AST units without semantic or MIR passes.
+fn list_package_with_options(
+    config: &Config,
+    input: &Path,
+    options: &TestRunOptions,
+    proba_filter: Option<&TestSourceFilter>,
+    focused: bool,
+) -> Result<(ProbaReport, bool, RunMetadata), PackageAnalysisFailure> {
+    let scope = effective_test_scope(input, options.package_wide);
+    let inventory =
+        match package::discover_package_tests_parse_only(config, input, proba_filter, scope) {
+            Ok(inventory) => inventory,
+            Err(diagnostics) => {
+                return Err(package_analysis_failure(
+                    &diagnostics,
+                    options.diagnostic_mode,
+                    options.diagnostics_locale_pack.as_ref(),
+                ));
+            }
+        };
+    let unmatched_include = proba_filter.is_some_and(|filter| {
+        unmatched_include_filter(&filter.include, inventory.loaded_unit_paths.iter())
+    });
+    if unmatched_include {
+        return Ok((ProbaReport::default(), true, RunMetadata::default()));
+    }
+    let mut test_units = Vec::new();
+    for unit in &inventory.units {
+        let cases = inventory_parsed_cases(&unit.program, &unit.interner);
+        if !cases.is_empty() {
+            test_units.push((unit.path.clone(), cases));
+        }
+    }
+    let focused = focused
+        || (!proba::forbid_solum() && test_units.iter().any(|(_, cases)| has_solum_cases(cases)));
+    let mut report = ProbaReport::default();
+    for (unit_path, all_cases) in test_units {
+        let available = if focused {
+            focused_cases(&all_cases)
+        } else {
+            all_cases
+        };
+        let selected: Vec<_> = available
+            .iter()
+            .filter(|case| case_matches_options(&unit_path, case, options))
+            .cloned()
+            .collect();
+        report
+            .results
+            .extend(list_report(&unit_path, &selected).results);
+    }
+    Ok((report, false, RunMetadata::default()))
+}
+
 pub(super) fn run_package_with_options(
     config: &Config,
     input: &Path,
@@ -936,16 +1040,21 @@ pub(super) fn run_package_with_options(
     include_ignored: bool,
     focused: bool,
 ) -> Result<(ProbaReport, bool, RunMetadata), PackageAnalysisFailure> {
-    let package = match package::analyze_package_for_tests(config, input, proba_filter) {
-        Ok(package) => package,
-        Err(diagnostics) => {
-            return Err(package_analysis_failure(
-                &diagnostics,
-                options.diagnostic_mode,
-                options.diagnostics_locale_pack.as_ref(),
-            ));
-        }
-    };
+    if options.list {
+        return list_package_with_options(config, input, options, proba_filter, focused);
+    }
+    let scope = effective_test_scope(input, options.package_wide);
+    let package =
+        match package::analyze_package_for_tests_with_scope(config, input, proba_filter, scope) {
+            Ok(package) => package,
+            Err(diagnostics) => {
+                return Err(package_analysis_failure(
+                    &diagnostics,
+                    options.diagnostic_mode,
+                    options.diagnostics_locale_pack.as_ref(),
+                ));
+            }
+        };
     if package
         .diagnostics
         .iter()
@@ -968,8 +1077,19 @@ pub(super) fn run_package_with_options(
         return Ok((ProbaReport::default(), true, RunMetadata::default()));
     }
 
+    let single_file_entry = (scope == radix::program::analyze::TestDiscoveryScope::SingleFile)
+        .then(|| radix::program::paths::normalize_path(&package.spec.entry));
+    let single_file_test_section = single_file_entry
+        .as_deref()
+        .map(radix::program::test_sections::test_section_unit_path);
     let mut test_units = Vec::new();
     for unit in package.nodes.values() {
+        if let Some(entry) = single_file_entry.as_ref()
+            && unit.path != *entry
+            && single_file_test_section.as_ref() != Some(&unit.path)
+        {
+            continue;
+        }
         let cases = inventory_cases(&unit.analysis.hir, &unit.analysis.interner);
         if !cases.is_empty() {
             test_units.push((unit.path.clone(), cases));
@@ -979,25 +1099,6 @@ pub(super) fn run_package_with_options(
     // remove a file before inventory, but a case query cannot narrow the scope of focus.
     let focused = focused
         || (!proba::forbid_solum() && test_units.iter().any(|(_, cases)| has_solum_cases(cases)));
-    if options.list {
-        let mut report = ProbaReport::default();
-        for (unit_path, all_cases) in test_units {
-            let available = if focused {
-                focused_cases(&all_cases)
-            } else {
-                all_cases
-            };
-            let selected: Vec<_> = available
-                .iter()
-                .filter(|case| case_matches_options(&unit_path, case, options))
-                .cloned()
-                .collect();
-            report
-                .results
-                .extend(list_report(&unit_path, &selected).results);
-        }
-        return Ok((report, false, RunMetadata::default()));
-    }
 
     let mut metadata = RunMetadata::default();
     let mut combined = ProbaReport::default();
@@ -1732,3 +1833,7 @@ fn print_run_error(
 #[cfg(test)]
 #[path = "test_device_selection_test.rs"]
 mod test_device_selection_tests;
+
+#[cfg(test)]
+#[path = "test_cmd_scope_list_test.rs"]
+mod test_cmd_scope_list_tests;

@@ -27,7 +27,7 @@ so \texttt{[1] + [2]} is \texttt{[3]}, not an append.
 
 \subsection*{Recommended Patterns}
 \begin{itemize}
-  \item Add numbers directly: \texttt{let int total ← 2 + 3}.
+  \item Add numbers directly: \texttt{let signed total ← 2 + 3}.
   \item Join text with \texttt{+}, and build formatted pieces with a template
         such as \texttt{"n=§"(3)} before joining.
   \item Grow a list with \texttt{xs.append(x)} or \texttt{xs.extend(ys)}, and
@@ -40,7 +40,7 @@ so \texttt{[1] + [2]} is \texttt{[3]}, not an append.
         \texttt{"x" + 1} needs the number converted first, for example
         \texttt{1 ↦ string}.
   \item \textbf{Mixing integer and float operands (\texttt{E1204}):}
-        \texttt{x + n} with \texttt{f64} and \texttt{int} must convert one
+        \texttt{x + n} with \texttt{f64} and \texttt{signed} must convert one
         side explicitly.
   \item \textbf{Adding a Boolean (\texttt{E1208}):} \texttt{true + 1} has no
         meaning; the operands must be numeric.

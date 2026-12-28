@@ -50,7 +50,7 @@ mod alias;
 #[path = "borrow/calls.rs"]
 mod calls;
 #[path = "borrow_own_arg.rs"]
-mod own_arg;
+pub(super) mod own_arg;
 #[path = "borrow/record.rs"]
 mod record;
 #[path = "borrow/state.rs"]

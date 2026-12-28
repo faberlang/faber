@@ -81,6 +81,7 @@ fn valor_genus_struct_from_ledger_prints_in_order_and_round_trips() {
                 val_tag: TAG_OPT,
                 map,
                 key_desc: std::ptr::null(),
+                key_desc_required: false,
             });
 
             let boxed = __faber_rt_v1_valor_struct_from_ledger(arena, punctum_name, ledger);
@@ -128,6 +129,7 @@ fn valor_genus_struct_from_ledger_prints_in_order_and_round_trips() {
                 val_tag: TAG_OPT,
                 map: fallback_map,
                 key_desc: std::ptr::null(),
+                key_desc_required: false,
             });
             assert_eq!(
                 __faber_rt_v1_valor_get_struct_map_or(arena, boxed, other_name, fallback),

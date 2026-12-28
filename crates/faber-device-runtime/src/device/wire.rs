@@ -790,7 +790,9 @@ pub fn wire_plan(
             group_outer_axes,
             head_axes,
         } => WireCollectionKernelPlan::LaneGrid(WireLaneGridPlan {
-            source_resource: *source_resource as u64,
+            source_resource: source_resource.ok_or_else(|| {
+                super::device_diag("wire", "source-free lane grid has no portable wire plan")
+            })? as u64,
             rank: *rank,
             nested_workgroup: *nested_workgroup,
             group_outer_axes: *group_outer_axes,

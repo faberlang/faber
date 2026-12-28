@@ -734,6 +734,12 @@ impl FunctionBuilder<'_> {
         expr: &HirExpression,
     ) -> Option<MirOperand> {
         if self.is_lane_region(expr) {
+            if iter
+                .ty
+                .is_some_and(|ty| matches!(self.normalized_type(ty), Type::Space(_)))
+            {
+                return self.lower_virtual_space_lane(coordinates, binding, iter, body, expr);
+            }
             if radix_codegen_shared::lane_region::lockstep_lane_head(expr)
                 || radix_codegen_shared::lane_region::generic_exclusive_lane_range(expr).is_some()
             {
@@ -1047,11 +1053,6 @@ impl FunctionBuilder<'_> {
                 .push(MirError::unsupported(span, "unresolved_targeted_control"));
             return;
         };
-        if matches!(target_id, radix_hir::ControlTargetId::Lane(_)) && self.is_device_lowering() {
-            self.errors
-                .push(MirError::unsupported(span, "device_targeted_lane_continue_pending"));
-            return;
-        }
         if matches!(target_id, radix_hir::ControlTargetId::Lane(_)) {
             self.errors
                 .push(MirError::unsupported(span, "targeted_break_lane_refused"));
@@ -1079,7 +1080,7 @@ impl FunctionBuilder<'_> {
     /// Lower a loop body with optional head-binding prelude statements,
     /// termination guard (`while` / `dum` or `until` / `donec`), and `if` (`si`)
     /// filter guard inside the active `BreakableContext`.
-    pub(super) fn lower_guarded_loop_body(
+    pub(in crate::lower) fn lower_guarded_loop_body(
         &mut self,
         body: &HirBlock,
         guard_prelude_len: usize,
@@ -1248,11 +1249,6 @@ impl FunctionBuilder<'_> {
                 .push(MirError::unsupported(span, "unresolved_targeted_control"));
             return;
         };
-        if matches!(target_id, radix_hir::ControlTargetId::Lane(_)) && self.is_device_lowering() {
-            self.errors
-                .push(MirError::unsupported(span, "device_targeted_lane_continue_pending"));
-            return;
-        }
         let Some(idx) = self
             .scopes
             .breakables

@@ -1,6 +1,43 @@
 use super::*;
 
 #[test]
+fn remapped_validation_preserves_complete_owner_field_order() {
+    let types = TypeTable::new();
+    let ty = MirType::semantic(types.primitive(Primitive::Int));
+    let partial_ty = MirType::semantic(types.primitive(Primitive::String));
+    let mut interner = Interner::new();
+    let hidden = interner.intern("hidden");
+    let visible = interner.intern("visible");
+    let def = DefId(4000);
+    let mut partial = RemappedValidation::default();
+    partial.struct_field_order.insert(def, vec![visible]);
+    partial
+        .struct_fields
+        .insert(def, HashMap::from([(visible, partial_ty)]));
+    let mut owner = RemappedValidation::default();
+    owner.struct_field_order.insert(def, vec![hidden, visible]);
+    owner
+        .struct_fields
+        .insert(def, HashMap::from([(hidden, ty), (visible, ty)]));
+
+    for (first, second) in [(&partial, &owner), (&owner, &partial)] {
+        let mut merged = RemappedValidation::default();
+        merged.merge(first);
+        merged.merge(second);
+        assert_eq!(merged.struct_field_order[&def], [hidden, visible]);
+        assert_eq!(merged.struct_fields[&def].len(), 2);
+        assert_eq!(merged.struct_fields[&def][&visible], ty);
+
+        let mut context = radix_mir::MirValidationContext::new(&types);
+        first.apply(&mut context);
+        second.apply(&mut context);
+        assert_eq!(context.struct_field_order[&def], [hidden, visible]);
+        assert_eq!(context.struct_fields[&def].len(), 2);
+        assert_eq!(context.struct_fields[&def][&visible], ty);
+    }
+}
+
+#[test]
 fn remapped_validation_keeps_colliding_struct_and_variant_consumers() {
     // This is the source shape from parameter.fab: the same source DefId
     // reaches both metadata domains because variant lowering falls back to

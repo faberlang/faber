@@ -162,7 +162,7 @@ fn kernel_side_permute_and_two_axis_transpose_views_lower_to_cpu_kir() {
             function: &emission.function,
             signature: &emission.signature,
             context: &context,
-            domain: 0,
+            domain: Some(0),
             rank: 2,
             nested_workgroup: None,
             functions: &[],

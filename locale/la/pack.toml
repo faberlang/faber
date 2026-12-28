@@ -338,6 +338,9 @@ meus = "meus"
 tuus = "tuus"
 
 [intrinsics]
+capacitas = "capacitas"
+ordinalis = "ordinalis"
+indices = "indices"
 determinans = "determinans"
 clz = "clz"
 ctz = "ctz"
@@ -2128,7 +2131,7 @@ help = "quisque campus importationis semel apparere potest; remove campum iterat
 
 [diagnostics.E0442]
 message = "nomen importationis ex {path} colligi non potuit"
-help = "praebe viam fontis non vacuam; si nomen eius colligi non potest, adde ligamen explicitum post viam"
+help = "praebe viam fontis non vacuam; si nomen eius colligi non potest, adde ligamen explicitum, velut `importa ex \"./review-history\" review_history`"
 
 [diagnostics.E0443]
 message = "`{privata}` in importationibus remotum est; importationes sponte non re-exportant"
@@ -2640,7 +2643,7 @@ help = "utere uno cavo ad summum in via importationis"
 
 [diagnostics.E0570]
 message = "via importationis ad directorium superius transcendit"
-help = "importa ex intra radicem sarcinae"
+help = "transitus ad directorium superius non sustinetur; configura [paths] library_home et importa a provisore bibliothecae, velut `importa ex \"shared:helper\"`"
 
 [diagnostics.E0571]
 message = "cavum positionale in via importationis"
@@ -4393,7 +4396,7 @@ help = "scribe `pro [i, j]` cum clavibus diserte scriptis; lista in variabili se
 
 [diagnostics.E1010]
 message = "haec reductio positionalis gregata electionem coordinatarum non sustentam requirit"
-help = "`prima` sine gregatione utere, aut arg-extremum gregatum ad unum axem fontis retine"
+help = "pro spatio, secundum coordinatas positionis grega; `prima` sine gregatione utere, et arg-extremum gregatum ad unum axem fontis retine"
 
 [diagnostics.E1011]
 message = "reductio gregata cum N clavibus tensorem exitus ordinis N parit"
@@ -8915,3 +8918,15 @@ help = "vinculum unum pro quoque axe ordine declarationis scribe"
 [diagnostics.E2032]
 message = "coordinata `apud` circumdans obumbrari non potest"
 help = "renomina vinculum interius ut coordinata `apud` circumdans clara maneat"
+
+[diagnostics.E2033]
+message = "coordinata destinata coordinatam `apud` circumdantem non nominat"
+help = "destina coordinatam `apud` circuli circumdantis"
+
+[diagnostics.E2034]
+message = "translatio imperii destinata gregi coordinatarum non congruit"
+help = "scribe totum gregem coordinatarum `apud` ordine declarationis"
+
+[diagnostics.E2035]
+message = "translatio imperii destinata limitem imperii transire non potest"
+help = "contine translationem imperii destinatam intra limitem circumdantem"

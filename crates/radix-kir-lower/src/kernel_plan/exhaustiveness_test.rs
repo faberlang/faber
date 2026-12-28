@@ -324,7 +324,7 @@ fn representative_plans() -> [CollectionKernelPlan; KNOWN_VARIANTS.len()] {
         }),
         CollectionKernelPlan::DistributedSum(dummy_distributed_sum()),
         CollectionKernelPlan::LaneGrid {
-            source_resource: 0,
+            source_resource: Some(0),
             rank: 2,
             nested_workgroup: None,
             group_outer_axes: None,

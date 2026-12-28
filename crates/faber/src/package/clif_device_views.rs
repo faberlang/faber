@@ -910,10 +910,8 @@ pub(super) unsafe extern "C" fn tensor_shape_check(
     let check = decode_shape_check(arena, bytes);
     with_bridge(arena, |state| {
         // SAFETY: caller holds the list live for the call.
-        let arguments = unsafe { list_cells(arena, arguments) }
-            .into_iter()
-            .map(|(tag, bits)| shape_argument_value(arena, state, tag, bits))
-            .collect::<Vec<_>>();
+        let (arguments, decoding_errors) =
+            decode_shape_arguments(arena, state, unsafe { list_cells(arena, arguments) });
         for binding in &check.size_bindings {
             if radix_mir_values::shape_expr_uses_nil_carrier(&binding.witness, &arguments) {
                 continue;
@@ -921,7 +919,13 @@ pub(super) unsafe extern "C" fn tensor_shape_check(
             if let Err(error) =
                 recoverable_shape_expression_value(&binding.witness, &arguments, Span::default())
             {
-                return faber_rt_clif::text_from_utf8(arena, error.message.as_bytes()) as i64;
+                let message = shape_error_message(
+                    &binding.witness,
+                    &arguments,
+                    &decoding_errors,
+                    &error.message,
+                );
+                return faber_rt_clif::text_from_utf8(arena, message.as_bytes()) as i64;
             }
         }
         for relation in &check.relations {
@@ -937,7 +941,13 @@ pub(super) unsafe extern "C" fn tensor_shape_check(
             ) {
                 Ok(value) => value,
                 Err(error) => {
-                    return faber_rt_clif::text_from_utf8(arena, error.message.as_bytes()) as i64;
+                    let message = shape_error_message(
+                        &relation.left,
+                        &arguments,
+                        &decoding_errors,
+                        &error.message,
+                    );
+                    return faber_rt_clif::text_from_utf8(arena, message.as_bytes()) as i64;
                 }
             };
             let right = match recoverable_shape_expression_value(
@@ -947,7 +957,13 @@ pub(super) unsafe extern "C" fn tensor_shape_check(
             ) {
                 Ok(value) => value,
                 Err(error) => {
-                    return faber_rt_clif::text_from_utf8(arena, error.message.as_bytes()) as i64;
+                    let message = shape_error_message(
+                        &relation.right,
+                        &arguments,
+                        &decoding_errors,
+                        &error.message,
+                    );
+                    return faber_rt_clif::text_from_utf8(arena, message.as_bytes()) as i64;
                 }
             };
             if left != right {
@@ -990,15 +1006,78 @@ pub(super) unsafe extern "C" fn tensor_shape_size(
     };
     with_bridge(arena, |state| {
         // SAFETY: caller holds the list live for the call.
-        let arguments = unsafe { list_cells(arena, arguments) }
-            .into_iter()
-            .map(|(tag, bits)| shape_argument_value(arena, state, tag, bits))
-            .collect::<Vec<_>>();
+        let (arguments, decoding_errors) =
+            decode_shape_arguments(arena, state, unsafe { list_cells(arena, arguments) });
         match recoverable_shape_expression_value(&binding.witness, &arguments, Span::default()) {
             Ok(extent) => extent,
-            Err(error) => trap(arena, &error.message),
+            Err(error) => trap(
+                arena,
+                shape_error_message(
+                    &binding.witness,
+                    &arguments,
+                    &decoding_errors,
+                    &error.message,
+                ),
+            ),
         }
     })
+}
+
+/// Retain failed scalar decodes until the corresponding shape expression is evaluated.
+/// Optional absent tensor carriers can skip an entire relation before its other operands matter.
+fn decode_shape_arguments(
+    arena: &Arena,
+    state: &BridgeState,
+    cells: Vec<(i32, i64)>,
+) -> (Vec<Value>, Vec<Option<&'static str>>) {
+    let mut values = Vec::with_capacity(cells.len());
+    let mut errors = Vec::new();
+    let count = cells.len();
+    for (tag, bits) in cells {
+        match shape_argument_value(arena, state, tag, bits) {
+            Ok(value) => values.push(value),
+            Err(error) => {
+                if errors.is_empty() {
+                    errors.resize(count, None);
+                }
+                errors[values.len()] = Some(error);
+                values.push(Value::Nil);
+            }
+        }
+    }
+    (values, errors)
+}
+
+/// Recover the exact wide-scalar error only when it caused the evaluator's first
+/// noninteger-scalar failure. Other expression errors retain their original order.
+fn shape_error_message<'a>(
+    expression: &MirShapeExpr,
+    arguments: &[Value],
+    decoding_errors: &[Option<&'static str>],
+    original: &'a str,
+) -> &'a str {
+    fn first_noninteger(expression: &MirShapeExpr, arguments: &[Value]) -> Option<usize> {
+        match expression {
+            MirShapeExpr::ScalarArgument { argument } => {
+                let index = usize::try_from(*argument).ok()?;
+                (!matches!(arguments.get(index), Some(Value::Int(_) | Value::UInt(_))))
+                    .then_some(index)
+            }
+            MirShapeExpr::Affine { base, .. } => first_noninteger(base, arguments),
+            MirShapeExpr::Divide { numerator, .. } => first_noninteger(numerator, arguments),
+            MirShapeExpr::Product(factors) => factors
+                .iter()
+                .find_map(|factor| first_noninteger(factor, arguments)),
+            _ => None,
+        }
+    }
+    if original == radix_runtime_contract::trap::text::TENSOR_SHAPE_SCALAR_NOT_INTEGER
+        && let Some(index) = first_noninteger(expression, arguments)
+        && let Some(Some(message)) = decoding_errors.get(index)
+    {
+        return message;
+    }
+    original
 }
 
 /// Decode the descriptor encoding of `radix_mir_clif::abi::encode_shape_check`.

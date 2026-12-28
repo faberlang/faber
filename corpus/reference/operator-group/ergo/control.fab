@@ -32,7 +32,7 @@ code below it.
   \item Return a found item from a loop with
         \texttt{if item ≡ target then return item}.
   \item Use \texttt{∴ expr} where the whole body is one returned value, for
-        example an anonymous function \texttt{fn (int x) → int ∴ x * 2}.
+        example an anonymous function \texttt{fn (signed x) → signed ∴ x * 2}.
 \end{itemize}
 
 \subsection*{Common Mistakes}
@@ -42,7 +42,7 @@ code below it.
         \texttt{if c then a ↑ b ↑} the second step runs unconditionally, with no
         diagnostic; use a block.
   \item \textbf{Writing the ASCII arrow (\texttt{E0327}):}
-        \texttt{fn f(int a) -> int \{ ... \}} has no body; the return type
+        \texttt{fn f(signed a) -> signed \{ ... \}} has no body; the return type
         uses \texttt{→}.
   \item \textbf{Reaching for \texttt{c ? a : b} (\texttt{E0383}):} the value
         form is \texttt{when c then a else b}, not a statement body.

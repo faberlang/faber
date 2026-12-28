@@ -34,16 +34,14 @@ pub(super) fn bind_missing(
     prefix_domain: bool,
 ) -> Result<(), LowerError> {
     // A kernel with no domain (a single lane) has no domain tensor to read.
-    let domain = has_domain
-        .then(|| {
-            kernel
-                .signature
-                .resources_by_binding()
-                .filter(|resource| matches!(resource.kind, MirKernelResourceKind::StorageBuffer))
-                .nth(kernel.domain)
-                .map(|resource| resource.binding)
-        })
-        .flatten();
+    let domain = kernel.domain.filter(|_| has_domain).and_then(|domain| {
+        kernel
+            .signature
+            .resources_by_binding()
+            .filter(|resource| matches!(resource.kind, MirKernelResourceKind::StorageBuffer))
+            .nth(domain)
+            .map(|resource| resource.binding)
+    });
     for resource in kernel
         .signature
         .resources_by_binding()

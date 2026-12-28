@@ -756,7 +756,7 @@ impl crate::FaberCodegen<'_> {
     }
 
     /// Emit a coordinate-binding clause in declaration order, or nothing if empty.
-    pub(super) fn write_apud_coordinates(
+    pub(crate) fn write_apud_coordinates(
         &self,
         coordinates: &[(DefId, Symbol)],
         surface: &impl KeywordSurface,

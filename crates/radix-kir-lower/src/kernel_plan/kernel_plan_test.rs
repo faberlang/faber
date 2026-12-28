@@ -1347,7 +1347,7 @@ fn elementwise_plan_validates() {
 fn lane_grid_validates_nested_workgroup_width() {
     for workgroup_x in [0, 3] {
         let plan = CollectionKernelPlan::LaneGrid {
-            source_resource: 0,
+            source_resource: Some(0),
             rank: 1,
             nested_workgroup: Some(workgroup_x),
             group_outer_axes: None,
@@ -1363,7 +1363,7 @@ fn lane_grid_validates_nested_workgroup_width() {
 #[test]
 fn lane_grid_validates_group_axes_and_nested_exclusion() {
     let make = |rank, group_outer_axes, nested_workgroup| CollectionKernelPlan::LaneGrid {
-        source_resource: 0,
+        source_resource: Some(0),
         rank,
         nested_workgroup,
         group_outer_axes,
@@ -5634,5 +5634,32 @@ fn crux_entropia_requires_scalar_output_and_targets_extra_input() {
         )
         .is_none(),
         "a wrong targets count must not plan"
+    );
+}
+
+#[test]
+fn source_free_lane_grid_requires_exact_noncooperative_axes() {
+    use crate::kernel_plan::LaneGridAxis;
+    let make =
+        |rank, head_axes, nested_workgroup, group_outer_axes| CollectionKernelPlan::LaneGrid {
+            source_resource: None,
+            rank,
+            nested_workgroup,
+            group_outer_axes,
+            head_axes,
+        };
+    let axes = vec![LaneGridAxis::Literal(2), LaneGridAxis::Literal(3)];
+    assert!(make(2, axes.clone(), None, None).validate().is_ok());
+    assert_eq!(
+        make(2, vec![], None, None).validate(),
+        Err(PlanValidationError::LaneGridVirtualDomainInvalid)
+    );
+    assert_eq!(
+        make(1, axes.clone(), None, None).validate(),
+        Err(PlanValidationError::LaneGridVirtualDomainInvalid)
+    );
+    assert_eq!(
+        make(2, axes, Some(256), None).validate(),
+        Err(PlanValidationError::LaneGridVirtualDomainInvalid)
     );
 }

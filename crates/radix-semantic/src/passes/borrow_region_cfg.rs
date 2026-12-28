@@ -340,6 +340,8 @@ pub fn build_cfg(hir: &HirModule) -> Result<HirCfg, CfgError> {
 /// `continue_to` absent while constructing its synthesized test, then installs the test entry.
 #[derive(Clone, Copy)]
 struct Scope {
+    /// Owning loop expression ID (`None` for non-loop breakable blocks).
+    owner: Option<HirId>,
     /// Target for `rumpe` in this scope, whether the scope is a loop or only breakable.
     break_to: CfgNodeId,
     /// Applicable loop continuation, or `None` when no such target has been established.
@@ -465,6 +467,7 @@ impl Builder {
                 .cfg
                 .add_node(CfgNodeKind::Join, location(None, None, block.span));
             self.scopes.push(Scope {
+                owner: None,
                 break_to: after,
                 continue_to: self.scopes.last().and_then(|scope| scope.continue_to),
             });
@@ -587,12 +590,23 @@ impl Builder {
                 fragment.entry = Some(node);
                 Ok(fragment)
             }
-            HirStatementKind::Break(_) => {
+            HirStatementKind::Break(target) => {
                 let node = self.cfg.add_node(
                     CfgNodeKind::Statement,
                     location(Some(statement.id), None, statement.span),
                 );
-                let Some(scope) = self.scopes.last().copied() else {
+                let scope = match target {
+                    None => self.scopes.last().copied(),
+                    Some(target) => target.target_id.and_then(|id| {
+                        let owner = super::normal_exit::control_target_owner(id);
+                        self.scopes
+                            .iter()
+                            .rev()
+                            .find(|scope| scope.owner == Some(owner))
+                            .copied()
+                    }),
+                };
+                let Some(scope) = scope else {
                     return Err(CfgError::TransferOutsideLoop {
                         transfer: "rumpe",
                         span: statement.span,
@@ -604,13 +618,23 @@ impl Builder {
                     normal: Vec::new(),
                 })
             }
-            HirStatementKind::Continue(_) => {
+            HirStatementKind::Continue(target) => {
                 let node = self.cfg.add_node(
                     CfgNodeKind::Statement,
                     location(Some(statement.id), None, statement.span),
                 );
-                let Some(continue_to) = self.scopes.last().and_then(|scope| scope.continue_to)
-                else {
+                let continue_to = match target {
+                    None => self.scopes.last().and_then(|scope| scope.continue_to),
+                    Some(target) => target.target_id.and_then(|id| {
+                        let owner = super::normal_exit::control_target_owner(id);
+                        self.scopes
+                            .iter()
+                            .rev()
+                            .find(|scope| scope.owner == Some(owner))
+                            .and_then(|scope| scope.continue_to)
+                    }),
+                };
+                let Some(continue_to) = continue_to else {
                     return Err(CfgError::TransferOutsideLoop {
                         transfer: "perge",
                         span: statement.span,
@@ -979,6 +1003,7 @@ impl Builder {
             location(Some(expression.id), None, expression.span),
         );
         self.scopes.push(Scope {
+            owner: Some(expression.id),
             break_to: exit,
             continue_to: Some(header),
         });

@@ -1365,13 +1365,18 @@ impl super::FaberCodegen<'_> {
             HirStatementKind::Break(None) => {
                 writer.writeln(surface.contextual_keyword(radix_lexer::KeywordId::Rumpe));
             }
-            HirStatementKind::Break(Some(_)) | HirStatementKind::Continue(Some(_)) => {
-                self.record_type_emission_error(
-                    radix_codegen_shared::targeted_control_target_unsupported_named("faber"),
-                );
+            HirStatementKind::Break(Some(target)) => {
+                writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Rumpe));
+                self.write_apud_coordinates(&target.coordinates, surface, writer);
+                writer.newline();
             }
             HirStatementKind::Continue(None) => {
                 writer.writeln(surface.contextual_keyword(radix_lexer::KeywordId::Perge));
+            }
+            HirStatementKind::Continue(Some(target)) => {
+                writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Perge));
+                self.write_apud_coordinates(&target.coordinates, surface, writer);
+                writer.newline();
             }
             HirStatementKind::Pass => {
                 writer.writeln(surface.contextual_keyword(radix_lexer::KeywordId::Tacet));

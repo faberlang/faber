@@ -4,8 +4,8 @@ term = "/"
 kind = "operator-group"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "expression", "literal", "nota_stmt", "multiplicative_expr", "assignment", "expr_stmt"]
 category = "arithmetic"
-summary = "An `int` division whose quotient exceeds `i32` stores through the native floor carrier and traps at the store, not at the division."
-syntax = "<int> / <int>"
+summary = "A `signed` division whose quotient exceeds `i32` stores through the native floor carrier and traps at the store, not at the division."
+syntax = "<signed> / <signed>"
 related = ["/", "%", "numerus-overflow"]
 locale = "en"
 
@@ -25,8 +25,8 @@ import from "norma:console"
 # computes exactly at the operand width, only the destination narrows.
 #
 # What this teaches:
-#   • `big / 2` keeps the `int` (64-bit) width of its operands; the quotient
-#     2500000000 is a legal `int` value
+#   • `big / 2` keeps the `signed` (64-bit) width of its operands; the quotient
+#     2500000000 is a legal `signed` value
 #   • The store into the `i32` cell is where the width limit applies, so the
 #     trap names the store site, not the division
 #

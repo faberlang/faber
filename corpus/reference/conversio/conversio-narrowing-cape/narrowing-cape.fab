@@ -21,7 +21,7 @@ import from "norma:console"
 # =============================================================================
 #
 # What this teaches:
-#   • `300 ↦ u8`, `1e300 ↦ int` and a NaN `↦ int` fail without `⊥`; the
+#   • `300 ↦ u8`, `1e300 ↦ signed` and a NaN `↦ signed` fail without `⊥`; the
 #     failure is the recoverable `⇥` channel, so `fac { … } cape err { … }`
 #     catches it directly and a `⇥ string` function propagates it to its
 #     caller's `cape` (design note).

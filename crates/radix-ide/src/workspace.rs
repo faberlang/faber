@@ -300,20 +300,24 @@ impl WorkspaceSession {
 
         // Top-level declarations (unqualified) can be imported by other workspace files
         // or by the same file's `+++ faber test` section via a package-qualified self-import.
-        if let Some(hit) = symbol_hit
-            && hit.qualified_name.is_none()
-        {
+        if let Some(hit) = symbol_hit {
+            let target_name = hit.qualified_name.as_deref().unwrap_or(&hit.name);
+            let target_names = analysis
+                .index
+                .equivalent_reference_names_at_byte(raw_byte, target_name);
             let candidates = self.candidate_workspace_files(Some(&key));
             for candidate in candidates {
                 if !self.candidate_may_contain(&candidate, &hit.name) {
                     continue;
                 }
                 if let Ok((_, other_analysis)) = self.analyze_file(&candidate) {
-                    for span in other_analysis.index.external_refs_to(&key, Some(&hit.name)) {
-                        locations.push(WorkspaceLocation {
-                            path: candidate.clone(),
-                            span,
-                        });
+                    for name in &target_names {
+                        for span in other_analysis.index.external_refs_to(&key, Some(name)) {
+                            locations.push(WorkspaceLocation {
+                                path: candidate.clone(),
+                                span,
+                            });
+                        }
                     }
                 }
             }
@@ -365,7 +369,11 @@ impl WorkspaceSession {
         include_declaration: bool,
     ) -> Vec<WorkspaceLocation> {
         let mut locations = Vec::new();
+        let mut target_names = vec![member_name.to_owned()];
         if let Ok((_, target_analysis)) = self.analyze_file(target_path) {
+            target_names = target_analysis
+                .index
+                .equivalent_reference_names(member_name);
             for span in target_analysis
                 .index
                 .references_by_name(member_name, include_declaration)
@@ -378,18 +386,23 @@ impl WorkspaceSession {
         }
         let candidates = self.candidate_workspace_files(Some(target_path));
         for candidate in candidates {
-            if !self.candidate_may_contain(&candidate, member_name) {
+            if !self.candidate_may_contain(
+                &candidate,
+                member_name.rsplit('.').next().unwrap_or(member_name),
+            ) {
                 continue;
             }
             if let Ok((_, other_analysis)) = self.analyze_file(&candidate) {
-                for span in other_analysis
-                    .index
-                    .external_refs_to(target_path, Some(member_name))
-                {
-                    locations.push(WorkspaceLocation {
-                        path: candidate.clone(),
-                        span,
-                    });
+                for name in &target_names {
+                    for span in other_analysis
+                        .index
+                        .external_refs_to(target_path, Some(name))
+                    {
+                        locations.push(WorkspaceLocation {
+                            path: candidate.clone(),
+                            span,
+                        });
+                    }
                 }
             }
         }

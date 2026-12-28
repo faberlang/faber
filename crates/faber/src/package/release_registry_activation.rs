@@ -1023,8 +1023,9 @@ pub(super) fn remove_scoped_with_target(
             }
             unlink_if_owned(home, ActivationTarget::Legacy, &receipt)?;
             remove_legacy_versions(home, &receipt)?;
-            toolchain::prune_unreferenced_store_packages(home)?;
+            let removed_keys = toolchain::prune_unreferenced_store_packages(home)?;
             remove_receipt_file(home, &receipt)?;
+            prune_receipts_after_gc_locked(home, &removed_keys)?;
         }
     }
     Ok(())
@@ -1108,6 +1109,14 @@ pub(super) fn prune_receipts_after_gc(home: &Path, removed_keys: &[String]) -> R
         return Ok(());
     }
     let _lock = crate::package::local_install::mutation_lock(home)?;
+    prune_receipts_after_gc_locked(home, removed_keys)
+}
+
+// Caller holds the home mutation lock.
+fn prune_receipts_after_gc_locked(home: &Path, removed_keys: &[String]) -> Result<(), String> {
+    if removed_keys.is_empty() {
+        return Ok(());
+    }
     for mut receipt in list_installed(home)? {
         let before = receipt.installed_versions.len();
         let kept: Vec<InstalledVersionRecord> = receipt

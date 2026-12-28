@@ -592,6 +592,18 @@ impl FnLowerer<'_> {
                 .and_then(|peeled| match proj {
                     MirProjection::Field(sym) => match self.types.get(peeled) {
                         radix_types::Type::Record(fields) => fields.get(sym).copied(),
+                        radix_types::Type::Point(space) => self
+                            .types
+                            .resolve_space_ref_domain_readonly(space)
+                            .ok()
+                            .flatten()
+                            .and_then(|domain| {
+                                domain
+                                    .axes
+                                    .iter()
+                                    .find(|axis| axis.name == *sym)
+                                    .map(|axis| axis.ty)
+                            }),
                         radix_types::Type::Struct(_)
                         | radix_types::Type::Enum(_)
                         | radix_types::Type::Applied(..) => {
@@ -1648,6 +1660,66 @@ impl FnLowerer<'_> {
                         field.offset,
                         &field.repr,
                         val,
+                        cursor,
+                        completed,
+                    )?;
+                }
+                if needs_staging && layout.size > 0 {
+                    self.emit_mem_copy(&mut cursor.insts, dst_addr, target_addr, layout.size);
+                }
+                Ok(())
+            }
+            (
+                MirAggregateKind::Point,
+                MirAggregateFields::Ordered(items),
+                ValueRepr::Physical(layout),
+            ) => {
+                let radix_types::Type::Point(space) = self.types.get(aggregate.ty.semantic_id())
+                else {
+                    return Err(refuse("point-type", &self.name));
+                };
+                let domain = self
+                    .types
+                    .resolve_space_ref_domain_readonly(space)
+                    .map_err(|_| refuse("point-domain", &self.name))?
+                    .ok_or_else(|| refuse("point-domain", &self.name))?;
+                if items.len() != domain.axes.len() {
+                    return Err(refuse("point-arity", &self.name));
+                }
+                let AggregateLayoutKind::Record(fields) = &layout.kind else {
+                    return Err(refuse("point-layout", &self.name));
+                };
+                let dest = self.resolve_place_typed(destination, cursor, completed)?;
+                let ResolvedPlace::Physical {
+                    addr: dst_addr,
+                    base: dst_base,
+                    ..
+                } = dest
+                else {
+                    return Err(refuse("aggregate-construct-dest-mismatch", &self.name));
+                };
+                let needs_staging = fields_use_base(&aggregate.fields, &dst_base);
+                let target_addr = if needs_staging && layout.size > 0 {
+                    let slot = self.alloc_layout_slot(layout.size, layout.align);
+                    self.emit_stack_addr(&mut cursor.insts, slot)
+                } else {
+                    dst_addr
+                };
+                for (item, axis) in items.iter().zip(&domain.axes) {
+                    let MirAggregateItem::Operand(op) = item else {
+                        return Err(refuse("point-spread", &self.name));
+                    };
+                    let field = fields
+                        .iter()
+                        .find(|field| field.name == axis.name)
+                        .ok_or_else(|| refuse("point-field", &self.name))?;
+                    let value =
+                        self.lower_typed_operand(op, cursor, completed, Some(&field.repr))?;
+                    self.store_into_offset(
+                        target_addr,
+                        field.offset,
+                        &field.repr,
+                        value,
                         cursor,
                         completed,
                     )?;
