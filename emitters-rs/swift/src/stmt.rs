@@ -715,7 +715,8 @@ fn marked_local_type(codegen: &SwiftCodegen<'_>, ty: TypeId) -> Result<TypeId, C
         || is_genus_carrier(codegen, *inner)
         || is_value_collection(codegen, *inner)
         || (*marker == SemanticMutability::Copy
-            && crate::tensor_shape(codegen.types, *inner).is_some())
+            && (crate::tensor_shape(codegen.types, *inner).is_some()
+                || crate::expr::collection::type_holds_class_instance(codegen, *inner, 0)))
     {
         return Ok(*inner);
     }
@@ -903,22 +904,37 @@ fn write_boxed_collection_local(
     Ok(true)
 }
 
-/// The initializer of a `← copy` tensor declaration or `← copy` / `← own`
-/// genus declaration. Genus places are rewritten with a value-side marker since Swift
-/// would otherwise alias. Mirrors the Go backend's `copy_marked_local_init`,
-/// so the targets route the declaration shape through one duplicate recipe;
-/// `own` earns the same fresh instance because the marker only proves the
-/// source dead, and a fresh instance is still faithful.
+/// The initializer of a `← copy` tensor or class-holding container declaration,
+/// or a `← copy` / `← own` genus declaration. Genus places and class-holding
+/// containers are rewritten with a value-side `copy` marker since Swift would
+/// otherwise alias their class instances. Mirrors the Go backend's
+/// `copy_marked_local_init`, so the targets route the declaration shape through
+/// one duplicate recipe; `own` on a bare genus earns the same fresh instance
+/// because the marker only proves the source dead, whereas `own` on a container
+/// moves the outer container without cloning inner class elements.
 fn copy_marked_local_init(codegen: &SwiftCodegen<'_>, local: &HirLocal) -> Option<HirExpression> {
     let ty = local.ty?;
     let (marker, inner) = codegen.types.peel_access_marker(ty);
     let tensor_copy = marker == Some(radix_types::AccessMarker::Copy)
         && crate::tensor_shape(codegen.types, inner).is_some();
-    if !tensor_copy {
+    let container_class_copy = marker == Some(radix_types::AccessMarker::Copy)
+        && !is_genus_carrier(codegen, inner)
+        && crate::expr::collection::type_holds_class_instance(codegen, inner, 0);
+    if !tensor_copy && !container_class_copy {
         marked_genus_value(codegen, ty)?;
     }
     let init = local.init.as_ref()?;
+    if matches!(
+        init.kind,
+        HirExpressionKind::Marked {
+            marker: HirArgMarker::Copy,
+            ..
+        }
+    ) {
+        return None;
+    }
     if !tensor_copy
+        && !container_class_copy
         && !matches!(
             init.kind,
             HirExpressionKind::Path(_)
@@ -929,13 +945,17 @@ fn copy_marked_local_init(codegen: &SwiftCodegen<'_>, local: &HirLocal) -> Optio
     {
         return None;
     }
+    let mut inner_init = init.clone();
+    if inner_init.ty.is_none() {
+        inner_init.ty = Some(inner);
+    }
     Some(HirExpression {
         id: init.id,
         kind: HirExpressionKind::Marked {
             marker: HirArgMarker::Copy,
-            expr: Box::new(init.clone()),
+            expr: Box::new(inner_init),
         },
-        ty: init.ty,
+        ty: init.ty.or(Some(inner)),
         span: init.span,
     })
 }

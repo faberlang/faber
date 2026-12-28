@@ -1197,7 +1197,28 @@ pub(crate) fn write_collection_box_expr(
             radix_hir::HirArgMarker::Copy | radix_hir::HirArgMarker::Own
         ) {
             writer.write("FaberRef(");
-            crate::stmt::write_local_init(codegen, next, expected_ty, writer)?;
+            if *marker == radix_hir::HirArgMarker::Copy
+                && expected_ty
+                    .or(next.ty)
+                    .is_some_and(|ty| collection::type_holds_class_instance(codegen, ty, 0))
+            {
+                let mut inner_expr = (**next).clone();
+                if inner_expr.ty.is_none() {
+                    inner_expr.ty = expected_ty.or(inner.ty);
+                }
+                let copy_expr = HirExpression {
+                    id: inner.id,
+                    kind: HirExpressionKind::Marked {
+                        marker: radix_hir::HirArgMarker::Copy,
+                        expr: Box::new(inner_expr),
+                    },
+                    ty: inner.ty.or(next.ty).or(expected_ty),
+                    span: inner.span,
+                };
+                crate::stmt::write_local_init(codegen, &copy_expr, expected_ty, writer)?;
+            } else {
+                crate::stmt::write_local_init(codegen, next, expected_ty, writer)?;
+            }
             writer.write(")");
             return Ok(());
         }
@@ -2076,10 +2097,8 @@ fn generate_slot_expr_last(
                         generate_expr(codegen, inner, writer)?;
                     }
                 }
-                Some((id, Type::Option(_) | Type::Union(_)))
-                    if crate::stmt::is_genus_carrier(codegen, id) =>
-                {
-                    collection::write_optional_duplicate(codegen, id, inner, writer)?;
+                Some((id, _)) if collection::type_holds_class_instance(codegen, id, 0) => {
+                    collection::write_value_duplicate(codegen, id, inner, writer)?;
                 }
                 _ => generate_expr(codegen, inner, writer)?,
             }
