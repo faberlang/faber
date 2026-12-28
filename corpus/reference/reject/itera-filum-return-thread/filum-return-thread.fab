@@ -18,8 +18,7 @@ stderr_contains = "E1038"
 +++ faber
 
 # This exemplum intentionally fails to compile: `return thread` (la `redde
-# filum`) has a lane-local meaning, but lowering does not yet support it; a
-# correctly placed return is refused as `return_thread_lowering_pending`.
+# filum`) has a lane-local meaning.
 # Outside a lane there is no lane to end, so this case is refused as
 # `return_thread_outside_lane`. A value (`return_thread_with_value`) and a
 # nested closure or reduction body (`return_thread_in_nested_body`) have their

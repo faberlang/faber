@@ -624,7 +624,7 @@ main {}
     );
     let session = Session::new(
         Config::default()
-            .with_target(Target::HirFaber)
+            .with_target(Target::MirClif)
             .with_latin_locale()
             .with_dev_locale_root(),
     );
