@@ -2061,6 +2061,189 @@ mod multi_read_issue_19 {
     }
 
     #[test]
+    fn package_emits_nested_carried_providers_once_and_rewrites_imports() {
+        use radix_hir_fhir::emitter_package::EmitterProvider;
+        use radix_hir_fhir::loaded::{LoadedProvider, LoadedProviderEntry, ProviderMetadata};
+
+        fn module(items: Vec<HirItem>) -> HirModule {
+            HirModule {
+                items,
+                entry: None,
+                entry_annotations: Vec::new(),
+                entry_args_name: None,
+                entry_is_async: false,
+            }
+        }
+        fn provider(
+            hir: HirModule,
+            interner: Interner,
+            types: TypeTable,
+            resolver: ResolverSnapshot,
+        ) -> LoadedProvider {
+            LoadedProvider {
+                artifact: ProviderMetadata {
+                    conversation_constructor: None,
+                    hir,
+                    resolver,
+                },
+                types,
+                interner,
+                tensor_edge_policies: Default::default(),
+                shape_obligations: Default::default(),
+                radix_lanes: Vec::new(),
+                kernel_eligibility: Default::default(),
+                nested: BTreeMap::new(),
+                local_constant_facts: Vec::new(),
+            }
+        }
+        fn leaf(name: &str) -> LoadedProvider {
+            let ids = Ids::new(100);
+            let mut interner = Interner::new();
+            let symbol = interner.intern(name);
+            let item = func_item(
+                &ids,
+                &mut interner,
+                ids.def(),
+                symbol,
+                vec![],
+                None,
+                vec![],
+                None,
+                true,
+            );
+            provider(
+                module(vec![item]),
+                interner,
+                TypeTable::new(),
+                empty_resolver(),
+            )
+        }
+
+        let ids = Ids::new(1);
+        let mut interner = Interner::new();
+        let path = interner.intern("norma:json/solve");
+        let alias = interner.intern("parser");
+        let target = interner.intern("nested_marker");
+        let ns_def = ids.def();
+        let import = HirItem {
+            annotations: vec![],
+            id: ids.hir(),
+            def_id: ids.def(),
+            span: span(),
+            kind: HirItemKind::Import(HirImport {
+                path,
+                visibility: Visibility::Private,
+                items: vec![HirImportItem {
+                    def_id: ns_def,
+                    name: alias,
+                    alias: None,
+                }],
+                selective: false,
+                target: None,
+            }),
+        };
+        let types = TypeTable::new();
+        let unit_ty = types.primitive(Primitive::Int);
+        let call = call_expr(
+            &ids,
+            field_expr(&ids, path_expr(&ids, ns_def, unit_ty), target, unit_ty),
+            vec![],
+            unit_ty,
+        );
+        let name = interner.intern("invoke_nested");
+        let item = func_item(
+            &ids,
+            &mut interner,
+            ids.def(),
+            name,
+            vec![],
+            None,
+            vec![],
+            Some(call),
+            true,
+        );
+        let mut resolver = empty_resolver();
+        resolver.module_bindings.push((ns_def, alias));
+        resolver.used_namespaces.push(alias);
+        resolver.namespace_exports.push((alias, vec![target]));
+        let mut root = provider(module(vec![import, item]), interner, types, resolver);
+        root.nested.insert(
+            "norma:json/solve".into(),
+            LoadedProviderEntry::Unit(Box::new(leaf("nested_marker"))),
+        );
+        root.nested.insert(
+            "other:json/solve".into(),
+            LoadedProviderEntry::Unit(Box::new(leaf("duplicate_marker"))),
+        );
+        root.nested.insert(
+            "norma:json/pretty-print".into(),
+            LoadedProviderEntry::Unit(Box::new(leaf("hyphen_marker"))),
+        );
+        let mut unit = make_unit(
+            "src/lib.fab",
+            module(vec![]),
+            TypeTable::new(),
+            Interner::new(),
+            empty_resolver(),
+        );
+        unit.provider_units.insert(
+            "norma:root".into(),
+            LoadedProviderEntry::Unit(Box::new(root)),
+        );
+        let pkg = EmitterPackage {
+            version: 1,
+            manifest: Some(
+                "[package]\nname = \"pkg\"\nversion = \"0.1.0\"\n\n[build]\nkind = \"lib\"\n"
+                    .into(),
+            ),
+            entry: None,
+            modules: vec![EmitterModule {
+                source: "src/lib.fab".into(),
+                segments: vec!["app".into()],
+                document: "lib.fab".into(),
+                imports: vec![],
+                providers: vec![EmitterProvider {
+                    binding: "root".into(),
+                    selective: false,
+                    provider: "norma".into(),
+                    module: vec!["root".into()],
+                    visibility: "private".into(),
+                }],
+                module_digest: None,
+                kind: "module".into(),
+                owner: None,
+                unit_id: None,
+            }],
+            device: None,
+            test_focus: None,
+        };
+        let out =
+            emit_emitter_package(&pkg, vec![unit], &EmitOptions::default()).expect("emit package");
+        assert_eq!(
+            out.code.matches("pub mod json {").count(),
+            1,
+            "{}",
+            out.code
+        );
+        assert_eq!(
+            out.code.matches("pub mod solve {").count(),
+            1,
+            "{}",
+            out.code
+        );
+        assert!(out.code.contains("pub mod pretty_print {"), "{}", out.code);
+        assert!(out.code.contains("fn nested_marker"), "{}", out.code);
+        assert!(out.code.contains("fn hyphen_marker"), "{}", out.code);
+        assert!(!out.code.contains("duplicate_marker"), "{}", out.code);
+        assert!(
+            out.code.contains("crate::json::solve::nested_marker"),
+            "{}",
+            out.code
+        );
+        assert!(!out.code.contains("crate::parser::"), "{}", out.code);
+    }
+
+    #[test]
     fn multi_read_cross_module_package_compiles_and_runs() {
         let mut t_int = Interner::new();
         let mut t_types = TypeTable::new();
