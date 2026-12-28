@@ -1518,3 +1518,97 @@ fn demo() { for from Wide let p { assert p.x ≡ 1 } }
     let error = radix_mir_clif::emit_jit_function(&lowered.validated, &lowered.interner, &symbols, None, demo.id);
     assert!(matches!(error, Err(error) if format!("{error:?}").contains("point_wide_axis")));
 }
+
+#[test]
+fn grouped_space_arg_extrema_lower_the_unkeyed_positions() {
+    use radix_mir::{MirOptionOp, MirPlaceBase, MirValue, MirValueKind};
+    use radix_types::MirCollectionOp;
+
+    let lowered = lower_source_to_mir(
+        r#"
+space W {
+    axis signed x ∈ [10, 20, 30]
+    axis signed y ∈ [5, 7, 9]
+    without x ≡ 20
+    without x ≡ 10 and y ≡ 5
+}
+fn rows() → tensor<signed ∪ none, [3]> {
+    return reduce via argmax from W at [i, j] per i let [x, y] ∴ when y ≡ 5 then 100 else 1
+}
+fn columns() → tensor<signed ∪ none, [3]> {
+    return reduce via argmin from W at [i, j] per j let [x, y] ∴ x
+}
+"#,
+    );
+    for (name, coordinate) in [("rows", "j"), ("columns", "i")] {
+        let function = find_mir_function(&lowered, name);
+        let expected = function
+            .locals
+            .iter()
+            .find(|local| {
+                local
+                    .name
+                    .is_some_and(|name| lowered.interner.resolve(name) == coordinate)
+            })
+            .expect("unkeyed position local")
+            .id;
+        assert!(function.blocks.iter().flat_map(|block| &block.statements).any(|statement| matches!(
+            &statement.kind,
+            MirStatementKind::Assign {
+                place: MirPlace { base: MirPlaceBase::Temp(_), .. },
+                value: MirValue { kind: MirValueKind::Operand(MirOperand::Place(MirPlace { base: MirPlaceBase::Local(id), .. })), .. },
+            } if *id == expected
+        )), "{name} must store its unkeyed coordinate as the winner");
+        assert!(
+            function
+                .blocks
+                .iter()
+                .flat_map(|block| &block.statements)
+                .any(|statement| matches!(
+                    &statement.kind,
+                    MirStatementKind::Assign {
+                        value: MirValue { kind: MirValueKind::Option(MirOptionOp::Some(_)), .. },
+                        ..
+                    }
+                )),
+            "{name} must wrap seen bucket values"
+        );
+        let types = lowered.validated.validation().types.as_table();
+        let calls: Vec<_> = function
+            .blocks
+            .iter()
+            .flat_map(|block| &block.statements)
+            .filter_map(|statement| match &statement.kind {
+                MirStatementKind::RuntimeCall { call, .. }
+                    if call.intrinsic == MirIntrinsic::Collection(MirCollectionOp::TensorFromFlat) =>
+                {
+                    Some(call)
+                }
+                _ => None,
+            })
+            .collect();
+        assert!(calls.len() >= 2, "{name} must create both the checked group tensor and result");
+        for call in calls {
+            let MirOperand::Temp(flat) = &call.args[1] else {
+                panic!("flat bucket list must be a temporary")
+            };
+            let flat_ty = function
+                .temps
+                .iter()
+                .find(|temp| temp.id == *flat)
+                .expect("flat bucket list type")
+                .ty
+                .semantic_id();
+            let Type::Array(cell) = types.get(flat_ty) else {
+                panic!("flat bucket input must be an array")
+            };
+            assert!(
+                matches!(types.get(*cell), Type::Option(_)),
+                "optional result tensors must receive optional cells"
+            );
+        }
+    }
+    if std::env::var_os("FABER_DUMP_GROUPED_SPACE_ARG_MIR").is_some() {
+        eprintln!("{}", radix_mir::dump_program(lowered.validated.program()));
+    }
+}
