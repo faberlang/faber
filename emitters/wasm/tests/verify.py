@@ -3542,7 +3542,7 @@ def test_slices_modular_conv():
 
 
 def test_signed_wrapping_list_conv():
-    """Round-trip signed wrapping lists through the real Wasm emitter and host."""
+    """Verify signed wrapping list conversions preserve sign through the real Wasm emitter and host."""
     src = """+++ toml
 locale = "en"
 +++ faber
@@ -3554,7 +3554,9 @@ main {
     let list<i64> b ← [-9223372036854775807, -1, 0, 9223372036854775807]
     let list<wrapping<i64>> wb ← b ↦ list<wrapping<i64>>
     let list<i64> rb ← wb ↦ list<i64>
+    console.out ⇇ "§\\n"(wa)
     console.out ⇇ "§\\n"(ra)
+    console.out ⇇ "§\\n"(wb)
     console.out ⇇ "§\\n"(rb)
 }
 """
@@ -3567,7 +3569,13 @@ main {
         assert em.returncode == 0, f"emit failed: {em.stderr.decode()}"
         wasm.write_bytes(em.stdout)
         out = run_node_wasm(RUNTIME_DIR / "host.mjs", wasm)
-        assert out == "[-2147483648, -1, 0, 2147483647]\n[-9223372036854775807, -1, 0, 9223372036854775807]\n", out
+        expected = (
+            "[-2147483648, -1, 0, 2147483647]\n"
+            "[-2147483648, -1, 0, 2147483647]\n"
+            "[-9223372036854775807, -1, 0, 9223372036854775807]\n"
+            "[-9223372036854775807, -1, 0, 9223372036854775807]\n"
+        )
+        assert out == expected, out
     print("[PASS] signed wrapping list conversions")
 
 
