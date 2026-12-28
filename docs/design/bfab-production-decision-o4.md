@@ -245,7 +245,7 @@ All four steps produced byte-identical `.wasm` (`73915b4d8b66…`) and passed No
 O1–O3 solved the **memory** bottleneck (`4.2×` lower child RSS on `m80`, now `0.990×` compact concurrent RSS). What remains is purely **wall-time** cost split across *both* processes:
 
 1. **Parent Rust BFAB writer overhead (`m80`: `+0.210 s`, `1.092×`; `m36`: `+0.122 s`, `1.129×`)**:
-   - `radix_hir_fhir::sexp::encode_bfab` (`crates/radix-hir-fhir/src/sexp/envelope.rs`) calls `handroll::bfab::encode_sexp_container`, which costs `+4.7%` of compact's entire `m80` E2E budget before the plugin starts.
+   - `radix_hir_fhir::sexp::encode_bfab` (`crates/radix-hir-fhir/src/sexp/envelope.rs`) calls `radix_sexp::bfab::encode_sexp_container`, which costs `+4.7%` of compact's entire `m80` E2E budget before the plugin starts.
    - To reach `≤ 0.95×` (`≤ 4.257 s` on `m80`), total savings of **`≥ 0.932 s`** are required — so the writer gap must be closed (or reversed) alongside reader improvements.
 2. **Plugin streaming HIR decode (`m80`: `+0.578 s`, `1.253×`; `m36`: `+0.219 s`, `1.202×`)**:
    - `bfab_hir.decode_hir_tree` (`emitters/wasm/src/bfab_hir.fab`) pre-allocates and initializes `str_cache`/`str_loaded` (per string-table entry) and `uint_cache`/`uint_loaded`, maintains three parallel integer stack lists (`stack_first`, `stack_count`, `stack_rem`) and a per-document `map<int, bool> quoted_symbols`, and decodes strings lazily through `decode_str_at`.
@@ -260,6 +260,6 @@ O1–O3 solved the **memory** bottleneck (`4.2×` lower child RSS on `m80`, now 
 - **`H7` (#356) disposition**: **DEFER.** Do not implement persisted BFAB binary cache variants yet.
 - **Production default**: Keep `FABER_EXPERIMENTAL_BFAB=1` strictly opt-in and keep compact single-line package HIR text (`package_compact_hir`, #317) as the production IPC and cache format.
 - **Re-entry prerequisites before revisiting `H7` (#356)**:
-  1. Cut parent Rust BFAB encoding overhead in `handroll::bfab::encode_sexp_container` / `crates/radix-hir-fhir/src/sexp/envelope.rs` so writer-only wall time is `≤ 1.00×` compact on `m36` and `m80`.
+  1. Cut parent Rust BFAB encoding overhead in `radix_sexp::bfab::encode_sexp_container` / `crates/radix-hir-fhir/src/sexp/envelope.rs` so writer-only wall time is `≤ 1.00×` compact on `m36` and `m80`.
   2. Speed up `bfab.open_section` (move RFC 3629 UTF-8 validation to a native leaf or inline check; avoid `list<value>` boxing in `sha256_matches_two_ranges`) and tighten `bfab_hir.decode_hir_tree` so reader-only wall time beats compact text parsing by enough margin to bring E2E wall time below `0.95×` compact (`≤ 1.852 s` on `m36`, `≤ 4.257 s` on `m80`).
   3. Re-run `emitters/wasm/tests/bench_bfab_vs_compact_h6.py` with `--no-ir-cache` (already wired on cold paths by this addendum) against matched release binaries and require all three H6/O4 criteria (`all_parity_ok`, E2E wall `≤ 0.95×`, and concurrent PGID peak RSS `≤ 1.00×` on both `m36` and `m80`).

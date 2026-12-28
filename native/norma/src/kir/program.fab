@@ -10,10 +10,10 @@ locale = "en"
 #
 # Child expressions and type nodes retain arena handles so callers can traverse
 # without recursive Faber value types.
-import from "norma:sexp"
-import from "norma:ir/wire"
-import from "norma:kir/target"
-import from "norma:kir/wire_util" let wu
+import from "faber:sexp"
+import from "faber:ir/wire"
+import from "faber:kir/target"
+import from "faber:kir/wire_util" let wu
 
 @ public
 class SizeExpr {

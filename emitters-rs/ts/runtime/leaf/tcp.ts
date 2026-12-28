@@ -3,7 +3,9 @@
 // Socket ownership stays in `tcp_worker.ts`; each route blocks only its caller
 // on a SharedArrayBuffer while the worker performs the asynchronous Node I/O.
 // Server listeners and accept loops are refused by the TypeScript codegen gate.
-// @ts-ignore TS5097: Node requires the source extension.
+// @ts-ignore TS2307: the runtime build supplies no Node type declarations.
+import { isIP } from "node:net";
+// @ts-ignore TS2307: the runtime build supplies no Node type declarations.
 import { MessageChannel, Worker, receiveMessageOnPort } from "node:worker_threads";
 // @ts-ignore TS5097: Node requires the source extension.
 import { normalize } from "../exact.ts";
@@ -76,6 +78,15 @@ export const tcpBridge = {
   },
 };
 
+// Match leafTcpValidServerName: IP literals or ASCII DNS labels.
+function validServerName(name: string): boolean {
+  if (isIP(name) !== 0) return true;
+  if (name.length === 0 || name.length > 253) return false;
+  return name.split(".").every((label) =>
+    label.length > 0 && label.length <= 63 &&
+    /^[A-Za-z0-9_](?:[A-Za-z0-9_-]*[A-Za-z0-9_])?$/.test(label));
+}
+
 function connect(args: unknown[]): unknown {
   const host = textArg(args, 0);
   const port = leafInt(args, 1);
@@ -83,7 +94,9 @@ function connect(args: unknown[]): unknown {
   const secure = args[2] === true ||
     (typeof args[2] === "number" && Number.isInteger(args[2]) && args[2] !== 0) ||
     (typeof args[2] === "bigint" && args[2] !== 0n);
-  const id = request({ op: "connect", host, port: Number(port), secure });
+  const serverName = typeof args[3] === "string" ? args[3] : host;
+  if (secure && !validServerName(serverName)) throw invalidArgument("invalid server name");
+  const id = request({ op: "connect", host, port: Number(port), secure, serverName });
   return normalize(id as bigint);
 }
 

@@ -1639,6 +1639,12 @@ fn generate_tensor_operation_kind(
             vec![DiagnosticArg::new("issue", "go_itera_campi_unsupported")],
         )),
         HirExpressionKind::MapFields {
+            space_map: true, ..
+        } => Err(CodegenError::not_yet(
+            "space maps are not emitted".to_owned(),
+            vec![DiagnosticArg::new("issue", "go_space_map_unsupported")],
+        )),
+        HirExpressionKind::MapFields {
             source,
             binder,
             additional,

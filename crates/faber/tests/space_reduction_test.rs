@@ -150,6 +150,13 @@ space Patch<size Side> {
 space Patches = Patch<size 16>
 space Rows { axis size x ∈ [1, 2, 3] axis size y ∈ [1, 2] without x ≡ 2 }
 space Cube { axis size x ∈ [1, 2] axis size y ∈ [1, 2] axis size z ∈ [1, 2] }
+space EmptyGrid { axis signed x ∈ [1, 2] axis signed y ∈ 0 ‥ 0 }
+space Winners {
+    axis signed x ∈ [10, 20, 30]
+    axis signed y ∈ [5, 7, 9]
+    without x ≡ 20
+    without x ≡ 10 and y ≡ 5
+}
 fn pattern_probe() → signed { return 1 }
 fn demo() {
     let tensor<unsigned, [3]> rows ← ∑ from Patches at [i, j] per i let p ∴ p.samples()
@@ -162,6 +169,14 @@ fn demo() {
     assert maxima[0] ≡ 2 and maxima[1] ≡ 99 and maxima[2] ≡ 2
     let tensor<unsigned, [2, 2]> cube ← ∑ from Cube at [i, j, k] per [i, k] let [x, y, z] if x ≡ z ∴ y
     assert cube[[0, 0]] ≡ 3 and cube[[0, 1]] ≡ 0 and cube[[1, 0]] ≡ 0 and cube[[1, 1]] ≡ 3
+    let tensor<signed ∪ none, [3]> winners ← reduce via argmax from Winners at [i, j] per i let [x, y] ∴ when y ≡ 5 then 100 else 1
+    assert (winners[0] ⁇ -1) ≡ 1
+    assert winners[1] ≡ null
+    assert (winners[2] ⁇ -1) ≡ 0
+    let tensor<signed, [3]> losers ← reduce via argmin from Winners at [i, j] per j let [x, y] { return x } coalesce each -1
+    assert losers[0] ≡ 2 and losers[1] ≡ 0 and losers[2] ≡ 0
+    let tensor<signed ∪ none, [2]> empty ← reduce via argmax from EmptyGrid at [i, j] per i let [x, y] ∴ x + y
+    assert empty[0] ≡ null and empty[1] ≡ null
 }
 "#;
     run_space_reduction(source, true);

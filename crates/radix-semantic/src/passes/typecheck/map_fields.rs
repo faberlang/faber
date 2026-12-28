@@ -27,6 +27,119 @@ use super::*;
 use radix_hir::HirFieldStep;
 use radix_hir::visit::{HirVisitor, HirVisitorMut, walk_expr, walk_expr_mut};
 
+/// Check a space map once against its point and positional bindings.
+pub(super) fn check_space_map_expr(
+    checker: &mut TypeChecker<'_>,
+    space: DefId,
+    binder: DefId,
+    binder_name: Symbol,
+    additional: &mut [(HirExpression, DefId, Symbol)],
+    first_coordinate: Option<(DefId, Symbol)>,
+    remaining_coordinates: &[(DefId, Symbol)],
+    conversion: Option<TypeId>,
+    body: &mut HirBlock,
+    span: radix_lexer::Span,
+) -> TypeId {
+    if !additional.is_empty() {
+        checker.error_id(
+            SemanticErrorKind::TypeMismatch,
+            radix_diagnostics::DiagnosticId::MapFieldsMultipleSources,
+            span,
+        );
+        return checker.error_type;
+    }
+    let Some(domain) = checker.types.space_domain(space).cloned() else {
+        return checker.error_type;
+    };
+    let coordinates: Vec<_> = first_coordinate
+        .into_iter()
+        .chain(remaining_coordinates.iter().copied())
+        .collect();
+    if !coordinates.is_empty() && coordinates.len() != domain.axes.len() {
+        checker.errors.push(
+            SemanticError::from_id(
+                radix_diagnostics::DiagnosticId::ForLoopApudArityMismatch,
+                SemanticErrorKind::TypeMismatch,
+                span,
+            )
+            .with_arg("expected", domain.axes.len().to_string())
+            .with_arg("actual", coordinates.len().to_string()),
+        );
+        return checker.error_type;
+    }
+    let point = checker.types.point(radix_types::SpaceRef::Named(space));
+    let shape = checker
+        .types
+        .intern_index(radix_types::IndexExpr::Tuple(domain.extents()));
+    let point_tensor = checker.types.tensor_with_shape(point, shape);
+    checker.push_scope();
+    checker.insert_binding(binder, point);
+    let number = checker.number_type();
+    checker.types.array(number);
+    let coordinate_types = super::tensor_index::host_coordinate_types(
+        checker,
+        point_tensor,
+        number,
+        coordinates.len(),
+    )
+    .unwrap_or_else(|| vec![number; coordinates.len()]);
+    for ((def, _), ty) in coordinates.iter().zip(coordinate_types) {
+        checker.insert_binding(*def, ty);
+        checker.loop_facts.dimension_binders.insert(*def);
+    }
+    checker.seed_coordinates_partial(
+        point_tensor,
+        None,
+        &coordinates,
+        super::tensor_index::PartialBind::Whole,
+    );
+    body.discipline.pure = true;
+    let inferred = if let Some(element) = conversion {
+        let previous = std::mem::replace(
+            &mut checker.body.return_channel,
+            super::state::ReturnChannel::Expected(element),
+        );
+        checker.check_block(body, None);
+        checker.body.return_channel = previous;
+        Some(element)
+    } else {
+        checker
+            .with_inferred_return(|tc| tc.check_block(body, None))
+            .1
+    };
+    super::reduction::check_map_body_laws(checker, &coordinates, (binder, binder_name), body);
+    checker.release_range_binders(coordinates.iter().map(|(def, _)| *def));
+    checker.pop_scope();
+    let term = checker.resolve_inferred_type(inferred.unwrap_or(checker.error_type));
+    let element = conversion.unwrap_or(term);
+    let storage_element = checker.peel_nominal_aliases(checker.resolve_inferred_type(element));
+    if !checker.is_tensor_numeric_element(element)
+        || !matches!(
+            checker.types.get(storage_element),
+            Type::Primitive(_) | Type::SizedNumeric(_, _)
+        )
+    {
+        checker.error_id(
+            SemanticErrorKind::TypeMismatch,
+            radix_diagnostics::DiagnosticId::SpaceMapElementUnsupported,
+            span,
+        );
+        return checker.error_type;
+    }
+    let values = checker.types.tensor_with_shape(element, shape);
+    let boolean = checker.types.primitive(Primitive::Bool);
+    let valid = checker.types.tensor_with_shape(boolean, shape);
+    let Some((values_name, valid_name)) = checker
+        .interner
+        .and_then(|i| Some((i.lookup("values")?, i.lookup("valid")?)))
+    else {
+        return checker.error_type;
+    };
+    checker
+        .types
+        .record(vec![(values_name, values), (valid_name, valid)])
+}
+
 /// Unroll a field map into one checked body clone per field.
 ///
 /// `source` is checked here; an empty field set checks a clone without a field type.
@@ -36,6 +149,7 @@ use radix_hir::visit::{HirVisitor, HirVisitorMut, walk_expr, walk_expr_mut};
 pub(super) fn check_map_fields_expr(
     checker: &mut TypeChecker<'_>,
     source: &mut HirExpression,
+    source_ty: TypeId,
     binder: DefId,
     binder_name: Symbol,
     additional: &mut [(HirExpression, DefId, Symbol)],
@@ -45,7 +159,6 @@ pub(super) fn check_map_fields_expr(
     steps: &mut Vec<HirFieldStep>,
     _span: Span,
 ) -> TypeId {
-    let source_ty = checker.check_expr(source);
     let dispatch_ty = checker
         .types
         .peel_access_marker(checker.resolve_inferred_type(source_ty))

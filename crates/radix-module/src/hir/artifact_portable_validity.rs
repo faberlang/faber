@@ -58,10 +58,13 @@ impl HirVisitor for ExecutableCheck<'_> {
             }
             return;
         }
-        if let HirExpressionKind::MapFields { source, additional, steps, .. } = &expr.kind {
+        if let HirExpressionKind::MapFields { source, additional, space_map, authored_body, steps, .. } = &expr.kind {
             self.visit_expr(source);
             for (source, _, _) in additional {
                 self.visit_expr(source);
+            }
+            if *space_map {
+                self.visit_block(authored_body);
             }
             for step in steps {
                 self.visit_block(&step.body);

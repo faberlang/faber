@@ -3474,3 +3474,51 @@ fn llvm_build_rejects_corrupt_or_wrong_arch_object_before_linking() {
         );
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn discover_all_deduplicates_registered_and_disk_emitters() {
+    use faber_emitter_api::{EmitterError, EmitterPayload, EmitterRequest, InProcessEmitter};
+    const CHILD: &str = "FABER_DISCOVER_ALL_PRECEDENCE_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let status = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", std::thread::current().name().unwrap()])
+            .env(CHILD, "1")
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
+    struct Fixture;
+    impl InProcessEmitter for Fixture {
+        fn target(&self) -> &'static str {
+            "discover-all-precedence-fixture"
+        }
+        fn capabilities_json(&self) -> Result<String, EmitterError> {
+            unreachable!()
+        }
+        fn execute(&self, _: EmitterRequest<'_>) -> Result<EmitterPayload, EmitterError> {
+            unreachable!()
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let disk = dir.path().join(".faber/emitters");
+    std::fs::create_dir_all(&disk).unwrap();
+    write_executable(
+        &disk,
+        "faber-emit-discover-all-precedence-fixture",
+        "#!/bin/sh\nexit 0\n",
+    );
+    // The child process isolates its environment and global registry from other tests.
+    unsafe { std::env::set_var("HOME", dir.path()) };
+    faber_emitter_api::register(&Fixture);
+    let matches: Vec<_> = discover_all()
+        .into_iter()
+        .filter(|item| item.name == "discover-all-precedence-fixture")
+        .collect();
+    assert_eq!(matches.len(), 1);
+    assert_eq!(
+        matches[0].path,
+        in_process_path("discover-all-precedence-fixture")
+    );
+}

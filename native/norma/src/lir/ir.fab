@@ -5,7 +5,7 @@ locale = "en"
 # SSA instructions, basic blocks, and terminators for target-free LIR schema 1.
 #
 # Matches crates/radix-lir/src/ir.rs.
-import from "norma:lir/types"
+import from "faber:lir/types"
 
 @ public
 enum BlockHint {

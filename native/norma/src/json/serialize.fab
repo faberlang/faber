@@ -8,7 +8,7 @@ locale = "en"
 # exposes the already-validated JSON tree; this module only renders that tree
 # as deterministic compact wire text.
 
-import from "norma:json/lexer"
+import from "faber:json/lexer"
 
 @ public
 fn stringify(json document) → string {

@@ -147,6 +147,42 @@ where
                     .with_arg("issue", "product_wasm_name_collision"),
             ));
         }
+        if let Some(emitter) = faber_emitter_protocol::faber_emitter_api::get("wasm") {
+            for &(name, contents) in emitter.runtime_assets() {
+                if name == "browser.mjs" {
+                    continue;
+                }
+                let path = Path::new(name);
+                if path.components().count() != 1
+                    || !matches!(
+                        path.components().next(),
+                        Some(std::path::Component::Normal(_))
+                    )
+                {
+                    return Err(Box::new(product_diag("invalid runtime asset name")));
+                }
+                let relative = format!("{GENERATED_DIR}/{WASM_DIR}/{name}");
+                if relative == wasm_rel
+                    || extra_artifacts
+                        .iter()
+                        .any(|asset| asset.relative == relative)
+                {
+                    return Err(Box::new(
+                        product_diag("runtime asset collides with wasm module")
+                            .with_arg("issue", "product_wasm_name_collision"),
+                    ));
+                }
+                let destination = wasm_dir.join(name);
+                fs::write(&destination, contents)
+                    .map_err(|err| write_io_diag(&destination, &err))?;
+                extra_artifacts.push(StagedAsset {
+                    kind: "js",
+                    relative,
+                    size: contents.len() as u64,
+                    sha256: sha256_hex(contents.as_bytes()),
+                });
+            }
+        }
         let glue_path = wasm_dir.join("browser.mjs");
         fs::write(&glue_path, &glue).map_err(|err| write_io_diag(&glue_path, &err))?;
         extra_artifacts.push(StagedAsset {

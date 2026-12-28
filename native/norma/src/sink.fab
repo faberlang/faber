@@ -28,7 +28,7 @@ locale = "en"
 # A channel's send view (`s.send<T>()`) implements `Sink<T>`, so
 # `m ⇇ "ping"` writes through the channel.
 
-import from "norma:fault"
+import from "faber:fault"
 
 @ public
 @ radix contract "sinking"

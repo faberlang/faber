@@ -11,7 +11,7 @@ locale = "en"
 # The wire text is converted to UTF-8 bytes once; every structural decision
 # reads that list at O(1) so recursive descent never rescans the input.
 
-import from "norma:toml/cursor"
+import from "faber:toml/cursor"
 
 fn byte_at(list<b8> data, signed i) → signed {
     return (data[i] ↦ u8) ↦ signed
@@ -990,9 +990,9 @@ fn append_table_array(mut map<string, value> root, list<string> path, signed off
 }
 
 +++ faber test
-import from "norma:toml/serialize" let serializer
+import from "faber:toml/serialize" let serializer
 
-import from "norma:value"
+import from "faber:value"
 
 fn parse_ok(string wire) → value {
     do {

@@ -158,6 +158,11 @@ class ReleaseDoctorTest(unittest.TestCase):
     # -- runner -----------------------------------------------------------
 
     def run_doctor(self, *extra: str, env: dict | None = None) -> subprocess.CompletedProcess[str]:
+        if env is None:
+            env = {k: v for k, v in os.environ.items()
+                   if k not in ("FABERLANG_RELEASES_TOKEN", "GH_TOKEN", "GITHUB_TOKEN",
+                                "GH_ENTERPRISE_TOKEN", "GITLAB_TOKEN")
+                   and not k.endswith("_RELEASES_TOKEN")}
         return subprocess.run(
             [sys.executable, str(SCRIPT), "--root", str(self.faber),
              "--version", VERSION, "--packs-dir", str(self.packs_dir), *extra],

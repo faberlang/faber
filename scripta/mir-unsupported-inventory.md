@@ -8,7 +8,7 @@ Checked-source reachability is claimed only where the evidence records a probe; 
 
 ## Counts
 
-- `radix-mir-lower`: 197 sites (reachable: 3, internal: 97, unknown: 97).
+- `radix-mir-lower`: 198 sites (reachable: 3, internal: 97, unknown: 98).
 
 ## Site rows
 
@@ -78,6 +78,7 @@ Checked-source reachability is claimed only where the evidence records a probe; 
 | radix-mir-lower | `crates/radix-mir-lower/src/lower/control/reduction.rs:465` | `lower_reduction_expr_staged` | `MirError::unsupported` | `grouped_arg_extremum_requires_one_reduced_axis` | unknown | Deferred lowerer classification: later unit must probe checked source with `faber check` and `faber check --lower`, or identify an upstream guard. |
 | radix-mir-lower | `crates/radix-mir-lower/src/lower/control/reduction.rs:944` | `route_reduction` | `MirError::unsupported` | `joined reduction without a body` | unknown | Deferred lowerer classification: later unit must probe checked source with `faber check` and `faber check --lower`, or identify an upstream guard. |
 | radix-mir-lower | `crates/radix-mir-lower/src/lower/control/reduction.rs:1783` | `lower_range_reduction_expr` | `MirError::unsupported` | `range reduction with incomplete body metadata` | unknown | Deferred lowerer classification: later unit must probe checked source with `faber check` and `faber check --lower`, or identify an upstream guard. |
+| radix-mir-lower | `crates/radix-mir-lower/src/lower/control/reduction/space.rs:261` | `visit_stmt` | `MirError::unsupported` | `grouped_arg_extremum_requires_one_reduced_axis` | unknown | Deferred lowerer classification: later unit must probe checked source with `faber check` and `faber check --lower`, or identify an upstream guard. |
 | radix-mir-lower | `crates/radix-mir-lower/src/lower/conversio_route.rs:177` | `lower_recovered_conversio_call` | `MirError::unsupported` | `failable conversio function without an error type` | internal | Guard: radix-semantic typecheck/convert.rs marks a registered function route failable only when its callable signature has an error channel; lower/context.rs records that same channel for local functions and imported package exports. |
 | radix-mir-lower | `crates/radix-mir-lower/src/lower/discerne.rs:170` | `lower_discerne_expr` | `MirError::unsupported` | `multiple discerne defaults before switch MIR lowering` | internal | Guard: crates/radix-semantic/src/passes/exhaustive.rs::check_match rejects arms after a catchall. |
 | radix-mir-lower | `crates/radix-mir-lower/src/lower/discerne.rs:330` | `lower_type_test_discerne_expr` | `MirError::unsupported` | `variant parent is not a unique subject union member` | internal | Guard: crates/radix-semantic/src/passes/typecheck/control.rs::check_match refuses non-unique variant parents with SEM011 variant_parent_ambiguous_in_type_test. |

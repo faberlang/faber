@@ -45,8 +45,8 @@ full LIR virtual ISA surface; class construction (\texttt{Inst}, \texttt{Edge},
 #
 # Public import: import from "norma:isa/lower_isa"
 # Depends on: norma:lir/types, norma:isa/ir
-import from "norma:lir/types"
-import from "norma:isa/ir"
+import from "faber:lir/types"
+import from "faber:isa/ir"
 
 @ public
 fn ty_i8() → ir.ScalarTy {

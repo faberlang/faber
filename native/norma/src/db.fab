@@ -5,7 +5,7 @@ locale = "en"
 # Owned SQLite resources. A retained channel is the lifetime capability;
 # methods recover a kind-checked native identity from that channel. Copies
 # are refused by the existing transitive channel ownership rules.
-import from "norma:value"
+import from "faber:value"
 
 @ public
 class DbFault {
@@ -69,12 +69,12 @@ fn verify(channel lease, string kind, string operation) → void ⇥ DbFault {
 
 fn finish_commit(signed connection, signed transaction) → void ⇥ DbFault {
     let list<value> args ← [connection ↦ value, transaction ↦ value]
-    return call 'db:commit' (args) ↦ void
+    return call 'faber:db/commit' (args) ↦ void
 }
 
 fn finish_rollback(signed connection, signed transaction) → void ⇥ DbFault {
     let list<value> args ← [connection ↦ value, transaction ↦ value]
-    return call 'db:rollback' (args) ↦ void
+    return call 'faber:db/rollback' (args) ↦ void
 }
 
 @ public
@@ -112,7 +112,7 @@ class Connection {
     fn execute(string sql, list<value> parameters) → signed ⇥ DbFault {
         let signed connection ← self.native_id("db:execute")
         let list<value> args ← [connection ↦ value, sql ↦ value, parameters ↦ value]
-        let value result ↤ call 'db:execute' (args)
+        let value result ↤ call 'faber:db/execute' (args)
         return checked_integer(value.get(result, "rows_changed"), "db:execute")
     }
 
@@ -148,7 +148,7 @@ class RowCursor {
 
     fn next() → list<value> ∪ none ⇥ DbFault {
         let signed connection ← self.connection.native_id("db:next")
-        let value result ↤ call 'db:next' (connection)
+        let value result ↤ call 'faber:db/next' (connection)
         let value raw_done ← value.get(result, "done")
 
         if raw_done ⊭ bool then throw DbFault { kind ← "Admission", operation ← "db:next", expected ← "done flag", observed ← "invalid result" }
@@ -244,7 +244,7 @@ class PreparedWrite {
         let signed owner ← self.owner_id("db:prepared_execute")
         let signed statement ← identity(self.lease, "PreparedWrite", "db:prepared_execute")
         let list<value> args ← [connection ↦ value, owner ↦ value, statement ↦ value, parameters ↦ value]
-        let value result ↤ call 'db:prepared_execute' (args)
+        let value result ↤ call 'faber:db/prepared_execute' (args)
         return checked_integer(value.get(result, "rows_changed"), "db:prepared_execute")
     }
 
@@ -255,7 +255,7 @@ class PreparedWrite {
         let signed owner ← self.owner_id("db:prepared_returning_id")
         let signed statement ← identity(self.lease, "PreparedWrite", "db:prepared_returning_id")
         let list<value> args ← [connection ↦ value, owner ↦ value, statement ↦ value, parameters ↦ value]
-        let value result ↤ call 'db:prepared_returning_id' (args)
+        let value result ↤ call 'faber:db/prepared_returning_id' (args)
         return insertion_result(result)
     }
 }
@@ -274,7 +274,7 @@ fn query(string path, string sql, list<value> parameters) → RowCursor ⇥ DbFa
     let Connection connection ← open(path)
     let signed id ← connection.native_id("db:query")
     let list<value> args ← [id ↦ value, sql ↦ value, parameters ↦ value]
-    let value metadata ↤ call 'db:query' (args)
+    let value metadata ↤ call 'faber:db/query' (args)
     let value columns ← value.get(metadata, "columns")
 
     if columns ⊭ list<value> then throw DbFault { kind ← "Admission", operation ← "db:query", expected ← "column metadata list", observed ← "invalid result" }

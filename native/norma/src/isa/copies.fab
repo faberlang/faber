@@ -53,8 +53,8 @@ and WebAssembly stack machines (\texttt{WasmLocal}).
 #
 # Public import: import from "norma:isa/copies"
 # Depends on: norma:isa/ir, norma:isa/profile
-import from "norma:isa/ir"
-import from "norma:isa/profile"
+import from "faber:isa/ir"
+import from "faber:isa/profile"
 
 @ public
 enum LocationKind {

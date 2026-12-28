@@ -13,7 +13,7 @@ locale = "en"
 # of stalling the program. Counters are already differenced over the
 # interval between snapshots; a first-ever snapshot reports zero intervals.
 
-import from "norma:fault"
+import from "faber:fault"
 
 # Boundary row: the leaf's `{kind, path}` crossing record becomes the
 # declared IoFault; the reporting bodies stay canonical `call` one-liners.
@@ -65,7 +65,7 @@ class Sample {
 # first-ever call has no previous snapshot and reports empty lists).
 @ public
 fn sample(signed deadline_ms) → Sample ⇥ fault.IoFault {
-    let value raw ↤ call 'machina:specimen' (deadline_ms)
+    let value raw ↤ call 'faber:machine/specimen' (deadline_ms)
     return sample_of(raw)
 }
 

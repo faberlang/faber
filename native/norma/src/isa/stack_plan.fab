@@ -76,10 +76,10 @@ allocation.
 #
 # Public import: import from "norma:isa/stack_plan"
 # Depends on: norma:lir/types, norma:isa/{ir,profile,validate}
-import from "norma:lir/types"
-import from "norma:isa/ir"
-import from "norma:isa/profile"
-import from "norma:isa/validate"
+import from "faber:lir/types"
+import from "faber:isa/ir"
+import from "faber:isa/profile"
+import from "faber:isa/validate"
 
 @ public
 enum WasmValTy {

@@ -2699,6 +2699,12 @@ pub enum HirExpressionKind {
         /// Optional field-name binder and its spelling.
         #[serde(default)]
         name_binding: Option<(DefId, Symbol)>,
+        /// Additional positional bindings for a space source.
+        #[serde(default)]
+        coordinates: Vec<(DefId, Symbol)>,
+        /// Typechecking identified the source as a space traversal.
+        #[serde(default)]
+        space_map: bool,
         /// Authored `→ <type>` result conversion, when written.
         #[serde(default)]
         conversion: Option<TypeId>,

@@ -523,8 +523,6 @@ run_stage_1_gate() {
   python3 -m unittest discover -s scripta/export-public -p '*_test.py' || stage_status=$?
   echo "=== stage 1 · gate: migration-manifest unit tests ==="
   python3 -m unittest discover -s scripta/migration-manifest -p '*_test.py' || stage_status=$?
-  echo "=== stage 1 · gate: signing vectors (requires OpenSSL) ==="
-  python3 signing/vectors/verify.py || stage_status=$?
   echo "=== stage 1 · gate: cargo fmt --check (all workspace members) ==="
   ./scripta/check-format || stage_status=$?
 

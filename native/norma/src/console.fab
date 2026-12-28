@@ -18,8 +18,8 @@ locale = "en"
 # - Norma owns line endings: `write_line`/`print` and the warning/debug
 #   functions append "\n" and send one raw write.
 
-import from "norma:fault"
-import from "norma:sink" let { Sink }
+import from "faber:fault"
+import from "faber:sink" let { Sink }
 
 # Boundary row: the leaf's `{kind, path}` crossing record becomes the
 # declared IoFault; the reporting bodies stay canonical `call` one-liners.
@@ -43,7 +43,7 @@ fn read_bytes(signed byte_length) → list<b8> ∪ none ⇥ fault.IoFault {
         return null
     }
 
-    return call 'consolum:hauri' (byte_length) ↦ list<b8>
+    return call 'faber:console/hauri' (byte_length) ↦ list<b8>
 }
 
 # Draw bytes from stdin (async route; Faber blocks on the frame). The same
@@ -54,7 +54,7 @@ fn read_bytes_async(signed byte_length) → list<b8> ∪ none ⇥ fault.IoFault 
         return null
     }
 
-    return call 'consolum:hauriet' (byte_length) ↦ list<b8>
+    return call 'faber:console/hauriet' (byte_length) ↦ list<b8>
 }
 
 # =========================================================================
@@ -67,7 +67,7 @@ fn read_bytes_async(signed byte_length) → list<b8> ∪ none ⇥ fault.IoFault 
 fn read_line() → string ∪ none {
     if input_ended() then return null
 
-    return call 'consolum:lege' ↦ string
+    return call 'faber:console/lege' ↦ string
 }
 
 # Read line from stdin (async route; Faber blocks on the frame)
@@ -75,13 +75,13 @@ fn read_line() → string ∪ none {
 fn read_line_async() → string ∪ none {
     if input_ended() then return null
 
-    return call 'consolum:leget' ↦ string
+    return call 'faber:console/leget' ↦ string
 }
 
 # True only at end of input, never for a blank line. Blocks until a byte
 # arrives or stdin closes; consumes nothing.
 fn input_ended() → bool {
-    return call 'consolum:desinit' ↦ bool
+    return call 'faber:console/desinit' ↦ bool
 }
 
 # =========================================================================
@@ -92,13 +92,13 @@ fn input_ended() → bool {
 # Pour bytes to stdout (sync)
 @ public
 fn write_bytes(list<b8> data) → void ⇥ fault.IoFault {
-    return call 'consolum:funde' (data ↦ value) ↦ void
+    return call 'faber:console/funde' (data ↦ value) ↦ void
 }
 
 # Pour bytes to stdout (async posture over `consolum:funde`)
 @ public
 fn write_bytes_async(list<b8> data) async → void ⇥ fault.IoFault {
-    return call 'consolum:funde' (data ↦ value) ↦ void
+    return call 'faber:console/funde' (data ↦ value) ↦ void
 }
 
 # =========================================================================
@@ -110,7 +110,7 @@ fn write_bytes_async(list<b8> data) async → void ⇥ fault.IoFault {
 # Write line to stdout with newline (sync)
 @ public
 fn write_line(string msg) → void ⇥ fault.IoFault {
-    return call 'consolum:dic' (msg + "\n") ↦ void
+    return call 'faber:console/dic' (msg + "\n") ↦ void
 }
 
 # Convenience spelling of `write_line`: one line to stdout with a newline.
@@ -120,13 +120,13 @@ fn write_line(string msg) → void ⇥ fault.IoFault {
 # Same route as `write_line`.
 @ public
 fn print(string msg) → void ⇥ fault.IoFault {
-    return call 'consolum:dic' (msg + "\n") ↦ void
+    return call 'faber:console/dic' (msg + "\n") ↦ void
 }
 
 # Write line to stdout with newline (async route; Faber blocks)
 @ public
 fn write_line_async(string msg) → void ⇥ fault.IoFault {
-    return call 'consolum:dicet' (msg + "\n") ↦ void
+    return call 'faber:console/dicet' (msg + "\n") ↦ void
 }
 
 # =========================================================================
@@ -138,13 +138,13 @@ fn write_line_async(string msg) → void ⇥ fault.IoFault {
 # Say text to stdout without newline (sync)
 @ public
 fn write_partial(string msg) → void ⇥ fault.IoFault {
-    return call 'consolum:dic' (msg) ↦ void
+    return call 'faber:console/dic' (msg) ↦ void
 }
 
 # Say text to stdout without newline (async route; Faber blocks)
 @ public
 fn write_partial_async(string msg) → void ⇥ fault.IoFault {
-    return call 'consolum:dicet' (msg) ↦ void
+    return call 'faber:console/dicet' (msg) ↦ void
 }
 
 # =========================================================================
@@ -156,13 +156,13 @@ fn write_partial_async(string msg) → void ⇥ fault.IoFault {
 # Warn line to stderr with newline (sync)
 @ public
 fn warn_line(string msg) → void ⇥ fault.IoFault {
-    return call 'consolum:mone' (msg + "\n") ↦ void
+    return call 'faber:console/mone' (msg + "\n") ↦ void
 }
 
 # Warn line to stderr with newline (async route; Faber blocks)
 @ public
 fn warn_line_async(string msg) → void ⇥ fault.IoFault {
-    return call 'consolum:monet' (msg + "\n") ↦ void
+    return call 'faber:console/monet' (msg + "\n") ↦ void
 }
 
 # =========================================================================
@@ -174,13 +174,13 @@ fn warn_line_async(string msg) → void ⇥ fault.IoFault {
 # Debug line with newline (sync)
 @ public
 fn debug_line(string msg) → void ⇥ fault.IoFault {
-    return call 'consolum:mone' (msg + "\n") ↦ void
+    return call 'faber:console/mone' (msg + "\n") ↦ void
 }
 
 # Debug line with newline (async route; Faber blocks)
 @ public
 fn debug_line_async(string msg) → void ⇥ fault.IoFault {
-    return call 'consolum:monet' (msg + "\n") ↦ void
+    return call 'faber:console/monet' (msg + "\n") ↦ void
 }
 
 # =========================================================================
@@ -189,7 +189,7 @@ fn debug_line_async(string msg) → void ⇥ fault.IoFault {
 @ public
 class ConsoleOut implements Sink<string> {
     fn sink(string item) → void ⇥ fault.IoFault {
-        return call 'consolum:dic' (item) ↦ void
+        return call 'faber:console/dic' (item) ↦ void
     }
 
     fn flush() → void ⇥ fault.IoFault {}
@@ -198,7 +198,7 @@ class ConsoleOut implements Sink<string> {
 @ public
 class ConsoleErr implements Sink<string> {
     fn sink(string item) → void ⇥ fault.IoFault {
-        return call 'consolum:mone' (item) ↦ void
+        return call 'faber:console/mone' (item) ↦ void
     }
 
     fn flush() → void ⇥ fault.IoFault {}
@@ -219,18 +219,18 @@ const ConsoleErr err = ConsoleErr {}
 # Can stdin hear an interactive user?
 @ public
 fn stdin_is_tty() → bool {
-    return call 'consolum:audit' ↦ bool
+    return call 'faber:console/audit' ↦ bool
 }
 
 # Does stdout speak to an interactive user?
 @ public
 fn stdout_is_tty() → bool {
-    return call 'consolum:loquitur' ↦ bool
+    return call 'faber:console/loquitur' ↦ bool
 }
 
 @ public
 fn stderr_is_tty() → bool {
-    return call 'consolum:admonet' ↦ bool
+    return call 'faber:console/admonet' ↦ bool
 }
 
 # =========================================================================
@@ -242,18 +242,18 @@ fn stderr_is_tty() → bool {
 # stdin it always returns `none`.
 @ public
 fn tty_size() → list<signed> {
-    let value raw ↤ call 'consolum:metire'
+    let value raw ↤ call 'faber:console/metire'
     return raw ↦ list<signed> ⊥ []
 }
 
 @ public
 fn tty_raw(bool on) → void ⇥ fault.IoFault {
-    return call 'consolum:raw' (on) ↦ void
+    return call 'faber:console/raw' (on) ↦ void
 }
 
 @ public
 fn tty_key() → string ∪ none {
-    let value raw ↤ call 'consolum:key'
+    let value raw ↤ call 'faber:console/key'
 
     if raw ⊨ none then return null
 

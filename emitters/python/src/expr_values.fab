@@ -1361,7 +1361,9 @@ fn json_decode_struct(state.Emitter em, signed type_atom, string src_expr, strin
         let _ fval_src ← when is_opt then "_j.get(§)"(state.literal(wname)) else "(_j[§] if § in _j else (_ for _ in ()).throw(_Failure('value to record conversion failed', 65, 'ERR016')))"(state.literal(wname), state.literal(wname))
         let _ raw_fval ← json_decode_field_expr(em, fk[3], when is_opt and ftag ≢ "option" then "_ov" else fval_src, ctx, depth + 1)
         let _ fval ← when is_opt and ftag ≢ "option" then "(lambda _ov: None if _ov is None else §)(§)"(raw_fval, fval_src) else raw_fval
-        pairs.append("§: §"(state.literal(fname), fval))
+        let _ has_default ← fk.length() ≽ 8 and em.atom(fk[4]) ≢ "const" and ¬ hir.is_nil(em.tree, fk[7])
+        let _ decoded ← when has_default then "(§ if § in _j else _CLASS_DEFAULTS[§]()[§])"(fval, state.literal(wname), state.literal(owner), state.literal(fname)) else fval
+        pairs.append("§: §"(state.literal(fname), decoded))
     }
 
     return "(lambda _j: _Object(§, {§}, §) if isinstance(_j, dict) else (_ for _ in ()).throw(_Failure('value to record conversion failed', 65, 'ERR016')))(§)"(state.literal(owner), pairs.join(", "), state.literal(label), src_expr)

@@ -1,6 +1,90 @@
 use super::*;
 
 #[test]
+fn sibling_space_metadata_rehomes_distinct_definitions_and_refinements() {
+    use radix_types::{
+        SpaceAxisDomain, SpaceAxisSpec, SpaceAxisValue, SpaceDomainSpec, SpacePredicateExpr,
+    };
+    let mut source_interner = Interner::new();
+    let axis_name = source_interner.intern("axis");
+    let text = source_interner.intern("hello");
+    let mut source = TypeTable::new();
+    let extent = source.intern_index(IndexExpr::Literal(1));
+    let domain = SpaceDomainSpec {
+        space_def_id: DefId(4100),
+        type_param_names: vec![],
+        axes: vec![SpaceAxisSpec {
+            def_id: DefId(4101),
+            origin: None,
+            name: axis_name,
+            order: 0,
+            ty: source.primitive(Primitive::String),
+            domain: SpaceAxisDomain::Values(vec![SpaceAxisValue::Text(text)]),
+            extent,
+            requires_runtime_uniqueness_check: false,
+        }],
+        methods: vec![],
+        predicate: SpacePredicateExpr::bool(true),
+    };
+    source.register_space_domain(DefId(4100), domain);
+    source.register_space_refinement(
+        (7, 9),
+        SpacePredicateExpr::Value(SpaceAxisValue::Text(text)),
+    );
+    let mut target = TypeTable::new();
+    let mut target_interner = Interner::new();
+    target_interner.intern("unrelated");
+    let mut next = 2_000_001_000;
+    let variants = HashMap::new();
+    let symbols = HashMap::new();
+    let first_spans = rehome_space_refinement_spans(&source, &target);
+    rehome_space_metadata(
+        &source,
+        &mut target,
+        &source_interner,
+        &mut target_interner,
+        &[],
+        &HashMap::from([(DefId(4100), DefId(9001))]),
+        &variants,
+        &symbols,
+        &symbols,
+        &first_spans,
+        &mut next,
+    )
+    .unwrap();
+    let second_spans = rehome_space_refinement_spans(&source, &target);
+    rehome_space_metadata(
+        &source,
+        &mut target,
+        &source_interner,
+        &mut target_interner,
+        &[],
+        &HashMap::from([(DefId(4100), DefId(9002))]),
+        &variants,
+        &symbols,
+        &symbols,
+        &second_spans,
+        &mut next,
+    )
+    .unwrap();
+    assert_ne!(first_spans[&(7, 9)], second_spans[&(7, 9)]);
+    let first = target.space_domain(DefId(9001)).unwrap();
+    let second = target.space_domain(DefId(9002)).unwrap();
+    assert_ne!(first.axes[0].def_id, second.axes[0].def_id);
+    assert_eq!(target_interner.resolve(first.axes[0].name), "axis");
+    assert_eq!(
+        first.axes[0].domain,
+        SpaceAxisDomain::Values(vec![SpaceAxisValue::Text(
+            target_interner.lookup("hello").unwrap()
+        )])
+    );
+    assert_eq!(
+        target.space_refinement(first_spans[&(7, 9)]),
+        target.space_refinement(second_spans[&(7, 9)])
+    );
+}
+
+#[test]
 fn remapped_validation_preserves_complete_owner_field_order() {
     let types = TypeTable::new();
     let ty = MirType::semantic(types.primitive(Primitive::Int));

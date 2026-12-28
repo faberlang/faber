@@ -251,6 +251,9 @@ mod protocol {
         )?;
         metrics.emit_processes = metrics.emit_processes.saturating_add(1);
         metrics.record_batch_size(batch_size);
+        if let Payload::Document(ref document) = payload {
+            metrics.record_request_bytes(batch_size, document.len());
+        }
         let _timer = crate::receipt::PhaseTimer::start(&mut metrics.child_invoke_ns);
         if let Some(emitter) = faber_emitter_protocol::in_process_emitter(path) {
             let options = match mode {

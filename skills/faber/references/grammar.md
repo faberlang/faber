@@ -13,7 +13,8 @@ are Latin (`functio`, `itera`, `summa`, `dum`, `donec`, `si`).
 
 | `en` spelling | Canonical (`la`) | Use |
 | --- | --- | --- |
-| `map from r let x { return x }` | `mapa ex r sit x { redde x }` | Map one concrete record or rebuildable class with one value binder and a pure body (`clif`; preserves labels, field types, and source type; multiple sources `E1842`, bad binders `E1843`, `at` `E1844`, `→` `E1845`, comma heads `E1837`). |
+| `map from r let x { return x }` | `mapa ex r sit x { redde x }` | Map concrete record or rebuildable class fields with a pure body. Lockstep sources require matching labels; a single `at` binder receives the field name. An explicit result type produces a record. Invalid binders are `E1843`, multiple field coordinates `E1844`, and comma heads `E1837`. |
+| `map from Grid at [i, j] let p → signed { return p.x }` | `mapa ex Grid apud [i, j] sit p → signatus { redde p.x }` | Map a space on the host into a record of dense `values` and boolean `valid` tensors. Positions and holes are preserved; excluded positions hold the element's initialized default and have `valid = false`. A later reduction can traverse the original space and read saved values by position. Unsupported element storage or defaults are refused with `E2036`. |
 | `for from x` / `for ref m` / `for range a ‥ b step k` | `itera ex x` / `itera de m` / `itera ab a ‥ b per k` | Iterate values, map keys, or ascending integer range (`reverse`/`retro` walks downward). |
 | `for exclusive 16 let j ↦ f32` | `itera ante 16 sit j ↦ f32` | Convert each named binder via ordinary `↦` rules; stepping remains integer. |
 | `for from a with b, exclusive n let x with y, i` | `itera ex a cum b, ante n sit x cum y, i` | Commas nest loops outer-to-inner; `with`/`cum` joins lockstep equal-length sources in one `from`/`ex` clause; written binders open with `let`/`mut` or omit the whole series to discard values. |

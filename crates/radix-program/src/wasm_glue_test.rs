@@ -379,3 +379,23 @@ fn wasm_glue_seam_fixture_and_non_browser_isolation() {
     );
     assert!(!dir.path().join("browser.mjs").exists());
 }
+
+#[test]
+fn emitter_runtime_imports_are_accepted_by_browser_glue() {
+    let source = include_str!("../../../emitters/wasm/src/module_builder.fab");
+    let mut names = std::collections::BTreeSet::new();
+    for part in source.split('"') {
+        if part.starts_with("__faber_rt_v1_")
+            && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        {
+            names.insert(part);
+        }
+    }
+    assert!(names.len() > 290);
+    for name in names {
+        assert!(
+            generate_browser_glue(&fixture("faber_rt_v1", name, &[], &[], 0), "x.wasm").is_ok(),
+            "{name}"
+        );
+    }
+}

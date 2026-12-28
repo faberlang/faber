@@ -6,8 +6,8 @@ locale = "en"
 #
 # Public import: import from "norma:kir/wire_util" let wu
 # Depends on: norma:sexp, norma:ir/wire
-import from "norma:sexp"
-import from "norma:ir/wire"
+import from "faber:sexp"
+import from "faber:ir/wire"
 
 @ public
 fn fields(sexp.Tree tree, signed id, list<string> names) → void ⇥ wire.WireError {

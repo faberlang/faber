@@ -1722,7 +1722,7 @@ impl FnLowerer<'_> {
                 let [_, key_op] = args else {
                     return Err(refuse("runtime-call-collection", &self.name));
                 };
-                let (key_i64, ptr) = self.prepare_container_key(
+                let (key_i64, ptr) = self.prepare_container_key_ext(
                     map_ptr,
                     key_op,
                     key_info.as_ref(),
@@ -1743,7 +1743,7 @@ impl FnLowerer<'_> {
                 let [_, key_op] = args else {
                     return Err(refuse("runtime-call-collection", &self.name));
                 };
-                let (key_i64, ptr) = self.prepare_container_key(
+                let (key_i64, ptr) = self.prepare_container_key_ext(
                     map_ptr,
                     key_op,
                     key_info.as_ref(),
@@ -1764,7 +1764,7 @@ impl FnLowerer<'_> {
                 let [_, key_op, val_op] = args else {
                     return Err(refuse("runtime-call-collection", &self.name));
                 };
-                let (key_i64, ptr) = self.prepare_container_key(
+                let (key_i64, ptr) = self.prepare_container_key_ext(
                     map_ptr,
                     key_op,
                     key_info.as_ref(),
@@ -1818,7 +1818,7 @@ impl FnLowerer<'_> {
                 let [_, key_op] = args else {
                     return Err(refuse("runtime-call-collection", &self.name));
                 };
-                let (key_i64, map_ptr) = self.prepare_container_key(
+                let (key_i64, map_ptr) = self.prepare_container_key_ext(
                     map_ptr,
                     key_op,
                     key_info.as_ref(),

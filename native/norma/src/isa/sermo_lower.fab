@@ -4,10 +4,10 @@ locale = "en"
 +++ faber
 # Lower validated LIR at the Wasm Sermo boundary. Pointer-width text handles
 # use the existing host registry. Stack slots are private, non-escaping locals.
-import from "norma:lir/ir"
-import from "norma:lir/types"
-import from "norma:lir/program"
-import from "norma:lir/validate" let validator
+import from "faber:lir/ir"
+import from "faber:lir/types"
+import from "faber:lir/program"
+import from "faber:lir/validate" let validator
 import from "./sermo" let plan_ir
 import from "./sermo_validate" let verifier
 

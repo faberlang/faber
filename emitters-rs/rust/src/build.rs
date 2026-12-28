@@ -148,7 +148,7 @@ pub fn build_rust_loaded_unit_with_options(
     } else {
         BuildKind::Library
     };
-    let (hir_regex, hir_tokio) = collect_unit_build_needs(unit);
+    let (hir_regex, hir_tokio, hir_leaf) = collect_unit_build_needs(unit);
     let emitted = emit_loaded_unit(unit, &options.emit).map_err(EmitError::from)?;
     let plan = finalize_plan(
         options.crate_name.as_deref().unwrap_or("faber_program"),
@@ -156,6 +156,7 @@ pub fn build_rust_loaded_unit_with_options(
         kind,
         hir_regex,
         hir_tokio,
+        hir_leaf,
         &emitted.code,
     );
     let bytes = compile_rust_source(&emitted.code, &plan, options)?;
@@ -212,10 +213,12 @@ pub fn build_rust_emitter_package_with_options(
 
     let mut hir_regex = false;
     let mut hir_tokio = false;
+    let mut hir_leaf = false;
     for unit in &units {
-        let (r, t) = collect_unit_build_needs(unit);
+        let (r, t, l) = collect_unit_build_needs(unit);
         hir_regex |= r;
         hir_tokio |= t;
+        hir_leaf |= l;
     }
 
     let emitted = if options.builtin_norma && embedded_norma::available() {
@@ -229,7 +232,15 @@ pub fn build_rust_emitter_package_with_options(
         .or(manifest_meta.package_name.as_deref())
         .unwrap_or("faber_package");
     let version = manifest_meta.package_version.as_deref().unwrap_or("0.1.0");
-    let plan = finalize_plan(raw_name, version, kind, hir_regex, hir_tokio, &emitted.code);
+    let plan = finalize_plan(
+        raw_name,
+        version,
+        kind,
+        hir_regex,
+        hir_tokio,
+        hir_leaf,
+        &emitted.code,
+    );
     let bytes = compile_rust_source(&emitted.code, &plan, options)?;
     Ok(BuiltArtifact {
         kind,
@@ -238,18 +249,25 @@ pub fn build_rust_emitter_package_with_options(
     })
 }
 
-fn collect_unit_build_needs(unit: &LoadedUnit) -> (bool, bool) {
+fn collect_unit_build_needs(unit: &LoadedUnit) -> (bool, bool, bool) {
     let rust_needs = collect_rust_needs(&unit.artifact.hir, &unit.types, BTreeSet::new(), None);
     let mut needs_regex = rust_needs.needs_regex;
     let mut needs_tokio = hir_module_needs_tokio(&unit.artifact.hir);
-    collect_provider_build_needs(&unit.provider_units, &mut needs_regex, &mut needs_tokio);
-    (needs_regex, needs_tokio)
+    let mut needs_leaf = hir_needs_leaf(&unit.artifact.hir, &unit.interner);
+    collect_provider_build_needs(
+        &unit.provider_units,
+        &mut needs_regex,
+        &mut needs_tokio,
+        &mut needs_leaf,
+    );
+    (needs_regex, needs_tokio, needs_leaf)
 }
 
 fn collect_provider_build_needs(
     providers: &BTreeMap<String, LoadedProviderEntry>,
     needs_regex: &mut bool,
     needs_tokio: &mut bool,
+    needs_leaf: &mut bool,
 ) {
     for entry in providers.values() {
         let LoadedProviderEntry::Unit(provider) = entry else {
@@ -263,8 +281,30 @@ fn collect_provider_build_needs(
         );
         *needs_regex |= rust_needs.needs_regex;
         *needs_tokio |= hir_module_needs_tokio(&provider.artifact.hir);
-        collect_provider_build_needs(&provider.nested, needs_regex, needs_tokio);
+        *needs_leaf |= hir_needs_leaf(&provider.artifact.hir, &provider.interner);
+        collect_provider_build_needs(&provider.nested, needs_regex, needs_tokio, needs_leaf);
     }
+}
+
+// Route families deliberately over-approximate the runtime registry: unknown operations
+// in a native namespace still enable leaf. Keep the extra runtime families here because
+// radix_target::Leaf is an admission table, not the dispatch registry.
+fn hir_needs_leaf(hir: &HirModule, interner: &radix_lexer::Interner) -> bool {
+    let mut routes = Vec::new();
+    radix_codegen_shared::leaf_gate::collect_ad_routes(hir, interner, &mut routes);
+    routes.iter().any(|route| {
+        radix_target::Leaf::from_route(route).is_some()
+            || [
+                "faber:",
+                "db:",
+                "seratura:",
+                "file_reader:",
+                "package_fs:",
+                "processus:",
+            ]
+            .iter()
+            .any(|prefix| route.starts_with(prefix))
+    })
 }
 
 fn hir_module_needs_tokio(hir: &HirModule) -> bool {
@@ -294,6 +334,7 @@ fn finalize_plan(
     kind: BuildKind,
     hir_regex: bool,
     hir_tokio: bool,
+    hir_leaf: bool,
     code: &str,
 ) -> BuildPlan {
     let code_faber = source_references_crate(code, "faber");
@@ -301,7 +342,7 @@ fn finalize_plan(
     let code_tokio = source_references_crate(code, "tokio");
     let needs_tokio = hir_tokio || code_tokio;
     let needs_regex = hir_regex || code.contains("faber::regex");
-    let needs_leaf = needs_norma || code.contains("faber::leaf") || code.contains("faber::frame");
+    let needs_leaf = needs_norma || code.contains("faber::leaf") || hir_leaf;
     // Norma and the generated program must link the same runtime instance.
     let needs_faber = code_faber || needs_regex || needs_tokio || needs_norma;
     let mut crate_name = sanitize_crate_name(raw_name, needs_faber);
@@ -590,9 +631,27 @@ fn compute_deps_cache_key(
     needs_regex: bool,
     needs_tokio: bool,
 ) -> Result<String, BuildError> {
+    compute_deps_cache_key_with_version(
+        runtime_path,
+        norma_path,
+        rustc_version_signature()?,
+        needs_leaf,
+        needs_regex,
+        needs_tokio,
+    )
+}
+
+fn compute_deps_cache_key_with_version(
+    runtime_path: Option<&Path>,
+    norma_path: Option<&Path>,
+    version: &str,
+    needs_leaf: bool,
+    needs_regex: bool,
+    needs_tokio: bool,
+) -> Result<String, BuildError> {
     let mut hasher = handroll::sha256::Sha256::new();
     hasher.update(b"faber-emit-rust-deps-v2\0");
-    hasher.update(rustc_version_signature()?.as_bytes());
+    hasher.update(version.as_bytes());
     hasher.update(b"\0");
     hasher.update([
         u8::from(needs_leaf),
@@ -1277,6 +1336,10 @@ fn default_cargo_target_dir() -> PathBuf {
     }
     faber_cache_dir().join("emit-rust-cargo-target")
 }
+
+#[cfg(test)]
+#[path = "build_route_test.rs"]
+mod route_tests;
 
 #[cfg(test)]
 #[path = "build_cache_test.rs"]

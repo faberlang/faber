@@ -1273,3 +1273,46 @@ fn sexp_access_and_compound_expressions_round_trip() {
         );
     }
 }
+
+#[test]
+fn space_map_bindings_and_marker_roundtrip_without_changing_field_map_wire() {
+    let mut symbols = Interner::new();
+    let source_name = symbols.intern("p");
+    let row = symbols.intern("i");
+    let column = symbols.intern("j");
+    let types = TypeTable::new();
+    let make = |space_map, coordinates| {
+        expr(
+            1,
+            HirExpressionKind::MapFields {
+                source: Box::new(expr(
+                    2,
+                    HirExpressionKind::Path(DefId(USER_DEF_ID_BASE + 1)),
+                )),
+                binder: DefId(USER_DEF_ID_BASE + 2),
+                binder_name: source_name,
+                additional: vec![],
+                name_binding: Some((DefId(USER_DEF_ID_BASE + 3), row)),
+                coordinates,
+                space_map,
+                conversion: None,
+                authored_body: Box::new(block(vec![], None)),
+                steps: vec![],
+            },
+        )
+    };
+    let field = make(false, vec![]);
+    let wire = encode_hir_expression(&field, &symbols).unwrap();
+    assert!(!wire.to_string_compact().contains("map-coordinates"));
+    assert_eq!(
+        decode_hir_expression(&wire, &mut symbols, &types).unwrap(),
+        field
+    );
+    let space = make(true, vec![(DefId(USER_DEF_ID_BASE + 4), column)]);
+    let wire = encode_hir_expression(&space, &symbols).unwrap();
+    assert!(wire.to_string_compact().contains("space-map"));
+    assert_eq!(
+        decode_hir_expression(&wire, &mut symbols, &types).unwrap(),
+        space
+    );
+}

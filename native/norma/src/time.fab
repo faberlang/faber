@@ -115,7 +115,7 @@ fn construct_moment(signed year, signed month, signed day, signed hour, signed m
 # Current epoch time in nanoseconds (canonical wall clock; downconvert at use site)
 @ public
 fn now() → instant<ns> {
-    return call 'tempus:nunc' ↦ instant<ns>
+    return call 'faber:clock/nunc' ↦ instant<ns>
 }
 
 # =========================================================================
@@ -123,12 +123,12 @@ fn now() → instant<ns> {
 # =========================================================================
 @ public
 fn monotonic() → signed {
-    return call 'tempus:monotonicum' ↦ signed
+    return call 'faber:clock/monotonicum' ↦ signed
 }
 
 @ public
 fn active() → signed {
-    return call 'tempus:activum' ↦ signed
+    return call 'faber:clock/activum' ↦ signed
 }
 
 # =========================================================================
@@ -142,12 +142,12 @@ fn active() → signed {
 # posture, not a second route.
 @ public
 fn sleep_async(signed ms) async → void {
-    return call 'tempus:dormiet' (ms) ↦ void
+    return call 'faber:clock/dormiet' (ms) ↦ void
 }
 
 @ public
 fn sleep(signed ms) → void {
-    return call 'tempus:dormiet' (ms) ↦ void
+    return call 'faber:clock/dormiet' (ms) ↦ void
 }
 
 # =========================================================================

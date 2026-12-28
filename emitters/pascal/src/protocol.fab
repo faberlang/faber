@@ -32,33 +32,18 @@ const string ISSUE_WIDE_OP = "wide_int_operation_target_unsupported_not_yet"
 
 @ public
 fn capabilities_json() → string {
-    return «{
-  "protocol_version": 1,
-  "target": "pascal",
-  "description": "Pure-Faber Free Pascal source emitter plugin consuming +++ sexp hir",
-  "output_extension": "pas",
-  "supports_package": false,
-  "supports_build": false,
-  "supports_run": false,
-  "input_tiers": ["hir"],
-  "schema_versions": {
-    "hir": 169
-  }
-}»
+    return «{↵  "protocol_version": 1,↵  "target": "pascal",↵  "description": "Pure-Faber Free Pascal source emitter plugin consuming +++ sexp hir",↵  "output_extension": "pas",↵  "supports_package": false,↵  "supports_build": false,↵  "supports_run": false,↵  "input_tiers": ["hir"],↵  "schema_versions": {↵    "hir": 169↵  }↵}»
+}
+
+@ public
+fn format_refusal(string kind, string category, string issue, string shape, string message) → string {
+    return «{"kind":§,"category":§,"issue":§,"target":"pascal","shape":§,"message":§}»(json_escape(kind), json_escape(category), json_escape(issue), json_escape(shape), json_escape(message))
 }
 
 @ public
 fn write_refusal(string kind, string category, string issue, string shape, string message) → void {
-    let string line ← «{"kind":§,"category":§,"issue":§,"target":"pascal","shape":§,"message":§}»(
-        json_escape(kind),
-        json_escape(category),
-        json_escape(issue),
-        json_escape(shape),
-        json_escape(message)
-    )
-
     do {
-        console.warn_line(line)
+        console.warn_line(format_refusal(kind, category, issue, shape, message))
     }
     catch err {
         let _ ? ← err

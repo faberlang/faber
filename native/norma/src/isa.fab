@@ -24,7 +24,7 @@ This facade re-exports the core ISA submodules and convenience entry points:
         encoding-readiness gating.
 \end{itemize}
 Importing leaf submodules directly (for example
-\texttt{import from "norma:isa/ir"}) is preferred in internal compiler passes
+\texttt{import from "faber:isa/ir"}) is preferred in internal compiler passes
 and emitters; this facade gives callers a single stable root and schema version
 constant (\texttt{SCHEMA\_VERSION = 1}).
 
@@ -46,10 +46,10 @@ constant (\texttt{SCHEMA\_VERSION = 1}).
 #
 # Public import: import from "norma:isa" let isa
 # Depends on: norma:isa/ir, norma:isa/profile, norma:isa/validate, norma:isa/legalize
-import from "norma:isa/ir" public let ir
-import from "norma:isa/profile" public let profile
-import from "norma:isa/validate" public let validate
-import from "norma:isa/legalize" public let legalize
+import from "faber:isa/ir" public let ir
+import from "faber:isa/profile" public let profile
+import from "faber:isa/validate" public let validate
+import from "faber:isa/legalize" public let legalize
 
 @ public
 const signed SCHEMA_VERSION = 1

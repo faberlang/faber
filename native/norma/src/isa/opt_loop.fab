@@ -66,9 +66,9 @@ verified \texttt{validate.VerifiedFunc} or \texttt{validate.VerifiedModule}.
 #
 # Public import: import from "norma:isa/opt_loop"
 # Depends on: norma:isa/{effects,ir,validate}
-import from "norma:isa/effects"
-import from "norma:isa/ir"
-import from "norma:isa/validate"
+import from "faber:isa/effects"
+import from "faber:isa/ir"
+import from "faber:isa/validate"
 
 @ public
 class LoopOptStats {
@@ -2219,13 +2219,13 @@ fn optimize_module(validate.VerifiedModule vm, bool enable_opt) → LoopOptModul
 }
 
 +++ faber test
-import from "norma:lir/types"
-import from "norma:isa/effects"
-import from "norma:isa/ir"
-import from "norma:isa/profile"
-import from "norma:isa/validate"
-import from "norma:isa/opt_scalar"
-import from "norma:isa/opt_loop"
+import from "faber:lir/types"
+import from "faber:isa/effects"
+import from "faber:isa/ir"
+import from "faber:isa/profile"
+import from "faber:isa/validate"
+import from "faber:isa/opt_scalar"
+import from "faber:isa/opt_loop"
 
 fn orig(signed b, signed i) → ir.Origin {
     return ir.origin(0, b, i, 0)

@@ -1,0 +1,998 @@
++++ toml
+locale = "en"
+
++++ sexp hir sha256:ba14ab0a724210c5631b7b9f44d797e7e626b68729b2089afe01ee62e25fd968
+(
+  artifact
+  (header 171 8886903966102475540)
+  (
+    source
+    "475d389379c02e8778030b9c55554482f1a08fe66ff2eff57ec365d8f5639dae"
+    "route1480.fab"
+  )
+  (
+    interner
+    "public"
+    "fn"
+    "clock"
+    "signed"
+    "return"
+    "call"
+    "tempus:nunc"
+    "transpose"
+    "__faber_glyph_transpose"
+    "__faber_glyph_imaginary"
+    "publica"
+    "forma"
+    "template"
+    "params"
+    "global_invocation_x"
+    "global_invocation_y"
+    "global_invocation_z"
+    "global_invocation_id"
+    "workgroup_id_x"
+    "workgroup_id_y"
+    "workgroup_id_z"
+    "workgroup_id"
+    "local_invocation_id_x"
+    "local_invocation_id_y"
+    "local_invocation_id_z"
+    "local_invocation_id"
+    "workgroup_size_x"
+    "workgroup_size_y"
+    "workgroup_size_z"
+    "erratum"
+    "trapped"
+    "returned"
+    "thrown"
+    "ConversioFault"
+    "Failed"
+    "OutOfRange"
+    "scrinium"
+    "id"
+    "parent_id"
+    "status"
+    "data"
+    "created_ms"
+    "from"
+    "trace"
+    "request"
+    "item"
+    "byte"
+    "bulk"
+    "done"
+    "error"
+    "cancel"
+    "sermo"
+    "meus"
+    "tuus"
+    "policy"
+    "overwrite"
+    "summa"
+    "factum"
+    "maxima"
+    "minima"
+    "direction"
+    "ascendens"
+    "descendens"
+    "inferior"
+    "superior"
+    "N"
+    "mask"
+    "full"
+    "causal"
+    "T"
+    "dim"
+    "layout"
+    "interleaved"
+    "half"
+    "k"
+    "Policy"
+    "above"
+    "aboveeq"
+    "abs"
+    "accipe"
+    "acos"
+    "acosh"
+    "adde"
+    "addita"
+    "addita_bias"
+    "alterna"
+    "alternata"
+    "appende"
+    "applica"
+    "approximata"
+    "apud"
+    "argmaxima"
+    "argminima"
+    "argsort"
+    "ascii"
+    "asin"
+    "asinh"
+    "atan"
+    "atan2"
+    "atanh"
+    "attention"
+    "below"
+    "beloweq"
+    "biseca"
+    "bswap"
+    "cbrt"
+    "ceiling"
+    "clamp"
+    "claves"
+    "clz"
+    "coetus"
+    "collecta"
+    "commuta"
+    "compare_exchange"
+    "complementa"
+    "complementata"
+    "conglutina"
+    "coniuncta"
+    "coniunge"
+    "conj"
+    "consentit"
+    "continet"
+    "control"
+    "cos"
+    "cosh"
+    "count_nonzero"
+    "crea"
+    "cross"
+    "cross_entropy"
+    "ctz"
+    "cumulata"
+    "cursor"
+    "decapita"
+    "dele"
+    "densata"
+    "detach"
+    "determinans"
+    "detrahe"
+    "dextra"
+    "dextrata"
+    "differentia"
+    "digit"
+    "disiuncta"
+    "disiunge"
+    "disloco"
+    "divida"
+    "divide"
+    "divisa"
+    "dot"
+    "dot4"
+    "eq"
+    "exchange"
+    "exhauri"
+    "exime"
+    "exp"
+    "exp2"
+    "expande"
+    "expm1"
+    "extende"
+    "filtrata"
+    "fini"
+    "finis"
+    "finite"
+    "flatten"
+    "floor"
+    "fma"
+    "formata"
+    "gather"
+    "gelu"
+    "habet"
+    "hypot"
+    "immerge"
+    "inanis"
+    "infinite"
+    "inice"
+    "initium"
+    "insere"
+    "inspice"
+    "inter"
+    "intersectio"
+    "inventa"
+    "inventum"
+    "inversa"
+    "inverte"
+    "layer_norm"
+    "ldexp"
+    "lerp"
+    "letter"
+    "limes"
+    "ln"
+    "load"
+    "log10"
+    "log1p"
+    "log2"
+    "logsumexp"
+    "longitudo"
+    "lower"
+    "maior"
+    "maiuscula"
+    "mappata"
+    "materialize"
+    "matmul"
+    "maxime"
+    "maximus"
+    "mean"
+    "minime"
+    "minimus"
+    "minor"
+    "minuscula"
+    "modula"
+    "modulata"
+    "multiplica"
+    "multiplicata"
+    "munita"
+    "muta"
+    "nan"
+    "nega"
+    "negativa"
+    "neq"
+    "nominatus"
+    "norm"
+    "normalize"
+    "omissa"
+    "omnia"
+    "ones"
+    "ordina"
+    "ordinata"
+    "permute"
+    "ponde"
+    "pone"
+    "positio"
+    "power"
+    "prima"
+    "primus"
+    "principium"
+    "prospectus_octetorum"
+    "quilibet"
+    "rank"
+    "recide"
+    "reducta"
+    "relu"
+    "reperi"
+    "reperta"
+    "reple"
+    "reshape"
+    "rms_norm"
+    "rope"
+    "rotl"
+    "rotr"
+    "round"
+    "routed"
+    "rsqrt"
+    "scaled"
+    "scatter"
+    "sectio"
+    "shape"
+    "sigmoid"
+    "sign"
+    "silu"
+    "sin"
+    "sincos"
+    "sinh"
+    "sinistra"
+    "sinistrata"
+    "softmax"
+    "space"
+    "sqrt"
+    "store"
+    "subset"
+    "subseteq"
+    "subtracta"
+    "subtrahe"
+    "supset"
+    "supseteq"
+    "symmetrica"
+    "tan"
+    "tanh"
+    "terminus"
+    "topk"
+    "truncate"
+    "ultima"
+    "ultimus"
+    "unio"
+    "union"
+    "upper"
+    "vacua"
+    "valores"
+    "atomic"
+    "bool"
+    "census"
+    "complex"
+    "set"
+    "trapping"
+    "async"
+    "filter"
+    "generator"
+    "float"
+    "heap"
+    "unknown"
+    "instant"
+    "range"
+    "json"
+    "list"
+    "matrix"
+    "wrapping_ty"
+    "none"
+    "never"
+    "object"
+    "pages"
+    "queue"
+    "any"
+    "record"
+    "rational"
+    "rationalis"
+    "regex"
+    "saturating"
+    "series"
+    "sparse"
+    "stack"
+    "map"
+    "ledger"
+    "tensor"
+    "string"
+    "void"
+    "value"
+    "vector"
+    "words"
+    "stop"
+    "to"
+    "__axis0"
+    "__axis1"
+    "__axis2"
+    "__axis3"
+    "__axis4"
+    "__axis5"
+    "__axis6"
+    "__axis7"
+    "le"
+    "be"
+    "hex"
+    "bin"
+    "oct"
+    "code"
+    "ceil"
+    "trunc"
+    "half_even"
+  )
+  (
+    type-table
+    (next-index-var 0)
+    (unspecified-shape #nil)
+    (authored-bits 0)
+    (authored-page-width #f)
+    (indices (literal 3) (literal 3) (literal 3))
+    (
+      types
+      (primitive string)
+      (primitive int)
+      (primitive float)
+      (primitive bool)
+      (primitive none)
+      (primitive void)
+      (primitive never)
+      (primitive unknown)
+      (primitive bytes)
+      (primitive regex)
+      (primitive match)
+      (primitive json)
+      (primitive value)
+      (primitive ascii)
+      (primitive instant)
+      (primitive signed)
+      (primitive unsigned)
+      (primitive decimal)
+      (struct (def builtin 1))
+      (sized-numeric int u32)
+      (
+        func
+        (type-params)
+        (params)
+        19
+        #nil
+        #false
+        #false
+        #false
+        #false
+        #false
+        #false
+      )
+      (vector 19 0)
+      (
+        func
+        (type-params)
+        (params)
+        21
+        #nil
+        #false
+        #false
+        #false
+        #false
+        #false
+        #false
+      )
+      (vector 19 1)
+      (
+        func
+        (type-params)
+        (params)
+        23
+        #nil
+        #false
+        #false
+        #false
+        #false
+        #false
+        #false
+      )
+      (vector 19 2)
+      (
+        func
+        (type-params)
+        (params)
+        25
+        #nil
+        #false
+        #false
+        #false
+        #false
+        #false
+        #false
+      )
+      (struct (def builtin 17))
+      (enum (def builtin 18))
+      (bits b8)
+      (array 29)
+      (enum (def builtin 21))
+      (struct (def builtin 24))
+      (enum (def builtin 25))
+      (struct (def builtin 33))
+      (struct (def builtin 34))
+      (struct (def builtin 35))
+      (union 0 4)
+      (param "T")
+      (union 4 12)
+      (error)
+      (option 0)
+      (option 37)
+      (option 13)
+      (option 1)
+      (option 39)
+      (array 12)
+    )
+  )
+  (resolved-generic-calls)
+  (
+    tensor-edge-policies
+    (calls)
+    (shifted-expressions)
+    (shifted-view-expressions)
+    (shifted-bindings)
+    (shifted-view-bindings)
+    (checked-call-contexts)
+    (function-requirements)
+    (provider-impls)
+    (ordering-comparisons)
+    (word-routes)
+  )
+  (
+    shape-obligations
+    (calls)
+    (call-size-bindings)
+    (functions)
+    (stores)
+    (function-size-bindings)
+    (proven-indexes)
+  )
+  (provenance (function (def user 0) (none) (regions) (last-uses)))
+  (kernel-requirements)
+  (discard-exprs)
+  (
+    module
+    (
+      items
+      (
+        item
+        3
+        (def user 0)
+        (
+          annotations
+          (annotation "publica" (fields) #false #false #nil (span 0 8))
+        )
+        (
+          function
+          "clock"
+          (type-params)
+          (parameters)
+          #nil
+          15
+          #nil
+          (
+            block
+            (
+              statements
+              (
+                statement
+                0
+                (span 33 69)
+                (
+                  return
+                  (
+                    expression
+                    1
+                    (span 40 69)
+                    15
+                    (
+                      conversion
+                      (
+                        expression
+                        2
+                        (span 40 58)
+                        34
+                        (route "tempus:nunc" #nil)
+                      )
+                      15
+                      (parameters)
+                      #nil
+                      #nil
+                      #nil
+                    )
+                  )
+                )
+              )
+            )
+            #nil
+            (span 31 71)
+            (discipline #false #false #false)
+            #nil
+            (end 0 (span 31 71))
+          )
+          sync-finite
+          (
+            flags
+            #false
+            #false
+            #false
+            #false
+            #false
+            #false
+            #false
+            #false
+            #false
+            #false
+          )
+          #nil
+        )
+        (span 9 71)
+      )
+      (
+        item
+        0
+        (def builtin 21)
+        (annotations)
+        (
+          enum
+          "ConversioFault"
+          (type-params)
+          (common-fields)
+          (
+            variants
+            (
+              variant
+              (def builtin 22)
+              "Failed"
+              (
+                fields
+                (variant-field "from" 0 (span 0 0))
+                (variant-field "to" 0 (span 0 0))
+              )
+              (span 0 0)
+            )
+            (
+              variant
+              (def builtin 23)
+              "OutOfRange"
+              (
+                fields
+                (variant-field "from" 0 (span 0 0))
+                (variant-field "to" 0 (span 0 0))
+              )
+              (span 0 0)
+            )
+          )
+        )
+        (span 0 0)
+      )
+      (
+        item
+        0
+        (def builtin 25)
+        (annotations)
+        (
+          enum
+          "status"
+          (type-params)
+          (common-fields)
+          (
+            variants
+            (variant (def builtin 26) "request" (fields) (span 0 0))
+            (variant (def builtin 27) "item" (fields) (span 0 0))
+            (variant (def builtin 28) "byte" (fields) (span 0 0))
+            (variant (def builtin 29) "bulk" (fields) (span 0 0))
+            (variant (def builtin 30) "done" (fields) (span 0 0))
+            (variant (def builtin 31) "error" (fields) (span 0 0))
+            (variant (def builtin 32) "cancel" (fields) (span 0 0))
+          )
+        )
+        (span 0 0)
+      )
+      (
+        item
+        0
+        (def builtin 24)
+        (annotations)
+        (
+          struct
+          "scrinium"
+          (
+            type-params
+            (
+              type-param
+              (def user 9)
+              (span 0 0)
+              (generic-param "T" type any #nil #nil)
+              #nil
+            )
+          )
+          (
+            fields
+            (
+              field
+              (def user 1)
+              "id"
+              0
+              #nil
+              #true
+              (annotations)
+              #nil
+              (span 0 0)
+            )
+            (
+              field
+              (def user 2)
+              "parent_id"
+              37
+              #nil
+              #true
+              (annotations)
+              #nil
+              (span 0 0)
+            )
+            (
+              field
+              (def user 3)
+              "call"
+              13
+              #nil
+              #true
+              (annotations)
+              #nil
+              (span 0 0)
+            )
+            (
+              field
+              (def user 4)
+              "status"
+              33
+              #nil
+              #false
+              (annotations)
+              #nil
+              (span 0 0)
+            )
+            (
+              field
+              (def user 5)
+              "data"
+              38
+              #nil
+              #false
+              (annotations)
+              #nil
+              (span 0 0)
+            )
+            (
+              field
+              (def user 6)
+              "created_ms"
+              1
+              #nil
+              #true
+              (annotations)
+              #nil
+              (span 0 0)
+            )
+            (
+              field
+              (def user 7)
+              "from"
+              37
+              #nil
+              #true
+              (annotations)
+              #nil
+              (span 0 0)
+            )
+            (
+              field
+              (def user 8)
+              "trace"
+              39
+              #nil
+              #true
+              (annotations)
+              #nil
+              (span 0 0)
+            )
+          )
+          (methods)
+          (implements)
+        )
+        (span 0 0)
+      )
+      (
+        item
+        0
+        (def builtin 33)
+        (annotations)
+        (struct "sermo" (type-params) (fields) (methods) (implements))
+        (span 0 0)
+      )
+      (
+        item
+        0
+        (def builtin 34)
+        (annotations)
+        (
+          struct
+          "meus"
+          (
+            type-params
+            (
+              type-param
+              (def user 10)
+              (span 0 0)
+              (generic-param "T" type any #nil #nil)
+              #nil
+            )
+          )
+          (fields)
+          (methods)
+          (implements)
+        )
+        (span 0 0)
+      )
+      (
+        item
+        0
+        (def builtin 35)
+        (annotations)
+        (
+          struct
+          "tuus"
+          (
+            type-params
+            (
+              type-param
+              (def user 11)
+              (span 0 0)
+              (generic-param "T" type any #nil #nil)
+              #nil
+            )
+          )
+          (fields)
+          (methods)
+          (implements)
+        )
+        (span 0 0)
+      )
+    )
+    #nil
+    (annotations)
+    #nil
+    #false
+  )
+  (
+    presentation
+    (
+      trivia
+      (owners (owner 1 item (hir 3)) (owner 2 program-end #nil))
+      (
+        attachments
+        (attachment 1 (leading (newline (span 8 9))))
+        (attachment 2 (leading (newline (span 71 72))))
+      )
+      (block-ends (block-end 0 (span 31 71)))
+      (program-end 2 (span 0 72))
+      implicit
+      #nil
+    )
+    (exprs (marks) (payloads))
+    (
+      loops
+      (conv-binders)
+      (axis-sugar)
+      (scan-conversions)
+      (range-coords)
+    )
+    (bindings (discards) (destructures) (modifiers))
+    (decls (dmarks) (ordered-enums) (variant-paths))
+    (
+      authored-types
+      (
+        authored
+        (site (def user 0) (return))
+        (form 15 (semantic 0) (args) #nil)
+      )
+    )
+    (reduction-preludes)
+    (test-hooks)
+  )
+  #nil
+  (
+    resolver
+    (namespace-exports)
+    (file-interfaces)
+    (symbols)
+    (imported-nominal-types)
+    (ambiguous-nominal-types)
+    (
+      conversions
+      (conv 30 0 #nil (span 0 0) #true)
+      (conv 0 30 #nil (span 0 0) #true)
+    )
+    (module-bindings)
+    (shader-roles)
+  )
+  (libraries (bindings) (items) (exports) (reexports))
+  (
+    function-facts
+    (
+      entries
+      (
+        entry
+        (def user 0)
+        (
+          fact
+          #false
+          #true
+          #false
+          #false
+          #false
+          (calls)
+          (captures)
+          (parameters)
+          #nil
+        )
+      )
+    )
+    #nil
+  )
+  (
+    resolved-uses
+    (
+      use
+      (local (def builtin 33))
+      type-ref
+      (def user 0)
+      (def builtin 33)
+    )
+    (
+      use
+      (local (def builtin 25))
+      type-ref
+      (def builtin 24)
+      (def builtin 25)
+    )
+  )
+  (lanes)
+  (
+    gpu-builtins
+    (builtin (def builtin 2) global-invocation-x)
+    (builtin (def builtin 3) global-invocation-y)
+    (builtin (def builtin 4) global-invocation-z)
+    (builtin (def builtin 5) global-invocation-id)
+    (builtin (def builtin 6) workgroup-id-x)
+    (builtin (def builtin 7) workgroup-id-y)
+    (builtin (def builtin 8) workgroup-id-z)
+    (builtin (def builtin 9) workgroup-id)
+    (builtin (def builtin 10) local-invocation-id-x)
+    (builtin (def builtin 11) local-invocation-id-y)
+    (builtin (def builtin 12) local-invocation-id-z)
+    (builtin (def builtin 13) local-invocation-id)
+    (builtin (def builtin 14) workgroup-size-x)
+    (builtin (def builtin 15) workgroup-size-y)
+    (builtin (def builtin 16) workgroup-size-z)
+  )
+  (providers)
+  (
+    contract-roles
+    (ordering #nil)
+    (ordering-bindings)
+    (closing #nil)
+    (sinking #nil)
+    (sinking-bindings)
+  )
+  (
+    kernel-eligibility
+    (
+      elig
+      (def user 0)
+      rejected
+      (
+        reasons
+        (outside (span 9 71))
+        (outside (span 40 69))
+        (outside (span 40 69))
+        (outside (span 40 58))
+        (outside (span 40 58))
+        (
+          legality
+          (
+            diag
+            "E1916"
+            #nil
+            (span 9 71)
+            (
+              args
+              (arg "family" "signed")
+              (arg "width" "i64")
+              (arg "site" "return")
+            )
+          )
+        )
+        (
+          legality
+          (
+            diag
+            "E1916"
+            #nil
+            (span 40 69)
+            (
+              args
+              (arg "family" "signed")
+              (arg "width" "i64")
+              (arg "site" "expression")
+            )
+          )
+        )
+        (
+          legality
+          (
+            diag
+            "E0678"
+            #nil
+            (span 40 58)
+            (args (arg "operation" "ad") (arg "reason" "conversation"))
+          )
+        )
+      )
+      (dependencies)
+    )
+  )
+  (display-tokens "true" "false" "none" "tuple")
+  (def builtin 33)
+  (deprecations (module #nil) (policies) (definitions) (members))
+  (stamp 0)
+  (portable-policy "")
+  (
+    callable-discipline
+    (row (function (def user 0)) #false #false #false #false)
+  )
+  (conversion-policy-verdicts)
+  (local-constant-facts)
+)

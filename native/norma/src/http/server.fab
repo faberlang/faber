@@ -24,20 +24,20 @@ locale = "en"
 # (pure complete body) or respond_chunk (provider applies the same framing
 # incrementally so in-language memory stays one frame).
 
-import from "norma:http/headers"
+import from "faber:http/headers"
 
 # Alias cannot be `request`: a field type `request.Request` makes that
 # prefix a non-namespace (SEM005/SEM002). Same alias must be used in the
 # facade so PKG001 does not fire.
-import from "norma:http/request" let httpreq
+import from "faber:http/request" let httpreq
 
-import from "norma:http/response"
+import from "faber:http/response"
 
-import from "norma:http/chunked"
+import from "faber:http/chunked"
 
-import from "norma:http/sse"
+import from "faber:http/sse"
 
-import from "norma:fault"
+import from "faber:fault"
 
 # A bare leaf `call ↦ T` failure crosses as the record (`valor`); this
 # same-file row converts it through the boundary row in `norma:fault`, so
@@ -57,7 +57,7 @@ class Listener {
     }
 
     fn stop() → void ⇥ fault.IoFault {
-        return call 'http:stop' (self.handle) ↦ void
+        return call 'faber:http/stop' (self.handle) ↦ void
     }
 
     fn port() → signed {
@@ -94,46 +94,46 @@ class Stream {
 # Bind a listener. The returned number is an opaque handle.
 @ public
 fn listen(list<value> args) → signed ⇥ fault.IoFault {
-    return call 'http:listen' (args) ↦ signed
+    return call 'faber:http/listen' (args) ↦ signed
 }
 
 # Accept one request record from a listener. The returned valor contains the
 # provider request id plus method, path, headers, body, and connection fields.
 @ public
 fn accept(signed handle) → value ⇥ fault.IoFault {
-    return call 'http:accept' (handle) ↦ value
+    return call 'faber:http/accept' (handle) ↦ value
 }
 
 # Send one response using the request id and target-neutral status, headers,
 # and body values carried in `args`.
 @ public
 fn respond(list<value> args) → void ⇥ fault.IoFault {
-    return call 'http:respond' (args) ↦ void
+    return call 'faber:http/respond' (args) ↦ void
 }
 
 # Begin a chunked response. `args` is [request_id, status, headers].
 @ public
 fn respond_open(list<value> args) → signed ⇥ fault.IoFault {
-    return call 'http:respond_open' (args) ↦ signed
+    return call 'faber:http/respond_open' (args) ↦ signed
 }
 
 # Write one payload. The provider wraps it as a chunk and blocks if the
 # peer is not reading (backpressure).
 @ public
 fn respond_chunk(list<value> args) → void ⇥ fault.IoFault {
-    return call 'http:respond_chunk' (args) ↦ void
+    return call 'faber:http/respond_chunk' (args) ↦ void
 }
 
 # Finish a chunked response. `args` is [writer, keep_alive].
 @ public
 fn respond_finish(list<value> args) → void ⇥ fault.IoFault {
-    return call 'http:respond_finish' (args) ↦ void
+    return call 'faber:http/respond_finish' (args) ↦ void
 }
 
 # Stop a listener and release its pending request state.
 @ public
 fn stop(signed handle) → void ⇥ fault.IoFault {
-    return call 'http:stop' (handle) ↦ void
+    return call 'faber:http/stop' (handle) ↦ void
 }
 
 @ public
@@ -163,13 +163,13 @@ fn bind_full(signed port, signed max_body_bytes, string host) → Listener ⇥ f
 
 @ public
 fn bind_tls(signed port, string cert, string key) → Listener ⇥ fault.IoFault {
-    let signed handle ↤ call 'http:listen_tls' ([port ↦ value, cert ↦ value, key ↦ value])
+    let signed handle ↤ call 'faber:http/listen_tls' ([port ↦ value, cert ↦ value, key ↦ value])
     return Listener { handle ← handle }
 }
 
 @ public
 fn listener_port(signed handle) → signed {
-    return call 'http:port' (handle) ↦ signed
+    return call 'faber:http/port' (handle) ↦ signed
 }
 
 @ public
@@ -454,7 +454,7 @@ describe "server" {
 }
 
 +++ faber test
-import from "norma:console"
+import from "faber:console"
 
 # Colocated construct fixture for norma:http/server.
 #

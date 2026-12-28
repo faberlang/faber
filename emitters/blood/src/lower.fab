@@ -92,8 +92,11 @@ fn program_body(sexp.Tree tree) → string ⇥ string {
 
             if imports ≻ 1 then throw "duplicate import"
         }
-        else {
+        elif category ≡ "function" {
             result ← "§§"(result, render_function(tree, items, item, i))
+        }
+        else {
+            throw "unsupported item shape"
         }
     }
 
@@ -122,6 +125,17 @@ describe "Blood module assembly" {
             let _ tree ← sexp.parse("(artifact (module (items) (block (statements) #nil (span 0 0) (discipline #false #false #false) #nil (end 0 (span 0 0))) (annotations) #nil #false))")
             let _ program ← lower.generate(tree) ⊥ ""
             assert program ≡ "namespace trial\n\npub fn main() {\n}\n"
+        }
+        catch err { panic sexp.describe(err) }
+    }
+    test "an unsupported item shape is refused" {
+        do {
+            let _ tree ← sexp.parse("(artifact (module (items (item 0 (def user 1) (annotations) (constant) (span 0 1))) (block (statements) #nil (span 0 0) (discipline #false #false #false) #nil (end 0 (span 0 0))) (annotations) #nil #false))")
+            do {
+                let _ program ← lower.generate(tree)
+                panic "expected refusal"
+            }
+            catch err { assert err ≡ "unsupported item shape" }
         }
         catch err { panic sexp.describe(err) }
     }

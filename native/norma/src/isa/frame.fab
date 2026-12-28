@@ -85,11 +85,11 @@ Win64 shadow-space minimums, and red-zone limits. Every diagnostic retains
 #
 # Public import: import from "norma:isa/frame"
 # Depends on: norma:isa/{ir,profile,reg_plan,storage}, norma:lir/types
-import from "norma:isa/ir"
-import from "norma:isa/profile"
-import from "norma:isa/reg_plan"
-import from "norma:isa/storage"
-import from "norma:lir/types"
+import from "faber:isa/ir"
+import from "faber:isa/profile"
+import from "faber:isa/reg_plan"
+import from "faber:isa/storage"
+import from "faber:lir/types"
 
 const signed NATIVE_STACK_ALIGN = 16
 const signed WIN64_SHADOW_BYTES = 32
@@ -1301,13 +1301,13 @@ fn slot_for_spill_val(FramePlan plan, signed ssa_val) → FrameSlot ∪ none {
 
 +++ faber test
 
-import from "norma:isa/frame"
-import from "norma:isa/ir"
-import from "norma:isa/profile"
-import from "norma:isa/reg_plan"
-import from "norma:isa/storage"
-import from "norma:isa/validate"
-import from "norma:lir/types"
+import from "faber:isa/frame"
+import from "faber:isa/ir"
+import from "faber:isa/profile"
+import from "faber:isa/reg_plan"
+import from "faber:isa/storage"
+import from "faber:isa/validate"
+import from "faber:lir/types"
 
 fn tf_param(signed val, ir.ScalarTy ty, signed f, signed b) → ir.FuncParam {
     return ir.FuncParam { val ← val, ty ← ty, origin ← ir.origin(f, b, -1, 0) }

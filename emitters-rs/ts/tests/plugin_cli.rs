@@ -213,3 +213,32 @@ fn sealed_ir_matches_document_byte_for_byte() {
     let bad = execute(EmitterRequest::emit_sealed_ir(&42u32)).expect_err("wrong type");
     assert_eq!(bad.status(), 64);
 }
+
+#[test]
+fn integer_operand_error_has_canonical_context() {
+    let input = read_gz(include_bytes!("../../swift/tests/fixtures/cli.hir.gz"));
+    let input = input
+        .lines()
+        .map(|line| {
+            if line.starts_with("+++ sexp hir ") {
+                "+++ sexp hir".to_owned()
+            } else if line.trim_start().starts_with("(header 169 ") {
+                format!(
+                    "  (header {} {})",
+                    radix_hir_fhir::SCHEMA_VERSION,
+                    radix_hir_fhir::wire_shape_hash()
+                )
+            } else {
+                line.to_owned()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let emitted = execute(EmitterRequest::emit_document(&input)).unwrap();
+    let code = String::from_utf8(emitted.bytes).unwrap();
+    assert!(code.contains("invalid signatus value"), "{code}");
+    assert!(
+        code.contains("cliParseInteger(positional[__cli_position], \"operand\", \"count\")"),
+        "{code}"
+    );
+}
