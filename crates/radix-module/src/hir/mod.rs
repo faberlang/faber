@@ -74,3 +74,5 @@ pub use radix_semantic::LoweredProgram;
 
 #[cfg(test)]
 mod assoc_size_projection_test;
+#[cfg(all(test, feature = "hir-fhir"))]
+mod carrier_annotations_test;
