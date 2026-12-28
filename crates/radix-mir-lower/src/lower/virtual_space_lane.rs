@@ -5,6 +5,214 @@ use super::*;
 use crate::lower::space::SpaceLoweringDescriptor;
 
 impl FunctionBuilder<'_> {
+    /// Emit a helper that computes space membership from row-major coordinates.
+    pub(in crate::lower) fn virtual_reduction_predicate_helper(
+        &mut self,
+        descriptor: &SpaceLoweringDescriptor,
+        filter: Option<&HirExpression>,
+        binding: DefId,
+        coordinates: &[(DefId, Symbol)],
+        prelude: Option<&[HirStatement]>,
+        span: Span,
+    ) -> Option<(MirFunctionId, Vec<MirOperand>)> {
+        let mut excluded = FxHashSet::default();
+        excluded.insert(binding);
+        excluded.extend(coordinates.iter().map(|(id, _)| *id));
+        if let Some(prelude) = prelude {
+            for statement in prelude {
+                if let HirStatementKind::Local(local) = &statement.kind {
+                    excluded.insert(local.def_id);
+                }
+            }
+        }
+        let captures = filter.map_or_else(Vec::new, |filter| self.collect_expression_captures(excluded, filter));
+        if captures
+            .iter()
+            .any(|capture| capture.mode == MirCaptureMode::Shared)
+        {
+            self.errors
+                .push(MirError::not_yet(span, "virtual reduction filter captures shared state"));
+            return None;
+        }
+        let ordinal = u32::try_from(self.synthetics.functions.len())
+            .ok()?
+            .checked_add(1)?;
+        let id = MirFunctionId(self.signature.parent_function_id.0.checked_add(ordinal)?);
+        let mut nested = FunctionBuilder::for_function(
+            self.types,
+            None,
+            Self::clone_context(&self.context),
+            id,
+            self.device.role,
+            None,
+        );
+        let integer = MirType::semantic(self.types.primitive(Primitive::Int));
+        for capture in &captures {
+            nested.add_param(
+                capture.source,
+                capture.name,
+                capture.ty.semantic_id(),
+                HirParamMode::Owned,
+                span,
+            );
+        }
+        let coordinate_start = nested.storage.params.len();
+        for (def, name) in coordinates {
+            nested.add_param(*def, *name, integer.semantic_id(), HirParamMode::Owned, span);
+        }
+        for _ in coordinates.len()..=descriptor.rank() {
+            let local = nested.next_local_id();
+            nested
+                .storage
+                .params
+                .push(MirParam { local, name: None, ty: integer, mode: MirParamMode::Owned, span });
+            nested
+                .storage
+                .locals
+                .push(MirLocalDecl { id: local, name: None, ty: integer, mutable: false, span });
+        }
+        let entry = nested.fresh_block(span);
+        nested.switch_to(entry);
+        let mut axes = Vec::with_capacity(descriptor.rank());
+        for (index, (axis, extent)) in descriptor
+            .spec
+            .axes
+            .iter()
+            .zip(descriptor.extents())
+            .enumerate()
+        {
+            let position = MirOperand::Place(MirPlace::local(nested.storage.params[coordinate_start + index].local));
+            let value = nested.lower_virtual_axis_at(axis, position, i64::try_from(*extent).ok()?, span)?;
+            let local = nested.alloc_point_coord_local(MirType::semantic(axis.ty), value, span);
+            axes.push(MirPlace::local(local));
+        }
+        let member = nested.lower_space_predicate_bool(&descriptor.spec.predicate, &descriptor.spec, &axes, span)?;
+        if let Some(filter) = filter {
+            let admitted = nested.fresh_block(span);
+            let excluded = nested.fresh_block(span);
+            nested.terminate_current(
+                MirTerminatorKind::Branch { condition: member, then_block: admitted, else_block: excluded },
+                span,
+            );
+            nested.switch_to(excluded);
+            nested.terminate_current(
+                MirTerminatorKind::Return(Some(MirOperand::Constant(MirConstant::Bool(false)))),
+                span,
+            );
+            nested.switch_to(admitted);
+            for (axis, place) in descriptor.spec.axes.iter().zip(&axes) {
+                let MirPlaceBase::Local(local) = place.base else {
+                    return None;
+                };
+                nested
+                    .device
+                    .lane_point_fields
+                    .insert((binding, axis.name), local);
+            }
+            if let Some(prelude) = prelude {
+                for statement in prelude {
+                    nested.visit_stmt(statement);
+                }
+            }
+            let filtered = nested.lower_expr_value(filter)?;
+            for axis in &descriptor.spec.axes {
+                nested
+                    .device
+                    .lane_point_fields
+                    .remove(&(binding, axis.name));
+            }
+            nested.terminate_open_current(MirTerminatorKind::Return(Some(filtered)), span);
+        } else {
+            nested.terminate_open_current(MirTerminatorKind::Return(Some(member)), span);
+        }
+        let blocks = nested.finish_blocks();
+        if !nested.errors.is_empty() {
+            self.errors.extend(nested.errors);
+            return None;
+        }
+        self.synthetics.functions.push(MirFunction {
+            id,
+            source: None,
+            name: None,
+            params: nested.storage.params,
+            locals: nested.storage.locals,
+            temps: nested.temps,
+            blocks,
+            return_ty: MirType::semantic(self.types.primitive(Primitive::Bool)),
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+            is_arena: false,
+            shader_stage: None,
+            span,
+        });
+        self.synthetics.device_metadata.insert(
+            id,
+            MirDeviceFunctionMetadata {
+                identity: MirSyntheticFunctionIdentity { parent: self.signature.parent_function_id, ordinal },
+                role: MirDeviceRole::Kernel,
+                shader_stage: MirKernelShaderStage::Compute,
+                visibility: MirFunctionVisibility::Private,
+                origin: MirFunctionOrigin::SyntheticKernelClosure,
+                lane_domain_local: None,
+                lane_domain_field: None,
+                lane_region_mode: Default::default(),
+                group_outer_axes: None,
+                refused_backends: radix_mir::device::MirRefusedBackends::default(),
+                width_refusal: None,
+                tier: radix_mir::device::KernelTier::Default,
+                prelaunch: None,
+            },
+        );
+        let args = captures
+            .iter()
+            .map(|capture| MirOperand::Place(capture.source_place.clone()))
+            .collect();
+        Some((id, args))
+    }
+
+    /// Lower a reduction term using scalar virtual-axis locals in place of a point aggregate.
+    pub(in crate::lower) fn lower_virtual_reduction_term(
+        &mut self,
+        body: &HirBlock,
+        descriptor: &SpaceLoweringDescriptor,
+        binding: DefId,
+        coordinates: &[MirLocalId],
+    ) -> Option<Vec<MirBlock>> {
+        let captures = radix_hir::capture::CaptureFacts::for_block(body);
+        self.lazy_cursor_bindings = super::control::lazy_cursor_bindings(body, &captures.captured);
+        self.closures.shared_bindings = captures.shared;
+        let entry = self.fresh_block(body.span);
+        self.switch_to(entry);
+        self.emit_function_entry_shape_check(body.span);
+        self.emit_copy_param_entries();
+        self.materialize_referenced_top_level_consts(body);
+        for ((axis, extent), coordinate) in descriptor
+            .spec
+            .axes
+            .iter()
+            .zip(descriptor.extents())
+            .zip(coordinates)
+        {
+            let value = self.lower_virtual_axis_at(
+                axis,
+                MirOperand::Place(MirPlace::local(*coordinate)),
+                i64::try_from(*extent).ok()?,
+                body.span,
+            )?;
+            let local = self.alloc_point_coord_local(MirType::semantic(axis.ty), value, body.span);
+            self.device
+                .lane_point_fields
+                .insert((binding, axis.name), local);
+        }
+        self.visit_block(body);
+        for axis in &descriptor.spec.axes {
+            self.device.lane_point_fields.remove(&(binding, axis.name));
+        }
+        self.terminate_open_current(MirTerminatorKind::Return(None), body.span);
+        Some(self.finish_blocks())
+    }
+
     pub(super) fn lower_virtual_space_lane(
         &mut self,
         coordinates: &[(DefId, Symbol)],

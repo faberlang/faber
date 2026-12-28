@@ -263,6 +263,10 @@ fn mir_reduce_op(op: radix_hir::HirReductionOp) -> Option<MirReduceOp> {
 /// `args` holds source/extents/optional identity; captures and the helper function
 /// are appended before `group_args`. All borrowed HIR and arena IDs share the caller's context.
 struct FilumTermFunction<'a> {
+    /// Concrete virtual source, absent for a tensor reduction.
+    virtual_domain: Option<&'a crate::lower::space::SpaceLoweringDescriptor>,
+    /// Optional source filter, evaluated only after virtual membership succeeds.
+    virtual_filter: Option<&'a HirExpression>,
     op: MirReduceOp,
     form: MirFilumForm,
     coordinates: &'a [(DefId, Symbol)],

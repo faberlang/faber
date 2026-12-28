@@ -431,6 +431,29 @@ impl FunctionBuilder<'_> {
             HirExpressionKind::Binary(HirBinOp::Coalesce, _, identity) => Some(identity.as_ref()),
             _ => identity.as_deref(),
         };
+        if tensor
+            .ty
+            .is_some_and(|ty| matches!(self.normalized_type(self.types.peel_access_marker(ty).1), Type::Space(_)))
+        {
+            let request = super::control::reduction::ReductionExpr {
+                op: *op,
+                source: tensor,
+                lockstep,
+                coordinates,
+                group: None,
+                filum: Some(*directive),
+                binding: binding.as_ref(),
+                filter: filter.as_deref(),
+                body: body.as_ref(),
+                identity,
+                conversion,
+                expr: narrowing,
+            };
+            return Some(
+                self.lower_virtual_space_reduction(request, true)
+                    .ok_or(LoweringFailure),
+            );
+        }
         Some(
             self.lower_filum_reduce_expr(
                 &super::control::FilumReduceLowering {
@@ -508,6 +531,31 @@ impl FunctionBuilder<'_> {
                 return None;
             }
         };
+        if source
+            .ty
+            .is_some_and(|ty| matches!(self.normalized_type(self.types.peel_access_marker(ty).1), Type::Space(_)))
+        {
+            if form != MirFilumForm::Grid {
+                self.errors
+                    .push(MirError::not_yet(expr.span, "nested virtual reduction coalesce"));
+                return None;
+            }
+            let request = super::control::reduction::ReductionExpr {
+                op: *op,
+                source,
+                lockstep,
+                coordinates,
+                group: None,
+                filum: Some(*directive),
+                binding: binding.as_ref(),
+                filter: filter.as_deref(),
+                body: body.as_ref(),
+                identity: Some(identity),
+                conversion,
+                expr,
+            };
+            return self.lower_virtual_space_reduction(request, true);
+        }
         self.lower_filum_reduce_expr(
             &super::control::FilumReduceLowering {
                 op: *op,

@@ -471,6 +471,32 @@ impl Defs {
                     def.flags.set_loop_assigned();
                 }
             }
+            Stmt::Fold(fold) => {
+                let def = self.vars.entry(fold.domain.index).or_default();
+                let upper = fold
+                    .domain
+                    .count
+                    .literal()
+                    .ok()
+                    .flatten()
+                    .and_then(|count| count.checked_sub(1))
+                    .and_then(|top| u32::try_from(top).ok())
+                    .unwrap_or(u32::MAX);
+                def.counters.extend([Expr::u32(0), Expr::u32(upper)]);
+            }
+            Stmt::Scan(scan) => {
+                let def = self.vars.entry(scan.domain.index).or_default();
+                let upper = scan
+                    .domain
+                    .count
+                    .literal()
+                    .ok()
+                    .flatten()
+                    .and_then(|count| count.checked_sub(1))
+                    .and_then(|top| u32::try_from(top).ok())
+                    .unwrap_or(u32::MAX);
+                def.counters.extend([Expr::u32(0), Expr::u32(upper)]);
+            }
             Stmt::Atomic { result: None, .. }
             | Stmt::Var { .. }
             | Stmt::Store { .. }
@@ -478,8 +504,6 @@ impl Defs {
             | Stmt::Return
             | Stmt::Barrier
             | Stmt::Fence { .. }
-            | Stmt::Fold(_)
-            | Stmt::Scan(_)
             | Stmt::FragFill { .. }
             | Stmt::FragLoad { .. }
             | Stmt::FragStore { .. }

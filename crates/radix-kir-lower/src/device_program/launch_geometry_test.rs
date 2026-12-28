@@ -1475,7 +1475,9 @@ fn grid_reduce_unit() -> KernelUnit {
     use MirKernelResourceAccess::{Read, Write};
     unit(
         CollectionKernelPlan::GridReduce {
-            source_resource: 0,
+            source_resource: Some(0),
+            virtual_extents: None,
+            result_presence: None,
             rank: 1,
             group_shape: None,
             workgroup: 256,
@@ -1488,6 +1490,32 @@ fn grid_reduce_unit() -> KernelUnit {
         },
         vec![resource(0, Read, None), resource(1, Write, None)],
     )
+}
+
+#[test]
+fn virtual_grid_reduce_geometry_uses_bounding_extents_without_a_source_buffer() {
+    let mut unit = grid_reduce_unit();
+    unit.resources.remove(0);
+    let CollectionKernelPlan::GridReduce {
+        source_resource,
+        virtual_extents,
+        result_presence,
+        rank,
+        ..
+    } = &mut unit.plan
+    else {
+        panic!("grid reduction");
+    };
+    *source_resource = None;
+    *virtual_extents = Some(vec![3, 200]);
+    *result_presence = Some("virtual_result_presence".into());
+    *rank = 2;
+    let LaunchStages::Staged([first, _]) =
+        launch_stages_for_call(&unit, &[vec![1]]).expect("stages")
+    else {
+        panic!("staged reduction");
+    };
+    assert_eq!(first.grid, [3, 1, 1]);
 }
 
 fn stages(n: u64) -> [CallGeometry; 2] {
@@ -1542,7 +1570,9 @@ fn grid_reduce_n_is_the_source_tensor_not_the_destination() {
             partial_layout,
             ..
         } => CollectionKernelPlan::GridReduce {
-            source_resource: 0,
+            source_resource: Some(0),
+            virtual_extents: None,
+            result_presence: None,
             rank: 2,
             group_shape: None,
             workgroup,
@@ -1604,6 +1634,8 @@ fn a_grouped_grid_reduce_still_refuses_an_empty_source() {
     let grouped = KernelUnit {
         plan: CollectionKernelPlan::GridReduce {
             source_resource,
+            virtual_extents: None,
+            result_presence: None,
             rank,
             group_shape: Some(vec![24]),
             workgroup,
@@ -1968,7 +2000,9 @@ fn grouped_grid_reduce_unit(group_shape: Vec<u64>) -> KernelUnit {
     use MirKernelResourceAccess::{Read, Write};
     unit(
         CollectionKernelPlan::GridReduce {
-            source_resource: 0,
+            source_resource: Some(0),
+            virtual_extents: None,
+            result_presence: None,
             rank: 1,
             group_shape: Some(group_shape.clone()),
             workgroup: 4,
@@ -2102,7 +2136,9 @@ fn grouped_grid_reduce_with_many_buckets_shrinks_its_source_rows() {
     let buckets = 16_384u64;
     let unit = unit(
         CollectionKernelPlan::GridReduce {
-            source_resource: 0,
+            source_resource: Some(0),
+            virtual_extents: None,
+            result_presence: None,
             rank: 1,
             group_shape: Some(vec![buckets]),
             workgroup: 256,

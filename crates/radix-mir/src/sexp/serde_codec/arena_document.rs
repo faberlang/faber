@@ -1,12 +1,12 @@
-//! Schema 4 transports type, symbol and layout arenas alongside the program.
+//! Schema 5 transports type, symbol and layout arenas alongside the program.
 
 use super::{CodecError, DocumentError, ValidatedDocumentError, from_sexp, to_sexp};
 use radix_sexp::sexp::Sexp;
 
 /// Schema of MIR documents that embed the validation arenas.
-pub const ARENA_SCHEMA_VERSION: u64 = 4;
+pub const ARENA_SCHEMA_VERSION: u64 = 5;
 
-/// Borrowed schema-4 MIR document snapshot suitable for direct binary serde encoding
+/// Borrowed schema-5 MIR document snapshot suitable for direct binary serde encoding
 /// (such as `postcard`) without going through an S-expression intermediate representation.
 #[derive(serde::Serialize)]
 pub struct ArenaDocumentRef<'a> {
@@ -35,7 +35,7 @@ impl<'a> ArenaDocumentRef<'a> {
     }
 }
 
-/// Owned schema-4 MIR document snapshot suitable for direct binary serde decoding
+/// Owned schema-5 MIR document snapshot suitable for direct binary serde decoding
 /// (such as `postcard`) followed by full structural validation.
 #[derive(serde::Deserialize)]
 pub struct ArenaDocument {
@@ -159,7 +159,7 @@ pub fn decode_arena_validated<'a>(
     decode_document(text, Some(context))
 }
 
-/// Decode a schema 4 document using only its embedded arenas and metadata.
+/// Decode a schema 5 document using only its embedded arenas and metadata.
 ///
 /// # Errors
 /// Returns an error for malformed data or invalid MIR.

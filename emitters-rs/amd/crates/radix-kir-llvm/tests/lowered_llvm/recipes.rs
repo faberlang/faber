@@ -295,6 +295,7 @@ pub fn grid_float_spec(
     combine: GridCombine,
 ) -> GridReduceSpec {
     GridReduceSpec {
+        virtual_domain: None,
         ordered: false,
         name: "grid".into(),
         op,

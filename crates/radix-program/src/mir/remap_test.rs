@@ -53,6 +53,7 @@ fn reduction_declaration_symbols_keep_their_text_after_module_merge() {
     let types = TypeTable::new();
     let mut call = MirRuntimeCall {
         intrinsic: MirIntrinsic::ThreadReduce(MirFilumReduceOp {
+            virtual_domain: None,
             ordered: true,
             op: radix_mir::MirReduceOp::Sum,
             form: radix_mir::MirFilumForm::Declared,

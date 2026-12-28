@@ -82,6 +82,7 @@ fn reduction_conversion_emission(
         });
     }
     let reduce = MirFilumReduceOp {
+        virtual_domain: None,
         ordered: false,
         op,
         form: MirFilumForm::Grid,
@@ -281,7 +282,9 @@ fn reduction_conversion_emission(
             types: None,
         },
         CollectionKernelPlan::GridReduce {
-            source_resource: 0,
+            source_resource: Some(0),
+            virtual_extents: None,
+            result_presence: None,
             rank: 1,
             group_shape: None,
             workgroup: 256,
@@ -620,6 +623,7 @@ fn d64_reduction_emission(
                     destination: Some(temp(0)),
                     call: MirRuntimeCall {
                         intrinsic: MirIntrinsic::ThreadReduce(MirFilumReduceOp {
+                            virtual_domain: None,
                             ordered: false,
                             op,
                             form: MirFilumForm::Grid,
@@ -752,7 +756,9 @@ fn d64_reduction_emission(
             types: None,
         },
         CollectionKernelPlan::GridReduce {
-            source_resource: 0,
+            source_resource: Some(0),
+            virtual_extents: None,
+            result_presence: None,
             rank: 1,
             group_shape: None,
             workgroup: 256,
@@ -1159,6 +1165,7 @@ fn returned_arg_extremum_emission(
     };
     let input = param(0, input_tensor, MirParamMode::Owned);
     let reduce = MirFilumReduceOp {
+        virtual_domain: None,
         ordered: false,
         op,
         form: MirFilumForm::Grid,
@@ -1315,7 +1322,9 @@ fn returned_arg_extremum_emission(
             types: None,
         },
         CollectionKernelPlan::GridReduce {
-            source_resource: 0,
+            source_resource: Some(0),
+            virtual_extents: None,
+            result_presence: None,
             rank,
             group_shape: None,
             workgroup: 256,
@@ -1532,6 +1541,7 @@ fn boolean_quantifier_emission(
                     destination: Some(temp(0)),
                     call: MirRuntimeCall {
                         intrinsic: MirIntrinsic::ThreadReduce(MirFilumReduceOp {
+                            virtual_domain: None,
                             ordered: false,
                             op,
                             form: MirFilumForm::Grid,
@@ -1718,7 +1728,9 @@ fn boolean_quantifier_emission(
             types: None,
         },
         CollectionKernelPlan::GridReduce {
-            source_resource: 0,
+            source_resource: Some(0),
+            virtual_extents: None,
+            result_presence: None,
             rank: 1,
             group_shape: None,
             workgroup: 256,

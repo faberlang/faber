@@ -317,6 +317,7 @@ fn sexp_codec_variant_indices_match_mir_types() {
         ),
         (
             I::ThreadReduce(crate::MirFilumReduceOp {
+                virtual_domain: None,
                 ordered: false,
                 op: crate::MirReduceOp::Sum,
                 form: crate::MirFilumForm::Declared,

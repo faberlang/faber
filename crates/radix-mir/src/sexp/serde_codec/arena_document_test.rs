@@ -82,7 +82,7 @@ fn sexp_arena_document_refuses_bad_programs() {
         Err(ValidatedDocumentError::Document(DocumentError::Codec(error))) if error == (CodecError { message: format!("type ID 4294967295 out of range (type count {})", types.type_count()) })));
     assert!(matches!(
         decode_arena_validated(
-            "(mir (schema 4) (program) (types) (layouts) (metadata) (symbols))",
+            "(mir (schema 5) (program) (types) (layouts) (metadata) (symbols))",
             MirValidationContext::new(&types)
         ),
         Err(ValidatedDocumentError::Document(
@@ -446,7 +446,7 @@ fn sexp_self_contained_rejects_bad_references_and_cycles() {
         matches!(decode_self_contained(&text), Err(ValidatedDocumentError::Document(DocumentError::Codec(error))) if error == (CodecError { message: "symbol ID 0 out of range (symbol count 0)".into() }))
     );
     assert!(matches!(
-        decode_self_contained("(mir (schema 4) (program) (types) (layouts) (metadata) (symbols))"),
+        decode_self_contained("(mir (schema 5) (program) (types) (layouts) (metadata) (symbols))"),
         Err(ValidatedDocumentError::Document(
             DocumentError::ProgramArity(0)
         ))

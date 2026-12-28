@@ -191,12 +191,16 @@ pub enum CollectionKernelPlan {
     ///
     /// The two-stage form folds the source into partials, then combines them and stores the
     /// result. A single-pass form combines the partials in the last workgroup. The source is the
-    /// tensor named by the MIR reduction node, not an inferred first read buffer. Static validation checks
+    /// tensor named by the MIR reduction node or an explicit source-free virtual domain. Static validation checks
     /// workgroup width, capacity, and group/slot products; source identity/rank, group extent
     /// positivity, and summary-layout coherence remain construction/launch obligations.
     GridReduce {
-        /// Reduced source tensor index among signature storage buffers in binding order.
-        source_resource: usize,
+        /// Reduced tensor resource, absent for a virtual space domain.
+        source_resource: Option<usize>,
+        /// Concrete bounding extents of a source-free virtual space.
+        virtual_extents: Option<Vec<u64>>,
+        /// Name of the device-written presence cell for an optional result.
+        result_presence: Option<String>,
         /// Source tensor axis count, interpreted with that same resource binding.
         rank: u8,
         /// Literal output bucket extents; `None` means one scalar bucket. `Some` must be nonempty

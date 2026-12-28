@@ -298,6 +298,7 @@ fn sentinel_program(sym: &dyn Fn(usize) -> Symbol) -> MirProgram {
                 destination: Some(simple_place()),
                 call: MirRuntimeCall {
                     intrinsic: MirIntrinsic::ThreadReduce(MirFilumReduceOp {
+                        virtual_domain: None,
                         ordered: false,
                         op: radix_mir::MirReduceOp::Sum,
                         form: radix_mir::MirFilumForm::Declared,

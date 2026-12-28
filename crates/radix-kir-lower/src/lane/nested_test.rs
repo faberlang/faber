@@ -25,6 +25,7 @@ use radix_types::{IndexExpr, IndexId, NumericWidth, Primitive, Type, TypeId, Typ
 
 fn reduction(op: MirReduceOp) -> MirFilumReduceOp {
     MirFilumReduceOp {
+        virtual_domain: None,
         ordered: false,
         op,
         form: MirFilumForm::Nested,

@@ -367,11 +367,11 @@ pub fn lower_kernel(
                     ..
                 } => (*source_resource, *rank),
                 CollectionKernelPlan::DistributedSum(_) => (
-                    distributed_sum::source_ordinal(emission, operands.source).ok_or(
+                    Some(operands.source.and_then(|source| distributed_sum::source_ordinal(emission, source)).ok_or(
                         LowerError::NotYet {
                             recipe: "a declared distributed sum source with no storage resource",
                         },
-                    )?,
+                    )?),
                     operands.rank,
                 ),
                 _ => {
@@ -395,7 +395,7 @@ pub fn lower_kernel(
                             function: &emission.function,
                             signature: &emission.signature,
                             context,
-                            domain: Some(source_resource),
+                            domain: source_resource,
                             rank,
                             nested_workgroup: None,
                             functions,

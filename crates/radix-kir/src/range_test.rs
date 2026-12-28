@@ -4170,3 +4170,83 @@ fn chained_short_circuit_guard_narrows_scalar_param() {
     assert_eq!(facts.range(&conv_b2), (Some(0), Some(16_777_215)));
     facts.pop_guards(m);
 }
+
+#[test]
+fn fold_domain_index_is_bounded_for_exact_u64_row_address() {
+    use crate::fold::{Domain, Fold, FoldOp, FoldOrder, FoldScope};
+    use crate::size::Size;
+
+    let sym_idx = VarId(1);
+    let lit_idx = VarId(2);
+    let body = vec![
+        Stmt::Fold(Fold {
+            op: FoldOp::Sum,
+            ty: ScalarType::F32,
+            domain: Domain {
+                count: Size::Mul(
+                    Box::new(Size::extent("b0", 1)),
+                    Box::new(Size::extent("b0", 2)),
+                ),
+                index: sym_idx,
+                elem: Box::new(expr::lit_f32(0.0)),
+            },
+            scope: FoldScope::Serial,
+            order: FoldOrder::defined(64),
+            result: VarId(3),
+        }),
+        Stmt::Fold(Fold {
+            op: FoldOp::Sum,
+            ty: ScalarType::F32,
+            domain: Domain {
+                count: Size::lit(8),
+                index: lit_idx,
+                elem: Box::new(expr::lit_f32(0.0)),
+            },
+            scope: FoldScope::Serial,
+            order: FoldOrder::defined(64),
+            result: VarId(4),
+        }),
+    ];
+    let params = vec![
+        Param::buffer(
+            "b0",
+            crate::types::ElemType::Value(Type::Scalar(ScalarType::F32)),
+            Access::Read,
+        ),
+        Param::extent("b0", 1),
+        Param::extent("b0", 2),
+    ];
+    let mut facts = Facts::analyze(&body, &params, None);
+    assert_eq!(
+        facts.range(&Expr::Var(sym_idx)),
+        (Some(0), Some(i128::from(u32::MAX)))
+    );
+    assert_eq!(facts.range(&Expr::Var(lit_idx)), (Some(0), Some(7)));
+
+    let extent_1 = Expr::Convert {
+        value: Box::new(expr::extent_of("b0", 1)),
+        to: ScalarType::U64,
+        policy: StorePolicy::Plain,
+        rounding: crate::ir::Rounding::NearestEven,
+    };
+    let extent_2 = Expr::Convert {
+        value: Box::new(expr::extent_of("b0", 2)),
+        to: ScalarType::U64,
+        policy: StorePolicy::Plain,
+        rounding: crate::ir::Rounding::NearestEven,
+    };
+    let group_x = Expr::Convert {
+        value: Box::new(expr::group_x()),
+        to: ScalarType::U64,
+        policy: StorePolicy::Plain,
+        rounding: crate::ir::Rounding::NearestEven,
+    };
+    let local_idx = Expr::Convert {
+        value: Box::new(Expr::Var(sym_idx)),
+        to: ScalarType::U64,
+        policy: StorePolicy::Plain,
+        rounding: crate::ir::Rounding::NearestEven,
+    };
+    let row_addr = expr::add(expr::mul(group_x, expr::mul(extent_1, extent_2)), local_idx);
+    assert!(facts.proven_in(&row_addr, 0, i128::from(u64::MAX)));
+}

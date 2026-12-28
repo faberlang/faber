@@ -1,6 +1,7 @@
 //! Sequential folds over the valid members of a virtual space.
 
 use super::*;
+use crate::lower::control::{FilumTermFunction, mir_reduce_op};
 use crate::lower::space::SpaceLoweringDescriptor;
 use handroll::FxHashMap;
 
@@ -162,6 +163,23 @@ fn projection_candidates(
     visitor.found
 }
 
+/// Coalesce literals have no effects and can be carried without eager evaluation.
+fn virtual_coalesce_literal(expr: &HirExpression) -> Option<MirConstant> {
+    use radix_hir::{HirExpressionKind as E, HirLiteral as L, HirUnOp};
+    match &expr.kind {
+        E::Literal(L::Int(value) | L::IntText { value, .. }) => Some(MirConstant::UInt(*value)),
+        E::Literal(L::Float(value) | L::FloatText { value, .. }) => Some(MirConstant::Float(*value)),
+        E::Literal(L::Infinity) => Some(MirConstant::Float(f64::INFINITY)),
+        E::Literal(L::NaN) => Some(MirConstant::Float(f64::NAN)),
+        E::Unary(HirUnOp::Neg, inner) => match virtual_coalesce_literal(inner)? {
+            MirConstant::UInt(value) => i64::try_from(-i128::from(value)).ok().map(MirConstant::Int),
+            MirConstant::Float(value) => Some(MirConstant::Float(-value)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 /// A point pattern's generated prelude only reads the hidden point's named fields.
 fn axis_pattern(prelude: &[HirStatement], binding: DefId, domain: &radix_types::SpaceDomainSpec) -> bool {
     !prelude.is_empty()
@@ -197,6 +215,81 @@ fn uses_binding(body: &HirBlock, filter: Option<&HirExpression>, binding: DefId)
 }
 
 impl FunctionBuilder<'_> {
+    pub(in crate::lower) fn lower_virtual_space_reduction(
+        &mut self,
+        reduction: ReductionExpr<'_>,
+        selected_grid: bool,
+    ) -> Option<MirOperand> {
+        let ReductionExpr { op, source, coordinates, binding, filter, body, identity, conversion, expr, .. } =
+            reduction;
+        if (!selected_grid && !self.is_lane_region(expr)) || reduction.group.is_some() || !reduction.lockstep.is_empty()
+        {
+            self.errors
+                .push(MirError::not_yet(expr.span, "virtual grid reduction form"));
+            return None;
+        }
+        let Type::Space(space) = self.normalized_type(source.ty?).clone() else {
+            return None;
+        };
+        let descriptor = match SpaceLoweringDescriptor::from_space_def(space, self.types) {
+            Some(Ok(domain)) => domain,
+            _ => {
+                self.errors.push(MirError::not_yet(
+                    source.span,
+                    "virtual grid reduction requires a concrete domain",
+                ));
+                return None;
+            }
+        };
+        if !coordinates.is_empty() && coordinates.len() != descriptor.rank() {
+            self.errors
+                .push(MirError::not_yet(expr.span, "virtual grid reduction coordinate rank"));
+            return None;
+        }
+        let result = expr.ty?;
+        let payload = self.types.nullable_inner(result).unwrap_or(result);
+        let fallback = match identity {
+            Some(value) if matches!(op, radix_hir::HirReductionOp::Max | radix_hir::HirReductionOp::Min) => {
+                match virtual_coalesce_literal(value) {
+                    Some(constant) => Some(MirOperand::Constant(constant)),
+                    None => {
+                        self.errors
+                            .push(MirError::not_yet(value.span, "nonliteral virtual reduction coalesce"));
+                        return None;
+                    }
+                }
+            }
+            Some(value) => {
+                self.errors
+                    .push(MirError::not_yet(value.span, "virtual reduction identity"));
+                return None;
+            }
+            None => None,
+        };
+        let Some(op) = mir_reduce_op(op) else {
+            self.errors
+                .push(MirError::not_yet(expr.span, "virtual grid reduction operator"));
+            return None;
+        };
+        self.lower_filum_term_function(FilumTermFunction {
+            virtual_domain: Some(&descriptor),
+            virtual_filter: filter,
+            op,
+            form: MirFilumForm::Grid,
+            coordinates,
+            filum: reduction.filum,
+            binding,
+            conversion,
+            body: body?,
+            element_ty: self.types.primitive(Primitive::Int),
+            args: fallback.into_iter().collect(),
+            group: None,
+            group_args: Vec::new(),
+            result_mir_ty: MirType::semantic(payload),
+            expr,
+        })
+    }
+
     pub(super) fn lower_space_reduction(&mut self, reduction: ReductionExpr<'_>) -> Option<MirOperand> {
         use radix_hir::HirReductionOp as Op;
         let ReductionExpr { op, source, coordinates, binding, filter, body, identity, conversion, expr, .. } =

@@ -1423,7 +1423,7 @@ pub(super) fn check_reduction_expr(
             body,
             false,
             &point_pattern_defs,
-            space_domain.is_some() && !checker.body.posture.is_device_function(),
+            space_domain.is_some(),
         );
         checker.resolve_inferred_type(term)
     } else {

@@ -62,6 +62,57 @@ pub(in crate::lane) struct Term {
     record_value: Option<Vec<super::record::InlineRecordValue>>,
 }
 
+impl Term {
+    pub(in crate::lane) fn into_lowered(self) -> crate::lane::LoweredTerm {
+        crate::lane::LoweredTerm {
+            block: self.block,
+            value: self.value,
+            scalar: self.scalar,
+            params: self.params,
+            vars: self.vars,
+            private_arrays: self.carry.private_arrays,
+            next_private: self.carry.next_private,
+        }
+    }
+
+    pub(in crate::lane) fn resolve_proven_and_simplify(
+        &mut self,
+        params: &[radix_kir::Param],
+        assumptions: &[Expr],
+    ) {
+        let proven = std::mem::replace(
+            &mut self.carry.proven,
+            super::state::ProvenIndexCapture::Disabled,
+        )
+        .into_output();
+        let block = std::mem::take(&mut self.block);
+        let block = crate::lane::proven_index::resolve_proven_indexes_with_assumptions(
+            block,
+            proven.placeholders,
+            params,
+            None,
+            assumptions,
+        );
+        let block = crate::lane::proven_index::wrap_proven_index_definitions_with_assumptions(
+            block,
+            &proven.vars,
+            &self.carry.temp_results,
+            params,
+            None,
+            assumptions,
+        );
+        let block = crate::lane::simplify::simplify_term(block, params, assumptions);
+        self.block = crate::lane::proven_index::wrap_proven_index_definitions_with_assumptions(
+            block,
+            &proven.vars,
+            &self.carry.temp_results,
+            params,
+            None,
+            assumptions,
+        );
+    }
+}
+
 /// Inputs to [`lower_term`], grouped to keep call sites readable and avoid
 /// argument-count suppressions.
 pub(in crate::lane) struct TermLowering<'a> {
@@ -74,6 +125,9 @@ pub(in crate::lane) struct TermLowering<'a> {
     pub float64: bool,
     pub faults_ok: bool,
     pub first_var: u32,
+    pub allow_const_private: bool,
+    pub first_private: u32,
+    pub capture_proven: bool,
 }
 
 /// Cursor and mode parameters passed into [`run_term`] by both [`lower_term`]
@@ -179,8 +233,12 @@ pub(in crate::lane) fn lower_term(request: TermLowering<'_>) -> Result<Term, Low
         presets,
         TermCursor {
             first_var: request.first_var,
-            proven: ProvenIndexCapture::Disabled,
-            first_private: 0,
+            proven: if request.capture_proven {
+                super::state::ProvenIndexCapture::enabled_from(u32::MAX)
+            } else {
+                ProvenIndexCapture::Disabled
+            },
+            first_private: request.first_private,
             inherited_private: Vec::new(),
             depth: 0,
             cpu: false,
@@ -190,7 +248,7 @@ pub(in crate::lane) fn lower_term(request: TermLowering<'_>) -> Result<Term, Low
             record_args: HashMap::new(),
         },
     )?;
-    if !term.carry.private_arrays.is_empty() {
+    if !request.allow_const_private && !term.carry.private_arrays.is_empty() {
         return Err(not_yet("a lane-local tensor inside a term helper"));
     }
     term.params = params;
@@ -306,7 +364,7 @@ fn run_term(
         .map(|(_, leaves)| leaves.into_iter().map(|leaf| leaf.value()).collect());
     let (out, proven, next_var) = body.emit.finish()?;
     let out = if !bindings.policy.faults_ok {
-        crate::lane::simplify::simplify_term(out, &assumptions)
+        crate::lane::simplify::simplify_term(out, &[], &assumptions)
     } else {
         out
     };
@@ -345,6 +403,20 @@ pub(super) fn faults(block: &Block) -> bool {
     })
 }
 
+fn region_may_return(region: &Region) -> bool {
+    match region {
+        Region::Return(_) => true,
+        Region::Block(_) => false,
+        Region::Seq(inner) => inner.iter().any(region_may_return),
+        Region::If {
+            then_region,
+            else_region,
+            ..
+        } => region_may_return(then_region) || region_may_return(else_region),
+        _ => true,
+    }
+}
+
 impl Body<'_> {
     /// Lower `items` in order as a term body: branches and returns only. A
     /// branch carries what follows it into both arms, so a return in one arm
@@ -372,14 +444,36 @@ impl Body<'_> {
                 if cond.carrier != Carrier::Bool {
                     return Err(internal("a branch on a value that is not a flag"));
                 }
+                let carry_rest = !rest.is_empty()
+                    && (region_may_return(then_region) || region_may_return(else_region));
+                let saved_temp_slots = carry_rest.then(|| {
+                    self.scalars
+                        .slots
+                        .iter()
+                        .filter(|(slot, _)| matches!(slot, super::Slot::Temp(_)))
+                        .map(|(slot, entry)| (*slot, *entry))
+                        .collect::<Vec<_>>()
+                });
+                let saved_values = carry_rest.then(|| self.scalars.values.clone());
                 let then_block = self.nested(|this| {
                     let mut next: Vec<&Region> = vec![&**then_region];
-                    next.extend_from_slice(rest);
+                    if carry_rest {
+                        next.extend_from_slice(rest);
+                    }
                     this.term_run(next, void_result)
                 })?;
+                if let (Some(slots), Some(values)) = (saved_temp_slots, saved_values) {
+                    self.scalars
+                        .slots
+                        .retain(|slot, _| !matches!(slot, super::Slot::Temp(_)));
+                    self.scalars.slots.extend(slots);
+                    self.scalars.values = values;
+                }
                 let else_block = self.nested(|this| {
                     let mut next: Vec<&Region> = vec![&**else_region];
-                    next.extend_from_slice(rest);
+                    if carry_rest {
+                        next.extend_from_slice(rest);
+                    }
                     this.term_run(next, void_result)
                 })?;
                 self.push(Stmt::If {
@@ -387,6 +481,9 @@ impl Body<'_> {
                     then_block,
                     else_block,
                 });
+                if !carry_rest && !rest.is_empty() {
+                    self.term_run(rest.to_vec(), void_result)?;
+                }
                 Ok(())
             }
             Region::Return(None) if void_result => Ok(()),
