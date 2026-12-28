@@ -27,7 +27,7 @@ This study measures exact distributions, byte breakdowns, and direct byte-backed
 | Host | `arm64`, Apple M5 Max, 18 cores, 128 GiB RAM, Darwin 27.2.0 |
 | Harness Python | Python `3.13.18` (stdlib only) |
 | Transport mode | Reduced carriage only (`package_omit_local_providers: true`); full carriage strictly refused on `m36`/`m80` |
-| Value model | Exact `crates/handroll/src/sexp.rs` semantics (lists, bare symbols, bar-quoted symbols, escaped strings, exact `u64` `Uint`, exact `i128` `Int`, IEEE-754 bit-exact `f64`, `#true`/`#false`, `#t`/`#f`, `#nil`) |
+| Value model | Exact `crates/radix-sexp/src/sexp.rs` semantics (lists, bare symbols, bar-quoted symbols, escaped strings, exact `u64` `Uint`, exact `i128` `Int`, IEEE-754 bit-exact `f64`, `#true`/`#false`, `#t`/`#f`, `#nil`) |
 
 ### Reproduction Commands
 
@@ -265,6 +265,6 @@ BFAB remains **experimental and opt-in**. Promote an H2 packed-token prototype b
 1. **Wire/IPC size**: ≤ `0.35×` compact text on `m8–m80` and ≤ `0.42×` compact text on `const-list-membership-across-modules` (already met in H1: `0.32–0.33×` and `0.39×`).
 2. **End-to-end parse/decode speed**: ≥ **1.5× faster** decode/parse wall time than `package_compact_hir` on `m36` and `m80` (measured in Rust + Faber/Wasm, not Python).
 3. **Concurrent peak RSS**: Strictly lower than `package_compact_hir` on `m36` and `m80` (no decompression buffers; no extra full-document copies; prefer direct cursor scanning over full DOM allocation).
-4. **Compatibility & semantics**: 100% lossless round-trip across all `handroll::sexp::Sexp` variants, deterministic canonical bytes, unchanged `.fab` text signing, unchanged canonical HIR schema, and unmodified external plugins.
+4. **Compatibility & semantics**: 100% lossless round-trip across all `radix_sexp::sexp::Sexp` variants, deterministic canonical bytes, unchanged `.fab` text signing, unchanged canonical HIR schema, and unmodified external plugins.
 
 If H2 misses the end-to-end speed or RSS gate (for example, if CLIF DOM allocation dominates so completely that wire format barely moves wall time or RSS), **STOP** BFAB and retain `package_compact_hir` for IPC plus `zlib`/Zstd for disk-at-rest caching.
