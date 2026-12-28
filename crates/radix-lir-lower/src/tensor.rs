@@ -5,6 +5,7 @@
 //! All tensor handles returned by `rt_v1_tensor` are already pinned on the active run arena.
 
 use crate::aggregate::{LoweredValue, ResolvedPlace};
+use crate::conversion_errors::ConversionFailureSource;
 use crate::layout::{HandleKind, ImportTable, ValueRepr, peel_aliases, repr_abi_value_kind};
 use crate::{Block, BlockCursor, FnLowerer, LowerError, ScalarInfo, refuse};
 use radix_abi::{
@@ -36,6 +37,7 @@ use radix_mir::{
     MirConversion, MirConversionFlavor, MirEdgePolicy, MirOperand, MirPlace, MirShapeCheck,
     MirShapeExpr, MirType, list_tensor_conversion::literal_tensor_dims,
 };
+use radix_runtime_contract::trap::text as trap_text;
 use radix_types::{BitsWidth, FloatFormat, NumericWidth, Primitive, Type, TypeId, TypeTable};
 
 // Exact runtime tag codes from `runtime/clif/src/values.rs`.
@@ -379,6 +381,57 @@ mod tensor_shape;
 pub(crate) use self::tensor_shape::{
     encode_shape_check, encode_shape_size, project_shape_check, project_shape_size,
 };
+
+/// Failure identity for a zero handle returned by a tensor construction/conversion helper.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum TensorZeroHandleFailure {
+    FlatList,
+    Bytes,
+    Narrow,
+}
+
+fn tensor_dense_elem_width_bytes(table: &TypeTable, element: TypeId) -> Option<u32> {
+    match resolve_type(table, element) {
+        Type::Primitive(Primitive::Bool)
+        | Type::SizedNumeric(Primitive::Int, NumericWidth::I8 | NumericWidth::U8)
+        | Type::Bits(BitsWidth::B8) => Some(1),
+        Type::SizedNumeric(Primitive::Int, NumericWidth::I16 | NumericWidth::U16)
+        | Type::SizedNumeric(Primitive::Float, NumericWidth::F16 | NumericWidth::BF16)
+        | Type::Bits(BitsWidth::B16) => Some(2),
+        Type::SizedNumeric(Primitive::Int, NumericWidth::I32 | NumericWidth::U32)
+        | Type::SizedNumeric(Primitive::Float, NumericWidth::F32)
+        | Type::PolicyFloat(_, NumericWidth::F32)
+        | Type::Bits(BitsWidth::B32) => Some(4),
+        Type::Primitive(
+            Primitive::Float
+            | Primitive::Unsigned
+            | Primitive::Int
+            | Primitive::Signed
+            | Primitive::Decimal,
+        )
+        | Type::SizedNumeric(
+            Primitive::Int,
+            NumericWidth::I64
+            | NumericWidth::U64
+            | NumericWidth::D64
+            | NumericWidth::DecimalBits(_),
+        )
+        | Type::SizedNumeric(Primitive::Float, NumericWidth::F64)
+        | Type::PolicyFloat(_, NumericWidth::F64)
+        | Type::Bits(BitsWidth::B64) => Some(8),
+        Type::ModularWord(width)
+        | Type::SaturatingWord(width)
+        | Type::RangedInt { width, .. }
+        | Type::WitnessRangedInt { width, .. } => match width {
+            NumericWidth::I8 | NumericWidth::U8 => Some(1),
+            NumericWidth::I16 | NumericWidth::U16 => Some(2),
+            NumericWidth::I32 | NumericWidth::U32 => Some(4),
+            NumericWidth::I64 | NumericWidth::U64 => Some(8),
+            _ => None,
+        },
+        _ => None,
+    }
+}
 
 impl FnLowerer<'_> {
     pub(crate) fn tensor_ptr_to_i64(&mut self, insts: &mut Vec<Inst>, ptr: ValId) -> ValId {
@@ -1155,10 +1208,27 @@ impl FnLowerer<'_> {
         handle: ValId,
         is_narrow: bool,
     ) -> Result<(), LowerError> {
+        let failure = if is_narrow {
+            TensorZeroHandleFailure::Narrow
+        } else {
+            TensorZeroHandleFailure::FlatList
+        };
+        self.route_tensor_zero_handle(cursor, completed, handle, failure, false)
+    }
+
+    pub(crate) fn route_tensor_zero_handle(
+        &mut self,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+        handle: ValId,
+        failure: TensorZeroHandleFailure,
+        route_error_channel: bool,
+    ) -> Result<(), LowerError> {
         let zero = self.emit_const(&mut cursor.insts, Constant::I64(0));
         let failed = self.emit_cmp(&mut cursor.insts, CmpOp::Eq, handle, zero);
         let fail_bb = self.alloc_block();
         let cont_bb = self.alloc_block();
+        let saved_vals = cursor.block_vals.clone();
         let prev_id = cursor.cur_bb_id;
         let prev_params = std::mem::take(&mut cursor.cur_bb_params);
         let prev_insts = std::mem::take(&mut cursor.insts);
@@ -1175,27 +1245,60 @@ impl FnLowerer<'_> {
                 else_args: vec![],
             },
         });
-        let mut fail_insts = vec![];
-        let msg_imp = if is_narrow {
-            self.imports.tensor_narrow_failure()
-        } else {
-            self.imports.tensor_flat_failure()
+        let mut fail_cursor = BlockCursor {
+            cur_bb_id: fail_bb,
+            cur_bb_params: vec![],
+            insts: vec![],
+            block_vals: saved_vals.clone(),
         };
-        let msg_ptr = self.call_rt_import_val(&mut fail_insts, msg_imp, &[], Ty::Ptr);
-        let trap_imp = self.imports.trap();
-        let kind = self.emit_const(&mut fail_insts, Constant::I32(TRAP_KIND_CONVERSION));
-        self.call_rt_import_void(&mut fail_insts, trap_imp, &[msg_ptr, kind]);
-        self.extra_blocks.push(Block {
-            id: fail_bb,
-            params: vec![],
-            hint: BlockHint::Cold,
-            insts: fail_insts,
-            term: Term::Trap {
+        let (variant, from, to, msg_ptr) = match failure {
+            TensorZeroHandleFailure::FlatList => {
+                let imp = self.imports.tensor_flat_failure();
+                let ptr = self.call_rt_import_val(&mut fail_cursor.insts, imp, &[], Ty::Ptr);
+                ("Failed", "lista", "tensor", ptr)
+            }
+            TensorZeroHandleFailure::Bytes => {
+                let id = self
+                    .data
+                    .intern_text(trap_text::BYTES_TENSOR_LENGTH_MISMATCH);
+                let ptr = self.emit_data_addr(&mut fail_cursor.insts, id);
+                ("Failed", "bytes", "tensor", ptr)
+            }
+            TensorZeroHandleFailure::Narrow => {
+                let imp = self.imports.tensor_narrow_failure();
+                let ptr = self.call_rt_import_val(&mut fail_cursor.insts, imp, &[], Ty::Ptr);
+                ("OutOfRange", "tensor", "tensor", ptr)
+            }
+        };
+        let fail_term = if route_error_channel && self.is_conversion_error_channel() {
+            self.emit_conversion_failure_term(
+                ConversionFailureSource::Fault {
+                    variant,
+                    from,
+                    to,
+                    err_msg: Some(msg_ptr),
+                },
+                &mut fail_cursor,
+                completed,
+            )?
+        } else {
+            let trap_imp = self.imports.trap();
+            let kind = self.emit_const(&mut fail_cursor.insts, Constant::I32(TRAP_KIND_CONVERSION));
+            self.call_rt_import_void(&mut fail_cursor.insts, trap_imp, &[msg_ptr, kind]);
+            Term::Trap {
                 kind: TrapKind::ConversionFailed,
                 site: 0,
-            },
+            }
+        };
+        self.extra_blocks.push(Block {
+            id: fail_cursor.cur_bb_id,
+            params: fail_cursor.cur_bb_params,
+            hint: BlockHint::Cold,
+            insts: fail_cursor.insts,
+            term: fail_term,
         });
         cursor.cur_bb_id = cont_bb;
+        cursor.block_vals = saved_vals;
         Ok(())
     }
 
@@ -1247,13 +1350,14 @@ impl FnLowerer<'_> {
     pub(crate) fn finish_tensor_conversion_result(
         &mut self,
         handle: ValId,
-        is_narrow: bool,
+        failure: TensorZeroHandleFailure,
+        route_error_channel: bool,
         recovery: Option<&MirOperand>,
         cursor: &mut BlockCursor,
         completed: &mut Vec<Block>,
     ) -> Result<ValId, LowerError> {
         let Some(rec_op) = recovery else {
-            self.trap_on_tensor_zero_handle(cursor, completed, handle, is_narrow)?;
+            self.route_tensor_zero_handle(cursor, completed, handle, failure, route_error_channel)?;
             return Ok(handle);
         };
         let zero = self.emit_const(&mut cursor.insts, Constant::I64(0));
@@ -1310,6 +1414,63 @@ impl FnLowerer<'_> {
         Ok(out_h)
     }
 
+    fn tensor_byte_order_flag(
+        &self,
+        conv: &MirConversion,
+        dst_elem: TypeId,
+    ) -> Result<i32, LowerError> {
+        let width_bytes = tensor_dense_elem_width_bytes(self.types, dst_elem);
+        let param = self.interner.and_then(|interner| {
+            conv.params
+                .iter()
+                .map(|sym| interner.resolve(*sym))
+                .find(|word| matches!(*word, "le" | "be"))
+        });
+        match param {
+            Some("be") => Ok(1),
+            Some("le") => Ok(0),
+            None if width_bytes == Some(1) => Ok(0),
+            _ => Err(refuse("runtime-call-convert", &self.name)),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn lower_bytes_handle_to_tensor(
+        &mut self,
+        destination: &Option<MirPlace>,
+        conv: &MirConversion,
+        dst_elem: TypeId,
+        bytes: ValId,
+        shape_op: Option<&MirOperand>,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> Result<(), LowerError> {
+        let Some(kind) = dense_kind_code(self.types, dst_elem) else {
+            return Err(refuse("runtime-call-convert", &self.name));
+        };
+        let big_endian = self.tensor_byte_order_flag(conv, dst_elem)?;
+        let shape = self.emit_tensor_extents(conv.target_ty, shape_op, cursor, completed)?;
+        let kind_v = self.emit_const(&mut cursor.insts, Constant::I64(kind));
+        let flags = self.emit_const(&mut cursor.insts, Constant::I32(big_endian));
+        let imp = self.imports.tensor_from_bytes();
+        let h = self.call_rt_import_val(
+            &mut cursor.insts,
+            imp,
+            &[bytes, shape, kind_v, flags],
+            Ty::I64,
+        );
+        let h = self.finish_tensor_conversion_result(
+            h,
+            TensorZeroHandleFailure::Bytes,
+            conv.store.is_none(),
+            conv.recovery.as_ref(),
+            cursor,
+            completed,
+        )?;
+        let val = self.emit_tensor_handle_value(&mut cursor.insts, h);
+        self.write_opt_dest(destination, val, cursor, completed)
+    }
+
     /// Lower tensor conversions: `list -> tensor`, `tensor -> list`, `tensor -> tensor`,
     /// `bytes <-> tensor`. (`tensor -> valor` is handled in `box_to_value`.)
     pub(crate) fn try_lower_tensor_convert(
@@ -1335,7 +1496,7 @@ impl FnLowerer<'_> {
         if conv.recovery_block.is_some() || !conv.struct_defaults.is_empty() {
             return Err(refuse("runtime-call-convert", &self.name));
         }
-        // `list<T> -> tensor<T, shape>`
+        // `list<T> -> tensor<T, shape>` and `list<b8> -> tensor<T, shape> via le|be`
         if dst_is_tensor && matches!(self.types.get(src_ty), Type::Array(_)) {
             let Type::Array(src_elem) = *self.types.get(src_ty) else {
                 unreachable!();
@@ -1343,12 +1504,35 @@ impl FnLowerer<'_> {
             let Some(dst_elem) = tensor_element_type(self.types, dst_ty) else {
                 return Err(refuse("runtime-call-convert", &self.name));
             };
-            let Some(kind) = tensor_kind_code(self.types, dst_elem) else {
-                return Err(refuse("runtime-call-convert", &self.name));
-            };
+            let src_elem_peeled = peel_aliases(self.mir_ctx, src_elem).unwrap_or(src_elem);
+            let dst_elem_peeled = peel_aliases(self.mir_ctx, dst_elem).unwrap_or(dst_elem);
+            let is_b8_decode = matches!(
+                resolve_type(self.types, src_elem_peeled),
+                Type::Bits(BitsWidth::B8)
+            ) && (!matches!(
+                resolve_type(self.types, dst_elem_peeled),
+                Type::Bits(BitsWidth::B8)
+            ) || !conv.params.is_empty());
             let LoweredValue::RuntimeArray { handle: raw_list } =
                 self.lower_typed_operand(arg, cursor, completed, None)?
             else {
+                return Err(refuse("runtime-call-convert", &self.name));
+            };
+            if is_b8_decode {
+                let len = self.emit_array_length(&mut cursor.insts, raw_list);
+                let bytes = self.copy_list_to_bytes(raw_list, len, cursor, completed)?;
+                self.lower_bytes_handle_to_tensor(
+                    destination,
+                    conv,
+                    dst_elem,
+                    bytes,
+                    args.get(1),
+                    cursor,
+                    completed,
+                )?;
+                return Ok(true);
+            }
+            let Some(kind) = tensor_kind_code(self.types, dst_elem) else {
                 return Err(refuse("runtime-call-convert", &self.name));
             };
             let list = if self.is_f32_elem_type(src_elem) {
@@ -1356,7 +1540,7 @@ impl FnLowerer<'_> {
             } else {
                 raw_list
             };
-            let shape = self.emit_tensor_extents(conv.target_ty, None, cursor, completed)?;
+            let shape = self.emit_tensor_extents(conv.target_ty, args.get(1), cursor, completed)?;
             let kind_v = self.emit_const(&mut cursor.insts, Constant::I64(kind));
             let z_tag = self.emit_const(&mut cursor.insts, Constant::I32(0));
             let z_bits = self.emit_const(&mut cursor.insts, Constant::I64(0));
@@ -1369,7 +1553,8 @@ impl FnLowerer<'_> {
             );
             let h = self.finish_tensor_conversion_result(
                 h,
-                false,
+                TensorZeroHandleFailure::FlatList,
+                conv.store.is_none(),
                 conv.recovery.as_ref(),
                 cursor,
                 completed,
@@ -1424,9 +1609,6 @@ impl FnLowerer<'_> {
             let Some(dst_elem) = tensor_element_type(self.types, dst_ty) else {
                 return Err(refuse("runtime-call-convert", &self.name));
             };
-            let Some(kind) = dense_kind_code(self.types, dst_elem) else {
-                return Err(refuse("runtime-call-convert", &self.name));
-            };
             let LoweredValue::Handle {
                 ptr: bytes,
                 kind: HandleKind::Bytes,
@@ -1434,25 +1616,15 @@ impl FnLowerer<'_> {
             else {
                 return Err(refuse("runtime-call-convert", &self.name));
             };
-            let shape = self.emit_tensor_extents(conv.target_ty, None, cursor, completed)?;
-            let kind_v = self.emit_const(&mut cursor.insts, Constant::I64(kind));
-            let flags = self.emit_const(&mut cursor.insts, Constant::I32(0));
-            let imp = self.imports.tensor_from_bytes();
-            let h = self.call_rt_import_val(
-                &mut cursor.insts,
-                imp,
-                &[bytes, shape, kind_v, flags],
-                Ty::I64,
-            );
-            let h = self.finish_tensor_conversion_result(
-                h,
-                false,
-                conv.recovery.as_ref(),
+            self.lower_bytes_handle_to_tensor(
+                destination,
+                conv,
+                dst_elem,
+                bytes,
+                args.get(1),
                 cursor,
                 completed,
             )?;
-            let val = self.emit_tensor_handle_value(&mut cursor.insts, h);
-            self.write_opt_dest(destination, val, cursor, completed)?;
             return Ok(true);
         }
         // `tensor<u32|f32, shape> -> bytes`
@@ -1549,7 +1721,8 @@ impl FnLowerer<'_> {
                     let r = self.call_rt_import_val(&mut cursor.insts, imp, &[h, kind_v], Ty::I64);
                     self.finish_tensor_conversion_result(
                         r,
-                        true,
+                        TensorZeroHandleFailure::Narrow,
+                        conv.store.is_none(),
                         conv.recovery.as_ref(),
                         cursor,
                         completed,
@@ -1572,7 +1745,8 @@ impl FnLowerer<'_> {
                 let r = self.call_rt_import_val(&mut cursor.insts, imp, &[h, kind_v], Ty::I64);
                 self.finish_tensor_conversion_result(
                     r,
-                    true,
+                    TensorZeroHandleFailure::Narrow,
+                    conv.store.is_none(),
                     conv.recovery.as_ref(),
                     cursor,
                     completed,
@@ -1888,3 +2062,7 @@ pub(crate) const fn unsupported_construct_feature(
 #[cfg(test)]
 #[path = "tensor_test.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tensor_conversion_test.rs"]
+mod conversion_tests;
