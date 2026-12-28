@@ -322,6 +322,10 @@ impl Emitter<'_> {
         entries: &[radix_hir::HirObjectField],
     ) -> Result<Operand, CodegenError> {
         let fields = self.structural_fields(id)?;
+        let mut field_index = FxHashMap::default();
+        for field in &fields {
+            field_index.entry(field.name.as_str()).or_insert(field);
+        }
         let c_type = self.c_type(Ty::Record(id))?;
         let target = format!("faber_t{}", self.temps);
         self.temps += 1;
@@ -335,9 +339,8 @@ impl Emitter<'_> {
                         return Err(not_yet("shorthand field in a record literal"));
                     };
                     let name = self.names.resolve_symbol(*symbol);
-                    let field = fields
-                        .iter()
-                        .find(|field| field.name == name)
+                    let field = field_index
+                        .get(name)
                         .ok_or_else(|| unsupported("field the record does not declare"))?;
                     let value = self.field_value(value, field.ty)?;
                     effect |= value.effect;
@@ -351,6 +354,10 @@ impl Emitter<'_> {
                     };
                     effect |= source.effect;
                     let source_fields = self.structural_fields(source_id)?;
+                    let mut source_index = FxHashMap::default();
+                    for field in &source_fields {
+                        source_index.entry(field.name.as_str()).or_insert(field);
+                    }
                     let base = format!("faber_t{}", self.temps);
                     self.temps += 1;
                     let source_type = self.c_type(Ty::Record(source_id))?;
@@ -359,10 +366,7 @@ impl Emitter<'_> {
                         if assigned.contains(&field.name) {
                             continue;
                         }
-                        if let Some(source_field) = source_fields
-                            .iter()
-                            .find(|candidate| candidate.name == field.name)
-                        {
+                        if let Some(source_field) = source_index.get(field.name.as_str()) {
                             let read = Self::cell_read(
                                 &format!("{base}.{}", source_field.c_name),
                                 source_field.ty,

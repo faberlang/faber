@@ -182,3 +182,92 @@ fn wide_construction_order_and_errors() {
         }
     }
 }
+
+#[test]
+fn construct_record_wide_literal_and_spread_order() {
+    let mut names = radix_lexer::Interner::new();
+    let mut types = TypeTable::new();
+    let int = types.primitive(Primitive::Int);
+    let fields: Vec<_> = (0..12)
+        .map(|i| names.intern(&format!("field{i:02}")))
+        .collect();
+    let record = types.intern(Type::Record(
+        fields.iter().map(|&name| (name, int)).collect(),
+    ));
+    let literal = |i: usize| expr(E::Literal(HirLiteral::Int(i as u64)), Some(int));
+    let make = |entries| {
+        expr(
+            E::Ascribe {
+                source: Box::new(literal(0)),
+                target: record,
+                entries: Some(entries),
+            },
+            Some(record),
+        )
+    };
+    let base = make(
+        (0..12)
+            .map(|i| HirObjectField {
+                key: HirObjectKey::Ident(fields[i]),
+                value: Some(literal(i)),
+            })
+            .collect(),
+    );
+    let mut entries: Vec<_> = (6..12)
+        .rev()
+        .map(|i| HirObjectField {
+            key: HirObjectKey::Ident(fields[i]),
+            value: Some(literal(i + 20)),
+        })
+        .collect();
+    entries.push(HirObjectField {
+        key: HirObjectKey::Spread(base),
+        value: None,
+    });
+    let local = names.intern("result");
+    let span = radix_diagnostics::Span::new(0, 1);
+    let module = HirModule {
+        items: vec![],
+        entry: Some(HirBlock::simple(
+            vec![HirStatement {
+                id: HirId(2),
+                span,
+                kind: HirStatementKind::Local(radix_hir::HirLocal {
+                    def_id: DefId(600),
+                    name: local,
+                    ty: Some(record),
+                    init: Some(make(entries)),
+                    mutable: false,
+                    is_await: false,
+                    runtime_provided: false,
+                    await_store: None,
+                    size: radix_hir::HirLocalSize::None,
+                }),
+            }],
+            None,
+            span,
+        )),
+        entry_annotations: vec![],
+        entry_args_name: None,
+        entry_is_async: false,
+    };
+    let code = CCodegen::new(&module, &names)
+        .generate_package_unit(&module, &types, true)
+        .unwrap()
+        .code;
+    let mut pos = 0;
+    for i in (6..12).rev() {
+        let needle = format!("faber_t0.f_field{i:02} = INT64_C({}); ", i + 20);
+        pos += code[pos..]
+            .find(&needle)
+            .unwrap_or_else(|| panic!("missing {needle}: {code}"))
+            + needle.len();
+    }
+    for i in 0..6 {
+        let needle = format!("faber_t0.f_field{i:02} = faber_t");
+        pos += code[pos..]
+            .find(&needle)
+            .unwrap_or_else(|| panic!("missing {needle}: {code}"))
+            + needle.len();
+    }
+}
