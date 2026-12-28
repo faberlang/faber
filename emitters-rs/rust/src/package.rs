@@ -666,19 +666,33 @@ pub(crate) fn find_carried_provider_by_keys<'a>(
     provider_units: &'a BTreeMap<String, LoadedProviderEntry>,
     keys: &[String],
 ) -> Option<&'a LoadedProvider> {
-    for key in keys {
-        if let Some(LoadedProviderEntry::Unit(unit)) = provider_units.get(key) {
-            return Some(unit.as_ref());
+    fn collect<'a>(
+        units: &'a BTreeMap<String, LoadedProviderEntry>,
+        keys: &[String],
+        found: &mut Option<&'a LoadedProvider>,
+    ) -> bool {
+        for (key, entry) in units {
+            if let LoadedProviderEntry::Unit(unit) = entry {
+                if keys.contains(key) {
+                    if found.is_some() {
+                        return false;
+                    }
+                    *found = Some(unit);
+                }
+                if !collect(&unit.nested, keys, found) {
+                    return false;
+                }
+            } else if keys.contains(key) {
+                // A failed matching entry cannot establish a unique provider.
+                return false;
+            }
         }
+        true
     }
-    for entry in provider_units.values() {
-        if let LoadedProviderEntry::Unit(unit) = entry
-            && let Some(found) = find_carried_provider_by_keys(&unit.nested, keys)
-        {
-            return Some(found);
-        }
-    }
-    None
+    let mut found = None;
+    collect(provider_units, keys, &mut found)
+        .then_some(found)
+        .flatten()
 }
 
 fn import_binding_symbol_and_def_id(

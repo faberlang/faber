@@ -2144,3 +2144,21 @@ fn nested_sink_provider_registers_mut_self_methods() {
             .contains(&(def, "push".to_owned()))
     );
 }
+
+#[test]
+fn carried_provider_lookup_rejects_ambiguous_nested_matches() {
+    let mut parent = unit_into_provider(build_leaf_unit());
+    parent.nested.insert(
+        "provider:target".into(),
+        LoadedProviderEntry::Unit(Box::new(unit_into_provider(build_leaf_unit()))),
+    );
+    let mut units = BTreeMap::new();
+    units.insert("parent".into(), LoadedProviderEntry::Unit(Box::new(parent)));
+    let keys = vec!["provider:target".to_owned()];
+    assert!(find_carried_provider_by_keys(&units, &keys).is_some());
+    units.insert(
+        "provider:target".into(),
+        LoadedProviderEntry::Unit(Box::new(unit_into_provider(build_leaf_unit()))),
+    );
+    assert!(find_carried_provider_by_keys(&units, &keys).is_none());
+}
