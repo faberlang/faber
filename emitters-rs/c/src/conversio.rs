@@ -962,6 +962,7 @@ impl Emitter<'_> {
     fn decimal_store(
         &mut self,
         value: Operand,
+        from: &'static str,
         recovery: Option<&HirExpression>,
     ) -> Result<Operand, CodegenError> {
         self.support.need(Helper::Decimal);
@@ -985,7 +986,7 @@ impl Emitter<'_> {
             );
             Operand::new(text, Value::Decimal)
         } else {
-            let failure = self.decimal_store_failure()?;
+            let failure = self.decimal_store_failure(from)?;
             let text = format!(
                 "(__extension__ ({{ int64_t {carrier} = 0; if \
                  (!faber_dec_try_store({}, &{carrier})) {{ {failure} }} {stored}; }}))",
@@ -1039,14 +1040,14 @@ impl Emitter<'_> {
     /// control flow, not an emission error. The active statement/function emitter must provide the
     /// channel variable and target label. A closure has `current == None`, so it cannot inherit a
     /// named function's alternate exit merely because its expression was declared inside it.
-    fn decimal_store_failure(&mut self) -> Result<String, CodegenError> {
+    fn decimal_store_failure(&mut self, from: &'static str) -> Result<String, CodegenError> {
         if let Some(channel) = self.channels.last().cloned() {
             self.channel_handlers.insert(channel.clone());
             let channel_ty = self.channel_types.get(&channel).copied().flatten();
             let payload = if let Some(Ty::Class(def_id)) = channel_ty
                 && self.conversio_fault_info(def_id).is_some()
             {
-                let name = self.intern_conversio_fault(def_id, true, "textus", "numerus")?;
+                let name = self.intern_conversio_fault(def_id, true, from, "decimal")?;
                 format!("&{name}")
             } else {
                 self.text_literal(DECIMAL_STORE_OUT_OF_RANGE)?
@@ -1064,7 +1065,7 @@ impl Emitter<'_> {
             let payload = if let Ty::Class(def_id) = err_ty
                 && self.conversio_fault_info(def_id).is_some()
             {
-                let name = self.intern_conversio_fault(def_id, true, "textus", "numerus")?;
+                let name = self.intern_conversio_fault(def_id, true, from, "decimal")?;
                 format!("&{name}")
             } else {
                 self.text_literal(DECIMAL_STORE_OUT_OF_RANGE)?
@@ -1118,11 +1119,11 @@ impl Emitter<'_> {
                     format!("faber_dec_int((faber_i128){})", value.text),
                     Value::Decimal,
                 );
-                self.decimal_store(pair, recovery)?
+                self.decimal_store(pair, "numerus", recovery)?
             }
             // An explicit decimal-to-decimal conversion is a storage boundary, not identity:
             // the exact intermediate must be rounded and range-checked here.
-            (Value::Decimal, Ty::Decimal) => self.decimal_store(value, recovery)?,
+            (Value::Decimal, Ty::Decimal) => self.decimal_store(value, "decimal", recovery)?,
             (Value::Float, Ty::Decimal) => {
                 self.support.need(Helper::Decimal);
                 let parsed = Operand::new(
@@ -1132,7 +1133,7 @@ impl Emitter<'_> {
                     ),
                     Value::Decimal,
                 );
-                self.decimal_store(parsed, recovery)?
+                self.decimal_store(parsed, "fractus", recovery)?
             }
             // Without recovery the parse traps itself; with one, a failed parse or a carrier
             // outside the store takes the fallback.
@@ -2247,7 +2248,7 @@ impl Emitter<'_> {
                 fallback.text
             )
         } else {
-            let failure = self.decimal_store_failure()?;
+            let failure = self.decimal_store_failure("numerus")?;
             format!("if ({status} != FABER_CONV_OK) {{ {failure} }} faber_dec_of({cell})")
         };
         let text = format!(
