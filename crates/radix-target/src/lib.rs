@@ -724,6 +724,12 @@ impl Target {
         radix_target_fab::target::target_lowers_cli_entry(self.to_faber())
     }
 
+    /// Whether lane-local `return thread` is admitted for this target identity.
+    #[must_use]
+    pub const fn supports_return_thread(self) -> bool {
+        self.is_mir_backed() || matches!(self, Self::HirFaber)
+    }
+
     /// Whether this target has a lowering or emission route for interval-indexed list windows.
     ///
     /// This is a static admission policy, not a feature-availability or per-program validation

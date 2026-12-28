@@ -181,13 +181,12 @@ fn thread_return_in_a_closure_outside_any_lane_is_refused_as_outside() {
 }
 
 #[test]
-fn thread_return_at_any_depth_of_its_lane_is_refused_by_name_while_lowering_is_pending() {
-    let result = analyze_source_la(&lane("varia i32 n ← 0\n itera ∞ dum n ≺ 4 { redde filum }"));
-    assert!(result.diagnostics.iter().any(|diagnostic| {
-        diagnostic.is_error()
-            && diagnostic.kind == crate::SemanticErrorKind::TypeMismatch
-            && diagnostic.diagnostic_id == Some(DiagnosticId::ReturnThreadLoweringPending)
-    }));
+fn thread_return_at_any_depth_of_its_lane_is_accepted_on_mir() {
+    let result = analyze_source_for_target_la(
+        &lane("varia i32 n ← 0\n itera ∞ dum n ≺ 4 { redde filum }"),
+        Target::MirClif,
+    );
+    assert!(result.success(), "{:?}", result.diagnostics);
 }
 
 #[test]
@@ -234,7 +233,17 @@ fn thread_return_target_gate_preserves_placement_diagnostics() {
     let valid = lane("itera ab 1 … 4 sit n { redde filum }");
     for (target, accepted) in [
         (Target::HirFaber, true),
-        (Target::MirClif, false),
+        (Target::MirClif, true),
+        (Target::MirStepper, true),
+        (Target::MirWasm, true),
+        (Target::MirAmd, true),
+        (Target::MirMetal, true),
+        (Target::MirScena, true),
+        (Target::HirRust, false),
+        (Target::HirTypeScript, false),
+        (Target::HirGo, false),
+        (Target::HirSwift, false),
+        (Target::HirPython, false),
         (Target::HirFhir, false),
     ] {
         let result = analyze_source_for_target_la(&valid, target);

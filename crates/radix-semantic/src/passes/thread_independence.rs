@@ -3380,9 +3380,9 @@ pub(crate) fn check_with_resolver(
         scopes.check_body(&[], &FxHashMap::default(), entry, false);
     }
     let mut thread_returns = ThreadReturns {
-        // Faber re-emission preserves analyzed HIR and has no MIR lowering step. Keep all
-        // placement refusals active there; only the lowering-specific refusal is inapplicable.
-        refuse_lowering_pending: !matches!(target, Target::HirFaber),
+        // Target admission only affects the lowering-specific refusal; placement rules
+        // remain in force for every target.
+        refuse_lowering_pending: !target.supports_return_thread(),
         ..ThreadReturns::default()
     };
     thread_returns.visit_program(hir);

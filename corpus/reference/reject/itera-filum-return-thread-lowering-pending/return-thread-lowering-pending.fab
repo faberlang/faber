@@ -6,12 +6,12 @@ kind = "reject"
 category = "loop"
 grammar = ["itera_stmt", "apud_clause", "filum_clause", "redde_stmt"]
 canonical = false
-summary = "Even a lane-local return is refused until lane-return lowering is implemented."
+summary = "A lane-local return is refused for source emitters without lane-return lowering."
 no_expected = "rejects"
 diagnostics = ["E1037"]
 
 [build]
-target = "clif"
+target = "rust"
 
 [case.expect]
 check_only = true
