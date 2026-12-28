@@ -46,11 +46,12 @@ use super::{
     DiagnosticCapPolicy, DiagnosticPolicyScopeMode, DiagnosticReplayMissReason,
     DiagnosticReplayOutcome, DiagnosticReplayPolicy, DiagnosticReplayRecord,
     DiagnosticReplayRequest, DiagnosticStage, DownstreamFoldVerdict, DownstreamInvalidationReason,
-    EffectivePolicyFingerprint, GenerationId, HirInitMode, HostLirAbiProfile, HostLirCacheKey,
-    HostLirCacheKeyInputs, HostLirEndian, HostLirLoweringSettings, HostLirWireFamily,
-    HostMirCacheKey, HostMirCacheKeyInputs, HostMirLoweringPolicy, InputCaptureContext,
-    InputRevalidationOutcome, InvalidationReason, LogicalModuleId, ModeAndLintPolicy,
-    ModuleArtifactRecord, ModuleDiagnosticState, NegotiatedCapabilities, NormaIdentity,
+    EffectivePolicyFingerprint, FrontendSkipBaseline, FrontendSkipBaselineModule, GenerationId,
+    HirInitMode, HostLirAbiProfile, HostLirCacheKey, HostLirCacheKeyInputs, HostLirEndian,
+    HostLirLoweringSettings, HostLirWireFamily, HostMirCacheKey, HostMirCacheKeyInputs,
+    HostMirLoweringPolicy, ImportBindingKind, InputCaptureContext, InputRevalidationOutcome,
+    InvalidationReason, LogicalModuleId, ModeAndLintPolicy, ModuleArtifactRecord,
+    ModuleDiagnosticState, NegotiatedCapabilities, NormaIdentity, ObservedImport,
     POLICY_FINGERPRINT_SCHEMA_VERSION, PackageInputFingerprint, PackageInstanceId,
     PackageRouteKind, PayloadDigest, PayloadEncoding, PersistedModuleEntry,
     PersistedProviderBinding, ProducerIdentity, ProviderCarriageMode, ProviderFailureState,
@@ -60,6 +61,7 @@ use super::{
     TransportReuseKey, TransportReuseMissReason, TransportReuseVerdict, UnitKind, WASM_TARGET_NAME,
     WholePackageBuildOutcome, WholePackageMissReason, WholePackageReuseRequest,
     audit_plan_against_fresh_builds, capture_snapshot_from_analyzed_program_with_comptime_reads,
+    compute_own_unit_wire_digest, compute_retained_provider_closure_digest,
     decide_downstream_after_republish, evaluate_combined_eligibility,
     evaluate_comptime_reuse_from_manifests, evaluate_exact_hit, evaluate_module_transport_reuse,
     evaluate_publish_eligibility, evaluate_warning_bearing_hit_eligibility, plan_invalidation,
@@ -71,9 +73,11 @@ use crate::analyze::analyze_carried_package::{
     write_qualified_package_snapshot,
 };
 use crate::analyze::{
-    AnalyzedProgram, AnalyzedProgramNode, analyze_package_capturing_comptime_reads,
+    AnalyzedProgram, AnalyzedProgramNode, FrontendSkipAttempt, IncrementalPackageNode,
+    analyze_package_capturing_comptime_reads, analyze_package_capturing_frontend_skip,
     analyze_package_forced_source, analyze_package_retaining_library_cache,
-    apply_remaining_diagnostic_policy, phase_counts, preflight_external_emitter,
+    analyze_package_with_frontend_skip, apply_remaining_diagnostic_policy, phase_counts,
+    preflight_external_emitter,
 };
 use crate::discovery::discover_package;
 use crate::library::library_cached_analysis;
@@ -899,6 +903,201 @@ fn assert_miss_set(plan: &super::InvalidationPlan, stage: &str, expected: &[&str
     }
 }
 
+struct CachedIncrementalBaseline {
+    baseline: FrontendSkipBaseline,
+    blobs: BlobStore,
+    baseline_faber_by_source: BTreeMap<String, String>,
+    _store_dir: crate::test_support::TestDir,
+}
+
+fn build_frontend_skip_baseline(
+    pkg: &PackageInstanceId,
+    app_root: &Path,
+    cfg: &Config,
+    carriage: ProviderCarriageMode,
+    policy_digest: &Sha256Hex,
+) -> Option<CachedIncrementalBaseline> {
+    let (base_prog, _lib_cache, Some(captured)) =
+        analyze_package_capturing_frontend_skip(cfg, app_root, &test_analysis_seams(), pkg)
+            .expect("capture frontend skip baseline")
+    else {
+        return None;
+    };
+    let spec = discover_package(app_root).expect("discover package for baseline");
+    let observed_imports: Vec<ObservedImport> = base_prog
+        .nodes
+        .values()
+        .flat_map(|node| {
+            node.expanded_library_imports.iter().map(|imp| {
+                let specifier = format!(
+                    "{}:{}",
+                    imp.module.package,
+                    imp.module.module_path.join("/")
+                );
+                ObservedImport {
+                    from_file: node.path.clone(),
+                    specifier,
+                    alias: imp.binding.clone(),
+                    import_kind: if imp.selective {
+                        ImportBindingKind::Selective
+                    } else {
+                        ImportBindingKind::Named
+                    },
+                }
+            })
+        })
+        .collect();
+    let input_ctx = InputCaptureContext {
+        package: pkg,
+        spec: &spec,
+        library_resolver: &base_prog.library_resolver,
+        include_proba: false,
+        norma_identity: default_norma(),
+        extra_package_files: &[],
+        parsed_files: &[],
+        observed_imports: &observed_imports,
+    };
+    let input_fingerprint =
+        PackageInputFingerprint::capture(&input_ctx).expect("capture baseline input fp");
+
+    let store_dir = test_temp_dir("matrix-baseline-blobs");
+    let blobs = BlobStore::new(store_dir.path());
+    let mut modules = BTreeMap::new();
+    let mut baseline_faber_by_source = BTreeMap::new();
+    let mut closure_memo = BTreeMap::new();
+
+    for (source_path, evidence) in captured.modules {
+        let (mod_id, node) = base_prog
+            .nodes
+            .iter()
+            .find(|(_, n)| {
+                n.path
+                    .strip_prefix(&spec.package_root)
+                    .ok()
+                    .and_then(|p| p.to_str())
+                    .map(|s| s.replace('\\', "/"))
+                    .as_deref()
+                    == Some(source_path.as_str())
+            })
+            .unwrap_or_else(|| panic!("missing baseline node for `{source_path}`"));
+        let faber = emit_from_analyzed(
+            &node.analysis.hir,
+            &node.analysis.types,
+            &node.analysis.interner,
+        )
+        .unwrap_or_else(|err| panic!("baseline HirFaber emit failed for `{source_path}`: {err:?}"))
+        .code;
+        baseline_faber_by_source.insert(source_path.clone(), faber.clone());
+
+        let (payload_digest, _) = blobs
+            .publish_bytes(faber.as_bytes(), PayloadEncoding::Text)
+            .expect("publish baseline blob");
+        let content_hash = sha256_file(&node.path);
+        let rel_path = node
+            .path
+            .strip_prefix(&spec.source_root)
+            .ok()
+            .and_then(|p| p.to_str())
+            .map(|s| s.replace('\\', "/"))
+            .unwrap_or_else(|| source_path.clone());
+        let own_unit_digest =
+            compute_own_unit_wire_digest(&node.analysis, &content_hash, &rel_path)
+                .expect("own unit wire digest");
+        let local_edges: BTreeMap<String, String> = base_prog
+            .imports
+            .local_edges(mod_id)
+            .into_iter()
+            .filter_map(|(binding, target_id)| {
+                let target_node = base_prog.nodes.get(target_id)?;
+                let target_rel = target_node
+                    .path
+                    .strip_prefix(&spec.package_root)
+                    .ok()
+                    .and_then(|p| p.to_str())
+                    .map(|s| s.replace('\\', "/"))?;
+                Some((binding.clone(), target_rel))
+            })
+            .collect();
+        let omitted_providers: BTreeSet<String> = local_edges.keys().cloned().collect();
+        let retained_provider_closure_digest = compute_retained_provider_closure_digest(
+            &node.analysis.provider_units,
+            Some(&omitted_providers),
+            &mut closure_memo,
+        )
+        .expect("closure wire digest");
+        let module = LogicalModuleId::new(pkg.clone(), &source_path).expect("logical module id");
+        let key = TransportReuseKey {
+            schema_version: TRANSPORT_REUSE_SCHEMA_VERSION,
+            encoding: PayloadEncoding::Text,
+            tier: ArtifactTier::Hir,
+            hir_schema_version: radix_hir_fhir::SCHEMA_VERSION,
+            wire_shape_hash: 0,
+            host_float_widen: false,
+            init_mode: HirInitMode::Eager,
+            supports_rational: false,
+            policy_digest: policy_digest.clone(),
+            carriage_mode: ProviderCarriageMode::OmitCarried,
+            omitted_providers,
+            source_path: source_path.clone(),
+            relative_path: rel_path,
+            local_edges,
+            external_providers: evidence.external_providers.clone(),
+            own_unit_digest,
+            retained_provider_closure_digest,
+        };
+        let transport_reuse =
+            TransportReuseEvidence::build(key).expect("build baseline transport evidence");
+        let artifact = ModuleArtifactRecord {
+            module,
+            display_name: Some(source_path.clone()),
+            tier: ArtifactTier::Hir,
+            profile: TierProfile {
+                schema_version: radix_hir_fhir::SCHEMA_VERSION,
+                provider_carriage: ProviderCarriageMode::OmitCarried,
+                policy: TierPolicy::Hir {
+                    host_float_widen: false,
+                    init_mode: HirInitMode::Eager,
+                },
+            },
+            derivation_key: DerivationKey::parse(
+                "matrix.baseline",
+                Sha256Hex::of_bytes(source_path.as_bytes()).as_str(),
+            )
+            .expect("derivation key"),
+            payload_digest,
+            metadata_digest: None,
+        };
+        modules.insert(
+            source_path,
+            FrontendSkipBaselineModule {
+                evidence,
+                transport_reuse,
+                artifact,
+            },
+        );
+    }
+
+    Some(CachedIncrementalBaseline {
+        baseline: FrontendSkipBaseline {
+            input_fingerprint,
+            policy_digest: policy_digest.clone(),
+            encoding: PayloadEncoding::Text,
+            hir_schema_version: radix_hir_fhir::SCHEMA_VERSION,
+            wire_shape_hash: 0,
+            host_float_widen: false,
+            carriage_mode: carriage,
+            supports_rational: false,
+            rational_checked: true,
+            modules,
+            library_facts: captured.library_facts,
+            template_deps: None,
+        },
+        blobs,
+        baseline_faber_by_source,
+        _store_dir: store_dir,
+    })
+}
+
 #[test]
 fn matrix_implementation_signature_and_provider_body_edits() {
     let pkg = app_pkg_id();
@@ -1011,6 +1210,12 @@ fn matrix_implementation_signature_and_provider_body_edits() {
         let (libhome, app_root, ext_file) =
             write_matrix_package(tmp.path(), HELPER_EN_V1, MAIN_THREE_MOD_V1, true);
         let cfg = fhir_cfg(&libhome);
+        let inc_policy_digest = baseline_policy(WASM_TARGET_NAME, "en")
+            .compute_digest()
+            .expect("baseline policy digest");
+        let inc_baseline =
+            build_frontend_skip_baseline(&pkg, &app_root, &cfg, case.carriage, &inc_policy_digest)
+                .expect("matrix fixture must be eligible for baseline frontend-skip capture");
 
         let (mut base_prog, mut base_lib) =
             analyze_package_retaining_library_cache(&cfg, &app_root, &test_analysis_seams())
@@ -1073,21 +1278,140 @@ fn matrix_implementation_signature_and_provider_body_edits() {
         );
         (case.check_reason)(&plan, &pkg, &helper_id);
 
-        // Fresh vs incremental HirFaber output and diagnostic parity across all local modules.
+        // Fresh forced-source build vs REAL incremental build reusing the baseline cache/blobs.
         let fresh_prog = analyze_package_forced_source(&cfg, &app_root, &test_analysis_seams())
             .expect("fresh analyze");
+        let fresh_out = faber_outputs(&fresh_prog);
+        let (attempt, inc_counts) = phase_counts::measure(|| {
+            analyze_package_with_frontend_skip(
+                &cfg,
+                &app_root,
+                &test_analysis_seams(),
+                &pkg,
+                &inc_baseline.baseline,
+                default_norma(),
+            )
+            .expect("incremental frontend-skip attempt")
+        });
+        match attempt {
+            FrontendSkipAttempt::Incremental(inc_prog) => {
+                assert!(
+                    inc_counts.modules_skipped_frontend > 0,
+                    "case `{}` incremental run must skip at least one unchanged module",
+                    case.label
+                );
+                assert_eq!(
+                    inc_prog.diagnostics.len(),
+                    fresh_prog.diagnostics.len(),
+                    "case `{}` incremental diagnostic count must match fresh",
+                    case.label
+                );
+                let mut inc_out = BTreeMap::new();
+                for node in inc_prog.nodes.values() {
+                    match node {
+                        IncrementalPackageNode::Skipped(skipped)
+                        | IncrementalPackageNode::ReloadedLazy(skipped) => {
+                            let bytes = match inc_baseline
+                                .blobs
+                                .read_verified(&skipped.artifact.payload_digest)
+                                .expect("verify cached baseline blob")
+                            {
+                                BlobReadOutcome::Hit(bytes) => bytes,
+                                other => panic!(
+                                    "case `{}`: expected verified baseline blob hit for `{}`, got {other:?}",
+                                    case.label, skipped.source_path
+                                ),
+                            };
+                            let text = String::from_utf8(bytes).expect("utf8 baseline HirFaber");
+                            assert_eq!(
+                                text, inc_baseline.baseline_faber_by_source[&skipped.source_path],
+                                "case `{}`: reused blob must match baseline HirFaber",
+                                case.label
+                            );
+                            let key = if skipped.is_entry {
+                                "local:entry".to_owned()
+                            } else {
+                                skipped
+                                    .path
+                                    .file_name()
+                                    .and_then(|s| s.to_str())
+                                    .unwrap_or("unknown")
+                                    .to_owned()
+                            };
+                            inc_out.insert(key, text);
+                        }
+                        IncrementalPackageNode::Analyzed(analyzed) => {
+                            let key = if analyzed.is_entry {
+                                "local:entry".to_owned()
+                            } else {
+                                analyzed
+                                    .path
+                                    .file_name()
+                                    .and_then(|s| s.to_str())
+                                    .unwrap_or("unknown")
+                                    .to_owned()
+                            };
+                            let emitted = emit_from_analyzed(
+                                &analyzed.analysis.hir,
+                                &analyzed.analysis.types,
+                                &analyzed.analysis.interner,
+                            )
+                            .expect("incremental analyzed HirFaber emit")
+                            .code;
+                            inc_out.insert(key, emitted);
+                        }
+                    }
+                }
+                assert_eq!(
+                    inc_out, fresh_out,
+                    "case `{}` incremental output must match forced-source fresh build",
+                    case.label
+                );
+                match case.label {
+                    "noop_omit" => {
+                        assert_eq!(inc_counts.modules_analyzed, 0);
+                        assert_eq!(inc_counts.modules_skipped_frontend, 3);
+                    }
+                    "impl_only_local_helper_omit" => {
+                        assert_eq!(inc_counts.modules_analyzed, 1);
+                        assert_eq!(inc_counts.modules_skipped_frontend, 2);
+                    }
+                    other => panic!("unexpected incremental hit for case `{other}`"),
+                }
+            }
+            FrontendSkipAttempt::Fallback { reason } => {
+                match case.label {
+                    "impl_only_local_helper_include" => {
+                        assert_eq!(reason, super::FrontendSkipMissReason::PolicyMismatch);
+                    }
+                    "public_sig_local_helper" => {}
+                    "changed_external_provider_body" => {
+                        assert!(
+                            matches!(
+                                reason,
+                                super::FrontendSkipMissReason::ExternalInputsChanged { .. }
+                            ),
+                            "expected ExternalInputsChanged for external body edit, got {reason:?}"
+                        );
+                    }
+                    other => panic!(
+                        "case `{other}` expected incremental reuse, got fallback: {reason:?}"
+                    ),
+                }
+                assert_eq!(faber_outputs(&cur_prog), fresh_out);
+                assert_eq!(
+                    cur_prog.diagnostics.len(),
+                    fresh_prog.diagnostics.len(),
+                    "case `{}` fallback diagnostic count must match fresh",
+                    case.label
+                );
+            }
+        }
         let base_out = faber_outputs(&base_prog);
         let cur_out = faber_outputs(&cur_prog);
-        let fresh_out = faber_outputs(&fresh_prog);
         assert_eq!(
             cur_out, fresh_out,
-            "case `{}` incremental output must match fresh",
-            case.label
-        );
-        assert_eq!(
-            cur_prog.diagnostics.len(),
-            fresh_prog.diagnostics.len(),
-            "case `{}` incremental diagnostic count must match fresh",
+            "case `{}` current output must match fresh",
             case.label
         );
         assert_eq!(
