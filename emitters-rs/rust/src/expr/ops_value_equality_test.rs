@@ -399,3 +399,77 @@ fn long_text_concatenations_are_emitted_without_nested_format_macros() {
     assert_eq!(code.matches(".push_str(&format!").count(), 41, "{code}");
     assert!(!code.contains("format!(\"{}{}\""), "{code}");
 }
+
+#[test]
+fn negation_wraps_instant_and_dynamic_nil_comparisons() {
+    let mut types = TypeTable::new();
+    let instant = types.primitive(Primitive::Instant);
+    let dynamic = types.primitive(Primitive::Value);
+    let nil = types.primitive(Primitive::None);
+    let bool_ty = types.primitive(Primitive::Bool);
+    let option = types.intern(Type::Option(instant));
+    let hir = HirModule {
+        items: Vec::new(),
+        entry: None,
+        entry_annotations: Vec::new(),
+        entry_args_name: None,
+        entry_is_async: false,
+    };
+    let interner = Interner::new();
+    let codegen = RustCodegen::new_with_types(&hir, &interner, &types);
+    let expr = |id, ty, kind| HirExpression {
+        id: HirId(id),
+        kind,
+        ty: Some(ty),
+        span: Span::new(0, 0),
+    };
+    let path = |id, ty| expr(id, ty, HirExpressionKind::Path(radix_hir::DefId(id)));
+    for (op, lhs, rhs, infix) in [
+        (HirBinOp::NotEq, instant, instant, true),
+        (HirBinOp::StrictNotEq, instant, instant, true),
+        (HirBinOp::IsNot, instant, instant, true),
+        (HirBinOp::ApproxNotEq, instant, instant, true),
+        (HirBinOp::Eq, dynamic, nil, true),
+        (HirBinOp::NotEq, nil, dynamic, true),
+        (HirBinOp::Eq, instant, instant, false),
+        (HirBinOp::Eq, option, nil, false),
+    ] {
+        let operand = |id, ty| {
+            if ty == nil {
+                expr(id, ty, HirExpressionKind::Literal(HirLiteral::Nil))
+            } else {
+                path(id, ty)
+            }
+        };
+        let comparison = expr(
+            3,
+            bool_ty,
+            HirExpressionKind::Binary(op, Box::new(operand(1, lhs)), Box::new(operand(2, rhs))),
+        );
+        let shape = expr_emission_shape(&comparison, &types, &codegen);
+        assert_eq!(
+            matches!(shape, ExprEmissionShape::Operator(RANK_COMPARISON)),
+            infix
+        );
+        let mut writer = CodeWriter::new();
+        let mut emitter = ExprEmitter::new(
+            &codegen,
+            &types,
+            &mut writer,
+            ExprEmitPolicy::new(false, false, false),
+        );
+        generate_unary_expr_with_emitter(
+            &mut emitter,
+            HirUnOp::Not,
+            &comparison,
+            Some(bool_ty),
+            false,
+        )
+        .unwrap();
+        let code = writer.finish();
+        assert_eq!(code.starts_with("!("), infix, "{op:?}: {code}");
+        if infix {
+            assert!(code.ends_with(')'), "{code}");
+        }
+    }
+}

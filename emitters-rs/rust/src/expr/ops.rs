@@ -287,6 +287,20 @@ fn binary_emission_shape(
         {
             ExprEmissionShape::Block
         }
+        NotEq | StrictNotEq | IsNot if binary_has_instant_operand(lhs, rhs, types) => {
+            ExprEmissionShape::Operator(RANK_COMPARISON)
+        }
+        Eq | NotEq | StrictEq | StrictNotEq | Is | IsNot
+            if binary_has_nil_equality_operand_types(lhs, rhs, types)
+                && [lhs, rhs].iter().any(|expr| {
+                    matches!(
+                        null_operand_shape(expr, types, codegen),
+                        NullOperandShape::Dynamic
+                    )
+                }) =>
+        {
+            ExprEmissionShape::Operator(RANK_COMPARISON)
+        }
         Eq | NotEq | StrictEq | StrictNotEq | Lt | Gt | LtEq | GtEq | Is | IsNot
             if binary_has_instant_operand(lhs, rhs, types)
                 || binary_has_nil_equality_operand_types(lhs, rhs, types) =>
