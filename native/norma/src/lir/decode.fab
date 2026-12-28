@@ -67,7 +67,7 @@ fn w_child(ref sexp.Tree tree, signed id, signed index, string ctx) → signed �
 
 fn w_atom_kind(ref sexp.Tree tree, signed id, string ctx) → signed ⇥ types.CodecError {
     do {
-        return wire.hir_atom_kind(tree, id, MAX_ATOM_CHARS)
+        return wire.lir_atom_kind(tree, id, MAX_ATOM_CHARS)
     }
     catch err {
         let _ ? ← err
@@ -91,7 +91,7 @@ fn expect_sym(ref sexp.Tree tree, signed id, string ctx) → string ⇥ types.Co
 
 fn try_sym(ref sexp.Tree tree, signed id) → string {
     do {
-        let signed kind ← wire.hir_atom_kind(tree, id, MAX_ATOM_CHARS)
+        let signed kind ← wire.lir_atom_kind(tree, id, MAX_ATOM_CHARS)
 
         if kind ≢ 0 then return ""
 
@@ -293,7 +293,7 @@ fn expect_bool(ref sexp.Tree tree, signed id, string ctx) → bool ⇥ types.Cod
 
 fn is_nil(ref sexp.Tree tree, signed id) → bool {
     do {
-        return wire.hir_atom_kind(tree, id, MAX_ATOM_CHARS) ≡ 5
+        return wire.lir_atom_kind(tree, id, MAX_ATOM_CHARS) ≡ 5
     }
     catch err {
         let _ ? ← err
@@ -1267,7 +1267,7 @@ fn check_envelope_header(sexp.Tree tree) → ParsedHeader ⇥ types.CodecError {
     mut signed kind ← 0
 
     do {
-        kind ← wire.hir_atom_kind(tree, ver_node, MAX_ATOM_CHARS)
+        kind ← wire.lir_atom_kind(tree, ver_node, MAX_ATOM_CHARS)
     }
     catch err {
         let _ ? ← err
