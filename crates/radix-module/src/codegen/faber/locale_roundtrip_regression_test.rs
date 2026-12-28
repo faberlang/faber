@@ -112,3 +112,61 @@ fn target_specific_range_references_format() {
         assert_eq!(output, again.output.unwrap().code);
     }
 }
+
+#[test]
+fn heap_and_policy_float_methods_format_and_convert() {
+    let en = english_pack();
+    let la = crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("la")).unwrap();
+    let source = concat!(
+        "fn round_param<float F>(F x) → F {\n",
+        "    return x.floor()\n",
+        "}\n",
+        "fn use_heap() → bool {\n",
+        "    mut heap<signed> h ← empty\n",
+        "    h.push(1)\n",
+        "    let signed ∪ none top ← h.peek()\n",
+        "    let signed ∪ none popped ← h.pop()\n",
+        "    let signed len ← h.length()\n",
+        "    let bool done ← h.isempty()\n",
+        "    mut heap<string> hs ← empty\n",
+        "    hs.push(\"a\")\n",
+        "    let trapping<f64> t ← 1.5\n",
+        "    let f64 floored ← t.floor()\n",
+        "    let f64 raw ← 2.5\n",
+        "    let f64 param_floored ← round_param(raw)\n",
+        "    return done and len ≡ 0 and top ≢ null and popped ≢ null and floored ≺ param_floored and hs.length() ≡ 1\n",
+        "}\n",
+    );
+    for style in [crate::driver::FormatStyle::Preserve, crate::driver::FormatStyle::Common] {
+        let en_session = Session::new(
+            Config::default()
+                .with_target(Target::HirFaber)
+                .with_format_style(style)
+                .with_resolved_locale_pack(en.clone()),
+        );
+        let formatted = reemit_faber(&en_session, &en, "heap-format.fab", source);
+        assert!(formatted.success(), "{style:?} en format: {:?}", formatted.diagnostics);
+        let en_code = formatted.output.unwrap().code;
+        assert!(en_code.contains("h.push(1)"), "{style:?}: {en_code}");
+        assert!(!en_code.contains("__faber_glyph_round:"), "{style:?}: {en_code}");
+
+        let again = reemit_faber(&en_session, &en, "heap-format.fab", &en_code);
+        assert!(again.success(), "{style:?} en reformat: {:?}", again.diagnostics);
+        assert_eq!(en_code, again.output.unwrap().code);
+
+        let to_la = reemit_faber(&en_session, &la, "heap-format.fab", source);
+        assert!(to_la.success(), "{style:?} en->la: {:?}", to_la.diagnostics);
+        let la_code = to_la.output.unwrap().code;
+        assert!(la_code.contains("h.inice(1)"), "{style:?}: {la_code}");
+
+        let la_session = Session::new(
+            Config::default()
+                .with_target(Target::HirFaber)
+                .with_format_style(style)
+                .with_resolved_locale_pack(la.clone()),
+        );
+        let back_en = reemit_faber(&la_session, &en, "heap-format.fab", &la_code);
+        assert!(back_en.success(), "{style:?} la->en: {:?}", back_en.diagnostics);
+        assert!(back_en.output.unwrap().code.contains("h.push(1)"));
+    }
+}
