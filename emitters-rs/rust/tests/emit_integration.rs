@@ -1421,6 +1421,192 @@ mod multi_read_issue_19 {
         }
     }
 
+    #[test]
+    fn package_forwards_policy_specialized_namespace_call() {
+        use radix_hir::{HirTypeParam, HirTypeParamConstraint, HirTypeParamDomain};
+        use radix_types::{
+            GenericBindingSource, GenericPolicyArg, GenericWitness, ResolvedGenericBinding,
+            ResolvedGenericCall,
+        };
+        let ids = Ids::new(radix_types::USER_DEF_ID_BASE + 100);
+        let mut pi = Interner::new();
+        let name = pi.intern("saluta");
+        let p = pi.intern("P");
+        let fast = pi.intern("fast");
+        let def = ids.def();
+        let mut provider_fn = func_item(&ids, &mut pi, def, name, vec![], None, vec![], None, true);
+        if let HirItemKind::Function(f) = &mut provider_fn.kind {
+            f.type_params.push(HirTypeParam {
+                def_id: ids.def(),
+                kind: radix_syntax::GenericParamKind::Policy,
+                name: p,
+                span: span(),
+                constraint: HirTypeParamConstraint::Any,
+                default: None,
+                domain: Some(HirTypeParamDomain::Members(vec![fast])),
+            });
+        }
+        let provider = make_unit(
+            "src/provider.fab",
+            HirModule {
+                items: vec![provider_fn],
+                entry: None,
+                entry_annotations: vec![],
+                entry_args_name: None,
+                entry_is_async: false,
+            },
+            TypeTable::new(),
+            pi,
+            empty_resolver(),
+        );
+        let ids = Ids::new(radix_types::USER_DEF_ID_BASE + 500);
+        let mut ci = Interner::new();
+        let ns = ids.def();
+        let ns_name = ci.intern("p");
+        let path = ci.intern("pkg:provider");
+        let method = ci.intern("saluta");
+        let cp = ci.intern("P");
+        let cf = ci.intern("fast");
+        let import = HirItem {
+            annotations: vec![],
+            id: ids.hir(),
+            def_id: ids.def(),
+            kind: HirItemKind::Import(HirImport {
+                path,
+                visibility: Visibility::Private,
+                items: vec![HirImportItem {
+                    def_id: ns,
+                    name: ns_name,
+                    alias: None,
+                }],
+                selective: false,
+                target: None,
+            }),
+            span: span(),
+        };
+        let receiver = expr(&ids, None, HirExpressionKind::Path(ns));
+        let call = expr(
+            &ids,
+            None,
+            HirExpressionKind::MethodCall(Box::new(receiver), method, vec![], vec![], None),
+        );
+        let mut types = TypeTable::new();
+        types.resolved_generic_calls.push(ResolvedGenericCall {
+            call_span: span(),
+            call_id: Some(call.id),
+            callee: None,
+            bindings: vec![ResolvedGenericBinding {
+                name: cp,
+                source: GenericBindingSource::Explicit,
+                witness: GenericWitness::Policy(GenericPolicyArg::Policy(cf)),
+            }],
+        });
+        let consumer_name = ci.intern("consumer");
+        let consumer_def = ids.def();
+        let consumer_fn = func_item(
+            &ids,
+            &mut ci,
+            consumer_def,
+            consumer_name,
+            vec![],
+            None,
+            vec![],
+            Some(call),
+            true,
+        );
+        let mut resolver = empty_resolver();
+        resolver.module_bindings.push((ns, ns_name));
+        resolver.used_namespaces.push(ns_name);
+        resolver.namespace_exports.push((ns_name, vec![method]));
+        let consumer = make_unit(
+            "src/consumer.fab",
+            HirModule {
+                items: vec![import, consumer_fn],
+                entry: None,
+                entry_annotations: vec![],
+                entry_args_name: None,
+                entry_is_async: false,
+            },
+            types,
+            ci,
+            resolver,
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let pkg = serde_json::json!({"version": 1, "manifest": "[package]\nname = \"pkg\"\nversion = \"0.1.0\"\n\n[build]\nkind = \"lib\"\n", "entry": null, "modules": [
+            {"source":"src/provider.fab", "segments":["provider"], "document":"provider.fab", "imports":[], "providers":[]},
+            {"source":"src/consumer.fab", "segments":["consumer"], "document":"consumer.fab", "imports":[{"binding":"p", "source":"src/provider.fab"}], "providers":[]}
+        ], "device": null});
+        std::fs::write(
+            dir.path().join("package.json"),
+            serde_json::to_string(&pkg).unwrap(),
+        )
+        .unwrap();
+        for (unit, document) in [(provider, "provider.fab"), (consumer, "consumer.fab")] {
+            let metadata = unit.artifact;
+            let functions = metadata
+                .hir
+                .items
+                .iter()
+                .filter_map(|item| match &item.kind {
+                    HirItemKind::Function(_) => Some((
+                        item.def_id,
+                        radix_hir_fhir::FunctionEligibilityWire {
+                            status: radix_hir_fhir::EligibilityStatusWire::Unproven,
+                            reasons: vec![radix_hir_fhir::EligibilityReasonWire::MissingAnalysis],
+                            dependencies: vec![],
+                        },
+                    )),
+                    _ => None,
+                })
+                .collect();
+            let artifact = radix_hir_fhir::HirArtifact {
+                schema_version: radix_hir_fhir::SCHEMA_VERSION,
+                shape_hash: radix_hir_fhir::wire_shape_hash(),
+                source_identity: metadata.source_identity,
+                portable_policy: String::new(),
+                hir: metadata.hir,
+                presentation: metadata.presentation,
+                cli_program: None,
+                types: unit.types.snapshot(),
+                authored_wide_int: None,
+                resolved_generic_calls: unit.types.resolved_generic_calls.clone(),
+                conversion_policy_verdicts: vec![],
+                radix_lanes: vec![],
+                interner: unit.interner.to_string_table(),
+                resolver: metadata.resolver,
+                libraries: metadata.libraries,
+                function_facts: metadata.function_facts,
+                callable_discipline: vec![],
+                resolved_uses: vec![],
+                analysis_stamp: 0,
+                gpu_builtins: vec![],
+                capability_provenance: Default::default(),
+                provider_units: BTreeMap::new(),
+                local_constant_facts: vec![],
+                shape_obligations: Default::default(),
+                contract_roles: Default::default(),
+                kernel_requirements: Default::default(),
+                kernel_eligibility: KernelEligibilityWire { functions },
+                tensor_edge_policies: Default::default(),
+                display_tokens: metadata.display_tokens,
+                conversation_constructor: None,
+                discard_binding_exprs: vec![],
+                deprecations: Default::default(),
+            };
+            let text = radix_hir_fhir::encode_sexp(&artifact).expect("encode current-schema unit");
+            std::fs::write(dir.path().join(document), format!("+++ sexp hir\n{text}")).unwrap();
+        }
+        let out = faber_emit_rust::emit_rust_package_dir(dir.path())
+            .expect("load and emit package transport");
+        assert!(
+            out.code
+                .contains("crate::provider::saluta__faber_policy_66617374()"),
+            "{}",
+            out.code
+        );
+        assert!(!out.code.contains("compile_error!"), "{}", out.code);
+    }
+
     fn compile_and_run_rust(code: &str, name: &str) -> String {
         let runtime_path = resolve_faber_runtime_path().expect("resolve embedded faber runtime");
         let dir = tempfile::tempdir().expect("tempdir for compiled test crate");
