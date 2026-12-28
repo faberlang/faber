@@ -218,6 +218,7 @@ fn insert_handle(handle: Handle) -> i64 {
 /// provider are unchanged. Streams already transferred to WebSocket belong to that leaf.
 pub fn reset_handles() {
     crate::http_reactor::reset_server_handles();
+    crate::http_reactor::client_routes::reset_client_pools();
     // Socket shutdown during Drop must happen after releasing the registry locks.
     let handles = with_handles(std::mem::take);
     drop(handles);
@@ -276,6 +277,18 @@ pub(crate) const ROUTES: &[&str] = &[
     "http:server_ws_close",
     "http:server_body_credit",
     "http:server_stats",
+    "http:client_open_pool",
+    "http:client_close_pool",
+    "http:client_start",
+    "http:client_start_stream",
+    "http:client_send_body",
+    "http:client_finish_body",
+    "http:client_cancel",
+    "http:client_ws_connect",
+    "http:client_ws_send",
+    "http:client_ws_close",
+    "http:client_next_events",
+    "http:client_stats",
 ];
 
 /// Test exact registered route membership without opening sockets or validating arguments.
@@ -388,6 +401,18 @@ pub fn serve(route: &str, args: &[Arg]) -> Option<Result<Reply, LeafError>> {
         "http:respond_finish" => respond_finish(args),
         "http:stop" => stop(args),
         "http:port" => port(args),
+        "http:client_open_pool" => crate::http_reactor::client_routes::open_pool(args),
+        "http:client_close_pool" => crate::http_reactor::client_routes::close_pool(args),
+        "http:client_start" => crate::http_reactor::client_routes::start(args),
+        "http:client_start_stream" => crate::http_reactor::client_routes::start_stream(args),
+        "http:client_send_body" => crate::http_reactor::client_routes::send_body(args),
+        "http:client_finish_body" => crate::http_reactor::client_routes::finish_body(args),
+        "http:client_cancel" => crate::http_reactor::client_routes::cancel(args),
+        "http:client_ws_connect" => crate::http_reactor::client_routes::ws_connect(args),
+        "http:client_ws_send" => crate::http_reactor::client_routes::ws_send(args),
+        "http:client_ws_close" => crate::http_reactor::client_routes::ws_close(args),
+        "http:client_next_events" => crate::http_reactor::client_routes::next_events(args),
+        "http:client_stats" => crate::http_reactor::client_routes::stats(args),
         _ => return crate::http_reactor::server_routes::serve(route, args),
     };
     Some(result)

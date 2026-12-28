@@ -5,6 +5,17 @@
 // Client reactor primitives land ahead of the client event-loop integration; keep builds quiet until wired.
 #![allow(dead_code, unused_imports)]
 
+mod client_args;
+mod client_dns;
+mod client_engine;
+mod client_fsm;
+mod client_io;
+mod client_pool;
+mod client_proto;
+pub(crate) mod client_routes;
+mod client_state;
+mod client_types;
+mod client_ws;
 pub(crate) mod parser;
 pub(crate) mod server_engine;
 pub(crate) mod server_engine_dispatch;
