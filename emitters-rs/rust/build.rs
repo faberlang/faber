@@ -2,7 +2,7 @@
 //! runtime-backed programs without a source checkout.
 //!
 //! The table holds `runtime/rust` from this repository and `crates/faber-leaf`
-//! from the `faberlang/faber` checkout that the emitter itself depends on.
+//! and its `faber-channel-wire` dependency from the same checkout.
 //! `src/embedded_runtime.rs` writes it out again at the same relative paths.
 
 use std::fmt::Write as _;
@@ -41,6 +41,22 @@ fn main() {
     entries.push((
         "crates/faber-leaf/Cargo.toml".to_owned(),
         leaf.join("Cargo.toml"),
+    ));
+
+    let wire = root.join("../../crates/faber-channel-wire");
+    println!(
+        "cargo:rerun-if-changed={}",
+        wire.join("Cargo.toml").display()
+    );
+    println!("cargo:rerun-if-changed={}", wire.join("src").display());
+    collect(
+        &wire.join("src"),
+        "crates/faber-channel-wire/src",
+        &mut entries,
+    );
+    entries.push((
+        "crates/faber-channel-wire/Cargo.toml".to_owned(),
+        wire.join("Cargo.toml"),
     ));
 
     let manifest = out_dir.join("runtime-Cargo.toml");
