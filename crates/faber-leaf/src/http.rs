@@ -196,10 +196,15 @@ fn with_requests<T>(f: impl FnOnce(&mut HashMap<String, RequestSlot>) -> T) -> T
     f(guard.get_or_insert_with(HashMap::new))
 }
 
+/// Allocate a process-local integer handle id shared across legacy and reactor HTTP listeners.
+pub(crate) fn alloc_handle_id() -> i64 {
+    NEXT_ID.fetch_add(1, Ordering::Relaxed)
+}
+
 /// Allocate a process-local integer id; relaxed ordering is enough because the mutex publishes
 /// the resource itself. This counter is not restarted by reset.
 fn insert_handle(handle: Handle) -> i64 {
-    let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+    let id = alloc_handle_id();
     with_handles(|map| {
         map.insert(id, handle);
     });
@@ -212,6 +217,7 @@ fn insert_handle(handle: Handle) -> i64 {
 /// finish but cannot rejoin a removed listener. Allocation counters and the installed TLS
 /// provider are unchanged. Streams already transferred to WebSocket belong to that leaf.
 pub fn reset_handles() {
+    crate::http_reactor::reset_server_handles();
     // Socket shutdown during Drop must happen after releasing the registry locks.
     let handles = with_handles(std::mem::take);
     drop(handles);
@@ -225,10 +231,13 @@ pub fn reset_handles() {
 pub(crate) fn take_upgrade(
     request_id: &str,
 ) -> Result<(IoStream, Vec<(String, String)>), LeafError> {
-    with_requests(|map| match map.remove(request_id) {
-        Some(slot) => Ok((slot.connection.stream, slot.headers)),
-        None => Err(LeafError::closed("websocket:accept", "request closed")),
-    })
+    if let Some(slot) = with_requests(|map| map.remove(request_id)) {
+        return Ok((slot.connection.stream, slot.headers));
+    }
+    if let Some(res) = crate::http_reactor::take_server_upgrade(request_id) {
+        return res;
+    }
+    Err(LeafError::closed("websocket:accept", "request closed"))
 }
 
 /// Route names this leaf serves. Must match the `serve` match arms below.
@@ -256,6 +265,17 @@ pub(crate) const ROUTES: &[&str] = &[
     "http:respond_finish",
     "http:stop",
     "http:port",
+    "http:server_bind",
+    "http:server_next_events",
+    "http:server_reply",
+    "http:server_open_stream",
+    "http:server_push_chunk",
+    "http:server_finish_writer",
+    "http:server_upgrade_ws",
+    "http:server_ws_send",
+    "http:server_ws_close",
+    "http:server_body_credit",
+    "http:server_stats",
 ];
 
 /// Test exact registered route membership without opening sockets or validating arguments.
@@ -368,7 +388,7 @@ pub fn serve(route: &str, args: &[Arg]) -> Option<Result<Reply, LeafError>> {
         "http:respond_finish" => respond_finish(args),
         "http:stop" => stop(args),
         "http:port" => port(args),
-        _ => return None,
+        _ => return crate::http_reactor::server_routes::serve(route, args),
     };
     Some(result)
 }
@@ -446,7 +466,10 @@ fn headers_from_arg(arg: &Arg) -> Result<Vec<(String, String)>, LeafError> {
 }
 
 /// Headers argument or none at `index`; absent means no headers.
-fn optional_headers(args: &[Arg], index: usize) -> Result<Vec<(String, String)>, LeafError> {
+pub(crate) fn optional_headers(
+    args: &[Arg],
+    index: usize,
+) -> Result<Vec<(String, String)>, LeafError> {
     match args.get(index) {
         Some(arg) => headers_from_arg(arg),
         None => Ok(Vec::new()),
@@ -463,7 +486,7 @@ fn body_from_arg(arg: &Arg) -> Vec<u8> {
 }
 
 /// Preserve header order and duplicates as nested `name`/`value` reply maps.
-fn headers_reply(headers: &[(String, String)]) -> Reply {
+pub(crate) fn headers_reply(headers: &[(String, String)]) -> Reply {
     Reply::List(
         headers
             .iter()
@@ -1612,8 +1635,11 @@ fn write_response(
 fn stop(args: &[Arg]) -> Result<Reply, LeafError> {
     const ROUTE: &str = "http:stop";
     let id = expect_int(ROUTE, args, 0, "handle")?;
-    let handle = with_handles(|map| map.remove(&id));
-    drop(handle);
+    let stopped_server = crate::http_reactor::server_stop(id);
+    if !stopped_server {
+        let handle = with_handles(|map| map.remove(&id));
+        drop(handle);
+    }
     Ok(Reply::Unit)
 }
 
@@ -1621,6 +1647,9 @@ fn stop(args: &[Arg]) -> Result<Reply, LeafError> {
 fn port(args: &[Arg]) -> Result<Reply, LeafError> {
     const ROUTE: &str = "http:port";
     let id = expect_int(ROUTE, args, 0, "handle")?;
+    if let Some(p) = crate::http_reactor::server_port(id) {
+        return Ok(Reply::Int(i64::from(p)));
+    }
     with_handles(|map| match map.get(&id) {
         Some(Handle::Listener { listener, .. }) => listener
             .local_addr()

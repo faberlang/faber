@@ -1,11 +1,46 @@
 //! Non-blocking HTTP/1.1 codec, RFC 6455 WebSocket framer, generational slab,
-//! deadline timer heap, shrink-on-drain byte queue, and cross-Unix socket/TLS
-//! primitives backing the reactor-based HTTP runtime.
+//! deadline timer heap, shrink-on-drain byte queue, cross-Unix socket/TLS
+//! primitives, and the sharded HTTP/1.1, SSE, and WebSocket server reactor.
 
-// Primitives land ahead of the reactor event-loop integration; keep builds quiet until wired.
+// Client reactor primitives land ahead of the client event-loop integration; keep builds quiet until wired.
 #![allow(dead_code, unused_imports)]
 
 pub(crate) mod parser;
+pub(crate) mod server_engine;
+pub(crate) mod server_engine_dispatch;
+pub(crate) mod server_events;
+pub(crate) mod server_routes;
+pub(crate) mod server_shard;
+pub(crate) mod server_shard_cmd;
+pub(crate) mod server_shard_decode;
+pub(crate) mod server_shard_io;
+pub(crate) mod server_shard_ws;
+#[cfg(test)]
+#[path = "server_test.rs"]
+mod server_tests;
+pub(crate) mod server_transport;
+pub(crate) mod server_types;
 pub(crate) mod slab;
 pub(crate) mod sys;
 pub(crate) mod ws_codec;
+
+#[cfg(unix)]
+pub(crate) use server_engine::{reset_server_handles, server_port, server_stop};
+#[cfg(unix)]
+pub(crate) use server_engine_dispatch::take_server_upgrade;
+#[cfg(not(unix))]
+pub(crate) fn reset_server_handles() {}
+#[cfg(not(unix))]
+pub(crate) fn server_port(_id: i64) -> Option<u16> {
+    None
+}
+#[cfg(not(unix))]
+pub(crate) fn server_stop(_id: i64) -> bool {
+    false
+}
+#[cfg(not(unix))]
+pub(crate) fn take_server_upgrade(
+    _request_id: &str,
+) -> Option<Result<(crate::http::IoStream, Vec<(String, String)>), crate::error::LeafError>> {
+    None
+}
