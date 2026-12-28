@@ -2153,9 +2153,10 @@ lege_expr      := 'lege' 'lineam'?
 # A field map walks immediate fields of records or rebuildable classes with a
 # pure body; lockstep sources have matching labels and `apud` binds a field name.
 # An explicit result type builds a record; field order and descent are not promised.
-# A space map binds positions with `apud` and builds initialized value and
-# validity tensors, retaining base positions and holes. `et` joins source binders;
-# comma heads are refused.
+# A space map has one source, binds positions with `apud`, and builds initialized
+# value and validity tensors retaining base positions and holes. Membership is
+# checked before its body. Field-map `et` joins sources and binders; mixed or
+# multiple space sources and comma heads are refused.
 mapa_expr := 'mapa' 'ex' equality ('et' equality)* apud_clause? ('sit' IDENTIFIER ('et' IDENTIFIER)*)? ('→' type_annotation)? block_stmt
 # General shaped-source reduction. `via` is mandatory; the operator is one of
 # the ten locale-pack words below. Grouping is contextual.
