@@ -142,7 +142,10 @@ const ARRAY_GET_F64_OLD: &str = r#"    __faber_rt_v1_array_get_f64(h, idx) {
     },"#;
 
 const ARRAY_GET_F64_NEW: &str = r#"    __faber_rt_v1_array_get_f64(h, idx) {
-      const arr = handles.get(h, "array");
+      const arr = handles.get(h);
+      if (!["array", "stack", "queue"].includes(arr.kind)) {
+        throw new Error(`faber host handle ${h} has kind '${arr.kind}', expected 'array'`);
+      }
       const i = Number(idx);
       if (!Number.isInteger(i) || i < 0 || i >= arr.items.length) {
         const line = i < 0
