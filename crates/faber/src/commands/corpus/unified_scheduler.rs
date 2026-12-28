@@ -18,8 +18,8 @@ const REPORT_CAP: usize = (DEFAULT_MAX_FRAME_BYTES - 65536) / 4;
 
 pub(super) fn run_manifest(manifest: &CaseManifestSet, config: &UnifiedConfig) -> UnifiedRunReport {
     let mut cases = Vec::with_capacity(manifest.cases.len());
-    let stats = run_ordered(manifest, config, &mut |case| cases.push(case));
-    summarize_cases(cases, stats)
+    let (stats, error) = run_ordered(manifest, config, &mut |case| cases.push(case));
+    summarize_cases(cases, stats, error)
 }
 
 // The callback is deliberately ordered; the JSONL streaming follow-up can consume it directly.
@@ -27,7 +27,10 @@ fn run_ordered<F: FnMut(CaseReport)>(
     manifest: &CaseManifestSet,
     config: &UnifiedConfig,
     on_case: &mut F,
-) -> Option<super::super::supervisor::SupervisorStats> {
+) -> (
+    Option<super::super::supervisor::SupervisorStats>,
+    Option<String>,
+) {
     let program = match std::env::current_exe() {
         Ok(program) => program,
         Err(error) => {
@@ -38,7 +41,7 @@ fn run_ordered<F: FnMut(CaseReport)>(
                     &format!("worker executable: {error}"),
                 ));
             }
-            return None;
+            return (None, Some(format!("worker executable: {error}")));
         }
     };
     run_with_worker(
@@ -58,7 +61,10 @@ fn run_with_worker<F: FnMut(CaseReport)>(
     program: std::path::PathBuf,
     args: Vec<String>,
     timeout_override: Option<std::time::Duration>,
-) -> Option<super::super::supervisor::SupervisorStats> {
+) -> (
+    Option<super::super::supervisor::SupervisorStats>,
+    Option<String>,
+) {
     let encoding_errors = std::cell::RefCell::new(std::collections::BTreeMap::new());
     let jobs = manifest.cases.iter().map(|case| {
         let request = CaseRequest::new(case.clone(), manifest.targets.clone(), config);
@@ -108,6 +114,7 @@ fn run_with_worker<F: FnMut(CaseReport)>(
     let mut supervisor =
         ResidentSupervisor::new(settings, backend).expect("valid unified worker configuration");
     let mut emitted = 0;
+    let mut scheduling_error = None;
     let result = supervisor.run(jobs, &mut |terminal| {
         let case = &manifest.cases[emitted];
         let report = encoding_errors
@@ -117,12 +124,17 @@ fn run_with_worker<F: FnMut(CaseReport)>(
                 || decode_case(case, &manifest.targets, terminal),
                 |error| Err(format!("worker request encoding: {error}")),
             )
-            .unwrap_or_else(|error| failed_case(case, &manifest.targets, &error));
+            .unwrap_or_else(|error| {
+                if scheduling_error.is_none() {
+                    scheduling_error = Some(format!("case {}: {error}", case.id));
+                }
+                failed_case(case, &manifest.targets, &error)
+            });
         emitted += 1;
         on_case(report);
     });
     match result {
-        Ok(stats) => Some(stats),
+        Ok(stats) => (Some(stats), scheduling_error),
         Err(error) => {
             for case in &manifest.cases[emitted..] {
                 on_case(failed_case(
@@ -131,9 +143,10 @@ fn run_with_worker<F: FnMut(CaseReport)>(
                     &format!("worker supervisor: {error}"),
                 ));
             }
-            let mut stats = supervisor.stats().clone();
-            stats.worker_losses += 1;
-            Some(stats)
+            let detail = format!("worker supervisor: {error}");
+            let error =
+                scheduling_error.map_or(detail.clone(), |prior| format!("{prior}; {detail}"));
+            (Some(supervisor.stats().clone()), Some(error))
         }
     }
 }

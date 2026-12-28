@@ -157,6 +157,7 @@ fn fake_unified_worker_entry() {
             row.status = "pass";
             row.reason = None;
         }
+        let truncated = case_id == "truncated";
         let response = ControlResponse::Completed {
             protocol_version: PROTOCOL_VERSION,
             report_index,
@@ -167,7 +168,7 @@ fn fake_unified_worker_entry() {
             exit_code: 0,
             stdout: serde_json::to_vec(&report).expect("report"),
             stderr: Vec::new(),
-            stdout_truncated: false,
+            stdout_truncated: truncated,
             stderr_truncated: false,
             released: true,
         };
@@ -198,15 +199,16 @@ fn scheduler_orders_replaces_and_cleans_nested_target() {
     let exe = std::env::current_exe().expect("test executable");
     let args = vec!["-c".into(), "exec 3>&1; exec 1>/dev/null; FABER_TEST_CASE_WORKER=1 exec \"$1\" --nocapture fake_unified_worker_entry".into(), "worker".into(), exe.to_string_lossy().into_owned()];
     let mut reports = Vec::new();
-    let stats = run_with_worker(
+    let (stats, error) = run_with_worker(
         &manifest,
         &config,
         &mut |report| reports.push(report),
         "/bin/sh".into(),
         args,
         Some(std::time::Duration::from_secs(2)),
-    )
-    .expect("supervisor");
+    );
+    let stats = stats.expect("supervisor stats");
+    assert!(error.is_some());
     assert_eq!(
         reports
             .iter()
@@ -268,15 +270,16 @@ fn scheduler_counts_final_crash_and_timeout() {
         let exe = std::env::current_exe().expect("test executable");
         let args = vec!["-c".into(), "exec 3>&1; exec 1>/dev/null; FABER_TEST_CASE_WORKER=1 exec \"$1\" --nocapture fake_unified_worker_entry".into(), "worker".into(), exe.to_string_lossy().into_owned()];
         let mut reports = Vec::new();
-        let stats = run_with_worker(
+        let (stats, error) = run_with_worker(
             &manifest,
             &config,
             &mut |report| reports.push(report),
             "/bin/sh".into(),
             args,
             Some(std::time::Duration::from_secs(2)),
-        )
-        .expect("supervisor");
+        );
+        let stats = stats.expect("supervisor stats");
+        assert!(error.is_some());
         assert_eq!(reports.len(), 2);
         assert!(reports[1].targets.values().all(|row| row.status == "fail"));
         assert!(stats.worker_losses >= 1);
@@ -304,15 +307,16 @@ fn resident_artifacts_and_per_target_file_limit_and_graceful_shutdown() {
     let exe = std::env::current_exe().expect("test executable");
     let args = vec!["-c".into(), "exec 3>&1; exec 1>/dev/null; FABER_TEST_CASE_WORKER=1 exec \"$1\" --nocapture fake_unified_worker_entry".into(), "worker".into(), exe.to_string_lossy().into_owned()];
     let mut reports = Vec::new();
-    let stats = run_with_worker(
+    let (stats, error) = run_with_worker(
         &manifest,
         &config,
         &mut |report| reports.push(report),
         "/bin/sh".into(),
         args,
         Some(std::time::Duration::from_secs(5)),
-    )
-    .expect("supervisor");
+    );
+    let stats = stats.expect("supervisor stats");
+    assert!(error.is_none());
     assert_eq!(stats.worker_losses, 0);
     assert!(reports[0].targets.values().all(|row| row.status == "pass"));
     assert_eq!(
@@ -340,15 +344,16 @@ fn unresponsive_shutdown_is_bounded_and_reaps_worker() {
     let args = vec!["-c".into(), "exec 3>&1; exec 1>/dev/null; FABER_TEST_CASE_WORKER=1 exec \"$1\" --nocapture fake_unified_worker_entry".into(), "worker".into(), exe.to_string_lossy().into_owned()];
     let start = std::time::Instant::now();
     let mut reports = Vec::new();
-    run_with_worker(
+    let (stats, error) = run_with_worker(
         &manifest,
         &config,
         &mut |report| reports.push(report),
         "/bin/sh".into(),
         args,
         Some(std::time::Duration::from_secs(5)),
-    )
-    .expect("supervisor");
+    );
+    assert!(stats.is_some());
+    assert!(error.is_none());
     assert!(start.elapsed() < std::time::Duration::from_secs(5));
     assert!(reports[0].targets.values().all(|row| row.status == "pass"));
     let pid: i32 = std::fs::read_to_string(&manifest.cases[0].input)
@@ -356,4 +361,83 @@ fn unresponsive_shutdown_is_bounded_and_reaps_worker() {
         .parse()
         .expect("valid pid");
     assert_eq!(unsafe { libc::kill(pid, 0) }, -1, "worker must be reaped");
+}
+
+#[test]
+fn summary_distinguishes_missing_and_partial_scheduler_metrics() {
+    let missing = super::super::scheduler_summary(None, Some("worker executable unavailable"));
+    assert!(missing["worker_loss"].is_null());
+    assert!(missing["peak_active"].is_null());
+    assert!(missing["worker_loss_observed"].is_null());
+    assert_eq!(missing["scheduling_error"], "worker executable unavailable");
+
+    let stats = super::super::super::supervisor::SupervisorStats {
+        worker_losses: 0,
+        peak_active: 2,
+        ..Default::default()
+    };
+    let partial = super::super::scheduler_summary(Some(&stats), Some("truncated worker report"));
+    assert!(partial["worker_loss"].is_null());
+    assert!(partial["peak_active"].is_null());
+    assert_eq!(partial["worker_loss_observed"], 0);
+    assert_eq!(partial["peak_active_observed"], 2);
+    assert_eq!(partial["scheduling_error"], "truncated worker report");
+
+    let complete = super::super::scheduler_summary(Some(&stats), None);
+    assert_eq!(complete["worker_loss"], 0);
+    assert_eq!(complete["peak_active"], 2);
+    assert!(complete["scheduling_error"].is_null());
+}
+
+#[cfg(unix)]
+#[test]
+fn failed_worker_startup_exposes_error_without_claiming_zero_loss() {
+    let manifest = fixture();
+    let temp = tempfile::tempdir().expect("workspace");
+    let config = UnifiedConfig::new(1, temp.path().join("work"));
+    let mut reports = Vec::new();
+    let (stats, error) = run_with_worker(
+        &manifest,
+        &config,
+        &mut |case| reports.push(case),
+        temp.path().join("missing-worker"),
+        Vec::new(),
+        Some(std::time::Duration::from_secs(1)),
+    );
+    let summary = super::super::scheduler_summary(stats.as_ref(), error.as_deref());
+    assert!(error.is_some());
+    assert!(summary["worker_loss"].is_null());
+    assert!(summary["peak_active"].is_null());
+    assert!(summary["scheduling_error"].is_string());
+    assert!(reports[0].targets.values().all(|row| row.status == "fail"));
+}
+
+#[cfg(unix)]
+#[test]
+fn truncated_worker_report_marks_metrics_incomplete() {
+    let mut manifest = fixture();
+    manifest.cases[0].id = "truncated".to_owned();
+    let temp = tempfile::tempdir().expect("workspace");
+    let config = UnifiedConfig::new(1, temp.path().join("work"));
+    let exe = std::env::current_exe().expect("test executable");
+    let args = vec!["-c".into(), "exec 3>&1; exec 1>/dev/null; FABER_TEST_CASE_WORKER=1 exec \"$1\" --nocapture fake_unified_worker_entry".into(), "worker".into(), exe.to_string_lossy().into_owned()];
+    let mut reports = Vec::new();
+    let (stats, error) = run_with_worker(
+        &manifest,
+        &config,
+        &mut |case| reports.push(case),
+        "/bin/sh".into(),
+        args,
+        Some(std::time::Duration::from_secs(5)),
+    );
+    let summary = super::super::scheduler_summary(stats.as_ref(), error.as_deref());
+    assert!(
+        error
+            .as_deref()
+            .is_some_and(|error| error.contains("truncated"))
+    );
+    assert!(summary["worker_loss"].is_null());
+    assert!(summary["peak_active"].is_null());
+    assert!(summary["worker_loss_observed"].is_number());
+    assert!(reports[0].targets.values().all(|row| row.status == "fail"));
 }
