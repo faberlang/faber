@@ -49,6 +49,7 @@ fn is_signed_int_text(string raw) → bool {
     return seen_digit ≻ 0
 }
 
+@ public
 fn normalize_int_text(string raw) → string {
     if raw.length() ≡ 0 then return "0"
 
