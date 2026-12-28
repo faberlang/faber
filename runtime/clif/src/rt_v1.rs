@@ -125,6 +125,7 @@ const KEY_DESC_STRUCT: u32 = 2;
 const KEY_DESC_OPTION: u32 = 3;
 const KEY_DESC_DEREF_PTR: u32 = 4;
 const KEY_DESC_ROOT_MAGNUS: u32 = 5;
+const KEY_DESC_TAGGED: u32 = 6;
 
 fn desc_read_u32(desc: *const u8, cursor: &mut usize) -> u32 {
     let val = unsafe { desc.add(*cursor).cast::<u32>().read_unaligned() };
@@ -209,6 +210,29 @@ unsafe fn key_desc_eq_at(desc: *const u8, cursor: &mut usize, a: *const u8, b: *
                 unsafe { key_desc_eq_at(desc, cursor, a.add(pay_off), b.add(pay_off)) }
             }
         }
+        KEY_DESC_TAGGED => {
+            let offset = desc_read_u32(desc, cursor) as usize;
+            let count = desc_read_u32(desc, cursor);
+            let ta = i32::from_le(unsafe { a.add(offset).cast::<i32>().read_unaligned() });
+            let tb = i32::from_le(unsafe { b.add(offset).cast::<i32>().read_unaligned() });
+            let mut matched = false;
+            let mut equal = ta == tb;
+            for _ in 0..count {
+                let tag = desc_read_u32(desc, cursor) as i32;
+                let fields = desc_read_u32(desc, cursor);
+                let active = ta == tb && tag == ta;
+                matched |= active;
+                for _ in 0..fields {
+                    let off = desc_read_u32(desc, cursor) as usize;
+                    if active && equal {
+                        equal = unsafe { key_desc_eq_at(desc, cursor, a.add(off), b.add(off)) };
+                    } else {
+                        skip_key_desc(desc, cursor);
+                    }
+                }
+            }
+            matched && equal
+        }
         KEY_DESC_DEREF_PTR => {
             let pa = unsafe { a.cast::<*const u8>().read_unaligned() };
             let pb = unsafe { b.cast::<*const u8>().read_unaligned() };
@@ -242,6 +266,18 @@ fn skip_key_desc(desc: *const u8, cursor: &mut usize) {
             let _ = desc_read_u32(desc, cursor);
             let _ = desc_read_u32(desc, cursor);
             skip_key_desc(desc, cursor);
+        }
+        KEY_DESC_TAGGED => {
+            let _ = desc_read_u32(desc, cursor);
+            let count = desc_read_u32(desc, cursor);
+            for _ in 0..count {
+                let _ = desc_read_u32(desc, cursor);
+                let fields = desc_read_u32(desc, cursor);
+                for _ in 0..fields {
+                    let _ = desc_read_u32(desc, cursor);
+                    skip_key_desc(desc, cursor);
+                }
+            }
         }
         KEY_DESC_DEREF_PTR => skip_key_desc(desc, cursor),
         _ => {}

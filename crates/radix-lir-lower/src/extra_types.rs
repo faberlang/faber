@@ -1232,6 +1232,8 @@ impl FnLowerer<'_> {
                     l.kind,
                     AggregateLayoutKind::Struct { .. }
                         | AggregateLayoutKind::Tuple(_)
+                        | AggregateLayoutKind::Enum { .. }
+                        | AggregateLayoutKind::Union { .. }
                         | AggregateLayoutKind::Option { .. }
                 ) =>
             {
@@ -1284,6 +1286,8 @@ impl FnLowerer<'_> {
                     AggregateLayoutKind::Option { .. }
                         | AggregateLayoutKind::Struct { .. }
                         | AggregateLayoutKind::Tuple(_)
+                        | AggregateLayoutKind::Enum { .. }
+                        | AggregateLayoutKind::Union { .. }
                 ) =>
             {
                 self.encode_array_elem_value(key, key_repr, cursor, completed)?
@@ -1330,6 +1334,8 @@ impl FnLowerer<'_> {
                     AggregateLayoutKind::Option { .. }
                         | AggregateLayoutKind::Struct { .. }
                         | AggregateLayoutKind::Tuple(_)
+                        | AggregateLayoutKind::Enum { .. }
+                        | AggregateLayoutKind::Union { .. }
                 ) =>
             {
                 self.encode_array_elem_value(k_val, key_repr, cursor, completed)
@@ -1844,6 +1850,57 @@ fn encode_key_desc_node_ext(
                     out.extend_from_slice(&m.offset.to_le_bytes());
                     if !encode_key_desc_node_ext(lowerer, &m.repr, out, depth + 1) {
                         return false;
+                    }
+                }
+                true
+            }
+            AggregateLayoutKind::Enum { variants, .. } => {
+                let Ok(count) = u32::try_from(variants.len()) else {
+                    return false;
+                };
+                out.extend_from_slice(&6u32.to_le_bytes()); // KEY_DESC_TAGGED
+                out.extend_from_slice(&0u32.to_le_bytes());
+                out.extend_from_slice(&count.to_le_bytes());
+                for variant in variants {
+                    let (Ok(tag), Ok(count)) = (
+                        u32::try_from(variant.tag),
+                        u32::try_from(variant.fields.len()),
+                    ) else {
+                        return false;
+                    };
+                    out.extend_from_slice(&tag.to_le_bytes());
+                    out.extend_from_slice(&count.to_le_bytes());
+                    for field in &variant.fields {
+                        out.extend_from_slice(&field.offset.to_le_bytes());
+                        if !encode_key_desc_node_ext(lowerer, &field.repr, out, depth + 1) {
+                            return false;
+                        }
+                    }
+                }
+                true
+            }
+            AggregateLayoutKind::Union {
+                payload_offset,
+                members,
+            } => {
+                let Ok(count) = u32::try_from(members.len()) else {
+                    return false;
+                };
+                out.extend_from_slice(&6u32.to_le_bytes()); // KEY_DESC_TAGGED
+                out.extend_from_slice(&0u32.to_le_bytes());
+                out.extend_from_slice(&count.to_le_bytes());
+                for member in members {
+                    let Ok(tag) = u32::try_from(member.tag) else {
+                        return false;
+                    };
+                    out.extend_from_slice(&tag.to_le_bytes());
+                    let present = !matches!(member.repr, ValueRepr::Nil);
+                    out.extend_from_slice(&u32::from(present).to_le_bytes());
+                    if present {
+                        out.extend_from_slice(&payload_offset.to_le_bytes());
+                        if !encode_key_desc_node_ext(lowerer, &member.repr, out, depth + 1) {
+                            return false;
+                        }
                     }
                 }
                 true

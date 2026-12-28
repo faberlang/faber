@@ -1626,3 +1626,38 @@ fn rt_v1_missing_required_key_desc_never_matches_identity() {
         assert_eq!(__faber_rt_v1_map_contains(arena_ptr, map, key), 0);
     }
 }
+
+#[test]
+fn rt_v1_tagged_key_descriptor_dispatches_and_skips_members() {
+    use crate::rt_v1::__faber_rt_v1_map_set_key_desc;
+    use crate::rt_v1_collections::{__faber_rt_v1_map_contains, __faber_rt_v1_map_delete};
+    // A tagged node followed by a sibling field tests cursor consumption even on mismatch.
+    let words: [u32; 19] = [2, 2, 0, 6, 0, 2, 0, 1, 4, 1, 11, 1, 1, 4, 1, 11, 8, 1, 11];
+    let desc: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+    let arena = Arena::new();
+    let arena_ptr = std::ptr::from_ref(&arena);
+    let key = [0u32, 12, 7];
+    let equal = [0u32, 12, 7];
+    let different_tag = [1u32, 12, 7];
+    let different_sibling = [0u32, 12, 8];
+    let unknown = [99u32, 12, 7];
+    unsafe {
+        let map = __faber_rt_v1_map_new(arena_ptr, 7, 4);
+        __faber_rt_v1_map_set_key_desc(arena_ptr, map, desc.as_ptr());
+        __faber_rt_v1_map_put(arena_ptr, map, key.as_ptr() as i64, 9);
+        assert_eq!(
+            __faber_rt_v1_map_contains(arena_ptr, map, equal.as_ptr() as i64),
+            1
+        );
+        for other in [&different_tag, &different_sibling, &unknown] {
+            assert_eq!(
+                __faber_rt_v1_map_contains(arena_ptr, map, other.as_ptr() as i64),
+                0
+            );
+        }
+        assert_eq!(
+            __faber_rt_v1_map_delete(arena_ptr, map, equal.as_ptr() as i64),
+            1
+        );
+    }
+}
