@@ -500,3 +500,7 @@ impl Emitter<'_> {
         Ok(self.vector_result(result_element, width, &lanes, &prelude, effect))
     }
 }
+
+#[cfg(test)]
+#[path = "vector_test.rs"]
+mod vector_test;
