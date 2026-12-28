@@ -47,6 +47,7 @@ use radix::module::diagnostics::render_expanded_diagnostics;
 use radix::program::{analyze, qualify};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -288,6 +289,25 @@ impl UnifiedSummary {
         }
     }
 
+    fn record_case(&mut self, case_report: &CaseReport) {
+        self.cases += 1;
+        self.total_frontend_analyses += case_report.frontend_analyses;
+        self.total_shared_mir_lowerings += case_report.shared_mir_lowerings;
+        self.total_dispatched_reanalyses += case_report.dispatched_reanalyses;
+        if let Some(cache) = &case_report.cache {
+            match cache.status {
+                CacheStatus::Hit => self.cache_hits += 1,
+                CacheStatus::PartialHit => self.cache_partial_hits += 1,
+                CacheStatus::Miss => self.cache_misses += 1,
+            }
+            self.total_reanalyzed_modules += cache.reanalyzed_modules;
+            self.total_skipped_modules += cache.skipped_modules;
+        }
+        for target_report in case_report.targets.values() {
+            self.record_target(target_report);
+        }
+    }
+
     pub(super) fn refused_total(&self) -> usize {
         self.refused_designed + self.refused_not_yet + self.refused_never
     }
@@ -298,6 +318,7 @@ impl UnifiedSummary {
 }
 
 /// Complete report returned by [`run_manifest`].
+#[cfg(test)]
 #[derive(Clone, Debug)]
 pub(super) struct UnifiedRunReport {
     pub(super) cases: Vec<CaseReport>,
@@ -394,16 +415,23 @@ pub(super) fn execute(args: &CorpusRunArgs) {
         );
     }
 
-    let report = unified_scheduler::run_manifest(&manifest, &config);
-    for case in &report.cases {
-        for target in &manifest.targets {
-            if let Some(row) = case.targets.get(target) {
-                println!("{}", row.to_json_row(case));
-            }
+    let stdout = std::io::stdout();
+    let mut writer = stdout.lock();
+    let mut output = CaseOutput::new(&mut writer, &manifest.targets);
+    let (scheduler, scheduling_error) =
+        unified_scheduler::run_ordered(&manifest, &config, &mut |case| {
+            output.record(&case);
+        });
+    let summary = output.summary;
+    let output_error = output.error;
+    if let Some(error) = output_error {
+        if error.kind() != io::ErrorKind::BrokenPipe {
+            eprintln!("cannot write unified corpus output: {error}");
         }
+        drop(temp_root);
+        std::process::exit(faber_cli::exit_status::FAILURE);
     }
-    let summary = &report.summary;
-    if let Some(stats) = &report.scheduler {
+    if let Some(stats) = &scheduler {
         eprintln!(
             "unified workers (observed): peak_active={}, loss={}, spawned={}, replaced={}, timeouts={}, traps={}, malformed={}, peak_pending={}, peak_buffered={}",
             stats.peak_active,
@@ -417,7 +445,7 @@ pub(super) fn execute(args: &CorpusRunArgs) {
             stats.peak_completed_buffered
         );
     }
-    if let Some(error) = &report.scheduling_error {
+    if let Some(error) = &scheduling_error {
         eprintln!("unified scheduler error: {error}");
     }
     eprintln!(
@@ -439,11 +467,41 @@ pub(super) fn execute(args: &CorpusRunArgs) {
         summary.cache_partial_hits,
         summary.cache_misses,
     );
+    let summary_json = summary_json(
+        &summary,
+        &manifest.targets,
+        scheduler.as_ref(),
+        scheduling_error.as_deref(),
+        config.cache_dir.is_some(),
+    );
+    if let Err(error) =
+        write_without_sigpipe(|| writeln!(writer, "{summary_json}").and_then(|()| writer.flush()))
+    {
+        if error.kind() != io::ErrorKind::BrokenPipe {
+            eprintln!("cannot write unified corpus output: {error}");
+        }
+        drop(temp_root);
+        std::process::exit(faber_cli::exit_status::FAILURE);
+    }
+    let exit_code = exit_code_for_summary(&summary);
+    if exit_code != 0 {
+        drop(temp_root);
+        std::process::exit(exit_code);
+    }
+}
+
+fn summary_json(
+    summary: &UnifiedSummary,
+    targets: &[String],
+    scheduler: Option<&super::supervisor::SupervisorStats>,
+    scheduling_error: Option<&str>,
+    cache_enabled: bool,
+) -> Value {
     let mut summary_json = json!({
         "schema": 1,
         "type": "summary",
         "mode": "unified",
-        "targets": manifest.targets,
+        "targets": targets,
         "cases": summary.cases,
         "target_runs": summary.target_runs,
         "passed": summary.passed,
@@ -458,10 +516,7 @@ pub(super) fn execute(args: &CorpusRunArgs) {
         "shared_mir_lowerings": summary.total_shared_mir_lowerings,
         "dispatched_reanalyses": summary.total_dispatched_reanalyses,
     });
-    let scheduler_json = scheduler_summary(
-        report.scheduler.as_ref(),
-        report.scheduling_error.as_deref(),
-    );
+    let scheduler_json = scheduler_summary(scheduler, scheduling_error);
     summary_json
         .as_object_mut()
         .expect("summary object")
@@ -471,18 +526,87 @@ pub(super) fn execute(args: &CorpusRunArgs) {
                 .expect("scheduler object")
                 .clone(),
         );
-    if config.cache_dir.is_some() {
+    if cache_enabled {
         summary_json["cache_hits"] = json!(summary.cache_hits);
         summary_json["cache_partial_hits"] = json!(summary.cache_partial_hits);
         summary_json["cache_misses"] = json!(summary.cache_misses);
         summary_json["reanalyzed_modules"] = json!(summary.total_reanalyzed_modules);
         summary_json["skipped_modules"] = json!(summary.total_skipped_modules);
     }
-    println!("{summary_json}");
-    let exit_code = exit_code_for_summary(summary);
-    if exit_code != 0 {
-        std::process::exit(exit_code);
+    summary_json
+}
+
+struct CaseOutput<'a, W> {
+    writer: &'a mut W,
+    targets: &'a [String],
+    summary: UnifiedSummary,
+    error: Option<io::Error>,
+}
+
+impl<'a, W: Write> CaseOutput<'a, W> {
+    fn new(writer: &'a mut W, targets: &'a [String]) -> Self {
+        Self {
+            writer,
+            targets,
+            summary: UnifiedSummary::default(),
+            error: None,
+        }
     }
+
+    fn record(&mut self, case: &CaseReport) {
+        self.summary.record_case(case);
+        if self.error.is_none() {
+            self.error =
+                write_without_sigpipe(|| write_case(self.writer, case, self.targets)).err();
+        }
+    }
+}
+
+fn write_case(writer: &mut impl Write, case: &CaseReport, targets: &[String]) -> io::Result<()> {
+    for target in targets {
+        if let Some(row) = case.targets.get(target) {
+            writeln!(writer, "{}", row.to_json_row(case))?;
+        }
+    }
+    writer.flush()
+}
+
+// SIGPIPE is restored to default by the CLI. Block it only in the writing thread, consume
+// the signal generated by a failed write, then restore the caller's mask. Workers can still
+// finish and be reaped after the reader closes its pipe.
+#[cfg(unix)]
+fn write_without_sigpipe(f: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
+    unsafe {
+        let mut set: libc::sigset_t = std::mem::zeroed();
+        let mut old: libc::sigset_t = std::mem::zeroed();
+        libc::sigemptyset(&mut set);
+        libc::sigaddset(&mut set, libc::SIGPIPE);
+        let mask_error = libc::pthread_sigmask(libc::SIG_BLOCK, &set, &mut old);
+        if mask_error != 0 {
+            return Err(io::Error::from_raw_os_error(mask_error));
+        }
+        let mut pending: libc::sigset_t = std::mem::zeroed();
+        libc::sigpending(&mut pending);
+        let already_pending = libc::sigismember(&pending, libc::SIGPIPE) == 1;
+        let result = f();
+        libc::sigpending(&mut pending);
+        if libc::sigismember(&pending, libc::SIGPIPE) == 1
+            && !already_pending
+            && result
+                .as_ref()
+                .is_err_and(|e| e.kind() == io::ErrorKind::BrokenPipe)
+        {
+            let mut signal = 0;
+            libc::sigwait(&set, &mut signal);
+        }
+        libc::pthread_sigmask(libc::SIG_SETMASK, &old, std::ptr::null_mut());
+        result
+    }
+}
+
+#[cfg(not(unix))]
+fn write_without_sigpipe(f: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
+    f()
 }
 
 /// Process exit status matching `corpus.rs`: nonzero when any target failed.
@@ -529,31 +653,15 @@ pub(super) fn run_manifest<H: BackendHooks>(
     summarize_cases(cases, None, None)
 }
 
+#[cfg(test)]
 fn summarize_cases(
     cases: Vec<CaseReport>,
     scheduler: Option<super::supervisor::SupervisorStats>,
     scheduling_error: Option<String>,
 ) -> UnifiedRunReport {
-    let mut summary = UnifiedSummary {
-        cases: cases.len(),
-        ..UnifiedSummary::default()
-    };
+    let mut summary = UnifiedSummary::default();
     for case_report in &cases {
-        summary.total_frontend_analyses += case_report.frontend_analyses;
-        summary.total_shared_mir_lowerings += case_report.shared_mir_lowerings;
-        summary.total_dispatched_reanalyses += case_report.dispatched_reanalyses;
-        if let Some(cache) = &case_report.cache {
-            match cache.status {
-                CacheStatus::Hit => summary.cache_hits += 1,
-                CacheStatus::PartialHit => summary.cache_partial_hits += 1,
-                CacheStatus::Miss => summary.cache_misses += 1,
-            }
-            summary.total_reanalyzed_modules += cache.reanalyzed_modules;
-            summary.total_skipped_modules += cache.skipped_modules;
-        }
-        for target_report in case_report.targets.values() {
-            summary.record_target(target_report);
-        }
+        summary.record_case(case_report);
     }
     UnifiedRunReport {
         cases,

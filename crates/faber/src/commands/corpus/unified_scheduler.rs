@@ -7,24 +7,14 @@ use super::super::supervisor::{
 };
 use super::super::unified_targets::{BackendHooks, ProductionBackends};
 use super::super::unified_worker::CaseRequest;
-use super::{
-    CaseManifestSet, CaseReport, ManifestCase, TargetReport, UnifiedConfig, UnifiedRunReport,
-    summarize_cases,
-};
+use super::{CaseManifestSet, CaseReport, ManifestCase, TargetReport, UnifiedConfig};
 use std::collections::BTreeSet;
 
 // JSON represents each report byte as a decimal integer in the control frame. Keep the
 // report cap below the frame cap even in the worst case of four encoded bytes per byte.
 const REPORT_CAP: usize = (DEFAULT_MAX_FRAME_BYTES - 65536) / 4;
 
-pub(super) fn run_manifest(manifest: &CaseManifestSet, config: &UnifiedConfig) -> UnifiedRunReport {
-    let mut cases = Vec::with_capacity(manifest.cases.len());
-    let (stats, error) = run_ordered(manifest, config, &mut |case| cases.push(case));
-    summarize_cases(cases, stats, error)
-}
-
-// The callback is deliberately ordered; the JSONL streaming follow-up can consume it directly.
-fn run_ordered<F: FnMut(CaseReport)>(
+pub(super) fn run_ordered<F: FnMut(CaseReport)>(
     manifest: &CaseManifestSet,
     config: &UnifiedConfig,
     on_case: &mut F,
