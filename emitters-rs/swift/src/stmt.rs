@@ -173,7 +173,9 @@ pub fn generate_stmt(
             if write_tensor_fill_stmt(codegen, expr, writer)? {
                 return Ok(());
             }
-            if codegen.is_discard_expr(expr.id) && !matches!(expr.kind, HirExpressionKind::Await(_))
+            if matches!(expr.kind, HirExpressionKind::ConversionAssign { .. })
+                || (codegen.is_discard_expr(expr.id)
+                    && !matches!(expr.kind, HirExpressionKind::Await(_)))
             {
                 writer.write("_ = ");
                 generate_slot_expr(codegen, expr, writer)?;

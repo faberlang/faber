@@ -1042,13 +1042,15 @@ fn generate_slot_expr_assign(
                     )],
                 ));
             }
+            let mut body_writer = CodeWriter::new();
+            let destination = writer;
+            let writer = &mut body_writer;
             if let HirExpressionKind::Path(def_id) = &target.kind
                 && codegen.boxed_collection_locals.contains(def_id)
             {
                 codegen.uses_ref_box.set(true);
                 let name = codegen.resolve_def(*def_id);
                 let box_name = crate::stmt::shared_collection_box_name(&name);
-                writer.write("({ ");
                 writer.write(&box_name);
                 writer.write(" = FaberRef(");
                 control::generate_conversio_expr(
@@ -1061,36 +1063,43 @@ fn generate_slot_expr_assign(
                 )?;
                 writer.write("); return ");
                 writer.write(&name);
-                writer.write(" })()");
-                return Ok(());
-            }
-            writer.write("({ ");
-            // Eval-once destination: the target was emitted twice — once for
-            // the assignment and once for the IIFE return — so an effectful
-            // destination index (`xs[idx()] ↤ "7"`) ran `idx()` twice. Bind
-            // any effectful receiver/index components to temps (the same
-            // `_fabrecv`/`_fabidx` convention as the nil-safe subscript in
-            // `collection.rs`) so they are evaluated exactly once; the
-            // assignment and the return both reference the bindings. Plain
-            // binding destinations (`x ↤ v`) have no effectful components
-            // and are emitted directly.
-            let mut bound_receiver = false;
-            let mut bound_index = false;
-            match &target.kind {
-                HirExpressionKind::Index(object, index) => {
-                    // A slice index is a range literal, not an effectful call,
-                    // and a slice is not an assignable place — leave it
-                    // unbound to preserve the existing slice emission.
-                    if !matches!(index.kind, HirExpressionKind::Range { .. }) && is_effectful(index)
-                    {
-                        writer.write("let ");
-                        writer.write(collection::NIL_SAFE_INDEX_TEMP);
-                        writer.write(" = ");
-                        exact::generate_index_operand(codegen, object, index, writer)?;
-                        writer.write("; ");
-                        bound_index = true;
+            } else {
+                // Eval-once destination: the target was emitted twice — once for
+                // the assignment and once for the IIFE return — so an effectful
+                // destination index (`xs[idx()] ↤ "7"`) ran `idx()` twice. Bind
+                // any effectful receiver/index components to temps (the same
+                // `_fabrecv`/`_fabidx` convention as the nil-safe subscript in
+                // `collection.rs`) so they are evaluated exactly once; the
+                // assignment and the return both reference the bindings. Plain
+                // binding destinations (`x ↤ v`) have no effectful components
+                // and are emitted directly.
+                let mut bound_receiver = false;
+                let mut bound_index = false;
+                match &target.kind {
+                    HirExpressionKind::Index(object, index) => {
+                        // A slice index is a range literal, not an effectful call,
+                        // and a slice is not an assignable place — leave it
+                        // unbound to preserve the existing slice emission.
+                        if !matches!(index.kind, HirExpressionKind::Range { .. })
+                            && is_effectful(index)
+                        {
+                            writer.write("let ");
+                            writer.write(collection::NIL_SAFE_INDEX_TEMP);
+                            writer.write(" = ");
+                            exact::generate_index_operand(codegen, object, index, writer)?;
+                            writer.write("; ");
+                            bound_index = true;
+                        }
+                        if is_effectful(object) {
+                            writer.write("let ");
+                            writer.write(collection::NIL_SAFE_RECEIVER_TEMP);
+                            writer.write(" = ");
+                            generate_expr(codegen, object, writer)?;
+                            writer.write("; ");
+                            bound_receiver = true;
+                        }
                     }
-                    if is_effectful(object) {
+                    HirExpressionKind::Field(object, _) if is_effectful(object) => {
                         writer.write("let ");
                         writer.write(collection::NIL_SAFE_RECEIVER_TEMP);
                         writer.write(" = ");
@@ -1098,30 +1107,48 @@ fn generate_slot_expr_assign(
                         writer.write("; ");
                         bound_receiver = true;
                     }
+                    _ => {}
                 }
-                HirExpressionKind::Field(object, _) if is_effectful(object) => {
-                    writer.write("let ");
-                    writer.write(collection::NIL_SAFE_RECEIVER_TEMP);
-                    writer.write(" = ");
-                    generate_expr(codegen, object, writer)?;
-                    writer.write("; ");
-                    bound_receiver = true;
-                }
-                _ => {}
+                write_conversio_assign_target(
+                    codegen,
+                    target,
+                    bound_receiver,
+                    bound_index,
+                    writer,
+                )?;
+                writer.write(" = ");
+                control::generate_conversio_expr(
+                    codegen,
+                    source,
+                    &radix_hir::HirConversionTarget::Type(target_ty),
+                    params,
+                    recovery.as_deref(),
+                    writer,
+                )?;
+                writer.write("; return ");
+                write_conversio_assign_target(
+                    codegen,
+                    target,
+                    bound_receiver,
+                    bound_index,
+                    writer,
+                )?;
             }
-            write_conversio_assign_target(codegen, target, bound_receiver, bound_index, writer)?;
-            writer.write(" = ");
-            control::generate_conversio_expr(
-                codegen,
-                source,
-                &radix_hir::HirConversionTarget::Type(target_ty),
-                params,
-                recovery.as_deref(),
-                writer,
-            )?;
-            writer.write("; return ");
-            write_conversio_assign_target(codegen, target, bound_receiver, bound_index, writer)?;
-            writer.write(" })()");
+            let body = body_writer.finish();
+            let (has_try, has_await) = collection::swift_expr_escaping_effects(&body);
+            match (has_try, has_await) {
+                (true, true) => destination.write("try await "),
+                (true, false) => destination.write("try "),
+                (false, true) => destination.write("await "),
+                (false, false) => {}
+            }
+            if has_try || has_await {
+                let async_kw = if has_await { " async" } else { "" };
+                let throws_kw = if has_try { " throws" } else { "" };
+                destination.write(&format!("({{ (){async_kw}{throws_kw} in {body} }})()"));
+            } else {
+                destination.write(&format!("({{ {body} }})()"));
+            }
         }
         _ => return Err(unsupported_expr(expr)),
     }

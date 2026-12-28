@@ -1522,3 +1522,129 @@ fn unrebound_mutable_boxed_collection_local_emits_let() {
         output.code
     );
 }
+
+#[test]
+fn conversion_assign_rebinds_aliased_collection() {
+    let mut types = TypeTable::new();
+    let int_ty = types.primitive(Primitive::Int);
+    let list_ty = types.intern(Type::Array(int_ty));
+    let void_ty = types.primitive(Primitive::Void);
+    let mut interner = Interner::new();
+    let demo_sym = interner.intern("demo");
+    let items_sym = interner.intern("items");
+    let alias_sym = interner.intern("alias");
+    let span = Span::new(0, 0);
+
+    let body = HirBlock::simple(
+        vec![
+            radix_hir::HirStatement {
+                id: HirId(2),
+                kind: radix_hir::HirStatementKind::Local(radix_hir::HirLocal {
+                    def_id: DefId(2),
+                    name: items_sym,
+                    ty: Some(list_ty),
+                    init: Some(HirExpression {
+                        id: HirId(3),
+                        kind: HirExpressionKind::Array(vec![]),
+                        ty: Some(list_ty),
+                        span,
+                    }),
+                    mutable: true,
+                    is_await: false,
+                    runtime_provided: false,
+                    await_store: None,
+                    size: radix_hir::HirLocalSize::None,
+                }),
+                span,
+            },
+            radix_hir::HirStatement {
+                id: HirId(4),
+                kind: radix_hir::HirStatementKind::Local(radix_hir::HirLocal {
+                    def_id: DefId(3),
+                    name: alias_sym,
+                    ty: Some(list_ty),
+                    init: Some(HirExpression {
+                        id: HirId(5),
+                        kind: HirExpressionKind::Path(DefId(2)),
+                        ty: Some(list_ty),
+                        span,
+                    }),
+                    mutable: false,
+                    is_await: false,
+                    runtime_provided: false,
+                    await_store: None,
+                    size: radix_hir::HirLocalSize::None,
+                }),
+                span,
+            },
+            radix_hir::HirStatement {
+                id: HirId(6),
+                kind: radix_hir::HirStatementKind::Expr(HirExpression {
+                    id: HirId(7),
+                    kind: HirExpressionKind::ConversionAssign {
+                        target: Box::new(HirExpression {
+                            id: HirId(8),
+                            kind: HirExpressionKind::Path(DefId(2)),
+                            ty: Some(list_ty),
+                            span,
+                        }),
+                        source: Box::new(HirExpression {
+                            id: HirId(9),
+                            kind: HirExpressionKind::Array(vec![]),
+                            ty: Some(list_ty),
+                            span,
+                        }),
+                        recovery: None,
+                        params: vec![],
+                    },
+                    ty: Some(list_ty),
+                    span,
+                }),
+                span,
+            },
+        ],
+        None,
+        span,
+    );
+    let hir = HirModule {
+        items: vec![HirItem {
+            id: HirId(1),
+            def_id: DefId(1),
+            kind: HirItemKind::Function(Box::new(HirFunction {
+                name: demo_sym,
+                type_params: vec![],
+                params: vec![],
+                ret_ty: Some(void_ty),
+                err_ty: None,
+                body: Some(body),
+                is_async: false,
+                is_generator: false,
+                is_kernel: false,
+                posture: radix_syntax::CallablePosture::SyncFinite,
+                is_pure: false,
+                is_readonly: false,
+                is_static: false,
+                is_arena: false,
+                is_capturing: false,
+                test: None,
+                field_walk_template: false,
+                field_walk_instance: false,
+                cli_args: None,
+            })),
+            annotations: vec![],
+            span,
+        }],
+        entry: None,
+        entry_annotations: vec![],
+        entry_args_name: None,
+        entry_is_async: false,
+    };
+    let codegen = SwiftCodegen::new(&hir, &types, &interner);
+    let output = codegen.generate(&hir, &types, &interner).unwrap();
+    assert!(
+        output.code.contains("_fabbox_l_items = FaberRef("),
+        "{}",
+        output.code
+    );
+    assert!(output.code.contains("_ = ({ "), "{}", output.code);
+}
