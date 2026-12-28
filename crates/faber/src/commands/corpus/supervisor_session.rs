@@ -5,6 +5,33 @@ pub(super) fn available() -> bool {
     process_ids().is_some()
 }
 
+/// Observe exit without reaping, so the kernel cannot reuse the session leader's PID before
+/// all remaining members have been signaled.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(super) fn exited_unreaped(leader: u32) -> std::io::Result<bool> {
+    let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+    let result = unsafe {
+        libc::waitid(
+            libc::P_PID,
+            leader,
+            &mut info,
+            libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
+        )
+    };
+    if result == -1 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(unsafe { info.si_pid() } != 0)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+pub(super) fn exited_unreaped(_leader: u32) -> std::io::Result<bool> {
+    Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "session wait unavailable",
+    ))
+}
+
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub(super) fn available() -> bool {
     false

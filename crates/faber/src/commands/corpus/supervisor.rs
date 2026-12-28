@@ -2218,24 +2218,45 @@ impl WorkerBackend<Vec<u8>> for ProcessWorkerBackend {
         if let Some(writer_tx) = handle.writer_tx.take() {
             drop(writer_tx.try_send(WriterCommand::Shutdown));
         }
-        if self.isolated_session && !handle.session_cleaned {
-            session_cleanup::terminate(handle.pid);
-            handle.session_cleaned = true;
-        }
         let deadline = Instant::now() + EOF_REAP_GRACE;
-        let reaped = loop {
-            match handle.child.try_wait() {
-                Ok(Some(_)) => break true,
-                Ok(None) if Instant::now() < deadline => thread::sleep(REAP_POLL_INTERVAL),
-                Ok(None) | Err(_) => break false,
+        if self.isolated_session && !handle.session_cleaned {
+            // Keep the child unreaped until the session is cleaned: otherwise its PID could
+            // be reused while we are identifying remaining descendants.
+            let safe_to_clean = loop {
+                match session_cleanup::exited_unreaped(handle.pid) {
+                    Ok(true) => break true,
+                    Ok(false) if Instant::now() < deadline => thread::sleep(REAP_POLL_INTERVAL),
+                    Ok(false) => break true,
+                    Err(error)
+                        if error.kind() == io::ErrorKind::Interrupted
+                            && Instant::now() < deadline => {}
+                    Err(error) => {
+                        eprintln!(
+                            "unified worker session {}: cannot observe shutdown: {error}",
+                            handle.pid
+                        );
+                        break false;
+                    }
+                }
+            };
+            if safe_to_clean {
+                session_cleanup::terminate(handle.pid);
+                handle.session_cleaned = true;
+                drop(handle.child.wait());
             }
-        };
-        if !reaped {
-            if !self.isolated_session {
+        } else {
+            let reaped = loop {
+                match handle.child.try_wait() {
+                    Ok(Some(_)) => break true,
+                    Ok(None) if Instant::now() < deadline => thread::sleep(REAP_POLL_INTERVAL),
+                    Ok(None) | Err(_) => break false,
+                }
+            };
+            if !reaped && !self.isolated_session {
                 kill_process_group(handle.pid);
+                drop(handle.child.kill());
+                drop(handle.child.wait());
             }
-            drop(handle.child.kill());
-            drop(handle.child.wait());
         }
         if let Some(mut workspace) = handle.active_workspace.take() {
             drop(workspace.cleanup());

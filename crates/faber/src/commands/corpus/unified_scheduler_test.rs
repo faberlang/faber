@@ -1,6 +1,8 @@
 use super::super::super::manifest;
 use super::super::super::supervisor::{CapturedStreams, WorkerFailure, WorkerOutcome};
 use super::*;
+#[cfg(unix)]
+use std::path::PathBuf;
 
 fn fixture() -> CaseManifestSet {
     let root = tempfile::tempdir().expect("tempdir");
@@ -72,6 +74,8 @@ fn fake_unified_worker_entry() {
     use std::os::unix::process::CommandExt;
     let mut input = std::io::stdin().lock();
     let mut output = unsafe { std::fs::File::from_raw_fd(3) };
+    let mut shutdown_marker: Option<PathBuf> = None;
+    let mut stubborn_shutdown = false;
     while let Some(message) =
         read_frame::<_, ControlRequest>(&mut input, DEFAULT_MAX_FRAME_BYTES).expect("frame")
     {
@@ -85,9 +89,51 @@ fn fake_unified_worker_entry() {
             ..
         } = message
         else {
+            if stubborn_shutdown {
+                std::thread::sleep(std::time::Duration::from_secs(30));
+            }
+            if let Some(marker) = shutdown_marker {
+                std::fs::write(marker, b"shutdown").expect("shutdown marker");
+            }
             break;
         };
         let request: CaseRequest = serde_json::from_slice(&payload).expect("request");
+        if case_id == "stubborn-shutdown" {
+            std::fs::write(&request.case.input, std::process::id().to_string())
+                .expect("worker pid");
+            stubborn_shutdown = true;
+        }
+        if case_id == "limits" {
+            let artifact = request.case.input.with_extension("artifact");
+            std::fs::File::create(&artifact)
+                .expect("artifact")
+                .set_len(5 * 1024 * 1024)
+                .expect("compiler-sized artifact");
+            let target_file = request.case.input.with_extension("target");
+            let mut command = std::process::Command::new("/bin/sh");
+            command
+                .args([
+                    "-c",
+                    "dd if=/dev/zero bs=65536 count=80 of=\"$1\"",
+                    "target",
+                ])
+                .arg(&target_file)
+                .stderr(std::process::Stdio::null());
+            let mut controls = super::super::super::isolation::ControlReport::default();
+            let (mut child, failures) = super::super::super::isolation::spawn_with_controls(
+                &mut command,
+                &request.limits,
+                &mut controls,
+            )
+            .expect("target spawn");
+            assert!(failures.is_empty());
+            assert!(!child.wait().expect("target wait").success());
+            assert!(
+                std::fs::metadata(target_file).expect("target file").len()
+                    <= request.limits.max_file_bytes.expect("target limit")
+            );
+            shutdown_marker = Some(request.case.input.with_extension("shutdown"));
+        }
         if case_id == "last-hang" {
             std::thread::sleep(std::time::Duration::from_secs(30));
         }
@@ -237,4 +283,74 @@ fn scheduler_counts_final_crash_and_timeout() {
             assert_eq!(stats.traps, 1);
         }
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn resident_artifacts_and_per_target_file_limit_and_graceful_shutdown() {
+    let mut manifest = fixture();
+    let temp = tempfile::tempdir().expect("workspace");
+    manifest.cases[0].id = "limits".to_owned();
+    manifest.cases[0].input = temp.path().join("case");
+    let mut config = UnifiedConfig::new(1, temp.path().join("work"));
+    config.limits.max_file_bytes = Some(1024 * 1024);
+    config.limits.max_cpu_secs = Some(1);
+    let resident = resident_limits(&config.limits);
+    assert_eq!(resident.max_file_bytes, None);
+    assert_eq!(resident.max_cpu_secs, None);
+    let exe = std::env::current_exe().expect("test executable");
+    let args = vec!["-c".into(), "exec 3>&1; exec 1>/dev/null; FABER_TEST_CASE_WORKER=1 exec \"$1\" --nocapture fake_unified_worker_entry".into(), "worker".into(), exe.to_string_lossy().into_owned()];
+    let mut reports = Vec::new();
+    let stats = run_with_worker(
+        &manifest,
+        &config,
+        &mut |report| reports.push(report),
+        "/bin/sh".into(),
+        args,
+        Some(std::time::Duration::from_secs(5)),
+    )
+    .expect("supervisor");
+    assert_eq!(stats.worker_losses, 0);
+    assert!(reports[0].targets.values().all(|row| row.status == "pass"));
+    assert_eq!(
+        std::fs::metadata(manifest.cases[0].input.with_extension("artifact"))
+            .expect("artifact")
+            .len(),
+        5 * 1024 * 1024
+    );
+    assert_eq!(
+        std::fs::read(manifest.cases[0].input.with_extension("shutdown"))
+            .expect("graceful shutdown"),
+        b"shutdown"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn unresponsive_shutdown_is_bounded_and_reaps_worker() {
+    let mut manifest = fixture();
+    let temp = tempfile::tempdir().expect("workspace");
+    manifest.cases[0].id = "stubborn-shutdown".to_owned();
+    manifest.cases[0].input = temp.path().join("worker-pid");
+    let config = UnifiedConfig::new(1, temp.path().join("work"));
+    let exe = std::env::current_exe().expect("test executable");
+    let args = vec!["-c".into(), "exec 3>&1; exec 1>/dev/null; FABER_TEST_CASE_WORKER=1 exec \"$1\" --nocapture fake_unified_worker_entry".into(), "worker".into(), exe.to_string_lossy().into_owned()];
+    let start = std::time::Instant::now();
+    let mut reports = Vec::new();
+    run_with_worker(
+        &manifest,
+        &config,
+        &mut |report| reports.push(report),
+        "/bin/sh".into(),
+        args,
+        Some(std::time::Duration::from_secs(5)),
+    )
+    .expect("supervisor");
+    assert!(start.elapsed() < std::time::Duration::from_secs(5));
+    assert!(reports[0].targets.values().all(|row| row.status == "pass"));
+    let pid: i32 = std::fs::read_to_string(&manifest.cases[0].input)
+        .expect("pid")
+        .parse()
+        .expect("valid pid");
+    assert_eq!(unsafe { libc::kill(pid, 0) }, -1, "worker must be reaped");
 }

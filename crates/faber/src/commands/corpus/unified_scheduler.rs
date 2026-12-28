@@ -102,7 +102,7 @@ fn run_with_worker<F: FnMut(CaseReport)>(
     })
     .with_isolation(WorkerIsolationConfig {
         workspace_root: config.workspace_root.clone(),
-        limits: config.limits.clone(),
+        limits: resident_limits(&config.limits),
     })
     .with_isolated_session();
     let mut supervisor =
@@ -136,6 +136,21 @@ fn run_with_worker<F: FnMut(CaseReport)>(
             Some(stats)
         }
     }
+}
+
+// Per-job hard rlimits cannot be raised again by descendants and CPU limits accumulate over
+// the resident's lifetime. The request carries the original limits for each target instead.
+fn resident_limits(
+    limits: &super::super::isolation::ResourceLimits,
+) -> super::super::isolation::ResourceLimits {
+    let mut resident = limits.clone();
+    resident.max_file_bytes = None;
+    resident.max_cpu_secs = None;
+    resident.max_open_files = None;
+    resident.max_address_space_bytes = None;
+    resident.max_data_bytes = None;
+    resident.max_rss_bytes = None;
+    resident
 }
 
 fn decode_case(
