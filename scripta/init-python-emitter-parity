@@ -1,0 +1,22 @@
+#!/usr/bin/env python3
+"""Initialize an unrecorded inventory; this does not run or measure emitters."""
+from pathlib import Path
+import json
+
+root = Path(__file__).resolve().parent.parent
+paths = sorted(root.glob('corpus/reference/**/*.fab')) + sorted(root.glob('corpus/product/**/faber.toml'))
+header = '''# Initial unrecorded inventory: python3 scripta/init-python-emitter-parity > scripta/python-emitter-parity.toml
+# This command does not measure outcomes; populate them after merge using the compiler
+# and the binaries below. A scalar applies to all three verbs; an inline table
+# can specify distinct emit, build, and build-files outcomes for either plugin.
+# capabilities (unrecorded): emitters/python/target/faber-emit-python capabilities
+# capabilities (unrecorded): emitters-rs/python/target/release/faber-emit-python capabilities
+[plugins]
+faber = "emitters/python/target/faber-emit-python"
+rust = "emitters-rs/python/target/release/faber-emit-python"
+
+[inputs]
+'''
+print(header, end='')
+for path in paths:
+    print(f'{json.dumps(path.relative_to(root).as_posix())} = ["unrecorded", "unrecorded"]')
