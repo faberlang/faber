@@ -178,3 +178,90 @@ fn handled_text_bool_routes_failure() {
     );
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn float_to_signed_rounding_and_recovery() {
+    use radix_hir::HirConversionTarget;
+    let types = TypeTable::new();
+    let float = types.primitive(Primitive::Float);
+    let signed = types.primitive(Primitive::Signed);
+    let mut interner = Interner::new();
+    let modes: Vec<_> = ["floor", "ceil", "half_even", "trunc"]
+        .iter()
+        .map(|s| interner.intern(s))
+        .collect();
+    let module = HirModule {
+        items: vec![],
+        entry: None,
+        entry_annotations: vec![],
+        entry_args_name: None,
+        entry_is_async: false,
+    };
+    let codegen = RustCodegen::new_with_types(&module, &interner, &types);
+    let span = Span::new(0, 0);
+    let mut functions = String::new();
+    for (index, mode) in modes.iter().enumerate() {
+        let expr = HirExpression {
+            id: HirId(1),
+            ty: Some(signed),
+            span,
+            kind: HirExpressionKind::Conversion {
+                source: Box::new(HirExpression {
+                    id: HirId(2),
+                    ty: Some(float),
+                    span,
+                    kind: HirExpressionKind::Literal(HirLiteral::Float(-1.5)),
+                }),
+                target: HirConversionTarget::Type(signed),
+                params: vec![*mode],
+                recovery: Some(Box::new(HirExpression {
+                    id: HirId(3),
+                    ty: Some(signed),
+                    span,
+                    kind: HirExpressionKind::Literal(HirLiteral::Int(0)),
+                })),
+                route: None,
+                implicit: None,
+            },
+        };
+        let mut writer = CodeWriter::new();
+        crate::expr::generate_expr(&codegen, &expr, &types, &mut writer, false, false, false)
+            .unwrap();
+        let emitted = writer.finish();
+        assert!(
+            emitted.contains([".floor()", ".ceil()", ".round_ties_even()", ".trunc()"][index]),
+            "{emitted}"
+        );
+        assert!(emitted.contains("is_finite()"), "{emitted}");
+        assert!(emitted.contains("try_from"), "{emitted}");
+        // Replace only the emitted source literal so the same real dispatch can be
+        // exercised with boundary and non-finite runtime values.
+        let body = emitted.replace("-1.5", "x");
+        assert_ne!(body, emitted);
+        functions.push_str(&format!("fn f{index}(x: f64) -> i64 {{ {body} }}\n"));
+    }
+    let dir = std::env::temp_dir().join(format!("faber-signed-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let source = dir.join("probe.rs");
+    std::fs::write(&source, format!("{functions}\nfn main() {{ assert_eq!(f0(-1.5), -2); assert_eq!(f1(-1.5), -1); assert_eq!(f2(2.5), 2); assert_eq!(f2(3.5), 4); assert_eq!(f3(-1.5), -1); for f in [f0, f1, f2, f3] {{ for x in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 9223372036854775808.0, -9223372036854777856.0] {{ assert_eq!(f(x), 0); }} assert_eq!(f(-9223372036854775808.0), i64::MIN); }} }}")).unwrap();
+    let output = std::process::Command::new("rustc")
+        .args(["--edition=2024", "-o"])
+        .arg(dir.join("probe"))
+        .arg(&source)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let output = std::process::Command::new(dir.join("probe"))
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
