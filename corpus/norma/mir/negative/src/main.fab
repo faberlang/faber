@@ -202,7 +202,20 @@ main {
 
     # An invalid edge must not hide a later cycle, and remains the first diagnostic.
     let string invalid_then_cycle ← "((assoc_size_value_indices ()) (authored_bits 0) (authored_page_width §) (indices ()) (next_index_var 0) (types ((Option (newtype 9)) (Option (newtype 1)))) (unspecified_shape §))"(f, n)
-    expect_validation_err(wrap_v4(ok_fn, invalid_then_cycle, "((by_type ()) (kinds ()))", empty_meta(), "()"), "invalid-type-ref")
+
+    do {
+        let _ doc ← mir.decode(wrap_v4(ok_fn, invalid_then_cycle, "((by_type ()) (kinds ()))", empty_meta(), "()"))
+        let list<validator.ValidationError> errs ← mir.validate(doc)
+        assert errs.length() ≻ 1
+        assert mir.error_name(errs[0]) ≡ "invalid-type-ref"
+        assert mir.format_error(errs[0]).length() ≻ 0
+        assert validator.error_name(errs[0]) ≡ "invalid-type-ref"
+        assert validator.format_error(errs[0]).length() ≻ 0
+        assert mir.error_name(errs[1]) ≡ "arena-cycle"
+    }
+    catch err {
+        panic "unexpected codec error: §"(mir.format_codec_error(err))
+    }
 
     # An index arena self-cycle is rejected independently of type cycles.
     let string cyc_index ← "((assoc_size_value_indices ()) (authored_bits 0) (authored_page_width §) (indices ((Affine (struct ((base 0) (offset 1)))))) (next_index_var 0) (types ((Primitive (newtype Void)))) (unspecified_shape §))"(f, n)
