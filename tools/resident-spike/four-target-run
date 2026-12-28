@@ -1,6 +1,15 @@
 #!/bin/bash
 # Run from the repository root with a pre-existing binary and a new output directory.
 set -euo pipefail
+if [[ -z ${FOUR_TARGET_RUN_TMP:-} ]]; then
+  exec perl -MFile::Temp -e '
+    my $dir = File::Temp->newdir;
+    $ENV{FOUR_TARGET_RUN_TMP} = "$dir";
+    system { $ARGV[0] } @ARGV;
+    my $status = $?;
+    exit($status == -1 ? 127 : $status & 127 ? 128 + ($status & 127) : $status >> 8);
+  ' "$0" "$@"
+fi
 if [[ $# -lt 5 ]]; then
   echo 'usage: four-target-run BINARY OUTPUT 1|4 forward|reverse FILTER [--dry-run] [--static-preflight] [--cache-dir DIR]' >&2
   exit 2
@@ -51,7 +60,7 @@ for target in isa clif-jit c go unified; do
     [[ -z $cache ]] || args+=(--cache-dir "$cache")
     (( ! static )) || args+=(--static-preflight)
   else args+=(--target "$target"); fi
-  fifo="$out/$target.fifo"
+  fifo="$FOUR_TARGET_RUN_TMP/$target.fifo"
   mkfifo "$fifo"
   start=$(perl -MTime::HiRes=clock_gettime,CLOCK_MONOTONIC -e 'print clock_gettime(CLOCK_MONOTONIC)')
   START_TIME=$start LATENCY_FILE="$out/$target.latency.txt" perl -MTime::HiRes=clock_gettime,CLOCK_MONOTONIC -MJSON::PP -ne '
@@ -82,7 +91,6 @@ for target in isa clif-jit c go unified; do
   wait "$reader"; reader_status=$?
   wait "$sampler"
   set -e
-  trash "$fifo"
   printf '%s exit=%s reader_exit=%s\n' "$target" "$status" "$reader_status" >>"$out/metadata.txt"
   [[ $reader_status == 0 ]] || exit 1
   awk 'NR==1 || $1>max {max=$1} END {if (NR) printf "max_simultaneous_rss_kib=%s samples=%d\n", max, NR; else print "max_simultaneous_rss_kib=unavailable samples=0"}' "$out/$target.rss.tsv" >"$out/$target.rss-summary.txt"
