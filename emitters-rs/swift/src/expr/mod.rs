@@ -981,6 +981,7 @@ fn generate_slot_expr_assign(
             target,
             source,
             recovery,
+            params,
             ..
         } => {
             if let HirExpressionKind::Index(object, index) = &target.kind
@@ -997,7 +998,7 @@ fn generate_slot_expr_assign(
                             codegen,
                             source,
                             &radix_hir::HirConversionTarget::Type(element),
-                            &[],
+                            params,
                             recovery.as_deref(),
                             writer,
                         )
@@ -1054,7 +1055,7 @@ fn generate_slot_expr_assign(
                     codegen,
                     source,
                     &radix_hir::HirConversionTarget::Type(target_ty),
-                    &[],
+                    params,
                     recovery.as_deref(),
                     writer,
                 )?;
@@ -1114,7 +1115,7 @@ fn generate_slot_expr_assign(
                 codegen,
                 source,
                 &radix_hir::HirConversionTarget::Type(target_ty),
-                &[],
+                params,
                 recovery.as_deref(),
                 writer,
             )?;

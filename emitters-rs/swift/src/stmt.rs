@@ -542,7 +542,10 @@ pub(crate) fn write_local_init(
         return Ok(());
     }
     if let HirExpressionKind::ConversionAssign {
-        source, recovery, ..
+        source,
+        params,
+        recovery,
+        ..
     } = &init.kind
     {
         let dest_ty = declared_ty.or(init.ty).ok_or_else(|| CodegenError {
@@ -553,7 +556,7 @@ pub(crate) fn write_local_init(
             codegen,
             source,
             &HirConversionTarget::Type(dest_ty),
-            &[],
+            params,
             recovery.as_deref(),
             writer,
         )

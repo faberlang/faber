@@ -1,0 +1,31 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+main {
+    let i32 hx ↤ "ff" via hex ⊥ 0
+    let i32 binary ↤ "101" via bin ⊥ 0
+    let i32 octal ↤ "17" via oct ⊥ 0
+    let i32 invalid ↤ "zz" via hex ⊥ 42
+    let i32 decimal ↤ "17" ⊥ 0
+    assert hx ≡ 255
+    assert binary ≡ 5
+    assert octal ≡ 15
+    assert invalid ≡ 42
+    assert decimal ≡ 17
+
+    mut i32 value ← 0
+    value ↤ "ff" via hex ⊥ 0
+    assert value ≡ 255
+    value ↤ "101" via bin ⊥ 0
+    assert value ≡ 5
+    value ↤ "17" via oct ⊥ 0
+    assert value ≡ 15
+    value ↤ "zz" via hex ⊥ 42
+    assert value ≡ 42
+    value ↤ "17" ⊥ 0
+    assert value ≡ 17
+}
