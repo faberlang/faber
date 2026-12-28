@@ -34,8 +34,8 @@ pub(crate) fn collect_hir_registry_for_hir<'a>(
                     collect_block(&clause.body, registry);
                 }
             }
-            HirStatementKind::Break
-            | HirStatementKind::Continue
+            HirStatementKind::Break(_)
+            | HirStatementKind::Continue(_)
             | HirStatementKind::Pass
             | HirStatementKind::Return(None)
             | HirStatementKind::ReturnThread(None)

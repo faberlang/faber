@@ -390,6 +390,7 @@ fn tensor_walk_records_walk_closed_diagnostic_when_prelude_closes_the_block() {
         rumpe_used: false,
         resource_depth: builder.scopes.resource_scopes.len(),
         hir_id: None,
+        target_id: None,
     });
     let coordinates = [(DefId(8), Symbol(8)), (DefId(9), Symbol(9))];
     let bounds = [
@@ -665,7 +666,9 @@ fn reduction_walk_failure_discards_emitted_loop_and_restores_enclosing_scope() {
     let entry = builder.fresh_block(span);
     builder.switch_to(entry);
     let after = builder.fresh_block(span);
-    builder.scopes.push_breakable(Some(after), after, None);
+    builder
+        .scopes
+        .push_breakable(Some(after), after, None, None);
     let result = builder.lower_reduction_expr(ReductionExpr {
         op: radix_hir::HirReductionOp::Sum,
         source: &source,
@@ -710,7 +713,7 @@ fn reduction_distinguishes_internal_edges_from_outward_transfers() {
         builder.switch_to(entry);
         builder
             .scopes
-            .push_breakable(Some(external), external, None);
+            .push_breakable(Some(external), external, None, None);
         let result = builder.with_reduction_transaction(span, |staged| {
             let internal = staged.fresh_block(span);
             let terminator = match mode {
@@ -891,7 +894,7 @@ fn reduction_transaction_publishes_frozen_authored_exit_and_refuses_post_exit_dr
     builder.switch_to(entry);
     builder
         .scopes
-        .push_breakable(Some(external), external, None);
+        .push_breakable(Some(external), external, None, None);
     let result = builder.with_reduction_transaction(span, |staged| {
         staged.terminate_current(MirTerminatorKind::Return(None), span);
         None::<()>
@@ -908,7 +911,7 @@ fn reduction_transaction_publishes_frozen_authored_exit_and_refuses_post_exit_dr
     builder.switch_to(entry);
     builder
         .scopes
-        .push_breakable(Some(external), external, None);
+        .push_breakable(Some(external), external, None, None);
     let result = builder.with_reduction_transaction(span, |staged| {
         staged.terminate_current(MirTerminatorKind::Return(None), span);
         staged.push_temp(ty, span);

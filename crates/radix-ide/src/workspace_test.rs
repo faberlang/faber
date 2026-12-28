@@ -492,3 +492,214 @@ fn cold_cross_file_references_include_module_without_stem_in_import() {
     );
     let _ = fs::remove_dir_all(dir);
 }
+
+#[test]
+fn imported_space_point_members_navigate_to_declarations() {
+    let dir = fresh_temp_dir("space-members");
+    let src = dir.join("src");
+    fs::create_dir_all(&src).unwrap();
+    fs::write(
+        dir.join("faber.toml"),
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n\n[paths]\nsource = \"src\"\n",
+    )
+    .unwrap();
+    let provider = src.join("domain.fab");
+    let provider_text = "@ public\nspace Patch<size Side> {\n    axis size edge ∈ [2, 4]\n    fn samples() → size ∴ edge * edge\n}\n\n@ public\nspace Small = Patch<size 16> { with edge ≼ 4 }\n\n@ public\nclass Other { fn samples() → unsigned { return 7 } }\n\n@ public\nfn local_point(point<Small> p) → unsigned { return p.samples() + p.edge }\n\n@ public\nfn local() → unsigned { let unsigned edge ← 1\n    return edge }\n\n@ private\nspace Hidden { axis size x ∈ [1, 2] }\n";
+    fs::write(&provider, provider_text).unwrap();
+    let consumer = src.join("main.fab");
+    let consumer_text = "import from \"./domain\" let { Patch }\n\nfn read(point<Patch<size 16>> p) → unsigned {\n    let unsigned e ← p.edge\n    return p.samples() + e\n}\n\nmain {}\n";
+    fs::write(&consumer, consumer_text).unwrap();
+    let mut session = WorkspaceSession::new(Config::default(), None).with_roots([&dir]);
+    let (_, provider_analysis) = session.analyze_file(&provider).unwrap();
+    assert!(
+        provider_analysis.diagnostics.is_empty(),
+        "provider {:?}",
+        provider_analysis.diagnostics
+    );
+    let (_, analysis) = session.analyze_file(&consumer).unwrap();
+    assert!(
+        !analysis
+            .diagnostics
+            .iter()
+            .any(|d| d.severity == crate::diagnostics::DiagnosticSeverity::Error),
+        "{:?}",
+        analysis.diagnostics
+    );
+    for member in ["edge", "samples"] {
+        let offset = consumer_text.find(&format!("p.{member}")).unwrap() + 2;
+        let location = session.definition(&consumer, offset).expect(member);
+        assert_eq!(location.path, normalize_workspace_path(&provider));
+        assert_eq!(
+            &provider_text[location.span.start..location.span.end],
+            member
+        );
+        assert!(
+            session
+                .hover(&consumer, offset)
+                .unwrap()
+                .markdown
+                .contains(member)
+        );
+        let local_offset = provider_text.find(&format!("p.{member}")).unwrap() + 2;
+        let local_def = session.definition(&provider, local_offset).expect(member);
+        assert_eq!(local_def.path, normalize_workspace_path(&provider));
+        assert_eq!(
+            &provider_text[local_def.span.start..local_def.span.end],
+            member
+        );
+        assert!(
+            session
+                .hover(&provider, local_offset)
+                .unwrap()
+                .markdown
+                .contains(member)
+        );
+        assert!(
+            session
+                .references(&provider, local_offset, true)
+                .iter()
+                .any(|r| r.path == normalize_workspace_path(&consumer))
+        );
+    }
+    let qualified = src.join("qualified.fab");
+    let qualified_text = "import from \"./domain\" let domain\n\nclass Other { fn samples() → unsigned { return 7 } }\nspace Local { axis size edge ∈ [1, 2] fn samples() → size ∴ edge }\nspace Small = Local { with edge ≼ 2 }\nspace Derived = domain.Patch<size 16> { with edge ≼ 4 }\nfn read(point<domain.Patch<size 16>> p) → unsigned { return p.samples() + p.edge }\nfn imported_derived(point<Derived> z) → unsigned { return z.samples() + z.edge }\nfn local_derived(point<Small> x) → unsigned { return x.samples() + x.edge }\nfn derived(point<domain.Small> q) → unsigned { return q.samples() + q.edge }\nfn other(Other p) → unsigned { return p.samples() }\nmain {}\n";
+    fs::write(&qualified, qualified_text).unwrap();
+    let (_, analysis) = session.analyze_file(&qualified).unwrap();
+    assert!(
+        !analysis
+            .diagnostics
+            .iter()
+            .any(|d| d.severity == crate::diagnostics::DiagnosticSeverity::Error),
+        "{:?}",
+        analysis.diagnostics
+    );
+    for member in ["edge", "samples"] {
+        let offset = qualified_text.find(&format!("p.{member}")).unwrap() + 2;
+        let location = session.definition(&qualified, offset).expect(member);
+        assert_eq!(location.path, normalize_workspace_path(&provider));
+        assert_eq!(
+            &provider_text[location.span.start..location.span.end],
+            member
+        );
+        assert!(
+            session
+                .hover(&qualified, offset)
+                .unwrap()
+                .markdown
+                .contains(member)
+        );
+        let refs = session.references(&qualified, offset, true);
+        assert!(
+            refs.iter()
+                .any(|r| r.path == normalize_workspace_path(&provider)),
+            "{refs:?}"
+        );
+        assert!(
+            refs.iter()
+                .any(|r| r.path == normalize_workspace_path(&consumer)),
+            "{refs:?}"
+        );
+        assert!(
+            refs.iter()
+                .any(|r| r.path == normalize_workspace_path(&qualified)),
+            "{refs:?}"
+        );
+        let decl = provider_text.find(&format!(" {member}")).unwrap() + 1;
+        let refs_from_provider = session.references(&provider, decl, true);
+        assert!(
+            refs_from_provider
+                .iter()
+                .any(|r| r.path == normalize_workspace_path(&qualified)),
+            "{refs_from_provider:?}"
+        );
+    }
+    for member in ["edge", "samples"] {
+        let offset = qualified_text.find(&format!("q.{member}")).unwrap() + 2;
+        let location = session.definition(&qualified, offset).expect(member);
+        assert_eq!(location.path, normalize_workspace_path(&provider));
+        assert_eq!(
+            &provider_text[location.span.start..location.span.end],
+            member
+        );
+        let refs = session.references(&qualified, offset, true);
+        assert!(
+            refs.iter()
+                .any(|r| r.path == normalize_workspace_path(&consumer)),
+            "{refs:?}"
+        );
+        let decl = provider_text.find(&format!(" {member}")).unwrap() + 1;
+        let refs = session.references(&provider, decl, true);
+        assert!(
+            refs.iter()
+                .any(|r| r.path == normalize_workspace_path(&qualified) && r.span.start == offset),
+            "{refs:?}"
+        );
+    }
+    for member in ["edge", "samples"] {
+        let offset = qualified_text.find(&format!("z.{member}")).unwrap() + 2;
+        let location = session.definition(&qualified, offset).expect(member);
+        assert_eq!(location.path, normalize_workspace_path(&provider));
+        assert_eq!(
+            &provider_text[location.span.start..location.span.end],
+            member
+        );
+        assert!(
+            session
+                .hover(&qualified, offset)
+                .unwrap()
+                .markdown
+                .contains(member)
+        );
+        assert!(
+            session
+                .references(&qualified, offset, true)
+                .iter()
+                .any(|r| r.path == normalize_workspace_path(&consumer))
+        );
+    }
+    let other_call = qualified_text.rfind("p.samples()").unwrap() + 2;
+    let local_edge = provider_text.find("let unsigned edge").unwrap() + "let unsigned ".len();
+    let local_refs = session.references(&provider, local_edge, true);
+    assert!(
+        local_refs
+            .iter()
+            .all(|r| r.path == normalize_workspace_path(&provider)),
+        "{local_refs:?}"
+    );
+    let other_def = session
+        .definition(&qualified, other_call)
+        .expect("ordinary method");
+    assert_eq!(other_def.path, normalize_workspace_path(&qualified));
+    assert_eq!(
+        other_def.span.start,
+        qualified_text.find("samples()").unwrap()
+    );
+    let hidden = src.join("hidden.fab");
+    fs::write(
+        &hidden,
+        "import from \"./domain\" let { Hidden }\nmain {}\n",
+    )
+    .unwrap();
+    let (_, hidden_analysis) = session.analyze_file(&hidden).unwrap();
+    assert!(
+        hidden_analysis
+            .diagnostics
+            .iter()
+            .any(|d| d.severity == crate::diagnostics::DiagnosticSeverity::Error)
+    );
+}
+
+#[test]
+fn space_reference_example_checks() {
+    let source = include_str!("../../../corpus/reference/keyword/spatium/spatium.fab");
+    let session = WorkspaceSession::new(Config::default(), None);
+    let analysis = session.inspect_ephemeral_source("spatium.fab", source);
+    assert!(
+        !analysis
+            .diagnostics
+            .iter()
+            .any(|d| d.severity == crate::diagnostics::DiagnosticSeverity::Error),
+        "{:?}",
+        analysis.diagnostics
+    );
+}

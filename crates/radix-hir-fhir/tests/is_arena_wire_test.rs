@@ -125,8 +125,8 @@ fn find_flags_mut(v: &mut Sexp) -> Option<&mut Vec<Sexp>> {
 }
 
 #[test]
-fn hir_function_is_arena_roundtrips_at_schema_170() {
-    assert_eq!(SCHEMA_VERSION, 170);
+fn hir_function_is_arena_roundtrips_at_schema_171() {
+    assert_eq!(SCHEMA_VERSION, 171);
     assert_eq!(wire_shape_hash(), 8_886_903_966_102_475_540);
 
     for is_arena in [false, true] {
@@ -138,7 +138,7 @@ fn hir_function_is_arena_roundtrips_at_schema_170() {
         assert_eq!(flags[10], Sexp::Bool(is_arena));
 
         let decoded = decode_sexp(&text).expect("decode artifact");
-        assert_eq!(decoded.schema_version, 170);
+        assert_eq!(decoded.schema_version, 171);
         assert_eq!(decoded.shape_hash, wire_shape_hash());
         let HirItemKind::Function(func) = &decoded.hir.items[0].kind else {
             panic!("expected function item");
@@ -174,7 +174,7 @@ fn hir_function_is_arena_roundtrips_at_schema_170() {
         decode_sexp(&old_bytes),
         Err(HirArtifactError::UnsupportedSchemaVersion {
             found: 169,
-            expected: 170,
+            expected: 171,
         })
     ));
 }

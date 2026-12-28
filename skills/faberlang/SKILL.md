@@ -117,6 +117,11 @@ rather than on pull-request iterations.
 
 ### Essential CLI probes
 
+For space declarations and point members, `faber explain space` and
+`faber explain point` use the embedded reference example. IDE workspace
+navigation follows imported axis and method uses to their defining space;
+test selective and qualified imports when changing this path.
+
 ```bash
 faber doctor                           # resolved library home and library availability
 faber targets                          # live per-target capabilities of this build

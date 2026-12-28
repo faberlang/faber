@@ -281,32 +281,39 @@ impl FunctionBuilder<'_> {
         }
         self.device.lane.as_mut()?.coordinate_locals = Some((first_local, self.next_local_id()));
         let (lowered, _) = self.with_lane_positive_size_params(positive_sizes, |builder| {
-            builder.with_breakable(Some(done), done, None, |builder| {
-                let mut offset = 0;
-                for (clause_index, clause) in clauses.iter().enumerate() {
-                    if !clause.elements.is_empty() {
-                        let mut index = values[offset].clone();
-                        for (axis, extent) in clause.extents.iter().enumerate().skip(1) {
-                            index = builder.binary_temp(MirBinOp::Mul, index, extent.clone(), word, span);
-                            index =
-                                builder.binary_temp(MirBinOp::Add, index, values[offset + axis].clone(), word, span);
+            builder.with_lane_owner(Some(thread), head.id, |builder, target_id| {
+                builder.with_breakable(Some(done), done, None, target_id, |builder| {
+                    let mut offset = 0;
+                    for (clause_index, clause) in clauses.iter().enumerate() {
+                        if !clause.elements.is_empty() {
+                            let mut index = values[offset].clone();
+                            for (axis, extent) in clause.extents.iter().enumerate().skip(1) {
+                                index = builder.binary_temp(MirBinOp::Mul, index, extent.clone(), word, span);
+                                index = builder.binary_temp(
+                                    MirBinOp::Add,
+                                    index,
+                                    values[offset + axis].clone(),
+                                    word,
+                                    span,
+                                );
+                            }
+                            for (binding, ty, tensor) in &clause.elements {
+                                let mut read = tensor.clone();
+                                read.projections.push(MirProjection::Index(index.clone()));
+                                builder.bind_head_value(*binding, *ty, MirOperand::Place(read), span);
+                            }
                         }
-                        for (binding, ty, tensor) in &clause.elements {
-                            let mut read = tensor.clone();
-                            read.projections.push(MirProjection::Index(index.clone()));
-                            builder.bind_head_value(*binding, *ty, MirOperand::Place(read), span);
+                        offset += clause.extents.len();
+                        let (prelude, guard, filter) = super::super::control::loop_guards(clause.expr);
+                        if clause_index + 1 == clauses.len() {
+                            return builder.lower_guarded_loop_body(clause.body, prelude, guard, filter);
+                        }
+                        for statement in clause.body.statements.get(..prelude)? {
+                            builder.visit_stmt(statement);
                         }
                     }
-                    offset += clause.extents.len();
-                    let (prelude, guard, filter) = super::super::control::loop_guards(clause.expr);
-                    if clause_index + 1 == clauses.len() {
-                        return builder.lower_guarded_loop_body(clause.body, prelude, guard, filter);
-                    }
-                    for statement in clause.body.statements.get(..prelude)? {
-                        builder.visit_stmt(statement);
-                    }
-                }
-                Some(())
+                    Some(())
+                })
             })
         });
         self.aux.guard_ceilings.truncate(ceilings);
@@ -333,9 +340,6 @@ impl FunctionBuilder<'_> {
                 .position(|dim| matches!(self.types.get_index(*dim), IndexExpr::Param(size) if *size == name))?;
             Some((param.local, u32::try_from(axis).ok()?))
         })?;
-        if self.device.lane.as_ref()?.source_local.is_none() {
-            self.device.lane.as_mut()?.source_local = Some(local);
-        }
         Some(self.assign_temp(
             MirValueKind::TensorExtent { tensor: MirOperand::Place(MirPlace::local(local)), axis },
             word,
@@ -343,7 +347,13 @@ impl FunctionBuilder<'_> {
         ))
     }
 
-    fn bind_head_value(&mut self, (def, name): (DefId, Symbol), ty: MirType, value: MirOperand, span: Span) {
+    pub(in crate::lower) fn bind_head_value(
+        &mut self,
+        (def, name): (DefId, Symbol),
+        ty: MirType,
+        value: MirOperand,
+        span: Span,
+    ) {
         let local = self.next_local_id();
         self.storage
             .locals

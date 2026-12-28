@@ -361,8 +361,8 @@ impl AirPurityChecker<'_> {
                 }
                 self.check_expr(expr);
             }
-            HirStatementKind::Break
-            | HirStatementKind::Continue
+            HirStatementKind::Break(_)
+            | HirStatementKind::Continue(_)
             | HirStatementKind::ReturnThread(_)
             | HirStatementKind::ReduceNext(_)
             | HirStatementKind::ReduceStop

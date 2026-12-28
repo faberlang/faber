@@ -422,7 +422,7 @@ impl HirVisitor for LaneFacts<'_> {
                 self.refuse(LANE_RETURN_REFUSAL);
                 return;
             }
-            HirStatementKind::Break | HirStatementKind::Continue => {
+            HirStatementKind::Break(_) | HirStatementKind::Continue(_) => {
                 self.refuse(LANE_EXIT_REFUSAL);
                 return;
             }
@@ -667,8 +667,8 @@ impl HirVisitor for ScalarHelperFacts<'_> {
             statement.kind,
             HirStatementKind::ReturnThread(_)
                 | HirStatementKind::Guard(_)
-                | HirStatementKind::Break
-                | HirStatementKind::Continue
+                | HirStatementKind::Break(_)
+                | HirStatementKind::Continue(_)
         ) {
             self.reason = Some(LANE_RETURN_REFUSAL);
             return;

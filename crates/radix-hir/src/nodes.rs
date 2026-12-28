@@ -1780,11 +1780,11 @@ pub enum HirStatementKind {
     /// Legacy source-shape stop carrier; consumers reject it rather than lowering `ReduceStop`.
     UnsupportedReduceStop,
 
-    /// Loop break.
-    Break,
+    /// Loop break, with optional coordinate-targeted destination.
+    Break(Option<HirControlTarget>),
 
-    /// Loop continue.
-    Continue,
+    /// Loop continue, with optional coordinate-targeted destination.
+    Continue(Option<HirControlTarget>),
 
     /// Explicit no-op.
     Pass,
@@ -1794,6 +1794,15 @@ pub enum HirStatementKind {
 
     /// Source-ordered guard section (`custodi { si ... }`).
     Guard(HirGuard),
+}
+
+/// Targeted loop-control destination attached to a targeted `break` or `continue`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HirControlTarget {
+    /// Authored coordinate bindings in source order (non-empty).
+    pub coordinates: Vec<(DefId, Symbol)>,
+    /// Semantic destination resolved by typecheck (`None` before typecheck or when invalid).
+    pub target_id: Option<crate::ControlTargetId>,
 }
 
 /// Guard section made of sequential early-exit clauses.

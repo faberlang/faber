@@ -213,8 +213,8 @@ space RefinedProduct = (Patches { with edge ≡ 4 }) × Modes
     let expected = space_spec(&fixture, "Product").clone();
     let refined_id = space_def_id(&fixture, "RefinedProduct");
     let expected_refined = space_spec(&fixture, "RefinedProduct").clone();
-    fixture.result.types.space_domains.remove(&product_id);
-    fixture.result.types.space_domains.remove(&refined_id);
+    fixture.result.types.remove_space_domain(product_id);
+    fixture.result.types.remove_space_domain(refined_id);
     super::space::reconstruct_space_domains_from_hir(
         fixture.result.hir.as_ref().unwrap(),
         &mut fixture.result.types,
@@ -379,8 +379,8 @@ space Chain = Grid
     let chain_id = space_def_id(&fixture, "Chain");
     let union_spec = space_spec(&fixture, "Union").clone();
     let chain_spec = space_spec(&fixture, "Chain").clone();
-    fixture.result.types.space_domains.remove(&union_id);
-    fixture.result.types.space_domains.remove(&chain_id);
+    fixture.result.types.remove_space_domain(union_id);
+    fixture.result.types.remove_space_domain(chain_id);
     super::space::reconstruct_space_domains_from_hir(
         fixture.result.hir.as_ref().unwrap(),
         &mut fixture.result.types,

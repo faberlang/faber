@@ -822,6 +822,46 @@ class Emitter {
         return fields
     }
 
+    fn register_element_kind(string tag, list<signed> fields) → string ⇥ string {
+        let _ lane ← self.element_kind(fields[1])
+
+        let _ table ← hir.find_child_by_tag(self.tree, self.tree.root, "type-table")
+
+        let _ indices ← self.kids(hir.find_child_by_tag(self.tree, table, "indices"))
+
+        let _ idx ← hir.parse_int_atom(self.tree, fields[2])
+
+        if idx ≺ 0 or idx ≽ indices.length() - 1 then throw "invalid register shape index"
+
+        let _ shape ← indices[idx + 1]
+
+        if tag ≡ "vector" then return "vector:§:§"(self.register_dimension(shape), lane)
+
+        let _ dims ← self.kids(shape)
+
+        if self.tag(shape) ≢ "tuple" or dims.length() ≢ 3 then throw "unsupported matrix shape"
+
+        let _ row ← hir.parse_int_atom(self.tree, dims[1])
+
+        let _ col ← hir.parse_int_atom(self.tree, dims[2])
+
+        if row ≺ 0 or row ≽ indices.length() - 1 or col ≺ 0 or col ≽ indices.length() - 1 then throw "invalid matrix dimension index"
+
+        return "matrix:§:§:§"(self.register_dimension(indices[row + 1]), self.register_dimension(indices[col + 1]), lane)
+    }
+
+    fn register_dimension(signed literal) → signed ⇥ string {
+        let _ pair ← self.kids(literal)
+
+        if self.tag(literal) ≢ "literal" or pair.length() ≢ 2 then throw "dynamic register dimension"
+
+        let _ n ← hir.parse_int_atom(self.tree, pair[1])
+
+        if n ≺ 0 then throw "invalid register dimension"
+
+        return n
+    }
+
     fn element_kind(signed atom_id) → string ⇥ string {
         let _ node ← self.type_node(atom_id)
         let _ fields ← self.kids(node)
@@ -924,8 +964,7 @@ class Emitter {
         if ["struct", "record", "enum"].contains(tag) then return tag
 
         if ["vector", "matrix"].contains(tag) and fields.length() ≡ 3 {
-            let _ ? ← self.element_kind(fields[1])
-            return tag
+            return self.register_element_kind(tag, fields)
         }
 
         if tag ≡ "complex" and fields.length() ≡ 2 {

@@ -33,27 +33,27 @@ element of a tensor, vector or matrix and keeps the shape, with the same
 
 \subsection*{Recommended Patterns}
 \begin{itemize}
-  \item Parse with a fallback inline: \texttt{"invalid" ↦ int ⊥ 0}.
+  \item Parse with a fallback inline: \texttt{"invalid" ↦ signed ⊥ 0}.
   \item Name the rounding when a float becomes an integer:
-        \texttt{x ↦ int via floor} (also \texttt{ceil}, \texttt{half\_even},
+        \texttt{x ↦ signed via floor} (also \texttt{ceil}, \texttt{half\_even},
         \texttt{trunc}).
-  \item When the destination already has a type, use \texttt{let int n ↤ s}
-        instead of \texttt{let int n ← s ↦ int}, and convert shaped values with
+  \item When the destination already has a type, use \texttt{let signed n ↤ s}
+        instead of \texttt{let signed n ← s ↦ signed}, and convert shaped values with
         \texttt{t ↠ i32 via trunc}.
 \end{itemize}
 
 \subsection*{Common Mistakes}
 \begin{itemize}
   \item \textbf{Converting a float to an integer without a rounding
-        (\texttt{E1367}):} \texttt{x ↦ int} must say \texttt{via floor},
+        (\texttt{E1367}):} \texttt{x ↦ signed} must say \texttt{via floor},
         \texttt{ceil}, \texttt{half\_even} or \texttt{trunc}.
   \item \textbf{Using \texttt{∷} as a conversion (\texttt{E1392}):}
-        \texttt{x ∷ int} on a float narrows, so it is refused; use
+        \texttt{x ∷ signed} on a float narrows, so it is refused; use
         \texttt{↦}.
   \item \textbf{Leaving a failable conversion unhandled (\texttt{E1138}):}
         outside \texttt{main}, give it \texttt{⊥ default}, a handler, or a
         \texttt{⇥} clause.
-  \item \textbf{Expecting an implicit int-to-float store (\texttt{E0905}):}
+  \item \textbf{Expecting an implicit integer-to-float store (\texttt{E0905}):}
         \texttt{let f64 f ← n} needs \texttt{n ↦ f64} or \texttt{↤}.
   \item \textbf{Converting a whole tensor to a scalar (\texttt{E1428}):}
         there is no default element pick; use \texttt{↠} to keep the shape.

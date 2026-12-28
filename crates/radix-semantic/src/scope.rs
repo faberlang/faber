@@ -274,6 +274,8 @@ pub struct Scope {
     /// Each `None` means the name was previously absent. Exiting replays this list backwards
     /// and empties it, so repeated bindings in one frame restore the original outer state.
     pub shadow_deltas: Vec<(LexSymbol, Option<DefId>)>,
+    /// Undo log for active enclosing `apud` coordinate spellings introduced in this frame.
+    pub apud_deltas: Vec<(LexSymbol, Option<ScopeId>)>,
 }
 
 impl Scope {
@@ -290,6 +292,7 @@ impl Scope {
             symbols: FxHashMap::default(),
             shadowed_types: FxHashMap::default(),
             shadow_deltas: Vec::new(),
+            apud_deltas: Vec::new(),
         }
     }
 }
@@ -2698,6 +2701,17 @@ impl Resolver {
     /// the active lookup chain. Repeated exit at the global frame is a no-op.
     pub fn exit_scope(&mut self) {
         self.lexical.exit_scope();
+    }
+
+    /// Record an `apud` coordinate spelling introduced in the current lexical frame.
+    pub(crate) fn record_apud_coordinate(&mut self, name: LexSymbol) {
+        self.lexical.record_apud_coordinate(name);
+    }
+
+    /// Return `true` if `name` is an active `apud` coordinate owned by a strictly enclosing frame.
+    #[must_use]
+    pub(crate) fn is_enclosing_apud_coordinate(&self, name: LexSymbol) -> bool {
+        self.lexical.is_enclosing_apud_coordinate(name)
     }
 
     /// Bind a symbol's name in the current frame and store its definition metadata.

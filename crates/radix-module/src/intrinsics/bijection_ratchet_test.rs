@@ -105,6 +105,7 @@ fn dtypes_for(receiver: IntrinsicReceiver) -> Vec<Dtype> {
             dtype("ascii[1]", "ascii[1]", "varia ascii[1] r ← 'a'", "", "", "'a'", "ascii[1]", "0"),
         ],
         IntrinsicReceiver::List => list_dtypes(),
+        IntrinsicReceiver::Space => vec![dtype("space", "", "", "", "", "0", "numerus", "0")],
         IntrinsicReceiver::WordBits => vec![
             dtype("i32", "i32", "varia i32 r ← 1", "", "", "1", "i32", "0"),
             dtype("u32", "u32", "varia u32 r ← 1", "", "", "1", "u32", "0"),
@@ -407,6 +408,7 @@ fn dtypes_for_row(row: &crate::intrinsics::MethodIntrinsic) -> Vec<Dtype> {
 
 fn arg_expr(kind: IntrinsicParamKind, dtype: &Dtype, receiver_expr: &str) -> String {
     match kind {
+        IntrinsicParamKind::SpacePoint => "Proba[0]".into(),
         IntrinsicParamKind::Inner | IntrinsicParamKind::AtomicElement => dtype.el.clone(),
         IntrinsicParamKind::Key => "\"k\"".into(),
         IntrinsicParamKind::Value => dtype.el.clone(),
@@ -453,6 +455,18 @@ fn row_key(row: &crate::intrinsics::MethodIntrinsic) -> String {
 }
 
 fn probe_source(row: &crate::intrinsics::MethodIntrinsic, dtype: &Dtype, mutable: bool) -> String {
+    if row.receiver == IntrinsicReceiver::Space {
+        let args = row
+            .params
+            .iter()
+            .map(|p| arg_expr(*p, dtype, "Proba"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        return format!(
+            "spatium Proba {{ axis magnitudo x ∈ [1, 2] }}\nfunctio proba() → vacuum {{ sit _ ex ← Proba.{}({args}) }}\nincipit {{}}\n",
+            row.faber_name
+        );
+    }
     let key = row_key(row);
     let sugar = dtype.name;
     let (param_override, override_args) = row_override(&key, dtype).map_or((None, Vec::new()), |(p, a)| (p, a));
@@ -596,7 +610,7 @@ fn probe(source: &str, session: &Session) -> ProbeOutcome {
                 .iter()
                 .map(|d| {
                     let issues: Vec<String> = d.args.iter().map(|a| a.value.clone()).collect();
-                    format!("{} [{}]", d.message, issues.join(","))
+                    format!("{} {:?} [{}]", d.message, d.span, issues.join(","))
                 })
                 .collect();
             let joined = text.join("; ");
@@ -645,6 +659,24 @@ fn probe(source: &str, session: &Session) -> ProbeOutcome {
                 ProbeOutcome::OwnedDeeper(joined)
             }
         }
+    }
+}
+
+#[test]
+fn space_domain_rows_have_real_mir_probes() {
+    let session = Session::new(Config::default().with_latin_locale());
+    let dtype = &dtypes_for(IntrinsicReceiver::Space)[0];
+    for row in INTRINSICS
+        .iter()
+        .filter(|row| row.receiver == IntrinsicReceiver::Space)
+    {
+        let source = probe_source(row, dtype, false);
+        let outcome = probe(&source, &session);
+        assert!(
+            matches!(outcome, ProbeOutcome::Lowered),
+            "{}: {outcome:?}\n{source}",
+            row_key(row)
+        );
     }
 }
 

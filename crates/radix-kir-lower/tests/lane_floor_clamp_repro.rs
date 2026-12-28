@@ -114,7 +114,7 @@ fn floor_i32_when_clamp_admits_on_metal_and_cuda() {
             radix_kir_lower::CollectionKernelPlan::LaneGrid {
                 source_resource, ..
             } => *source_resource,
-            _ => 0,
+            _ => Some(0),
         },
         rank: 1,
         nested_workgroup: None,

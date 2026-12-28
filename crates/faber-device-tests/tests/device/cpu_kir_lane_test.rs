@@ -43,7 +43,7 @@ fn make_unit_and_sig(
         entry: "k".to_owned(),
         library_operation: LibraryOperation::Generated,
         plan: CollectionKernelPlan::LaneGrid {
-            source_resource: 0,
+            source_resource: Some(0),
             rank: 1,
             nested_workgroup: None,
             group_outer_axes: None,

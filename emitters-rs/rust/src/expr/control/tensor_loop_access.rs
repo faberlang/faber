@@ -1246,8 +1246,8 @@ fn supported_statement(
         | HirStatementKind::ReduceNext(_)
         | HirStatementKind::ReduceStop
         | HirStatementKind::UnsupportedReduceStop
-        | HirStatementKind::Break
-        | HirStatementKind::Continue
+        | HirStatementKind::Break(_)
+        | HirStatementKind::Continue(_)
         | HirStatementKind::Guard(_) => false,
     }
 }

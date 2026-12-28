@@ -45,7 +45,7 @@ The type checks, and a store applies the policy to the run-time ends.
 \subsection*{Common Mistakes}
 \begin{itemize}
   \item \textbf{Naming an ordinary value as an end (\texttt{E0724}):}
-        \texttt{trapping<i32, 0 ‥ n>} with a plain \texttt{int n} is refused;
+        \texttt{trapping<i32, 0 ‥ n>} with a plain \texttt{signed n} is refused;
         use a \texttt{const size} or a \texttt{size} witness.
   \item \textbf{An end outside the width (\texttt{E0727}) or an empty range
         (\texttt{E0726}):} every included value must lie in the width and

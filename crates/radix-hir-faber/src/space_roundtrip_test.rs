@@ -163,6 +163,25 @@ fn collect_def_names(
 }
 
 #[test]
+fn space_relations_roundtrip_across_core_locales() {
+    let source = r#"
+space Grid { axis size x ∈ [1, 2, 3] }
+space Small = Grid { with x ≼ 2 }
+fn check(point<Grid> p) → bool {
+    return (p ∈ Small) and (p ∉ Small) and (Small ⊂ Grid) and (Small ⊆ Grid)
+        and (Grid ⊃ Small) and (Grid ⊇ Small) and (Small ≢ Grid)
+}
+"#;
+    let (canonical, _, _) = analyze_and_emit(source, "en", "en", FormatStyle::Preserve);
+    let (latin, _, _) = analyze_and_emit(source, "en", "la", FormatStyle::Preserve);
+    for glyph in ["∈", "∉", "⊂", "⊆", "⊃", "⊇", "≢"] {
+        assert!(latin.contains(glyph), "missing {glyph}: {latin}");
+    }
+    let (roundtrip, _, _) = analyze_and_emit(&latin, "la", "en", FormatStyle::Preserve);
+    assert_eq!(roundtrip, canonical);
+}
+
+#[test]
 fn space_formatting_is_idempotent_and_preserves_grouping_polarity_and_therefore() {
     let source = "\
 space Patch<size Side> {

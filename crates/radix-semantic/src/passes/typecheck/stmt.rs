@@ -1393,10 +1393,18 @@ impl TypeChecker<'_> {
             HirStatementKind::ReduceNext(value) => {
                 super::reduction::check_reduce_next(self, value, stmt.span);
             }
+            HirStatementKind::Break(target) => {
+                if let Some(target) = target {
+                    self.check_targeted_control(true, target, stmt.span);
+                }
+            }
+            HirStatementKind::Continue(target) => {
+                if let Some(target) = target {
+                    self.check_targeted_control(false, target, stmt.span);
+                }
+            }
             HirStatementKind::ReduceStop
             | HirStatementKind::UnsupportedReduceStop
-            | HirStatementKind::Break
-            | HirStatementKind::Continue
             | HirStatementKind::Pass => {}
             HirStatementKind::IncDec(inc_dec) => {
                 self.check_inc_dec(inc_dec.op, &mut inc_dec.target, stmt.span);

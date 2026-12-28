@@ -35,6 +35,14 @@ fn files_without_explains_contribute_no_terms() {
 }
 
 #[test]
+fn space_and_point_explain_without_replacing_axis() {
+    let registry = Registry::load().expect("embedded registry");
+    for term in ["spatium", "punctum", "space", "point", "axis"] {
+        assert!(registry.lookup(term).is_some(), "missing {term}");
+    }
+}
+
+#[test]
 fn repeated_contributing_source_path_is_rejected() {
     let first = exemplum("ping", "explains = [\"ping\"]\n");
     let second = exemplum("pong", "explains = [\"pong\"]\n");

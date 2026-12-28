@@ -292,6 +292,45 @@ main {
       "wasm_unsupported_generic_not_yet",
     );
 
+    // Applied types in signatures and explicit ascriptions use the generic refusal.
+    expectRefusal(
+      tmpDir,
+      "applied_parameter",
+      `+++ toml
+locale = "en"
+
++++ faber
+class Box<T> {
+    let T item
+}
+
+fn take(Box<signed> x) → signed {
+    return 1
+}
+
+main {}
+`,
+      "wasm_unsupported_generic_not_yet",
+    );
+
+    expectRefusal(
+      tmpDir,
+      "applied_ascription",
+      `+++ toml
+locale = "en"
+
++++ faber
+class Box<T> {
+    let T item
+}
+
+main {
+    let x ← (_ { item = 1 } ∷ Box<signed>)
+}
+`,
+      "wasm_unsupported_generic_not_yet",
+    );
+
     console.log("[PASS] bulk bits/endian/float conversions and uncalled generic skipping tests passed");
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });

@@ -899,8 +899,8 @@ pub use envelope::{
 mod canonical;
 pub use canonical::{
     CANONICAL_FORMAT_VERSION, CanonicalHirDocument, CanonicalHirHeader, FEATURE_RATIONAL_V1,
-    compute_required_feature_tags, compute_required_features, decode_canonical_bfab,
-    decode_canonical_bfab_with_external_defs, decode_canonical_header_bfab,
+    FEATURE_TARGETED_BREAK_V1, compute_required_feature_tags, compute_required_features,
+    decode_canonical_bfab, decode_canonical_bfab_with_external_defs, decode_canonical_header_bfab,
     decode_canonical_header_sexp, decode_canonical_sexp, decode_canonical_sexp_with_external_defs,
     encode_canonical_bfab, encode_canonical_sexp, encode_canonical_sexp_compact,
 };

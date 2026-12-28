@@ -1064,6 +1064,19 @@ impl CollectionKernelPlan {
                 group_outer_axes: Some(_),
                 ..
             } => Err(PlanValidationError::LaneGridGroupWithNestedWorkgroup),
+            CollectionKernelPlan::LaneGrid {
+                source_resource: None,
+                rank,
+                nested_workgroup,
+                group_outer_axes,
+                head_axes,
+            } if *rank == 0
+                || usize::from(*rank) != head_axes.len()
+                || nested_workgroup.is_some()
+                || group_outer_axes.is_some() =>
+            {
+                Err(PlanValidationError::LaneGridVirtualDomainInvalid)
+            }
             // A lane grid carries no static grid structure; the
             // lane domain is a call-site fact checked by `geometry_for_call`.
             CollectionKernelPlan::Elementwise

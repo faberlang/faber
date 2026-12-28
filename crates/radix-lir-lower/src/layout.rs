@@ -1961,6 +1961,36 @@ pub(crate) fn classify_type_id(
                 Ok(ValueRepr::Scalar(info))
             }
         }
+        Type::Point(space) => {
+            let domain = types
+                .resolve_space_ref_domain_readonly(space)
+                .map_err(|_| refuse("point-domain", context))?
+                .ok_or_else(|| refuse("point-domain", context))?;
+            for axis in &domain.axes {
+                let repr =
+                    classify_type_id(ctx, axis.ty, context, visiting, memo, channel_handles, true)?;
+                if !matches!(repr, ValueRepr::Scalar(info) if info.bit_width <= 64) {
+                    return Err(refuse("point-axis-type", context));
+                }
+            }
+            let fields: HashMap<_, _> = domain
+                .axes
+                .iter()
+                .map(|axis| (axis.name, axis.ty))
+                .collect();
+            if fields.len() != domain.axes.len() {
+                return Err(refuse("point-duplicate-axis", context));
+            }
+            classify_record(
+                ctx,
+                ty_id,
+                &fields,
+                context,
+                visiting,
+                memo,
+                channel_handles,
+            )
+        }
         Type::Record(fields) => {
             classify_record(ctx, ty_id, fields, context, visiting, memo, channel_handles)
         }

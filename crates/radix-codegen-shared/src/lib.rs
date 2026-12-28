@@ -503,7 +503,7 @@ pub use bits_gate::{
 pub use carried_reduce_gate::{
     carried_reduce_target_unsupported, carried_reduce_target_unsupported_named,
     reject_carried_reduce, reject_carried_reduce_named, shaped_compare_target_unsupported_named,
-    shaped_conversion_target_unsupported_named,
+    shaped_conversion_target_unsupported_named, targeted_control_target_unsupported_named,
 };
 /// Complex floating-point admission, owned by [`complex_gate`].
 pub use complex_gate::reject_complex_type;

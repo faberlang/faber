@@ -229,6 +229,7 @@ impl Parser {
         let (
             mutability,
             binding,
+            binding_pattern,
             lockstep_bindings,
             binding_conversion,
             lockstep_binding_conversions,
@@ -236,35 +237,52 @@ impl Parser {
             body,
         ) = if has_body {
             let mutability = self.parse_binder_mutability()?;
-            let mut binders = Vec::new();
-            let mut conversions = Vec::new();
-            loop {
-                binders.push(self.parse_ident()?);
-                let conversion = if self.check(&TokenKind::Conversio) {
-                    let arrow_span = self.current_span();
-                    self.advance();
-                    Some(self.with_block_brace_barred(|p| p.parse_conversion_tail(arrow_span))?)
-                } else {
-                    None
-                };
-                conversions.push(conversion);
-                if !self.eat_identifier_text(radix_lexer::KeywordId::Cum) {
-                    break;
+            if self.check(&TokenKind::LBracket) {
+                let pattern = self.parse_binding_pattern()?;
+                let filters = self.parse_loop_filters()?;
+                let body = Some(self.parse_reduce_body()?);
+                (
+                    mutability,
+                    None,
+                    Some(pattern),
+                    Vec::new(),
+                    None,
+                    Vec::new(),
+                    filters,
+                    body,
+                )
+            } else {
+                let mut binders = Vec::new();
+                let mut conversions = Vec::new();
+                loop {
+                    binders.push(self.parse_ident()?);
+                    let conversion = if self.check(&TokenKind::Conversio) {
+                        let arrow_span = self.current_span();
+                        self.advance();
+                        Some(self.with_block_brace_barred(|p| p.parse_conversion_tail(arrow_span))?)
+                    } else {
+                        None
+                    };
+                    conversions.push(conversion);
+                    if !self.eat_identifier_text(radix_lexer::KeywordId::Cum) {
+                        break;
+                    }
                 }
+                let binding = Some(binders.remove(0));
+                let binding_conversion = conversions.remove(0);
+                let filters = self.parse_loop_filters()?;
+                let body = Some(self.parse_reduce_body()?);
+                (
+                    mutability,
+                    binding,
+                    None,
+                    binders,
+                    binding_conversion,
+                    conversions,
+                    filters,
+                    body,
+                )
             }
-            let binding = Some(binders.remove(0));
-            let binding_conversion = conversions.remove(0);
-            let filters = self.parse_loop_filters()?;
-            let body = Some(self.parse_reduce_body()?);
-            (
-                mutability,
-                binding,
-                binders,
-                binding_conversion,
-                conversions,
-                filters,
-                body,
-            )
         } else {
             if !body_barred
                 && (self.is_keyword_key(radix_lexer::KeywordId::Donec)
@@ -283,6 +301,7 @@ impl Parser {
             }
             (
                 AstMutability::Immutable,
+                None,
                 None,
                 Vec::new(),
                 None,
@@ -324,6 +343,7 @@ impl Parser {
                 filum: thread,
                 mutability,
                 binding,
+                binding_pattern,
                 lockstep_bindings,
                 binding_conversion,
                 lockstep_binding_conversions,
@@ -820,6 +840,31 @@ impl Parser {
     /// A lockstep reduction body binds one name per source; the caller keeps
     /// the loop-body bar and checks the binder/source arity by name.
     pub(super) fn inline_lockstep_body_head(&self) -> bool {
+        if self.binder_head_word_at(0) && self.peek_at(1).kind == TokenKind::LBracket {
+            let mut offset = 1;
+            let mut depth = 0usize;
+            loop {
+                match self.peek_at(offset).kind {
+                    TokenKind::LBracket => depth += 1,
+                    TokenKind::RBracket => {
+                        depth -= 1;
+                        if depth == 0 {
+                            offset += 1;
+                            break;
+                        }
+                    }
+                    TokenKind::Eof => return false,
+                    _ => {}
+                }
+                offset += 1;
+            }
+            return matches!(
+                self.peek_at(offset).kind,
+                TokenKind::LBrace | TokenKind::Therefore
+            ) || self.keyword_ident_at(offset) == Some(TokenKind::Si)
+                || self.is_keyword_key_at(offset, radix_lexer::KeywordId::Donec)
+                || self.is_keyword_key_at(offset, radix_lexer::KeywordId::Dum);
+        }
         if !self.binder_head_word_at(0) || !matches!(self.peek_at(1).kind, TokenKind::Ident(_)) {
             return false;
         }

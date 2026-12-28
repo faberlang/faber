@@ -327,8 +327,8 @@ impl ScanState<'_> {
             | HirStatementKind::ReduceNext(_)
             | HirStatementKind::ReduceStop
             | HirStatementKind::UnsupportedReduceStop
-            | HirStatementKind::Break
-            | HirStatementKind::Continue
+            | HirStatementKind::Break(_)
+            | HirStatementKind::Continue(_)
             | HirStatementKind::IncDec(_)
             | HirStatementKind::Guard(_) => self.refuse(HostLaneReason::UnsupportedBody),
         }

@@ -1510,8 +1510,8 @@ fn invalid_import_help(args: &[DiagnosticArg]) -> Option<String> {
         "invalid_import_visibility" => Some("use public".to_owned()),
         "import_privata_removed" => Some("drop the marker, or use public to re-export".to_owned()),
         "import_name_inference_failed" => {
-            let path = arg_value(args, "path")?;
-            Some(format!("spell name or an explicit alias for {path}"))
+            arg_value(args, "path")?;
+            Some("provide a non-empty source path; if its name cannot be inferred, add an explicit binding, e.g. `import from \"./review-history\" review_history`".to_owned())
         }
         "import_target_unknown" => match arg_value(args, "suggestion") {
             Some(suggestion) => Some(format!("did you mean `{suggestion}`?")),

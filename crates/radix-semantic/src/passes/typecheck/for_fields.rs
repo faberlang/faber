@@ -161,7 +161,7 @@ pub(super) fn check_field_walk(
             let break_block = HirBlock::simple(
                 vec![HirStatement {
                     id: break_stmt_id,
-                    kind: HirStatementKind::Break,
+                    kind: HirStatementKind::Break(None),
                     span: cond_span,
                 }],
                 None,

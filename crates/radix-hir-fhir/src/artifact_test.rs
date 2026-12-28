@@ -1591,7 +1591,7 @@ fn converted_binder_witness_codec_and_validation() {
         f(&mut body.statements[0]);
     };
     let mut bad = artifact.clone();
-    mutate_local(&mut bad, |stmt| stmt.kind = S::Break);
+    mutate_local(&mut bad, |stmt| stmt.kind = S::Break(None));
     check(&bad, "converted_binder_statement_not_local");
     let mut bad = artifact.clone();
     mutate_local(&mut bad, |stmt| {

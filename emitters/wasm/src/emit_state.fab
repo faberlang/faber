@@ -443,7 +443,7 @@ fn struct_field_eq_char(string k) → string {
 fn wty_for_kind(string k) → signed {
     if k ≡ "float" then return binary.VAL_F64
 
-    if is_i32_handle_kind(k) then return binary.VAL_I32
+    if k ≡ "d64" or is_i32_handle_kind(k) then return binary.VAL_I32
 
     return binary.VAL_I64
 }

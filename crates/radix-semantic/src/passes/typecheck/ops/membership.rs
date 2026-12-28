@@ -1,8 +1,8 @@
-//! Range and collection membership (`∈`/`∉`) operator resolution and admission.
+//! Range, collection, and point-in-space membership (`∈`/`∉`).
 //!
 //! `expr.rs` intercepts membership binary operators and delegates them to `check_membership`
 //! before calling `check_binary`. This module resolves whether the right operand is an
-//! `intervallum` (rewriting to `InRange`/`NotInRange`) or a collection (rewriting to
+//! `intervallum` (rewriting to `InRange`/`NotInRange`), a space, or a collection (rewriting to
 //! `Between`/`NotBetween`), probes for unresolved element/key types before unification, and
 //! widens lossless narrower integer members to match the collection's element/key slot.
 
@@ -39,7 +39,12 @@ impl TypeChecker<'_> {
     ) -> TypeId {
         let negated = matches!(*op, HirBinOp::NotBetween | HirBinOp::NotInRange);
         let lhs_ty = self.check_expr(lhs);
-        let rhs_ty = self.check_expr(rhs);
+        let rhs_ty = if let Some(space_ty) = self.space_iteration_source_type(rhs) {
+            rhs.ty = Some(space_ty);
+            space_ty
+        } else {
+            self.check_expr(rhs)
+        };
         let range_bound = self.intervallum_bound_type(rhs_ty);
         if range_bound.is_some() {
             *op = if negated {
@@ -56,6 +61,36 @@ impl TypeChecker<'_> {
         }
         if let Some(bottom) = self.eager_bottom(lhs_ty, rhs_ty) {
             return bottom;
+        }
+        let lhs_payload = self.peeled_value_carrier(lhs_ty);
+        let rhs_payload = self.peeled_value_carrier(rhs_ty);
+        if let Type::Space(space_def) = self.types.get(rhs_payload).clone() {
+            let compatible = match self.types.get(lhs_payload).clone() {
+                Type::Point(source) => self
+                    .types
+                    .resolve_space_ref_domain_readonly(&source)
+                    .ok()
+                    .flatten()
+                    .zip(self.types.space_domain(space_def).cloned())
+                    .is_some_and(|(source, target)| {
+                        source
+                            .set_operation(
+                                &target,
+                                radix_syntax::SpaceBinOp::Intersection,
+                                self.types,
+                            )
+                            .is_ok()
+                    }),
+                _ => false,
+            };
+            if !compatible {
+                self.error_id(
+                    SemanticErrorKind::TypeMismatch,
+                    radix_diagnostics::DiagnosticId::SpaceSetIncompatible,
+                    lhs.span,
+                );
+            }
+            return self.bool_type();
         }
         if let Some(bound) = range_bound {
             self.check_range_membership_operand(lhs_ty, bound, lhs.span);

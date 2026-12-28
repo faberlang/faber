@@ -101,7 +101,7 @@ pub(super) fn scaled_mean_companion() {
             function: &emission.function,
             signature: &emission.signature,
             context: scoped.as_ref().unwrap_or(&validation),
-            domain: 0,
+            domain: Some(0),
             rank: 0,
             nested_workgroup: None,
             functions: &[],

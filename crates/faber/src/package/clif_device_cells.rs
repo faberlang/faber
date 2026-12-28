@@ -413,7 +413,25 @@ pub(super) fn shape_argument_value(
     state: &BridgeState,
     tag: i32,
     bits: i64,
-) -> Value {
+) -> Result<Value, &'static str> {
+    if i64::from(tag) == abi::TAG_WIDE_INT {
+        // SAFETY: a wide list cell owns an initialized wide value for the call.
+        let extent =
+            unsafe { faber_rt_clif::wide_integer_extent(bits as *const u8) }.map_err(|error| {
+                match error {
+                    faber_rt_clif::WideExtentError::Negative => {
+                        radix_runtime_contract::trap::text::TENSOR_SHAPE_SCALAR_NEGATIVE
+                    }
+                    faber_rt_clif::WideExtentError::Overflow => {
+                        radix_runtime_contract::trap::text::TENSOR_SHAPE_EXPRESSION_OUT_OF_RANGE
+                    }
+                    faber_rt_clif::WideExtentError::NotInteger => {
+                        radix_runtime_contract::trap::text::TENSOR_SHAPE_SCALAR_NOT_INTEGER
+                    }
+                }
+            })?;
+        return Ok(Value::UInt(extent));
+    }
     let readable = [
         abi::TAG_INT,
         abi::TAG_U64,
@@ -426,9 +444,9 @@ pub(super) fn shape_argument_value(
     .iter()
     .any(|known| *known == i64::from(tag));
     if readable {
-        cell_value(arena, state, tag, bits)
+        Ok(cell_value(arena, state, tag, bits))
     } else {
-        Value::Nil
+        Ok(Value::Nil)
     }
 }
 

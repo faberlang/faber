@@ -608,9 +608,29 @@ pub(super) fn validate_stmt(
                 validate_block(&clause.body, checks)?;
             }
         }
-        HirStatementKind::Break
-        | HirStatementKind::Continue
-        | HirStatementKind::Pass
+        HirStatementKind::Break(target) | HirStatementKind::Continue(target) => {
+            if let Some(target) = target {
+                if target.coordinates.is_empty() {
+                    return Err(HirArtifactError::MalformedSnapshot {
+                        kind: "hir",
+                        detail: "targeted jump control coordinates must be non-empty".to_owned(),
+                    });
+                }
+                for (def_id, sym) in &target.coordinates {
+                    checks.check_def(*def_id)?;
+                    checks.check_symbol(*sym)?;
+                }
+                if let Some(target_id) = target.target_id {
+                    let owner = match target_id {
+                        radix_hir::ControlTargetId::Sequential(id, _)
+                        | radix_hir::ControlTargetId::Lane(id)
+                        | radix_hir::ControlTargetId::Breakable(id) => id,
+                    };
+                    checks.check_hir(owner)?;
+                }
+            }
+        }
+        HirStatementKind::Pass
         | HirStatementKind::Return(None)
         | HirStatementKind::ReturnThread(None)
         | HirStatementKind::ReduceStop

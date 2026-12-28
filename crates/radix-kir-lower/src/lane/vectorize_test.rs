@@ -2476,7 +2476,7 @@ fn lower_loop_read_kernel(
         function: &device,
         signature: &signature,
         context: &context,
-        domain: 1,
+        domain: Some(1),
         rank: 1,
         nested_workgroup: None,
         functions: &[],

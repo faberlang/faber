@@ -7,7 +7,7 @@ use super::*;
 #[test]
 fn lane_grid_plan_mirrors_onto_the_wire_and_round_trips() {
     let plan = CollectionKernelPlan::LaneGrid {
-        source_resource: 3,
+        source_resource: Some(3),
         rank: 2,
         nested_workgroup: None,
         group_outer_axes: None,
@@ -35,7 +35,7 @@ fn lane_grid_plan_mirrors_onto_the_wire_and_round_trips() {
     );
 
     let group = CollectionKernelPlan::LaneGrid {
-        source_resource: 3,
+        source_resource: Some(3),
         rank: 2,
         nested_workgroup: None,
         group_outer_axes: Some(2),
@@ -60,7 +60,7 @@ fn lane_grid_plan_mirrors_onto_the_wire_and_round_trips() {
     );
 
     let nested = CollectionKernelPlan::LaneGrid {
-        source_resource: 3,
+        source_resource: Some(3),
         rank: 2,
         nested_workgroup: Some(256),
         group_outer_axes: None,
@@ -134,4 +134,19 @@ fn permute_wire_projection_preserves_axis_order() {
         serde_json::from_str::<WireCollectionKernelPlan>(&text).unwrap(),
         wire
     );
+}
+
+#[test]
+fn source_free_lane_grid_is_refused_by_legacy_wire_format() {
+    let plan = CollectionKernelPlan::LaneGrid {
+        source_resource: None,
+        rank: 2,
+        nested_workgroup: None,
+        group_outer_axes: None,
+        head_axes: vec![
+            radix_kir_lower::kernel_plan::LaneGridAxis::Literal(2),
+            radix_kir_lower::kernel_plan::LaneGridAxis::Literal(3),
+        ],
+    };
+    assert!(wire_plan(&plan, None).is_err());
 }

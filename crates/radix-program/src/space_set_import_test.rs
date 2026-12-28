@@ -35,6 +35,10 @@ locale = "en"
 import from "./geom" let geom
 @ public
 space Combined = geom.A ∪ geom.B
+@ public
+fn member(point<geom.A> p) → bool { return p ∈ geom.B }
+@ public
+fn narrower() → bool { return geom.A ⊂ geom.Grid }
 main {}
 "#,
     )

@@ -2080,8 +2080,6 @@ fn translate(string unit_text, string prefix, map<string, string> imports, mut m
             out.append(support.prelude())
         }
 
-        out.append("_UNSET = object()\n")
-
         if libraries ≢ "" {
             out.append(libraries)
         }

@@ -119,9 +119,7 @@ fn is_channel_type(
     channel_handles: &HashSet<TypeId>,
     ty: radix_mir::MirType,
 ) -> bool {
-    peel_aliases(ctx, ty.semantic_id()).is_some_and(|id| {
-        channel_handles.contains(&id) || crate::sermo_ops::is_sermo_struct_type(ctx, id)
-    })
+    peel_aliases(ctx, ty.semantic_id()).is_some_and(|id| channel_handles.contains(&id))
 }
 
 fn join_state_into(
@@ -915,7 +913,7 @@ impl FnLowerer<'_> {
             );
         }
         let payload = self.lower_typed_operand(payload_op, cursor, completed, None)?;
-        let value_ptr = self.box_to_value(payload, &mut cursor.insts)?;
+        let value_ptr = self.box_to_value_typed(payload, None, cursor, completed, 0)?;
         let import = self.imports.channel_set_opener();
         self.call_rt_import_void(&mut cursor.insts, import, &[channel_ptr, value_ptr]);
         Ok(())
@@ -1798,16 +1796,16 @@ impl FnLowerer<'_> {
                 true
             }
             ValueRepr::Handle(HandleKind::BoxedStruct(def)) => {
-                let Ok(layout) = crate::deep_copy::unbox_nominal_for_ty(
+                let layout = crate::deep_copy::unbox_nominal_for_ty(
                     self.mir_ctx,
                     HandleKind::BoxedStruct(*def),
                     key_ty,
                     &self.name,
                     self.channel_handles,
-                ) else {
-                    return handle;
-                };
-                encode_key_desc_node(self, &ValueRepr::Physical(layout), &mut buf, 0)
+                );
+                layout.is_ok_and(|layout| {
+                    encode_key_desc_node(self, &ValueRepr::Physical(layout), &mut buf, 0)
+                })
             }
             ValueRepr::Physical(l)
                 if matches!(
@@ -1817,14 +1815,15 @@ impl FnLowerer<'_> {
             {
                 encode_key_desc_node(self, key_repr, &mut buf, 0)
             }
-            _ => false,
+            _ => return handle,
         };
-        if !ok {
-            return handle;
-        }
-        let data_id = self.data.intern_bytes(&buf);
-        let base_ptr = self.emit_data_addr(&mut cursor.insts, data_id);
-        let desc_ptr = self.emit_ptr_offset(&mut cursor.insts, base_ptr, 8);
+        let desc_ptr = if ok {
+            let data_id = self.data.intern_bytes(&buf);
+            let base_ptr = self.emit_data_addr(&mut cursor.insts, data_id);
+            self.emit_ptr_offset(&mut cursor.insts, base_ptr, 8)
+        } else {
+            self.emit_const(&mut cursor.insts, radix_lir::Constant::NullPtr)
+        };
         let imp = self.imports.map_set_key_desc();
         self.call_rt_import_val(&mut cursor.insts, imp, &[handle, desc_ptr], Ty::Ptr)
     }

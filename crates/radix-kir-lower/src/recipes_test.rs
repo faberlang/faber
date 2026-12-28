@@ -45,7 +45,7 @@ fn units() -> Vec<KernelUnit> {
         unit(
             "lane",
             CollectionKernelPlan::LaneGrid {
-                source_resource: 0,
+                source_resource: Some(0),
                 rank: 1,
                 nested_workgroup: None,
                 group_outer_axes: None,

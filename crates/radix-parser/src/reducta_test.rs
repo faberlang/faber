@@ -96,6 +96,36 @@ fn expression_statement(result: &ParseResult) -> &radix_syntax::Expr {
 }
 
 #[test]
+fn reduction_point_pattern_is_retained_in_both_locales() {
+    for result in [
+        parse_ok_en("∑ from Grid let [edge, ?] ∴ edge"),
+        parse_ok_en("reduce via sum from Grid let [edge, channel] ∴ edge"),
+        parse_ok_la("∑ ex Grid sit [edge, ?] ∴ edge"),
+        parse_ok_la("reducta via summa ex Grid sit [edge, channel] ∴ edge"),
+    ] {
+        let ExprKind::Reduce(reduction) = &expression_statement(&result).kind else {
+            panic!("reduction")
+        };
+        assert!(reduction.binding.is_none());
+        assert!(
+            matches!(&reduction.binding_pattern, Some(radix_syntax::BindingPattern::Array { elements, .. }) if elements.len() == 2)
+        );
+    }
+}
+
+#[test]
+fn bodyless_reduction_does_not_claim_following_destructure() {
+    let result = parse_ok_en("∑ from xs\nlet [a, b] ← pair");
+    let statements = &result.program.as_ref().expect("program").statements;
+    assert_eq!(statements.len(), 2);
+    let ExprKind::Reduce(reduction) = &expression_statement(&result).kind else {
+        panic!("reduction")
+    };
+    assert!(reduction.body.is_none());
+    assert!(reduction.binding_pattern.is_none());
+}
+
+#[test]
 fn reduction_head_requires_via_and_parses_unknown_word_as_param() {
     let missing_via = "functio t(tensor<signatus, [4]> xs) → signatus { reducta ex xs }";
     crate::test_support::assert_parse_error_id_la(
@@ -679,6 +709,13 @@ fn written_ranges_parse_in_lockstep_heads() {
 
 #[test]
 fn binder_arity_names_the_expected_and_actual_counts() {
+    assert_parse_error_matches_la(
+        "reducta via summa ex a cum b sit [x, y] ∴ x",
+        ParseExpectation::IdAndArgs(
+            radix_diagnostics::DiagnosticId::ReductionLockstepBinderArity,
+            &[("expected", "2"), ("actual", "1")],
+        ),
+    );
     assert_parse_error_matches_la(
         "reducta via summa ex a cum b sit x { redde x }",
         ParseExpectation::IdAndArgs(
