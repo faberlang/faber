@@ -21,7 +21,7 @@ use crate::memory::{Addr, Space};
 use crate::types::{Class, Ty};
 use crate::{internal, not_yet};
 use radix_kir::printer::PrintError;
-use radix_kir::{Expr, FragId, FragShape, FragmentSpec, Place, Stmt};
+use radix_kir::{Expr, FragEpilogue, FragId, FragShape, FragmentSpec, Place, Stmt};
 use std::collections::BTreeMap;
 
 /// What a fragment is in a multiply: the left operand, the right operand or
@@ -324,7 +324,20 @@ impl KernelPrinter<'_> {
         frag: FragId,
         to: &Place,
         pitch: &Expr,
+        epilogue: Option<&FragEpilogue>,
     ) -> Result<(), PrintError> {
+        let residual = match epilogue {
+            None => None,
+            Some(FragEpilogue::ScaledResidual { residual, scale }) => {
+                let base = self.tile_base(residual, Ty::F32)?;
+                let scale = self.expr(scale)?;
+                if scale.ty != Ty::F32 {
+                    return Err(internal("a fragment residual scale that is not f32"));
+                }
+                Some((base, scale.reg))
+            }
+            Some(_) => return Err(not_yet("a fragment store epilogue")),
+        };
         let Some(Fragment::Acc(registers)) = self.frags.get(&frag).cloned() else {
             return Err(internal("a store of a fragment that is not an accumulator"));
         };
@@ -337,12 +350,26 @@ impl KernelPrinter<'_> {
         let odd = self.int("add.u32", &even, 1);
         let rows = [group.clone(), group, group_plus.clone(), group_plus];
         let cols = [even.clone(), odd.clone(), even, odd];
-        let base = self.tile_base(to, Ty::F32)?;
+        let base = match &residual {
+            Some((base, _)) => base.clone(),
+            None => self.tile_base(to, Ty::F32)?,
+        };
         for (index, register) in registers.iter().enumerate() {
             let offset = self.tile_offset(&rows[index], &cols[index], &pitch, false);
             let address = self.tile_element(&base, &offset);
+            let value = if let Some((_, scale)) = &residual {
+                let old = self.reg(Class::Float);
+                let product = self.reg(Class::Float);
+                let sum = self.reg(Class::Float);
+                self.line(format!("ld.{}.f32 {old}, [{address}];", base.space.name()));
+                self.line(format!("mul.rn.f32 {product}, {scale}, {register};"));
+                self.line(format!("add.rn.f32 {sum}, {old}, {product};"));
+                sum
+            } else {
+                register.clone()
+            };
             self.line(format!(
-                "st.{}.f32 [{address}], {register};",
+                "st.{}.f32 [{address}], {value};",
                 base.space.name()
             ));
         }

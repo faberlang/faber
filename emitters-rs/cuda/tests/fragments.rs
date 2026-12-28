@@ -245,6 +245,38 @@ fn a_fragment_store_epilogue_is_refused_by_name() {
 }
 
 #[test]
+fn scaled_residual_loads_and_stores_residual() {
+    let target = Target::nvptx_sm80();
+    let mut k = KernelBuilder::new("residual");
+    let residual = k.buffer("residual", ScalarType::F32, Access::ReadWrite);
+    let out = k.buffer("out", ScalarType::F32, Access::Write);
+    let acc = k.frag_fill(SPEC, lit_f32(1.0));
+    let a = k.frag_load(SPEC, residual.at(lit_u32(0)), lit_u32(8), false);
+    let b = k.frag_load(SPEC, residual.at(lit_u32(0)), lit_u32(8), false);
+    k.tile_mma(SPEC, a, b, acc);
+    k.frag_store_epilogue(
+        acc,
+        out.at(lit_u32(0)),
+        lit_u32(8),
+        FragEpilogue::ScaledResidual {
+            residual: residual.at(lit_u32(0)),
+            scale: lit_f32(2.0),
+        },
+    );
+    let mut p = ProgramBuilder::new("t", &target, KernelTier::Relaxed);
+    p.stage(k.finish(), Launch::linear(Size::lit(32), Size::lit(32)));
+    let artifact = PtxPrinter::nvptx()
+        .print(&p.build(), &target)
+        .expect("prints")
+        .artifact;
+    let text = artifact.text().expect("text");
+    assert_eq!(text.matches("ld.global.f32").count(), 10);
+    assert_eq!(text.matches("st.global.f32").count(), 4);
+    assert_eq!(text.matches("mul.rn.f32").count(), 4);
+    assert_eq!(text.matches("add.rn.f32").count(), 4);
+}
+
+#[test]
 fn bf16_fragments_use_exact_mixed_input_mma() {
     let target = Target::nvptx_sm80();
     let spec = FragmentSpec {
