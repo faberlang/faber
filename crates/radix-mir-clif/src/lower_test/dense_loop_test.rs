@@ -251,7 +251,29 @@ fn dense_loop_dispatch() {
             ));
             let ir = ir.join("\n");
             assert!(ir.contains("load.f64"), "{ir}");
-            assert!(ir.contains("store"), "{ir}");
+            // The direct store uses an address computed in its non-cold fast
+            // block, rather than a stack store for the loop-base shape.
+            let direct_store = ir.split("\n\n").any(|block| {
+                if block
+                    .lines()
+                    .next()
+                    .is_none_or(|header| header.contains("cold"))
+                {
+                    return false;
+                }
+                let lines: Vec<_> = block.lines().map(str::trim).collect();
+                lines.windows(2).any(|pair| {
+                    let Some((ptr, expression)) = pair[0].split_once(" = iadd.i64 ") else {
+                        return false;
+                    };
+                    expression.contains(',')
+                        && pair[1]
+                            .strip_prefix("store.f64 ")
+                            .and_then(|store| store.split_once(", "))
+                            .is_some_and(|(_, address)| address == ptr)
+                })
+            });
+            assert!(direct_store, "{ir}");
         }
     }
 }
