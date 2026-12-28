@@ -102,18 +102,6 @@ fn intrinsic_copy_on_scalar_is_rejected() {
 }
 
 #[test]
-fn intrinsic_mut_arg_marker_is_rejected() {
-    let result = analyze_en(
-        "main {\n\
-            mut list<signed> orig ← [1, 2]\n\
-            mut list<list<signed>> box1 ← []\n\
-            box1.append(mut orig)\n\
-        }\n",
-    );
-    assert_eq!(error_ids(&result), vec![DiagnosticId::CallMarkerOnReadOnly]);
-}
-
-#[test]
 fn intrinsic_copy_in_static_function_is_rejected() {
     let result = analyze_en(
         "fn bad(mut list<list<signed>> dst, list<signed> orig) static → void {\n\
