@@ -64,9 +64,11 @@ kernel fill_patches(mut tensor<u64, [3, 3]> out) → void {
 kernel nested_row_sums(mut tensor<i64, [3]> out) → void {
     for from Rows at [i] thread lane let row {
         mut i64 acc ← 0
+
         for from Cols let col {
             acc ← acc + row.r * col.c
         }
+
         out[i] ← acc
     }
 }
@@ -75,9 +77,11 @@ kernel nested_row_sums(mut tensor<i64, [3]> out) → void {
 kernel pixels<size N>(mut tensor<i32, [N, 3]> out) → void {
     for exclusive N, exclusive 3 at [i, j] thread lane let ?, ? {
         mut i32 acc ← 0
+
         for from Offsets let [delta] {
             acc ← acc + delta
         }
+
         out[[i, j]] ← acc + (i ↦ i32) * 10 + (j ↦ i32)
     }
 }
@@ -119,11 +123,13 @@ kernel large_virtual_sum() → i64 {
 
 fn run_writes() → void {
     mut tensor<u64, [3, 3]> grid ← tensor<u64, [3, 3]> {}
+
     for exclusive 3 let i {
         for exclusive 3 let j {
             grid[[i, j]] ← 999
         }
     }
+
     fill_patches(mut grid)
     console.out ⇇ "writes: § § § | § § § | § § §\n"(
         grid[[0, 0]], grid[[0, 1]], grid[[0, 2]],
