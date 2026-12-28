@@ -18,7 +18,7 @@ use radix_intrinsics::{is_mutating_receiver, lookup_method_for_type_id};
 use radix_lexer::{Span, Symbol};
 
 /// Whether `ty` is a byte-list carrier (`lista<b8>` or `octeti`).
-pub(super) fn is_byte_list(types: &TypeTable, ty: TypeId) -> bool {
+pub(crate) fn is_byte_list(types: &TypeTable, ty: TypeId) -> bool {
     match types.get(ty) {
         Type::Array(element) | Type::BoundedArray { element, .. } => {
             matches!(types.get(*element), Type::Bits(radix_types::BitsWidth::B8))

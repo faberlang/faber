@@ -1770,9 +1770,9 @@ fn check_tensor_slice_view(
         if let IndexExpr::Tuple(dims) = checker.types.get_index(shape)
             && !dims.is_empty()
         {
-            if let Some(views) = &checker.config.view_requirements {
-                views.record(View::Tensor, span);
-            } else if let Some(id) = View::Tensor.refusal(checker.config.target) {
+            if checker.config.target != radix_target::Target::HirFhir
+                && let Some(id) = View::Tensor.refusal(checker.config.target)
+            {
                 checker.invalid_operand_types(id, span);
                 return checker.error_type;
             }
@@ -2239,9 +2239,8 @@ fn check_byte_slice_view(
     }
     // The receiver and size refusals above are language rules and hold on every
     // target; only a well-formed view is refused for its lowering.
-    if let Some(views) = &checker.config.view_requirements {
-        views.record(View::Bytes, span);
-    } else if checker.config.check_backend
+    if checker.config.check_backend
+        && checker.config.target != radix_target::Target::HirFhir
         && let Some(id) = View::Bytes.refusal(checker.config.target)
     {
         checker.typecheck_call_arg_exprs(args);

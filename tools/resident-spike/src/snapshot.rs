@@ -1,6 +1,6 @@
 //! Local snapshot experiment. Requires the same binary, target configuration
 //! and trusted standalone fixture cohort. No fallback to source on replay.
-use super::{analyze, diag, fs, Instant, Path, PathBuf, Result, ViewRequirements};
+use super::{Instant, Path, PathBuf, Result, analyze, diag, fs};
 use radix::module::locale::LocalePack;
 use radix::program::discovery::PackageSpec;
 use radix_hir_fhir as hir;
@@ -52,13 +52,7 @@ type Metadata = (
     Vec<u8>,
     Vec<u8>,
 );
-pub fn save(
-    dir: &Path,
-    path: &str,
-    source: &str,
-    graph: &analyze::AnalyzedProgram,
-    views: &ViewRequirements,
-) -> Result<()> {
+pub fn save(dir: &Path, path: &str, source: &str, graph: &analyze::AnalyzedProgram) -> Result<()> {
     let started = Instant::now();
     let entry = &graph.nodes[graph.entry.as_ref().ok_or("no entry")?];
     let pack = entry
@@ -93,7 +87,7 @@ pub fn save(
         entry.module_segments.clone(),
         hash,
         reader_key,
-        views.snapshot().map_err(msg)?,
+        Vec::new(),
         text_key,
         bin_key,
         postcard::to_allocvec(
@@ -139,7 +133,7 @@ pub fn load(
     input: PathBuf,
     mode: &str,
     report: &Path,
-) -> Result<(analyze::AnalyzedProgram, ViewRequirements)> {
+) -> Result<analyze::AnalyzedProgram> {
     let t = Instant::now();
     let key =
         fs::read_to_string(dir.join("key")).map_err(|e| format!("snapshot not published: {e}"))?;
@@ -150,7 +144,7 @@ pub fn load(
         segments,
         hash,
         reader_key,
-        evidence,
+        _evidence,
         text_key,
         bin_key,
         scaled,
@@ -167,7 +161,6 @@ pub fn load(
         }
     }
     let reader = load_reader(dir, &reader_key)?;
-    let views = ViewRequirements::restore(&evidence).map_err(msg)?;
     let bytes = checked(
         &dir.join(mode),
         if mode == "compact" {
@@ -212,7 +205,7 @@ pub fn load(
         ),
     )
     .map_err(msg)?;
-    Ok((graph, views))
+    Ok(graph)
 }
 
 // The carried control rebuilds the provider graph from a live module without

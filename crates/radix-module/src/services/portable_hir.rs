@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use crate::codegen::Target;
-use crate::diagnostics::{Diagnostic, DiagnosticId, DiagnosticPhase};
+use crate::diagnostics::{Diagnostic, DiagnosticConvert, DiagnosticId, DiagnosticPhase};
 use crate::driver::{
     AnalyzedModule, CarriedProviderUnit, Config, ModuleImportContract, ProviderUnitView, Session,
     body_after_hir_splice, peel_raw_source, portable_hir_freshness_stamp, portable_hir_imported_interface_digests,
@@ -344,6 +344,47 @@ pub fn try_prepare_executable_hir_artifact(
     Ok((!deferred).then(|| prepared.expect("non-deferred preparation always yields an artifact")))
 }
 
+fn reject_unsupported_views_for_config(
+    name: &str,
+    unit: &AnalyzedModule,
+    config: &Config,
+    omitted_providers: Option<&BTreeSet<String>>,
+) -> Result<(), Vec<Diagnostic>> {
+    if crate::driver::keeps_authored_form(config.target) {
+        return Ok(());
+    }
+    let mut errors: Vec<Diagnostic> = unit
+        .view_requirements()
+        .refusal_errors(config.target)
+        .iter()
+        .map(|error| Diagnostic::from_semantic_error(name, "", error))
+        .collect();
+    fn collect_provider_view_errors(
+        providers: &ProviderUnitView,
+        target: Target,
+        omitted: Option<&BTreeSet<String>>,
+        errors: &mut Vec<Diagnostic>,
+    ) {
+        for (import_path, carried) in &providers.units {
+            if omitted.is_some_and(|set| set.contains(import_path)) {
+                continue;
+            }
+            if let Some(provider) = carried.lock_unit() {
+                errors.extend(
+                    provider
+                        .view_requirements()
+                        .refusal_errors(target)
+                        .iter()
+                        .map(|error| Diagnostic::from_semantic_error(import_path, "", error)),
+                );
+                collect_provider_view_errors(&provider.nested, target, None, errors);
+            }
+        }
+    }
+    collect_provider_view_errors(&unit.provider_units, config.target, omitted_providers, &mut errors);
+    if errors.is_empty() { Ok(()) } else { Err(errors) }
+}
+
 /// Build and validate a [`radix_hir_fhir::HirArtifact`] for a package-analyzed
 /// module without S-expression serialization.
 ///
@@ -377,6 +418,7 @@ pub fn prepare_portable_hir_package_artifact_with_omitted_providers(
         return Err(unit.diagnostics.clone());
     }
     let filter = omitted_providers.filter(|omitted| !omitted.is_empty());
+    reject_unsupported_views_for_config(name, unit, config, filter)?;
     check_provider_units_healthy_filtered(name, &unit.provider_units, filter)?;
     let relative_path = portable_relative_path(name);
     let mut artifact = match filter {
@@ -729,6 +771,7 @@ fn prepare_portable_hir_package_document_with_layout(
     layout: SexpLayout,
 ) -> Result<PreparedPortableHirPackageDocument, Vec<Diagnostic>> {
     validate_analyzed_for_portable_hir(name, unit)?;
+    reject_unsupported_views_for_config(name, unit, config, None)?;
     let relative_path = portable_relative_path(name);
     let mut artifact = crate::hir::serialize::from_analyzed(unit, "", &relative_path);
     artifact.analysis_stamp = 0;
@@ -912,6 +955,7 @@ fn prepare_portable_hir_package_document_with_omitted_providers_and_layout(
         return Err(unit.diagnostics.clone());
     }
     let filter = (!omitted_providers.is_empty()).then_some(omitted_providers);
+    reject_unsupported_views_for_config(name, unit, config, filter)?;
     check_provider_units_healthy_filtered(name, &unit.provider_units, filter)?;
     let relative_path = portable_relative_path(name);
     let mut artifact = if filter.is_some() {
@@ -951,6 +995,7 @@ pub fn prepare_portable_hir_package_bfab(
         unit.provider_units = retain_non_omitted_top_level_providers(&unit.provider_units, omitted);
     }
     validate_analyzed_for_portable_hir(name, &unit)?;
+    reject_unsupported_views_for_config(name, &unit, config, omitted_providers)?;
     let relative_path = portable_relative_path(name);
     let mut artifact = match omitted_providers {
         Some(omitted) => {

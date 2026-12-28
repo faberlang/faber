@@ -306,6 +306,14 @@ pub struct ProviderUnit {
     pub local_constant_facts: Vec<semantic::passes::local_constants::LocalConstantFact>,
 }
 
+impl ProviderUnit {
+    /// Collect well-formed slice-view lowering requirements from this provider's HIR.
+    #[must_use]
+    pub fn view_requirements(&self) -> semantic::view_qualification::ViewRequirements {
+        semantic::view_qualification::ViewRequirements::collect(&self.hir, &self.types, &self.interner)
+    }
+}
+
 /// A shared provider analysis or a retained failure for HIR emission.
 ///
 /// The unit is shared by every import edge that resolved to the same target
@@ -1953,6 +1961,12 @@ pub struct AnalyzedModule {
 }
 
 impl AnalyzedModule {
+    /// Collect well-formed slice-view lowering requirements from this module's HIR.
+    #[must_use]
+    pub fn view_requirements(&self) -> semantic::view_qualification::ViewRequirements {
+        semantic::view_qualification::ViewRequirements::collect(&self.hir, &self.types, &self.interner)
+    }
+
     /// Promote a carried [`ProviderUnit`] into a standalone [`AnalyzedModule`]
     /// so package linking and MIR lowering can consume it without reading
     /// provider source from disk.
@@ -3648,11 +3662,6 @@ fn analyze_semantic_program(input: SemanticAnalysisInput<'_>) -> Result<semantic
     let mut pass_config = PassConfig::base();
     pass_config.edition = edition;
     pass_config.target = session.config.target;
-    if let Some((entry, views)) = &session.config.entry_views
-        && entry == std::path::Path::new(name)
-    {
-        pass_config.view_requirements = Some(views.clone());
-    }
     // The TypeScript, Go, C, Python, Swift, wasm-text and metal targets
     // have no ranged-store lowering: their analysis erases the loop-proven `apud` coordinate
     // range to the plain integer carrier. A genuinely declared ranged store still refuses by

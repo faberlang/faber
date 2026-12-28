@@ -572,9 +572,6 @@ pub struct Config {
     /// Output target identity used by qualification and emission policy.
     /// Selecting an enum value does not enable or validate its backend feature.
     pub target: Target,
-    /// Optional single-entry collector for the four-target corpus experiment.
-    #[doc(hidden)]
-    pub entry_views: Option<(std::path::PathBuf, crate::semantic::view_qualification::ViewRequirements)>,
 
     /// Active Faber language edition for frontend lex/parse/semantic behavior.
     /// Defaults to [`Edition::DEFAULT`]. MIR and codegen backends never read it.
@@ -839,7 +836,6 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             target: Target::HirRust,
-            entry_views: None,
             edition: Edition::DEFAULT,
             edition_explicit: false,
             faber_version: None,

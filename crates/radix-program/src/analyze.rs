@@ -3921,6 +3921,10 @@ mod modifier_rust_tier_regressions_test;
 #[path = "handled_result_e0308_reference_regressions_test.rs"]
 mod handled_result_e0308_reference_regressions_test;
 
+#[cfg(all(test, feature = "hir-fhir"))]
+#[path = "view_qualification_test.rs"]
+mod view_qualification_test;
+
 /// Reject unbounded integer arenas before invoking an external emitter.
 ///
 /// # Errors
@@ -3931,31 +3935,10 @@ pub fn preflight_external_emitter(
     plugin: &str,
 ) -> Result<(), Diagnostic> {
     for node in package.nodes.values() {
-        if target == "rust" {
-            use radix_module::hir::visit::HirVisitor;
-            let mut scan = RustEmitterCapabilityScan { found: None };
-            scan.visit_program(&node.analysis.hir);
-            if let Some((issue, span)) = scan.found {
-                return Err(Diagnostic::codegen_error(issue)
-                    .with_bridged_id(
-                        radix_module::diagnostics::DiagnosticId::CodegenUnsupportedNotYet,
-                    )
-                    .with_arg("issue", issue)
-                    .with_file(node.path.display().to_string())
-                    .with_span(span));
-            }
-        }
-        if let Err(error) =
-            radix_codegen_shared::unbounded_gate::reject_unbounded_integer_for_plugin(
-                &node.analysis.types,
-                target,
-                plugin,
-            )
-        {
-            return Err(Diagnostic::codegen_error(&error.message)
-                .with_file(node.path.display().to_string())
-                .with_args(error.args));
-        }
+        analyze_frontend_skip::reject_own_views(&node.path, &node.analysis, target)?;
+    }
+    for node in package.nodes.values() {
+        preflight_external_emitter_node(&node.path, &node.analysis, target, plugin)?;
     }
     Ok(())
 }

@@ -209,6 +209,17 @@ fn qualify_unit_pipeline(
             })
             .collect());
     }
+    if !keeps_authored_form(target) {
+        let view_errors =
+            crate::semantic::view_qualification::ViewRequirements::collect(unit.hir, unit.types, unit.interner)
+                .refusal_errors(target);
+        if !view_errors.is_empty() {
+            return Err(view_errors
+                .iter()
+                .map(|error| Diagnostic::from_semantic_error(name, body, error))
+                .collect());
+        }
+    }
     let original_params: handroll::FxHashMap<_, _> = unit
         .hir
         .items
@@ -810,3 +821,7 @@ fn qualify_provider_unit_for_target(
 #[cfg(test)]
 #[path = "qualify_test.rs"]
 mod tests;
+
+#[cfg(all(test, feature = "hir-fhir"))]
+#[path = "view_qualification_test.rs"]
+mod view_qualification_test;
