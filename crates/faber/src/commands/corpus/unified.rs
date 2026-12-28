@@ -59,6 +59,7 @@ pub(super) struct UnifiedConfig {
     pub(super) device: String,
     pub(super) library_home: Option<PathBuf>,
     pub(super) cache_dir: Option<PathBuf>,
+    pub(super) static_preflight_helper: Option<PathBuf>,
     pub(super) cache_profile: CacheProfile,
     pub(super) diagnostic_policy: radix::module::driver::DiagnosticPolicy,
 }
@@ -73,6 +74,7 @@ impl UnifiedConfig {
             device: "cpu".to_owned(),
             library_home: None,
             cache_dir: None,
+            static_preflight_helper: None,
             cache_profile: CacheProfile::default(),
             diagnostic_policy: radix::module::driver::DiagnosticPolicy::default(),
         }
@@ -371,6 +373,13 @@ pub(super) fn execute(args: &CorpusRunArgs) {
     config.device.clone_from(&args.device);
     config.library_home.clone_from(&args.library.library_home);
     config.cache_dir.clone_from(&args.cache_dir);
+    if args.static_preflight {
+        config.static_preflight_helper = Some(
+            args.static_preflight_helper
+                .clone()
+                .unwrap_or_else(|| PathBuf::from("corpus-preflight")),
+        );
+    }
 
     let report = run_manifest(&manifest, &config, &ProductionBackends);
     for case in &report.cases {
@@ -465,12 +474,17 @@ pub(super) fn run_manifest<H: BackendHooks>(
     hooks: &H,
 ) -> UnifiedRunReport {
     let mut cases = Vec::with_capacity(manifest.cases.len());
+    let mut preflight = config
+        .static_preflight_helper
+        .as_deref()
+        .map(super::static_preflight::Preflight::new);
     let mut summary = UnifiedSummary {
         cases: manifest.cases.len(),
         ..UnifiedSummary::default()
     };
     for entry in &manifest.cases {
-        let case_report = run_single_case(entry, &manifest.targets, config, hooks);
+        let case_report =
+            run_single_case(entry, &manifest.targets, config, hooks, preflight.as_mut());
         summary.total_frontend_analyses += case_report.frontend_analyses;
         summary.total_shared_mir_lowerings += case_report.shared_mir_lowerings;
         summary.total_dispatched_reanalyses += case_report.dispatched_reanalyses;
@@ -496,6 +510,7 @@ pub(super) fn run_single_case<H: BackendHooks>(
     targets: &[String],
     config: &UnifiedConfig,
     hooks: &H,
+    mut preflight: Option<&mut super::static_preflight::Preflight>,
 ) -> CaseReport {
     let started = Instant::now();
     let mut target_reports: BTreeMap<String, TargetReport> = BTreeMap::new();
@@ -779,12 +794,13 @@ pub(super) fn run_single_case<H: BackendHooks>(
                     contract.setup_timeout,
                     &config.limits,
                 ) {
-                    EmitBytesOutcome::Bytes(bytes) => hooks.build_external(
+                    EmitBytesOutcome::Bytes(bytes) => hooks.build_external_preflight(
                         &contract.target,
                         &bytes,
                         contract,
                         &case_work_dir,
                         &config.limits,
+                        preflight.as_deref_mut(),
                     ),
                     EmitBytesOutcome::Refused { class, diagnostics } => TargetPrep::Refused {
                         phase: "emit",

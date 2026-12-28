@@ -798,6 +798,24 @@ fn cli_unified_flags_are_strictly_opt_in() {
 
     let default = Wrapper::try_parse_from(["corpus"]).expect("default parse");
     assert!(!default.args.unified);
+    assert!(!default.args.static_preflight);
+    assert!(Wrapper::try_parse_from(["corpus", "--static-preflight"]).is_err());
+    assert!(
+        Wrapper::try_parse_from(["corpus", "--static-preflight-helper", "/tmp/helper"]).is_err()
+    );
+    let static_opt_in = Wrapper::try_parse_from([
+        "corpus",
+        "--unified",
+        "--static-preflight",
+        "--static-preflight-helper",
+        "/tmp/helper",
+    ])
+    .expect("preflight parse");
+    assert!(static_opt_in.args.static_preflight);
+    assert_eq!(
+        static_opt_in.args.static_preflight_helper.as_deref(),
+        Some(Path::new("/tmp/helper"))
+    );
     assert!(default.args.targets.is_empty());
 
     let opt_in = Wrapper::try_parse_from([
@@ -1349,4 +1367,85 @@ fn unified_cache_provider_uses_pch_retries_and_reuses_go_path() {
     assert_eq!(selected, go_cache().expect("provider cache"));
     let go_mod = super::super::unified_targets::format_go_mod(Some(&selected));
     assert!(go_mod.contains(&root.join("go-runtime/digest").display().to_string()));
+}
+
+#[cfg(unix)]
+#[test]
+fn static_preflight_skips_only_rejected_go_builds() {
+    const PROBE: &str = "FABER_STATIC_PREFLIGHT_PROBE";
+    if std::env::var_os(PROBE).is_none() {
+        let dir = TempDir::new().expect("tempdir");
+        let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
+            .args(["--exact", "commands::corpus::unified::unified_test::static_preflight_skips_only_rejected_go_builds"])
+            .env(PROBE, dir.path())
+            .env("PATH", dir.path())
+            .env("FABER_GO_RUNTIME_DIR", dir.path().join("runtime"))
+            .output().expect("run isolated test");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+    use std::os::unix::fs::PermissionsExt;
+    let root = PathBuf::from(std::env::var_os(PROBE).expect("probe path"));
+    let runtime = root.join("runtime");
+    write_file(&runtime.join("go.mod"), "module faber/rt\n\ngo 1.22\n");
+    let go = root.join("go");
+    write_file(
+        &go,
+        &format!(
+            "#!/bin/sh\nif [ \"$1\" = env ]; then printf '%s\\n' '{{\"GOVERSION\":\"go1.22.1\",\"GOOS\":\"linux\",\"GOARCH\":\"amd64\",\"GOWORK\":\"\",\"GOTOOLCHAIN\":\"auto\",\"GOEXPERIMENT\":\"\"}}'; else printf 'build\\n' >> '{}'; exit 1; fi\n",
+            root.join("build.log").display()
+        ),
+    );
+    fs::set_permissions(&go, fs::Permissions::from_mode(0o755)).expect("chmod go");
+    let helper = root.join("helper");
+    write_file(
+        &helper,
+        "#!/bin/sh\nread line; printf '%s\\n' '{\"version\":1,\"id\":\"1\",\"status\":\"identity\",\"diagnostic\":\"\",\"identity\":{\"go_version\":\"go1.22.1\"}}'\nread line; printf '%s\\n' '{\"version\":1,\"id\":\"2\",\"status\":\"rejected\",\"diagnostic\":\"source error\"}'\nread line; printf '%s\\n' '{\"version\":1,\"id\":\"3\",\"status\":\"accepted\",\"diagnostic\":\"\"}'\n",
+    );
+    fs::set_permissions(&helper, fs::Permissions::from_mode(0o755)).expect("chmod helper");
+    let input = root.join("test.fab");
+    write_file(&input, "+++ faber\nmain { }\n");
+    let manifest = must(manifest::load_single_manifest(&input, &["go"]), "manifest");
+    let contract = manifest.cases[0].target("go").expect("go contract");
+    let limits = super::super::isolation::ResourceLimits::default();
+    let mut preflight = super::super::static_preflight::Preflight::new(&helper);
+    let build = |preflight: Option<&mut super::super::static_preflight::Preflight>| {
+        ProductionBackends.build_external_preflight(
+            "go",
+            b"package main\nfunc main() {}\n",
+            contract,
+            &root,
+            &limits,
+            preflight,
+        )
+    };
+    assert!(matches!(
+        build(Some(&mut preflight)),
+        TargetPrep::Failed { .. }
+    ));
+    assert!(
+        !root.join("build.log").exists(),
+        "rejection must avoid go build"
+    );
+    assert!(matches!(
+        build(Some(&mut preflight)),
+        TargetPrep::Failed { .. }
+    ));
+    assert!(matches!(build(None), TargetPrep::Failed { .. }));
+    let mut missing = super::super::static_preflight::Preflight::new(&root.join("missing"));
+    assert!(matches!(
+        build(Some(&mut missing)),
+        TargetPrep::Failed { .. }
+    ));
+    assert_eq!(
+        fs::read_to_string(root.join("build.log"))
+            .expect("build log")
+            .lines()
+            .count(),
+        3
+    );
 }

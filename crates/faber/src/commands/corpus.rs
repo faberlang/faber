@@ -77,6 +77,7 @@ mod standard_targets;
 #[cfg(test)]
 #[path = "corpus/standard_targets_test.rs"]
 mod standard_targets_test;
+mod static_preflight;
 mod stream_drain;
 mod supervisor;
 #[cfg(test)]

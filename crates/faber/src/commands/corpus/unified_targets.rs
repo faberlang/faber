@@ -100,6 +100,18 @@ pub(super) trait BackendHooks {
         limits: &ResourceLimits,
     ) -> TargetPrep;
 
+    fn build_external_preflight(
+        &self,
+        target: &str,
+        source_bytes: &[u8],
+        contract: &TargetContract,
+        work_dir: &Path,
+        limits: &ResourceLimits,
+        _preflight: Option<&mut super::static_preflight::Preflight>,
+    ) -> TargetPrep {
+        self.build_external(target, source_bytes, contract, work_dir, limits)
+    }
+
     fn emit_isa_object(
         &self,
         validated: &radix_mir::ValidatedMir<'_>,
@@ -194,13 +206,29 @@ impl BackendHooks for ProductionBackends {
         limits: &ResourceLimits,
     ) -> TargetPrep {
         match target {
-            "c" => build_c_executable(source_bytes, contract, work_dir, limits),
-            "go" => build_go_executable(source_bytes, contract, work_dir, limits),
+            "c" => build_c_executable(source_bytes, contract, work_dir, limits, None),
+            "go" => build_go_executable(source_bytes, contract, work_dir, limits, None),
             other => TargetPrep::Refused {
                 phase: "build",
                 class: RefusalClass::Never,
                 diagnostics: format!("unsupported external unified target `{other}`"),
             },
+        }
+    }
+
+    fn build_external_preflight(
+        &self,
+        target: &str,
+        source_bytes: &[u8],
+        contract: &TargetContract,
+        work_dir: &Path,
+        limits: &ResourceLimits,
+        preflight: Option<&mut super::static_preflight::Preflight>,
+    ) -> TargetPrep {
+        match target {
+            "c" => build_c_executable(source_bytes, contract, work_dir, limits, preflight),
+            "go" => build_go_executable(source_bytes, contract, work_dir, limits, preflight),
+            _ => self.build_external(target, source_bytes, contract, work_dir, limits),
         }
     }
 
@@ -735,6 +763,7 @@ fn build_c_executable(
     contract: &TargetContract,
     work_dir: &Path,
     limits: &ResourceLimits,
+    preflight: Option<&mut super::static_preflight::Preflight>,
 ) -> TargetPrep {
     let Some(cc) = resolve_c_compiler() else {
         return TargetPrep::Refused {
@@ -812,6 +841,23 @@ fn build_c_executable(
                 .windows(b"#include \"faber.h\"".len())
                 .any(|w| w == b"#include \"faber.h\"")
         });
+    if let Some(preflight) = preflight {
+        if let Some(diagnostics) = preflight.check_c(
+            &cc,
+            &runtime_dir,
+            pch,
+            source_bytes,
+            contract,
+            work_dir,
+            limits,
+        ) {
+            return TargetPrep::Failed {
+                phase: "build",
+                diagnostics,
+            };
+        }
+        preflight.note_fallback("c");
+    }
     let run_compile = |include_dir: &Path, pch: Option<&Path>| {
         let mut command = Command::new(&cc);
         command
@@ -908,6 +954,7 @@ fn build_go_executable(
     contract: &TargetContract,
     work_dir: &Path,
     limits: &ResourceLimits,
+    preflight: Option<&mut super::static_preflight::Preflight>,
 ) -> TargetPrep {
     let Some(go_bin) = find_on_path("go") else {
         return TargetPrep::Refused {
@@ -955,6 +1002,23 @@ fn build_go_executable(
             phase: "build",
             diagnostics: format!("cannot stage go sources: {error}"),
         };
+    }
+    if let Some(preflight) = preflight {
+        if let Some(diagnostics) = preflight.check_go(
+            &go_bin,
+            runtime_dir.as_deref(),
+            &final_src,
+            contract,
+            work_dir,
+            &build_dir,
+            limits,
+        ) {
+            return TargetPrep::Failed {
+                phase: "build",
+                diagnostics,
+            };
+        }
+        preflight.note_fallback("go");
     }
     let mut command = Command::new(go_bin);
     command
