@@ -6,7 +6,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "arithmetic"
 canonical = true
 summary = "Integer arithmetic widens exactly; the slot that stores a value applies its policy."
-syntax = "<numerus> + <numerus>"
+syntax = "<u8> + <u8>"
 related = ["+", "/", "%", "÷", "numerus"]
 locale = "en"
 

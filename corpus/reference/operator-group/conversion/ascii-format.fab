@@ -5,8 +5,8 @@ kind = "operator-group"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "labeled_type_argument", "width_type_sugar", "conversio_expr", "expression", "literal"]
 category = "conversion"
 canonical = false
-summary = "Fixed-width hex/bin/oct pack from numerus into ascii[N]."
-syntax = "<numerus> ↦ ascii[N] via hex|bin|oct"
+summary = "Fixed-width hex/bin/oct pack from an integer into ascii[N]."
+syntax = "<expression> ↦ ascii[N] via hex|bin|oct"
 related = ["↦", "ascii", "numerus"]
 locale = "en"
 
@@ -17,7 +17,7 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 # =============================================================================
-# ↦ — Fixed-width ascii format pack from numerus.
+# ↦ — Fixed-width ascii format pack from an integer.
 # =============================================================================
 #
 # What this teaches:
@@ -34,7 +34,7 @@ import from "norma:console"
 
 # conversio — n ↦ ascii[N] via hex|bin|oct
 #
-# <numerus> ↦ ascii[N] via hex|bin|oct
+# <expression> ↦ ascii[N] via hex|bin|oct
 #
 # GRAMMAR:
 #   convertExpr :← expr '↦' 'ascii' '<' N '>' 'via' radix

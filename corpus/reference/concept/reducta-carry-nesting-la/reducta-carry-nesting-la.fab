@@ -7,7 +7,7 @@ category = "reduction"
 grammar = ["carried_reducta_expr"]
 canonical = false
 summary = "Clausura nidificata suum `redde` possidet, `siste` intra `itera` ordinarium reductionem finit, et `siste` intra reductionem nidificatam solam interiorem finit."
-syntax = "reducta ex ordines fer 0 ut total sit ordo { sit numerus pars ← reducta ex ordo fer 0 ut acc sit x { si x < 0 { siste } redde acc + x } redde total + pars }"
+syntax = "reducta ex ordines fer 0 ut total sit ordo { sit signatus pars ← reducta ex ordo fer 0 ut acc sit x { si x < 0 { siste } redde acc + x } redde total + pars }"
 related = ["reducta", "itera"]
 
 [case.targets.c]

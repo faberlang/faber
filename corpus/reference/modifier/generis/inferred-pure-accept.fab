@@ -5,7 +5,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "function"
 canonical = false
 summary = "An authored pure static function accepts an unlabeled same-module call chain."
-syntax = "functio voca(numerus x) purus generis → numerus"
+syntax = "functio voca(signatus x) purus generis → signatus"
 related = ["generis", "purus"]
 locale = "la"
 
