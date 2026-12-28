@@ -1560,13 +1560,15 @@ fn analyze_grid_operands(
         .map_err(|_| shape("too many virtual captures"))?;
         let predicate_captures = usize::try_from(domain.predicate_captures)
             .map_err(|_| shape("too many predicate captures"))?;
-        if call.args.len() != captures + predicate_captures + 2 {
+        let prefix = usize::from(domain.has_fallback);
+        if call.args.len() != prefix + captures + predicate_captures + 2 {
             return Err(shape("virtual reduction helper operands"));
         }
-        let MirOperand::Constant(MirConstant::Function(term_id)) = &call.args[captures] else {
+        let MirOperand::Constant(MirConstant::Function(term_id)) = &call.args[prefix + captures]
+        else {
             return Err(shape("virtual term helper is missing"));
         };
-        let predicate_at = captures + 1 + predicate_captures;
+        let predicate_at = prefix + captures + 1 + predicate_captures;
         let MirOperand::Constant(MirConstant::Function(predicate_id)) = &call.args[predicate_at]
         else {
             return Err(shape("virtual predicate helper is missing"));
@@ -1580,7 +1582,7 @@ fn analyze_grid_operands(
         let term = lower_term_helper_at(
             helper(*term_id)?,
             *rank,
-            &call.args[..captures],
+            &call.args[prefix..prefix + captures],
             emission,
             functions,
             context,
@@ -1589,10 +1591,56 @@ fn analyze_grid_operands(
             TERM_VAR_BASE,
         )?
         .stage;
+        let fallback = if domain.has_fallback {
+            Some(match (&call.args[0], term.value_scalar) {
+                (MirOperand::Constant(MirConstant::Int(value)), ty)
+                    if matches!(
+                        ty,
+                        ScalarType::I8
+                            | ScalarType::I16
+                            | ScalarType::I32
+                            | ScalarType::I64
+                            | ScalarType::U8
+                            | ScalarType::U16
+                            | ScalarType::U32
+                            | ScalarType::U64
+                    ) =>
+                {
+                    Constant::Int {
+                        ty,
+                        value: i128::from(*value),
+                    }
+                }
+                (MirOperand::Constant(MirConstant::UInt(value)), ty)
+                    if matches!(
+                        ty,
+                        ScalarType::I8
+                            | ScalarType::I16
+                            | ScalarType::I32
+                            | ScalarType::I64
+                            | ScalarType::U8
+                            | ScalarType::U16
+                            | ScalarType::U32
+                            | ScalarType::U64
+                    ) =>
+                {
+                    Constant::Int {
+                        ty,
+                        value: i128::from(*value),
+                    }
+                }
+                (MirOperand::Constant(MirConstant::Float(value)), ty) if ty.is_float() => {
+                    Constant::Float { ty, value: *value }
+                }
+                _ => return Err(refuse("virtual reduction coalesce literal type")),
+            })
+        } else {
+            None
+        };
         let predicate = lower_term_helper_at(
             helper(*predicate_id)?,
             *rank,
-            &call.args[captures + 1..predicate_at],
+            &call.args[prefix + captures + 1..predicate_at],
             emission,
             functions,
             context,
@@ -1642,6 +1690,7 @@ fn analyze_grid_operands(
             source: None,
             virtual_domain: Some(crate::grid_reduce::VirtualDomain {
                 extents: domain.extents.clone(),
+                fallback,
                 term,
                 membership: Some(crate::grid_reduce::VirtualPredicate {
                     block: predicate.block,

@@ -3057,6 +3057,7 @@ fn an_optional_grid_reduce_result_uses_its_scalar_payload_layout() {
     reduce.op = crate::MirReduceOp::Max;
     reduce.virtual_domain = Some(crate::MirVirtualReduceDomain {
         extents: vec![4],
+        has_fallback: false,
         predicate_captures: 0,
     });
     reduce.term_ty = index;

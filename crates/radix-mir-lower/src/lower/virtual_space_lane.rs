@@ -9,8 +9,31 @@ impl FunctionBuilder<'_> {
     pub(in crate::lower) fn virtual_reduction_predicate_helper(
         &mut self,
         descriptor: &SpaceLoweringDescriptor,
+        filter: Option<&HirExpression>,
+        binding: DefId,
+        coordinates: &[(DefId, Symbol)],
+        prelude: Option<&[HirStatement]>,
         span: Span,
-    ) -> Option<MirFunctionId> {
+    ) -> Option<(MirFunctionId, Vec<MirOperand>)> {
+        let mut excluded = FxHashSet::default();
+        excluded.insert(binding);
+        excluded.extend(coordinates.iter().map(|(id, _)| *id));
+        if let Some(prelude) = prelude {
+            for statement in prelude {
+                if let HirStatementKind::Local(local) = &statement.kind {
+                    excluded.insert(local.def_id);
+                }
+            }
+        }
+        let captures = filter.map_or_else(Vec::new, |filter| self.collect_expression_captures(excluded, filter));
+        if captures
+            .iter()
+            .any(|capture| capture.mode == MirCaptureMode::Shared)
+        {
+            self.errors
+                .push(MirError::not_yet(span, "virtual reduction filter captures shared state"));
+            return None;
+        }
         let ordinal = u32::try_from(self.synthetics.functions.len())
             .ok()?
             .checked_add(1)?;
@@ -24,7 +47,20 @@ impl FunctionBuilder<'_> {
             None,
         );
         let integer = MirType::semantic(self.types.primitive(Primitive::Int));
-        for _ in 0..=descriptor.rank() {
+        for capture in &captures {
+            nested.add_param(
+                capture.source,
+                capture.name,
+                capture.ty.semantic_id(),
+                HirParamMode::Owned,
+                span,
+            );
+        }
+        let coordinate_start = nested.storage.params.len();
+        for (def, name) in coordinates {
+            nested.add_param(*def, *name, integer.semantic_id(), HirParamMode::Owned, span);
+        }
+        for _ in coordinates.len()..=descriptor.rank() {
             let local = nested.next_local_id();
             nested
                 .storage
@@ -45,13 +81,50 @@ impl FunctionBuilder<'_> {
             .zip(descriptor.extents())
             .enumerate()
         {
-            let position = MirOperand::Place(MirPlace::local(nested.storage.params[index].local));
+            let position = MirOperand::Place(MirPlace::local(nested.storage.params[coordinate_start + index].local));
             let value = nested.lower_virtual_axis_at(axis, position, i64::try_from(*extent).ok()?, span)?;
             let local = nested.alloc_point_coord_local(MirType::semantic(axis.ty), value, span);
             axes.push(MirPlace::local(local));
         }
         let member = nested.lower_space_predicate_bool(&descriptor.spec.predicate, &descriptor.spec, &axes, span)?;
-        nested.terminate_open_current(MirTerminatorKind::Return(Some(member)), span);
+        if let Some(filter) = filter {
+            let admitted = nested.fresh_block(span);
+            let excluded = nested.fresh_block(span);
+            nested.terminate_current(
+                MirTerminatorKind::Branch { condition: member, then_block: admitted, else_block: excluded },
+                span,
+            );
+            nested.switch_to(excluded);
+            nested.terminate_current(
+                MirTerminatorKind::Return(Some(MirOperand::Constant(MirConstant::Bool(false)))),
+                span,
+            );
+            nested.switch_to(admitted);
+            for (axis, place) in descriptor.spec.axes.iter().zip(&axes) {
+                let MirPlaceBase::Local(local) = place.base else {
+                    return None;
+                };
+                nested
+                    .device
+                    .lane_point_fields
+                    .insert((binding, axis.name), local);
+            }
+            if let Some(prelude) = prelude {
+                for statement in prelude {
+                    nested.visit_stmt(statement);
+                }
+            }
+            let filtered = nested.lower_expr_value(filter)?;
+            for axis in &descriptor.spec.axes {
+                nested
+                    .device
+                    .lane_point_fields
+                    .remove(&(binding, axis.name));
+            }
+            nested.terminate_open_current(MirTerminatorKind::Return(Some(filtered)), span);
+        } else {
+            nested.terminate_open_current(MirTerminatorKind::Return(Some(member)), span);
+        }
         let blocks = nested.finish_blocks();
         if !nested.errors.is_empty() {
             self.errors.extend(nested.errors);
@@ -91,7 +164,11 @@ impl FunctionBuilder<'_> {
                 prelaunch: None,
             },
         );
-        Some(id)
+        let args = captures
+            .iter()
+            .map(|capture| MirOperand::Place(capture.source_place.clone()))
+            .collect();
+        Some((id, args))
     }
 
     /// Lower a reduction term using scalar virtual-axis locals in place of a point aggregate.

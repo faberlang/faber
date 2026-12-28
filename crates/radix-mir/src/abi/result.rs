@@ -214,6 +214,16 @@ impl MirKernelResultLayout {
             );
         let mut layout =
             Self::for_result_type(thread.op, source_rank, function.return_ty, validation)?;
+        if thread
+            .virtual_domain
+            .as_ref()
+            .is_some_and(|domain| domain.has_fallback)
+            && layout.is_some_and(|layout| layout.presence.is_some())
+        {
+            return Err(crate::MirAbiError::new(
+                "optional virtual result with coalesce is not supported",
+            ));
+        }
         if thread.virtual_domain.is_some()
             && let Some(layout) = &mut layout
             && layout.presence.is_some()

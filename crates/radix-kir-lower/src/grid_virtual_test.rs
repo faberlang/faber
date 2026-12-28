@@ -45,6 +45,7 @@ fn virtual_spec(op: FoldOp, limit: u64, faulting: bool) -> GridReduceSpec {
                 captures: vec![],
             }),
             result_presence: Some("present".into()),
+            fallback: None,
         }),
         group: None,
         group_captures: vec![],
@@ -256,6 +257,16 @@ fn virtual_cpu_kir_runs_masked_terms_and_presence() {
         assert_eq!(f32::from_le_bytes(out.try_into().unwrap()), expected);
         assert_eq!(u32::from_le_bytes(seen.try_into().unwrap()), present);
     }
+
+    let mut multi = virtual_spec(FoldOp::Sum, 512, false);
+    multi.count = Size::lit(600);
+    multi.virtual_domain.as_mut().unwrap().extents = vec![600];
+    let program = build(&multi, &target, KernelTier::Default).unwrap();
+    radix_kir::validate(&program, &target).unwrap();
+    let (out, seen, faulted) = run_cpu(&program, ScalarType::F32);
+    assert!(!faulted);
+    assert_eq!(f32::from_le_bytes(out.try_into().unwrap()), 130_816.0);
+    assert_eq!(u32::from_le_bytes(seen.try_into().unwrap()), 1);
 }
 
 #[test]
@@ -406,4 +417,70 @@ fn fused_metal_single_pass_keeps_barriers_and_matches_two_stage() {
         run(program, &mut memory).unwrap();
         assert_eq!(memory.buffer("out").unwrap().f32s()[0], 10.0);
     }
+}
+
+#[test]
+fn literal_extremum_fallback_is_used_only_when_unseen() {
+    use radix_kir::ir::Constant;
+    let target = Target::metal();
+    for (extent, limit, expected) in [(10, 5, 4.0), (10, 0, 12.5), (0, 0, 12.5)] {
+        let mut spec = virtual_spec(FoldOp::Max, limit, true);
+        spec.count = Size::lit(extent);
+        let domain = spec.virtual_domain.as_mut().unwrap();
+        domain.extents = vec![extent];
+        domain.result_presence = None;
+        domain.fallback = Some(Constant::Float {
+            ty: ScalarType::F32,
+            value: 12.5,
+        });
+        let program = build(&spec, &target, KernelTier::Default).unwrap();
+        radix_kir::validate(&program, &target).unwrap();
+        let mut memory = Memory::new().with_buffer("out", Buffer::zeroed(ScalarType::F32, 1));
+        run(&program, &mut memory).unwrap();
+        assert_eq!(memory.buffer("out").unwrap().f32s()[0], expected);
+    }
+    let mut invalid = virtual_spec(FoldOp::Max, 0, false);
+    invalid.virtual_domain.as_mut().unwrap().fallback = Some(Constant::Bool(true));
+    assert!(build(&invalid, &target, KernelTier::Default).is_err());
+    let mut non_extremum = virtual_spec(FoldOp::Sum, 0, false);
+    non_extremum.virtual_domain.as_mut().unwrap().fallback = Some(Constant::Float {
+        ty: ScalarType::F32,
+        value: 1.0,
+    });
+    assert!(build(&non_extremum, &target, KernelTier::Default).is_err());
+}
+
+#[test]
+fn integer_fallback_keeps_u64_boundary_and_rejects_invalid_carriers() {
+    use radix_kir::ir::Constant;
+    let target = Target::metal();
+    let mut spec = virtual_spec(FoldOp::Max, 0, false);
+    spec.output_elem = ScalarType::U64;
+    let domain = spec.virtual_domain.as_mut().unwrap();
+    domain.term.value = lit_u64(0);
+    domain.term.value_scalar = ScalarType::U64;
+    domain.result_presence = None;
+    domain.fallback = Some(Constant::Int {
+        ty: ScalarType::U64,
+        value: u64::MAX as i128,
+    });
+    let program = build(&spec, &target, KernelTier::Default).unwrap();
+    radix_kir::validate(&program, &target).unwrap();
+    let mut memory = Memory::new().with_buffer("out", Buffer::zeroed(ScalarType::U64, 1));
+    run(&program, &mut memory).unwrap();
+    assert_eq!(
+        u64::from_le_bytes(memory.buffer("out").unwrap().bytes().try_into().unwrap()),
+        u64::MAX
+    );
+
+    spec.virtual_domain.as_mut().unwrap().fallback = Some(Constant::Int {
+        ty: ScalarType::U8,
+        value: 256,
+    });
+    assert!(build(&spec, &target, KernelTier::Default).is_err());
+    spec.virtual_domain.as_mut().unwrap().fallback = Some(Constant::Int {
+        ty: ScalarType::I64,
+        value: -1,
+    });
+    assert!(build(&spec, &target, KernelTier::Default).is_err());
 }

@@ -248,6 +248,28 @@ fn identity_operand<'a>(
     call: &'a MirRuntimeCall,
     filum: &MirFilumReduceOp,
 ) -> Option<&'a MirOperand> {
+    if let Some(domain) = &filum.virtual_domain {
+        if !domain.has_fallback {
+            return None;
+        }
+        let term_captures = usize::try_from(filum.term_captures?).ok()?;
+        let predicate_captures = usize::try_from(domain.predicate_captures).ok()?;
+        let term = 1_usize.checked_add(term_captures)?;
+        let predicate = term.checked_add(1)?.checked_add(predicate_captures)?;
+        if call.args.len() != predicate.checked_add(1)?
+            || !matches!(
+                call.args.get(term),
+                Some(MirOperand::Constant(MirConstant::Function(_)))
+            )
+            || !matches!(
+                call.args.get(predicate),
+                Some(MirOperand::Constant(MirConstant::Function(_)))
+            )
+        {
+            return None;
+        }
+        return call.args.first();
+    }
     let rank = filum.coordinates.len();
     let term = filum
         .term_captures

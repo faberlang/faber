@@ -4895,11 +4895,12 @@ fn lane_grid_plan(
         return Ok(Some(CollectionKernelPlan::GridReduce {
             source_resource,
             virtual_extents,
-            result_presence: filum.virtual_domain.as_ref().and_then(|_| {
-                matches!(
-                    filum.op,
-                    radix_mir::MirReduceOp::Min | radix_mir::MirReduceOp::Max
-                )
+            result_presence: filum.virtual_domain.as_ref().and_then(|domain| {
+                (!domain.has_fallback
+                    && matches!(
+                        filum.op,
+                        radix_mir::MirReduceOp::Min | radix_mir::MirReduceOp::Max
+                    ))
                 .then(|| "virtual_result_presence".to_owned())
             }),
             rank,

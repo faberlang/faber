@@ -294,6 +294,8 @@ pub struct VirtualDomain {
     /// Optional result-presence destination: one writable u32 cell, 0 or 1.
     /// Required for extrema so an all-excluded domain remains `none`.
     pub result_presence: Option<String>,
+    /// Explicit typed literal used by an authored extremum coalesce.
+    pub fallback: Option<radix_kir::ir::Constant>,
 }
 
 /// Membership shares the term's coordinate variables and guards its evaluation.
@@ -3114,8 +3116,11 @@ fn build_virtual_into(
         return Err(refuse("virtual grid decimal reduction"));
     }
     let extreme = matches!(spec.op, FoldOp::Min | FoldOp::Max);
-    if extreme && domain.result_presence.is_none() {
+    if extreme && domain.result_presence.is_none() && domain.fallback.is_none() {
         return Err(refuse("virtual extremum without result presence"));
+    }
+    if !extreme && domain.fallback.is_some() {
+        return Err(refuse("virtual coalesce on a non-extremum"));
     }
     let op = if spec.op == FoldOp::Count {
         FoldOp::Sum
@@ -3147,6 +3152,25 @@ fn build_virtual_into(
     {
         return Err(refuse("virtual grid fold output type"));
     }
+    let fallback = if let Some(constant) = &domain.fallback {
+        use radix_kir::ir::Constant;
+        Some(
+            match constant {
+                Constant::Int { ty, value }
+                    if fold_type(*ty) == Some(compute)
+                        && radix_kir::semantics::integer_range(*ty)
+                            .is_some_and(|(lo, hi)| *value >= lo && *value <= hi) =>
+                {
+                    Some(widened(Expr::Const(constant.clone()), *ty, compute))
+                }
+                Constant::Float { ty, .. } if *ty == compute => Some(Expr::Const(constant.clone())),
+                _ => None,
+            }
+            .ok_or_else(|| refuse("virtual extremum fallback type"))?,
+        )
+    } else {
+        None
+    };
     program.determinism(spec.determinism);
     if count == 0 {
         let mut kernel = KernelBuilder::new(&format!("{}.virtual_empty", spec.name));
@@ -3167,10 +3191,16 @@ fn build_virtual_into(
             .map(|name| kernel.buffer(name, ScalarType::U32, Access::Write));
         kernel.if_then(eq(thread_x(), lit_u32(0)), |k| {
             if let Some(presence) = &presence {
-                k.store(presence.at(lit_u32(0)), lit_u32(u32::from(!extreme)));
+                k.store(
+                    presence.at(lit_u32(0)),
+                    lit_u32(u32::from(!extreme || fallback.is_some())),
+                );
             }
             if let Some(neutral) = identity(op, compute) {
                 let (value, policy) = landing(spec, neutral, compute);
+                store_result(k, &dest, value, policy);
+            } else if let Some(fallback) = &fallback {
+                let (value, policy) = landing(spec, fallback.clone(), compute);
                 store_result(k, &dest, value, policy);
             }
         });
@@ -3460,21 +3490,17 @@ fn build_virtual_into(
                 |j| partials.load(j),
             );
             k.if_then(eq(thread_x(), lit_u32(0)), |k| {
-                if let Some(presence) = &presence {
-                    k.store(
-                        presence.at(lit_u32(0)),
-                        select(observed.clone(), lit_u32(1), lit_u32(0)),
-                    );
-                }
-                if extreme {
-                    k.if_then(observed.clone(), |k| {
-                        let (value, policy) = landing(spec, total.clone(), compute);
-                        store_result(k, &dest, value, policy);
-                    });
-                } else {
-                    let (value, policy) = landing(spec, total.clone(), compute);
-                    store_result(k, &dest, value, policy);
-                }
+                store_virtual_final(
+                    k,
+                    spec,
+                    &dest,
+                    presence.as_ref(),
+                    total.clone(),
+                    observed.clone(),
+                    compute,
+                    extreme,
+                    fallback.as_ref(),
+                );
             });
         });
     }
@@ -3521,21 +3547,17 @@ fn build_virtual_into(
         |j| partials.load(j),
     );
     kernel.if_then(eq(thread_x(), lit_u32(0)), |k| {
-        if let Some(presence) = &presence {
-            k.store(
-                presence.at(lit_u32(0)),
-                select(observed.clone(), lit_u32(1), lit_u32(0)),
-            );
-        }
-        if extreme {
-            k.if_then(observed.clone(), |k| {
-                let (value, policy) = landing(spec, total.clone(), compute);
-                store_result(k, &dest, value, policy);
-            });
-        } else {
-            let (value, policy) = landing(spec, total.clone(), compute);
-            store_result(k, &dest, value, policy);
-        }
+        store_virtual_final(
+            k,
+            spec,
+            &dest,
+            presence.as_ref(),
+            total.clone(),
+            observed.clone(),
+            compute,
+            extreme,
+            fallback.as_ref(),
+        );
     });
     program.stage(
         kernel.finish(),
@@ -3545,6 +3567,54 @@ fn build_virtual_into(
         reason: SpanReason::Staged,
     });
     Ok(())
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "one final scalar store carries its declared policy and presence"
+)]
+fn store_virtual_final(
+    kernel: &mut KernelBuilder,
+    spec: &GridReduceSpec,
+    dest: &Destination,
+    presence: Option<&radix_kir::build::BufferRef>,
+    total: Expr,
+    observed: Expr,
+    compute: ScalarType,
+    extreme: bool,
+    fallback: Option<&Expr>,
+) {
+    if let Some(presence) = presence {
+        let present = if fallback.is_some() {
+            lit_u32(1)
+        } else {
+            select(observed.clone(), lit_u32(1), lit_u32(0))
+        };
+        kernel.store(presence.at(lit_u32(0)), present);
+    }
+    if extreme {
+        if let Some(fallback) = fallback {
+            kernel.if_else(
+                observed,
+                |k| {
+                    let (value, policy) = landing(spec, total, compute);
+                    store_result(k, dest, value, policy);
+                },
+                |k| {
+                    let (value, policy) = landing(spec, fallback.clone(), compute);
+                    store_result(k, dest, value, policy);
+                },
+            );
+        } else {
+            kernel.if_then(observed, |k| {
+                let (value, policy) = landing(spec, total, compute);
+                store_result(k, dest, value, policy);
+            });
+        }
+    } else {
+        let (value, policy) = landing(spec, total, compute);
+        store_result(kernel, dest, value, policy);
+    }
 }
 
 fn virtual_fold(

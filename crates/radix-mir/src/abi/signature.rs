@@ -689,8 +689,9 @@ fn grid_reduce_capture_tensors(
     if let Some(domain) = &thread.virtual_domain {
         let term = thread.term_captures.unwrap_or(0) as usize;
         let predicate = domain.predicate_captures as usize;
-        runs.push((0, term));
-        runs.push((term + 1, predicate));
+        let prefix = usize::from(domain.has_fallback);
+        runs.push((prefix, term));
+        runs.push((prefix + term + 1, predicate));
     } else if let Some(captures) = thread.term_captures {
         let captures = captures as usize;
         if let Some(function_at) = args.len().checked_sub(key_operands + 1)

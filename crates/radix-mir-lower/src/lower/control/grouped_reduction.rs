@@ -299,6 +299,7 @@ impl FunctionBuilder<'_> {
             if let Some(body) = body {
                 return self.lower_filum_term_function(FilumTermFunction {
                     virtual_domain: None,
+                    virtual_filter: None,
                     op: reduce_op,
                     form,
                     coordinates,
@@ -648,6 +649,7 @@ impl FunctionBuilder<'_> {
     pub(super) fn lower_filum_term_function(&mut self, request: FilumTermFunction<'_>) -> Option<MirOperand> {
         let FilumTermFunction {
             virtual_domain,
+            virtual_filter,
             op,
             form,
             coordinates,
@@ -663,6 +665,7 @@ impl FunctionBuilder<'_> {
             expr,
         } = request;
         let span = expr.span;
+        let has_fallback = virtual_domain.is_some() && !args.is_empty();
         let term_ty = filum_term_type(body)?;
         let mut excluded = FxHashSet::default();
         excluded.extend(coordinates.iter().map(|(def_id, _)| *def_id));
@@ -841,9 +844,22 @@ impl FunctionBuilder<'_> {
             },
         );
         let virtual_metadata = if let Some(domain) = virtual_domain {
-            let predicate = self.virtual_reduction_predicate_helper(domain, span)?;
+            let (predicate, predicate_args) = self.virtual_reduction_predicate_helper(
+                domain,
+                virtual_filter,
+                binding?.0,
+                coordinates,
+                conversion.map(|(prelude, _)| prelude),
+                span,
+            )?;
+            let predicate_captures = u32::try_from(predicate_args.len()).ok()?;
+            args.extend(predicate_args);
             args.push(MirOperand::Constant(MirConstant::Function(predicate)));
-            Some(radix_mir::MirVirtualReduceDomain { extents: domain.extents().to_vec(), predicate_captures: 0 })
+            Some(radix_mir::MirVirtualReduceDomain {
+                extents: domain.extents().to_vec(),
+                has_fallback,
+                predicate_captures,
+            })
         } else {
             None
         };

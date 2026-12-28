@@ -683,6 +683,26 @@ pub(crate) fn term_value_expr(
                     else_block,
                 } => {
                     let cond = expand(cond, env, budget)?;
+                    // A provably false branch cannot execute its effects. Keep
+                    // only assignments to already-declared outer locals.
+                    if term_known_bool(&cond, &env.ranges) == Some(false) {
+                        let mut selected = copy(env, budget)?;
+                        execute(else_block, &mut selected, budget)?;
+                        for var in &env.mutable {
+                            if let Some(value) = selected.bindings.get(var) {
+                                env.bindings.insert(*var, value.clone());
+                                if selected.floats.contains(var) {
+                                    env.floats.insert(*var);
+                                } else {
+                                    env.floats.remove(var);
+                                }
+                            } else {
+                                env.bindings.remove(var);
+                                env.floats.remove(var);
+                            }
+                        }
+                        continue;
+                    }
                     let mut yes = copy(env, budget)?;
                     let mut no = copy(env, budget)?;
                     execute(then_block, &mut yes, budget)?;
@@ -690,6 +710,16 @@ pub(crate) fn term_value_expr(
                     for var in &env.mutable {
                         match (yes.bindings.get(var), no.bindings.get(var)) {
                             (Some(a), Some(b)) => {
+                                if a == b {
+                                    charge(budget, size(a, *budget)?)?;
+                                    env.bindings.insert(*var, a.clone());
+                                    if yes.floats.contains(var) && no.floats.contains(var) {
+                                        env.floats.insert(*var);
+                                    } else {
+                                        env.floats.remove(var);
+                                    }
+                                    continue;
+                                }
                                 let cost = size(&cond, *budget)?
                                     .checked_add(size(a, *budget)?)?
                                     .checked_add(size(b, *budget)?)?
@@ -810,9 +840,12 @@ fn term_expr_safe(
         Expr::Convert {
             value, to, policy, ..
         } => {
-            to.is_float()
-                && matches!(policy, radix_kir::ir::StorePolicy::Plain)
+            matches!(policy, radix_kir::ir::StorePolicy::Plain)
                 && term_expr_safe(value, floats, ranges)
+                && (to.is_float()
+                    || radix_kir::semantics::integer_range(*to).is_some_and(|(lo, hi)| {
+                        term_int_range(value, ranges).is_some_and(|(a, b)| a >= lo && b <= hi)
+                    }))
         }
         _ => false,
     }
@@ -837,6 +870,16 @@ pub(crate) fn term_int_range(
             (*value, *value)
         }
         Expr::Var(var) => ranges.get(var).copied()?,
+        Expr::Convert {
+            value, to, policy, ..
+        } if matches!(policy, radix_kir::ir::StorePolicy::Plain) => {
+            let (a, b) = term_int_range(value, ranges)?;
+            let (lo, hi) = radix_kir::semantics::integer_range(*to)?;
+            if a < lo || b > hi {
+                return None;
+            }
+            (a, b)
+        }
         Expr::Select {
             cond,
             then,
@@ -891,6 +934,50 @@ pub(crate) fn term_int_range(
         return None;
     }
     Some(bounds)
+}
+
+// Only conclusions forced by the full conservative intervals are admitted.
+// Unknown conditions keep both branches, including any fault in either one.
+fn term_known_bool(expr: &Expr, ranges: &HashMap<VarId, (i128, i128)>) -> Option<bool> {
+    use radix_kir::ir::{CompareOp, Constant, UnaryOp};
+    match expr {
+        Expr::Const(Constant::Bool(value)) => Some(*value),
+        Expr::Unary(UnaryOp::Not, value) => term_known_bool(value, ranges).map(|v| !v),
+        Expr::Arith(ArithOp::And, a, b) => {
+            match (term_known_bool(a, ranges), term_known_bool(b, ranges)) {
+                (Some(false), _) | (_, Some(false)) => Some(false),
+                (Some(true), Some(true)) => Some(true),
+                _ => None,
+            }
+        }
+        Expr::Arith(ArithOp::Or, a, b) => {
+            match (term_known_bool(a, ranges), term_known_bool(b, ranges)) {
+                (Some(true), _) | (_, Some(true)) => Some(true),
+                (Some(false), Some(false)) => Some(false),
+                _ => None,
+            }
+        }
+        Expr::Compare(op, a, b) => {
+            let (alo, ahi) = term_int_range(a, ranges)?;
+            let (blo, bhi) = term_int_range(b, ranges)?;
+            match op {
+                CompareOp::Eq if ahi < blo || bhi < alo => Some(false),
+                CompareOp::Eq if alo == ahi && alo == blo && blo == bhi => Some(true),
+                CompareOp::Ne if ahi < blo || bhi < alo => Some(true),
+                CompareOp::Ne if alo == ahi && alo == blo && blo == bhi => Some(false),
+                CompareOp::Lt if ahi < blo => Some(true),
+                CompareOp::Lt if alo >= bhi => Some(false),
+                CompareOp::Le if ahi <= blo => Some(true),
+                CompareOp::Le if alo > bhi => Some(false),
+                CompareOp::Gt if alo > bhi => Some(true),
+                CompareOp::Gt if ahi <= blo => Some(false),
+                CompareOp::Ge if alo >= bhi => Some(true),
+                CompareOp::Ge if ahi < blo => Some(false),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
 }
 
 // Whether the expression provably evaluates to a signed 64-bit word: the

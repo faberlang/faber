@@ -83,13 +83,23 @@ impl Validator<'_, '_> {
                 self.error(span, "virtual predicate capture count overflows");
                 return false;
             };
+            let prefix = usize::from(domain.has_fallback);
             let predicate_at = term_captures
-                .checked_add(1)
+                .checked_add(prefix)
+                .and_then(|n| n.checked_add(1))
                 .and_then(|n| n.checked_add(predicate_captures));
             let valid = op.form == MirFilumForm::Grid
                 && op.group.is_none()
                 && rank > 0
                 && domain.extents.len() == rank
+                && (!domain.has_fallback
+                    || (matches!(op.op, crate::MirReduceOp::Min | crate::MirReduceOp::Max)
+                        && matches!(
+                            call.args.first(),
+                            Some(MirOperand::Constant(
+                                MirConstant::Int(_) | MirConstant::UInt(_) | MirConstant::Float(_)
+                            ))
+                        )))
                 && domain
                     .extents
                     .iter()
@@ -98,7 +108,7 @@ impl Validator<'_, '_> {
                 && predicate_at.is_some_and(|index| {
                     call.args.len() == index + 1
                         && matches!(
-                            call.args.get(term_captures),
+                            call.args.get(prefix + term_captures),
                             Some(MirOperand::Constant(MirConstant::Function(_)))
                         )
                         && matches!(

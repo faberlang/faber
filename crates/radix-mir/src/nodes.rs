@@ -2386,6 +2386,9 @@ pub struct MirFilumReduceOp {
 pub struct MirVirtualReduceDomain {
     /// Bounding extents in declaration order, before applying membership.
     pub extents: Vec<u64>,
+    /// Whether the first call operand is a literal coalesce fallback.
+    #[serde(default)]
+    pub has_fallback: bool,
     /// Operand count immediately preceding the predicate function constant.
     pub predicate_captures: u32,
 }

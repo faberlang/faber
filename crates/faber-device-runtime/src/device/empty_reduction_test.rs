@@ -108,6 +108,38 @@ fn an_empty_quantifier_source_answers_from_its_identity() {
 }
 
 #[test]
+fn an_empty_virtual_extremum_uses_its_literal_fallback() {
+    let mut kernel = boolean_quantifier_kernel(MirReduceOp::Max, false);
+    let MirStatementKind::RuntimeCall { call, .. } = &mut kernel.blocks[0].statements[0].kind
+    else {
+        panic!("grid reduction fixture");
+    };
+    let MirIntrinsic::ThreadReduce(filum) = &mut call.intrinsic else {
+        panic!("grid reduction fixture");
+    };
+    filum.virtual_domain = Some(radix_mir::MirVirtualReduceDomain {
+        extents: vec![0],
+        predicate_captures: 0,
+        has_fallback: true,
+    });
+    call.args = vec![
+        MirOperand::Constant(radix_mir::MirConstant::Float(-3.5)),
+        MirOperand::Constant(radix_mir::MirConstant::Function(MirFunctionId(1))),
+        MirOperand::Constant(radix_mir::MirConstant::Function(MirFunctionId(2))),
+    ];
+    let fact = empty_reduction(&kernel, &[None], false).expect("virtual fallback");
+    assert_eq!(fact.fallback, EmptyFallback::Float(-3.5));
+    assert_eq!(fact.output_resource, 0);
+
+    let MirStatementKind::RuntimeCall { call, .. } = &mut kernel.blocks[0].statements[0].kind
+    else {
+        panic!("grid reduction fixture");
+    };
+    call.args.pop();
+    assert_eq!(empty_reduction(&kernel, &[None], false), None);
+}
+
+#[test]
 fn a_grouped_quantifier_and_a_declared_form_are_not_recognized() {
     // A grouped quantifier has no whole-kernel fallback store.
     let grouped = boolean_quantifier_kernel(MirReduceOp::All, true);
