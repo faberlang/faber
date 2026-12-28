@@ -848,6 +848,7 @@ fn ed25519_public_key(list<b8> seed) → list<b8> ⇥ string {
     scalar[0] ← scalar[0] - scalar[0] % 8
     scalar[15] ← scalar[15] % 16384 + 16384
     let EdPoint point ← point_double_mul(scalar, ed_base(), fe_zero(), ed_identity())
+
     # z^(p-2) = (z^(2^252-3))^8 * z^3.
     let list<signed> inv ← fe_mul(fe_sqn(fe_pow2523(point.z), 3), fe_mul(fe_sq(point.z), point.z))
     let list<signed> x ← fe_canonical(fe_mul(point.x, inv))
@@ -858,7 +859,9 @@ fn ed25519_public_key(list<b8> seed) → list<b8> ⇥ string {
         out.append((y[i] % 256 ↦ u8 ⊥ 0) ↦ b8)
         mut signed hi ← y[i] / 256
 
-        if i ≡ 15 then hi ← hi + (x[0] % 2) * 128
+        if i ≡ 15 {
+            hi ← hi + (x[0] % 2) * 128
+        }
 
         out.append((hi ↦ u8 ⊥ 0) ↦ b8)
     }
@@ -913,8 +916,36 @@ fn verify_ed25519(list<b8> public_key, list<b8> message, list<b8> signature) →
     return point_eq(lhs, r)
 }
 
+# Expose the field subtraction regression through one test-specific entry point.
+@ public
+fn ed25519_field_subtraction_test_values() → list<signed> {
+    let list<signed> a ← [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    let list<signed> b ← [65534, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535]
+    mut list<signed> result ← fe_sub(fe_mul(a, fe_one()), fe_mul(b, fe_one()))
+    let list<signed> canonical ← fe_canonical(result)
+
+    for exclusive 16 let i {
+        result.append(canonical[i])
+    }
+
+    return result
+}
+
 +++ faber test
 import from "./crypto" let crypto
+
+describe "Ed25519 field subtraction" {
+    test "top limb remains unsigned and subtraction stays congruent" {
+        let list<signed> values ← crypto.ed25519_field_subtraction_test_values()
+        # 0 - (2^256 - 2) == -36 modulo 2^255 - 19.
+        let list<signed> expected ← [65481, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 32767]
+        for exclusive 16 let i {
+            assert values[i] ≽ 0
+            assert values[i] ≺ 65536
+            assert values[i + 16] ≡ expected[i]
+        }
+    }
+}
 
 describe "Ed25519 verification" {
     test "verifies RFC 8032 vectors and rejects tampered or non-canonical inputs" {
