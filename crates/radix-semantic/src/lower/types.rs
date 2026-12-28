@@ -155,6 +155,32 @@ impl Lowerer<'_> {
         self.lower_authored_type_with_context(site, ty, false, allow_scalar_copy, false)
     }
 
+    /// Lower an authored error-channel type, removing its presentation record
+    /// when `inhabited_error_channel` erases an uninhabited `never` channel
+    /// (including transparent aliases to `never`) so `authored_types` never
+    /// retains an orphan `HirTypeSlot::Error` site for `err_ty: None`.
+    pub(super) fn lower_authored_error_type(
+        &mut self,
+        owner: radix_hir::HirOwnerRef,
+        ty: &TypeExpr,
+    ) -> Option<TypeId> {
+        let authored_before = self.presentation.authored_types.len();
+        let lowered = self.lower_authored_type(
+            radix_hir::HirTypeSite {
+                owner,
+                slot: radix_hir::HirTypeSlot::Error,
+            },
+            ty,
+            false,
+            true,
+        );
+        let inhabited = self.types.inhabited_error_channel(Some(lowered));
+        if inhabited.is_none() {
+            self.presentation.authored_types.truncate(authored_before);
+        }
+        inhabited
+    }
+
     fn lower_authored_type_with_context(
         &mut self,
         site: radix_hir::HirTypeSite,
