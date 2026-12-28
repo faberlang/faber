@@ -1181,7 +1181,12 @@ pub fn qualify_program_with_report(
             }
         }
         let name = node.path.display().to_string();
-        match qualify_for_target_with_demand(&mut node.analysis, config, &name, "", &demand) {
+        let node_config = node_qualify_config(
+            config,
+            node.locale_pack.as_ref(),
+            program.locale_pack.as_ref(),
+        );
+        match qualify_for_target_with_demand(&mut node.analysis, &node_config, &name, "", &demand) {
             Ok(spec) => {
                 if !radix_module::driver::keeps_authored_form(config.target) {
                     let clones = record_cloned_exports(
@@ -1232,6 +1237,19 @@ pub fn qualify_program(
     config: &Config,
 ) -> Result<(), Vec<Diagnostic>> {
     qualify_program_with_report(program, config).1
+}
+
+/// Derive a module-local qualification config carrying the reader resolved for
+/// `node`, falling back to the package reader and then to `config`.
+fn node_qualify_config(
+    config: &Config,
+    node_locale_pack: Option<&radix_module::locale::LocalePack>,
+    program_locale_pack: Option<&radix_module::locale::LocalePack>,
+) -> Config {
+    match node_locale_pack.or(program_locale_pack) {
+        Some(reader) => config.clone().with_resolved_locale_pack(reader.clone()),
+        None => config.clone(),
+    }
 }
 
 /// Evaluate compile-time initializers in an analyzed package for canonical HIR or executable emission.
@@ -1296,6 +1314,7 @@ fn evaluate_deferred_sites(
         return Ok(());
     }
     let mut library_cache = crate::library::LibraryInterfaceCache::with_config(config);
+    let program_locale_pack = program.locale_pack.clone();
     let mut diagnostics = Vec::new();
     for id in dependency_order(program) {
         let Some(node) = program.nodes.get(&id) else {
@@ -1305,6 +1324,11 @@ fn evaluate_deferred_sites(
             continue;
         }
         let path = node.path.clone();
+        let node_config = node_qualify_config(
+            config,
+            node.locale_pack.as_ref(),
+            program_locale_pack.as_ref(),
+        );
         // Release the node borrow before linking against the entire graph. Only a fully evaluated
         // clone replaces this node; other successfully evaluated dependencies remain available.
         let mut analysis = node.analysis.clone();
@@ -1313,7 +1337,7 @@ fn evaluate_deferred_sites(
                 spec: &program.spec,
                 imports: &program.imports,
                 nodes: &program.nodes,
-                config,
+                config: &node_config,
                 library_resolver: &program.library_resolver,
             },
             &id,
@@ -1341,3 +1365,7 @@ fn evaluate_deferred_sites(
 #[cfg(test)]
 #[path = "qualify_test.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "qualify_locale_test.rs"]
+mod locale_tests;

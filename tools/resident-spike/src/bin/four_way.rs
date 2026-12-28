@@ -391,14 +391,7 @@ fn one(case: &mut Case, path: &str, mode: &str, saved: &Path, source: &str) -> R
         });
     }
     qualify_views(&views, Target::MirClif)?;
-    let mut native = cfg.with_target(Target::MirClif);
-    if let Some(reader) = graph.nodes[entry]
-        .locale_pack
-        .clone()
-        .or_else(|| graph.locale_pack.clone())
-    {
-        native = native.with_resolved_locale_pack(reader);
-    }
+    let native = cfg.with_target(Target::MirClif);
     qualify::qualify_program(&mut graph, &native).map_err(diag)?;
     if std::env::var_os("FOUR_TRACE").is_some() {
         let unit = &graph.nodes[graph.entry.as_ref().unwrap()].analysis;
