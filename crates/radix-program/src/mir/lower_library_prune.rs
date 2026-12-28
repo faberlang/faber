@@ -7,7 +7,7 @@ use super::*;
 /// These include namespace calls and linked constant reads. Scanning all bodies, rather than
 /// following execution from the entry, deliberately overapproximates the library pruning seeds;
 /// unused package-unit functions can keep referenced library bodies alive.
-pub(super) fn collect_package_synthetic_references(package: &AnalyzedProgram) -> HashSet<DefId> {
+pub(crate) fn collect_package_synthetic_references(package: &AnalyzedProgram) -> HashSet<DefId> {
     let mut references = HashSet::new();
     for unit in package.nodes.values() {
         let mut collector = SyntheticReferenceCollector::default();

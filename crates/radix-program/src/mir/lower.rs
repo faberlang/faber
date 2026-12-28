@@ -75,8 +75,9 @@ mod library_prune;
 #[path = "lower_package.rs"]
 mod package;
 
+pub(crate) use library_prune::collect_package_synthetic_references;
 use library_prune::{
-    LibraryMirParts, collect_package_synthetic_references, collect_sink_method_references,
+    LibraryMirParts, collect_sink_method_references,
     collect_tensor_edge_policy_callback_references, prune_unreachable_library_functions,
     scan_mir_function_body_references,
 };
