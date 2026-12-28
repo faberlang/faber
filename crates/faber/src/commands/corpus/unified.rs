@@ -1038,22 +1038,17 @@ fn record_prep(
             if let Some((status, reason, refusal_class)) =
                 super::judge_reject_diagnostic_tokens(&contract.reject_tokens, true, "")
             {
-                reports.insert(
-                    contract.target.clone(),
-                    TargetReport {
-                        target: contract.target.clone(),
-                        status,
-                        phase: "build",
-                        refusal_class,
-                        reason,
-                        diagnostics: None,
-                        exit_code: None,
-                        reanalyses: 0,
-                        elapsed_ms,
-                        controls: None,
-                        cleanup: None,
-                    },
+                let mut report = TargetReport::failed(
+                    &contract.target,
+                    "build",
+                    reason.clone().unwrap_or_default(),
                 );
+                report.status = status;
+                report.refusal_class = refusal_class;
+                report.reason = reason;
+                report.diagnostics = None;
+                report.elapsed_ms = elapsed_ms;
+                reports.insert(contract.target.clone(), report);
                 return;
             }
             let report_index = queued.len();
