@@ -438,6 +438,7 @@ fn symbolic_group_fold_fixture(
         })
         .collect();
     let fold = MirFilumReduceOp {
+        virtual_domain: None,
         ordered: false,
         op,
         form: MirFilumForm::Nested,
