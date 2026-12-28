@@ -330,6 +330,9 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
                 .insert(helper.id, self.lowerer.functions.len());
             self.lowerer.functions.push(helper);
         }
+        self.lowerer
+            .closure_environments
+            .extend(helpers.closure_environments);
         self.function_index
             .insert(instance.id, self.lowerer.functions.len());
         self.lowerer.functions.push(instance);
@@ -536,102 +539,15 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         allocation: &mut StagedAllocation<MirMonomorphizationKey>,
         staged_helpers: &mut StagedHelpers,
     ) -> bool {
-        let mut specialized: FxHashMap<MirFunctionId, MirFunctionId> = FxHashMap::default();
-        for block in &mut function.blocks {
-            for statement in &mut block.statements {
-                if let MirStatementKind::Call { callee, .. } = &mut statement.kind
-                    && !self.specialize_synthetic_callee(
-                        callee,
-                        bindings,
-                        policy_bindings,
-                        span,
-                        &mut specialized,
-                        allocation,
-                        staged_helpers,
-                    )
-                {
-                    return false;
-                }
-            }
-            if let MirTerminatorKind::TryCall { callee, .. } = &mut block.terminator.kind
-                && !self.specialize_synthetic_callee(
-                    callee,
-                    bindings,
-                    policy_bindings,
-                    span,
-                    &mut specialized,
-                    allocation,
-                    staged_helpers,
-                )
-            {
-                return false;
-            }
-        }
-        true
-    }
-
-    /// Patch one eligible helper call into the caller's staged reservation,
-    /// leaving definitions, concrete helpers, source-owned functions, and
-    /// missing IDs unchanged. A failed clone never mutates committed functions,
-    /// `function_index`, or `worklist`.
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn specialize_synthetic_callee(
-        &mut self,
-        callee: &mut MirCallee,
-        bindings: &MirGenericBindings,
-        policy_bindings: &MirPolicyBindings,
-        span: Span,
-        specialized: &mut FxHashMap<MirFunctionId, MirFunctionId>,
-        allocation: &mut StagedAllocation<MirMonomorphizationKey>,
-        staged_helpers: &mut StagedHelpers,
-    ) -> bool {
-        let MirCallee::Function(helper) = callee else {
-            return true;
-        };
-        let helper = *helper;
-        if let Some(&id) = specialized.get(&helper) {
-            *callee = MirCallee::Function(id);
-            return true;
-        }
-        let Some(candidate) = self
-            .function_index
-            .function(&self.lowerer.functions, helper)
-        else {
-            return true;
-        };
-        let has_deferred_tensor_policies = self
-            .lowerer
-            .deferred_tensor_policies
-            .iter()
-            .any(|pending| pending.function == helper);
-        if candidate.source.is_some()
-            || (!function_contains_param(self.types(), candidate) && !has_deferred_tensor_policies)
-        {
-            return true;
-        }
-        let mut clone = candidate.clone();
-        let Some(id) = allocation.reserve_aux_id() else {
-            self.lowerer
-                .errors
-                .push(MirError::validation(span, "package MIR function id space is exhausted"));
-            return false;
-        };
-        clone.id = id;
-        if !self.substitute_function(&mut clone, bindings, policy_bindings, span) {
-            return false;
-        }
-        if !self.specialize_synthetic_callees(&mut clone, bindings, policy_bindings, span, allocation, staged_helpers) {
-            return false;
-        }
-        if has_deferred_tensor_policies
-            && !self.resolve_deferred_tensor_policies_with_bindings(helper, policy_bindings, &mut clone, span)
-        {
-            return false;
-        }
-        staged_helpers.push(helper, clone);
-        specialized.insert(helper, id);
-        *callee = MirCallee::Function(id);
-        true
+        self.specialize_synthetic_callees_with_envs(
+            function,
+            bindings,
+            policy_bindings,
+            span,
+            &FxHashMap::default(),
+            allocation,
+            staged_helpers,
+        )
     }
 
     /// Apply read-only type substitution to declarations and statement metadata,

@@ -142,8 +142,8 @@ use item::ItemLoweringPass;
 /// Package-instantiation APIs and route metadata; implemented in `package_instantiate`.
 pub use package_instantiate::{
     ImportedDeviceIndex, ImportedDeviceRegistration, ImportedDeviceRoute, PackageStructMetadata,
-    instantiate_merged_generic_calls, instantiate_merged_generic_calls_with_devices,
-    instantiate_merged_generic_calls_with_devices_and_metadata,
+    instantiate_merged_generic_calls, instantiate_merged_generic_calls_with_closure_environments,
+    instantiate_merged_generic_calls_with_devices, instantiate_merged_generic_calls_with_devices_and_metadata,
     instantiate_merged_generic_calls_with_existing_monomorphizations,
     instantiate_merged_generic_calls_with_tensor_edge_policy,
 };
@@ -852,7 +852,7 @@ pub fn lower_analyzed_unit(
             .flatten()
             .collect();
         let functions = std::mem::take(&mut lowerer.functions);
-        let closure_environments = std::mem::take(&mut lowerer.closure_environments);
+        let mut closure_environments = std::mem::take(&mut lowerer.closure_environments);
         let mut device_function_metadata = std::mem::take(&mut lowerer.device_function_metadata);
         let mut kernel_eligibility_rejections = std::mem::take(&mut lowerer.kernel_eligibility_rejections);
         let carried_ranges = std::mem::take(&mut lowerer.carried_ranges);
@@ -869,6 +869,7 @@ pub fn lower_analyzed_unit(
             &mut program,
             &monomorphizations,
             &device_function_metadata,
+            &mut closure_environments,
         )?;
         empty_channel::canonicalize_specialized_errors(&types, &mut program.functions);
         if kernel_lowering == KernelLowering::Device {
@@ -1139,6 +1140,7 @@ fn finalize_lowered_shapes(
     program: &mut MirProgram,
     monomorphizations: &[MirMonomorphization],
     device_function_metadata: &MirDeviceFunctionMetadataMap,
+    closure_environments: &mut [MirClosureEnvironment],
 ) -> Result<(), Vec<MirError>> {
     let errors = monomorphize::finalize_monomorphized_shapes_with_device_metadata(
         unit.hir,
@@ -1147,6 +1149,7 @@ fn finalize_lowered_shapes(
         monomorphizations,
         Some(device_function_metadata),
         Some((unit.resolver, interner)),
+        Some(closure_environments),
     );
     if errors.is_empty() {
         return Ok(());

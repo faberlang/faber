@@ -24,6 +24,10 @@
 //! written and no tools or program bodies are executed; composition uses its active
 //! thread-local/default budget.
 
+use super::monomorphize::monomorphize_closures::{
+    SyntheticRef, closure_env_contains_param, rewrite_function_closure_envs, rewrite_place_closure_envs,
+    rewrite_synthetic_refs_in_function,
+};
 use super::{
     MirError, MirGenericParam, MirSortDirectionTemplate, MirTensorEdgePolicyMetadata, MirTensorEdgePolicyProvider,
     MirTensorEdgePolicySelector, MirTensorLimesTemplate, MirTensorPolicyHelperTemplate, MirTensorPolicyOp,
@@ -39,10 +43,10 @@ use radix_mir::generic::{
     substitute_tensor_from_flat_shape_size_constants,
 };
 use radix_mir::{
-    MirBuiltinEdgePolicy, MirCallee, MirEdgePolicy, MirExternalFunctionIdentity, MirFunction, MirFunctionId,
-    MirFunctionIndex, MirGenericBindings, MirIntrinsic, MirLocal, MirMonomorphization, MirMonomorphizationKey,
-    MirOperand, MirParam, MirPlace, MirPlaceBase, MirProgram, MirProjection, MirStatementKind, MirTerminatorKind,
-    MirType, type_contains_param,
+    MirBuiltinEdgePolicy, MirCallee, MirClosureEnvironment, MirClosureEnvironmentId, MirConstant, MirEdgePolicy,
+    MirExternalFunctionIdentity, MirFunction, MirFunctionId, MirFunctionIndex, MirGenericBindings, MirIntrinsic,
+    MirLocal, MirMonomorphization, MirMonomorphizationKey, MirOperand, MirParam, MirPlace, MirPlaceBase, MirProgram,
+    MirProjection, MirStatementKind, MirTerminatorKind, MirType, MirValue, MirValueKind, type_contains_param,
 };
 use radix_semantic::file_interface::{
     FileExportKind, FileInterface, InterfaceDeviceContract, InterfaceDeviceRole, InterfaceDeviceVisibility,
@@ -56,17 +60,48 @@ pub(super) fn propagate_synthetic_helper_eligibility(
     helpers: &[&MirFunction],
     eligible: &mut FxHashSet<MirFunctionId>,
 ) {
+    struct RefChecker<'a> {
+        eligible: &'a FxHashSet<MirFunctionId>,
+        found: bool,
+    }
+    impl radix_mir::visit::MirVisitor for RefChecker<'_> {
+        fn visit_callee(&mut self, callee: &MirCallee) {
+            match callee {
+                MirCallee::Function(id) if self.eligible.contains(id) => self.found = true,
+                MirCallee::Closure(closure) if self.eligible.contains(&closure.function) => self.found = true,
+                _ => {}
+            }
+            if !self.found {
+                radix_mir::visit::walk_callee(self, callee);
+            }
+        }
+
+        fn visit_value(&mut self, value: &MirValue) {
+            if let MirValueKind::Closure(closure) = &value.kind
+                && self.eligible.contains(&closure.function)
+            {
+                self.found = true;
+                return;
+            }
+            radix_mir::visit::walk_value(self, value);
+        }
+
+        fn visit_operand(&mut self, operand: &MirOperand) {
+            if let MirOperand::Constant(MirConstant::Function(id)) = operand
+                && self.eligible.contains(id)
+            {
+                self.found = true;
+                return;
+            }
+            radix_mir::visit::walk_operand(self, operand);
+        }
+    }
     loop {
         let mut changed = false;
         for function in helpers {
-            let calls_eligible = function.blocks.iter().any(|block| {
-                block.statements.iter().any(|statement| matches!(
-                    &statement.kind, MirStatementKind::Call { callee: MirCallee::Function(id), .. } if eligible.contains(id)
-                )) || matches!(&block.terminator.kind, MirTerminatorKind::TryCall {
-                    callee: MirCallee::Function(id), ..
-                } if eligible.contains(id))
-            });
-            if calls_eligible && eligible.insert(function.id) {
+            let mut checker = RefChecker { eligible, found: false };
+            radix_mir::visit::walk_function(&mut checker, function);
+            if checker.found && eligible.insert(function.id) {
                 changed = true;
             }
         }
@@ -492,6 +527,53 @@ pub fn instantiate_merged_generic_calls_with_existing_monomorphizations(
     require_tensor_edge_resolution: bool,
     existing_monomorphizations: &[MirMonomorphization],
 ) -> Result<(Vec<MirMonomorphization>, Vec<ImportedDeviceRegistration>), Vec<MirError>> {
+    let mut closure_environments = Vec::new();
+    instantiate_merged_generic_calls_with_closure_environments(
+        program,
+        templates,
+        generic_params,
+        types,
+        interner,
+        struct_metadata,
+        device_function_metadata,
+        imported_devices,
+        consumer_roles,
+        consumer_launch_entries,
+        tensor_edge_policy_metadata,
+        require_tensor_edge_resolution,
+        existing_monomorphizations,
+        &mut closure_environments,
+    )
+}
+
+/// Variant of [`instantiate_merged_generic_calls_with_existing_monomorphizations`] that also
+/// specializes and appends [`MirClosureEnvironment`] descriptors for closures inside
+/// instantiated generic templates.
+///
+/// # Errors
+///
+/// Inherits all error conditions from [`instantiate_merged_generic_calls_with_tensor_edge_policy`].
+///
+/// # Panics
+///
+/// Inherits all panic conditions from [`instantiate_merged_generic_calls_with_tensor_edge_policy`].
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+pub fn instantiate_merged_generic_calls_with_closure_environments(
+    program: &mut MirProgram,
+    templates: &[MirFunction],
+    generic_params: &[(DefId, Vec<MirGenericParam>)],
+    types: &mut TypeTable,
+    interner: &Interner,
+    struct_metadata: Option<&PackageStructMetadata<'_>>,
+    device_function_metadata: &mut MirDeviceFunctionMetadataMap,
+    imported_devices: &ImportedDeviceIndex,
+    consumer_roles: &HashMap<DefId, radix_mir::MirDeviceRole>,
+    consumer_launch_entries: &std::collections::HashSet<DefId>,
+    tensor_edge_policy_metadata: &MirTensorEdgePolicyMetadata,
+    require_tensor_edge_resolution: bool,
+    existing_monomorphizations: &[MirMonomorphization],
+    closure_environments: &mut Vec<MirClosureEnvironment>,
+) -> Result<(Vec<MirMonomorphization>, Vec<ImportedDeviceRegistration>), Vec<MirError>> {
     if templates.is_empty() {
         materialize_package_class_fields(types, struct_metadata)?;
         return Ok((Vec::new(), Vec::new()));
@@ -525,6 +607,11 @@ pub fn instantiate_merged_generic_calls_with_existing_monomorphizations(
             device_function_metadata
                 .values()
                 .filter_map(|row| row.prelaunch),
+        )
+        .chain(
+            closure_environments
+                .iter()
+                .map(|env| MirFunctionId(env.id.0)),
         )
     {
         if id.0 >= next_id.0 {
@@ -568,12 +655,19 @@ pub fn instantiate_merged_generic_calls_with_existing_monomorphizations(
             .filter(|function| super::monomorphize::function_contains_param(&*types, function))
             .map(|function| function.id),
     );
+    eligible.extend(
+        closure_environments
+            .iter()
+            .filter(|env| closure_env_contains_param(&*types, env))
+            .map(|env| env.function),
+    );
     propagate_synthetic_helper_eligibility(&helpers, &mut eligible);
     let synthetic_templates: FxHashMap<MirFunctionId, MirFunction> = helpers
         .into_iter()
         .filter(|function| eligible.contains(&function.id))
         .map(|function| (function.id, function.clone()))
         .collect();
+    let closure_envs = PackageClosureEnvs::from_slice(closure_environments);
     let mut state = PackageInstantiate {
         types,
         type_index: ExistingTypeIndex::default(),
@@ -584,6 +678,7 @@ pub fn instantiate_merged_generic_calls_with_existing_monomorphizations(
             .filter_map(|template| template.source.map(|source| (source, template.clone())))
             .collect(),
         synthetic_templates,
+        closure_envs,
         prelaunch_templates,
         template_prelaunch_by_source,
         instantiated_prelaunches: FxHashMap::default(),
@@ -635,6 +730,7 @@ pub fn instantiate_merged_generic_calls_with_existing_monomorphizations(
     // contain shape constants too, but have no monomorphization key.
     let created_ids: FxHashSet<MirFunctionId> = state.created.iter().map(|function| function.id).collect();
     program.functions.extend(std::mem::take(&mut state.created));
+    closure_environments.extend(std::mem::take(&mut state.closure_envs.created));
     state.finalize_new_instances(program, &created_ids);
     super::empty_channel::canonicalize_specialized_errors(state.types, &mut program.functions);
     if !state.errors.is_empty() {
@@ -793,6 +889,24 @@ fn mir_role(_role: InterfaceDeviceRole) -> radix_mir::MirDeviceRole {
     radix_mir::MirDeviceRole::Kernel
 }
 
+/// Closure environment lookup and staged output for [`PackageInstantiate`].
+#[derive(Default)]
+pub struct PackageClosureEnvs {
+    templates_by_fn: FxHashMap<MirFunctionId, MirClosureEnvironment>,
+    owners_by_id: FxHashMap<MirClosureEnvironmentId, MirFunctionId>,
+    created: Vec<MirClosureEnvironment>,
+}
+
+impl PackageClosureEnvs {
+    fn from_slice(envs: &[MirClosureEnvironment]) -> Self {
+        Self {
+            templates_by_fn: envs.iter().map(|env| (env.function, env.clone())).collect(),
+            owners_by_id: envs.iter().map(|env| (env.id, env.function)).collect(),
+            created: Vec::new(),
+        }
+    }
+}
+
 /// Mutable workspace for one package specialization pass, not a validated-program carrier.
 ///
 /// The entry points above initialize coherent merged arenas and indexes, then index existing
@@ -817,6 +931,8 @@ pub struct PackageInstantiate<'a> {
     /// Source-less, parameter-bearing helper bodies keyed by original lowered function ID.
     /// Concrete parents clone these on demand rather than call a still-generic helper.
     pub synthetic_templates: FxHashMap<MirFunctionId, MirFunction>,
+    /// Closure environment templates and newly specialized descriptors.
+    pub closure_envs: PackageClosureEnvs,
     /// Prelaunch check templates keyed by their template function ID.
     pub prelaunch_templates: FxHashMap<MirFunctionId, MirFunction>,
     /// Source template `DefId` to its prelaunch template function ID.
@@ -2320,38 +2436,91 @@ impl PackageInstantiate<'_> {
         span: Span,
     ) -> bool {
         let mut specialized: FxHashMap<MirFunctionId, MirFunctionId> = FxHashMap::default();
-        self.specialize_synthetic_callees_inner(function, bindings, policy_bindings, span, &mut specialized)
+        let mut specialized_envs: FxHashMap<MirClosureEnvironmentId, MirClosureEnvironmentId> = FxHashMap::default();
+        let empty_remaps: FxHashMap<MirClosureEnvironmentId, MirClosureEnvironmentId> = FxHashMap::default();
+        self.specialize_synthetic_callees_inner(
+            function,
+            bindings,
+            policy_bindings,
+            span,
+            &empty_remaps,
+            &mut specialized,
+            &mut specialized_envs,
+        )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn specialize_synthetic_callees_inner(
         &mut self,
         function: &mut MirFunction,
         bindings: &MirGenericBindings,
         policy_bindings: &MirPolicyBindings,
         span: Span,
+        parent_env_remaps: &FxHashMap<MirClosureEnvironmentId, MirClosureEnvironmentId>,
         specialized: &mut FxHashMap<MirFunctionId, MirFunctionId>,
+        specialized_envs: &mut FxHashMap<MirClosureEnvironmentId, MirClosureEnvironmentId>,
     ) -> bool {
-        for block in &mut function.blocks {
-            for statement in &mut block.statements {
-                if let MirStatementKind::Call { callee, .. } = &mut statement.kind
-                    && !self.specialize_synthetic_callee(callee, bindings, policy_bindings, span, specialized)
+        rewrite_synthetic_refs_in_function(function, |site| match site {
+            SyntheticRef::Function(id) => {
+                let Some(next) = self.specialize_synthetic_function_id(
+                    *id,
+                    bindings,
+                    policy_bindings,
+                    span,
+                    parent_env_remaps,
+                    specialized,
+                    specialized_envs,
+                ) else {
+                    return false;
+                };
+                *id = next;
+                true
+            }
+            SyntheticRef::Closure { function: id, environment_id } => {
+                let Some(next) = self.specialize_synthetic_function_id(
+                    *id,
+                    bindings,
+                    policy_bindings,
+                    span,
+                    parent_env_remaps,
+                    specialized,
+                    specialized_envs,
+                ) else {
+                    return false;
+                };
+                *id = next;
+                if let Some(&next_env) = specialized_envs.get(environment_id) {
+                    *environment_id = next_env;
+                }
+                true
+            }
+            SyntheticRef::ClosureEnv(env_id) => {
+                let Some(&owner) = self.closure_envs.owners_by_id.get(env_id) else {
+                    return true;
+                };
+                if self
+                    .specialize_synthetic_function_id(
+                        owner,
+                        bindings,
+                        policy_bindings,
+                        span,
+                        parent_env_remaps,
+                        specialized,
+                        specialized_envs,
+                    )
+                    .is_none()
                 {
                     return false;
                 }
+                if let Some(&next_env) = specialized_envs.get(env_id) {
+                    *env_id = next_env;
+                }
+                true
             }
-            if let MirTerminatorKind::TryCall { callee, .. } = &mut block.terminator.kind
-                && !self.specialize_synthetic_callee(callee, bindings, policy_bindings, span, specialized)
-            {
-                return false;
-            }
-        }
-        true
+        })
     }
 
-    /// Redirect one direct helper call, cloning and finalizing the helper when not yet cached.
-    /// Other callee kinds and functions absent from `synthetic_templates` need no rewrite. The
-    /// cache is populated before recursion to break cycles; shape bindings here are empty rather
-    /// than inherited.
+    #[cfg(test)]
     fn specialize_synthetic_callee(
         &mut self,
         callee: &mut MirCallee,
@@ -2363,29 +2532,112 @@ impl PackageInstantiate<'_> {
         let MirCallee::Function(helper) = callee else {
             return true;
         };
-        let helper = *helper;
+        let mut specialized_envs = FxHashMap::default();
+        let empty_remaps = FxHashMap::default();
+        let Some(next) = self.specialize_synthetic_function_id(
+            *helper,
+            bindings,
+            policy_bindings,
+            span,
+            &empty_remaps,
+            specialized,
+            &mut specialized_envs,
+        ) else {
+            return false;
+        };
+        *callee = MirCallee::Function(next);
+        true
+    }
+
+    /// Redirect one synthetic helper or closure reference, cloning and finalizing the helper
+    /// (and its [`MirClosureEnvironment`], if any) when not yet cached.
+    #[allow(clippy::too_many_arguments)]
+    fn specialize_synthetic_function_id(
+        &mut self,
+        helper: MirFunctionId,
+        bindings: &MirGenericBindings,
+        policy_bindings: &MirPolicyBindings,
+        span: Span,
+        parent_env_remaps: &FxHashMap<MirClosureEnvironmentId, MirClosureEnvironmentId>,
+        specialized: &mut FxHashMap<MirFunctionId, MirFunctionId>,
+        specialized_envs: &mut FxHashMap<MirClosureEnvironmentId, MirClosureEnvironmentId>,
+    ) -> Option<MirFunctionId> {
         if let Some(&id) = specialized.get(&helper) {
-            *callee = MirCallee::Function(id);
-            return true;
+            return Some(id);
         }
         let Some(candidate) = self.synthetic_templates.get(&helper) else {
-            return true;
+            return Some(helper);
         };
+        let old_env = self.closure_envs.templates_by_fn.get(&helper).cloned();
         let mut clone = candidate.clone();
         let id = self.next_id;
         self.next_id = MirFunctionId(self.next_id.0 + 1);
         clone.id = id;
         specialized.insert(helper, id);
-        if !self.substitute_function_with_policies(&mut clone, bindings, policy_bindings, span) {
-            return false;
+        let mut child_env_remaps = parent_env_remaps.clone();
+        let shape_bindings = MirShapeBindings::default();
+        if let Some(mut new_env) = old_env {
+            let old_env_id = new_env.id;
+            let new_env_id = MirClosureEnvironmentId(id.0);
+            new_env.id = new_env_id;
+            new_env.function = id;
+            let Ok(val_ty) = instantiate_generic_type_with_policies(
+                self.types,
+                new_env.value_ty,
+                bindings,
+                &shape_bindings,
+                policy_bindings,
+                span,
+                &self.type_index,
+            ) else {
+                self.errors.push(MirError::validation(
+                    span,
+                    "failed to specialize closure environment value type",
+                ));
+                return None;
+            };
+            new_env.value_ty = val_ty;
+            for capture in &mut new_env.captures {
+                let Ok(cap_ty) = instantiate_generic_type_with_policies(
+                    self.types,
+                    capture.ty,
+                    bindings,
+                    &shape_bindings,
+                    policy_bindings,
+                    span,
+                    &self.type_index,
+                ) else {
+                    self.errors.push(MirError::validation(
+                        span,
+                        "failed to specialize closure environment capture type",
+                    ));
+                    return None;
+                };
+                capture.ty = cap_ty;
+                rewrite_place_closure_envs(&mut capture.source_place, parent_env_remaps);
+            }
+            child_env_remaps.insert(old_env_id, new_env_id);
+            specialized_envs.insert(old_env_id, new_env_id);
+            self.closure_envs.created.push(new_env);
         }
-        if !self.specialize_synthetic_callees_inner(&mut clone, bindings, policy_bindings, span, specialized) {
-            return false;
+        rewrite_function_closure_envs(&mut clone, &child_env_remaps);
+        if !self.substitute_function_with_policies(&mut clone, bindings, policy_bindings, span) {
+            return None;
+        }
+        if !self.specialize_synthetic_callees_inner(
+            &mut clone,
+            bindings,
+            policy_bindings,
+            span,
+            &child_env_remaps,
+            specialized,
+            specialized_envs,
+        ) {
+            return None;
         }
         if !self.resolve_helper_tensor_policies(helper, policy_bindings, &mut clone, span) {
-            return false;
+            return None;
         }
-        let shape_bindings = MirShapeBindings::default();
         if !finalize_function(
             self.types,
             &mut clone,
@@ -2398,11 +2650,10 @@ impl PackageInstantiate<'_> {
             },
             &mut self.errors,
         ) {
-            return false;
+            return None;
         }
         self.created.push(clone);
-        *callee = MirCallee::Function(id);
-        true
+        Some(id)
     }
 
     /// Replace each recorded limes site's policy with one uniquely matching portable provider.

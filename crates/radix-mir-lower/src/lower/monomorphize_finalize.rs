@@ -302,9 +302,10 @@ pub fn finalize_monomorphized_shapes(
     functions: &mut [MirFunction],
     monomorphizations: &[MirMonomorphization],
 ) -> Vec<MirError> {
-    finalize_monomorphized_shapes_with_device_metadata(hir, types, functions, monomorphizations, None, None)
+    finalize_monomorphized_shapes_with_device_metadata(hir, types, functions, monomorphizations, None, None, None)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(in crate::lower) fn finalize_monomorphized_shapes_with_device_metadata(
     hir: &radix_hir::HirModule,
     types: &mut TypeTable,
@@ -312,6 +313,7 @@ pub(in crate::lower) fn finalize_monomorphized_shapes_with_device_metadata(
     monomorphizations: &[MirMonomorphization],
     device_function_metadata: Option<&super::super::MirDeviceFunctionMetadataMap>,
     projection_context: Option<(&radix_semantic::scope::Resolver, &radix_lexer::Interner)>,
+    mut closure_environments: Option<&mut [MirClosureEnvironment]>,
 ) -> Vec<MirError> {
     let mut errors = Vec::new();
     let param_order = generic_param_order(hir);
@@ -410,6 +412,27 @@ pub(in crate::lower) fn finalize_monomorphized_shapes_with_device_metadata(
             } else {
                 super::super::checked_runtime::finalize_byte_view_helper_size(types, helper, &mut errors);
             }
+            if let Some(envs) = closure_environments.as_deref_mut()
+                && let Some(env) = envs.iter_mut().find(|env| env.function == id)
+                && super::monomorphize_closures::closure_env_contains_param(types, env)
+            {
+                let mut finalizer = ShapeFinalizer {
+                    types,
+                    type_bindings: &type_bindings,
+                    shape_bindings: &shape_bindings,
+                    policy_bindings: &policy_bindings,
+                    span: helper.span,
+                    index: &index,
+                    errors: &mut errors,
+                };
+                if finalizer.finalize_type_in_place(&mut env.value_ty) {
+                    for capture in &mut env.captures {
+                        if !finalizer.finalize_type_in_place(&mut capture.ty) {
+                            break;
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -434,18 +457,35 @@ pub(in crate::lower) fn finalize_monomorphized_shapes_with_device_metadata(
     errors
 }
 
-/// Gather direct helper calls; concrete and source-owned callees are filtered by the caller.
+/// Gather direct helper calls, closure targets, and function-constant references;
+/// concrete and source-owned callees are filtered by the caller.
 pub(super) fn collect_synthetic_calls(function: &MirFunction, calls: &mut Vec<MirFunctionId>) {
-    for block in &function.blocks {
-        for statement in &block.statements {
-            if let MirStatementKind::Call { callee: MirCallee::Function(id), .. } = &statement.kind {
-                calls.push(*id);
+    struct Collector<'a>(&'a mut Vec<MirFunctionId>);
+    impl radix_mir::visit::MirVisitor for Collector<'_> {
+        fn visit_callee(&mut self, callee: &MirCallee) {
+            match callee {
+                MirCallee::Function(id) => self.0.push(*id),
+                MirCallee::Closure(closure) => self.0.push(closure.function),
+                MirCallee::Value(_) | MirCallee::Definition { .. } => {}
             }
+            radix_mir::visit::walk_callee(self, callee);
         }
-        if let MirTerminatorKind::TryCall { callee: MirCallee::Function(id), .. } = &block.terminator.kind {
-            calls.push(*id);
+
+        fn visit_value(&mut self, value: &MirValue) {
+            if let MirValueKind::Closure(closure) = &value.kind {
+                self.0.push(closure.function);
+            }
+            radix_mir::visit::walk_value(self, value);
+        }
+
+        fn visit_operand(&mut self, operand: &MirOperand) {
+            if let MirOperand::Constant(MirConstant::Function(id)) = operand {
+                self.0.push(*id);
+            }
+            radix_mir::visit::walk_operand(self, operand);
         }
     }
+    radix_mir::visit::walk_function(&mut Collector(calls), function);
 }
 
 /// Finalize one monomorphized function (or its prelaunch clone), fold literal

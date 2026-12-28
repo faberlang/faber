@@ -857,6 +857,7 @@ fn call(tensor<f32, [3]> x) {
         &[monomorphization],
         None,
         Some((&analysis.resolver, &lowered.interner)),
+        None,
     );
 
     let Type::Tensor(_, shape) = types.get(functions[0].params[0].ty.semantic_id()) else {
