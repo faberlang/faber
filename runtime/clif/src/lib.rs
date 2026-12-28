@@ -75,6 +75,7 @@ pub(crate) mod float_sum {
 }
 mod producer;
 mod promote;
+pub mod restricted_startup;
 pub mod rt_v1;
 pub mod rt_v1_collections;
 pub mod rt_v1_containers;
@@ -85,6 +86,10 @@ pub mod rt_v1_pages;
 pub mod rt_v1_provider;
 pub mod rt_v1_tensor;
 pub mod rt_v1_wide;
+pub use restricted_startup::{
+    __faber_clif_v1_main_restricted, RestrictedRunHooks, run_program_restricted,
+    with_run_arena_restricted,
+};
 // Public so the ABI layer (`crates/radix-mir-clif`) can reach it without an
 // export of its own: `-D warnings` treats an unreachable `pub` item in a
 // private module as dead code.
@@ -175,12 +180,17 @@ pub(crate) fn test_arena_ptr() -> *const Arena {
     crate::arena::test_arena_ptr()
 }
 
-/// Process-global runtime state, written once by [`__faber_clif_v1_main`].
-struct Context {
-    arguments: Vec<String>,
+/// Process-global argument state, updated by each run entry.
+///
+/// Stored as a leaked slice only when non-empty and changed from the current
+/// slice so [`arguments`] can keep returning `&'static [String]` soundly across
+/// consecutive in-process runs while thread-local `THREAD_ARGUMENTS` isolates
+/// concurrent threads and nested runs.
+static CONTEXT: Mutex<&'static [String]> = Mutex::new(&[]);
+thread_local! {
+    static THREAD_ARGUMENTS: std::cell::Cell<Option<&'static [String]>> =
+        const { std::cell::Cell::new(None) };
 }
-
-static CONTEXT: OnceLock<Context> = OnceLock::new();
 static OUT: Mutex<Vec<u8>> = Mutex::new(Vec::new());
 struct CliHelpState {
     usage: Option<String>,
@@ -231,13 +241,58 @@ pub(crate) fn cli_command() -> Option<String> {
     CLI_HELP.with(|cell| cell.borrow().command.clone())
 }
 
+pub(crate) struct ArgumentsGuard {
+    previous_thread: Option<&'static [String]>,
+    previous_context: &'static [String],
+}
+
+impl Drop for ArgumentsGuard {
+    fn drop(&mut self) {
+        if self.previous_thread.is_some() {
+            let mut slot = CONTEXT
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            *slot = self.previous_context;
+        }
+        THREAD_ARGUMENTS.with(|cell| cell.set(self.previous_thread));
+    }
+}
+
+pub(crate) fn install_run_arguments(arguments: &[String]) -> ArgumentsGuard {
+    let (slice, previous_context) = {
+        let mut slot = CONTEXT
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let previous_context = *slot;
+        let slice: &'static [String] = if arguments.is_empty() {
+            *slot = &[];
+            &[]
+        } else if previous_context == arguments {
+            previous_context
+        } else {
+            let owned: &'static [String] = Box::leak(arguments.to_vec().into_boxed_slice());
+            *slot = owned;
+            owned
+        };
+        (slice, previous_context)
+    };
+    let previous_thread = THREAD_ARGUMENTS.with(|cell| cell.replace(Some(slice)));
+    ArgumentsGuard {
+        previous_thread,
+        previous_context,
+    }
+}
+
 /// The runtime's argument list for `argumenta`, excluding the host's `argv[0]`.
 ///
-/// Empty before [`__faber_clif_v1_main`] has run.
+/// Empty before [`__faber_clif_v1_main`] or [`__faber_clif_v1_main_restricted`] has run.
 pub fn arguments() -> &'static [String] {
-    CONTEXT
-        .get()
-        .map_or(&[], |context| context.arguments.as_slice())
+    if let Some(active) = THREAD_ARGUMENTS.with(std::cell::Cell::get) {
+        return active;
+    }
+    *CONTEXT
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 pub(crate) fn default_tokens() -> &'static DisplayTokens {
@@ -382,34 +437,14 @@ pub unsafe fn with_run_arena_with_script_path<R>(
     script_path: Option<String>,
     body: impl FnOnce(*const std::ffi::c_void) -> R,
 ) -> R {
-    let _ = CONTEXT.set(Context {
-        arguments: arguments.clone(),
-    });
-    // One program, one run, one root arena: install the full reference service
-    // binding before any reset so conversations, producers, selected leaves,
-    // and process context share one explicit lifecycle boundary.
-    // Downstream #1889 replaces `services::full_binding()` on restricted AOT
-    // entry paths so unselected leaf families are neither linked nor reset.
-    let service_guard = services::ServiceRunGuard::enter(services::full_binding());
-    sermo::reset_conversations();
-    producer::reset_producers();
-    service_guard.reset_services();
-    clear_cli_usage();
-    service_guard.install_process_context(arguments, script_path);
-    let arena = Arena::new();
-    let arena_pointer = std::ptr::from_ref(&arena).cast::<std::ffi::c_void>();
-    let result = body(arena_pointer);
-    // The incipit may have installed handles whose slots live in the root
-    // arena. Remove every process-global reference before releasing it, and
-    // close stateful leaves at this same run boundary.
-    sermo::reset_conversations();
-    producer::reset_producers();
-    service_guard.reset_services();
-    clear_cli_usage();
-    drop(arena);
-    flush();
-    drop(service_guard);
-    result
+    // One program, one run, one root arena: full hosts (JIT, unbounded runs, and
+    // `__faber_clif_v1_main`) keep the full reference service binding and both
+    // conversation and producer resets. Restricted AOT entries call
+    // `with_run_arena_restricted` directly so unselected families stay unlinked.
+    let hooks = RestrictedRunHooks::from_binding(services::full_binding())
+        .with_conversations(sermo::reset_conversations)
+        .with_producers(producer::reset_producers);
+    unsafe { with_run_arena_restricted(hooks, arguments, script_path, body) }
 }
 
 /// The runtime entry the emitted `main` shim calls.
