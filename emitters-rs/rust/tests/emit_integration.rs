@@ -2247,6 +2247,160 @@ mod multi_read_issue_19 {
     }
 
     #[test]
+    fn loaded_provider_infers_private_borrows_but_keeps_public_owned() {
+        use radix_hir_fhir::loaded::{LoadedProvider, LoadedProviderEntry, ProviderMetadata};
+
+        let ids = Ids::new(radix_types::USER_DEF_ID_BASE + 1000);
+        let mut interner = Interner::new();
+        let mut types = TypeTable::new();
+        let byte = types.intern(Type::SizedNumeric(Primitive::Int, NumericWidth::U8));
+        let bytes = types.intern(Type::Array(byte));
+        let private_def = ids.def();
+        let private_name = interner.intern("inspect_bytes");
+        let public_name = interner.intern("public_bytes");
+        let caller_name = interner.intern("call_inspect");
+        let arg_name = interner.intern("data");
+        let private_arg = ids.def();
+        let public_arg = ids.def();
+        let caller_arg = ids.def();
+        let private = func_item(
+            &ids,
+            &mut interner,
+            private_def,
+            private_name,
+            vec![param(private_arg, arg_name, bytes)],
+            None,
+            vec![],
+            None,
+            false,
+        );
+        let public = func_item(
+            &ids,
+            &mut interner,
+            ids.def(),
+            public_name,
+            vec![param(public_arg, arg_name, bytes)],
+            None,
+            vec![],
+            None,
+            true,
+        );
+        let int_ty = types.primitive(Primitive::Int);
+        let sig = fn_sig_ty(&mut types, vec![bytes], int_ty);
+        let call = call_expr(
+            &ids,
+            path_expr(&ids, private_def, sig),
+            vec![path_expr(&ids, caller_arg, bytes)],
+            types.primitive(Primitive::Int),
+        );
+        let statement = HirStatement {
+            id: ids.hir(),
+            kind: HirStatementKind::Expr(call),
+            span: span(),
+        };
+        let caller = func_item(
+            &ids,
+            &mut interner,
+            ids.def(),
+            caller_name,
+            vec![param(caller_arg, arg_name, bytes)],
+            None,
+            vec![statement],
+            None,
+            true,
+        );
+        let module = |items| HirModule {
+            items,
+            entry: None,
+            entry_annotations: vec![],
+            entry_args_name: None,
+            entry_is_async: false,
+        };
+        let provider = LoadedProvider {
+            artifact: ProviderMetadata {
+                conversation_constructor: None,
+                hir: module(vec![private, public, caller]),
+                resolver: empty_resolver(),
+            },
+            types,
+            interner,
+            tensor_edge_policies: Default::default(),
+            shape_obligations: Default::default(),
+            radix_lanes: vec![],
+            kernel_eligibility: Default::default(),
+            nested: BTreeMap::new(),
+            local_constant_facts: vec![],
+        };
+        let mut interner = Interner::new();
+        let path = interner.intern("pkg:provider");
+        let name = interner.intern("provider");
+        let ns = ids.def();
+        let import = HirItem {
+            annotations: vec![],
+            id: ids.hir(),
+            def_id: ids.def(),
+            span: span(),
+            kind: HirItemKind::Import(HirImport {
+                path,
+                visibility: Visibility::Private,
+                items: vec![HirImportItem {
+                    def_id: ns,
+                    name,
+                    alias: None,
+                }],
+                selective: false,
+                target: None,
+            }),
+        };
+        let mut resolver = empty_resolver();
+        resolver.module_bindings.push((ns, name));
+        resolver.used_namespaces.push(name);
+        resolver.namespace_exports.push((name, vec![]));
+        resolver.file_interfaces.push((
+            name,
+            FileInterfaceSnapshot {
+                eligibility_contracts: vec![],
+                device_contracts: vec![],
+                exports: vec![],
+                unavailable: vec![],
+                const_values: vec![],
+                const_members: vec![],
+                canonical_exports: vec![],
+                tensor_edge_policy_requirements: vec![],
+                field_walk_templates: vec![],
+                air_callables: vec![],
+                identity: None,
+                shader_contract_roles: vec![],
+                module_deprecation: None,
+                deprecated: vec![],
+                deprecated_members: vec![],
+            },
+        ));
+        let mut unit = make_unit(
+            "src/main.fab",
+            module(vec![import]),
+            TypeTable::new(),
+            interner,
+            resolver,
+        );
+        unit.provider_units.insert(
+            "pkg:provider".into(),
+            LoadedProviderEntry::Unit(Box::new(provider)),
+        );
+        let code = emit_loaded_unit(&unit, &EmitOptions::default())
+            .expect("emit loaded provider")
+            .code;
+        assert!(
+            code.contains("fn inspect_bytes(p_data: &[u8])")
+                || code.contains("fn inspect_bytes(p_data: &Vec<u8>)"),
+            "{code}"
+        );
+        assert!(code.contains("fn public_bytes(p_data: Vec<u8>)"), "{code}");
+        assert!(code.contains("inspect_bytes(&p_data)"), "{code}");
+        assert!(!code.contains("p_data.clone()"), "{code}");
+    }
+
+    #[test]
     fn package_emits_nested_carried_providers_once_and_rewrites_imports() {
         use radix_hir_fhir::emitter_package::EmitterProvider;
         use radix_hir_fhir::loaded::{LoadedProvider, LoadedProviderEntry, ProviderMetadata};
