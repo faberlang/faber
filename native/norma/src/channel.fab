@@ -171,6 +171,10 @@ fn push_item(signed in_id, value payload) → bool ⇥ fault.IoFault {
     return call 'faber:channel/push_item' ([in_id ↦ value, payload]) ↦ bool
 }
 
+fn push_item_no_shed(signed in_id, value payload) → bool ⇥ fault.IoFault {
+    return call 'faber:channel/push_item' ([in_id ↦ value, payload, false ↦ value]) ↦ bool
+}
+
 # Complete inbound streaming conversation `in_id` normally.
 @ public
 fn finish(signed in_id) → void ⇥ fault.IoFault {
@@ -191,6 +195,10 @@ class Listener {
     mut map<string, (value) capture → value ⇥ string> handlers = empty
     @ private
     mut map<string, bool> static_routes = empty
+    @ private
+    mut map<signed, list<value>> pending_streams = empty
+    @ private
+    mut map<signed, signed> pending_offsets = empty
     @ private
     mut bool stopped = false
 
@@ -251,6 +259,66 @@ class Listener {
     }
 
     @ private
+    fn drop_pending_stream(signed in_id) → void {
+        let _ prev_s ← self.pending_streams.get(in_id)
+
+        if prev_s ⊭ none {
+            self.pending_streams.delete(in_id)
+        }
+
+        let _ prev_o ← self.pending_offsets.get(in_id)
+
+        if prev_o ⊭ none {
+            self.pending_offsets.delete(in_id)
+        }
+    }
+
+    @ private
+    fn flush_stream(signed in_id) → bool {
+        let _ maybe_items ← self.pending_streams.get(in_id)
+
+        if maybe_items ⊨ none then return true
+
+        let list<value> items ← maybe_items
+        let _ maybe_off ← self.pending_offsets.get(in_id)
+        mut signed idx ← maybe_off ⁇ 0
+        let signed total ← items.length()
+
+        for ∞ while idx ≺ total {
+            do {
+                let bool sent ← push_item_no_shed(in_id, items[idx])
+
+                if ¬ sent {
+                    self.pending_offsets[in_id] ← idx
+                    return false
+                }
+
+                idx ← idx + 1
+            }
+            catch err {
+                let _ ? ← err
+                self.drop_pending_stream(in_id)
+                return true
+            }
+        }
+
+        self.drop_pending_stream(in_id)
+        let void ? ← finish(in_id) ⊥ pass
+        return true
+    }
+
+    @ private
+    fn flush_pending_streams() → void {
+        if self.pending_streams.is_empty() then return
+
+        let list<signed> ids ← self.pending_streams.keys()
+
+        for from ids let in_id {
+            let bool ? ← self.flush_stream(in_id)
+        }
+    }
+
+    @ private
     fn dispatch_static(Event ev) → void {
         let value res ↤ (call 'runtime:invoke_static_route' ([ev.route ↦ value, ev.data])) ⊥ (null ↦ value)
         let map<string, value> doc ↤ res ⊥ empty
@@ -265,12 +333,9 @@ class Listener {
         if map_bool(doc, "stream", false) and ¬ ev.single_reply {
             let value raw_items ← map_val(doc, "data")
             let list<value> items ↤ raw_items ⊥ empty
-
-            for from items let item {
-                let bool ? ← push_item(ev.in_id, item) ⊥ false
-            }
-
-            let void ? ← finish(ev.in_id) ⊥ pass
+            self.pending_streams[ev.in_id] ← items
+            self.pending_offsets[ev.in_id] ← 0
+            let bool ? ← self.flush_stream(ev.in_id)
             return
         }
 
@@ -306,7 +371,9 @@ class Listener {
     fn serve_once(signed timeout_ms coalesce 50, signed max_batch coalesce 64) → bool {
         if self.stopped then return false
 
-        let value raw ↤ (call 'faber:channel/next_events' ([timeout_ms ↦ value, max_batch ↦ value, self.name ↦ value])) ⊥ (null ↦ value)
+        self.flush_pending_streams()
+        let signed poll_ms ← when ¬ self.pending_streams.is_empty() and (timeout_ms ≺ 0 or timeout_ms ≻ 5) then 5 else timeout_ms
+        let value raw ↤ (call 'faber:channel/next_events' ([poll_ms ↦ value, max_batch ↦ value, self.name ↦ value])) ⊥ (null ↦ value)
         let list<value> rows ↤ raw ⊥ empty
 
         for from rows let row {
@@ -317,6 +384,7 @@ class Listener {
             }
         }
 
+        self.flush_pending_streams()
         return ¬ self.stopped
     }
 
@@ -330,6 +398,8 @@ class Listener {
 
     fn stop() → bool {
         self.stopped ← true
+        self.pending_streams ← empty
+        self.pending_offsets ← empty
         return stop_listen(self.name)
     }
 }

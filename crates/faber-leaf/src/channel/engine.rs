@@ -128,8 +128,13 @@ impl ChannelEngine {
             ChannelCmd::ReplyError { in_id, message, tx } => {
                 self.cmd_reply_error(in_id, message, &tx);
             }
-            ChannelCmd::PushItem { in_id, payload, tx } => {
-                self.cmd_push_item(in_id, &payload, &tx);
+            ChannelCmd::PushItem {
+                in_id,
+                payload,
+                shed_on_backpressure,
+                tx,
+            } => {
+                self.cmd_push_item(in_id, &payload, shed_on_backpressure, &tx);
             }
             ChannelCmd::Finish { in_id, tx } => self.cmd_finish(in_id, &tx),
             ChannelCmd::Reset { tx } => {

@@ -107,6 +107,7 @@ pub(super) enum ChannelCmd {
     PushItem {
         in_id: i64,
         payload: Value,
+        shed_on_backpressure: bool,
         tx: mpsc::Sender<Result<bool, String>>,
     },
     Finish {

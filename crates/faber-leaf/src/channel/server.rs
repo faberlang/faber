@@ -1,7 +1,7 @@
 //! Server-side listener lifecycle, safe socket binding, inbound accept, and
 //! reply/stream pushing with credit backpressure and lag accounting.
 
-use super::conn::{WireConn, prepare_bind_path};
+use super::conn::{INITIAL_STREAM_WINDOW, WireConn, prepare_bind_path};
 use super::engine::ChannelEngine;
 use super::types::{KIND_LISTENER, KIND_SERVER_CLIENT, ListenerEntry, ServerClient, make_token};
 use faber_channel_wire::protocol::{FLAG_END_STREAM, FrameKind, RawFrame, Value, encode_value_vec};
@@ -190,6 +190,7 @@ impl ChannelEngine {
         &mut self,
         in_id: i64,
         payload: &Value,
+        shed_on_backpressure: bool,
         tx: &mpsc::Sender<Result<bool, String>>,
     ) {
         let Some(conv) = self.inbound_convs.get_mut(&in_id) else {
@@ -205,9 +206,21 @@ impl ChannelEngine {
             drop(tx.send(Err("client_disconnected".to_owned())));
             return;
         };
-        if !sc.conn.can_accept_stream_chunk() || conv.peer_credit < payload_len {
-            conv.lagged_bytes = conv.lagged_bytes.saturating_add(u64::from(payload_len));
-            conv.lagged_chunks = conv.lagged_chunks.saturating_add(1);
+        if sc.conn.closing {
+            self.drop_server_client(scid);
+            drop(tx.send(Err("client_disconnected".to_owned())));
+            return;
+        }
+        let oversized_ready = !shed_on_backpressure
+            && payload_len > INITIAL_STREAM_WINDOW
+            && conv.peer_credit >= INITIAL_STREAM_WINDOW
+            && sc.conn.pending_bytes() == 0;
+        let has_credit = conv.peer_credit >= payload_len || oversized_ready;
+        if !sc.conn.can_accept_stream_chunk() || !has_credit {
+            if shed_on_backpressure {
+                conv.lagged_bytes = conv.lagged_bytes.saturating_add(u64::from(payload_len));
+                conv.lagged_chunks = conv.lagged_chunks.saturating_add(1);
+            }
             drop(tx.send(Ok(false)));
             return;
         }
@@ -237,9 +250,14 @@ impl ChannelEngine {
         if sc.conn.queue_stream_frame(&frame, &mut self.reactor) {
             conv.peer_credit = conv.peer_credit.saturating_sub(payload_len);
             drop(tx.send(Ok(true)));
+        } else if sc.conn.closing {
+            self.drop_server_client(scid);
+            drop(tx.send(Err("client_disconnected".to_owned())));
         } else {
-            conv.lagged_bytes = conv.lagged_bytes.saturating_add(u64::from(payload_len));
-            conv.lagged_chunks = conv.lagged_chunks.saturating_add(1);
+            if shed_on_backpressure {
+                conv.lagged_bytes = conv.lagged_bytes.saturating_add(u64::from(payload_len));
+                conv.lagged_chunks = conv.lagged_chunks.saturating_add(1);
+            }
             drop(tx.send(Ok(false)));
         }
     }

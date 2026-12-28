@@ -46,6 +46,18 @@ answer '@acme/svc:seq' (signed n) generator → signed ⇥ string {
     }
 }
 
+answer '@acme/svc:big_seq' (signed count) generator → string {
+    mut string pad ← "a"
+
+    for exclusive 16 {
+        pad ← pad + pad
+    }
+
+    for exclusive count let i {
+        yield "§:§"(i, pad)
+    }
+}
+
 fn has_route(mesh.Node node, string target) → bool {
     let list<mesh.RouteEntry> rows ← node.routes() ⊥ empty
 
@@ -204,6 +216,75 @@ fn collect_channel_stream_ints(ch.Listener listener, signed sid) → list<signed
     return streamed
 }
 
+fn drain_big_seq_step(signed sid, signed expected_start) → list<signed> {
+    mut signed got ← expected_start
+    mut signed done ← 0
+    mut signed bad ← 0
+    let list<ch.Event> evs ← ch.next_events(25, 64)
+
+    for from evs let ev {
+        if ev.stream_id ≢ sid then continue
+
+        if ev.kind ≡ "item" {
+            let string chunk ↤ ev.data ⊥ ""
+            let string prefix ← "§:"(got)
+
+            if chunk.length() ≼ 65536 or ¬ chunk.starts_with(prefix) {
+                bad ← 1
+            }
+
+            got ← got + 1
+        }
+        elif ev.kind ≡ "done" {
+            done ← 1
+        }
+        elif ev.kind ≡ "error" {
+            bad ← 1
+            done ← 1
+        }
+    }
+
+    return [got, done, bad]
+}
+
+fn check_channel_backpressure_stream(ch.Listener listener) → bool {
+    let signed total ← 24
+    let signed sid ← ch.open_stream("rpc", "@acme/svc:big_seq", total ↦ value) ⊥ 0
+
+    if sid ≡ 0 then return false
+
+    let bool ? ← listener.serve_once(200, 64)
+    mut signed got ← 0
+    mut signed done ← 0
+    mut signed bad ← 0
+
+    for exclusive 10 while done ≡ 0 {
+        let list<signed> step ← drain_big_seq_step(sid, got)
+        let signed prev ← got
+        got ← step[0]
+        done ← step[1]
+        bad ← bad + step[2]
+
+        if got ≡ prev then break
+    }
+
+    if got ≡ 0 or got ≽ total or done ≢ 0 or bad ≢ 0 {
+        ch.close_stream(sid)
+        return false
+    }
+
+    for exclusive 200 while done ≡ 0 {
+        let bool ? ← listener.serve_once(5, 64)
+        let list<signed> step ← drain_big_seq_step(sid, got)
+        got ← step[0]
+        done ← step[1]
+        bad ← bad + step[2]
+    }
+
+    ch.close_stream(sid)
+    return got ≡ total and done ≡ 1 and bad ≡ 0
+}
+
 fn check_channel_listener_register(string dir) → bool {
     let string sock ← fs.join([dir, "rpc.sock"])
     let ch.Listener ∪ none maybe ← ch.open_listener("rpc", sock, true) ⊥ null
@@ -228,6 +309,7 @@ fn check_channel_listener_register(string dir) → bool {
     let void ? ← listener.register("@acme/svc:double") ⊥ pass
     let void ? ← listener.register("@acme/svc:checked_double") ⊥ pass
     let void ? ← listener.register("@acme/svc:seq") ⊥ pass
+    let void ? ← listener.register("@acme/svc:big_seq") ⊥ pass
     let bool connected ← ch.connect("rpc", sock) ⊥ false
 
     if ¬ connected then return false
@@ -242,11 +324,12 @@ fn check_channel_listener_register(string dir) → bool {
     let signed sid3 ← ch.open_stream("rpc", "@acme/svc:seq", 3 ↦ value) ⊥ 0
     let list<signed> streamed ← collect_channel_stream_ints(listener, sid3)
     ch.close_stream(sid3)
+    let bool ok_bp ← check_channel_backpressure_stream(listener)
     let bool ? ← ch.disconnect("rpc")
     let bool ? ← listener.stop()
     let bool ok_rpc ← r1.kind ≡ "item" and v1 ≡ 42 and r2.kind ≡ "error" and r2.error ≡ "negative"
     let bool ok_stream ← streamed.length() ≡ 3 and streamed[0] ≡ 0 and streamed[1] ≡ 10 and streamed[2] ≡ 20
-    return ok_rpc and ok_stream
+    return ok_rpc and ok_stream and ok_bp
 }
 
 main {

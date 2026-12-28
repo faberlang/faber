@@ -300,7 +300,10 @@ impl ChannelEngine {
                         .and_then(|sc| sc.convs.get(&frame.conv_id).copied())
                     && let Some(conv) = self.inbound_convs.get_mut(&in_id)
                 {
-                    conv.peer_credit = conv.peer_credit.saturating_add(grant);
+                    conv.peer_credit = conv
+                        .peer_credit
+                        .saturating_add(grant)
+                        .min(INITIAL_STREAM_WINDOW);
                 }
             }
             _ => {}

@@ -348,10 +348,25 @@ fn serve_push_item(args: &[Arg]) -> Result<Reply, LeafError> {
     const R: &str = "channel:push_item";
     let in_id = arg_int(R, args, 0, "in_id")?;
     let payload = args.get(1).map_or(Value::Nil, arg_to_value);
+    let shed_on_backpressure = match args.get(2) {
+        Some(Arg::Bool(v)) => *v,
+        None | Some(Arg::Nil) => true,
+        Some(_) => {
+            return Err(LeafError::invalid_argument(
+                R,
+                "shed_on_backpressure must be bool",
+            ));
+        }
+    };
     let ch = client(R)?;
     let (tx, rx) = mpsc::channel();
-    ch.send_cmd(ChannelCmd::PushItem { in_id, payload, tx })
-        .map_err(|m| LeafError::unavailable(R, m))?;
+    ch.send_cmd(ChannelCmd::PushItem {
+        in_id,
+        payload,
+        shed_on_backpressure,
+        tx,
+    })
+    .map_err(|m| LeafError::unavailable(R, m))?;
     match rx.recv() {
         Ok(Ok(sent)) => Ok(Reply::Bool(sent)),
         Ok(Err(msg)) => Err(io_err(R, msg)),
