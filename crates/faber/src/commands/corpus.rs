@@ -75,6 +75,7 @@ mod standard_targets;
 #[cfg(test)]
 #[path = "corpus/standard_targets_test.rs"]
 mod standard_targets_test;
+mod stream_drain;
 mod supervisor;
 #[cfg(test)]
 #[path = "corpus/target_binding_test.rs"]

@@ -30,15 +30,14 @@
 #[path = "isolation_test.rs"]
 mod isolation_test;
 
+use super::stream_drain::{StreamPairDrain, format_overflow};
 use super::supervisor::JobSpec;
 use std::fmt;
 use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::mpsc::{self, Receiver, SyncSender};
-use std::sync::{Arc, Mutex};
-use std::thread::{self, JoinHandle};
+use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Default per-job `RLIMIT_FSIZE` cap (4 MiB).
@@ -67,8 +66,6 @@ const DRAIN_GRACE: Duration = Duration::from_millis(500);
 const MONITOR_POLL_INTERVAL: Duration = Duration::from_millis(5);
 /// Poll interval when waiting for process-group emptiness after `SIGKILL`.
 const CLEANUP_POLL_INTERVAL: Duration = Duration::from_millis(5);
-/// Chunk size read by concurrent stdout/stderr drain threads.
-const DRAIN_CHUNK_BYTES: usize = 16_384;
 /// Retry ceiling when creating an exclusive attempt directory.
 const MAX_DIR_CREATE_ATTEMPTS: u32 = 64;
 /// Maximum sanitized length for case/target path segments.
@@ -402,10 +399,41 @@ pub(super) struct IsolatedRun {
     pub(super) stderr: Vec<u8>,
     pub(super) stdout_truncated: bool,
     pub(super) stderr_truncated: bool,
+    pub(super) stdout_discarded_bytes: u64,
+    pub(super) stderr_discarded_bytes: u64,
+    pub(super) max_stdout_bytes: usize,
+    pub(super) max_stderr_bytes: usize,
     pub(super) elapsed: Duration,
     pub(super) peak_rss_bytes: Option<u64>,
     pub(super) controls: ControlReport,
     pub(super) cleanup: CleanupReport,
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+impl IsolatedRun {
+    /// Human-readable overflow diagnostics for any stream that exceeded its capture cap.
+    pub(super) fn overflow_reports(&self) -> Vec<String> {
+        let mut reports = Vec::new();
+        if let Some(msg) = format_overflow(
+            "stdout",
+            self.stdout.len(),
+            self.stdout_discarded_bytes,
+            self.stdout_truncated,
+            self.max_stdout_bytes,
+        ) {
+            reports.push(msg);
+        }
+        if let Some(msg) = format_overflow(
+            "stderr",
+            self.stderr.len(),
+            self.stderr_discarded_bytes,
+            self.stderr_truncated,
+            self.max_stderr_bytes,
+        ) {
+            reports.push(msg);
+        }
+        reports
+    }
 }
 
 /// Error returned when an isolated run cannot allocate its workspace or launch its child.
@@ -494,19 +522,16 @@ pub(super) fn run_isolated(
     apply_rlimit_report(limits, &rlimit_failures, &mut controls);
 
     let pid = child.id();
-    let stdout_buf = Arc::new(Mutex::new(BoundedBytes::new(limits.max_stdout_bytes)));
-    let stderr_buf = Arc::new(Mutex::new(BoundedBytes::new(limits.max_stderr_bytes)));
-    let (stdout_thread, stdout_done) = spawn_drain(child.stdout.take(), Arc::clone(&stdout_buf));
-    let (stderr_thread, stderr_done) = spawn_drain(child.stderr.take(), Arc::clone(&stderr_buf));
+    let streams = StreamPairDrain::spawn(
+        child.stdout.take(),
+        child.stderr.take(),
+        limits.max_stdout_bytes,
+        limits.max_stderr_bytes,
+    );
 
     let monitor = monitor_child(&mut child, pid, limits, start, &mut controls);
     let cleanup_group = cleanup_process_group(&mut child, pid, monitor.exit_status);
-    let drain_deadline = Instant::now() + DRAIN_GRACE;
-    join_bounded(stdout_thread, stdout_done, drain_deadline);
-    join_bounded(stderr_thread, stderr_done, drain_deadline);
-
-    let (stdout, stdout_truncated) = take_bounded(&stdout_buf);
-    let (stderr, stderr_truncated) = take_bounded(&stderr_buf);
+    let captured = streams.finish(Instant::now() + DRAIN_GRACE);
 
     let (workspace_removed, cleanup_error) = match workspace.cleanup() {
         Ok(()) => (!workspace_path.exists(), None),
@@ -517,10 +542,14 @@ pub(super) fn run_isolated(
         key: key.clone(),
         workspace_path,
         outcome: monitor.outcome,
-        stdout,
-        stderr,
-        stdout_truncated,
-        stderr_truncated,
+        stdout: captured.stdout.bytes,
+        stderr: captured.stderr.bytes,
+        stdout_truncated: captured.stdout.truncated,
+        stderr_truncated: captured.stderr.truncated,
+        stdout_discarded_bytes: captured.stdout.discarded_bytes,
+        stderr_discarded_bytes: captured.stderr.discarded_bytes,
+        max_stdout_bytes: limits.max_stdout_bytes,
+        max_stderr_bytes: limits.max_stderr_bytes,
         elapsed: start.elapsed(),
         peak_rss_bytes: monitor.peak_rss_bytes,
         controls,
@@ -1112,90 +1141,6 @@ fn parse_ps_rss_kib(text: &str) -> u64 {
 #[cfg(not(unix))]
 fn sample_process_group_rss_bytes(_pgid: u32) -> RssSample {
     RssSample::Unavailable("process-group RSS sampling requires Unix".to_owned())
-}
-
-struct BoundedBytes {
-    bytes: Vec<u8>,
-    truncated: bool,
-    limit: usize,
-}
-
-impl BoundedBytes {
-    fn new(limit: usize) -> Self {
-        Self {
-            bytes: Vec::new(),
-            truncated: false,
-            limit,
-        }
-    }
-
-    fn append(&mut self, chunk: &[u8]) {
-        let room = self.limit.saturating_sub(self.bytes.len());
-        if room > 0 {
-            let take = chunk.len().min(room);
-            self.bytes.extend_from_slice(&chunk[..take]);
-            if take < chunk.len() {
-                self.truncated = true;
-            }
-        } else if !chunk.is_empty() {
-            self.truncated = true;
-        }
-    }
-}
-
-struct ThreadDone(SyncSender<()>);
-
-impl Drop for ThreadDone {
-    fn drop(&mut self) {
-        let _sent = self.0.try_send(());
-    }
-}
-
-fn spawn_drain(
-    pipe: Option<impl Read + Send + 'static>,
-    buffer: Arc<Mutex<BoundedBytes>>,
-) -> (Option<JoinHandle<()>>, Option<Receiver<()>>) {
-    let Some(mut pipe) = pipe else {
-        return (None, None);
-    };
-    let (done_tx, done_rx) = mpsc::sync_channel(1);
-    let handle = thread::spawn(move || {
-        let _done = ThreadDone(done_tx);
-        let mut chunk = [0_u8; DRAIN_CHUNK_BYTES];
-        loop {
-            match pipe.read(&mut chunk) {
-                Ok(0) | Err(_) => break,
-                Ok(count) => {
-                    if let Ok(mut guard) = buffer.lock() {
-                        guard.append(&chunk[..count]);
-                    }
-                }
-            }
-        }
-    });
-    (Some(handle), Some(done_rx))
-}
-
-fn join_bounded(handle: Option<JoinHandle<()>>, done: Option<Receiver<()>>, deadline: Instant) {
-    let Some(handle) = handle else {
-        return;
-    };
-    if let Some(done) = done {
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        if done.recv_timeout(remaining).is_ok() {
-            drop(handle.join());
-            return;
-        }
-    }
-    // Detach when a `setsid` descendant holds a pipe open past grace so cleanup cannot hang.
-    drop(handle);
-}
-
-fn take_bounded(buffer: &Arc<Mutex<BoundedBytes>>) -> (Vec<u8>, bool) {
-    match buffer.lock() {
-        Ok(mut guard) => (std::mem::take(&mut guard.bytes), guard.truncated),
-        Err(_) => (Vec::new(), false),
-    }
 }
 
 fn sanitize_segment(raw: &str, max_len: usize) -> String {

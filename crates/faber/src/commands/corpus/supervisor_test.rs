@@ -23,6 +23,8 @@ fn ok_outcome(tag: &str) -> WorkerOutcome {
             stderr: Vec::new(),
             stdout_truncated: false,
             stderr_truncated: false,
+            stdout_discarded_bytes: 0,
+            stderr_discarded_bytes: 0,
         },
     }
 }

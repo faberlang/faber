@@ -40,6 +40,11 @@ mod supervisor_test;
 
 use super::isolation::{self, ControlReport, JobKey, JobWorkspace, ResourceLimits, RunOutcome};
 use super::manifest::{ManifestCase, TargetContract};
+use super::stream_drain::{
+    BoundedStreamBuffer, DRAIN_CHUNK_BYTES, ThreadDone, format_overflow, join_bounded,
+};
+#[cfg(unix)]
+use super::stream_drain::{CasePipeWriters, ResidentCaseTracker, send_case_pipes};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
@@ -75,10 +80,10 @@ pub(super) const DEFAULT_MAX_CONSECUTIVE_SPAWN_FAILURES: usize = 3;
 const MAX_POLL_WAIT: Duration = Duration::from_millis(50);
 /// Bounded wait when reaping a worker whose control pipe already hit EOF.
 const EOF_REAP_GRACE: Duration = Duration::from_millis(250);
+/// Bounded wait when draining per-case resident pipes to kernel EOF after control completion.
+const STREAM_DRAIN_GRACE: Duration = Duration::from_millis(500);
 /// Poll interval inside bounded child reaping.
 const REAP_POLL_INTERVAL: Duration = Duration::from_millis(5);
-/// Read chunk size for concurrent stderr draining.
-const DRAIN_CHUNK_BYTES: usize = 16_384;
 
 /// Controls whether the supervised pool may run multiple concurrent worker processes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -268,6 +273,35 @@ pub(super) struct CapturedStreams {
     pub(super) stderr: Vec<u8>,
     pub(super) stdout_truncated: bool,
     pub(super) stderr_truncated: bool,
+    pub(super) stdout_discarded_bytes: u64,
+    pub(super) stderr_discarded_bytes: u64,
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+impl CapturedStreams {
+    /// Human-readable overflow diagnostics for any stream that exceeded its capture limit.
+    pub(super) fn overflow_reports(&self, policy: StreamPolicy) -> Vec<String> {
+        let mut reports = Vec::new();
+        if let Some(msg) = format_overflow(
+            "stdout",
+            self.stdout.len(),
+            self.stdout_discarded_bytes,
+            self.stdout_truncated,
+            policy.max_stdout_bytes,
+        ) {
+            reports.push(msg);
+        }
+        if let Some(msg) = format_overflow(
+            "stderr",
+            self.stderr.len(),
+            self.stderr_discarded_bytes,
+            self.stderr_truncated,
+            policy.max_stderr_bytes,
+        ) {
+            reports.push(msg);
+        }
+        reports
+    }
 }
 
 /// Successful protocol-level completion returned by a worker for one job.
@@ -825,6 +859,12 @@ pub(super) trait WorkerBackend<P> {
     /// Release per-job resources (such as private temporary storage) once a job releases its slot.
     fn release_job(&mut self, _slot: usize, _worker_generation: u64) {}
 
+    /// Return `true` when this worker slot must be replaced before accepting another job
+    /// (for example after stray post-boundary output tainted its resident stream channels).
+    fn needs_replacement(&self, _slot: usize, _worker_generation: u64) -> bool {
+        false
+    }
+
     /// Inspect exit status after a control-channel EOF when the reader thread did not reap.
     fn reap_exit_status(
         &mut self,
@@ -1354,7 +1394,14 @@ impl<P, B: WorkerBackend<P>> ResidentSupervisor<P, B> {
                     self.backend
                         .release_job(slot_idx, identity.worker_generation);
                     self.stats.releases_confirmed += 1;
-                    self.slots[slot_idx].state = SlotState::Idle;
+                    if self
+                        .backend
+                        .needs_replacement(slot_idx, identity.worker_generation)
+                    {
+                        self.terminate_slot(slot_idx);
+                    } else {
+                        self.slots[slot_idx].state = SlotState::Idle;
+                    }
                 } else {
                     self.slots[slot_idx].state = SlotState::AwaitingRelease(PendingRelease {
                         identity: release_id,
@@ -1385,7 +1432,14 @@ impl<P, B: WorkerBackend<P>> ResidentSupervisor<P, B> {
                     self.backend
                         .release_job(slot_idx, identity.worker_generation);
                     self.stats.releases_confirmed += 1;
-                    self.slots[slot_idx].state = SlotState::Idle;
+                    if self
+                        .backend
+                        .needs_replacement(slot_idx, identity.worker_generation)
+                    {
+                        self.terminate_slot(slot_idx);
+                    } else {
+                        self.slots[slot_idx].state = SlotState::Idle;
+                    }
                 } else {
                     self.stats.malformed_responses += 1;
                     self.slots[slot_idx].state = SlotState::AwaitingRelease(pending);
@@ -1537,68 +1591,13 @@ pub(super) struct ProcessWorkerConfig {
     pub(super) streams: StreamPolicy,
 }
 
-struct BoundedStderrBuffer {
-    bytes: Vec<u8>,
-    truncated: bool,
-    limit: usize,
-}
-
-impl BoundedStderrBuffer {
-    fn new(limit: usize) -> Self {
-        Self {
-            bytes: Vec::new(),
-            truncated: false,
-            limit,
-        }
-    }
-
-    fn append(&mut self, chunk: &[u8]) {
-        let room = self.limit.saturating_sub(self.bytes.len());
-        if room > 0 {
-            let take = chunk.len().min(room);
-            self.bytes.extend_from_slice(&chunk[..take]);
-            if take < chunk.len() {
-                self.truncated = true;
-            }
-        } else if !chunk.is_empty() {
-            self.truncated = true;
-        }
-    }
-
-    fn drain(&mut self) -> (Vec<u8>, bool) {
-        let bytes = std::mem::take(&mut self.bytes);
-        let truncated = self.truncated;
-        self.truncated = false;
-        (bytes, truncated)
-    }
-}
-
 enum WriterCommand {
-    Frame(Vec<u8>),
+    Frame {
+        frame: Vec<u8>,
+        #[cfg(unix)]
+        case_pipes: Option<CasePipeWriters>,
+    },
     Shutdown,
-}
-
-struct ThreadDone(SyncSender<()>);
-
-impl Drop for ThreadDone {
-    fn drop(&mut self) {
-        let _notified = self.0.try_send(());
-    }
-}
-
-fn join_bounded(handle: Option<JoinHandle<()>>, done: Option<Receiver<()>>, deadline: Instant) {
-    let Some(handle) = handle else {
-        return;
-    };
-    if let Some(done) = done {
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        if done.recv_timeout(remaining).is_ok() {
-            drop(handle.join());
-            return;
-        }
-    }
-    // Detach if a descendant still holds a pipe open past the grace deadline.
-    drop(handle);
 }
 
 /// Optional per-job workspace isolation and resource limits for [`ProcessWorkerBackend`].
@@ -1616,7 +1615,9 @@ struct ProcessWorkerHandle {
     controls: Option<ControlReport>,
     active_workspace: Option<JobWorkspace>,
     writer_tx: Option<SyncSender<WriterCommand>>,
-    stderr_buf: Arc<Mutex<BoundedStderrBuffer>>,
+    stderr_buf: Arc<Mutex<BoundedStreamBuffer>>,
+    #[cfg(unix)]
+    case_tracker: Option<Arc<ResidentCaseTracker>>,
     shutting_down: Arc<AtomicBool>,
     writer_thread: Option<JoinHandle<()>>,
     writer_done: Option<Receiver<()>>,
@@ -1636,6 +1637,7 @@ struct ProcessWorkerHandle {
 pub(super) struct ProcessWorkerBackend {
     config: ProcessWorkerConfig,
     isolation: Option<WorkerIsolationConfig>,
+    independent_channels: bool,
     handles: BTreeMap<usize, ProcessWorkerHandle>,
 }
 
@@ -1645,8 +1647,16 @@ impl ProcessWorkerBackend {
         Self {
             config,
             isolation: None,
+            independent_channels: false,
             handles: BTreeMap::new(),
         }
+    }
+
+    /// Enable independent control, raw `stdout`, and raw `stderr` channels with concurrent
+    /// bounded draining and per-case boundary synchronization.
+    pub(super) fn with_independent_channels(mut self) -> Self {
+        self.independent_channels = true;
+        self
     }
 
     /// Enable per-job private temporary storage and portable resource controls on this backend.
@@ -1693,34 +1703,112 @@ impl WorkerBackend<Vec<u8>> for ProcessWorkerBackend {
         worker_generation: u64,
         events: EventSender,
     ) -> Result<(), String> {
-        let (mut child, controls) = if let Some(iso) = &self.isolation {
-            let mut command = self.build_command();
-            let mut report = ControlReport::default();
-            let (child, failures) =
-                isolation::spawn_with_controls(&mut command, &iso.limits, &mut report)
+        struct SpawnedControl {
+            pid: u32,
+            child: Child,
+            controls: Option<ControlReport>,
+            control_writer: Box<dyn Write + Send>,
+            control_reader: Box<dyn Read + Send>,
+            stderr: Option<std::process::ChildStderr>,
+            #[cfg(unix)]
+            case_tracker: Option<Arc<ResidentCaseTracker>>,
+            #[cfg(unix)]
+            control_fd: Option<std::os::unix::io::RawFd>,
+        }
+        let SpawnedControl {
+            pid,
+            child,
+            controls,
+            mut control_writer,
+            mut control_reader,
+            stderr,
+            #[cfg(unix)]
+            case_tracker,
+            #[cfg(unix)]
+            control_fd,
+        } = if self.independent_channels {
+            #[cfg(unix)]
+            {
+                use std::os::unix::io::AsRawFd;
+                let mut command = Command::new(&self.config.program);
+                command.args(&self.config.args);
+                let (channels, controls) = if let Some(iso) = &self.isolation {
+                    let mut report = ControlReport::default();
+                    let channels = super::stream_drain::ResidentChannels::spawn_with_isolation(
+                        &mut command,
+                        &iso.limits,
+                        &mut report,
+                    )
                     .map_err(|error| error.to_string())?;
-            isolation::apply_rlimit_report(&iso.limits, &failures, &mut report);
-            (child, Some(report))
+                    (channels, Some(report))
+                } else {
+                    let channels = super::stream_drain::ResidentChannels::spawn(&mut command)
+                        .map_err(|error| error.to_string())?;
+                    (channels, None)
+                };
+                let control_read = channels
+                    .control
+                    .try_clone()
+                    .map_err(|error| format!("clone control socket failed: {error}"))?;
+                let raw_fd = channels.control.as_raw_fd();
+                let pid = channels.child.id();
+                SpawnedControl {
+                    pid,
+                    child: channels.child,
+                    controls,
+                    control_writer: Box::new(channels.control),
+                    control_reader: Box::new(control_read),
+                    stderr: None,
+                    case_tracker: Some(Arc::new(channels.tracker)),
+                    control_fd: Some(raw_fd),
+                }
+            }
+            #[cfg(not(unix))]
+            {
+                return Err("independent resident channels require Unix".to_owned());
+            }
         } else {
-            let child = self
-                .build_command()
-                .spawn()
-                .map_err(|error| error.to_string())?;
-            (child, None)
+            let (mut child, controls) = if let Some(iso) = &self.isolation {
+                let mut command = self.build_command();
+                let mut report = ControlReport::default();
+                let (child, failures) =
+                    isolation::spawn_with_controls(&mut command, &iso.limits, &mut report)
+                        .map_err(|error| error.to_string())?;
+                isolation::apply_rlimit_report(&iso.limits, &failures, &mut report);
+                (child, Some(report))
+            } else {
+                let child = self
+                    .build_command()
+                    .spawn()
+                    .map_err(|error| error.to_string())?;
+                (child, None)
+            };
+            let pid = child.id();
+            let Some(stdin) = child.stdin.take() else {
+                kill_process_group(pid);
+                drop(child.wait());
+                return Err("worker child missing stdin control pipe".to_owned());
+            };
+            let Some(stdout) = child.stdout.take() else {
+                kill_process_group(pid);
+                drop(child.wait());
+                return Err("worker child missing stdout control pipe".to_owned());
+            };
+            let stderr = child.stderr.take();
+            SpawnedControl {
+                pid,
+                child,
+                controls,
+                control_writer: Box::new(stdin),
+                control_reader: Box::new(stdout),
+                stderr,
+                #[cfg(unix)]
+                case_tracker: None,
+                #[cfg(unix)]
+                control_fd: None,
+            }
         };
-        let pid = child.id();
-        let Some(mut stdin) = child.stdin.take() else {
-            kill_process_group(pid);
-            drop(child.wait());
-            return Err("worker child missing stdin control pipe".to_owned());
-        };
-        let Some(mut stdout) = child.stdout.take() else {
-            kill_process_group(pid);
-            drop(child.wait());
-            return Err("worker child missing stdout control pipe".to_owned());
-        };
-        let stderr = child.stderr.take();
-        let stderr_buf = Arc::new(Mutex::new(BoundedStderrBuffer::new(
+        let stderr_buf = Arc::new(Mutex::new(BoundedStreamBuffer::new(
             self.config.streams.max_stderr_bytes,
         )));
         let shutting_down = Arc::new(AtomicBool::new(false));
@@ -1734,8 +1822,33 @@ impl WorkerBackend<Vec<u8>> for ProcessWorkerBackend {
             let _done = ThreadDone(writer_done_tx);
             while let Ok(command) = writer_rx.recv() {
                 match command {
-                    WriterCommand::Frame(frame) => {
-                        if let Err(error) = stdin.write_all(&frame).and_then(|()| stdin.flush()) {
+                    WriterCommand::Frame {
+                        frame,
+                        #[cfg(unix)]
+                        case_pipes,
+                    } => {
+                        #[cfg(unix)]
+                        if let Some(pipes) = case_pipes {
+                            let fd = control_fd.expect("control_fd set with case_pipes");
+                            if let Err(error) = send_case_pipes(fd, pipes) {
+                                if !writer_stop.load(Ordering::Acquire) {
+                                    let _sent = writer_events.send(WorkerEvent {
+                                        slot,
+                                        worker_generation,
+                                        kind: WorkerEventKind::Exited {
+                                            exit_code: None,
+                                            signal: None,
+                                            detail: format!("worker pipe transfer failed: {error}"),
+                                        },
+                                    });
+                                }
+                                return;
+                            }
+                        }
+                        if let Err(error) = control_writer
+                            .write_all(&frame)
+                            .and_then(|()| control_writer.flush())
+                        {
                             if !writer_stop.load(Ordering::Acquire) {
                                 let _sent = writer_events.send(WorkerEvent {
                                     slot,
@@ -1743,7 +1856,7 @@ impl WorkerBackend<Vec<u8>> for ProcessWorkerBackend {
                                     kind: WorkerEventKind::Exited {
                                         exit_code: None,
                                         signal: None,
-                                        detail: format!("worker stdin write failed: {error}"),
+                                        detail: format!("worker control write failed: {error}"),
                                     },
                                 });
                             }
@@ -1757,7 +1870,11 @@ impl WorkerBackend<Vec<u8>> for ProcessWorkerBackend {
                             },
                             max_frame_bytes,
                         ) {
-                            drop(stdin.write_all(&shutdown).and_then(|()| stdin.flush()));
+                            drop(
+                                control_writer
+                                    .write_all(&shutdown)
+                                    .and_then(|()| control_writer.flush()),
+                            );
                         }
                         return;
                     }
@@ -1774,12 +1891,14 @@ impl WorkerBackend<Vec<u8>> for ProcessWorkerBackend {
                     let mut chunk = [0_u8; DRAIN_CHUNK_BYTES];
                     loop {
                         match pipe.read(&mut chunk) {
-                            Ok(0) | Err(_) => break,
+                            Ok(0) => break,
                             Ok(n) => {
                                 if let Ok(mut guard) = buffer.lock() {
                                     guard.append(&chunk[..n]);
                                 }
                             }
+                            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                            Err(_) => break,
                         }
                     }
                 });
@@ -1792,10 +1911,12 @@ impl WorkerBackend<Vec<u8>> for ProcessWorkerBackend {
         let max_stdout_bytes = self.config.streams.max_stdout_bytes;
         let stop_flag = Arc::clone(&shutting_down);
         let err_ref = Arc::clone(&stderr_buf);
+        #[cfg(unix)]
+        let tracker_ref = case_tracker.clone();
         let reader_thread = thread::spawn(move || {
             let _done = ThreadDone(reader_done_tx);
             loop {
-                match read_frame::<_, ControlResponse>(&mut stdout, max_frame_bytes) {
+                match read_frame::<_, ControlResponse>(&mut control_reader, max_frame_bytes) {
                     Ok(Some(response)) => {
                         let event = response_to_event(
                             slot,
@@ -1803,6 +1924,8 @@ impl WorkerBackend<Vec<u8>> for ProcessWorkerBackend {
                             response,
                             max_stdout_bytes,
                             &err_ref,
+                            #[cfg(unix)]
+                            tracker_ref.as_deref(),
                         );
                         if events.send(event).is_err() {
                             return;
@@ -1848,6 +1971,8 @@ impl WorkerBackend<Vec<u8>> for ProcessWorkerBackend {
                 active_workspace: None,
                 writer_tx: Some(writer_tx),
                 stderr_buf,
+                #[cfg(unix)]
+                case_tracker,
                 shutting_down,
                 writer_thread: Some(writer_thread),
                 writer_done: Some(writer_done_rx),
@@ -1876,7 +2001,7 @@ impl WorkerBackend<Vec<u8>> for ProcessWorkerBackend {
             ));
         }
         if let Ok(mut guard) = handle.stderr_buf.lock() {
-            drop(guard.drain());
+            guard.reset();
         }
         let Some(writer_tx) = handle.writer_tx.as_ref() else {
             return Err("worker stdin writer already closed".to_owned());
@@ -1894,6 +2019,19 @@ impl WorkerBackend<Vec<u8>> for ProcessWorkerBackend {
         } else {
             job.workspace_dir.clone()
         };
+        #[cfg(unix)]
+        let case_pipes = if let Some(tracker) = &handle.case_tracker {
+            Some(
+                tracker
+                    .begin_case(
+                        self.config.streams.max_stdout_bytes,
+                        self.config.streams.max_stderr_bytes,
+                    )
+                    .map_err(|error| error.to_string())?,
+            )
+        } else {
+            None
+        };
         let timeout_ms = u64::try_from(job.timeout.as_millis()).unwrap_or(u64::MAX);
         let request = ControlRequest::Run {
             protocol_version: PROTOCOL_VERSION,
@@ -1910,10 +2048,25 @@ impl WorkerBackend<Vec<u8>> for ProcessWorkerBackend {
             .map_err(|error| error.to_string())?;
         // Hand the encoded frame to the dedicated writer thread without blocking so a worker that
         // stops reading a request larger than the pipe capacity cannot stall deadline enforcement.
-        match writer_tx.try_send(WriterCommand::Frame(frame)) {
+        let cmd = WriterCommand::Frame {
+            frame,
+            #[cfg(unix)]
+            case_pipes,
+        };
+        match writer_tx.try_send(cmd) {
             Ok(()) => Ok(()),
-            Err(TrySendError::Full(_)) => Err("worker stdin writer busy".to_owned()),
+            Err(TrySendError::Full(_)) => {
+                #[cfg(unix)]
+                if let Some(tracker) = &handle.case_tracker {
+                    tracker.taint();
+                }
+                Err("worker stdin writer busy".to_owned())
+            }
             Err(TrySendError::Disconnected(_)) => {
+                #[cfg(unix)]
+                if let Some(tracker) = &handle.case_tracker {
+                    tracker.taint();
+                }
                 Err("worker stdin writer disconnected".to_owned())
             }
         }
@@ -1949,6 +2102,24 @@ impl WorkerBackend<Vec<u8>> for ProcessWorkerBackend {
         }
         if let Some(mut workspace) = handle.active_workspace.take() {
             drop(workspace.cleanup());
+        }
+    }
+
+    fn needs_replacement(&self, slot: usize, worker_generation: u64) -> bool {
+        #[cfg(unix)]
+        {
+            self.handles.get(&slot).is_some_and(|handle| {
+                handle.generation == worker_generation
+                    && handle
+                        .case_tracker
+                        .as_ref()
+                        .is_some_and(|tracker| tracker.is_tainted())
+            })
+        }
+        #[cfg(not(unix))]
+        {
+            let _unused = (slot, worker_generation);
+            false
         }
     }
 
@@ -2011,6 +2182,10 @@ impl WorkerBackend<Vec<u8>> for ProcessWorkerBackend {
         }
         // Bound joins so a descendant retaining stdout or stderr cannot hang shutdown forever.
         let join_deadline = Instant::now() + EOF_REAP_GRACE;
+        #[cfg(unix)]
+        if let Some(tracker) = handle.case_tracker.take() {
+            let _joined = tracker.join_bounded(join_deadline);
+        }
         join_bounded(
             handle.writer_thread.take(),
             handle.writer_done.take(),
@@ -2034,7 +2209,8 @@ fn response_to_event(
     worker_generation: u64,
     response: ControlResponse,
     max_stdout_bytes: usize,
-    stderr_buf: &Arc<Mutex<BoundedStderrBuffer>>,
+    stderr_buf: &Arc<Mutex<BoundedStreamBuffer>>,
+    #[cfg(unix)] case_tracker: Option<&ResidentCaseTracker>,
 ) -> WorkerEvent {
     let kind = match response {
         ControlResponse::Completed {
@@ -2060,35 +2236,89 @@ fn response_to_event(
                     .to_string(),
                 }
             } else {
-                if stdout.len() > max_stdout_bytes {
-                    stdout.truncate(max_stdout_bytes);
-                    stdout_truncated = true;
-                }
-                if let Ok(mut guard) = stderr_buf.lock() {
-                    let (captured, truncated) = guard.drain();
-                    if stderr.is_empty() && !captured.is_empty() {
-                        stderr = captured;
-                        stderr_truncated |= truncated;
-                    }
-                }
-                WorkerEventKind::Completed {
-                    identity: JobIdentity {
-                        report_index,
-                        case_id,
-                        target,
-                        attempt,
-                        worker_generation: msg_gen,
-                    },
-                    outcome: WorkerOutcome {
-                        exit_code,
-                        streams: CapturedStreams {
-                            stdout,
-                            stderr,
-                            stdout_truncated,
-                            stderr_truncated,
+                #[cfg(unix)]
+                let case_capture = case_tracker
+                    .map(|tracker| tracker.finish_case(Instant::now() + STREAM_DRAIN_GRACE));
+                #[cfg(not(unix))]
+                let case_capture: Option<
+                    Option<super::stream_drain::StreamPairCapture>,
+                > = None;
+                match case_capture {
+                    Some(Some(drained)) if drained.is_clean_eof() => WorkerEventKind::Completed {
+                        identity: JobIdentity {
+                            report_index,
+                            case_id,
+                            target,
+                            attempt,
+                            worker_generation: msg_gen,
                         },
+                        outcome: WorkerOutcome {
+                            exit_code,
+                            streams: CapturedStreams {
+                                stdout: drained.stdout.bytes,
+                                stderr: drained.stderr.bytes,
+                                stdout_truncated: drained.stdout.truncated,
+                                stderr_truncated: drained.stderr.truncated,
+                                stdout_discarded_bytes: drained.stdout.discarded_bytes,
+                                stderr_discarded_bytes: drained.stderr.discarded_bytes,
+                            },
+                        },
+                        released,
                     },
-                    released,
+                    Some(Some(drained)) => WorkerEventKind::Exited {
+                        exit_code: Some(exit_code),
+                        signal: None,
+                        detail: format!(
+                            "resident case pipes unquiesced (stdout_eof={}, stderr_eof={})",
+                            drained.stdout_drained, drained.stderr_drained
+                        ),
+                    },
+                    Some(None) => WorkerEventKind::Exited {
+                        exit_code: Some(exit_code),
+                        signal: None,
+                        detail: "missing active per-case stream drain for resident completion"
+                            .to_owned(),
+                    },
+                    None => {
+                        let mut stdout_discarded_bytes = 0_u64;
+                        if stdout.len() > max_stdout_bytes {
+                            stdout_discarded_bytes = (stdout.len() - max_stdout_bytes) as u64;
+                            stdout.truncate(max_stdout_bytes);
+                            stdout_truncated = true;
+                        }
+                        let mut stderr_discarded_bytes = 0_u64;
+                        if let Ok(mut guard) = stderr_buf.lock() {
+                            let captured = guard.finish();
+                            if stderr.is_empty()
+                                && (!captured.bytes.is_empty() || captured.truncated)
+                            {
+                                stderr = captured.bytes;
+                                stderr_truncated |= captured.truncated;
+                                stderr_discarded_bytes = captured.discarded_bytes;
+                            }
+                        }
+                        WorkerEventKind::Completed {
+                            identity: JobIdentity {
+                                report_index,
+                                case_id,
+                                target,
+                                attempt,
+                                worker_generation: msg_gen,
+                            },
+                            outcome: WorkerOutcome {
+                                exit_code,
+                                streams: CapturedStreams {
+                                    stdout,
+                                    stderr,
+                                    stdout_truncated,
+                                    stderr_truncated,
+                                    stdout_discarded_bytes,
+                                    stderr_discarded_bytes,
+                                },
+                            },
+                            released,
+                        }
+                    }
                 }
             }
         }
@@ -2252,6 +2482,8 @@ impl WorkerBackend<IsolatedCommandJob> for IsolatedCommandBackend {
                                     stderr: run.stderr,
                                     stdout_truncated: run.stdout_truncated,
                                     stderr_truncated: run.stderr_truncated,
+                                    stdout_discarded_bytes: run.stdout_discarded_bytes,
+                                    stderr_discarded_bytes: run.stderr_discarded_bytes,
                                 },
                             },
                             released: true,
