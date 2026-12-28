@@ -72,8 +72,21 @@ impl ChannelEngine {
         }
         if dead {
             self.drop_peer(pid, true);
-        } else if bytes_read >= MAX_READ_BYTES_PER_TURN {
-            self.more_reads_pending = true;
+        } else {
+            let needs_flush = self
+                .peers
+                .get(&pid)
+                .is_some_and(|peer| peer.conn.needs_flush());
+            if needs_flush
+                && let Some(peer) = self.peers.get_mut(&pid)
+                && !peer.conn.flush_nonblocking(&mut self.reactor)
+            {
+                self.drop_peer(pid, true);
+                return;
+            }
+            if bytes_read >= MAX_READ_BYTES_PER_TURN {
+                self.more_reads_pending = true;
+            }
         }
     }
 
@@ -263,8 +276,21 @@ impl ChannelEngine {
         }
         if dead {
             self.drop_server_client(scid);
-        } else if bytes_read >= MAX_READ_BYTES_PER_TURN {
-            self.more_reads_pending = true;
+        } else {
+            let needs_flush = self
+                .server_clients
+                .get(&scid)
+                .is_some_and(|sc| sc.conn.needs_flush());
+            if needs_flush
+                && let Some(sc) = self.server_clients.get_mut(&scid)
+                && !sc.conn.flush_nonblocking(&mut self.reactor)
+            {
+                self.drop_server_client(scid);
+                return;
+            }
+            if bytes_read >= MAX_READ_BYTES_PER_TURN {
+                self.more_reads_pending = true;
+            }
         }
     }
 

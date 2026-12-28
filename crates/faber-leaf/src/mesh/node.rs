@@ -1,22 +1,18 @@
 //! Mesh node initialization, reactor event loop, connection teardown, and thread spawn.
 
 use super::types::{
-    BestRoute, CALL_TTL, FIRST_CONN_TOKEN, InboundReq, LsaEntry, NodeCmd, NodeConn, NodeConnRole,
-    NodeHandle, NodeStats, OutboundCall, OutboundReplySink, SplicePeer, TOKEN_LISTENER, TOKEN_WAKE,
+    BestRoute, CALL_TTL, DesiredPeer, FIRST_CONN_TOKEN, InboundReq, LsaEntry, NodeCmd, NodeConn,
+    NodeConnRole, NodeHandle, NodeStats, OutboundCall, OutboundReplySink, SplicePeer,
+    TOKEN_LISTENER, TOKEN_WAKE,
 };
-use crate::channel::conn::prepare_bind_path;
+use crate::channel::tls::{TlsClientBundle, TlsServerBundle};
+use crate::channel::transport::{ResolvedEndpoint, TransportListener};
 use faber_channel_wire::protocol::{FLAG_END_STREAM, FrameKind, RawFrame, Value, encode_value_vec};
 use faber_channel_wire::reactor::{Event, Reactor};
 use faber_channel_wire::routing::{encode_lsa, fnv1a_64};
-use faber_channel_wire::sys::{
-    close_fd, current_uid, drain_wake, ignore_sigpipe, make_wake_pipe, set_nonblocking,
-};
+use faber_channel_wire::sys::{close_fd, current_uid, drain_wake, ignore_sigpipe, make_wake_pipe};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io;
-use std::os::unix::fs::PermissionsExt;
-use std::os::unix::io::AsRawFd;
-use std::os::unix::net::UnixListener;
-use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex, mpsc};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -24,14 +20,14 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 pub(super) struct NodeState {
     pub(super) my_id: u16,
     pub(super) my_uid: u32,
-    pub(super) sock_path: Option<String>,
     pub(super) reactor: Reactor,
-    pub(super) listener: UnixListener,
+    pub(super) listener: TransportListener,
+    pub(super) tls_client: Option<TlsClientBundle>,
     pub(super) next_conn_id: u64,
     pub(super) conns: HashMap<u64, NodeConn>,
     pub(super) peer_to_conn: HashMap<u16, u64>,
     pub(super) pending_dials: HashSet<u16>,
-    pub(super) desired_peers: HashMap<u16, String>,
+    pub(super) desired_peers: HashMap<u16, DesiredPeer>,
 
     pub(super) local_routes: HashMap<String, u64>,
     pub(super) local_routes_sorted: Vec<String>,
@@ -66,35 +62,22 @@ pub(super) struct NodeState {
 impl NodeState {
     fn new(
         my_id: u16,
-        sock_path: String,
+        target: &ResolvedEndpoint,
         local_routes_list: Vec<String>,
+        tls_server: Option<TlsServerBundle>,
+        tls_client: Option<TlsClientBundle>,
         events: Arc<(Mutex<VecDeque<Value>>, Condvar)>,
     ) -> io::Result<Self> {
-        let path = Path::new(&sock_path);
-        prepare_bind_path(path)?;
-        if let Some(parent) = path.parent()
-            && !parent.as_os_str().is_empty()
-        {
-            std::fs::create_dir_all(parent)?;
-        }
-        let listener = UnixListener::bind(path)?;
-        drop(std::fs::set_permissions(
-            path,
-            std::fs::Permissions::from_mode(0o600),
-        ));
-        if let Err(err) = set_nonblocking(listener.as_raw_fd()) {
-            drop(std::fs::remove_file(path));
-            return Err(err);
-        }
+        let mut listener = TransportListener::bind(target, tls_server)?;
         let mut reactor = match Reactor::new() {
             Ok(r) => r,
             Err(err) => {
-                drop(std::fs::remove_file(path));
+                listener.cleanup();
                 return Err(err);
             }
         };
         if let Err(err) = reactor.add_read(listener.as_raw_fd(), TOKEN_LISTENER) {
-            drop(std::fs::remove_file(path));
+            listener.cleanup();
             return Err(err);
         }
 
@@ -144,9 +127,9 @@ impl NodeState {
         Ok(Self {
             my_id,
             my_uid: current_uid(),
-            sock_path: Some(sock_path),
             reactor,
             listener,
+            tls_client,
             next_conn_id: FIRST_CONN_TOKEN,
             conns: HashMap::new(),
             peer_to_conn: HashMap::new(),
@@ -179,10 +162,8 @@ impl NodeState {
         })
     }
 
-    pub(super) fn unlink_socket_once(&mut self) {
-        if let Some(path) = self.sock_path.take() {
-            drop(std::fs::remove_file(path));
-        }
+    pub(super) fn cleanup_listener(&mut self) {
+        self.listener.cleanup();
     }
 
     pub(super) fn send_packet_to_cid(&mut self, cid: u64, bytes: Vec<u8>) {
@@ -224,25 +205,6 @@ impl NodeState {
     pub(super) fn send_hello_mesh(&mut self, cid: u64) {
         let payload = encode_value_vec(&Value::Map(vec![
             ("kind".to_owned(), Value::Str("mesh".to_owned())),
-            ("node_id".to_owned(), Value::Int(i64::from(self.my_id))),
-        ]));
-        let frame = RawFrame {
-            kind: FrameKind::Hello,
-            flags: 0,
-            ttl: 1,
-            hops: 0,
-            conv_id: 0,
-            seq: 0,
-            deadline_ms: 0,
-            route: String::new(),
-            payload,
-        };
-        self.send_frame_to_cid(cid, &frame);
-    }
-
-    pub(super) fn send_hello_admin_ack(&mut self, cid: u64) {
-        let payload = encode_value_vec(&Value::Map(vec![
-            ("kind".to_owned(), Value::Str("node".to_owned())),
             ("node_id".to_owned(), Value::Int(i64::from(self.my_id))),
         ]));
         let frame = RawFrame {
@@ -311,7 +273,7 @@ impl NodeState {
         }
 
         match conn.role {
-            NodeConnRole::ConnectingMesh { peer_id } => {
+            NodeConnRole::ConnectingMesh { peer_id, .. } => {
                 self.pending_dials.remove(&peer_id);
             }
             NodeConnRole::Mesh { peer_id, .. } => {
@@ -321,7 +283,7 @@ impl NodeState {
                     self.mark_my_lsa_dirty();
                 }
             }
-            NodeConnRole::PendingAccept | NodeConnRole::Admin => {}
+            NodeConnRole::PendingAccept => {}
         }
     }
 
@@ -339,11 +301,11 @@ impl NodeState {
             }
             TOKEN_LISTENER => self.accept_pending(),
             cid => {
-                if let Some(NodeConnRole::ConnectingMesh { peer_id }) =
+                if let Some(NodeConnRole::ConnectingMesh { peer_id, addr_idx }) =
                     self.conns.get(&cid).map(|c| c.role.clone())
                 {
                     if ev.is_writable() || ev.is_hup() || ev.is_readable() {
-                        self.finish_connecting_mesh(cid, peer_id);
+                        self.finish_connecting_mesh(cid, peer_id, addr_idx);
                         self.drain_pending_drops();
                     }
                     return;
@@ -409,36 +371,47 @@ impl NodeState {
                 self.flush_ls_updates(false);
             }
         }
-        self.unlink_socket_once();
+        self.cleanup_listener();
         close_fd(wake_rx);
     }
 }
 
-/// Spawn a standalone mesh node reactor thread bound to `sock_path`.
+/// Spawn a standalone mesh node reactor thread bound to pre-resolved `target`.
 pub(super) fn spawn_node_instance(
     my_id: u16,
-    sock_path: String,
+    target: ResolvedEndpoint,
     local_routes: Vec<String>,
+    tls_server: Option<TlsServerBundle>,
+    tls_client: Option<TlsClientBundle>,
 ) -> io::Result<Arc<NodeHandle>> {
     ignore_sigpipe();
     let (wake_rx, wake_tx) = make_wake_pipe()?;
     let (cmd_tx, cmd_rx) = mpsc::channel::<NodeCmd>();
     let events = Arc::new((Mutex::new(VecDeque::new()), Condvar::new()));
-    let (ready_tx, ready_rx) = mpsc::channel::<io::Result<()>>();
+    let (ready_tx, ready_rx) = mpsc::channel::<io::Result<String>>();
     let ev_clone = Arc::clone(&events);
+    let has_tls_client = tls_client.is_some();
 
     std::thread::Builder::new()
         .name(format!("faber-mesh-n{my_id}"))
         .spawn(move || {
-            let state = match NodeState::new(my_id, sock_path, local_routes, ev_clone) {
+            let state = match NodeState::new(
+                my_id,
+                &target,
+                local_routes,
+                tls_server,
+                tls_client,
+                ev_clone,
+            ) {
                 Ok(mut s) => {
                     if let Err(err) = s.reactor.add_read(wake_rx, TOKEN_WAKE) {
-                        s.unlink_socket_once();
+                        s.cleanup_listener();
                         close_fd(wake_rx);
                         drop(ready_tx.send(Err(err)));
                         return;
                     }
-                    drop(ready_tx.send(Ok(())));
+                    let bound = s.listener.bound_addr().to_owned();
+                    drop(ready_tx.send(Ok(bound)));
                     s
                 }
                 Err(err) => {
@@ -451,7 +424,13 @@ pub(super) fn spawn_node_instance(
         })?;
 
     match ready_rx.recv() {
-        Ok(Ok(())) => Ok(Arc::new(NodeHandle::new(cmd_tx, wake_tx, events))),
+        Ok(Ok(bound_addr)) => Ok(Arc::new(NodeHandle::new(
+            cmd_tx,
+            wake_tx,
+            events,
+            bound_addr,
+            has_tls_client,
+        ))),
         Ok(Err(err)) => {
             close_fd(wake_tx);
             Err(err)

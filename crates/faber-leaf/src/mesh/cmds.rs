@@ -3,7 +3,7 @@
 
 use super::node::NodeState;
 use super::types::{
-    BestRoute, CALL_TTL, NodeCmd, OutboundCall, OutboundReplySink, push_node_event,
+    BestRoute, CALL_TTL, DesiredPeer, NodeCmd, OutboundCall, OutboundReplySink, push_node_event,
 };
 use faber_channel_wire::protocol::{FLAG_END_STREAM, FrameKind, RawFrame, Value, encode_value_vec};
 use faber_channel_wire::routing::fnv1a_64;
@@ -13,13 +13,15 @@ impl NodeState {
         match cmd {
             NodeCmd::AddLink {
                 peer_id,
-                sock_path,
+                target,
+                tls,
                 tx,
             } => {
                 if peer_id != self.my_id {
-                    self.desired_peers.insert(peer_id, sock_path.clone());
+                    self.desired_peers
+                        .insert(peer_id, DesiredPeer { target, tls });
                     if self.my_id < peer_id {
-                        self.dial_peer(peer_id, &sock_path);
+                        self.dial_peer(peer_id);
                     }
                 }
                 drop(tx.send(Ok(true)));
@@ -100,7 +102,7 @@ impl NodeState {
                     &self.events,
                     Value::Map(vec![("kind".to_owned(), Value::Str("shutdown".to_owned()))]),
                 );
-                self.unlink_socket_once();
+                self.cleanup_listener();
                 self.stopping = true;
                 tx.send(()).ok();
             }

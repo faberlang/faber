@@ -1,33 +1,41 @@
-//! Client-side peer lifecycle, non-blocking connection completion, RPC/stream
-//! commands, and credit window grants for `ChannelEngine`.
+//! Client-side peer lifecycle, non-blocking Unix/TCP/TLS connection completion,
+//! RPC/stream commands, and credit window grants for `ChannelEngine`.
 
 use super::conn::{
     NonBlockingConnect, WINDOW_UPDATE_THRESHOLD, start_nonblocking_connect, take_socket_error,
 };
 use super::engine::ChannelEngine;
+use super::tls::TlsClientBundle;
+use super::transport::{ResolvedEndpoint, TransportStream, start_nonblocking_tcp_connect};
 use super::types::{
-    CONNECT_RETRY_TIMEOUT_MS, CallWaiter, ClientPeer, ClientStreamMeta, ConnectingPeer,
-    KIND_CLIENT_PEER, KIND_CONNECTING_PEER, RetryConnect, SinkEvent, make_token,
+    CONNECT_RETRY_TIMEOUT_MS, CallWaiter, ClientPeer, ClientStreamMeta, ConnectStage,
+    ConnectingPeer, KIND_CLIENT_PEER, KIND_CONNECTING_PEER, RetryConnect, SinkEvent, make_token,
 };
 use faber_channel_wire::protocol::{
     FLAG_END_STREAM, FrameKind, RawFrame, Value, encode_window_update,
 };
 use std::io;
-use std::os::unix::io::AsRawFd;
-use std::os::unix::net::UnixStream;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
+
+struct ConnectSpec {
+    name: String,
+    endpoint: String,
+    target: ResolvedEndpoint,
+    addr_idx: usize,
+    tls: Option<TlsClientBundle>,
+    deadline: Option<Instant>,
+    tx: mpsc::Sender<io::Result<bool>>,
+}
 
 impl ChannelEngine {
     pub(super) fn drop_peer(&mut self, pid: u64, notify_events: bool) {
         let Some(mut peer) = self.peers.remove(&pid) else {
             return;
         };
-        self.reactor.del_read(peer.conn.stream.as_raw_fd());
-        drop(
-            self.reactor
-                .set_write(peer.conn.stream.as_raw_fd(), peer.conn.token, false),
-        );
+        let fd = peer.conn.stream.as_raw_fd();
+        self.reactor.del_read(fd);
+        drop(self.reactor.set_write(fd, peer.conn.token, false));
         if self.name_to_peer.get(&peer.name).copied() == Some(pid) {
             self.name_to_peer.remove(&peer.name);
         }
@@ -61,6 +69,19 @@ impl ChannelEngine {
         }
     }
 
+    pub(super) fn disarm_connecting(&mut self, cid: u64, pending: &ConnectingPeer) {
+        let fd = pending.stream.as_raw_fd();
+        if pending.read_armed {
+            self.reactor.del_read(fd);
+        }
+        if pending.write_armed {
+            drop(
+                self.reactor
+                    .set_write(fd, make_token(KIND_CONNECTING_PEER, cid), false),
+            );
+        }
+    }
+
     pub(super) fn cancel_connecting_by_name(&mut self, name: &str) {
         let ids: Vec<u64> = self
             .connecting_peers
@@ -70,11 +91,7 @@ impl ChannelEngine {
             .collect();
         for cid in ids {
             if let Some(pending) = self.connecting_peers.remove(&cid) {
-                let fd = pending.stream.as_raw_fd();
-                drop(
-                    self.reactor
-                        .set_write(fd, make_token(KIND_CONNECTING_PEER, cid), false),
-                );
+                self.disarm_connecting(cid, &pending);
                 drop(pending.tx.send(Err(io::Error::new(
                     io::ErrorKind::ConnectionAborted,
                     "connect replaced",
@@ -98,8 +115,8 @@ impl ChannelEngine {
     fn activate_client_peer(
         &mut self,
         name: String,
-        sock_path: String,
-        stream: UnixStream,
+        endpoint: String,
+        stream: TransportStream,
     ) -> io::Result<()> {
         if let Some(&old_id) = self.name_to_peer.get(&name) {
             self.drop_peer(old_id, false);
@@ -111,21 +128,24 @@ impl ChannelEngine {
             .add_read(fd, make_token(KIND_CLIENT_PEER, pid))?;
         self.name_to_peer.insert(name.clone(), pid);
         self.peers
-            .insert(pid, ClientPeer::new(pid, name, sock_path, stream));
+            .insert(pid, ClientPeer::new(pid, name, endpoint, stream));
         Ok(())
     }
 
     pub(super) fn cmd_connect(
         &mut self,
         name: String,
-        sock_path: String,
+        endpoint: String,
+        target: ResolvedEndpoint,
+        tls: Option<TlsClientBundle>,
         tx: mpsc::Sender<io::Result<bool>>,
     ) {
         if let Some(&old_id) = self.name_to_peer.get(&name) {
-            if self
-                .peers
-                .get(&old_id)
-                .is_some_and(|p| p.sock_path == sock_path && !p.conn.closing)
+            if tls.is_none()
+                && self
+                    .peers
+                    .get(&old_id)
+                    .is_some_and(|p| p.endpoint == endpoint && !p.conn.closing)
             {
                 drop(tx.send(Ok(true)));
                 return;
@@ -133,81 +153,223 @@ impl ChannelEngine {
             self.drop_peer(old_id, false);
         }
         self.cancel_connecting_by_name(&name);
-        self.begin_connect(name, sock_path, None, tx);
+        self.begin_connect(ConnectSpec {
+            name,
+            endpoint,
+            target,
+            addr_idx: 0,
+            tls,
+            deadline: None,
+            tx,
+        });
     }
 
-    fn begin_connect(
-        &mut self,
-        name: String,
-        sock_path: String,
-        deadline: Option<Instant>,
-        tx: mpsc::Sender<io::Result<bool>>,
-    ) {
-        match start_nonblocking_connect(&sock_path) {
-            Ok(NonBlockingConnect::Connected(stream)) => {
-                let res = self.activate_client_peer(name, sock_path, stream);
-                drop(tx.send(res.map(|()| true)));
+    fn begin_connect(&mut self, mut spec: ConnectSpec) {
+        loop {
+            let attempt = match &spec.target {
+                ResolvedEndpoint::Unix(path) => start_nonblocking_connect(path),
+                ResolvedEndpoint::Tcp { addrs, .. } => {
+                    let Some(&addr) = addrs.get(spec.addr_idx) else {
+                        drop(spec.tx.send(Err(io::Error::new(
+                            io::ErrorKind::AddrNotAvailable,
+                            "no resolved addresses remaining",
+                        ))));
+                        return;
+                    };
+                    start_nonblocking_tcp_connect(addr)
+                }
+            };
+            match attempt {
+                Ok(NonBlockingConnect::Connected(stream)) => {
+                    self.on_socket_connected(spec, stream);
+                    return;
+                }
+                Ok(NonBlockingConnect::InProgress(stream)) => {
+                    let cid = self.next_peer_id;
+                    self.next_peer_id = self.next_peer_id.saturating_add(1);
+                    let token = make_token(KIND_CONNECTING_PEER, cid);
+                    if let Err(err) = self.reactor.set_write(stream.as_raw_fd(), token, true) {
+                        drop(spec.tx.send(Err(err)));
+                        return;
+                    }
+                    self.connecting_peers.insert(
+                        cid,
+                        ConnectingPeer {
+                            name: spec.name,
+                            endpoint: spec.endpoint,
+                            target: spec.target,
+                            addr_idx: spec.addr_idx,
+                            tls: spec.tls,
+                            stage: ConnectStage::SocketConnect,
+                            stream,
+                            read_armed: false,
+                            write_armed: true,
+                            tx: spec.tx,
+                        },
+                    );
+                    return;
+                }
+                Ok(NonBlockingConnect::BacklogFull) => {
+                    let dl = spec.deadline.unwrap_or_else(|| {
+                        Instant::now() + Duration::from_millis(CONNECT_RETRY_TIMEOUT_MS)
+                    });
+                    if Instant::now() >= dl {
+                        drop(spec.tx.send(Err(io::Error::new(
+                            io::ErrorKind::WouldBlock,
+                            "listener accept queue saturated",
+                        ))));
+                    } else {
+                        self.retry_connects.push(RetryConnect {
+                            name: spec.name,
+                            endpoint: spec.endpoint,
+                            target: spec.target,
+                            addr_idx: spec.addr_idx,
+                            tls: spec.tls,
+                            deadline: dl,
+                            tx: spec.tx,
+                        });
+                    }
+                    return;
+                }
+                Err(err) => {
+                    if let ResolvedEndpoint::Tcp { addrs, .. } = &spec.target
+                        && spec.addr_idx + 1 < addrs.len()
+                    {
+                        spec.addr_idx += 1;
+                        continue;
+                    }
+                    drop(spec.tx.send(Err(err)));
+                    return;
+                }
             }
-            Ok(NonBlockingConnect::InProgress(stream)) => {
+        }
+    }
+
+    fn on_socket_connected(&mut self, spec: ConnectSpec, stream: TransportStream) {
+        let Some(bundle) = spec.tls.as_ref() else {
+            let res = self.activate_client_peer(spec.name, spec.endpoint, stream);
+            drop(spec.tx.send(res.map(|()| true)));
+            return;
+        };
+        let default_host = match &spec.target {
+            ResolvedEndpoint::Tcp { host, .. } => host.as_str(),
+            ResolvedEndpoint::Unix(_) => "",
+        };
+        let mut tls_stream = match stream.into_tls_client(bundle, default_host) {
+            Ok(s) => s,
+            Err(err) => {
+                drop(spec.tx.send(Err(err)));
+                return;
+            }
+        };
+        match tls_stream.step_handshake() {
+            Ok(true) => {
+                let res = self.activate_client_peer(spec.name, spec.endpoint, tls_stream);
+                drop(spec.tx.send(res.map(|()| true)));
+            }
+            Ok(false) => {
                 let cid = self.next_peer_id;
                 self.next_peer_id = self.next_peer_id.saturating_add(1);
                 let token = make_token(KIND_CONNECTING_PEER, cid);
-                if let Err(err) = self.reactor.set_write(stream.as_raw_fd(), token, true) {
-                    drop(tx.send(Err(err)));
+                let fd = tls_stream.as_raw_fd();
+                if let Err(err) = self.reactor.add_read(fd, token) {
+                    drop(spec.tx.send(Err(err)));
+                    return;
+                }
+                let want_write = tls_stream.wants_write();
+                if want_write && let Err(err) = self.reactor.set_write(fd, token, true) {
+                    self.reactor.del_read(fd);
+                    drop(spec.tx.send(Err(err)));
                     return;
                 }
                 self.connecting_peers.insert(
                     cid,
                     ConnectingPeer {
-                        name,
-                        sock_path,
-                        stream,
-                        tx,
+                        name: spec.name,
+                        endpoint: spec.endpoint,
+                        target: spec.target,
+                        addr_idx: spec.addr_idx,
+                        tls: spec.tls,
+                        stage: ConnectStage::TlsHandshake,
+                        stream: tls_stream,
+                        read_armed: true,
+                        write_armed: want_write,
+                        tx: spec.tx,
                     },
                 );
             }
-            Ok(NonBlockingConnect::BacklogFull) => {
-                let dl = deadline.unwrap_or_else(|| {
-                    Instant::now() + Duration::from_millis(CONNECT_RETRY_TIMEOUT_MS)
-                });
-                if Instant::now() >= dl {
-                    drop(tx.send(Err(io::Error::new(
-                        io::ErrorKind::WouldBlock,
-                        "listener accept queue saturated",
-                    ))));
-                } else {
-                    self.retry_connects.push(RetryConnect {
-                        name,
-                        sock_path,
-                        deadline: dl,
-                        tx,
-                    });
-                }
-            }
             Err(err) => {
-                drop(tx.send(Err(err)));
+                drop(spec.tx.send(Err(err)));
             }
         }
     }
 
     pub(super) fn finish_connecting_peer(&mut self, cid: u64) {
-        let Some(pending) = self.connecting_peers.remove(&cid) else {
+        let Some(mut pending) = self.connecting_peers.remove(&cid) else {
             return;
         };
-        let fd = pending.stream.as_raw_fd();
-        drop(
-            self.reactor
-                .set_write(fd, make_token(KIND_CONNECTING_PEER, cid), false),
-        );
-        match take_socket_error(fd) {
-            Ok(()) => {
-                let res =
-                    self.activate_client_peer(pending.name, pending.sock_path, pending.stream);
-                drop(pending.tx.send(res.map(|()| true)));
+        match pending.stage {
+            ConnectStage::SocketConnect => {
+                self.disarm_connecting(cid, &pending);
+                let fd = pending.stream.as_raw_fd();
+                match take_socket_error(fd) {
+                    Ok(()) => {
+                        let spec = ConnectSpec {
+                            name: pending.name,
+                            endpoint: pending.endpoint,
+                            target: pending.target,
+                            addr_idx: pending.addr_idx,
+                            tls: pending.tls,
+                            deadline: None,
+                            tx: pending.tx,
+                        };
+                        self.on_socket_connected(spec, pending.stream);
+                    }
+                    Err(err) => {
+                        if let ResolvedEndpoint::Tcp { addrs, .. } = &pending.target
+                            && pending.addr_idx + 1 < addrs.len()
+                        {
+                            self.begin_connect(ConnectSpec {
+                                name: pending.name,
+                                endpoint: pending.endpoint,
+                                target: pending.target,
+                                addr_idx: pending.addr_idx + 1,
+                                tls: pending.tls,
+                                deadline: None,
+                                tx: pending.tx,
+                            });
+                        } else {
+                            drop(pending.tx.send(Err(err)));
+                        }
+                    }
+                }
             }
-            Err(err) => {
-                drop(pending.tx.send(Err(err)));
-            }
+            ConnectStage::TlsHandshake => match pending.stream.step_handshake() {
+                Ok(true) => {
+                    self.disarm_connecting(cid, &pending);
+                    let res =
+                        self.activate_client_peer(pending.name, pending.endpoint, pending.stream);
+                    drop(pending.tx.send(res.map(|()| true)));
+                }
+                Ok(false) => {
+                    let want_write = pending.stream.wants_write();
+                    let token = make_token(KIND_CONNECTING_PEER, cid);
+                    let fd = pending.stream.as_raw_fd();
+                    if want_write != pending.write_armed {
+                        if let Err(err) = self.reactor.set_write(fd, token, want_write) {
+                            self.disarm_connecting(cid, &pending);
+                            drop(pending.tx.send(Err(err)));
+                            return;
+                        }
+                        pending.write_armed = want_write;
+                    }
+                    self.connecting_peers.insert(cid, pending);
+                }
+                Err(err) => {
+                    self.disarm_connecting(cid, &pending);
+                    drop(pending.tx.send(Err(err)));
+                }
+            },
         }
     }
 
@@ -217,7 +379,15 @@ impl ChannelEngine {
         }
         let batch = std::mem::take(&mut self.retry_connects);
         for item in batch {
-            self.begin_connect(item.name, item.sock_path, Some(item.deadline), item.tx);
+            self.begin_connect(ConnectSpec {
+                name: item.name,
+                endpoint: item.endpoint,
+                target: item.target,
+                addr_idx: item.addr_idx,
+                tls: item.tls,
+                deadline: Some(item.deadline),
+                tx: item.tx,
+            });
         }
     }
 

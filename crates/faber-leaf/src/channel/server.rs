@@ -1,8 +1,10 @@
-//! Server-side listener lifecycle, safe socket binding, inbound accept, and
-//! reply/stream pushing with credit backpressure and lag accounting.
+//! Server-side listener lifecycle (Unix, TCP, TLS 1.3 / mTLS), safe socket binding,
+//! inbound accept, and reply/stream pushing with credit backpressure and lag accounting.
 
-use super::conn::{INITIAL_STREAM_WINDOW, WINDOW_UPDATE_THRESHOLD, WireConn, prepare_bind_path};
+use super::conn::{INITIAL_STREAM_WINDOW, WINDOW_UPDATE_THRESHOLD, WireConn};
 use super::engine::ChannelEngine;
+use super::tls::TlsServerBundle;
+use super::transport::{ResolvedEndpoint, TransportListener};
 use super::types::{KIND_LISTENER, KIND_SERVER_CLIENT, ListenerEntry, ServerClient, make_token};
 use faber_channel_wire::protocol::{FLAG_END_STREAM, FrameKind, RawFrame, Value, encode_value_vec};
 use faber_channel_wire::sys::{
@@ -10,10 +12,6 @@ use faber_channel_wire::sys::{
 };
 use std::collections::HashMap;
 use std::io;
-use std::os::unix::fs::PermissionsExt;
-use std::os::unix::io::AsRawFd;
-use std::os::unix::net::UnixListener;
-use std::path::PathBuf;
 use std::sync::mpsc;
 
 impl ChannelEngine {
@@ -21,11 +19,9 @@ impl ChannelEngine {
         let Some(mut sc) = self.server_clients.remove(&scid) else {
             return;
         };
-        self.reactor.del_read(sc.conn.stream.as_raw_fd());
-        drop(
-            self.reactor
-                .set_write(sc.conn.stream.as_raw_fd(), sc.conn.token, false),
-        );
+        let fd = sc.conn.stream.as_raw_fd();
+        self.reactor.del_read(fd);
+        drop(self.reactor.set_write(fd, sc.conn.token, false));
         for (_, in_id) in sc.convs.drain() {
             self.inbound_convs.remove(&in_id);
             self.push_event(
@@ -52,47 +48,27 @@ impl ChannelEngine {
     pub(super) fn cmd_listen(
         &mut self,
         name: String,
-        sock_path: &str,
+        target: &ResolvedEndpoint,
         same_uid_only: bool,
         managed: bool,
+        tls: Option<TlsServerBundle>,
         tx: &mpsc::Sender<io::Result<bool>>,
     ) {
         if self.name_to_listener.contains_key(&name) {
             self.stop_listener_by_name(&name);
         }
-        let path = PathBuf::from(sock_path);
-        if let Err(err) = prepare_bind_path(&path) {
-            drop(tx.send(Err(err)));
-            return;
-        }
-        if let Some(parent) = path.parent()
-            && !parent.as_os_str().is_empty()
-            && let Err(err) = std::fs::create_dir_all(parent)
-        {
-            drop(tx.send(Err(err)));
-            return;
-        }
-        let listener = match UnixListener::bind(&path) {
+        let mut listener = match TransportListener::bind(target, tls) {
             Ok(l) => l,
             Err(err) => {
                 drop(tx.send(Err(err)));
                 return;
             }
         };
-        drop(std::fs::set_permissions(
-            &path,
-            std::fs::Permissions::from_mode(0o600),
-        ));
         let fd = listener.as_raw_fd();
-        if let Err(err) = set_nonblocking(fd) {
-            drop(std::fs::remove_file(&path));
-            drop(tx.send(Err(err)));
-            return;
-        }
         let lid = self.next_listener_id;
         self.next_listener_id = self.next_listener_id.saturating_add(1);
         if let Err(err) = self.reactor.add_read(fd, make_token(KIND_LISTENER, lid)) {
-            drop(std::fs::remove_file(&path));
+            listener.cleanup();
             drop(tx.send(Err(err)));
             return;
         }
@@ -102,7 +78,6 @@ impl ChannelEngine {
             lid,
             ListenerEntry {
                 name,
-                sock_path: path,
                 same_uid_only,
                 listener,
             },
@@ -110,14 +85,21 @@ impl ChannelEngine {
         drop(tx.send(Ok(true)));
     }
 
+    pub(super) fn listener_addr(&self, name: &str) -> Option<String> {
+        let lid = self.name_to_listener.get(name)?;
+        self.listeners
+            .get(lid)
+            .map(|entry| entry.listener.bound_addr().to_owned())
+    }
+
     pub(super) fn stop_listener_by_name(&mut self, name: &str) -> bool {
         self.set_managed_listener(name.to_owned(), false);
         let Some(lid) = self.name_to_listener.remove(name) else {
             return false;
         };
-        if let Some(entry) = self.listeners.remove(&lid) {
+        if let Some(mut entry) = self.listeners.remove(&lid) {
             self.reactor.del_read(entry.listener.as_raw_fd());
-            drop(std::fs::remove_file(&entry.sock_path));
+            entry.listener.cleanup();
         }
         true
     }
@@ -315,7 +297,7 @@ impl ChannelEngine {
             };
             loop {
                 match entry.listener.accept() {
-                    Ok((stream, _)) => {
+                    Ok(stream) => {
                         accepted.push((stream, entry.name.clone(), entry.same_uid_only));
                     }
                     Err(err) if err.kind() == io::ErrorKind::WouldBlock => break,
@@ -325,13 +307,15 @@ impl ChannelEngine {
         }
         for (stream, listener_name, same_uid_only) in accepted {
             let fd = stream.as_raw_fd();
-            if same_uid_only && peer_uid(fd).ok() != Some(self.my_uid) {
-                continue;
+            if stream.is_unix() {
+                if same_uid_only && peer_uid(fd).ok() != Some(self.my_uid) {
+                    continue;
+                }
+                if set_nonblocking(fd).is_err() {
+                    continue;
+                }
+                tune_socket_buffers(fd, DEFAULT_UDS_BUF_BYTES);
             }
-            if set_nonblocking(fd).is_err() {
-                continue;
-            }
-            tune_socket_buffers(fd, DEFAULT_UDS_BUF_BYTES);
             let scid = self.next_scid;
             self.next_scid = self.next_scid.saturating_add(1);
             let token = make_token(KIND_SERVER_CLIENT, scid);

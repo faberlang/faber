@@ -41,9 +41,9 @@ pub enum ServiceFamily {
     Machine = 8,
     /// WebSocket connections and upgrades (`websocket:*`).
     Websocket = 9,
-    /// Cross-process Unix-domain multiplexed channels (`channel:*`).
+    /// Non-blocking Unix/TCP/TLS multiplexed channels (`channel:*`).
     Channel = 10,
-    /// Multi-hop link-state routing mesh (`mesh:*`).
+    /// Multi-hop Unix/TCP/TLS link-state routing mesh (`mesh:*`).
     Mesh = 11,
 }
 

@@ -3,11 +3,11 @@ use super::node::spawn_node_instance;
 #[cfg(unix)]
 use super::types::{NodeCmd, NodeHandle};
 #[cfg(unix)]
-use crate::{Arg, Reply, TEST_LOCK, serve};
+use crate::channel::transport::ResolvedEndpoint;
+#[cfg(unix)]
+use crate::{Reply, TEST_LOCK};
 #[cfg(unix)]
 use faber_channel_wire::Value;
-#[cfg(unix)]
-use faber_channel_wire::routing::fnv1a_64;
 #[cfg(unix)]
 use std::sync::{Arc, mpsc};
 #[cfg(unix)]
@@ -33,14 +33,6 @@ pub(super) fn field_str<'a>(reply: &'a Reply, key: &str) -> Option<&'a str> {
 pub(super) fn field_i64(reply: &Reply, key: &str) -> Option<i64> {
     match field(reply, key)? {
         Reply::Int(v) => Some(*v),
-        _ => None,
-    }
-}
-
-#[cfg(unix)]
-pub(super) fn field_bool(reply: &Reply, key: &str) -> Option<bool> {
-    match field(reply, key)? {
-        Reply::Bool(v) => Some(*v),
         _ => None,
     }
 }
@@ -74,7 +66,8 @@ pub(super) fn add_bidirectional_link_ids(
     let (tx_a, rx_a) = mpsc::channel();
     assert!(node_a.send_cmd(NodeCmd::AddLink {
         peer_id: id_b,
-        sock_path: sock_b.to_owned(),
+        target: ResolvedEndpoint::Unix(sock_b.to_owned()),
+        tls: None,
         tx: tx_a,
     }));
     assert!(rx_a.recv().unwrap().unwrap());
@@ -82,7 +75,8 @@ pub(super) fn add_bidirectional_link_ids(
     let (tx_b, rx_b) = mpsc::channel();
     assert!(node_b.send_cmd(NodeCmd::AddLink {
         peer_id: id_a,
-        sock_path: sock_a.to_owned(),
+        target: ResolvedEndpoint::Unix(sock_a.to_owned()),
+        tls: None,
         tx: tx_b,
     }));
     assert!(rx_b.recv().unwrap().unwrap());
@@ -129,46 +123,6 @@ pub(super) fn find_route_entry<'a>(routes_val: &'a Value, route: &str) -> Option
 }
 
 #[cfg(unix)]
-fn expected_chain_digest(node_id: usize, n: usize) -> (i64, i64, i64, i64, i64) {
-    let mut rows: Vec<(String, i64, i64)> = (0..n)
-        .map(|dst| {
-            let hops = i64::try_from(node_id.abs_diff(dst)).unwrap();
-            let orig = i64::try_from(dst).unwrap();
-            (format!("@mesh/n-{dst}:compute"), hops, orig)
-        })
-        .collect();
-    rows.sort_by(|a, b| a.0.cmp(&b.0));
-
-    let mut table_hash: i64 = 23;
-    for (route, hops, orig) in &rows {
-        let rhash = i64::try_from(fnv1a_64(route) % 1_000_000_007).unwrap();
-        table_hash = (table_hash * 131 + rhash + hops * 17 + orig) % 1_000_000_007;
-    }
-
-    let mut h1: i64 = 17;
-    let mut h2: i64 = 31;
-    for dst in 0..n {
-        let h = i64::try_from(node_id.abs_diff(dst)).unwrap();
-        h1 = (h1 * 131 + (h + 2)) % 1_000_000_007;
-        h2 = (h2 * 137 + (h + 3)) % 1_000_000_009;
-    }
-
-    let mut links = Vec::new();
-    if node_id > 0 {
-        links.push(node_id - 1);
-    }
-    if node_id + 1 < n {
-        links.push(node_id + 1);
-    }
-    let mut lh1: i64 = 19;
-    for p in &links {
-        lh1 = (lh1 * 1009 + (i64::try_from(*p).unwrap() + 1)) % 1_000_000_007;
-    }
-    let links_count = i64::try_from(links.len()).unwrap();
-    (table_hash, h1, h2, lh1, links_count)
-}
-
-#[cfg(unix)]
 #[test]
 fn four_node_chain_converges_and_zero_copy_splices_large_payload() {
     let _guard = TEST_LOCK
@@ -189,8 +143,14 @@ fn four_node_chain_converges_and_zero_copy_splices_large_payload() {
             .to_string_lossy()
             .into_owned();
         let route = format!("@mesh/n-{id}:compute");
-        let handle =
-            spawn_node_instance(u16::try_from(id).unwrap(), sock.clone(), vec![route]).unwrap();
+        let handle = spawn_node_instance(
+            u16::try_from(id).unwrap(),
+            ResolvedEndpoint::Unix(sock.clone()),
+            vec![route],
+            None,
+            None,
+        )
+        .unwrap();
         nodes.push(handle);
         socks.push(sock);
     }
@@ -220,53 +180,14 @@ fn four_node_chain_converges_and_zero_copy_splices_large_payload() {
     }
     assert!(converged, "4-node chain failed to converge");
 
-    // Verify exact route_digest parity against independently computed chain geometry hashes.
-    for (id, sock) in socks.iter().enumerate() {
-        assert_eq!(
-            serve(
-                "faber:mesh/admin_connect",
-                &[Arg::Str(format!("n-{id}")), Arg::Str(sock.clone())],
-            )
-            .unwrap()
-            .unwrap(),
-            Reply::Bool(true)
-        );
-    }
-    let batch: Vec<Arg> = (0..4)
-        .map(|id| {
-            Arg::List(vec![
-                Arg::Str(format!("n-{id}")),
-                Arg::Str("admin:route_digest".into()),
-                Arg::Map(vec![("node_count".into(), Arg::Int(4))]),
-            ])
-        })
-        .collect();
-    let Reply::List(digests) = serve("faber:mesh/admin_call_many", &batch)
-        .unwrap()
-        .unwrap()
-    else {
-        panic!("expected Reply::List from admin_call_many");
-    };
-    assert_eq!(digests.len(), 4);
-    for (id, row) in digests.iter().enumerate() {
-        assert_eq!(field_bool(row, "ok"), Some(true));
-        let data = field(row, "data").unwrap();
-        let (
-            expected_table,
-            expected_primary,
-            expected_secondary,
-            expected_links_hash,
-            expected_links,
-        ) = expected_chain_digest(id, 4);
-        assert_eq!(field_i64(data, "node_id"), Some(i64::try_from(id).unwrap()));
-        assert_eq!(field_i64(data, "routes_count"), Some(4));
-        assert_eq!(field_i64(data, "links_count"), Some(expected_links));
-        assert_eq!(field_i64(data, "table_hash"), Some(expected_table));
-        assert_eq!(field_i64(data, "h1"), Some(expected_primary));
-        assert_eq!(field_i64(data, "h2"), Some(expected_secondary));
-        assert_eq!(field_i64(data, "lh1"), Some(expected_links_hash));
-        assert_eq!(field_i64(data, "any_hops"), Some(-1));
-        assert_eq!(field_i64(data, "any_orig"), Some(-1));
+    // Verify local stats/routes snapshot parity across every node in the chain.
+    for (id, node) in nodes.iter().enumerate() {
+        let st = query_stats(node);
+        let expected_links = i64::from(u8::from(id > 0) + u8::from(id + 1 < 4));
+        assert_eq!(st.get_i64("node_id"), Some(i64::try_from(id).unwrap()));
+        assert_eq!(st.get_i64("routes_count"), Some(4));
+        assert_eq!(st.get_i64("link_count"), Some(expected_links));
+        assert_eq!(st.get_str("addr"), Some(socks[id].as_str()));
     }
 
     // Send a 128 KiB binary payload from n0 -> n3 across transit routers n1 and n2.
@@ -328,6 +249,7 @@ fn four_node_chain_converges_and_zero_copy_splices_large_payload() {
 #[test]
 fn zero_copy_transit_mutates_header_in_place_without_copying_payload() {
     use super::wire::{MeshConn, ReadOutcome};
+    use crate::channel::transport::TransportStream;
     use faber_channel_wire::protocol::{FLAG_END_STREAM, FrameKind, RawFrame, encode_raw_frame};
     use faber_channel_wire::reactor::Reactor;
     use faber_channel_wire::sys::{set_nonblocking, tune_socket_buffers};
@@ -338,7 +260,7 @@ fn zero_copy_transit_mutates_header_in_place_without_copying_payload() {
     // 1. Write 3 coalesced frames in a single write_all() syscall over an inbound socket pair.
     let (mut sender, receiver) = UnixStream::pair().unwrap();
     set_nonblocking(receiver.as_raw_fd()).unwrap();
-    let mut rx_conn = MeshConn::new(1, receiver);
+    let mut rx_conn = MeshConn::new(1, TransportStream::Unix(receiver));
 
     let payloads = [
         vec![0xFF, 0xFE, 0xFD, 0x01, 0x02, 0x03],
@@ -374,7 +296,7 @@ fn zero_copy_transit_mutates_header_in_place_without_copying_payload() {
     set_nonblocking(writer.as_raw_fd()).unwrap();
     tune_socket_buffers(writer.as_raw_fd(), 4096);
     let mut reactor = Reactor::new().unwrap();
-    let mut tx_conn = MeshConn::new(7, writer);
+    let mut tx_conn = MeshConn::new(7, TransportStream::Unix(writer));
 
     let filler = RawFrame {
         kind: FrameKind::Item,
@@ -441,7 +363,14 @@ fn anycast_selects_shortest_path_and_deterministic_lowest_origin_tiebreak() {
         if id == 1 || id == 2 {
             routes.push("@mesh/pool:work".to_owned());
         }
-        let handle = spawn_node_instance(u16::try_from(id).unwrap(), sock.clone(), routes).unwrap();
+        let handle = spawn_node_instance(
+            u16::try_from(id).unwrap(),
+            ResolvedEndpoint::Unix(sock.clone()),
+            routes,
+            None,
+            None,
+        )
+        .unwrap();
         nodes.push(handle);
         socks.push(sock);
     }

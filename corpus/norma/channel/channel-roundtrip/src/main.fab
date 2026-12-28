@@ -249,6 +249,42 @@ fn probe_two_listeners_and_client_reply(string dir) → bool {
     return ok
 }
 
+fn probe_tcp_listener_dispatch() → bool {
+    let channel.Listener ∪ none maybe ← channel.open_listener("tcp_rpc", "tcp://127.0.0.1:0") ⊥ null
+
+    if maybe ⊨ none then return false
+
+    let channel.Listener listener ← maybe
+    let string addr ← listener.addr()
+
+    if ¬ addr.starts_with("tcp://127.0.0.1:") or addr ≡ channel.listener_addr("missing") {
+        let bool ? ← listener.stop()
+        return false
+    }
+
+    let bool rejected_tls_on_tcp ← ¬ (channel.connect("bad_tls", addr, channel.TlsConfig {}) ⊥ false)
+    let bool connected ← channel.connect("tcp_rpc", addr) ⊥ false
+
+    if ¬ (connected and rejected_tls_on_tcp) {
+        let bool ? ← listener.stop()
+        return false
+    }
+
+    listener.register_fn<signed, signed>("@acme/tcp:triple", fn (signed x) capture → signed ∴ x * 3)
+    let signed sid ← channel.open_stream("tcp_rpc", "@acme/tcp:triple", 14 ↦ value) ⊥ 0
+
+    if sid ≼ 0 {
+        let bool ? ← listener.stop()
+        return false
+    }
+
+    let signed out ← wait_listener_int(listener, sid, true)
+    channel.close_stream(sid)
+    let bool ? ← channel.disconnect("tcp_rpc")
+    let bool ? ← listener.stop()
+    return out ≡ 42
+}
+
 main {
     let string dir ← fs.create_temp_dir("", "fch-")
     let string sock ← fs.join([dir, "echo.sock"])
@@ -260,6 +296,7 @@ main {
     let bool ? ← channel.stop_listen("echo")
     assert probe_listener_dispatch(dir)
     assert probe_two_listeners_and_client_reply(dir)
+    assert probe_tcp_listener_dispatch()
     let void ? ← fs.remove_tree(dir) ⊥ pass
     console.out ⇇ "§\n"("channel-roundtrip-ok")
 }

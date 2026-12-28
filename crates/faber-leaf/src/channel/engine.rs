@@ -4,14 +4,14 @@
 use super::types::{
     ChannelCmd, ClientPeer, ConnectingPeer, EventInbox, InboundConv, KIND_CLIENT_PEER,
     KIND_CONNECTING_PEER, KIND_LISTENER, KIND_SERVER_CLIENT, ListenerEntry, READ_CHUNK_BYTES,
-    RetryConnect, ServerClient, TOKEN_WAKE, make_token, split_token,
+    RetryConnect, ServerClient, TOKEN_WAKE, split_token,
 };
 use faber_channel_wire::Value;
 use faber_channel_wire::reactor::{Event, Reactor};
 use faber_channel_wire::sys::{close_fd, current_uid, drain_wake, ignore_sigpipe};
 use std::collections::HashMap;
 use std::io;
-use std::os::unix::io::{AsRawFd, RawFd};
+use std::os::unix::io::RawFd;
 use std::sync::{Arc, Condvar, Mutex, mpsc};
 
 /// Reactor state owned exclusively by the `faber-channel` background thread.
@@ -81,9 +81,11 @@ impl ChannelEngine {
         match cmd {
             ChannelCmd::Connect {
                 name,
-                sock_path,
+                endpoint,
+                target,
+                tls,
                 tx,
-            } => self.cmd_connect(name, sock_path, tx),
+            } => self.cmd_connect(name, endpoint, target, tls, tx),
             ChannelCmd::Disconnect { name, tx } => {
                 self.cancel_connecting_by_name(&name);
                 let removed = self.name_to_peer.get(&name).copied().is_some_and(|pid| {
@@ -115,11 +117,15 @@ impl ChannelEngine {
             ChannelCmd::GrantCredit { grants } => self.cmd_grant_credit(grants),
             ChannelCmd::Listen {
                 name,
-                sock_path,
+                target,
                 same_uid_only,
                 managed,
+                tls,
                 tx,
-            } => self.cmd_listen(name, &sock_path, same_uid_only, managed, &tx),
+            } => self.cmd_listen(name, &target, same_uid_only, managed, tls, &tx),
+            ChannelCmd::ListenerAddr { name, tx } => {
+                tx.send(self.listener_addr(&name)).ok();
+            }
             ChannelCmd::StopListen { name, tx } => {
                 let stopped = self.stop_listener_by_name(&name);
                 tx.send(stopped).ok();
@@ -152,11 +158,7 @@ impl ChannelEngine {
         let pending_ids: Vec<u64> = self.connecting_peers.keys().copied().collect();
         for cid in pending_ids {
             if let Some(pending) = self.connecting_peers.remove(&cid) {
-                drop(self.reactor.set_write(
-                    pending.stream.as_raw_fd(),
-                    make_token(KIND_CONNECTING_PEER, cid),
-                    false,
-                ));
+                self.disarm_connecting(cid, &pending);
                 drop(pending.tx.send(Err(io::Error::new(
                     io::ErrorKind::ConnectionAborted,
                     "channel reset",

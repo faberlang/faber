@@ -7,6 +7,8 @@ use super::tests::{
 #[cfg(unix)]
 use super::types::NodeCmd;
 #[cfg(unix)]
+use crate::channel::transport::ResolvedEndpoint;
+#[cfg(unix)]
 use crate::{Arg, Reply, TEST_LOCK, serve};
 #[cfg(unix)]
 use faber_channel_wire::Value;
@@ -34,14 +36,30 @@ fn node_id_65535_routes_and_splices_multihop_traffic() {
     let s2 = dir.path().join("n-2.sock").to_string_lossy().into_owned();
 
     // Chain: n0 -- n65535 (u16::MAX transit router) -- n2.
-    let n0 = spawn_node_instance(0, s0.clone(), vec!["@mesh/n-0:compute".to_owned()]).unwrap();
-    let nmax = spawn_node_instance(
-        u16::MAX,
-        smax.clone(),
-        vec!["@mesh/n-65535:compute".to_owned()],
+    let n0 = spawn_node_instance(
+        0,
+        ResolvedEndpoint::Unix(s0.clone()),
+        vec!["@mesh/n-0:compute".to_owned()],
+        None,
+        None,
     )
     .unwrap();
-    let n2 = spawn_node_instance(2, s2.clone(), vec!["@mesh/n-2:compute".to_owned()]).unwrap();
+    let nmax = spawn_node_instance(
+        u16::MAX,
+        ResolvedEndpoint::Unix(smax.clone()),
+        vec!["@mesh/n-65535:compute".to_owned()],
+        None,
+        None,
+    )
+    .unwrap();
+    let n2 = spawn_node_instance(
+        2,
+        ResolvedEndpoint::Unix(s2.clone()),
+        vec!["@mesh/n-2:compute".to_owned()],
+        None,
+        None,
+    )
+    .unwrap();
 
     add_bidirectional_link_ids(&n0, 0, &s0, &nmax, u16::MAX, &smax);
     add_bidirectional_link_ids(&nmax, u16::MAX, &smax, &n2, 2, &s2);
@@ -103,22 +121,21 @@ fn node_id_65535_routes_and_splices_multihop_traffic() {
 
 #[cfg(unix)]
 #[test]
-fn route_digest_rejects_oversized_and_negative_node_counts() {
+fn mesh_rejects_unauthenticated_admin_hello_on_unix_and_tcp() {
+    use faber_channel_wire::protocol::{FrameKind, RawFrame, encode_raw_frame};
+    use std::io::{Read, Write};
+    use std::net::TcpStream;
+
     let _guard = TEST_LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     crate::mesh::reset_handles();
 
-    let dir = tempfile::Builder::new()
-        .prefix("fmesh-oom-")
-        .tempdir_in("/tmp")
-        .unwrap();
-    let sock = dir.path().join("n0.sock").to_string_lossy().into_owned();
     let Reply::Int(handle) = serve(
         "faber:mesh/start_node",
         &[
             Arg::Int(0),
-            Arg::Str(sock.clone()),
+            Arg::Str("tcp://127.0.0.1:0".into()),
             Arg::Str("@mesh/n-0:compute".into()),
         ],
     )
@@ -126,52 +143,38 @@ fn route_digest_rejects_oversized_and_negative_node_counts() {
     .unwrap() else {
         panic!("expected handle");
     };
-    assert_eq!(
-        serve(
-            "faber:mesh/admin_connect",
-            &[Arg::Str("n0".into()), Arg::Str(sock)],
-        )
+    let Reply::Str(bound_addr) = serve("faber:mesh/addr", &[Arg::Int(handle)])
         .unwrap()
-        .unwrap(),
-        Reply::Bool(true)
+        .unwrap()
+    else {
+        panic!("expected bound addr");
+    };
+    let tcp_addr = bound_addr
+        .strip_prefix("tcp://")
+        .expect("expected tcp:// prefix");
+
+    let mut raw = TcpStream::connect(tcp_addr).unwrap();
+    raw.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    let admin_hello = RawFrame::with_value(
+        FrameKind::Hello,
+        0,
+        1,
+        0,
+        0,
+        "",
+        &Value::Map(vec![("kind".to_owned(), Value::Str("admin".to_owned()))]),
     );
+    let mut wire = Vec::new();
+    encode_raw_frame(&admin_hello, &mut wire).unwrap();
+    raw.write_all(&wire).unwrap();
 
-    // Oversized node_count above u16 ID space must be rejected cleanly without aborting.
-    let big_err = serve(
-        "faber:mesh/admin_call",
-        &[
-            Arg::Str("n0".into()),
-            Arg::Str("admin:route_digest".into()),
-            Arg::Map(vec![("node_count".into(), Arg::Int(1_000_000_000))]),
-        ],
-    )
-    .unwrap();
-    assert!(big_err.is_err(), "oversized node_count must be rejected");
+    // Node must close the socket immediately instead of admitting an admin role.
+    let mut buf = [0u8; 64];
+    let n = raw.read(&mut buf).unwrap_or(0);
+    assert_eq!(n, 0, "mesh node must drop Hello {{ kind: \"admin\" }}");
 
-    // Negative node_count must also be rejected cleanly.
-    let neg_err = serve(
-        "faber:mesh/admin_call",
-        &[
-            Arg::Str("n0".into()),
-            Arg::Str("admin:route_digest".into()),
-            Arg::Map(vec![("node_count".into(), Arg::Int(-5))]),
-        ],
-    )
-    .unwrap();
-    assert!(neg_err.is_err(), "negative node_count must be rejected");
-
-    // Node must remain completely healthy and serve a valid digest afterward.
-    let ok = serve(
-        "faber:mesh/admin_call",
-        &[
-            Arg::Str("n0".into()),
-            Arg::Str("admin:route_digest".into()),
-            Arg::Map(vec![("node_count".into(), Arg::Int(1))]),
-        ],
-    )
-    .unwrap()
-    .unwrap();
-    assert_eq!(field_i64(&ok, "routes_count"), Some(1));
+    // Removed admin routes must not exist.
+    assert!(serve("faber:mesh/admin_connect", &[]).is_none());
 
     serve("faber:mesh/stop_node", &[Arg::Int(handle)])
         .unwrap()
@@ -231,29 +234,10 @@ fn stop_and_immediate_restart_on_same_socket_path_preserves_new_socket() {
             sock_path.exists(),
             "old reactor removed live restarted socket on iter {iter}"
         );
-        assert_eq!(
-            serve(
-                "faber:mesh/admin_connect",
-                &[Arg::Str("re".into()), Arg::Str(sock_str.clone())],
-            )
-            .unwrap()
-            .unwrap(),
-            Reply::Bool(true)
-        );
-        let info = serve(
-            "faber:mesh/admin_call",
-            &[
-                Arg::Str("re".into()),
-                Arg::Str("admin:info".into()),
-                Arg::Nil,
-            ],
-        )
-        .unwrap()
-        .unwrap();
-        assert_eq!(field_i64(&info, "routes_count"), Some(1));
-        serve("faber:mesh/admin_disconnect", &[Arg::Str("re".into())])
+        let stats = serve("faber:mesh/stats", &[Arg::Int(next_handle)])
             .unwrap()
             .unwrap();
+        assert_eq!(field_i64(&stats, "routes_count"), Some(1));
         serve("faber:mesh/stop_node", &[Arg::Int(next_handle)])
             .unwrap()
             .unwrap();

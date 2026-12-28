@@ -8,6 +8,8 @@ use super::tests::{
 #[cfg(unix)]
 use super::types::NodeCmd;
 #[cfg(unix)]
+use crate::channel::transport::ResolvedEndpoint;
+#[cfg(unix)]
 use crate::{Arg, LeafErrorKind, Reply, TEST_LOCK, serve};
 #[cfg(unix)]
 use faber_channel_wire::Value;
@@ -38,8 +40,14 @@ fn link_erasure_tears_down_inflight_splice_without_leaks_and_heals_via_alternate
             .to_string_lossy()
             .into_owned();
         let route = format!("@mesh/n-{id}:compute");
-        let handle =
-            spawn_node_instance(u16::try_from(id).unwrap(), sock.clone(), vec![route]).unwrap();
+        let handle = spawn_node_instance(
+            u16::try_from(id).unwrap(),
+            ResolvedEndpoint::Unix(sock.clone()),
+            vec![route],
+            None,
+            None,
+        )
+        .unwrap();
         nodes.push(handle);
         socks.push(sock);
     }
@@ -273,32 +281,15 @@ fn leaf_dispatch_roundtrip_and_safe_socket_bind() {
     }
     assert!(saw_ok && saw_err);
 
-    assert_eq!(
-        serve(
-            "faber:mesh/admin_connect",
-            &[Arg::Str("n0".into()), Arg::Str(sock_str)],
-        )
+    let stats = serve("faber:mesh/stats", &[Arg::Int(handle)])
         .unwrap()
-        .unwrap(),
-        Reply::Bool(true)
-    );
-    let info = serve(
-        "faber:mesh/admin_call",
-        &[
-            Arg::Str("n0".into()),
-            Arg::Str("admin:info".into()),
-            Arg::Nil,
-        ],
-    )
-    .unwrap()
-    .unwrap();
-    assert_eq!(field_i64(&info, "routes_count"), Some(2));
-
+        .unwrap();
+    assert_eq!(field_i64(&stats, "routes_count"), Some(2));
     assert_eq!(
-        serve("faber:mesh/admin_disconnect", &[Arg::Str("n0".into())])
+        serve("faber:mesh/addr", &[Arg::Int(handle)])
             .unwrap()
             .unwrap(),
-        Reply::Bool(true)
+        Reply::Str(sock_str)
     );
     assert_eq!(
         serve("faber:mesh/stop_node", &[Arg::Int(handle)])
@@ -333,13 +324,21 @@ fn uturn_guard_and_ttl_zero_reject_loops_cleanly() {
         .tempdir_in("/tmp")
         .unwrap();
     let sock = dir.path().join("n-1.sock").to_string_lossy().into_owned();
-    let node = spawn_node_instance(1, sock.clone(), vec!["@mesh/n-1:local".to_owned()]).unwrap();
+    let node = spawn_node_instance(
+        1,
+        ResolvedEndpoint::Unix(sock.clone()),
+        vec!["@mesh/n-1:local".to_owned()],
+        None,
+        None,
+    )
+    .unwrap();
 
     // Register peer 0 as desired on node 1 so our raw peer 0 socket is admitted.
     let (tx, rx) = mpsc::channel();
     assert!(node.send_cmd(NodeCmd::AddLink {
         peer_id: 0,
-        sock_path: dir.path().join("n-0.sock").to_string_lossy().into_owned(),
+        target: ResolvedEndpoint::Unix(dir.path().join("n-0.sock").to_string_lossy().into_owned(),),
+        tls: None,
         tx,
     }));
     assert!(rx.recv().unwrap().unwrap());

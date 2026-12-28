@@ -15,11 +15,6 @@ impl NodeState {
         match role {
             NodeConnRole::PendingAccept => self.handle_pending_accept(cid, &packet),
             NodeConnRole::ConnectingMesh { .. } => {}
-            NodeConnRole::Admin => {
-                if packet.kind() == FrameKind::Open {
-                    self.handle_admin_open(cid, &packet);
-                }
-            }
             NodeConnRole::Mesh {
                 peer_id,
                 handshake_done,
@@ -63,44 +58,37 @@ impl NodeState {
             return;
         }
         let val = decode_value(packet.payload()).unwrap_or(Value::Nil);
-        match val.get_str("kind") {
-            Some("admin") => {
-                if let Some(c) = self.conns.get_mut(&cid) {
-                    c.role = NodeConnRole::Admin;
-                }
-                self.send_hello_admin_ack(cid);
-            }
-            Some("mesh") => {
-                let Some(peer_id) = val
-                    .get_i64("node_id")
-                    .and_then(|v| u16::try_from(v).ok())
-                    .filter(|&pid| pid != self.my_id)
-                else {
-                    self.drop_conn(cid);
-                    return;
-                };
-                if !self.desired_peers.contains_key(&peer_id) {
-                    self.drop_conn(cid);
-                    return;
-                }
-                if let Some(old_cid) = self.peer_to_conn.get(&peer_id).copied()
-                    && old_cid != cid
-                {
-                    self.drop_conn(old_cid);
-                }
-                if let Some(c) = self.conns.get_mut(&cid) {
-                    c.role = NodeConnRole::Mesh {
-                        peer_id,
-                        handshake_done: true,
-                    };
-                    c.init_parity(self.my_id, peer_id);
-                }
-                self.peer_to_conn.insert(peer_id, cid);
-                self.send_hello_mesh(cid);
-                self.on_mesh_link_up(cid);
-            }
-            _ => self.drop_conn(cid),
+        if val.get_str("kind") != Some("mesh") {
+            self.drop_conn(cid);
+            return;
         }
+        let Some(peer_id) = val
+            .get_i64("node_id")
+            .and_then(|v| u16::try_from(v).ok())
+            .filter(|&pid| pid != self.my_id)
+        else {
+            self.drop_conn(cid);
+            return;
+        };
+        if !self.desired_peers.contains_key(&peer_id) {
+            self.drop_conn(cid);
+            return;
+        }
+        if let Some(old_cid) = self.peer_to_conn.get(&peer_id).copied()
+            && old_cid != cid
+        {
+            self.drop_conn(old_cid);
+        }
+        if let Some(c) = self.conns.get_mut(&cid) {
+            c.role = NodeConnRole::Mesh {
+                peer_id,
+                handshake_done: true,
+            };
+            c.init_parity(self.my_id, peer_id);
+        }
+        self.peer_to_conn.insert(peer_id, cid);
+        self.send_hello_mesh(cid);
+        self.on_mesh_link_up(cid);
     }
 
     fn handle_mesh_handshake_reply(&mut self, cid: u64, peer_id: u16, packet: &WirePacket) {

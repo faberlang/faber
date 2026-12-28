@@ -112,21 +112,35 @@ fn probe_transit(mesh.Node src, mesh.Node dst, signed req_id, string route, sign
     return false
 }
 
-fn probe_admin_batch(string s0, string s3) → bool {
-    let bool c0 ← mesh.admin_connect("n0", s0) ⊥ false
-    let bool c3 ← mesh.admin_connect("n3", s3) ⊥ false
+fn probe_tcp_multihop_mesh() → bool {
+    let mesh.Node ∪ none ma ← mesh.start_node(10, "tcp://127.0.0.1:0", ["@tcp/n-10:compute"]) ⊥ null
+    let mesh.Node ∪ none mb ← mesh.start_node(11, "tcp://127.0.0.1:0", ["@tcp/n-11:compute"]) ⊥ null
+    let mesh.Node ∪ none mc ← mesh.start_node(12, "tcp://127.0.0.1:0", ["@tcp/n-12:compute"]) ⊥ null
 
-    if ¬ (c0 and c3) {
+    if ma ⊨ none or mb ⊨ none or mc ⊨ none {
         return false
     }
 
-    let value ? ← mesh.admin_call("n0", "admin:info", null) ⊥ null
-    let list<value> r0 ← ["n0" ↦ value, "admin:routes" ↦ value, null]
-    let list<value> r3 ← ["n3" ↦ value, "admin:routes" ↦ value, null]
-    let list<mesh.AdminReply> batch ← mesh.admin_call_many([r0 ↦ value, r3 ↦ value]) ⊥ empty
-    let bool ? ← mesh.admin_disconnect("n0")
-    let bool ? ← mesh.admin_disconnect("n3")
-    return batch.length() ≡ 2 and batch[0].ok and batch[1].ok
+    let mesh.Node na ← ma
+    let mesh.Node nb ← mb
+    let mesh.Node nc ← mc
+    let string aa ← na.addr()
+    let string ab ← nb.addr()
+    let string ac ← nc.addr()
+
+    if ¬ aa.starts_with("tcp://127.0.0.1:") or aa ≢ mesh.addr(na.handle) {
+        return false
+    }
+
+    let bool linked ← link_pair(na, 10, aa, nb, 11, ab) and link_pair(nb, 11, ab, nc, 12, ac)
+    let bool rejected_tls_on_tcp ← ¬ (na.add_link_tls(99, ab, mesh.TlsConfig {}) ⊥ false)
+    let bool converged ← linked and wait_route_hop(na, "@tcp/n-12:compute", 2, 11)
+    let bool ok_rpc ← converged and probe_transit(na, nc, 99, "@tcp/n-12:compute", 2, false)
+    let mesh.NodeStats stb ← nb.stats() ⊥ mesh.NodeStats {}
+    let bool ? ← na.stop()
+    let bool ? ← nb.stop()
+    let bool ? ← nc.stop()
+    return ok_rpc and rejected_tls_on_tcp and stb.transit_forwarded ≽ 2 and stb.local_served ≡ 0
 }
 
 fn check_anycast_and_transit(mesh.Node n0, mesh.Node n1, mesh.Node n3) → bool {
@@ -242,7 +256,7 @@ main {
     assert check_anycast_and_transit(n0, n1, n3)
     assert check_arena_handle_helpers(n0.handle, n3.handle)
     assert check_inflight_drop_and_healing(n0, n1, n2, n3)
-    assert probe_admin_batch(s0, s3)
+    assert probe_tcp_multihop_mesh()
     n0.set_default()
     mesh.clear_default_node()
     assert n0.stop()
