@@ -5,6 +5,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
@@ -444,7 +445,10 @@ func TestLeafTcpTLSRoundTrip(t *testing.T) {
 		t.Cleanup(func() { leafTcpClientRoots = nil })
 		t.Cleanup(leafTcpResetHandles)
 
-		listener := leafTcpInt(t, leafTcpMust(t, "caelum:ausculta", int64(0), certPath, keyPath))
+		listener := leafTcpInt(t, leafTcpMust(t, "caelum:ausculta", int64(0), certPath, keyPath, "127.0.0.1"))
+		if got := leafTcpLookup(listener).listener.Addr().(*net.TCPAddr).IP.String(); got != "127.0.0.1" {
+			t.Fatalf("bind host = %s", got)
+		}
 		port := leafTcpInt(t, leafTcpMust(t, "caelum:portus", listener))
 		server := make(chan string, 1)
 		go func() {
@@ -458,6 +462,10 @@ func TestLeafTcpTLSRoundTrip(t *testing.T) {
 				server <- "server read mismatch"
 				return
 			}
+			if name := leafTcpLookup(peer.(int64)).conn.(*tls.Conn).ConnectionState().ServerName; name != "localhost" {
+				server <- "unexpected TLS server name: " + name
+				return
+			}
 			if _, fault := leafTcpRaw("caelum:funde", peer, []byte("pong")); fault != nil {
 				server <- "server write fault " + fault.Kind
 				return
@@ -465,7 +473,7 @@ func TestLeafTcpTLSRoundTrip(t *testing.T) {
 			leafTcpRaw("caelum:claude", peer)
 			server <- ""
 		}()
-		client := leafTcpInt(t, leafTcpMust(t, "caelum:necte", "127.0.0.1", port, true))
+		client := leafTcpInt(t, leafTcpMust(t, "caelum:necte", "127.0.0.1", port, true, "localhost"))
 		leafTcpMust(t, "caelum:funde", client, []byte("ping"))
 		got := leafTcpBytes(t, leafTcpMust(t, "caelum:hauri", client, int64(64)))
 		if string(got) != "pong" {
@@ -551,4 +559,24 @@ func TestLeafTcpFailedTLSListenReleasesPort(t *testing.T) {
 	_ = probe.Close()
 	leafTcpExpectKind(t, LeafKindNotFound, "caelum:ausculta", port, "/nonexistent/cert.pem", "/nonexistent/key.pem")
 	leafTcpMust(t, "caelum:ausculta", port)
+}
+
+func TestLeafTcpOptionalAddresses(t *testing.T) {
+	defer leafTcpResetHandles()
+	for _, host := range []string{"", "localhost", "::1", "127.0.0.999"} {
+		fault := leafTcpExpectKind(t, LeafKindInvalidArgument, "caelum:auscultabit", 0, nil, nil, host)
+		if fault.Path != "" {
+			t.Fatalf("bind path = %q", fault.Path)
+		}
+	}
+	for _, name := range []string{"", "bad name", "-bad", "a..b"} {
+		fault := leafTcpExpectKind(t, LeafKindInvalidArgument, "caelum:nectet", "127.0.0.1", 1, true, name)
+		if fault.Path != "" {
+			t.Fatalf("server name path = %q", fault.Path)
+		}
+	}
+	id := leafTcpInt(t, leafTcpMust(t, "caelum:ausculta", 0, nil, nil, 42))
+	if got := leafTcpLookup(id).listener.Addr().(*net.TCPAddr).IP.String(); got != "0.0.0.0" {
+		t.Fatalf("default host = %s", got)
+	}
 }
