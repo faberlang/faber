@@ -163,6 +163,7 @@ fn issue_96_norma_modules_format_cleanly_across_all_styles() {
         ("native/norma/src/machine.fab", None),
         ("native/norma/src/db.fab", None),
         ("native/norma/src/ir/package.fab", None),
+        ("native/norma/src/lir/validate.fab", Some("variant Ptr")),
     ];
     for (path, expected_bare) in files {
         for style in [
