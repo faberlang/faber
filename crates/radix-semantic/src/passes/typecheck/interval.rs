@@ -525,7 +525,8 @@ impl TypeChecker<'_> {
     ///
     /// Membership dispatch has already established the right operand's interval
     /// type and supplies its `bound`. The left operand must be an admitted interval
-    /// bound type (or an inference variable) and is assignment-unified with `bound`
+    /// bound type after peeling its access marker (or an inference variable) and is
+    /// carrier assignment-unified with `bound`
     /// at `lhs_span`. No stride or dynamic containment test is performed. Both IDs
     /// belong to this checker's arena; an invalid left representation emits
     /// `range_operand_must_be_numeric`, while a failed assignment join emits
@@ -537,14 +538,18 @@ impl TypeChecker<'_> {
         bound: TypeId,
         lhs_span: radix_lexer::Span,
     ) {
-        let resolved_lhs = self.resolve_inferred_type(lhs_ty);
+        let carrier = self
+            .types
+            .peel_access_marker(self.resolve_inferred_type(lhs_ty))
+            .1;
+        let resolved_lhs = self.resolve_inferred_type(carrier);
         if !self.is_infer(resolved_lhs) && !is_intervallum_bound_type(self.types, resolved_lhs) {
             self.invalid_operand_types(
                 radix_diagnostics::DiagnosticId::RangeOperandMustBeNumeric,
                 lhs_span,
             );
         } else {
-            self.unify_assign_issue(
+            self.unify_carrier_assign(
                 lhs_ty,
                 bound,
                 lhs_span,

@@ -204,3 +204,25 @@ fn nested_stored_steps_in_direct_walk_operands_are_rejected() {
         );
     }
 }
+
+#[test]
+fn range_membership_peels_mutable_carriers() {
+    use radix_diagnostics::DiagnosticId::{RangeOperandMustBeNumeric, RangeOperandTypeMismatch};
+    for glyph in ["∈", "∉"] {
+        assert_accepts_la(&format!(
+            "genus P {{ varia signatus x }}
+functio probe(P p) → bivalens {{ redde p.x {glyph} 0‥10 }}"
+        ));
+        assert_accepts_la(&format!(
+            "functio probe(varia signatus x) → bivalens {{ redde x {glyph} 0‥10 }}"
+        ));
+        assert_rejects_with_id_la(
+            &format!("functio probe(varia instans x) → bivalens {{ redde x {glyph} 0‥10 }}"),
+            RangeOperandTypeMismatch,
+        );
+        assert_rejects_with_id_la(
+            &format!("functio probe(varia textus x) → bivalens {{ redde x {glyph} 0‥10 }}"),
+            RangeOperandMustBeNumeric,
+        );
+    }
+}
