@@ -218,3 +218,89 @@ fn kernel_nested_loop_returns_continue_the_chunk() {
         "lane loop must end before callback returns: {code}"
     );
 }
+
+#[test]
+fn range_lane_nested_return_restores_outer_lane() {
+    use radix_hir::{HirRangeKind, HirRangeStepFact};
+    let mut names = radix_lexer::Interner::new();
+    let outer_name = names.intern("outer");
+    let lane_name = names.intern("lane");
+    let inner_name = names.intern("inner");
+    let types = TypeTable::new();
+    let int = types.primitive(Primitive::Int);
+    let range = || {
+        expr(
+            E::Range {
+                start: Box::new(expr(E::Literal(HirLiteral::Int(0)), Some(int))),
+                end: Box::new(expr(E::Literal(HirLiteral::Int(2)), Some(int))),
+                step: None,
+                implied_start: false,
+                descending: false,
+                kind: HirRangeKind::Exclusive,
+                step_fact: HirRangeStepFact::Absent,
+            },
+            None,
+        )
+    };
+    let walk = |id, name, filum, body| {
+        expr(
+            E::For {
+                mode: HirForMode::Range,
+                coordinates: vec![],
+                filum,
+                binding: DefId(id),
+                binding_name: name,
+                binding_ty: Some(int),
+                iter: Box::new(range()),
+                guard_prelude_len: 0,
+                guard: None,
+                filter: None,
+                body,
+                mutable: false,
+            },
+            None,
+        )
+    };
+    let lane = || {
+        Some(HirFilum {
+            mode: HirFilumMode::Lane,
+            domain: 0,
+        })
+    };
+    let inner = walk(
+        103,
+        inner_name,
+        None,
+        block(vec![stmt(S::ReturnThread(None))]),
+    );
+    let range_lane = walk(102, lane_name, lane(), block(vec![stmt(S::Expr(inner))]));
+    let outer = walk(
+        101,
+        outer_name,
+        lane(),
+        block(vec![stmt(S::Expr(range_lane)), stmt(S::ReturnThread(None))]),
+    );
+    let module = HirModule {
+        items: vec![],
+        entry: Some(block(vec![stmt(S::Expr(outer))])),
+        entry_annotations: vec![],
+        entry_args_name: None,
+        entry_is_async: false,
+    };
+    let code = CCodegen::new(&module, &names)
+        .generate_package_unit(&module, &types, true)
+        .unwrap()
+        .code;
+    let inner_jump = code.find("goto faber_lane_exit_1;").unwrap();
+    let inner_label = code.find("faber_lane_exit_1: ;").unwrap();
+    let outer_jump = code.find("goto faber_lane_exit_0;").unwrap();
+    let outer_label = code.find("faber_lane_exit_0: ;").unwrap();
+    assert!(
+        inner_jump < inner_label && inner_label < outer_jump && outer_jump < outer_label,
+        "{code}"
+    );
+    assert!(
+        code[inner_jump..inner_label].contains('}'),
+        "nested loop must close before range lane exit: {code}"
+    );
+}

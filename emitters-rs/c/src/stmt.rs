@@ -1319,7 +1319,7 @@ impl Emitter<'_> {
             HirExpressionKind::For {
                 mode: HirForMode::Range,
                 coordinates,
-                filum: _,
+                filum,
                 binding,
                 binding_name,
                 iter,
@@ -1337,13 +1337,18 @@ impl Emitter<'_> {
                     filter.as_deref(),
                     expr.ty,
                 );
-                self.range_loop(
-                    out,
-                    (*binding, *binding_name),
-                    iter,
-                    materialized.as_ref(),
-                    *mutable,
-                )
+                let lane_body = materialized.as_ref();
+                let outer_lane = if filum.is_some() {
+                    Some(self.enter_lane(lane_body))
+                } else {
+                    None
+                };
+                let result =
+                    self.range_loop(out, (*binding, *binding_name), iter, lane_body, *mutable);
+                if let Some(outer) = outer_lane {
+                    self.lane_exit = outer;
+                }
+                result
             }
             HirExpressionKind::ForRange {
                 ranges,
