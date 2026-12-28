@@ -40,6 +40,10 @@ pub enum Leaf {
     Websocket,
     /// Host machine snapshots in the `machina` namespace.
     Machine,
+    /// Non-blocking cross-process Unix/stream channel multiplexing in `channel`.
+    Channel,
+    /// Autonomous multi-hop zero-copy overlay mesh routing in `mesh`.
+    Mesh,
 }
 
 impl Leaf {
@@ -57,6 +61,8 @@ impl Leaf {
         Self::Http,
         Self::Websocket,
         Self::Machine,
+        Self::Channel,
+        Self::Mesh,
     ];
 
     /// Return the canonical lowercase label used by diagnostics and target reports.
@@ -75,6 +81,8 @@ impl Leaf {
             Self::Http => "http",
             Self::Websocket => "websocket",
             Self::Machine => "machine",
+            Self::Channel => "channel",
+            Self::Mesh => "mesh",
         }
     }
 
@@ -94,6 +102,8 @@ impl Leaf {
             Self::Http => "http",
             Self::Websocket => "websocket",
             Self::Machine => "machina",
+            Self::Channel => "channel",
+            Self::Mesh => "mesh",
         }
     }
 
@@ -123,6 +133,8 @@ impl Leaf {
                 "http" => Some(Self::Http),
                 "websocket" => Some(Self::Websocket),
                 "machine" => Some(Self::Machine),
+                "channel" => Some(Self::Channel),
+                "mesh" => Some(Self::Mesh),
                 _ => None,
             };
         }
@@ -141,6 +153,8 @@ impl Leaf {
             Self::Http => radix_target_fab::leaf::Leaf::Http,
             Self::Websocket => radix_target_fab::leaf::Leaf::Websocket,
             Self::Machine => radix_target_fab::leaf::Leaf::Machine,
+            Self::Channel => radix_target_fab::leaf::Leaf::Channel,
+            Self::Mesh => radix_target_fab::leaf::Leaf::Mesh,
         }
     }
 
@@ -155,6 +169,8 @@ impl Leaf {
             radix_target_fab::leaf::Leaf::Http => Self::Http,
             radix_target_fab::leaf::Leaf::Websocket => Self::Websocket,
             radix_target_fab::leaf::Leaf::Machine => Self::Machine,
+            radix_target_fab::leaf::Leaf::Channel => Self::Channel,
+            radix_target_fab::leaf::Leaf::Mesh => Self::Mesh,
         }
     }
 }

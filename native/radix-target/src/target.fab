@@ -539,7 +539,9 @@ fn target_supported_leaves(Target target) → list<leaf_mod.Leaf> {
                 leaf_mod.Leaf.Tcp,
                 leaf_mod.Leaf.Http,
                 leaf_mod.Leaf.Websocket,
-                leaf_mod.Leaf.Machine
+                leaf_mod.Leaf.Machine,
+                leaf_mod.Leaf.Channel,
+                leaf_mod.Leaf.Mesh
             ]
         }
         case HirSwift { return [leaf_mod.Leaf.Clock] }

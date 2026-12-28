@@ -27,6 +27,8 @@ mod sha256;
 mod tls_roots;
 mod value;
 
+/// Non-blocking cross-process Unix-domain multiplexed channels for `channel:*`.
+pub mod channel;
 /// Wall/process clocks and blocking sleep for `tempus:*`; civil datetime logic lives in Norma.
 pub mod clock;
 /// SQLite sessions, prepared statements, transactions, and structured database faults for `db:*`.
@@ -83,6 +85,7 @@ const LEAVES: &[(LeafIsRoute, LeafServe)] = &[
     (http::is_route, http::serve),
     (machine::is_route, machine::serve),
     (websocket::is_route, websocket::serve),
+    (channel::is_route, channel::serve),
 ];
 
 /// Map a canonical `faber:<family>/<op>` built-in leaf route onto its internal leaf spelling,
@@ -115,6 +118,8 @@ pub fn normalize_route(route: &str) -> std::borrow::Cow<'_, str> {
         "http" => "http:",
         "websocket" => "websocket:",
         "db" => "db:",
+        "channel" => "channel:",
+        "mesh" => "mesh:",
         _ => return std::borrow::Cow::Borrowed(route),
     };
     std::borrow::Cow::Owned(format!("{legacy_prefix}{op}"))
@@ -162,6 +167,22 @@ pub fn serve(route: &str, args: &[Arg]) -> Option<Result<Reply, LeafError>> {
         .find_map(|(_, serve)| serve(&normalized, args))
 }
 
+/// Whether an unmatched scoped route (`@owner/pkg:...`) currently has an active external
+/// transport fallback (such as a registered `faber:channel` default peer).
+#[must_use]
+pub fn has_external_fallback(route: &str) -> bool {
+    route.starts_with('@') && channel::has_default_peer()
+}
+
+/// Forward an unmatched scoped route (`@owner/pkg:...`) over an active external transport
+/// fallback, returning `None` when no fallback transport is registered.
+pub fn serve_external_fallback(route: &str, args: &[Arg]) -> Option<Result<Reply, LeafError>> {
+    if !route.starts_with('@') {
+        return None;
+    }
+    channel::call_default_peer(route, args)
+}
+
 #[cfg(test)]
 mod test_support;
 
@@ -199,5 +220,6 @@ pub fn reset_execution_state() {
     machine::reset_previous();
     machine_capability::reset();
     websocket::reset_handles();
+    channel::reset_handles();
     db::reset_handles();
 }

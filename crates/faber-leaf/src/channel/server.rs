@@ -1,0 +1,338 @@
+//! Server-side listener lifecycle, safe socket binding, inbound accept, and
+//! reply/stream pushing with credit backpressure and lag accounting.
+
+use super::conn::{WireConn, prepare_bind_path};
+use super::engine::ChannelEngine;
+use super::types::{KIND_LISTENER, KIND_SERVER_CLIENT, ListenerEntry, ServerClient, make_token};
+use faber_channel_wire::protocol::{FLAG_END_STREAM, FrameKind, RawFrame, Value, encode_value_vec};
+use faber_channel_wire::sys::{
+    DEFAULT_UDS_BUF_BYTES, peer_uid, set_nonblocking, tune_socket_buffers,
+};
+use std::collections::HashMap;
+use std::io;
+use std::os::unix::fs::PermissionsExt;
+use std::os::unix::io::AsRawFd;
+use std::os::unix::net::UnixListener;
+use std::path::PathBuf;
+use std::sync::mpsc;
+
+impl ChannelEngine {
+    pub(super) fn drop_server_client(&mut self, scid: u64) {
+        let Some(mut sc) = self.server_clients.remove(&scid) else {
+            return;
+        };
+        self.reactor.del_read(sc.conn.stream.as_raw_fd());
+        drop(
+            self.reactor
+                .set_write(sc.conn.stream.as_raw_fd(), sc.conn.token, false),
+        );
+        for (_, in_id) in sc.convs.drain() {
+            self.inbound_convs.remove(&in_id);
+            self.push_event(
+                Value::Map(vec![
+                    ("kind".to_owned(), Value::Str("inbound_cancel".to_owned())),
+                    ("listener".to_owned(), Value::Str(sc.listener_name.clone())),
+                    ("in_id".to_owned(), Value::Int(in_id)),
+                ]),
+                None,
+            );
+        }
+    }
+
+    pub(super) fn cmd_listen(
+        &mut self,
+        name: String,
+        sock_path: &str,
+        same_uid_only: bool,
+        tx: &mpsc::Sender<io::Result<bool>>,
+    ) {
+        if self.name_to_listener.contains_key(&name) {
+            self.stop_listener_by_name(&name);
+        }
+        let path = PathBuf::from(sock_path);
+        if let Err(err) = prepare_bind_path(&path) {
+            drop(tx.send(Err(err)));
+            return;
+        }
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+            && let Err(err) = std::fs::create_dir_all(parent)
+        {
+            drop(tx.send(Err(err)));
+            return;
+        }
+        let listener = match UnixListener::bind(&path) {
+            Ok(l) => l,
+            Err(err) => {
+                drop(tx.send(Err(err)));
+                return;
+            }
+        };
+        drop(std::fs::set_permissions(
+            &path,
+            std::fs::Permissions::from_mode(0o600),
+        ));
+        let fd = listener.as_raw_fd();
+        if let Err(err) = set_nonblocking(fd) {
+            drop(std::fs::remove_file(&path));
+            drop(tx.send(Err(err)));
+            return;
+        }
+        let lid = self.next_listener_id;
+        self.next_listener_id = self.next_listener_id.saturating_add(1);
+        if let Err(err) = self.reactor.add_read(fd, make_token(KIND_LISTENER, lid)) {
+            drop(std::fs::remove_file(&path));
+            drop(tx.send(Err(err)));
+            return;
+        }
+        self.name_to_listener.insert(name.clone(), lid);
+        self.listeners.insert(
+            lid,
+            ListenerEntry {
+                name,
+                sock_path: path,
+                same_uid_only,
+                listener,
+            },
+        );
+        drop(tx.send(Ok(true)));
+    }
+
+    pub(super) fn stop_listener_by_name(&mut self, name: &str) -> bool {
+        let Some(lid) = self.name_to_listener.remove(name) else {
+            return false;
+        };
+        if let Some(entry) = self.listeners.remove(&lid) {
+            self.reactor.del_read(entry.listener.as_raw_fd());
+            drop(std::fs::remove_file(&entry.sock_path));
+        }
+        true
+    }
+
+    pub(super) fn cmd_reply(
+        &mut self,
+        in_id: i64,
+        payload: &Value,
+        tx: &mpsc::Sender<Result<(), String>>,
+    ) {
+        let Some(conv) = self.inbound_convs.remove(&in_id) else {
+            drop(tx.send(Err(format!("unknown_inbound: {in_id}"))));
+            return;
+        };
+        let Some(sc) = self.server_clients.get_mut(&conv.scid) else {
+            drop(tx.send(Err("client_disconnected".to_owned())));
+            return;
+        };
+        sc.convs.remove(&conv.conv_id);
+        let frame = RawFrame::with_value(
+            FrameKind::Item,
+            FLAG_END_STREAM,
+            1,
+            conv.conv_id,
+            conv.seq.wrapping_add(1),
+            "",
+            payload,
+        );
+        if sc.conn.queue_control_frame(&frame, &mut self.reactor) {
+            drop(tx.send(Ok(())));
+        } else {
+            self.drop_server_client(conv.scid);
+            drop(tx.send(Err("client_disconnected".to_owned())));
+        }
+    }
+
+    pub(super) fn cmd_reply_error(
+        &mut self,
+        in_id: i64,
+        message: String,
+        tx: &mpsc::Sender<Result<(), String>>,
+    ) {
+        let Some(conv) = self.inbound_convs.remove(&in_id) else {
+            drop(tx.send(Err(format!("unknown_inbound: {in_id}"))));
+            return;
+        };
+        let Some(sc) = self.server_clients.get_mut(&conv.scid) else {
+            drop(tx.send(Err("client_disconnected".to_owned())));
+            return;
+        };
+        sc.convs.remove(&conv.conv_id);
+        let frame = RawFrame::with_value(
+            FrameKind::Error,
+            0,
+            1,
+            conv.conv_id,
+            conv.seq.wrapping_add(1),
+            "",
+            &Value::Str(message),
+        );
+        if sc.conn.queue_control_frame(&frame, &mut self.reactor) {
+            drop(tx.send(Ok(())));
+        } else {
+            self.drop_server_client(conv.scid);
+            drop(tx.send(Err("client_disconnected".to_owned())));
+        }
+    }
+
+    pub(super) fn cmd_push_item(
+        &mut self,
+        in_id: i64,
+        payload: &Value,
+        tx: &mpsc::Sender<Result<bool, String>>,
+    ) {
+        let Some(conv) = self.inbound_convs.get_mut(&in_id) else {
+            drop(tx.send(Err(format!("unknown_inbound: {in_id}"))));
+            return;
+        };
+        let scid = conv.scid;
+        let conv_id = conv.conv_id;
+        let encoded = encode_value_vec(payload);
+        let payload_len = u32::try_from(encoded.len()).unwrap_or(u32::MAX);
+        let Some(sc) = self.server_clients.get_mut(&scid) else {
+            self.inbound_convs.remove(&in_id);
+            drop(tx.send(Err("client_disconnected".to_owned())));
+            return;
+        };
+        if !sc.conn.can_accept_stream_chunk() || conv.peer_credit < payload_len {
+            conv.lagged_bytes = conv.lagged_bytes.saturating_add(u64::from(payload_len));
+            conv.lagged_chunks = conv.lagged_chunks.saturating_add(1);
+            drop(tx.send(Ok(false)));
+            return;
+        }
+        if conv.lagged_bytes > 0 {
+            conv.seq = conv.seq.wrapping_add(1);
+            let lag = make_lagged_frame(conv_id, conv.seq, conv.lagged_bytes, conv.lagged_chunks);
+            if sc
+                .conn
+                .queue_ordered_control_frame(conv_id, &lag, &mut self.reactor)
+            {
+                conv.lagged_bytes = 0;
+                conv.lagged_chunks = 0;
+            }
+        }
+        conv.seq = conv.seq.wrapping_add(1);
+        let frame = RawFrame {
+            kind: FrameKind::Item,
+            flags: 0,
+            ttl: 1,
+            hops: 0,
+            conv_id,
+            seq: conv.seq,
+            deadline_ms: 0,
+            route: String::new(),
+            payload: encoded,
+        };
+        if sc.conn.queue_stream_frame(&frame, &mut self.reactor) {
+            conv.peer_credit = conv.peer_credit.saturating_sub(payload_len);
+            drop(tx.send(Ok(true)));
+        } else {
+            conv.lagged_bytes = conv.lagged_bytes.saturating_add(u64::from(payload_len));
+            conv.lagged_chunks = conv.lagged_chunks.saturating_add(1);
+            drop(tx.send(Ok(false)));
+        }
+    }
+
+    pub(super) fn cmd_finish(&mut self, in_id: i64, tx: &mpsc::Sender<Result<(), String>>) {
+        let Some(mut conv) = self.inbound_convs.remove(&in_id) else {
+            drop(tx.send(Err(format!("unknown_inbound: {in_id}"))));
+            return;
+        };
+        let Some(sc) = self.server_clients.get_mut(&conv.scid) else {
+            drop(tx.send(Err("client_disconnected".to_owned())));
+            return;
+        };
+        sc.convs.remove(&conv.conv_id);
+        if conv.lagged_bytes > 0 {
+            conv.seq = conv.seq.wrapping_add(1);
+            let lag = make_lagged_frame(
+                conv.conv_id,
+                conv.seq,
+                conv.lagged_bytes,
+                conv.lagged_chunks,
+            );
+            sc.conn
+                .queue_ordered_control_frame(conv.conv_id, &lag, &mut self.reactor);
+        }
+        let done = RawFrame::with_value(
+            FrameKind::Done,
+            0,
+            1,
+            conv.conv_id,
+            conv.seq.wrapping_add(1),
+            "",
+            &Value::Nil,
+        );
+        if sc
+            .conn
+            .queue_ordered_control_frame(conv.conv_id, &done, &mut self.reactor)
+        {
+            drop(tx.send(Ok(())));
+        } else {
+            self.drop_server_client(conv.scid);
+            drop(tx.send(Err("client_disconnected".to_owned())));
+        }
+    }
+
+    pub(super) fn accept_listener(&mut self, lid: u64) {
+        let mut accepted = Vec::new();
+        {
+            let Some(entry) = self.listeners.get(&lid) else {
+                return;
+            };
+            loop {
+                match entry.listener.accept() {
+                    Ok((stream, _)) => {
+                        accepted.push((stream, entry.name.clone(), entry.same_uid_only));
+                    }
+                    Err(err) if err.kind() == io::ErrorKind::WouldBlock => break,
+                    Err(_) => break,
+                }
+            }
+        }
+        for (stream, listener_name, same_uid_only) in accepted {
+            let fd = stream.as_raw_fd();
+            if same_uid_only && peer_uid(fd).ok() != Some(self.my_uid) {
+                continue;
+            }
+            if set_nonblocking(fd).is_err() {
+                continue;
+            }
+            tune_socket_buffers(fd, DEFAULT_UDS_BUF_BYTES);
+            let scid = self.next_scid;
+            self.next_scid = self.next_scid.saturating_add(1);
+            let token = make_token(KIND_SERVER_CLIENT, scid);
+            if self.reactor.add_read(fd, token).is_err() {
+                continue;
+            }
+            self.server_clients.insert(
+                scid,
+                ServerClient {
+                    listener_name,
+                    conn: WireConn::new(token, stream),
+                    convs: HashMap::new(),
+                },
+            );
+        }
+    }
+}
+
+fn make_lagged_frame(conv_id: u32, seq: u32, dropped_bytes: u64, dropped_chunks: u64) -> RawFrame {
+    RawFrame::with_value(
+        FrameKind::Item,
+        0,
+        1,
+        conv_id,
+        seq,
+        "",
+        &Value::Map(vec![
+            ("stream".to_owned(), Value::Str("lagged".to_owned())),
+            (
+                "dropped_bytes".to_owned(),
+                Value::Int(i64::try_from(dropped_bytes).unwrap_or(i64::MAX)),
+            ),
+            (
+                "dropped_chunks".to_owned(),
+                Value::Int(i64::try_from(dropped_chunks).unwrap_or(i64::MAX)),
+            ),
+        ]),
+    )
+}

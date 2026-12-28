@@ -395,7 +395,9 @@ impl Conversation {
         if let Some(reply) = self.open_builtin() {
             return Ok(reply);
         }
-        match leaf::serve(&self.route, &self.opener) {
+        match leaf::serve(&self.route, &self.opener)
+            .or_else(|| leaf::serve_external_fallback(&self.route, &self.opener))
+        {
             Some(Ok(reply)) => Ok(reply),
             Some(Err(error)) => Err(Fault::from_leaf(&error)),
             None => Err(Fault::closed(LeafErrorKind::Unavailable, &self.route)),

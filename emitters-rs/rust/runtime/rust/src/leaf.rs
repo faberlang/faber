@@ -20,7 +20,7 @@ impl HostDispatch for LeafDispatch {
         responses: ResponseSender,
         cancellation: Cancellation,
     ) -> Result<(), DispatchError> {
-        if !leaf::is_route(&request.route) {
+        if !leaf::is_route(&request.route) && !leaf::has_external_fallback(&request.route) {
             return Err(DispatchError::new(
                 "host_unsupported_route",
                 format!("unsupported leaf route `{}`", request.route),
@@ -45,7 +45,9 @@ impl HostDispatch for LeafDispatch {
             let reply = if normalized_route == "tempus:dormiet" {
                 leaf::clock::sleep_interruptible(&args, &|| cancellation.is_cancelled())
             } else {
-                match leaf::serve(&normalized_route, &args) {
+                match leaf::serve(&normalized_route, &args)
+                    .or_else(|| leaf::serve_external_fallback(&request.route, &args))
+                {
                     Some(result) => result,
                     None => {
                         let _ =
