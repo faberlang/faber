@@ -607,11 +607,20 @@ impl Emitter<'_> {
                 if class != Ty::Sized(IntWidth::U32) {
                     return Err(not_yet("character code-point conversion to a non-u32 type"));
                 }
-                let mut operand = value;
+                let mut operand = self.decode_char_text(&value);
                 operand.stored = Some(class);
                 return Ok(operand);
             }
-            return self.character_to_int(&value, class, recovery);
+            // Single-character string literals remain `Value::Text` pointers for
+            // string operations; decode the scalar before `character_to_int`, or let
+            // radix-hinted parses take the text-to-integer path.
+            let has_radix_hint = params
+                .iter()
+                .any(|param| matches!(self.names.resolve_symbol(*param), "hex" | "bin" | "oct"));
+            if !(value.value == Value::Text && has_radix_hint) {
+                let decoded = self.decode_char_text(&value);
+                return self.character_to_int(&decoded, class, recovery);
+            }
         }
         if let Some(construct) = bits_conversion_width_mismatch(source_class, class) {
             // language: bN conversions are explicit and exact-width, with no mixing
@@ -619,16 +628,18 @@ impl Emitter<'_> {
         }
         let source_effect = value.effect;
         // A character is already a validated Unicode scalar. Its text conversion encodes
-        // exactly that scalar rather than formatting its numeric code point.
-        let operand = if source_class == Some(Ty::Char) && class == Ty::Text {
-            self.support.need(Helper::TextAlloc);
-            Operand::new(
-                format!("faber_char_text(faber_a, (uint32_t)({}))", value.text),
-                Value::Text,
-            )
-        } else {
-            self.bits_scalar_conversion(value, class, source_class, params, recovery)?
-        };
+        // exactly that scalar rather than formatting its numeric code point. Single-character
+        // string literals already carry counted `Value::Text` bytes.
+        let operand =
+            if source_class == Some(Ty::Char) && value.value != Value::Text && class == Ty::Text {
+                self.support.need(Helper::TextAlloc);
+                Operand::new(
+                    format!("faber_char_text(faber_a, (uint32_t)({}))", value.text),
+                    Value::Text,
+                )
+            } else {
+                self.bits_scalar_conversion(value, class, source_class, params, recovery)?
+            };
         let mut effect = source_effect || operand.effect;
         // `textus ↦ string<N>`: the capacity check is a runtime store. An authored recovery must
         // receive the overflow branch, so bind the source once and select the fallback lazily.
@@ -1366,6 +1377,19 @@ impl Emitter<'_> {
             _ => return self.fallible_scalar_conversion(&value, class, params, recovery),
         };
         Ok(operand)
+    }
+
+    /// Decode a `Value::Text` operand typed as `Ty::Char` (e.g. a 1-scalar string literal)
+    /// into its Unicode scalar code point so character conversions never cast a `const char *`.
+    fn decode_char_text(&mut self, value: &Operand) -> Operand {
+        if value.value == Value::Text {
+            self.support.need(Helper::Types);
+            self.support.need(Helper::TextRead);
+            Operand::new(format!("faber_text_char({}, 0)", value.text), Value::Int)
+                .with_effect(value.effect)
+        } else {
+            value.clone()
+        }
     }
 
     /// Parse a character's ASCII decimal digit into an integer carrier.
