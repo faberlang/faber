@@ -125,7 +125,9 @@ fn kids_of(ref Tree tree, signed id) → list<signed> {
 # Zero-allocation child count of a List node; 0 for an atom or out-of-range id.
 @ public
 fn kid_count(ref Tree tree, signed id) → signed {
-    if id ≺ 0 or id ≽ tree.nodes.length() then return 0
+    if id ≺ 0 or id ≽ tree.nodes.length() {
+        return 0
+    }
 
     let SexpNode current ← tree.nodes[id]
 
@@ -138,7 +140,9 @@ fn kid_count(ref Tree tree, signed id) → signed {
 # Zero-allocation indexed child id of a List node; -1 for an atom or out-of-range index.
 @ public
 fn kid_at(ref Tree tree, signed id, signed idx) → signed {
-    if id ≺ 0 or id ≽ tree.nodes.length() or idx ≺ 0 then return -1
+    if id ≺ 0 or id ≽ tree.nodes.length() or idx ≺ 0 {
+        return -1
+    }
 
     let SexpNode current ← tree.nodes[id]
 
@@ -228,9 +232,13 @@ fn parse_bounded(list<b8> raw, Limits limits) → Tree ⇥ SexpError {
 # Profiles tokenize; they do not validate native numeric or tagged schemas.
 @ public
 fn parse_profile(list<b8> raw, Limits limits, signed profile) → Tree ⇥ SexpError {
-    if profile ≺ 0 or profile ≻ 2 then throw variant Syntax { line = 1, column = 1, offset = 0, reason = "unknown profile" }
+    if profile ≺ 0 or profile ≻ 2 {
+        throw variant Syntax { line = 1, column = 1, offset = 0, reason = "unknown profile" }
+    }
 
-    if limits.bytes ≺ 0 or limits.nodes ≺ 0 or limits.children ≺ 0 or limits.atom_bytes ≺ 0 or limits.depth ≺ 0 then throw variant Syntax { line = 1, column = 1, offset = 0, reason = "negative resource limit" }
+    if limits.bytes ≺ 0 or limits.nodes ≺ 0 or limits.children ≺ 0 or limits.atom_bytes ≺ 0 or limits.depth ≺ 0 {
+        throw variant Syntax { line = 1, column = 1, offset = 0, reason = "negative resource limit" }
+    }
 
     if limits.depth ≻ 1024 then throw variant Syntax { line = 1, column = 1, offset = 0, reason = "depth limit exceeds reader maximum" }
 
@@ -384,7 +392,9 @@ fn print_forms(Tree tree) → string {
             mut bool first_form ← true
 
             for from tree.kids[first ‥ first + n] let child {
-                if ¬ first_form then out.append("\n")
+                if ¬ first_form {
+                    out.append("\n")
+                }
 
                 first_form ← false
                 render_form(tree, child, 0, mut out)
@@ -500,7 +510,7 @@ fn pad(signed depth) → string {
 # Render decoded text with the reader's five escapes, backslash first.
 fn quote_text(string raw) → string {
     let string escaped ← raw.replace("\\", "\\\\").replace(«"», «\"»).replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
-    return «"» + escaped + «"»
+    return «"§"»(escaped)
 }
 
 # =============================================================================
@@ -619,14 +629,20 @@ class Parser {
 
         if self.pos ≽ self.bytes.length() then throw self.fail("expected a form at end of input")
 
-        if self.bounded and self.pending_nodes ≽ self.limits.nodes then throw self.fail("node limit exceeded")
+        if self.bounded and self.pending_nodes ≽ self.limits.nodes {
+            throw self.fail("node limit exceeded")
+        }
 
-        if self.bounded then self.pending_nodes ↑
+        if self.bounded {
+            self.pending_nodes ↑
+        }
 
         let signed c ← byte_at(self.bytes, self.pos)
 
         if c ≡ 40 {
-            if self.bounded and depth ≻ self.limits.depth then throw self.fail("depth limit exceeded")
+            if self.bounded and depth ≻ self.limits.depth {
+                throw self.fail("depth limit exceeded")
+            }
 
             if depth ≻ max_depth() then throw self.fail("nesting deeper than 1024")
 
@@ -635,11 +651,15 @@ class Parser {
 
         if c ≡ 41 then throw self.fail("unexpected ')'")
 
-        if self.profile ≡ 1 and c ≡ 35 then return self.parse_hash_atom()
+        if self.profile ≡ 1 and c ≡ 35 {
+            return self.parse_hash_atom()
+        }
 
         if c ≡ 34 then return self.parse_string_node()
 
-        if c ≡ 124 and self.profile ≡ 1 then return self.parse_wire_quoted(124)
+        if c ≡ 124 and self.profile ≡ 1 {
+            return self.parse_wire_quoted(124)
+        }
 
         return self.parse_symbol()
     }
@@ -663,9 +683,13 @@ class Parser {
                 break
             }
 
-            if self.bounded and self.pending_children ≽ self.limits.children then throw self.fail("child limit exceeded")
+            if self.bounded and self.pending_children ≽ self.limits.children {
+                throw self.fail("child limit exceeded")
+            }
 
-            if self.bounded then self.pending_children ↑
+            if self.bounded {
+                self.pending_children ↑
+            }
 
             let signed child ← self.parse_form(child_depth)
             self.push_scratch(child)
@@ -1008,7 +1032,9 @@ class Parser {
 
         match current {
             case Symbol let text {
-                if text ≢ "#true" and text ≢ "#false" and text ≢ "#t" and text ≢ "#f" and text ≢ "#nil" then throw self.fail("unknown hash atom")
+                if text ≢ "#true" and text ≢ "#false" and text ≢ "#t" and text ≢ "#f" and text ≢ "#nil" {
+                    throw self.fail("unknown hash atom")
+                }
             }
             case _ then throw self.fail("expected hash atom")
         }
@@ -1033,7 +1059,9 @@ class Parser {
         for range digits ‥ end let i {
             let signed c ← byte_at(self.bytes, i)
 
-            if c ≺ 48 or c ≻ 57 then return
+            if c ≺ 48 or c ≻ 57 {
+                return
+            }
         }
 
         mut signed significant ← digits
@@ -1050,7 +1078,9 @@ class Parser {
 
         mut string maximum ← "170141183460469231731687303715884105727"
 
-        if negative then maximum ← "170141183460469231731687303715884105728"
+        if negative {
+            maximum ← "170141183460469231731687303715884105728"
+        }
 
         let list<b8> bound ↤ maximum
 
