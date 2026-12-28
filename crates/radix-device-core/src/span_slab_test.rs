@@ -3103,6 +3103,8 @@ fn span_slab_producer_two_read_patterns() {
             slab_bindings: vec![binding(0, 2, None)],
         };
         let geometry = LaunchGeometry::new([4, 1, 1], [4, 1, 1]);
+        let producer_before = runtime.stats();
+        log.lock().unwrap().clear();
         runtime
             .launch_spanned(
                 module,
@@ -3116,6 +3118,39 @@ fn span_slab_producer_two_read_patterns() {
                 &producer,
             )
             .unwrap();
+        let producer_after = runtime.stats();
+        assert_eq!(
+            producer_before.host_to_device_bytes,
+            producer_after.host_to_device_bytes
+        );
+        assert_eq!(
+            producer_before.device_to_host_bytes,
+            producer_after.device_to_host_bytes
+        );
+        assert!(
+            calls(&log)
+                .iter()
+                .all(|c| !matches!(c, Call::Read { .. } | Call::Write { .. }))
+        );
+        if let (Some(a), Some(b)) = (&producer_before.span, &producer_after.span) {
+            assert_eq!(b.moved_bytes - a.moved_bytes, 0);
+            assert_eq!(b.peer_bytes - a.peer_bytes, 0);
+            assert_eq!(b.host_staged_bytes - a.host_staged_bytes, 0);
+            assert_eq!(b.replica_write_bytes - a.replica_write_bytes, 0);
+        }
+        if count == 1 {
+            assert_eq!(runtime.children.len(), 1);
+            let expected: Vec<u8> = (0u32..16).flat_map(|i| (3 * i + 1).to_le_bytes()).collect();
+            assert_eq!(
+                runtime.children[0].read(source.clone(), 0, 64).unwrap(),
+                expected
+            );
+        } else {
+            assert_eq!(
+                runtime.machine.buffers.entries[&source.id].owned,
+                [(0, 32), (32, 64)]
+            );
+        }
         let reader = |local: bool| LaunchSpan::Split {
             lane_range_arg: word(2),
             lanes: 16,
