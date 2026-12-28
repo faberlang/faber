@@ -199,19 +199,7 @@ fn failed_case(case: &ManifestCase, targets: &[String], error: &str) -> CaseRepo
         .map(|target| {
             (
                 target.clone(),
-                TargetReport {
-                    target: target.clone(),
-                    status: "fail",
-                    phase: "setup",
-                    refusal_class: None,
-                    reason: Some(error.to_owned()),
-                    diagnostics: Some(error.to_owned()),
-                    exit_code: None,
-                    reanalyses: 0,
-                    elapsed_ms: 0.0,
-                    controls: None,
-                    cleanup: None,
-                },
+                TargetReport::failed(target, "setup", error.to_owned()),
             )
         })
         .collect();

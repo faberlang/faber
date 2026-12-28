@@ -35,8 +35,11 @@ fn terminal(case: &ManifestCase, report: &CaseReport) -> TerminalResult {
 fn report_validation_rejects_missing_wrong_identity_and_truncation() {
     let manifest = fixture();
     let case = &manifest.cases[0];
-    let report = failed_case(case, &manifest.targets, "example");
-    assert!(decode_case(case, &manifest.targets, terminal(case, &report)).is_ok());
+    let mut report = failed_case(case, &manifest.targets, "example");
+    let tests = serde_json::json!({"passed": 2, "failed": 0});
+    report.targets.get_mut("clif-jit").expect("target").tests = Some(tests.clone());
+    let decoded = decode_case(case, &manifest.targets, terminal(case, &report)).expect("report");
+    assert_eq!(decoded.targets["clif-jit"].tests, Some(tests));
     let mut missing = report.clone();
     missing.targets.remove("c");
     assert!(decode_case(case, &manifest.targets, terminal(case, &missing)).is_err());
