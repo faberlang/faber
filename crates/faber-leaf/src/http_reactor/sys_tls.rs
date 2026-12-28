@@ -29,8 +29,8 @@ pub(crate) fn build_http_server_tls(
     let certs = load_cert_chain(cert_pem, "cert")?;
     let key = load_private_key(key_pem)?;
     let builder = ServerConfig::builder_with_provider(Arc::clone(&provider))
-        .with_protocol_versions(&[&rustls::version::TLS13])
-        .map_err(|err| io::Error::other(format!("tls13 server protocol: {err}")))?;
+        .with_protocol_versions(&[&rustls::version::TLS13, &rustls::version::TLS12])
+        .map_err(|err| io::Error::other(format!("tls server protocol: {err}")))?;
     let mut config = if let Some(ca_src) = ca_pem {
         let roots = load_root_store(ca_src)?;
         let verifier =
@@ -74,8 +74,8 @@ pub(crate) fn build_http_client_tls(ca_pem: Option<&str>) -> io::Result<Arc<Clie
         None => crate::tls_roots::client_roots(),
     };
     let config = ClientConfig::builder_with_provider(provider)
-        .with_protocol_versions(&[&rustls::version::TLS13])
-        .map_err(|err| io::Error::other(format!("tls13 client protocol: {err}")))?
+        .with_protocol_versions(&[&rustls::version::TLS13, &rustls::version::TLS12])
+        .map_err(|err| io::Error::other(format!("tls client protocol: {err}")))?
         .with_root_certificates(roots)
         .with_no_client_auth();
     Ok(Arc::new(config))

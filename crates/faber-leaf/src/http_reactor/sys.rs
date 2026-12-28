@@ -112,11 +112,11 @@ mod unix_impl {
             };
             if fd < 0 {
                 let err = io::Error::last_os_error();
-                if err.raw_os_error() == Some(libc::EINTR) {
+                if matches!(err.raw_os_error(), Some(libc::EINTR | libc::ECONNABORTED)) {
                     continue;
                 }
                 if err.kind() == io::ErrorKind::WouldBlock
-                    || matches!(err.raw_os_error(), Some(libc::EAGAIN | libc::ECONNABORTED))
+                    || err.raw_os_error() == Some(libc::EAGAIN)
                 {
                     return Ok(None);
                 }
