@@ -1080,6 +1080,19 @@ fn three_local_graph_reuses_unchanged_dependents() {
         CacheStatus::Miss
     );
     assert!(changed.cases[0].frontend_analyses >= 3);
+    let manifest_path = root.join("faber.toml");
+    let manifest_text = fs::read_to_string(&manifest_path).expect("read manifest");
+    write_file(&manifest_path, &manifest_text.replace("2.3.4", "2.3.5"));
+    let identity_change = run_manifest(&manifest, &cfg, &backend);
+    assert!(matches!(
+        identity_change.cases[0]
+            .cache
+            .as_ref()
+            .expect("identity change")
+            .miss_reason,
+        Some(CacheMissReason::PolicyMismatch { .. })
+    ));
+    assert_eq!(identity_change.cases[0].frontend_analyses, 3);
 }
 
 #[test]

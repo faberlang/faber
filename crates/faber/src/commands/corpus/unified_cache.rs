@@ -487,36 +487,28 @@ pub(super) fn load_or_analyze_case(
             let changed_ids = collect_analyzed_sources(&inc_prog.nodes, &package_root);
             if inc_prog.fresh_count == 0 {
                 // Full warm hit or add-target hit: 0 frontend analyses!
-                let graph = match reconstruct_snapshot(
-                    &cached_snapshot,
-                    &package_root,
-                    profile,
-                    &record.provider_digest,
-                ) {
-                    Ok(graph) => graph,
-                    Err(diags) => {
-                        let detail = diags.first().map_or_else(
-                            || "snapshot reconstruction failed".to_owned(),
-                            |d| d.message.clone(),
-                        );
-                        let reason = CacheMissReason::CorruptEntry { detail };
-                        return add_prior_counts(
-                            fresh_fallback(
-                                &analysis_cfg,
-                                canonical_entry,
-                                seams,
-                                reason,
-                                Some((&entry_dir, &meta_path, &blobs)),
-                                profile,
-                                &target_profile_digest,
-                                &diag_policy_digest,
-                                &policy_digest,
-                            ),
-                            inc_counts.modules_analyzed,
-                            inc_counts.library_interfaces_analyzed,
-                        );
-                    }
-                };
+                let graph =
+                    match reconstruct_snapshot(&cached_snapshot, &package_root, profile, &record) {
+                        Ok(graph) => graph,
+                        Err(detail) => {
+                            let reason = CacheMissReason::CorruptEntry { detail };
+                            return add_prior_counts(
+                                fresh_fallback(
+                                    &analysis_cfg,
+                                    canonical_entry,
+                                    seams,
+                                    reason,
+                                    Some((&entry_dir, &meta_path, &blobs)),
+                                    profile,
+                                    &target_profile_digest,
+                                    &diag_policy_digest,
+                                    &policy_digest,
+                                ),
+                                inc_counts.modules_analyzed,
+                                inc_counts.library_interfaces_analyzed,
+                            );
+                        }
+                    };
                 Ok(CachedAnalysisOutcome {
                     graph,
                     library_cache: None,
