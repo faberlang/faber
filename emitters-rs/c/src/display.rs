@@ -92,6 +92,26 @@ impl Emitter<'_> {
 
     /// Emit an arena-free `FILE *` streaming display helper for one collected enumeration.
     pub(crate) fn enum_fprint(&mut self, def_id: DefId) -> Result<(String, String), CodegenError> {
+        if let Some(info) = self.conversio_fault_info(def_id) {
+            self.support.need_stdio();
+            self.support.need(Helper::Conv);
+            let signature = format!(
+                "static void {}_fprint(FILE *faber_out, const {} *value)",
+                info.c_name, info.c_name
+            );
+            let body = format!(
+                "    if (value->tag == {}) {{ faber_conv_fault_fprint(faber_out, false, value->{}, value->{}); return; }}\n    faber_conv_fault_fprint(faber_out, true, value->{}, value->{});\n",
+                info.failed_tag,
+                info.failed_from,
+                info.failed_to,
+                info.out_of_range_from,
+                info.out_of_range_to
+            );
+            return Ok((
+                format!("{signature};\n"),
+                format!("{signature} {{\n{body}}}\n\n"),
+            ));
+        }
         let (c_name, name, variants) = {
             let genus = self
                 .genera
