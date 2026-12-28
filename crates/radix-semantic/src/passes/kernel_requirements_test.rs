@@ -1229,7 +1229,7 @@ main {}
             failure,
             KernelRequirementFailure::SaturatingLoweringDeferred { .. }
         )),
-        "the only Metal blocker is the saturating deferral every width has: {:?}",
+        "the only Metal blocker is the wide saturating deferral: {:?}",
         metal.failures
     );
     let wgsl = target_row(&fixture, "k", Target::MirAmd);
