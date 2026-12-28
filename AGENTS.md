@@ -16,6 +16,8 @@ Before writing or reviewing **any Faber code**, including scripts, examples and 
 
 Use the installed `faber` for Faber-only changes, including emitters, Norma, scripts and tests. **Do not rebuild the compiler** to check or debug Faber source. Leave full compiler builds and corpus sweeps to post-merge verification and Danger Zone or Edge release jobs.
 
+For target-specific audits, use the same executable for `--version`, `targets` and emission. Check the selected target's `plugin=` in `targets`: when a bundled emitter is available, confirm it is in-process (for example, the Rust target reports `plugin=in-process://faber-emit-rust`). Prefer a bundled or Stage 1 binary matching the revision under audit over a thin CLI that resolves an older disk plugin; the CLI version alone does not identify the emitter. Record the provider and revision with findings. If no matching artifact is available, distinguish released behavior from current main rather than treating it as evidence of main.
+
 **Format every changed Faber file in common mode and enforce the complexity budget.** From the repository root, run these commands for each file (set `file` to its path).
 
 ```sh
@@ -29,7 +31,7 @@ A passing check is sufficient for routine source validation. For behavior change
 
 ## Inspect generated code for performance
 
-For performance-sensitive changes, emit the affected file or a small representative caller before and after the change. Start with `faber emit -t rust <file>` for readable source, `faber emit -t lir <file>` to inspect lowering, or `faber emit -t isa <file>` for a supported native object. Disassemble binary output. Build or check only the relevant output when needed.
+For performance-sensitive changes, emit the affected file or a small representative caller before and after the change. First apply the provider check above to each target, using the same executable for version, targets and emission; record the provider and revision alongside the generated-code findings. Start with `faber emit -t rust <file>` for readable source, `faber emit -t lir <file>` to inspect lowering, or `faber emit -t isa <file>` for a supported native object. Disassemble binary output. Build or check only the relevant output when needed.
 
 Look for simple arithmetic expanding into repeated overflow or bounds checks, unnecessary conversions, allocations, copies, temporary collections and runtime calls inside hot loops. Try an equivalent idiomatic Faber expression that makes range or size facts visible. For example, bind a repeated arithmetic expression to a named intermediate and check whether the compiler can reuse a proven bound. Preserve overflow, trap and error behavior.
 
