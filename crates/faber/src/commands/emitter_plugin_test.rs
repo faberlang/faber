@@ -2304,8 +2304,11 @@ fn wasm32_lir_sealed_build_links_imports_and_honors_browser_manifest() {
     )
     .unwrap();
     std::fs::write(pkg.join("main.fab"), "+++ toml\nlocale = \"en\"\n+++ faber\nimport from \"./helper\"\nmain { let _ ? ← helper.twice(21) }\n").unwrap();
-    for browser in [false, true] {
-        std::fs::write(pkg.join("faber.toml"), format!("[package]\nname = \"pkg\"\n[paths]\nsource = \".\"\nentry = \"main.fab\"\n[target.wasm]\nbrowser = {browser}\n")).unwrap();
+    for (target, browser) in [("wasm", false), ("wasm", true), ("wasm32", true)] {
+        if out.join("browser.mjs").exists() {
+            std::fs::remove_file(out.join("browser.mjs")).unwrap();
+        }
+        std::fs::write(pkg.join("faber.toml"), format!("[package]\nname = \"pkg\"\n[paths]\nsource = \".\"\nentry = \"main.fab\"\n[target.{target}]\nbrowser = {browser}\n")).unwrap();
         let artifact = external_build_with_options(
             "wasm32",
             pkg.to_str().unwrap(),

@@ -3612,7 +3612,7 @@ pub(crate) fn dispatch_build(
 }
 
 fn wasm_browser_enabled(manifest: &faber_cli::package::FaberManifest) -> bool {
-    ["wasm-text", "wasm"]
+    ["wasm-text", "wasm", "wasm32"]
         .into_iter()
         .find_map(|key| manifest.target.get(key)?.browser)
         .unwrap_or(false)
