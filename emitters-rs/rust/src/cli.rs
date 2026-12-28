@@ -672,10 +672,22 @@ fn generate_option_setter(
     writer.write(" = ");
     if option.default.is_none() {
         writer.write("Some(");
-        write_parse_value("__radix_cli_raw", &option.ty, writer);
+        write_parse_value(
+            "__radix_cli_raw",
+            &option.ty,
+            "option",
+            &option.binding,
+            writer,
+        );
         writer.writeln(");");
     } else {
-        write_parse_value("__radix_cli_raw", &option.ty, writer);
+        write_parse_value(
+            "__radix_cli_raw",
+            &option.ty,
+            "option",
+            &option.binding,
+            writer,
+        );
         writer.writeln(";");
     }
 }
@@ -690,13 +702,13 @@ fn generate_operand_assignment(operands: &[&CliOperand], writer: &mut CodeWriter
         if operand.rest {
             writer.write(&storage_name(&operand.binding));
             writer.write(" = positional_iter.map(|raw| ");
-            write_parse_value("raw", &operand.ty, writer);
+            write_parse_value("raw", &operand.ty, "operand", &operand.binding, writer);
             writer.writeln(").collect();");
             continue;
         }
         writer.write(&storage_name(&operand.binding));
         writer.write(" = Some(match positional_iter.next() { Some(raw) => ");
-        write_parse_value("raw", &operand.ty, writer);
+        write_parse_value("raw", &operand.ty, "operand", &operand.binding, writer);
         if let Some(default) = &operand.default {
             writer.write(", None => ");
             write_default_value(default, writer);
@@ -727,17 +739,23 @@ fn generate_operand_assignment(operands: &[&CliOperand], writer: &mut CodeWriter
     }
 }
 
-fn write_parse_value(raw_expr: &str, ty: &CliType, writer: &mut CodeWriter) {
+fn write_parse_value(
+    raw_expr: &str,
+    ty: &CliType,
+    role: &str,
+    binding: &str,
+    writer: &mut CodeWriter,
+) {
     match ty {
         CliType::Int | CliType::IntList => {
             writer.write(raw_expr);
-            writer.write(".parse::<i64>().unwrap_or_else(|_| cli_parse_error(format!(\"invalid numeric value '{}'\", ");
+            writer.write(&format!(".parse::<i64>().unwrap_or_else(|_| cli_parse_error(format!(\"invalid signatus value '{{}}' for {} '{}'\", ", role, binding));
             writer.write(raw_expr);
             writer.write(")))");
         }
         CliType::Float => {
             writer.write(raw_expr);
-            writer.write(".parse::<f64>().unwrap_or_else(|_| cli_parse_error(format!(\"invalid numeric value '{}'\", ");
+            writer.write(&format!(".parse::<f64>().unwrap_or_else(|_| cli_parse_error(format!(\"invalid fractus value '{{}}' for {} '{}'\", ", role, binding));
             writer.write(raw_expr);
             writer.write(")))");
         }
