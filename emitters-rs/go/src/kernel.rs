@@ -55,6 +55,7 @@ pub(crate) struct KernelLaunchState {
     outputs: Vec<KernelOutput>,
     chunk: &'static str,
     lane: &'static str,
+    pub(crate) return_label: String,
     /// The kernel function or method the launch belongs to.
     name: String,
     sizes: FxHashSet<DefId>,
@@ -251,9 +252,8 @@ impl HirVisitor for KernelFacts<'_> {
         // A lane body is a chunk callback returning `*rt.LaneFault`, so it has
         // no value to return; a returned value belongs to a reduction.
         if self.lane.is_some()
-            && (matches!(&statement.kind, HirStatementKind::ReturnThread(_))
-                || (matches!(&statement.kind, HirStatementKind::Return(_))
-                    && self.reduction_return != Some(statement.id)))
+            && matches!(&statement.kind, HirStatementKind::Return(_))
+            && self.reduction_return != Some(statement.id)
         {
             self.refusal = Some(KernelRefusal::ParallelLowering);
             return;
@@ -1100,6 +1100,20 @@ fn write_lane_launch(
     let shape = codegen.temp_name('h', codegen.next_site_key());
     let remainder = codegen.temp_name('q', codegen.next_site_key());
     let launch_err = codegen.temp_name('r', codegen.next_site_key());
+    let return_label = codegen.temp_name('l', codegen.next_site_key());
+    struct ReturnFinder(bool);
+    impl HirVisitor for ReturnFinder {
+        fn visit_stmt(&mut self, stmt: &HirStatement) {
+            if matches!(stmt.kind, HirStatementKind::ReturnThread(_)) {
+                self.0 = true;
+            }
+            walk_stmt(self, stmt);
+        }
+    }
+    let mut returns = ReturnFinder(false);
+    for stmt in &lane.body.statements {
+        returns.visit_stmt(stmt);
+    }
 
     writer.write(&lanes);
     writer.write(" := ");
@@ -1149,6 +1163,7 @@ fn write_lane_launch(
         outputs: outputs.clone(),
         chunk: "chunk",
         lane: "lane",
+        return_label: return_label.clone(),
         name: name.to_owned(),
         sizes: sizes.clone(),
         coordinates: lane.coordinates.iter().map(|(def, _)| *def).collect(),
@@ -1156,6 +1171,9 @@ fn write_lane_launch(
     let previous_return_frame = codegen.install_lane_fault_return("lane");
     let mut emitted = Ok(());
     writer.indented(|writer| {
+        if returns.0 {
+            writer.writeln(&format!("{return_label}:"));
+        }
         writer.writeln("for lane := lo; lane < hi; lane++ {");
         writer.indented(|writer| {
             if let Some((binding, _, count)) = lane.comma_range {

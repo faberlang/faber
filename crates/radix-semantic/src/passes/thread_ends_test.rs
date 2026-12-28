@@ -228,7 +228,12 @@ fn return_inside_a_closure_in_the_lane_is_not_a_thread_return() {
 #[test]
 fn thread_return_targets_preserve_placement_diagnostics() {
     let valid = lane("itera ab 1 … 4 sit n { redde filum }");
-    for target in [Target::HirFaber, Target::MirClif, Target::HirFhir] {
+    for target in [
+        Target::HirFaber,
+        Target::HirGo,
+        Target::MirClif,
+        Target::HirFhir,
+    ] {
         let result = analyze_source_for_target_la(&valid, target);
         assert!(result.success(), "{:?}", result.diagnostics);
         for (source, expected) in [
