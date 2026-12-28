@@ -1,0 +1,25 @@
++++ toml
+locale = "en"
+
+[routes]
+host = "@demo/host"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+class Req {
+    let string key
+    let bool value
+}
+
+answer 'host:set_bool' (Req req) external → void
+
+fn set_bool(string key, bool value) → void {
+    let Req req ← Req { key ← key, value ← value }
+    call 'host:set_bool' (req) ⊥ pass
+}
+
+main {
+    set_bool("key", true)
+}

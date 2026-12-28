@@ -1052,7 +1052,8 @@ fn recovered_void_route_with_unit_pass_literal_emits_clean_unit_tuple_without_th
         output.code
     );
     assert!(
-        output.code.contains(".readVoid() } catch { _ = () } }()"),
+        output.code.contains("({ do { try (")
+            && output.code.contains(".readVoid() } catch { _ = () } }())"),
         "unit pass recovery must emit `()`:\n{}",
         output.code
     );
