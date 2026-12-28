@@ -1,0 +1,77 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit = 0
+
++++ faber
+import from "./domain" let domain
+
+space Interior = domain.Grid { with row ≻ 0 and row ≺ 3 and col ≻ 0 and col ≺ 3 }
+
+fn fill_source(mut tensor<f32, [4, 4]> source, mut tensor<f32, [4, 4]> stencil) → void {
+    for exclusive 4 let row {
+        for exclusive 4 let col {
+            source[[row, col]] ← (row * 4 + col) ↦ f32
+            stencil[[row, col]] ← -1.0
+        }
+    }
+}
+
+fn verify_resample(tensor<f32, [4, 4]> source) → void {
+    mut tensor<f32, [2, 2]> resampled ← tensor<f32, [2, 2]> {}
+    mut unsigned samples ← 0
+
+    for from domain.Image at [i, j] let p {
+        let unsigned row ← p.row
+        let unsigned col ← p.col
+        let signed src_row ↤ row ⊥ 0
+        let signed src_col ↤ col ⊥ 0
+        assert p.offset() ≡ row * 4 + col
+        resampled[[i, j]] ← source[[src_row, src_col]]
+        samples ← samples + 1
+    }
+
+    assert samples ≡ 4
+
+    for exclusive 2 let i {
+        for exclusive 2 let j {
+            assert resampled[[i, j]] ≡ source[[i * 2, j * 2 + 1]]
+        }
+    }
+}
+
+fn verify_stencil(tensor<f32, [4, 4]> source, mut tensor<f32, [4, 4]> stencil) → void {
+    mut unsigned cells ← 0
+
+    for from Interior at [i, j] let p {
+        let signed row ↤ p.row ⊥ 0
+        let signed col ↤ p.col ⊥ 0
+        assert i ≡ row and j ≡ col
+        stencil[[i, j]] ← source[[row - 1, col]] + source[[row + 1, col]] + source[[row, col - 1]] + source[[row, col + 1]]
+        cells ← cells + 1
+    }
+
+    assert cells ≡ 4
+
+    for exclusive 4 let row {
+        for exclusive 4 let col {
+            if row ≻ 0 and row ≺ 3 and col ≻ 0 and col ≺ 3 {
+                let f32 expected ← source[[row - 1, col]] + source[[row + 1, col]] + source[[row, col - 1]] + source[[row, col + 1]]
+                assert stencil[[row, col]] ≡ expected
+            } else {
+                assert stencil[[row, col]] ≡ -1.0
+            }
+        }
+    }
+}
+
+main {
+    mut tensor<f32, [4, 4]> source ← tensor<f32, [4, 4]> {}
+    mut tensor<f32, [4, 4]> stencil ← tensor<f32, [4, 4]> {}
+    fill_source(mut source, mut stencil)
+    verify_resample(source)
+    verify_stencil(source, mut stencil)
+}
+
++++ text stdout

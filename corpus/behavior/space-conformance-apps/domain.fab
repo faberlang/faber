@@ -1,0 +1,21 @@
++++ toml
+locale = "en"
+no_expected = "declaration-only"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ public
+space Image {
+    axis unsigned row ∈ [0, 2]
+    axis unsigned col ∈ [1, 3]
+
+    fn offset() → unsigned ∴ row * 4 + col
+}
+
+@ public
+space Grid {
+    axis unsigned row ∈ [0, 1, 2, 3]
+    axis unsigned col ∈ [0, 1, 2, 3]
+}
