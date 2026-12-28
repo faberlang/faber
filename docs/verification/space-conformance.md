@@ -1,0 +1,105 @@
+# Space conformance evidence
+
+This page records end-to-end conformance and bounded-resource evidence for
+#3064 (Part of #3018 · Phase 7 #3025). Every table separates **actual
+execution** from **compilation / source inspection** and **cardinality
+projections**. Spaces and tensors remain distinct; no case relies on implicit
+conversion between them.
+
+- **Compiler revision:** `faber 1.44.0` (`main` at `dfc538f6`, `arm64` macOS
+  host with Apple Metal 4 GPU).
+- **Commands:**
+  - Source check: `faber check --library-home native --no-ir-cache --deny W0046 <path>`
+  - Dual HIR export & reload: `faber ir export-dual -o <dual.fab> <neutral-src>` followed by `faber check --no-ir-cache <dual.fab>` and `faber run --no-ir-cache <dual.fab>`
+  - Package v2 IR cache reload: `faber check <pkg>` (cold, then warm hit)
+  - CLIF-JIT: `faber run --library-home native --no-ir-cache <path>`
+  - Native AOT: `faber build -t clif --library-home native --no-ir-cache -o <out-dir> <path>`
+  - Device parity & kernel inspection: `cargo test --locked -p faber-bundle --no-default-features --features emit-metal,emit-cuda --test virtual_space_parity -- --nocapture` (and with `emit-amd` for `amdgcn-gfx942` inspection)
+
+## Acceptance matrix and linked corpus cases
+
+| Case | Independent oracle & acceptance surface | Source check (`--deny W0046`) | Reload (dual HIR + v2 cache) | CLIF-JIT | Native (`clif`) | Device route |
+| --- | --- | --- | --- | --- | --- | --- |
+| [`corpus/behavior/space-conformance-oracle/main.fab`](../../corpus/behavior/space-conformance-oracle/main.fab) | Eight-point oracle from #3018 (`Patch<size 16>`): explicit indexed reference, 8 admitted members, untouched hole (`99`), sum `624`, per-row sums `[32, 80, 512]`, `argmax` winner `(8, 4)` (`samples() == 256`), 8 source-level visits/observations | Pass (`exit 0`, `231.0 ms`) | Pass (`dual_bytes=198,225 B`, reload `check` `139.3 ms`, reload `run` `exit 0` `158.1 ms`; v2 cache `22,107 B`, warm `163.9 ms`) | Pass (`exit 0`, `325.1 ms`) | Pass (build `828.4 ms`, exec `exit 0`, `82.0 ms`) | Host-only case (device parity verified in `virtual-space-parity` below) |
+| [`corpus/behavior/space-conformance-observations/main.fab`](../../corpus/behavior/space-conformance-observations/main.fab) | `map from Patches` saving `values` + `valid` mask; saved sum (`624`) and min (`4`) vs direct reductions; guarded hole (`safe.valid[[1, 1]] == false`, excluded lane does not fault) | Pass (`exit 0`, `221.0 ms`) | Pass (`dual_bytes=128,302 B`, reload `check` `134.0 ms`, reload `run` `exit 0` `150.6 ms`; v2 cache `17,745 B`, warm `164.9 ms`) | Pass (`exit 0`, `268.9 ms`) | Pass (build `765.8 ms`, exec `exit 0`, `141.7 ms`) | Host-only case |
+| [`corpus/behavior/space-conformance-apps/`](../../corpus/behavior/space-conformance-apps/main.fab) (`domain.fab` + `main.fab`) | Cross-module imported space (`domain.Image`) with imported point method `p.offset()` (4 resampled pixels) and derived space `Interior = domain.Grid { with ... }` (4 interior stencil cells, `-1.0` border untouched) | Pass (`domain.fab` `204.0 ms`, `main.fab` `233.4 ms`) | Pass (`dual_bytes=17,250 + 306,015 B`, reload `check` `142.8 ms`, reload `run` `exit 0` `162.0 ms`; v2 cache `30,254 B`, warm `166.9 ms`) | Pass (`exit 0`, `343.7 ms`) | Pass (build `760.3 ms`, exec `exit 0`, `76.7 ms`) | Host-only case |
+| [`corpus/behavior/space-conformance-large/main.fab`](../../corpus/behavior/space-conformance-large/main.fab) | Two `0 ‥ 1_000_000` axes (**projection:** $10^{12}$ possible positions; compile-only, never executed exhaustively) | Pass (`exit 0`, `223.3 ms`) | Pass (`dual_bytes=24,046 B`, reload `check` `129.7 ms`; v2 cache `9,950 B`, warm `212.3 ms`; not run) | Not run (compile-only) | Built compile-only (`658.5 ms`, `2,528,024 B`; not run) | Host compile-only (large 1M-point device virtual reduction verified in `virtual-space-parity`) |
+| [`corpus/device/virtual-space-parity/`](../../corpus/device/virtual-space-parity/src/main.fab) | 10 `@ public kernel`s (`11` monomorphized KIR entries): masked virtual writes, nested bounded serial inner space, generic `pixels<size N>`, direct `u64`/`f32` virtual reductions, whole-domain & grouped `argmax`/`argmin` with holes/ties, and `large_virtual_sum` over `1,000,000` points | Pass (`exit 0`) | Covered by device bundle compilation | Covered via CLIF host driver + KIR | — | **Executed live:** CPU KIR (`cranelift`) and Apple Metal (`metal4`), 11 entries / 22 launches / 0 `old_path` fallbacks, exact match against independent Rust oracle (`1e-5` rel tol on `f32`) |
+
+Additional focused corpus cases verified (`check` + `clif-jit` `exit 0` at `dfc538f6`):
+- Public language reference: [`corpus/reference/keyword/spatium/spatium.fab`](../../corpus/reference/keyword/spatium/spatium.fab)
+- Host space composition & size-witness image: [`corpus/behavior/space-composed-host/main.fab`](../../corpus/behavior/space-composed-host/main.fab), [`corpus/behavior/space-size-witness-image/main.fab`](../../corpus/behavior/space-size-witness-image/main.fab)
+- Typecheck binder diagnostics: `corpus/behavior/typecheck/space-loop-binders`, `corpus/behavior/typecheck/space-loop-binder-arity`, `corpus/behavior/typecheck/space-loop-generic`
+
+## Compilation cost, generated code size, workspace bytes, and evaluation counts
+
+### Host conformance fixtures (measured figures)
+
+| Case | Source bytes | Dual HIR bytes | MIR lines / bytes | Native `clif` binary / `__TEXT` bytes | Logical tensor workspace (author-declared) | Source-level observation count |
+| --- | ---: | ---: | --- | --- | --- | --- |
+| `space-conformance-oracle` | 2,321 B | 198,225 B | 19,594 lines / 792,373 B | 2,610,664 B / 2,195,456 B | `96 B` (`2 × tensor<u32, [3, 3]>` + `tensor<u64, [3]>`) | `8` admitted point visits & `samples()` calls (source counter, not compiler-instrumented) |
+| `space-conformance-observations` | 1,717 B | 128,302 B | 20,771 lines / 833,304 B | 2,592,808 B / 2,179,072 B | `162 B` (`2 ×` (`tensor<i64, [3, 3]>` + `tensor<bool, [3, 3]>`)) | `9` grid positions (`8` admitted, `1` masked hole) |
+| `space-conformance-apps` | 2,616 B (`342 + 2,274`) | 323,265 B (`17,250 + 306,015`) | Multi-file package | 2,591,448 B / 2,179,072 B | `144 B` (`2 × tensor<f32, [4, 4]>` + `tensor<f32, [2, 2]>`) | `4` resampled pixels + `4` interior stencil cells (source counters) |
+| `space-conformance-large` | 467 B | 24,046 B | **1,413 lines / 56,618 B** (`17` basic blocks, **`0` heap/tensor/list mentions**) | **2,528,024 B / 2,129,920 B** | **`0 B`** (no tensor or table allocated; scalar loop counters only) | **Not run** (`10^12` is a domain-cardinality projection, not a measured execution) |
+
+Notes:
+- Native `clif` executable sizes (`~2.53–2.61 MiB`, `__TEXT ~2.13–2.20 MiB`)
+  include the statically linked CLIF host runtime. The `10^12`-point
+  `space-conformance-large` binary (`2,528,024 B`) and MIR (`56,618 B`, `17`
+  basic blocks, `0` heap/tensor allocations) are smaller than the `9`-point
+  oracle, confirming that virtual space iteration lowers to scalar loop nests
+  with bounded compile-time and code-size cost independent of domain
+  cardinality.
+- Source-level `visits`, `observations`, `samples`, and `cells` counters count
+  admitted iterations observed inside user code; they are distinct from
+  compiler-instrumented operation counts.
+
+### Device parity fixture (`corpus/device/virtual-space-parity`)
+
+| Route | Verification class | KIR entries / stage launches | Runtime allocation & transfer (measured) | Per-kernel scratch highlights |
+| --- | --- | --- | --- | --- |
+| CPU KIR (`cranelift`) | **Actual live execution** | 11 entries / 22 CPU launches (`0` GPU, `0` `old_path` fallbacks) | `peak_allocated_bytes = 4,203,092 B`, `host_fresh_output_bytes = 156 B`, `downloaded_bytes = 196 B` | `fill_patches` (`k0`), `nested_row_sums` (`k1`), `pixels<2/4>` (`k29`/`k30`): `0 B` scratch, single output buffer, no dummy input |
+| Apple Metal (`metal4`) | **Actual live GPU execution** + MSL inspection | 11 entries / 22 GPU launches (`0` CPU, `0` `old_path` fallbacks) | `peak_allocated_bytes = 4,203,092 B`, `host_fresh_output_bytes = 156 B`, `downloaded_bytes = 196 B` | `large_virtual_sum` (`k23`, `1,000,000` points): `2` stages, **`virtual_partials: i64[1024]` (`8,192 B` logical scratch)**, **no 1,000,000-element source or staging buffer** |
+
+## Per-target execution, compilation, and refusal ledger
+
+| Target | Class | Result | Exact observed evidence / refusal |
+| --- | --- | --- | --- |
+| `clif-jit` (host) | Executed live | Pass | `exit 0` on `oracle`, `observations`, `apps`, `spatium`, `space-composed-host`, `space-size-witness-image`; `large` intentionally not run |
+| `clif` (native AOT) | Built & executed live | Pass | Built and ran `exit 0` on `oracle`, `observations`, `apps`; built compile-only on `large` (`658.5 ms`) |
+| `cranelift` (CPU KIR) | Executed live | Pass | 11/11 KIR entries, 22/22 stage launches, 0 fallbacks, exact match against independent Rust host oracle |
+| `metal4` (Apple Metal 4) | Executed live + inspected | Pass | 11/11 KIR entries, 22/22 GPU stage launches, 0 CPU fallbacks, 22/22 MSL entries, exact match against CPU KIR and Rust oracle |
+| `metal` (MSL) | Compiled & inspected only | Admitted | 22/22 MSL stage kernels emitted with 0 errors |
+| `nvptx-sm80` (CUDA PTX) | Compiled & inspected only | Admitted | 22/22 PTX `.visible .entry` kernels emitted with 0 errors; no host `call.uni` calls (not executed on CUDA hardware on this host) |
+| `amdgcn-gfx942` (AMDGCN LLVM IR) | Compiled & inspected only | Admitted | 22/22 `define amdgpu_kernel void @kir_*` entries emitted with 0 errors (not executed on AMD hardware on this host) |
+| `wgsl` | Compiled & inspected only | Refused | `printer refused wgsl: target wgsl is not compiled in` when `emit-wgsl` is omitted from the bundle |
+| `c` (HIR target) | Device corpus contract | Refused | `E1765` (device kernel launch refused by C HIR target; pinned in `corpus/device/virtual-space-parity/case.toml`) |
+| `fhir` (single-unit emit) | CLI refusal | Refused | `E0002`: single-unit FHIR emission is retired; use `emit --target hir` or `ir export-dual` |
+
+## Remaining limitations and tracked follow-ups
+
+1. **Grouped virtual reduction staging fusion (#3382):** Grouped virtual
+   arg-extrema (`winners_by_row`, `winners_by_col` — `k15`, `k19`) currently
+   run a 4-stage pipeline (`virtual_terms`, `virtual_group_init`,
+   `virtual_group_chunks`, `virtual_group_combine`) with product-sized
+   `virtual_terms` / `virtual_membership` scratch rather than fusing the
+   virtual point expression directly into the grouped reduction kernel. Scalar
+   and whole-domain virtual reductions (`patch_sum`, `patch_weighted_f32`,
+   `winning_patch`, `winning_tied`, `large_virtual_sum`) already fuse into
+   2 stages without `virtual_terms` scratch.
+2. **IDE & cross-module polish (#3328, #3330, #3362):** Derived-space IDE
+   navigation/completion and refined point import polish remain tracked as
+   non-blocking follow-ups.
+3. **Factored optimization epic (#3068):** Algebraic factoring of separable
+   space reductions and extrema is intentionally deferred to a dedicated
+   follow-up optimization epic.
+4. **Formatter round-trip on parameterized spaces:** `faber format --common`
+   currently reports `E0046` (`HIR meaning diverged after source re-emission`)
+   on parameterized `space Patch<size Side>` declarations, and single-file
+   `format --common` on a file with a relative `./domain` space import reports
+   `E0049`. Semantic checking, `ir export-dual`, `clif-jit`, native `clif`,
+   and device KIR execution are unaffected.
+5. **Standalone package IR export:** `faber ir export-standalone` requires a
+   reduced-package cache generation; reload conformance above is therefore
+   verified via `faber ir export-dual` (`+++ sexp hir`) and warm `target/faber/ir/v2`
+   package cache reloads rather than `ir export-standalone`.

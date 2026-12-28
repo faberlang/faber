@@ -368,9 +368,9 @@ main {
     `argmax`/`argmin`/`max`/`min` with `per` fill empty buckets via
     `⁇ each v` / `coalesce each v`. Bodies are pure fold terms (`E0991`/`E0992`).
     Space sources also accept `let p` for a point or `let [x, y]` for
-    axis values in declaration order; `at [i, j]` binds positions. Space
-    Host MIR executes ungrouped space sum, product, min, max, count, all,
-    any and first; grouped, arg-extremum and device space reductions remain pending.
+    axis values in declaration order; `at [i, j]` binds positions. Host MIR
+    and device KIR support ungrouped and grouped space reductions, including
+    `argmax`/`argmin` winning points and grouped bucket positions.
   - **Carried-state reduction:** `reduce <head> carry <init> as <c> [let …] { … }`
     folds over immutable `<c>`, ending every path in `return <next>` or `stop`
     (la `siste`; immediate exit returning last accepted state).
