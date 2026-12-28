@@ -6,6 +6,8 @@
 //! `FunctionFact.call_edges` suppresses them for failure propagation.
 
 use super::imports::DependencyContext;
+use super::routes::{NestedRouteBuffer, collect_route_declarations};
+use super::routes_classify::classify_route_expr;
 use super::table::DependencyFactTable;
 use super::types::{
     DependencyEdge, DependencyEdgeKind, DependencyModuleKey, DependencyOwner, DependencyPhase,
@@ -17,7 +19,7 @@ use crate::{ConversionPair, Resolver, TypeTable};
 use radix_hir::visit::{HirVisitor, walk_expr, walk_pattern};
 use radix_hir::{
     DefId, HirConversionRoute, HirExpression, HirExpressionKind, HirFunction, HirItemKind,
-    HirModule, HirNonNullKind, HirOptionalChainKind, HirPattern, LibraryRegistry,
+    HirModule, HirNonNullKind, HirOptionalChainKind, HirPattern, HirPresentation, LibraryRegistry,
 };
 use radix_lexer::{Interner, Symbol};
 
@@ -43,18 +45,38 @@ pub struct DependencyAnalysisInput<'a> {
 /// Collect direct dependency facts and separate import declarations for one unit.
 #[must_use]
 pub(super) fn collect_dependency_facts(input: &DependencyAnalysisInput<'_>) -> DependencyFactTable {
+    collect_dependency_facts_with_presentation(input, None)
+}
+
+/// Collect direct dependency facts, reading pre-alias authored route spellings from `presentation`.
+#[must_use]
+pub(super) fn collect_dependency_facts_with_presentation(
+    input: &DependencyAnalysisInput<'_>,
+    presentation: Option<&HirPresentation>,
+) -> DependencyFactTable {
     let unit_module = input.package_import_identities.map_or(
         DependencyModuleKey::LocalUnit,
         DependencyModuleKey::from_package_unit,
     );
     let mut table = DependencyFactTable::new(unit_module.clone());
     let ctx = DependencyContext::build(unit_module, input, &mut table);
+    collect_route_declarations(input.hir, input.resolver, input.interner, &mut table);
+    let mut nested_routes = NestedRouteBuffer::default();
 
     for item in &input.hir.items {
         match &item.kind {
             HirItemKind::Function(func) => {
-                let row = table.entry_row(DependencyOwner::Function(item.def_id));
-                walk_function_body(&ctx, row, func);
+                let owner = DependencyOwner::Function(item.def_id);
+                let row = table.entry_row(owner.clone());
+                walk_function_body(
+                    &ctx,
+                    row,
+                    owner,
+                    input.interner,
+                    presentation,
+                    &mut nested_routes,
+                    func,
+                );
             }
             HirItemKind::Struct(strukt) => {
                 for method in &strukt.methods {
@@ -62,18 +84,35 @@ pub(super) fn collect_dependency_facts(input: &DependencyAnalysisInput<'_>) -> D
                         owner_type: item.def_id,
                         method: method.def_id,
                     };
-                    let row = table.entry_row(owner);
-                    walk_function_body(&ctx, row, &method.func);
+                    let row = table.entry_row(owner.clone());
+                    walk_function_body(
+                        &ctx,
+                        row,
+                        owner,
+                        input.interner,
+                        presentation,
+                        &mut nested_routes,
+                        &method.func,
+                    );
                 }
             }
             HirItemKind::Constant(konst) => {
-                let row = table.entry_row(DependencyOwner::Constant(item.def_id));
+                let owner = DependencyOwner::Constant(item.def_id);
+                let row = table.entry_row(owner.clone());
                 let phase = if konst.statica.is_some() {
                     DependencyPhase::CompileTime
                 } else {
                     DependencyPhase::Runtime
                 };
-                let mut visitor = DirectBodyVisitor::new(&ctx, row, phase);
+                let mut visitor = DirectBodyVisitor::new(
+                    &ctx,
+                    row,
+                    owner,
+                    input.interner,
+                    presentation,
+                    &mut nested_routes,
+                    phase,
+                );
                 if let Some(authored) = konst
                     .statica
                     .as_ref()
@@ -94,19 +133,40 @@ pub(super) fn collect_dependency_facts(input: &DependencyAnalysisInput<'_>) -> D
 
     if let Some(entry) = &input.hir.entry {
         let row = table.entry_row(DependencyOwner::Entry);
-        let mut visitor = DirectBodyVisitor::new(&ctx, row, DependencyPhase::Runtime);
+        let mut visitor = DirectBodyVisitor::new(
+            &ctx,
+            row,
+            DependencyOwner::Entry,
+            input.interner,
+            presentation,
+            &mut nested_routes,
+            DependencyPhase::Runtime,
+        );
         visitor.visit_block(entry);
     }
 
+    nested_routes.flush_into(&mut table);
     table
 }
 
 fn walk_function_body(
     ctx: &DependencyContext<'_>,
     row: &mut OwnerDependencyRow,
+    owner: DependencyOwner,
+    interner: &Interner,
+    presentation: Option<&HirPresentation>,
+    nested_routes: &mut NestedRouteBuffer,
     func: &HirFunction,
 ) {
-    let mut visitor = DirectBodyVisitor::new(ctx, row, DependencyPhase::Runtime);
+    let mut visitor = DirectBodyVisitor::new(
+        ctx,
+        row,
+        owner,
+        interner,
+        presentation,
+        nested_routes,
+        DependencyPhase::Runtime,
+    );
     for param in &func.params {
         if let Some(default) = &param.default {
             visitor.visit_expr(default);
@@ -122,22 +182,38 @@ fn walk_function_body(
     }
 }
 
-struct DirectBodyVisitor<'ctx, 'input, 'row> {
+struct DirectBodyVisitor<'ctx, 'input, 'row, 'routes> {
     ctx: &'ctx DependencyContext<'input>,
     row: &'row mut OwnerDependencyRow,
+    root_owner: DependencyOwner,
+    route_owner: DependencyOwner,
+    closure_ordinals: Vec<u32>,
+    interner: &'input Interner,
+    presentation: Option<&'input HirPresentation>,
+    nested_routes: &'routes mut NestedRouteBuffer,
     phase: DependencyPhase,
     in_handled_region: bool,
 }
 
-impl<'ctx, 'input, 'row> DirectBodyVisitor<'ctx, 'input, 'row> {
+impl<'ctx, 'input, 'row, 'routes> DirectBodyVisitor<'ctx, 'input, 'row, 'routes> {
     fn new(
         ctx: &'ctx DependencyContext<'input>,
         row: &'row mut OwnerDependencyRow,
+        owner: DependencyOwner,
+        interner: &'input Interner,
+        presentation: Option<&'input HirPresentation>,
+        nested_routes: &'routes mut NestedRouteBuffer,
         phase: DependencyPhase,
     ) -> Self {
         Self {
             ctx,
             row,
+            root_owner: owner.clone(),
+            route_owner: owner,
+            closure_ordinals: vec![0],
+            interner,
+            presentation,
+            nested_routes,
             phase,
             in_handled_region: false,
         }
@@ -299,7 +375,7 @@ impl<'ctx, 'input, 'row> DirectBodyVisitor<'ctx, 'input, 'row> {
     }
 }
 
-impl HirVisitor for DirectBodyVisitor<'_, '_, '_> {
+impl HirVisitor for DirectBodyVisitor<'_, '_, '_, '_> {
     fn visit_expr(&mut self, expr: &HirExpression) {
         match &expr.kind {
             HirExpressionKind::Path(def_id) => self.record_def_ref(*def_id),
@@ -442,11 +518,46 @@ impl HirVisitor for DirectBodyVisitor<'_, '_, '_> {
                         self.visit_expr(default);
                     }
                 }
+                let ordinal = self.closure_ordinals.last().copied().unwrap_or(0);
+                if let Some(last) = self.closure_ordinals.last_mut() {
+                    *last = last.saturating_add(1);
+                }
+                let next_owner = DependencyOwner::NestedCallable {
+                    parent: Box::new(self.route_owner.clone()),
+                    ordinal,
+                };
+                let prev_owner = std::mem::replace(&mut self.route_owner, next_owner);
+                self.closure_ordinals.push(0);
                 self.visit_expr(body);
+                self.closure_ordinals.pop();
+                self.route_owner = prev_owner;
             }
-            HirExpressionKind::Route { opener, .. } => {
-                self.row
-                    .mark_incomplete(IncompleteEvidenceReason::SkippedForm("route".to_owned()));
+            HirExpressionKind::Route { route, opener } => {
+                let classified = classify_route_expr(
+                    expr.id,
+                    *route,
+                    opener.as_deref(),
+                    self.interner,
+                    self.presentation,
+                );
+                if self.route_owner == self.root_owner {
+                    for evidence in classified.evidence {
+                        self.row.insert_route(evidence, self.in_handled_region);
+                    }
+                    if classified.dynamic_route_incomplete {
+                        self.row
+                            .mark_incomplete(IncompleteEvidenceReason::DynamicRoute);
+                    }
+                } else {
+                    for evidence in classified.evidence {
+                        self.nested_routes.record(
+                            self.route_owner.clone(),
+                            evidence,
+                            self.in_handled_region,
+                            classified.dynamic_route_incomplete,
+                        );
+                    }
+                }
                 if let Some(opener) = opener {
                     self.visit_expr(opener);
                 }

@@ -291,8 +291,11 @@ pub use def_id_closure::{
 pub use dependency_facts::{
     DependencyAnalysisInput, DependencyEdge, DependencyEdgeKind, DependencyEdgeProvenance,
     DependencyFactTable, DependencyModuleKey, DependencyOwner, DependencyPhase, DependencyTarget,
-    EvidenceStatus, ImportBindingKind, ImportDeclarationFact, IncompleteEvidenceReason,
-    OwnerDependencyRow, analyze_dependency_facts,
+    EvidenceStatus, HostContractFact, HostContractOrigin, ImportBindingKind, ImportDeclarationFact,
+    IncompleteEvidenceReason, LocalHandlerDeclaration, LocalHandlerRegistration,
+    OwnerDependencyRow, RouteEvidence, RouteEvidenceKind, RouteIdentity, RouteOperandEvidence,
+    RouteOperandRole, RouteOperandValue, StaticHandlerOp, analyze_dependency_facts,
+    analyze_dependency_facts_with_presentation,
 };
 /// Diagnostic taxonomy owned by [`error`]; warnings share the error carrier.
 pub use error::{SemanticError, SemanticErrorKind, WarningKind};

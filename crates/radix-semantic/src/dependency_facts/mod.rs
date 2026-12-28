@@ -21,9 +21,14 @@
 
 mod collector;
 mod imports;
+mod routes;
+mod routes_classify;
 mod table;
 mod types;
 
+#[cfg(test)]
+#[path = "routes_test.rs"]
+mod routes_tests;
 #[cfg(test)]
 #[path = "dependency_facts_soundness_test.rs"]
 mod soundness_tests;
@@ -32,6 +37,11 @@ mod soundness_tests;
 mod tests;
 
 pub use collector::DependencyAnalysisInput;
+pub use routes::{
+    HostContractFact, HostContractOrigin, LocalHandlerDeclaration, LocalHandlerRegistration,
+    RouteEvidence, RouteEvidenceKind, RouteIdentity, RouteOperandEvidence, RouteOperandRole,
+    RouteOperandValue, StaticHandlerOp,
+};
 pub use table::{DependencyFactTable, ImportBindingKind, ImportDeclarationFact};
 pub use types::{
     DependencyEdge, DependencyEdgeKind, DependencyEdgeProvenance, DependencyModuleKey,
@@ -46,4 +56,16 @@ pub use types::{
 #[must_use]
 pub fn analyze_dependency_facts(input: &DependencyAnalysisInput<'_>) -> DependencyFactTable {
     collector::collect_dependency_facts(input)
+}
+
+/// Build direct dependency facts while reading pre-alias route spellings from `presentation`.
+///
+/// Identical to [`analyze_dependency_facts`] except that `HirExpressionKind::Route`
+/// nodes also recover their authored pre-alias spelling when recorded in `presentation`.
+#[must_use]
+pub fn analyze_dependency_facts_with_presentation(
+    input: &DependencyAnalysisInput<'_>,
+    presentation: &radix_hir::HirPresentation,
+) -> DependencyFactTable {
+    collector::collect_dependency_facts_with_presentation(input, Some(presentation))
 }
