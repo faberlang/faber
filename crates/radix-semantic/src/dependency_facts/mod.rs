@@ -19,6 +19,8 @@
 //! - Every map and set in [`DependencyFactTable`] uses ordered collections so
 //!   enumeration is deterministic regardless of input item order or hash seeds.
 
+mod callables;
+mod closures;
 mod collector;
 mod imports;
 mod routes;
@@ -28,6 +30,12 @@ mod type_cache;
 mod type_refs;
 mod types;
 
+#[cfg(test)]
+#[path = "callables_soundness_test.rs"]
+mod callables_soundness_tests;
+#[cfg(test)]
+#[path = "callables_test.rs"]
+mod callables_tests;
 #[cfg(test)]
 #[path = "routes_soundness_test.rs"]
 mod routes_soundness_tests;
@@ -53,7 +61,10 @@ pub use routes::{
     RouteEvidence, RouteEvidenceKind, RouteIdentity, RouteOperandEvidence, RouteOperandRole,
     RouteOperandValue, StaticHandlerOp,
 };
-pub use table::{DependencyFactTable, ImportBindingKind, ImportDeclarationFact};
+pub use table::{
+    DependencyFactTable, ImportBindingKind, ImportDeclarationFact, IntrinsicCallFact,
+    NestedCallableMetadata, OpenCallableKind, OpenCallableSet,
+};
 pub use type_refs::{TypeDemandRole, TypeDependencyFact};
 pub use types::{
     DependencyEdge, DependencyEdgeKind, DependencyEdgeProvenance, DependencyModuleKey,

@@ -6,7 +6,6 @@
 //! `DefaultInit`). Type-only references never emit call, value, or service edges.
 
 use super::imports::DependencyContext;
-use super::routes::RouteWalkState;
 use super::table::DependencyFactTable;
 pub(super) use super::type_cache::TypeDependencyCache;
 use super::types::{
@@ -184,22 +183,14 @@ impl OwnerTypeProjector {
         }
     }
 
-    pub(super) fn record_space_expr_types<'input>(
+    pub(super) fn record_space_expr_types<'expr>(
         &mut self,
-        ctx: &DependencyContext<'input>,
-        cache: &mut TypeDependencyCache<'input>,
+        ctx: &DependencyContext<'_>,
+        cache: &mut TypeDependencyCache<'_>,
         row: &mut OwnerDependencyRow,
-        routes: &mut RouteWalkState<'input, '_>,
-        root: &HirSpaceExpr,
+        root: &'expr HirSpaceExpr,
         in_handled_region: bool,
-        mut visit_expr: impl FnMut(
-            &DependencyContext<'input>,
-            &mut TypeDependencyCache<'input>,
-            &mut Self,
-            &mut OwnerDependencyRow,
-            &mut RouteWalkState<'input, '_>,
-            &HirExpression,
-        ),
+        preds: &mut Vec<&'expr HirExpression>,
     ) {
         let mut stack = vec![root];
         while let Some(space) = stack.pop() {
@@ -237,7 +228,7 @@ impl OwnerTypeProjector {
                 HirSpaceExprKind::Refine { base, constraints } => {
                     stack.push(base);
                     for constraint in constraints {
-                        visit_expr(ctx, cache, self, row, routes, &constraint.predicate);
+                        preds.push(&constraint.predicate);
                     }
                 }
                 HirSpaceExprKind::Binary { left, right, .. } => {
@@ -278,28 +269,17 @@ pub(super) fn record_type_def(
     );
 }
 
-/// Signature of the expression-walk callback passed into declaration collection.
-pub(super) type ExprRoleWalker<'input> = fn(
-    &DependencyContext<'input>,
-    &mut TypeDependencyCache<'input>,
-    &mut OwnerTypeProjector,
-    &mut OwnerDependencyRow,
-    &mut RouteWalkState<'input, '_>,
-    &HirExpression,
-    Option<TypeDemandRole>,
-);
-
-/// Collect type and initializer dependencies for non-callable declaration items.
-pub(super) fn record_declaration_item<'input>(
-    ctx: &DependencyContext<'input>,
-    cache: &mut TypeDependencyCache<'input>,
+/// Collect type dependencies for non-callable declaration items, returning
+/// embedded expressions to walk under `DependencyOwner::Declaration(item.def_id)`.
+pub(super) fn record_declaration_item<'item>(
+    ctx: &DependencyContext<'_>,
+    cache: &mut TypeDependencyCache<'_>,
     projector: &mut OwnerTypeProjector,
     table: &mut DependencyFactTable,
-    routes: &mut RouteWalkState<'input, '_>,
-    item: &HirItem,
-    walk: ExprRoleWalker<'input>,
-) {
+    item: &'item HirItem,
+) -> Vec<(&'item HirExpression, Option<TypeDemandRole>)> {
     projector.reset_owner();
+    let mut deferred = Vec::new();
     let (ct, sig, layout) = (
         TypeDemandRole::CompileTimeType,
         TypeDemandRole::TypeSignature,
@@ -318,15 +298,7 @@ pub(super) fn record_declaration_item<'input>(
             for field in &strukt.fields {
                 projector.record_type(ctx, cache, row, field.ty, layout, false);
                 if let Some(init) = &field.init {
-                    walk(
-                        ctx,
-                        cache,
-                        projector,
-                        row,
-                        routes,
-                        init,
-                        Some(TypeDemandRole::DefaultInit),
-                    );
+                    deferred.push((init, Some(TypeDemandRole::DefaultInit)));
                 }
             }
         }
@@ -349,15 +321,7 @@ pub(super) fn record_declaration_item<'input>(
                 for param in &method.params {
                     projector.record_type(ctx, cache, row, param.ty, sig, false);
                     if let Some(default) = &param.default {
-                        walk(
-                            ctx,
-                            cache,
-                            projector,
-                            row,
-                            routes,
-                            default,
-                            Some(TypeDemandRole::DefaultInit),
-                        );
+                        deferred.push((default, Some(TypeDemandRole::DefaultInit)));
                     }
                 }
                 for ty in [method.ret_ty, method.err_ty].into_iter().flatten() {
@@ -380,61 +344,35 @@ pub(super) fn record_declaration_item<'input>(
             let row = table.entry_row(DependencyOwner::Declaration(item.def_id));
             projector.record_type_params(ctx, cache, row, &space.type_params);
             if let Some(derived) = &space.derived {
-                projector.record_space_expr_types(
-                    ctx,
-                    cache,
-                    row,
-                    routes,
-                    derived,
-                    false,
-                    |ctx, cache, proj, row, routes, pred| {
-                        walk(ctx, cache, proj, row, routes, pred, None);
-                    },
-                );
+                let mut preds = Vec::new();
+                projector.record_space_expr_types(ctx, cache, row, derived, false, &mut preds);
+                deferred.extend(preds.into_iter().map(|p| (p, None)));
             }
             for axis in &space.axes {
                 projector.record_type(ctx, cache, row, axis.ty, sig, false);
-                walk(ctx, cache, projector, row, routes, &axis.domain, None);
+                deferred.push((&axis.domain, None));
             }
             for constraint in &space.constraints {
-                walk(
-                    ctx,
-                    cache,
-                    projector,
-                    row,
-                    routes,
-                    &constraint.predicate,
-                    None,
-                );
-            }
-            for method in &space.methods {
-                projector.record_type(ctx, cache, row, method.ret_ty, sig, false);
-                walk(ctx, cache, projector, row, routes, &method.body, None);
+                deferred.push((&constraint.predicate, None));
             }
         }
         HirItemKind::Function(_) | HirItemKind::Constant(_) | HirItemKind::Import(_) => {}
     }
+    deferred
 }
 
-/// Record type metadata carried directly on `expr` (excluding recursive child walks).
-pub(super) fn record_expr_types<'input>(
-    ctx: &DependencyContext<'input>,
-    cache: &mut TypeDependencyCache<'input>,
+/// Record type metadata carried directly on `expr`, returning space-refinement
+/// predicates to walk with the caller's visitor.
+pub(super) fn record_expr_types<'expr>(
+    ctx: &DependencyContext<'_>,
+    cache: &mut TypeDependencyCache<'_>,
     proj: &mut OwnerTypeProjector,
     row: &mut OwnerDependencyRow,
-    routes: &mut RouteWalkState<'input, '_>,
-    expr: &HirExpression,
+    expr: &'expr HirExpression,
     active_role: TypeDemandRole,
     in_handled: bool,
-    walk_pred: impl FnMut(
-        &DependencyContext<'input>,
-        &mut TypeDependencyCache<'input>,
-        &mut OwnerTypeProjector,
-        &mut OwnerDependencyRow,
-        &mut RouteWalkState<'input, '_>,
-        &HirExpression,
-    ),
-) {
+) -> Vec<&'expr HirExpression> {
+    let mut preds = Vec::new();
     let ct = TypeDemandRole::CompileTimeType;
     let sig = TypeDemandRole::TypeSignature;
     let mut rec = |ty: TypeId, role: TypeDemandRole| {
@@ -480,7 +418,10 @@ pub(super) fn record_expr_types<'input>(
         } => {
             rec(*ty, active_role);
         }
-        HirExpressionKind::Closure(_, ret_ty, err_ty, _) => {
+        HirExpressionKind::Closure(params, ret_ty, err_ty, _) => {
+            for param in params {
+                rec(param.ty, sig);
+            }
             for ty in [*ret_ty, *err_ty].into_iter().flatten() {
                 rec(ty, sig);
             }
@@ -488,8 +429,9 @@ pub(super) fn record_expr_types<'input>(
         HirExpressionKind::ShapedConversion(conv) => rec(conv.target_element, active_role),
         HirExpressionKind::PointConstruct { space, target, .. } => {
             rec(*target, active_role);
-            proj.record_space_expr_types(ctx, cache, row, routes, space, in_handled, walk_pred);
+            proj.record_space_expr_types(ctx, cache, row, space, in_handled, &mut preds);
         }
         _ => {}
     }
+    preds
 }

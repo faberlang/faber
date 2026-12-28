@@ -101,7 +101,7 @@ fn analyze_hir(items: Vec<HirItem>, interner: &Interner) -> DependencyFactTable 
 }
 
 #[test]
-fn nested_closure_rows_stay_incomplete_and_reset_enclosing_handled_region() {
+fn nested_closure_rows_analyze_completely_and_reset_enclosing_handled_region() {
     let mut interner = Interner::new();
     let host_sym = interner.intern("host");
     let err_sym = interner.intern("err");
@@ -174,12 +174,9 @@ fn nested_closure_rows_stay_incomplete_and_reset_enclosing_handled_region() {
         ordinal: 0,
     };
     let closure_row = table.get(&closure_owner).expect("closure row");
-    assert!(!closure_row.is_complete());
-    assert!(matches!(
-        &closure_row.status,
-        EvidenceStatus::Incomplete(reasons)
-            if reasons.contains(&IncompleteEvidenceReason::UnanalyzedNestedCallable)
-    ));
+    // F03 analyzes nested closure bodies directly into their own `NestedCallable`
+    // row (edges, types, and routes), so this literal-route closure is complete.
+    assert!(closure_row.is_complete());
 
     let outer_prov = closure_row
         .iter_routes()
@@ -364,7 +361,8 @@ fn transport_error_opener_records_dynamic_destination_placeholders_and_legacy_fs
         assert!(matches!(
             &row.status,
             EvidenceStatus::Incomplete(reasons)
-                if reasons.contains(&IncompleteEvidenceReason::DynamicRoute)
+                if reasons.contains(&IncompleteEvidenceReason::UnresolvedRouteOperand)
+                    && !reasons.contains(&IncompleteEvidenceReason::DynamicRoute)
         ));
         let builtin = row
             .iter_routes()
@@ -397,5 +395,177 @@ fn transport_error_opener_records_dynamic_destination_placeholders_and_legacy_fs
         let id = RouteIdentity::from_spellings(authored, authored);
         assert_eq!(id.canonical, expected_canonical, "authored={authored}");
         assert_eq!(id.leaf_family.as_deref(), Some("fs"), "authored={authored}");
+    }
+}
+
+#[test]
+fn recovered_conversion_route_source_contains_route_but_not_opener() {
+    let mut interner = Interner::new();
+    let caller_def = DefId(1);
+    let opener_fn = DefId(2);
+    let fallback_fn = DefId(3);
+    let r_db = interner.intern("faber:db/open");
+    let ty_val = TypeTable::new().primitive(Primitive::Value);
+
+    let opener_call = expr(
+        10,
+        HirExpressionKind::Call(
+            Box::new(expr(11, HirExpressionKind::Path(opener_fn))),
+            vec![],
+            vec![],
+            None,
+        ),
+    );
+    let fallback_call = expr(
+        12,
+        HirExpressionKind::Call(
+            Box::new(expr(13, HirExpressionKind::Path(fallback_fn))),
+            vec![],
+            vec![],
+            None,
+        ),
+    );
+    let recovered_route_conv = expr(
+        14,
+        HirExpressionKind::Conversion {
+            source: Box::new(route_expr(15, r_db, Some(opener_call))),
+            target: HirConversionTarget::Type(ty_val),
+            route: None,
+            recovery: Some(Box::new(fallback_call)),
+            params: vec![],
+            implicit: None,
+        },
+    );
+
+    let items = vec![
+        fn_item(
+            1,
+            caller_def.0,
+            interner.intern("caller"),
+            HirBlock::simple(vec![expr_stmt(16, recovered_route_conv)], None, span()),
+        ),
+        fn_item(
+            2,
+            opener_fn.0,
+            interner.intern("opener_fn"),
+            HirBlock::simple(vec![], None, span()),
+        ),
+        fn_item(
+            3,
+            fallback_fn.0,
+            interner.intern("fallback_fn"),
+            HirBlock::simple(vec![], None, span()),
+        ),
+    ];
+
+    let table = analyze_hir(items, &interner);
+    let row = table
+        .get(&DependencyOwner::Function(caller_def))
+        .expect("caller row");
+    assert!(row.is_complete());
+
+    // The route itself is failure-contained by `recovery`.
+    let (_, route_prov) = row
+        .iter_routes()
+        .find(|(ev, _)| ev.route.canonical == "faber:db/open")
+        .expect("db route");
+    assert!(route_prov.inside_handled_region);
+    assert!(!route_prov.outside_handled_region);
+
+    // Both the opener (evaluated before the route) and the recovery fallback remain outside.
+    for target_def in [opener_fn, fallback_fn] {
+        let (_, call_prov) = row
+            .edges_of_kind(DependencyEdgeKind::DirectCall)
+            .find(|(e, _)| e.target.local_def == Some(target_def))
+            .expect("call edge");
+        assert!(call_prov.outside_handled_region);
+        assert!(!call_prov.inside_handled_region);
+    }
+
+    // ConversionAssign with recovery mirrors Conversion: route is inside handled region,
+    // opener and recovery remain outside.
+    let assign_caller = DefId(4);
+    let target_local = DefId(5);
+    let r_fs = interner.intern("faber:fs/lege");
+    let assign_expr = HirExpression {
+        id: HirId(20),
+        kind: HirExpressionKind::ConversionAssign {
+            target: Box::new(HirExpression {
+                id: HirId(21),
+                kind: HirExpressionKind::Path(target_local),
+                span: span(),
+                ty: Some(ty_val),
+            }),
+            source: Box::new(HirExpression {
+                id: HirId(22),
+                kind: HirExpressionKind::Route {
+                    route: r_fs,
+                    opener: Some(Box::new(expr(
+                        23,
+                        HirExpressionKind::Call(
+                            Box::new(expr(24, HirExpressionKind::Path(opener_fn))),
+                            vec![],
+                            vec![],
+                            None,
+                        ),
+                    ))),
+                },
+                span: span(),
+                ty: Some(ty_val),
+            }),
+            recovery: Some(Box::new(expr(
+                25,
+                HirExpressionKind::Call(
+                    Box::new(expr(26, HirExpressionKind::Path(fallback_fn))),
+                    vec![],
+                    vec![],
+                    None,
+                ),
+            ))),
+            params: vec![],
+        },
+        span: span(),
+        ty: Some(ty_val),
+    };
+    let assign_table = analyze_hir(
+        vec![
+            fn_item(
+                4,
+                assign_caller.0,
+                interner.intern("assign_caller"),
+                HirBlock::simple(vec![expr_stmt(27, assign_expr)], None, span()),
+            ),
+            fn_item(
+                2,
+                opener_fn.0,
+                interner.intern("opener_fn"),
+                HirBlock::simple(vec![], None, span()),
+            ),
+            fn_item(
+                3,
+                fallback_fn.0,
+                interner.intern("fallback_fn"),
+                HirBlock::simple(vec![], None, span()),
+            ),
+        ],
+        &interner,
+    );
+    let assign_row = assign_table
+        .get(&DependencyOwner::Function(assign_caller))
+        .expect("assign row");
+    assert!(assign_row.is_complete());
+    let (_, fs_prov) = assign_row
+        .iter_routes()
+        .find(|(ev, _)| ev.route.canonical == "faber:fs/lege")
+        .expect("fs route");
+    assert!(fs_prov.inside_handled_region);
+    assert!(!fs_prov.outside_handled_region);
+    for target_def in [opener_fn, fallback_fn] {
+        let (_, call_prov) = assign_row
+            .edges_of_kind(DependencyEdgeKind::DirectCall)
+            .find(|(e, _)| e.target.local_def == Some(target_def))
+            .expect("assign call edge");
+        assert!(call_prov.outside_handled_region);
+        assert!(!call_prov.inside_handled_region);
     }
 }

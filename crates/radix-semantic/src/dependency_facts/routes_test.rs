@@ -952,11 +952,26 @@ fn synthetic_unsupported_route_targets_and_operands_fail_closed() {
         let row = table
             .get(&DependencyOwner::Function(DefId(def)))
             .expect("row");
+        let expected_reason = if def <= 2 {
+            IncompleteEvidenceReason::DynamicRoute
+        } else {
+            IncompleteEvidenceReason::UnresolvedRouteOperand
+        };
         assert!(
-            has_dynamic_route_reason(row),
-            "expected DynamicRoute on def {def}, got {:?}",
+            matches!(
+                &row.status,
+                EvidenceStatus::Incomplete(reasons) if reasons.contains(&expected_reason)
+            ),
+            "expected {expected_reason:?} on def {def}, got {:?}",
             row.status
         );
+        if def > 2 {
+            assert!(
+                !has_dynamic_route_reason(row),
+                "known route with unresolved operand on def {def} must not set DynamicRoute: {:?}",
+                row.status
+            );
+        }
         assert!(
             row.iter_routes().any(|(ev, _)| ev.is_unresolved()),
             "expected Unresolved route evidence on def {def}, got {:?}",
