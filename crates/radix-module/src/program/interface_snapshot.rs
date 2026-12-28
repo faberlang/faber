@@ -39,8 +39,8 @@ use radix_module::file_interface::{
     snapshot_space_domain_with_identity,
 };
 use radix_module::hir::{
-    DefId, HirConst, HirEnum, HirFunction, HirInterface, HirInterfaceMethod, HirItemKind, HirParam, HirParamMode,
-    HirSpaceDecl, HirStruct, HirTypeAlias, HirTypeParam,
+    DefId, HirConst, HirEnum, HirExpression, HirExpressionKind, HirFunction, HirInterface, HirInterfaceMethod,
+    HirItemKind, HirLiteral, HirParam, HirParamMode, HirSpaceDecl, HirStruct, HirTypeAlias, HirTypeParam,
 };
 use radix_module::semantic::passes::visibility_annotation::hir_member_visibility;
 use radix_module::semantic::{FuncSig, ParamType, SemanticParamMode, Type};
@@ -936,6 +936,49 @@ fn snapshot_interface_method(
     Ok(callable)
 }
 
+// Substitute only a checked, local signed integer constant. DefIds, never names,
+// identify the declaration; unsupported references still take the normal refusal path.
+fn literal_constant_default<'a>(
+    init: &HirExpression,
+    field_ty: radix_types::TypeId,
+    analysis: &'a AnalyzedModule,
+) -> Option<&'a HirExpression> {
+    let HirExpressionKind::Path(def_id) = init.kind else {
+        return None;
+    };
+    if !matches!(analysis.types.get(field_ty), Type::Primitive(radix_types::Primitive::Signed)) {
+        return None;
+    }
+    let item = analysis
+        .hir
+        .items
+        .iter()
+        .find(|item| item.def_id == def_id)?;
+    let HirItemKind::Constant(konst) = &item.kind else {
+        return None;
+    };
+    if konst.mutable || konst.statica.is_none() || konst.ty != Some(field_ty) {
+        return None;
+    }
+    // Do not broaden this to folded expressions: the authored initializer must be literal.
+    let authored = konst
+        .statica
+        .as_ref()?
+        .authored
+        .as_deref()
+        .unwrap_or(&konst.value);
+    if !matches!(
+        authored.kind,
+        HirExpressionKind::Literal(HirLiteral::Int(_) | HirLiteral::IntText { .. })
+    ) || !matches!(
+        konst.value.kind,
+        HirExpressionKind::Literal(HirLiteral::Int(_) | HirLiteral::IntText { .. })
+    ) {
+        return None;
+    }
+    Some(&konst.value)
+}
+
 /// Preserve struct construction and member contracts, including non-public members' visibility.
 /// A `sponte` field is optional; otherwise a field is required only if it has no initializer.
 /// Default snapshot errors fail extraction, while unrepresentable `implements` entries are dropped.
@@ -976,7 +1019,7 @@ fn snapshot_struct(
                     .as_ref()
                     .map(|init| {
                         InterfaceFieldDefault::snapshot(
-                            init,
+                            literal_constant_default(init, field.ty, analysis).unwrap_or(init),
                             &analysis.types,
                             &analysis.interner,
                             &analysis.resolver,

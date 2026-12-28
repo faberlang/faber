@@ -1,0 +1,25 @@
++++ toml
+locale = "en"
+
+[case]
+category = "package"
+
++++ faber
+import from "norma:console"
+import from "./draw"
+import from "./types"
+
+const signed DEFAULT_WIDTH = 99
+
+main {
+    let types.Tile defaulted = types.Tile {}
+    let types.Tile explicit = types.Tile { width = 7 }
+    console.out ⇇ "§\n"(draw.width())
+    console.out ⇇ "§\n"(defaulted.width)
+    console.out ⇇ "§\n"(explicit.width)
+}
+
++++ text stdout
+16
+16
+7

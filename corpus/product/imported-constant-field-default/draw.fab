@@ -1,0 +1,10 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "./types" let shapes
+
+@ public
+fn width() → signed {
+    return shapes.DEFAULT_WIDTH
+}

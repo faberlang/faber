@@ -1,0 +1,13 @@
++++ toml
+locale = "en"
+
++++ faber
+const signed UNRELATED = 91
+
+@ public
+const signed DEFAULT_WIDTH = 16
+
+@ public
+class Tile {
+    let signed width = DEFAULT_WIDTH
+}

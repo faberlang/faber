@@ -430,3 +430,26 @@ fn sorted_map_portable_hir_preserves_generic_defaults_and_policy_sites() {
     let decoded_interface = extract_file_interface_with_identity(&decoded, &names, "simple.fab", None).unwrap();
     assert_eq!(source_params, params(&decoded_interface));
 }
+
+#[test]
+fn interface_snapshot_local_integer_default() {
+    let config = Config::default()
+        .with_locale_pack(latin_locale_pack())
+        .with_target(crate::codegen::Target::HirFhir);
+    let session = Session::new(config);
+    for value in [16, 24] {
+        let source = format!(
+            "+++ toml\nlocale = \"en\"\n\n+++ faber\nconst signed NOISE = 77\nconst signed DEFAULT_WIDTH = {value}\n@ public\nclass Tile {{\n let signed width = DEFAULT_WIDTH\n}}\n"
+        );
+        let analyzed =
+            analyze_source(&session, "types.fab", &source, AnalyzeRequest::default()).expect("analyze producer");
+        let interface = extract_file_interface_with_identity(&analyzed, &["Tile".to_owned()], "types.fab", None)
+            .expect("snapshot default");
+        let FileExportKind::Struct(tile) = &interface.exports["Tile"].kind else {
+            panic!("expected struct")
+        };
+        let default = tile.fields[0].default.as_ref().expect("default");
+        let text = format!("{default:?}");
+        assert!(text.contains(&format!("Int({value})")), "{text}");
+    }
+}
