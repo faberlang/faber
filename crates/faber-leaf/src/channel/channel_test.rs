@@ -419,3 +419,66 @@ fn default_peer_forwards_unmatched_scoped_route_and_rejects_unscoped() {
 
     crate::channel::reset_handles();
 }
+
+#[cfg(unix)]
+#[test]
+fn unmanaged_listener_replacing_managed_listener_delivers_opens_to_next_events() {
+    let _guard = TEST_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    crate::channel::reset_handles();
+    let dir = tempfile::Builder::new()
+        .prefix("fch-swap-")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let sock1 = dir.path().join("s1.sock").to_string_lossy().into_owned();
+    let sock2 = dir.path().join("s2.sock").to_string_lossy().into_owned();
+
+    // Bind `"swap"` as a managed listener first, then replace with an unmanaged listener.
+    let managed = [
+        Arg::Str("swap".into()),
+        Arg::Str(sock1),
+        Arg::Bool(true),
+        Arg::Bool(true),
+    ];
+    assert_eq!(
+        serve("faber:channel/listen", &managed).unwrap().unwrap(),
+        Reply::Bool(true)
+    );
+    let unmanaged = [
+        Arg::Str("swap".into()),
+        Arg::Str(sock2.clone()),
+        Arg::Bool(true),
+        Arg::Bool(false),
+    ];
+    assert_eq!(
+        serve("faber:channel/listen", &unmanaged).unwrap().unwrap(),
+        Reply::Bool(true)
+    );
+    let conn = [Arg::Str("swap".into()), Arg::Str(sock2)];
+    assert_eq!(
+        serve("faber:channel/connect", &conn).unwrap().unwrap(),
+        Reply::Bool(true)
+    );
+    let open = [
+        Arg::Str("swap".into()),
+        Arg::Str("@acme/swap:ping".into()),
+        Arg::Int(1),
+    ];
+    serve("faber:channel/open", &open).unwrap().unwrap();
+
+    // Unfiltered `next_events` must receive the unmanaged replacement's `inbound_open`.
+    let Reply::List(evs) = serve("faber:channel/next_events", &[Arg::Int(500), Arg::Int(16)])
+        .unwrap()
+        .unwrap()
+    else {
+        panic!("expected event list");
+    };
+    assert!(
+        evs.iter()
+            .any(|ev| field_str(ev, "kind") == Some("inbound_open")
+                && field_str(ev, "listener") == Some("swap")),
+        "expected unmanaged replacement's inbound_open in next_events, got {evs:?}"
+    );
+    crate::channel::reset_handles();
+}

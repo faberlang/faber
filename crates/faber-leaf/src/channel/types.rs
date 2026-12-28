@@ -74,6 +74,7 @@ pub(super) enum ChannelCmd {
         name: String,
         sock_path: String,
         same_uid_only: bool,
+        managed: bool,
         tx: mpsc::Sender<io::Result<bool>>,
     },
     StopListen {
