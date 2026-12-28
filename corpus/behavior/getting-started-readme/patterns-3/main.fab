@@ -9,7 +9,7 @@ check_only = true
 diagnostics = ["E1765"]
 
 +++ faber
-import from "norma:console"
+import from "faber:console"
 
 fn first_byte(string s) → b8 ∪ none {
     ref list<b8> raw ← s.bytes()

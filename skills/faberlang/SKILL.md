@@ -247,7 +247,7 @@ or `rg`; see `references/source-map.md` for first stops per concern.
 | `crates/radix-program` | Multi-file package analysis, source selection, default-on `ir_cache` (`V2Store`) |
 | `crates/radix` | Thin library facade over `radix-module` and `radix-program` (no binary) |
 | `crates/faber-gen-norma` | Stage-2 Rust library generated from `native/norma/` (used by `emitters-gen/*`) |
-| `crates/faber-lir-bridge` | Zero-serialization projection from `radix_lir::Program` to `faber_gen_faber::lir` |
+| `crates/faber-lir-bridge` | Zero-serialization projection from `radix_lir::Program` to `faber_gen_norma::lir` |
 
 ### IDE, LSP & MCP (3)
 | Crate | Owns |

@@ -9,7 +9,7 @@ check_only = true
 diagnostics = ["E1765"]
 
 +++ faber
-import from "norma:console"
+import from "faber:console"
 
 main {
     console.out ⇇ "§\n"(2 + 2)

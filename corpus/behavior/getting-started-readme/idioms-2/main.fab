@@ -9,7 +9,7 @@ check_only = true
 diagnostics = ["E1765"]
 
 +++ faber
-import from "norma:console"
+import from "faber:console"
 
 main {
     let vf32[3] a ↤ [1.0, 2.0, 3.0]
