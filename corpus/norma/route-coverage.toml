@@ -8,6 +8,7 @@
 # path to its supporting file or directory.
 
 [not-applicable]
+"norma:crypto.ed25519_field_subtraction_test_values" = { path = "native/norma/src/crypto.fab", reason = "Test-only entry point exercised by the crypto.fab test section outside the Norma proof corpus." }
 "norma:db.query" = { path = "crates/faber/tests/fixtures/db-cursor/main.fab", reason = "SQLite cursor fixture runs outside the generated Norma proof corpus." }
 "norma:db.RowCursor.close" = { path = "crates/faber/tests/fixtures/db-cursor/main.fab", reason = "SQLite cursor fixture runs outside the generated Norma proof corpus." }
 "norma:db.RowCursor.next" = { path = "crates/faber/tests/fixtures/db-cursor/main.fab", reason = "SQLite cursor fixture runs outside the generated Norma proof corpus." }
