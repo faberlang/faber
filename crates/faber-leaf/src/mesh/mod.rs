@@ -28,6 +28,9 @@ mod types;
 mod wire;
 
 #[cfg(test)]
+#[path = "mesh_dynamic_routes_test.rs"]
+mod dynamic_routes_tests;
+#[cfg(test)]
 #[path = "mesh_edge_test.rs"]
 mod edge_tests;
 #[cfg(test)]
@@ -50,6 +53,8 @@ pub(crate) const ROUTES: &[&str] = &[
     "mesh:set_default_node",
     "mesh:add_link",
     "mesh:drop_link",
+    "mesh:add_route",
+    "mesh:remove_route",
     "mesh:call_async",
     "mesh:reply",
     "mesh:reply_error",

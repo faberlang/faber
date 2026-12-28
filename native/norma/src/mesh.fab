@@ -61,6 +61,10 @@ class AdminReply {
 @ public
 class Node {
     mut signed handle = 0
+    @ private
+    mut map<string, (value) capture → value ⇥ string> handlers = empty
+    @ private
+    mut bool stopped = false
 
     fn add_link(signed peer_id, string sock_path) → bool ⇥ fault.IoFault {
         return call 'faber:mesh/add_link' ([self.handle ↦ value, peer_id ↦ value, sock_path ↦ value]) ↦ bool
@@ -68,6 +72,85 @@ class Node {
 
     fn drop_link(signed peer_id) → bool {
         return call 'faber:mesh/drop_link' ([self.handle ↦ value, peer_id ↦ value]) ↦ bool ⊥ false
+    }
+
+    fn add_route(string route) → bool ⇥ fault.IoFault {
+        return call 'faber:mesh/add_route' ([self.handle ↦ value, route ↦ value]) ↦ bool
+    }
+
+    fn remove_route(string route) → bool {
+        return call 'faber:mesh/remove_route' ([self.handle ↦ value, route ↦ value]) ↦ bool ⊥ false
+    }
+
+    fn register_fn<T, R>(string route, (T) capture → R handler) → void ⇥ fault.IoFault {
+        let bool ? ← self.add_route(route)
+        let (value) capture → value ⇥ string wrapped ← fn (value raw) capture → value ⇥ string {
+            do {
+                let T input ↤ raw
+                let R out ← handler(input)
+                return out ↦ value
+            }
+            catch err {
+                let _ ? ← err
+                throw "invalid_argument"
+            }
+        }
+        self.handlers[route] ← wrapped
+    }
+
+    fn unregister(string route) → bool {
+        let _ prev ← self.handlers.get(route)
+        let bool had_handler ← prev ⊭ none
+
+        if had_handler {
+            self.handlers.delete(route)
+        }
+
+        let bool removed_route ← self.remove_route(route)
+        return had_handler or removed_route
+    }
+
+    @ private
+    fn dispatch_request(Event ev) → void {
+        let _ h ← self.handlers.get(ev.route)
+
+        if h ⊨ none {
+            let void ? ← self.reply_error(ev.in_id, "no_route") ⊥ pass
+            return
+        }
+
+        do {
+            let value out ← h(ev.payload)
+            let void ? ← self.reply(ev.in_id, out) ⊥ pass
+        }
+        catch err {
+            let string msg ← err
+            let void ? ← self.reply_error(ev.in_id, msg) ⊥ pass
+        }
+    }
+
+    fn serve_once(signed timeout_ms coalesce 50, signed max_batch coalesce 128) → bool ⇥ fault.IoFault {
+        if self.stopped then return false
+
+        let list<Event> evs ← self.next_events(timeout_ms, max_batch)
+
+        for from evs let ev {
+            if ev.kind ≡ "shutdown" then return false
+
+            if ev.kind ≡ "request" {
+                self.dispatch_request(ev)
+            }
+        }
+
+        return ¬ self.stopped
+    }
+
+    fn serve(signed poll_ms coalesce 50) → void ⇥ fault.IoFault {
+        for ∞ {
+            let bool keep_going ← self.serve_once(poll_ms, 128)
+
+            if ¬ keep_going then return
+        }
     }
 
     fn call_async(signed req_id, string route, value payload coalesce null) → void ⇥ fault.IoFault {
@@ -119,6 +202,7 @@ class Node {
     }
 
     fn stop() → bool {
+        self.stopped ← true
         return call 'faber:mesh/stop_node' (self.handle) ↦ bool ⊥ false
     }
 }

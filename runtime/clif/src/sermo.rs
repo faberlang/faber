@@ -955,6 +955,7 @@ fn element_arg(tag: i32, bits: i64) -> Option<Arg> {
         super::TAG_LIST => list_arg(list_elements(bits)),
         super::values::TAG_MATRIX => list_arg(&matrix_elements(bits)),
         super::TAG_MAP | super::TAG_LEDGER => Some(map_arg(bits)),
+        super::TAG_STRUCT => struct_arg(bits),
         _ => None,
     }
 }
@@ -1021,6 +1022,29 @@ fn map_arg(bits: i64) -> Arg {
     )
 }
 
+/// A named runtime record (`class`) as one recursive `Arg::Map` of its initialized fields.
+fn struct_arg(bits: i64) -> Option<Arg> {
+    // SAFETY: a TAG_STRUCT payload is null or a live runtime Record.
+    let record = unsafe { (bits as *const super::Record).as_ref() }?;
+    if record.variant {
+        return None;
+    }
+    Some(Arg::Map(
+        record
+            .fields
+            .as_slice()
+            .iter()
+            .filter(|field| field.initialized != 0 && !field.name.is_null())
+            .filter_map(|field| {
+                // SAFETY: initialized record fields carry live CLIF text handles as names.
+                let name = unsafe { super::text_str(super::text_bytes(field.name)).into_owned() };
+                let value = element_arg(field.tag, field.bits)?;
+                Some((name, value))
+            })
+            .collect(),
+    ))
+}
+
 /// Losslessly convert a boxed CLIF opener for an external `@owner/pkg:*` route.
 ///
 /// Unlike generic native-leaf openers, integer lists such as `[4, 8]` stay
@@ -1071,6 +1095,7 @@ fn external_element_arg(tag: i32, bits: i64) -> Result<Arg, &'static str> {
             .collect::<Result<Vec<Arg>, _>>()
             .map(Arg::List),
         super::TAG_MAP | super::TAG_LEDGER => external_map_arg(bits),
+        super::TAG_STRUCT => external_struct_arg(bits),
         _ => Err("unsupported external route argument tag"),
     }
 }
@@ -1092,6 +1117,27 @@ fn external_map_arg(bits: i64) -> Result<Arg, &'static str> {
         fields.push((name, external_element_arg(value_tag, value)?));
     }
     Ok(Arg::Map(fields))
+}
+
+fn external_struct_arg(bits: i64) -> Result<Arg, &'static str> {
+    // SAFETY: a TAG_STRUCT payload is null or a live runtime Record.
+    let Some(record) = (unsafe { (bits as *const super::Record).as_ref() }) else {
+        return Err("external route struct payload cannot be null");
+    };
+    if record.variant {
+        return Err("external route union variant payload is not supported");
+    }
+    let fields = record.fields.as_slice();
+    let mut out = Vec::with_capacity(fields.len());
+    for field in fields {
+        if field.initialized == 0 || field.name.is_null() {
+            continue;
+        }
+        // SAFETY: initialized record fields carry live CLIF text handles as names.
+        let name = unsafe { super::text_str(super::text_bytes(field.name)).into_owned() };
+        out.push((name, external_element_arg(field.tag, field.bits)?));
+    }
+    Ok(Arg::Map(out))
 }
 
 /// The tagged elements of a runtime list payload.

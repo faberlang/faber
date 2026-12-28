@@ -74,6 +74,8 @@ pub(crate) fn transport_call_error(
         LeafErrorKind::NotFound
     } else if msg == "ttl_exceeded" || msg == "timeout" {
         LeafErrorKind::TimedOut
+    } else if msg == "invalid_argument" {
+        LeafErrorKind::InvalidArgument
     } else {
         LeafErrorKind::Io
     };

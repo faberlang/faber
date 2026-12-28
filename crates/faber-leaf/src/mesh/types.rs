@@ -130,6 +130,14 @@ pub(super) enum NodeCmd {
         peer_id: u16,
         tx: mpsc::Sender<bool>,
     },
+    AddRoute {
+        route: String,
+        tx: mpsc::Sender<bool>,
+    },
+    RemoveRoute {
+        route: String,
+        tx: mpsc::Sender<bool>,
+    },
     CallAsync {
         req_id: i64,
         route: String,

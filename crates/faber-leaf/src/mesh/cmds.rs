@@ -2,8 +2,11 @@
 //! `Reply`, `ReplyError`, `Routes`, `Stats`, `Stop`) for `NodeState`.
 
 use super::node::NodeState;
-use super::types::{CALL_TTL, NodeCmd, OutboundCall, OutboundReplySink, push_node_event};
+use super::types::{
+    BestRoute, CALL_TTL, NodeCmd, OutboundCall, OutboundReplySink, push_node_event,
+};
 use faber_channel_wire::protocol::{FLAG_END_STREAM, FrameKind, RawFrame, Value, encode_value_vec};
+use faber_channel_wire::routing::fnv1a_64;
 
 impl NodeState {
     pub(super) fn handle_cmd(&mut self, cmd: NodeCmd) {
@@ -29,6 +32,41 @@ impl NodeState {
                     true
                 });
                 tx.send(existed || dropped).ok();
+            }
+            NodeCmd::AddRoute { route, tx } => {
+                let sig = fnv1a_64(&route);
+                let inserted = self.local_routes.insert(route.clone(), sig).is_none();
+                if inserted {
+                    if let Err(pos) = self.local_routes_sorted.binary_search(&route) {
+                        self.local_routes_sorted.insert(pos, route.clone());
+                    }
+                    self.best_routes.insert(
+                        route,
+                        BestRoute {
+                            next_hop: None,
+                            origin: self.my_id,
+                            sig_hash: sig,
+                            hops: 0,
+                            route_gen: self.route_gen,
+                        },
+                    );
+                    self.mark_my_lsa_dirty();
+                }
+                tx.send(inserted).ok();
+            }
+            NodeCmd::RemoveRoute { route, tx } => {
+                let removed = self.local_routes.remove(&route).is_some();
+                if removed {
+                    if let Ok(pos) = self.local_routes_sorted.binary_search(&route) {
+                        self.local_routes_sorted.remove(pos);
+                    }
+                    self.mark_my_lsa_dirty();
+                    // Recompute local best_routes immediately so loopback calls withdraw or
+                    // switch to a remote anycast origin right away while preserving LSA
+                    // coalescing via `my_lsa_dirty_since`.
+                    self.recompute_ls_routes();
+                }
+                tx.send(removed).ok();
             }
             NodeCmd::CallAsync {
                 req_id,
@@ -58,6 +96,10 @@ impl NodeState {
                 for sink in pending_local {
                     self.deliver_outbound_err(sink, 0, "peer_disconnected");
                 }
+                push_node_event(
+                    &self.events,
+                    Value::Map(vec![("kind".to_owned(), Value::Str("shutdown".to_owned()))]),
+                );
                 self.unlink_socket_once();
                 self.stopping = true;
                 tx.send(()).ok();

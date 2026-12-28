@@ -117,6 +117,68 @@ fn probe_single_reply() → bool {
     return false
 }
 
+fn wait_listener_int(channel.Listener listener, signed sid, bool pump) → signed {
+    for exclusive 50 {
+        if pump {
+            let bool ? ← listener.serve_once(20, 64)
+        }
+
+        let list<channel.Event> evs ← channel.next_events(20, 64)
+
+        for from evs let ev {
+            if ev.kind ≡ "item" and ev.stream_id ≡ sid {
+                let signed out ↤ ev.data ⊥ 0
+                return out
+            }
+        }
+    }
+
+    return -1
+}
+
+fn probe_listener_dispatch(string dir) → bool {
+    let string rpc_sock ← fs.join([dir, "rpc.sock"])
+    let channel.Listener ∪ none maybe ← channel.open_listener("rpc", rpc_sock, true) ⊥ null
+
+    if maybe ⊨ none then return false
+
+    let channel.Listener listener ← maybe
+    let bool connected ← channel.connect("rpc", rpc_sock) ⊥ false
+
+    if ¬ connected {
+        let bool ? ← listener.stop()
+        return false
+    }
+
+    let signed bonus ← 3
+    listener.register_fn<signed, signed>("@acme/ch:add_bonus", fn (signed x) capture → signed ∴ x + bonus)
+    listener.register_fn<signed, signed>("@acme/ch:finish", fn (signed x) capture → signed {
+        let bool ? ← listener.stop()
+        return x * 2
+    })
+
+    let signed sid1 ← channel.open_stream("rpc", "@acme/ch:add_bonus", 39 ↦ value) ⊥ 0
+
+    if sid1 ≼ 0 then return false
+
+    let signed out1 ← wait_listener_int(listener, sid1, true)
+    channel.close_stream(sid1)
+
+    if out1 ≢ 42 then return false
+
+    if ¬ listener.unregister("@acme/ch:add_bonus") then return false
+
+    let signed sid2 ← channel.open_stream("rpc", "@acme/ch:finish", 21 ↦ value) ⊥ 0
+
+    if sid2 ≼ 0 then return false
+
+    listener.serve(25)
+    let signed out2 ← wait_listener_int(listener, sid2, false)
+    channel.close_stream(sid2)
+    let bool ? ← channel.disconnect("rpc")
+    return out2 ≡ 42
+}
+
 main {
     let string dir ← fs.create_temp_dir("", "fch-")
     let string sock ← fs.join([dir, "echo.sock"])
@@ -126,6 +188,7 @@ main {
     assert probe_single_reply()
     let bool ? ← channel.disconnect("echo")
     let bool ? ← channel.stop_listen("echo")
+    assert probe_listener_dispatch(dir)
     let void ? ← fs.remove_tree(dir) ⊥ pass
     console.out ⇇ "§\n"("channel-roundtrip-ok")
 }
