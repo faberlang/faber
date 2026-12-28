@@ -260,9 +260,19 @@ impl Emitter<'_> {
             Value::Match => Err(not_yet("showing a regex match value")),
             Value::Map(..) => Err(not_yet("showing a map")),
             Value::Tensor(_) => Err(not_yet("showing a tensor")),
-            Value::Vector(element, width) => self.vector_show(operand, element, width),
+            Value::Vector(element, width) => {
+                // WHY: `vector_show` formats into a bare stack buffer with no `faber_text_header`.
+                // Arena-copying seals the header before `faber_join` / `faber_text_hdr` or escapes.
+                self.support.need(Helper::TextAlloc);
+                let shown = self.vector_show(operand, element, width)?;
+                Ok(format!("faber_text_from_cstr(faber_a, {shown})"))
+            }
             Value::Matrix(element, rows, columns) => {
-                Ok(self.matrix_show(operand, element, rows, columns))
+                // WHY: `matrix_show` formats into a bare stack buffer with no `faber_text_header`.
+                // Arena-copying seals the header before `faber_join` / `faber_text_hdr` or escapes.
+                self.support.need(Helper::TextAlloc);
+                let shown = self.matrix_show(operand, element, rows, columns);
+                Ok(format!("faber_text_from_cstr(faber_a, {shown})"))
             }
             Value::Class(def_id) => self.show_genus(&operand.text, def_id),
             Value::Record(_) => Err(not_yet("showing a structural record as text")),
@@ -283,3 +293,7 @@ impl Emitter<'_> {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "text_test.rs"]
+mod text_test;
