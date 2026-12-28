@@ -1,0 +1,220 @@
++++ toml
+locale = "en"
+
++++ faber
+# mesh.fab — Autonomous OSPF-lite Link-State + zero-copy multi-hop routing mesh.
+
+import from "faber:fault"
+
+@ conversion
+fn io_fault(value raw) → fault.IoFault {
+    return fault.io_fault_from(raw)
+}
+
+# One event drained from `next_events`: `"request"`, `"reply"`, or `"shutdown"`.
+@ public
+class Event {
+    mut string kind = ""
+    mut signed in_id = 0
+    mut signed req_id = 0
+    mut string route = ""
+    mut signed hops = 0
+    mut bool ok = false
+    mut string error = ""
+    mut value payload = null
+    mut value data = null
+}
+
+# One routing-table entry returned by `routes`.
+@ public
+class RouteEntry {
+    mut string route = ""
+    mut signed hops = 0
+    mut signed next_hop = -1
+    mut signed origin = 0
+}
+
+# Snapshot of live counters returned by `stats`.
+@ public
+class NodeStats {
+    mut signed node_id = 0
+    mut signed link_count = 0
+    mut signed routes_count = 0
+    mut signed gossip_tx = 0
+    mut signed gossip_rx = 0
+    mut signed transit_forwarded = 0
+    mut signed ttl_exceeded = 0
+    mut signed local_served = 0
+    mut signed active_splices = 0
+}
+
+# One reply row returned by `admin_call_many`.
+@ public
+class AdminReply {
+    mut string peer = ""
+    mut bool ok = false
+    mut string error = ""
+    mut value data = null
+}
+
+fn map_str(map<string, value> fields, string key) → string {
+    let value ∪ none raw ← fields.get(key)
+
+    if raw ⊨ none then return ""
+
+    let string out ↤ raw ⊥ ""
+    return out
+}
+
+fn map_int(map<string, value> fields, string key, signed fallback) → signed {
+    let value ∪ none raw ← fields.get(key)
+
+    if raw ⊨ none then return fallback
+
+    let signed out ↤ raw ⊥ fallback
+    return out
+}
+
+fn map_bool(map<string, value> fields, string key, bool fallback) → bool {
+    let value ∪ none raw ← fields.get(key)
+
+    if raw ⊨ none then return fallback
+
+    let bool out ↤ raw ⊥ fallback
+    return out
+}
+
+fn map_val(map<string, value> fields, string key) → value {
+    let value ∪ none raw ← fields.get(key)
+
+    if raw ⊨ none then return null
+
+    return raw ⁇ null
+}
+
+fn parse_event(value raw) → Event {
+    let map<string, value> f ↤ raw ⊥ empty
+    return Event { kind ← map_str(f, "kind"), in_id ← map_int(f, "in_id", 0), req_id ← map_int(f, "req_id", 0), route ← map_str(f, "route"), hops ← map_int(f, "hops", 0), ok ← map_bool(f, "ok", false), error ← map_str(f, "error"), payload ← map_val(f, "payload"), data ← map_val(f, "data") }
+}
+
+fn parse_route_entry(value raw) → RouteEntry {
+    let map<string, value> f ↤ raw ⊥ empty
+    return RouteEntry { route ← map_str(f, "route"), hops ← map_int(f, "hops", 0), next_hop ← map_int(f, "next_hop", -1), origin ← map_int(f, "origin", 0) }
+}
+
+fn parse_admin_reply(value raw) → AdminReply {
+    let map<string, value> f ↤ raw ⊥ empty
+    return AdminReply { peer ← map_str(f, "peer"), ok ← map_bool(f, "ok", false), error ← map_str(f, "error"), data ← map_val(f, "data") }
+}
+
+# Start this process's mesh node bound at `sock_path`, advertising `routes` (CSV or list).
+@ public
+fn start_node(signed node_id, string sock_path, list<string> local_routes coalesce empty) → bool ⇥ fault.IoFault {
+    return call 'faber:mesh/start_node' ([node_id ↦ value, sock_path ↦ value, local_routes ↦ value]) ↦ bool
+}
+
+# Stop this process's active mesh node and unlink its socket.
+@ public
+fn stop_node() → bool {
+    return call 'faber:mesh/stop_node' ↦ bool ⊥ false
+}
+
+# Register a peer link from this node to `peer_id` at `sock_path`.
+@ public
+fn add_link(signed peer_id, string sock_path) → bool ⇥ fault.IoFault {
+    return call 'faber:mesh/add_link' ([peer_id ↦ value, sock_path ↦ value]) ↦ bool
+}
+
+# Remove a peer link from this node to `peer_id`.
+@ public
+fn drop_link(signed peer_id) → bool {
+    return call 'faber:mesh/drop_link' (peer_id) ↦ bool ⊥ false
+}
+
+# Dispatch an asynchronous multi-hop RPC on `route`, correlated by `req_id`.
+@ public
+fn call_async(signed req_id, string route, value payload coalesce null) → void ⇥ fault.IoFault {
+    return call 'faber:mesh/call_async' ([req_id ↦ value, route ↦ value, payload]) ↦ void
+}
+
+# Reply normally to an inbound mesh request `in_id`.
+@ public
+fn reply(signed in_id, value payload) → void ⇥ fault.IoFault {
+    return call 'faber:mesh/reply' ([in_id ↦ value, payload]) ↦ void
+}
+
+# Reply with an error message to an inbound mesh request `in_id`.
+@ public
+fn reply_error(signed in_id, string message) → void ⇥ fault.IoFault {
+    return call 'faber:mesh/reply_error' ([in_id ↦ value, message ↦ value]) ↦ void
+}
+
+# Wait up to `timeout_ms` and drain up to `max_batch` node events.
+@ public
+fn next_events(signed timeout_ms coalesce 50, signed max_batch coalesce 128) → list<Event> ⇥ fault.IoFault {
+    let value raw ↤ call 'faber:mesh/next_events' ([timeout_ms ↦ value, max_batch ↦ value])
+    let list<value> rows ↤ raw ⊥ empty
+    mut list<Event> out ← empty
+
+    for from rows let row {
+        out.append(parse_event(row))
+    }
+
+    return out
+}
+
+# Snapshot this node's current Link-State forwarding table.
+@ public
+fn routes() → list<RouteEntry> ⇥ fault.IoFault {
+    let value raw ↤ call 'faber:mesh/routes'
+    let map<string, value> doc ↤ raw ⊥ empty
+    let value raw_rows ← map_val(doc, "routes")
+    let list<value> rows ↤ raw_rows ⊥ empty
+    mut list<RouteEntry> out ← empty
+
+    for from rows let row {
+        out.append(parse_route_entry(row))
+    }
+
+    return out
+}
+
+# Snapshot this node's live routing and zero-copy splice counters.
+@ public
+fn stats() → NodeStats ⇥ fault.IoFault {
+    let value raw ↤ call 'faber:mesh/stats'
+    let map<string, value> f ↤ raw ⊥ empty
+    return NodeStats { node_id ← map_int(f, "node_id", 0), link_count ← map_int(f, "link_count", 0), routes_count ← map_int(f, "routes_count", 0), gossip_tx ← map_int(f, "gossip_tx", 0), gossip_rx ← map_int(f, "gossip_rx", 0), transit_forwarded ← map_int(f, "transit_forwarded", 0), ttl_exceeded ← map_int(f, "ttl_exceeded", 0), local_served ← map_int(f, "local_served", 0), active_splices ← map_int(f, "active_splices", 0) }
+}
+
+# Connect the persistent admin client to mesh node `name` at `sock_path`.
+@ public
+fn admin_connect(string name, string sock_path) → bool ⇥ fault.IoFault {
+    return call 'faber:mesh/admin_connect' ([name ↦ value, sock_path ↦ value]) ↦ bool
+}
+
+# Disconnect the admin client from mesh node `name`.
+@ public
+fn admin_disconnect(string name) → bool {
+    return call 'faber:mesh/admin_disconnect' (name) ↦ bool ⊥ false
+}
+
+# Send one admin control RPC (`admin:info`, `admin:routes`, `admin:route_digest`, etc.).
+@ public
+fn admin_call(string peer, string route, value payload coalesce null) → value ⇥ fault.IoFault {
+    return call 'faber:mesh/admin_call' ([peer ↦ value, route ↦ value, payload]) ↦ value
+}
+
+# Pipeline a batch of `[peer, route, payload]` admin RPCs in parallel across connected nodes.
+@ public
+fn admin_call_many(list<value> reqs) → list<AdminReply> ⇥ fault.IoFault {
+    let value raw ↤ call 'faber:mesh/admin_call_many' (reqs)
+    let list<value> rows ↤ raw ⊥ empty
+    mut list<AdminReply> out ← empty
+
+    for from rows let row {
+        out.append(parse_admin_reply(row))
+    }
+
+    return out
+}

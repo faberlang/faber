@@ -25,7 +25,7 @@ pub(super) const INITIAL_STREAM_WINDOW: u32 = 1024 * 1024;
 pub(super) const WINDOW_UPDATE_THRESHOLD: u32 = 256 * 1024;
 
 /// Outcome of initiating a non-blocking Unix domain socket `connect(2)`.
-pub(super) enum NonBlockingConnect {
+pub(crate) enum NonBlockingConnect {
     /// Connection completed synchronously.
     Connected(UnixStream),
     /// Kernel accepted `connect(2)` asynchronously (`EINPROGRESS`); await reactor writability.
@@ -252,7 +252,7 @@ fn build_sockaddr_un(path: &str) -> io::Result<(libc::sockaddr_un, libc::socklen
 }
 
 /// Initiate a non-blocking `AF_UNIX` stream `connect(2)` without stalling the reactor thread.
-pub(super) fn start_nonblocking_connect(path: &str) -> io::Result<NonBlockingConnect> {
+pub(crate) fn start_nonblocking_connect(path: &str) -> io::Result<NonBlockingConnect> {
     let (addr, socklen) = build_sockaddr_un(path)?;
     // SAFETY: creating a new Unix stream socket has no preconditions.
     let fd = unsafe { libc::socket(libc::AF_UNIX, libc::SOCK_STREAM, 0) };
@@ -284,7 +284,7 @@ pub(super) fn start_nonblocking_connect(path: &str) -> io::Result<NonBlockingCon
 }
 
 /// Query and clear `SO_ERROR` on a socket finishing a non-blocking `connect(2)`.
-pub(super) fn take_socket_error(fd: RawFd) -> io::Result<()> {
+pub(crate) fn take_socket_error(fd: RawFd) -> io::Result<()> {
     let mut so_err: libc::c_int = 0;
     let mut len = libc::socklen_t::try_from(std::mem::size_of::<libc::c_int>())
         .map_err(|_| io::Error::other("socklen overflow"))?;
@@ -312,7 +312,7 @@ pub(super) fn take_socket_error(fd: RawFd) -> io::Result<()> {
 ///
 /// Refuses existing non-socket paths (`AlreadyExists`) and live listeners (`AddrInUse`);
 /// unlinks `path` only when it is verified to be a stale socket (`ConnectionRefused`).
-pub(super) fn prepare_bind_path(path: &Path) -> io::Result<()> {
+pub(crate) fn prepare_bind_path(path: &Path) -> io::Result<()> {
     let meta = match std::fs::symlink_metadata(path) {
         Ok(m) => m,
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),

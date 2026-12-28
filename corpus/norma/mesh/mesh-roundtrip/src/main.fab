@@ -1,0 +1,81 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+import from "norma:fs"
+
+import from "norma:mesh"
+
+fn handle_node_event(mesh.Event ev, mut bool saw_ok, mut bool saw_err) → void {
+    if ev.kind ≡ "request" {
+        if ev.route ≡ "@mesh/n-0:echo" {
+            let void ? ← mesh.reply(ev.in_id, "pong" ↦ value) ⊥ pass
+        }
+        else {
+            let void ? ← mesh.reply_error(ev.in_id, "boom") ⊥ pass
+        }
+        return
+    }
+
+    if ev.kind ≡ "reply" and ev.req_id ≡ 1 and ev.ok {
+        saw_ok ← true
+    }
+    elif ev.kind ≡ "reply" and ev.req_id ≡ 2 and ¬ ev.ok {
+        saw_err ← true
+    }
+}
+
+fn probe_loopback() → bool {
+    let void ? ← mesh.call_async(1, "@mesh/n-0:echo", "ping" ↦ value) ⊥ pass
+    let void ? ← mesh.call_async(2, "@mesh/n-0:fail", null) ⊥ pass
+    mut bool saw_ok ← false
+    mut bool saw_err ← false
+
+    for exclusive 100 while ¬ (saw_ok and saw_err) {
+        let list<mesh.Event> evs ← mesh.next_events(50, 64) ⊥ empty
+
+        for from evs let ev {
+            handle_node_event(ev, mut saw_ok, mut saw_err)
+        }
+    }
+
+    return saw_ok and saw_err
+}
+
+fn probe_admin(string sock) → bool {
+    let bool connected ← mesh.admin_connect("n0", sock) ⊥ false
+
+    if ¬ connected then return false
+
+    let value ? ← mesh.admin_call("n0", "admin:info", null) ⊥ null
+    let list<value> req ← ["n0" ↦ value, "admin:routes" ↦ value, null]
+    let list<mesh.AdminReply> batch ← mesh.admin_call_many([req ↦ value]) ⊥ empty
+    let bool ? ← mesh.admin_disconnect("n0")
+    return batch.length() ≡ 1 and batch[0].ok
+}
+
+main {
+    let string dir ← fs.create_temp_dir("", "fmesh-")
+    let string sock ← fs.join([dir, "n-0.sock"])
+    let bool started ← mesh.start_node(0, sock, ["@mesh/n-0:echo", "@mesh/n-0:fail"]) ⊥ false
+    assert started
+    let bool ? ← mesh.add_link(1, fs.join([dir, "n-1.sock"])) ⊥ false
+    let bool ? ← mesh.drop_link(1)
+    let list<mesh.RouteEntry> table ← mesh.routes() ⊥ empty
+    assert table.length() ≡ 2
+    let mesh.NodeStats st ← mesh.stats() ⊥ mesh.NodeStats {}
+    assert st.routes_count ≡ 2
+    assert probe_loopback()
+    assert probe_admin(sock)
+    assert mesh.stop_node()
+    let void ? ← fs.remove_tree(dir) ⊥ pass
+    console.out ⇇ "§\n"("mesh-roundtrip-ok")
+}
+
++++ text stdout
+mesh-roundtrip-ok
