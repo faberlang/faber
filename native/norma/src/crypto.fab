@@ -913,8 +913,32 @@ fn verify_ed25519(list<b8> public_key, list<b8> message, list<b8> signature) →
     return point_eq(lhs, r)
 }
 
+# Exercise field subtraction and canonicalization on the carry boundary.
+@ public
+fn field_subtraction_boundary_test() → bool {
+    let list<signed> a ← [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    let list<signed> b ← [65534, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535]
+    let list<signed> result ← fe_sub(fe_mul(a, fe_one()), fe_mul(b, fe_one()))
+    let list<signed> expected ← [65481, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 32767]
+    let list<signed> canonical ← fe_canonical(result)
+
+    for exclusive 16 let i {
+        if result[i] ≺ 0 or result[i] ≽ 65536 or canonical[i] ≢ expected[i] {
+            return false
+        }
+    }
+
+    return true
+}
+
 +++ faber test
 import from "./crypto" let crypto
+
+describe "Ed25519 field subtraction" {
+    test "top limb remains unsigned and subtraction stays congruent" {
+        assert crypto.field_subtraction_boundary_test()
+    }
+}
 
 describe "Ed25519 verification" {
     test "verifies RFC 8032 vectors and rejects tampered or non-canonical inputs" {
