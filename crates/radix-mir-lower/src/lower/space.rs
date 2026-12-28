@@ -395,6 +395,21 @@ impl FunctionBuilder<'_> {
             }
         };
 
+        if let Some(axis) = domain
+            .axes
+            .iter()
+            .find(|axis| axis.requires_runtime_uniqueness_check)
+        {
+            self.errors.push(MirError::not_yet(
+                expr.span,
+                format!(
+                    "unresolved symbolic coordinates on space axis {:?} require a runtime uniqueness check",
+                    axis.name
+                ),
+            ));
+            return None;
+        }
+
         let mut coord_locals: Vec<Option<MirLocalId>> = vec![None; domain.axes.len()];
         let mut const_coords: Vec<Option<SpaceAxisValue>> = vec![None; domain.axes.len()];
         let mut needs_domain_check: Vec<bool> = vec![true; domain.axes.len()];
