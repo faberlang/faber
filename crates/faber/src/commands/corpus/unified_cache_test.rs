@@ -824,88 +824,305 @@ fn incompatible_target_profiles_refuse_reuse_without_poisoning_baseline() {
     assert_eq!(warm.cases[0].frontend_analyses, 0);
 }
 
+// Stub backend for single file (no ./helper or ext:lib).
+struct StubSingle(PathBuf, RefCell<Vec<String>>);
+impl StubSingle {
+    fn new(path: PathBuf) -> Self {
+        Self(path, RefCell::new(Vec::new()))
+    }
+}
+impl BackendHooks for StubSingle {
+    fn emit_external_hir(
+        &self,
+        target: &str,
+        _entry_path: &Path,
+        unit: &AnalyzedModule,
+        _config: &radix::module::driver::Config,
+        _widen_host_floats: bool,
+        _setup_timeout: Duration,
+        _limits: &ResourceLimits,
+    ) -> EmitBytesOutcome {
+        if let Some(middle) = unit.provider_units.get("./middle") {
+            let middle = middle.lock_unit().expect("middle provider");
+            let leaf = middle.nested.get("./leaf").expect("leaf provider");
+            let leaf = leaf.lock_unit().expect("leaf provider lock");
+            let code = emit_from_analyzed(&leaf.hir, &leaf.types, &leaf.interner)
+                .expect("emit leaf")
+                .code;
+            self.1.borrow_mut().push(code);
+        }
+        EmitBytesOutcome::Bytes(format!("/* {target} */").into_bytes())
+    }
+    fn build_external(
+        &self,
+        target: &str,
+        _bytes: &[u8],
+        _contract: &TargetContract,
+        _work_dir: &Path,
+        _limits: &ResourceLimits,
+    ) -> TargetPrep {
+        TargetPrep::Runnable {
+            program: write_verdict_script(&self.0, &format!("s-{target}.sh"), "ok\n", 0),
+            args: Vec::new(),
+            env: Vec::new(),
+            output_dir: None,
+        }
+    }
+    fn emit_isa_object(
+        &self,
+        _validated: &radix_mir::ValidatedMir<'_>,
+        _setup_timeout: Duration,
+        _limits: &ResourceLimits,
+    ) -> (EmitBytesOutcome, bool) {
+        (EmitBytesOutcome::Bytes(Vec::new()), true)
+    }
+    fn prepare_isa_runnable(
+        &self,
+        _bytes: &[u8],
+        _has_main: bool,
+        _contract: &TargetContract,
+        _work_dir: &Path,
+    ) -> TargetPrep {
+        unreachable!()
+    }
+    fn prepare_clif_jit(
+        &self,
+        _entry: &Path,
+        _lowered: &radix::module::mir::LoweredMirUnit<'_>,
+        _contract: &TargetContract,
+        _work_dir: &Path,
+        _limits: &ResourceLimits,
+        _device: &str,
+    ) -> TargetPrep {
+        unreachable!()
+    }
+}
+
 #[test]
-fn ineligible_single_file_shape_reports_explicit_miss_reason() {
+fn standalone_cache_lifecycle() {
     let work = TempDir::new().expect("tempdir");
     let single = work.path().join("single.fab");
     write_file(
         &single,
-        "+++ toml\nlocale = \"en\"\n\n+++ faber\nimport from \"norma:console\"\n\nmain {\n    console.out ⇇ \"ok\\n\"\n}\n\n+++ text stdout\nok\n",
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\nmain {\n    assert 1 ≡ 1\n}\n\n+++ text stdout\nok\n",
     );
     let manifest = manifest::load_single_manifest(&single, &["c", "go"])
         .unwrap_or_else(|err| panic!("single manifest: {}", err.message));
     let mut cfg = UnifiedConfig::new(2, work.path().join("work"));
     cfg.cache_dir = Some(work.path().join("cache"));
 
-    // Stub backend for single file (no ./helper or ext:lib).
-    struct StubSingle(PathBuf);
-    impl BackendHooks for StubSingle {
-        fn emit_external_hir(
-            &self,
-            target: &str,
-            _entry_path: &Path,
-            _unit: &AnalyzedModule,
-            _config: &radix::module::driver::Config,
-            _widen_host_floats: bool,
-            _setup_timeout: Duration,
-            _limits: &ResourceLimits,
-        ) -> EmitBytesOutcome {
-            EmitBytesOutcome::Bytes(format!("/* {target} */").into_bytes())
-        }
-        fn build_external(
-            &self,
-            target: &str,
-            _bytes: &[u8],
-            _contract: &TargetContract,
-            _work_dir: &Path,
-            _limits: &ResourceLimits,
-        ) -> TargetPrep {
-            TargetPrep::Runnable {
-                program: write_verdict_script(&self.0, &format!("s-{target}.sh"), "ok\n", 0),
-                args: Vec::new(),
-                env: Vec::new(),
-                output_dir: None,
-            }
-        }
-        fn emit_isa_object(
-            &self,
-            _validated: &radix_mir::ValidatedMir<'_>,
-            _setup_timeout: Duration,
-            _limits: &ResourceLimits,
-        ) -> (EmitBytesOutcome, bool) {
-            (EmitBytesOutcome::Bytes(Vec::new()), true)
-        }
-        fn prepare_isa_runnable(
-            &self,
-            _bytes: &[u8],
-            _has_main: bool,
-            _contract: &TargetContract,
-            _work_dir: &Path,
-        ) -> TargetPrep {
-            unreachable!()
-        }
-        fn prepare_clif_jit(
-            &self,
-            _entry: &Path,
-            _lowered: &radix::module::mir::LoweredMirUnit<'_>,
-            _contract: &TargetContract,
-            _work_dir: &Path,
-            _limits: &ResourceLimits,
-            _device: &str,
-        ) -> TargetPrep {
-            unreachable!()
-        }
-    }
-
-    let report = run_manifest(&manifest, &cfg, &StubSingle(work.path().join("scripts")));
+    let report = run_manifest(
+        &manifest,
+        &cfg,
+        &StubSingle::new(work.path().join("scripts")),
+    );
     let cache = report.cases[0].cache.as_ref().expect("single cache");
     assert_eq!(cache.status, CacheStatus::Miss);
+    assert_eq!(cache.miss_reason, Some(CacheMissReason::Cold));
+    assert!(cache.baseline_digest.is_some());
+    assert_eq!(report.cases[0].frontend_analyses, 1);
+    assert_eq!(report.summary.passed, 2);
+    let warm = run_manifest(
+        &manifest,
+        &cfg,
+        &StubSingle::new(work.path().join("scripts")),
+    );
+    let cache = warm.cases[0].cache.as_ref().expect("warm cache");
+    assert_eq!(cache.status, CacheStatus::Hit);
+    assert_eq!(cache.reanalyzed_modules, 0);
+    assert_eq!(cache.skipped_modules, 1);
+    assert!(!cache.verdicts_reused);
+    assert_eq!(warm.summary.passed, 2);
+
+    let added = manifest::load_single_manifest(&single, &["c", "go", "rust"])
+        .unwrap_or_else(|err| panic!("single manifest: {}", err.message));
+    let run = run_manifest(&added, &cfg, &StubSingle::new(work.path().join("scripts")));
+    assert_eq!(
+        run.cases[0].cache.as_ref().expect("added cache").status,
+        CacheStatus::Hit
+    );
+    assert_eq!(run.cases[0].frontend_analyses, 0);
+    assert_eq!(run.summary.passed, 3);
+
+    write_file(
+        &single,
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\nmain {\n    assert 2 ≡ 2\n}\n\n+++ text stdout\nok\n",
+    );
+    let edited = run_manifest(
+        &manifest,
+        &cfg,
+        &StubSingle::new(work.path().join("scripts")),
+    );
+    assert_eq!(
+        edited.cases[0].cache.as_ref().expect("edited cache").status,
+        CacheStatus::PartialHit
+    );
+    assert_eq!(edited.cases[0].frontend_analyses, 1);
+    let warm = run_manifest(
+        &manifest,
+        &cfg,
+        &StubSingle::new(work.path().join("scripts")),
+    );
+    assert_eq!(
+        warm.cases[0].cache.as_ref().expect("warm cache").status,
+        CacheStatus::Hit
+    );
+
+    let canonical = fs::canonicalize(&single).expect("canonical entry");
+    let entry_dir = case_cache_dir(
+        cfg.cache_dir.as_ref().expect("cache dir"),
+        &canonical,
+        &manifest.cases[0].id,
+    );
+    let record: super::unified_cache_store::CachedEntryRecord =
+        serde_json::from_slice(&fs::read(entry_dir.join("metadata.json")).expect("metadata"))
+            .expect("record");
+    let blob = radix::program::ir_cache::BlobStore::new(&entry_dir)
+        .blob_path(&record.evidence_blob.sha256)
+        .expect("snapshot blob");
+    fs::write(blob, b"corrupt").expect("corrupt blob");
+    let repaired = run_manifest(
+        &manifest,
+        &cfg,
+        &StubSingle::new(work.path().join("scripts")),
+    );
+    assert!(matches!(
+        repaired.cases[0]
+            .cache
+            .as_ref()
+            .expect("repair cache")
+            .miss_reason,
+        Some(CacheMissReason::CorruptEntry { .. })
+    ));
+    let warm = run_manifest(
+        &manifest,
+        &cfg,
+        &StubSingle::new(work.path().join("scripts")),
+    );
+    assert_eq!(
+        warm.cases[0].cache.as_ref().expect("warm cache").status,
+        CacheStatus::Hit
+    );
+}
+
+#[test]
+fn three_local_graph_reuses_unchanged_dependents() {
+    let work = TempDir::new().expect("tempdir");
+    let root = work.path().join("app");
+    write_file(
+        &root.join("faber.toml"),
+        "[package]\nname = \"local\"\nversion = \"2.3.4\"\nedition = \"balbus\"\n[paths]\nsource = \".\"\nentry = \"main.fab\"\n[build]\nkind = \"bin\"\n[locale]\nlocale = \"en\"\n",
+    );
+    let main = root.join("main.fab");
+    write_file(
+        &main,
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\nimport from \"./middle\" let middle\nmain {\n    assert middle.value() ≡ 1\n}\n\n+++ text stdout\nok\n",
+    );
+    write_file(
+        &root.join("middle.fab"),
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\nimport from \"./leaf\" let leaf\n@ public\nfn value() → signed {\n    return leaf.value()\n}\n",
+    );
+    let leaf = root.join("leaf.fab");
+    let v1 = "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn value() → signed {\n    return 1\n}\n";
+    write_file(&leaf, v1);
+    let manifest = manifest::load_single_manifest(&main, &["c"])
+        .unwrap_or_else(|err| panic!("manifest: {}", err.message));
+    let mut cfg = UnifiedConfig::new(1, work.path().join("work"));
+    cfg.cache_dir = Some(work.path().join("cache"));
+    let backend = StubSingle::new(work.path().join("scripts"));
+    let cold = run_manifest(&manifest, &cfg, &backend);
+    assert_eq!(
+        cold.cases[0].cache.as_ref().expect("cold").status,
+        CacheStatus::Miss
+    );
+    assert_eq!(cold.cases[0].frontend_analyses, 3);
+    let warm = run_manifest(&manifest, &cfg, &backend);
+    assert_eq!(
+        warm.cases[0].cache.as_ref().expect("warm").status,
+        CacheStatus::Hit
+    );
+    assert_eq!(warm.cases[0].frontend_analyses, 0);
+    assert!(
+        backend
+            .1
+            .borrow()
+            .last()
+            .expect("warm emitted leaf")
+            .contains("return 1")
+    );
+    write_file(&leaf, &v1.replace("return 1", "return 2"));
+    let edit = run_manifest(&manifest, &cfg, &backend);
+    let cache = edit.cases[0].cache.as_ref().expect("edit");
+    assert_eq!(cache.status, CacheStatus::PartialHit);
+    assert_eq!(cache.reanalyzed_modules, 1);
+    assert_eq!(cache.skipped_modules, 2);
+    assert!(!cache.verdicts_reused);
+    assert_eq!(edit.summary.passed, 1);
+    assert!(
+        backend
+            .1
+            .borrow()
+            .last()
+            .expect("edited emitted leaf")
+            .contains("return 2")
+    );
+    write_file(
+        &leaf,
+        &(v1.to_owned() + "\n@ public\nfn extra() → signed {\n    return 3\n}\n"),
+    );
+    let changed = run_manifest(&manifest, &cfg, &backend);
+    assert_eq!(
+        changed.cases[0]
+            .cache
+            .as_ref()
+            .expect("interface change")
+            .status,
+        CacheStatus::Miss
+    );
+    assert!(changed.cases[0].frontend_analyses >= 3);
+}
+
+#[test]
+fn provider_with_three_local_modules_is_ineligible() {
+    let fx = EligibleFixture::new(HELPER_V1);
+    write_file(
+        &fx.app_root.join("src/extra.fab"),
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn value() → signed {\n    return 0\n}\n",
+    );
+    let main = MAIN_SRC
+        .replace(
+            "import from \"./helper\" let helper",
+            "import from \"./helper\" let helper\nimport from \"./extra\" let extra",
+        )
+        .replace(
+            "helper.compute(5) + ext.scale(2)",
+            "helper.compute(5) + ext.scale(2) + extra.value()",
+        );
+    write_file(&fx.entry, &main);
+    let manifest = fx.manifest(&["c"]);
+    let report = run_manifest(
+        &manifest,
+        &fx.config(&["c"]),
+        &StubSingle::new(fx.script_dir.join("negative")),
+    );
+    let cache = report.cases[0].cache.as_ref().expect("cache");
     assert!(matches!(
         cache.miss_reason,
         Some(CacheMissReason::IneligiblePackageShape { .. })
     ));
-    assert_eq!(report.cases[0].frontend_analyses, 1);
-    assert_eq!(report.summary.passed, 2);
+    assert_eq!(report.cases[0].frontend_analyses, 3);
+    assert!(!cache.verdicts_reused);
+    assert!(cache.baseline_digest.is_none());
+    let again = run_manifest(
+        &manifest,
+        &fx.config(&["c"]),
+        &StubSingle::new(fx.script_dir.join("negative-again")),
+    );
+    assert!(matches!(
+        again.cases[0].cache.as_ref().expect("cache").miss_reason,
+        Some(CacheMissReason::IneligiblePackageShape { .. })
+    ));
+    assert_eq!(again.cases[0].frontend_analyses, 3);
 }
 
 fn find_first_blob(dir: &Path) -> Option<PathBuf> {
