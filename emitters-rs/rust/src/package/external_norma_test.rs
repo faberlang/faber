@@ -59,3 +59,19 @@ fn external_norma_refuses_local_and_foreign_provider_conflicts() {
     let foreign_child = mount(&["value", "child"], "another", &["value", "child"]);
     assert!(validate_mounts(&[norma, foreign_child], &[]).is_err());
 }
+
+#[test]
+fn external_norma_canonicalizes_faber_alias_provider_mounts() {
+    let direct = mount(&["value"], "norma", &["value"]);
+    let transitive_alias = mount(&["value"], "faber", &["value"]);
+    let plan = validate_mounts(&[direct, transitive_alias.clone()], &[])
+        .expect("faber:* alias shares canonical Norma identity");
+    assert_eq!(
+        plan.get(&vec!["value".to_owned()]),
+        Some(&vec!["value".to_owned()])
+    );
+
+    // A real foreign provider still conflicts against a faber:* mount.
+    let foreign = mount(&["value"], "another", &["value"]);
+    assert!(validate_mounts(&[transitive_alias, foreign], &[]).is_err());
+}
