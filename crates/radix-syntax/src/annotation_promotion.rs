@@ -168,6 +168,17 @@ pub struct DiagnosticDirectiveView<'a> {
     pub directive_span: radix_lexer::Span,
 }
 
+/// Extracted `@ faber kernel { suffix = "..." }` metadata.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FaberKernelView {
+    /// Emitted device-entry symbol suffix (`suffix = "..."`).
+    pub suffix: Symbol,
+    /// Source span of the `suffix` value literal.
+    pub suffix_span: radix_lexer::Span,
+    /// Whole annotation span for fallback diagnostics.
+    pub span: radix_lexer::Span,
+}
+
 /// Strict decoder for `@ faber deprecated` (`la`: `@ faber obsoletum`).
 ///
 /// Returns `Absent` for any other annotation, `Malformed` when a recognized deprecation
@@ -216,6 +227,36 @@ pub fn diagnostic_directive_view_strict(
         level: diag.level,
         targets: &diag.targets,
         directive_span: diag.directive_span,
+    })
+}
+
+/// Strict decoder for `@ faber kernel { suffix = "..." }`.
+///
+/// Returns `Absent` for other annotations, `Malformed` when the payload has
+/// structural errors or omits `suffix`, and `Valid(FaberKernelView)` otherwise.
+#[must_use]
+pub fn faber_kernel_view_strict(annotation: &Annotation) -> AnnotationView<FaberKernelView> {
+    let AnnotationKind::FaberKernel(kernel) = &annotation.kind else {
+        return AnnotationView::Absent;
+    };
+    if let Some((_, span)) = &kernel.malformed {
+        return AnnotationView::Malformed(InvalidAnnotationView {
+            annotation: "@ faber kernel",
+            issue: "invalid_kernel_directive_payload",
+            span: *span,
+        });
+    }
+    let Some(suffix) = kernel.suffix else {
+        return AnnotationView::Malformed(InvalidAnnotationView {
+            annotation: "@ faber kernel",
+            issue: "missing_kernel_suffix",
+            span: annotation.span,
+        });
+    };
+    AnnotationView::Valid(FaberKernelView {
+        suffix,
+        suffix_span: kernel.suffix_span.unwrap_or(annotation.span),
+        span: annotation.span,
     })
 }
 

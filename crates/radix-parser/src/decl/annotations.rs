@@ -78,7 +78,8 @@ impl Parser {
             | AnnotationKind::RadixTypeDomain(_)
             | AnnotationKind::RadixLane(_)
             | AnnotationKind::FaberDeprecated(_)
-            | AnnotationKind::FaberDiagnostic(_) => false,
+            | AnnotationKind::FaberDiagnostic(_)
+            | AnnotationKind::FaberKernel(_) => false,
             AnnotationKind::Kernel(_) => true,
             // Markers (`@ publica`, `@ conversion`, …) carry no payload.
             _ => true,
@@ -791,6 +792,91 @@ impl Parser {
         Ok(AnnotationKind::FaberDeprecated(dep))
     }
 
+    /// Parse `@ faber kernel { suffix = "<ascii>" }` (unlocalized compiler directive).
+    pub(super) fn parse_faber_kernel_annotation(&mut self) -> Result<AnnotationKind, ParseError> {
+        // Consume literal unlocalized `kernel`.
+        self.advance_non_keyword();
+        let brace_span = self.current_span();
+        self.expect_issue(&TokenKind::LBrace, DiagnosticId::AnnotationFieldsStart)?;
+
+        let mut kernel = FaberKernelAnnotation {
+            suffix: None,
+            suffix_span: None,
+            malformed: None,
+        };
+
+        while !self.check(&TokenKind::RBrace) && !self.is_at_end() {
+            let field_start = self.current_span();
+            let key_token = self.advance_non_keyword();
+            let key_span = key_token.span;
+            let raw_key = match key_token.kind {
+                TokenKind::Ident(sym) | TokenKind::Underscore(sym) => {
+                    self.interner.resolve(sym).to_owned()
+                }
+                _ => {
+                    return Err(ParseError::from_id(
+                        DiagnosticId::AnnotationFieldName,
+                        ParseErrorKind::Expected,
+                        key_span,
+                    )
+                    .with_arg("expected", "identifier"));
+                }
+            };
+
+            self.expect_issue(&TokenKind::Eq, DiagnosticId::AnnotationFieldValueSeparator)?;
+            let value_expr = self.parse_expression()?;
+            let value_span = value_expr.span;
+            let field_span = field_start.merge(value_span);
+
+            if raw_key != "suffix" {
+                if kernel.malformed.is_none() {
+                    kernel.malformed = Some((
+                        format!("unknown '@ faber kernel' field '{raw_key}'"),
+                        field_span,
+                    ));
+                }
+            } else {
+                match &value_expr.kind {
+                    ExprKind::Literal(Literal::String(sym)) => {
+                        if kernel.suffix.is_some() {
+                            if kernel.malformed.is_none() {
+                                kernel.malformed = Some((
+                                    "duplicate '@ faber kernel' field 'suffix'".to_owned(),
+                                    field_span,
+                                ));
+                            }
+                        } else {
+                            kernel.suffix = Some(*sym);
+                            kernel.suffix_span = Some(value_span);
+                        }
+                    }
+                    _ => {
+                        if kernel.malformed.is_none() {
+                            kernel.malformed = Some((
+                                "'@ faber kernel' field 'suffix' requires a string literal"
+                                    .to_owned(),
+                                value_span,
+                            ));
+                        }
+                    }
+                }
+            }
+
+            if !self.consume_item_separator(&TokenKind::RBrace, "annotation_fields")? {
+                break;
+            }
+        }
+
+        self.expect_issue(&TokenKind::RBrace, DiagnosticId::AnnotationFieldsEnd)?;
+        if kernel.suffix.is_none() && kernel.malformed.is_none() {
+            kernel.malformed = Some((
+                "expected 'suffix' field in '@ faber kernel { ... }'".to_owned(),
+                brace_span,
+            ));
+        }
+        Ok(AnnotationKind::FaberKernel(kernel))
+    }
+
     /// Parse `@ faber allow(...)` / `warn(...)` / `deny(...)` (`la`: `permitte`/`mone`/`nega`).
     pub(super) fn parse_faber_diagnostic_annotation(
         &mut self,
@@ -1260,6 +1346,11 @@ impl Parser {
         };
         let source = self.interner.resolve(sym);
         self.keyword_claim_key(sym).unwrap_or(source) == text
+    }
+
+    /// Check the current token's exact raw identifier spelling without locale remapping.
+    pub(super) fn next_exact_word_is(&self, text: &str) -> bool {
+        matches!(self.peek().kind, TokenKind::Ident(sym) if self.interner.resolve(sym) == text)
     }
 
     /// Require and consume an annotation keyword, or return an error without advancing.

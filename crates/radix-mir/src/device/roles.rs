@@ -97,6 +97,12 @@ pub struct MirDeviceFunctionMetadata {
     /// because the postcard binary wire is positional and reads every declared field.
     #[serde(default)]
     pub prelaunch: Option<MirFunctionId>,
+    /// Optional ASCII symbol suffix from `@ faber kernel { suffix = "..." }`,
+    /// appended to the compiler entry name (`k{id}_{suffix}`) when lowering to KIR.
+    /// `serde(default)` keeps older text layouts decoding; the field is never
+    /// skipped on encode because the postcard binary wire is positional.
+    #[serde(default)]
+    pub symbol_suffix: Option<Symbol>,
 }
 
 /// A portable device backend that has a per-target kernel requirement row.

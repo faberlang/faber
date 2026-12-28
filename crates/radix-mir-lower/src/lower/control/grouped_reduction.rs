@@ -638,6 +638,7 @@ impl FunctionBuilder<'_> {
                 width_refusal: None,
                 tier: radix_mir::device::KernelTier::Default,
                 prelaunch: None,
+                symbol_suffix: None,
             },
         );
         Some(id)
@@ -841,6 +842,7 @@ impl FunctionBuilder<'_> {
                 width_refusal: None,
                 tier: radix_mir::device::KernelTier::Default,
                 prelaunch: None,
+                symbol_suffix: None,
             },
         );
         let virtual_metadata = if let Some(domain) = virtual_domain {

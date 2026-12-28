@@ -133,10 +133,12 @@ impl MirLowerer<'_> {
                 self.errors.extend(parts.errors);
                 continue;
             }
-            let tier = self
+            let (tier, symbol_suffix) = self
                 .device_function_metadata
                 .get(&parent)
-                .map_or(radix_mir::device::KernelTier::Default, |row| row.tier);
+                .map_or((radix_mir::device::KernelTier::Default, None), |row| {
+                    (row.tier, row.symbol_suffix)
+                });
             self.closure_environments.extend(parts.closure_environments);
             self.device_function_metadata
                 .extend(parts.device_function_metadata);
@@ -156,6 +158,7 @@ impl MirLowerer<'_> {
                     width_refusal: None,
                     tier,
                     prelaunch: None,
+                    symbol_suffix,
                 },
             );
             self.carried_seeds

@@ -7476,7 +7476,7 @@ help = "typum explicitum in ligamine continente, parametro, aut signatura reditu
 
 [diagnostics.E1792]
 message = "praeceptum `@ faber` invalidum: {reason}"
-help = "praecepto `@ faber` sustentato utere (`lane`, `backward`, `typus`, `contract`, `permitte`, `mone`, `nega`, vel `obsoletum`)"
+help = "praecepto `@ faber` sustentato utere (`lane`, `backward`, `typus`, `contract`, `permitte`, `mone`, `nega`, `obsoletum`, vel `kernel`)"
 
 [diagnostics.E1793]
 message = "scopus diagnosticus ignotus `{target}` in `@ faber {level}(...)`"

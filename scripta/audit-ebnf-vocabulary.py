@@ -70,6 +70,9 @@ EBNF_ANNOTATION_LITERALS = {
     # `@ radix contract "ordering"` directive word (design note): same exact-spelling
     # claim as `backward`, never a lexer keyword.
     "contract",
+    # `@ faber kernel { suffix = "..." }` directive word: claimed by exact spelling
+    # after `@ faber`, unlocalized in every reader locale.
+    "kernel",
     "brevis",
     "cli",
     "cursor",

@@ -204,6 +204,7 @@ fn fixture_metadata(functions: &[MirFunction]) -> MirDeviceFunctionMetadataMap {
                     width_refusal: None,
                     tier: MirKernelTier::Default,
                     prelaunch: None,
+                    symbol_suffix: None,
                 },
             )
         })

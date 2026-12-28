@@ -514,6 +514,38 @@ pub fn kernel_tier_of(
         .unwrap_or_default()
 }
 
+impl HirAnnotation {
+    /// Emitted device-entry symbol suffix declared by `@ faber kernel { suffix = "..." }`.
+    ///
+    /// Reads only `family` and `fields` (not `raw_args`) so the suffix survives
+    /// FHIR round-tripping and v2 IR cache persistence unchanged.
+    #[must_use]
+    pub fn kernel_symbol_suffix(&self, interner: &radix_lexer::Interner) -> Option<Symbol> {
+        if radix_syntax::AnnotationFamily::from_symbol(self.family, interner)
+            != Some(radix_syntax::AnnotationFamily::Faber)
+        {
+            return None;
+        }
+        self.fields.iter().find_map(|field| match field.value {
+            HirAnnotationValue::String(suffix) if interner.resolve(field.name) == "suffix" => {
+                Some(suffix)
+            }
+            _ => None,
+        })
+    }
+}
+
+/// The declared emitted kernel symbol suffix of a function from its annotations.
+#[must_use]
+pub fn kernel_symbol_suffix_of(
+    annotations: &[HirAnnotation],
+    interner: &radix_lexer::Interner,
+) -> Option<Symbol> {
+    annotations
+        .iter()
+        .find_map(|annotation| annotation.kernel_symbol_suffix(interner))
+}
+
 /// Serde default for [`HirAnnotation::brace_authored`].
 fn annotation_brace_authored_default() -> bool {
     true

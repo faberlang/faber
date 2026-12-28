@@ -22,7 +22,9 @@ pub use validate::{
 };
 
 use radix_lexer::{Interner, Span};
-use radix_syntax::{ClassMemberKind, DiagnosticDirectiveLevel, Program, Stmt, StmtKind};
+use radix_syntax::{
+    Annotation, AnnotationKind, ClassMemberKind, DiagnosticDirectiveLevel, Program, Stmt, StmtKind,
+};
 
 use crate::SemanticError;
 
@@ -61,6 +63,7 @@ pub fn collect_and_validate(
         validate::validate_annotations(
             &region.annotations,
             module_span,
+            false,
             interner,
             &mut facts,
             errors,
@@ -74,13 +77,28 @@ pub fn collect_and_validate(
     facts
 }
 
+fn has_kernel_marker(annotations: &[Annotation]) -> bool {
+    annotations
+        .iter()
+        .any(|annotation| matches!(annotation.kind, AnnotationKind::Kernel(_)))
+}
+
 fn visit_stmt(
     stmt: &Stmt,
     interner: &Interner,
     facts: &mut FaberAnnotationFacts,
     errors: &mut Vec<SemanticError>,
 ) {
-    validate::validate_annotations(&stmt.annotations, stmt.span, interner, facts, errors);
+    let is_kernel_target =
+        matches!(stmt.kind, StmtKind::Func(_)) && has_kernel_marker(&stmt.annotations);
+    validate::validate_annotations(
+        &stmt.annotations,
+        stmt.span,
+        is_kernel_target,
+        interner,
+        facts,
+        errors,
+    );
 
     match &stmt.kind {
         StmtKind::Block(block) => {
@@ -97,9 +115,12 @@ fn visit_stmt(
         }
         StmtKind::Class(class) => {
             for member in &class.members {
+                let is_kernel_method = matches!(member.kind, ClassMemberKind::Method(_))
+                    && has_kernel_marker(&member.annotations);
                 validate::validate_annotations(
                     &member.annotations,
                     member.span,
+                    is_kernel_method,
                     interner,
                     facts,
                     errors,
@@ -118,6 +139,7 @@ fn visit_stmt(
                 validate::validate_annotations(
                     &method.annotations,
                     method.span,
+                    false,
                     interner,
                     facts,
                     errors,
@@ -129,6 +151,7 @@ fn visit_stmt(
                 validate::validate_annotations(
                     &member.annotations,
                     member.span,
+                    false,
                     interner,
                     facts,
                     errors,
@@ -140,6 +163,7 @@ fn visit_stmt(
                 validate::validate_annotations(
                     &shared.annotations,
                     shared.span,
+                    false,
                     interner,
                     facts,
                     errors,
@@ -149,6 +173,7 @@ fn visit_stmt(
                 validate::validate_annotations(
                     &variant.annotations,
                     variant.span,
+                    false,
                     interner,
                     facts,
                     errors,

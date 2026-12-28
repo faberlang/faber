@@ -162,6 +162,7 @@ impl FunctionBuilder<'_> {
                 width_refusal: None,
                 tier: radix_mir::device::KernelTier::Default,
                 prelaunch: None,
+                symbol_suffix: None,
             },
         );
         let args = captures

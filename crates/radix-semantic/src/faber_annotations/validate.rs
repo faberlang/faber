@@ -10,7 +10,7 @@ use radix_hir::{
 use radix_lexer::{Interner, Span, TokenKind};
 use radix_syntax::{
     Annotation, AnnotationFamily, AnnotationKind, DiagnosticDirectiveLevel, Program, StmtKind,
-    deprecation_view_strict, diagnostic_directive_view_strict,
+    deprecation_view_strict, diagnostic_directive_view_strict, faber_kernel_view_strict,
 };
 
 use super::{FaberAnnotationFacts, ScopedPolicyDirective};
@@ -19,11 +19,13 @@ use crate::{SemanticError, SemanticErrorKind};
 pub(super) fn validate_annotations(
     annotations: &[Annotation],
     scope_span: Span,
+    is_kernel_target: bool,
     interner: &Interner,
     facts: &mut FaberAnnotationFacts,
     errors: &mut Vec<SemanticError>,
 ) {
     let mut is_deprecated = false;
+    let mut seen_faber_kernel = false;
 
     for annotation in annotations {
         match &annotation.kind {
@@ -106,6 +108,76 @@ pub(super) fn validate_annotations(
                     radix_syntax::AnnotationView::Absent => {}
                 }
             }
+            AnnotationKind::FaberKernel(kernel) => {
+                if !is_kernel_target {
+                    errors.push(
+                        SemanticError::from_id(
+                            DiagnosticId::FaberDirectiveInvalid,
+                            SemanticErrorKind::AnnotationInvalid,
+                            annotation.span,
+                        )
+                        .with_arg(
+                            "reason",
+                            "'@ faber kernel' is only valid on kernel declarations",
+                        ),
+                    );
+                } else if seen_faber_kernel {
+                    errors.push(
+                        SemanticError::from_id(
+                            DiagnosticId::FaberDirectiveInvalid,
+                            SemanticErrorKind::AnnotationInvalid,
+                            annotation.span,
+                        )
+                        .with_arg("reason", "duplicate '@ faber kernel' directive"),
+                    );
+                }
+                seen_faber_kernel = true;
+                match faber_kernel_view_strict(annotation) {
+                    radix_syntax::AnnotationView::Malformed(invalid) => {
+                        let reason = kernel
+                            .malformed
+                            .as_ref()
+                            .map(|(msg, _)| msg.clone())
+                            .unwrap_or_else(|| invalid.issue.to_owned());
+                        errors.push(
+                            SemanticError::from_id(
+                                DiagnosticId::FaberDirectiveInvalid,
+                                SemanticErrorKind::AnnotationInvalid,
+                                invalid.span,
+                            )
+                            .with_arg("reason", reason),
+                        );
+                    }
+                    radix_syntax::AnnotationView::Valid(view) => {
+                        let suffix = interner.resolve(view.suffix);
+                        if suffix.is_empty() {
+                            errors.push(
+                                SemanticError::from_id(
+                                    DiagnosticId::FaberDirectiveInvalid,
+                                    SemanticErrorKind::AnnotationInvalid,
+                                    view.suffix_span,
+                                )
+                                .with_arg("reason", "'@ faber kernel' suffix must not be empty"),
+                            );
+                        } else if !is_valid_kernel_suffix(suffix) {
+                            errors.push(
+                                SemanticError::from_id(
+                                    DiagnosticId::FaberDirectiveInvalid,
+                                    SemanticErrorKind::AnnotationInvalid,
+                                    view.suffix_span,
+                                )
+                                .with_arg(
+                                    "reason",
+                                    format!(
+                                        "'@ faber kernel' suffix '{suffix}' must contain only ASCII letters, digits, and '_'"
+                                    ),
+                                ),
+                            );
+                        }
+                    }
+                    radix_syntax::AnnotationView::Absent => {}
+                }
+            }
             AnnotationKind::Statement(stmt) if stmt.family == Some(AnnotationFamily::Faber) => {
                 let first_word = stmt.args.first().and_then(|tok| match tok.kind {
                     TokenKind::Ident(sym) => Some(interner.resolve(sym)),
@@ -133,6 +205,15 @@ pub(super) fn validate_annotations(
     if is_deprecated {
         facts.deprecated_body_spans.push(scope_span);
     }
+}
+
+/// Return whether `suffix` is a non-empty ASCII identifier fragment (`[A-Za-z0-9_]+`)
+/// safe to append verbatim to emitted device kernel entry symbols.
+fn is_valid_kernel_suffix(suffix: &str) -> bool {
+    !suffix.is_empty()
+        && suffix
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
 }
 
 /// Return whether `target` names a valid diagnostic group, `"warnings"`, or flat `[EWI]nnnn` code
