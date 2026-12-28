@@ -124,7 +124,7 @@ unsafe fn record(
     else {
         crate::exact_trap("invalid native CLI descriptor");
     };
-    let mut argv = crate::arguments().to_vec();
+    let mut argv = crate::with_arguments(<[String]>::to_vec);
     let matched_command = if subcommand {
         let index =
             command_index(&argv, &fields).unwrap_or_else(|message| trap_cli_error(&message));
@@ -306,7 +306,7 @@ pub unsafe extern "C" fn __faber_clif_v1_cli_dispatch(
     else {
         crate::exact_trap("invalid native CLI route descriptor");
     };
-    let idx = select(&commands, &globals, crate::arguments())
+    let idx = crate::with_arguments(|argv| select(&commands, &globals, argv))
         .unwrap_or_else(|message| trap_cli_error(&message));
     if let Some(canonical) = usize::try_from(idx)
         .ok()

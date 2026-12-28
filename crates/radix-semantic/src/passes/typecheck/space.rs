@@ -827,8 +827,10 @@ impl TypeChecker<'_> {
                 }
                 let looks_runtime = matches!(
                     axis.domain.kind,
-                    HirExpressionKind::Path(_)
-                        | HirExpressionKind::Call(..)
+                    HirExpressionKind::Path(def_id) if !self.const_values.consts.contains_key(&def_id)
+                ) || matches!(
+                    axis.domain.kind,
+                    HirExpressionKind::Call(..)
                         | HirExpressionKind::MethodCall(..)
                         | HirExpressionKind::Field(..)
                         | HirExpressionKind::Index(..)

@@ -89,12 +89,17 @@ fn run_serial<H: BackendHooks, F: FnMut(CaseReport)>(
 ) {
     let mut serial_config = config.clone();
     serial_config.max_workers = 1;
+    let mut preflight = config
+        .static_preflight_helper
+        .as_deref()
+        .map(super::super::static_preflight::Preflight::new);
     for case in &manifest.cases {
         on_case(super::run_single_case(
             case,
             &manifest.targets,
             &serial_config,
             hooks,
+            preflight.as_mut(),
         ));
     }
     (None, None)
@@ -104,6 +109,7 @@ fn case_timeout(
     case: &ManifestCase,
     targets: &[String],
     base: std::time::Duration,
+    preflight_enabled: bool,
 ) -> std::time::Duration {
     targets
         .iter()
@@ -117,8 +123,31 @@ fn case_timeout(
                 "isa" => 1,
                 _ => 0,
             };
+            let preflight_budget = if preflight_enabled {
+                let probes = match contract.target.as_str() {
+                    "c" => 3,
+                    "go" => 2,
+                    _ => 0,
+                };
+                if probes == 0 {
+                    std::time::Duration::ZERO
+                } else {
+                    // Identity and each tool probe have a five-second cap; checker requests
+                    // have their own cap, followed by the already-budgeted ordinary build.
+                    std::time::Duration::from_secs(5)
+                        .saturating_mul(probes + 1)
+                        .saturating_add(
+                            contract
+                                .setup_timeout
+                                .min(std::time::Duration::from_secs(50)),
+                        )
+                }
+            } else {
+                std::time::Duration::ZERO
+            };
             total
                 .saturating_add(contract.setup_timeout.saturating_mul(setup_phases))
+                .saturating_add(preflight_budget)
                 .saturating_add(contract.run_timeout)
                 .saturating_add(if contract.run_tests {
                     contract.run_timeout
@@ -148,7 +177,12 @@ fn run_with_worker<F: FnMut(CaseReport)>(
                 .insert(case.index, error.to_string());
             Vec::new()
         });
-        let timeout = case_timeout(case, &manifest.targets, config.limits.wall_timeout);
+        let timeout = case_timeout(
+            case,
+            &manifest.targets,
+            config.limits.wall_timeout,
+            config.static_preflight_helper.is_some(),
+        );
         JobSpec {
             report_index: case.index,
             case_id: case.id.clone(),

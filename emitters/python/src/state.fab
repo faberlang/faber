@@ -309,6 +309,36 @@ fn literal(string raw) → string ⇥ string {
 }
 
 @ public
+class RuntimeDemand {
+    mut bool needs_walk
+    mut bool needs_itertools
+
+    fn record(bool needs_walk, bool needs_itertools) → void {
+        if needs_walk {
+            self.needs_walk ← true
+            self.needs_itertools ← true
+        }
+        elif needs_itertools {
+            self.needs_itertools ← true
+        }
+    }
+
+    fn merge(RuntimeDemand other) → void {
+        self.record(other.needs_walk, other.needs_itertools)
+    }
+}
+
+@ public
+fn empty_demand() → RuntimeDemand {
+    return RuntimeDemand { needs_walk ← false, needs_itertools ← false }
+}
+
+@ public
+fn conservative_demand() → RuntimeDemand {
+    return RuntimeDemand { needs_walk ← true, needs_itertools ← true }
+}
+
+@ public
 class Emitter {
     let sexp.Tree tree
     let list<signed> types
@@ -327,6 +357,17 @@ class Emitter {
     let string words
     mut signed text_def
     mut signed console_def
+    mut bool needs_walk
+    mut bool needs_itertools
+
+    fn require_walk() → void {
+        self.needs_walk ← true
+        self.needs_itertools ← true
+    }
+
+    fn require_itertools() → void {
+        self.needs_itertools ← true
+    }
 
     fn kids(signed id) → list<signed> {
         return hir.kids_or_empty(self.tree, id)
@@ -1024,4 +1065,32 @@ class Emitter {
             if spec.length() ≺ 4 or ¬ ["type", "policy", "size"].contains(self.atom(spec[2])) then throw "unsupported generic constraint"
         }
     }
+}
+
++++ faber test
+test "empty and conservative demand defaults" {
+    let RuntimeDemand empty ← empty_demand()
+    assert ¬ empty.needs_walk
+    assert ¬ empty.needs_itertools
+
+    let RuntimeDemand full ← conservative_demand()
+    assert full.needs_walk
+    assert full.needs_itertools
+}
+
+test "runtime demand aggregates across modules and walk implies itertools" {
+    mut RuntimeDemand total ← empty_demand()
+    mut RuntimeDemand only_product ← empty_demand()
+    only_product.record(false, true)
+    total.merge(only_product)
+    assert ¬ total.needs_walk
+    assert total.needs_itertools
+
+    mut RuntimeDemand sibling_walk ← empty_demand()
+    sibling_walk.record(true, false)
+    assert sibling_walk.needs_walk
+    assert sibling_walk.needs_itertools
+    total.merge(sibling_walk)
+    assert total.needs_walk
+    assert total.needs_itertools
 }

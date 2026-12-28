@@ -23,6 +23,8 @@ pub(super) struct CaseRequest {
     pub(super) device: String,
     pub(super) library_home: Option<PathBuf>,
     pub(super) cache_dir: Option<PathBuf>,
+    #[serde(default)]
+    pub(super) static_preflight_helper: Option<PathBuf>,
     pub(super) cache_profile: CacheProfile,
     pub(super) diagnostics: PolicyWire,
 }
@@ -90,6 +92,7 @@ impl CaseRequest {
             device: config.device.clone(),
             library_home: config.library_home.clone(),
             cache_dir: config.cache_dir.clone(),
+            static_preflight_helper: config.static_preflight_helper.clone(),
             cache_profile: config.cache_profile,
             diagnostics: PolicyWire::from(&config.diagnostic_policy),
         }
@@ -292,6 +295,8 @@ pub(crate) fn run() -> Result<(), String> {
         super::fork_control::register_worker(in_fd, out_fd).map_err(str::to_owned)?;
     #[cfg(feature = "mir-clif")]
     crate::package::register_clif_runtime();
+    let mut checker_path: Option<PathBuf> = None;
+    let mut preflight: Option<super::static_preflight::Preflight> = None;
     serve(&mut input, &mut output, |request, workspace_root| {
         let diagnostic_policy = request.diagnostics.into_policy()?;
         let config = UnifiedConfig {
@@ -301,14 +306,23 @@ pub(crate) fn run() -> Result<(), String> {
             device: request.device,
             library_home: request.library_home,
             cache_dir: request.cache_dir,
+            static_preflight_helper: request.static_preflight_helper,
             cache_profile: request.cache_profile,
             diagnostic_policy,
         };
+        if checker_path != config.static_preflight_helper {
+            drop(preflight.take());
+            checker_path.clone_from(&config.static_preflight_helper);
+            preflight = checker_path
+                .as_deref()
+                .map(super::static_preflight::Preflight::new);
+        }
         let report = run_single_case(
             &request.case,
             &request.targets,
             &config,
             &ProductionBackends,
+            preflight.as_mut(),
         );
         // A timed-out inner target may still be cleaning up. Preserve its report, but do not
         // release or reuse this process unless no background threads remain.

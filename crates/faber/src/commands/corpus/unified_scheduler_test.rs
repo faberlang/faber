@@ -37,9 +37,15 @@ fn report_validation_rejects_missing_wrong_identity_and_truncation() {
     let case = &manifest.cases[0];
     let mut report = failed_case(case, &manifest.targets, "example");
     let tests = serde_json::json!({"passed": 2, "failed": 0});
-    report.targets.get_mut("clif-jit").expect("target").tests = Some(tests.clone());
+    let target = report.targets.get_mut("clif-jit").expect("target");
+    target.tests = Some(tests.clone());
+    target.preflight_note = Some("unavailable: missing helper".to_owned());
     let decoded = decode_case(case, &manifest.targets, terminal(case, &report)).expect("report");
     assert_eq!(decoded.targets["clif-jit"].tests, Some(tests));
+    assert_eq!(
+        decoded.targets["clif-jit"].preflight_note.as_deref(),
+        Some("unavailable: missing helper")
+    );
     let mut missing = report.clone();
     missing.targets.remove("c");
     assert!(decode_case(case, &manifest.targets, terminal(case, &missing)).is_err());
@@ -102,6 +108,12 @@ fn fake_unified_worker_entry() {
             break;
         };
         let request: CaseRequest = serde_json::from_slice(&payload).expect("request");
+        if case_id == "helper-config" {
+            assert_eq!(
+                request.static_preflight_helper.as_ref(),
+                Some(&request.case.input.with_extension("helper"))
+            );
+        }
         if case_id == "stubborn-shutdown" {
             std::fs::write(&request.case.input, std::process::id().to_string())
                 .expect("worker pid");
@@ -146,7 +158,7 @@ fn fake_unified_worker_entry() {
             let config = UnifiedConfig::new(1, workspace.clone());
             let hooks = super::super::unified_test::MockBackends::new(workspace.join("scripts"))
                 .with_phase_delay(std::time::Duration::from_millis(1800));
-            super::super::run_single_case(&request.case, &request.targets, &config, &hooks)
+            super::super::run_single_case(&request.case, &request.targets, &config, &hooks, None)
         } else {
             match report_index {
                 0 => std::thread::sleep(std::time::Duration::from_millis(200)),
@@ -165,6 +177,9 @@ fn fake_unified_worker_entry() {
             for row in report.targets.values_mut() {
                 row.status = "pass";
                 row.reason = None;
+                if case_id == "helper-config" {
+                    row.preflight_note = Some("unavailable: missing helper".to_owned());
+                }
             }
             report
         };
@@ -459,10 +474,15 @@ fn unavailable_sessions_use_serial_target_backend() {
     let root = tempfile::tempdir().expect("workspace");
     let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let input = repo.join("corpus/reference/concept/keyword-as-ident/print-warning.fab");
-    let manifest = manifest::load_single_manifest(&input, &["c"])
+    let mut manifest = manifest::load_single_manifest(&input, &["c"])
         .unwrap_or_else(|error| panic!("manifest: {}", error.message));
+    let mut second = manifest.cases[0].clone();
+    second.index = 1;
+    second.id.push_str("-second");
+    manifest.cases.push(second);
     let mut config = UnifiedConfig::new(1, root.path().join("work"));
     config.max_workers = 8;
+    config.static_preflight_helper = Some(root.path().join("missing-helper"));
     let hooks = super::super::unified_test::MockBackends::new(root.path().join("scripts"));
     let mut reports = Vec::new();
     let (stats, error) = run_ordered_with_support(
@@ -474,8 +494,18 @@ fn unavailable_sessions_use_serial_target_backend() {
     );
     assert!(stats.is_none());
     assert!(error.is_none());
-    assert_eq!(reports.len(), 1);
-    assert_eq!(reports[0].targets["c"].status, "pass");
+    assert_eq!(reports.len(), 2);
+    assert!(
+        reports
+            .iter()
+            .all(|report| report.targets["c"].status == "pass")
+    );
+    let seen = hooks.preflight_addresses();
+    assert_eq!(seen.len(), 2);
+    assert_eq!(
+        seen[0], seen[1],
+        "fallback must reuse its checker across cases"
+    );
     let summary = super::super::scheduler_summary(stats.as_ref(), error.as_deref());
     assert!(summary["worker_loss"].is_null());
     assert!(summary["peak_active"].is_null());
@@ -490,13 +520,53 @@ fn deadline_includes_cache_retry_and_test_dispatch() {
     contract.run_timeout = std::time::Duration::from_secs(3);
     contract.run_tests = true;
     assert_eq!(
-        case_timeout(&case, &["c".into()], std::time::Duration::from_secs(1)),
+        case_timeout(
+            &case,
+            &["c".into()],
+            std::time::Duration::from_secs(1),
+            false
+        ),
         std::time::Duration::from_secs(42)
     );
     assert_eq!(
-        case_timeout(&case, &["c".into()], std::time::Duration::MAX),
+        case_timeout(&case, &["c".into()], std::time::Duration::MAX, false),
         std::time::Duration::MAX
     );
+    assert_eq!(
+        case_timeout(
+            &case,
+            &["c".into()],
+            std::time::Duration::from_secs(1),
+            true
+        ),
+        std::time::Duration::from_secs(69)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn worker_request_and_report_keep_preflight_fallback_note() {
+    let mut manifest = fixture();
+    let temp = tempfile::tempdir().expect("workspace");
+    manifest.cases[0].id = "helper-config".to_owned();
+    manifest.cases[0].input = temp.path().join("case");
+    let mut config = UnifiedConfig::new(1, temp.path().join("work"));
+    config.static_preflight_helper = Some(manifest.cases[0].input.with_extension("helper"));
+    let exe = std::env::current_exe().expect("test executable");
+    let args = vec!["-c".into(), "exec 3>&1; exec 1>/dev/null; FABER_TEST_CASE_WORKER=1 exec \"$1\" --nocapture fake_unified_worker_entry".into(), "worker".into(), exe.to_string_lossy().into_owned()];
+    let mut reports = Vec::new();
+    let (stats, error) = run_with_worker(
+        &manifest,
+        &config,
+        &mut |case| reports.push(case),
+        "/bin/sh".into(),
+        args,
+        Some(std::time::Duration::from_secs(5)),
+    );
+    assert!(stats.is_some());
+    assert!(error.is_none());
+    assert!(reports[0].targets.values().all(|row| row.status == "pass"
+        && row.preflight_note.as_deref() == Some("unavailable: missing helper")));
 }
 
 #[cfg(unix)]

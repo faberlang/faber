@@ -95,6 +95,31 @@ fn frame(index: usize, generation: u64) -> Vec<u8> {
     .expect("frame")
 }
 
+#[test]
+fn preflight_helper_is_forwarded_and_old_requests_default_off() {
+    let original = request(0);
+    let mut config = UnifiedConfig::new(1, "unused".into());
+    config.static_preflight_helper = Some("/checker".into());
+    let forwarded = CaseRequest::new(original.case, original.targets, &config);
+    let mut wire = serde_json::to_value(&forwarded).expect("serialize request");
+    let decoded: CaseRequest = serde_json::from_value(wire.clone()).expect("decode request");
+    assert_eq!(decoded.static_preflight_helper, Some("/checker".into()));
+    wire.as_object_mut()
+        .expect("object")
+        .remove("static_preflight_helper");
+    let old: CaseRequest = serde_json::from_value(wire).expect("old request");
+    assert!(old.static_preflight_helper.is_none());
+    let mut target = super::super::unified::TargetReport::failed("go", "build", "failure".into());
+    target.preflight_note = Some("unavailable: missing helper".into());
+    let target: super::super::unified::TargetReport =
+        serde_json::from_value(serde_json::to_value(target).expect("encode target"))
+            .expect("decode target");
+    assert_eq!(
+        target.preflight_note.as_deref(),
+        Some("unavailable: missing helper")
+    );
+}
+
 fn report(request: CaseRequest, _: PathBuf) -> Result<(CaseReport, bool), String> {
     Ok((
         CaseReport {

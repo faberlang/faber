@@ -261,4 +261,7 @@ mod deprecated_io_native_route_test;
 mod deprecated_io_rewrite_test;
 
 #[cfg(all(test, feature = "mir-clif"))]
+mod clif_baseline_test;
+
+#[cfg(all(test, feature = "mir-clif"))]
 mod native_cli_dispatch_test;

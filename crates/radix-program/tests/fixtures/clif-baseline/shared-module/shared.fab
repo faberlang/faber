@@ -1,0 +1,16 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+@ public
+fn pure_value() → signed {
+    return 41
+}
+
+@ public
+fn service_value() → signed {
+    console.out ⇇ "CLIF_TREE_SHAKE_SERVICE_LITERAL_V1\n"
+    return 1
+}
