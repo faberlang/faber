@@ -712,3 +712,30 @@ fn base_needs_pass_through_untouched_when_no_decision_refines_them() {
     assert_eq!(plan.needs, needs);
     assert!(plan.attributes.is_empty());
 }
+
+#[test]
+fn dead_movable_source_precedes_duplication() {
+    let types = empty_table();
+    let mut dead = place(101, &[]);
+    dead.duplicate_then_own = proven_place(PlaceCapabilityProof::DuplicateThenOwn);
+    dead.movable = proven_place(PlaceCapabilityProof::Movable);
+    dead.liveness_at_use = proven_place(PlaceCapabilityProof::Liveness(Liveness::Dead));
+    let mut live = dead.clone();
+    live.hir_id = radix_hir::HirId(102);
+    live.liveness_at_use = proven_place(PlaceCapabilityProof::Liveness(Liveness::Live));
+    let plan = build_representation_plan(
+        &types,
+        RepresentationPlanInputs {
+            places: vec![dead, live],
+            ..Default::default()
+        },
+    );
+    assert_eq!(
+        plan.places[&radix_hir::HirId(101)].form,
+        Ok(ValueForm::Moved)
+    );
+    assert_eq!(
+        plan.places[&radix_hir::HirId(102)].form,
+        Ok(ValueForm::Cloned)
+    );
+}

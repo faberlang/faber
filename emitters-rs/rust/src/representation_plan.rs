@@ -558,8 +558,8 @@ fn parameter_form(posture: radix_types::ParameterAccessPosture) -> ValueForm {
 
 /// Decide the expression form for one use site (R-PLAN-01).
 ///
-/// Precedence mirrors the recorded access event: a proven duplicate-then-own
-/// wins (split copied/cloned by the type's duplication law), then mutable
+/// A proven dead, movable source takes precedence over duplication; otherwise
+/// duplication wins (split copied/cloned by the type's duplication law), then mutable
 /// borrow (reborrowed when the source is proven live after the use), then
 /// shared borrow, then move, then plain owned read. Any undecided site keeps
 /// the classified rejection.
@@ -567,6 +567,15 @@ fn decide_value_form(
     place: &PlaceUseSummary,
     type_summary: Option<&TypeCapabilitySummary>,
 ) -> Result<ValueForm, CapabilityReason> {
+    if matches!(
+        place.liveness_at_use,
+        CapabilityAnswer::Proven(PlaceCapabilityProof::Liveness(Liveness::Dead))
+    ) && matches!(
+        place.movable,
+        CapabilityAnswer::Proven(PlaceCapabilityProof::Movable)
+    ) {
+        return Ok(ValueForm::Moved);
+    }
     if let CapabilityAnswer::Proven(PlaceCapabilityProof::DuplicateThenOwn) =
         place.duplicate_then_own
     {
