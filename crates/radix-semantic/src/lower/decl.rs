@@ -687,19 +687,11 @@ impl Lowerer<'_> {
                 true,
             )
         });
-        let err_ty = decl.err.as_ref().map(|ty| {
-            self.lower_authored_type(
-                radix_hir::HirTypeSite {
-                    owner: radix_hir::HirOwnerRef::Def(def_id),
-                    slot: HirTypeSlot::Error,
-                },
-                ty,
-                false,
-                true,
-            )
-        });
+        let err_ty = decl
+            .err
+            .as_ref()
+            .and_then(|ty| self.lower_authored_error_type(radix_hir::HirOwnerRef::Def(def_id), ty));
         self.signature_type_nesting -= 1;
-        let err_ty = self.types.inhabited_error_channel(err_ty);
         if let Some(ret_ty) = ret_ty {
             self.destructure_callable_returns.insert(def_id, ret_ty);
         }
