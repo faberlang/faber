@@ -25,6 +25,30 @@ space NoMembers { axis signed x ∈ [1, 2] without x ≻ 0 }
 space Empty { axis size x ∈ 0 ‥ 0 }
 space Tied { axis signed x ∈ [9, -4, 2] axis signed y ∈ [3, 1] without x ≡ 9 }
 space FloatScores { axis signed x ∈ [0, 1, 2] }
+space Image {
+    axis u16 width ∈ [1, 2, 255, 512, 65535]
+    axis u16 height ∈ [1, 2, 3]
+    axis u16 display ∈ [0, 1, 2, 3]
+    fn geometry() → size ∴ width * height
+    fn varying() → size ∴ width * height + display
+}
+space ComplexImage {
+    axis u8 width ∈ [1, 2, 31, 63, 255]
+    axis u8 height ∈ [1, 2, 3]
+    axis u16 display ∈ [0, 1, 2, 3]
+    fn complex() → size ∴ width * height + 1000000 / (width + height)
+}
+space SafeProjection {
+    axis u16 width ∈ [0, 1, 2]
+    axis u16 display ∈ [0, 1, 2, 3]
+    without width ≡ 0
+    fn quotient() → size ∴ 10 / width
+}
+space FilteredProjection {
+    axis u16 width ∈ [0, 1, 2]
+    axis u16 display ∈ [0, 1, 2, 3]
+    fn quotient() → size ∴ 10 / width
+}
 fn pattern_probe() → signed { return ∑ from Small mut [x] { x ← x + 1 return x } }
 fn arg_pattern_probe() → point<Small> { return reduce via argmax from Small let [x] ∴ x }
 fn demo() {
@@ -62,6 +86,11 @@ fn demo() {
     let point<FloatScores> float_low ← reduce via argmin from FloatScores let p ∴ when p.x ≡ 0 then NaN else (p.x ↦ f64)
     assert float_high.x ≡ 2
     assert float_low.x ≡ 1
+    assert (∀ from Image let p ∴ p.geometry() ≡ p.width * p.height)
+    assert (∀ from ComplexImage let p ∴ p.complex() ≡ p.width * p.height + 1000000 / (p.width + p.height))
+    assert (∀ from Image let p ∴ p.varying() ≡ p.width * p.height + p.display)
+    assert (∀ from SafeProjection let p ∴ p.quotient() ≻ 0)
+    assert (∀ from FilteredProjection let p if p.width ≢ 0 ∴ p.quotient() ≻ 0)
     assert (∑ from Patches let p ∴ p.samples()) ≡ 624
     assert (reduce via sum from Patches let [edge, channels] ∴ edge * edge * channels) ≡ 624
     assert (reduce via product from Small let p ∴ p.x) ≡ 3

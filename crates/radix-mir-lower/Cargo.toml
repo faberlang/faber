@@ -41,6 +41,7 @@ radix-kir = { path = "../radix-kir" }
 radix-kir-lower = { path = "../radix-kir-lower" }
 radix-parser = { path = "../radix-parser" }
 radix-mir-clif = { path = "../radix-mir-clif" }
+object = { version = "0.40.0", default-features = false, features = ["read"] }
 
 [features]
 default = []

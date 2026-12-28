@@ -3964,6 +3964,8 @@ pub(in crate::lower) struct DivergenceMark {
 /// likewise does not prove the frontier is open. The whole-module coordinator, rather than this
 /// construction API, owns final diagnostic rejection and the validation token.
 pub struct FunctionBuilder<'a> {
+    /// Active lazy caches for eligible point-method callsites in a space reduction.
+    space_projection_caches: FxHashMap<HirId, SpaceProjectionCache>,
     // Cached range components and collection sources of synthetic comma heads.
     captured_head_values: FxHashMap<HirId, (MirLocalId, MirType)>,
     lazy_cursor_bindings: FxHashSet<DefId>,
@@ -4024,6 +4026,7 @@ impl<'a> FunctionBuilder<'a> {
         Self {
             types,
             context,
+            space_projection_caches: FxHashMap::default(),
             captured_head_values: FxHashMap::default(),
             lazy_cursor_bindings: FxHashSet::default(),
             lazy_cursor_temps: FxHashMap::default(),
@@ -4280,6 +4283,15 @@ impl<'a> FunctionBuilder<'a> {
             _ => None,
         }
     }
+}
+
+#[derive(Clone, Copy)]
+struct SpaceProjectionCache {
+    index: MirLocalId,
+    stride: i64,
+    end: MirLocalId,
+    value: MirLocalId,
+    value_ty: MirType,
 }
 
 /// Canonicalize decimal big-integer digits to `Int`/`UInt` when they fit, else `Magnus`; parse
