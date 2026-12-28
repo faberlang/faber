@@ -318,8 +318,6 @@ fn one(case: &mut Case, path: &str, mode: &str, saved: &Path, source: &str) -> R
                 let mut rebuilt =
                     radix::module::hir::artifact::load_package_unit_artifact(artifact)
                         .map_err(|e| format!("{e:?}"))?;
-                rebuilt.types.scaled_contractions = node.analysis.types.scaled_contractions;
-                rebuilt.types.tensor_permutations = node.analysis.types.tensor_permutations;
                 if std::env::var_os("FOUR_RESTORE_RANGES").is_some() {
                     rebuilt.shape_obligations.exact_host_exprs =
                         node.analysis.shape_obligations.exact_host_exprs;

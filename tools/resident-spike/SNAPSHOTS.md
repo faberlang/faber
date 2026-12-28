@@ -25,9 +25,9 @@ Use fresh output directories. The writer and each consumer run in separate proce
 
 ## What is persisted
 
-The compact and binary files hold the entry HIR including carried providers. A separate versioned postcard record binds both payload digests to the source path and full source hash, module segments, reader identity, view requirements, scaled contraction evidence and tensor axis maps. The latter two are transient typechecker facts indexed by expression ID. The content-addressed reader images are shared across cases. These extra files are part of this experiment. The wire schemas are unchanged. Never use a context with a different tree. Only replay locally generated artifacts in the same environment. The digests detect accidental corruption, they do not authenticate a producer.
+The compact and binary files hold the entry HIR including carried providers. A separate versioned postcard record binds both payload digests to the source path and full source hash, module segments, reader identity and view requirements. Scaled contraction evidence and tensor axis maps are reconstructed from validated HIR on reload rather than persisted in this record. The content-addressed reader images are shared across cases. These extra files are part of this experiment. The wire schemas are unchanged. Never use a context with a different tree. Only replay locally generated artifacts in the same environment. The digests detect accidental corruption, they do not authenticate a producer.
 
-The default is offline replay of an explicit snapshot. Set FOUR_VERIFY_SOURCE=1 for a conservative whole-file freshness check. It also invalidates edits to embedded expected output. It does not track external dependencies, toolchain changes or all product configuration. FOUR_OMIT_PROOFS=1 is a negative control for the transient proof tables. FOUR_TRACE=1 prints additional diagnostic and CLIF routing information. Keep these settings unset for comparisons.
+The default is offline replay of an explicit snapshot. Set FOUR_VERIFY_SOURCE=1 for a conservative whole-file freshness check. It also invalidates edits to embedded expected output. It does not track external dependencies, toolchain changes or all product configuration. FOUR_TRACE=1 prints additional diagnostic and CLIF routing information. Keep these settings unset for comparisons.
 
 ## Timings
 

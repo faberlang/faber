@@ -40,6 +40,8 @@ pub mod access_facts;
 pub mod analyzed_application;
 /// Annotation schema collection and application validation before HIR lowering.
 pub mod annotation_contract;
+/// Validated recovery and checking of expression-keyed artifact facts.
+pub mod artifact_expr_facts;
 /// Internal axis-concatenation validation and result-shape computation.
 pub mod axis_concat;
 /// Checked pre-specialization tensor axis correspondence.
