@@ -743,11 +743,12 @@ impl TypeChecker<'_> {
                 marker,
                 expr: inner,
             } => {
-                // Value-side `copy` (`b ← copy c`): the value has the type of
-                // its operand; a scalar carrier takes no access marker, the
+                // Value-side `copy` (`b ← copy c`): the value has the owned payload
+                // type of its operand; a scalar carrier takes no access marker, the
                 // same refusal the binding-side form gets at the type.
                 let inner_span = inner.span;
                 let ty = self.check_expr_with_expected(inner, expected);
+                let mut result_ty = ty;
                 if matches!(marker, radix_hir::HirArgMarker::Copy) && ty != self.error_type {
                     let resolved = self.resolve_inferred_type(ty);
                     if self.types.is_scalar_for_access_marker(resolved) {
@@ -759,12 +760,16 @@ impl TypeChecker<'_> {
                         );
                     } else {
                         // A deep duplicate must never silently share a member
-                        // with identity.
-                        let (_, payload) = self.types.peel_access_marker(resolved);
+                        // with identity, nor remain wrapped as a borrowed `ref`
+                        // view after copying.
+                        let (access, payload) = self.types.peel_access_marker(resolved);
                         self.refuse_copy_of_nonduplicable(payload, inner_span);
+                        if access.is_some() {
+                            result_ty = payload;
+                        }
                     }
                 }
-                ty
+                result_ty
             }
             HirExpressionKind::ShapedConversion(conversion) => {
                 let source_ty = self.check_expr(&mut conversion.source);

@@ -1,0 +1,134 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:channel"
+
+import from "norma:console"
+
+import from "norma:fs"
+
+fn setup_peer(string dir, string sock) → bool {
+    let bool bound ← channel.listen("echo", sock, true) ⊥ false
+
+    if ¬ bound then return false
+
+    let list<channel.PeerRef> peers ← channel.discover(dir) ⊥ empty
+
+    if peers.length() ≢ 1 then return false
+
+    let bool connected ← channel.connect("echo", sock) ⊥ false
+
+    if ¬ connected then return false
+
+    let void ? ← channel.set_default_peer("echo") ⊥ pass
+    let void ? ← channel.set_default_peer("") ⊥ pass
+    return true
+}
+
+fn step_stream_event(channel.Event ev, signed sid, mut signed in_id, mut bool got_item) → bool {
+    if ev.kind ≡ "inbound_open" {
+        in_id ← ev.in_id
+        return false
+    }
+
+    if ev.kind ≡ "inbound_send" {
+        let bool ? ← channel.push_item(in_id, ev.data) ⊥ false
+        let void ? ← channel.finish(in_id) ⊥ pass
+        return false
+    }
+
+    if ev.kind ≡ "item" and ev.stream_id ≡ sid {
+        got_item ← true
+        return false
+    }
+
+    return ev.kind ≡ "done" and ev.stream_id ≡ sid
+}
+
+fn probe_stream_echo() → bool {
+    let signed sid ← channel.open_stream("echo", "@test/echo:stream", "start" ↦ value) ⊥ 0
+
+    if sid ≼ 0 then return false
+
+    let void ? ← channel.send_frame(sid, "hello" ↦ value) ⊥ pass
+    mut signed in_id ← 0
+    mut bool got_item ← false
+    mut bool got_done ← false
+
+    for exclusive 100 while ¬ got_done {
+        let list<channel.Event> evs ← channel.next_events(50, 64)
+
+        for from evs let ev {
+            if step_stream_event(ev, sid, mut in_id, mut got_item) {
+                got_done ← true
+            }
+        }
+    }
+
+    channel.close_stream(sid)
+    return got_item and got_done
+}
+
+fn probe_error_reply() → bool {
+    let signed sid ← channel.open_stream("echo", "@test/echo:fail", "x" ↦ value) ⊥ 0
+
+    if sid ≼ 0 then return false
+
+    for exclusive 100 {
+        let list<channel.Event> evs ← channel.next_events(50, 64)
+
+        for from evs let ev {
+            if ev.kind ≡ "inbound_open" and ev.route ≡ "@test/echo:fail" {
+                let void ? ← channel.reply_error(ev.in_id, "boom") ⊥ pass
+            }
+            elif ev.kind ≡ "error" and ev.stream_id ≡ sid {
+                return true
+            }
+        }
+    }
+
+    return false
+}
+
+fn probe_single_reply() → bool {
+    let signed sid ← channel.open_stream("echo", "@test/echo:one", "ping" ↦ value) ⊥ 0
+
+    if sid ≼ 0 then return false
+
+    let value ? ← channel.invoke("missing-peer", "@test/echo:none") ⊥ (null ↦ value)
+
+    for exclusive 100 {
+        let list<channel.Event> evs ← channel.next_events(50, 64)
+
+        for from evs let ev {
+            if ev.kind ≡ "inbound_open" and ev.route ≡ "@test/echo:one" {
+                let void ? ← channel.reply(ev.in_id, "pong" ↦ value) ⊥ pass
+            }
+            elif ev.kind ≡ "done" and ev.stream_id ≡ sid {
+                return true
+            }
+        }
+    }
+
+    return false
+}
+
+main {
+    let string dir ← fs.create_temp_dir("", "fch-")
+    let string sock ← fs.join([dir, "echo.sock"])
+    assert setup_peer(dir, sock)
+    assert probe_stream_echo()
+    assert probe_error_reply()
+    assert probe_single_reply()
+    let bool ? ← channel.disconnect("echo")
+    let bool ? ← channel.stop_listen("echo")
+    let void ? ← fs.remove_tree(dir) ⊥ pass
+    console.out ⇇ "§\n"("channel-roundtrip-ok")
+}
+
++++ text stdout
+channel-roundtrip-ok

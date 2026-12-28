@@ -1,0 +1,62 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+import from "norma:process"
+
+fn drain_exit(string target) → signed {
+    mut signed code ← -1
+    mut signed rounds ← 0
+
+    for ∞ while rounds ≺ 100 {
+        rounds ↑
+        let list<process.PoolEvent> evs ← process.pool_next_events(50, 64)
+
+        for from evs let ev {
+            if ev.id ≡ target and ev.stream ≡ "exit" {
+                code ← ev.exit_code
+                return code
+            }
+        }
+    }
+
+    return code
+}
+
+main {
+    let signed self_pid ← process.pid()
+    assert process.pid_alive(self_pid)
+    let process.PoolSummary cat ← process.pool_spawn("cat-1", ["/bin/cat"])
+    assert cat.pid ≻ 0
+    assert process.pgid_alive(cat.pgid)
+    let list<process.PoolSummary> listed ← process.pool_list()
+    assert listed.length() ≽ 1
+    process.pool_send("cat-1", "hi ")
+    let list<b8> raw_tail ↤ "there\n"
+    process.pool_send_bytes("cat-1", raw_tail)
+    process.pool_eof("cat-1")
+    let signed exit_code ← drain_exit("cat-1")
+    assert exit_code ≡ 0
+    let list<process.PoolEvent> replayed ← process.pool_replay("cat-1", 0)
+    assert replayed.length() ≽ 1
+    let signed acked ← process.pool_ack("cat-1")
+    assert acked ≡ 0
+    let process.PoolSummary sleeper ← process.pool_spawn("sleep-1", ["/bin/sleep", "30"])
+    process.pool_signal("sleep-1", 0)
+    let bool sig_ok ← process.kill_group(sleeper.pgid, 0)
+    assert sig_ok
+    let process.PoolSummary cancelling ← process.pool_cancel("sleep-1", 50)
+    assert cancelling.id ≡ "sleep-1"
+    let signed ? ← drain_exit("sleep-1")
+    let signed ? ← process.pool_ack("sleep-1")
+    process.pool_shutdown(true)
+    console.out ⇇ "§\n"("process-pool-ok")
+}
+
++++ text stdout
+process-pool-ok

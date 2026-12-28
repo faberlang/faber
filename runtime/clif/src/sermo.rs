@@ -43,8 +43,8 @@ fn is_builtin_route(route: &str) -> bool {
 /// The reply one echo opener value crosses as.
 ///
 /// The runner's builtin answers the opener itself as the one item, so the
-/// reply keeps the argument's shape; a map's string rows cross as string
-/// replies. A conversation opened and never given an opener has no item.
+/// reply keeps the argument's shape; map rows cross recursively as reply
+/// values. A conversation opened and never given an opener has no item.
 fn echo_reply(arg: &Arg) -> Reply {
     match arg {
         Arg::Nil => Reply::Nil,
@@ -56,7 +56,7 @@ fn echo_reply(arg: &Arg) -> Reply {
         Arg::Strs(value) => Reply::Strs(value.clone()),
         Arg::Map(rows) => Reply::Map(
             rows.iter()
-                .map(|(name, value)| (name.clone(), Reply::Str(value.clone())))
+                .map(|(name, value)| (name.clone(), echo_reply(value)))
                 .collect(),
         ),
         Arg::List(items) => Reply::List(items.iter().map(echo_reply).collect()),
@@ -395,7 +395,9 @@ impl Conversation {
         if let Some(reply) = self.open_builtin() {
             return Ok(reply);
         }
-        match leaf::serve(&self.route, &self.opener) {
+        match leaf::serve(&self.route, &self.opener)
+            .or_else(|| leaf::serve_external_fallback(&self.route, &self.opener))
+        {
             Some(Ok(reply)) => Ok(reply),
             Some(Err(error)) => Err(Fault::from_leaf(&error)),
             None => Err(Fault::closed(LeafErrorKind::Unavailable, &self.route)),
@@ -931,7 +933,7 @@ fn element_arg(tag: i32, bits: i64) -> Option<Arg> {
             Some(Arg::Float(f64::from_bits(bits.cast_unsigned())))
         }
         super::TAG_BOOL => Some(Arg::Bool(bits != 0)),
-        super::TAG_TEXT => Some(Arg::Str(unsafe {
+        super::TAG_TEXT | super::TAG_CHAR => Some(Arg::Str(unsafe {
             super::text_str(super::text_bytes(bits as *const u8)).into_owned()
         })),
         super::TAG_OPT => {
@@ -952,7 +954,7 @@ fn element_arg(tag: i32, bits: i64) -> Option<Arg> {
         )),
         super::TAG_LIST => list_arg(list_elements(bits)),
         super::values::TAG_MATRIX => list_arg(&matrix_elements(bits)),
-        super::TAG_MAP => Some(map_arg(bits)),
+        super::TAG_MAP | super::TAG_LEDGER => Some(map_arg(bits)),
         _ => None,
     }
 }
@@ -992,32 +994,27 @@ fn list_arg(items: &[(i32, i64)]) -> Option<Arg> {
     Some(Arg::List(inner))
 }
 
-/// A text-keyed map as one `Arg::Map` (an HTTP header row `{name, value}`).
+/// A text-keyed map or ledger as one recursive `Arg::Map`.
 ///
-/// Mirrors `runtime/rust`'s `valor_to_arg`: entries keep their insertion order, and only text
-/// values cross, read through any open-data box; a non-text entry is dropped.
+/// Entries keep their insertion order and each value crosses recursively via [`element_arg`]
+/// (unboxing `TAG_OPT` so `null` crosses as `Arg::Nil`, while scalars, bytes, lists, and nested
+/// maps cross losslessly); non-text keys and unsupported value tags are skipped.
 fn map_arg(bits: i64) -> Arg {
-    // SAFETY: a TAG_MAP payload is null or a live runtime map the valor boxing built.
+    // SAFETY: a TAG_MAP / TAG_LEDGER payload is null or a live runtime map.
     let entries = unsafe { (bits as *const super::Map).as_ref() }
         .map_or(&[][..], |map| map.entries.as_slice());
     Arg::Map(
         entries
             .iter()
             .filter_map(|&(key_tag, key, value_tag, value)| {
-                if key_tag != super::TAG_TEXT {
+                let (key_tag, key) = unbox_open_element(key_tag, key)?;
+                if key_tag != super::TAG_TEXT && key_tag != super::TAG_CHAR {
                     return None;
                 }
-                let (value_tag, value) = unbox_open_element(value_tag, value)?;
-                if value_tag != super::TAG_TEXT {
-                    return None;
-                }
-                // SAFETY: both cells are TAG_TEXT, so each is a live runtime text handle.
-                let (key, value) = unsafe {
-                    (
-                        super::text_str(super::text_bytes(key as *const u8)).into_owned(),
-                        super::text_str(super::text_bytes(value as *const u8)).into_owned(),
-                    )
-                };
+                // SAFETY: `key_tag` is TAG_TEXT or TAG_CHAR, so `key` is a live runtime text handle.
+                let key =
+                    unsafe { super::text_str(super::text_bytes(key as *const u8)).into_owned() };
+                let value = element_arg(value_tag, value)?;
                 Some((key, value))
             })
             .collect(),

@@ -20,7 +20,7 @@ impl HostDispatch for LeafDispatch {
         responses: ResponseSender,
         cancellation: Cancellation,
     ) -> Result<(), DispatchError> {
-        if !leaf::is_route(&request.route) {
+        if !leaf::is_route(&request.route) && !leaf::has_external_fallback(&request.route) {
             return Err(DispatchError::new(
                 "host_unsupported_route",
                 format!("unsupported leaf route `{}`", request.route),
@@ -45,7 +45,9 @@ impl HostDispatch for LeafDispatch {
             let reply = if normalized_route == "tempus:dormiet" {
                 leaf::clock::sleep_interruptible(&args, &|| cancellation.is_cancelled())
             } else {
-                match leaf::serve(&normalized_route, &args) {
+                match leaf::serve(&normalized_route, &args)
+                    .or_else(|| leaf::serve_external_fallback(&request.route, &args))
+                {
                     Some(result) => result,
                     None => {
                         let _ =
@@ -522,6 +524,7 @@ fn valor_to_arg(value: &Valor) -> Option<Arg> {
         Valor::Nihil => Some(Arg::Nil),
         Valor::Textus(text) => Some(Arg::Str(text.clone())),
         Valor::Numerus(n) => Some(Arg::Int(*n)),
+        Valor::Fractus(value) => Some(Arg::Float(*value)),
         Valor::Bivalens(value) => Some(Arg::Bool(*value)),
         Valor::Octeti(bytes) => Some(Arg::Bytes(bytes.clone())),
         Valor::Lista(items) if items.iter().all(|item| matches!(item, Valor::Textus(_))) => {
@@ -560,11 +563,8 @@ fn valor_to_arg(value: &Valor) -> Option<Arg> {
             .collect::<Option<Vec<Arg>>>()
             .map(Arg::List),
         Valor::Tabula(map) => Some(Arg::Map(
-            map.iter()
-                .filter_map(|(key, value)| match value {
-                    Valor::Textus(text) => Some((key.clone(), text.clone())),
-                    _ => None,
-                })
+            map.ordered_iter()
+                .filter_map(|(key, value)| valor_to_arg(value).map(|arg| (key.clone(), arg)))
                 .collect(),
         )),
         _ => None,

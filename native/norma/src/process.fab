@@ -303,3 +303,208 @@ fn exit_process(signed code) → never {
     let void ? ← call 'faber:exit' (code) ↦ void
     panic "process exit returned unexpectedly"
 }
+
+# =========================================================================
+# PROCESS-GROUP SIGNALS & LIVENESS PROBES
+# =========================================================================
+
+# Send a POSIX signal (default SIGTERM = 15) to process group `-pgid`.
+# Returns true when the process group existed and was signaled.
+@ public
+fn kill_group(signed pgid, signed signal coalesce 15) → bool ⇥ fault.IoFault {
+    return call 'faber:process/kill_group' ([pgid ↦ value, signal ↦ value]) ↦ bool
+}
+
+# Probe whether process `pid` currently exists.
+@ public
+fn pid_alive(signed pid) → bool {
+    return call 'faber:process/pid_alive' (pid) ↦ bool ⊥ false
+}
+
+# Probe whether any process in group `pgid` currently exists.
+@ public
+fn pgid_alive(signed pgid) → bool {
+    return call 'faber:process/pgid_alive' (pgid) ↦ bool ⊥ false
+}
+
+# =========================================================================
+# NON-BLOCKING SUPERVISED PROCESS POOL (`kqueue` / `epoll` + `SIGCHLD`)
+# =========================================================================
+
+# Options for `pool_spawn`. Children run in their own process group with
+# non-blocking stdout/stderr/stdin pipes, bounded replay ring buffers,
+# crash tombstones, and escalating `-pgid` cancellation.
+@ public
+class PoolSpawnOptions {
+    mut string spec_hash = ""
+    mut string cwd = ""
+    mut map<string, string> env = empty
+    mut signed timeout_ms = -1
+    mut signed ring_bytes = 131072
+    mut signed tombstone_ms = 300000
+    mut string log_path = ""
+    mut bool replace_exited = true
+}
+
+# Status snapshot for one child managed by the non-blocking process pool.
+@ public
+class PoolSummary {
+    mut string id = ""
+    mut string spec_hash = ""
+    mut signed pid = 0
+    mut signed pgid = 0
+    mut string state = ""
+    mut signed exit_code = -1
+    mut signed signal = 0
+    mut signed started_ms = 0
+    mut signed exited_ms = 0
+    mut signed seq_lo = 0
+    mut signed seq_hi = 0
+    mut signed dropped_bytes = 0
+    mut string stderr_tail = ""
+}
+
+# One event drained from `pool_next_events` or `pool_replay`.
+# `stream` is `"stdout"`, `"stderr"`, `"lagged"`, or `"exit"`.
+@ public
+class PoolEvent {
+    mut string id = ""
+    mut string stream = ""
+    mut signed seq = 0
+    mut list<b8> data = empty
+    mut signed exit_code = -1
+    mut signed signal = 0
+    mut signed pid = 0
+    mut signed dropped_bytes = 0
+    mut signed dropped_chunks = 0
+}
+
+fn map_str(map<string, value> fields, string key) → string {
+    let value ∪ none raw ← fields.get(key)
+
+    if raw ⊨ none then return ""
+
+    let string out ↤ raw ⊥ ""
+    return out
+}
+
+fn map_int(map<string, value> fields, string key, signed fallback) → signed {
+    let value ∪ none raw ← fields.get(key)
+
+    if raw ⊨ none then return fallback
+
+    let signed out ↤ raw ⊥ fallback
+    return out
+}
+
+fn map_bytes(map<string, value> fields, string key) → list<b8> {
+    let value ∪ none raw ← fields.get(key)
+
+    if raw ⊨ none then return empty
+
+    let list<b8> out ↤ raw ⊥ empty
+    return out
+}
+
+fn parse_pool_summary(value raw) → PoolSummary {
+    let map<string, value> fields ↤ raw ⊥ empty
+    return PoolSummary { id ← map_str(fields, "id"), spec_hash ← map_str(fields, "spec_hash"), pid ← map_int(fields, "pid", 0), pgid ← map_int(fields, "pgid", 0), state ← map_str(fields, "state"), exit_code ← map_int(fields, "exit_code", -1), signal ← map_int(fields, "signal", 0), started_ms ← map_int(fields, "started_ms", 0), exited_ms ← map_int(fields, "exited_ms", 0), seq_lo ← map_int(fields, "seq_lo", 0), seq_hi ← map_int(fields, "seq_hi", 0), dropped_bytes ← map_int(fields, "dropped_bytes", 0), stderr_tail ← map_str(fields, "stderr_tail") }
+}
+
+fn parse_pool_event(value raw) → PoolEvent {
+    let map<string, value> fields ↤ raw ⊥ empty
+    return PoolEvent { id ← map_str(fields, "id"), stream ← map_str(fields, "stream"), seq ← map_int(fields, "seq", 0), data ← map_bytes(fields, "data"), exit_code ← map_int(fields, "exit_code", -1), signal ← map_int(fields, "signal", 0), pid ← map_int(fields, "pid", 0), dropped_bytes ← map_int(fields, "dropped_bytes", 0), dropped_chunks ← map_int(fields, "dropped_chunks", 0) }
+}
+
+# Spawn a supervised child inside the non-blocking process pool.
+@ public
+fn pool_spawn(string id, list<string> args, PoolSpawnOptions options coalesce PoolSpawnOptions {}) → PoolSummary ⇥ fault.IoFault {
+    let list<value> opener ← [id ↦ value, options.spec_hash ↦ value, args ↦ value, options.cwd ↦ value, options.env ↦ value, options.timeout_ms ↦ value, options.ring_bytes ↦ value, options.tombstone_ms ↦ value, options.log_path ↦ value, options.replace_exited ↦ value]
+    let value raw ↤ call 'faber:process/pool_spawn' (opener)
+    return parse_pool_summary(raw)
+}
+
+# List all live and tombstoned children in the process pool.
+@ public
+fn pool_list() → list<PoolSummary> ⇥ fault.IoFault {
+    let value raw ↤ call 'faber:process/pool_list'
+    let list<value> rows ↤ raw ⊥ empty
+    mut list<PoolSummary> out ← empty
+
+    for from rows let row {
+        out.append(parse_pool_summary(row))
+    }
+
+    return out
+}
+
+# Replay buffered ring chunks with `seq > after_seq` for child `id`.
+@ public
+fn pool_replay(string id, signed after_seq coalesce 0) → list<PoolEvent> ⇥ fault.IoFault {
+    let value raw ↤ call 'faber:process/pool_replay' ([id ↦ value, after_seq ↦ value])
+    let list<value> rows ↤ raw ⊥ empty
+    mut list<PoolEvent> out ← empty
+
+    for from rows let row {
+        out.append(parse_pool_event(row))
+    }
+
+    return out
+}
+
+# Queue UTF-8 text onto child `id`'s non-blocking stdin pipe.
+@ public
+fn pool_send(string id, string text) → void ⇥ fault.IoFault {
+    return call 'faber:process/pool_send' ([id ↦ value, text ↦ value]) ↦ void
+}
+
+# Queue raw bytes onto child `id`'s non-blocking stdin pipe.
+@ public
+fn pool_send_bytes(string id, list<b8> data) → void ⇥ fault.IoFault {
+    return call 'faber:process/pool_send' ([id ↦ value, data ↦ value]) ↦ void
+}
+
+# Close child `id`'s stdin pipe after queued bytes drain.
+@ public
+fn pool_eof(string id) → void ⇥ fault.IoFault {
+    return call 'faber:process/pool_eof' (id) ↦ void
+}
+
+# Deliver a POSIX signal to child `id`'s process group.
+@ public
+fn pool_signal(string id, signed signal) → void ⇥ fault.IoFault {
+    return call 'faber:process/pool_signal' ([id ↦ value, signal ↦ value]) ↦ void
+}
+
+# Escalating `-pgid` cancellation (`SIGTERM`, grace window, then `SIGKILL`).
+@ public
+fn pool_cancel(string id, signed grace_ms coalesce 1500) → PoolSummary ⇥ fault.IoFault {
+    let value raw ↤ call 'faber:process/pool_cancel' ([id ↦ value, grace_ms ↦ value])
+    return parse_pool_summary(raw)
+}
+
+# Acknowledge and remove an exited child tombstone, returning its exit code.
+@ public
+fn pool_ack(string id) → signed ⇥ fault.IoFault {
+    return call 'faber:process/pool_ack' (id) ↦ signed
+}
+
+# Wait up to `timeout_ms` and drain up to `max_batch` multiplexed pool events.
+@ public
+fn pool_next_events(signed timeout_ms coalesce 100, signed max_batch coalesce 64) → list<PoolEvent> {
+    let value raw ↤ (call 'faber:process/pool_next_events' ([timeout_ms ↦ value, max_batch ↦ value])) ⊥ (null ↦ value)
+    let list<value> rows ↤ raw ⊥ empty
+    mut list<PoolEvent> out ← empty
+
+    for from rows let row {
+        out.append(parse_pool_event(row))
+    }
+
+    return out
+}
+
+# Tear down all children tracked by the process pool.
+@ public
+fn pool_shutdown(bool kill_children coalesce true) → void {
+    let void ? ← call 'faber:process/pool_shutdown' (kill_children) ↦ void ⊥ pass
+}

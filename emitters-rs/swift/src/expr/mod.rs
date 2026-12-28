@@ -1687,6 +1687,14 @@ fn generate_slot_expr_control(
                 expr.ty,
             );
             let prev_carried = codegen.enter_carried_loop(expr.id);
+            let previous_lane = if filum.is_some() && codegen.current_kernel().is_none() {
+                codegen.lane_body.replace(Some((
+                    materialized.as_ref() as *const _,
+                    format!("_fab_lane_exit{}", expr.id.0),
+                )))
+            } else {
+                None
+            };
             let result = control::generate_for_expr(
                 codegen,
                 *mode,
@@ -1700,6 +1708,9 @@ fn generate_slot_expr_control(
                 materialized.as_ref(),
                 writer,
             );
+            if filum.is_some() && codegen.current_kernel().is_none() {
+                codegen.lane_body.replace(previous_lane);
+            }
             codegen.leave_carried_loop(prev_carried);
             result?;
         }

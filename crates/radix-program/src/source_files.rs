@@ -9,6 +9,10 @@
 //! must supply an acyclic directory tree. These checks are not a filesystem
 //! snapshot or a sandbox against concurrent path changes.
 //!
+//! Explicit-file loading seeds only the entry and follows imports; directory
+//! loading can seed every discovered source. Test-section probes can read text
+//! without parsing a body.
+//!
 //! Loading reads one UTF-8 file, peels frontmatter, selects its reader pack,
 //! and returns parsed syntax with its own interner and body-relative byte spans.
 //! Only diagnostic line fields are shifted to the raw file: spans, columns,
@@ -337,6 +341,8 @@ pub fn load_package_source(
     locale_loader: LocaleLoader,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Option<LoadedPackageSource> {
+    #[cfg(test)]
+    crate::read_observer::record(crate::read_observer::Kind::Body, path);
     let raw_source = match fs::read_to_string(path) {
         Ok(source) => source,
         Err(error) => {
@@ -438,6 +444,8 @@ pub(crate) fn load_portable_standalone(
     )>,
     Vec<Diagnostic>,
 > {
+    #[cfg(test)]
+    crate::read_observer::record(crate::read_observer::Kind::Body, path);
     let Ok(raw_source) = fs::read_to_string(path) else {
         return Ok(None);
     };

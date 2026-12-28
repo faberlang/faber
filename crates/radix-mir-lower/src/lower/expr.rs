@@ -988,7 +988,8 @@ impl HirExpressionLoweringVisitor for FunctionBuilder<'_> {
         // same `Duplicate` a `copy` binding or `copy` argument stores.
         let source = self.lower_expr_value(inner)?;
         let ty = self.expr_ty(expr)?;
-        Some(self.runtime_call_value(MirIntrinsic::Duplicate, vec![source], ty, expr.span))
+        let payload = self.types.peel_access_marker(ty.semantic_id()).1;
+        Some(self.runtime_call_value(MirIntrinsic::Duplicate, vec![source], MirType::semantic(payload), expr.span))
     }
 
     fn visit_vacua_expr(&mut self, expr: &HirExpression) -> Option<MirOperand> {

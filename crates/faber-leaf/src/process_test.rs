@@ -304,7 +304,7 @@ fn capture_options(
     Arg::List(vec![
         Arg::Str(stdin.to_owned()),
         Arg::Str(cwd.to_owned()),
-        Arg::Map(env),
+        Arg::Map(env.into_iter().map(|(k, v)| (k, Arg::Str(v))).collect()),
         Arg::Int(timeout_ms),
         Arg::Bool(raw),
     ])
@@ -719,7 +719,7 @@ fn spawn_options_apply_env_and_cwd() {
                 Arg::Str(cwd.display().to_string()),
                 Arg::Map(vec![(
                     "FABER_LEAF_TEST_VAR".to_owned(),
-                    "leaf-value".to_owned(),
+                    Arg::Str("leaf-value".to_owned()),
                 )]),
                 Arg::Bool(false),
             ]),
@@ -1087,7 +1087,10 @@ fn capture_and_spawn_env_remove_and_precedence() {
             Arg::List(vec![
                 Arg::Str(String::new()),
                 Arg::Str(String::new()),
-                Arg::Map(vec![(override_var.to_owned(), "explicit-win".to_owned())]),
+                Arg::Map(vec![(
+                    override_var.to_owned(),
+                    Arg::Str("explicit-win".to_owned()),
+                )]),
                 Arg::Int(-1),
                 Arg::Bool(false),
                 Arg::Strs(vec![removed_var.to_owned(), override_var.to_owned()]),
@@ -1123,7 +1126,10 @@ fn capture_and_spawn_env_remove_and_precedence() {
             ]),
             Arg::List(vec![
                 Arg::Str(String::new()),
-                Arg::Map(vec![(override_var.to_owned(), "spawn-win".to_owned())]),
+                Arg::Map(vec![(
+                    override_var.to_owned(),
+                    Arg::Str("spawn-win".to_owned()),
+                )]),
                 Arg::Bool(false),
                 Arg::List(vec![
                     Arg::Str(removed_var.to_owned()),
@@ -1152,5 +1158,47 @@ fn capture_and_spawn_env_remove_and_precedence() {
     unsafe {
         std::env::remove_var(removed_var);
         std::env::remove_var(override_var);
+    }
+}
+
+#[test]
+fn capture_and_spawn_options_reject_non_string_env_values() {
+    for bad_value in [
+        Arg::Int(1),
+        Arg::Bool(true),
+        Arg::Nil,
+        Arg::Map(vec![("nested".to_owned(), Arg::Str("v".to_owned()))]),
+    ] {
+        let capture_err = super::parse_capture_options(
+            "processus:captura",
+            &[
+                Arg::Str(String::new()),
+                Arg::Str(String::new()),
+                Arg::Map(vec![
+                    ("OK".to_owned(), Arg::Str("1".to_owned())),
+                    ("BAD".to_owned(), bad_value.clone()),
+                ]),
+                Arg::Int(-1),
+                Arg::Bool(false),
+            ],
+        )
+        .err()
+        .expect("capture env map with non-string value must fail");
+        assert_eq!(capture_err.kind(), crate::LeafErrorKind::InvalidArgument);
+
+        let spawn_err = super::parse_spawn_options(
+            "processus:genera",
+            &[
+                Arg::Str(String::new()),
+                Arg::Map(vec![
+                    ("OK".to_owned(), Arg::Str("1".to_owned())),
+                    ("BAD".to_owned(), bad_value),
+                ]),
+                Arg::Bool(false),
+            ],
+        )
+        .err()
+        .expect("spawn env map with non-string value must fail");
+        assert_eq!(spawn_err.kind(), crate::LeafErrorKind::InvalidArgument);
     }
 }

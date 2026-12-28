@@ -1144,7 +1144,7 @@ impl FunctionBuilder<'_> {
         if let Some(entry) = receiver_entry
             && matches!(entry.mir_kind, radix_intrinsics::IntrinsicMirKind::ListExtend)
         {
-            return self.lower_extende(receiver, &args[0].expr, expr);
+            return self.lower_extende(receiver, &args[0], expr);
         }
 
         if let Some(entry) = receiver_entry
@@ -1166,12 +1166,10 @@ impl FunctionBuilder<'_> {
                 radix_intrinsics::IntrinsicMirKind::HigherOrderFilter => self.lower_filtrata(receiver, closure, expr),
                 radix_intrinsics::IntrinsicMirKind::HigherOrderMap => self.lower_mappata(receiver, closure, expr),
                 radix_intrinsics::IntrinsicMirKind::HigherOrderReduce => {
-                    let initial = &args[1].expr;
-                    self.lower_reducta(receiver, closure, initial, expr)
+                    self.lower_reducta(receiver, closure, &args[1], expr)
                 }
                 radix_intrinsics::IntrinsicMirKind::HigherOrderScan => {
-                    let initial = &args[1].expr;
-                    self.lower_cumulata(receiver, closure, initial, expr)
+                    self.lower_cumulata(receiver, closure, &args[1], expr)
                 }
                 radix_intrinsics::IntrinsicMirKind::HigherOrderSortBy => {
                     self.lower_sort_by_key(receiver, generic_args, closure, expr)
@@ -1555,7 +1553,7 @@ impl FunctionBuilder<'_> {
                 lowered_args.push(flat.clone());
                 continue;
             }
-            let mut lowered_arg = self.lower_collection_call_arg(op, index, &arg.expr)?;
+            let mut lowered_arg = self.lower_collection_call_arg(op, index, arg)?;
             if op == MirCollectionOp::Contains && index == 0 && self.is_text_receiver(receiver) {
                 lowered_arg = self.widen_text_argument(lowered_arg, &arg.expr)?;
             }

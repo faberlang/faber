@@ -773,3 +773,13 @@ fn wasm_advertised_hir_schema_is_checked_against_current_compiler() {
         );
     }
 }
+
+#[test]
+fn valid_feature_tag_public_reexport() {
+    for tag in ["a-v1", "nested-v1-v2", "simd-128-v10"] {
+        assert!(faber_emitter_protocol::valid_feature_tag(tag), "{tag}");
+    }
+    for tag in ["", "a-v0", "a-v01", "A-v1", "a-v1é"] {
+        assert!(!faber_emitter_protocol::valid_feature_tag(tag), "{tag}");
+    }
+}

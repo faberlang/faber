@@ -438,7 +438,7 @@ impl FunctionBuilder<'_> {
             values.push(self.lower_expr_value(coordinate)?);
         }
         let stored = if is_set {
-            Some(self.lower_call_arg_value(&args[1].expr)?)
+            Some(self.lower_marked_call_arg(&args[1])?)
         } else {
             None
         };

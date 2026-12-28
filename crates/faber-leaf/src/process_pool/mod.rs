@@ -1,0 +1,527 @@
+//! Non-blocking supervised child-process pool exposed through `faber:process/pool_*`.
+//!
+//! Spawns one lazily initialized background `kqueue`/`epoll` reactor thread
+//! ([`engine`]) on Unix hosts and returns `LeafErrorKind::Unavailable` on
+//! non-Unix hosts. Calling [`reset_pool`] tears down any live children and
+//! clears queued events between test/execution boundaries.
+
+#[cfg(unix)]
+mod engine;
+
+#[cfg(test)]
+#[path = "process_pool_test.rs"]
+mod tests;
+
+use crate::error::LeafError;
+use crate::value::{Arg, Reply};
+
+/// Route suffixes owned by the process pool under the `processus:` namespace.
+pub(crate) const ROUTES: &[&str] = &[
+    "processus:pool_spawn",
+    "processus:pool_list",
+    "processus:pool_replay",
+    "processus:pool_send",
+    "processus:pool_eof",
+    "processus:pool_signal",
+    "processus:pool_cancel",
+    "processus:pool_ack",
+    "processus:pool_next_events",
+    "processus:pool_shutdown",
+];
+
+#[cfg(unix)]
+mod unix_client {
+    use super::engine::{EventQueue, PoolCmd, SpawnSpec, run_pool_thread};
+    use crate::error::LeafError;
+    use crate::value::{Arg, Reply};
+    use faber_channel_wire::sys::{make_wake_pipe, trigger_wake};
+    use std::os::unix::io::RawFd;
+    use std::sync::{Arc, Condvar, Mutex, OnceLock, mpsc};
+    use std::time::{Duration, Instant};
+
+    const DEFAULT_RING_BYTES: usize = 128 * 1024;
+    const DEFAULT_TOMBSTONE_MS: u64 = 300_000;
+    const DEFAULT_GRACE_MS: u64 = 1_500;
+
+    struct PoolClient {
+        cmd_tx: Mutex<mpsc::Sender<PoolCmd>>,
+        wake_tx: RawFd,
+        events: Arc<(Mutex<EventQueue>, Condvar)>,
+    }
+
+    static POOL: OnceLock<Result<PoolClient, String>> = OnceLock::new();
+
+    impl PoolClient {
+        fn start() -> Result<Self, String> {
+            let (wake_rx, wake_tx) =
+                make_wake_pipe().map_err(|err| format!("pool wake pipe: {err}"))?;
+            let (cmd_tx, cmd_rx) = mpsc::channel::<PoolCmd>();
+            let events = Arc::new((Mutex::new(EventQueue::new()), Condvar::new()));
+            let events_bg = Arc::clone(&events);
+
+            std::thread::Builder::new()
+                .name("faber-process-pool".to_owned())
+                .spawn(move || run_pool_thread(wake_rx, cmd_rx, events_bg))
+                .map_err(|err| format!("spawn faber-process-pool: {err}"))?;
+
+            Ok(Self {
+                cmd_tx: Mutex::new(cmd_tx),
+                wake_tx,
+                events,
+            })
+        }
+
+        fn send_cmd(&self, cmd: PoolCmd) -> Result<(), String> {
+            let guard = match self.cmd_tx.lock() {
+                Ok(g) => g,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            guard
+                .send(cmd)
+                .map_err(|_| "process pool reactor stopped".to_owned())?;
+            drop(guard);
+            trigger_wake(self.wake_tx);
+            Ok(())
+        }
+
+        fn next_events(&self, timeout_ms: i64, max_batch: usize) -> Vec<Reply> {
+            let (lock, cvar) = &*self.events;
+            let mut guard = match lock.lock() {
+                Ok(g) => g,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            if guard.is_empty() && timeout_ms != 0 {
+                if timeout_ms < 0 {
+                    while guard.is_empty() {
+                        guard = match cvar.wait(guard) {
+                            Ok(g) => g,
+                            Err(poisoned) => poisoned.into_inner(),
+                        };
+                    }
+                } else if let Ok(ms) = u64::try_from(timeout_ms) {
+                    let deadline = Instant::now() + Duration::from_millis(ms);
+                    while guard.is_empty() {
+                        let Some(rem) = deadline.checked_duration_since(Instant::now()) else {
+                            break;
+                        };
+                        if rem.is_zero() {
+                            break;
+                        }
+                        let (g, res) = match cvar.wait_timeout(guard, rem) {
+                            Ok(pair) => pair,
+                            Err(poisoned) => poisoned.into_inner(),
+                        };
+                        guard = g;
+                        if res.timed_out() {
+                            break;
+                        }
+                    }
+                }
+            }
+            guard.pop_batch(max_batch)
+        }
+    }
+
+    fn not_found(route: &'static str, msg: String) -> LeafError {
+        LeafError::from_io(
+            route,
+            "",
+            &std::io::Error::new(std::io::ErrorKind::NotFound, msg),
+        )
+    }
+
+    fn client(route: &'static str) -> Result<&'static PoolClient, LeafError> {
+        match POOL.get_or_init(PoolClient::start) {
+            Ok(pool) => Ok(pool),
+            Err(msg) => Err(LeafError::unavailable(route, msg.clone())),
+        }
+    }
+
+    fn expect_str_at<'a>(
+        route: &'static str,
+        args: &'a [Arg],
+        index: usize,
+        name: &str,
+    ) -> Result<&'a str, LeafError> {
+        match args.get(index) {
+            Some(Arg::Str(s)) => Ok(s.as_str()),
+            Some(_) => Err(LeafError::invalid_argument(
+                route,
+                format!("{name} must be string"),
+            )),
+            None => Err(LeafError::invalid_argument(
+                route,
+                format!("missing {name}"),
+            )),
+        }
+    }
+
+    fn expect_argv_arg(route: &'static str, arg: Option<&Arg>) -> Result<Vec<String>, LeafError> {
+        let Some(arg) = arg else {
+            return Err(LeafError::invalid_argument(route, "missing argv"));
+        };
+        let argv = match arg {
+            Arg::Strs(items) => items.clone(),
+            Arg::List(items) => items
+                .iter()
+                .map(|item| match item {
+                    Arg::Str(s) => Ok(s.clone()),
+                    _ => Err(LeafError::invalid_argument(
+                        route,
+                        "argv elements must be strings",
+                    )),
+                })
+                .collect::<Result<Vec<_>, _>>()?,
+            _ => {
+                return Err(LeafError::invalid_argument(
+                    route,
+                    "argv must be list<string>",
+                ));
+            }
+        };
+        if argv.is_empty() || argv[0].is_empty() {
+            return Err(LeafError::invalid_argument(route, "empty argv"));
+        }
+        Ok(argv)
+    }
+
+    fn parse_env(
+        route: &'static str,
+        arg: Option<&Arg>,
+    ) -> Result<Vec<(String, String)>, LeafError> {
+        match arg {
+            None | Some(Arg::Nil) => Ok(Vec::new()),
+            Some(arg) => arg.as_string_map().ok_or_else(|| {
+                LeafError::invalid_argument(route, "env must be map<string, string>")
+            }),
+        }
+    }
+
+    fn parse_spawn_spec(route: &'static str, args: &[Arg]) -> Result<SpawnSpec, LeafError> {
+        let id = expect_str_at(route, args, 0, "id")?.to_owned();
+        let spec_hash = match args.get(1) {
+            Some(Arg::Str(s)) => s.clone(),
+            None | Some(Arg::Nil) => String::new(),
+            Some(_) => {
+                return Err(LeafError::invalid_argument(
+                    route,
+                    "spec_hash must be string",
+                ));
+            }
+        };
+        let argv = expect_argv_arg(route, args.get(2))?;
+        let cwd = match args.get(3) {
+            Some(Arg::Str(s)) if !s.is_empty() => Some(s.clone()),
+            None | Some(Arg::Nil | Arg::Str(_)) => None,
+            Some(_) => return Err(LeafError::invalid_argument(route, "cwd must be string")),
+        };
+        let env = parse_env(route, args.get(4))?;
+        let timeout_ms = match args.get(5) {
+            Some(Arg::Int(v)) => *v,
+            None | Some(Arg::Nil) => -1,
+            Some(_) => {
+                return Err(LeafError::invalid_argument(route, "timeout_ms must be int"));
+            }
+        };
+        let ring_bytes = match args.get(6) {
+            Some(Arg::Int(v)) if *v > 0 => usize::try_from(*v).unwrap_or(DEFAULT_RING_BYTES),
+            None | Some(Arg::Nil | Arg::Int(_)) => DEFAULT_RING_BYTES,
+            Some(_) => {
+                return Err(LeafError::invalid_argument(route, "ring_bytes must be int"));
+            }
+        };
+        let tombstone_ms = match args.get(7) {
+            Some(Arg::Int(v)) if *v >= 0 => u64::try_from(*v).unwrap_or(DEFAULT_TOMBSTONE_MS),
+            None | Some(Arg::Nil | Arg::Int(_)) => DEFAULT_TOMBSTONE_MS,
+            Some(_) => {
+                return Err(LeafError::invalid_argument(
+                    route,
+                    "tombstone_ms must be int",
+                ));
+            }
+        };
+        let log_path = match args.get(8) {
+            Some(Arg::Str(s)) if !s.is_empty() => Some(s.clone()),
+            None | Some(Arg::Nil | Arg::Str(_)) => None,
+            Some(_) => {
+                return Err(LeafError::invalid_argument(
+                    route,
+                    "log_path must be string",
+                ));
+            }
+        };
+        let replace_exited = match args.get(9) {
+            Some(Arg::Bool(v)) => *v,
+            None | Some(Arg::Nil) => true,
+            Some(_) => {
+                return Err(LeafError::invalid_argument(
+                    route,
+                    "replace_exited must be bool",
+                ));
+            }
+        };
+        Ok(SpawnSpec {
+            id,
+            spec_hash,
+            argv,
+            cwd,
+            env,
+            timeout_ms,
+            ring_bytes,
+            tombstone_ms,
+            log_path,
+            replace_exited,
+        })
+    }
+
+    /// Dispatch a `processus:pool_*` route.
+    pub(super) fn serve(route: &str, args: &[Arg]) -> Option<Result<Reply, LeafError>> {
+        let res = match route {
+            "processus:pool_spawn" => serve_spawn(args),
+            "processus:pool_list" => serve_list(args),
+            "processus:pool_replay" => serve_replay(args),
+            "processus:pool_send" => serve_send(args),
+            "processus:pool_eof" => serve_eof(args),
+            "processus:pool_signal" => serve_signal(args),
+            "processus:pool_cancel" => serve_cancel(args),
+            "processus:pool_ack" => serve_ack(args),
+            "processus:pool_next_events" => serve_next_events(args),
+            "processus:pool_shutdown" => serve_shutdown(args),
+            _ => return None,
+        };
+        Some(res)
+    }
+
+    fn serve_spawn(args: &[Arg]) -> Result<Reply, LeafError> {
+        const ROUTE: &str = "processus:pool_spawn";
+        let spec = parse_spawn_spec(ROUTE, args)?;
+        let pool = client(ROUTE)?;
+        let (tx, rx) = mpsc::channel();
+        pool.send_cmd(PoolCmd::Spawn { spec, tx })
+            .map_err(|msg| LeafError::unavailable(ROUTE, msg))?;
+        match rx.recv() {
+            Ok(Ok(reply)) => Ok(reply),
+            Ok(Err(msg)) => Err(LeafError::from_io(ROUTE, "", &std::io::Error::other(msg))),
+            Err(_) => Err(LeafError::unavailable(ROUTE, "process pool stopped")),
+        }
+    }
+
+    fn serve_list(args: &[Arg]) -> Result<Reply, LeafError> {
+        const ROUTE: &str = "processus:pool_list";
+        if !args.is_empty() {
+            return Err(LeafError::invalid_argument(ROUTE, "unexpected arguments"));
+        }
+        let pool = client(ROUTE)?;
+        let (tx, rx) = mpsc::channel();
+        pool.send_cmd(PoolCmd::List { tx })
+            .map_err(|msg| LeafError::unavailable(ROUTE, msg))?;
+        rx.recv()
+            .map_err(|_| LeafError::unavailable(ROUTE, "process pool stopped"))
+    }
+
+    fn serve_replay(args: &[Arg]) -> Result<Reply, LeafError> {
+        const ROUTE: &str = "processus:pool_replay";
+        let id = expect_str_at(ROUTE, args, 0, "id")?.to_owned();
+        let after_seq = match args.get(1) {
+            Some(Arg::Int(v)) => u32::try_from(*v).unwrap_or(0),
+            None | Some(Arg::Nil) => 0,
+            Some(_) => return Err(LeafError::invalid_argument(ROUTE, "after_seq must be int")),
+        };
+        let pool = client(ROUTE)?;
+        let (tx, rx) = mpsc::channel();
+        pool.send_cmd(PoolCmd::Replay { id, after_seq, tx })
+            .map_err(|msg| LeafError::unavailable(ROUTE, msg))?;
+        match rx.recv() {
+            Ok(Ok(reply)) => Ok(reply),
+            Ok(Err(msg)) => Err(not_found(ROUTE, msg)),
+            Err(_) => Err(LeafError::unavailable(ROUTE, "process pool stopped")),
+        }
+    }
+
+    fn serve_send(args: &[Arg]) -> Result<Reply, LeafError> {
+        const ROUTE: &str = "processus:pool_send";
+        let (id, data) = match args {
+            [Arg::Strs(pair)] if pair.len() == 2 => (pair[0].clone(), pair[1].as_bytes().to_vec()),
+            _ => {
+                let id = expect_str_at(ROUTE, args, 0, "id")?.to_owned();
+                let data = match args.get(1) {
+                    Some(Arg::Bytes(b)) => b.clone(),
+                    Some(Arg::Str(s)) => s.as_bytes().to_vec(),
+                    Some(_) => {
+                        return Err(LeafError::invalid_argument(
+                            ROUTE,
+                            "data must be string or bytes",
+                        ));
+                    }
+                    None => return Err(LeafError::invalid_argument(ROUTE, "missing data")),
+                };
+                (id, data)
+            }
+        };
+        let pool = client(ROUTE)?;
+        let (tx, rx) = mpsc::channel();
+        pool.send_cmd(PoolCmd::SendStdin { id, data, tx })
+            .map_err(|msg| LeafError::unavailable(ROUTE, msg))?;
+        match rx.recv() {
+            Ok(Ok(())) => Ok(Reply::Unit),
+            Ok(Err(msg)) => Err(not_found(ROUTE, msg)),
+            Err(_) => Err(LeafError::unavailable(ROUTE, "process pool stopped")),
+        }
+    }
+
+    fn serve_eof(args: &[Arg]) -> Result<Reply, LeafError> {
+        const ROUTE: &str = "processus:pool_eof";
+        let id = expect_str_at(ROUTE, args, 0, "id")?.to_owned();
+        let pool = client(ROUTE)?;
+        let (tx, rx) = mpsc::channel();
+        pool.send_cmd(PoolCmd::SendEof { id, tx })
+            .map_err(|msg| LeafError::unavailable(ROUTE, msg))?;
+        match rx.recv() {
+            Ok(Ok(())) => Ok(Reply::Unit),
+            Ok(Err(msg)) => Err(not_found(ROUTE, msg)),
+            Err(_) => Err(LeafError::unavailable(ROUTE, "process pool stopped")),
+        }
+    }
+
+    fn serve_signal(args: &[Arg]) -> Result<Reply, LeafError> {
+        const ROUTE: &str = "processus:pool_signal";
+        let id = expect_str_at(ROUTE, args, 0, "id")?.to_owned();
+        let signal = match args.get(1) {
+            Some(Arg::Int(v)) => i32::try_from(*v)
+                .map_err(|_| LeafError::invalid_argument(ROUTE, "invalid signal"))?,
+            Some(_) => return Err(LeafError::invalid_argument(ROUTE, "signal must be int")),
+            None => return Err(LeafError::invalid_argument(ROUTE, "missing signal")),
+        };
+        let pool = client(ROUTE)?;
+        let (tx, rx) = mpsc::channel();
+        pool.send_cmd(PoolCmd::Signal { id, signal, tx })
+            .map_err(|msg| LeafError::unavailable(ROUTE, msg))?;
+        match rx.recv() {
+            Ok(Ok(())) => Ok(Reply::Unit),
+            Ok(Err(msg)) => Err(not_found(ROUTE, msg)),
+            Err(_) => Err(LeafError::unavailable(ROUTE, "process pool stopped")),
+        }
+    }
+
+    fn serve_cancel(args: &[Arg]) -> Result<Reply, LeafError> {
+        const ROUTE: &str = "processus:pool_cancel";
+        let id = expect_str_at(ROUTE, args, 0, "id")?.to_owned();
+        let grace_ms = match args.get(1) {
+            Some(Arg::Int(v)) if *v >= 0 => u64::try_from(*v).unwrap_or(DEFAULT_GRACE_MS),
+            None | Some(Arg::Nil) => DEFAULT_GRACE_MS,
+            Some(_) => return Err(LeafError::invalid_argument(ROUTE, "grace_ms must be int")),
+        };
+        let pool = client(ROUTE)?;
+        let (tx, rx) = mpsc::channel();
+        pool.send_cmd(PoolCmd::Cancel { id, grace_ms, tx })
+            .map_err(|msg| LeafError::unavailable(ROUTE, msg))?;
+        match rx.recv() {
+            Ok(Ok(reply)) => Ok(reply),
+            Ok(Err(msg)) => Err(not_found(ROUTE, msg)),
+            Err(_) => Err(LeafError::unavailable(ROUTE, "process pool stopped")),
+        }
+    }
+
+    fn serve_ack(args: &[Arg]) -> Result<Reply, LeafError> {
+        const ROUTE: &str = "processus:pool_ack";
+        let id = expect_str_at(ROUTE, args, 0, "id")?.to_owned();
+        let pool = client(ROUTE)?;
+        let (tx, rx) = mpsc::channel();
+        pool.send_cmd(PoolCmd::Ack { id, tx })
+            .map_err(|msg| LeafError::unavailable(ROUTE, msg))?;
+        match rx.recv() {
+            Ok(Ok(code)) => Ok(Reply::Int(code)),
+            Ok(Err(msg)) => Err(LeafError::from_io(ROUTE, "", &std::io::Error::other(msg))),
+            Err(_) => Err(LeafError::unavailable(ROUTE, "process pool stopped")),
+        }
+    }
+
+    fn serve_next_events(args: &[Arg]) -> Result<Reply, LeafError> {
+        const ROUTE: &str = "processus:pool_next_events";
+        let timeout_ms = match args.first() {
+            Some(Arg::Int(v)) => *v,
+            None | Some(Arg::Nil) => 100,
+            Some(_) => {
+                return Err(LeafError::invalid_argument(ROUTE, "timeout_ms must be int"));
+            }
+        };
+        let max_batch = match args.get(1) {
+            Some(Arg::Int(v)) if *v > 0 => usize::try_from(*v).unwrap_or(64),
+            None | Some(Arg::Nil | Arg::Int(_)) => 64,
+            Some(_) => {
+                return Err(LeafError::invalid_argument(ROUTE, "max_batch must be int"));
+            }
+        };
+        let pool = client(ROUTE)?;
+        Ok(Reply::List(pool.next_events(timeout_ms, max_batch)))
+    }
+
+    fn serve_shutdown(args: &[Arg]) -> Result<Reply, LeafError> {
+        const ROUTE: &str = "processus:pool_shutdown";
+        let kill_children = match args.first() {
+            Some(Arg::Bool(v)) => *v,
+            None | Some(Arg::Nil) => true,
+            Some(_) => {
+                return Err(LeafError::invalid_argument(
+                    ROUTE,
+                    "kill_children must be bool",
+                ));
+            }
+        };
+        if let Some(Ok(pool)) = POOL.get() {
+            let (tx, rx) = mpsc::channel();
+            if pool
+                .send_cmd(PoolCmd::Shutdown { kill_children, tx })
+                .is_ok()
+            {
+                rx.recv_timeout(Duration::from_secs(5)).ok();
+            }
+        }
+        Ok(Reply::Unit)
+    }
+
+    /// Kill and reap any live pool children and clear queued events on execution reset.
+    pub(super) fn reset_pool() {
+        if let Some(Ok(pool)) = POOL.get() {
+            let (tx, rx) = mpsc::channel();
+            if pool
+                .send_cmd(PoolCmd::Shutdown {
+                    kill_children: true,
+                    tx,
+                })
+                .is_ok()
+            {
+                rx.recv_timeout(Duration::from_secs(5)).ok();
+            }
+        }
+    }
+}
+
+/// Dispatch a `processus:pool_*` route.
+#[cfg(unix)]
+pub(crate) fn serve(route: &str, args: &[Arg]) -> Option<Result<Reply, LeafError>> {
+    unix_client::serve(route, args)
+}
+
+/// Non-Unix stub rejecting `processus:pool_*` with `Unavailable`.
+#[cfg(not(unix))]
+pub(crate) fn serve(route: &str, _args: &[Arg]) -> Option<Result<Reply, LeafError>> {
+    if ROUTES.contains(&route) {
+        Some(Err(LeafError::unavailable(
+            route,
+            "non-blocking process pool requires Unix",
+        )))
+    } else {
+        None
+    }
+}
+
+/// Reset process-pool state between test or execution runs.
+#[cfg(unix)]
+pub(crate) fn reset_pool() {
+    unix_client::reset_pool();
+}
+
+/// Non-Unix no-op reset stub.
+#[cfg(not(unix))]
+pub(crate) fn reset_pool() {}

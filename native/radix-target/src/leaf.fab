@@ -8,12 +8,14 @@ enum Leaf {
     Tcp,
     Http,
     Websocket,
-    Machine
+    Machine,
+    Channel,
+    Mesh
 }
 
 @ public
 fn leaf_all() → list<Leaf> {
-    return [Fs, Stdio, Process, Clock, Entropy, Tcp, Http, Websocket, Machine]
+    return [Fs, Stdio, Process, Clock, Entropy, Tcp, Http, Websocket, Machine, Channel, Mesh]
 }
 
 @ public
@@ -45,6 +47,12 @@ fn leaf_as_str(Leaf leaf) → string {
         }
         case Machine {
             return "machine"
+        }
+        case Channel {
+            return "channel"
+        }
+        case Mesh {
+            return "mesh"
         }
     }
 }
@@ -96,6 +104,12 @@ fn leaf_from_route(string route) → Leaf ∪ none {
         }
         case "machina" {
             return Machine
+        }
+        case "channel" {
+            return Channel
+        }
+        case "mesh" {
+            return Mesh
         }
         default {
             return null

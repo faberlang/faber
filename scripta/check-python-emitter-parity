@@ -1,0 +1,60 @@
+#!/usr/bin/env python3
+"""Validate the recorded Python emitter outcomes without running either plugin."""
+import argparse
+from pathlib import Path
+import sys
+import tomllib
+
+ROOT = Path(__file__).resolve().parent.parent
+VERBS = ('emit', 'build', 'build-files')
+TOKENS = {'ok', 'refuse', 'unrecorded'}
+PLUGINS = {
+    'faber': 'emitters/python/target/faber-emit-python',
+    'rust': 'emitters-rs/python/target/release/faber-emit-python',
+}
+
+
+def check(manifest, root):
+    data = tomllib.loads(manifest.read_text(encoding='utf-8'))
+    if data.get('plugins') != PLUGINS:
+        raise ValueError('plugins must identify both binaries by workspace and path')
+    inputs = data.get('inputs')
+    if not isinstance(inputs, dict):
+        raise ValueError('missing inputs table')
+    for path, outcomes in inputs.items():
+        target = (root / path).resolve()
+        if not target.is_relative_to(root.resolve()) or not target.is_file():
+            raise ValueError(f'{path}: stale or invalid input path')
+        if not isinstance(outcomes, list) or len(outcomes) != 2:
+            raise ValueError(f'{path}: expected faber and rust outcomes')
+        expanded = []
+        for outcome in outcomes:
+            if isinstance(outcome, str):
+                outcome = dict.fromkeys(VERBS, outcome)
+            if not isinstance(outcome, dict) or set(outcome) != set(VERBS):
+                raise ValueError(f'{path}: expected all three verb outcomes')
+            if any(not isinstance(v, str) or v not in TOKENS for v in outcome.values()):
+                raise ValueError(f'{path}: invalid outcome token')
+            expanded.append(outcome)
+        for verb in VERBS:
+            faber, rust = (outcome[verb] for outcome in expanded)
+            if {faber, rust} == {'ok', 'refuse'}:
+                raise ValueError(f'{path}: {verb}: faber={faber}, rust={rust}')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('manifest', nargs='?', type=Path, default=ROOT / 'scripta/python-emitter-parity.toml')
+    parser.add_argument('--root', type=Path, default=ROOT)
+    args = parser.parse_args()
+    try:
+        check(args.manifest, args.root)
+    except (OSError, ValueError) as error:
+        print(f'python emitter parity: {error}', file=sys.stderr)
+        return 1
+    print('python emitter parity: ok')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

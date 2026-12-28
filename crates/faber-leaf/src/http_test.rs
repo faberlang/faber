@@ -215,8 +215,8 @@ fn request_open_reads_chunked_body_incrementally() {
                 Arg::Str(id),
                 Arg::Int(200),
                 Arg::List(vec![Arg::Map(vec![
-                    ("name".to_owned(), "Content-Type".to_owned()),
-                    ("value".to_owned(), "text/event-stream".to_owned()),
+                    ("name".to_owned(), Arg::Str("Content-Type".to_owned())),
+                    ("value".to_owned(), Arg::Str("text/event-stream".to_owned())),
                 ])]),
             ],
         ) {
@@ -387,8 +387,8 @@ fn request_send_writes_request_and_pends() {
             Arg::Str("GET".to_owned()),
             Arg::Str(url),
             Arg::List(vec![Arg::Map(vec![
-                ("name".to_owned(), "x-split".to_owned()),
-                ("value".to_owned(), "yes".to_owned()),
+                ("name".to_owned(), Arg::Str("x-split".to_owned())),
+                ("value".to_owned(), Arg::Str("yes".to_owned())),
             ])]),
             Arg::Str(String::new()),
         ],
@@ -1328,4 +1328,48 @@ fn fetch_with_progress_supports_chunked_and_skips_non_2xx() {
         err_events.is_empty(),
         "non-2xx responses must not emit progress events: {err_events:?}"
     );
+}
+
+#[test]
+fn headers_from_arg_enforces_string_values() {
+    let flat_ok = super::headers_from_arg(&Arg::Map(vec![
+        ("X-One".to_owned(), Arg::Str("1".to_owned())),
+        ("X-Two".to_owned(), Arg::Str("2".to_owned())),
+    ]))
+    .expect("string header map must succeed");
+    assert_eq!(
+        flat_ok,
+        vec![
+            ("X-One".to_owned(), "1".to_owned()),
+            ("X-Two".to_owned(), "2".to_owned()),
+        ]
+    );
+
+    for bad_value in [
+        Arg::Int(123),
+        Arg::Bool(true),
+        Arg::Nil,
+        Arg::Map(vec![("nested".to_owned(), Arg::Str("v".to_owned()))]),
+    ] {
+        let err = super::headers_from_arg(&Arg::Map(vec![
+            ("X-Ok".to_owned(), Arg::Str("ok".to_owned())),
+            ("X-Bad".to_owned(), bad_value),
+        ]))
+        .expect_err("non-string value in header map must be rejected");
+        assert_eq!(err.kind(), crate::LeafErrorKind::InvalidArgument);
+    }
+
+    // List-of-maps header rows keep valid string rows and skip malformed non-string rows.
+    let rows = super::headers_from_arg(&Arg::List(vec![
+        Arg::Map(vec![
+            ("name".to_owned(), Arg::Str("X-Good".to_owned())),
+            ("value".to_owned(), Arg::Str("yes".to_owned())),
+        ]),
+        Arg::Map(vec![
+            ("name".to_owned(), Arg::Str("X-Bad".to_owned())),
+            ("value".to_owned(), Arg::Int(99)),
+        ]),
+    ]))
+    .expect("list-of-maps headers");
+    assert_eq!(rows, vec![("X-Good".to_owned(), "yes".to_owned())]);
 }

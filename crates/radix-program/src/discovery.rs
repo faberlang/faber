@@ -3,7 +3,9 @@
 //! Discovery accepts a directory, `faber.toml`, or an explicit source-file path.
 //! It reads compiler-view manifest metadata and returns `PackageSpec`; source
 //! loading, import traversal, and semantic analysis belong to [`crate::analyze`].
-//! Build layout discovery only derives Cargo paths and reads the manifest name,
+//! An explicit file overrides the entry; source loading subsequently seeds that
+//! entry rather than every sibling. Build layout discovery only derives Cargo
+//! paths and reads the manifest name,
 //! so it does not certify the source graph or validate all manifest policy.
 //!
 //! Callers should supply absolute paths resolved at the product boundary. This

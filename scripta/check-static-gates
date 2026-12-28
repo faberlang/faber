@@ -224,6 +224,8 @@ done
 gate ./scripta/check-radix-self-contained
 gate python3 scripta/check-public-emitters
 gate python3 scripta/check-public-emitters-test.py
+gate python3 scripta/check-python-emitter-parity
+gate python3 scripta/check-python-emitter-parity-test.py
 gate python3 .github/faber-build/test_check_emitters.py
 gate python3 scripta/check-radix-self-contained-test.py
 # Workspace Clippy allows need dated rulings; crate-local debt is baselined.

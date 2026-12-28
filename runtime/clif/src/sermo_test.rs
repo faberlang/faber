@@ -2151,3 +2151,124 @@ fn sermo_release_tombstones_slot_and_drops_reply_bytes_payload() {
     super::__faber_clif_v1_sermo_release(a, 0);
     super::__faber_clif_v1_sermo_release(a, i64::MAX);
 }
+
+#[test]
+fn recursive_mixed_map_and_ledger_round_trip_through_echo() {
+    let arena = crate::test_arena_ptr();
+    let box_val = |tag: i32, bits: i64| -> (i32, i64) {
+        (
+            crate::TAG_OPT,
+            arena.put(crate::Present { tag, bits }) as i64,
+        )
+    };
+    let set = |map: *mut crate::Map, key: &[u8], tag: i32, bits: i64| unsafe {
+        crate::__faber_clif_v1_map_set(arena, map, crate::TAG_TEXT, text_handle(key), tag, bits);
+    };
+
+    // Nested child map (with boxed values and null)
+    let child_map = crate::__faber_clif_v1_map_new(arena, 0);
+    let (boxed_count_tag, boxed_count_bits) = box_val(crate::TAG_INT, 99);
+    let (boxed_null_tag, boxed_null_bits) = box_val(crate::TAG_OPT, 0);
+    set(child_map, b"count", boxed_count_tag, boxed_count_bits);
+    set(child_map, b"empty", boxed_null_tag, boxed_null_bits);
+    set(child_map, b"label", crate::TAG_TEXT, text_handle(b"inner"));
+
+    // Nested list inside map: mixed int (>255), string, bool, nil, nested map
+    let list_child_map = crate::__faber_clif_v1_map_new(arena, 0);
+    set(list_child_map, b"ok", crate::TAG_BOOL, 1);
+    let mixed_list = crate::list_new_from(
+        arena,
+        &[
+            box_val(crate::TAG_INT, 1024),
+            box_val(crate::TAG_TEXT, text_handle(b"elem")),
+            box_val(crate::TAG_BOOL, 0),
+            (crate::TAG_OPT, 0),
+            box_val(crate::TAG_MAP, list_child_map as i64),
+        ],
+    );
+
+    // String list and packed bytes
+    let strs_list = crate::list_new_from(
+        arena,
+        &[
+            (crate::TAG_TEXT, text_handle(b"alpha")),
+            (crate::TAG_TEXT, text_handle(b"beta")),
+        ],
+    );
+    let packed_bytes = crate::packed_byte_list::packed_new_from(arena, &[0x00, 0x7f, 0xff]);
+
+    // Outer map containing every supported value kind, plus a non-text key (skipped)
+    let outer = crate::__faber_clif_v1_map_new(arena, 0);
+    let (boxed_str_tag, boxed_str_bits) = box_val(crate::TAG_TEXT, text_handle(b"hello"));
+    let (boxed_float_tag, boxed_float_bits) =
+        box_val(crate::TAG_FLOAT, 3.25_f64.to_bits().cast_signed());
+    let (boxed_child_tag, boxed_child_bits) = box_val(crate::TAG_MAP, child_map as i64);
+    set(outer, b"str", boxed_str_tag, boxed_str_bits);
+    set(outer, b"int", crate::TAG_INT, -42);
+    set(outer, b"float", boxed_float_tag, boxed_float_bits);
+    set(outer, b"bool", crate::TAG_BOOL, 1);
+    set(outer, b"nil", crate::TAG_OPT, 0);
+    set(
+        outer,
+        b"bytes",
+        crate::TAG_PACKED_BYTES,
+        packed_bytes as i64,
+    );
+    set(outer, b"strs", crate::TAG_LIST, ptr_bits(strs_list));
+    set(outer, b"list", crate::TAG_LIST, ptr_bits(mixed_list));
+    set(outer, b"nested", boxed_child_tag, boxed_child_bits);
+    unsafe {
+        crate::__faber_clif_v1_map_set(arena, outer, crate::TAG_INT, 7, crate::TAG_INT, 8);
+    }
+
+    let expected_arg = Arg::Map(vec![
+        ("str".to_owned(), Arg::Str("hello".to_owned())),
+        ("int".to_owned(), Arg::Int(-42)),
+        ("float".to_owned(), Arg::Float(3.25)),
+        ("bool".to_owned(), Arg::Bool(true)),
+        ("nil".to_owned(), Arg::Nil),
+        ("bytes".to_owned(), Arg::Bytes(vec![0x00, 0x7f, 0xff])),
+        (
+            "strs".to_owned(),
+            Arg::Strs(vec!["alpha".to_owned(), "beta".to_owned()]),
+        ),
+        (
+            "list".to_owned(),
+            Arg::List(vec![
+                Arg::Int(1024),
+                Arg::Str("elem".to_owned()),
+                Arg::Bool(false),
+                Arg::Nil,
+                Arg::Map(vec![("ok".to_owned(), Arg::Bool(true))]),
+            ]),
+        ),
+        (
+            "nested".to_owned(),
+            Arg::Map(vec![
+                ("count".to_owned(), Arg::Int(99)),
+                ("empty".to_owned(), Arg::Nil),
+                ("label".to_owned(), Arg::Str("inner".to_owned())),
+            ]),
+        ),
+    ]);
+
+    // 1. Direct opener encoding via TAG_MAP and TAG_LEDGER preserves recursive entries and order.
+    let handle = open("faber:echo");
+    assert!(handle > 0);
+    let opener = boxed_opener(crate::TAG_MAP, outer as i64);
+    unsafe { __faber_clif_v1_sermo_set_opener_valor(arena, handle, opener) };
+    assert_eq!(opener_of(handle), vec![expected_arg.clone()]);
+
+    // 2. Round-trip through echo_reply -> reply_map -> materialize_valor -> map_arg.
+    let echoed = __faber_clif_v1_sermo_materialize_valor(arena, handle, std::ptr::null_mut());
+    assert_eq!(__faber_clif_v1_sermo_failed(arena, handle), 0);
+    let echoed_present = unsafe { echoed.as_ref() }.expect("echoed map present");
+    assert_eq!(echoed_present.tag, crate::TAG_MAP);
+    assert_eq!(super::map_arg(echoed_present.bits), expected_arg);
+
+    // 3. TAG_LEDGER crosses identically via element_arg -> map_arg.
+    assert_eq!(
+        super::element_arg(crate::TAG_LEDGER, outer as i64),
+        Some(expected_arg)
+    );
+}

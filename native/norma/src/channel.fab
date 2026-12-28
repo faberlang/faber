@@ -1,0 +1,184 @@
++++ toml
+locale = "en"
+
++++ faber
+# channel.fab — Non-blocking cross-process Unix-domain multiplexed channels.
+
+import from "faber:fault"
+
+@ conversion
+fn io_fault(value raw) → fault.IoFault {
+    return fault.io_fault_from(raw)
+}
+
+# One discovered peer socket in a directory scanned by `discover`.
+@ public
+class PeerRef {
+    mut string peer = ""
+    mut string sock = ""
+}
+
+# One event drained from `next_events`.
+# Client kinds: `"item"`, `"done"`, `"error"`, `"peer_disconnected"`.
+# Server kinds: `"inbound_open"`, `"inbound_send"`, `"inbound_cancel"`.
+@ public
+class Event {
+    mut string kind = ""
+    mut string peer = ""
+    mut string listener = ""
+    mut signed stream_id = 0
+    mut signed in_id = 0
+    mut signed conv_id = 0
+    mut signed seq = 0
+    mut string route = ""
+    mut bool single_reply = false
+    mut string error = ""
+    mut value data = null
+}
+
+fn map_str(map<string, value> fields, string key) → string {
+    let value ∪ none raw ← fields.get(key)
+
+    if raw ⊨ none then return ""
+
+    let string out ↤ raw ⊥ ""
+    return out
+}
+
+fn map_int(map<string, value> fields, string key, signed fallback) → signed {
+    let value ∪ none raw ← fields.get(key)
+
+    if raw ⊨ none then return fallback
+
+    let signed out ↤ raw ⊥ fallback
+    return out
+}
+
+fn map_bool(map<string, value> fields, string key, bool fallback) → bool {
+    let value ∪ none raw ← fields.get(key)
+
+    if raw ⊨ none then return fallback
+
+    let bool out ↤ raw ⊥ fallback
+    return out
+}
+
+fn map_val(map<string, value> fields, string key) → value {
+    let value ∪ none raw ← fields.get(key)
+
+    if raw ⊨ none then return null ↦ value
+
+    return raw ⁇ (null ↦ value)
+}
+
+fn parse_event(value raw) → Event {
+    let map<string, value> fields ↤ raw ⊥ empty
+    return Event { kind ← map_str(fields, "kind"), peer ← map_str(fields, "peer"), listener ← map_str(fields, "listener"), stream_id ← map_int(fields, "stream_id", 0), in_id ← map_int(fields, "in_id", 0), conv_id ← map_int(fields, "conv_id", 0), seq ← map_int(fields, "seq", 0), route ← map_str(fields, "route"), single_reply ← map_bool(fields, "single_reply", false), error ← map_str(fields, "error"), data ← map_val(fields, "data") }
+}
+
+# Connect to a peer listening on Unix socket `sock_path` under logical name `peer`.
+@ public
+fn connect(string peer, string sock_path) → bool ⇥ fault.IoFault {
+    return call 'faber:channel/connect' ([peer ↦ value, sock_path ↦ value]) ↦ bool
+}
+
+# Disconnect logical peer `peer` if currently connected.
+@ public
+fn disconnect(string peer) → bool {
+    return call 'faber:channel/disconnect' (peer) ↦ bool ⊥ false
+}
+
+# Scan `dir` for `*.sock` files, connecting live peers and unlinking dead sockets.
+@ public
+fn discover(string dir) → list<PeerRef> ⇥ fault.IoFault {
+    let value raw ↤ call 'faber:channel/discover' (dir)
+    let list<value> rows ↤ raw ⊥ empty
+    mut list<PeerRef> out ← empty
+
+    for from rows let row {
+        let map<string, value> fields ↤ row ⊥ empty
+        out.append(PeerRef { peer ← map_str(fields, "peer"), sock ← map_str(fields, "sock") })
+    }
+
+    return out
+}
+
+# Execute a single-reply RPC against connected `peer` on `route`.
+@ public
+fn invoke(string peer, string route, value payload coalesce null) → value ⇥ fault.IoFault {
+    return call 'faber:channel/call' ([peer ↦ value, route ↦ value, payload]) ↦ value
+}
+
+# Open a bidirectional multiplexed stream on `peer` and `route`, returning `stream_id`.
+@ public
+fn open_stream(string peer, string route, value payload coalesce null) → signed ⇥ fault.IoFault {
+    return call 'faber:channel/open' ([peer ↦ value, route ↦ value, payload]) ↦ signed
+}
+
+# Send a payload frame on an open client `stream_id`.
+@ public
+fn send_frame(signed stream_id, value payload) → void ⇥ fault.IoFault {
+    return call 'faber:channel/send' ([stream_id ↦ value, payload]) ↦ void
+}
+
+# Cancel and close an open client `stream_id`.
+@ public
+fn close_stream(signed stream_id) → void {
+    let void ? ← call 'faber:channel/close' (stream_id) ↦ void ⊥ pass
+}
+
+# Wait up to `timeout_ms` and drain up to `max_batch` client/server channel events.
+@ public
+fn next_events(signed timeout_ms coalesce 100, signed max_batch coalesce 64) → list<Event> {
+    let value raw ↤ (call 'faber:channel/next_events' ([timeout_ms ↦ value, max_batch ↦ value])) ⊥ (null ↦ value)
+    let list<value> rows ↤ raw ⊥ empty
+    mut list<Event> out ← empty
+
+    for from rows let row {
+        out.append(parse_event(row))
+    }
+
+    return out
+}
+
+# Bind a non-blocking Unix domain socket listener named `name` at `sock_path`.
+@ public
+fn listen(string name, string sock_path, bool same_uid_only coalesce true) → bool ⇥ fault.IoFault {
+    return call 'faber:channel/listen' ([name ↦ value, sock_path ↦ value, same_uid_only ↦ value]) ↦ bool
+}
+
+# Stop and unlink listener `name`.
+@ public
+fn stop_listen(string name) → bool {
+    return call 'faber:channel/stop_listen' (name) ↦ bool ⊥ false
+}
+
+# Send a single-turn reply and complete inbound conversation `in_id`.
+@ public
+fn reply(signed in_id, value payload) → void ⇥ fault.IoFault {
+    return call 'faber:channel/reply' ([in_id ↦ value, payload]) ↦ void
+}
+
+# Send a fault reply and terminate inbound conversation `in_id`.
+@ public
+fn reply_error(signed in_id, string message) → void ⇥ fault.IoFault {
+    return call 'faber:channel/reply_error' ([in_id ↦ value, message ↦ value]) ↦ void
+}
+
+# Push one streaming item frame on inbound conversation `in_id` (returns false if shed).
+@ public
+fn push_item(signed in_id, value payload) → bool ⇥ fault.IoFault {
+    return call 'faber:channel/push_item' ([in_id ↦ value, payload]) ↦ bool
+}
+
+# Complete inbound streaming conversation `in_id` normally.
+@ public
+fn finish(signed in_id) → void ⇥ fault.IoFault {
+    return call 'faber:channel/finish' (in_id) ↦ void
+}
+
+# Register (or clear when empty) the default peer for unmatched external routes.
+@ public
+fn set_default_peer(string peer coalesce "") → void ⇥ fault.IoFault {
+    return call 'faber:channel/set_default_peer' (peer) ↦ void
+}

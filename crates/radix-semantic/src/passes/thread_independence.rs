@@ -75,9 +75,6 @@ use radix_diagnostics::DiagnosticId;
 
 /// Default diagnostic ID for a lane whose independence cannot be established.
 const ISSUE: DiagnosticId = DiagnosticId::LaneIndependenceUnproven;
-/// A correctly placed lane return remains unavailable until lowering supports it.
-const ISSUE_RETURN_THREAD_LOWERING_PENDING: DiagnosticId =
-    DiagnosticId::ReturnThreadLoweringPending;
 
 /// One view operation, retained in construction order and undone by `mapped` at an access.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -3136,8 +3133,6 @@ impl HirVisitor for Scopes<'_> {
 /// such a body is itself a valid target.
 #[derive(Default)]
 struct ThreadReturns {
-    /// Whether this target requires the lowering-pending refusal for a correctly placed return.
-    refuse_lowering_pending: bool,
     /// Nested-body depths captured at active lane entries; last is the nearest candidate target.
     lane_nested_depths: Vec<u32>,
     /// Closure, reduction, scan, and sort body nesting, independent of sequential-loop nesting.
@@ -3265,11 +3260,7 @@ impl HirVisitor for ThreadReturns {
                 self.refuse(DiagnosticId::ReturnThreadWithValue, stmt);
             } else {
                 match self.lane_nested_depths.last() {
-                    Some(depth) if *depth == self.nested_body_depth => {
-                        if self.refuse_lowering_pending {
-                            self.refuse(ISSUE_RETURN_THREAD_LOWERING_PENDING, stmt);
-                        }
-                    }
+                    Some(depth) if *depth == self.nested_body_depth => {}
                     Some(_) => self.refuse(DiagnosticId::ReturnThreadInNestedBody, stmt),
                     None => self.refuse(DiagnosticId::ReturnThreadOutsideLane, stmt),
                 }
@@ -3290,10 +3281,8 @@ impl HirVisitor for ThreadReturns {
 /// Returns all structured findings, not a short-circuiting `Result`. An empty vector admits the
 /// checked forms under this pass's rules. Unknown facts and bounded-analysis failure cannot
 /// authorize an access that needs their evidence; unproved effects are refused. Kernel legality
-/// and borrow checks remain separate. Targets supporting lane returns skip only the
-/// lowering-pending refusal for correctly placed lane returns; placement
-/// refusals remain active. Thread-return placement is traversed even when there are no lane proofs
-/// to build. Findings are grouped by traversal: body independence and helper effects first, then
+/// and borrow checks remain separate. Thread-return placement is traversed even when there are
+/// no lane proofs to build. Findings are grouped by traversal: body independence and helper effects first, then
 /// module-wide thread-return placement. This is not a globally span-sorted
 /// list, and one source construct may violate more than one rule.
 ///
@@ -3349,7 +3338,7 @@ pub(crate) fn check_with_resolver(
     hir: &HirModule,
     types: &TypeTable,
     interner: &Interner,
-    target: Target,
+    _target: Target,
     resolver: Option<&crate::scope::Resolver>,
     lanes: Option<&crate::RadixLaneMetadata>,
     edge_policies: Option<&radix_hir::TensorEdgePolicyTable>,
@@ -3379,11 +3368,7 @@ pub(crate) fn check_with_resolver(
     if let Some(entry) = &hir.entry {
         scopes.check_body(&[], &FxHashMap::default(), entry, false);
     }
-    let mut thread_returns = ThreadReturns {
-        // Placement refusals remain active independently of target support.
-        refuse_lowering_pending: !target.supports_return_thread_lowering(),
-        ..ThreadReturns::default()
-    };
+    let mut thread_returns = ThreadReturns::default();
     thread_returns.visit_program(hir);
     scopes.errors.extend(thread_returns.errors);
     scopes.errors

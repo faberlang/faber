@@ -181,13 +181,9 @@ fn thread_return_in_a_closure_outside_any_lane_is_refused_as_outside() {
 }
 
 #[test]
-fn thread_return_at_any_depth_of_its_lane_is_refused_by_name_while_lowering_is_pending() {
+fn thread_return_at_any_depth_of_its_lane_is_accepted() {
     let result = analyze_source_la(&lane("varia i32 n ← 0\n itera ∞ dum n ≺ 4 { redde filum }"));
-    assert!(result.diagnostics.iter().any(|diagnostic| {
-        diagnostic.is_error()
-            && diagnostic.kind == crate::SemanticErrorKind::TypeMismatch
-            && diagnostic.diagnostic_id == Some(DiagnosticId::ReturnThreadLoweringPending)
-    }));
+    assert!(result.success(), "{:?}", result.diagnostics);
 }
 
 #[test]
@@ -230,27 +226,16 @@ fn return_inside_a_closure_in_the_lane_is_not_a_thread_return() {
 }
 
 #[test]
-fn thread_return_target_gate_preserves_placement_diagnostics() {
+fn thread_return_targets_preserve_placement_diagnostics() {
     let valid = lane("itera ab 1 … 4 sit n { redde filum }");
-    for (target, accepted) in [
-        (Target::HirFaber, true),
-        (Target::HirGo, true),
-        (Target::MirClif, false),
-        (Target::HirFhir, false),
+    for target in [
+        Target::HirFaber,
+        Target::HirGo,
+        Target::MirClif,
+        Target::HirFhir,
     ] {
         let result = analyze_source_for_target_la(&valid, target);
-        if accepted {
-            assert!(result.success(), "{:?}", result.diagnostics);
-        } else {
-            assert!(
-                result
-                    .diagnostics
-                    .iter()
-                    .any(|d| d.diagnostic_id == Some(DiagnosticId::ReturnThreadLoweringPending)),
-                "{:?}",
-                result.diagnostics
-            );
-        }
+        assert!(result.success(), "{:?}", result.diagnostics);
         for (source, expected) in [
             (
                 "functio f() → vacuum { redde filum }".to_owned(),

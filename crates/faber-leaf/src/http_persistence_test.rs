@@ -217,7 +217,7 @@ fn streaming_http10_is_close_delimited() {
         &[
             Arg::Str(id),
             Arg::Int(200),
-            Arg::Map(vec![("Connection".into(), "keep-alive".into())]),
+            Arg::Map(vec![("Connection".into(), Arg::Str("keep-alive".into()))]),
         ],
     ) else {
         panic!()
@@ -245,9 +245,9 @@ fn response_framing_and_close() {
             Arg::Str(id),
             Arg::Int(200),
             Arg::Map(vec![
-                ("Content-Length".into(), "999".into()),
-                ("Transfer-Encoding".into(), "chunked".into()),
-                ("Connection".into(), "keep-alive, cLoSe".into()),
+                ("Content-Length".into(), Arg::Str("999".into())),
+                ("Transfer-Encoding".into(), Arg::Str("chunked".into())),
+                ("Connection".into(), Arg::Str("keep-alive, cLoSe".into())),
             ]),
             Arg::Str("ok".into()),
         ],
@@ -433,8 +433,8 @@ fn closing_response_preserves_other_connection_tokens() {
             Arg::Str(id),
             Arg::Int(200),
             Arg::Map(vec![
-                ("Connection".into(), "Example, KEEP-ALIVE".into()),
-                ("connection".into(), "keep-alive, Other".into()),
+                ("Connection".into(), Arg::Str("Example, KEEP-ALIVE".into())),
+                ("connection".into(), Arg::Str("keep-alive, Other".into())),
             ]),
             Arg::Str("ok".into()),
         ],

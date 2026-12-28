@@ -505,11 +505,6 @@ impl Target {
         radix_target_fab::target::target_supports_resource_identity(self.to_faber())
     }
 
-    /// Whether correctly placed lane returns are supported by this target.
-    pub const fn supports_return_thread_lowering(self) -> bool {
-        matches!(self, Self::HirGo | Self::HirFaber)
-    }
-
     /// Whether range locksteps use the Python preflight and fold emitter.
     #[must_use]
     pub const fn supports_python_range_lockstep(self) -> bool {
@@ -795,6 +790,8 @@ impl Target {
                 Leaf::Http,
                 Leaf::Websocket,
                 Leaf::Machine,
+                Leaf::Channel,
+                Leaf::Mesh,
             ],
             // The Swift runtime ships `FaberClock` behind the two Norma timer
             // wrappers; any other clock use still refuses as an unsupported

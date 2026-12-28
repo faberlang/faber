@@ -170,8 +170,9 @@ fn unsigned_byte_list(opener: &Value) -> Option<Vec<u8>> {
 /// empty nested array is `Arg::Strs([])`, and one unsupported child rejects a recursive list as
 /// a whole. Top-level omission happens in `opener_leaf_args`, so that rejected list can itself
 /// disappear from the positional arguments rather than failing the request here. Maps and ledgers
-/// keep only string-key/string-value pairs; ledger iteration retains insertion order, while
-/// hash-map iteration has no ordering promise. No input cell is mutated.
+/// keep string-keyed entries whose values convert recursively via `value_to_arg`; ledger iteration
+/// retains insertion order, while hash-map iteration has no ordering promise. No input cell is
+/// mutated.
 fn value_to_arg(value: &Value) -> Option<Arg> {
     match value {
         Value::Nil | Value::Unit => Some(Arg::Nil),
@@ -210,10 +211,10 @@ fn value_to_arg(value: &Value) -> Option<Arg> {
                 let MapKey::Str(name) = key else {
                     continue;
                 };
-                let Value::Str(text) = value else {
+                let Some(arg) = value_to_arg(value) else {
                     continue;
                 };
-                fields.push((name.clone(), text.to_string()));
+                fields.push((name.clone(), arg));
             }
             Some(Arg::Map(fields))
         }
@@ -223,10 +224,10 @@ fn value_to_arg(value: &Value) -> Option<Arg> {
                 let MapKey::Str(name) = key else {
                     continue;
                 };
-                let Value::Str(text) = value else {
+                let Some(arg) = value_to_arg(value) else {
                     continue;
                 };
-                fields.push((name.clone(), text.to_string()));
+                fields.push((name.clone(), arg));
             }
             Some(Arg::Map(fields))
         }

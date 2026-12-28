@@ -425,21 +425,19 @@ fn headers_from_arg(arg: &Arg) -> Result<Vec<(String, String)>, LeafError> {
                 let Arg::Map(fields) = item else {
                     continue;
                 };
-                let name = fields
-                    .iter()
-                    .find(|(key, _)| key == "name")
-                    .map(|(_, value)| value.clone());
-                let value = fields
-                    .iter()
-                    .find(|(key, _)| key == "value")
-                    .map(|(_, value)| value.clone());
-                if let (Some(name), Some(value)) = (name, value) {
+                let field_str = |target: &str| match fields.iter().find(|(key, _)| key == target) {
+                    Some((_, Arg::Str(text))) => Some(text.clone()),
+                    _ => None,
+                };
+                if let (Some(name), Some(value)) = (field_str("name"), field_str("value")) {
                     headers.push((name, value));
                 }
             }
             Ok(headers)
         }
-        Arg::Map(fields) => Ok(fields.clone()),
+        Arg::Map(_) => arg.as_string_map().ok_or_else(|| {
+            LeafError::invalid_argument("http:request", "header values must be textus")
+        }),
         _ => Err(LeafError::invalid_argument(
             "http:request",
             "headers must be a list of maps",

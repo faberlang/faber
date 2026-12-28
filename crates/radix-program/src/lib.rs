@@ -93,6 +93,8 @@ pub mod paths;
 pub mod praefixum_imports;
 /// Target-dependent qualification and deferred compile-time evaluation over analyzed graphs.
 pub mod qualify;
+#[cfg(test)]
+pub(crate) mod read_observer;
 /// Package-wide route-provider collection and duplicate-provider diagnostics.
 pub mod route_table;
 /// Bounded source discovery, frontmatter peeling, reader selection, and parsing.

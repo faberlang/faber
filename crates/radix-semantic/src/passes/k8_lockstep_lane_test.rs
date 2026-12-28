@@ -236,16 +236,13 @@ fn lockstep_lane_rejects_unproved_and_unequal_extents() {
 #[test]
 fn mixed_lockstep_lane_keeps_thread_exit_rules() {
     use radix_diagnostics::DiagnosticId;
-    let cases = [
-        (
-            "itera ex src cum other apud [i] filum lane sit a cum b { redde filum }",
-            DiagnosticId::ReturnThreadLoweringPending,
-        ),
-        (
-            "itera ab 0 ‥ 3, ex src cum other apud [i, j] filum lane sit r, a cum b { rumpe }",
-            DiagnosticId::BreakInThreadBody,
-        ),
-    ];
+    accepted(&kernel(
+        "itera ex src cum other apud [i] filum lane sit a cum b { redde filum }",
+    ));
+    let cases = [(
+        "itera ab 0 ‥ 3, ex src cum other apud [i, j] filum lane sit r, a cum b { rumpe }",
+        DiagnosticId::BreakInThreadBody,
+    )];
     for (body, issue) in cases {
         let result = analyze_source_la(&kernel(body));
         assert!(
