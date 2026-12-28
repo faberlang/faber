@@ -235,8 +235,8 @@ pub fn lower_stmt(lowerer: &mut Lowerer, stmt: &Stmt) -> HirStatement {
             let value = ret.value.as_deref().map(|value| lowerer.lower_expr(value));
             HirStatementKind::ReturnThread(value)
         }
-        StmtKind::Break(rumpe) => lowerer.lower_rumpe(rumpe.span),
-        StmtKind::Continue(perge) => lowerer.lower_perge(perge.span),
+        StmtKind::Break(rumpe) => lowerer.lower_rumpe(rumpe),
+        StmtKind::Continue(perge) => lowerer.lower_perge(perge),
         StmtKind::Throw(iace_stmt) => lowerer.lower_iace(iace_stmt),
         StmtKind::Panic(mori_stmt) => lowerer.lower_mori(mori_stmt),
         StmtKind::Pass(_) => HirStatementKind::Pass,
@@ -2476,8 +2476,45 @@ impl Lowerer<'_> {
         HirStatementKind::Pass
     }
 
-    /// Lower `rumpe` (`break`), refusing breaks that target a carried reduction.
-    fn lower_rumpe(&mut self, span: Span) -> HirStatementKind {
+    /// Lower a targeted `rumpe apud [...]` / `perge apud [...]` coordinate list.
+    fn lower_control_target(
+        &mut self,
+        coords: &[radix_syntax::Ident],
+    ) -> Option<radix_hir::HirControlTarget> {
+        let mut coordinates = Vec::with_capacity(coords.len());
+        let mut missing = false;
+        for ident in coords {
+            if let Some(def_id) = self.lookup_name(ident.name) {
+                coordinates.push((def_id, ident.name));
+            } else {
+                self.push_error(
+                    radix_diagnostics::DiagnosticId::TargetedControlUnknownCoordinate,
+                    SemanticErrorKind::TypeMismatch,
+                    Vec::new(),
+                    ident.span,
+                );
+                missing = true;
+            }
+        }
+        if missing {
+            None
+        } else {
+            Some(radix_hir::HirControlTarget {
+                coordinates,
+                target_id: None,
+            })
+        }
+    }
+
+    /// Lower `rumpe` (`break`), refusing bare breaks that target a carried reduction.
+    fn lower_rumpe(&mut self, stmt: &radix_syntax::BreakStmt) -> HirStatementKind {
+        if let Some(coords) = &stmt.target {
+            return match self.lower_control_target(coords) {
+                Some(target) => HirStatementKind::Break(Some(target)),
+                None => HirStatementKind::Pass,
+            };
+        }
+        let span = stmt.span;
         for frame in self.body_frames.iter().rev() {
             match frame {
                 BodyFrame::Loop
@@ -2506,15 +2543,22 @@ impl Lowerer<'_> {
             );
             return HirStatementKind::Pass;
         }
-        HirStatementKind::Break
+        HirStatementKind::Break(None)
     }
 
-    /// Lower `perge` (`continue`), refusing continues that target a carried reduction.
-    fn lower_perge(&mut self, span: Span) -> HirStatementKind {
+    /// Lower `perge` (`continue`), refusing bare continues that target a carried reduction.
+    fn lower_perge(&mut self, stmt: &radix_syntax::ContinueStmt) -> HirStatementKind {
+        if let Some(coords) = &stmt.target {
+            return match self.lower_control_target(coords) {
+                Some(target) => HirStatementKind::Continue(Some(target)),
+                None => HirStatementKind::Pass,
+            };
+        }
+        let span = stmt.span;
         for frame in self.body_frames.iter().rev() {
             match frame {
                 BodyFrame::Breakable => {}
-                BodyFrame::Loop | BodyFrame::Thread => return HirStatementKind::Continue,
+                BodyFrame::Loop | BodyFrame::Thread => return HirStatementKind::Continue(None),
                 BodyFrame::Carried => {
                     self.push_error(
                         radix_diagnostics::DiagnosticId::ReductionCarryContinueRefused,
@@ -2536,7 +2580,7 @@ impl Lowerer<'_> {
                 BodyFrame::Closure | BodyFrame::SortKey => break,
             }
         }
-        HirStatementKind::Continue
+        HirStatementKind::Continue(None)
     }
 
     /// Lower recoverable `iace` as a throw expression statement.

@@ -231,7 +231,7 @@ fn shader_dot4_lowers_and_matches_rust() {
             function: &function,
             signature: &signature,
             context: &context,
-            domain: 0,
+            domain: Some(0),
             rank: 1,
             nested_workgroup: None,
             functions: &[],

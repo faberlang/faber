@@ -25,7 +25,7 @@ fn lower_stencil(case: &str, target: &Target) -> radix_kir::Program {
                 function: &emission.function,
                 signature: &emission.signature,
                 context: lowered.validated.validation(),
-                domain: 0,
+                domain: Some(0),
                 rank: 0,
                 nested_workgroup: None,
                 functions: &lowered.validated.program().functions,

@@ -356,6 +356,8 @@ impl<Fold, Capture> ReturnTarget<Fold, Capture> {
 #[derive(Clone, Default)]
 pub(super) struct ControlScopeState {
     pub(super) breakables: Vec<BreakableContext>,
+    /// Active `(filum.domain, lane_owner)` pairs for resolving shared comma-head lane destinations.
+    pub(super) lane_owners: Vec<(u32, HirId)>,
     pub(super) carried_reduces: Vec<CarriedReduceContext>,
     pub(super) carried_ranges: Vec<radix_mir::validate::MirCarriedRange>,
     pub(super) handlers: Vec<HandlerContext>,
@@ -534,6 +536,7 @@ impl ControlScopeState {
         perge_target: Option<MirBlockId>,
         rumpe_target: MirBlockId,
         hir_id: Option<HirId>,
+        target_id: Option<radix_hir::ControlTargetId>,
     ) {
         self.breakables.push(BreakableContext {
             perge_target,
@@ -541,6 +544,7 @@ impl ControlScopeState {
             rumpe_used: false,
             resource_depth: self.resource_scopes.len(),
             hir_id,
+            target_id,
         });
     }
 

@@ -1,0 +1,70 @@
++++ toml
+locale = "en"
+
+[build]
+target = "clif"
+
++++ faber
+space Images {
+    axis size side ∈ [0, 2, 4]
+    fn samples() → size ∴ side * side
+}
+
+fn brighten<size N>(tensor<f32, [N]> src, mut tensor<f32, [N]> dst) {
+    for exclusive N at [i] {
+        dst[[i]] ← src[[i]] + 1.0
+    }
+}
+
+fn initialize<size N>(mut tensor<f32, [N]> dst) {
+    for exclusive N at [i] {
+        dst[[i]] ← i ↦ f32
+    }
+}
+
+main {
+    mut tf32[4] literal_input4 ← tf32[4] {}
+    mut tf32[4] literal_output4 ← tf32[4] {}
+    mut tf32[16] literal_input16 ← tf32[16] {}
+    mut tf32[16] literal_output16 ← tf32[16] {}
+
+    initialize(mut literal_input4)
+    initialize(mut literal_input16)
+    brighten(literal_input4, mut literal_output4)
+    brighten(literal_input16, mut literal_output16)
+    mut unsigned visits ← 0
+
+    for from Images let p {
+        visits ← visits + 1
+        let size Side ← p.side
+        let size Arithmetic ← p.side * p.side
+        let unsigned intermediate ← p.samples()
+        let size Typed ← intermediate
+        let size Direct ← p.samples()
+        let tf32[size Side] side_scratch ← tf32[size Side] {}
+        mut tf32[size Arithmetic] input ← tf32[size Arithmetic] {}
+        mut tf32[size Typed] typed_output ← tf32[size Typed] {}
+        mut tf32[size Direct] direct_output ← tf32[size Direct] {}
+        assert side_scratch.length() ≡ p.side
+        assert Arithmetic ≡ Typed
+        assert Typed ≡ Direct
+
+        initialize(mut input)
+        brighten(input, mut typed_output)
+        brighten(input, mut direct_output)
+        assert typed_output.length() ≡ p.samples()
+        assert direct_output.length() ≡ p.samples()
+
+        for from typed_output at [i] let value {
+            assert value ≡ direct_output[[i]]
+
+            if p.side ≡ 2 { assert direct_output[[i]] ≡ literal_output4[[i]] }
+
+            if p.side ≡ 4 { assert direct_output[[i]] ≡ literal_output16[[i]] }
+        }
+    }
+
+    assert visits ≡ 3
+}
+
++++ text stdout

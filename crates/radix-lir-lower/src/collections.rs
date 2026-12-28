@@ -116,7 +116,7 @@ impl FnLowerer<'_> {
                 }
             }
             (ValueRepr::Handle(HandleKind::Value), other) => {
-                let boxed = self.box_to_value(other, &mut cursor.insts)?;
+                let boxed = self.box_to_value_typed(other, None, cursor, completed, 0)?;
                 Ok(self.emit_convert(&mut cursor.insts, ConvertOp::Bitcast, boxed, Ty::I64))
             }
             (ValueRepr::RuntimeArray(_), LoweredValue::RuntimeArray { handle }) => {
@@ -1130,7 +1130,7 @@ impl FnLowerer<'_> {
                 self.write_opt_dest(destination, LoweredValue::Void, cursor, completed)
             }
             MirCollectionOp::Sort => {
-                if elem_repr.as_ref().is_some_and(Self::is_opaque_ptr_elem) {
+                if elem_repr.as_ref().map_or(true, Self::is_opaque_ptr_elem) {
                     return Err(refuse("runtime-call-collection", &self.name));
                 }
                 let imp = self.imports.array_sort();
@@ -1146,10 +1146,10 @@ impl FnLowerer<'_> {
                 let [_, keys_op] = args else {
                     return Err(refuse("runtime-call-collection", &self.name));
                 };
-                if let Some(ValueRepr::RuntimeArray(info)) =
-                    self.peek_operand_repr(keys_op, &cursor.block_vals)
-                    && Self::is_opaque_ptr_elem(&info.elem)
-                {
+                if !matches!(
+                    self.peek_operand_repr(keys_op, &cursor.block_vals),
+                    Some(ValueRepr::RuntimeArray(info)) if !Self::is_opaque_ptr_elem(&info.elem)
+                ) {
                     return Err(refuse("runtime-call-collection", &self.name));
                 }
                 let LoweredValue::RuntimeArray { handle: keys } =
@@ -1241,7 +1241,7 @@ impl FnLowerer<'_> {
                 )
             }
             MirCollectionOp::Sum => {
-                if elem_repr.as_ref().is_some_and(Self::is_opaque_ptr_elem) {
+                if elem_repr.as_ref().map_or(true, Self::is_opaque_ptr_elem) {
                     return Err(refuse("runtime-call-collection", &self.name));
                 }
                 let is_float = matches!(elem_repr, Some(ValueRepr::Scalar(s)) if s.ty.is_float());
@@ -1272,16 +1272,16 @@ impl FnLowerer<'_> {
                 }
             }
             MirCollectionOp::Compare => {
-                if elem_repr.as_ref().is_some_and(Self::is_opaque_ptr_elem) {
+                if elem_repr.as_ref().map_or(true, Self::is_opaque_ptr_elem) {
                     return Err(refuse("runtime-call-collection", &self.name));
                 }
                 let [_, rhs_op] = args else {
                     return Err(refuse("runtime-call-collection", &self.name));
                 };
-                if let Some(ValueRepr::RuntimeArray(info)) =
-                    self.peek_operand_repr(rhs_op, &cursor.block_vals)
-                    && Self::is_opaque_ptr_elem(&info.elem)
-                {
+                if !matches!(
+                    self.peek_operand_repr(rhs_op, &cursor.block_vals),
+                    Some(ValueRepr::RuntimeArray(info)) if !Self::is_opaque_ptr_elem(&info.elem)
+                ) {
                     return Err(refuse("runtime-call-collection", &self.name));
                 }
                 let LoweredValue::RuntimeArray { handle: rhs } =
@@ -1343,7 +1343,7 @@ impl FnLowerer<'_> {
             | MirCollectionOp::ArgMax
             | MirCollectionOp::ArgMin => {
                 if matches!(op, MirCollectionOp::ArgMax | MirCollectionOp::ArgMin)
-                    && elem_repr.as_ref().is_some_and(Self::is_opaque_ptr_elem)
+                    && elem_repr.as_ref().map_or(true, Self::is_opaque_ptr_elem)
                 {
                     return Err(refuse("runtime-call-collection", &self.name));
                 }

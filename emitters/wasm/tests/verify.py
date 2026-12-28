@@ -3835,6 +3835,30 @@ def test_vector_and_matrix():
     print(r.stdout.strip())
 
 
+def test_vector_matrix_host_abi():
+    """Verify shaped values and their list element kind across the host ABI."""
+    script = WASM_DIR / "tests" / "vector_matrix_host_abi_test.mjs"
+    env = os.environ.copy()
+    env["FABER"] = FABER
+    env["FABER_EMIT_WASM_BIN"] = PLUGIN
+    r = subprocess.run([NODE, str(script)], capture_output=True, text=True, cwd=str(WASM_DIR), env=env)
+    if r.returncode != 0:
+        raise RuntimeError(f"vector/matrix host ABI test failed:\n{r.stderr}\n{r.stdout}")
+    print(r.stdout.strip())
+
+
+def test_display_and_inf():
+    """Pin user-enum and list<f32> display and runaway inf multiplication."""
+    script = WASM_DIR / "tests" / "display_and_inf_test.mjs"
+    env = os.environ.copy()
+    env["FABER_BIN"] = FABER
+    env["FABER_EMIT_WASM_BIN"] = PLUGIN
+    r = subprocess.run([NODE, str(script)], capture_output=True, text=True, cwd=str(WASM_DIR), env=env)
+    if r.returncode != 0:
+        raise RuntimeError(f"display and inf test failed:\n{r.stderr}\n{r.stdout}")
+    print(r.stdout.strip())
+
+
 def test_tensor_support():
     """Verify Wave 11 PR 1 CPU N-D tensor support, word-boundary fix, enum display, and u128 width."""
     script = WASM_DIR / "tests" / "tensor_support_test.mjs"
@@ -4044,6 +4068,24 @@ main {
             "0xde 0xad 0xbe 0xef\n0xef 0xbe 0xad 0xde\n",
         ),
         (
+            "lists_to_value_and_json",
+            """+++ toml
+locale = "en"
++++ faber
+import from "norma:console"
+main {
+    let list<signed> ints ← [5, 7]
+    let list<string> strings ← ["hello", "world"]
+    let list<value> iv ← ints ↦ list<value>
+    let list<json> ij ← ints ↦ list<json>
+    let list<value> sv ← strings ↦ list<value>
+    let list<json> sj ← strings ↦ list<json>
+    console.out ⇇ "§\\n§\\n§\\n§\\n"(iv, ij, sv, sj)
+}
+""",
+            '[5, 7]\n[5, 7]\n[hello, world]\n["hello", "world"]\n',
+        ),
+        (
             "valor_list_to_int_list_strict",
             """+++ toml
 locale = "la"
@@ -4132,6 +4174,21 @@ main {
 }
 """,
             "[1, 2, 3]\n",
+        ),
+        (
+            "wrapping_i64_bulk_bits",
+            """+++ toml
+locale = "en"
++++ faber
+import from "norma:console"
+main {
+    let list<wrapping<i64>> values ← [-1, 0, 1]
+    let list<b64> bits ← values ↦ list<b64>
+    let list<b64> expected ← |ff ff ff ff ff ff ff ff 00 00 00 00 00 00 00 00 01 00 00 00 00 00 00 00| ↦ list<b64> via le
+    console.out ⇇ "§\\n"(bits ≡ expected)
+}
+""",
+            "true\n",
         ),
         (
             "wrapping_i64_dec",
@@ -4803,6 +4860,8 @@ if __name__ == "__main__":
     test_wave10_vector_polish_and_hooks()
     test_wave11_lists_and_burndown()
     test_vector_and_matrix()
+    test_vector_matrix_host_abi()
+    test_display_and_inf()
     test_tensor_support()
     test_radix_traps_wide()
     test_wave4_traps_coalesce_convassign_loops()

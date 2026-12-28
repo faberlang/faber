@@ -4,7 +4,7 @@
 //! (`0 ‥ Side`, `1 … N`), checks coordinate values against each axis's declared
 //! type using ordinary store/numeric rules, rejects duplicate coordinates as soon
 //! as statically known (at declaration or specialization time), rejects unbounded
-//! (`∞`) and runtime-dependent definitions, and populates [`TypeTable::space_domains`]
+//! (`∞`) and runtime-dependent definitions, and populates [`TypeTable::space_domain`]
 //! in axis declaration order for downstream passes.
 
 use super::store::StoreSite;
@@ -33,6 +33,43 @@ enum StaticValueError {
 }
 
 impl TypeChecker<'_> {
+    /// Type two named space operands without treating a space as an ordinary value.
+    pub(in crate::passes::typecheck) fn check_space_relation_operands(
+        &mut self,
+        left: &mut HirExpression,
+        right: &mut HirExpression,
+    ) -> bool {
+        let (Some(left_ty), Some(right_ty)) = (
+            self.space_iteration_source_type(left),
+            self.space_iteration_source_type(right),
+        ) else {
+            return false;
+        };
+        left.ty = Some(left_ty);
+        right.ty = Some(right_ty);
+        let (Type::Space(left_def), Type::Space(right_def)) =
+            (self.types.get(left_ty), self.types.get(right_ty))
+        else {
+            return false;
+        };
+        let compatible = self
+            .types
+            .space_domain(*left_def)
+            .zip(self.types.space_domain(*right_def))
+            .is_some_and(|(a, b)| {
+                a.set_operation(b, radix_syntax::SpaceBinOp::Intersection, self.types)
+                    .is_ok()
+            });
+        if !compatible {
+            self.error_id(
+                SemanticErrorKind::TypeMismatch,
+                DiagnosticId::SpaceSetIncompatible,
+                left.span,
+            );
+        }
+        true
+    }
+
     /// Execute `body` inside a `spatium` declaration's generic parameter scope,
     /// restoring the enclosing function/member generic scope on exit.
     pub(crate) fn with_space_member_scope<T>(
@@ -55,7 +92,7 @@ impl TypeChecker<'_> {
 
     /// Check a non-derived `spatium` declaration's finite axes, expression-only
     /// methods, and static membership constraints, then record its
-    /// [`SpaceDomainSpec`] on [`TypeTable::space_domains`].
+    /// [`SpaceDomainSpec`] on [`TypeTable::space_domain`].
     pub(crate) fn check_base_space_decl(
         &mut self,
         space_def_id: DefId,
@@ -151,7 +188,7 @@ impl TypeChecker<'_> {
                 // Only wait on local spaces that are not yet registered; imported spaces
                 // without domain metadata are immediately ready.
                 !self.resolver.space_metadata(*def_id).is_some_and(|meta| {
-                    meta.is_derived && !self.types.space_domains.contains_key(def_id)
+                    meta.is_derived && self.types.space_domain(*def_id).is_none()
                 })
             }
             HirSpaceExprKind::Named { def_id: None, .. } => true,
@@ -2536,8 +2573,8 @@ fn scan_block_for_predicate_errors_with(
             | HirStatementKind::ReturnThread(None)
             | HirStatementKind::ReduceStop
             | HirStatementKind::UnsupportedReduceStop
-            | HirStatementKind::Break
-            | HirStatementKind::Continue
+            | HirStatementKind::Break(_)
+            | HirStatementKind::Continue(_)
             | HirStatementKind::Pass => {}
         }
     }
@@ -2739,7 +2776,7 @@ fn is_numeric_standalone(
     )
 }
 
-/// Deterministically reconstruct [`TypeTable::space_domains`] entries for all checked
+/// Deterministically reconstruct [`TypeTable::space_domain`] entries for all checked
 /// `spatium` declarations in `hir`.
 ///
 /// Reuses the shared axis, constraint, method, and domain-expression normalization rules from
@@ -2832,7 +2869,7 @@ fn hir_space_expr_bases_ready(expr: &HirSpaceExpr, resolver: &Resolver, types: &
             ..
         } => !resolver
             .space_metadata(*def_id)
-            .is_some_and(|meta| meta.is_derived && !types.space_domains.contains_key(def_id)),
+            .is_some_and(|meta| meta.is_derived && types.space_domain(*def_id).is_none()),
         HirSpaceExprKind::Named { def_id: None, .. } => true,
         HirSpaceExprKind::Paren(inner)
         | HirSpaceExprKind::Specialize { base: inner, .. }

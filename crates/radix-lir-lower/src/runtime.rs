@@ -2400,7 +2400,7 @@ impl FnLowerer<'_> {
         };
         let mut handle =
             self.call_rt_import_val(&mut cursor.insts, new_imp, &[k_kind, v_kind], Ty::Ptr);
-        handle = self.maybe_attach_key_desc(handle, Some(key_ty), &key_repr, cursor);
+        handle = self.maybe_attach_key_desc_ext(handle, Some(key_ty), &key_repr, cursor);
 
         match &aggregate.fields {
             MirAggregateFields::Keyed(entries) => {

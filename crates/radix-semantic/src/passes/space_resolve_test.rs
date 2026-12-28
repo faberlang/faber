@@ -328,7 +328,7 @@ spatium Other {
     axis magnitudo k ∈ [0, 1]
 }
 
-spatium Combined = (Ordered × Other ∪ (Ordered ∩ Other) ∖ Other) {
+spatium Combined = (Ordered × Other ∪ (Ordered × Other ∩ Ordered × Other) ∖ Ordered × Other) {
     cum zeta ≡ 20
 }
 
@@ -386,6 +386,41 @@ functio build_point() → punctum<Ordered> {
         inner.kind,
         HirSpaceExprKind::Binary {
             op: SpaceBinOp::Difference,
+            ..
+        }
+    ));
+    let HirSpaceExprKind::Binary { left, right, .. } = &inner.kind else {
+        panic!("expected difference")
+    };
+    assert!(matches!(
+        right.kind,
+        HirSpaceExprKind::Binary {
+            op: SpaceBinOp::Product,
+            ..
+        }
+    ));
+    let HirSpaceExprKind::Binary {
+        op: SpaceBinOp::Union,
+        left: product,
+        right: grouped,
+    } = &left.kind
+    else {
+        panic!("expected union below difference")
+    };
+    assert!(matches!(
+        product.kind,
+        HirSpaceExprKind::Binary {
+            op: SpaceBinOp::Product,
+            ..
+        }
+    ));
+    let HirSpaceExprKind::Paren(intersection) = &grouped.kind else {
+        panic!("expected grouped intersection")
+    };
+    assert!(matches!(
+        intersection.kind,
+        HirSpaceExprKind::Binary {
+            op: SpaceBinOp::Intersection,
             ..
         }
     ));
@@ -512,6 +547,15 @@ functio build_point() → punctum<Ordered> {
     assert_eq!(mut_audit.constraints, 3);
     assert_eq!(mut_audit.methods, 2);
     assert_eq!(mut_audit.point_constructs, 1);
+
+    let unrelated = analyze_source_la(
+        r#"
+spatium X { axis magnitudo x ∈ [1, 2] }
+spatium Y { axis magnitudo x ∈ [1, 2] }
+spatium Bad = X ∩ Y
+"#,
+    );
+    expect_diagnostic(&unrelated, DiagnosticId::SpaceSetIncompatible);
 }
 
 #[test]

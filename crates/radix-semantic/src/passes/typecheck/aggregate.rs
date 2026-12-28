@@ -370,6 +370,7 @@ impl TypeChecker<'_> {
             Some(ty) => ReturnChannel::Expected(ty),
             None => ReturnChannel::Infer(None),
         };
+        self.control_stack.push(super::expr::ControlFrame::Boundary);
         let (body_ty, inferred_return) = self.with_body_frame(
             self.nested_body_frame(return_channel, explicit_err.map(ErrorSink::Function)),
             |tc| match (body_uses_statement_returns, expected_ret) {
@@ -380,6 +381,7 @@ impl TypeChecker<'_> {
                 (false, None) => tc.check_expr_with_expected(body, None),
             },
         );
+        self.control_stack.pop();
 
         let ret_ty = match ret {
             Some(ty) => {

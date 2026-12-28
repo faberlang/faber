@@ -297,6 +297,72 @@ use radix_types::{
 };
 
 impl FunctionBuilder<'_> {
+    pub(super) fn lower_space_relation(
+        &mut self,
+        left: &HirExpression,
+        right: &HirExpression,
+        relation: radix_types::space::SpaceRelation,
+        expr: &HirExpression,
+    ) -> Option<MirOperand> {
+        let Type::Space(left_def) = self.normalized_type(left.ty?).clone() else {
+            return None;
+        };
+        let Type::Space(right_def) = self.normalized_type(right.ty?).clone() else {
+            return None;
+        };
+        let left_ref = SpaceRef::Named(left_def);
+        let right_ref = SpaceRef::Named(right_def);
+        match self
+            .types
+            .space_ref_relation(&left_ref, &right_ref, relation)
+        {
+            Some(value) => Some(MirOperand::Constant(MirConstant::Bool(value))),
+            None => {
+                self.errors
+                    .push(MirError::not_yet(expr.span, "space relation not statically provable"));
+                None
+            }
+        }
+    }
+
+    pub(super) fn lower_point_space_membership(
+        &mut self,
+        point: &HirExpression,
+        space: &HirExpression,
+        negated: bool,
+        expr: &HirExpression,
+    ) -> Option<MirOperand> {
+        let Type::Space(space_def) = self.normalized_type(space.ty?).clone() else {
+            return None;
+        };
+        let Some(domain) = self.types.space_domain(space_def).cloned() else {
+            self.errors
+                .push(MirError::not_yet(expr.span, "point membership missing space domain"));
+            return None;
+        };
+        let point_ty = self.expr_ty(point)?;
+        let value = self.lower_expr_value(point)?;
+        let place = match value {
+            MirOperand::Place(place) => place,
+            value => self.assign_temp_place(MirValueKind::Operand(value), point_ty, point.span),
+        };
+        let coords: Vec<_> = domain
+            .axes
+            .iter()
+            .map(|axis| {
+                let mut coordinate = place.clone();
+                coordinate.projections.push(MirProjection::Field(axis.name));
+                coordinate
+            })
+            .collect();
+        let member = self.lower_space_predicate_bool(&domain.predicate, &domain, &coords, expr.span)?;
+        if !negated {
+            return Some(member);
+        }
+        let bool_ty = MirType::semantic(self.types.primitive(Primitive::Bool));
+        Some(self.assign_temp(MirValueKind::Unary { op: MirUnOp::Not, operand: member }, bool_ty, expr.span))
+    }
+
     /// Lower `point<S> { ... } [from src]` into coordinate-only `MirAggregateKind::Point`
     /// construction preceded by runtime axis-domain and predicate membership checks (trapping
     /// on failure).

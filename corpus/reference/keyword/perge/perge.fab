@@ -18,10 +18,11 @@ diagnostics = ["E1765"]
 
 +++ latex explain
 \subsection*{Model}
-\texttt{continue} ends the current iteration of the innermost loop and resumes
-at the loop's next step: the next element or guard test of a \texttt{for}. It is a jump to the loop head, so the statements after it in
-the body are skipped. It takes no label and always refers to the nearest
-enclosing loop.
+\texttt{continue} ends the current iteration of the innermost loop (or, when
+qualified with \texttt{at [coords]}, the targeted enclosing coordinate or
+atomic group) and resumes at that loop's next step: the next element or guard
+test of a \texttt{for}. It is a jump to the loop head, so the statements after
+it in the body are skipped.
 
 \subsection*{Recommended Patterns}
 \begin{itemize}
@@ -38,10 +39,11 @@ enclosing loop.
   \item \textbf{Using \texttt{continue} outside a loop (\texttt{E1510}):}
         a plain \texttt{do} block or an \texttt{if} in \texttt{main} is not a
         loop.
-  \item \textbf{Expecting it to continue an outer loop:} in nested loops it
-        applies to the innermost one. A trailing name is not a label:
-        \texttt{continue i} is \texttt{continue} followed by an unreachable
-        statement (\texttt{W0016}).
+  \item \textbf{Expecting \texttt{continue i} to continue an outer loop:}
+        targeted continues require a bracketed \texttt{at} coordinate clause
+        (\texttt{continue at [i]}). \texttt{continue i} is bare
+        \texttt{continue} followed by an unreachable statement
+        (\texttt{W0016}).
   \item \textbf{Using it in a reduction body (\texttt{E1510}):} a reduction
         is not a loop, so \texttt{continue} has nothing to continue.
 \end{itemize}

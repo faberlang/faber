@@ -52,7 +52,7 @@ and it chains to the left.
         \texttt{1 coalesce 2} has nothing to default; the left side must be
         \texttt{T ∪ none}.
   \item \textbf{A fallback of another type (\texttt{E0855}):}
-        \texttt{n coalesce "x"} for an \texttt{int ∪ none} is rejected.
+        \texttt{n coalesce "x"} for a \texttt{signed ∪ none} is rejected.
 \end{itemize}
 
 +++ faber

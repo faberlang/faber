@@ -1,0 +1,67 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+import from "norma:fs"
+import from "norma:process"
+
+class Frame {
+    let list<b8> data
+}
+
+fn load_bytes(string path) → list<b8> ⇥ string {
+    do {
+        return fs.read_bytes(path)
+    }
+    catch err {
+        throw "read failed"
+    }
+}
+
+fn maybe_frame(list<b8> data) → Frame ∪ none {
+    return Frame { data ← data }
+}
+
+fn sum_ref(ref list<b8> data) → signed {
+    mut signed sum ← 0
+
+    for exclusive data.length() let i {
+        sum ← sum + (data[i] ↦ u8)
+    }
+
+    return sum
+}
+
+fn sum_owned(list<b8> data) → signed {
+    return sum_ref(data)
+}
+
+main {
+    let list<string> args ← process.argv()
+    let string path ← args.get(0) ⁇ ""
+    let string route ← args.get(1) ⁇ ""
+    let list<b8> raw ← load_bytes(path) ⊥ ||
+    mut signed sum ← 0
+
+    if route ≡ "ref" {
+        sum ← sum_ref(raw)
+    }
+    elif route ≡ "owned" {
+        sum ← sum_owned(raw)
+    }
+    elif route ≡ "frame" {
+        let Frame frame ← Frame { data ← raw }
+        sum ← sum_owned(frame.data)
+    }
+    else {
+        let Frame ∪ none maybe ← maybe_frame(raw)
+
+        if maybe ≢ null {
+            let Frame frame ← maybe
+            sum ← sum_owned(frame.data)
+        }
+    }
+
+    console.out ⇇ "§\n"(sum)
+}

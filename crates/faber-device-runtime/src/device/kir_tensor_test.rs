@@ -54,7 +54,7 @@ fn lower_for(path: &str, targets: &[Target]) -> usize {
                     function: &emission.function,
                     signature: &emission.signature,
                     context,
-                    domain: 0,
+                    domain: Some(0),
                     rank: 0,
                     nested_workgroup: None,
                     functions: &[],

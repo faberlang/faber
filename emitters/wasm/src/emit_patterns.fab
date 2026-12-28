@@ -49,7 +49,7 @@ fn emit_option_unwrap(mut es.FnState st, mb.WasmModule mod, signed subj_loc, str
 
     st.call(mod.imp_option_get)
 
-    if es.is_i32_handle_kind(ekind) {
+    if et.is_handle_kind(ekind) {
         st.op(binary.OP_I32_WRAP_I64)
     }
 }

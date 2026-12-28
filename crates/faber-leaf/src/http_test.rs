@@ -776,6 +776,24 @@ fn fetch_follows_redirect_and_returns_binary_body() {
 }
 
 #[test]
+fn fetch_rejects_eof_before_next_chunk_size() {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let port = listener.local_addr().expect("addr").port();
+    let server = serve_raw_response(
+        listener,
+        "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n".to_owned(),
+        b"4\r\ntest\r\n".to_vec(),
+    );
+    let error = super::fetch(&format!("http://127.0.0.1:{port}/asset"), &[], 1024)
+        .expect_err("truncated chunked body");
+    server.join().expect("server");
+    assert!(
+        error.to_string().contains("truncated chunk size"),
+        "{error}"
+    );
+}
+
+#[test]
 fn fetch_refuses_a_redirect_without_location() {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
     let port = listener.local_addr().expect("addr").port();

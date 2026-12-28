@@ -6,7 +6,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "variant"
 canonical = true
 summary = "An ordo converts to its number and name, and a number converts back to a member."
-syntax = "<ordo-value> ↦ int | <ordo-value> ↦ string | <int-expression> ↦ <Ordo> [⊥ <default>]"
+syntax = "<ordo-value> ↦ signed | <ordo-value> ↦ string | <integer-expression> ↦ <Ordo> [⊥ <default>]"
 related = ["ordo", "↦", "⊥"]
 locale = "en"
 
@@ -21,7 +21,7 @@ import from "norma:console"
 # =============================================================================
 #
 # What this teaches:
-#   • `member ↦ int` gives the member's number. A member without `= n`
+#   • `member ↦ signed` gives the member's number. A member without `= n`
 #     takes the previous member's number plus one; the first defaults to 0.
 #   • `member ↦ string` gives the member's name. It cannot fail.
 #   • `n ↦ Ordo` finds the first member with that number. It can fail, so
@@ -50,7 +50,7 @@ enum Status {
 }
 
 main {
-    # ordo ↦ int: declared or implicit numbers
+    # ordo ↦ signed: declared or implicit numbers
     console.out ⇇ "§\n"(Color.green ↦ signed)
     console.out ⇇ "§\n"(Status.active ↦ signed)
     console.out ⇇ "§\n"(Status.archived ↦ signed)
@@ -59,7 +59,7 @@ main {
     console.out ⇇ "§\n"(Color.blue ↦ string)
     console.out ⇇ "§\n"(Status.done ↦ string)
 
-    # int ↦ ordo: the matching member, or the ⊥ default
+    # signed ↦ ordo: the matching member, or the ⊥ default
     let Color found ← 2 ↦ Color ⊥ Color.red
     console.out ⇇ "§\n"(found ↦ string)
     let Color missing ← 9 ↦ Color ⊥ Color.red

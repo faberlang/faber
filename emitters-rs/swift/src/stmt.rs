@@ -256,8 +256,13 @@ pub fn generate_stmt(
             }
             writer.newline();
         }
-        HirStatementKind::Break => writer.writeln("break"),
-        HirStatementKind::Continue => write_perge(writer, codegen.perge_routes().route(stmt.id)),
+        HirStatementKind::Break(None) => writer.writeln("break"),
+        HirStatementKind::Break(Some(_)) | HirStatementKind::Continue(Some(_)) => {
+            return Err(radix_codegen_shared::targeted_control_target_unsupported_named("swift"));
+        }
+        HirStatementKind::Continue(None) => {
+            write_perge(writer, codegen.perge_routes().route(stmt.id))
+        }
         HirStatementKind::Pass => {}
         HirStatementKind::IncDec(inc_dec) => {
             // Swift removed ++/-- operators; use compound assignment.

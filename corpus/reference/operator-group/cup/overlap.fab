@@ -29,7 +29,7 @@ import from "norma:console"
 # Common mistakes:
 #   • reaching for a member only one type has (`radius`) — narrow first with
 #     `est` or `discerne`; outside the overlap the access is a compile error
-#   • sharing a name with a different type (`float area` vs `int area`) — the
+#   • sharing a name with a different type (`float area` vs `signed area`) — the
 #     error names each member's type
 #
 # See also: typus, genus, discerne

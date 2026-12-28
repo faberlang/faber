@@ -8,7 +8,7 @@ productions = ["type_arguments", "shape_suffix", "figura_list", "range_argument"
 category = "list"
 canonical = true
 summary = "A length range on a list: growing past the maximum or shrinking below the minimum reports on the error channel, and a range of at least one element is never empty."
-syntax = "list<int, [4 ‥ 8]> — lengths 4 to 7; list<int, [1 … ∞]> — never empty"
+syntax = "list<signed, [4 ‥ 8]> — lengths 4 to 7; list<signed, [1 … ∞]> — never empty"
 related = ["lista", "‥", "…", "trapping<W, lo ‥ hi>"]
 locale = "en"
 
@@ -34,7 +34,7 @@ list keeps its length. A minimum of one or more makes the list never empty, so
 
 \subsection*{Recommended Patterns}
 \begin{itemize}
-  \item Write \texttt{list<int, [1 … ∞]>} to state that a list is never empty
+  \item Write \texttt{list<signed, [1 … ∞]>} to state that a list is never empty
         and read its ends without a check.
   \item Treat \texttt{append} and \texttt{remove\_*} on a bounded list as
         failable: recover with \texttt{do \{ ... \} catch err \{ ... \}} or
@@ -45,14 +45,14 @@ list keeps its length. A minimum of one or more makes the list never empty, so
 \subsection*{Common Mistakes}
 \begin{itemize}
   \item \textbf{Writing a bare count or range (\texttt{E0657}):}
-        \texttt{list<int, 4>} and \texttt{list<int, 1 … 8>} need the brackets,
-        \texttt{list<int, [4]>} and \texttt{list<int, [1 … 8]>}.
+        \texttt{list<signed, 4>} and \texttt{list<signed, 1 … 8>} need the brackets,
+        \texttt{list<signed, [4]>} and \texttt{list<signed, [1 … 8]>}.
   \item \textbf{Building a list outside the range (\texttt{E1238}):}
-        \texttt{let list<int, [1 … 3]> a ← empty} has length zero, below the
+        \texttt{let list<signed, [1 … 3]> a ← empty} has length zero, below the
         minimum.
   \item \textbf{Expecting \texttt{first()} to be plain on a possibly empty list
         (\texttt{E0974}):} with a minimum of zero it returns
-        \texttt{int ∪ none}.
+        \texttt{signed ∪ none}.
   \item \textbf{Writing a range that holds no length (\texttt{E0721}):}
         \texttt{[8 … 1]} is empty.
 \end{itemize}
@@ -100,6 +100,8 @@ main {
     let list<signed, [0 … 3]> same ← copy sized
     console.out ⇇ "§\n"(open)
     console.out ⇇ "§\n"(same)
+    let list<signed, [1 … 18446744073709551615]> wide ← [42]
+    console.out ⇇ "§\n"(wide)
 }
 
 +++ text stdout
@@ -115,3 +117,4 @@ min: list length range: removal below the minimum
 [10, 20]
 [7, 8]
 [1, 2, 3]
+[42]

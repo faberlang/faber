@@ -458,8 +458,8 @@ pub fn walk_stmt<V: HirVisitor>(visitor: &mut V, stmt: &HirStatement) {
             }
         }
         HirStatementKind::ReduceNext(expr) => visitor.visit_expr(expr),
-        HirStatementKind::Break
-        | HirStatementKind::Continue
+        HirStatementKind::Break(_)
+        | HirStatementKind::Continue(_)
         | HirStatementKind::Pass
         | HirStatementKind::ReduceStop
         | HirStatementKind::UnsupportedReduceStop => {}
@@ -1514,8 +1514,8 @@ pub fn walk_stmt_mut<V: HirVisitorMut>(visitor: &mut V, stmt: &mut HirStatement)
             }
         }
         HirStatementKind::ReduceNext(expr) => visitor.visit_expr_mut(expr),
-        HirStatementKind::Break
-        | HirStatementKind::Continue
+        HirStatementKind::Break(_)
+        | HirStatementKind::Continue(_)
         | HirStatementKind::Pass
         | HirStatementKind::ReduceStop
         | HirStatementKind::UnsupportedReduceStop => {}

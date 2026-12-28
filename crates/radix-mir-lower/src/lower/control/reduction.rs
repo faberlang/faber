@@ -14,6 +14,9 @@ use super::{
 use crate::lower::ordered_reduction::{DynamicPartials, HostFoldPlan, HostPartials};
 use std::sync::Arc;
 
+mod space;
+mod space_arg_extrema;
+
 /// Issue id for a joined reduction head the MIR range walk cannot align.
 const REDUCTA_LOCKSTEP_UNSUPPORTED: &str = "reducta_lockstep_unsupported";
 const REDUCTION_RANK_ZERO_UNSUPPORTED: &str = "reducta_rank_zero_not_lowered";
@@ -197,6 +200,7 @@ impl<'a> FunctionBuilder<'a> {
     /// before lowering because the context's queue handles are shared across builders.
     fn reduction_snapshot(&self) -> Self {
         Self {
+            space_projection_caches: self.space_projection_caches.clone(),
             captured_head_values: self.captured_head_values.clone(),
             lazy_cursor_bindings: self.lazy_cursor_bindings.clone(),
             lazy_cursor_temps: self.lazy_cursor_temps.clone(),
@@ -384,6 +388,13 @@ impl<'a> FunctionBuilder<'a> {
     }
 
     fn lower_reduction_expr_staged(&mut self, reduction: ReductionExpr<'_>) -> Option<MirOperand> {
+        if reduction
+            .source
+            .ty
+            .is_some_and(|ty| matches!(self.normalized_type(ty), Type::Space(_)))
+        {
+            return self.lower_space_reduction(reduction);
+        }
         let ReductionExpr {
             op,
             source,
@@ -1921,6 +1932,7 @@ impl<'a> FunctionBuilder<'a> {
                     prelude: conversion.map(|(prelude, _)| prelude),
                     fold_counter: body.is_none(),
                     hir_id: None,
+                    target_id: None,
                     span: expr.span,
                 },
                 |builder, index, end, stride, index_ty| {
@@ -2353,6 +2365,7 @@ impl<'a> FunctionBuilder<'a> {
                 rumpe_used: false,
                 resource_depth: self.scopes.resource_scopes.len(),
                 hir_id: None,
+                target_id: None,
             });
             if let Some(body) = body {
                 self.visit_block(body);
@@ -2641,12 +2654,25 @@ impl<'a> FunctionBuilder<'a> {
             );
             self.switch_to(selected);
             if let Some(element) = fold.element {
-                self.assign(
-                    MirPlace::temp(bucket.accumulator),
-                    MirOperand::Place(MirPlace::local(element)),
-                    fold.accumulator_ty,
-                    span,
-                );
+                let element_value = MirOperand::Place(MirPlace::local(element));
+                let element_ty = self
+                    .storage
+                    .locals
+                    .iter()
+                    .find(|local| local.id == element)
+                    .map(|local| local.ty);
+                let value = if let Type::Option(inner) = self.types.get(fold.accumulator_ty.semantic_id())
+                    && element_ty.is_some_and(|ty| self.types.equals(*inner, ty.semantic_id()))
+                {
+                    self.assign_temp(
+                        MirValueKind::Option(MirOptionOp::Some(element_value)),
+                        fold.accumulator_ty,
+                        span,
+                    )
+                } else {
+                    element_value
+                };
+                self.assign(MirPlace::temp(bucket.accumulator), value, fold.accumulator_ty, span);
             }
             self.assign(
                 MirPlace::temp(bucket.seen),
