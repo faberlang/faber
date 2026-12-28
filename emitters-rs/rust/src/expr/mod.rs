@@ -4337,6 +4337,12 @@ fn ascription_emit_target(expr: &HirExpression, target: TypeId, types: &TypeTabl
         {
             target
         }
+        // A value constructor (Verte) flowing into an `Option<T>` slot (e.g.
+        // an `if`/`when` branch or struct field) has `expr.ty` painted as
+        // `Option<T>`, while its own `target` is the non-option construction
+        // type. Passing `Option<T>` to `generate_ascription_expr` drops
+        // `entries` and falls through to `()`.
+        Some(ty) if type_id_is_option(ty, types) && !type_id_is_option(target, types) => target,
         Some(ty) if !matches!(type_from_id(ty, types), Type::Union(_)) => ty,
         _ => target,
     }

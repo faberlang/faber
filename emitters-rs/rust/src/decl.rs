@@ -888,6 +888,11 @@ fn generate_function_body(
             SelfReceiverForm::None,
             SelfReceiverForm::from_receiver_param,
         ));
+    let previous_self_return_borrowed = codegen.replace_current_self_return_borrowed(
+        context
+            .return_type_override
+            .is_some_and(|ret| ret.starts_with("&mut ")),
+    );
     let previous_return_shape = codegen.replace_current_return_shape(
         context
             .receiver
@@ -1035,6 +1040,7 @@ fn generate_function_body(
     codegen.replace_current_async_stream_generator(previous_async_stream_generator);
     codegen.replace_current_shape_function(previous_shape_function);
     codegen.replace_current_self_receiver(previous_self_receiver);
+    codegen.replace_current_self_return_borrowed(previous_self_return_borrowed);
     codegen.replace_current_return_shape(previous_return_shape);
     codegen.end_temp_scope(previous_temps);
     body_result?;
@@ -4242,7 +4248,8 @@ pub(crate) fn emit_trait_impl_method(
     } else {
         trait_method_receiver(codegen, struct_def, method, siblings)
     };
-    let return_type_override = method_self_return_type_override(codegen, struct_def, method, types);
+    let return_type_override =
+        method_self_return_type_override(codegen, struct_def, method, receiver, types);
     let previous_self = codegen.replace_current_self_def(Some(struct_def));
     let result = generate_function_inner(
         codegen,
@@ -4287,7 +4294,9 @@ fn generate_method(
     } else {
         Some(trait_method_receiver(codegen, struct_def, method, siblings).to_owned())
     };
-    let return_type_override = method_self_return_type_override(codegen, struct_def, method, types);
+    let return_type_override = receiver.as_deref().and_then(|recv| {
+        method_self_return_type_override(codegen, struct_def, method, recv, types)
+    });
     let previous_self = codegen.replace_current_self_def(Some(struct_def));
     let previous_carrier = codegen.replace_current_self_carrier(sharing);
     let result = generate_function_inner(
@@ -4314,8 +4323,12 @@ fn method_self_return_type_override(
     codegen: &RustCodegen<'_>,
     struct_def: DefId,
     method: &HirMethod,
+    receiver: &str,
     types: &TypeTable,
 ) -> Option<String> {
+    if receiver != "&mut self" {
+        return None;
+    }
     let ret_ty = method.func.ret_ty?;
     if !matches!(type_from_id(ret_ty, types), Type::Struct(def_id) if def_id == struct_def) {
         return None;
@@ -4628,7 +4641,16 @@ impl HirVisitor for ParamMutationDetector<'_> {
                     param_place_root(receiver).map(|root| self.codegen.alias_bind_root(root))
                     && self.params.contains(&def_id)
                     && (param_call_verb_mutates(self.codegen.resolve_symbol(*method))
-                        || genus_method_takes_mut_self(self.codegen, self.types, receiver, *method))
+                        || self
+                            .codegen
+                            .imported_method_takes_mut_self(receiver, *method)
+                        || genus_method_takes_mut_self(self.codegen, self.types, receiver, *method)
+                        || contract_call_takes_mut_self(
+                            self.codegen,
+                            self.types,
+                            receiver,
+                            *method,
+                        ))
                 {
                     self.mutated.insert(def_id);
                 }

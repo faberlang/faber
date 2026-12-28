@@ -208,4 +208,7 @@ mod generic_valor_closure_test;
 mod loop_owned_arg_test;
 
 #[cfg(test)]
+mod pascal_stage2_test;
+
+#[cfg(test)]
 mod size_param_index_test;

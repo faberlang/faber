@@ -565,6 +565,10 @@ pub struct RustCodegen<'a> {
     /// instead of naming the struct type.
     current_self_receiver: Cell<SelfReceiverForm>,
 
+    /// True when the current method's emitted return signature is the fluent
+    /// `&mut Self` override rather than an owned `Self` value.
+    current_self_return_borrowed: Cell<bool>,
+
     /// Ruling R3 routing for `perge` that passes through a `fac` body.
     perge_routes: radix_codegen_shared::breakable::PergeRoutes,
 
