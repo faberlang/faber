@@ -126,6 +126,12 @@ fn monotonic() → signed {
     return call 'faber:clock/monotonicum' ↦ signed
 }
 
+# Monotonic clock in milliseconds (derived from `monotonic()` nanoseconds).
+@ public
+fn monotonic_ms() → signed {
+    return monotonic() / 1000000
+}
+
 @ public
 fn active() → signed {
     return call 'faber:clock/activum' ↦ signed

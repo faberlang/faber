@@ -33,7 +33,7 @@ use std::time::{Duration, Instant};
 const ROUTE: &str = "machina:specimen";
 
 /// Route names this leaf serves. Must match the `serve` match arms below.
-pub(crate) const ROUTES: &[&str] = &[ROUTE, "machina:capability"];
+pub(crate) const ROUTES: &[&str] = &[ROUTE, "machina:capability", "machina:rss_bytes"];
 
 /// Maximum process rows in a rendered snapshot: 64.
 ///
@@ -234,9 +234,21 @@ pub fn serve(route: &str, args: &[Arg]) -> Option<Result<Reply, LeafError>> {
     let result = match route {
         "machina:specimen" => sample(args),
         "machina:capability" => crate::machine_capability::serve(args),
+        "machina:rss_bytes" => rss_bytes(args),
         _ => return None,
     };
     Some(result)
+}
+
+fn rss_bytes(args: &[Arg]) -> Result<Reply, LeafError> {
+    const RSS_ROUTE: &str = "machina:rss_bytes";
+    if !args.is_empty() {
+        return Err(LeafError::invalid_argument(
+            RSS_ROUTE,
+            "unexpected arguments",
+        ));
+    }
+    Ok(Reply::Int(faber_channel_wire::current_rss_bytes()))
 }
 
 /// Separate cache-only reads from worker reads, then retain timed-out receivers for late success.

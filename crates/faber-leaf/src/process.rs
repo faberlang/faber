@@ -183,6 +183,9 @@ pub(crate) const ROUTES: &[&str] = &[
     "processus:scriptum",
     WAIT_ROUTE,
     "processus:neca",
+    "processus:kill_group",
+    "processus:pid_alive",
+    "processus:pgid_alive",
 ];
 
 /// Whether `route` is an exact, case-sensitive registered process name; spawns nothing.
@@ -191,7 +194,7 @@ pub(crate) const ROUTES: &[&str] = &[
 /// `processus:exi` is deliberately absent because the runtime host owns process termination.
 #[must_use]
 pub fn is_route(route: &str) -> bool {
-    ROUTES.contains(&route)
+    ROUTES.contains(&route) || crate::process_pool::ROUTES.contains(&route)
 }
 
 /// Dispatch one process route; an unknown name returns `None` without effects.
@@ -237,7 +240,10 @@ pub fn serve(route: &str, args: &[Arg]) -> Option<Result<Reply, LeafError>> {
         "processus:scriptum" => script_path(args),
         WAIT_ROUTE => wait(args),
         "processus:neca" => kill(args),
-        _ => return None,
+        "processus:kill_group" => kill_group(args),
+        "processus:pid_alive" => pid_alive(args),
+        "processus:pgid_alive" => pgid_alive(args),
+        _ => return crate::process_pool::serve(route, args),
     };
     Some(result)
 }
@@ -950,4 +956,95 @@ fn script_path(args: &[Arg]) -> Result<Reply, LeafError> {
         Some(path) => Reply::Str(path),
         None => Reply::Nil,
     })
+}
+
+/// `processus:kill_group` — send POSIX `signal` (default `SIGTERM`) to process group `-pgid`.
+fn kill_group(args: &[Arg]) -> Result<Reply, LeafError> {
+    const ROUTE: &str = "processus:kill_group";
+    let pgid = match args.first() {
+        Some(Arg::Int(v)) => *v,
+        Some(_) => return Err(LeafError::invalid_argument(ROUTE, "pgid must be int")),
+        None => return Err(LeafError::invalid_argument(ROUTE, "missing pgid")),
+    };
+    #[cfg(unix)]
+    {
+        let signal = match args.get(1) {
+            Some(Arg::Int(v)) => i32::try_from(*v)
+                .map_err(|_| LeafError::invalid_argument(ROUTE, "signal out of range"))?,
+            None | Some(Arg::Nil) => libc::SIGTERM,
+            Some(_) => return Err(LeafError::invalid_argument(ROUTE, "signal must be int")),
+        };
+        let Ok(pgid_i32) = i32::try_from(pgid) else {
+            return Ok(Reply::Bool(false));
+        };
+        if pgid_i32 <= 0 {
+            return Ok(Reply::Bool(false));
+        }
+        // SAFETY: `kill(-pgid, signal)` signals the caller-named Unix process group.
+        let rc = unsafe { libc::kill(-pgid_i32, signal) };
+        if rc == 0 {
+            return Ok(Reply::Bool(true));
+        }
+        let err = std::io::Error::last_os_error();
+        if err.raw_os_error() == Some(libc::ESRCH) {
+            return Ok(Reply::Bool(false));
+        }
+        Err(LeafError::from_io(ROUTE, "", &err))
+    }
+    #[cfg(not(unix))]
+    {
+        drop(pgid);
+        Err(LeafError::unavailable(
+            ROUTE,
+            "process group signals require Unix",
+        ))
+    }
+}
+
+/// `processus:pid_alive` — probe whether `pid` currently exists (`kill(pid, 0)` on Unix).
+fn pid_alive(args: &[Arg]) -> Result<Reply, LeafError> {
+    const ROUTE: &str = "processus:pid_alive";
+    let pid = expect_pid(ROUTE, args)?;
+    #[cfg(unix)]
+    {
+        let Ok(pid_i32) = i32::try_from(pid) else {
+            return Ok(Reply::Bool(false));
+        };
+        if pid_i32 <= 0 {
+            return Ok(Reply::Bool(false));
+        }
+        // SAFETY: signal 0 probes process existence without delivering a signal.
+        let rc = unsafe { libc::kill(pid_i32, 0) };
+        let alive = rc == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM);
+        Ok(Reply::Bool(alive))
+    }
+    #[cfg(not(unix))]
+    {
+        drop(pid);
+        Err(LeafError::unavailable(ROUTE, "pid_alive requires Unix"))
+    }
+}
+
+/// `processus:pgid_alive` — probe whether any process in group `pgid` exists (`kill(-pgid, 0)`).
+fn pgid_alive(args: &[Arg]) -> Result<Reply, LeafError> {
+    const ROUTE: &str = "processus:pgid_alive";
+    let pgid = expect_pid(ROUTE, args)?;
+    #[cfg(unix)]
+    {
+        let Ok(pgid_i32) = i32::try_from(pgid) else {
+            return Ok(Reply::Bool(false));
+        };
+        if pgid_i32 <= 0 {
+            return Ok(Reply::Bool(false));
+        }
+        // SAFETY: signal 0 probes process-group existence without delivering a signal.
+        let rc = unsafe { libc::kill(-pgid_i32, 0) };
+        let alive = rc == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM);
+        Ok(Reply::Bool(alive))
+    }
+    #[cfg(not(unix))]
+    {
+        drop(pgid);
+        Err(LeafError::unavailable(ROUTE, "pgid_alive requires Unix"))
+    }
 }

@@ -1086,6 +1086,7 @@ dependencies = [
 name = "faber-leaf"
 version = "0.1.0"
 dependencies = [
+ "faber-channel-wire",
  "httparse",
  "libc",
  "rcgen",
