@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import time
 
 ROOT = Path(__file__).resolve().parents[1]
 PLUGIN = Path(os.environ.get("PYTHON_EMITTER", ROOT / "target/faber-emit-python"))
@@ -78,8 +79,11 @@ main { console.out ⇇ "§\\n"(greeting()) }
     gap_src = root / "gap.fab"
     gap_src.write_text('import from "norma:time"\nmain { let _ t ← time.now() }\n')
     request = run(FABER, "emit", "--target", "hir", gap_src).stdout
-    gap = run(PLUGIN, "emit", data=request, status=2)
-    assert not gap.stdout and json.loads(gap.stderr)["category"] == "not_yet"
+    script.write_text(run(PLUGIN, "emit", data=request).stdout)
+    before = time.time_ns()
+    result = run("python3", "-c", "import runpy,sys; m=runpy.run_path(sys.argv[1]); print(m['_norma_time_now']())", script)
+    after = time.time_ns()
+    assert before - 1_000_000_000 <= int(result.stdout) <= after + 1_000_000_000
 
     # Use real producer output for both executable and malformed-wire checks.
     def mutate(doc, old, new):

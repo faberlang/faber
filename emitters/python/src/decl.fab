@@ -338,6 +338,7 @@ fn register_provider_exports(string source, mut map<string, string> local_export
         local_exports["norma_process:exit_process"] ← "_norma_process_exit_process"
     }
     elif is_time_module(source) {
+        local_exports["norma_time:now"] ← "_norma_time_now"
         local_exports["norma_time:monotonic"] ← "_norma_time_monotonic"
         local_exports["norma_time:active"] ← "_norma_time_active"
         local_exports["norma_time:sleep"] ← "_norma_time_sleep"
@@ -475,7 +476,7 @@ fn emit_provider_shims(list<string> provider_shims, mut list<string> out) → vo
         }
         elif shim ≡ "time" {
             # Per native/norma/src/time.fab and crates/faber-leaf/src/clock.rs, monotonic/active return nanoseconds while sleep and duration constants use milliseconds.
-            out.append("import time as _time\n\ndef _norma_time_monotonic():\n    return _time.monotonic_ns()\n\ndef _norma_time_active():\n    return _time.process_time_ns()\n\ndef _norma_time_sleep(ms):\n    if ms < 0:\n        raise _Failure('sleep duration must be non-negative', 65)\n    _time.sleep(ms / 1000.0)\n\ndef _norma_time_millisecond():\n    return 1\n\ndef _norma_time_second():\n    return 1000\n\ndef _norma_time_minute():\n    return 60000\n\ndef _norma_time_hour():\n    return 3600000\n\ndef _norma_time_day():\n    return 86400000\n")
+            out.append("import time as _time\n\ndef _norma_time_now():\n    return _time.time_ns()\n\ndef _norma_time_monotonic():\n    return _time.monotonic_ns()\n\ndef _norma_time_active():\n    return _time.process_time_ns()\n\ndef _norma_time_sleep(ms):\n    if ms < 0:\n        raise _Failure('sleep duration must be non-negative', 65)\n    _time.sleep(ms / 1000.0)\n\ndef _norma_time_millisecond():\n    return 1\n\ndef _norma_time_second():\n    return 1000\n\ndef _norma_time_minute():\n    return 60000\n\ndef _norma_time_hour():\n    return 3600000\n\ndef _norma_time_day():\n    return 86400000\n")
         }
     }
 }
@@ -772,7 +773,7 @@ fn bind_import(mut state.Emitter em, signed node, signed resolver, map<string, s
         }
     }
     elif is_time_module(source_name) and em.atom(imp[4]) ≡ "#false" {
-        validate_provider_members(em, module_node, id, source_name, ["monotonic", "active", "sleep", "MILLISECOND", "SECOND", "MINUTE", "HOUR", "DAY"])
+        validate_provider_members(em, module_node, id, source_name, ["now", "monotonic", "active", "sleep", "MILLISECOND", "SECOND", "MINUTE", "HOUR", "DAY"])
         em.namespaces["§"(id)] ← "norma_time:"
 
         if ¬ provider_shims.contains("time") {

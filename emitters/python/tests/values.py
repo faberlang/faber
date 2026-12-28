@@ -391,6 +391,17 @@ main {
         b"Sample { paint = Shade.Tint { level = 5 }, factor = 0.1 }\n"
     ))
 
+    typed_cli = build(root, "typed_cli", r'''
+@ cli { name = "typed" }
+@ option { binding = data, long = "data", type = list<b8> }
+@ operand { binding = count, type = signed }
+@ operand { binding = payload, type = list<b8> }
+main args args {
+    console.out ⇇ "§ § §"(args.count, args.data.length(), args.payload.length())
+}
+''')
+    check(typed_cli, b"-42 3 2", "--data", "abc", "-42", "xy")
+
     cli = build(root, "commands", r'''
 @ command { name = "show" }
 @ alias "s"
