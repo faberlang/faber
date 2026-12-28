@@ -3256,3 +3256,48 @@ module_path = ["crypto"]
 kind = "function"
 canonical = "ed25519_public_key"
 surface = "ed25519_public_key"
+
+[[library_members]]
+provider = "norma"
+module_path = ["http", "client"]
+kind = "function"
+canonical = "upload_open"
+surface = "upload_open"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["http", "client"]
+kind = "function"
+canonical = "upload_open"
+surface = "upload_open"
+
+[[library_members]]
+provider = "norma"
+module_path = ["http", "client"]
+kind = "function"
+canonical = "upload_chunk"
+surface = "upload_chunk"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["http", "client"]
+kind = "function"
+canonical = "upload_chunk"
+surface = "upload_chunk"
+
+[[library_members]]
+provider = "norma"
+module_path = ["http", "client"]
+kind = "function"
+canonical = "upload_finish"
+surface = "upload_finish"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["http", "client"]
+kind = "function"
+canonical = "upload_finish"
+surface = "upload_finish"

@@ -165,6 +165,8 @@ const F64_SLICE_WRITE_OLD: &str = r#"    __faber_rt_v1_f64_slice_write(arrH, off
       return arr.items.length;
     },"#;
 
+// No emitter imports f64_slice_write; wasm_glue.rs allowlists handwritten modules only
+// (see browser_compute_test.rs and browser_compute_vox_proof_test.rs).
 const F64_SLICE_WRITE_NEW: &str = r#"    __faber_rt_v1_f64_slice_write(arrH, offset) {
       const mem = getMemory();
       if (!mem) throw new Error("f64_slice_write failed: wasm module does not export linear memory");
@@ -206,6 +208,8 @@ const BROWSER_HELPERS: &str = r#"function formatBrowserFloat32(v) {
 "#;
 
 // Legacy GAP-HOST-1 aliases kept for pre-core.mjs browser/AudioWorklet wasm modules.
+// array_clone and array_sort_text are declared in radix-abi/src/lib.rs but have
+// no import builder in radix-lir-lower/src/layout.rs or emitter call sites.
 const LEGACY_RT_V1_ROWS: &str = r#"    // --- Legacy GAP-HOST-1 browser-host compatibility aliases ---
     __faber_rt_v1_write_nota_text(h) {
       emitLine(texts.read(h));
@@ -226,7 +230,7 @@ const LEGACY_RT_V1_ROWS: &str = r#"    // --- Legacy GAP-HOST-1 browser-host com
       return texts.read(h).length > 0 ? 1 : 0;
     },
     __faber_rt_v1_text_join_list(arrH, sepH) {
-      const arr = handles.get(arrH, "array");
+      const arr = handles.get(arrH);
       const sep = texts.read(sepH);
       return texts.intern(arr.items.map((item) => texts.read(Number(item))).join(sep));
     },

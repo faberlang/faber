@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Stage-1 gate: every tracked crates/*/src *_test.rs is compiled by a mod.
+"""Stage-1 gate: every tracked crates/*/src and emitters-rs/*/src *_test.rs is compiled by a mod.
 
 Agent pull requests repeatedly edited test files that no `mod` declaration
 compiles, so they never ran and tested nothing (issue 2442: agents merged
 edits to `bound_resource_test.rs` and `kernel_admission_test.rs` that no
 module declared). The gate reads `git ls-files` and fails, naming each file,
-when a tracked `*_test.rs` under `crates/*/src` is reached by neither:
+when a tracked `*_test.rs` under `crates/*/src` or `emitters-rs/*/src` is reached by neither:
 
   a  a plain `mod <stem>;` in a file whose Rust module directory is the
      test file's directory (lib.rs / main.rs / mod.rs there, or the
@@ -39,7 +39,7 @@ if sys.version_info < (3, 11):
 
 from pathlib import Path
 
-TEST_FILE_RE = re.compile(r"^crates/[^/]+/src/.*_test\.rs$")
+TEST_FILE_RE = re.compile(r"^(?:crates|emitters-rs)/[^/]+/src/.*_test\.rs$")
 MOD_DECL_RE = re.compile(r"\bmod\s+([^\s;]+)\s*;")
 PATH_ATTR_RE = re.compile(r'#\[\s*path\s*=\s*"([^"]+)"\s*\]')
 
@@ -134,7 +134,7 @@ def main(argv: list[str]) -> int:
     ]
     print(
         f"=== check-unwired-tests · {len(test_files)} tracked *_test.rs "
-        "under crates/*/src ==="
+        "under crates/*/src and emitters-rs/*/src ==="
     )
     if not offenders:
         print("ok: every tracked test file is compiled by a mod declaration")
@@ -142,7 +142,7 @@ def main(argv: list[str]) -> int:
     for target in offenders:
         print(f"offender: {target}: not compiled by any mod declaration")
     print(
-        f"error: {len(offenders)} unwired test file(s) under crates/*/src "
+        f"error: {len(offenders)} unwired test file(s) under crates/*/src and emitters-rs/*/src "
         "never compile and test nothing; wire or remove them",
         file=sys.stderr,
     )

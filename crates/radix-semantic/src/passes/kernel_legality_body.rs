@@ -43,10 +43,11 @@ use crate::file_interface::{InterfaceDeviceRole, InterfaceDeviceVisibility};
 use crate::{
     NumericWidth, Primitive, ResolvedTensorEdgePolicy, SymbolKind, Type, TypeId, WarningKind,
 };
+use handroll::FxHashSet;
 use radix_hir::visit::{HirVisitor, walk_expr, walk_local};
 use radix_hir::{
     DefId, HirArrayElement, HirBlock, HirCallArg, HirExpression, HirExpressionKind, HirFunction,
-    HirLocal,
+    HirLocal, HirStatementKind,
 };
 use radix_intrinsics::{IntrinsicParamKind, IntrinsicReceiver, mir_collection_op};
 use radix_lexer::{Span, Symbol};
@@ -109,6 +110,7 @@ fn walk_kernel_body(
         last_scribe_span: None,
         check_lane_abi,
         region: false,
+        space_axis_bindings: FxHashSet::default(),
     };
     walk.check_signature(function);
     if let Some(body) = &function.body {
@@ -139,6 +141,7 @@ pub(super) fn check_region_body(
         last_scribe_span: None,
         check_lane_abi: false,
         region: true,
+        space_axis_bindings: FxHashSet::default(),
     };
     for statement in region.statements {
         walk.visit_stmt(statement);
@@ -193,6 +196,8 @@ struct KernelWalk<'a, 'e> {
     /// The walk covers a `fac machina` region: namespace contracts must describe public entry
     /// kernels. Local calls retain the ordinary device-body membership check.
     region: bool,
+    /// Compiler-created destructuring locals of a space lane head, scoped to that loop.
+    space_axis_bindings: FxHashSet<DefId>,
 }
 
 impl KernelWalk<'_, '_> {
@@ -722,6 +727,7 @@ impl HirVisitor for KernelWalk<'_, '_> {
         }
         if let Some(ty) = local.ty
             && self.quiet == 0
+            && !self.space_axis_bindings.contains(&local.def_id)
         {
             let span = local
                 .init
@@ -745,6 +751,39 @@ impl HirVisitor for KernelWalk<'_, '_> {
             self.callees.extend(transform.iter().copied());
         }
         match &expr.kind {
+            HirExpressionKind::For {
+                iter,
+                binding,
+                body,
+                guard_prelude_len,
+                filum: Some(filum),
+                ..
+            } if filum.mode == radix_hir::HirFilumMode::Lane
+                && iter
+                    .ty
+                    .is_some_and(|ty| matches!(self.env.types.get(ty), Type::Space(_))) =>
+            {
+                let mut introduced = Vec::new();
+                for statement in body.statements.iter().take(*guard_prelude_len) {
+                    if let HirStatementKind::Local(local) = &statement.kind
+                        && let Some(HirExpression {
+                            kind: HirExpressionKind::Field(subject, _),
+                            ..
+                        }) = &local.init
+                        && matches!(subject.kind, HirExpressionKind::Path(id) if id == *binding)
+                        && local.ty.is_some_and(|ty| {
+                            matches!(self.env.types.get(ty), Type::Primitive(Primitive::Unsigned))
+                        })
+                        && self.space_axis_bindings.insert(local.def_id)
+                    {
+                        introduced.push(local.def_id);
+                    }
+                }
+                walk_expr(self, expr);
+                for def in introduced {
+                    self.space_axis_bindings.remove(&def);
+                }
+            }
             // Host operations (console output, interpolated text, value
             // formatting): the operation itself is the violation, so the
             // operands walk quiet — re-reporting their text types would be

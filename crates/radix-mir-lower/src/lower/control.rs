@@ -1293,6 +1293,7 @@ impl FunctionBuilder<'_> {
             .and_then(|outer| outer.perge_target);
         let resource_depth = self.scopes.resource_scopes.len();
         let context = BreakableContext {
+            lane_exit: None,
             perge_target,
             rumpe_target: exit_id,
             rumpe_used: false,

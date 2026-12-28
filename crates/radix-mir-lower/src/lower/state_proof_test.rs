@@ -142,6 +142,7 @@ fn rebuild_scope_state(model: &ScopeStateModel) -> ControlScopeState {
     }
     for &res_depth in &model.breakables {
         state.breakables.push(crate::lower::BreakableContext {
+            lane_exit: None,
             perge_target: Some(MirBlockId(0)),
             rumpe_target: MirBlockId(0),
             rumpe_used: false,

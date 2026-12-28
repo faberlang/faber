@@ -24,11 +24,15 @@
 //! All operations are in-memory: no diagnostics are published, emitted text parsed,
 //! files written, tools launched, or device work submitted here.
 
-use crate::device_program::{BufferRole, LaunchId};
-use crate::device_semantics::DeviceEffectBoundaryKind;
+use crate::device_program::{
+    BufferId, BufferRole, DeviceProgram, DeviceProgramError, LaunchId, RegionId,
+};
+use crate::device_semantics::{
+    DeviceEffectBoundaryKind, DeviceLegalityFacts, DeviceSemantics, SemanticValueId,
+};
 use crate::host_partition::{CallsiteId, HostPartition, PartitionRecord, callee_function_ids};
 use handroll::FxHashMap;
-use radix_mir::abi::device_view_element_count;
+use radix_mir::abi::{RUNTIME_SHAPED_ELEMENT_COUNT, device_view_element_count};
 use radix_mir::layout::MirLayoutKind;
 use radix_mir::{
     MirBlockId, MirCallee, MirConstant, MirFunction, MirFunctionId, MirLocalId, MirOperand,
@@ -37,6 +41,7 @@ use radix_mir::{
 };
 use radix_types::Type;
 use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 /// Accepted version of the host-to-prepared-region call contract.
@@ -46,22 +51,30 @@ use std::fmt;
 /// must agree with this contract before invoking a region.
 pub const HOST_CALL_ABI_VERSION: u32 = 8;
 
-/// Ordered kernel membership of one prepared submission region.
+/// Ordered kernel and launch-occurrence membership of one prepared submission region.
 ///
-/// Derived regions are nonempty and deduplicated. Public construction does not enforce
-/// those invariants; an empty vector is representable but is not a derived submission.
+/// Derived regions preserve call-statement encounter order including repeated invocations
+/// (`A -> B -> A` keeps all three occurrences). When constructed alongside a [`DeviceProgram`],
+/// `launches` carries the ordered [`LaunchId`] occurrences consumed by runtime preparation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PreparedRegion {
-    /// Program-local kernel IDs in first call-statement encounter order. This is not
-    /// a list of dynamic invocations: repeated calls to one kernel contribute one ID.
+    /// Program-local kernel IDs in call-statement encounter order, preserving repetitions
+    /// (`A -> B -> A` yields `[A, B, A]`).
     pub kernels: Vec<MirFunctionId>,
+    /// Ordered launch occurrences (`LaunchId`) matching this region's invocations when paired
+    /// with a constructed [`DeviceProgram`]; empty when derived from raw MIR alone.
+    pub launches: Vec<LaunchId>,
 }
 
 impl PreparedRegion {
-    /// Test for exactly one member; empty regions are not considered minimal.
+    /// Test for exactly one member occurrence; empty regions are not considered minimal.
     #[must_use]
     pub fn is_minimal(&self) -> bool {
-        self.kernels.len() == 1
+        if !self.launches.is_empty() {
+            self.launches.len() == 1
+        } else {
+            self.kernels.len() == 1
+        }
     }
 }
 
@@ -297,8 +310,8 @@ impl std::error::Error for BoundaryAbiError {}
 /// Discover one nonempty prepared region per non-kernel function.
 ///
 /// `device_kernels` must identify the admitted kernels in `program`. Function,
-/// block, and statement vector order determines output and member order; repeated
-/// kernel targets within a host function are deduplicated. Only ordinary `Call`
+/// block, and statement vector order determines output and member order, preserving
+/// repeated kernel occurrences (`A -> B -> A` keeps `[A, B, A]`). Only ordinary `Call`
 /// statements participate, not `TryCall` terminators or transitive host calls.
 /// `callee_function_ids` resolves supported callee identities; unresolved value
 /// callees contribute no targets. No matching calls yields an empty vector.
@@ -314,8 +327,8 @@ pub fn derive_boundary_calls(
         if device_kernels.contains(&function.id) {
             continue;
         }
-        // Retain first encounter order, not numeric function-ID order: the region
-        // records the producer's static call sequence while merging repetitions.
+        // WHY: Preserve call-statement encounter order including repetitions (`A -> B -> A`)
+        // so region schedules never collapse repeated kernel invocations into a deduplicated set.
         let mut region = Vec::new();
         for block in &function.blocks {
             for statement in &block.statements {
@@ -323,7 +336,7 @@ pub fn derive_boundary_calls(
                     continue;
                 };
                 for target in callee_function_ids(callee, program) {
-                    if device_kernels.contains(&target) && !region.contains(&target) {
+                    if device_kernels.contains(&target) {
                         region.push(target);
                     }
                 }
@@ -332,11 +345,96 @@ pub fn derive_boundary_calls(
         if !region.is_empty() {
             calls.push(BoundaryCall {
                 host: function.id,
-                region: PreparedRegion { kernels: region },
+                region: PreparedRegion {
+                    kernels: region,
+                    launches: Vec::new(),
+                },
             });
         }
     }
     calls
+}
+
+/// Discover prepared regions alongside ordered [`LaunchId`] occurrences from `device_program`.
+///
+/// Caller-scoped `loop_launches` (matching `boundary.host`) take precedence in trace order,
+/// falling back to declared [`DeviceProgram::launches`] entries matching each call occurrence.
+#[must_use]
+pub fn derive_boundary_calls_with_program(
+    program: &MirProgram,
+    device_program: &DeviceProgram,
+) -> Vec<BoundaryCall> {
+    let device_kernels: Vec<MirFunctionId> = device_program
+        .kernels
+        .iter()
+        .map(|kernel| kernel.function)
+        .collect();
+    let mut calls = derive_boundary_calls(program, &device_kernels);
+    for call in &mut calls {
+        call.region.launches =
+            resolve_host_launch_ids(call.host, &call.region.kernels, device_program);
+    }
+    calls
+}
+
+fn resolve_host_launch_ids(
+    host: MirFunctionId,
+    kernels: &[MirFunctionId],
+    device_program: &DeviceProgram,
+) -> Vec<LaunchId> {
+    let mut loop_entries: Vec<(usize, u32, usize, MirFunctionId, LaunchId)> = device_program
+        .loop_launches
+        .iter()
+        .filter(|(_, loop_launch)| loop_launch.caller == host)
+        .filter_map(|(&launch_id, loop_launch)| {
+            let unit = device_program
+                .launches
+                .iter()
+                .find(|launch| launch.id == launch_id)
+                .and_then(|launch| device_program.kernels.get(launch.kernel_index))?;
+            let trace_order = loop_launch.trace.map_or(usize::MAX, |trace| trace.position);
+            Some((
+                trace_order,
+                loop_launch.block.0,
+                loop_launch.statement,
+                unit.function,
+                launch_id,
+            ))
+        })
+        .collect();
+    loop_entries.sort_by_key(|(trace_pos, block, stmt, _, launch_id)| {
+        (*trace_pos, *block, *stmt, *launch_id)
+    });
+
+    let mut by_kernel: BTreeMap<MirFunctionId, Vec<LaunchId>> = BTreeMap::new();
+    for launch in &device_program.launches {
+        if let Some(unit) = device_program.kernels.get(launch.kernel_index) {
+            by_kernel.entry(unit.function).or_default().push(launch.id);
+        }
+    }
+    let mut used_loop = vec![false; loop_entries.len()];
+    let mut program_cursor: BTreeMap<MirFunctionId, usize> = BTreeMap::new();
+    let mut launches = Vec::with_capacity(kernels.len());
+    for &kernel in kernels {
+        if let Some(idx) = loop_entries
+            .iter()
+            .enumerate()
+            .position(|(i, (_, _, _, func, _))| !used_loop[i] && *func == kernel)
+        {
+            used_loop[idx] = true;
+            launches.push(loop_entries[idx].4);
+            continue;
+        }
+        if let Some(candidates) = by_kernel.get(&kernel)
+            && !candidates.is_empty()
+        {
+            let cursor = program_cursor.entry(kernel).or_insert(0);
+            let chosen = candidates.get(*cursor).copied().unwrap_or(candidates[0]);
+            *cursor = (*cursor + 1).min(candidates.len());
+            launches.push(chosen);
+        }
+    }
+    launches
 }
 
 /// Numeric invocation fields for the direct call to a prepared region.
@@ -469,9 +567,10 @@ pub struct HostDeviceCall {
     /// One-based boundary-call position within this partition; conversion to `u32`
     /// saturates at `u32::MAX`. Not a cross-program persistent identity.
     pub region: u32,
-    /// Kernel/logical-entry pairs in region order. Missing kernel units are skipped
-    /// by projection, so this list alone does not prove complete membership.
+    /// Kernel/logical-entry pairs in region call order, preserving repeated invocations.
     pub members: Vec<MemberKernel>,
+    /// Ordered launch occurrence IDs matching this region's runtime launch schedule.
+    pub launches: Vec<LaunchId>,
     /// Resource-slot facts in member/resource order; duplicates are preserved.
     pub bindings: Vec<CallBinding>,
     /// Numeric direct-call argument fields fixed from the first member's launch.
@@ -490,16 +589,10 @@ impl HostDeviceCall {
     /// Encode the descriptor-covered fields deterministically, preserving vector order.
     ///
     /// Bytes contain the domain prefix, region, dispatch extent, ordered members,
-    /// ordered bindings, ordered effect spellings, then the failure-policy tag.
-    /// Integers are little-endian; entry/effect strings have `u32` byte-length prefixes.
-    /// Collection lengths are not encoded and `callsite` is excluded. Thus identical
-    /// covered fields give identical bytes; this is not general record serialization
-    /// or an identity for every field of `HostDeviceCall`. It is not a self-delimiting
-    /// packet format: collection boundaries have no length or separator. The host-call
-    /// ABI version is also external to these bytes, not encoded alongside the prefix.
-    ///
-    /// String lengths must fit `u32` for exact prefixes. The helper saturates longer
-    /// lengths without truncating the data. This method allocates only an owned vector.
+    /// ordered launch IDs, ordered bindings, ordered effect spellings, then the
+    /// failure-policy tag. Integers are little-endian; entry/effect strings have
+    /// `u32` byte-length prefixes. Collection lengths are not encoded and `callsite`
+    /// is excluded.
     #[must_use]
     pub fn canonical_descriptor_bytes(&self) -> Vec<u8> {
         let mut bytes = Vec::new();
@@ -509,6 +602,9 @@ impl HostDeviceCall {
         for member in &self.members {
             bytes.extend_from_slice(&member.kernel.0.to_le_bytes());
             push_len_prefixed_bytes(&mut bytes, member.entry.as_bytes());
+        }
+        for launch in &self.launches {
+            bytes.extend_from_slice(&launch.0.to_le_bytes());
         }
         for binding in &self.bindings {
             bytes.extend_from_slice(&binding.buffer.to_le_bytes());
@@ -577,6 +673,169 @@ fn push_len_prefixed_bytes(out: &mut Vec<u8>, field: &[u8]) {
     out.extend_from_slice(field);
 }
 
+fn binding_from_resource(resource: &crate::device_program::DeviceResource) -> CallBinding {
+    CallBinding {
+        buffer: resource.buffer.id.0,
+        role: CallBindingRole::from(resource.buffer.role),
+        group: resource.binding.group,
+        binding: resource.binding.binding,
+        element_count: resource.version.element_count,
+        element_type: resource.version.element_ty.semantic_id().0,
+    }
+}
+
+/// One ordered launch occurrence inside a caller-scoped prepared submission region.
+///
+/// Unlike deduplicated kernel sets, repeated invocations (`A -> B -> A`) keep separate
+/// occurrences with their own [`LaunchId`], per-callsite resource bindings, write
+/// generations, dynamic extent count, observation boundary, and effect facts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreparedLaunchOccurrence {
+    /// Program-unique launch ID in caller execution order.
+    pub launch: LaunchId,
+    /// Originating kernel MIR function ID.
+    pub kernel: MirFunctionId,
+    /// Compiler entry name for this kernel unit.
+    pub entry: String,
+    /// Ordered storage bindings resolved from `loop_launches[launch]` when present,
+    /// otherwise from the kernel unit's resources.
+    pub bindings: Vec<CallBinding>,
+    /// Number of runtime-shaped (`RUNTIME_SHAPED_ELEMENT_COUNT`) bindings on this launch.
+    pub dynamic_extent_slots: u32,
+    /// Logical write generations (`(buffer, value, generation)`) produced by this launch.
+    pub written_generations: Vec<(BufferId, SemanticValueId, u32)>,
+    /// Explicit host observations (`(buffer, version)`) declared at this launch's completion
+    /// boundary (nonempty iff this occurrence ends the enclosing prepared region).
+    pub observation_boundary: Vec<(BufferId, u32)>,
+    /// Any device-hostile effect facts recorded against this launch ID.
+    pub effect_boundaries: Vec<DeviceEffectBoundaryKind>,
+}
+
+/// One caller-scoped prepared submission region preserving ordered [`LaunchId`] occurrences.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreparedLaunchRegion {
+    /// Semantic region ID assigned by `DeviceSemantics::derive_prepared_regions_for_caller`.
+    pub id: RegionId,
+    /// Host caller scope, or `None` for context-free derivation.
+    pub caller: Option<MirFunctionId>,
+    /// Ordered launch occurrences executed without interior host observation.
+    pub occurrences: Vec<PreparedLaunchOccurrence>,
+}
+
+impl PreparedLaunchRegion {
+    /// Ordered [`LaunchId`] sequence covered by this prepared region.
+    #[must_use]
+    pub fn launches(&self) -> Vec<LaunchId> {
+        self.occurrences.iter().map(|occ| occ.launch).collect()
+    }
+}
+
+/// Derive caller-scoped prepared regions enriched with ordered launch occurrences,
+/// per-occurrence bindings, dynamic extent counts, write generations, observation splits,
+/// and fail-closed effect legality checks.
+///
+/// # Errors
+///
+/// Fails closed on any [`DeviceLegalityFacts`] violation, region-order/observation violation,
+/// or out-of-range kernel/launch index in `program`.
+pub fn derive_prepared_launch_regions(
+    program: &DeviceProgram,
+    semantics: &DeviceSemantics,
+    caller: Option<MirFunctionId>,
+    legality: &DeviceLegalityFacts,
+) -> Result<Vec<PreparedLaunchRegion>, DeviceProgramError> {
+    let launch_ids: Vec<LaunchId> = program.launches.iter().map(|launch| launch.id).collect();
+    let regions = match caller {
+        Some(caller) => semantics.derive_prepared_regions_for_caller(caller, &launch_ids),
+        None => semantics.derive_prepared_regions(&launch_ids),
+    };
+    legality.validate(&launch_ids)?;
+    match caller {
+        Some(caller) => semantics.validate_regions_for_caller(caller, &launch_ids, &regions)?,
+        None => semantics.validate_regions(&launch_ids, &regions)?,
+    }
+    let buffer_for_value: BTreeMap<SemanticValueId, BufferId> = semantics
+        .bindings
+        .iter()
+        .map(|binding| (binding.value, binding.buffer))
+        .collect();
+    let launch_map: BTreeMap<LaunchId, usize> = program
+        .launches
+        .iter()
+        .map(|launch| (launch.id, launch.kernel_index))
+        .collect();
+    let kernel_count = program.kernels.len();
+
+    let mut out = Vec::with_capacity(regions.len());
+    for region in regions {
+        let mut occurrences = Vec::with_capacity(region.launches.len());
+        for launch_id in region.launches {
+            let Some(&kernel_index) = launch_map.get(&launch_id) else {
+                return Err(DeviceProgramError::RegionUnassignedLaunch { launch: launch_id });
+            };
+            let Some(unit) = program.kernels.get(kernel_index) else {
+                return Err(DeviceProgramError::LaunchOutOfRange {
+                    launch: launch_id,
+                    kernel_index,
+                    kernel_count,
+                });
+            };
+            let resources = program
+                .loop_launches
+                .get(&launch_id)
+                .map_or(unit.resources.as_slice(), |loop_launch| {
+                    loop_launch.resources.as_slice()
+                });
+            let bindings: Vec<CallBinding> = resources.iter().map(binding_from_resource).collect();
+            let dynamic_extent_slots = u32::try_from(
+                resources
+                    .iter()
+                    .filter(|res| res.version.element_count == RUNTIME_SHAPED_ELEMENT_COUNT)
+                    .count(),
+            )
+            .unwrap_or(u32::MAX);
+            let written_generations = semantics
+                .generations
+                .iter()
+                .filter(|generation| generation.produced_by == launch_id)
+                .filter_map(|generation| {
+                    buffer_for_value
+                        .get(&generation.value)
+                        .map(|&buffer| (buffer, generation.value, generation.generation))
+                })
+                .collect();
+            let observation_boundary = semantics
+                .observations
+                .iter()
+                .filter(|obs| obs.at_launch == launch_id)
+                .map(|obs| (obs.buffer, obs.version))
+                .collect();
+            let effect_boundaries = legality
+                .device_effects
+                .iter()
+                .filter(|fact| fact.launch == launch_id)
+                .map(|fact| fact.kind)
+                .collect();
+            occurrences.push(PreparedLaunchOccurrence {
+                launch: launch_id,
+                kernel: unit.function,
+                entry: unit.entry.clone(),
+                bindings,
+                dynamic_extent_slots,
+                written_generations,
+                observation_boundary,
+                effect_boundaries,
+            });
+        }
+        out.push(PreparedLaunchRegion {
+            id: region.id,
+            caller,
+            occurrences,
+        });
+    }
+    Ok(out)
+}
+
 /// Collect launch IDs whose indexed kernel unit belongs to the region.
 ///
 /// Preserves launch order and repeated member launches; unknown kernel indexes are
@@ -603,17 +862,12 @@ pub(crate) fn region_launch_ids(
 
 /// Project one preparation row per boundary call from a coherent partition/record.
 ///
-/// Member and binding order comes from the partition. The first member's padded
-/// x-axis coverage becomes `dispatch_extent`. The first record callsite is used;
-/// absent callsites get the host ID and `u32::MAX` block/statement sentinels. Missing
-/// kernel units are skipped and an absent first member leaves zero extent. Effect
-/// kinds come from recorded member-launch rows, and failure policy is always
-/// `PrepareOutsideHotLoop`. An empty boundary-call list yields an empty vector.
-///
-/// Projection is infallible, not validation. `check_preparation_completeness` in
-/// `crate::artifact_completeness` checks membership, argument layout, and callsite
-/// presence, but not every field or every defensive default. Retain the validated
-/// partition and record invariants before preparing executable resources.
+/// Member, launch-occurrence, and binding order comes from the partition. The first
+/// member's padded x-axis coverage becomes `dispatch_extent`. The first record callsite is
+/// used; absent callsites get the host ID and `u32::MAX` block/statement sentinels. Missing
+/// kernel units are skipped and an absent first member leaves zero extent. Effect kinds come
+/// from recorded member-launch rows, and failure policy is always `PrepareOutsideHotLoop`.
+/// An empty boundary-call list yields an empty vector.
 ///
 /// # Panics
 ///
@@ -630,6 +884,11 @@ pub fn derive_host_device_calls(
         let mut members = Vec::new();
         let mut bindings = Vec::new();
         let mut dispatch_extent = 0;
+        let launch_ids = if boundary.region.launches.is_empty() {
+            region_launch_ids(partition, &boundary.region.kernels)
+        } else {
+            boundary.region.launches.clone()
+        };
         for (position, kernel) in boundary.region.kernels.iter().enumerate() {
             let Some(unit) = partition
                 .device_program
@@ -643,15 +902,14 @@ pub fn derive_host_device_calls(
                 kernel: *kernel,
                 entry: unit.entry.clone(),
             });
-            for resource in &unit.resources {
-                bindings.push(CallBinding {
-                    buffer: resource.buffer.id.0,
-                    role: CallBindingRole::from(resource.buffer.role),
-                    group: resource.binding.group,
-                    binding: resource.binding.binding,
-                    element_count: resource.version.element_count,
-                    element_type: resource.version.element_ty.semantic_id().0,
+            let resources = launch_ids
+                .get(position)
+                .and_then(|launch_id| partition.device_program.loop_launches.get(launch_id))
+                .map_or(unit.resources.as_slice(), |loop_launch| {
+                    loop_launch.resources.as_slice()
                 });
+            for resource in resources {
+                bindings.push(binding_from_resource(resource));
             }
             if position == 0 {
                 // The ABI argument uses only the first member's padded x coverage;
@@ -672,7 +930,6 @@ pub fn derive_host_device_calls(
                 },
                 |row| row.callsite,
             );
-        let launch_ids = region_launch_ids(partition, &boundary.region.kernels);
         let effect_boundary = record
             .effect_boundaries
             .iter()
@@ -683,6 +940,7 @@ pub fn derive_host_device_calls(
             callsite,
             region,
             members,
+            launches: launch_ids,
             bindings,
             argument_layout: RegionArgumentLayout { dispatch_extent },
             effect_boundary,
@@ -724,7 +982,11 @@ pub fn validate_boundary_abi(
         let Some(host_function) = program.indexed_function(&function_index, call.host) else {
             continue;
         };
+        let mut checked = BTreeSet::new();
         for &kernel in &call.region.kernels {
+            if !checked.insert(kernel) {
+                continue;
+            }
             let Some(kernel_function) = program.indexed_function(&function_index, kernel) else {
                 continue;
             };

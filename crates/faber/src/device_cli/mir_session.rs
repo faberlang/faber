@@ -856,6 +856,9 @@ on the CPU device",
     let result_layouts = image.result_layouts;
     let genus_layouts = image.genus_layouts;
     let resource_sources = image.resource_sources;
+    let semantics = image.semantics;
+    let prepared_regions = image.prepared_regions;
+    let caller_regions = image.caller_regions;
     let fault_sites = image.fault_sites;
     let backward = std::mem::take(&mut image.backward);
     let param_buffers = std::mem::take(&mut image.param_buffers);
@@ -1124,6 +1127,9 @@ on the CPU device",
     dispatcher
         .borrow_mut()
         .set_resource_sources(resource_sources);
+    dispatcher
+        .borrow_mut()
+        .install_device_semantics(semantics, prepared_regions, caller_regions);
     Ok(SessionDispatcher {
         dispatcher,
         step_ids,

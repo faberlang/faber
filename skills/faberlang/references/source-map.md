@@ -59,7 +59,7 @@ or `rg` before relying on it.
 | KIR model, lowering, math, oracle | `crates/radix-kir/src/`, `crates/radix-kir-lower/src/`, `crates/radix-kir-math/src/`, `crates/radix-kir-oracle/src/` |
 | Cranelift host & CPU KIR backend | `crates/radix-mir-clif/src/`, `crates/radix-clif-shared/src/`, `crates/radix-kir-clif/src/`, `runtime/clif/src/`, `runtime/rt-v1-core/src/` |
 | device, GPU & cluster runtime | `crates/radix-device-{core,cpu,cluster,metal,cuda,amd}/src/`, `crates/faber-device-runtime/src/`, `crates/faber-device-tests/` |
-| `norma:isa` & `norma:object` | `native/norma/src/isa.fab`, `native/norma/src/isa/`, `native/norma/src/object/{macho,elf,coff}.fab` |
+| `faber:isa` & `faber:object` | `native/norma/src/isa.fab`, `native/norma/src/isa/`, `native/norma/src/object/{macho,elf,coff}.fab` |
 | Faber source emitter (`format` / `convert`) | `crates/radix-hir-faber/src/`, `crates/radix-hir-faber/src/trivia.rs`, `crates/radix-module/src/driver/faber_format/compile.rs` |
 | HIR source naming & in-tree emitters | `skills/faberlang/references/hir-source-naming.md`, `crates/radix-codegen-shared/src/`, `emitters-rs/`, `emitters/`, `emitters-gen/` |
 | emitter protocol, in-process API, bundle | `crates/faber-emitter-api/src/`, `crates/faber-emitter-protocol/src/`, `crates/faber-bundle/` |

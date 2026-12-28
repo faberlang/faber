@@ -333,6 +333,25 @@ fn finish_pending(Request request) → Receive ⇥ fault.IoFault {
     return receive_of(raw)
 }
 
+# Upload handles are closed with Request.close; finishing returns a pending request.
+@ public
+fn upload_open(string method, string url, headers.Headers headers) → Request ⇥ fault.IoFault {
+    require_url(url)
+    let signed id ↤ call 'http:upload_open' ([method ↦ value, url ↦ value, headers_carrier(headers) ↦ value]) ↦ signed
+    return Request { id ← id }
+}
+
+@ public
+fn upload_chunk(Request upload, list<b8> bytes) → void ⇥ fault.IoFault {
+    return call 'http:upload_chunk' ([upload.id ↦ value, bytes ↦ value]) ↦ void
+}
+
+@ public
+fn upload_finish(Request upload) → Request ⇥ fault.IoFault {
+    let signed id ↤ call 'http:upload_finish' ([upload.id ↦ value]) ↦ signed
+    return Request { id ← id }
+}
+
 # A clean end of body is the leaf's `done` flag, not a failure; subsequent
 # reads return empty terminal chunks. `⇥ IoFault` carries a crossing failure.
 @ public

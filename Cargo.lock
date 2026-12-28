@@ -2210,6 +2210,7 @@ dependencies = [
 name = "radix-mir-lower"
 version = "0.84.0"
 dependencies = [
+ "faber-emit-metal",
  "handroll",
  "object 0.40.0",
  "radix-codegen-shared",

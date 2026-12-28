@@ -162,8 +162,9 @@ pub use artifact_completeness::{
 pub use boundary_abi::{
     BoundaryAbiError, BoundaryAbiKind, BoundaryCall, CallBinding, CallBindingRole,
     CallFailureBehavior, ExecutionDescriptor, HOST_CALL_ABI_VERSION, HostDeviceCall, MemberKernel,
-    PreparedRegion, RegionArgumentLayout, derive_host_device_calls, execution_descriptor_hash,
-    validate_boundary_abi,
+    PreparedLaunchOccurrence, PreparedLaunchRegion, PreparedRegion, RegionArgumentLayout,
+    derive_boundary_calls_with_program, derive_host_device_calls, derive_prepared_launch_regions,
+    execution_descriptor_hash, validate_boundary_abi,
 };
 pub use device_program::{
     Binding, BufferId, BufferIdentity, BufferLifetime, BufferRegistry, BufferRole, BufferVersion,

@@ -1131,6 +1131,7 @@ fn loop_exit_scope_rebalancing_keeps_enclosing_resource_and_releases_inner_once(
         builder.begin_resource_scope();
         let enclosing_temp = builder.push_temp(MirType::semantic(resource_ty), Span::default());
         builder.scopes.breakables.push(BreakableContext {
+            lane_exit: None,
             perge_target: Some(target),
             rumpe_target: target,
             rumpe_used: false,
@@ -1380,6 +1381,7 @@ fn loop_control_edges_reuse_body_resource_records_on_later_iterations() {
     builder.begin_resource_scope();
     let body_temp = builder.push_temp(MirType::semantic(resource_ty), Span::default());
     builder.scopes.breakables.push(BreakableContext {
+        lane_exit: None,
         perge_target: Some(second_iteration),
         rumpe_target: second_iteration,
         rumpe_used: false,

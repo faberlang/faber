@@ -2360,6 +2360,7 @@ impl<'a> FunctionBuilder<'a> {
                 self.switch_to(body_eval);
             }
             self.scopes.breakables.push(BreakableContext {
+                lane_exit: None,
                 perge_target: Some(increment),
                 rumpe_target: after,
                 rumpe_used: false,

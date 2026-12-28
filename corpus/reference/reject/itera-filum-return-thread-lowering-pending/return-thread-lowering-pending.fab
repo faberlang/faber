@@ -10,6 +10,9 @@ summary = "Even a lane-local return is refused until lane-return lowering is imp
 no_expected = "rejects"
 diagnostics = ["E1037"]
 
+[build]
+target = "clif"
+
 [case.expect]
 check_only = true
 

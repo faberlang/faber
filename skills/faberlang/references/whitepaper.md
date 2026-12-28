@@ -138,8 +138,8 @@ Anchor the narrative in five interlocking pillars:
        division/modulo, shift, and bounds checks, feeding `emitters/llvm`
        (opt-in LLVM 18+ `-O3`/ThinLTO backend), `emitters/isa` /
        `emitters-gen/isa`, `emitters/wasm32`, `emitters/aarch64`, and
-       `emitters/x86_64` via the 30-module pure-Faber virtual ISA **`norma:isa`**
-       and zero-dependency **`norma:object/{macho,elf,coff}`** writers.
+       `emitters/x86_64` via the 30-module pure-Faber virtual ISA **`faber:isa`**
+       and zero-dependency **`faber:object/{macho,elf,coff}`** writers.
      - **KIR** (*below* MIR for compute kernels, `crates/radix-kir`,
        `crates/radix-kir-lower`, schema `1`): typed, structured kernel IR
        targeting Apple Metal MSL (`emitters-rs/metal` and pure-Faber
@@ -233,7 +233,7 @@ Follow the standard programming-languages technical-report arc
    `grammar/sources/source.fg`, destination-policy numerics, and concise
    inference rules.
 5. **Compiler Architecture & Static Facts (`04-architecture.tex`)** — Crate LOC
-   table, five-IR + `norma:isa` diagram with Cargo-isolated oracles, static-fact
+   table, five-IR + `faber:isa` diagram with Cargo-isolated oracles, static-fact
    passes, root/scoped arena and steady-loop GPU memory lifecycle, and live
    target capability matrix.
 6. **Differentiable Programming & Boundary Law (`05-differentiable-ml.tex`)** —
