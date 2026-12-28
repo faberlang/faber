@@ -191,3 +191,40 @@ fn deprecated_console_warning_does_not_create_a_baseline() {
         assert_eq!(row["verdicts_reused"], false);
     }
 }
+
+#[test]
+fn qualified_self_import_reuses_local_graph() {
+    let temp = tempfile::tempdir().expect("fixture root");
+    let home = temp.path().join("libraries");
+    let root = home.join("local");
+    write(
+        &root.join("faber.toml"),
+        "[package]\nname = \"local\"\nversion = \"1.0.0\"\nedition = \"balbus\"\n[library]\nprovider = \"local\"\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n[build]\nkind = \"lib\"\ntargets = [\"clif\"]\n[locale]\nlocale = \"en\"\n",
+    );
+    let entry = root.join("src/main.fab");
+    write(
+        &entry,
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\nimport from \"local:helper\" let helper\nmain {\n    assert helper.value() ≡ 1\n}\n",
+    );
+    let helper = root.join("src/helper.fab");
+    let source = "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn value() → signed {\n    return 1\n}\n";
+    write(&helper, source);
+    let cache = temp.path().join("cache");
+    let (status, cold) = run(&entry, &home, &cache);
+    assert!(status.success(), "cold: {cold}");
+    assert_eq!(cold["cache_status"], "miss");
+    assert!(cold["cache_baseline_digest"].as_str().is_some());
+    assert_eq!(cold["frontend_analyses"], 2);
+    let (status, warm) = run(&entry, &home, &cache);
+    assert!(status.success(), "warm: {warm}");
+    assert_eq!(warm["cache_status"], "hit");
+    assert_eq!(warm["frontend_analyses"], 0);
+    assert_eq!(warm["verdicts_reused"], false);
+    write(&helper, &source.replace("return 1", "return 2"));
+    let (status, changed) = run(&entry, &home, &cache);
+    assert!(!status.success(), "changed: {changed}");
+    assert_eq!(changed["cache_status"], "partial-hit");
+    assert_eq!(changed["frontend_analyses"], 1);
+    assert_eq!(changed["skipped_modules"], 1);
+    assert_eq!(changed["verdicts_reused"], false);
+}

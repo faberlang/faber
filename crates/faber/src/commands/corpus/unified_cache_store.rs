@@ -18,6 +18,7 @@ use radix::program::analyze::analyze_carried_package::{
     encode_multi_provider_package_snapshot, reconstruct_multi_provider_package,
 };
 use radix::program::analyze::{self, AnalyzedProgram, IncrementalPackageNode};
+use radix::program::import_graph::{ImportResolution, resolve_import};
 use radix::program::ir_cache::{
     ArtifactTier, BlobReadOutcome, BlobStore, DerivationKey, FileStateDigest, FrontendSkipBaseline,
     FrontendSkipBaselineModule, HirInitMode, ImportBindingKind, InputCaptureContext,
@@ -27,6 +28,7 @@ use radix::program::ir_cache::{
     TransportReuseKey, compute_own_unit_wire_digest, compute_retained_provider_closure_digest,
 };
 use radix::program::library::{LibraryInterfaceCache, library_cached_provider_evidence};
+use radix::program::paths::normalize_path;
 use radix_hir_fhir::{encode_canonical_bfab, encode_canonical_sexp_compact, validate_hir_artifact};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -209,6 +211,33 @@ pub(super) fn check_eligible_shape(program: &AnalyzedProgram) -> Result<Option<S
     Ok(ext_imports.into_iter().next())
 }
 
+// Kept in sync with the snapshot verifier's HIR export surface until that
+// collector is exposed for reuse.
+fn provider_export_names(analysis: &radix::module::driver::AnalyzedModule) -> Vec<String> {
+    analysis
+        .hir
+        .items
+        .iter()
+        .filter_map(|item| {
+            radix::module::semantic::passes::visibility_annotation::hir_item_export_tier(
+                &item.annotations,
+                &analysis.interner,
+            )?;
+            let symbol = match &item.kind {
+                HirItemKind::Function(item) => Some(item.name),
+                HirItemKind::Struct(item) => Some(item.name),
+                HirItemKind::Enum(item) => Some(item.name),
+                HirItemKind::Interface(item) => Some(item.name),
+                HirItemKind::TypeAlias(item) => Some(item.name),
+                HirItemKind::Constant(item) => Some(item.name),
+                HirItemKind::Space(item) => Some(item.name),
+                HirItemKind::Schema(_) | HirItemKind::Import(_) => None,
+            }?;
+            Some(analysis.interner.resolve(symbol).to_owned())
+        })
+        .collect()
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn persist_fresh_entry(
     entry_dir: &Path,
@@ -246,13 +275,33 @@ pub(super) fn persist_fresh_entry(
     }
     let package_name = program.spec.manifest_backed.then(|| pkg_id.name.clone());
     let mut bindings = BTreeMap::new();
-    for node in program.nodes.values() {
+    for (node_id, node) in &program.nodes {
         for (path, _) in node.analysis.provider_units.iter() {
-            // Local carried imports have no provider prefix. Provider units include
-            // implicit compatibility dependencies that do not appear in authored HIR.
-            if !path.contains(':') {
-                continue;
-            }
+            let resolved_module =
+                match resolve_import(&program.spec, &program.library_resolver, &node.path, path) {
+                    ImportResolution::Local(target)
+                    | ImportResolution::Template { path: target, .. } => {
+                        let target = normalize_path(&target);
+                        if !program.imports.local_edges(node_id).iter().any(|(_, id)| {
+                            program
+                                .nodes
+                                .get(id)
+                                .is_some_and(|local| normalize_path(&local.path) == target)
+                        }) {
+                            return Err(format!(
+                                "local provider `{path}` has no matching graph edge"
+                            ));
+                        }
+                        continue;
+                    }
+                    ImportResolution::Library(module) => module,
+                    ImportResolution::Unsupported => {
+                        return Err(format!("missing provider resolution for `{path}`"));
+                    }
+                    ImportResolution::Error(diagnostic) => {
+                        return Err(format!("resolve provider `{path}`: {}", diagnostic.message));
+                    }
+                };
             let mut resolved = false;
             for binding in &node.expanded_library_imports {
                 let module = &binding.module;
@@ -261,6 +310,13 @@ pub(super) fn persist_fresh_entry(
                     && path != format!("{}:{suffix}", module.package)
                 {
                     continue;
+                }
+                if module.package != resolved_module.package
+                    || module.module_path != resolved_module.module_path
+                    || normalize_path(&module.interface_path)
+                        != normalize_path(&resolved_module.interface_path)
+                {
+                    return Err(format!("provider `{path}` disagrees with live resolution"));
                 }
                 resolved = true;
                 if let Some(previous) = bindings.insert(path.to_owned(), binding.clone())
@@ -276,62 +332,44 @@ pub(super) fn persist_fresh_entry(
             }
         }
     }
-    let snapshot =
-        if bindings.is_empty() {
-            CacheSnapshot::Local(
-                capture_local_package_snapshot_with_manifest_identity(
-                    program,
-                    package_name,
-                    &source_hashes,
-                    manifest_digest,
-                )
-                .map_err(|diags| format!("local snapshot capture failed: {diags:?}"))?,
+    let snapshot = if bindings.is_empty() {
+        CacheSnapshot::Local(
+            capture_local_package_snapshot_with_manifest_identity(
+                program,
+                package_name,
+                &source_hashes,
+                manifest_digest,
             )
-        } else {
-            let mut inputs = Vec::new();
-            for (import_path, binding) in bindings {
-                let evidence = library_cached_provider_evidence(
-                    &binding,
-                    &program.library_resolver,
-                    lib_cache,
-                )
-                .map_err(|diag| format!("load external provider analysis: {}", diag.message))?;
-                let analysis = evidence.analysis.clone();
-                let export_names = analysis.hir.items.iter().filter_map(|item| {
-            radix::module::semantic::passes::visibility_annotation::hir_item_export_tier(
-                &item.annotations, &analysis.interner)?;
-            let sym = match &item.kind {
-                HirItemKind::Function(f) => Some(f.name),
-                HirItemKind::Struct(s) => Some(s.name),
-                    HirItemKind::Enum(e) => Some(e.name),
-                    HirItemKind::Interface(i) => Some(i.name),
-                    HirItemKind::TypeAlias(a) => Some(a.name),
-                    HirItemKind::Constant(c) => Some(c.name),
-                    HirItemKind::Space(s) => Some(s.name),
-                    HirItemKind::Schema(_) | HirItemKind::Import(_) => None,
-            }?;
-            Some(analysis.interner.resolve(sym).to_owned())
-        }).collect();
-                inputs.push(QualifiedProviderInput {
-                    import_path,
-                    identity: evidence.identity.clone(),
-                    source_hash: evidence.source_hash.to_owned(),
-                    locale_pack: evidence.locale_pack.clone(),
-                    analysis,
-                    export_names,
-                });
-            }
-            CacheSnapshot::Multi(
-                capture_multi_provider_package_snapshot(
-                    program,
-                    package_name,
-                    &source_hashes,
-                    &inputs,
-                    manifest_digest,
-                )
-                .map_err(|diags| format!("snapshot capture failed: {diags:?}"))?,
+            .map_err(|diags| format!("local snapshot capture failed: {diags:?}"))?,
+        )
+    } else {
+        let mut inputs = Vec::new();
+        for (import_path, binding) in bindings {
+            let evidence =
+                library_cached_provider_evidence(&binding, &program.library_resolver, lib_cache)
+                    .map_err(|diag| format!("load external provider analysis: {}", diag.message))?;
+            let analysis = evidence.analysis.clone();
+            let export_names = provider_export_names(&analysis);
+            inputs.push(QualifiedProviderInput {
+                import_path,
+                identity: evidence.identity.clone(),
+                source_hash: evidence.source_hash.to_owned(),
+                locale_pack: evidence.locale_pack.clone(),
+                analysis,
+                export_names,
+            });
+        }
+        CacheSnapshot::Multi(
+            capture_multi_provider_package_snapshot(
+                program,
+                package_name,
+                &source_hashes,
+                &inputs,
+                manifest_digest,
             )
-        };
+            .map_err(|diags| format!("snapshot capture failed: {diags:?}"))?,
+        )
+    };
 
     let mut modules = BTreeMap::new();
     let mut closure_memo = BTreeMap::new();
