@@ -8,12 +8,12 @@ locale = "en"
 # Public import: import from "norma:lir" let lir
 # Depends on: norma:lir/{types,ir,program,decode,encode,validate},
 #             norma:ir/wire, norma:sexp
-import from "norma:lir/types" public let types
-import from "norma:lir/ir" public let ir
-import from "norma:lir/program" public let program
-import from "norma:lir/decode" let decoder
-import from "norma:lir/encode" let encoder
-import from "norma:lir/validate" let validator
+import from "faber:lir/types" public let types
+import from "faber:lir/ir" public let ir
+import from "faber:lir/program" public let program
+import from "faber:lir/decode" let decoder
+import from "faber:lir/encode" let encoder
+import from "faber:lir/validate" let validator
 
 @ public
 const signed SCHEMA_VERSION = 1

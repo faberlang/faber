@@ -9,13 +9,13 @@ locale = "en"
 #
 # TLS: `listen_tls(port, cert, key)` for PEM paths; `connect` takes `secure`.
 
-import from "norma:fault"
+import from "faber:fault"
 
-import from "norma:net/endpoint"
+import from "faber:net/endpoint"
 
-import from "norma:net/connection"
+import from "faber:net/connection"
 
-import from "norma:net/listener"
+import from "faber:net/listener"
 
 # Boundary row: a leaf failure crosses as the `{kind, path}` record and this
 # `@ conversion` row turns it into the typed `IoFault` at the `⇥` edge.
@@ -26,30 +26,30 @@ fn fault_from(value raw) → fault.IoFault {
 
 @ public
 fn listen(signed port) → listener.Listener ⇥ fault.IoFault {
-    let signed id ↤ call 'caelum:ausculta' (port)
+    let signed id ↤ call 'faber:tcp/ausculta' (port)
     return listener.Listener { id ← id }
 }
 
 @ public
 fn listen_async(signed port) async → listener.Listener ⇥ fault.IoFault {
-    let signed id ↤ call 'caelum:auscultabit' (port)
+    let signed id ↤ call 'faber:tcp/auscultabit' (port)
     return listener.Listener { id ← id }
 }
 
 @ public
 fn listen_tls(signed port, string cert, string key) → listener.Listener ⇥ fault.IoFault {
-    let signed id ↤ call 'caelum:ausculta' ([port ↦ value, cert ↦ value, key ↦ value])
+    let signed id ↤ call 'faber:tcp/ausculta' ([port ↦ value, cert ↦ value, key ↦ value])
     return listener.Listener { id ← id }
 }
 
 @ public
 fn connect(string host, signed port, bool secure coalesce false) → connection.Socket ⇥ fault.IoFault {
-    let signed id ↤ call 'caelum:necte' ([host ↦ value, port ↦ value, secure ↦ value])
+    let signed id ↤ call 'faber:tcp/necte' ([host ↦ value, port ↦ value, secure ↦ value])
     return connection.Socket { id ← id }
 }
 
 @ public
 fn connect_async(string host, signed port, bool secure coalesce false) async → connection.Socket ⇥ fault.IoFault {
-    let signed id ↤ call 'caelum:nectet' ([host ↦ value, port ↦ value, secure ↦ value])
+    let signed id ↤ call 'faber:tcp/nectet' ([host ↦ value, port ↦ value, secure ↦ value])
     return connection.Socket { id ← id }
 }

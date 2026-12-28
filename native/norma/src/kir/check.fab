@@ -11,11 +11,11 @@ locale = "en"
 # Structural checks are not compiler legality validation or permission to run
 # on a device. Printer-owned binding slots, offsets, and target admission remain
 # outside Norma.
-import from "norma:sexp"
-import from "norma:kir/target"
-import from "norma:kir/program"
-import from "norma:kir/body"
-import from "norma:kir/body_decode"
+import from "faber:sexp"
+import from "faber:kir/target"
+import from "faber:kir/program"
+import from "faber:kir/body"
+import from "faber:kir/body_decode"
 
 class StagePlaces {
     let set<string> buffers

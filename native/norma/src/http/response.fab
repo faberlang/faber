@@ -10,7 +10,7 @@ locale = "en"
 # status / headers / body plus status-class predicates. Built by the server
 # and read by the client — must not live in either file.
 
-import from "norma:http/headers"
+import from "faber:http/headers"
 
 @ public
 class Response {

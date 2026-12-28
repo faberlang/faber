@@ -7,8 +7,8 @@ locale = "en"
 # Public import: importa ex "norma:csv" privata csv
 # Method ledger: docs/stdlib/csv-methods.md
 
-import from "norma:fs"
-import from "norma:fault"
+import from "faber:fs"
+import from "faber:fault"
 
 # Incremental form of the parser. A quote or CR at the end of a chunk is
 # held until the next byte decides whether it belongs to a pair.

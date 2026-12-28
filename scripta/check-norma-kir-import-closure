@@ -51,8 +51,13 @@ def check(root: Path) -> int:
                 if not IMPORT.match(line):
                     raise ValueError(f"native or unrecognized import in {path}: {line.strip()}")
             for name in IMPORT.findall(code):
-                if name.startswith("norma:"):
-                    target = (source / (name.removeprefix("norma:") + ".fab")).resolve()
+                # `faber:` is the canonical spelling of the same stdlib module
+                # that `norma:` resolves to; both enter the same purity floor.
+                if name.startswith(("norma:", "faber:")):
+                    module_path = name.split(":", 1)[1]
+                    if not module_path:
+                        raise ValueError(f"empty stdlib import {name} in {path}")
+                    target = (source / (module_path + ".fab")).resolve()
                 elif name.startswith(("./", "../")):
                     target = (path.parent / (name + ".fab")).resolve()
                 else:

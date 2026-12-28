@@ -129,11 +129,21 @@ impl CliField {
         }
     }
 
+    fn error_suffix(&self) -> String {
+        format!(
+            "' for {} '{}'",
+            if self.operand { "operand" } else { "option" },
+            self.binding
+        )
+    }
+
     /// The parse expression turning one raw C string into the field's value.
     fn parse_expression(&self, raw: &str) -> String {
         match self.ty {
-            CliType::Int | CliType::IntList => format!("faber_cli_integer({raw})"),
-            CliType::Float => format!("faber_cli_float({raw})"),
+            CliType::Int | CliType::IntList => {
+                format!("faber_cli_integer({raw}, \"{}\")", self.error_suffix())
+            }
+            CliType::Float => format!("faber_cli_float({raw}, \"{}\")", self.error_suffix()),
             CliType::Bool => format!("faber_cli_boolean({raw})"),
             _ => format!("faber_cli_text(faber_a, {raw})"),
         }
@@ -454,25 +464,25 @@ fn cli_helpers(plan: &CliPlan) -> String {
     );
     if plan.any_value_field_of(|ty| matches!(ty, CliType::Int | CliType::IntList)) {
         out.push_str(
-            "__attribute__((unused)) static int64_t faber_cli_integer(const char *raw) {\n    \
+            "__attribute__((unused)) static int64_t faber_cli_integer(const char *raw, const char *suffix) {\n    \
              const char *at = raw;\n    \
              if (*at == '+' || *at == '-') at++;\n    \
-             if (*at == '\\0') faber_cli_error(\"invalid numeric value '\", raw, \"'\");\n    \
+             if (*at == '\\0') faber_cli_error(\"invalid signatus value '\", raw, suffix);\n    \
              for (; *at; at++) {\n        \
-             if (*at < '0' || *at > '9') faber_cli_error(\"invalid numeric value '\", raw, \"'\");\n    \
+             if (*at < '0' || *at > '9') faber_cli_error(\"invalid signatus value '\", raw, suffix);\n    \
              }\n    \
              return (int64_t)(strtoll(raw, NULL, 10));\n}\n\n",
         );
     }
     if plan.any_value_field_of(|ty| ty == CliType::Float) {
         out.push_str(
-            "__attribute__((unused)) static double faber_cli_float(const char *raw) {\n    \
+            "__attribute__((unused)) static double faber_cli_float(const char *raw, const char *suffix) {\n    \
              const char *at = raw;\n    \
              if (*at == '+' || *at == '-') at++;\n    \
-             if (*at == '\\0') faber_cli_error(\"invalid numeric value '\", raw, \"'\");\n    \
+             if (*at == '\\0') faber_cli_error(\"invalid fractus value '\", raw, suffix);\n    \
              for (; *at; at++) {\n        \
              if ((*at < '0' || *at > '9') && *at != '.' && *at != 'e' && *at != 'E' && *at != '+' && *at != '-') {\n            \
-             faber_cli_error(\"invalid numeric value '\", raw, \"'\");\n        \
+             faber_cli_error(\"invalid fractus value '\", raw, suffix);\n        \
              }\n    \
              }\n    \
              return strtod(raw, NULL);\n}\n\n",
@@ -706,7 +716,8 @@ fn emit_parser(plan: &CliPlan, surface: &CliSurfacePlan, command: bool, out: &mu
                 Ty::List(elem) => {
                     let suffix = elem_suffix(elem);
                     out.push_str(&format!(
-                        "    for (; faber_at < faber_pos_len; faber_at++) faber_list_{suffix}_push(faber_a, __cli_{name}, faber_cli_integer(faber_pos[faber_at]));\n"
+                        "    for (; faber_at < faber_pos_len; faber_at++) faber_list_{suffix}_push(faber_a, __cli_{name}, faber_cli_integer(faber_pos[faber_at], \"{}\"));\n",
+                        operand.error_suffix()
                     ));
                 }
                 _ => {}
@@ -879,11 +890,11 @@ pub(crate) fn cli_prototypes(plan: &CliPlan) -> String {
     );
     if plan.any_value_field_of(|ty| matches!(ty, CliType::Int | CliType::IntList)) {
         out.push_str(
-            "__attribute__((unused)) static int64_t faber_cli_integer(const char *raw);\n",
+            "__attribute__((unused)) static int64_t faber_cli_integer(const char *raw, const char *suffix);\n",
         );
     }
     if plan.any_value_field_of(|ty| ty == CliType::Float) {
-        out.push_str("__attribute__((unused)) static double faber_cli_float(const char *raw);\n");
+        out.push_str("__attribute__((unused)) static double faber_cli_float(const char *raw, const char *suffix);\n");
     }
     if plan.any_value_field_of(|ty| ty == CliType::Bool) {
         out.push_str("__attribute__((unused)) static bool faber_cli_boolean(const char *raw);\n");

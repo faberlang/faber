@@ -61,7 +61,7 @@ back to LIR.
 #
 # Public import: import from "norma:isa/ir"
 # Depends on: norma:lir/types (reuses LaneTy, RoundingMode, MemFlags, CallConv, TrapKind)
-import from "norma:lir/types"
+import from "faber:lir/types"
 
 @ public
 union ScalarTy {
@@ -1337,8 +1337,8 @@ fn insts_for_origin(Func f, signed lir_func, signed lir_block, signed lir_inst) 
 }
 
 +++ faber test
-import from "norma:isa/ir"
-import from "norma:lir/types"
+import from "faber:isa/ir"
+import from "faber:lir/types"
 
 fn test_origin(signed b, signed i) → ir.Origin {
     return ir.origin(0, b, i, 0)

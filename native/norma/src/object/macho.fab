@@ -772,7 +772,7 @@ fn emit_arm64_object_signed(MachOInput input) → list<signed> ⇥ string {
 }
 
 +++ faber test
-import from "norma:object/macho" let macho
+import from "faber:object/macho" let macho
 
 fn hex_nibble_val(signed b) → signed {
     if b ≽ 48 and b ≼ 57 then return b - 48

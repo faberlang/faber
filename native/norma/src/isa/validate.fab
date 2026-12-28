@@ -74,8 +74,8 @@ reach target lowering or encoding.
 #
 # Public import: import from "norma:isa/validate"
 # Depends on: norma:isa/ir, norma:lir/types
-import from "norma:isa/ir"
-import from "norma:lir/types"
+import from "faber:isa/ir"
+import from "faber:lir/types"
 
 @ public
 enum VerifyErrorKind {
@@ -1539,9 +1539,9 @@ fn is_module_proof_current(VerifiedModule proof, ir.Module current) → bool {
 }
 
 +++ faber test
-import from "norma:isa/ir" let ir
-import from "norma:isa/validate" let validate
-import from "norma:lir/types" let types
+import from "faber:isa/ir" let ir
+import from "faber:isa/validate" let validate
+import from "faber:lir/types" let types
 
 fn orig(signed f, signed b, signed i) → ir.Origin {
     return ir.origin(f, b, i, 0)

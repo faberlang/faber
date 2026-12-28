@@ -1217,6 +1217,12 @@ impl HirExpressionLoweringVisitor for FunctionBuilder<'_> {
         steps: &[radix_hir::HirFieldStep],
         expr: &HirExpression,
     ) -> Option<MirOperand> {
+        if source
+            .ty
+            .is_some_and(|ty| matches!(self.normalized_type(ty), Type::Space(_)))
+        {
+            return self.lower_space_map_expr(source, expr);
+        }
         self.lower_map_fields_expr(source, binder, additional, name_binding, steps, expr)
     }
 

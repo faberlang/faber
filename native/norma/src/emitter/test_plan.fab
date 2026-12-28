@@ -12,11 +12,11 @@ locale = "en"
 # Self-contained (Norma-only imports; no relative `./` imports) so external
 # emitter plugins can import `faber:emitter/test_plan` directly.
 
-import from "norma:emitter/protocol"
-import from "norma:hir/envelope"
-import from "norma:hir/module"
-import from "norma:hir/types"
-import from "norma:ir/package"
+import from "faber:emitter/protocol"
+import from "faber:hir/envelope"
+import from "faber:hir/module"
+import from "faber:hir/types"
+import from "faber:ir/package"
 
 # =============================================================================
 # CONSTANTS
@@ -634,9 +634,9 @@ fn plan_package_tests(list<UnitTestInput> units, PlanOptions opts, package.TestF
 
 +++ faber test
 import from "./test_plan" let tp
-import from "norma:emitter/protocol"
-import from "norma:hir/module"
-import from "norma:ir/package"
+import from "faber:emitter/protocol"
+import from "faber:hir/module"
+import from "faber:ir/package"
 
 fn make_case(signed def_id, string name, list<string> suite, list<tp.ResolvedModifier> mods, bool func_async coalesce false, bool meta_async coalesce false, list<module.TestHookBody> hooks coalesce []) → tp.CaseInput {
     return tp.CaseInput { def_id = def_id, function_name = "fn_§"(def_id), name = name, suite_path = suite, modifiers = mods, func_is_async = func_async, metadata_is_async = meta_async, body_node = def_id + 100, hook_bodies = hooks, span = module.Span { start = 10, end = 20 }, span_node = 1 }

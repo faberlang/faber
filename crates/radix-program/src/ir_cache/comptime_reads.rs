@@ -2515,6 +2515,10 @@ impl<'a> BodyHasher<'a> {
                 source,
                 binder,
                 binder_name,
+                name_binding,
+                coordinates,
+                space_map,
+                conversion,
                 authored_body,
                 ..
             } => {
@@ -2522,6 +2526,22 @@ impl<'a> BodyHasher<'a> {
                 self.hash_expr(source);
                 self.bind_local(*binder);
                 self.hash_sym(*binder_name);
+                if *space_map {
+                    self.tag(1);
+                    if let Some((def, name)) = name_binding {
+                        self.tag(1);
+                        self.bind_local(*def);
+                        self.hash_sym(*name);
+                    } else {
+                        self.tag(0);
+                    }
+                    self.hash_usize(coordinates.len());
+                    for (def, name) in coordinates {
+                        self.bind_local(*def);
+                        self.hash_sym(*name);
+                    }
+                    self.hash_opt_type(*conversion);
+                }
                 self.hash_block(authored_body);
             }
             HirExpressionKind::ForRange {

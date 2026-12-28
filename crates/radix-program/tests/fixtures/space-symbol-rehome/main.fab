@@ -1,0 +1,20 @@
++++ toml
+locale = "en"
+
++++ faber test
+import from "./owner"
+import from "./other"
+import from "./relay"
+import from "./left"
+import from "./right"
+
+test "cross-unit space loop" {
+    assert owner.sum_grid() ≡ 6
+    assert other.sum_grid() ≡ 30
+    assert other.count_labels() ≡ 1
+    assert relay.read_imported() ≡ 2
+    assert relay.sum_interior() ≡ 4
+    assert relay.read_patch() ≡ 4
+    assert left.chosen() ≡ 1
+    assert right.chosen() ≡ 3
+}

@@ -4200,6 +4200,8 @@ impl HirVisitor for BodyHashCtx<'_> {
             HirExpressionKind::MapFields {
                 additional,
                 name_binding,
+                coordinates,
+                space_map,
                 conversion,
                 steps,
                 ..
@@ -4207,6 +4209,8 @@ impl HirVisitor for BodyHashCtx<'_> {
                 self.str("map_fields");
                 self.usize(additional.len());
                 self.bool(name_binding.is_some());
+                self.usize(coordinates.len());
+                self.bool(*space_map);
                 self.opt_type(*conversion);
                 self.usize(steps.len());
                 for step in steps {

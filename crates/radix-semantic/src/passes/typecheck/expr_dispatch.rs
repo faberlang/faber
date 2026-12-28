@@ -562,21 +562,60 @@ impl TypeChecker<'_> {
                 binder_name,
                 additional,
                 name_binding,
+                coordinates,
+                space_map,
                 conversion,
                 authored_body,
                 steps,
-            } => super::map_fields::check_map_fields_expr(
-                self,
-                source,
-                *binder,
-                *binder_name,
-                additional,
-                *name_binding,
-                *conversion,
-                authored_body,
-                steps,
-                expr.span,
-            ),
+            } => {
+                let source_ty = if let Some(ty) = self.space_iteration_source_type(source) {
+                    source.ty = Some(ty);
+                    ty
+                } else {
+                    self.check_expr(source)
+                };
+                let source_dispatch = self
+                    .types
+                    .peel_access_marker(self.resolve_inferred_type(source_ty))
+                    .1;
+                if let Type::Space(def) = self.types.get(source_dispatch) {
+                    let def = *def;
+                    *space_map = true;
+                    super::map_fields::check_space_map_expr(
+                        self,
+                        def,
+                        *binder,
+                        *binder_name,
+                        additional,
+                        *name_binding,
+                        coordinates,
+                        *conversion,
+                        authored_body,
+                        expr.span,
+                    )
+                } else {
+                    if !coordinates.is_empty() {
+                        self.error_id(
+                            SemanticErrorKind::PraefixumInvalid,
+                            radix_diagnostics::DiagnosticId::MapFieldsCoordinatesUnsupported,
+                            expr.span,
+                        );
+                    }
+                    super::map_fields::check_map_fields_expr(
+                        self,
+                        source,
+                        source_ty,
+                        *binder,
+                        *binder_name,
+                        additional,
+                        *name_binding,
+                        *conversion,
+                        authored_body,
+                        steps,
+                        expr.span,
+                    )
+                }
+            }
             HirExpressionKind::Reduction {
                 op,
                 source,

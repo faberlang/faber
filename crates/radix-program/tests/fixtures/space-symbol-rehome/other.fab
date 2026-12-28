@@ -1,0 +1,33 @@
+space Grid {
+    axis signed x ∈ [10, 20]
+}
+
+@ public
+fn sum_grid() → signed {
+    mut signed sum ← 0
+
+    for from Grid let point {
+        sum ← sum + point.x
+    }
+
+    return sum
+}
+
+space Letters {
+    axis string label ∈ ["a", "b"]
+}
+
+space Selected = Letters { without label ≡ "a" }
+
+@ public
+fn count_labels() → signed {
+    mut signed count ← 0
+
+    for from Selected let point {
+        if point.label ≡ "b" {
+            count ← count + 1
+        }
+    }
+
+    return count
+}

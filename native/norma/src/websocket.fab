@@ -8,7 +8,7 @@ locale = "en"
 # Leaves: websocket:connect, websocket:connect_open, websocket:connect_finish,
 # websocket:accept, websocket:send, websocket:receive, websocket:close.
 
-import from "norma:fault"
+import from "faber:fault"
 
 # Boundary row: a leaf failure crosses as the `{kind, path}` record and this
 # `@ conversion` row turns it into the typed `IoFault` at the `⇥` edge.
@@ -55,13 +55,13 @@ class Socket {
 
 @ public
 fn connect(string url) → Socket ⇥ fault.IoFault {
-    let signed id ↤ call 'websocket:connect' ([url ↦ value])
+    let signed id ↤ call 'faber:websocket/connect' ([url ↦ value])
     return Socket { id ← id }
 }
 
 @ public
 fn connect_tls(string url, string ca_path) → Socket ⇥ fault.IoFault {
-    let signed id ↤ call 'websocket:connect' ([url ↦ value, ca_path ↦ value])
+    let signed id ↤ call 'faber:websocket/connect' ([url ↦ value, ca_path ↦ value])
     return Socket { id ← id }
 }
 
@@ -71,24 +71,24 @@ fn connect_tls(string url, string ca_path) → Socket ⇥ fault.IoFault {
 # open/receive pair over http:request_open.
 @ public
 fn connect_open(string url) → Socket ⇥ fault.IoFault {
-    let signed id ↤ call 'websocket:connect_open' ([url ↦ value])
+    let signed id ↤ call 'faber:websocket/connect_open' ([url ↦ value])
     return Socket { id ← id }
 }
 
 @ public
 fn connect_finish(Socket socket) → void ⇥ fault.IoFault {
-    return call 'websocket:connect_finish' ([socket.id ↦ value]) ↦ void
+    return call 'faber:websocket/connect_finish' ([socket.id ↦ value]) ↦ void
 }
 
 @ public
 fn accept(string request_id) → Socket ⇥ fault.IoFault {
-    let signed id ↤ call 'websocket:accept' ([request_id ↦ value])
+    let signed id ↤ call 'faber:websocket/accept' ([request_id ↦ value])
     return Socket { id ← id }
 }
 
 @ public
 fn send_text(Socket socket, string text) → void ⇥ fault.IoFault {
-    return call 'websocket:send' ([socket.id ↦ value, text ↦ value]) ↦ void
+    return call 'faber:websocket/send' ([socket.id ↦ value, text ↦ value]) ↦ void
 }
 
 @ public
@@ -99,9 +99,9 @@ fn send_bytes(Socket socket, list<b8> data) → void ⇥ fault.IoFault {
 fn send_binary_frame(Socket socket, list<b8> data) → void ⇥ fault.IoFault {
     # Empty byte lists lose their element type in the generic leaf carrier.
     # The leaf also accepts text and sends its UTF-8 bytes as a binary frame.
-    if data.length() ≡ 0 then return call 'websocket:send_bytes' ([socket.id ↦ value, "" ↦ value]) ↦ void
+    if data.length() ≡ 0 then return call 'faber:websocket/send_bytes' ([socket.id ↦ value, "" ↦ value]) ↦ void
 
-    return call 'websocket:send_bytes' ([socket.id ↦ value, data ↦ value]) ↦ void
+    return call 'faber:websocket/send_bytes' ([socket.id ↦ value, data ↦ value]) ↦ void
 }
 
 @ public
@@ -110,7 +110,7 @@ fn receive_message(Socket socket) → Message ⇥ fault.IoFault {
 }
 
 fn receive_frame(Socket socket) → Message ⇥ fault.IoFault {
-    let value raw ↤ call 'websocket:receive' ([socket.id ↦ value])
+    let value raw ↤ call 'faber:websocket/receive' ([socket.id ↦ value])
 
     do {
         let map<string, value> fields ↤ raw
@@ -134,7 +134,7 @@ fn receive_frame(Socket socket) → Message ⇥ fault.IoFault {
 # A clean close is a `done` frame today (not a `Closed` error).
 @ public
 fn receive_text(Socket socket) → string ∪ none ⇥ fault.IoFault {
-    let value raw ↤ call 'websocket:receive' ([socket.id ↦ value])
+    let value raw ↤ call 'faber:websocket/receive' ([socket.id ↦ value])
 
     mut string kind ← ""
     mut string text ← ""
@@ -165,5 +165,5 @@ fn receive_text(Socket socket) → string ∪ none ⇥ fault.IoFault {
 
 @ public
 fn close_socket(Socket socket) → void {
-    return call 'websocket:close' ([socket.id ↦ value]) ↦ void
+    return call 'faber:websocket/close' ([socket.id ↦ value]) ↦ void
 }

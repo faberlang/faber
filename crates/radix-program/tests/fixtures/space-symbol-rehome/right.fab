@@ -1,0 +1,16 @@
+space Grid {
+    axis signed x ∈ [3, 4]
+}
+
+space Pick = Grid { with x ≡ 3 }
+
+@ public
+fn chosen() → signed {
+    mut signed sum ← 0
+
+    for from Pick let p {
+        sum ← sum + p.x
+    }
+
+    return sum
+}

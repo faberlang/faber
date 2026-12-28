@@ -29,6 +29,9 @@ mod matrix_coordinates_test;
 #[path = "lower_test/proven_index_test.rs"]
 mod proven_index_test;
 
+#[path = "lower_test/optional_shape_projection_test.rs"]
+mod optional_shape_projection_test;
+
 use crate::lower::{ProgramInput, Rep, lower_program};
 use crate::{StructMeta, emit_program};
 use radix_lexer::{Interner, Span};

@@ -410,20 +410,14 @@ fn block_has_direct_break(state.Emitter em, signed node) → bool {
     return false
 }
 
-fn parse_signed_int_atom(state.Emitter em, signed node) → signed ⇥ string {
+fn ranged_array_bound_text(state.Emitter em, signed node) → string ⇥ string {
     let _ raw ← em.atom(node)
 
     if raw.length() ≡ 0 then throw "empty integer atom"
 
-    let _ body ← when raw.starts_with("+") then raw[1 ‥ raw.length()] else raw
+    if ¬ state.is_signed_int_text(raw) then throw "invalid signed integer"
 
-    do {
-        return body ↦ signed
-    }
-    catch err {
-        let _ ? ← err
-        throw "invalid signed integer"
-    }
+    return state.normalize_int_text(raw)
 }
 
 fn store_ranged_int(state.Emitter em, signed type_atom, string value, string context) → string ⇥ string {
@@ -443,14 +437,14 @@ fn store_ranged_array(state.Emitter em, signed type_atom, string value, string c
 
     if em.tag(node) ≢ "ranged-array" or fields.length() ≢ 4 then return value
 
-    let _ lo ← em.atom(fields[2])
+    let _ lo ← ranged_array_bound_text(em, fields[2])
     let _ has_hi ← ¬ hir.is_nil(em.tree, fields[3])
 
     if ¬ has_hi {
         return "(lambda _v: _v if len(_v) >= § else _trap(f'ranged list length {len(_v)} below minimum §' + §))(§)"(lo, lo, state.literal(context), value)
     }
 
-    let _ hi ← em.atom(fields[3])
+    let _ hi ← ranged_array_bound_text(em, fields[3])
     return "(lambda _v: _v if § <= len(_v) <= § else _trap(f'ranged list length {len(_v)} outside §..§' + §))(§)"(lo, hi, lo, hi, state.literal(context), value)
 }
 
@@ -3867,7 +3861,7 @@ fn emit_block_slice(mut state.Emitter em, signed node, signed start_idx, signed 
                     let _ ty_fields ← em.kids(ty_node)
 
                     if em.tag(ty_node) ≡ "ranged-array" and ty_fields.length() ≡ 4 and ¬ hir.is_nil(em.tree, ty_fields[3]) {
-                        let _ hi ← parse_signed_int_atom(em, ty_fields[3])
+                        let _ hi ← ranged_array_bound_text(em, ty_fields[3])
 
                         if byte_extend {
                             out.append("§if len(§) + len(§) > §: _trap('list length range: push past the maximum')"(indent, dst_tmp, val_tmp, hi))

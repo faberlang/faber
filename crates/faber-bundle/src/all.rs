@@ -13,6 +13,7 @@ fn main() {
         assert!(
             faber_gen_fortran::is_available()
                 && faber_gen_haskell::is_available()
+                && faber_gen_pascal::is_available()
                 && faber_gen_isa::is_available()
                 && faber_gen_wasm::is_available()
                 && faber_gen_wgsl::is_available(),
@@ -31,6 +32,7 @@ fn main() {
     faber_emitter_api::register(&faber_emit_ts::PLUGIN);
     faber_emitter_api::register(&faber_gen_fortran::PLUGIN);
     faber_emitter_api::register(&faber_gen_haskell::PLUGIN);
+    faber_emitter_api::register(&faber_gen_pascal::PLUGIN);
     faber_emitter_api::register(&faber_gen_wasm::PLUGIN);
     faber_emitter_api::register(&faber_gen_wgsl::PLUGIN);
     faber_cli::run_cli();

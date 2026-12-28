@@ -25,11 +25,11 @@ locale = "en"
 #   open — streaming start (bare | _on Client)
 #   receive — one chunk (receive_n bounds the read)
 
-import from "norma:http/headers"
+import from "faber:http/headers"
 
-import from "norma:http/response"
+import from "faber:http/response"
 
-import from "norma:fault"
+import from "faber:fault"
 
 # A bare leaf `call ↦ T` failure crosses as the record (`valor`); this
 # same-file row converts it through the boundary row in `norma:fault`, so
@@ -57,7 +57,7 @@ class Client {
     mut signed agent = 0
 
     fn close() → void {
-        return call 'http:stop' ([self.agent ↦ value]) ↦ void
+        return call 'faber:http/stop' ([self.agent ↦ value]) ↦ void
     }
 }
 
@@ -73,7 +73,7 @@ class Receive {
     mut list<b8> pending = []
 
     fn close() → void {
-        return call 'http:stop' ([self.reader ↦ value]) ↦ void
+        return call 'faber:http/stop' ([self.reader ↦ value]) ↦ void
     }
 
     # Use either text or byte reads for a stream, not both: text reads can
@@ -102,7 +102,7 @@ class Request {
     mut signed id = 0
 
     fn close() → void {
-        return call 'http:stop' ([self.id ↦ value]) ↦ void
+        return call 'faber:http/stop' ([self.id ↦ value]) ↦ void
     }
 }
 
@@ -132,13 +132,13 @@ fn empty() → Client {
 @ public
 fn session() → Client {
     let list<value> none ← []
-    let signed handle ↤ call 'http:agent' (none)
+    let signed handle ↤ call 'faber:http/agent' (none)
     return Client { agent ← handle }
 }
 
 @ public
 fn session_timeout(signed timeout_ms) → Client {
-    let signed handle ↤ call 'http:agent' ([timeout_ms ↦ value])
+    let signed handle ↤ call 'faber:http/agent' ([timeout_ms ↦ value])
     return Client { agent ← handle }
 }
 
@@ -323,13 +323,13 @@ fn open_on(Client client, string method, string url, headers.Headers headers, st
 fn open_pending(string method, string url, headers.Headers headers, string body) → Request ⇥ fault.IoFault {
     require_url(url)
     let list<value> args ← [method ↦ value, url ↦ value, headers_carrier(headers) ↦ value, body ↦ value]
-    let signed id ↤ call 'http:request_send' (args) ↦ signed
+    let signed id ↤ call 'faber:http/request_send' (args) ↦ signed
     return Request { id ← id }
 }
 
 @ public
 fn finish_pending(Request request) → Receive ⇥ fault.IoFault {
-    let value raw ↤ call 'http:request_head' ([request.id ↦ value]) ↦ value
+    let value raw ↤ call 'faber:http/request_head' ([request.id ↦ value]) ↦ value
     return receive_of(raw)
 }
 
@@ -338,13 +338,13 @@ fn finish_pending(Request request) → Receive ⇥ fault.IoFault {
 @ public
 fn receive(mut Receive stream) → Chunk ⇥ fault.IoFault {
     let list<value> args ↤ [stream.reader ↦ value]
-    return chunk_of(mut stream, call 'http:read' (args) ↦ value)
+    return chunk_of(mut stream, call 'faber:http/read' (args) ↦ value)
 }
 
 @ public
 fn receive_n(mut Receive stream, signed max_bytes) → Chunk ⇥ fault.IoFault {
     let list<value> args ↤ [stream.reader ↦ value, max_bytes ↦ value]
-    return chunk_of(mut stream, call 'http:read' (args) ↦ value)
+    return chunk_of(mut stream, call 'faber:http/read' (args) ↦ value)
 }
 
 # Select byte or text mode before the first read; do not mix them on a
@@ -352,13 +352,13 @@ fn receive_n(mut Receive stream, signed max_bytes) → Chunk ⇥ fault.IoFault {
 @ public
 fn receive_bytes(mut Receive stream) → ByteChunk ⇥ fault.IoFault {
     let list<value> args ↤ [stream.reader ↦ value]
-    return byte_chunk_of(call 'http:read' (args) ↦ value)
+    return byte_chunk_of(call 'faber:http/read' (args) ↦ value)
 }
 
 @ public
 fn receive_bytes_n(mut Receive stream, signed max_bytes) → ByteChunk ⇥ fault.IoFault {
     let list<value> args ↤ [stream.reader ↦ value, max_bytes ↦ value]
-    return byte_chunk_of(call 'http:read' (args) ↦ value)
+    return byte_chunk_of(call 'faber:http/read' (args) ↦ value)
 }
 
 fn byte_chunk_of(value raw) → ByteChunk {
@@ -395,9 +395,9 @@ fn no_body(string route, signed agent, string url, headers.Headers headers) → 
 
     if headers.length() ≻ 0 then args.append(headers_carrier(headers) ↦ value)
 
-    if route ≡ "http:get" then return response_of(call 'http:get' (args) ↦ value)
+    if route ≡ "http:get" then return response_of(call 'faber:http/get' (args) ↦ value)
 
-    return response_of(call 'http:delete' (args) ↦ value)
+    return response_of(call 'faber:http/delete' (args) ↦ value)
 }
 
 fn with_body(string route, signed agent, string url, headers.Headers headers, string body) → response.Response ⇥ fault.IoFault {
@@ -412,11 +412,11 @@ fn with_body(string route, signed agent, string url, headers.Headers headers, st
 
     args.append(body ↦ value)
 
-    if route ≡ "http:post" then return response_of(call 'http:post' (args) ↦ value)
+    if route ≡ "http:post" then return response_of(call 'faber:http/post' (args) ↦ value)
 
-    if route ≡ "http:put" then return response_of(call 'http:put' (args) ↦ value)
+    if route ≡ "http:put" then return response_of(call 'faber:http/put' (args) ↦ value)
 
-    return response_of(call 'http:patch' (args) ↦ value)
+    return response_of(call 'faber:http/patch' (args) ↦ value)
 }
 
 fn generic(signed agent, string method, string url, headers.Headers headers, string body) → response.Response ⇥ fault.IoFault {
@@ -454,9 +454,9 @@ fn dispatch_generic(string route, signed agent, string method, string url, heade
     args.append(headers_carrier(headers) ↦ value)
     args.append(body ↦ value)
 
-    if route ≡ "http:request_open" then return call 'http:request_open' (args) ↦ value
+    if route ≡ "http:request_open" then return call 'faber:http/request_open' (args) ↦ value
 
-    return call 'http:request' (args) ↦ value
+    return call 'faber:http/request' (args) ↦ value
 }
 
 fn response_of(value raw) → response.Response {
@@ -902,7 +902,7 @@ fn is_digits_range(list<b8> bytes, signed start, signed end) → bool {
 }
 
 +++ faber test
-import from "norma:console"
+import from "faber:console"
 
 # Colocated construct fixture for norma:http/client.
 #

@@ -9,12 +9,12 @@ locale = "en"
 # Public import: import from "faber:mir" let mir (or "norma:mir")
 # Depends on: norma:mir/{types,ir,arena,decode,validate,package},
 #             norma:ir/{document,wire,package}, norma:sexp
-import from "norma:mir/types" public let types
-import from "norma:mir/ir" public let ir
-import from "norma:mir/arena" public let arena
-import from "norma:mir/decode" let decoder
-import from "norma:mir/validate" let validator
-import from "norma:mir/package" public let package
+import from "faber:mir/types" public let types
+import from "faber:mir/ir" public let ir
+import from "faber:mir/arena" public let arena
+import from "faber:mir/decode" let decoder
+import from "faber:mir/validate" let validator
+import from "faber:mir/package" public let package
 
 @ public
 const signed SCHEMA_VERSION = 2

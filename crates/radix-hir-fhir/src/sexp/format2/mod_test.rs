@@ -9,7 +9,7 @@ use radix_hir::{
     HirPresentation, HirSourceAnchorId, HirStatement, HirStatementKind, HirStoreKind, HirStoreSite,
     HirTrivia, HirTriviaAttachment, HirTriviaOwner, HirTriviaOwnerKind, LibraryRegistry,
 };
-use radix_lexer::{Span, Symbol};
+use radix_lexer::{Interner, Span, Symbol};
 use radix_sexp::sexp::Sexp;
 use radix_syntax::{CallablePosture, GenericParamKind};
 use radix_types::{
@@ -1305,4 +1305,36 @@ fn presentation_trivia_and_explicit_entry_encode_and_reject_unsupported_tables()
         message.contains("hir/resolver/used-namespaces"),
         "{message}"
     );
+}
+
+#[test]
+fn space_map_is_refused_by_format_two_until_supported() {
+    let mut symbols = Interner::new();
+    let point = symbols.intern("p");
+    let source = expression(
+        2,
+        HirExpressionKind::Path(DefId(USER_DEF_ID_BASE + 1)),
+        None,
+        Span::default(),
+    );
+    let map = expression(
+        1,
+        HirExpressionKind::MapFields {
+            source: Box::new(source),
+            binder: DefId(USER_DEF_ID_BASE + 2),
+            binder_name: point,
+            additional: vec![],
+            name_binding: None,
+            coordinates: vec![],
+            space_map: true,
+            conversion: None,
+            authored_body: Box::new(HirBlock::simple(vec![], None, Span::default())),
+            steps: vec![],
+        },
+        None,
+        Span::default(),
+    );
+    let error = super::expr::encode_expression(&map, &symbols, "test")
+        .expect_err("format 2 must refuse unsupported space maps");
+    assert!(format!("{error:?}").contains("space-map"), "{error:?}");
 }

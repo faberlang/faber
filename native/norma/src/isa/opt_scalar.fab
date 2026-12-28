@@ -64,10 +64,10 @@ or \texttt{validate.VerifiedModule}.
 #
 # Public import: import from "norma:isa/opt_scalar"
 # Depends on: norma:lir/types, norma:isa/{effects,ir,validate}
-import from "norma:lir/types"
-import from "norma:isa/effects"
-import from "norma:isa/ir"
-import from "norma:isa/validate"
+import from "faber:lir/types"
+import from "faber:isa/effects"
+import from "faber:isa/ir"
+import from "faber:isa/validate"
 
 @ public
 class OptStats {
@@ -1519,10 +1519,10 @@ fn optimize_module(validate.VerifiedModule vm, bool enable_opt) → OptModuleRes
 }
 
 +++ faber test
-import from "norma:lir/types"
-import from "norma:isa/ir"
-import from "norma:isa/validate"
-import from "norma:isa/opt_scalar"
+import from "faber:lir/types"
+import from "faber:isa/ir"
+import from "faber:isa/validate"
+import from "faber:isa/opt_scalar"
 
 fn orig(signed b, signed i) → ir.Origin {
     return ir.origin(0, b, i, 0)

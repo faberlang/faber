@@ -622,11 +622,13 @@ fn emit_parse_helpers(options: &[&CliOption], operands: &[&CliOperand], writer: 
     }
 
     if needs_integer {
-        writer.writeln("function cliParseInteger(raw: string): number {");
+        writer.writeln(
+            "function cliParseInteger(raw: string, role: string, binding: string): number {",
+        );
         writer.indented(|writer| {
             writer.writeln("if (!/^[+-]?\\d+$/.test(raw)) {");
             writer.indented(|writer| {
-                writer.writeln("cliParseError(\"invalid numeric value '\" + raw + \"'\");");
+                writer.writeln("cliParseError(\"invalid signatus value '\" + raw + \"' for \" + role + \" '\" + binding + \"'\");");
             });
             writer.writeln("}");
             writer.writeln("return Number(raw);");
@@ -635,13 +637,15 @@ fn emit_parse_helpers(options: &[&CliOption], operands: &[&CliOperand], writer: 
         writer.newline();
     }
     if needs_float {
-        writer.writeln("function cliParseFloat(raw: string): number {");
+        writer.writeln(
+            "function cliParseFloat(raw: string, role: string, binding: string): number {",
+        );
         writer.indented(|writer| {
             writer.writeln(
                 "if (!/^[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?$/.test(raw)) {",
             );
             writer.indented(|writer| {
-                writer.writeln("cliParseError(\"invalid numeric value '\" + raw + \"'\");");
+                writer.writeln("cliParseError(\"invalid fractus value '\" + raw + \"' for \" + role + \" '\" + binding + \"'\");");
             });
             writer.writeln("}");
             writer.writeln("return Number(raw);");
@@ -1021,12 +1025,12 @@ fn generate_option_setter(option: &CliOption, writer: &mut CodeWriter) {
         writer.writeln("}");
         writer.write(&storage_name(&option.binding));
         writer.write(".push(");
-        write_parse_value("__cli_raw", &option.ty, writer);
+        write_parse_value("__cli_raw", &option.ty, "option", &option.binding, writer);
         writer.writeln(");");
     } else {
         writer.write(&storage_name(&option.binding));
         writer.write(" = ");
-        write_parse_value("__cli_raw", &option.ty, writer);
+        write_parse_value("__cli_raw", &option.ty, "option", &option.binding, writer);
         writer.writeln(";");
     }
     writer.writeln("__cli_index += 1;");
@@ -1043,7 +1047,13 @@ fn generate_operand_assignment(operands: &[&CliOperand], writer: &mut CodeWriter
         if operand.rest {
             writer.write(&storage_name(&operand.binding));
             writer.write(" = positional.slice(__cli_position).map((__cli_raw) => ");
-            write_parse_value("__cli_raw", &operand.ty, writer);
+            write_parse_value(
+                "__cli_raw",
+                &operand.ty,
+                "operand",
+                &operand.binding,
+                writer,
+            );
             writer.writeln(");");
             writer.writeln("__cli_position = positional.length;");
             continue;
@@ -1052,7 +1062,13 @@ fn generate_operand_assignment(operands: &[&CliOperand], writer: &mut CodeWriter
         writer.indented(|writer| {
             writer.write(&storage_name(&operand.binding));
             writer.write(" = ");
-            write_operand_value("positional[__cli_position]", &operand.ty, writer);
+            write_operand_value(
+                "positional[__cli_position]",
+                &operand.ty,
+                "operand",
+                &operand.binding,
+                writer,
+            );
             writer.writeln(";");
             writer.writeln("__cli_position += 1;");
         });
@@ -1084,27 +1100,39 @@ fn generate_operand_assignment(operands: &[&CliOperand], writer: &mut CodeWriter
 
 /// A non-rest `list<T>` operand consumes one positional into a one-element
 /// array; a rest operand maps every remaining positional.
-fn write_operand_value(raw_expr: &str, ty: &CliType, writer: &mut CodeWriter) {
+fn write_operand_value(
+    raw_expr: &str,
+    ty: &CliType,
+    role: &str,
+    binding: &str,
+    writer: &mut CodeWriter,
+) {
     if is_list(ty) {
         writer.write("[");
-        write_parse_value(raw_expr, ty, writer);
+        write_parse_value(raw_expr, ty, role, binding, writer);
         writer.write("]");
     } else {
-        write_parse_value(raw_expr, ty, writer);
+        write_parse_value(raw_expr, ty, role, binding, writer);
     }
 }
 
-fn write_parse_value(raw_expr: &str, ty: &CliType, writer: &mut CodeWriter) {
+fn write_parse_value(
+    raw_expr: &str,
+    ty: &CliType,
+    role: &str,
+    binding: &str,
+    writer: &mut CodeWriter,
+) {
     match ty {
         CliType::Int | CliType::IntList => {
             writer.write("cliParseInteger(");
             writer.write(raw_expr);
-            writer.write(")");
+            writer.write(&format!(", {role:?}, {binding:?})"));
         }
         CliType::Float => {
             writer.write("cliParseFloat(");
             writer.write(raw_expr);
-            writer.write(")");
+            writer.write(&format!(", {role:?}, {binding:?})"));
         }
         CliType::Bool => {
             writer.write("cliParseBoolean(");

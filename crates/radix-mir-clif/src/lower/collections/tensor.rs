@@ -12,7 +12,7 @@ use crate::lower::{
 use handroll::FxHashSet;
 use radix_mir::{
     MirAggregate, MirAggregateFields, MirAggregateItem, MirAggregateKind, MirIntrinsic,
-    MirPlaceBase, MirStatement, MirStatementKind, MirTempId,
+    MirPlaceBase, MirProjection, MirStatement, MirStatementKind, MirTempId,
 };
 
 fn coordinate_temp(operand: &MirOperand) -> Option<MirTempId> {
@@ -1396,6 +1396,89 @@ impl FunctionLower<'_, '_> {
         Ok(handle)
     }
 
+    /// Project a field path through nullable record carriers, preserving absence
+    /// for the shape runtime, which skips only obligations that use `none`.
+    fn shape_optional_field_path(&mut self, operand: &MirOperand) -> Lowered<Option<Value>> {
+        let MirOperand::Place(place) = operand else {
+            return Ok(None);
+        };
+        if place.projections.is_empty()
+            || !place
+                .projections
+                .iter()
+                .all(|p| matches!(p, MirProjection::Field(_)))
+        {
+            return Ok(None);
+        }
+        let base = MirPlace {
+            base: place.base.clone(),
+            projections: Vec::new(),
+        };
+        let mut ty = self.place_type(&base)?;
+        let mut crosses_optional = false;
+        for projection in &place.projections {
+            if let Some(inner) = self.state.input.types.nullable_inner(ty.semantic_id()) {
+                crosses_optional = true;
+                ty = MirType::semantic(inner);
+            }
+            let Ok(next) = self.projected_type(ty, projection) else {
+                return Ok(None);
+            };
+            ty = next;
+        }
+        if !crosses_optional {
+            return Ok(None);
+        }
+
+        let previous = self.optional_reads.enter_raw();
+        let base_operand = MirOperand::Place(base.clone());
+        let read = self.scalar(&base_operand);
+        self.optional_reads.restore(previous);
+        let (mut value, mut rep) = read?;
+        let mut ty = self.place_type(&base)?;
+        let done = self.builder.create_block();
+        self.builder.append_block_param(done, types::I64);
+        for projection in &place.projections {
+            if let Some(inner) = self.state.input.types.nullable_inner(ty.semantic_id()) {
+                if rep != Rep::Opt {
+                    return Err(Decline::new("optional shape field representation"));
+                }
+                let present = self.builder.create_block();
+                let zero = self.builder.ins().iconst(types::I64, 0);
+                let absent = self.builder.ins().icmp(IntCC::Equal, value, zero);
+                self.builder
+                    .ins()
+                    .brif(absent, done, &[BlockArg::Value(zero)], present, &[]);
+                self.builder.switch_to_block(present);
+                let bits = self
+                    .call_runtime(&abi::OPT_BITS, &[value])?
+                    .ok_or_else(|| Decline::new("optional shape field payload"))?;
+                ty = MirType::semantic(inner);
+                rep = rep_of(self.state.input.types, ty)?;
+                value = self.element_value(bits, rep);
+            }
+            let bits = self.read_projection_bits(projection, value, rep, ty)?;
+            ty = self.projected_type(ty, projection)?;
+            rep = rep_of(self.state.input.types, ty)?;
+            value = self.element_value(bits, rep);
+        }
+        // This box and its list are temporary call arguments. The source
+        // record retains the tensor, so unlike a long-lived aggregate this
+        // must not add a permanent tensor-registry pin.
+        let optional = match rep {
+            Rep::Opt => value,
+            Rep::Tensor => {
+                let tag = self.builder.ins().iconst(types::I32, abi::TAG_TENSOR);
+                self.call_runtime(&abi::OPT_SOME, &[tag, value])?
+                    .ok_or_else(|| Decline::new("optional shape tensor box"))?
+            }
+            _ => return Err(Decline::new("optional shape field is not a tensor")),
+        };
+        self.builder.ins().jump(done, &[BlockArg::Value(optional)]);
+        self.builder.switch_to_block(done);
+        Ok(Some(self.builder.block_params(done)[0]))
+    }
+
     /// Pass a serialized descriptor and the call's tagged operands to a shape bridge symbol.
     ///
     /// Each operand becomes one tagged cell of a fresh argument list, in order, so a descriptor's
@@ -1405,6 +1488,7 @@ impl FunctionLower<'_, '_> {
         symbol: &abi::RuntimeSymbol,
         bytes: &[u8],
         args: &[MirOperand],
+        guard_optional_fields: bool,
     ) -> Lowered<Option<Value>> {
         let data = self.state.string_data(bytes)?;
         let global = self
@@ -1420,6 +1504,13 @@ impl FunctionLower<'_, '_> {
             .call_runtime(&abi::LIST_NEW, &[])?
             .ok_or_else(|| Decline::new("list new result"))?;
         for argument in args {
+            if guard_optional_fields
+                && let Some(value) = self.shape_optional_field_path(argument)?
+            {
+                let tag = self.builder.ins().iconst(types::I32, abi::TAG_OPT);
+                self.push_list_element(list, tag, value, Rep::Opt)?;
+                continue;
+            }
             // Only a plain parameter read needs the box. Projected operands may contain index
             // expressions that must retain ordinary optional-parameter read semantics.
             let raw = matches!(argument, MirOperand::Place(place) if place.projections.is_empty());
@@ -1469,7 +1560,7 @@ impl FunctionLower<'_, '_> {
         let bytes = crate::abi::encode_shape_size(&expression)
             .ok_or_else(|| Decline::new("field-axis shape size"))?;
         let extent = self
-            .shape_bridge_call(&abi::device::TENSOR_SHAPE_SIZE, &bytes, &args)?
+            .shape_bridge_call(&abi::device::TENSOR_SHAPE_SIZE, &bytes, &args, false)?
             .ok_or_else(|| Decline::new("tensor shape size result"))?;
         match rep_of(self.state.input.types, return_ty)? {
             Rep::Float => {
@@ -1505,7 +1596,7 @@ impl FunctionLower<'_, '_> {
         let bytes = crate::abi::encode_shape_check(&check)
             .ok_or_else(|| Decline::new("field-axis shape check"))?;
         let error = self
-            .shape_bridge_call(&abi::device::TENSOR_SHAPE_CHECK, &bytes, &args)?
+            .shape_bridge_call(&abi::device::TENSOR_SHAPE_CHECK, &bytes, &args, true)?
             .ok_or_else(|| Decline::new("tensor shape check result"))?;
         self.device.shape_error.arm(error);
         Ok(())

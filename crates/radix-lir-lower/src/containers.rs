@@ -468,6 +468,27 @@ impl FnLowerer<'_> {
         )
     }
 
+    fn prepare_set_key(
+        &mut self,
+        handle: ValId,
+        item: &MirOperand,
+        key_info: Option<&(radix_types::TypeId, ValueRepr)>,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> Result<(ValId, ValId), LowerError> {
+        let Some((ty, repr)) = key_info else {
+            let value = self.lower_typed_operand(item, cursor, completed, None)?;
+            return Ok((
+                self.encode_handle_or_scalar_i64(value, &mut cursor.insts)?,
+                handle,
+            ));
+        };
+        let handle = self.maybe_attach_key_desc_ext(handle, Some(*ty), repr, cursor);
+        let value = self.lower_typed_operand(item, cursor, completed, Some(repr))?;
+        let encoded = self.encode_array_elem_value(value, repr, cursor, completed)?;
+        Ok((encoded, handle))
+    }
+
     /// Lower `MirCollectionOp` on a `HandleKind::Set` receiver.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn lower_set_collection_op(
@@ -507,13 +528,8 @@ impl FnLowerer<'_> {
                 let [_, item_op] = args else {
                     return Err(refuse("runtime-call-set", &self.name));
                 };
-                let (encoded, ptr) = self.prepare_container_key_ext(
-                    set_ptr,
-                    item_op,
-                    key_info.as_ref(),
-                    cursor,
-                    completed,
-                )?;
+                let (encoded, ptr) =
+                    self.prepare_set_key(set_ptr, item_op, key_info.as_ref(), cursor, completed)?;
                 let imp = self.imports.set_add();
                 self.call_rt_import_val(&mut cursor.insts, imp, &[ptr, encoded], Ty::Ptr);
                 self.write_opt_dest(destination, LoweredValue::Void, cursor, completed)
@@ -522,13 +538,8 @@ impl FnLowerer<'_> {
                 let [_, item_op] = args else {
                     return Err(refuse("runtime-call-set", &self.name));
                 };
-                let (encoded, ptr) = self.prepare_container_key_ext(
-                    set_ptr,
-                    item_op,
-                    key_info.as_ref(),
-                    cursor,
-                    completed,
-                )?;
+                let (encoded, ptr) =
+                    self.prepare_set_key(set_ptr, item_op, key_info.as_ref(), cursor, completed)?;
                 let imp = self.imports.set_contains();
                 let found =
                     self.call_rt_import_val(&mut cursor.insts, imp, &[ptr, encoded], Ty::I8);
@@ -543,13 +554,8 @@ impl FnLowerer<'_> {
                 let [_, item_op] = args else {
                     return Err(refuse("runtime-call-set", &self.name));
                 };
-                let (encoded, ptr) = self.prepare_container_key_ext(
-                    set_ptr,
-                    item_op,
-                    key_info.as_ref(),
-                    cursor,
-                    completed,
-                )?;
+                let (encoded, ptr) =
+                    self.prepare_set_key(set_ptr, item_op, key_info.as_ref(), cursor, completed)?;
                 let imp = self.imports.set_delete();
                 let removed =
                     self.call_rt_import_val(&mut cursor.insts, imp, &[ptr, encoded], Ty::I8);

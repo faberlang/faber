@@ -95,6 +95,9 @@ fn expression_kind_name(kind: &HirExpressionKind) -> &'static str {
         K::For { .. } => "for",
         K::ForLockstep { .. } => "for-lockstep",
         K::ForFields { .. } => "for-fields",
+        K::MapFields {
+            space_map: true, ..
+        } => "space-map",
         K::MapFields { .. } => "map-fields",
         K::ForRange { .. } => "for-range",
         K::Range { .. } => "range",

@@ -83,11 +83,11 @@ canonical LIR layout. Every diagnostic retains its originating
 #
 # Public import: import from "norma:isa/wasm_memory"
 # Depends on: norma:isa/{ir,profile,stack_validate,storage}
-import from "norma:isa/ir"
-import from "norma:isa/profile"
-import from "norma:isa/stack_validate"
-import from "norma:isa/storage"
-import from "norma:isa/stack_plan"
+import from "faber:isa/ir"
+import from "faber:isa/profile"
+import from "faber:isa/stack_validate"
+import from "faber:isa/storage"
+import from "faber:isa/stack_plan"
 
 @ public
 const signed WASM_PAGE_BYTES = 65536

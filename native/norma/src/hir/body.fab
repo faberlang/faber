@@ -5,11 +5,11 @@ locale = "en"
 # Source-order views into executable bodies. Node offsets belong to the unit's tree.
 # Decodes all 12 statement kinds, all 62 encodable expression kinds, all 14 literal
 # variants, all 37 binary ops, all 3 unary ops, and all 9 pattern variants.
-import from "norma:hir/envelope"
-import from "norma:hir/types"
-import from "norma:hir/module"
-import from "norma:ir/wire"
-import from "norma:sexp"
+import from "faber:hir/envelope"
+import from "faber:hir/types"
+import from "faber:hir/module"
+import from "faber:ir/wire"
+import from "faber:sexp"
 
 @ public
 class Statement {

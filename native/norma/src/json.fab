@@ -13,9 +13,9 @@ locale = "en"
 # No valor navigation surface here — that is codec-agnostic and lives in
 # norma:value.
 
-import from "norma:json/solve" let parser
+import from "faber:json/solve" let parser
 
-import from "norma:json/serialize" let encoder
+import from "faber:json/serialize" let encoder
 
 # =========================================================================
 # SERIALIZATION

@@ -5,8 +5,8 @@ locale = "en"
 # Program container: functions, stack slots, static data, imports, and entries.
 #
 # Matches crates/radix-lir/src/program.rs.
-import from "norma:lir/types"
-import from "norma:lir/ir"
+import from "faber:lir/types"
+import from "faber:lir/ir"
 
 @ public
 class DataObject {

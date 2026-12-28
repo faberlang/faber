@@ -11,7 +11,7 @@ locale = "en"
 # kind, each carrying only the data that belongs to it — no message text, no
 # kind field. Variant names are the kind words of the native leaf error.
 
-import from "norma:value"
+import from "faber:value"
 
 # =============================================================================
 # TYPES

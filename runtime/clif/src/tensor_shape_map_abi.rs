@@ -1,5 +1,9 @@
 use super::*;
 
+#[cfg(test)]
+#[path = "tensor_shape_map_abi_test.rs"]
+mod tests;
+
 /// Create a vector-element tensor by repeating one fill vector: every logical
 /// cell is an independent copy of the fill lane cells, as the interpreter's
 /// boxed construction does. Lane tensors serve creation, shape, the coordinate

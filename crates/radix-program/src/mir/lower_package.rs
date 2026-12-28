@@ -726,6 +726,10 @@ pub(in crate::mir) fn lower_package_units_with_host_mir_cache<'a>(
             &lowered.interner,
             &mut entry.analysis.interner,
         );
+        let space_refinement_spans = rehome_space_refinement_spans(
+            lowered.validated.validation().types.as_table(),
+            &entry.analysis.types,
+        );
         let source_to_entry_types = {
             let nominal = NominalImportContext {
                 nominal_map: &nominal_map,
@@ -734,6 +738,7 @@ pub(in crate::mir) fn lower_package_units_with_host_mir_cache<'a>(
                 shared_nominals: &shared_nominals,
                 param_symbols: &param_symbols,
                 record_field_symbols: &record_field_symbols,
+                space_refinement_spans: Some(&space_refinement_spans),
             };
             import_lowered_semantic_types(
                 lowered.validated.validation().types.as_table(),
@@ -741,6 +746,20 @@ pub(in crate::mir) fn lower_package_units_with_host_mir_cache<'a>(
                 Some(&nominal),
             )
         };
+        rehome_space_metadata(
+            lowered.validated.validation().types.as_table(),
+            &mut entry.analysis.types,
+            &source_interner,
+            &mut entry.analysis.interner,
+            &source_to_entry_types,
+            &nominal_def_remap,
+            &variant_remap,
+            &param_symbols,
+            &record_field_symbols,
+            &space_refinement_spans,
+            &mut next_synthetic,
+        )
+        .map_err(|message| vec![mir_lowering_diag(&unit_path, message)])?;
         record_shared_nominals(
             &source_names,
             lowered.validated.validation().types.as_table(),
@@ -1114,6 +1133,10 @@ pub(in crate::mir) fn lower_package_units_with_host_mir_cache<'a>(
                         &lowered.interner,
                         &mut entry.analysis.interner,
                     );
+                    let space_refinement_spans = rehome_space_refinement_spans(
+                        lowered.validated.validation().types.as_table(),
+                        &entry.analysis.types,
+                    );
                     let source_to_entry_types = {
                         let nominal = NominalImportContext {
                             nominal_map: &nominal_map,
@@ -1122,6 +1145,7 @@ pub(in crate::mir) fn lower_package_units_with_host_mir_cache<'a>(
                             shared_nominals: &shared_nominals,
                             param_symbols: &param_symbols,
                             record_field_symbols: &record_field_symbols,
+                            space_refinement_spans: Some(&space_refinement_spans),
                         };
                         import_lowered_semantic_types(
                             lowered.validated.validation().types.as_table(),
@@ -1129,6 +1153,22 @@ pub(in crate::mir) fn lower_package_units_with_host_mir_cache<'a>(
                             Some(&nominal),
                         )
                     };
+                    if let Err(message) = rehome_space_metadata(
+                        lowered.validated.validation().types.as_table(),
+                        &mut entry.analysis.types,
+                        &source_interner,
+                        &mut entry.analysis.interner,
+                        &source_to_entry_types,
+                        &nominal_def_remap,
+                        &variant_remap,
+                        &param_symbols,
+                        &record_field_symbols,
+                        &space_refinement_spans,
+                        &mut next_synthetic,
+                    ) {
+                        diagnostics.push(mir_lowering_diag(&library.path, message));
+                        return;
+                    }
                     record_shared_nominals(
                         &source_names,
                         lowered.validated.validation().types.as_table(),
@@ -2604,6 +2644,7 @@ fn imported_function_params_for_caller<'a>(
             shared_nominals: &empty_shared_nominals,
             param_symbols: &param_symbols,
             record_field_symbols: &record_field_symbols,
+            space_refinement_spans: None,
         };
         let mut imported_types = HashMap::new();
         let needs_param_types = imported.params.iter().any(|param| {
@@ -2713,6 +2754,7 @@ fn transplant_data_member(
         shared_nominals: &empty_shared_nominals,
         param_symbols: &param_symbols,
         record_field_symbols: &record_field_symbols,
+        space_refinement_spans: None,
     };
     let konst = HirConst {
         name: remap_symbol(member.konst.name, source_interner, &mut target.interner),

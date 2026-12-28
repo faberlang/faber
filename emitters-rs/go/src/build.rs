@@ -51,6 +51,40 @@ fn go_runtime_digest() -> String {
     format!("{h1:016x}{h2:016x}")
 }
 
+// Best-effort retention: refresh the active slot before considering old siblings.
+fn prune_runtime_cache(root: &std::path::Path, active: &std::path::Path) {
+    use std::time::{Duration, SystemTime};
+    const MAX_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+    if let Ok(dir) = fs::File::open(active) {
+        let _ = dir.set_times(fs::FileTimes::new().set_modified(SystemTime::now()));
+    }
+    let Ok(entries) = fs::read_dir(root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        if name.len() != 32
+            || !name
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            || entry.path() == active
+        {
+            continue;
+        }
+        if entry.file_type().is_ok_and(|t| t.is_dir())
+            && entry
+                .metadata()
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.elapsed().ok())
+                .is_some_and(|age| age > MAX_AGE)
+        {
+            let _ = fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
 fn ensure_cached_go_runtime() -> Result<PathBuf, String> {
     static CACHE: OnceLock<Mutex<Option<PathBuf>>> = OnceLock::new();
     let slot = CACHE.get_or_init(|| Mutex::new(None));
@@ -58,6 +92,8 @@ fn ensure_cached_go_runtime() -> Result<PathBuf, String> {
         && let Some(dir) = guard.as_ref()
         && dir.join("go.mod").is_file()
     {
+        let root = go_runtime_cache_root();
+        prune_runtime_cache(&root, &root.join(go_runtime_digest()));
         return Ok(dir.clone());
     }
 
@@ -86,6 +122,7 @@ fn ensure_cached_go_runtime() -> Result<PathBuf, String> {
             }
         }
     }
+    prune_runtime_cache(&root, &final_dir);
     let resolved = fs::canonicalize(&final_dir).unwrap_or(final_dir);
     if let Ok(mut guard) = slot.lock() {
         *guard = Some(resolved.clone());
@@ -125,7 +162,7 @@ pub fn build_modules(entry_code: &str, modules: &[(String, String)]) -> Result<V
     )
     .map_err(|e| e.to_string())?;
     let output = Command::new("go")
-        .args(["build", "-o", "artifact", "."])
+        .args(["build", "-o", executable_filename(), "."])
         .current_dir(dir.path())
         .env("GOWORK", "off")
         .env("GOPROXY", "off")
@@ -138,9 +175,17 @@ pub fn build_modules(entry_code: &str, modules: &[(String, String)]) -> Result<V
             String::from_utf8_lossy(&output.stderr)
         ));
     }
-    fs::read(dir.path().join("artifact")).map_err(|e| e.to_string())
+    fs::read(dir.path().join(executable_filename())).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
 #[path = "build_test.rs"]
 mod tests;
+
+fn executable_filename() -> &'static str {
+    if cfg!(windows) {
+        "artifact.exe"
+    } else {
+        "artifact"
+    }
+}

@@ -13,8 +13,8 @@ locale = "en"
 # Self-contained (Norma-only imports; no relative `./` imports) so external
 # emitter plugins can import `faber:emitter/cli` directly.
 
-import from "norma:console"
-import from "norma:fs"
+import from "faber:console"
+import from "faber:fs"
 
 # =============================================================================
 # TYPES

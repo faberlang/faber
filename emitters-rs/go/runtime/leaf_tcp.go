@@ -179,7 +179,15 @@ func leafTcpListen(args []interface{}) (interface{}, *LeafError) {
 	if port < 0 || port > 65_535 {
 		return nil, leafError(LeafKindInvalidArgument, "")
 	}
-	addr := "0.0.0.0:" + strconv.FormatInt(port, 10)
+	bindHost, ok := leafTcpOptString(args, 3)
+	if !ok {
+		bindHost = "0.0.0.0"
+	}
+	ip := net.ParseIP(bindHost)
+	if ip == nil || ip.To4() == nil {
+		return nil, leafError(LeafKindInvalidArgument, "")
+	}
+	addr := bindHost + ":" + strconv.FormatInt(port, 10)
 	listener, err := net.Listen("tcp4", addr)
 	if err != nil {
 		return nil, leafTcpFault(err, addr)
@@ -293,6 +301,13 @@ func leafTcpConnect(args []interface{}) (interface{}, *LeafError) {
 		return nil, leafError(LeafKindInvalidArgument, "")
 	}
 	secure := leafTcpOptBool(args, 2)
+	serverName, ok := leafTcpOptString(args, 3)
+	if !ok {
+		serverName = host
+	}
+	if secure && !leafTcpValidServerName(serverName) {
+		return nil, leafError(LeafKindInvalidArgument, "")
+	}
 	addr := host + ":" + strconv.FormatInt(port, 10)
 	conn, err := net.Dial("tcp", addr)
 	if err != nil {
@@ -301,12 +316,8 @@ func leafTcpConnect(args []interface{}) (interface{}, *LeafError) {
 	if !secure {
 		return leafTcpInsert(&leafTcpHandle{conn: conn}), nil
 	}
-	if !leafTcpValidServerName(host) {
-		_ = conn.Close()
-		return nil, leafError(LeafKindInvalidArgument, "")
-	}
 	client := tls.Client(conn, &tls.Config{
-		ServerName: host,
+		ServerName: serverName,
 		RootCAs:    leafTcpClientRoots,
 		MinVersion: tls.VersionTLS12,
 	})

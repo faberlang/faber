@@ -4,9 +4,9 @@ locale = "en"
 +++ faber
 # Views into the validated, ordered schema-169 interner, index arena, and type arena.
 # Decodes all 60 radix_types::Type variants and all 12 IndexExpr / 14 RuntimeExtentId variants.
-import from "norma:hir/envelope"
-import from "norma:ir/wire"
-import from "norma:sexp"
+import from "faber:hir/envelope"
+import from "faber:ir/wire"
+import from "faber:sexp"
 
 @ public
 class IndexId {
@@ -1168,8 +1168,8 @@ fn resolve_alias(Tables tables, envelope.TypeId id) → envelope.TypeId ⇥ enve
 +++ faber test
 import from "./types" let types
 import from "./envelope" let envelope
-import from "norma:ir/wire" let wire
-import from "norma:sexp" let sexp
+import from "faber:ir/wire" let wire
+import from "faber:sexp" let sexp
 
 fn parse_doc(string doc) → sexp.Tree ⇥ envelope.HirError {
     do {

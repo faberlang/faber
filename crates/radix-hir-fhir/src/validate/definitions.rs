@@ -819,6 +819,7 @@ pub(super) fn collect_expr_defs(
             binder,
             additional,
             name_binding,
+            coordinates,
             authored_body,
             steps,
             ..
@@ -829,6 +830,9 @@ pub(super) fn collect_expr_defs(
                 collect_expr_defs(source, registry);
             }
             if let Some((def, _)) = name_binding {
+                registry.insert(*def);
+            }
+            for (def, _) in coordinates {
                 registry.insert(*def);
             }
             collect_expr_defs(source, registry);

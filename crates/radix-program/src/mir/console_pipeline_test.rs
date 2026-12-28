@@ -167,3 +167,4 @@ mod control_test;
 mod reduction_test;
 
 mod shaped_conversion_test;
+mod space_map_pipeline_test;

@@ -49,6 +49,7 @@ fn is_signed_int_text(string raw) → bool {
     return seen_digit ≻ 0
 }
 
+@ public
 fn normalize_int_text(string raw) → string {
     if raw.length() ≡ 0 then return "0"
 
@@ -151,7 +152,7 @@ fn ascii_byte_of(string ch) → signed {
 
     if raw_bytes.length() ≢ 1 then return -1
 
-    return raw_bytes[0] ↦ signed
+    return (raw_bytes[0] ↦ u8) ↦ signed
 }
 
 fn try_decode_unicode_escape(list<string> cs, signed brace_index) → list<signed> {

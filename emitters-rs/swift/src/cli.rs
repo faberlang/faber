@@ -324,7 +324,9 @@ fn emit_parse_helpers(options: &[&CliOption], operands: &[&CliOperand], writer: 
     }
 
     if needs_integer {
-        writer.writeln("func faberCliParseInteger(_ raw: String) -> Int {");
+        writer.writeln(
+            "func faberCliParseInteger(_ raw: String, _ role: String, _ binding: String) -> Int {",
+        );
         writer.indented(|writer| {
             writer.writeln("var body = Substring(raw)");
             writer.writeln("if body.hasPrefix(\"+\") || body.hasPrefix(\"-\") {");
@@ -335,7 +337,7 @@ fn emit_parse_helpers(options: &[&CliOption], operands: &[&CliOperand], writer: 
                  \x20     let value = Int(raw) else {",
             );
             writer.indented(|writer| {
-                writer.writeln("faberCliParseError(\"invalid numeric value '\\(raw)'\")");
+                writer.writeln("faberCliParseError(\"invalid signatus value '\\(raw)' for \\(role) '\\(binding)'\")");
             });
             writer.writeln("}");
             writer.writeln("return value");
@@ -344,7 +346,9 @@ fn emit_parse_helpers(options: &[&CliOption], operands: &[&CliOperand], writer: 
         writer.newline();
     }
     if needs_float {
-        writer.writeln("func faberCliParseFloat(_ raw: String) -> Double {");
+        writer.writeln(
+            "func faberCliParseFloat(_ raw: String, _ role: String, _ binding: String) -> Double {",
+        );
         writer.indented(|writer| {
             writer.writeln(
                 "guard raw.allSatisfy({ $0.isASCII && ($0.isNumber || $0 == \".\" || $0 == \"e\"\n\
@@ -352,7 +356,7 @@ fn emit_parse_helpers(options: &[&CliOption], operands: &[&CliOperand], writer: 
                  \x20     let value = Double(raw) else {",
             );
             writer.indented(|writer| {
-                writer.writeln("faberCliParseError(\"invalid numeric value '\\(raw)'\")");
+                writer.writeln("faberCliParseError(\"invalid fractus value '\\(raw)' for \\(role) '\\(binding)'\")");
             });
             writer.writeln("}");
             writer.writeln("return value");
@@ -578,8 +582,14 @@ fn initial_value(option: &CliOption) -> String {
 /// The parse expression turning one raw word into an option's value.
 fn parse_expression(option: &CliOption, raw: &str) -> String {
     match option.ty {
-        CliType::Int | CliType::IntList => format!("faberCliParseInteger({raw})"),
-        CliType::Float => format!("faberCliParseFloat({raw})"),
+        CliType::Int | CliType::IntList => format!(
+            "faberCliParseInteger({raw}, \"option\", {:?})",
+            option.binding
+        ),
+        CliType::Float => format!(
+            "faberCliParseFloat({raw}, \"option\", {:?})",
+            option.binding
+        ),
         CliType::Bool => format!("faberCliParseBoolean({raw})"),
         CliType::Text | CliType::TextList | CliType::Bytes | CliType::Unknown => raw.to_owned(),
     }
@@ -588,8 +598,14 @@ fn parse_expression(option: &CliOption, raw: &str) -> String {
 /// The parse expression turning one raw word into an operand's value.
 fn parse_operand_expression(operand: &CliOperand, raw: &str) -> String {
     match operand.ty {
-        CliType::Int | CliType::IntList => format!("faberCliParseInteger({raw})"),
-        CliType::Float => format!("faberCliParseFloat({raw})"),
+        CliType::Int | CliType::IntList => format!(
+            "faberCliParseInteger({raw}, \"operand\", {:?})",
+            operand.binding
+        ),
+        CliType::Float => format!(
+            "faberCliParseFloat({raw}, \"operand\", {:?})",
+            operand.binding
+        ),
         CliType::Bool => format!("faberCliParseBoolean({raw})"),
         CliType::Text | CliType::TextList | CliType::Bytes | CliType::Unknown => raw.to_owned(),
     }

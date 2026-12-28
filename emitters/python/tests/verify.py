@@ -29,6 +29,9 @@ with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp)
     caps = json.loads(run(PLUGIN, "capabilities").stdout)
     assert caps["schema_versions"] == {"hir": 169}
+    assert caps["host_float_widen"] is True
+    assert "library_output_extension" not in caps
+    assert "package_omit_local_providers" not in caps
     assert caps["package_files_v1"]
     assert caps["supports_package"] and caps["supports_build"]
     assert caps["distinct_build_verb"] and not caps["supports_run"]

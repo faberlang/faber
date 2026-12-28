@@ -92,6 +92,7 @@ members = [
     # Stage-2 generated Rust libraries compiled from pure-Faber `emitters/*`.
     "emitters-gen/fortran",
     "emitters-gen/haskell",
+    "emitters-gen/pascal",
     "emitters-gen/isa",
     "emitters-gen/wasm",
     "emitters-gen/wgsl",

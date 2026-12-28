@@ -9,7 +9,7 @@ locale = "en"
 #
 # Bounds recursive JSON parsing before entering the parser; quotes and escapes
 # are tracked in UTF-8 bytes so brackets inside strings never affect depth.
-import from "norma:json" let json_codec
+import from "faber:json" let json_codec
 
 @ public
 union TargetError {

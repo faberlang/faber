@@ -1,11 +1,70 @@
 use crate::space::{
     DecodedSpacePoint, DensePosition, EXACT_COUNT_BUDGET, MemberOrdinal, SpaceAxisDomain,
     SpaceAxisSpec, SpaceAxisValue, SpaceCoordinateCodec, SpaceDecodeError, SpaceDenseLayout,
-    SpaceDomainSpec, SpacePredicateBinOp, SpacePredicateEvalError, SpacePredicateExpr,
-    SpacePredicateUnOp,
+    SpaceDomainSpec, SpaceMemberOrigin, SpaceMethodSpec, SpacePredicateBinOp,
+    SpacePredicateEvalError, SpacePredicateExpr, SpacePredicateUnOp,
 };
 use crate::{DefId, IndexExpr, Primitive, TypeTable};
 use radix_lexer::Symbol;
+
+#[test]
+fn space_metadata_symbol_rehoming_preserves_origins_and_indices() {
+    let mut types = TypeTable::new();
+    let axis = make_int_values_axis(&mut types, 0, vec![2, 4]);
+    let extent = axis.extent;
+    let origin = SpaceMemberOrigin {
+        provider: "p".to_owned(),
+        package: None,
+        module_path: vec!["m".to_owned()],
+        space: "Grid".to_owned(),
+        member: "x".to_owned(),
+    };
+    let mut axis = axis;
+    axis.origin = Some(origin.clone());
+    axis.domain = SpaceAxisDomain::Values(vec![SpaceAxisValue::Text(Symbol(4))]);
+    let predicate = SpacePredicateExpr::InList {
+        value: Box::new(SpacePredicateExpr::Axis(0)),
+        elements: vec![SpacePredicateExpr::Value(SpaceAxisValue::Text(Symbol(5)))],
+        negated: false,
+    };
+    let domain = SpaceDomainSpec {
+        space_def_id: DefId(1),
+        type_param_names: vec![Symbol(2)],
+        axes: vec![axis],
+        methods: vec![SpaceMethodSpec {
+            def_id: DefId(3),
+            origin: Some(origin.clone()),
+            name: Symbol(3),
+            order: 0,
+            return_ty: types.primitive(Primitive::Int),
+            axis_deps: vec![DefId(100)],
+            size_bindings: vec![(Symbol(2), extent)],
+        }],
+        predicate: predicate.clone(),
+    };
+    types.register_space_domain(DefId(1), domain);
+    types.register_space_refinement((8, 12), predicate);
+    types.remap_space_metadata_symbols(|symbol| Symbol(symbol.0 + 10));
+    let domain = types.space_domain(DefId(1)).unwrap();
+    assert_eq!(domain.type_param_names, [Symbol(12)]);
+    assert_eq!(domain.axes[0].name, Symbol(11));
+    assert_eq!(domain.axes[0].origin, Some(origin.clone()));
+    assert_eq!(domain.axes[0].extent, extent);
+    assert_eq!(
+        domain.axes[0].domain,
+        SpaceAxisDomain::Values(vec![SpaceAxisValue::Text(Symbol(14))])
+    );
+    assert_eq!(domain.methods[0].name, Symbol(13));
+    assert_eq!(domain.methods[0].origin, Some(origin));
+    assert_eq!(domain.methods[0].size_bindings, [(Symbol(12), extent)]);
+    let expected = SpacePredicateExpr::InList {
+        value: Box::new(SpacePredicateExpr::Axis(0)),
+        elements: vec![SpacePredicateExpr::Value(SpaceAxisValue::Text(Symbol(15)))],
+        negated: false,
+    };
+    assert_eq!(domain.predicate, expected);
+    assert_eq!(types.space_refinement((8, 12)), Some(&expected));
+}
 
 fn make_int_values_axis(types: &mut TypeTable, order: u32, values: Vec<i128>) -> SpaceAxisSpec {
     let extent = types.intern_index(IndexExpr::Literal(values.len() as u64));

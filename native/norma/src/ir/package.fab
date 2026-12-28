@@ -2,8 +2,8 @@
 locale = "en"
 
 +++ faber
-import from "norma:json" let json_codec
-import from "norma:ir/document"
+import from "faber:json" let json_codec
+import from "faber:ir/document"
 
 # Limits bound UTF-8 input before parsing and graph tables before allocation.
 # The JSON tree is bounded by bytes; parsing additionally caps nesting at 128.

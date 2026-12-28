@@ -4,10 +4,10 @@ locale = "en"
 +++ faber
 # HIR reader supporting canonical format 1 and legacy schema 169;
 # implementation lives in the nested modules.
-import from "norma:hir/envelope"
-import from "norma:hir/types"
-import from "norma:hir/module"
-import from "norma:hir/body"
+import from "faber:hir/envelope"
+import from "faber:hir/types"
+import from "faber:hir/module"
+import from "faber:hir/body"
 
 @ public
 fn schema_version() → signed {
