@@ -8,7 +8,7 @@ Checked-source reachability is claimed only where the evidence records a probe; 
 
 ## Counts
 
-- `radix-mir-lower`: 198 sites (reachable: 3, internal: 97, unknown: 98).
+- `radix-mir-lower`: 199 sites (reachable: 3, internal: 97, unknown: 99).
 
 ## Site rows
 
