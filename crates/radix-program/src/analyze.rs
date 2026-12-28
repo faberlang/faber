@@ -1985,6 +1985,7 @@ fn analyze_package_spec_with_captures(
             visited.insert(file.path.clone());
             let mut expand_ctx = analyze_carried::CarriedExpandCtx {
                 spec: &spec,
+                provider_path: None,
                 package_name: package_name.as_ref(),
                 locale_pack: file.locale_pack.as_ref(),
                 nodes: &mut nodes,

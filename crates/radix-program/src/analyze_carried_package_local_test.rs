@@ -314,3 +314,22 @@ fn self_provider_local_link_replays_without_sources() {
         );
     }
 }
+
+#[test]
+fn reconstruction_keeps_package_identity_with_conflicting_virtual_manifest() {
+    let captured = snapshot(true);
+    let virtual_dir = test_temp_dir("local-conflicting-virtual-manifest");
+    fs::write(
+        virtual_dir.path().join("faber.toml"),
+        "[package]\nname = \"other\"\nversion = \"9.9.9\"\nedition = \"balbus\"\n",
+    )
+    .expect("conflicting manifest");
+    for encoding in [SnapshotEncoding::CompactSexp, SnapshotEncoding::Bfab] {
+        let graph = reconstruct_local_package(&captured, virtual_dir.path(), encoding, None)
+            .expect("reconstruct");
+        for id in graph.nodes.keys() {
+            assert_eq!(id.package.name, captured.package_identity.name);
+            assert_eq!(id.package.version, captured.package_identity.version);
+        }
+    }
+}
