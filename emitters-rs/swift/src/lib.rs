@@ -621,6 +621,7 @@ pub struct SwiftCodegen<'a> {
     /// stores of the launch roots route to the snapshots and the per-chunk
     /// write log while it is set.
     active_lane_launch: RefCell<Option<crate::expr::lane_launch::LaneLaunchState>>,
+    lane_body: RefCell<Option<(*const radix_hir::HirBlock, String)>>,
 
     /// Whether emission spelled an `at` read, whose throwing `faberAt*`
     /// helpers the prologue then declares (need 65f5bb07).
@@ -841,6 +842,7 @@ impl<'a> SwiftCodegen<'a> {
             in_failable_fn: Cell::new(false),
             current_kernel: Cell::new(None),
             active_lane_launch: RefCell::new(None),
+            lane_body: RefCell::new(None),
             uses_at_helper: Cell::new(false),
             uses_runtime_error: Cell::new(false),
             uses_trap_helpers: Cell::new(false),
