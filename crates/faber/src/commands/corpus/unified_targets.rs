@@ -400,14 +400,66 @@ fn classify_diagnostics_emit_error(diagnostics: &[Diagnostic]) -> EmitBytesOutco
     classify_text_emit_error(&text)
 }
 
-fn classify_text_emit_error(text: &str) -> EmitBytesOutcome {
-    if let Some((_, class)) = named_capability_refusal(text) {
+pub(super) fn classify_text_emit_error(text: &str) -> EmitBytesOutcome {
+    if let Some((_, class)) = parse_capability_refusal(text) {
         EmitBytesOutcome::Refused {
             class,
             diagnostics: text.to_owned(),
         }
     } else {
         EmitBytesOutcome::Failed(text.to_owned())
+    }
+}
+
+/// Recognize a capability refusal from either rendered diagnostic text or raw protocol-1 JSON
+/// refusal lines emitted in-process by `faber_emitter_api` / external plugins.
+fn parse_capability_refusal(text: &str) -> Option<(String, RefusalClass)> {
+    if let Some(found) = named_capability_refusal(text) {
+        return Some(found);
+    }
+    let (refusals, _) = faber_cli::emitter_protocol::parse_refusals(text);
+    for refusal in refusals {
+        let issue = refusal.issue.as_str().filter(|s| !s.is_empty());
+        let shape = refusal.shape.as_deref().filter(|s| !s.is_empty());
+        let Some(class) = map_refusal_category(&refusal.category, issue, shape) else {
+            continue;
+        };
+        let name = issue
+            .or(shape)
+            .unwrap_or(refusal.category.as_str())
+            .to_owned();
+        return Some((name, class));
+    }
+    None
+}
+
+/// Map a protocol-1 refusal category and optional issue/shape tags onto a corpus [`RefusalClass`].
+///
+/// Mirrors `plugin_capability_refusal` in `corpus.rs`: only capability refusal categories
+/// (`not_yet`, `never`, `unsupported`, `target_refusal`) qualify; usage/build/codec/internal
+/// categories remain real failures.
+fn map_refusal_category(
+    category: &str,
+    issue: Option<&str>,
+    shape: Option<&str>,
+) -> Option<RefusalClass> {
+    let any_tag = |pred: &dyn Fn(&str) -> bool| issue.is_some_and(pred) || shape.is_some_and(pred);
+    match category {
+        "not_yet" => Some(RefusalClass::NotYet),
+        "never" => Some(RefusalClass::Never),
+        "unsupported" => Some(if any_tag(&|s| s.ends_with("_not_yet")) {
+            RefusalClass::NotYet
+        } else {
+            RefusalClass::Never
+        }),
+        "target_refusal" => Some(
+            if any_tag(&|s| s.ends_with("_not_yet") || s.ends_with("_deferred")) {
+                RefusalClass::NotYet
+            } else {
+                RefusalClass::Never
+            },
+        ),
+        _ => None,
     }
 }
 
@@ -509,7 +561,7 @@ pub(super) fn invoke_external_plugin(
         return EmitBytesOutcome::Bytes(capture.stdout.bytes);
     }
     let stderr = String::from_utf8_lossy(&capture.stderr.bytes).into_owned();
-    if let Some((_, class)) = named_capability_refusal(&stderr) {
+    if let Some((_, class)) = parse_capability_refusal(&stderr) {
         EmitBytesOutcome::Refused {
             class,
             diagnostics: stderr,
@@ -545,6 +597,51 @@ fn resolve_c_runtime_dir() -> Option<PathBuf> {
         return Some(checkout.canonicalize().unwrap_or(checkout));
     }
     None
+}
+
+fn resolve_go_runtime_dir() -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os("FABER_GO_RUNTIME_DIR").filter(|v| !v.is_empty()) {
+        let path = PathBuf::from(dir);
+        if path.is_dir() {
+            return Some(path.canonicalize().unwrap_or(path));
+        }
+    }
+    let checkout = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join("emitters-rs/go/runtime");
+    if checkout.is_dir() {
+        return Some(checkout.canonicalize().unwrap_or(checkout));
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        let cwd_checkout = cwd.join("emitters-rs/go/runtime");
+        if cwd_checkout.is_dir() {
+            return Some(cwd_checkout.canonicalize().unwrap_or(cwd_checkout));
+        }
+    }
+    None
+}
+
+fn format_go_mod(runtime_dir: Option<&Path>) -> String {
+    let mut out = String::from("module unifiedcase\n\ngo 1.22\n");
+    if let Some(rt_dir) = runtime_dir {
+        let raw = rt_dir.display().to_string();
+        #[cfg(windows)]
+        let normalized = raw.strip_prefix(r"\\?\").unwrap_or(&raw).replace('\\', "/");
+        #[cfg(not(windows))]
+        let normalized = raw;
+        let escaped = if normalized.contains(|c: char| c.is_whitespace() || c == '"') {
+            format!(
+                "\"{}\"",
+                normalized.replace('\\', "\\\\").replace('"', "\\\"")
+            )
+        } else {
+            normalized
+        };
+        out.push_str(&format!(
+            "\nrequire faber/rt v0.0.0\nreplace faber/rt => {escaped}\n"
+        ));
+    }
+    out
 }
 
 fn find_on_path(program: &str) -> Option<PathBuf> {
@@ -719,6 +816,22 @@ fn build_go_executable(
                 .to_owned(),
         };
     };
+    let src_text = String::from_utf8_lossy(source_bytes);
+    let imports_rt = src_text.contains("\"faber/rt\"") || src_text.contains("\"faber/rt/");
+    let runtime_dir = resolve_go_runtime_dir();
+    if imports_rt && runtime_dir.is_none() {
+        return TargetPrep::Refused {
+            phase: "build",
+            class: RefusalClass::Never,
+            diagnostics: "go runtime unavailable: missing Go runtime directory (set FABER_GO_RUNTIME_DIR or run from checkout)"
+                .to_owned(),
+        };
+    }
+    let final_src = if src_text.contains("func main()") {
+        src_text.into_owned()
+    } else {
+        format!("{src_text}\nfunc main() {{}}\n")
+    };
     let build_dir = work_dir.join("build-go");
     if let Err(error) = fs::create_dir_all(&build_dir) {
         return TargetPrep::Failed {
@@ -729,17 +842,13 @@ fn build_go_executable(
             ),
         };
     }
-    let src_text = String::from_utf8_lossy(source_bytes);
-    let final_src = if src_text.contains("func main()") {
-        src_text.into_owned()
-    } else {
-        format!("{src_text}\nfunc main() {{}}\n")
-    };
     let src_path = build_dir.join("main.go");
     let mod_path = build_dir.join("go.mod");
-    let exe_path = build_dir.join(if cfg!(windows) { "main.exe" } else { "main" });
+    let exe_name = if cfg!(windows) { "main.exe" } else { "main" };
+    let exe_path = build_dir.join(exe_name);
+    let go_mod = format_go_mod(runtime_dir.as_deref());
     if let Err(error) = fs::write(&src_path, final_src.as_bytes())
-        .and_then(|()| fs::write(&mod_path, b"module unifiedcase\n\ngo 1.22\n"))
+        .and_then(|()| fs::write(&mod_path, go_mod.as_bytes()))
     {
         return TargetPrep::Failed {
             phase: "build",
@@ -748,10 +857,11 @@ fn build_go_executable(
     }
     let mut command = Command::new(go_bin);
     command
+        .env("GOFLAGS", "-buildvcs=false")
         .arg("build")
         .arg("-o")
-        .arg(&exe_path)
-        .arg(&src_path)
+        .arg(exe_name)
+        .arg(".")
         .current_dir(&build_dir);
     let mut build_limits = limits.clone();
     build_limits.wall_timeout = contract.setup_timeout;
@@ -1224,7 +1334,7 @@ pub(super) fn judge_diagnostics_against_contract(
             }
             return ("refused", Some(RefusalClass::Designed), None, phase);
         }
-        if let Some((name, class)) = named_capability_refusal(diagnostics)
+        if let Some((name, class)) = parse_capability_refusal(diagnostics)
             && !contract
                 .reject_tokens
                 .iter()
@@ -1237,6 +1347,14 @@ pub(super) fn judge_diagnostics_against_contract(
                 phase,
             );
         }
+        if let Some(class) = default_class
+            && !contract
+                .reject_tokens
+                .iter()
+                .any(|token| diagnostics_contain_token(diagnostics, token))
+        {
+            return ("refused", Some(class), Some(diagnostics.to_owned()), phase);
+        }
         return (
             "fail",
             None,
@@ -1247,7 +1365,7 @@ pub(super) fn judge_diagnostics_against_contract(
             phase,
         );
     }
-    if let Some((name, class)) = named_capability_refusal(diagnostics) {
+    if let Some((name, class)) = parse_capability_refusal(diagnostics) {
         return (
             "refused",
             Some(class),
