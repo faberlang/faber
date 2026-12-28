@@ -36,7 +36,7 @@ default value.
         \texttt{let Op ∪ none f}, and call it with \texttt{f?(x)}.
   \item Supply the default for the absent case with \texttt{coalesce}:
         \texttt{absent?(5) coalesce (-1)}.
-  \item Name the function type once with \texttt{type Op = (int) → int}.
+  \item Name the function type once with \texttt{type Op = (signed) → signed}.
 \end{itemize}
 
 \subsection*{Common Mistakes}
@@ -47,7 +47,7 @@ default value.
   \item \textbf{Expecting an absent function to give a default value:} it gives
         \texttt{none}; \texttt{coalesce} supplies the default.
   \item \textbf{Storing the result in a plain slot (\texttt{E0974}):} the result
-        is \texttt{int ∪ none}, so the slot must be optional or the result
+        is \texttt{signed ∪ none}, so the slot must be optional or the result
         defaulted.
 \end{itemize}
 

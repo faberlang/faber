@@ -338,6 +338,9 @@ meus = "meus"
 tuus = "tuus"
 
 [intrinsics]
+capacitas = "capacitas"
+ordinalis = "ordinalis"
+indices = "indices"
 determinans = "determinans"
 clz = "clz"
 ctz = "ctz"
@@ -4393,7 +4396,7 @@ help = "scribe `pro [i, j]` cum clavibus diserte scriptis; lista in variabili se
 
 [diagnostics.E1010]
 message = "haec reductio positionalis gregata electionem coordinatarum non sustentam requirit"
-help = "`prima` sine gregatione utere, aut arg-extremum gregatum ad unum axem fontis retine"
+help = "pro spatio, secundum coordinatas positionis grega; `prima` sine gregatione utere, et arg-extremum gregatum ad unum axem fontis retine"
 
 [diagnostics.E1011]
 message = "reductio gregata cum N clavibus tensorem exitus ordinis N parit"

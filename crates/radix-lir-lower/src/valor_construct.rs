@@ -25,7 +25,7 @@ impl<'a> FnLowerer<'a> {
             match item {
                 MirAggregateItem::Operand(op) => {
                     let val = self.lower_typed_operand(op, cursor, completed, None)?;
-                    let boxed = self.box_to_value(val, &mut cursor.insts)?;
+                    let boxed = self.box_to_value_typed(val, None, cursor, completed, 0)?;
                     let word =
                         self.emit_convert(&mut cursor.insts, ConvertOp::Bitcast, boxed, Ty::I64);
                     handle = self.emit_array_push(&mut cursor.insts, handle, word);
@@ -88,11 +88,12 @@ impl<'a> FnLowerer<'a> {
             completed,
             idx_addr,
             src_len,
-            |this, cur_i, body_cursor, _body_completed| {
+            |this, cur_i, body_cursor, body_completed| {
                 let raw = this.emit_array_get(&mut body_cursor.insts, src_handle, cur_i);
                 let elem_val =
                     this.decode_array_elem_value(&mut body_cursor.insts, raw, &elem_repr);
-                let boxed = this.box_to_value(elem_val, &mut body_cursor.insts)?;
+                let boxed =
+                    this.box_to_value_typed(elem_val, None, body_cursor, body_completed, 0)?;
                 let word =
                     this.emit_convert(&mut body_cursor.insts, ConvertOp::Bitcast, boxed, Ty::I64);
                 let cur_h = this.alloc_val();
@@ -172,7 +173,7 @@ impl<'a> FnLowerer<'a> {
                         _ => return Err(refuse("aggregate-construct-kind-mismatch", &self.name)),
                     };
                     let val = self.lower_typed_operand(&entry.value, cursor, completed, None)?;
-                    let boxed = self.box_to_value(val, &mut cursor.insts)?;
+                    let boxed = self.box_to_value_typed(val, None, cursor, completed, 0)?;
                     let k_i64 =
                         self.emit_convert(&mut cursor.insts, ConvertOp::Bitcast, key_ptr, Ty::I64);
                     let v_i64 =

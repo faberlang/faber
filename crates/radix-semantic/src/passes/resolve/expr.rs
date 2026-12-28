@@ -22,6 +22,16 @@ use super::stmt::{
 use super::suggestions::undefined_identifier_error;
 use super::type_expr::{is_builtin_type, resolve_conversion_target_type, resolve_type_expr};
 
+fn is_space_name(resolver: &Resolver, expr: &Expr) -> bool {
+    let ExprKind::Ident(name) = &expr.kind else {
+        return false;
+    };
+    resolver
+        .lookup(name.name)
+        .and_then(|id| resolver.get_symbol(id))
+        .is_some_and(|symbol| symbol.kind == SymbolKind::Space)
+}
+
 /// Collect the identifier segments of a nested member chain
 /// (`a.b.c` → `[a, b, c]`). Returns `None` when any step is not a plain
 /// identifier (index, call, and optional-chain steps are not variant paths).
@@ -239,7 +249,9 @@ pub(super) fn resolve_expr(
         }
         ExprKind::Member(member) => resolve_member_expr(resolver, interner, member, true, errors),
         ExprKind::Index(index) => {
-            resolve_expr(resolver, interner, &index.object, errors);
+            if !is_space_name(resolver, &index.object) {
+                resolve_expr(resolver, interner, &index.object, errors);
+            }
             resolve_expr(resolver, interner, &index.index, errors);
         }
         ExprKind::Gradient(gradient) => {
@@ -1068,6 +1080,9 @@ fn resolve_member_expr(
     allow_struct_base: bool,
     errors: &mut Vec<SemanticError>,
 ) {
+    if is_space_name(resolver, &expr.object) {
+        return;
+    }
     // Enum-variant paths (e.g. `Color.rubrum`) must be accepted in
     // expression position even though the bare enum name is not a
     // value. Mirror the HIR `lower_membrum` logic.

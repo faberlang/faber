@@ -35,7 +35,7 @@ import from "norma:console"
 #   • Expecting `≡` to cross number families — bare integer widths compare by value.
 #   • Expecting `+` to cross number families — integer widths join (`u8 + u16`
 #     and `u64 + i8` are exact, widening by powers of two and range-checked
-#     where the result is stored), but int with float or decimal needs `↦`.
+#     where the result is stored), but an integer with float or decimal needs `↦`.
 #     Ordering and value equality compare across families with no `↦`, and
 #     compare exactly (`9007199254740993 ≅ 9007199254740992.0` is falsum).
 #   • Expecting decimal `≅`/`≈` to stay carrier-blind — the d64-scale join
@@ -53,11 +53,11 @@ import from "norma:console"
 # (asserted by the coverage audit, never compiled).
 #
 #                     ≡/≢   ≅/≇   ≈/≉    <     ≼     >     ≽    arith   ↦
-# P1 int identical     J     J     J     J     J     J     J     J       J
-# P2 int cross-width   J     J     J     J     J     J     J     J       J
+# P1 integer identical    J     J     J     J     J     J     J     J       J
+# P2 integer cross-width  J     J     J     J     J     J     J     J       J
 # P3 signed×unsigned   J     J     J     J     J     J     J     J       J
-# P4 int×f32           R-eq  J     J     J     J     J     J    R-fam    J
-# P5 int×f64           R-eq  J     J     J     J     J     J    R-fam    J
+# P4 integer×f32          R-eq  J     J     J     J     J     J    R-fam    J
+# P5 integer×f64          R-eq  J     J     J     J     J     J    R-fam    J
 # P6 f32×f64           R-eq  J     J     J     J     J     J     J       J
 # P7 d64×d64           J     J     J     J     J     J     J     J       J
 # P8 decimal×integer   R-eq  J     J     J     J     J     J    R-fam    J
@@ -88,7 +88,7 @@ import from "norma:console"
 # operatores/gate-law-totality — the operator × carrier truth table
 #
 # WHY: three audits found gate law not total over the operator × carrier
-# product one cell at a time (mixed int/float ordering + wrap; decimal
+# product one cell at a time (mixed integer/float ordering + wrap; decimal
 # relational carrier-blind). This exemplum pins every cell so new carrier
 # families cannot mint unproven ones. The four contested cells (GT-1..GT-4)
 # are closed here — every cell is now a defined join or a named rejection,
@@ -167,7 +167,7 @@ main {
     # -------------------------------------------------------- < (P1–P8)
     # Ordering compares the true mathematical values, across families too: an
     # integer joins with an integer, a float with a float, a decimal with a
-    # decimal, and int × float never rounds the integer. P9 decimal×fractus
+    # decimal, and integer × float never rounds the integer. P9 decimal×fractus
     # is the one rejection: SEM011:mixed_decimal_fractus_ordering.
     console.out ⇇ "§\n"(a ≺ b)
     console.out ⇇ "§\n"(a ≺ 8)

@@ -6,7 +6,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "conversion"
 canonical = false
 summary = "An explicit size in a generic call carries the size marker, and a whole shape is one size argument."
-syntax = "tensor.construct<int, size [2, 3]>(cells)"
+syntax = "tensor.construct<signed, size [2, 3]>(cells)"
 related = ["tensor", "size", "generic", "Figura"]
 locale = "en"
 
@@ -25,21 +25,21 @@ import from "norma:tensor"
 # What this teaches:
 #   • The marker — an explicit size argument is written `size 4`, the way an
 #     `axis` argument is written `axis 1`. The call echoes what the signature
-#     declares: `fn make<T, size N>` is called as `make<int, size 4>(xs)`.
+#     declares: `fn make<T, size N>` is called as `make<signed, size 4>(xs)`.
 #   • Binding by marker — a `size` argument binds the next `size` parameter and
 #     an unmarked argument the next type parameter, so a list may name both
-#     (`make<int, size 4>`), only the size (`make<size 4>`, the type is inferred
-#     from the arguments), or only the type (`make<int>`).
+#     (`make<signed, size 4>`), only the size (`make<size 4>`, the type is inferred
+#     from the arguments), or only the type (`make<signed>`).
 #   • A whole shape — `size [2, 3]` is one size argument naming every dimension.
 #     It is the only way to give a shape where no store annotation supplies one,
 #     such as an argument position.
 #
 # Common mistakes:
-#   • Writing the size bare (`make<int, 4>(xs)`): SEM057 size_marker_required.
+#   • Writing the size bare (`make<signed, 4>(xs)`): SEM057 size_marker_required.
 #   • Writing `size` on a callee that has no `size` parameter: SEM057
 #     size_marker_unexpected.
-#   • Passing a shape that disagrees with the store (`tensor<int, [5]> t ←
-#     tensor.construct<int, size [4]>(xs)`): SEM010 incompatible_tensor_index.
+#   • Passing a shape that disagrees with the store (`tensor<signed, [5]> t ←
+#     tensor.construct<signed, size [4]>(xs)`): SEM010 incompatible_tensor_index.
 #
 # See also: size, tensor, generic, Figura
 # =============================================================================

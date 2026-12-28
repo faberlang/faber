@@ -802,6 +802,7 @@ space Patch<size Side> {
     with Side % edge ≡ 0
     without edge ≡ 4 and channels ≡ 3
 }
+
 space Patches = Patch<size 16>
 space Empty {
     axis size x ∈ 0 ‥ 0
@@ -923,6 +924,129 @@ fn demo() {
     }), "space traversal must not construct a product array");
     let stdout = crate::clif_jit_test::run_clif_jit_function(&lowered.validated, &lowered.interner, demo.id);
     assert!(stdout.is_empty());
+}
+
+#[test]
+fn space_introspection_and_compact_lookup_execute() {
+    let lowered = lower_source_to_mir(
+        r#"
+space Patch<size Side> {
+    axis size edge ∈ [2, 4, 8]
+    axis size channels ∈ [1, 3, 4]
+    with Side % edge ≡ 0
+    without edge ≡ 4 and channels ≡ 3
+}
+space Patches = Patch<size 16>
+space Rect {
+    axis size x ∈ [3, 7, 9]
+    axis size y ∈ [2, 6]
+}
+space EmptyLookup {
+    axis size x ∈ 0 ‥ 0
+}
+space Grid { axis signed x ∈ [10, 3, -5, 8] }
+space Left = Grid { with x ≡ 10 }
+space Right = Grid { with x ≡ -5 }
+space Chain = Grid ∖ Left ∖ Right
+space Large {
+    axis size x ∈ 0 ‥ 257
+    axis size y ∈ 0 ‥ 257
+    without x ≡ 0
+}
+space Steps { axis signed x ∈ -2 ‥ 5 step 2 }
+space High { axis size x ∈ 9223372036854775808 ‥ 9223372036854775812 step 2 }
+space Flags { axis bool enabled ∈ [true, false] }
+space Narrow { axis u32 value ∈ [2, 4] }
+space Tags { axis string tag ∈ ["a", "b"] }
+enum Mode { Fast, Exact }
+space Modes { axis Mode mode ∈ [Mode.Fast, Mode.Exact] }
+fn empty_lookup(signed i) → point<EmptyLookup> {
+    return EmptyLookup[i]
+}
+fn empty_ordinal(point<EmptyLookup> p) → signed { return EmptyLookup.ordinal(p) }
+fn empty_indices(point<EmptyLookup> p) → list<signed, [1]> { return EmptyLookup.indices(p) }
+fn checked_lookup(signed i) → point<Patches> {
+    return Patches[i]
+}
+fn large_count() → signed { return Large.length() }
+fn mode_ordinal(point<Modes> p) → signed { return Modes.ordinal(p) }
+fn demo() {
+    assert Patches.rank() ≡ 2
+    assert Patches.shape()[0] ≡ 3
+    assert Patches.shape()[1] ≡ 3
+    assert Patches.capacity() ≡ 9
+    assert Patches.length() ≡ 8
+    mut signed ordinal ← 0
+    for from Patches let p {
+        let _ q ← Patches[ordinal]
+        assert p.edge ≡ q.edge
+        assert p.channels ≡ q.channels
+        assert Patches.ordinal(q) ≡ ordinal
+        ordinal ← ordinal + 1
+    }
+    let _ after ← Patches[4]
+    assert after.edge ≡ 4
+    assert after.channels ≡ 4
+    assert Patches.ordinal(after) ≡ 4
+    assert Patches.indices(after)[0] ≡ 1
+    assert Patches.indices(after)[1] ≡ 2
+    let _ rectangle ← Rect[4]
+    assert rectangle.x ≡ 9
+    assert rectangle.y ≡ 2
+    assert Rect.ordinal(rectangle) ≡ 4
+    assert Rect.indices(rectangle)[0] ≡ 2
+    assert Rect.indices(rectangle)[1] ≡ 0
+    assert Chain.length() ≡ 2
+    assert Chain[0].x ≡ 3
+    assert Chain[1].x ≡ 8
+    let _ chain ← Chain[1]
+    assert Chain.ordinal(chain) ≡ 1
+    assert Chain.indices(chain)[0] ≡ 3
+    assert Grid.ordinal(chain) ≡ 3
+    assert Grid.indices(chain)[0] ≡ 3
+    assert large_count() ≡ 65792
+    let _ step ← Steps[2]
+    assert step.x ≡ 2
+    assert Steps.ordinal(step) ≡ 2
+    assert Steps.indices(step)[0] ≡ 2
+    let _ high ← High[1]
+    assert high.x ≡ 9223372036854775810
+    assert High.ordinal(high) ≡ 1
+    assert High.indices(high)[0] ≡ 1
+    let _ flag ← Flags[1]
+    assert Flags.ordinal(flag) ≡ 1
+    assert Flags.indices(flag)[0] ≡ 1
+    let _ narrow ← Narrow[1]
+    assert Narrow.ordinal(narrow) ≡ 1
+    assert Narrow.indices(narrow)[0] ≡ 1
+    let _ tag ← Tags[1]
+    assert Tags.ordinal(tag) ≡ 1
+    assert Tags.indices(tag)[0] ≡ 1
+    let _ mode ← Modes[1]
+    assert mode_ordinal(mode) ≡ 1
+    assert Modes.indices(mode)[0] ≡ 1
+}
+"#,
+    );
+    let demo = find_mir_function(&lowered, "demo");
+    let empty = find_mir_function(&lowered, "empty_lookup");
+    assert!(count_panic_traps(empty) > 0);
+    assert!(count_panic_traps(find_mir_function(&lowered, "empty_ordinal")) > 0);
+    assert!(count_panic_traps(find_mir_function(&lowered, "empty_indices")) > 0);
+    assert!(!empty.blocks.iter().flat_map(|block| &block.statements).any(|statement| matches!(&statement.kind, MirStatementKind::Construct { aggregate, .. } if aggregate.kind == MirAggregateKind::Point)));
+    let checked = find_mir_function(&lowered, "checked_lookup");
+    let count = find_mir_function(&lowered, "large_count");
+    assert!(!count.blocks.iter().flat_map(|block| &block.statements).any(|statement| matches!(&statement.kind, MirStatementKind::Construct { aggregate, .. } if aggregate.kind == MirAggregateKind::Array)), "cardinality counting must not materialize the product");
+    let trap = checked.blocks.iter().find(|block| {
+        matches!(block.terminator.kind, MirTerminatorKind::Unreachable)
+            && block.statements.iter().any(|statement| matches!(&statement.kind, MirStatementKind::RuntimeCall { call, .. } if call.intrinsic == MirIntrinsic::Panic))
+            && !block.statements.iter().any(|statement| matches!(&statement.kind, MirStatementKind::Construct { aggregate, .. } if aggregate.kind == MirAggregateKind::Point))
+    }).expect("failed lookup traps without constructing a point");
+    assert!(checked.blocks.iter().filter(|block| matches!(&block.terminator.kind, MirTerminatorKind::Branch { else_block, .. } if *else_block == trap.id)).count() >= 2, "negative and out-of-bounds paths must both reach the trap");
+    if std::env::var_os("FABER_DUMP_SPACE_LOOKUP_MIR").is_some() {
+        eprintln!("{}", radix_mir::dump_program(lowered.validated.program()));
+    }
+    assert!(crate::clif_jit_test::run_clif_jit_function(&lowered.validated, &lowered.interner, demo.id).is_empty());
 }
 
 #[test]
@@ -1072,4 +1196,65 @@ fn space_size_witness_image_lowers_with_runtime_and_literal_sizes() {
         }
     }
     assert!(dump.contains("tensor_create"), "runtime-sized scratch tensors must reach MIR");
+}
+
+#[test]
+fn composed_spaces_match_reference_on_host_routes() {
+    let fixture = include_str!("../../../../corpus/behavior/space-composed-host/main.fab");
+    let source = fixture.split_once("+++ faber\n").expect("fixture source").1;
+    let (analysis, _) = analyze_source_for_lowering(source);
+    for target in [
+        Target::HirRust,
+        Target::HirC,
+        Target::HirGo,
+        Target::HirPython,
+        Target::HirSwift,
+        Target::HirTypeScript,
+    ] {
+        let err = radix_codegen_shared::reject_space_loop(analysis.hir.as_ref().expect("HIR"), &analysis.types, target)
+            .expect_err("source target must refuse spaces");
+        assert!(
+            err.args
+                .iter()
+                .any(|arg| { arg.name == "issue" && arg.value == "space_loop_target_unsupported_not_yet" })
+        );
+    }
+    let lowered = lower_source_to_mir(source);
+    radix_mir_clif::emit_object(&lowered.validated, &lowered.interner).expect("native CLIF object");
+    let lir =
+        radix_lir_lower::lower_program_with_config(&lowered.validated, radix_lir_lower::LowerConfig::native_host())
+            .expect("LIR host lowering");
+    let checked = radix_lir::validate(&lir).expect("LIR validation");
+    let func = lir
+        .functions
+        .iter()
+        .find(|f| f.name == "verify")
+        .expect("verify function");
+    let result = radix_lir_oracle::run(
+        &checked,
+        func.id,
+        &[radix_lir::semantics::Scalar::Ptr(0)],
+        &mut radix_lir_oracle::NoopHost,
+    )
+    .expect("LIR execution");
+    assert_eq!(result, radix_lir_oracle::Outcome::Returned(vec![]));
+    let verify = find_mir_function(&lowered, "verify");
+    let stdout = crate::clif_jit_test::run_clif_jit_function(&lowered.validated, &lowered.interner, verify.id);
+    assert!(stdout.is_empty());
+}
+
+#[test]
+fn wide_space_axis_is_refused_by_host_lowerers() {
+    let lowered = lower_source_to_mir(
+        r#"
+space Wide { axis u128 x ∈ [1, 2] }
+fn demo() { for from Wide let p { assert p.x ≡ 1 } }
+"#,
+    );
+    let err = radix_lir_lower::lower_program(&lowered.validated).expect_err("wide point axis");
+    assert!(format!("{err:?}").contains("point-axis-type"), "{err:?}");
+    let demo = find_mir_function(&lowered, "demo");
+    let symbols = crate::clif_jit_test::clif_jit_symbols();
+    let error = radix_mir_clif::emit_jit_function(&lowered.validated, &lowered.interner, &symbols, None, demo.id);
+    assert!(matches!(error, Err(error) if format!("{error:?}").contains("point_wide_axis")));
 }

@@ -152,6 +152,21 @@ fn rows() → tensor<unsigned, [3]> {
 }
 
 #[test]
+fn space_arg_extrema_return_typed_points_without_changing_tensor_positions() {
+    analyze_ok_en(
+        r#"
+space Grid { axis size x ∈ [2, 4] axis size y ∈ [1, 3] fn total() → size ∴ x * y }
+space Empty { axis size x ∈ 0 ‥ 0 }
+fn high() → point<Grid> { return reduce via argmax from Grid let p ∴ p.total() }
+fn low() → point<Grid> { return reduce via argmin from Grid let [x, y] ∴ x * y }
+fn absent() → point<Grid> ∪ none { return reduce via argmax from Grid let p if false ∴ p.total() }
+fn empty() → point<Empty> ∪ none { return reduce via argmin from Empty let p ∴ p.x }
+fn tensor_index(tensor<f32, [2]> t) → signed { return reduce via argmax from t let x ∴ x }
+"#,
+    );
+}
+
+#[test]
 fn space_reduction_rejects_bad_patterns_and_effects() {
     let prefix = "space Grid { axis size x ∈ [2, 4] axis size y ∈ [1, 2] }\n";
     for (body, expected) in [
@@ -181,6 +196,73 @@ fn space_reduction_rejects_bad_patterns_and_effects() {
         "{prefix} fn test(tensor<unsigned, [2, 2]> xs) → unsigned {{ return ∑ from Grid with xs let p with x ∴ x }}"
     ));
     expect_error_diag(&joined, DiagnosticId::ReductionLockstepUnsupported);
+    let invalid_group = analyze_source_en(&format!(
+        "{prefix} fn test() → tensor<unsigned, [2]> {{ return ∑ from Grid at [i, j] per [i + 1] let [x, y] ∴ x * y }}"
+    ));
+    expect_error_diag(&invalid_group, DiagnosticId::ReductionGroupOpUnsupported);
+}
+
+#[test]
+fn space_domain_queries_do_not_make_class_names_value_receivers() {
+    let prefix = r#"
+genus Tab {
+    fixum signatus Z = 3
+    functio f() → signatus { redde 1 }
+}
+spatium S { axis magnitudo x ∈ [1, 2] }
+functio good(Tab t) → signatus { redde t.f() + Tab.Z + S.longitudo() }
+"#;
+    let _ = analyze_ok_la(prefix);
+    let bad = analyze_source_la(&format!(
+        "{prefix}\nfunctio bad() → signatus {{ redde Tab.f() }}"
+    ));
+    expect_error_diag(&bad, DiagnosticId::NameNotValue);
+}
+
+#[test]
+fn domain_point_queries_reject_unrelated_points() {
+    let bad = analyze_source_en(
+        r#"
+space A { axis size x ∈ [1, 2] }
+space B { axis size x ∈ [1, 2] }
+fn bad(point<B> p) → signed { return A.ordinal(p) }
+"#,
+    );
+    expect_error_diag(&bad, DiagnosticId::SemanticArgumentTypeMismatch);
+}
+
+#[test]
+fn domain_point_queries_admit_proven_widening_only() {
+    let prefix = r#"
+space Grid { axis size x ∈ [1, 2, 3] }
+space Small = Grid { with x ≼ 2 }
+fn wide(point<Small> p) → signed { return Grid.ordinal(p) }
+"#;
+    let _ = analyze_ok_en(prefix);
+    let bad = analyze_source_en(&format!(
+        "{prefix}\nfn narrow(point<Grid> p) → signed {{ return Small.ordinal(p) }}"
+    ));
+    expect_error_diag(&bad, DiagnosticId::SemanticArgumentTypeMismatch);
+    let bad_indices = analyze_source_en(&format!(
+        "{prefix}\nfn narrow_indices(point<Grid> p) → list<signed, [1]> {{ return Small.indices(p) }}"
+    ));
+    expect_error_diag(&bad_indices, DiagnosticId::SemanticArgumentTypeMismatch);
+}
+
+#[test]
+fn tensor_values_do_not_acquire_space_queries() {
+    let prefix = r#"
+space A { axis size x ∈ [1, 2] }
+fn rank(tensor<f32, [2]> t) → signed { return t.rank() }
+"#;
+    let _ = analyze_ok_en(prefix);
+    let bad = analyze_source_en(&format!(
+        "{prefix}\nfn invalid(tensor<f32, [2]> t, point<A> p) → signed {{ return t.ordinal(p) }}"
+    ));
+    assert!(
+        !bad.success(),
+        "tensor values are not implicitly space domains"
+    );
 }
 
 #[test]

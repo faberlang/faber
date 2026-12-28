@@ -30,7 +30,7 @@ import from "norma:console"
 #     counts all eight. The bounds are numbers, not 64-bit containers: nothing
 #     overflows while the loop counts, and the walk prints 8.
 #   • The step contract is checked at run time — `for range 0‥5 step s` with
-#     `mut int s ← -2` is not a compile error. The run prints its earlier
+#     `mut signed s ← -2` is not a compile error. The run prints its earlier
 #     output, then aborts when the loop is entered with
 #     "range step must be positive"; the program exits non-zero and the body
 #     never runs.

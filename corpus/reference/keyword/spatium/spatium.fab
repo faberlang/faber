@@ -1,0 +1,66 @@
++++ toml
+embed = true
+term = "spatium"
+explains = ["spatium", "punctum"]
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "spatium_decl", "space_member", "space_axis_decl", "space_constraint", "space_expr", "punctum_type", "itera_stmt"]
+productions = ["spatium_decl", "punctum_type"]
+category = "type"
+canonical = true
+summary = "Declare a finite space and visit typed points in it."
+syntax = "space Patch<size Side> { axis size edge ∈ [2, 4, 8] }"
+aliases = ["space", "point"]
+related = ["axis", "itera"]
+locale = "en"
+no_expected = "prints-nothing"
+
+[case.expect]
+check_only = true
+
++++ latex explain
+\subsection*{Model}
+A space declares ordered axes and a finite domain. A point carries the axis
+values for one member. A \texttt{with} predicate includes members, while
+\texttt{without} excludes the entire matching predicate. A method reads the
+point's axes; it does not add a dimension. A space is distinct from a tensor.
+
+\subsection*{Positions and values}
+In \texttt{for from Patches at [i, j] let [e, c]}, \texttt{i} and \texttt{j}
+are zero-based positions, while \texttt{e} and \texttt{c} are axis values. A
+hole does not renumber the remaining positions. \texttt{let p} instead binds
+one point, whose values and method are accessed as \texttt{p.edge} and
+\texttt{p.samples()}.
+
+\subsection*{Size witnesses}
+The \texttt{size Side} parameter is a compile-time witness. Writing
+\texttt{Patch<size 16>} specializes the space using that witness. An axis
+value obtained from a runtime point is a value, not a new specialization.
+The word \texttt{axis} also has existing tensor and kernel uses; \texttt{with}
+also joins ordinary lockstep sources.
+
++++ faber
+space Patch<size Side> {
+    axis size edge ∈ [2, 4, 8]
+    axis size channels ∈ [1, 3, 4]
+    with Side % edge ≡ 0
+    without edge ≡ 4 and channels ≡ 3
+    fn samples() → size ∴ edge * edge * channels
+}
+
+space Patches = Patch<size 16>
+
+fn inspect(point<Patches> p) → unsigned {
+    return p.samples()
+}
+
+fn visit() → void {
+    for from Patches at [i, j] let [e, c] {
+        let unsigned ? ← e * e * c
+    }
+
+    for from Patches let p {
+        let unsigned ? ← inspect(p)
+    }
+}
+
+main {}

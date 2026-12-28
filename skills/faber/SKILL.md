@@ -96,6 +96,12 @@ All examples use `en` (the product default).
 
 ## Bindings, Ownership & Holes
 
+### Space-domain queries
+
+A concrete declared space name denotes a finite domain when used as an iteration source or as the receiver of its domain queries. It is not a class static-method receiver. Spaces and tensors remain distinct; moving between them requires an explicit mapping or conversion.
+
+For a concrete domain `Patches`, `Patches.rank()` returns the axis count, `Patches.shape()` the positional extents, `Patches.capacity()` the dense rectangular capacity, and `Patches.length()` the number of members. `Patches[i]` returns the member at compact ordinal `i`, trapping if it does not exist. `Patches.ordinal(p)` returns a member point's compact ordinal; `Patches.indices(p)` returns its positional axis indices. The argument must belong to that domain, or be a point whose domain is proven to be a subset. Holes change compact ordinals without changing the remaining positional indices.
+
 ### Glyph Law
 
 - **Runtime effects (arrows):** `←` store, `↤` convert-then-store, `↦` explicit
@@ -313,6 +319,15 @@ main {
 
 ## Control Flow, Loops, Reductions & Dispatch
 
+- **Computational spaces:** `space Patch<size Side> { axis size edge ∈ [2, 4, 8] ... }`
+  declares a finite domain, distinct from tensor storage. `with` predicates
+  include points and `without` rejects the whole matching predicate. A
+  zero-argument method such as `fn samples() → size ∴ edge * edge` reads
+  the point's axes; it adds no field or axis. `space Patches = Patch<size 16>`
+  specializes the declaration with a compile-time size witness. `let p`
+  binds a point (`p.edge`, `p.samples()`); `at [i, j]` binds positions and
+  `let [e, c]` binds axis values in declaration order. A runtime value is not
+  a new specialization. See `faber explain space` and `faber explain point`.
 - **Conditionals & bodies:** `if c { … } elif c2 { … } else { … }` (no parens);
   `when c then a else b` (single-level value conditional); `then <stmt>` for
   one-statement arms; `∴ expr` for `then return expr` (void return is

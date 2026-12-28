@@ -42,14 +42,16 @@ impl FunctionBuilder<'_> {
         use radix_hir::HirReductionOp as Op;
         let ReductionExpr { op, source, coordinates, binding, filter, body, identity, conversion, expr, .. } =
             reduction;
-        if reduction.group.is_some()
-            || !reduction.lockstep.is_empty()
+        if !reduction.lockstep.is_empty()
             || reduction.filum.is_some()
             || self.is_device_lowering()
-            || matches!(op, Op::ArgMax | Op::ArgMin | Op::Param(_))
+            || (reduction.group.is_some() && matches!(op, Op::ArgMax | Op::ArgMin))
+            || matches!(op, Op::Param(_))
         {
-            self.errors
-                .push(MirError::not_yet(expr.span, "grouped, device, or arg-extremum space reduction"));
+            self.errors.push(MirError::not_yet(
+                expr.span,
+                "grouped arg-extremum, device, or custom space reduction",
+            ));
             return None;
         }
         let Type::Space(space) = self.normalized_type(source.ty?).clone() else {
@@ -95,11 +97,36 @@ impl FunctionBuilder<'_> {
         let term_ty = MirType::semantic(term_id);
         let boolean = MirType::semantic(self.types.primitive(Primitive::Bool));
         let integer = MirType::semantic(self.types.primitive(Primitive::Int));
+        let group_dims = if reduction.group.is_some() {
+            let Type::Tensor(_, shape) = self.normalized_type(expr.ty?) else {
+                return None;
+            };
+            let Some(dims) = i64s_from_literal_index(*shape, self.types) else {
+                self.errors.push(MirError::not_yet(
+                    expr.span,
+                    "grouped space reduction requires literal result extents",
+                ));
+                return None;
+            };
+            dims.into_iter()
+                .map(|dim| usize::try_from(dim).ok())
+                .collect::<Option<Vec<_>>>()?
+        } else {
+            Vec::new()
+        };
         let accumulator_ty = match op {
             Op::All | Op::Any => boolean,
-            Op::Max | Op::Min => term_ty,
-            Op::Sum | Op::Product | Op::Count | Op::First => result_ty,
-            Op::ArgMax | Op::ArgMin | Op::Param(_) => return None,
+            Op::Max | Op::Min | Op::ArgMax | Op::ArgMin => term_ty,
+            Op::Sum | Op::Product if reduction.group.is_some() => {
+                let Type::Tensor(element, _) = self.normalized_type(expr.ty?) else {
+                    return None;
+                };
+                MirType::semantic(*element)
+            }
+            Op::Count if reduction.group.is_none() => result_ty,
+            Op::Count => integer,
+            Op::Sum | Op::Product | Op::First => result_ty,
+            Op::Param(_) => return None,
         };
         let zero = match self.types.get(accumulator_ty.semantic_id()) {
             Type::Primitive(Primitive::Float) | Type::SizedNumeric(Primitive::Float, _) => MirConstant::Float(0.0),
@@ -115,7 +142,11 @@ impl FunctionBuilder<'_> {
         };
         let buckets = self.initialize_reduction_buckets(ReductionBucketSetup {
             op,
-            count: 1,
+            count: if reduction.group.is_some() {
+                group_dims.iter().product()
+            } else {
+                1
+            },
             initial,
             term: term_id,
             term_ty,
@@ -131,24 +162,32 @@ impl FunctionBuilder<'_> {
             None => None,
         };
         if descriptor.is_empty() || descriptor.is_constantly_false {
+            if matches!(op, Op::ArgMax | Op::ArgMin) {
+                return Some(identity.unwrap_or(MirOperand::Constant(MirConstant::Nil)));
+            }
             if op == Op::First {
                 return Some(MirOperand::Temp(buckets[0].accumulator));
             }
             return self.finish_tensor_reduction(TensorReductionResult {
                 op,
-                grouped: false,
+                grouped: reduction.group.is_some(),
                 dynamic_output: None,
                 identity,
                 buckets: &buckets,
                 result_ty,
                 accumulator_ty,
-                group_dims: &[],
+                group_dims: &group_dims,
                 rank: descriptor.rank(),
                 unfiltered: false,
                 dimensions: None,
                 span: expr.span,
             });
         }
+        let error_tensor = if reduction.group.is_some() {
+            Some(self.reduction_tensor(&buckets, result_ty, accumulator_ty, &group_dims, expr.span)?)
+        } else {
+            None
+        };
         let after = self.fresh_block(expr.span);
         let direct_pattern = op != Op::First
             && !uses_binding(body, filter, binding.0)
@@ -346,9 +385,9 @@ impl FunctionBuilder<'_> {
                 buckets: buckets.clone(),
                 coordinates: positions,
                 coordinate_ty: integer,
-                group: None,
-                group_dims: Vec::new(),
-                error_tensor: None,
+                group: reduction.group.cloned(),
+                group_dims: group_dims.clone(),
+                error_tensor: error_tensor.clone(),
                 dynamic_output: None,
                 element: Some(point),
             };
@@ -373,6 +412,17 @@ impl FunctionBuilder<'_> {
             Some(())
         })?;
         self.switch_to(after);
+        if matches!(op, Op::ArgMax | Op::ArgMin) {
+            return self.finish_space_arg_extremum(
+                &descriptor,
+                &buckets[0],
+                point_ty,
+                result_ty,
+                identity,
+                filter.is_none() && !matches!(self.types.get(result_ty.semantic_id()), Type::Option(_)),
+                expr.span,
+            );
+        }
         if op == Op::First {
             return Some(MirOperand::Temp(buckets[0].accumulator));
         }
@@ -383,13 +433,13 @@ impl FunctionBuilder<'_> {
         let dimensions = [1];
         self.finish_tensor_reduction(TensorReductionResult {
             op,
-            grouped: false,
+            grouped: reduction.group.is_some(),
             dynamic_output: None,
             identity,
             buckets: &buckets,
             result_ty,
             accumulator_ty,
-            group_dims: &[],
+            group_dims: &group_dims,
             rank: descriptor.rank(),
             unfiltered: filter.is_none() && known_nonempty,
             dimensions: known_nonempty.then_some(&dimensions),
