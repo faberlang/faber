@@ -39,6 +39,7 @@ pub use imported_ast::analyze_imported_ast;
 use imported_ast::analyze_parsed_body;
 
 mod discarded_hir;
+pub mod document_signing;
 mod evm_contract;
 /// Source-preserving Faber formatting and re-emission entry points.
 #[cfg(feature = "hir-faber")]
