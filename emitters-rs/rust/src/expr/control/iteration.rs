@@ -453,6 +453,7 @@ fn list_length_range_proof(
     };
     let mut safety = ListLengthBodySafety {
         codegen: emitter.codegen,
+        types: emitter.types,
         list_root: emitter.codegen.alias_bind_root(list),
         safe: true,
     };
@@ -542,6 +543,7 @@ fn is_list_payload(type_id: TypeId, types: &TypeTable) -> bool {
 struct ListLengthBodySafety<'a, 'cg> {
     codegen: &'a crate::module::RustCodegen<'cg>,
     list_root: DefId,
+    types: &'a TypeTable,
     safe: bool,
 }
 
@@ -567,8 +569,21 @@ impl radix_hir::visit::HirVisitor for ListLengthBodySafety<'_, '_> {
             return;
         }
         match &expression.kind {
-            // Unknown calls may mutate the list through a shared alias. Reject
-            // all calls rather than relying on local receiver spelling.
+            // Only scalar-returning, non-mutating intrinsic methods are known
+            // not to mutate or expose an alias. Still visit their arguments.
+            HirExpressionKind::MethodCall(receiver, method, _, args, _)
+                if receiver.ty.is_some_and(|ty| {
+                    expression
+                        .ty
+                        .is_some_and(|result| self.types.is_scalar_for_access_marker(result))
+                        && crate::intrinsics::lookup_method_for_type_id(
+                            ty,
+                            self.types,
+                            self.codegen.resolve_symbol(*method),
+                            args.len(),
+                        )
+                        .is_some_and(|row| !crate::intrinsics::is_mutating_receiver(row))
+                }) => {}
             HirExpressionKind::Call(..)
             | HirExpressionKind::MethodCall(..)
             | HirExpressionKind::Closure(..) => self.safe = false,
@@ -3106,6 +3121,7 @@ fn generate_borrowed_array_for_expr_with_emitter(
         if let Some(list_root) = root {
             let mut safety = ListLengthBodySafety {
                 codegen: emitter.codegen,
+                types: emitter.types,
                 list_root,
                 safe: true,
             };
@@ -3198,6 +3214,9 @@ fn generate_borrowed_array_for_expr_with_emitter(
                     emitter.generate_narrowed_use_mut(iter)?;
                 } else {
                     emitter.generate_narrowed_use(iter)?;
+                }
+                if snapshot_place && !borrow_mut_item {
+                    emitter.writer.write(".clone()");
                 }
                 emitter.writer.write(").");
                 emitter.writer.write(if borrow_mut_item {
