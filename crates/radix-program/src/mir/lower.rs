@@ -2693,7 +2693,7 @@ fn instantiate_package_generics<'a>(
     let joined_validation =
         extra_validation.map(|validation| validation.joined_with_context(&prior_context));
     let (extra, registrations) =
-        radix_mir_lower::lower::instantiate_merged_generic_calls_with_existing_monomorphizations(
+        radix_mir_lower::lower::instantiate_merged_generic_calls_with_closure_environments(
             &mut program,
             &templates,
             &generic_params,
@@ -2710,6 +2710,7 @@ fn instantiate_package_generics<'a>(
             &merged.tensor_edge_policy_metadata,
             true,
             &merged.monomorphizations,
+            &mut merged.closure_environments,
         )
         .map_err(|errors| {
             errors
@@ -3730,7 +3731,7 @@ fn append_shifted_library_parts<'a>(
             .map_err(|message| vec![mir_lowering_diag(diagnostic_path, message)])?;
         types.copy_space_metadata_from(&context.types);
         let (monomorphizations, registrations) =
-            radix_mir_lower::lower::instantiate_merged_generic_calls_with_existing_monomorphizations(
+            radix_mir_lower::lower::instantiate_merged_generic_calls_with_closure_environments(
                 &mut merged_program,
                 &templates,
                 &generic_params,
@@ -3744,6 +3745,7 @@ fn append_shifted_library_parts<'a>(
                 &merged.tensor_edge_policy_metadata,
                 false,
                 &merged.monomorphizations,
+                &mut merged.closure_environments,
             )
             .map_err(|errors| {
                 errors

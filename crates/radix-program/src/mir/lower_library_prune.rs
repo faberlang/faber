@@ -199,13 +199,38 @@ pub(super) fn prune_unreachable_library_functions(
         }
         // Final keep sets (computed against the settled seed): filter each
         // library program to its reachable functions and keep only the
-        // closure environments those functions reference.
+        // closure environments those functions or retained templates reference.
         for (library, keep) in library_parts.iter_mut().zip(keep_sets.iter()) {
+            let retained_prelaunch_templates: HashSet<MirFunctionId> = library
+                .templates
+                .iter()
+                .filter(|template| {
+                    template
+                        .source
+                        .is_some_and(|source| reachable_seed.contains(&source))
+                })
+                .filter_map(|template| {
+                    library
+                        .device_function_metadata
+                        .get(&template.id)
+                        .and_then(|row| row.prelaunch)
+                })
+                .collect();
             let mut referenced_environments = HashSet::new();
             for function_id in keep.iter().copied() {
                 referenced_environments.extend(
                     scan_mir_function_references(&library.program, function_id).environments,
                 );
+            }
+            for template in &library.templates {
+                if template
+                    .source
+                    .is_some_and(|source| reachable_seed.contains(&source))
+                    || retained_prelaunch_templates.contains(&template.id)
+                {
+                    referenced_environments
+                        .extend(scan_mir_function_body_references(template).environments);
+                }
             }
             // Rows keyed by a pruned program function go with it. A key that
             // names no program function at all is a generic template's row
@@ -256,21 +281,6 @@ pub(super) fn prune_unreachable_library_functions(
                 &mut library.carried_ranges,
                 &mut library.proven_int_ranges,
             );
-            let retained_prelaunch_templates: HashSet<MirFunctionId> = library
-                .templates
-                .iter()
-                .filter(|template| {
-                    template
-                        .source
-                        .is_some_and(|source| reachable_seed.contains(&source))
-                })
-                .filter_map(|template| {
-                    library
-                        .device_function_metadata
-                        .get(&template.id)
-                        .and_then(|row| row.prelaunch)
-                })
-                .collect();
             library.templates.retain(|template| {
                 template
                     .source

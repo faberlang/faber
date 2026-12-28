@@ -1575,17 +1575,17 @@ pub(in crate::mir) fn lower_package_units_with_host_mir_cache<'a>(
         )?);
         let mut templates = library.templates.clone();
         shift_templates(&mut templates, offset);
-        // A template body that names a function of its own library (a
-        // synthetic failure-conversion helper behind `⇥`) cannot be
+        // A template body that names a function or closure environment of its
+        // own library (for example, a synthetic failure-conversion helper
+        // behind `⇥` or a capture closure inside a generic method) cannot be
         // instantiated before that library is appended: the instance would
-        // call a function id the merged program does not hold yet, and the
-        // merge validation rejects it. Such templates instantiate when their
-        // library is appended, which sees the whole merged program including
-        // the entry and sibling call sites.
+        // reference a function or environment id the merged program does not
+        // hold yet, and merge validation rejects it. Such templates
+        // instantiate when their library is appended, which sees the whole
+        // merged program including the entry and sibling call sites.
         templates.retain(|template| {
-            scan_mir_function_body_references(template)
-                .functions
-                .is_empty()
+            let scan = scan_mir_function_body_references(template);
+            scan.functions.is_empty() && scan.environments.is_empty()
         });
         future_library_templates.extend(templates);
         future_library_generic_params.extend(library.generic_params.clone());

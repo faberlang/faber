@@ -1,0 +1,54 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+import from "./helper"
+
+fn compose<A, B, C>((A) capture → B first, (B) capture → C second) → (A) capture → C {
+    return fn (A x) capture → C ∴ second(first(x))
+}
+
+main {
+    let signed offset ← 1
+    let (signed) capture → signed piped ← compose(fn (signed x) capture → signed ∴ x + offset, fn (signed y) capture → signed ∴ y * 2)
+    assert piped(20) ≡ 42
+
+    let signed bonus ← 10
+    let helper.Router r ← helper.new_router()
+    r.register_fn("@acme/math:sum_pair", fn (helper.Pair p) capture → signed ∴ p.a + p.b + bonus)
+    r.register_fn<signed, signed>("@acme/math:double", fn (signed x) capture → signed ∴ x * 2)
+    let value v1 ← r.dispatch("@acme/math:sum_pair", helper.Pair { a ← 12, b ← 20 } ↦ value) ⊥ null
+    let signed n1 ↤ v1 ⊥ -1
+    assert n1 ≡ 42
+
+    let value v2 ← r.dispatch("@acme/math:double", 21 ↦ value) ⊥ null
+    let signed n2 ↤ v2 ⊥ -1
+    assert n2 ≡ 42
+
+    let string prefix ← "ok:"
+    let (value) capture → value ⇥ string wrapped ← helper.wrap_typed<string, string>(fn (string s) capture → string ∴ prefix + s)
+    let value v3 ← wrapped("hi" ↦ value) ⊥ null
+    let string s3 ↤ v3 ⊥ ""
+    assert s3 ≡ "ok:hi"
+
+    let value bad ← r.dispatch("@acme/math:double", "wrong" ↦ value) ⊥ (-7 ↦ value)
+    let signed bad_code ↤ bad ⊥ 0
+    assert bad_code ≡ -7
+
+    let () capture → () capture → signed nested_int ← helper.make_nested_adder<signed>(100, 41)
+    let () capture → signed inner_int ← nested_int()
+    assert inner_int() ≡ 42
+
+    let () capture → () capture → signed nested_str ← helper.make_nested_adder<string>("tag", 99)
+    let () capture → signed inner_str ← nested_str()
+    assert inner_str() ≡ 100
+    console.out ⇇ "§\n"("generic-closure-capture-ok")
+}
+
++++ text stdout
+generic-closure-capture-ok
