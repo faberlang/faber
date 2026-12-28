@@ -305,21 +305,18 @@ pub(crate) fn try_decode_bytes_list(
     } else {
         body.write("faberFail(\"bits list length mismatch\", 70)");
     }
-    body.write(&format!(" }}; var _fabresult: [{swift}] = []; for _faboffset in Swift.stride(from: 0, to: _fabbytes.count, by: {size}) {{ let _fabword: UInt64 = "));
+    body.write(&format!(" }}; var _fabresult: [{swift}] = []; for _faboffset in Swift.stride(from: 0, to: _fabbytes.count, by: {size}) {{ var _fabword: UInt64 = 0; "));
     for index in 0..size {
-        if index != 0 {
-            body.write(" | ");
-        }
         let shift = match hint {
             radix_codegen_shared::hints::EndianHint::Le => index * 8,
             radix_codegen_shared::hints::EndianHint::Be => (size - 1 - index) * 8,
         };
         body.write(&format!(
-            "(UInt64(_fabbytes[_faboffset + {index}]) << {shift})"
+            "_fabword |= UInt64(_fabbytes[_faboffset + {index}]) << {shift}; "
         ));
     }
     body.write(&format!(
-        "; _fabresult.append({swift}(truncatingIfNeeded: _fabword)) }}; return _fabresult"
+        "_fabresult.append({swift}(truncatingIfNeeded: _fabword)) }}; return _fabresult"
     ));
     let body = body.finish();
     let (expr_try, has_await) = crate::expr::collection::swift_expr_escaping_effects(&body);

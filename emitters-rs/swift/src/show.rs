@@ -130,12 +130,14 @@ pub(crate) fn show_member(
         Type::Matrix(element, _) => {
             let row = "_fabmatrix.data[_fabrow * _fabmatrix.cols + _fabcol]";
             let item = show_member(codegen, row, *element, false);
+            let element_ty =
+                crate::types::type_to_swift(codegen, *element).unwrap_or_else(|_| "_".to_owned());
             // The payload is an explicit argument so a surrounding `.map { … $0 … }`
             // keeps `$0` in the outer closure. An inner `let _fabmatrix = $0`
             // would bind the shorthand to this closure, which is then called
             // with no argument.
             format!(
-                "({{ (_fabmatrix) in \"[\" + (0..<_fabmatrix.rows).map {{ _fabrow in \"[\" + (0..<_fabmatrix.cols).map {{ _fabcol in {item} }}.joined(separator: \", \") + \"]\" }}.joined(separator: \", \") + \"]\" }})({value})"
+                "({{ (_fabmatrix: FaberMatrix<{element_ty}>) -> String in var _fabrows: [String] = []; for _fabrow in 0..<_fabmatrix.rows {{ var _fabitems: [String] = []; for _fabcol in 0..<_fabmatrix.cols {{ _fabitems.append({item}) }}; _fabrows.append(\"[\" + _fabitems.joined(separator: \", \") + \"]\") }}; return \"[\" + _fabrows.joined(separator: \", \") + \"]\" }})({value})"
             )
         }
         // A `copia` prints in list shape, its elements shown as a `list`

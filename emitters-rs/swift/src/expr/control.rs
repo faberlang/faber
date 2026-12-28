@@ -5371,10 +5371,10 @@ fn generate_bytes_endian_numeric_conversio(
                 radix_codegen_shared::hints::EndianHint::Le => index * 8,
                 radix_codegen_shared::hints::EndianHint::Be => (byte_count - 1 - index) * 8,
             };
-            format!("(UInt64(_fabbytes[{index}]) << {shift})")
+            format!("_fabword |= UInt64(_fabbytes[{index}]) << {shift}; ")
         })
         .collect::<Vec<_>>()
-        .join(" | ");
+        .join("");
 
     let catchable_failure = codegen.in_call_default.get() || codegen.at_read_try() == "try ";
     if recovery.is_none() {
@@ -5415,7 +5415,7 @@ fn generate_bytes_endian_numeric_conversio(
         body.write("faberFail(\"list<b8> endian width mismatch\", 65)");
     }
     body.write(&format!(
-        " }}; let _fabword: UInt64 = {shifts}; return {carrier}"
+        " }}; var _fabword: UInt64 = 0; {shifts}return {carrier}"
     ));
     let body = body.finish();
     let (expr_try, body_await) = collection::swift_expr_escaping_effects(&body);
