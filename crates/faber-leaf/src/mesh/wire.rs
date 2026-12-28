@@ -1,5 +1,10 @@
 //! Owned zero-copy `FCH1` wire packet buffer and non-blocking socket connection
 //! wrapper shared by mesh node links and the persistent admin client.
+//!
+//! Each incoming frame reads its 28-byte header first and then reads its exact
+//! route + payload bytes directly from the kernel socket into one owned `Vec<u8>`,
+//! so even coalesced frames never copy payload bytes in userspace from receive
+//! through in-place header mutation (`conv_id`, `ttl`, `hops`) to outbound write.
 
 use super::types::{MAX_OUTBOUND_HARD, OUTBOUND_SHRINK_TARGET};
 use faber_channel_wire::protocol::{
@@ -8,7 +13,7 @@ use faber_channel_wire::protocol::{
 };
 use faber_channel_wire::reactor::Reactor;
 use std::collections::VecDeque;
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::os::unix::io::AsRawFd;
 use std::os::unix::net::UnixStream;
 
@@ -107,12 +112,35 @@ fn read_u32_at(bytes: &[u8], offset: usize) -> u32 {
         .map_or(0, u32::from_le_bytes)
 }
 
-/// Non-blocking `UnixStream` with zero-copy packet framing and shrinking outbound queue.
+/// Outcome of one bounded incremental socket read pass.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ReadOutcome {
+    /// Socket drained to `WouldBlock` within the per-turn byte budget.
+    Drained,
+    /// Hit the per-turn byte budget while more bytes may remain readable.
+    BudgetHit,
+    /// Peer closed the stream or sent an invalid frame header/route.
+    Closed,
+}
+
+enum RxState {
+    Header {
+        buf: [u8; HEADER_LEN],
+        filled: usize,
+    },
+    Body {
+        bytes: Vec<u8>,
+        filled: usize,
+        kind: FrameKind,
+        route_end: usize,
+    },
+}
+
+/// Non-blocking `UnixStream` with exact-frame zero-copy reading and shrinking outbound queue.
 pub(super) struct MeshConn {
     pub id: u64,
     pub stream: UnixStream,
-    rx_buf: Vec<u8>,
-    rx_head: usize,
+    rx: RxState,
     active_write: Vec<u8>,
     active_head: usize,
     outbound: VecDeque<Vec<u8>>,
@@ -126,8 +154,10 @@ impl MeshConn {
         Self {
             id,
             stream,
-            rx_buf: Vec::new(),
-            rx_head: 0,
+            rx: RxState::Header {
+                buf: [0u8; HEADER_LEN],
+                filled: 0,
+            },
             active_write: Vec::new(),
             active_head: 0,
             outbound: VecDeque::new(),
@@ -137,79 +167,95 @@ impl MeshConn {
         }
     }
 
-    pub(super) fn push_rx(&mut self, chunk: &[u8]) {
-        self.rx_buf.extend_from_slice(chunk);
-    }
-
-    /// Extract the next complete [`WirePacket`] from the receive buffer.
-    /// When the buffer holds exactly one frame at offset 0, takes ownership via `mem::take`.
-    pub(super) fn next_packet(&mut self) -> Result<Option<WirePacket>, ProtoError> {
-        let avail = self.rx_buf.len().saturating_sub(self.rx_head);
-        if avail < HEADER_LEN {
-            return Ok(None);
-        }
-        let Some(hdr) = self.rx_buf.get(self.rx_head..self.rx_head + HEADER_LEN) else {
-            return Ok(None);
-        };
-        let magic: [u8; 4] = hdr
-            .get(0..4)
-            .and_then(|s| s.try_into().ok())
-            .unwrap_or([0; 4]);
-        if magic != MAGIC {
-            return Err(ProtoError::BadMagic(magic));
-        }
-        let kind = FrameKind::from_u8(hdr.get(4).copied().unwrap_or(0))?;
-        let route_len = usize::try_from(read_u32_at(hdr, 20)).unwrap_or(usize::MAX);
-        let payload_len = usize::try_from(read_u32_at(hdr, 24)).unwrap_or(usize::MAX);
-        if route_len > MAX_ROUTE_BYTES {
-            return Err(ProtoError::RouteTooLong(route_len));
-        }
-        if payload_len > MAX_PAYLOAD_BYTES {
-            return Err(ProtoError::PayloadTooLong(payload_len));
-        }
-        let route_end = HEADER_LEN
-            .checked_add(route_len)
-            .ok_or(ProtoError::RouteTooLong(route_len))?;
-        let total = route_end
-            .checked_add(payload_len)
-            .ok_or(ProtoError::PayloadTooLong(payload_len))?;
-        if avail < total {
-            return Ok(None);
-        }
-        if let Some(route_slice) = self
-            .rx_buf
-            .get(self.rx_head + HEADER_LEN..self.rx_head + route_end)
-            && std::str::from_utf8(route_slice).is_err()
-        {
-            return Err(ProtoError::InvalidUtf8);
-        }
-
-        let bytes = if self.rx_head == 0 && self.rx_buf.len() == total {
-            std::mem::take(&mut self.rx_buf)
-        } else {
-            let start = self.rx_head;
-            let out = self
-                .rx_buf
-                .get(start..start + total)
-                .map_or_else(Vec::new, <[u8]>::to_vec);
-            self.rx_head = start + total;
-            if self.rx_head == self.rx_buf.len() {
-                self.rx_buf.clear();
-                self.rx_head = 0;
-                if self.rx_buf.capacity() > OUTBOUND_SHRINK_TARGET {
-                    self.rx_buf.shrink_to(OUTBOUND_SHRINK_TARGET);
+    /// Read up to `max_bytes` directly from `self.stream` into independently owned
+    /// [`WirePacket`] buffers without coalescing copies.
+    pub(super) fn read_packets_bounded(
+        &mut self,
+        max_bytes: usize,
+        out: &mut Vec<WirePacket>,
+    ) -> ReadOutcome {
+        let mut bytes_read = 0usize;
+        while bytes_read < max_bytes {
+            let budget = max_bytes - bytes_read;
+            match &mut self.rx {
+                RxState::Header { buf, filled } => {
+                    let want = (HEADER_LEN - *filled).min(budget);
+                    match read_nonblocking(&mut self.stream, &mut buf[*filled..*filled + want]) {
+                        Ok(Some(0)) | Err(()) => return ReadOutcome::Closed,
+                        Ok(None) => return ReadOutcome::Drained,
+                        Ok(Some(n)) => {
+                            *filled += n;
+                            bytes_read = bytes_read.saturating_add(n);
+                        }
+                    }
+                    if *filled < HEADER_LEN {
+                        continue;
+                    }
+                    let hdr = *buf;
+                    let Ok((kind, route_end, total)) = parse_header(&hdr) else {
+                        return ReadOutcome::Closed;
+                    };
+                    let mut bytes = vec![0u8; total];
+                    bytes[..HEADER_LEN].copy_from_slice(&hdr);
+                    if total == HEADER_LEN {
+                        self.rx = RxState::Header {
+                            buf: [0u8; HEADER_LEN],
+                            filled: 0,
+                        };
+                        out.push(WirePacket {
+                            bytes,
+                            kind,
+                            route_end,
+                        });
+                    } else {
+                        self.rx = RxState::Body {
+                            bytes,
+                            filled: HEADER_LEN,
+                            kind,
+                            route_end,
+                        };
+                    }
                 }
-            } else if self.rx_head >= OUTBOUND_SHRINK_TARGET {
-                self.rx_buf.drain(..self.rx_head);
-                self.rx_head = 0;
+                RxState::Body {
+                    bytes,
+                    filled,
+                    kind,
+                    route_end,
+                } => {
+                    let rem = bytes.len() - *filled;
+                    let want = rem.min(budget);
+                    match read_nonblocking(&mut self.stream, &mut bytes[*filled..*filled + want]) {
+                        Ok(Some(0)) | Err(()) => return ReadOutcome::Closed,
+                        Ok(None) => return ReadOutcome::Drained,
+                        Ok(Some(n)) => {
+                            *filled += n;
+                            bytes_read = bytes_read.saturating_add(n);
+                        }
+                    }
+                    if *filled < bytes.len() {
+                        continue;
+                    }
+                    let finished_kind = *kind;
+                    let finished_route_end = *route_end;
+                    let finished_bytes = std::mem::take(bytes);
+                    self.rx = RxState::Header {
+                        buf: [0u8; HEADER_LEN],
+                        filled: 0,
+                    };
+                    if let Some(route_slice) = finished_bytes.get(HEADER_LEN..finished_route_end)
+                        && std::str::from_utf8(route_slice).is_err()
+                    {
+                        return ReadOutcome::Closed;
+                    }
+                    out.push(WirePacket {
+                        bytes: finished_bytes,
+                        kind: finished_kind,
+                        route_end: finished_route_end,
+                    });
+                }
             }
-            out
-        };
-        Ok(Some(WirePacket {
-            bytes,
-            kind,
-            route_end,
-        }))
+        }
+        ReadOutcome::BudgetHit
     }
 
     pub(super) fn pending_bytes(&self) -> usize {
@@ -239,8 +285,8 @@ impl MeshConn {
     }
 
     #[cfg(test)]
-    pub(super) fn peek_back_packet_ptr(&self) -> Option<*const u8> {
-        self.outbound.back().map(Vec::as_ptr)
+    pub(super) fn queued_packet_ptrs(&self) -> Vec<*const u8> {
+        self.outbound.iter().map(Vec::as_ptr).collect()
     }
 
     fn promote_next_packet(&mut self) -> bool {
@@ -292,4 +338,41 @@ impl MeshConn {
         }
         true
     }
+}
+
+fn read_nonblocking(stream: &mut UnixStream, dst: &mut [u8]) -> Result<Option<usize>, ()> {
+    loop {
+        match stream.read(dst) {
+            Ok(n) => return Ok(Some(n)),
+            Err(err) if err.kind() == io::ErrorKind::WouldBlock => return Ok(None),
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
+            Err(_) => return Err(()),
+        }
+    }
+}
+
+fn parse_header(hdr: &[u8; HEADER_LEN]) -> Result<(FrameKind, usize, usize), ProtoError> {
+    let magic: [u8; 4] = hdr
+        .get(0..4)
+        .and_then(|s| s.try_into().ok())
+        .unwrap_or([0; 4]);
+    if magic != MAGIC {
+        return Err(ProtoError::BadMagic(magic));
+    }
+    let kind = FrameKind::from_u8(hdr[4])?;
+    let route_len = usize::try_from(read_u32_at(hdr, 20)).unwrap_or(usize::MAX);
+    let payload_len = usize::try_from(read_u32_at(hdr, 24)).unwrap_or(usize::MAX);
+    if route_len > MAX_ROUTE_BYTES {
+        return Err(ProtoError::RouteTooLong(route_len));
+    }
+    if payload_len > MAX_PAYLOAD_BYTES {
+        return Err(ProtoError::PayloadTooLong(payload_len));
+    }
+    let route_end = HEADER_LEN
+        .checked_add(route_len)
+        .ok_or(ProtoError::RouteTooLong(route_len))?;
+    let total = route_end
+        .checked_add(payload_len)
+        .ok_or(ProtoError::PayloadTooLong(payload_len))?;
+    Ok((kind, route_end, total))
 }

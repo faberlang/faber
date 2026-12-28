@@ -16,7 +16,6 @@ pub(super) const CALL_TTL: u8 = DEFAULT_TTL;
 pub(super) const OUTBOUND_SHRINK_TARGET: usize = DECODER_SHRINK_THRESHOLD;
 pub(super) const MAX_OUTBOUND_HARD: usize = 16 * 1024 * 1024;
 pub(super) const MAX_READ_BYTES_PER_TURN: usize = 256 * 1024;
-pub(super) const READ_CHUNK_BYTES: usize = 64 * 1024;
 pub(super) const LSA_COALESCE_MS: u64 = 5;
 pub(super) const SPF_COALESCE_MS: u64 = 15;
 pub(super) const MAX_DIGEST_NODE_COUNT: usize = 65_536;

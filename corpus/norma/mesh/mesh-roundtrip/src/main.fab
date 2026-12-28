@@ -65,6 +65,32 @@ fn serve_once(mesh.Node dst, bool fail_reply) → bool {
     return false
 }
 
+fn wait_request_held(mesh.Node dst) → bool {
+    for exclusive 150 {
+        let list<mesh.Event> evs ← dst.next_events(25, 16) ⊥ empty
+
+        for from evs let ev {
+            if ev.kind ≡ "request" then return true
+        }
+    }
+
+    return false
+}
+
+fn wait_disconnect_reply(mesh.Node src, signed req_id) → bool {
+    for exclusive 150 {
+        let list<mesh.Event> evs ← src.next_events(25, 16) ⊥ empty
+
+        for from evs let ev {
+            if ev.kind ≡ "reply" and ev.req_id ≡ req_id {
+                return ¬ ev.ok and ev.error ≡ "peer_disconnected"
+            }
+        }
+    }
+
+    return false
+}
+
 fn probe_transit(mesh.Node src, mesh.Node dst, signed req_id, string route, signed want_hops, bool fail_reply) → bool {
     let void ? ← src.call_async(req_id, route, "ping" ↦ value) ⊥ pass
     mut bool served ← false
@@ -114,17 +140,30 @@ fn check_anycast_and_transit(mesh.Node n0, mesh.Node n1, mesh.Node n3) → bool 
     return st1.transit_forwarded ≽ 2 and st1.local_served ≡ 0 and st1.active_splices ≡ 0
 }
 
-fn check_healing(mesh.Node n0, mesh.Node n1, mesh.Node n2, mesh.Node n3) → bool {
+fn check_inflight_drop_and_healing(mesh.Node n0, mesh.Node n1, mesh.Node n2, mesh.Node n3) → bool {
+    let void ? ← n0.call_async(2, "@mesh/n-3:compute", "hold" ↦ value) ⊥ pass
+
+    if ¬ wait_request_held(n3) then return false
+
+    let mesh.NodeStats before ← n1.stats() ⊥ mesh.NodeStats {}
+
+    if before.active_splices ≢ 1 then return false
+
     let bool ? ← n1.drop_link(3)
     let bool ? ← n3.drop_link(1)
 
+    if ¬ wait_disconnect_reply(n0, 2) then return false
+
+    let mesh.NodeStats after ← n1.stats() ⊥ mesh.NodeStats {}
+
+    if after.active_splices ≢ 0 then return false
+
     if ¬ wait_route_hop(n0, "@mesh/n-3:compute", 2, 2) then return false
 
-    if ¬ probe_transit(n0, n3, 2, "@mesh/n-3:compute", 2, true) then return false
+    if ¬ probe_transit(n0, n3, 3, "@mesh/n-3:compute", 2, true) then return false
 
-    let mesh.NodeStats st1 ← n1.stats() ⊥ mesh.NodeStats {}
     let mesh.NodeStats st2 ← n2.stats() ⊥ mesh.NodeStats {}
-    return st1.active_splices ≡ 0 and st2.active_splices ≡ 0
+    return st2.active_splices ≡ 0
 }
 
 main {
@@ -142,7 +181,7 @@ main {
     assert link_pair(n0, 0, s0, n2, 2, s2)
     assert link_pair(n2, 2, s2, n3, 3, s3)
     assert check_anycast_and_transit(n0, n1, n3)
-    assert check_healing(n0, n1, n2, n3)
+    assert check_inflight_drop_and_healing(n0, n1, n2, n3)
     assert probe_admin_batch(s0, s3)
     assert n0.stop()
     assert n1.stop()

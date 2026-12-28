@@ -2,8 +2,7 @@
 
 use super::types::{
     BestRoute, CALL_TTL, FIRST_CONN_TOKEN, InboundReq, LsaEntry, NodeCmd, NodeConn, NodeConnRole,
-    NodeHandle, NodeStats, OutboundCall, READ_CHUNK_BYTES, SplicePeer, TOKEN_LISTENER, TOKEN_WAKE,
-    push_node_event,
+    NodeHandle, NodeStats, OutboundCall, SplicePeer, TOKEN_LISTENER, TOKEN_WAKE, push_node_event,
 };
 use crate::channel::conn::prepare_bind_path;
 use faber_channel_wire::protocol::{FLAG_END_STREAM, FrameKind, RawFrame, Value, encode_value_vec};
@@ -60,7 +59,6 @@ pub(super) struct NodeState {
     pub(super) stats: NodeStats,
     pub(super) events: Arc<(Mutex<VecDeque<Value>>, Condvar)>,
     pub(super) pending_drops: Vec<u64>,
-    pub(super) read_scratch: Vec<u8>,
     pub(super) more_reads_pending: bool,
     pub(super) stopping: bool,
 }
@@ -176,7 +174,6 @@ impl NodeState {
             stats: NodeStats::default(),
             events,
             pending_drops: Vec::new(),
-            read_scratch: vec![0u8; READ_CHUNK_BYTES],
             more_reads_pending: false,
             stopping: false,
         })

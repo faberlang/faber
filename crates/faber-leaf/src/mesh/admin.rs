@@ -1,9 +1,8 @@
 //! Persistent non-blocking admin controller client supporting parallel batched
 //! RPCs (`admin_call_many`) over one shared `kqueue`/`epoll` background reactor.
 
-use super::types::{
-    FIRST_CONN_TOKEN, MAX_READ_BYTES_PER_TURN, MeshConn, READ_CHUNK_BYTES, TOKEN_WAKE,
-};
+use super::types::{FIRST_CONN_TOKEN, MAX_READ_BYTES_PER_TURN, MeshConn, TOKEN_WAKE};
+use super::wire::ReadOutcome;
 use crate::channel::conn::{NonBlockingConnect, start_nonblocking_connect, take_socket_error};
 use faber_channel_wire::protocol::{
     FLAG_END_STREAM, FrameKind, RawFrame, Value, decode_value, encode_value_vec,
@@ -11,7 +10,7 @@ use faber_channel_wire::protocol::{
 use faber_channel_wire::reactor::{Event, Reactor};
 use faber_channel_wire::sys::{close_fd, drain_wake, ignore_sigpipe, make_wake_pipe, trigger_wake};
 use std::collections::HashMap;
-use std::io::{self, Read};
+use std::io;
 use std::os::unix::io::{AsRawFd, RawFd};
 use std::os::unix::net::UnixStream;
 use std::sync::{Mutex, OnceLock, mpsc};
@@ -139,7 +138,6 @@ struct AdminEngine {
     connecting: HashMap<u64, ConnectingAdmin>,
     retries: Vec<RetryAdminConnect>,
     name_to_cid: HashMap<String, u64>,
-    read_scratch: Vec<u8>,
     more_reads_pending: bool,
 }
 
@@ -154,7 +152,6 @@ impl AdminEngine {
             connecting: HashMap::new(),
             retries: Vec::new(),
             name_to_cid: HashMap::new(),
-            read_scratch: vec![0u8; READ_CHUNK_BYTES],
             more_reads_pending: false,
         })
     }
@@ -358,81 +355,49 @@ impl AdminEngine {
     }
 
     fn read_peer(&mut self, cid: u64) {
-        let mut bytes_read = 0usize;
-        let mut should_drop = false;
-
-        while bytes_read < MAX_READ_BYTES_PER_TURN {
-            let mut hit_would_block = false;
-            let Some(peer) = self.peers.get_mut(&cid) else {
-                return;
-            };
-            loop {
-                match peer.raw.stream.read(&mut self.read_scratch) {
-                    Ok(0) => {
-                        should_drop = true;
-                        break;
+        let mut packets = Vec::new();
+        let outcome = match self.peers.get_mut(&cid) {
+            Some(peer) => peer
+                .raw
+                .read_packets_bounded(MAX_READ_BYTES_PER_TURN, &mut packets),
+            None => return,
+        };
+        if let Some(peer) = self.peers.get_mut(&cid) {
+            for pkt in packets {
+                match pkt.kind() {
+                    FrameKind::Item => {
+                        let val = decode_value(pkt.payload()).unwrap_or(Value::Nil);
+                        let conv_id = pkt.conv_id();
+                        if (pkt.flags() & FLAG_END_STREAM) != 0 {
+                            if let Some(w) = peer.calls.remove(&conv_id) {
+                                drop(w.tx.send(Ok(val)));
+                            }
+                        } else if let Some(w) = peer.calls.get_mut(&conv_id) {
+                            w.item = Some(val);
+                        }
                     }
-                    Ok(n) => {
-                        peer.raw.push_rx(&self.read_scratch[..n]);
-                        bytes_read = bytes_read.saturating_add(n);
-                        break;
+                    FrameKind::Done => {
+                        if let Some(w) = peer.calls.remove(&pkt.conv_id()) {
+                            drop(w.tx.send(Ok(w.item.unwrap_or(Value::Nil))));
+                        }
                     }
-                    Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
-                        hit_would_block = true;
-                        break;
+                    FrameKind::Error => {
+                        if let Some(w) = peer.calls.remove(&pkt.conv_id()) {
+                            let msg = decode_value(pkt.payload())
+                                .ok()
+                                .and_then(|v| v.as_str().map(str::to_owned))
+                                .unwrap_or_else(|| "remote_error".to_owned());
+                            drop(w.tx.send(Err(msg)));
+                        }
                     }
-                    Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
-                    Err(_) => {
-                        should_drop = true;
-                        break;
-                    }
+                    _ => {}
                 }
-            }
-            while !should_drop {
-                match peer.raw.next_packet() {
-                    Ok(Some(pkt)) => match pkt.kind() {
-                        FrameKind::Item => {
-                            let val = decode_value(pkt.payload()).unwrap_or(Value::Nil);
-                            let conv_id = pkt.conv_id();
-                            if (pkt.flags() & FLAG_END_STREAM) != 0 {
-                                if let Some(w) = peer.calls.remove(&conv_id) {
-                                    drop(w.tx.send(Ok(val)));
-                                }
-                            } else if let Some(w) = peer.calls.get_mut(&conv_id) {
-                                w.item = Some(val);
-                            }
-                        }
-                        FrameKind::Done => {
-                            if let Some(w) = peer.calls.remove(&pkt.conv_id()) {
-                                drop(w.tx.send(Ok(w.item.unwrap_or(Value::Nil))));
-                            }
-                        }
-                        FrameKind::Error => {
-                            if let Some(w) = peer.calls.remove(&pkt.conv_id()) {
-                                let msg = decode_value(pkt.payload())
-                                    .ok()
-                                    .and_then(|v| v.as_str().map(str::to_owned))
-                                    .unwrap_or_else(|| "remote_error".to_owned());
-                                drop(w.tx.send(Err(msg)));
-                            }
-                        }
-                        _ => {}
-                    },
-                    Ok(None) => break,
-                    Err(_) => {
-                        should_drop = true;
-                        break;
-                    }
-                }
-            }
-            if should_drop || hit_would_block {
-                break;
             }
         }
-        if should_drop {
-            self.drop_peer(cid);
-        } else if bytes_read >= MAX_READ_BYTES_PER_TURN {
-            self.more_reads_pending = true;
+        match outcome {
+            ReadOutcome::Closed => self.drop_peer(cid),
+            ReadOutcome::BudgetHit => self.more_reads_pending = true,
+            ReadOutcome::Drained => {}
         }
     }
 

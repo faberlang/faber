@@ -327,64 +327,93 @@ fn four_node_chain_converges_and_zero_copy_splices_large_payload() {
 #[cfg(unix)]
 #[test]
 fn zero_copy_transit_mutates_header_in_place_without_copying_payload() {
-    use super::wire::{MeshConn, WirePacket};
-    use faber_channel_wire::protocol::{FLAG_END_STREAM, FrameKind, RawFrame};
+    use super::wire::{MeshConn, ReadOutcome};
+    use faber_channel_wire::protocol::{FLAG_END_STREAM, FrameKind, RawFrame, encode_raw_frame};
     use faber_channel_wire::reactor::Reactor;
     use faber_channel_wire::sys::{set_nonblocking, tune_socket_buffers};
+    use std::io::Write;
     use std::os::unix::io::AsRawFd;
     use std::os::unix::net::UnixStream;
 
-    let (writer, _reader) = UnixStream::pair().unwrap();
+    // 1. Write 3 coalesced frames in a single write_all() syscall over an inbound socket pair.
+    let (mut sender, receiver) = UnixStream::pair().unwrap();
+    set_nonblocking(receiver.as_raw_fd()).unwrap();
+    let mut rx_conn = MeshConn::new(1, receiver);
+
+    let payloads = [
+        vec![0xFF, 0xFE, 0xFD, 0x01, 0x02, 0x03],
+        vec![0xAA; 1024],
+        vec![0xDE, 0xAD, 0xBE, 0xEF, 0x42],
+    ];
+    let mut coalesced = Vec::new();
+    for (idx, body) in payloads.iter().enumerate() {
+        let frame = RawFrame {
+            kind: FrameKind::Open,
+            flags: FLAG_END_STREAM,
+            ttl: 16,
+            hops: 1,
+            conv_id: u32::try_from(idx + 1).unwrap(),
+            seq: 0,
+            deadline_ms: 0,
+            route: format!("@mesh/n-{idx}:raw"),
+            payload: body.clone(),
+        };
+        encode_raw_frame(&frame, &mut coalesced).unwrap();
+    }
+    sender.write_all(&coalesced).unwrap();
+
+    let mut packets = Vec::new();
+    assert_eq!(
+        rx_conn.read_packets_bounded(64 * 1024, &mut packets),
+        ReadOutcome::Drained
+    );
+    assert_eq!(packets.len(), 3);
+
+    // 2. Backpressure an outbound MeshConn so all 3 forwarded packets sit in `outbound`.
+    let (writer, _peer) = UnixStream::pair().unwrap();
     set_nonblocking(writer.as_raw_fd()).unwrap();
     tune_socket_buffers(writer.as_raw_fd(), 4096);
     let mut reactor = Reactor::new().unwrap();
-    let mut conn = MeshConn::new(7, writer);
+    let mut tx_conn = MeshConn::new(7, writer);
 
-    // Fill socket buffer so the next queued transit packet remains in `outbound` for pointer check.
     let filler = RawFrame {
         kind: FrameKind::Item,
         flags: 0,
         ttl: 1,
         hops: 0,
-        conv_id: 1,
+        conv_id: 999,
         seq: 0,
         deadline_ms: 0,
         route: String::new(),
-        payload: vec![0xAA; 64 * 1024],
+        payload: vec![0xBB; 64 * 1024],
     };
-    while conn.pending_bytes() == 0 {
-        assert!(conn.queue_frame(&filler, &mut reactor));
+    while tx_conn.pending_bytes() == 0 {
+        assert!(tx_conn.queue_frame(&filler, &mut reactor));
     }
 
-    // Build an owned transit packet carrying non-Value raw payload bytes.
-    let raw_payload = vec![0xFF, 0xFE, 0xFD, 0xFC, 0x01, 0x02, 0x03, 0x04];
-    let open = RawFrame {
-        kind: FrameKind::Open,
-        flags: FLAG_END_STREAM,
-        ttl: 16,
-        hops: 1,
-        conv_id: 11,
-        seq: 0,
-        deadline_ms: 0,
-        route: "@mesh/n-9:raw".to_owned(),
-        payload: raw_payload.clone(),
-    };
-    let mut pkt = WirePacket::from_raw_frame(&open).unwrap();
-    let ptr_before = pkt.buffer_ptr();
-    pkt.set_conv_id(42);
-    pkt.set_ttl(15);
-    pkt.set_hops(2);
-    assert_eq!(pkt.conv_id(), 42);
-    assert_eq!(pkt.ttl(), 15);
-    assert_eq!(pkt.hops(), 2);
-    assert_eq!(pkt.payload(), raw_payload.as_slice());
-    assert_eq!(pkt.buffer_ptr(), ptr_before);
+    // 3. Mutate each coalesced packet's header in-place and move its exact buffer into `tx_conn`.
+    let mut expected_ptrs = Vec::new();
+    for (idx, mut pkt) in packets.into_iter().enumerate() {
+        let ptr_before = pkt.buffer_ptr();
+        let next_conv = u32::try_from(100 + idx).unwrap();
+        pkt.set_conv_id(next_conv);
+        pkt.set_ttl(15);
+        pkt.set_hops(2);
+        assert_eq!(pkt.conv_id(), next_conv);
+        assert_eq!(pkt.ttl(), 15);
+        assert_eq!(pkt.hops(), 2);
+        assert_eq!(pkt.payload(), payloads[idx].as_slice());
+        assert_eq!(pkt.buffer_ptr(), ptr_before);
+        expected_ptrs.push(ptr_before);
+        assert!(tx_conn.queue_packet(pkt.into_bytes(), &mut reactor));
+    }
 
-    assert!(conn.queue_packet(pkt.into_bytes(), &mut reactor));
+    let queued_ptrs = tx_conn.queued_packet_ptrs();
+    assert!(queued_ptrs.len() >= 3);
     assert_eq!(
-        conn.peek_back_packet_ptr(),
-        Some(ptr_before),
-        "transit packet bytes must move into outbound queue without reallocation or copy"
+        &queued_ptrs[queued_ptrs.len() - 3..],
+        expected_ptrs.as_slice(),
+        "every coalesced transit packet must forward with exact heap buffer ownership (zero copy)"
     );
 }
 

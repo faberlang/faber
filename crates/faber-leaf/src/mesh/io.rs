@@ -3,11 +3,12 @@
 
 use super::node::NodeState;
 use super::types::{MAX_READ_BYTES_PER_TURN, NodeConn, NodeConnRole};
+use super::wire::ReadOutcome;
 use crate::channel::conn::{NonBlockingConnect, start_nonblocking_connect, take_socket_error};
 use faber_channel_wire::sys::{
     DEFAULT_UDS_BUF_BYTES, peer_uid, set_nonblocking, tune_socket_buffers,
 };
-use std::io::{self, Read};
+use std::io;
 use std::os::unix::io::AsRawFd;
 
 impl NodeState {
@@ -125,64 +126,24 @@ impl NodeState {
     }
 
     pub(super) fn read_conn(&mut self, cid: u64) {
-        let mut bytes_read = 0usize;
-        let mut should_drop = false;
         let mut packets = Vec::new();
-
-        while bytes_read < MAX_READ_BYTES_PER_TURN {
-            let mut hit_would_block = false;
-            {
-                let Some(conn) = self.conns.get_mut(&cid) else {
-                    return;
-                };
-                loop {
-                    match conn.raw.stream.read(&mut self.read_scratch) {
-                        Ok(0) => {
-                            should_drop = true;
-                            break;
-                        }
-                        Ok(n) => {
-                            conn.raw.push_rx(&self.read_scratch[..n]);
-                            bytes_read = bytes_read.saturating_add(n);
-                            break;
-                        }
-                        Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
-                            hit_would_block = true;
-                            break;
-                        }
-                        Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
-                        Err(_) => {
-                            should_drop = true;
-                            break;
-                        }
-                    }
-                }
-                while !should_drop {
-                    match conn.raw.next_packet() {
-                        Ok(Some(pkt)) => packets.push(pkt),
-                        Ok(None) => break,
-                        Err(_) => {
-                            should_drop = true;
-                            break;
-                        }
-                    }
-                }
+        let outcome = match self.conns.get_mut(&cid) {
+            Some(conn) => conn
+                .raw
+                .read_packets_bounded(MAX_READ_BYTES_PER_TURN, &mut packets),
+            None => return,
+        };
+        for pkt in packets {
+            if !self.conns.contains_key(&cid) {
+                return;
             }
-            for pkt in packets.drain(..) {
-                if !self.conns.contains_key(&cid) {
-                    return;
-                }
-                self.handle_packet(cid, pkt);
-                self.drain_pending_drops();
-            }
-            if should_drop || hit_would_block {
-                break;
-            }
+            self.handle_packet(cid, pkt);
+            self.drain_pending_drops();
         }
-        if should_drop && self.conns.contains_key(&cid) {
-            self.drop_conn(cid);
-        } else if bytes_read >= MAX_READ_BYTES_PER_TURN {
-            self.more_reads_pending = true;
+        match outcome {
+            ReadOutcome::Closed if self.conns.contains_key(&cid) => self.drop_conn(cid),
+            ReadOutcome::BudgetHit => self.more_reads_pending = true,
+            ReadOutcome::Drained | ReadOutcome::Closed => {}
         }
     }
 }
