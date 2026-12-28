@@ -5,7 +5,6 @@
 //! temp-file commits and digest verification on every read.
 
 use super::{CacheProfile, UNIFIED_CACHE_SCHEMA_VERSION, sha256_file};
-use radix::module::hir::HirItemKind;
 use radix::module::hir::serialize::from_analyzed_with_omitted_providers;
 use radix::program::analyze::analyze_carried_package::{
     LocalPackageSnapshot, capture_local_package_snapshot_with_manifest_identity,
@@ -14,8 +13,9 @@ use radix::program::analyze::analyze_carried_package::{
 };
 use radix::program::analyze::analyze_carried_package::{
     MultiProviderPackageSnapshot, QualifiedProviderEvidence, QualifiedProviderInput,
-    capture_multi_provider_package_snapshot, decode_multi_provider_package_snapshot,
-    encode_multi_provider_package_snapshot, reconstruct_multi_provider_package,
+    capture_multi_provider_package_snapshot, collect_export_surface,
+    decode_multi_provider_package_snapshot, encode_multi_provider_package_snapshot,
+    reconstruct_multi_provider_package,
 };
 use radix::program::analyze::{self, AnalyzedProgram, IncrementalPackageNode};
 use radix::program::import_graph::{ImportResolution, resolve_import};
@@ -211,33 +211,6 @@ pub(super) fn check_eligible_shape(program: &AnalyzedProgram) -> Result<Option<S
     Ok(ext_imports.into_iter().next())
 }
 
-// Kept in sync with the snapshot verifier's HIR export surface until that
-// collector is exposed for reuse.
-fn provider_export_names(analysis: &radix::module::driver::AnalyzedModule) -> Vec<String> {
-    analysis
-        .hir
-        .items
-        .iter()
-        .filter_map(|item| {
-            radix::module::semantic::passes::visibility_annotation::hir_item_export_tier(
-                &item.annotations,
-                &analysis.interner,
-            )?;
-            let symbol = match &item.kind {
-                HirItemKind::Function(item) => Some(item.name),
-                HirItemKind::Struct(item) => Some(item.name),
-                HirItemKind::Enum(item) => Some(item.name),
-                HirItemKind::Interface(item) => Some(item.name),
-                HirItemKind::TypeAlias(item) => Some(item.name),
-                HirItemKind::Constant(item) => Some(item.name),
-                HirItemKind::Space(item) => Some(item.name),
-                HirItemKind::Schema(_) | HirItemKind::Import(_) => None,
-            }?;
-            Some(analysis.interner.resolve(symbol).to_owned())
-        })
-        .collect()
-}
-
 #[allow(clippy::too_many_arguments)]
 pub(super) fn persist_fresh_entry(
     entry_dir: &Path,
@@ -349,7 +322,9 @@ pub(super) fn persist_fresh_entry(
                 library_cached_provider_evidence(&binding, &program.library_resolver, lib_cache)
                     .map_err(|diag| format!("load external provider analysis: {}", diag.message))?;
             let analysis = evidence.analysis.clone();
-            let export_names = provider_export_names(&analysis);
+            let export_names = collect_export_surface(&analysis.hir, &analysis.interner)
+                .into_keys()
+                .collect();
             inputs.push(QualifiedProviderInput {
                 import_path,
                 identity: evidence.identity.clone(),
