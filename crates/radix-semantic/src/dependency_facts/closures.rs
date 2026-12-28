@@ -35,16 +35,39 @@ pub(super) fn open_outcome(
     })
 }
 
-/// Safely peel references/access markers, aliases, and applied generics.
-pub(super) fn peel_receiver_type(mut ty: TypeId, types: &TypeTable) -> Option<TypeId> {
-    let arena = types.types();
-    for _ in 0..MAX_TYPE_PEEL_DEPTH {
-        match arena.get(ty.0 as usize)? {
-            Type::Ref(_, inner) | Type::Alias(_, inner) | Type::Applied(inner, _) => ty = *inner,
-            _ => return Some(ty),
+pub(super) enum TypePeelError {
+    OutOfBounds,
+    CycleOrDepthLimit,
+}
+
+impl TypePeelError {
+    pub(super) fn reason(self, subject: &str) -> &'static str {
+        match self {
+            Self::OutOfBounds => match subject {
+                "sink" => "sink receiver type ID is out of bounds",
+                _ => "receiver type ID is out of bounds",
+            },
+            Self::CycleOrDepthLimit => match subject {
+                "sink" => "sink receiver type cycle or wrapper depth limit exceeded",
+                _ => "receiver type cycle or wrapper depth limit exceeded",
+            },
         }
     }
-    None
+}
+
+/// Safely peel references/access markers, aliases, and applied generics.
+pub(super) fn peel_receiver_type(
+    mut ty: TypeId,
+    types: &TypeTable,
+) -> Result<TypeId, TypePeelError> {
+    let arena = types.types();
+    for _ in 0..MAX_TYPE_PEEL_DEPTH {
+        match arena.get(ty.0 as usize).ok_or(TypePeelError::OutOfBounds)? {
+            Type::Ref(_, inner) | Type::Alias(_, inner) | Type::Applied(inner, _) => ty = *inner,
+            _ => return Ok(ty),
+        }
+    }
+    Err(TypePeelError::CycleOrDepthLimit)
 }
 
 pub(super) fn lookup_intrinsic_method(
@@ -318,7 +341,9 @@ impl DirectBodyVisitor<'_, '_, '_, '_, '_, '_> {
                 if let Some(nested_owner) = self.known_closures.get(&def_id.0).cloned() {
                     let target = self.env.callables.nested_callable_target(&nested_owner);
                     self.record(target, DependencyEdgeKind::ClosureInvoke);
-                } else if self.env.ctx.is_local_callable_binding(*def_id) {
+                } else if self.env.ctx.is_local_callable_binding(*def_id)
+                    || self.declared.contains(&def_id.0)
+                {
                     let resolved = self.env.ctx.resolve_def_target(*def_id);
                     self.record(resolved.target, resolved.kind);
                     self.mark_open(
@@ -405,8 +430,7 @@ impl DirectBodyVisitor<'_, '_, '_, '_, '_, '_> {
         self.with_handled(handled, |v| {
             for row in rows {
                 if let Some(fn_def) = row.fn_def_id {
-                    let resolved = v.env.ctx.resolve_def_target(fn_def);
-                    v.record(resolved.target, DependencyEdgeKind::ConversionCall);
+                    v.record_conversion_target(fn_def);
                 }
             }
         });
@@ -420,7 +444,7 @@ pub(super) fn record_struct_field_method_value(
     types: &TypeTable,
     resolver: &Resolver,
 ) -> Option<(DependencyTarget, bool)> {
-    let payload = peel_receiver_type(base_ty?, types)?;
+    let payload = peel_receiver_type(base_ty?, types).ok()?;
     let Type::Struct(struct_def) = types.types().get(payload.0 as usize)? else {
         return None;
     };

@@ -31,6 +31,9 @@ mod type_refs;
 mod types;
 
 #[cfg(test)]
+#[path = "callables_soundness_test.rs"]
+mod callables_soundness_tests;
+#[cfg(test)]
 #[path = "callables_test.rs"]
 mod callables_tests;
 #[cfg(test)]

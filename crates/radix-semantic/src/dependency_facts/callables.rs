@@ -173,7 +173,8 @@ impl CallableIndex {
             let kind = OpenCallableKind::UnresolvedReceiverMethod { method_name };
             return open_outcome(kind, "receiver has no resolved type", vec![], ctx);
         };
-        self.resolve_type_method(raw_ty, method, &method_name, ctx)
+        let mut visited = BTreeSet::new();
+        self.resolve_type_method(raw_ty, method, &method_name, ctx, &mut visited)
     }
 
     pub(super) fn resolve_sink_method(
@@ -191,8 +192,9 @@ impl CallableIndex {
         let Some(raw_ty) = sink_ty else {
             return sink_open(None, "sink receiver has no resolved type", vec![]);
         };
-        let Some(payload_id) = peel_receiver_type(raw_ty, ctx.types) else {
-            return sink_open(None, "sink receiver type ID is out of bounds", vec![]);
+        let payload_id = match peel_receiver_type(raw_ty, ctx.types) {
+            Ok(id) => id,
+            Err(err) => return sink_open(None, err.reason("sink"), vec![]),
         };
         let sink_type = match ctx.types.types().get(payload_id.0 as usize) {
             Some(Type::Struct(def)) => Some(*def),
@@ -207,7 +209,8 @@ impl CallableIndex {
         else {
             return sink_open(sink_type, "sinking method absent from interner", vec![]);
         };
-        match self.resolve_type_method(raw_ty, method_sym, SINKING_METHOD, ctx) {
+        let mut visited = BTreeSet::new();
+        match self.resolve_type_method(raw_ty, method_sym, SINKING_METHOD, ctx, &mut visited) {
             ResolvedMethodOutcome::Open(open) => {
                 sink_open(sink_type, &open.reason, open.candidates)
             }
@@ -221,6 +224,7 @@ impl CallableIndex {
         method: Symbol,
         method_name: &str,
         ctx: MethodLookupCtx<'_>,
+        visited: &mut BTreeSet<u32>,
     ) -> ResolvedMethodOutcome {
         let unresolved = |reason: String| {
             let kind = OpenCallableKind::UnresolvedReceiverMethod {
@@ -228,13 +232,18 @@ impl CallableIndex {
             };
             open_outcome(kind, reason, vec![], ctx)
         };
-        let Some(payload_id) = peel_receiver_type(raw_ty, ctx.types) else {
-            return unresolved("receiver type ID is out of bounds".to_owned());
+        let payload_id = match peel_receiver_type(raw_ty, ctx.types) {
+            Ok(id) => id,
+            Err(err) => return unresolved(err.reason("receiver").to_owned()),
         };
+        if !visited.insert(payload_id.0) {
+            return unresolved("cyclic receiver type prevented method resolution".to_owned());
+        }
         let Some(payload) = ctx.types.types().get(payload_id.0 as usize) else {
+            visited.remove(&payload_id.0);
             return unresolved("receiver type ID is out of bounds".to_owned());
         };
-        match payload {
+        let outcome = match payload {
             Type::Struct(def_id) => self
                 .lookup_struct_method(*def_id, method, ctx.resolver)
                 .map_or_else(
@@ -288,16 +297,18 @@ impl CallableIndex {
                 open_outcome(kind, reason, vec![], ctx)
             }
             Type::Union(members) => {
-                self.resolve_aggregate_method(members, false, method, method_name, ctx)
+                self.resolve_aggregate_method(members, false, method, method_name, ctx, visited)
             }
             Type::Intersection(members) => {
-                self.resolve_aggregate_method(members, true, method, method_name, ctx)
+                self.resolve_aggregate_method(members, true, method, method_name, ctx, visited)
             }
             _ => lookup_intrinsic_method(payload_id, method_name, ctx).map_or_else(
                 || unresolved(format!("no method or intrinsic matched '{method_name}'")),
                 ResolvedMethodOutcome::Intrinsic,
             ),
-        }
+        };
+        visited.remove(&payload_id.0);
+        outcome
     }
 
     fn resolve_aggregate_method(
@@ -307,34 +318,53 @@ impl CallableIndex {
         method: Symbol,
         method_name: &str,
         ctx: MethodLookupCtx<'_>,
+        visited: &mut BTreeSet<u32>,
     ) -> ResolvedMethodOutcome {
-        let mut resolved = Vec::new();
+        let mut resolved: BTreeMap<DependencyTarget, bool> = BTreeMap::new();
         let mut saw_open = false;
+        let mut saw_cycle = false;
         let mut saw_intrinsic = false;
         for &member_ty in members {
-            match self.resolve_type_method(member_ty, method, method_name, ctx) {
+            match self.resolve_type_method(member_ty, method, method_name, ctx, visited) {
                 ResolvedMethodOutcome::Method { target, imported } => {
-                    resolved.push((target, imported));
+                    let flag = resolved.entry(target).or_insert(false);
+                    *flag |= imported;
                 }
-                ResolvedMethodOutcome::ClosedCandidates(list) => resolved.extend(list),
+                ResolvedMethodOutcome::ClosedCandidates(list) => {
+                    for (target, imported) in list {
+                        let flag = resolved.entry(target).or_insert(false);
+                        *flag |= imported;
+                    }
+                }
                 ResolvedMethodOutcome::Intrinsic(_) => saw_intrinsic = true,
                 ResolvedMethodOutcome::Open(set) => {
                     saw_open = true;
-                    resolved.extend(set.candidates.into_iter().map(|c| (c, false)));
+                    if set.reason.contains("cyclic") {
+                        saw_cycle = true;
+                    }
+                    for cand in set.candidates {
+                        resolved.entry(cand).or_insert(false);
+                    }
                 }
             }
         }
-        resolved.sort_by(|(a, _), (b, _)| a.cmp(b));
-        resolved.dedup_by(|(a, _), (b, _)| a == b);
         if !is_intersection && !saw_open && !saw_intrinsic && !resolved.is_empty() {
-            return ResolvedMethodOutcome::ClosedCandidates(resolved);
+            return ResolvedMethodOutcome::ClosedCandidates(resolved.into_iter().collect());
         }
         if is_intersection
             && resolved.len() == 1
             && !saw_open
-            && let Some((target, imported)) = resolved.pop()
+            && !saw_intrinsic
+            && let Some((target, imported)) = resolved.pop_first()
         {
             return ResolvedMethodOutcome::Method { target, imported };
+        }
+        if saw_cycle {
+            let kind = OpenCallableKind::UnresolvedReceiverMethod {
+                method_name: method_name.to_owned(),
+            };
+            let reason = "cyclic receiver type prevented method resolution";
+            return open_outcome(kind, reason, resolved.into_keys().collect(), ctx);
         }
         let shape = if is_intersection {
             "intersection"
@@ -346,7 +376,7 @@ impl CallableIndex {
             method_name: method_name.to_owned(),
         };
         let reason = format!("{shape} receiver contains open or ambiguous member dispatch");
-        let candidates = resolved.into_iter().map(|(t, _)| t).collect();
+        let candidates = resolved.into_keys().collect();
         open_outcome(kind, reason, candidates, ctx)
     }
 
