@@ -187,14 +187,17 @@ pub(crate) fn expand_carried_provider_nodes(
         }
         let provider_export_surface =
             carried_provider_export_surface(&provider_analysis.hir, &provider_analysis.interner);
-        for binding in bindings {
-            unit_links.insert(binding.to_owned(), provider_path.clone());
+        for binding in &bindings {
+            unit_links.insert((*binding).to_owned(), provider_path.clone());
             if authored {
                 parent_namespace_exports
-                    .insert(binding.to_owned(), provider_export_surface.clone());
+                    .insert((*binding).to_owned(), provider_export_surface.clone());
             }
-            ctx.imports
-                .insert_local(parent_id.clone(), binding.to_owned(), provider_id.clone());
+            ctx.imports.insert_local(
+                parent_id.clone(),
+                (*binding).to_owned(),
+                provider_id.clone(),
+            );
         }
         if ctx.visited.insert(provider_path.clone()) {
             let nested_exports = expand_carried_provider_nodes(
@@ -207,24 +210,41 @@ pub(crate) fn expand_carried_provider_nodes(
                 provider_export_surface.keys().cloned().collect();
             // Virtual paths are graph addresses, not nominal identities. Provider-form edges
             // already carry the actual module identity in the consumer's file interface.
-            let identity = parent_analysis
-                .interner
-                .lookup(if authored {
-                    import_path
-                } else {
-                    radix_module::semantic::deprecated_io::CONSOLE_NAMESPACE
-                })
-                .and_then(|binding| parent_analysis.resolver.namespace_file_identity(binding))
-                .cloned()
-                .or_else(|| {
-                    import_path.split_once(':').map(|(provider, module)| {
-                        radix_module::file_interface::InterfaceLibraryIdentity {
-                            provider: provider.to_owned(),
-                            package: None,
-                            module_path: module.split('/').map(str::to_owned).collect(),
-                        }
+            let identity = if authored {
+                bindings
+                    .iter()
+                    .copied()
+                    .chain(std::iter::once(import_path))
+                    .find_map(|name| {
+                        parent_analysis
+                            .interner
+                            .lookup(name)
+                            .and_then(|binding| {
+                                parent_analysis.resolver.namespace_file_identity(binding)
+                            })
+                            .cloned()
                     })
-                });
+            } else {
+                parent_analysis
+                    .interner
+                    .lookup(radix_module::semantic::deprecated_io::CONSOLE_NAMESPACE)
+                    .and_then(|binding| parent_analysis.resolver.namespace_file_identity(binding))
+                    .cloned()
+            }
+            .or_else(|| {
+                import_path.split_once(':').map(|(provider, module)| {
+                    let canonical_provider = if provider == "faber" {
+                        "norma"
+                    } else {
+                        provider
+                    };
+                    radix_module::file_interface::InterfaceLibraryIdentity {
+                        provider: canonical_provider.to_owned(),
+                        package: None,
+                        module_path: module.split('/').map(str::to_owned).collect(),
+                    }
+                })
+            });
             let export_identity = if let Some(identity) = identity {
                 provider_analysis.module_identity = Some(identity.clone());
                 crate::file_interface::ExportIdentityContext {
@@ -312,3 +332,7 @@ pub fn link_snapshot_entry(graph: &mut super::AnalyzedProgram) -> Result<(), Vec
     )?;
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "analyze_carried_test.rs"]
+mod analyze_carried_test;
