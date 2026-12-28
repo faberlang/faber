@@ -164,7 +164,7 @@ fn module_imports_unsupported_target(hir: &HirModule, interner: &Interner) -> bo
         let Some(target_sym) = import.target else {
             return false;
         };
-        Target::from_spelling(interner.resolve(target_sym))
+        Target::from_import_word(interner.resolve(target_sym))
             .is_some_and(|bound| !target_supports_collection_membership(bound))
     })
 }
