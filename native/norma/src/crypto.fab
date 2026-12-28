@@ -917,6 +917,7 @@ fn verify_ed25519(list<b8> public_key, list<b8> message, list<b8> signature) →
 }
 
 +++ faber test
+# Private field carry-boundary assertions run in scripta/crypto-boundary-test.py.
 import from "./crypto" let crypto
 
 describe "Ed25519 verification" {
