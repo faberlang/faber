@@ -679,6 +679,36 @@ fn build_import_probe_wasm(
     wasm
 }
 
+fn build_qstack_probe_wasm() -> Vec<u8> {
+    let mut wasm = vec![0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
+    let mut types = Vec::new();
+    push_u32(&mut types, 3);
+    push_func_type(&mut types, &[VAL_I32, VAL_I32, VAL_I32], &[VAL_I32]);
+    push_func_type(&mut types, &[VAL_I32, VAL_I64], &[]);
+    push_func_type(&mut types, &[VAL_I32, VAL_I64], &[VAL_F64]);
+    push_section(&mut wasm, 1, &types);
+    let mut imports = Vec::new();
+    push_u32(&mut imports, 3);
+    for (name, ty) in [
+        ("__faber_rt_v1_qstack_new", 0),
+        ("__faber_rt_v1_qstack_push", 1),
+        ("__faber_rt_v1_array_get_f64", 2),
+    ] {
+        push_func_import(&mut imports, "faber_rt_v1", name, ty);
+    }
+    push_section(&mut wasm, 2, &imports);
+    let mut exports = Vec::new();
+    push_u32(&mut exports, 3);
+    for (index, name) in ["new", "push", "get"].iter().enumerate() {
+        push_str(&mut exports, name);
+        exports.push(0x00);
+        push_u32(&mut exports, index as u32);
+    }
+    push_section(&mut wasm, 7, &exports);
+    wasmparser::Validator::new().validate_all(&wasm).unwrap();
+    wasm
+}
+
 fn build_runtime_bounds_probe_wasm() -> Vec<u8> {
     let mut wasm = vec![0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00];
 
@@ -1239,6 +1269,8 @@ fn browser_host_instantiation_and_runtime_failures_are_diagnosable() {
     )
     .unwrap();
 
+    fs::write(dir.path().join("qstack.wasm"), build_qstack_probe_wasm()).unwrap();
+
     let runner = r#"
 import fs from 'node:fs';
 import assert from 'node:assert/strict';
@@ -1309,6 +1341,17 @@ const missingModWorklet = new Processor({ processorOptions: {} });
 assert.equal(missingModWorklet.messages.length, 1);
 assert.equal(missingModWorklet.messages[0].type, 'error');
 assert.match(missingModWorklet.messages[0].message, /Wasm worklet requires processorOptions\.module/);
+
+// The actual browser import rows accept both collection kinds and retain their order.
+const qstack = instantiateFaber(read('qstack.wasm')).exports;
+const bits = (value) => { const view = new DataView(new ArrayBuffer(8)); view.setFloat64(0, value, true); return view.getBigInt64(0, true); };
+for (const isStack of [0, 1]) {
+  const h = qstack.new(isStack, 2, -1);
+  qstack.push(h, bits(1.5));
+  qstack.push(h, bits(2.5));
+  assert.equal(qstack.get(h, 0n), isStack ? 2.5 : 1.5);
+  assert.equal(qstack.get(h, 1n), isStack ? 1.5 : 2.5);
+}
 
 // 8. Runtime bounds and alignment diagnostics
 const bounds = instantiateFaber(read('bounds.wasm'));
