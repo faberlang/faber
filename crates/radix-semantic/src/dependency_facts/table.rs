@@ -3,7 +3,11 @@
 //! Keeping import declarations in [`DependencyFactTable::imports`] ensures an
 //! unused import never becomes a dependency edge on any owner.
 
-use super::types::{DependencyEdgeKind, DependencyModuleKey, DependencyOwner, OwnerDependencyRow};
+use super::routes::{HostContractFact, LocalHandlerDeclaration, RouteEvidence};
+use super::types::{
+    DependencyEdgeKind, DependencyEdgeProvenance, DependencyModuleKey, DependencyOwner,
+    OwnerDependencyRow,
+};
 use radix_hir::DefId;
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
@@ -82,6 +86,10 @@ pub struct DependencyFactTable {
     pub rows: BTreeMap<DependencyOwner, OwnerDependencyRow>,
     /// Import declarations kept strictly separate from owner uses.
     pub imports: BTreeSet<ImportDeclarationFact>,
+    /// Declared local `answer` / `@ ad` route handlers kept separate from calls.
+    pub local_handlers: BTreeSet<LocalHandlerDeclaration>,
+    /// Declared host / external route contracts kept separate from calls.
+    pub host_contracts: BTreeSet<HostContractFact>,
 }
 
 impl DependencyFactTable {
@@ -92,6 +100,8 @@ impl DependencyFactTable {
             unit_module,
             rows: BTreeMap::new(),
             imports: BTreeSet::new(),
+            local_handlers: BTreeSet::new(),
+            host_contracts: BTreeSet::new(),
         }
     }
 
@@ -133,10 +143,63 @@ impl DependencyFactTable {
         self.rows.len()
     }
 
-    /// Whether no owner rows and no import declarations exist.
+    /// Whether no owner rows, imports, handlers, or host contracts exist.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.rows.is_empty() && self.imports.is_empty()
+        self.rows.is_empty()
+            && self.imports.is_empty()
+            && self.local_handlers.is_empty()
+            && self.host_contracts.is_empty()
+    }
+
+    /// Iterate all local route handler declarations in deterministic order.
+    pub fn local_handlers(&self) -> impl Iterator<Item = &LocalHandlerDeclaration> {
+        self.local_handlers.iter()
+    }
+
+    /// Iterate all host / external route contracts in deterministic order.
+    pub fn host_contracts(&self) -> impl Iterator<Item = &HostContractFact> {
+        self.host_contracts.iter()
+    }
+
+    /// Iterate local handler declarations matching a canonical or authored route string.
+    pub fn handlers_for_route<'a>(
+        &'a self,
+        route: &'a str,
+    ) -> impl Iterator<Item = &'a LocalHandlerDeclaration> + 'a {
+        self.local_handlers
+            .iter()
+            .filter(move |decl| decl.route.canonical == route || decl.route.authored == route)
+    }
+
+    /// Iterate host contracts matching a canonical or authored route string.
+    pub fn host_contracts_for_route<'a>(
+        &'a self,
+        route: &'a str,
+    ) -> impl Iterator<Item = &'a HostContractFact> + 'a {
+        self.host_contracts
+            .iter()
+            .filter(move |fact| fact.route.canonical == route || fact.route.authored == route)
+    }
+
+    /// Iterate all `(owner, evidence, provenance)` route entries in deterministic order.
+    pub fn iter_routes(
+        &self,
+    ) -> impl Iterator<Item = (&DependencyOwner, &RouteEvidence, DependencyEdgeProvenance)> {
+        self.rows
+            .iter()
+            .flat_map(|(owner, row)| row.iter_routes().map(move |(ev, prov)| (owner, ev, prov)))
+    }
+
+    /// Iterate recorded route evidence attributed directly to `owner`.
+    pub fn routes_for_owner(
+        &self,
+        owner: &DependencyOwner,
+    ) -> impl Iterator<Item = (&RouteEvidence, DependencyEdgeProvenance)> {
+        self.rows
+            .get(owner)
+            .into_iter()
+            .flat_map(OwnerDependencyRow::iter_routes)
     }
 
     /// Return `true` only when `owner` has a present row, `EvidenceStatus::Complete`,

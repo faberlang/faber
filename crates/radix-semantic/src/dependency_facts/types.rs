@@ -5,6 +5,7 @@
 //! resolution, route indexing, reload validation, and cross-module closure) can
 //! add rows, edges, or incompleteness reasons without changing table keys.
 
+use super::routes::RouteEvidence;
 use crate::analyzed_application::PackageImportIdentities;
 use crate::file_interface::InterfaceLibraryIdentity;
 use crate::qualified_identity::{QualifiedDeclKind, QualifiedIdentity};
@@ -377,6 +378,8 @@ pub struct OwnerDependencyRow {
     /// Local `DefId::0` values of namespace import bindings used by this owner,
     /// including uses routed through re-exports or aliased imports of one module.
     pub used_namespace_bindings: BTreeSet<u32>,
+    /// Deduplicated direct route evidence with handled-region provenance.
+    pub routes: BTreeMap<RouteEvidence, DependencyEdgeProvenance>,
 }
 
 impl OwnerDependencyRow {
@@ -387,6 +390,7 @@ impl OwnerDependencyRow {
             status: EvidenceStatus::Complete,
             edges: BTreeMap::new(),
             used_namespace_bindings: BTreeSet::new(),
+            routes: BTreeMap::new(),
         }
     }
 
@@ -394,6 +398,14 @@ impl OwnerDependencyRow {
     pub fn insert_edge(&mut self, edge: DependencyEdge, in_handled_region: bool) {
         self.edges
             .entry(edge)
+            .or_default()
+            .record(in_handled_region);
+    }
+
+    /// Record one route evidence observation with handled-region provenance.
+    pub fn insert_route(&mut self, evidence: RouteEvidence, in_handled_region: bool) {
+        self.routes
+            .entry(evidence)
             .or_default()
             .record(in_handled_region);
     }
@@ -429,10 +441,18 @@ impl OwnerDependencyRow {
         matches!(self.status, EvidenceStatus::Complete)
     }
 
-    /// Whether this row is verified empty (`Complete` with zero edges and no binding uses).
+    /// Whether this row is verified empty (`Complete` with zero edges, binding uses, or routes).
     #[must_use]
     pub fn is_verified_empty(&self) -> bool {
-        self.is_complete() && self.edges.is_empty() && self.used_namespace_bindings.is_empty()
+        self.is_complete()
+            && self.edges.is_empty()
+            && self.used_namespace_bindings.is_empty()
+            && self.routes.is_empty()
+    }
+
+    /// Iterate recorded route evidence in deterministic sorted order.
+    pub fn iter_routes(&self) -> impl Iterator<Item = (&RouteEvidence, DependencyEdgeProvenance)> {
+        self.routes.iter().map(|(evidence, prov)| (evidence, *prov))
     }
 
     /// Iterate recorded edges in deterministic sorted order.
