@@ -773,6 +773,14 @@ fn is_plain_i64_int(
     return hir.atom_text(htree, hir.kid_at(htree, nid, 1)) ∈ ["int", "signed"]
 }
 
+fn is_unsigned_primitive_node(sexp.Tree htree, signed nid) → bool {
+    if hir.head_sym(htree, nid) ≢ "primitive" or hir.kid_count(htree, nid) ≺ 2 {
+        return false
+    }
+
+    return hir.atom_text(htree, hir.kid_at(htree, nid, 1)) ≡ "unsigned"
+}
+
 @ public
 fn int_target_width_sign(
     sexp.Tree htree,
@@ -788,6 +796,8 @@ fn int_target_width_sign(
     let string head ← hir.head_sym(htree, nid)
 
     if head ≡ "bits" then return [bits_width(htree, type_nodes, mut resolved_types, target_ty), 1]
+
+    if is_unsigned_primitive_node(htree, nid) then return [64, 1]
 
     if head ≡ "saturating-word" then return saturating_word_spec(htree, type_nodes, mut resolved_types, target_ty)
 

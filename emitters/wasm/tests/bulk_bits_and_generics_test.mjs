@@ -82,6 +82,26 @@ function expectRefusal(tmpDir, label, source, expectedIssue) {
   assert.equal(refusal.issue, expectedIssue, JSON.stringify(refusal));
 }
 
+function expectTrap(tmpDir, label, source) {
+  const { em } = emitWasm(tmpDir, label, source);
+  assert.equal(
+    em.status,
+    0,
+    `faber-emit-wasm failed for ${label} (exit ${em.status}):\n${em.stderr.toString()}`,
+  );
+  const wasmPath = path.join(tmpDir, `${label}.wasm`);
+  fs.writeFileSync(wasmPath, em.stdout);
+  const run = spawnSync(process.execPath, [HOST_MJS, wasmPath], {
+    encoding: "utf8",
+  });
+  assert.notEqual(
+    run.status,
+    0,
+    `expected runtime trap for ${label}, but exited 0 with stdout:\n${run.stdout}`,
+  );
+  return run;
+}
+
 function main() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "faber-bulk-generics-"));
 
@@ -109,10 +129,34 @@ main {
     let list<b16> w16 ← |01 02 ff fe| ↦ list<b16> via be
     console.out ⇇ "§\\n"(w16 ↦ list<i16>)
     console.out ⇇ "§\\n"(w16 ↦ list<u16>)
-    let list<u16> unsigned_values ← [0, 32767, 32768, 65535]
-    let list<i16> signed_values ← [0, 32767, -32768, -1]
-    console.out ⇇ "§\\n"(unsigned_values ↦ list<i16>)
-    console.out ⇇ "§\\n"(signed_values ↦ list<u16>)
+    let list<u16> u16_in_range ← [0, 32767]
+    let list<i16> i16_in_range ← [0, 32767]
+    let list<u16> u16_oob_lo ← [0, 32768]
+    let list<u16> u16_oob_hi ← [65535]
+    let list<i16> i16_oob_neg ← [0, -1]
+    let list<i16> i16_oob_min ← [-32768]
+    console.out ⇇ "§\\n"(u16_in_range ↦ list<i16>)
+    console.out ⇇ "§\\n"(i16_in_range ↦ list<u16>)
+    console.out ⇇ "§\\n"(u16_oob_lo ↦ list<i16> ⊥ [-9])
+    console.out ⇇ "§\\n"(u16_oob_hi ↦ list<i16> ⊥ [-9])
+    console.out ⇇ "§\\n"(i16_oob_neg ↦ list<u16> ⊥ [9])
+    console.out ⇇ "§\\n"(i16_oob_min ↦ list<u16> ⊥ [9])
+    let list<u64> u64_in_range ← [0, 9223372036854775807]
+    let list<i64> i64_in_range ← [0, 42]
+    let list<u64> u64_oob ← [1, 9223372036854775808]
+    let list<i64> i64_oob ← [1, -1]
+    console.out ⇇ "§\\n"(u64_in_range ↦ list<i64>)
+    console.out ⇇ "§\\n"(i64_in_range ↦ list<u64>)
+    console.out ⇇ "§\\n"(u64_oob ↦ list<i64> ⊥ [-9])
+    console.out ⇇ "§\\n"(i64_oob ↦ list<u64> ⊥ [9])
+    let list<signed> signed_in_range ← [0, 42]
+    let list<unsigned> unsigned_in_range ← [0, 42]
+    let list<signed> signed_oob ← [1, -1]
+    let list<unsigned> unsigned_oob ← [1, 9223372036854775808]
+    console.out ⇇ "§\\n"(signed_in_range ↦ list<unsigned>)
+    console.out ⇇ "§\\n"(unsigned_in_range ↦ list<signed>)
+    console.out ⇇ "§\\n"(signed_oob ↦ list<unsigned> ⊥ [9])
+    console.out ⇇ "§\\n"(unsigned_oob ↦ list<signed> ⊥ [-9])
     let list<b32> w32 ← |00 00 80 3f| ↦ list<b32> via le
     console.out ⇇ "§\\n"(w32 ↦ list<f32>)
     let list<b64> w64 ← |00 00 00 00 00 00 f0 3f| ↦ list<b64> via le
@@ -129,12 +173,57 @@ main {
         "[0x01, 0x7f, 0x80, 0xff]",
         "[258, -2]",
         "[258, 65534]",
-        "[0, 32767, -32768, -1]",
-        "[0, 32767, 32768, 65535]",
+        "[0, 32767]",
+        "[0, 32767]",
+        "[-9]",
+        "[-9]",
+        "[9]",
+        "[9]",
+        "[0, 9223372036854775807]",
+        "[0, 42]",
+        "[-9]",
+        "[9]",
+        "[0, 42]",
+        "[0, 42]",
+        "[9]",
+        "[-9]",
         "[1.0]",
         "[1.0]",
         "",
       ].join("\n"),
+    );
+
+    // 1b. Unhandled out-of-range hint-free integer list conversions trap.
+    expectTrap(
+      tmpDir,
+      "u16_to_i16_oob_trap",
+      `+++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<u16> xs ← [0, 32768]
+    console.out ⇇ "§\\n"(xs ↦ list<i16>)
+}
+`,
+    );
+
+    expectTrap(
+      tmpDir,
+      "i16_to_u16_oob_trap",
+      `+++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<i16> xs ← [0, -1]
+    console.out ⇇ "§\\n"(xs ↦ list<u16>)
+}
+`,
     );
 
     // 2. Width-changing endian pack/unpack across b8/u16/i16/u32/i32/u64/i64/b16/b32/b64/f32/f64.
@@ -325,7 +414,7 @@ class Box<T> {
 }
 
 main {
-    let x ← (_ { item = 1 } ∷ Box<signed>)
+    let _ x ← (_ { item ← 1 } ∷ Box<signed>)
 }
 `,
       "wasm_unsupported_generic_not_yet",
