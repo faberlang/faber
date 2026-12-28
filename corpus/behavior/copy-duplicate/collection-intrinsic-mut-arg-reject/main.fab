@@ -1,0 +1,13 @@
++++ toml
+locale = "en"
+diagnostics = ["E1551"]
+
+[case.expect]
+check_only = true
+
++++ faber
+main {
+    mut list<signed> orig ← [1, 2]
+    mut list<list<signed>> dst ← []
+    dst.append(mut orig)
+}

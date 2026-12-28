@@ -102,6 +102,57 @@ fn intrinsic_copy_on_scalar_is_rejected() {
 }
 
 #[test]
+fn intrinsic_mut_arg_marker_is_rejected() {
+    let cases = [
+        "main {\n\
+            mut list<signed> orig ← [1, 2]\n\
+            mut list<list<signed>> dst ← []\n\
+            dst.append(mut orig)\n\
+        }\n",
+        "main {\n\
+            mut list<signed> orig ← [1, 2]\n\
+            mut list<list<signed>> dst ← []\n\
+            dst.insert(0, mut orig) ⊥ pass\n\
+        }\n",
+        "main {\n\
+            mut list<list<signed>> rows ← [[1]]\n\
+            mut list<list<signed>> dst ← []\n\
+            dst.extend(mut rows)\n\
+        }\n",
+        "main {\n\
+            mut list<signed> orig ← [1, 2]\n\
+            mut map<string, list<signed>> m ← empty\n\
+            m.put(\"k\", mut orig)\n\
+        }\n",
+        "main {\n\
+            mut list<signed> xs ← []\n\
+            xs.append(mut 42)\n\
+        }\n",
+    ];
+    for source in cases {
+        let result = analyze_en(source);
+        assert_eq!(
+            error_ids(&result),
+            vec![DiagnosticId::CallMarkerOnReadOnly],
+            "expected CallMarkerOnReadOnly for:\n{source}"
+        );
+        let err = result
+            .diagnostics
+            .iter()
+            .find(|diag| diag.diagnostic_id == Some(DiagnosticId::CallMarkerOnReadOnly))
+            .expect("CallMarkerOnReadOnly diagnostic");
+        let arg = |name: &str| {
+            err.args
+                .iter()
+                .find(|arg| arg.name == name)
+                .map(|arg| arg.value.as_str())
+        };
+        assert_eq!(arg("expected"), Some("none"));
+        assert_eq!(arg("found"), Some("mut"));
+    }
+}
+
+#[test]
 fn intrinsic_copy_in_static_function_is_rejected() {
     let result = analyze_en(
         "fn bad(mut list<list<signed>> dst, list<signed> orig) static → void {\n\
