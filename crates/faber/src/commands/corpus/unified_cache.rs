@@ -4,7 +4,7 @@
 //! - [`radix::program::analyze::analyze_package_capturing_frontend_skip`] /
 //!   [`radix::program::analyze::analyze_package_with_frontend_skip`] for `#339` frontend skipping
 //! - [`radix::program::analyze::analyze_carried_package`] for target-neutral canonical HIR
-//!   snapshots of the eligible package shape (manifest-backed, 2 local modules, 1 external provider)
+//!   snapshots of provider-free packages and the verified one-provider package shape
 //! - [`radix::program::ir_cache::BlobStore`] for integrity-verified content-addressed blob storage
 //!
 //! Guarantees:
@@ -30,16 +30,14 @@ mod unified_cache_store;
 
 use self::unified_cache_store::{
     CachedEntryRecord, METADATA_FILE_NAME, check_eligible_shape, load_snapshot_from_blobs,
-    persist_fresh_entry, splice_and_reconstruct_partial,
+    persist_fresh_entry, reconstruct_snapshot, splice_and_reconstruct_partial,
 };
 
 use radix::module::codegen::Target;
 use radix::module::diagnostics::{Diagnostic, Severity};
 use radix::module::driver::{AnalyzedModule, CarriedProviderUnit, Config};
 use radix::module::hir::HirItemKind;
-use radix::program::analyze::analyze_carried_package::{
-    SnapshotEncoding, reconstruct_qualified_package,
-};
+use radix::program::analyze::analyze_carried_package::SnapshotEncoding;
 use radix::program::analyze::{
     self, AnalysisSeams, AnalyzedProgram, FrontendSkipAttempt, IncrementalPackageNode,
 };
@@ -56,7 +54,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 /// Schema version of the unified corpus cache metadata record.
-pub(super) const UNIFIED_CACHE_SCHEMA_VERSION: u32 = 1;
+pub(super) const UNIFIED_CACHE_SCHEMA_VERSION: u32 = 2;
 
 /// Target-neutral incremental artifact profile controlling cache compatibility.
 ///
@@ -163,7 +161,7 @@ pub(super) enum CacheMissReason {
     },
     /// Package or build emitted warnings/errors ineligible for baseline reuse.
     WarningBearingBuild { detail: String },
-    /// Input package does not match the verified eligible shape (manifest-backed, 2 local + 1 external).
+    /// Input package or available evidence is outside the verified snapshot shapes.
     IneligiblePackageShape { detail: String },
 }
 
@@ -362,6 +360,22 @@ pub(super) fn load_or_analyze_case(
         }
     };
 
+    if record.package_id != derive_package_id(canonical_entry) {
+        return fresh_fallback(
+            &analysis_cfg,
+            canonical_entry,
+            seams,
+            CacheMissReason::PolicyMismatch {
+                detail: "package identity changed".to_owned(),
+            },
+            Some((&entry_dir, &meta_path, &blobs)),
+            profile,
+            &target_profile_digest,
+            &diag_policy_digest,
+            &policy_digest,
+        );
+    }
+
     // Step 3: Check target profile / ABI / carriage compatibility BEFORE touching blobs or IR.
     if record.target_profile_digest != target_profile_digest || record.profile != *profile {
         let reason = CacheMissReason::IncompatibleTargetProfile {
@@ -473,37 +487,28 @@ pub(super) fn load_or_analyze_case(
             let changed_ids = collect_analyzed_sources(&inc_prog.nodes, &package_root);
             if inc_prog.fresh_count == 0 {
                 // Full warm hit or add-target hit: 0 frontend analyses!
-                let graph = match reconstruct_qualified_package(
-                    &cached_snapshot,
-                    &package_root,
-                    profile.encoding,
-                    Some(&record.provider_digest),
-                    None,
-                ) {
-                    Ok(graph) => graph,
-                    Err(diags) => {
-                        let detail = diags.first().map_or_else(
-                            || "snapshot reconstruction failed".to_owned(),
-                            |d| d.message.clone(),
-                        );
-                        let reason = CacheMissReason::CorruptEntry { detail };
-                        return add_prior_counts(
-                            fresh_fallback(
-                                &analysis_cfg,
-                                canonical_entry,
-                                seams,
-                                reason,
-                                Some((&entry_dir, &meta_path, &blobs)),
-                                profile,
-                                &target_profile_digest,
-                                &diag_policy_digest,
-                                &policy_digest,
-                            ),
-                            inc_counts.modules_analyzed,
-                            inc_counts.library_interfaces_analyzed,
-                        );
-                    }
-                };
+                let graph =
+                    match reconstruct_snapshot(&cached_snapshot, &package_root, profile, &record) {
+                        Ok(graph) => graph,
+                        Err(detail) => {
+                            let reason = CacheMissReason::CorruptEntry { detail };
+                            return add_prior_counts(
+                                fresh_fallback(
+                                    &analysis_cfg,
+                                    canonical_entry,
+                                    seams,
+                                    reason,
+                                    Some((&entry_dir, &meta_path, &blobs)),
+                                    profile,
+                                    &target_profile_digest,
+                                    &diag_policy_digest,
+                                    &policy_digest,
+                                ),
+                                inc_counts.modules_analyzed,
+                                inc_counts.library_interfaces_analyzed,
+                            );
+                        }
+                    };
                 Ok(CachedAnalysisOutcome {
                     graph,
                     library_cache: None,
@@ -742,7 +747,7 @@ fn fresh_fallback(
         {
             match check_eligible_shape(&program) {
                 Ok(_) => {
-                    if let Ok(digest) = persist_fresh_entry(
+                    match persist_fresh_entry(
                         entry_dir,
                         meta_path,
                         blobs,
@@ -755,7 +760,11 @@ fn fresh_fallback(
                         diag_policy_digest,
                         policy_digest,
                     ) {
-                        baseline_digest = Some(digest.as_str().to_owned());
+                        Ok(digest) => baseline_digest = Some(digest.as_str().to_owned()),
+                        Err(detail) if matches!(effective_reason, CacheMissReason::Cold) => {
+                            effective_reason = CacheMissReason::IneligiblePackageShape { detail };
+                        }
+                        Err(_) => {}
                     }
                 }
                 Err(detail) => {
@@ -765,9 +774,10 @@ fn fresh_fallback(
                 }
             }
         } else if !has_warnings && matches!(effective_reason, CacheMissReason::Cold) {
-            if let Err(detail) = check_eligible_shape(&program) {
-                effective_reason = CacheMissReason::IneligiblePackageShape { detail };
-            }
+            let detail = check_eligible_shape(&program)
+                .err()
+                .unwrap_or_else(|| "frontend-skip evidence unavailable".to_owned());
+            effective_reason = CacheMissReason::IneligiblePackageShape { detail };
         }
     }
 
@@ -789,15 +799,17 @@ fn fresh_fallback(
 }
 
 fn derive_package_id(canonical_entry: &Path) -> PackageInstanceId {
-    let name = discover_package(canonical_entry)
+    let identity = discover_package(canonical_entry)
         .ok()
-        .and_then(|spec| {
-            spec.package_root
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-        })
-        .unwrap_or_else(|| "corpus_pkg".to_owned());
-    PackageInstanceId::new(&name, "1.0.0", "root")
+        .map(|spec| radix::program::artifact_plan::package_id_from_spec(&spec));
+    let name = identity
+        .as_ref()
+        .map_or("corpus_pkg", |id| id.name.as_str());
+    let version = identity
+        .as_ref()
+        .and_then(|id| id.version.as_deref())
+        .unwrap_or("standalone");
+    PackageInstanceId::new(name, version, "root")
         .unwrap_or_else(|_| PackageInstanceId::new("corpus_pkg", "1.0.0", "root").expect("pkg id"))
 }
 
