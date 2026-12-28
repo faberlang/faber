@@ -346,6 +346,7 @@ fn emit_frag_store(mut cuda_context.KernelPrinter kp, body.Node n) → void ⇥ 
     }
 }
 
+@ public {}
 fn emit_tile_mma(mut cuda_context.KernelPrinter kp, body.Node n) → void ⇥ protocol.EmitError {
     let body.FragMeta fm ← kp.decoded.frags[n.meta]
     check_spec(fm)
