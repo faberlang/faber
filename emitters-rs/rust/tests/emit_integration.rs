@@ -3196,3 +3196,15 @@ fn probe(list<signed> raw, list<signed> values, u8 b) → bool {
     );
     assert_eq!(code.matches("as u8").count(), 2, "{code}");
 }
+
+#[test]
+fn text_find_uses_scalar_offset_without_an_upfront_count() {
+    let source = include_str!("../../../corpus/behavior/text-find/english/main.fab");
+    let Some(code) = emit_from_faber(source) else {
+        return;
+    };
+    assert!(code.contains(
+        "if offset == 0 { 0 } else { let mut chars = text.chars(); chars.nth(offset - 1)?; text.len() - chars.as_str().len() }"
+    ));
+    assert!(!code.contains("if offset == text.chars().count() { text.len() } else"));
+}

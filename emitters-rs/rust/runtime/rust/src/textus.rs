@@ -123,16 +123,21 @@ pub fn range_step(step: i128) -> usize {
 #[must_use]
 #[track_caller]
 pub fn char_window(text: &str, start: u128, end: u128, step: usize) -> String {
-    let len = text.chars().count();
-    if start > end || end > len as u128 {
-        crate::trap::fail(format_args!("text range {start}‥{end} outside 0‥{len}"));
+    let mut chars = text.chars();
+    let mut position = 0_u128;
+    let mut result = String::new();
+    if start <= end {
+        while position < end {
+            let Some(ch) = chars.next() else { break };
+            if position >= start && (position - start) % step.max(1) as u128 == 0 {
+                result.push(ch);
+            }
+            position += 1;
+        }
+        if position == end {
+            return result;
+        }
     }
-    let (Ok(start), Ok(end)) = (usize::try_from(start), usize::try_from(end)) else {
-        crate::trap::unreachable("window bounds within the length narrow to usize");
-    };
-    text.chars()
-        .skip(start)
-        .take(end - start)
-        .step_by(step.max(1))
-        .collect()
+    let len = position + chars.count() as u128;
+    crate::trap::fail(format_args!("text range {start}‥{end} outside 0‥{len}"))
 }

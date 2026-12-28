@@ -24,6 +24,6 @@ pub(super) fn write(
     } else {
         emitter.writer.write("0i64");
     }
-    emitter.writer.write("; usize::try_from(__find_offset).ok().and_then(|offset| { let text = __find_text.as_str(); let byte = if offset == text.chars().count() { text.len() } else { text.char_indices().nth(offset)?.0 }; text[byte..].find(__find_needle.as_str()).map(|found| (offset + text[byte..byte + found].chars().count()) as i64) }) }");
+    emitter.writer.write("; usize::try_from(__find_offset).ok().and_then(|offset| { let text = __find_text.as_str(); let byte = if offset == 0 { 0 } else { let mut chars = text.chars(); chars.nth(offset - 1)?; text.len() - chars.as_str().len() }; text[byte..].find(__find_needle.as_str()).map(|found| (offset + text[byte..byte + found].chars().count()) as i64) }) }");
     Ok(())
 }

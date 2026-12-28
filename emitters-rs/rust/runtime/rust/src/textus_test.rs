@@ -45,6 +45,9 @@ fn unicode_scalar_value_of_multi_byte_char() {
 fn text_index_window_counts_characters() {
     assert_eq!(char_window("héllo", 1, 3, 1), "él");
     assert_eq!(char_window("héllo", 0, 5, 2), "hlo");
+    assert_eq!(char_window("a🔥éz", 1, 4, 2), "🔥z");
+    assert_eq!(char_window("a🔥éz", 4, 4, 1), "");
+    assert_eq!(char_window("", 0, 0, 1), "");
 }
 
 #[test]
