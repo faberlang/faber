@@ -2284,7 +2284,12 @@ pub(crate) fn tensor_cell_policy(
             let returned = radix_mir::MirKernelResultLayout::for_grid_reduce(function, context)
                 .map_err(|refusal| not_yet(refusal.issue))?
                 .map_or(function.return_ty, |layout| layout.value_ty);
-            tensor_element(context, returned).unwrap_or(returned)
+            match tensor_element(context, returned) {
+                Some(element) => types
+                    .nullable_inner(element.semantic_id())
+                    .map_or(element, radix_mir::MirType::semantic),
+                None => returned,
+            }
         }
     };
     if vector_shape(types, element).is_some() {

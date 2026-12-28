@@ -18,12 +18,15 @@ fn is_grouped_grid_reduce_op(op: &MirFilumReduceOp) -> bool {
         op.op,
         MirReduceOp::Sum | MirReduceOp::Count | MirReduceOp::Max | MirReduceOp::Min
     ) || (op.ordered && op.op == MirReduceOp::Product)
+        || (op.virtual_domain.is_some()
+            && matches!(op.op, MirReduceOp::ArgMax | MirReduceOp::ArgMin))
 }
 
 struct FilumGroupContext<'a> {
     group: &'a MirFilumGroupOp,
     rank: usize,
     group_operands: usize,
+    suffix: usize,
 }
 
 impl Validator<'_, '_> {
@@ -84,12 +87,21 @@ impl Validator<'_, '_> {
                 return false;
             };
             let prefix = usize::from(domain.has_fallback);
+            let group_operands = op.group.as_ref().map_or(Some(0usize), |group| {
+                group.keys.iter().try_fold(0usize, |n, key| {
+                    n.checked_add(usize::try_from(key.captures).ok()?.checked_add(1)?)
+                })
+            });
+            let Some(group_operands) = group_operands else {
+                self.error(span, "virtual group operand count overflows");
+                return false;
+            };
             let predicate_at = term_captures
                 .checked_add(prefix)
                 .and_then(|n| n.checked_add(1))
+                .and_then(|n| n.checked_add(group_operands))
                 .and_then(|n| n.checked_add(predicate_captures));
             let valid = op.form == MirFilumForm::Grid
-                && op.group.is_none()
                 && rank > 0
                 && domain.extents.len() == rank
                 && (!domain.has_fallback
@@ -120,6 +132,20 @@ impl Validator<'_, '_> {
                 self.error(
                     span,
                     "virtual grid reduction has invalid domain or helper operands",
+                );
+            }
+            if valid && let Some(group) = &op.group {
+                self.validate_filum_group(
+                    scope,
+                    op,
+                    &FilumGroupContext {
+                        group,
+                        rank,
+                        group_operands,
+                        suffix: predicate_captures + 1,
+                    },
+                    call,
+                    span,
                 );
             }
             return valid;
@@ -168,6 +194,7 @@ impl Validator<'_, '_> {
                 group,
                 rank,
                 group_operands,
+                suffix: 0,
             };
             self.validate_filum_group(scope, op, &group_ctx, call, span);
         }
@@ -246,6 +273,15 @@ impl Validator<'_, '_> {
     }
 
     fn is_valid_filum_group_element(&self, reduce_op: MirReduceOp, element_ty: MirType) -> bool {
+        let element_ty = if matches!(reduce_op, MirReduceOp::ArgMax | MirReduceOp::ArgMin) {
+            self.context
+                .types
+                .nullable_inner(element_ty.semantic_id())
+                .map(MirType::semantic)
+                .unwrap_or(element_ty)
+        } else {
+            element_ty
+        };
         let result_element = self.type_kind(element_ty);
         match reduce_op {
             MirReduceOp::Sum | MirReduceOp::Product | MirReduceOp::Max | MirReduceOp::Min => {
@@ -255,7 +291,7 @@ impl Validator<'_, '_> {
                         | Type::SizedNumeric(Primitive::Float | Primitive::Int, _)
                 )
             }
-            MirReduceOp::Count => matches!(
+            MirReduceOp::Count | MirReduceOp::ArgMax | MirReduceOp::ArgMin => matches!(
                 result_element,
                 Type::Primitive(Primitive::Int | Primitive::Signed)
                     | Type::SizedNumeric(Primitive::Int, _)
@@ -286,7 +322,8 @@ impl Validator<'_, '_> {
         let function_position = call
             .args
             .len()
-            .checked_sub(group_operands)
+            .checked_sub(group_ctx.suffix)
+            .and_then(|length| length.checked_sub(group_operands))
             .and_then(|start| {
                 group
                     .keys
@@ -333,6 +370,19 @@ impl Validator<'_, '_> {
         function_return_ty: MirType,
         span: Span,
     ) {
+        if op.virtual_domain.is_some()
+            && op.group.is_none()
+            && matches!(op.op, MirReduceOp::ArgMax | MirReduceOp::ArgMin)
+            && matches!(self.type_kind(return_ty), Type::Point(_))
+            && self
+                .context
+                .types
+                .nullable_inner(function_return_ty.semantic_id())
+                .unwrap_or(function_return_ty.semantic_id())
+                == return_ty.semantic_id()
+        {
+            return;
+        }
         if op.form == MirFilumForm::Grid
             && op.group.is_none()
             && matches!(op.op, MirReduceOp::ArgMax | MirReduceOp::ArgMin)

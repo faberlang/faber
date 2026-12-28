@@ -1540,6 +1540,9 @@ fn analyze_grid_operands(
         | (MirReduceOp::Count, false)
         | (MirReduceOp::All | MirReduceOp::Any, false)
         | (MirReduceOp::ArgMax | MirReduceOp::ArgMin, false) => reduce.op,
+        (MirReduceOp::ArgMax | MirReduceOp::ArgMin, true) if reduce.virtual_domain.is_some() => {
+            reduce.op
+        }
         (MirReduceOp::ArgMax | MirReduceOp::ArgMin, true) => {
             return Err(refuse("a grouped grid reduction of an arg extremum"));
         }
@@ -1549,7 +1552,7 @@ fn analyze_grid_operands(
         }
     };
     if let Some(domain) = &reduce.virtual_domain {
-        if grouped || conversion.is_some() || !reduce.term_body.is_empty() {
+        if conversion.is_some() || !reduce.term_body.is_empty() {
             return Err(refuse("virtual grid reduction body"));
         }
         let captures = usize::try_from(
@@ -1561,14 +1564,25 @@ fn analyze_grid_operands(
         let predicate_captures = usize::try_from(domain.predicate_captures)
             .map_err(|_| shape("too many predicate captures"))?;
         let prefix = usize::from(domain.has_fallback);
-        if call.args.len() != prefix + captures + predicate_captures + 2 {
+        let group_count = reduce
+            .group
+            .as_ref()
+            .map_or(Some(0usize), |group| {
+                group.keys.iter().try_fold(0usize, |n, key| {
+                    n.checked_add(usize::try_from(key.captures).ok()?.checked_add(1)?)
+                })
+            })
+            .ok_or(shape("too many virtual group operands"))?;
+        if call.args.len() != prefix + captures + group_count + predicate_captures + 2 {
             return Err(shape("virtual reduction helper operands"));
         }
         let MirOperand::Constant(MirConstant::Function(term_id)) = &call.args[prefix + captures]
         else {
             return Err(shape("virtual term helper is missing"));
         };
-        let predicate_at = prefix + captures + 1 + predicate_captures;
+        let group_start = prefix + captures + 1;
+        let predicate_start = group_start + group_count;
+        let predicate_at = predicate_start + predicate_captures;
         let MirOperand::Constant(MirConstant::Function(predicate_id)) = &call.args[predicate_at]
         else {
             return Err(shape("virtual predicate helper is missing"));
@@ -1640,7 +1654,7 @@ fn analyze_grid_operands(
         let predicate = lower_term_helper_at(
             helper(*predicate_id)?,
             *rank,
-            &call.args[prefix + captures + 1..predicate_at],
+            &call.args[predicate_start..predicate_at],
             emission,
             functions,
             context,
@@ -1649,6 +1663,22 @@ fn analyze_grid_operands(
             TERM_VAR_BASE + KEY_VAR_SPAN,
         )?
         .stage;
+        let (group, group_captures, cpu_only_group_key) = if let Some(group) = &reduce.group {
+            let (group, captures, cpu_only) = lower_group(
+                group,
+                &call.args[group_start..predicate_start],
+                *rank,
+                emission,
+                functions,
+                context,
+                Some(&domain.extents),
+                true,
+                false,
+            )?;
+            (Some(group), captures, cpu_only)
+        } else {
+            (None, Vec::new(), false)
+        };
         let value = returned
             .or_else(|| store.map(|(_, value)| value))
             .ok_or(fused())?;
@@ -1682,10 +1712,10 @@ fn analyze_grid_operands(
             ordered: reduce.ordered,
             declared_body: false,
             term: None,
-            group: None,
+            group,
             group_empty: None,
-            group_captures: Vec::new(),
-            cpu_only_group_key: false,
+            group_captures,
+            cpu_only_group_key,
             cpu_only_group_copy: false,
             source: None,
             virtual_domain: Some(crate::grid_reduce::VirtualDomain {
@@ -2236,6 +2266,7 @@ pub fn grid_spec(
     // buckets answered from its `coalesce` constant. On a GPU the ordinary
     // grouped recipe still requires its native identity as the fallback.
     if operands.group.is_some()
+        && !(arg && operands.virtual_domain.is_some())
         && output_elem
             != operands
                 .term

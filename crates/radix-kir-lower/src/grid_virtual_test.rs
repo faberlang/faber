@@ -145,6 +145,14 @@ fn virtual_identities_count_and_boolean_folds() {
 }
 
 fn run_cpu(program: &Program, output_elem: ScalarType) -> (Vec<u8>, Vec<u8>, bool) {
+    run_cpu_with_cells(program, output_elem, 1)
+}
+
+fn run_cpu_with_cells(
+    program: &Program,
+    output_elem: ScalarType,
+    cells: usize,
+) -> (Vec<u8>, Vec<u8>, bool) {
     use radix_kir::{ConstantValue, NamedExtents, Type, printer::BindingSource};
     use radix_kir_clif::{PackedArgRepr, kir::compile_lane_stage};
     use std::collections::BTreeMap;
@@ -155,10 +163,10 @@ fn run_cpu(program: &Program, output_elem: ScalarType) -> (Vec<u8>, Vec<u8>, boo
             if output_elem == ScalarType::F32 {
                 123.0f32.to_le_bytes().to_vec()
             } else {
-                vec![0; output_elem.size_bytes() as usize]
+                vec![0; cells * output_elem.size_bytes() as usize]
             },
         ),
-        ("present".to_owned(), vec![0; 4]),
+        ("present".to_owned(), vec![0; cells * 4]),
     ]);
     for scratch in &program.scratch {
         let Type::Scalar(ty) = scratch.elem else {
@@ -267,6 +275,278 @@ fn virtual_cpu_kir_runs_masked_terms_and_presence() {
     assert!(!faulted);
     assert_eq!(f32::from_le_bytes(out.try_into().unwrap()), 130_816.0);
     assert_eq!(u32::from_le_bytes(seen.try_into().unwrap()), 1);
+}
+
+#[test]
+fn virtual_arg_winners_ignore_masked_partials_and_keep_source_order() {
+    use radix_kir::build::expr::{eq, lit_f32, or, select};
+    for op in [FoldOp::ArgMax, FoldOp::ArgMin] {
+        let mut spec = virtual_spec(op, 5, false);
+        spec.count = Size::lit(600);
+        spec.output_elem = ScalarType::U32;
+        let domain = spec.virtual_domain.as_mut().unwrap();
+        domain.extents = vec![600];
+        let coord = Expr::Var(VarId(TERM_VAR_BASE));
+        domain.membership.as_mut().unwrap().value = ge(coord.clone(), lit_u64(256));
+        let tied = or(eq(coord.clone(), lit_u64(300)), eq(coord, lit_u64(520)));
+        let (best, other) = if op == FoldOp::ArgMax {
+            (5.0, -1.0)
+        } else {
+            (-5.0, 1.0)
+        };
+        domain.term.value = select(tied, lit_f32(best), lit_f32(other));
+        for target in [Target::cranelift(), Target::metal()] {
+            let program = build(&spec, &target, KernelTier::Default).unwrap();
+            radix_kir::validate(&program, &target).unwrap();
+            if target.kind == TargetKind::Cranelift {
+                let (out, seen, faulted) = run_cpu(&program, ScalarType::U32);
+                assert!(!faulted);
+                assert_eq!(u32::from_le_bytes(out.try_into().unwrap()), 300);
+                assert_eq!(u32::from_le_bytes(seen.try_into().unwrap()), 1);
+            } else {
+                let mut memory = Memory::new()
+                    .with_buffer("out", Buffer::zeroed(ScalarType::U32, 1))
+                    .with_buffer("present", Buffer::zeroed(ScalarType::U32, 1));
+                run(&program, &mut memory).unwrap();
+                assert_eq!(memory.buffer("out").unwrap().u32s()[0], 300);
+                assert_eq!(memory.buffer("present").unwrap().u32s()[0], 1);
+            }
+        }
+        spec.virtual_domain
+            .as_mut()
+            .unwrap()
+            .membership
+            .as_mut()
+            .unwrap()
+            .value = lit_bool(false);
+        let program = build(&spec, &Target::cranelift(), KernelTier::Default).unwrap();
+        let (_, seen, faulted) = run_cpu(&program, ScalarType::U32);
+        assert!(!faulted);
+        assert_eq!(u32::from_le_bytes(seen.try_into().unwrap()), 0);
+    }
+}
+
+#[test]
+fn virtual_arg_winners_handle_nan_and_signed_zero_ties() {
+    use radix_kir::build::expr::{eq, lit_f32, select};
+    for op in [FoldOp::ArgMax, FoldOp::ArgMin] {
+        for (term, expected) in [
+            (lit_f32(f32::NAN), 256),
+            (
+                select(
+                    eq(Expr::Var(VarId(TERM_VAR_BASE)), lit_u64(256)),
+                    lit_f32(-0.0),
+                    lit_f32(0.0),
+                ),
+                256,
+            ),
+            (
+                select(
+                    eq(Expr::Var(VarId(TERM_VAR_BASE)), lit_u64(520)),
+                    lit_f32(1.0),
+                    lit_f32(f32::NAN),
+                ),
+                520,
+            ),
+        ] {
+            let mut spec = virtual_spec(op, 5, false);
+            spec.count = Size::lit(600);
+            spec.output_elem = ScalarType::U32;
+            let domain = spec.virtual_domain.as_mut().unwrap();
+            domain.extents = vec![600];
+            domain.membership.as_mut().unwrap().value =
+                ge(Expr::Var(VarId(TERM_VAR_BASE)), lit_u64(256));
+            domain.term.value = term;
+            let program = build(&spec, &Target::cranelift(), KernelTier::Default).unwrap();
+            let (out, seen, faulted) = run_cpu(&program, ScalarType::U32);
+            assert!(!faulted);
+            assert_eq!(u32::from_le_bytes(out.try_into().unwrap()), expected);
+            assert_eq!(u32::from_le_bytes(seen.try_into().unwrap()), 1);
+        }
+    }
+}
+
+#[test]
+fn virtual_grouped_arg_winners_preserve_empty_buckets_and_positions() {
+    use crate::scan::{KEY_VAR_BASE, KeyAxis, ScanGroup};
+    use radix_kir::build::expr::{eq, lit_f32, ne, not};
+    for op in [FoldOp::ArgMax, FoldOp::ArgMin] {
+        for keyed_axis in 0..2 {
+            let mut spec = virtual_spec(op, 5, false);
+            spec.count = Size::lit(9);
+            spec.output_elem = ScalarType::U32;
+            let i = VarId(TERM_VAR_BASE);
+            let j = VarId(TERM_VAR_BASE + 1);
+            let domain = spec.virtual_domain.as_mut().unwrap();
+            domain.extents = vec![3, 3];
+            domain.term.coords = vec![i, j];
+            domain.term.value = add(
+                mul(convert(Expr::Var(i), ScalarType::F32), lit_f32(10.0)),
+                convert(Expr::Var(j), ScalarType::F32),
+            );
+            domain.membership.as_mut().unwrap().value = and(
+                ne(Expr::Var(i), lit_u64(1)),
+                not(and(
+                    eq(Expr::Var(i), lit_u64(2)),
+                    eq(Expr::Var(j), lit_u64(1)),
+                )),
+            );
+            let coords = vec![VarId(KEY_VAR_BASE), VarId(KEY_VAR_BASE + 1)];
+            spec.group = Some(ScanGroup {
+                axes: vec![KeyAxis {
+                    min: 0,
+                    extent: 3,
+                    block: vec![],
+                    value: convert(Expr::Var(coords[keyed_axis]), ScalarType::I64),
+                    coords,
+                }],
+            });
+            let (values, flags) = match (op, keyed_axis) {
+                (FoldOp::ArgMax, 0) => ([2, 0, 2], [1, 0, 1]),
+                (FoldOp::ArgMax, _) => ([2, 0, 2], [1, 1, 1]),
+                (_, 0) => ([0, 0, 0], [1, 0, 1]),
+                _ => ([0, 0, 0], [1, 1, 1]),
+            };
+            for target in [Target::cranelift(), Target::metal()] {
+                let program = build(&spec, &target, KernelTier::Default).unwrap();
+                radix_kir::validate(&program, &target).unwrap();
+                if target.kind == TargetKind::Cranelift {
+                    let (out, seen, faulted) = run_cpu_with_cells(&program, ScalarType::U32, 3);
+                    assert!(!faulted);
+                    let words = |bytes: &[u8]| {
+                        bytes
+                            .chunks_exact(4)
+                            .map(|b| u32::from_le_bytes(b.try_into().unwrap()))
+                            .collect::<Vec<_>>()
+                    };
+                    assert_eq!(words(&out), values);
+                    assert_eq!(words(&seen), flags);
+                } else {
+                    let mut memory = Memory::new()
+                        .with_buffer("out", Buffer::zeroed(ScalarType::U32, 3))
+                        .with_buffer("present", Buffer::zeroed(ScalarType::U32, 3));
+                    run(&program, &mut memory).unwrap();
+                    assert_eq!(memory.buffer("out").unwrap().u32s(), values);
+                    assert_eq!(memory.buffer("present").unwrap().u32s(), flags);
+                }
+            }
+            if keyed_axis == 0 {
+                spec.group_empty = Some(99.0);
+                let program = build(&spec, &Target::cranelift(), KernelTier::Default).unwrap();
+                let (out, seen, faulted) = run_cpu_with_cells(&program, ScalarType::U32, 3);
+                assert!(!faulted);
+                let words = |bytes: &[u8]| {
+                    bytes
+                        .chunks_exact(4)
+                        .map(|b| u32::from_le_bytes(b.try_into().unwrap()))
+                        .collect::<Vec<_>>()
+                };
+                assert_eq!(words(&out), [values[0], 99, values[2]]);
+                assert_eq!(words(&seen), [1, 1, 1]);
+                spec.group.as_mut().unwrap().axes[0].value =
+                    add(Expr::Var(VarId(KEY_VAR_BASE)), lit_u64(1));
+                assert!(build(&spec, &Target::cranelift(), KernelTier::Default).is_err());
+            }
+        }
+    }
+}
+
+#[test]
+fn virtual_grouped_arg_ties_cross_chunks_after_masked_prefix() {
+    use crate::scan::{KEY_VAR_BASE, KeyAxis, ScanGroup};
+    use radix_kir::build::expr::lit_f32;
+    for op in [FoldOp::ArgMax, FoldOp::ArgMin] {
+        let mut spec = virtual_spec(op, 5, false);
+        spec.count = Size::lit(600);
+        spec.output_elem = ScalarType::U32;
+        let i = VarId(TERM_VAR_BASE);
+        let j = VarId(TERM_VAR_BASE + 1);
+        let domain = spec.virtual_domain.as_mut().unwrap();
+        domain.extents = vec![2, 300];
+        domain.term.coords = vec![i, j];
+        domain.term.value = lit_f32(1.0);
+        domain.membership.as_mut().unwrap().value = ge(Expr::Var(j), lit_u64(256));
+        let coords = vec![VarId(KEY_VAR_BASE), VarId(KEY_VAR_BASE + 1)];
+        spec.group = Some(ScanGroup {
+            axes: vec![KeyAxis {
+                min: 0,
+                extent: 2,
+                block: vec![],
+                value: convert(Expr::Var(coords[0]), ScalarType::I64),
+                coords,
+            }],
+        });
+        let program = build(&spec, &Target::cranelift(), KernelTier::Default).unwrap();
+        let (out, present, faulted) = run_cpu_with_cells(&program, ScalarType::U32, 2);
+        assert!(!faulted);
+        let words = |bytes: &[u8]| {
+            bytes
+                .chunks_exact(4)
+                .map(|b| u32::from_le_bytes(b.try_into().unwrap()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(words(&out), [256, 256]);
+        assert_eq!(words(&present), [1, 1]);
+    }
+}
+
+#[test]
+fn virtual_grouped_arg_from_source_reaches_kir() {
+    use radix_module::codegen::Target as FrontendTarget;
+    use radix_module::driver::{Config, Session};
+    use radix_module::mir::{MirLoweringOptions, lower_analyzed_unit};
+    use radix_module::program::analyze_prepared_program_name;
+    let source = r#"+++
+locale = "en"
++++
+space W { axis i64 x ∈ [10, 20, 30] axis i64 y ∈ [5, 7, 9] without x ≡ 20 }
+@ kernel
+@ public
+fn rows() → tensor<i64 ∪ none, [3]> {
+    return reduce via argmax from W at [i, j] per i thread lane let [x, y] ∴ y
+}
+@ kernel
+@ public
+fn columns() → tensor<i64 ∪ none, [3]> {
+    return reduce via argmin from W at [i, j] per j thread lane let [x, y] ∴ x
+}
+"#;
+    let unit = analyze_prepared_program_name(
+        &Session::new(Config::default().with_target(FrontendTarget::HirTypeScript)),
+        "virtual-group.fab",
+        source,
+    )
+    .unwrap_or_else(|errors| panic!("analysis: {errors:?}"));
+    let lowered = lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default())
+        .expect("MIR lowering");
+    let (device, _, emissions) = crate::device_program::build_device_program_with_emissions(
+        &lowered.validated,
+        &lowered.interner,
+        &lowered.companions,
+        None,
+        crate::device_program::DeviceProgramLifetime::SingleRun,
+        &lowered.device_function_metadata,
+        &crate::device_program::DeviceProgramBuildOptions::default(),
+        None,
+    )
+    .expect("device program");
+    assert_eq!(emissions.len(), 2);
+    for (kernel, emission) in device.kernels.iter().zip(&emissions) {
+        for target in [Target::cranelift(), Target::metal()] {
+            let programs = crate::profile::lower_kernel(
+                &lowered.validated,
+                &lowered.device_function_metadata,
+                kernel,
+                emission,
+                &target,
+                Determinism::Deterministic,
+            )
+            .unwrap_or_else(|error| panic!("{target:?}: {error:?}"));
+            radix_kir::validate(&programs[0], &target).unwrap();
+            let dump = radix_kir::dump::dump(&programs[0]);
+            assert!(dump.contains("virtual_group_winners"), "{dump}");
+        }
+    }
 }
 
 #[test]

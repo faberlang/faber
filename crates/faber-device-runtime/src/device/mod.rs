@@ -124,6 +124,8 @@ mod carried_record_resident_test;
 pub mod cpu_kir;
 #[cfg(all(feature = "device", feature = "device-runtime", feature = "mir-clif"))]
 pub mod cpu_kir_lane;
+#[cfg(feature = "device-runtime")]
+pub(super) mod grouped_result;
 #[cfg(all(
     test,
     feature = "device",
@@ -166,6 +168,10 @@ mod kir_tensor_test;
 pub mod native_clif;
 pub mod program;
 pub mod section;
+#[cfg(feature = "device-runtime")]
+pub(super) mod space_point_result;
+#[cfg(feature = "device-runtime")]
+pub use space_point_result::VirtualPointResult;
 #[cfg(feature = "device-runtime")]
 pub mod session_dispatch;
 #[cfg(feature = "device-runtime")]

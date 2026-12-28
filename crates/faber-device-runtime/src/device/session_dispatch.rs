@@ -813,6 +813,7 @@ pub struct SessionKernelDispatcher {
     /// result from `arity` host-current output cells; an absent or `Scalar`
     /// row keeps the scalar and tensor result paths.
     result_layouts: BTreeMap<String, MirKernelResultLayout>,
+    virtual_point_results: BTreeMap<String, super::VirtualPointResult>,
     /// Genus parameter layouts per kernel, in binding order.
     /// PERF: layouts are shared as immutable slices across launches.
     genus: BTreeMap<String, Arc<[GenusArg]>>,
@@ -2456,7 +2457,16 @@ impl SessionKernelDispatcher {
         // A whole-grid reduction over an empty source folds nothing: its
         // result is its `coalesce` fallback, stored here from the run-time
         // extent without a launch.
-        if grid_source_empty(&unit.plan, &shapes)
+        let virtual_grouped = matches!(
+            unit.plan,
+            CollectionKernelPlan::GridReduce {
+                virtual_extents: Some(_),
+                group_shape: Some(_),
+                ..
+            }
+        );
+        if !virtual_grouped
+            && grid_source_empty(&unit.plan, &shapes)
             && matches!(
                 &unit.plan,
                 CollectionKernelPlan::GridReduce {
@@ -2472,7 +2482,8 @@ impl SessionKernelDispatcher {
             self.scratch.dispatch_written_bindings = written_bindings;
             return Ok(Some(Value::Nil));
         }
-        if matches!(unit.plan, CollectionKernelPlan::GridReduce { .. })
+        if !virtual_grouped
+            && matches!(unit.plan, CollectionKernelPlan::GridReduce { .. })
             && matches!(
                 launch_stages_for_call(unit, &shapes),
                 Ok(LaunchStages::Empty)
@@ -2621,7 +2632,8 @@ impl SessionKernelDispatcher {
         // A grid reduction whose launch KIR owns declares its own partials
         // scratch; an empty source never reaches KIR and keeps the old path.
         if let CollectionKernelPlan::GridReduce { partial_layout, .. } = &unit.plan
-            && !(self.kir.contains_key(&unit.entry) && !grid_source_empty(&unit.plan, &shapes))
+            && !(self.kir.contains_key(&unit.entry)
+                && (!grid_source_empty(&unit.plan, &shapes) || virtual_grouped))
         {
             let bytes = unit
                 .plan
@@ -2897,7 +2909,7 @@ impl SessionKernelDispatcher {
         if let Some(classes) = self
             .kir
             .get(&unit.entry)
-            .filter(|_| !empty_grid_source)
+            .filter(|_| !empty_grid_source || virtual_grouped)
             .cloned()
         {
             let streamed = self.launch_kir(
@@ -3528,6 +3540,101 @@ impl SessionKernelDispatcher {
         let optional_device_cell = self.result_layouts.get(&unit.entry).is_some_and(|layout| {
             layout.presence == Some(radix_mir::abi::ResultPresence::DeviceCell)
         });
+        let grouped_presence = match &unit.plan {
+            CollectionKernelPlan::GridReduce {
+                virtual_extents: Some(_),
+                group_shape: Some(shape),
+                result_presence: Some(_),
+                ..
+            } => Some(shape),
+            _ => None,
+        };
+        if let Some(shape) = grouped_presence {
+            if outputs.len() != 1 {
+                return Err(missing_fact(
+                    span,
+                    E_INVALID_ARGS,
+                    "grouped presence requires one result buffer",
+                ));
+            }
+            let shape: Vec<i64> = shape
+                .iter()
+                .map(|extent| i64::try_from(*extent))
+                .collect::<Result<_, _>>()
+                .map_err(|_| {
+                    missing_fact(
+                        span,
+                        E_INVALID_ARGS,
+                        "grouped result extent exceeds host range",
+                    )
+                })?;
+            let count = shape
+                .iter()
+                .try_fold(1usize, |n, extent| {
+                    n.checked_mul(usize::try_from(*extent).ok()?)
+                })
+                .ok_or_else(|| {
+                    missing_fact(span, E_INVALID_ARGS, "grouped result shape overflow")
+                })?;
+            let bytes_len = count.checked_mul(4).ok_or_else(|| {
+                missing_fact(span, E_INVALID_ARGS, "grouped presence size overflow")
+            })?;
+            let handle = self.kir_result_presence.take().ok_or_else(|| {
+                missing_fact(
+                    span,
+                    E_DEVICE_UNSUPPORTED,
+                    "grouped result presence is not bound",
+                )
+            })?;
+            let bytes = self
+                .session
+                .read(handle, 0, bytes_len as u64)
+                .map_err(|error| device_error(span, &error))?;
+            self.deliver_faults_as_error()?;
+            if bytes.len() != bytes_len {
+                return Err(missing_fact(
+                    span,
+                    E_INVALID_ARGS,
+                    "grouped presence length mismatch",
+                ));
+            }
+            let flags = bytes
+                .chunks_exact(4)
+                .map(|bytes| u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+                .collect::<Vec<_>>();
+            let (token, host) = outputs.remove(0);
+            if host.shape != shape || host.data.len() != count {
+                return Err(missing_fact(
+                    span,
+                    E_INVALID_ARGS,
+                    "grouped result shape mismatch",
+                ));
+            }
+            host.mark_device_resident(token, Rc::clone(&hook), false);
+            self.make_host_current(
+                token,
+                ElementRange {
+                    start: 0,
+                    end: count,
+                },
+            )?;
+            let cells = (0..count)
+                .map(|index| host.data.get(index))
+                .collect::<Option<Vec<_>>>()
+                .ok_or_else(|| {
+                    missing_fact(span, E_INVALID_ARGS, "grouped result payload is incomplete")
+                })?;
+            let tensor =
+                super::grouped_result::reconstruct_grouped_coordinates(&shape, &cells, &flags)
+                    .map_err(|error| {
+                        missing_fact(
+                            span,
+                            E_INVALID_ARGS,
+                            format!("invalid grouped result: {error:?}"),
+                        )
+                    })?;
+            return Ok(Some(Value::Tensor(Rc::new(RefCell::new(tensor)))));
+        }
         if optional_device_cell || self.kir_result_presence.is_some() {
             if optional_device_cell && outputs.len() != 1 {
                 return Err(missing_fact(
@@ -3647,10 +3754,28 @@ impl SessionKernelDispatcher {
             if host.shape.is_empty() {
                 // A scalar result is itself an explicit host result.
                 self.make_host_current(token, ElementRange { start: 0, end: 1 })?;
-                let value = host.data.get(0);
-                return value.map(Some).ok_or_else(|| {
+                let value = host.data.get(0).ok_or_else(|| {
                     missing_fact(span, E_INVALID_ARGS, "kernel scalar result is empty")
-                });
+                })?;
+                if let Some(mapping) = self.virtual_point_results.get(&unit.entry) {
+                    let ordinal = match value {
+                        Value::Int(value) => u128::try_from(value).ok(),
+                        Value::UInt(value) => Some(u128::from(value)),
+                        _ => None,
+                    }
+                    .ok_or_else(|| {
+                        missing_fact(span, E_INVALID_ARGS, "invalid virtual point ordinal")
+                    })?;
+                    let point = mapping.reconstruct(ordinal).map_err(|error| {
+                        missing_fact(
+                            span,
+                            E_INVALID_ARGS,
+                            format!("invalid virtual point result: {error:?}"),
+                        )
+                    })?;
+                    return Ok(Some(point));
+                }
+                return Ok(Some(value));
             }
             return Ok(Some(Value::Tensor(Rc::new(RefCell::new(host)))));
         }
@@ -4400,16 +4525,32 @@ impl SessionKernelDispatcher {
                     "result presence `{name}` is not a writable u32 buffer in the final stage"
                 )));
             }
+            let presence_cells = match &unit.plan {
+                CollectionKernelPlan::GridReduce {
+                    virtual_extents: Some(_),
+                    group_shape: Some(shape),
+                    ..
+                } => shape
+                    .iter()
+                    .try_fold(1u64, |n, extent| n.checked_mul(*extent))
+                    .ok_or_else(|| {
+                        refusals.impossible("grouped presence size overflow".to_owned())
+                    })?,
+                _ => 1,
+            };
+            let presence_bytes = presence_cells
+                .checked_mul(4)
+                .ok_or_else(|| refusals.impossible("grouped presence size overflow".to_owned()))?;
             let (handle, _) = grown_buffer(
                 &mut self.session,
                 &mut self.kir_scratch,
                 (class.class_id, usize::MAX),
-                4,
+                presence_bytes,
             )
             .map_err(|error| device_error(span, &error))?;
             self.settlement_proven = false;
             self.session
-                .clear_range(handle, 0, 4)
+                .clear_range(handle, 0, presence_bytes)
                 .map_err(|error| device_error(span, &error))?;
             self.kir_result_presence = Some(handle);
         }

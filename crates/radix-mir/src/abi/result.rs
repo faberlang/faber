@@ -201,6 +201,28 @@ impl MirKernelResultLayout {
         if thread.group.is_some() {
             return Ok(None);
         }
+        if thread.virtual_domain.is_some()
+            && matches!(
+                thread.op,
+                crate::MirReduceOp::ArgMax | crate::MirReduceOp::ArgMin
+            )
+        {
+            let optional = validation
+                .types
+                .nullable_inner(function.return_ty.semantic_id());
+            let payload = optional.unwrap_or(function.return_ty.semantic_id());
+            if peel_alias(payload, &validation.types)
+                .is_some_and(|id| matches!(validation.types.get(id), Type::Point(_)))
+            {
+                return Ok(Some(Self {
+                    value_ty: MirType::semantic(
+                        validation.types.as_table().primitive(Primitive::Int),
+                    ),
+                    presence: optional.map(|_| ResultPresence::DeviceCell),
+                    shape: MirKernelResultShape::Scalar,
+                }));
+            }
+        }
         let source_rank = source
             .and_then(|source| local_type(function, source))
             .map_or_else(

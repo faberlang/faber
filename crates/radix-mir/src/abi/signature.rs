@@ -2703,10 +2703,40 @@ impl MirKernelSignature {
             None
         };
         let result_value_ty = result_layout.map_or(function.return_ty, |layout| layout.value_ty);
-        let return_element_ty =
-            buffer_element_type(result_value_ty, validation, allow_host_owned_tensor_entry)?;
+        let virtual_group_arg = thread.virtual_domain.is_some()
+            && thread.group.is_some()
+            && matches!(
+                thread.op,
+                crate::MirReduceOp::ArgMax | crate::MirReduceOp::ArgMin
+            );
+        let return_element_ty = if virtual_group_arg {
+            let Type::Tensor(element, _) = result_ty else {
+                return Ok(None);
+            };
+            let payload = validation
+                .types
+                .nullable_inner(*element)
+                .unwrap_or(*element);
+            buffer_element_type(
+                MirType::semantic(payload),
+                validation,
+                allow_host_owned_tensor_entry,
+            )?
+        } else {
+            buffer_element_type(result_value_ty, validation, allow_host_owned_tensor_entry)?
+        };
         let return_element_count = match result_layout.map(|layout| layout.shape) {
             Some(crate::abi::MirKernelResultShape::Tuple { arity }) => u64::from(arity),
+            _ if virtual_group_arg => thread
+                .group
+                .as_ref()
+                .and_then(|group| {
+                    group
+                        .dimensions
+                        .iter()
+                        .try_fold(1u64, |n, dimension| n.checked_mul(*dimension))
+                })
+                .ok_or_else(|| MirAbiError::new("virtual grouped result size overflow"))?,
             _ => buffer_element_count(result_value_ty, validation)?,
         };
         let mut inputs = Vec::with_capacity(params.len());

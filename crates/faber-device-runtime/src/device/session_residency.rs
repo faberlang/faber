@@ -150,6 +150,7 @@ impl SessionKernelDispatcher {
                 extents: BTreeMap::new(),
                 empty_reductions: BTreeMap::new(),
                 result_layouts: BTreeMap::new(),
+                virtual_point_results: BTreeMap::new(),
                 genus: BTreeMap::new(),
                 resource_sources: BTreeMap::new(),
                 interner: None,
@@ -828,6 +829,14 @@ impl SessionKernelDispatcher {
     /// the emitted ABI; install the complete matching table before dispatch.
     pub fn set_result_layouts(&mut self, layouts: BTreeMap<String, MirKernelResultLayout>) {
         self.result_layouts = layouts;
+    }
+
+    /// Install concrete axis mappings for virtual-space point results.
+    pub fn set_virtual_point_results(
+        &mut self,
+        mappings: BTreeMap<String, crate::device::VirtualPointResult>,
+    ) {
+        self.virtual_point_results = mappings;
     }
 
     /// Every successful launch so far, in launch order, each with its role.

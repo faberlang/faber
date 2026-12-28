@@ -195,6 +195,9 @@ use std::collections::HashMap;
 
 #[path = "grid_ordered_group.rs"]
 mod ordered_group;
+#[path = "grid_virtual_grouped.rs"]
+mod virtual_grouped;
+use virtual_grouped::build_virtual_grouped_arg;
 
 /// Lanes of every workgroup of both stages.
 pub const GRID_LANES: u32 = 256;
@@ -3073,8 +3076,16 @@ fn build_virtual_into(
 ) -> Result<(), LowerError> {
     let domain = spec.virtual_domain.as_ref().expect("virtual domain");
     let refuse = |recipe| LowerError::NotYet { recipe };
-    if spec.group.is_some() || is_arg(spec.op) {
-        return Err(refuse("virtual grouped or arg grid reduction"));
+    let arg = is_arg(spec.op);
+    let grouped = spec.group.is_some();
+    if grouped && !arg {
+        return Err(refuse("virtual grouped non-arg grid reduction"));
+    }
+    if arg && !matches!(spec.arg_coords, ArgCoords::Flat) {
+        return Err(refuse("virtual arg reduction with a non-flat result"));
+    }
+    if arg && spec.combine != GridCombine::TwoStage {
+        return Err(refuse("virtual arg reduction with single-pass combine"));
     }
     if spec.combine == GridCombine::LastWorkgroup
         && (spec.ordered
@@ -3115,17 +3126,18 @@ fn build_virtual_into(
     if spec.value != crate::lane::ReduceValue::Number {
         return Err(refuse("virtual grid decimal reduction"));
     }
-    let extreme = matches!(spec.op, FoldOp::Min | FoldOp::Max);
+    let extreme = matches!(spec.op, FoldOp::Min | FoldOp::Max) || arg;
     if extreme && domain.result_presence.is_none() && domain.fallback.is_none() {
         return Err(refuse("virtual extremum without result presence"));
     }
     if !extreme && domain.fallback.is_some() {
         return Err(refuse("virtual coalesce on a non-extremum"));
     }
-    let op = if spec.op == FoldOp::Count {
-        FoldOp::Sum
-    } else {
-        spec.op
+    let op = match spec.op {
+        FoldOp::Count => FoldOp::Sum,
+        FoldOp::ArgMax => FoldOp::Max,
+        FoldOp::ArgMin => FoldOp::Min,
+        op => op,
     };
     let compute = if spec.op == FoldOp::Count {
         if domain.term.value_scalar != ScalarType::Bool {
@@ -3142,13 +3154,22 @@ fn build_virtual_into(
     {
         return Err(refuse("virtual grid fold operation"));
     }
-    if (compute == ScalarType::Bool && spec.output_elem != ScalarType::Bool)
-        || (compute.is_float() && !spec.output_elem.is_float())
-        || (matches!(compute, ScalarType::I64 | ScalarType::U64)
-            && !matches!(
-                fold_type(spec.output_elem),
-                Some(ScalarType::I64 | ScalarType::U64)
-            ))
+    if arg
+        && !matches!(
+            spec.output_elem,
+            ScalarType::I32 | ScalarType::U32 | ScalarType::I64 | ScalarType::U64
+        )
+    {
+        return Err(refuse("virtual arg reduction stored to a non-integer cell"));
+    }
+    if !arg
+        && ((compute == ScalarType::Bool && spec.output_elem != ScalarType::Bool)
+            || (compute.is_float() && !spec.output_elem.is_float())
+            || (matches!(compute, ScalarType::I64 | ScalarType::U64)
+                && !matches!(
+                    fold_type(spec.output_elem),
+                    Some(ScalarType::I64 | ScalarType::U64)
+                )))
     {
         return Err(refuse("virtual grid fold output type"));
     }
@@ -3172,6 +3193,9 @@ fn build_virtual_into(
         None
     };
     program.determinism(spec.determinism);
+    if count == 0 && grouped {
+        return build_virtual_grouped_arg(spec, program, None, None, compute, count);
+    }
     if count == 0 {
         let mut kernel = KernelBuilder::new(&format!("{}.virtual_empty", spec.name));
         let output = if matches!(spec.out_index, OutIndex::Scratch) {
@@ -3218,7 +3242,11 @@ fn build_virtual_into(
     normalized.count = Size::lit(count);
     let layout = grid_layout(&normalized, target)?;
     let (lanes, scope) = stage_shape(target);
-    let fused = virtual_fusable(domain, compute, spec.op);
+    let fused = if grouped {
+        None
+    } else {
+        virtual_fusable(domain, compute, spec.op)
+    };
     let terms = fused.is_none().then(|| {
         program.scratch(
             "virtual_terms",
@@ -3233,28 +3261,6 @@ fn build_virtual_into(
             ScalarType::U32,
             Size::lit(count),
             ScratchInit::Undefined,
-        )
-    });
-    let partials = program.scratch(
-        "virtual_partials",
-        compute,
-        layout.slot_count.clone(),
-        ScratchInit::Undefined,
-    );
-    let seen = extreme.then(|| {
-        program.scratch(
-            "virtual_seen",
-            ScalarType::U32,
-            layout.slot_count.clone(),
-            ScratchInit::Undefined,
-        )
-    });
-    let tickets = (spec.combine == GridCombine::LastWorkgroup).then(|| {
-        program.scratch(
-            "virtual_tickets",
-            ScalarType::U32,
-            Size::lit(1),
-            ScratchInit::Zero,
         )
     });
     if let (Some(terms), Some(membership)) = (&terms, &membership) {
@@ -3364,6 +3370,47 @@ fn build_virtual_into(
         });
     }
 
+    if grouped {
+        return build_virtual_grouped_arg(
+            spec,
+            program,
+            terms.as_ref(),
+            membership.as_ref(),
+            compute,
+            count,
+        );
+    }
+    let partials = program.scratch(
+        "virtual_partials",
+        compute,
+        layout.slot_count.clone(),
+        ScratchInit::Undefined,
+    );
+    let seen = extreme.then(|| {
+        program.scratch(
+            "virtual_seen",
+            ScalarType::U32,
+            layout.slot_count.clone(),
+            ScratchInit::Undefined,
+        )
+    });
+    let winners = arg.then(|| {
+        program.scratch(
+            "virtual_winners",
+            ScalarType::U64,
+            layout.slot_count.clone(),
+            ScratchInit::Undefined,
+        )
+    });
+    let tickets = (spec.combine == GridCombine::LastWorkgroup).then(|| {
+        program.scratch(
+            "virtual_tickets",
+            ScalarType::U32,
+            Size::lit(1),
+            ScratchInit::Zero,
+        )
+    });
+
     let mut kernel = KernelBuilder::new(&format!("{}.virtual_partials", spec.name));
     let slot_count = layout
         .slot_count
@@ -3423,13 +3470,30 @@ fn build_virtual_into(
         op,
         compute,
         scope,
-        partial_order,
+        partial_order.clone(),
         layout.domain.clone(),
-        valid,
-        value,
+        &valid,
+        &value,
     );
+    let partial = kernel.bind(partial);
+    let winner = winners.as_ref().map(|_| {
+        virtual_arg_winner(
+            &mut kernel,
+            compute,
+            scope,
+            partial_order,
+            layout.domain.clone(),
+            &valid,
+            &value,
+            &ordinal,
+            partial.clone(),
+        )
+    });
     kernel.if_then(eq(thread_x(), lit_u32(0)), |k| {
         k.store(partials.at(slot.clone()), partial);
+        if let (Some(winners), Some(winner)) = (&winners, winner) {
+            k.store(winners.at(slot.clone()), winner);
+        }
         if let Some(seen) = &seen {
             k.store(
                 seen.at(slot.clone()),
@@ -3489,6 +3553,24 @@ fn build_virtual_into(
                 },
                 |j| partials.load(j),
             );
+            let winner = winners.as_ref().map(|winners| {
+                virtual_arg_winner(
+                    k,
+                    compute,
+                    scope,
+                    grid_order(layout.canonical_float, None),
+                    layout.slot_count.clone(),
+                    |j| {
+                        seen.as_ref().map_or_else(
+                            || radix_kir::build::expr::lit_bool(false),
+                            |seen| ne(seen.load(j), lit_u32(0)),
+                        )
+                    },
+                    |j| partials.load(j),
+                    |j| winners.load(j),
+                    total.clone(),
+                )
+            });
             k.if_then(eq(thread_x(), lit_u32(0)), |k| {
                 store_virtual_final(
                     k,
@@ -3496,6 +3578,7 @@ fn build_virtual_into(
                     &dest,
                     presence.as_ref(),
                     total.clone(),
+                    winner.as_ref(),
                     observed.clone(),
                     compute,
                     extreme,
@@ -3546,6 +3629,25 @@ fn build_virtual_into(
         },
         |j| partials.load(j),
     );
+    let total = kernel.bind(total);
+    let winner = winners.as_ref().map(|winners| {
+        virtual_arg_winner(
+            &mut kernel,
+            compute,
+            scope,
+            grid_order(layout.canonical_float, None),
+            layout.slot_count.clone(),
+            |j| {
+                seen.as_ref().map_or_else(
+                    || radix_kir::build::expr::lit_bool(false),
+                    |seen| ne(seen.load(j), lit_u32(0)),
+                )
+            },
+            |j| partials.load(j),
+            |j| winners.load(j),
+            total.clone(),
+        )
+    });
     kernel.if_then(eq(thread_x(), lit_u32(0)), |k| {
         store_virtual_final(
             k,
@@ -3553,6 +3655,7 @@ fn build_virtual_into(
             &dest,
             presence.as_ref(),
             total.clone(),
+            winner.as_ref(),
             observed.clone(),
             compute,
             extreme,
@@ -3579,6 +3682,7 @@ fn store_virtual_final(
     dest: &Destination,
     presence: Option<&radix_kir::build::BufferRef>,
     total: Expr,
+    winner: Option<&Expr>,
     observed: Expr,
     compute: ScalarType,
     extreme: bool,
@@ -3597,7 +3701,11 @@ fn store_virtual_final(
             kernel.if_else(
                 observed,
                 |k| {
-                    let (value, policy) = landing(spec, total, compute);
+                    let (value, policy) = if let Some(winner) = winner {
+                        landing(spec, winner.clone(), ScalarType::U64)
+                    } else {
+                        landing(spec, total, compute)
+                    };
                     store_result(k, dest, value, policy);
                 },
                 |k| {
@@ -3607,7 +3715,11 @@ fn store_virtual_final(
             );
         } else {
             kernel.if_then(observed, |k| {
-                let (value, policy) = landing(spec, total, compute);
+                let (value, policy) = if let Some(winner) = winner {
+                    landing(spec, winner.clone(), ScalarType::U64)
+                } else {
+                    landing(spec, total, compute)
+                };
                 store_result(k, dest, value, policy);
             });
         }
@@ -3615,6 +3727,41 @@ fn store_virtual_final(
         let (value, policy) = landing(spec, total, compute);
         store_result(kernel, dest, value, policy);
     }
+}
+
+/// Find the earliest real source ordinal whose score ties the chosen extremum.
+/// Invalid lanes and empty partials never participate, even when their fill score ties.
+fn virtual_arg_winner(
+    kernel: &mut KernelBuilder,
+    ty: ScalarType,
+    scope: FoldScope,
+    order: FoldOrder,
+    domain: Size,
+    present: impl Fn(Expr) -> Expr,
+    value: impl Fn(Expr) -> Expr,
+    ordinal: impl Fn(Expr) -> Expr,
+    score: Expr,
+) -> Expr {
+    kernel.fold(FoldOp::Min, ScalarType::U64, scope, order, domain, |j| {
+        let candidate = value(j.clone());
+        let equal = eq(candidate.clone(), score.clone());
+        let equal = if ty.is_float() {
+            or(
+                equal,
+                and(
+                    ne(candidate.clone(), candidate),
+                    ne(score.clone(), score.clone()),
+                ),
+            )
+        } else {
+            equal
+        };
+        select(
+            and(present(j.clone()), equal),
+            ordinal(j),
+            lit_u64(u64::MAX),
+        )
+    })
 }
 
 fn virtual_fold(

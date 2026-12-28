@@ -1301,7 +1301,7 @@ pub(super) fn check_reduction_expr(
         if op == HirReductionOp::First
             || (matches!(op, HirReductionOp::ArgMax | HirReductionOp::ArgMin)
                 && ((space_domain.is_some() && grouped_arg_axis.is_none())
-                    || checker.body.posture.is_device_function()
+                    || (checker.body.posture.is_device_function() && space_domain.is_none())
                     || (rank > 1 && grouped_arg_axis.is_none())))
         {
             // First has no grouped meaning. Grouped arg-extrema need one source axis to name;
@@ -1459,10 +1459,17 @@ pub(super) fn check_reduction_expr(
         span,
     );
     let result = if space_domain.is_some()
-        && !grouped
         && matches!(op, HirReductionOp::ArgMax | HirReductionOp::ArgMin)
     {
-        element
+        if grouped {
+            if checker.body.posture.is_nucleum_entry() {
+                checker.width_type(radix_types::NumericWidth::I64)
+            } else {
+                checker.number_type()
+            }
+        } else {
+            element
+        }
     } else {
         reduction_result_type(
             checker,
