@@ -25,31 +25,31 @@ fn fault_from(value raw) → fault.IoFault {
 }
 
 @ public
-fn listen(signed port) → listener.Listener ⇥ fault.IoFault {
-    let signed id ↤ call 'faber:tcp/ausculta' (port)
+fn listen(signed port, string host coalesce "0.0.0.0") → listener.Listener ⇥ fault.IoFault {
+    let signed id ↤ call 'faber:tcp/ausculta' ([port ↦ value, null ↦ value, null ↦ value, host ↦ value])
     return listener.Listener { id ← id }
 }
 
 @ public
-fn listen_async(signed port) async → listener.Listener ⇥ fault.IoFault {
-    let signed id ↤ call 'faber:tcp/auscultabit' (port)
+fn listen_async(signed port, string host coalesce "0.0.0.0") async → listener.Listener ⇥ fault.IoFault {
+    let signed id ↤ call 'faber:tcp/auscultabit' ([port ↦ value, null ↦ value, null ↦ value, host ↦ value])
     return listener.Listener { id ← id }
 }
 
 @ public
-fn listen_tls(signed port, string cert, string key) → listener.Listener ⇥ fault.IoFault {
-    let signed id ↤ call 'faber:tcp/ausculta' ([port ↦ value, cert ↦ value, key ↦ value])
+fn listen_tls(signed port, string cert, string key, string host coalesce "0.0.0.0") → listener.Listener ⇥ fault.IoFault {
+    let signed id ↤ call 'faber:tcp/ausculta' ([port ↦ value, cert ↦ value, key ↦ value, host ↦ value])
     return listener.Listener { id ← id }
 }
 
 @ public
-fn connect(string host, signed port, bool secure coalesce false) → connection.Socket ⇥ fault.IoFault {
-    let signed id ↤ call 'faber:tcp/necte' ([host ↦ value, port ↦ value, secure ↦ value])
+fn connect(string host, signed port, bool secure coalesce false, string server_name coalesce "") → connection.Socket ⇥ fault.IoFault {
+    let signed id ↤ call 'faber:tcp/necte' ([host ↦ value, port ↦ value, secure ↦ value, server_name ↦ value])
     return connection.Socket { id ← id }
 }
 
 @ public
-fn connect_async(string host, signed port, bool secure coalesce false) async → connection.Socket ⇥ fault.IoFault {
-    let signed id ↤ call 'faber:tcp/nectet' ([host ↦ value, port ↦ value, secure ↦ value])
+fn connect_async(string host, signed port, bool secure coalesce false, string server_name coalesce "") async → connection.Socket ⇥ fault.IoFault {
+    let signed id ↤ call 'faber:tcp/nectet' ([host ↦ value, port ↦ value, secure ↦ value, server_name ↦ value])
     return connection.Socket { id ← id }
 }

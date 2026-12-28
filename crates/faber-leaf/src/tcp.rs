@@ -130,9 +130,9 @@ pub fn is_route(route: &str) -> bool {
 
 /// Dispatch a TCP/TLS operation, or return `None` for an unknown route without effects.
 ///
-/// `ausculta(port, cert?, key?)` binds all IPv4 interfaces and returns a listener id; port zero
+/// `ausculta(port, cert?, key?, host?)` binds the requested interface (all IPv4 interfaces by default) and returns a listener id; port zero
 /// requests an ephemeral port. Both optional text paths enable TLS, neither selects plaintext,
-/// and only one is invalid. Non-text optional slots count as absent. `necte(host, port, secure?)`
+/// and only one is invalid. Non-text optional slots count as absent. `necte(host, port, secure?, server_name?)`
 /// opens a stream, requiring port 1 through 65535; boolean true or a nonzero integer enables TLS.
 /// Other secure-slot values select plaintext, so callers requiring TLS must supply a correctly
 /// typed true/nonzero value rather than rely on a malformed slot being rejected.
@@ -252,8 +252,11 @@ fn listen(args: &[Arg]) -> Result<Reply, LeafError> {
     let port = expect_int(ROUTE, args, 0, "port")?;
     let bind_port =
         u16::try_from(port).map_err(|_| LeafError::invalid_argument(ROUTE, "port out of range"))?;
-    let addr = format!("0.0.0.0:{port}");
-    let listener = TcpListener::bind(("0.0.0.0", bind_port))
+    let host = optional_str(args, 3)
+        .filter(|host| !host.is_empty())
+        .unwrap_or("0.0.0.0");
+    let addr = format!("{host}:{port}");
+    let listener = TcpListener::bind((host, bind_port))
         .map_err(|err| LeafError::from_io(ROUTE, &addr, &err))?;
     listener
         .set_nonblocking(false)
@@ -277,7 +280,7 @@ fn listen(args: &[Arg]) -> Result<Reply, LeafError> {
 }
 
 /// Connect TCP and configure I/O timeouts before publishing plain or pending TLS state.
-/// TLS configuration uses the supplied host as the server name; no eager handshake is performed.
+/// TLS uses the optional server name, falling back to the dial host; no eager handshake is performed.
 /// TCP connect happens before server-name validation, so even an invalid TLS name can contact a
 /// peer. The host text is interpolated into `host:port` for resolution, not parsed as a URL.
 fn connect(args: &[Arg]) -> Result<Reply, LeafError> {
@@ -295,8 +298,11 @@ fn connect(args: &[Arg]) -> Result<Reply, LeafError> {
         return Ok(Reply::Int(insert_handle(Handle::Stream(stream))));
     }
     let config = client_config();
-    let name = ServerName::try_from(host.to_owned()).map_err(|_| {
-        LeafError::invalid_argument(ROUTE, format!("invalid TLS server name `{host}`"))
+    let server_name = optional_str(args, 3)
+        .filter(|name| !name.is_empty())
+        .unwrap_or(host);
+    let name = ServerName::try_from(server_name.to_owned()).map_err(|_| {
+        LeafError::invalid_argument(ROUTE, format!("invalid TLS server name `{server_name}`"))
     })?;
     let conn = ClientConnection::new(config, name)
         .map_err(|err| LeafError::unavailable(ROUTE, format!("tls client handshake: {err}")))?;

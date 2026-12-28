@@ -155,6 +155,14 @@ fn unix_round_trip_and_path_failures() {
     let Reply::Int(listener) = serve_ok("caelum:ausculta_unix", &[arg.clone()]) else {
         panic!()
     };
+    crate::fs::serve("solum:modum", &[arg.clone(), Arg::Int(0o666)])
+        .unwrap()
+        .unwrap();
+    let mode = crate::fs::serve("solum:modus", &[arg.clone()])
+        .unwrap()
+        .unwrap();
+    let Reply::Int(mode) = mode else { panic!() };
+    assert_eq!(mode & 0o777, 0o666);
     let occupied = serve("caelum:ausculta_unix", &[arg.clone()])
         .unwrap()
         .unwrap_err();
@@ -197,4 +205,39 @@ fn unix_round_trip_and_path_failures() {
     );
     assert_eq!(stale.path(), path);
     assert_eq!(stale.route(), "caelum:ausculta_unix");
+}
+
+#[test]
+fn explicit_bind_host_is_honored() {
+    let _guard = crate::test_support::handle_table_guard();
+    reset_handles();
+    let args = |host: &str| {
+        [
+            Arg::Int(0),
+            Arg::Bool(false),
+            Arg::Bool(false),
+            Arg::Str(host.into()),
+        ]
+    };
+    let Reply::Int(id) = serve_ok("caelum:ausculta", &args("127.0.0.1")) else {
+        panic!()
+    };
+    let Reply::Int(port) = serve_ok("caelum:portus", &[Arg::Int(id)]) else {
+        panic!()
+    };
+    let stream = std::net::TcpStream::connect(("127.0.0.1", port as u16)).unwrap();
+    let Reply::Int(accepted) = serve_ok("caelum:accipe", &[Arg::Int(id)]) else {
+        panic!()
+    };
+    let Reply::Map(fields) = serve_ok("caelum:locus", &[Arg::Int(accepted)]) else {
+        panic!()
+    };
+    assert!(fields.contains(&("host".into(), Reply::Str("127.0.0.1".into()))));
+    drop(stream);
+    assert!(
+        serve("caelum:ausculta", &args("192.0.2.1"))
+            .unwrap()
+            .is_err()
+    );
+    reset_handles();
 }
