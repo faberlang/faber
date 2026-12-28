@@ -1392,13 +1392,16 @@ fn generate_stmt_hygienic(
             }
         }
         HirStatementKind::ReturnThread(_) => {
-            return Err(CodegenError::not_yet(
-                "return thread lowering is pending".to_owned(),
-                vec![DiagnosticArg::new(
-                    "issue",
-                    "return_thread_lowering_pending",
-                )],
-            ));
+            if !policy.inside_lane {
+                return Err(CodegenError::not_yet(
+                    "return thread lowering is pending".to_owned(),
+                    vec![DiagnosticArg::new(
+                        "issue",
+                        "return_thread_lowering_pending",
+                    )],
+                ));
+            }
+            writer.writeln("break 'faber_lane;");
         }
         HirStatementKind::ReduceNext(value) => {
             let Some(context) = codegen.carried_step_snapshot() else {

@@ -190,6 +190,8 @@ pub(super) struct ExprEmitPolicy {
     /// handled result block (`'fac_result: { … }`) would otherwise intercept
     /// the bare `break` (E0695). Every other position keeps `None`.
     pub(super) loop_break_label: Option<&'static str>,
+    pub(super) lane_body: Option<*const HirBlock>,
+    pub(super) inside_lane: bool,
     /// Whether the enclosing function's Rust signature is `Result`. Handled
     /// bodies force `can_propagate_failure` so local `?` / `break Err` works;
     /// that must not wrap a non-failable function return in `Ok`.
@@ -219,6 +221,8 @@ impl ExprEmitPolicy {
             handled_result_label: None,
             handled_err_ty: None,
             loop_break_label: None,
+            lane_body: None,
+            inside_lane: false,
             enclosing_fn_failable: can_propagate_failure,
             in_const_item: false,
             fn_tail_expr: None,

@@ -31,6 +31,13 @@ fn generate_plain_loop_body(
     block: &HirBlock,
 ) -> Result<(), CodegenError> {
     let saved = emitter.policy.loop_break_label;
+    let lane = emitter.policy.lane_body == Some(block as *const HirBlock);
+    let saved_lane = emitter.policy.inside_lane;
+    if lane {
+        emitter.writer.write("'faber_lane: ");
+        emitter.policy.inside_lane = true;
+        emitter.policy.lane_body = None;
+    }
     emitter.policy = emitter.policy.with_loop_break_label(None);
     let bases = super::super::range_index_proof::push_body_read_bases(emitter, block)?;
     let result = generate_block_with_emitter(emitter, block);
@@ -38,6 +45,10 @@ fn generate_plain_loop_body(
         super::super::range_index_proof::pop_body_read_bases(emitter);
     }
     emitter.policy = emitter.policy.with_loop_break_label(saved);
+    if lane {
+        emitter.policy.inside_lane = saved_lane;
+        emitter.policy.lane_body = Some(block as *const HirBlock);
+    }
     result
 }
 
@@ -103,6 +114,10 @@ pub(in crate::expr) fn generate_for_expr_with_emitter(
     if let Some(fact) = range_fact {
         emitter.codegen.push_range_index_fact(fact);
     }
+    let saved_lane_body = emitter.policy.lane_body;
+    if thread_lane {
+        emitter.policy.lane_body = Some(block as *const HirBlock);
+    }
     let result = generate_for_expr_with_emitter_inner(
         emitter,
         loop_expr,
@@ -115,6 +130,7 @@ pub(in crate::expr) fn generate_for_expr_with_emitter(
         block,
         catch,
     );
+    emitter.policy.lane_body = saved_lane_body;
     if range_fact.is_some() {
         emitter.codegen.pop_range_index_fact();
     }
@@ -843,11 +859,19 @@ fn generate_handled_loop_body_block_with_emitter(
 ) -> Result<(), CodegenError> {
     let codegen = emitter.codegen;
     let types = emitter.types;
-    let policy = emitter.policy.with_loop_break_label(loop_label);
+    let lane = emitter.policy.lane_body == Some(block as *const HirBlock);
+    let mut policy = emitter.policy.with_loop_break_label(loop_label);
+    if lane {
+        policy.inside_lane = true;
+        policy.lane_body = None;
+    }
     let mut result = Ok(());
 
     emitter.writer.writeln("{");
     emitter.writer.indented(|writer| {
+        if lane {
+            writer.writeln("'faber_lane: {");
+        }
         let mut inner_emitter = ExprEmitter::new(codegen, types, writer, policy);
         result =
             super::super::generate_handled_loop_body_with_emitter(&mut inner_emitter, block, catch);
@@ -855,6 +879,9 @@ fn generate_handled_loop_body_block_with_emitter(
             // A loop body expects a unit tail: the handled match result is
             // dropped here, so terminate it as a statement (E0308 otherwise).
             inner_emitter.writer.writeln(";");
+        }
+        if lane {
+            inner_emitter.writer.writeln("}");
         }
     });
     result?;
@@ -872,8 +899,20 @@ pub(in crate::expr) fn generate_loop_body_with_cape(
         return generate_plain_loop_body(emitter, block);
     };
     let saved = emitter.policy.loop_break_label;
+    let lane = emitter.policy.lane_body == Some(block as *const HirBlock);
+    let saved_lane = emitter.policy.inside_lane;
+    if lane {
+        emitter.writer.write("'faber_lane: { ");
+        emitter.policy.inside_lane = true;
+        emitter.policy.lane_body = None;
+    }
     emitter.policy = emitter.policy.with_loop_break_label(loop_label);
     let result = super::super::generate_handled_loop_body_with_emitter(emitter, block, catch);
+    if lane {
+        emitter.writer.write("; }");
+        emitter.policy.inside_lane = saved_lane;
+        emitter.policy.lane_body = Some(block as *const HirBlock);
+    }
     emitter.policy = emitter.policy.with_loop_break_label(saved);
     result?;
     emitter.writer.newline();

@@ -515,8 +515,8 @@ test "clamps negative inputs to zero" {
   coordinate group (partial/reordered is `E2034`, `break at [r, c]` is `E0847`,
   targeting an outer coordinate is `E2035`).
   `return thread` ends only the current lane (no value; outside a lane is
-  `E1038`, with value `E1039`, in closure/reduction `E1036`, lowering pending
-  `E1037`).
+  `E1038`, with value `E1039`, in closure/reduction `E1036`). Placement
+  validity is target-independent; backend lowering availability varies.
 
 ```fab reject=E1038
 fn run() → void {
