@@ -682,24 +682,32 @@ fn build_import_probe_wasm(
 fn build_qstack_probe_wasm() -> Vec<u8> {
     let mut wasm = vec![0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
     let mut types = Vec::new();
-    push_u32(&mut types, 3);
+    push_u32(&mut types, 5);
     push_func_type(&mut types, &[VAL_I32, VAL_I32, VAL_I32], &[VAL_I32]);
     push_func_type(&mut types, &[VAL_I32, VAL_I64], &[]);
     push_func_type(&mut types, &[VAL_I32, VAL_I64], &[VAL_F64]);
+    push_func_type(&mut types, &[VAL_I64], &[VAL_I32]);
+    push_func_type(&mut types, &[VAL_I32, VAL_I32], &[VAL_I32]);
     push_section(&mut wasm, 1, &types);
     let mut imports = Vec::new();
-    push_u32(&mut imports, 3);
+    push_u32(&mut imports, 6);
     for (name, ty) in [
         ("__faber_rt_v1_qstack_new", 0),
         ("__faber_rt_v1_qstack_push", 1),
         ("__faber_rt_v1_array_get_f64", 2),
+        ("__faber_rt_v1_text_from_i64", 3),
+        ("__faber_rt_v1_text_join_list", 4),
+        ("__faber_rt_v1_text_eq", 4),
     ] {
         push_func_import(&mut imports, "faber_rt_v1", name, ty);
     }
     push_section(&mut wasm, 2, &imports);
     let mut exports = Vec::new();
-    push_u32(&mut exports, 3);
-    for (index, name) in ["new", "push", "get"].iter().enumerate() {
+    push_u32(&mut exports, 6);
+    for (index, name) in ["new", "push", "get", "text", "join", "text_eq"]
+        .iter()
+        .enumerate()
+    {
         push_str(&mut exports, name);
         exports.push(0x00);
         push_u32(&mut exports, index as u32);
@@ -1351,6 +1359,10 @@ for (const isStack of [0, 1]) {
   qstack.push(h, bits(2.5));
   assert.equal(qstack.get(h, 0n), isStack ? 2.5 : 1.5);
   assert.equal(qstack.get(h, 1n), isStack ? 1.5 : 2.5);
+  const texts = qstack.new(isStack, 0, -1);
+  qstack.push(texts, BigInt(qstack.text(12n)));
+  qstack.push(texts, BigInt(qstack.text(34n)));
+  assert.equal(qstack.text_eq(qstack.join(texts, qstack.text(0n)), qstack.text(12034n)), 1);
 }
 
 // 8. Runtime bounds and alignment diagnostics
