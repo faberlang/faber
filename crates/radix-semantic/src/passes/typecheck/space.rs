@@ -2453,8 +2453,12 @@ fn normalize_space_predicate_with(
             else_block,
             ..
         } => {
-            let mut reported =
-                normalize_space_predicate_with(cond, axis_map, types, env, report).is_err();
+            let mut reported = false;
+            let _ =
+                normalize_space_predicate_with(cond, axis_map, types, env, &mut |failure, span| {
+                    reported = true;
+                    report(failure, span);
+                });
             reported |=
                 scan_block_for_predicate_errors_with(then_block, axis_map, types, env, report);
             if let Some(else_block) = else_block {
@@ -2524,50 +2528,41 @@ fn scan_block_for_predicate_errors_with(
     report: &mut dyn FnMut(SpacePredicateFail, Span),
 ) -> bool {
     let mut reported = false;
+    let mut report = |failure, span| {
+        reported = true;
+        report(failure, span);
+    };
     for stmt in &block.statements {
         match &stmt.kind {
             HirStatementKind::IncDec(_) => {
                 report(SpacePredicateFail::MutationForbidden, stmt.span);
-                reported = true;
             }
             HirStatementKind::Local(local) => {
-                if let Some(init) = local.init.as_ref()
-                    && matches!(
-                        peel_implicit_store_wrappers(init).kind,
-                        HirExpressionKind::Call(..)
-                            | HirExpressionKind::MethodCall(..)
-                            | HirExpressionKind::Assign(..)
-                            | HirExpressionKind::ConversionAssign { .. }
-                            | HirExpressionKind::CopyInto { .. }
-                            | HirExpressionKind::SinkInto { .. }
-                            | HirExpressionKind::ReadLine
-                    )
-                    && normalize_space_predicate_with(init, axis_map, types, env, report).is_err()
-                {
-                    reported = true;
+                if let Some(init) = local.init.as_ref() {
+                    let _ = normalize_space_predicate_with(init, axis_map, types, env, &mut report);
                 }
             }
             HirStatementKind::Expr(expr)
             | HirStatementKind::Return(Some(expr))
             | HirStatementKind::ReturnThread(Some(expr))
             | HirStatementKind::ReduceNext(expr) => {
-                if normalize_space_predicate_with(expr, axis_map, types, env, report).is_err() {
-                    reported = true;
-                }
+                let _ = normalize_space_predicate_with(expr, axis_map, types, env, &mut report);
             }
             HirStatementKind::Guard(guard) => {
                 for clause in &guard.clauses {
-                    if normalize_space_predicate_with(&clause.cond, axis_map, types, env, report)
-                        .is_err()
-                    {
-                        reported = true;
-                    }
-                    reported |= scan_block_for_predicate_errors_with(
+                    let _ = normalize_space_predicate_with(
+                        &clause.cond,
+                        axis_map,
+                        types,
+                        env,
+                        &mut report,
+                    );
+                    scan_block_for_predicate_errors_with(
                         &clause.body,
                         axis_map,
                         types,
                         env,
-                        report,
+                        &mut report,
                     );
                 }
             }
@@ -2580,20 +2575,8 @@ fn scan_block_for_predicate_errors_with(
             | HirStatementKind::Pass => {}
         }
     }
-    if let Some(tail) = block.expr.as_deref()
-        && matches!(
-            peel_implicit_store_wrappers(tail).kind,
-            HirExpressionKind::Call(..)
-                | HirExpressionKind::MethodCall(..)
-                | HirExpressionKind::Assign(..)
-                | HirExpressionKind::ConversionAssign { .. }
-                | HirExpressionKind::CopyInto { .. }
-                | HirExpressionKind::SinkInto { .. }
-                | HirExpressionKind::ReadLine
-        )
-        && normalize_space_predicate_with(tail, axis_map, types, env, report).is_err()
-    {
-        reported = true;
+    if let Some(tail) = block.expr.as_deref() {
+        let _ = normalize_space_predicate_with(tail, axis_map, types, env, &mut report);
     }
     reported
 }
@@ -3477,3 +3460,7 @@ const fn index_arithmetic_reason(error: IndexArithmeticError) -> &'static str {
         IndexArithmeticError::NotScalar => "non-scalar extent",
     }
 }
+
+#[cfg(test)]
+#[path = "space_predicate_block_test.rs"]
+mod space_predicate_test;
