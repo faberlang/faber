@@ -1,0 +1,9 @@
++++ toml
+locale = "en"
+
++++ faber
+fn add(signed a, signed b) → signed {
+    return a + b
+}
+
+main exit add(20, 22) {}
