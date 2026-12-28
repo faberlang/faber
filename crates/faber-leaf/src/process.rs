@@ -427,18 +427,20 @@ struct SpawnOptions {
 
 /// Validate the three- or four-slot spawn options list; every slot is required and typed.
 fn parse_spawn_options(route: &'static str, items: &[Arg]) -> Result<SpawnOptions, LeafError> {
-    let (cwd, env, new_process_group, env_remove) = match items {
-        [Arg::Str(cwd), Arg::Map(env), Arg::Bool(new_process_group)] => {
-            (cwd, env, new_process_group, Vec::new())
-        }
+    let (cwd, env_arg, new_process_group, env_remove) = match items {
         [
             Arg::Str(cwd),
-            Arg::Map(env),
+            env_arg @ Arg::Map(_),
+            Arg::Bool(new_process_group),
+        ] => (cwd, env_arg, new_process_group, Vec::new()),
+        [
+            Arg::Str(cwd),
+            env_arg @ Arg::Map(_),
             Arg::Bool(new_process_group),
             env_remove_arg,
         ] => (
             cwd,
-            env,
+            env_arg,
             new_process_group,
             parse_env_remove(route, env_remove_arg)?,
         ),
@@ -449,9 +451,12 @@ fn parse_spawn_options(route: &'static str, items: &[Arg]) -> Result<SpawnOption
             ));
         }
     };
+    let env = env_arg
+        .as_string_map()
+        .ok_or_else(|| LeafError::invalid_argument(route, "env map values must be textus"))?;
     Ok(SpawnOptions {
         cwd: cwd.clone(),
-        env: env.clone(),
+        env,
         new_process_group: *new_process_group,
         env_remove,
     })
@@ -624,31 +629,34 @@ fn parse_capture_options(route: &'static str, items: &[Arg]) -> Result<CaptureOp
             "capture options must be [stdin, cwd, env, timeout_ms, raw] or [stdin, cwd, env, timeout_ms, raw, env_remove]",
         )
     };
-    let (stdin, cwd, env, timeout_ms, raw, env_remove) = match items {
+    let (stdin, cwd, env_arg, timeout_ms, raw, env_remove) = match items {
         [
             Arg::Str(stdin),
             Arg::Str(cwd),
-            Arg::Map(env),
+            env_arg @ Arg::Map(_),
             Arg::Int(timeout_ms),
             Arg::Bool(raw),
-        ] => (stdin, cwd, env, timeout_ms, raw, Vec::new()),
+        ] => (stdin, cwd, env_arg, timeout_ms, raw, Vec::new()),
         [
             Arg::Str(stdin),
             Arg::Str(cwd),
-            Arg::Map(env),
+            env_arg @ Arg::Map(_),
             Arg::Int(timeout_ms),
             Arg::Bool(raw),
             env_remove_arg,
         ] => (
             stdin,
             cwd,
-            env,
+            env_arg,
             timeout_ms,
             raw,
             parse_env_remove(route, env_remove_arg)?,
         ),
         _ => return Err(wrong()),
     };
+    let env = env_arg
+        .as_string_map()
+        .ok_or_else(|| LeafError::invalid_argument(route, "env map values must be textus"))?;
     if *timeout_ms < -1 {
         return Err(LeafError::invalid_argument(
             route,
@@ -658,7 +666,7 @@ fn parse_capture_options(route: &'static str, items: &[Arg]) -> Result<CaptureOp
     Ok(CaptureOptions {
         stdin: stdin.clone(),
         cwd: cwd.clone(),
-        env: env.clone(),
+        env,
         timeout_ms: *timeout_ms,
         raw: *raw,
         env_remove,
