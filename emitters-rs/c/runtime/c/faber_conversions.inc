@@ -22,28 +22,131 @@ enum {
     FABER_CONV_BYTES_ASCII = 8
 };
 
-static inline const char *faber_conv_reason(int kind, int why) {
+FABER_TEXT_LITERAL(faber_conv_msg_text_int_syntax, "text to integer conversion failed", 33, 33);
+FABER_TEXT_LITERAL(faber_conv_msg_text_int_range, "text to integer conversion out of range", 39, 39);
+FABER_TEXT_LITERAL(faber_conv_msg_text_float, "text to float conversion failed", 31, 31);
+FABER_TEXT_LITERAL(faber_conv_msg_text_bool, "text to bool conversion failed", 30, 30);
+FABER_TEXT_LITERAL(faber_conv_msg_ascii_negative, "ascii packing cannot use a negative source", 42,
+                   42);
+FABER_TEXT_LITERAL(faber_conv_msg_ascii_width, "ascii packing exceeds the available width", 41, 41);
+FABER_TEXT_LITERAL(faber_conv_msg_bytes_text, "list<b8> to text conversion failed", 34, 34);
+FABER_TEXT_LITERAL(faber_conv_msg_bytes_ascii, "list<b8> to ascii conversion failed", 35, 35);
+FABER_TEXT_LITERAL(faber_conv_msg_char_int, "character to integer conversion failed", 38, 38);
+FABER_TEXT_LITERAL(faber_conv_msg_int_int, "integer conversion out of range", 31, 31);
+FABER_TEXT_LITERAL(faber_conv_msg_float_int, "float to integer conversion out of range", 40, 40);
+
+static inline faber_text faber_conv_reason_text(int kind, int why) {
     switch (kind) {
     case FABER_CONV_TEXT_INT:
-        return why == FABER_CONV_SYNTAX ? "text to integer conversion failed"
-                                        : "text to integer conversion out of range";
+        return why == FABER_CONV_SYNTAX ? faber_conv_msg_text_int_syntax.s
+                                        : faber_conv_msg_text_int_range.s;
     case FABER_CONV_TEXT_FLOAT:
-        return "text to float conversion failed";
+        return faber_conv_msg_text_float.s;
     case FABER_CONV_TEXT_BOOL:
-        return "text to bool conversion failed";
+        return faber_conv_msg_text_bool.s;
     case FABER_CONV_ASCII_PACK:
-        return why == FABER_CONV_NEGATIVE ? "ascii packing cannot use a negative source"
-                                          : "ascii packing exceeds the available width";
+        return why == FABER_CONV_NEGATIVE ? faber_conv_msg_ascii_negative.s
+                                          : faber_conv_msg_ascii_width.s;
     case FABER_CONV_BYTES_TEXT:
-        return "list<b8> to text conversion failed";
+        return faber_conv_msg_bytes_text.s;
     case FABER_CONV_BYTES_ASCII:
-        return "list<b8> to ascii conversion failed";
+        return faber_conv_msg_bytes_ascii.s;
     case FABER_CONV_CHAR_INT:
-        return "character to integer conversion failed";
+        return faber_conv_msg_char_int.s;
     case FABER_CONV_INT_INT:
-        return "integer conversion out of range";
+        return faber_conv_msg_int_int.s;
     default:
-        return "float to integer conversion out of range";
+        return faber_conv_msg_float_int.s;
+    }
+}
+
+static inline const char *faber_conv_reason(int kind, int why) {
+    return faber_conv_reason_text(kind, why);
+}
+
+static inline const char *faber_conv_type_word(const char *label) {
+    if (strcmp(label, "numerus") == 0) return "integer";
+    if (strcmp(label, "fractus") == 0) return "float";
+    if (strcmp(label, "textus") == 0) return "text";
+    if (strcmp(label, "bivalens") == 0) return "bool";
+    if (strcmp(label, "instans") == 0) return "instant";
+    if (strcmp(label, "littera") == 0) return "character";
+    if (strcmp(label, "decimal") == 0) return "decimal";
+    if (strcmp(label, "valor") == 0) return "value";
+    if (strcmp(label, "lista") == 0) return "list";
+    if (strcmp(label, "verba") == 0) return "words";
+    if (strcmp(label, "paginae") == 0) return "pages";
+    if (strcmp(label, "ranged lista") == 0) return "ranged list";
+    if (strcmp(label, "tabula") == 0) return "map";
+    if (strcmp(label, "genus") == 0) return "record";
+    if (strcmp(label, "nihil") == 0) return "none";
+    if (strcmp(label, "sermo") == 0) return "channel";
+    return label;
+}
+
+static inline int faber_conv_fault_fmt(char *buf, size_t cap, bool out_of_range, const char *from,
+                                       const char *to) {
+    const char *f = faber_conv_type_word(from);
+    const char *t = faber_conv_type_word(to);
+    const char *code = out_of_range ? faber_fault_code("ConversioFault", "OutOfRange")
+                                    : faber_fault_code("ConversioFault", "Failed");
+    if (code == NULL) {
+        faber_trap("unknown conversion fault");
+    }
+    if (!out_of_range) {
+        return snprintf(buf, cap, "[%s] %s to %s conversion failed", code, f, t);
+    }
+    if (strcmp(f, "integer") == 0 && strcmp(t, "integer") == 0) {
+        return snprintf(buf, cap, "[%s] integer conversion out of range", code);
+    }
+    if (strcmp(f, "float") == 0 && strcmp(t, "integer") == 0) {
+        return snprintf(buf, cap, "[%s] float to integer conversion out of range", code);
+    }
+    if (strcmp(f, t) == 0) {
+        return snprintf(buf, cap, "[%s] %s conversion out of range", code, t);
+    }
+    return snprintf(buf, cap, "[%s] %s to %s conversion out of range", code, f, t);
+}
+
+static inline faber_text faber_conv_fault_show(faber_arena *arena, bool out_of_range,
+                                               const char *from, const char *to) {
+    char stack[256];
+    int need = faber_conv_fault_fmt(stack, sizeof stack, out_of_range, from, to);
+    if (need < 0) {
+        faber_trap("out of memory");
+    }
+    if ((size_t)need < sizeof stack) {
+        return faber_text_make(arena, stack, (size_t)need,
+                               faber_text_count_cps(stack, (size_t)need));
+    }
+    char *buffer = faber_alloc(arena, sizeof(faber_text_header) + (size_t)need + 1);
+    char *text = buffer + sizeof(faber_text_header);
+    int wrote = faber_conv_fault_fmt(text, (size_t)need + 1, out_of_range, from, to);
+    if (wrote < 0) {
+        faber_trap("out of memory");
+    }
+    return faber_text_seal(buffer, (size_t)wrote, faber_text_count_cps(text, (size_t)wrote));
+}
+
+static inline void faber_conv_fault_fprint(FILE *out, bool out_of_range, const char *from,
+                                           const char *to) {
+    const char *f = faber_conv_type_word(from);
+    const char *t = faber_conv_type_word(to);
+    const char *code = out_of_range ? faber_fault_code("ConversioFault", "OutOfRange")
+                                    : faber_fault_code("ConversioFault", "Failed");
+    if (code == NULL) {
+        faber_trap("unknown conversion fault");
+    }
+    if (!out_of_range) {
+        fprintf(out, "[%s] %s to %s conversion failed", code, f, t);
+    } else if (strcmp(f, "integer") == 0 && strcmp(t, "integer") == 0) {
+        fprintf(out, "[%s] integer conversion out of range", code);
+    } else if (strcmp(f, "float") == 0 && strcmp(t, "integer") == 0) {
+        fprintf(out, "[%s] float to integer conversion out of range", code);
+    } else if (strcmp(f, t) == 0) {
+        fprintf(out, "[%s] %s conversion out of range", code, t);
+    } else {
+        fprintf(out, "[%s] %s to %s conversion out of range", code, f, t);
     }
 }
 
