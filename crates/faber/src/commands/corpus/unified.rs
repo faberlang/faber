@@ -30,6 +30,7 @@ use super::supervisor::{
     IsolatedCommandBackend, IsolatedCommandJob, JobSpec, ResidentSupervisor, SupervisorConfig,
     TerminalResult, TerminalStatus,
 };
+use super::unified_cache::{self, CacheProfile, CacheStatus, CacheTelemetry};
 use super::unified_targets::{
     BackendHooks, DEFAULT_UNIFIED_TARGETS, EmitBytesOutcome, ProductionBackends, TargetPrep,
     judge_diagnostics_against_contract, judge_run_against_contract, rational_refusals_for_graph,
@@ -57,6 +58,9 @@ pub(super) struct UnifiedConfig {
     pub(super) limits: ResourceLimits,
     pub(super) device: String,
     pub(super) library_home: Option<PathBuf>,
+    pub(super) cache_dir: Option<PathBuf>,
+    pub(super) cache_profile: CacheProfile,
+    pub(super) diagnostic_policy: radix::module::driver::DiagnosticPolicy,
 }
 
 impl UnifiedConfig {
@@ -68,6 +72,9 @@ impl UnifiedConfig {
             limits: ResourceLimits::default(),
             device: "cpu".to_owned(),
             library_home: None,
+            cache_dir: None,
+            cache_profile: CacheProfile::default(),
+            diagnostic_policy: radix::module::driver::DiagnosticPolicy::default(),
         }
     }
 }
@@ -181,6 +188,19 @@ impl TargetReport {
         if let Some(cleanup) = &self.cleanup {
             row["workspace_removed"] = json!(cleanup.workspace_removed);
         }
+        if let Some(cache) = &case.cache {
+            row["cache_status"] = json!(cache.status.label());
+            row["reanalyzed_modules"] = json!(cache.reanalyzed_modules);
+            row["skipped_modules"] = json!(cache.skipped_modules);
+            row["changed_module_ids"] = json!(cache.changed_module_ids);
+            row["verdicts_reused"] = json!(cache.verdicts_reused);
+            if let Some(reason) = &cache.miss_reason {
+                row["cache_miss_reason"] = json!(reason.label());
+            }
+            if let Some(digest) = &cache.baseline_digest {
+                row["cache_baseline_digest"] = json!(digest);
+            }
+        }
         row
     }
 }
@@ -195,6 +215,7 @@ pub(super) struct CaseReport {
     pub(super) library_interfaces_analyzed: u64,
     pub(super) shared_mir_lowerings: u64,
     pub(super) dispatched_reanalyses: u64,
+    pub(super) cache: Option<CacheTelemetry>,
     pub(super) targets: BTreeMap<String, TargetReport>,
     pub(super) prep_ms: f64,
     pub(super) total_ms: f64,
@@ -221,6 +242,11 @@ pub(super) struct UnifiedSummary {
     pub(super) total_frontend_analyses: u64,
     pub(super) total_shared_mir_lowerings: u64,
     pub(super) total_dispatched_reanalyses: u64,
+    pub(super) cache_hits: usize,
+    pub(super) cache_partial_hits: usize,
+    pub(super) cache_misses: usize,
+    pub(super) total_reanalyzed_modules: u64,
+    pub(super) total_skipped_modules: u64,
 }
 
 impl UnifiedSummary {
@@ -333,6 +359,7 @@ pub(super) fn execute(args: &CorpusRunArgs) {
     let mut config = UnifiedConfig::new(target_list.len(), temp_root.path().to_path_buf());
     config.device.clone_from(&args.device);
     config.library_home.clone_from(&args.library.library_home);
+    config.cache_dir.clone_from(&args.cache_dir);
 
     let report = run_manifest(&manifest, &config, &ProductionBackends);
     for case in &report.cases {
@@ -344,7 +371,7 @@ pub(super) fn execute(args: &CorpusRunArgs) {
     }
     let summary = &report.summary;
     eprintln!(
-        "corpus unified summary: {} case(s), {} target run(s): {} passed, {} refused ({} designed, {} not-yet, {} never), {} not-applicable, failed: {} [{}] (frontends={}, shared_mir={}, reanalyses={})",
+        "corpus unified summary: {} case(s), {} target run(s): {} passed, {} refused ({} designed, {} not-yet, {} never), {} not-applicable, failed: {} [{}] (frontends={}, shared_mir={}, reanalyses={}, cache_hits={}, cache_partial_hits={}, cache_misses={})",
         summary.cases,
         summary.target_runs,
         summary.passed,
@@ -358,29 +385,37 @@ pub(super) fn execute(args: &CorpusRunArgs) {
         summary.total_frontend_analyses,
         summary.total_shared_mir_lowerings,
         summary.total_dispatched_reanalyses,
+        summary.cache_hits,
+        summary.cache_partial_hits,
+        summary.cache_misses,
     );
-    println!(
-        "{}",
-        json!({
-            "schema": 1,
-            "type": "summary",
-            "mode": "unified",
-            "targets": manifest.targets,
-            "cases": summary.cases,
-            "target_runs": summary.target_runs,
-            "passed": summary.passed,
-            "refused": summary.refused_total(),
-            "refused_designed": summary.refused_designed,
-            "refused_not_yet": summary.refused_not_yet,
-            "refused_never": summary.refused_never,
-            "not_applicable": summary.not_applicable,
-            "failed": summary.failed,
-            "status": summary.status(),
-            "frontend_analyses": summary.total_frontend_analyses,
-            "shared_mir_lowerings": summary.total_shared_mir_lowerings,
-            "dispatched_reanalyses": summary.total_dispatched_reanalyses,
-        })
-    );
+    let mut summary_json = json!({
+        "schema": 1,
+        "type": "summary",
+        "mode": "unified",
+        "targets": manifest.targets,
+        "cases": summary.cases,
+        "target_runs": summary.target_runs,
+        "passed": summary.passed,
+        "refused": summary.refused_total(),
+        "refused_designed": summary.refused_designed,
+        "refused_not_yet": summary.refused_not_yet,
+        "refused_never": summary.refused_never,
+        "not_applicable": summary.not_applicable,
+        "failed": summary.failed,
+        "status": summary.status(),
+        "frontend_analyses": summary.total_frontend_analyses,
+        "shared_mir_lowerings": summary.total_shared_mir_lowerings,
+        "dispatched_reanalyses": summary.total_dispatched_reanalyses,
+    });
+    if config.cache_dir.is_some() {
+        summary_json["cache_hits"] = json!(summary.cache_hits);
+        summary_json["cache_partial_hits"] = json!(summary.cache_partial_hits);
+        summary_json["cache_misses"] = json!(summary.cache_misses);
+        summary_json["reanalyzed_modules"] = json!(summary.total_reanalyzed_modules);
+        summary_json["skipped_modules"] = json!(summary.total_skipped_modules);
+    }
+    println!("{summary_json}");
     let exit_code = exit_code_for_summary(summary);
     if exit_code != 0 {
         std::process::exit(exit_code);
@@ -428,6 +463,15 @@ pub(super) fn run_manifest<H: BackendHooks>(
         summary.total_frontend_analyses += case_report.frontend_analyses;
         summary.total_shared_mir_lowerings += case_report.shared_mir_lowerings;
         summary.total_dispatched_reanalyses += case_report.dispatched_reanalyses;
+        if let Some(cache) = &case_report.cache {
+            match cache.status {
+                CacheStatus::Hit => summary.cache_hits += 1,
+                CacheStatus::PartialHit => summary.cache_partial_hits += 1,
+                CacheStatus::Miss => summary.cache_misses += 1,
+            }
+            summary.total_reanalyzed_modules += cache.reanalyzed_modules;
+            summary.total_skipped_modules += cache.skipped_modules;
+        }
         for target_report in case_report.targets.values() {
             summary.record_target(target_report);
         }
@@ -466,6 +510,7 @@ fn run_single_case<H: BackendHooks>(
             library_interfaces_analyzed: 0,
             shared_mir_lowerings: 0,
             dispatched_reanalyses: 0,
+            cache: None,
             targets: target_reports,
             prep_ms: started.elapsed().as_secs_f64() * 1000.0,
             total_ms: started.elapsed().as_secs_f64() * 1000.0,
@@ -483,18 +528,46 @@ fn run_single_case<H: BackendHooks>(
     if let Some(lib_home) = &config.library_home {
         base_cfg = base_cfg.with_library_home(lib_home.clone());
     }
-    let cfg = package::KernelPolicy::default().apply(base_cfg, Some(&canonical_entry));
+    let mut cfg = package::KernelPolicy::default().apply(base_cfg, Some(&canonical_entry));
+    cfg.diagnostic_policy = config.diagnostic_policy.clone();
 
-    // Step 1: Analyze each eligible entry ONCE in portable HIR mode.
-    let (analysis_result, analysis_counts) = analyze::phase_counts::measure(|| {
-        analyze::analyze_package_retaining_library_cache(
-            &cfg,
-            &canonical_entry,
-            &package::faber_analysis_seams(),
-        )
-    });
-    let frontend_analyses = analysis_counts.modules_analyzed;
-    let library_interfaces_analyzed = analysis_counts.library_interfaces_analyzed;
+    // Step 1: Analyze each eligible entry ONCE in portable HIR mode (or reuse verified
+    // incremental artifacts when opt-in `--cache-dir` is enabled).
+    let seams = package::faber_analysis_seams();
+    let (analysis_result, frontend_analyses, library_interfaces_analyzed, cache_telemetry) =
+        if let Some(cache_dir) = &config.cache_dir {
+            match unified_cache::load_or_analyze_case(
+                cache_dir,
+                &entry.id,
+                &canonical_entry,
+                &cfg,
+                &config.cache_profile,
+                &seams,
+            ) {
+                Ok(outcome) => (
+                    Ok((outcome.graph, outcome.library_cache)),
+                    outcome.frontend_analyses,
+                    outcome.library_interfaces_analyzed,
+                    Some(outcome.telemetry),
+                ),
+                Err((diagnostics, telemetry)) => (
+                    Err(diagnostics),
+                    telemetry.reanalyzed_modules,
+                    0,
+                    Some(telemetry),
+                ),
+            }
+        } else {
+            let (res, analysis_counts) = analyze::phase_counts::measure(|| {
+                analyze::analyze_package_retaining_library_cache(&cfg, &canonical_entry, &seams)
+            });
+            (
+                res.map(|(g, c)| (g, Some(c))),
+                analysis_counts.modules_analyzed,
+                analysis_counts.library_interfaces_analyzed,
+                None,
+            )
+        };
 
     let (mut graph, cache) = match analysis_result {
         Ok(pair) => pair,
@@ -529,6 +602,7 @@ fn run_single_case<H: BackendHooks>(
                 library_interfaces_analyzed,
                 shared_mir_lowerings: 0,
                 dispatched_reanalyses: 0,
+                cache: cache_telemetry,
                 targets: target_reports,
                 prep_ms: elapsed_ms,
                 total_ms: elapsed_ms,
@@ -567,6 +641,7 @@ fn run_single_case<H: BackendHooks>(
             library_interfaces_analyzed,
             shared_mir_lowerings: 0,
             dispatched_reanalyses: 0,
+            cache: cache_telemetry,
             targets: target_reports,
             prep_ms: elapsed_ms,
             total_ms: elapsed_ms,
@@ -598,6 +673,7 @@ fn run_single_case<H: BackendHooks>(
             library_interfaces_analyzed,
             shared_mir_lowerings: 0,
             dispatched_reanalyses: 0,
+            cache: cache_telemetry,
             targets: target_reports,
             prep_ms: elapsed_ms,
             total_ms: elapsed_ms,
@@ -605,7 +681,10 @@ fn run_single_case<H: BackendHooks>(
     };
 
     {
-        let entry_unit = &graph.nodes[&entry_key].analysis;
+        let hydrated_entry = unified_cache::clone_entry_with_carried_providers(&graph, &entry_key);
+        let entry_unit = hydrated_entry
+            .as_ref()
+            .unwrap_or(&graph.nodes[&entry_key].analysis);
         for contract in &applicable_targets {
             let Some((hir_target, widen_host_floats, plugin_name)) = (match contract.target.as_str()
             {
@@ -712,7 +791,7 @@ fn run_single_case<H: BackendHooks>(
             let lowered_res = radix::program::mir::with_check_lowered_package_mir_qualified(
                 &native_cfg,
                 graph,
-                Some(cache),
+                cache,
                 &seams,
                 |lowered| {
                     let validated = &lowered.validated;
@@ -911,6 +990,7 @@ fn run_single_case<H: BackendHooks>(
         library_interfaces_analyzed,
         shared_mir_lowerings,
         dispatched_reanalyses,
+        cache: cache_telemetry,
         targets: target_reports,
         prep_ms,
         total_ms: started.elapsed().as_secs_f64() * 1000.0,

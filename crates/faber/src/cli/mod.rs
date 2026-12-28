@@ -1049,6 +1049,12 @@ pub struct CorpusRunArgs {
     /// `--unified` is also passed.
     #[arg(long = "targets", value_name = "TARGET,...", value_delimiter = ',')]
     pub targets: Vec<String>,
+
+    /// Opt-in incremental HIR cache directory for `--unified` (`#3006`). Skips redundant package
+    /// analysis on verified cache hits while executing every requested target independently.
+    /// Rejected unless `--unified` is also passed.
+    #[arg(long = "cache-dir", value_name = "DIR")]
+    pub cache_dir: Option<PathBuf>,
 }
 
 /// Library inspection and verification commands.
