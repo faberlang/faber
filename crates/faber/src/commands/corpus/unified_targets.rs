@@ -296,7 +296,9 @@ impl BackendHooks for ProductionBackends {
         limits: &ResourceLimits,
         device: &str,
     ) -> TargetPrep {
-        prepare_clif_jit_inner(entry_path, lowered, contract, work_dir, limits, device)
+        prepare_clif_jit_inner(
+            entry_path, lowered, contract, work_dir, limits, device, None,
+        )
     }
 }
 
@@ -984,6 +986,7 @@ fn prepare_clif_jit_inner(
     work_dir: &Path,
     limits: &ResourceLimits,
     device: &str,
+    child_args: Option<(Vec<String>, &mut Option<fs::File>)>,
 ) -> TargetPrep {
     let validated = &lowered.validated;
     let Some(interner) = validated.validation().interner.as_interner() else {
@@ -1001,6 +1004,58 @@ fn prepare_clif_jit_inner(
     #[cfg(not(all(feature = "run", feature = "device-runtime")))]
     let (has_kernels, has_tensors) = (false, false);
 
+    #[cfg(all(feature = "run", feature = "device-runtime"))]
+    if has_kernels && device != "cpu" {
+        return TargetPrep::Refused {
+            phase: "jit",
+            class: RefusalClass::Never,
+            diagnostics: format!(
+                "unified clif-jit kernel dispatch supports cpu device in this coordinator (requested `{device}`)"
+            ),
+        };
+    }
+
+    // Kernel session creation starts persistent threads, so it must occur only after
+    // the single-threaded coordinator has forked. The child inherits validated MIR.
+    #[cfg(unix)]
+    if has_kernels && child_args.is_none() && is_single_threaded() {
+        let output_dir = match prepare_file_output_dir(contract, work_dir) {
+            Ok(dir) => dir,
+            Err(diagnostics) => {
+                return TargetPrep::Failed {
+                    phase: "setup",
+                    diagnostics,
+                };
+            }
+        };
+        let args = contract.resolve_args(output_dir.as_deref());
+        return run_clif_jit_fork_isolated(
+            args,
+            output_dir,
+            work_dir,
+            contract.run_timeout,
+            limits,
+            |args, status| {
+                prepare_clif_jit_inner(
+                    entry_path,
+                    lowered,
+                    contract,
+                    work_dir,
+                    limits,
+                    device,
+                    Some((args, status)),
+                )
+            },
+        );
+    }
+    if has_kernels && child_args.is_none() {
+        return TargetPrep::Refused {
+            phase: "run",
+            class: RefusalClass::Never,
+            diagnostics: "clif-jit in-process execution requires a single-threaded process for safe fork isolation".to_owned(),
+        };
+    }
+
     // Always compile `clif-jit` through the Cranelift JIT (`emit_jit` / `emit_jit_with_device`),
     // never substituting linked object code for the requested JIT backend comparison.
     package::register_clif_runtime();
@@ -1008,15 +1063,6 @@ fn prepare_clif_jit_inner(
     #[cfg(all(feature = "run", feature = "device-runtime"))]
     let jit_result = if has_kernels {
         use crate::device_cli::{clif_device as dev, mir_session as session};
-        if device != "cpu" {
-            return TargetPrep::Refused {
-                phase: "jit",
-                class: RefusalClass::Never,
-                diagnostics: format!(
-                    "unified clif-jit kernel dispatch supports cpu device in this coordinator (requested `{device}`)"
-                ),
-            };
-        }
         let cpu = match dev::open_case_cpu_session(
             entry_path,
             std::num::NonZeroU32::new(1),
@@ -1102,6 +1148,11 @@ fn prepare_clif_jit_inner(
     };
 
     #[cfg(unix)]
+    if let Some((args, status)) = child_args {
+        return run_clif_jit_child(args, program.incipit(), status);
+    }
+
+    #[cfg(unix)]
     {
         if is_single_threaded() {
             let output_dir = match prepare_file_output_dir(contract, work_dir) {
@@ -1115,12 +1166,12 @@ fn prepare_clif_jit_inner(
             };
             let args = contract.resolve_args(output_dir.as_deref());
             return run_clif_jit_fork_isolated(
-                program.incipit(),
                 args,
                 output_dir,
                 work_dir,
                 contract.run_timeout,
                 limits,
+                |args, status| run_clif_jit_child(args, program.incipit(), status),
             );
         }
     }
@@ -1134,6 +1185,43 @@ fn prepare_clif_jit_inner(
     }
 }
 
+#[cfg(all(unix, feature = "mir-clif"))]
+fn run_clif_jit_child(
+    args: Vec<String>,
+    incipit: faber_rt_clif::Incipit,
+    status: &mut Option<fs::File>,
+) -> TargetPrep {
+    let Some(mut pipe) = status.take() else {
+        return TargetPrep::Failed {
+            phase: "setup",
+            diagnostics: "missing child status pipe".to_owned(),
+        };
+    };
+    if let Err(error) = pipe.write_all(b"running") {
+        return TargetPrep::Failed {
+            phase: "setup",
+            diagnostics: format!("cannot mark child running: {error}"),
+        };
+    }
+    // User code must never inherit a writable handle to its preparation status.
+    drop(pipe);
+    // SAFETY: `incipit` belongs to the JIT program, which remains alive during execution.
+    let status = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
+        faber_rt_clif::run_program(args, incipit)
+    }))
+    .unwrap_or(70);
+    TargetPrep::Completed {
+        exit_code: Some(status),
+        signal: None,
+        stdout: Vec::new(),
+        stderr: Vec::new(),
+        output_dir: None,
+        overflow_reports: Vec::new(),
+        timed_out: false,
+        elapsed_ms: 0.0,
+    }
+}
+
 #[cfg(not(feature = "mir-clif"))]
 fn prepare_clif_jit_inner(
     _entry_path: &Path,
@@ -1142,6 +1230,7 @@ fn prepare_clif_jit_inner(
     _work_dir: &Path,
     _limits: &ResourceLimits,
     _device: &str,
+    _child_args: Option<(Vec<String>, &mut Option<fs::File>)>,
 ) -> TargetPrep {
     TargetPrep::Refused {
         phase: "jit",
@@ -1152,14 +1241,14 @@ fn prepare_clif_jit_inner(
 
 #[cfg(all(unix, feature = "mir-clif"))]
 fn run_clif_jit_fork_isolated(
-    incipit: faber_rt_clif::Incipit,
     args: Vec<String>,
     output_dir: Option<PathBuf>,
     work_dir: &Path,
     timeout: Duration,
     limits: &ResourceLimits,
+    run: impl FnOnce(Vec<String>, &mut Option<fs::File>) -> TargetPrep,
 ) -> TargetPrep {
-    use std::os::fd::AsRawFd;
+    use std::os::fd::{AsRawFd, FromRawFd};
     let started = std::time::Instant::now();
     let out_path = work_dir.join("clif-jit.out");
     let err_path = work_dir.join("clif-jit.err");
@@ -1177,6 +1266,43 @@ fn run_clif_jit_fork_isolated(
             diagnostics: "cannot create clif-jit capture files".to_owned(),
         };
     };
+    let mut descriptors = [0; 2];
+    // SAFETY: `descriptors` has room for both pipe descriptors.
+    if unsafe { libc::pipe(descriptors.as_mut_ptr()) } != 0 {
+        return TargetPrep::Failed {
+            phase: "setup",
+            diagnostics: format!(
+                "cannot create child status pipe: {}",
+                std::io::Error::last_os_error()
+            ),
+        };
+    }
+    // SAFETY: successful pipe creation returns two uniquely owned descriptors.
+    let (mut status_reader, status_writer) = unsafe {
+        (
+            fs::File::from_raw_fd(descriptors[0]),
+            fs::File::from_raw_fd(descriptors[1]),
+        )
+    };
+    // Only the parent reads; nonblocking draining keeps a large refusal from stalling the child.
+    let flags = unsafe { libc::fcntl(status_reader.as_raw_fd(), libc::F_GETFL) };
+    if flags < 0
+        || unsafe {
+            libc::fcntl(
+                status_reader.as_raw_fd(),
+                libc::F_SETFL,
+                flags | libc::O_NONBLOCK,
+            )
+        } < 0
+    {
+        return TargetPrep::Failed {
+            phase: "setup",
+            diagnostics: format!(
+                "cannot configure child status pipe: {}",
+                std::io::Error::last_os_error()
+            ),
+        };
+    }
     let canonical_tmp = fs::canonicalize(&tmp_dir).unwrap_or(tmp_dir);
     let max_fsize = limits.max_file_bytes;
 
@@ -1190,12 +1316,15 @@ fn run_clif_jit_fork_isolated(
         };
     }
     if pid == 0 {
+        drop(status_reader);
+        let mut status_writer = Some(status_writer);
         // SAFETY: fresh forked child of a single-threaded parent.
         unsafe {
             if libc::setpgid(0, 0) != 0
                 || libc::dup2(out_file.as_raw_fd(), 1) < 0
                 || libc::dup2(err_file.as_raw_fd(), 2) < 0
             {
+                write_clif_child_status(&mut status_writer, &serde_json::json!({"kind": "failed", "phase": "setup", "diagnostics": "cannot initialize child process"}).to_string());
                 libc::_exit(125);
             }
             if let Some(limit_bytes) = max_fsize {
@@ -1208,22 +1337,56 @@ fn run_clif_jit_fork_isolated(
             std::env::set_var("TMPDIR", &canonical_tmp);
             std::env::set_var("TMP", &canonical_tmp);
             std::env::set_var("TEMP", &canonical_tmp);
-            let status = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                faber_rt_clif::run_program(args, incipit)
-            }))
-            .unwrap_or(70);
+            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                run(args, &mut status_writer)
+            }));
+            let status = match outcome {
+                Ok(TargetPrep::Completed {
+                    exit_code: Some(code),
+                    ..
+                }) => code,
+                Ok(TargetPrep::Failed { phase, diagnostics }) => {
+                    let payload = serde_json::json!({"kind": "failed", "phase": phase, "diagnostics": diagnostics});
+                    write_clif_child_status(&mut status_writer, &payload.to_string());
+                    125
+                }
+                Ok(TargetPrep::Refused {
+                    phase,
+                    class,
+                    diagnostics,
+                }) => {
+                    let class = class.label();
+                    let payload = serde_json::json!({"kind": "refused", "phase": phase, "class": class, "diagnostics": diagnostics});
+                    write_clif_child_status(&mut status_writer, &payload.to_string());
+                    125
+                }
+                _ => {
+                    write_clif_child_status(&mut status_writer, &serde_json::json!({"kind": "failed", "phase": "jit", "diagnostics": "child preparation panicked or returned an invalid outcome"}).to_string());
+                    125
+                }
+            };
             let _ = std::io::stdout().flush();
             let _ = std::io::stderr().flush();
             libc::_exit(status);
         }
     }
 
+    drop(status_writer);
+    let mut status_bytes = Vec::new();
+    let mut status_overflow = false;
+    let mut status_error = None;
     let deadline = started + timeout;
     let mut status: libc::c_int = 0;
     let mut timed_out = false;
     let mut signal = None;
     let mut exit_code = None;
     loop {
+        drain_clif_child_status(
+            &mut status_reader,
+            &mut status_bytes,
+            &mut status_overflow,
+            &mut status_error,
+        );
         // SAFETY: polling our own child PID.
         let done = unsafe { libc::waitpid(pid, &mut status, libc::WNOHANG) };
         if done == pid {
@@ -1249,6 +1412,30 @@ fn run_clif_jit_fork_isolated(
         std::thread::sleep(Duration::from_millis(2));
     }
 
+    drain_clif_child_status(
+        &mut status_reader,
+        &mut status_bytes,
+        &mut status_overflow,
+        &mut status_error,
+    );
+    if !timed_out {
+        if status_overflow {
+            return TargetPrep::Failed {
+                phase: "setup",
+                diagnostics: "clif-jit child status exceeds limit".to_owned(),
+            };
+        }
+        if let Some(error) = status_error {
+            return TargetPrep::Failed {
+                phase: "setup",
+                diagnostics: format!("cannot read clif-jit child status: {error}"),
+            };
+        }
+        if let Some(prep) = decode_clif_child_status(&status_bytes) {
+            return prep;
+        }
+    }
+
     let (stdout, stdout_overflow) =
         read_capped_with_overflow(&out_path, limits.max_stdout_bytes, "stdout");
     let (stderr, stderr_overflow) =
@@ -1271,6 +1458,85 @@ fn run_clif_jit_fork_isolated(
         elapsed_ms: started.elapsed().as_secs_f64() * 1000.0,
     }
 }
+
+#[cfg(all(unix, feature = "mir-clif"))]
+const CLIF_CHILD_STATUS_LIMIT: usize = 1024 * 1024;
+
+#[cfg(all(unix, feature = "mir-clif"))]
+fn write_clif_child_status(status: &mut Option<fs::File>, message: &str) {
+    if let Some(mut pipe) = status.take() {
+        let bytes = message.as_bytes();
+        let _ = pipe.write_all(&bytes[..bytes.len().min(CLIF_CHILD_STATUS_LIMIT + 1)]);
+    }
+}
+
+#[cfg(all(unix, feature = "mir-clif"))]
+fn drain_clif_child_status(
+    reader: &mut fs::File,
+    bytes: &mut Vec<u8>,
+    overflow: &mut bool,
+    error: &mut Option<std::io::Error>,
+) {
+    use std::io::Read;
+    let mut chunk = [0_u8; 8192];
+    loop {
+        match reader.read(&mut chunk) {
+            Ok(0) => return,
+            Ok(count) => {
+                let keep = count.min(CLIF_CHILD_STATUS_LIMIT.saturating_sub(bytes.len()));
+                bytes.extend_from_slice(&chunk[..keep]);
+                *overflow |= keep < count;
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => return,
+            Err(err) => {
+                *error = Some(err);
+                return;
+            }
+        }
+    }
+}
+
+/// A running status identifies a program, even if its exit code is 125. Child
+/// preparation failures travel separately so a user exit cannot impersonate one.
+#[cfg(all(unix, feature = "mir-clif"))]
+fn decode_clif_child_status(bytes: &[u8]) -> Option<TargetPrep> {
+    if bytes == b"running" {
+        return None;
+    }
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(bytes) else {
+        return Some(TargetPrep::Failed {
+            phase: "setup",
+            diagnostics: "invalid clif-jit child status".to_owned(),
+        });
+    };
+    let phase = match value["phase"].as_str() {
+        Some("setup") => "setup",
+        Some("run") => "run",
+        _ => "jit",
+    };
+    let diagnostics = value["diagnostics"]
+        .as_str()
+        .unwrap_or("invalid child status")
+        .to_owned();
+    if value["kind"] == "refused" {
+        let class = match value["class"].as_str() {
+            Some("designed") => RefusalClass::Designed,
+            Some("not-yet") => RefusalClass::NotYet,
+            _ => RefusalClass::Never,
+        };
+        return Some(TargetPrep::Refused {
+            phase,
+            class,
+            diagnostics,
+        });
+    }
+    Some(TargetPrep::Failed { phase, diagnostics })
+}
+
+#[cfg(all(test, unix, feature = "mir-clif"))]
+#[path = "unified_targets_test.rs"]
+mod unified_targets_test;
 
 /// Read up to `limit` bytes from `path`, returning an explicit overflow diagnostic if the file
 /// contains additional bytes beyond `limit`.
