@@ -397,3 +397,116 @@ fn indexed_function_calls_match_linear_lookup_and_scale() {
     assert_eq!(indexed_2n - 1, 2 * (indexed_n - 1));
     assert!(linear_2n > 3 * linear_n, "{linear_n} -> {linear_2n}");
 }
+
+#[test]
+fn guarded_shaped_loop_sources_unwrap_option_carriers() {
+    use radix_hir::{HirBinOp, HirLiteral};
+    use radix_types::IndexExpr;
+
+    for shape in 0..3 {
+        let ids = Ids::new();
+        let mut interner = Interner::new();
+        let mut types = TypeTable::new();
+        let int = types.primitive(Primitive::Int);
+        let void = types.primitive(Primitive::Void);
+        let boolean = types.primitive(Primitive::Bool);
+        let nil = types.primitive(Primitive::None);
+        let extent = types.intern_index(IndexExpr::Literal(3));
+        let dims = types.intern_index(IndexExpr::Tuple(vec![extent]));
+        let source = match shape {
+            0 => types.tensor_with_shape(int, dims),
+            1 => types.cursor(int),
+            _ => types.bounded_textus(extent),
+        };
+        let optional = types.option(source);
+        let items = ids.def();
+        let binder = ids.def();
+        let condition = expr(
+            &ids,
+            HirExpressionKind::Binary(
+                HirBinOp::Eq,
+                Box::new(expr(&ids, HirExpressionKind::Path(items), optional)),
+                Box::new(expr(&ids, HirExpressionKind::Literal(HirLiteral::Nil), nil)),
+            ),
+            boolean,
+        );
+        let guard = expr(
+            &ids,
+            HirExpressionKind::If {
+                cond: Box::new(condition),
+                then_block: block(
+                    vec![HirStatement {
+                        id: ids.hir(),
+                        kind: HirStatementKind::Return(None),
+                        span: span(),
+                    }],
+                    None,
+                ),
+                then_catch: None,
+                else_block: None,
+            },
+            void,
+        );
+        let loop_expr = expr(
+            &ids,
+            HirExpressionKind::For {
+                mode: HirForMode::From,
+                coordinates: vec![],
+                filum: None,
+                binding: binder,
+                binding_name: interner.intern("item"),
+                binding_ty: Some(int),
+                iter: Box::new(expr(&ids, HirExpressionKind::Path(items), source)),
+                guard_prelude_len: 0,
+                guard: None,
+                filter: None,
+                body: block(vec![], None),
+                mutable: false,
+            },
+            void,
+        );
+        let name = interner.intern("guarded");
+        let items_name = interner.intern("items");
+        let outer = func_item(
+            &ids,
+            ids.def(),
+            name,
+            vec![param(items, items_name, optional, HirParamMode::Owned)],
+            void,
+            block(
+                vec![
+                    HirStatement {
+                        id: ids.hir(),
+                        kind: HirStatementKind::Expr(guard),
+                        span: span(),
+                    },
+                    HirStatement {
+                        id: ids.hir(),
+                        kind: HirStatementKind::Expr(loop_expr),
+                        span: span(),
+                    },
+                    HirStatement {
+                        id: ids.hir(),
+                        kind: HirStatementKind::Expr(expr(
+                            &ids,
+                            HirExpressionKind::Path(items),
+                            optional,
+                        )),
+                        span: span(),
+                    },
+                ],
+                None,
+            ),
+        );
+        let code = emit_module(&module(vec![outer]), &types, &interner);
+        assert!(
+            code.contains("p_items.clone().unwrap()"),
+            "shape {shape}: {code}"
+        );
+        match shape {
+            0 => assert!(code.contains(".index_get("), "{code}"),
+            1 => assert!(code.contains("in (p_items.clone().unwrap())"), "{code}"),
+            _ => assert!(code.contains(".as_scalars().iter().copied()"), "{code}"),
+        }
+    }
+}
