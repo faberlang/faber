@@ -102,9 +102,7 @@ impl ModuleState<'_> {
         let target = self
             .input
             .program
-            .functions
-            .iter()
-            .find(|candidate| candidate.id == function)
+            .indexed_function(&self.function_index, function)
             .ok_or_else(|| Decline::new("unknown function value"))?;
         let mut signature = self.signature_for(target)?;
         signature.params.insert(1, AbiParam::new(types::I64));
@@ -138,9 +136,7 @@ pub(super) fn define_value_shim(
     let callee = state
         .input
         .program
-        .functions
-        .iter()
-        .find(|candidate| candidate.id == function)
+        .indexed_function(&state.function_index, function)
         .ok_or_else(|| Decline::new("unknown function value"))?;
     let inner = state.signature_for(callee)?;
     signature.params.push(AbiParam::new(state.pointer));
