@@ -1,0 +1,79 @@
+//! A separate CLI process provides the single-threaded coordinator required for JIT forks.
+#![cfg(all(unix, feature = "run", feature = "device-runtime"))]
+
+use std::fs;
+use std::path::Path;
+use std::process::Command;
+
+#[test]
+fn kernel_and_host_cases_pass_in_both_orders_without_reanalysis() {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let kernel = repo.join("corpus/reference/kernel/optional-tensor-generic-class.fab");
+    let host = repo.join("corpus/reference/keyword/discerne/family-record-struct.fab");
+    for kernel_first in [true, false] {
+        let suite = tempfile::tempdir().expect("suite");
+        fs::write(
+            suite.path().join("corpus.toml"),
+            "version = 1\ncases_dir = \".\"\n",
+        )
+        .expect("manifest");
+        let fixtures = if kernel_first {
+            [
+                (&kernel, "00-kernel.fab"),
+                (&host, "01-host.fab"),
+                (&host, "02-host.fab"),
+            ]
+        } else {
+            [
+                (&host, "00-host.fab"),
+                (&host, "01-host.fab"),
+                (&kernel, "02-kernel.fab"),
+            ]
+        };
+        for (source, name) in fixtures {
+            fs::copy(source, suite.path().join(name)).expect("copy case");
+        }
+        let output = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
+            .current_dir(&repo)
+            .env("FABER_CORPUS_WORKERS", "1")
+            .arg("corpus")
+            .arg(suite.path())
+            .args(["--unified", "--targets", "clif-jit"])
+            .output()
+            .expect("run corpus");
+        let stdout = String::from_utf8(output.stdout).expect("UTF-8 output");
+        assert!(
+            output.status.success(),
+            "{}\n{}",
+            stdout,
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let rows: Vec<serde_json::Value> = stdout
+            .lines()
+            .map(|line| serde_json::from_str(line).expect("JSON row"))
+            .collect();
+        let cases: Vec<_> = rows
+            .iter()
+            .filter(|row| row["target"] == "clif-jit")
+            .collect();
+        assert_eq!(cases.len(), 3, "{rows:?}");
+        for (index, row) in cases.iter().enumerate() {
+            assert_eq!(row["case_index"], index, "{row}");
+            assert_eq!(row["status"], "pass", "{row}");
+            assert_eq!(row["dispatched_reanalyses"], 0, "{row}");
+            assert!(
+                row["case"]
+                    .as_str()
+                    .expect("case id")
+                    .contains(fixtures[index].1.trim_end_matches(".fab")),
+                "{row}"
+            );
+        }
+        let summary = rows
+            .iter()
+            .find(|row| row["type"] == "summary")
+            .expect("summary");
+        assert_eq!(summary["refused_never"], 0, "{summary}");
+        assert_eq!(summary["dispatched_reanalyses"], 0, "{summary}");
+    }
+}

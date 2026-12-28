@@ -116,6 +116,7 @@ mod tensor_lift_jit_test;
 #[cfg(all(feature = "run", feature = "mir-clif"))]
 mod test_jobs_cli_test;
 mod typescript_package_plugin_test;
+mod unified_kernel_order_test;
 mod verify_library_cli_test;
 mod wide_integer_lir_cli_test;
 
