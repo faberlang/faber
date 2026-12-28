@@ -318,6 +318,7 @@ fn console_migration_examples_analyze() {
         "corpus/behavior/inf/a-bounded-variable-is-an-inf-map-key/main.fab",
         "corpus/behavior/inf/an-inf-beside-a-decimal-is-not-joined-at-d64/main.fab",
         "corpus/behavior/inf/an-inf-set-adds-and-membership-runs/main.fab",
+        "corpus/behavior/inf/a-runaway-multiply-ends-in-inf-size-exhausted/main.fab",
         "corpus/behavior/inf/arithmetic-crosses-the-64-bit-cap-without-trapping/main.fab",
         "corpus/behavior/inf/bounded-arithmetic-into-an-inf-slot-traps-at-the-cap/main.fab",
         "corpus/behavior/inf/class-fields-and-functions-carry-inf/main.fab",

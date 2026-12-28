@@ -81,6 +81,18 @@ pub fn shaped_conversion_target_unsupported_named(target: &str) -> CodegenError 
     )
 }
 
+/// Refuse a coordinate-targeted `break`/`continue` on a target without lowering support.
+#[must_use]
+pub fn targeted_control_target_unsupported_named(target: &str) -> CodegenError {
+    CodegenError::not_yet(
+        format!("targeted loop control is not supported on the {target} target"),
+        vec![
+            DiagnosticArg::new("issue", "targeted_control_target_unsupported"),
+            DiagnosticArg::new("target", target.to_owned()),
+        ],
+    )
+}
+
 /// Reject carried-state reduction nodes on source emitters that do not support them.
 ///
 /// # Errors

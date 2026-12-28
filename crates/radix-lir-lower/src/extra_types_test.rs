@@ -2377,6 +2377,7 @@ struct Wave11DHost {
     key_desc_words: Vec<Vec<u32>>,
     tuple_keys: Vec<(String, i64)>,
     map_puts: Vec<(i64, i64)>,
+    desc_at_map_put: Vec<Vec<Vec<u32>>>,
     map_vals: BTreeMap<(String, i64), i64>,
     set_items: Vec<(String, i64)>,
     set_new_kind: Vec<i32>,
@@ -2435,6 +2436,7 @@ impl RuntimeHost for Wave11DHost {
                 Ok(Some(Scalar::Ptr(s_ptr(args[1]))))
             }
             radix_abi::SYMBOL_MAP_PUT => {
+                self.desc_at_map_put.push(self.key_desc_words.clone());
                 let key = Self::read_tuple_key(mem, s_i64(args[2]));
                 let val = s_i64(args[3]);
                 self.tuple_keys.push(key.clone());
@@ -2482,6 +2484,103 @@ impl RuntimeHost for Wave11DHost {
             other => panic!("unexpected Wave11DHost import: {other}"),
         }
     }
+}
+
+#[test]
+fn tuple_key_map_literal_attaches_desc_before_put_and_index_read() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let east_sym = interner.intern("east");
+    let text_t = MirType::semantic(types.primitive(Primitive::String));
+    let i64_t = MirType::semantic(types.primitive(Primitive::Int));
+    let tup_id = types.intern(Type::Tuple(vec![text_t.semantic_id(), i64_t.semantic_id()]));
+    let tup_t = MirType::semantic(tup_id);
+    let map_t = MirType::semantic(types.intern(Type::Map(tup_id, i64_t.semantic_id())));
+    let expected_desc = vec![2u32, 2, 0, 1, 14, 8, 1, 4];
+
+    let map_prog = MirProgram {
+        functions: vec![simple_fn(
+            0,
+            vec![],
+            vec![local(0, map_t), local(1, tup_t), local(2, i64_t)],
+            i64_t,
+            vec![blk(
+                0,
+                vec![
+                    MirStatement {
+                        kind: MirStatementKind::Construct {
+                            destination: MirPlace::local(MirLocalId(1)),
+                            aggregate: MirAggregate {
+                                kind: MirAggregateKind::Tuple,
+                                ty: tup_t,
+                                fields: MirAggregateFields::Ordered(vec![
+                                    radix_mir::MirAggregateItem::Operand(MirOperand::Constant(
+                                        MirConstant::String(east_sym),
+                                    )),
+                                    radix_mir::MirAggregateItem::Operand(MirOperand::Constant(
+                                        MirConstant::Int(2024),
+                                    )),
+                                ]),
+                            },
+                        },
+                        span: span(),
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::Construct {
+                            destination: MirPlace::local(MirLocalId(0)),
+                            aggregate: MirAggregate {
+                                kind: MirAggregateKind::Map,
+                                ty: map_t,
+                                fields: MirAggregateFields::Keyed(vec![
+                                    radix_mir::MirKeyValueOperand {
+                                        key: MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                                        value: MirOperand::Constant(MirConstant::Int(5)),
+                                    },
+                                ]),
+                            },
+                        },
+                        span: span(),
+                    },
+                    assign(
+                        MirPlace::local(MirLocalId(2)),
+                        1,
+                        MirValueKind::Operand(MirOperand::Place(MirPlace {
+                            base: radix_mir::MirPlaceBase::Local(MirLocalId(0)),
+                            projections: vec![radix_mir::MirProjection::Index(MirOperand::Place(
+                                MirPlace::local(MirLocalId(1)),
+                            ))],
+                        })),
+                        i64_t,
+                    ),
+                ],
+                ret(MirOperand::Place(MirPlace::local(MirLocalId(2)))),
+            )],
+        )],
+        ..MirProgram::default()
+    };
+    let mut ctx = MirValidationContext::new(&types);
+    ctx.interner = MirInterner::Borrowed(&interner);
+    let validated = ValidatedMir::new(map_prog, ctx).expect("valid MIR");
+    let lir = crate::lower_program_with_config(&validated, crate::LowerConfig::canonical())
+        .expect("lower tuple-key map");
+    let enc = sexp::encode(&lir).to_string_pretty();
+    let dec = sexp::decode(&enc).expect("decode LIR");
+    let checked = validate(&dec).expect("validate LIR");
+    let mut host = Wave11DHost::default();
+    let out = run(&checked, FuncId(0), &[Scalar::Ptr(0)], &mut host).expect("oracle run");
+    assert_eq!(out, Outcome::Returned(vec![Scalar::I64(5)]));
+    assert!(
+        !host.key_desc_words.is_empty() && host.key_desc_words.iter().all(|w| w == &expected_desc),
+        "expected KEY_DESC_STRUCT words {expected_desc:?}, got {:?}",
+        host.key_desc_words
+    );
+    assert_eq!(
+        host.tuple_keys,
+        vec![("east".to_owned(), 2024), ("east".to_owned(), 2024)]
+    );
+
+    assert_eq!(host.desc_at_map_put, vec![vec![expected_desc]]);
+    assert_ne!(host.map_puts[0].0, 0);
 }
 
 #[test]
@@ -2695,6 +2794,155 @@ fn tuple_key_map_index_and_set_ops_attach_struct_key_desc_and_box_tuple() {
         "expected set KEY_DESC_STRUCT words {expected_desc:?}, got {:?}",
         host2.key_desc_words
     );
+}
+
+fn empty_container_fn(id: u32, ty: MirType, kind: MirAggregateKind) -> MirFunction {
+    let fields = match kind {
+        MirAggregateKind::Map => MirAggregateFields::Keyed(vec![]),
+        _ => MirAggregateFields::Ordered(vec![]),
+    };
+    simple_fn(
+        id,
+        vec![],
+        vec![local(0, ty)],
+        ty,
+        vec![blk(
+            0,
+            vec![MirStatement {
+                kind: MirStatementKind::Construct {
+                    destination: MirPlace::local(MirLocalId(0)),
+                    aggregate: MirAggregate { kind, ty, fields },
+                },
+                span: span(),
+            }],
+            ret(MirOperand::Place(MirPlace::local(MirLocalId(0)))),
+        )],
+    )
+}
+
+/// Every `map_set_key_desc` call emitted in `func`, flagged by whether its descriptor argument
+/// is the literal `Constant::NullPtr` marker.
+fn map_set_key_desc_null_markers(prog: &Program, func_id: FuncId) -> Vec<bool> {
+    let func = prog.function(func_id).expect("function present");
+    let defs: BTreeMap<radix_lir::ValId, &radix_lir::Op> = func
+        .blocks
+        .iter()
+        .flat_map(|b| b.insts.iter())
+        .flat_map(|inst| inst.results.iter().map(move |(v, _)| (*v, &inst.op)))
+        .collect();
+    let mut out = Vec::new();
+    for block in &func.blocks {
+        for inst in &block.insts {
+            let radix_lir::Op::CallImport { import, args } = &inst.op else {
+                continue;
+            };
+            let Some(imp) = prog.import(*import) else {
+                continue;
+            };
+            if imp.name != radix_abi::SYMBOL_MAP_SET_KEY_DESC {
+                continue;
+            }
+            assert_eq!(
+                args.len(),
+                imp.sig.params.len(),
+                "map_set_key_desc arg count must match its signature"
+            );
+            // The descriptor is always the trailing argument (`[arena,] handle, desc`).
+            let desc = *args.last().expect("map_set_key_desc takes handle + desc");
+            out.push(matches!(
+                defs.get(&desc),
+                Some(radix_lir::Op::Const(radix_lir::Constant::NullPtr))
+            ));
+        }
+    }
+    out
+}
+
+#[test]
+fn failing_structural_key_emits_null_key_desc_and_non_structural_keys_emit_none() {
+    // A struct key whose field cannot be encoded into a `KEY_DESC_*` table (`bytes` is not a
+    // descriptor leaf) must still emit `map_set_key_desc`, passing the explicit null marker so
+    // the runtime records `key_desc_required` instead of silently keeping pointer identity.
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let bytes_id = types.primitive(Primitive::Bytes);
+    let i64_id = types.primitive(Primitive::Int);
+    let str_id = types.primitive(Primitive::String);
+    let key_def = DefId(9411);
+    let payload_sym = interner.intern("payload");
+    let key_id = types.intern(Type::Struct(key_def));
+    let struct_map_ty = MirType::semantic(types.intern(Type::Map(key_id, i64_id)));
+    let struct_set_ty = MirType::semantic(types.intern(Type::Set(key_id)));
+
+    let structural_prog = MirProgram {
+        functions: vec![
+            empty_container_fn(0, struct_map_ty, MirAggregateKind::Map),
+            empty_container_fn(1, struct_set_ty, MirAggregateKind::Set),
+        ],
+        ..MirProgram::default()
+    };
+    let mut ctx = MirValidationContext::new(&types);
+    ctx.interner = MirInterner::Borrowed(&interner);
+    ctx.struct_fields.insert(
+        key_def,
+        [(payload_sym, MirType::semantic(bytes_id))]
+            .into_iter()
+            .collect(),
+    );
+    ctx.struct_field_order.insert(key_def, vec![payload_sym]);
+    let validated = ValidatedMir::new(structural_prog, ctx).expect("valid MIR");
+    let lir = lower_program(&validated).expect("lower structural-key containers");
+    let decoded = sexp::decode(&sexp::encode(&lir).to_string_pretty()).expect("decode LIR");
+    validate(&decoded).expect("validate LIR");
+
+    // Map construct (`maybe_attach_key_desc`) and set construct (`maybe_attach_key_desc_ext`)
+    // both emit the call with the null descriptor marker.
+    for func_id in [FuncId(0), FuncId(1)] {
+        let markers = map_set_key_desc_null_markers(&decoded, func_id);
+        assert!(
+            !markers.is_empty(),
+            "expected map_set_key_desc call for structural key in function {}",
+            func_id.0
+        );
+        assert!(
+            markers.iter().all(|&null| null),
+            "expected Constant::NullPtr desc arg for unencodable structural key in function {}",
+            func_id.0
+        );
+    }
+
+    // Scalar and string keys are non-structural: no `map_set_key_desc` import or call at all.
+    let i64_map_ty = MirType::semantic(types.intern(Type::Map(i64_id, i64_id)));
+    let text_map_ty = MirType::semantic(types.intern(Type::Map(str_id, i64_id)));
+    let text_set_ty = MirType::semantic(types.intern(Type::Set(str_id)));
+    let non_structural_prog = MirProgram {
+        functions: vec![
+            empty_container_fn(0, i64_map_ty, MirAggregateKind::Map),
+            empty_container_fn(1, text_map_ty, MirAggregateKind::Map),
+            empty_container_fn(2, text_set_ty, MirAggregateKind::Set),
+        ],
+        ..MirProgram::default()
+    };
+    let ctx2 = MirValidationContext::new(&types);
+    let validated2 = ValidatedMir::new(non_structural_prog, ctx2).expect("valid MIR");
+    let lir2 = lower_program(&validated2).expect("lower non-structural-key containers");
+    let decoded2 = sexp::decode(&sexp::encode(&lir2).to_string_pretty()).expect("decode LIR");
+    validate(&decoded2).expect("validate LIR");
+    assert!(
+        decoded2
+            .imports
+            .iter()
+            .all(|i| i.name != radix_abi::SYMBOL_MAP_SET_KEY_DESC),
+        "non-structural keys must not import map_set_key_desc: {:?}",
+        decoded2.imports
+    );
+    for func_id in [FuncId(0), FuncId(1), FuncId(2)] {
+        assert!(
+            map_set_key_desc_null_markers(&decoded2, func_id).is_empty(),
+            "non-structural key must emit no map_set_key_desc call in function {}",
+            func_id.0
+        );
+    }
 }
 
 #[test]

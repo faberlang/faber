@@ -1539,7 +1539,7 @@ fn slab_units(types: &mut TypeTable) -> (Vec<KernelUnit>, radix_types::TypeId) {
     let count = (SLAB_ROWS * SLAB_COLS) as u64;
     let mut k = unit(K, "k", element_ty, count, &shape, &[Write, Write]);
     k.plan = CollectionKernelPlan::LaneGrid {
-        source_resource: 0,
+        source_resource: Some(0),
         rank: 2,
         nested_workgroup: None,
         group_outer_axes: None,
@@ -1962,7 +1962,7 @@ fn two_disjoint_written_views_read_device_values_after_a_relayout() {
     let element_ty = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let mut kw = unit(K, "kw", element_ty, 16, &[4, 4], &[Write, Write]);
     kw.plan = CollectionKernelPlan::LaneGrid {
-        source_resource: 0,
+        source_resource: Some(0),
         rank: 2,
         nested_workgroup: None,
         group_outer_axes: None,
@@ -2275,7 +2275,7 @@ fn dispatch_promotes_pair_of_large_slab_candidates_together_under_budget() {
         &[Read, Read],
     );
     k.plan = CollectionKernelPlan::LaneGrid {
-        source_resource: 0,
+        source_resource: Some(0),
         rank: 1,
         nested_workgroup: None,
         group_outer_axes: None,
@@ -2450,7 +2450,7 @@ fn dispatch_reconciles_conflicting_aliased_bindings_to_replica() {
         &[Read, Read],
     );
     k.plan = CollectionKernelPlan::LaneGrid {
-        source_resource: 0,
+        source_resource: Some(0),
         rank: 1,
         nested_workgroup: None,
         group_outer_axes: None,

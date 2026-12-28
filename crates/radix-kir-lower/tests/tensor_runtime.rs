@@ -94,7 +94,7 @@ fn kernel<'a>(
         function,
         signature,
         context,
-        domain: 0,
+        domain: Some(0),
         rank: 1,
         nested_workgroup: None,
         functions: &[],

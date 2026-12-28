@@ -49,6 +49,10 @@ mod intersection_map_test;
 
 #[cfg(feature = "mir-clif")]
 mod apud_admission_clif_test;
+#[cfg(feature = "mir-clif")]
+mod targeted_control_clif_test;
+#[cfg(all(feature = "mir-clif", feature = "hir-faber"))]
+mod targeted_control_surface_test;
 mod value_ascii_clif_test;
 
 mod family_record_variant_clif_test;

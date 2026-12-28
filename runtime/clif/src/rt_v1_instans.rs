@@ -346,6 +346,136 @@ pub unsafe extern "C" fn __faber_rt_v1_valor_get_array_or(
     })
 }
 
+/// Extract ASCII, returning null on failure.
+///
+/// # Safety
+/// `arena` and `val` obey the corresponding `_or` contract.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_rt_v1_valor_get_ascii(
+    arena: *const Arena,
+    val: *const Present,
+) -> *const u8 {
+    unsafe { __faber_rt_v1_valor_get_ascii_or(arena, val, std::ptr::null()) }
+}
+
+/// Extract bytes, returning null on failure.
+///
+/// # Safety
+/// `arena` and `val` obey the corresponding `_or` contract.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_rt_v1_valor_get_octeti(
+    arena: *const Arena,
+    val: *const Present,
+) -> *const u8 {
+    unsafe { __faber_rt_v1_valor_get_octeti_or(arena, val, std::ptr::null()) }
+}
+
+/// Extract an array, returning null on failure.
+///
+/// # Safety
+/// `arena` and `val` obey the corresponding `_or` contract.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_rt_v1_valor_get_array(
+    arena: *const Arena,
+    val: *const Present,
+) -> *mut RtArray {
+    unsafe { __faber_rt_v1_valor_get_array_or(arena, val, std::ptr::null_mut()) }
+}
+
+/// Extract a non-variant genus carrier or return the fallback.
+///
+/// # Safety
+/// Pointers must be live runtime handles or null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_rt_v1_valor_get_genus_or(
+    arena: *const Arena,
+    val: *const Present,
+    fallback: *mut RtMap,
+) -> *mut RtMap {
+    unsafe { crate::rt_v1::__faber_rt_v1_valor_get_map_or(arena, val, fallback) }
+}
+
+/// Extract named fields into pre-seeded word slots atomically.
+///
+/// # Safety
+/// Runtime handles must be live; arrays must contain `field_count` valid entries.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_rt_v1_valor_get_genus(
+    arena: *const Arena,
+    val: *const Present,
+    field_count: i64,
+    names: *const *const u8,
+    kinds: *const i32,
+    policies: *const u8,
+    outs: *mut i64,
+) -> i8 {
+    let Ok(count) = usize::try_from(field_count) else {
+        return 0;
+    };
+    if count > 0 && (names.is_null() || kinds.is_null() || policies.is_null() || outs.is_null()) {
+        return 0;
+    }
+    let carrier = unsafe { __faber_rt_v1_valor_get_genus_or(arena, val, std::ptr::null_mut()) };
+    let Some(map) = (unsafe { carrier.as_ref() }).and_then(|m| unsafe { m.map.as_ref() }) else {
+        return 0;
+    };
+    let mut updates = Vec::new();
+    for i in 0..count {
+        let name = unsafe { *names.add(i) };
+        let kind = unsafe { *kinds.add(i) };
+        let policy = unsafe { *policies.add(i) };
+        if name.is_null() || !matches!(kind, 1..=12 | 14 | 15 | 17..=19) || policy > 1 {
+            return 0;
+        }
+        let cell = map.entries.as_slice().iter().find(|&&(kt, kb, _, _)| {
+            let key = std::ptr::with_exposed_provenance::<u8>(usize::try_from(kb).unwrap_or(0));
+            kt == TAG_TEXT && !key.is_null() && unsafe { text_bytes(key) == text_bytes(name) }
+        });
+        let Some(&(_, _, mut tag, mut bits)) = cell else {
+            if policy == 0 {
+                return 0;
+            } else {
+                continue;
+            }
+        };
+        let original = (tag, bits);
+        if tag == TAG_OPT {
+            let ptr =
+                std::ptr::with_exposed_provenance::<Present>(usize::try_from(bits).unwrap_or(0));
+            let Some(inner) = (unsafe { ptr.as_ref() }) else {
+                if policy == 0 {
+                    return 0;
+                } else {
+                    continue;
+                }
+            };
+            tag = inner.tag;
+            bits = inner.bits;
+        }
+        let result = if kind == 15 {
+            if original.0 == TAG_OPT {
+                original.1
+            } else {
+                arena.put(Present { tag, bits }) as i64
+            }
+        } else {
+            let target = crate::rt_v1::value_kind_to_tag(kind);
+            let Some((_, converted)) = crate::dynamic::convert_dyn_map_value(target, tag, bits)
+            else {
+                return 0;
+            };
+            converted
+        };
+        updates.push((i, result));
+    }
+    for (i, value) in updates {
+        unsafe {
+            *outs.add(i) = value;
+        }
+    }
+    1
+}
+
 // ---------------------------------------------------------------------------
 // Nominal `valor` struct boxing, identity predicate, and field extraction
 // ---------------------------------------------------------------------------

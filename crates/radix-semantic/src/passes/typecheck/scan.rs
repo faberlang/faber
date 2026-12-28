@@ -208,9 +208,13 @@ pub(super) fn check_scan_expr(
     checker.insert_binding(binding.0, element);
     // A scan term's `redde` must not constrain the enclosing function's return channel.
     // Infer its type locally, then restore the outer channels before enforcing body laws.
+    checker
+        .control_stack
+        .push(super::expr::ControlFrame::Boundary);
     let ((), inferred) = checker.with_inferred_return(|tc| {
         tc.check_block(body, None);
     });
+    checker.control_stack.pop();
     let term_ty = inferred.unwrap_or(checker.error_type);
     super::reduction::check_reducta_body_laws(checker, coordinates, binding, body);
     checker.release_range_binders(coordinates.iter().map(|(id, _)| *id));

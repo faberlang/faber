@@ -6,7 +6,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "conversion"
 canonical = false
 summary = "Checked numeric list element conversions and bounded recovery."
-syntax = "list<int> ↦ list<i8>"
+syntax = "list<signed> ↦ list<i8>"
 related = ["↦", "lista", "bounded"]
 locale = "en"
 

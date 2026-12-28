@@ -251,7 +251,8 @@ use std::path::{Path, PathBuf};
 pub(crate) use temp_dir::unique_temp_sibling;
 /// Package test analysis and source filtering owned by `test_route`.
 pub use test_route::{
-    analyze_package_for_tests, set_test_preflight_hook, test_source_filter_for_input,
+    analyze_package_for_tests, analyze_package_for_tests_with_scope,
+    discover_package_tests_parse_only, set_test_preflight_hook, test_source_filter_for_input,
 };
 
 /// Package-routing override forwarded to emitted-host `faber run --target` launchers.

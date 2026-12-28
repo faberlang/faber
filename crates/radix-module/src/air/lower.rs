@@ -596,8 +596,8 @@ impl<'a> AirFunctionLowerer<'a> {
             HirStatementKind::ReturnThread(_)
             | HirStatementKind::ReduceNext(_)
             | HirStatementKind::ReduceStop
-            | HirStatementKind::Break
-            | HirStatementKind::Continue
+            | HirStatementKind::Break(_)
+            | HirStatementKind::Continue(_)
             | HirStatementKind::Pass
             | HirStatementKind::IncDec(_)
             | HirStatementKind::Guard(_) => self
@@ -1920,8 +1920,8 @@ impl<'a> AirFunctionLowerer<'a> {
                 HirStatementKind::ReturnThread(_)
                 | HirStatementKind::ReduceNext(_)
                 | HirStatementKind::ReduceStop
-                | HirStatementKind::Break
-                | HirStatementKind::Continue
+                | HirStatementKind::Break(_)
+                | HirStatementKind::Continue(_)
                 | HirStatementKind::Pass
                 | HirStatementKind::IncDec(_)
                 | HirStatementKind::Guard(_) => self

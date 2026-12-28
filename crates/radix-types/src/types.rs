@@ -121,8 +121,8 @@ pub struct TypeTable {
     /// [`Self::equals_memo`]: `is_assignable` is directional (widening, optional,
     /// and `ignotum`-sink rules are one-way), so `is_assignable(a, b)` and
     /// `is_assignable(b, a)` are distinct queries and must not share a memo entry.
-    /// Interior-mutable: `is_assignable` takes `&self` and is pure over existing
-    /// entries (the arena is append-only, so results cannot go stale).
+    /// Interior-mutable: `is_assignable` takes `&self`. Arena entries are append-only;
+    /// checked space metadata mutations explicitly invalidate this memo.
     assignable_memo: RefCell<FxHashMap<(TypeId, TypeId), bool>>,
     /// Memo for [`Self::find_equal`] results by candidate [`Type`].
     ///
@@ -256,12 +256,12 @@ pub struct TypeTable {
     /// Populated during typechecking so constraints, methods, shape/capacity queries, and
     /// specialization read one shared domain model.
     /// Transient per-analysis fact; never serialized into [`TypeTableSnapshot`].
-    pub space_domains: FxHashMap<DefId, crate::space::SpaceDomainSpec>,
+    pub(crate) space_domains: FxHashMap<DefId, crate::space::SpaceDomainSpec>,
     /// Normalized static membership predicates for [`SpaceRef::Refine`] spans `(start, end)`.
     /// Populated during typechecking so MIR lowering and `resolve_space_ref_domain*`
     /// preserve refinements across type aliases, return types, and specialization.
     /// Transient per-analysis fact; never serialized into [`TypeTableSnapshot`].
-    pub space_refinements: FxHashMap<(u32, u32), crate::space::SpacePredicateExpr>,
+    pub(crate) space_refinements: FxHashMap<(u32, u32), crate::space::SpacePredicateExpr>,
 }
 
 /// Opaque serialized view of a [`TypeTable`] for MIR images.

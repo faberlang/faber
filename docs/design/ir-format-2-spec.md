@@ -101,11 +101,11 @@ The following small value-shaped payloads remain positional lists (never keyed r
 | --- | --- |
 | Definition identity | `(def <band> <offset>)` (e.g., `(def user 0)`, `(def hir-synthetic 0)`, `(def builtin 2)`) |
 | Source span | `(span <start-byte> <end-byte>)` |
-| HIR / semantic IDs | `(hir-id <u32>)`, `(semantic <kind> <id>)` |
+| HIR IDs / semantic type-form heads | `(hir-id <u32>)`, `(semantic <type-form-level>)` (bare `Uint` level) |
 | Literals | `(int-text "<digits>")`, `(big-int "<digits>")`, `(float-text "<text>")`, `(f64-bits <u64>)`, `(rational "<num>" "<den>")`, `(bool #true|#false)`, `(string "...")`, `(char <u32>)` |
 | Paths & operators | `(path ...)`, `(binary <op> <lhs> <rhs>)`, `(unary <op> <operand>)`, `(int <op> <lhs> <rhs>)`, `(float <op> <lhs> <rhs>)` |
 | Type & index constructors | `(prim <name>)`, `(list <elem-ty>)`, `(map <k-ty> <v-ty>)`, `(option <ty>)`, `(tuple <ty> ...)`, `(fn (<param-ty> ...) <ret-ty>)`, `(named <def> (<arg-ty> ...))`, `(index-const <u64>)`, `(index-var <u32>)` |
-| Provenance / callable keys | `(callable-function <def>)`, `(callable-method <def>)`, `(callable-closure <hir-id>)`, `(borrow-none)`, `(borrow-param <idx>)`, `(borrow-fresh)` |
+| Provenance / callable keys | `(callable-function <def>)`, `(callable-method <def> <name>)`, `(callable-interface-method <def> <name>)`, `(callable-closure <id>)` (bare `Uint` ID; method names are strings), `(borrow-none)`, `(borrow-param <idx>)`, `(borrow-fresh)` |
 | Conversion routes | `(route-builtin <name>)`, `(route-fn <def>)`, `(route-exact)`, `(route-narrow <policy>)` |
 
 **Global namespace separation rule:** Compact variant tags and keyed record tags live in strictly disjoint namespaces. No tag in the keyed record registry (§4) may be reused as a compact positional variant tag.
@@ -163,7 +163,7 @@ The following small value-shaped payloads remain positional lists (never keyed r
 
 ### 4.2 Core HIR body records (frozen from `#1336` spike)
 
-> **Node `id` encoding:** On `item`, `end`, `statement`, `expression`, `owner`, `block-end`, and `program-end` records, the `id` field value is a **bare `Sexp::Uint`** (for example `(id 6)`, matching `valid-plain.hir.fab`). The tagged compact form `(hir-id <u32>)` is used only where a variant tag disambiguates an ID kind (such as `(semantic (hir-id 6))` or `(callable-closure (hir-id 6))`).
+> **Node `id` encoding:** On `item`, `end`, `statement`, `expression`, `owner`, `block-end`, and `program-end` records, the `id` field value is a **bare `Sexp::Uint`** (for example `(id 6)`, matching `valid-plain.hir.fab`). An `owner` record’s `semantic` field can contain a tagged owner reference, for example `(semantic (hir-id 6))`; here `semantic` is a field key, not a compact variant tag. By contrast, a semantic type-form head uses `(semantic <type-form-level>)`, and a callable closure uses `(callable-closure <id>)` with a bare `Uint` ID.
 
 | Record tag | Required keys | Optional keys |
 | --- | --- | --- |

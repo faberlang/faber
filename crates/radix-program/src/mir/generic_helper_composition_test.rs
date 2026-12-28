@@ -271,7 +271,7 @@ fn imported_generic_helper_extent_binds_in_both_placements() {
                         function: &emission.function,
                         signature: &emission.signature,
                         context: lowered.validated.validation(),
-                        domain: 0,
+                        domain: Some(0),
                         rank: 1,
                         nested_workgroup: None,
                         functions: &lowered.validated.program().functions,

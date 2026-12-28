@@ -1,0 +1,54 @@
++++ toml
+embed = true
+term = "perge"
+kind = "keyword"
+grammar = ["rumpe_stmt", "perge_stmt", "itera_stmt", "apud_clause", "filum_clause"]
+category = "jump"
+canonical = false
+summary = "Latin targeted jumps over shaped tensors and filum lane loops."
+syntax = "perge apud [r] | rumpe apud [c] | perge apud [r, c]"
+related = ["rumpe", "itera"]
+locale = "la"
+
++++ faber
+importa ex "norma:console"
+
+functio run_host_lane(tf32[2, 3] grid, varia tf32[2, 3] out) → vacuum {
+    itera ex grid apud [r, c] filum lane sit v {
+        si c ≡ 1 {
+            perge apud [r, c]
+        }
+
+        out[[r, c]] ← v
+    }
+}
+
+incipit {
+    sit tf32[2, 3] grid ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0] ↦ tf32[2, 3]
+    varia signatus shaped ← 0
+
+    itera ex grid apud [r, c] sit v {
+        si r ≡ 0 et c ≡ 1 {
+            perge apud [r]
+        }
+
+        si r ≡ 1 et c ≡ 2 {
+            rumpe apud [c]
+        }
+
+        shaped ← shaped + r * 10 + c
+    }
+
+    varia tf32[2, 3] lane_out ← vacua
+    run_host_lane(grid, varia lane_out)
+    varia f32 lane_sum ← 0.0
+
+    itera ex lane_out apud [lr, lc] sit v {
+        lane_sum ← lane_sum + v
+    }
+
+    console.out ⇇ "§ §\n"(shaped, lane_sum)
+}
+
++++ text stdout
+21 14.0

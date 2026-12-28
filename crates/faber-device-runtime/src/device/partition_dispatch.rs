@@ -89,12 +89,13 @@ impl SessionKernelDispatcher {
                 if stage != 0 || !head_axes.is_empty() {
                     return Err(refuse());
                 }
+                let source_resource = source_resource.ok_or_else(refuse)?;
                 let source_shape = shapes
-                    .get(*source_resource)
+                    .get(source_resource)
                     .filter(|shape| !shape.is_empty())
                     .ok_or_else(refuse)?;
                 let source_kind = *kinds
-                    .get(*source_resource)
+                    .get(source_resource)
                     .and_then(|kind| kind.as_ref().ok())
                     .ok_or_else(refuse)?;
                 let domain = source_kind

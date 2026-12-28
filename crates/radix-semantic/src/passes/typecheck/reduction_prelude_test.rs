@@ -755,7 +755,7 @@ fn carried_source_shaped_typecheck_building_block() {
         HirExpressionKind::Block(HirBlock::simple(
             vec![HirStatement {
                 id: HirId(11),
-                kind: HirStatementKind::Break,
+                kind: HirStatementKind::Break(None),
                 span: span(),
             }],
             None,
@@ -806,11 +806,11 @@ fn carried_body_exit_laws_building_block() {
         1,
         HirExpressionKind::Block(HirBlock::simple(
             vec![
-                stmt(2, HirStatementKind::Continue),
+                stmt(2, HirStatementKind::Continue(None)),
                 stmt(3, HirStatementKind::UnsupportedReduceStop),
                 stmt(4, HirStatementKind::Return(Some(path(5, BINDER)))),
                 stmt(6, HirStatementKind::Expr(closure)),
-                stmt(7, HirStatementKind::Break),
+                stmt(7, HirStatementKind::Break(None)),
                 stmt(8, HirStatementKind::Return(None)),
                 stmt(
                     9,
@@ -869,7 +869,7 @@ fn carried_body_exit_laws_building_block() {
             walk: Box::new(expr(
                 33,
                 HirExpressionKind::Block(HirBlock::simple(
-                    vec![stmt(34, HirStatementKind::Break)],
+                    vec![stmt(34, HirStatementKind::Break(None))],
                     None,
                     span(),
                 )),
@@ -896,7 +896,7 @@ fn carried_nested_initializers_belong_to_enclosing_body() {
                 HirExpressionKind::Block(HirBlock::simple(
                     vec![HirStatement {
                         id: HirId(2),
-                        kind: HirStatementKind::Break,
+                        kind: HirStatementKind::Break(None),
                         span: span(),
                     }],
                     None,

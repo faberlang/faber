@@ -185,7 +185,7 @@ fn run_capture(format: NumericWidth, literal: MirConstant, stored: f32, speciali
         function: &function,
         signature: &signature,
         context: &context,
-        domain: 1,
+        domain: Some(1),
         rank: 1,
         nested_workgroup: Some(256),
         functions: &functions,

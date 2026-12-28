@@ -604,12 +604,41 @@ fn resolve_redde_stmt(
     }
 }
 
-/// Check `rumpe` placement inside a breakable block or loop.
+/// Check targeted control coordinates resolve in lexical scope.
+///
+/// Unknown names emit `TargetedControlUnknownCoordinate` (`E2033`) directly so
+/// downstream passes never double-report an undefined identifier; names that do
+/// resolve are forwarded to typecheck for target-group (`E2034`), boundary
+/// (`E2035`), thread-break (`E0847`), and non-coordinate (`E2033`) validation.
+fn resolve_targeted_control_coords(
+    resolver: &Resolver,
+    target: &[radix_syntax::Ident],
+    errors: &mut Vec<SemanticError>,
+) {
+    for coord in target {
+        if resolver.lookup(coord.name).is_none() {
+            errors.push(
+                SemanticError::from_id(
+                    radix_diagnostics::DiagnosticId::TargetedControlUnknownCoordinate,
+                    SemanticErrorKind::TypeMismatch,
+                    coord.span,
+                )
+                .with_arg("issue", "targeted_control_unknown_coordinate"),
+            );
+        }
+    }
+}
+
+/// Check `rumpe` placement inside a breakable block or loop, or validate targeted coordinates.
 fn resolve_rumpe_stmt(
     resolver: &Resolver,
     stmt: &radix_syntax::BreakStmt,
     errors: &mut Vec<SemanticError>,
 ) {
+    if let Some(target) = &stmt.target {
+        resolve_targeted_control_coords(resolver, target, errors);
+        return;
+    }
     if !resolver.in_breakable() {
         errors.push(
             SemanticError::from_id(
@@ -623,12 +652,16 @@ fn resolve_rumpe_stmt(
     }
 }
 
-/// Check `perge` placement inside a loop.
+/// Check `perge` placement inside a loop, or validate targeted coordinates.
 fn resolve_perge_stmt(
     resolver: &Resolver,
     stmt: &radix_syntax::ContinueStmt,
     errors: &mut Vec<SemanticError>,
 ) {
+    if let Some(target) = &stmt.target {
+        resolve_targeted_control_coords(resolver, target, errors);
+        return;
+    }
     if !resolver.in_loop() {
         errors.push(
             SemanticError::from_id(
@@ -998,14 +1031,7 @@ fn define_apud_coordinates(
         return;
     };
     for ident in coordinates {
-        define_symbol(
-            resolver,
-            ident.name,
-            ident.span,
-            SymbolKind::Local,
-            false,
-            errors,
-        );
+        define_apud_symbol(resolver, ident.name, ident.span, errors);
     }
 }
 
@@ -1406,11 +1432,12 @@ fn record_iuncta_labels_for_var(
 
 /// Allocate an initially untyped nested symbol and bind it in the current scope.
 ///
-/// Outer shadowing is allowed. Same-frame collisions follow `Resolver::define`, including
-/// its reader-pack type-spelling replacement exception for locals; a refused insertion
-/// appends a structured diagnostic and leaves the previous binding in place. The fresh ID
-/// is consumed even if insertion fails. Subsequent name-based hint recording can therefore
-/// still find that previous binding during recovery.
+/// Outer shadowing is allowed except for active enclosing `apud` coordinate spellings,
+/// which report `ApudCoordinateShadowing` (`E2032`). Same-frame collisions follow
+/// `Resolver::define`, including its reader-pack type-spelling replacement exception for
+/// locals; a refused insertion appends a structured diagnostic and leaves the previous
+/// binding in place. The fresh ID is consumed even if insertion fails. Subsequent
+/// name-based hint recording can therefore still find that previous binding during recovery.
 /// `ty: None` means this lexical pass has supplied no semantic value type.
 pub(super) fn define_symbol(
     resolver: &mut Resolver,
@@ -1420,6 +1447,16 @@ pub(super) fn define_symbol(
     mutable: bool,
     errors: &mut Vec<SemanticError>,
 ) {
+    if resolver.is_enclosing_apud_coordinate(name) {
+        errors.push(
+            SemanticError::from_id(
+                radix_diagnostics::DiagnosticId::ApudCoordinateShadowing,
+                SemanticErrorKind::TypeMismatch,
+                span,
+            )
+            .with_arg("issue", "apud_coordinate_shadowing"),
+        );
+    }
     let def_id = resolver.fresh_def_id();
     let symbol = Symbol {
         def_id,
@@ -1436,6 +1473,43 @@ pub(super) fn define_symbol(
             SemanticErrorKind::DefinitionDuplicate,
             span,
         ));
+    }
+}
+
+/// Bind an `apud` coordinate local and mark its spelling active for nested scopes.
+pub(super) fn define_apud_symbol(
+    resolver: &mut Resolver,
+    name: radix_lexer::Symbol,
+    span: radix_lexer::Span,
+    errors: &mut Vec<SemanticError>,
+) {
+    if resolver.is_enclosing_apud_coordinate(name) {
+        errors.push(
+            SemanticError::from_id(
+                radix_diagnostics::DiagnosticId::ApudCoordinateShadowing,
+                SemanticErrorKind::TypeMismatch,
+                span,
+            )
+            .with_arg("issue", "apud_coordinate_shadowing"),
+        );
+    }
+    let def_id = resolver.fresh_def_id();
+    let symbol = Symbol {
+        def_id,
+        name,
+        kind: SymbolKind::Local,
+        ty: None,
+        mutable: false,
+        span,
+    };
+    if resolver.define(symbol).is_err() {
+        errors.push(SemanticError::from_id(
+            radix_diagnostics::DiagnosticId::DuplicateDefinition,
+            SemanticErrorKind::DefinitionDuplicate,
+            span,
+        ));
+    } else {
+        resolver.record_apud_coordinate(name);
     }
 }
 

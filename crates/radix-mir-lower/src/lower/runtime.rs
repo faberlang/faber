@@ -465,6 +465,96 @@ impl FunctionBuilder<'_> {
         conversion: Option<DefId>,
         expr: &HirExpression,
     ) -> Option<MirOperand> {
+        if receiver
+            .ty
+            .is_some_and(|ty| matches!(self.normalized_type(ty), Type::Space(_)))
+            && let Some(arg) = args.first()
+            && arg
+                .expr
+                .ty
+                .is_some_and(|ty| matches!(self.normalized_type(ty), Type::Space(_)))
+            && let Some(interner) = self.context.interner
+        {
+            let relation = match interner.resolve(method) {
+                "subset" | "__faber_glyph_inclusion:subset" => Some(radix_types::space::SpaceRelation::Subset),
+                "subseteq" | "__faber_glyph_inclusion:subseteq" => Some(radix_types::space::SpaceRelation::SubsetEq),
+                "supset" | "__faber_glyph_inclusion:supset" => Some(radix_types::space::SpaceRelation::Superset),
+                "supseteq" | "__faber_glyph_inclusion:supseteq" => Some(radix_types::space::SpaceRelation::SupersetEq),
+                _ => None,
+            };
+            if let Some(relation) = relation {
+                return self.lower_space_relation(receiver, &arg.expr, relation, expr);
+            }
+        }
+        if let Some(ty) = receiver.ty
+            && let Type::Space(def_id) = self
+                .normalized_type(self.method_receiver_payload_id(ty))
+                .clone()
+        {
+            let name = self.resolve_method_name(method)?.to_owned();
+            let descriptor = match super::space::SpaceLoweringDescriptor::from_space_def(def_id, self.types) {
+                Some(Ok(descriptor)) => descriptor,
+                _ => {
+                    self.errors
+                        .push(MirError::not_yet(expr.span, "space introspection requires a concrete domain"));
+                    return None;
+                }
+            };
+            let ty = self.expr_ty(expr)?;
+            return match name.as_str() {
+                "rank" => Some(MirOperand::Constant(MirConstant::Int(i64::try_from(descriptor.rank()).ok()?))),
+                "capacitas" => match i64::try_from(descriptor.capacity()) {
+                    Ok(value) => Some(MirOperand::Constant(MirConstant::Int(value))),
+                    Err(_) => {
+                        self.errors
+                            .push(MirError::not_yet(expr.span, "space capacity exceeds host index range"));
+                        None
+                    }
+                },
+                "shape" => {
+                    let fields = descriptor
+                        .extents()
+                        .iter()
+                        .map(|extent| {
+                            i64::try_from(*extent)
+                                .ok()
+                                .map(|n| MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Int(n))))
+                        })
+                        .collect::<Option<Vec<_>>>();
+                    let Some(fields) = fields else {
+                        self.errors
+                            .push(MirError::not_yet(expr.span, "space extent exceeds host index range"));
+                        return None;
+                    };
+                    Some(self.construct_temp(
+                        MirAggregateKind::Array,
+                        MirAggregateFields::Ordered(fields),
+                        ty,
+                        expr.span,
+                    ))
+                }
+                "longitudo" => {
+                    let count = descriptor.spec.cardinality(self.types).ok()?.exact();
+                    match count.and_then(|count| i64::try_from(count).ok()) {
+                        Some(count) => Some(MirOperand::Constant(MirConstant::Int(count))),
+                        None => self.lower_space_cardinality(&descriptor, expr),
+                    }
+                }
+                "ordinalis" | "indices" => {
+                    let [arg] = args else {
+                        self.errors
+                            .push(MirError::validation(expr.span, "space point query arity mismatch"));
+                        return None;
+                    };
+                    self.lower_space_point_query(&descriptor, &arg.expr, expr, name == "indices")
+                }
+                _ => {
+                    self.errors
+                        .push(MirError::not_yet(expr.span, "unsupported space method"));
+                    None
+                }
+            };
+        }
         if let Some(ty) = receiver.ty
             && let Type::Point(space_ref) = self
                 .normalized_type(self.method_receiver_payload_id(ty))
@@ -500,6 +590,30 @@ impl FunctionBuilder<'_> {
                 };
                 size_values.push((param.def_id, value));
             }
+            let cache = self.space_projection_caches.get(&expr.id).copied();
+            let cache_join = if let Some(cache) = cache {
+                let boolean = MirType::semantic(self.types.primitive(Primitive::Bool));
+                let hit = self.binary_temp(
+                    MirBinOp::Lt,
+                    MirOperand::Place(MirPlace::local(cache.index)),
+                    MirOperand::Place(MirPlace::local(cache.end)),
+                    boolean,
+                    expr.span,
+                );
+                let hit_block = self.fresh_block(expr.span);
+                let miss_block = self.fresh_block(expr.span);
+                let join_block = self.fresh_block(expr.span);
+                self.terminate_current(
+                    MirTerminatorKind::Branch { condition: hit, then_block: hit_block, else_block: miss_block },
+                    expr.span,
+                );
+                self.switch_to(hit_block);
+                self.terminate_current(MirTerminatorKind::Goto(join_block), expr.span);
+                self.switch_to(miss_block);
+                Some((cache, join_block))
+            } else {
+                None
+            };
             let recv = self.lower_expr_value(receiver)?;
             let recv_ty = MirType::semantic(ty);
             let place = self.assign_temp_place(MirValueKind::Operand(recv), recv_ty, receiver.span);
@@ -534,6 +648,39 @@ impl FunctionBuilder<'_> {
                 } else {
                     self.bindings.remove(&def);
                 }
+            }
+            if let Some((cache, join_block)) = cache_join {
+                let value = result?;
+                self.assign(MirPlace::local(cache.value), value, cache.value_ty, expr.span);
+                // WHY: row-major capacity is a multiple of stride and fits i64, so this
+                // exclusive group end cannot overflow. Compute it only after the method
+                // succeeds; the loop index grows monotonically across admitted members.
+                let integer = MirType::semantic(self.types.primitive(Primitive::Int));
+                let remainder = self.binary_temp(
+                    MirBinOp::Mod,
+                    MirOperand::Place(MirPlace::local(cache.index)),
+                    MirOperand::Constant(MirConstant::Int(cache.stride)),
+                    integer,
+                    expr.span,
+                );
+                let remaining = self.binary_temp(
+                    MirBinOp::Sub,
+                    MirOperand::Constant(MirConstant::Int(cache.stride)),
+                    remainder,
+                    integer,
+                    expr.span,
+                );
+                let end = self.binary_temp(
+                    MirBinOp::Add,
+                    MirOperand::Place(MirPlace::local(cache.index)),
+                    remaining,
+                    integer,
+                    expr.span,
+                );
+                self.assign(MirPlace::local(cache.end), end, integer, expr.span);
+                self.terminate_current(MirTerminatorKind::Goto(join_block), expr.span);
+                self.switch_to(join_block);
+                return Some(MirOperand::Place(MirPlace::local(cache.value)));
             }
             return result;
         }

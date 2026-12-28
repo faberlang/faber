@@ -6,7 +6,7 @@ const LINEAR: LaunchGeometry = LaunchGeometry::new([4, 1, 1], [64, 1, 1]);
 
 fn lane_grid() -> CollectionKernelPlan {
     CollectionKernelPlan::LaneGrid {
-        source_resource: 0,
+        source_resource: Some(0),
         rank: 1,
         nested_workgroup: None,
         group_outer_axes: None,
@@ -1801,7 +1801,7 @@ fn bounded_lane_pipeline_prefers_a_slab_under_budget() {
         ChosenLayout::Replica { .. }
     ));
     reader.plan = CollectionKernelPlan::LaneGrid {
-        source_resource: 0,
+        source_resource: Some(0),
         rank: 2,
         nested_workgroup: None,
         group_outer_axes: None,
@@ -2111,7 +2111,7 @@ fn explicit_reader_lane_count_smaller_than_backing_over_stride_stays_replica() {
     unit.resources[0].version.shape = Some(vec![1024]);
     unit.resources.push(out_resource);
     unit.plan = CollectionKernelPlan::LaneGrid {
-        source_resource: 1,
+        source_resource: Some(1),
         rank: 1,
         nested_workgroup: None,
         group_outer_axes: None,

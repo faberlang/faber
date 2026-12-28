@@ -649,8 +649,11 @@ impl Emitter<'_> {
             HirStatementKind::UnsupportedReduceStop => {
                 Err(radix_codegen_shared::carried_reduce_target_unsupported_named("c"))
             }
-            HirStatementKind::Break => self.loop_jump(out, "break;"),
-            HirStatementKind::Continue => self.loop_jump(out, "continue;"),
+            HirStatementKind::Break(None) => self.loop_jump(out, "break;"),
+            HirStatementKind::Continue(None) => self.loop_jump(out, "continue;"),
+            HirStatementKind::Break(Some(_)) | HirStatementKind::Continue(Some(_)) => {
+                Err(radix_codegen_shared::targeted_control_target_unsupported_named("c"))
+            }
             HirStatementKind::Pass => Ok(()),
             HirStatementKind::IncDec(inc_dec) => self.inc_dec(out, inc_dec),
             HirStatementKind::Guard(custodi) => self.custodi(out, custodi),

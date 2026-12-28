@@ -32,6 +32,25 @@ main {
     let list<b8> sig3 ← |62 91 d6 57 de ec 24 02 48 27 e6 9c 3a be 01 a3 0c e5 48 a2 84 74 3a 44 5e 36 80 d7 db 5a c3 ac 18 ff 9b 53 8d 16 f2 90 ae 67 f7 60 98 4d c6 59 4a 7c 15 e9 71 6e d2 8d c0 27 be ce ea 1e c4 0a|
     assert crypto.verify_ed25519(pk3, msg3, sig3)
 
+    let list<b8> seed1 ← |9d 61 b1 9d ef fd 5a 60 ba 84 4a f4 92 ec 2c c4 44 49 c5 69 7b 32 69 19 70 3b ac 03 1c ae 7f 60|
+    let list<b8> seed2 ← |4c cd 08 9b 28 ff 96 da 9d b6 c3 46 ec 11 4e 0f 5b 8a 31 9f 35 ab a6 24 da 8c f6 ed 4f b8 a6 fb|
+    let list<b8> seed3 ← |c5 aa 8d f4 3f 9f 83 7b ed b7 44 2f 31 dc b7 b1 66 d3 85 35 07 6f 09 4b 85 ce 3a 2e 0b 44 58 f7|
+    assert crypto.ed25519_public_key(seed1) ≡ pk1
+    assert crypto.ed25519_public_key(seed2) ≡ pk2
+    assert crypto.ed25519_public_key(seed3) ≡ pk3
+    mut bool bad_seed ← false
+
+    do {
+        let list<b8> unused ← crypto.ed25519_public_key(empty_msg)
+    }
+    catch err {
+        let string fault ← err
+        bad_seed ← true
+    }
+
+    assert bad_seed
+    console.out ⇇ "ed25519: public keys derived\n"
+
     # Negative: wrong message, wrong public key, flipped signature bit
     assert ¬ crypto.verify_ed25519(pk1, msg2, sig1)
     assert ¬ crypto.verify_ed25519(pk2, empty_msg, sig1)
@@ -70,4 +89,5 @@ main {
 }
 
 +++ text stdout
+ed25519: public keys derived
 ed25519: all RFC 8032 vectors matched

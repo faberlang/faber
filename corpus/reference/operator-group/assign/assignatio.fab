@@ -51,10 +51,10 @@ same shape. It accepts the same \texttt{via} policy as a scalar conversion.
   \item \textbf{Storing twice into a \texttt{let} (\texttt{E1502}):} a
         \texttt{let} is write-once; declare the place \texttt{mut}.
   \item \textbf{Storing a value of another type (\texttt{E0829}):}
-        \texttt{x ← "s"} into an \texttt{int} place is a type mismatch;
+        \texttt{x ← "s"} into a \texttt{signed} place is a type mismatch;
         convert with \texttt{↦} or \texttt{↤}.
   \item \textbf{Assigning to a module constant (\texttt{E1499}):}
-        \texttt{const int N = 5} is a fact, not a place.
+        \texttt{const signed N = 5} is a fact, not a place.
   \item \textbf{Converting between shapes that differ (\texttt{E1857}):}
         \texttt{↞} needs shapes that are equal or provably equal.
 \end{itemize}

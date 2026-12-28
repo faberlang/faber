@@ -40,7 +40,7 @@ and a scalar bound is applied to every element: \texttt{[1, 5, 9] ⊔ 4 ⊓ 8} i
 \subsection*{Common Mistakes}
 \begin{itemize}
   \item \textbf{Mixing integer and float operands (\texttt{E1204}):}
-        \texttt{int ⊔ f64} needs an explicit \texttt{↦}.
+        \texttt{signed ⊔ f64} needs an explicit \texttt{↦}.
   \item \textbf{Applying it to text or booleans (\texttt{E0547}):}
         \texttt{"a" ⊔ "b"} and \texttt{true ⊓ false} are refused; only ordered
         numbers have the operation.

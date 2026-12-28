@@ -402,13 +402,40 @@ impl FunctionBuilder<'_> {
         perge_target: Option<MirBlockId>,
         rumpe_target: MirBlockId,
         hir_id: Option<super::HirId>,
+        target_id: Option<radix_hir::ControlTargetId>,
         body: impl FnOnce(&mut Self) -> T,
     ) -> (T, Option<super::BreakableContext>) {
         self.scopes
-            .push_breakable(perge_target, rumpe_target, hir_id);
+            .push_breakable(perge_target, rumpe_target, hir_id, target_id);
         let result = body(self);
         let popped = self.scopes.pop_breakable();
         (result, popped)
+    }
+
+    /// Resolve a loop expression's logical [`radix_hir::ControlTargetId`] and push any shared
+    /// `filum.domain` lane owner for the duration of `body`.
+    pub(in crate::lower) fn with_lane_owner<T>(
+        &mut self,
+        filum: Option<radix_hir::HirFilum>,
+        expr_id: super::HirId,
+        body: impl FnOnce(&mut Self, Option<radix_hir::ControlTargetId>) -> T,
+    ) -> T {
+        match filum {
+            Some(filum) if filum.mode == radix_hir::HirFilumMode::Lane => {
+                let owner = self
+                    .scopes
+                    .lane_owners
+                    .last()
+                    .filter(|(domain, _)| *domain == filum.domain)
+                    .map_or(expr_id, |(_, owner)| *owner);
+                self.scopes.lane_owners.push((filum.domain, owner));
+                let result = body(self, Some(radix_hir::ControlTargetId::Lane(owner)));
+                self.scopes.lane_owners.pop();
+                result
+            }
+            Some(_) => body(self, None),
+            None => body(self, Some(radix_hir::ControlTargetId::Sequential(expr_id, 0))),
+        }
     }
 
     /// Collect host record-tensor element writebacks for `body` and always restore the enclosing

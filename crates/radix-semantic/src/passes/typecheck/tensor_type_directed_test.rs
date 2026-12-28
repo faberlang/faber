@@ -679,3 +679,25 @@ fn tensor_concat_rejects_nonconstant_and_out_of_range_axes() {
         rejects_with_id(&source, expected);
     }
 }
+
+#[test]
+fn unsigned_authored_tensor_indices_remain_rejected() {
+    let pack =
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .expect("English locale pack");
+    let mut config = crate::PassConfig::for_checking();
+    config.locale_pack = Some(pack);
+    let fixture = crate::test_support::analyze_source_with_config(
+        r#"fn read(tensor<f32, [2]> value, unsigned index) → f32 {
+    return value[[index]]
+}"#,
+        config,
+    );
+    assert!(
+        fixture.result.diagnostics.iter().any(
+            |error| error.diagnostic_id == Some(DiagnosticId::TensorBracketSlotIntegerOrRange)
+        ),
+        "ordinary unsigned tensor index vectors must remain rejected: {:?}",
+        fixture.result.diagnostics
+    );
+}

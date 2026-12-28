@@ -1066,7 +1066,7 @@ pub fn generate_stmt(
                 }
             }
         }
-        HirStatementKind::Break => {
+        HirStatementKind::Break(None) => {
             if codegen.at_yield_consumer_boundary() {
                 // Stop the drain. The failure slot stays clear: this is loop
                 // control, not a producer or consumer error.
@@ -1075,7 +1075,10 @@ pub fn generate_stmt(
                 writer.writeln("break");
             }
         }
-        HirStatementKind::Continue => {
+        HirStatementKind::Break(Some(_)) | HirStatementKind::Continue(Some(_)) => {
+            return Err(radix_codegen_shared::targeted_control_target_unsupported_named("go"));
+        }
+        HirStatementKind::Continue(None) => {
             write_perge(codegen, writer, codegen.perge_routes().route(stmt.id));
         }
         HirStatementKind::Pass => writer.writeln("{ /* tacet: explicit noop */ }"),
@@ -3366,7 +3369,7 @@ fn write_expr_stmt_inner(
                     self.depth -= usize::from(is_match);
                 }
                 fn visit_stmt(&mut self, statement: &HirStatement) {
-                    if self.depth > 0 && matches!(statement.kind, HirStatementKind::Break) {
+                    if self.depth > 0 && matches!(statement.kind, HirStatementKind::Break(_)) {
                         self.found = true;
                     }
                     radix_hir::visit::walk_stmt(self, statement);

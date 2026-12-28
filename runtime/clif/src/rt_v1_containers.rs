@@ -276,6 +276,7 @@ pub extern "C" fn __faber_rt_v1_set_new(arena: *const Arena, elem_kind: i32) -> 
         val_tag: 0,
         map,
         key_desc: std::ptr::null(),
+        key_desc_required: false,
     })
 }
 
@@ -291,7 +292,7 @@ pub unsafe extern "C" fn __faber_rt_v1_set_add(
     elem: i64,
 ) -> *mut RtMap {
     let set = unsafe { &*handle };
-    if !set.key_desc.is_null() {
+    if set.key_desc_required {
         unsafe { crate::rt_v1::rt_map_set_desc(arena, set, elem, 0, 0) };
     } else {
         unsafe { __faber_clif_v1_map_set(arena, set.map, set.key_tag, elem, 0, 0) };
@@ -311,7 +312,7 @@ pub unsafe extern "C" fn __faber_rt_v1_set_contains(
     elem: i64,
 ) -> i8 {
     let set = unsafe { &*handle };
-    if !set.key_desc.is_null() {
+    if set.key_desc_required {
         let inner = unsafe { &*set.map };
         return i8::from(
             unsafe { crate::rt_v1::rt_map_find_desc(inner, set.key_desc, elem) }.is_some(),
@@ -332,7 +333,7 @@ pub unsafe extern "C" fn __faber_rt_v1_set_delete(
     elem: i64,
 ) -> i8 {
     let set = unsafe { &*handle };
-    if !set.key_desc.is_null() {
+    if set.key_desc_required {
         return unsafe { crate::rt_v1::rt_map_remove_desc(set, elem) };
     }
     unsafe { __faber_clif_v1_map_remove(arena, set.map, set.key_tag, elem) }
@@ -359,6 +360,7 @@ pub unsafe extern "C" fn __faber_rt_v1_set_algebra(
         val_tag: 0,
         map,
         key_desc: l.key_desc,
+        key_desc_required: l.key_desc_required,
     })
 }
 
@@ -420,6 +422,7 @@ pub unsafe extern "C" fn __faber_rt_v1_set_duplicate(
         val_tag: 0,
         map: cloned,
         key_desc: src.key_desc,
+        key_desc_required: src.key_desc_required,
     })
 }
 
@@ -436,6 +439,7 @@ pub extern "C" fn __faber_rt_v1_ledger_new(
         val_tag: value_kind_to_tag(val_kind),
         map,
         key_desc: std::ptr::null(),
+        key_desc_required: false,
     })
 }
 
@@ -507,6 +511,7 @@ pub unsafe extern "C" fn __faber_rt_v1_list_to_set(
         val_tag: 0,
         map,
         key_desc: std::ptr::null(),
+        key_desc_required: false,
     })
 }
 

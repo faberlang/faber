@@ -56,7 +56,7 @@ fn expression_codec_nested_scopes_and_errors() {
     let inner = block(
         vec![
             stmt(2, HirStatementKind::Local(local)),
-            stmt(4, HirStatementKind::Break),
+            stmt(4, HirStatementKind::Break(None)),
         ],
         Some(expr(
             5,
@@ -241,7 +241,7 @@ fn expression_codec_match_catch_and_operators() {
                             body: expr(
                                 7,
                                 HirExpressionKind::Block(block(
-                                    vec![stmt(8, HirStatementKind::Break)],
+                                    vec![stmt(8, HirStatementKind::Break(None))],
                                     None,
                                 )),
                             ),
@@ -296,7 +296,7 @@ fn expression_codec_for_family() {
     let y = i.intern("y");
     let def = |n| DefId(USER_DEF_ID_BASE + n);
     let value = || expr(12, HirExpressionKind::Literal(HirLiteral::Int(2)));
-    let body = || block(vec![stmt(13, HirStatementKind::Continue)], None);
+    let body = || block(vec![stmt(13, HirStatementKind::Continue(None))], None);
     let guard = || {
         Some(HirLoopGuard {
             polarity: HirLoopGuardPolarity::Until,
@@ -721,7 +721,7 @@ fn expression_codec_reduction_and_scan() {
             )),
             identity: Some(Box::new(value())),
             mutable: true,
-            prelude: vec![stmt(6, HirStatementKind::Continue)],
+            prelude: vec![stmt(6, HirStatementKind::Continue(None))],
             raw_binding: Some(raw),
         },
     );
@@ -762,7 +762,7 @@ fn expression_codec_reduction_and_scan() {
             order: HirSortDirection::Descending,
             binding: raw,
             body: block(
-                vec![stmt(9, HirStatementKind::Break)],
+                vec![stmt(9, HirStatementKind::Break(None))],
                 Some(expr(10, HirExpressionKind::Literal(HirLiteral::Bool(true)))),
             ),
         },
@@ -812,7 +812,7 @@ fn expression_codec_rejects_malformed_reduction_and_scan_nesting() {
             )),
             identity: None,
             mutable: false,
-            prelude: vec![stmt(6, HirStatementKind::Continue)],
+            prelude: vec![stmt(6, HirStatementKind::Continue(None))],
             raw_binding: None,
         },
     );

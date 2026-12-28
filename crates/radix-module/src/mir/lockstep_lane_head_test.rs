@@ -78,7 +78,7 @@ fn lockstep_lane_head_executes_one_cpu_invocation_per_tuple() {
                 }
                 CollectionKernelPlan::SingleLane if !threaded => {
                     assert_eq!((geometry.grid, geometry.block), ([1; 3], [1; 3]));
-                    (0, 0, None)
+                    (None, 0, None)
                 }
                 other => panic!("{name} selected the wrong device plan: {other:?}"),
             };

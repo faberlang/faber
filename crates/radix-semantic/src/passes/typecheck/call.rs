@@ -1191,7 +1191,10 @@ impl TypeChecker<'_> {
         }
         // Lowering seeds synthesized `crea` calls with the claimed tensor receiver type.
         // Rechecking the empty literal would instead constrain annotation shape holes to rank 0.
-        let receiver_ty = if matches!(receiver.kind, HirExpressionKind::Empty)
+        let receiver_ty = if let Some(ty) = self.space_iteration_source_type(receiver) {
+            receiver.ty = Some(ty);
+            ty
+        } else if matches!(receiver.kind, HirExpressionKind::Empty)
             && let Some(claimed) = receiver.ty
         {
             claimed

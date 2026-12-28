@@ -792,8 +792,8 @@ impl super::FaberCodegen<'_> {
             | HirStatementKind::ReturnThread(_)
             | HirStatementKind::ReduceNext(_)
             | HirStatementKind::ReduceStop
-            | HirStatementKind::Break
-            | HirStatementKind::Continue
+            | HirStatementKind::Break(_)
+            | HirStatementKind::Continue(_)
             | HirStatementKind::IncDec(_) => true,
             HirStatementKind::Pass => !matches!(
                 self.format_style,
@@ -1362,11 +1362,21 @@ impl super::FaberCodegen<'_> {
             HirStatementKind::ReduceStop => {
                 writer.writeln(surface.contextual_keyword(radix_lexer::KeywordId::Siste));
             }
-            HirStatementKind::Break => {
+            HirStatementKind::Break(None) => {
                 writer.writeln(surface.contextual_keyword(radix_lexer::KeywordId::Rumpe));
             }
-            HirStatementKind::Continue => {
+            HirStatementKind::Break(Some(target)) => {
+                writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Rumpe));
+                self.write_apud_coordinates(&target.coordinates, surface, writer);
+                writer.newline();
+            }
+            HirStatementKind::Continue(None) => {
                 writer.writeln(surface.contextual_keyword(radix_lexer::KeywordId::Perge));
+            }
+            HirStatementKind::Continue(Some(target)) => {
+                writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Perge));
+                self.write_apud_coordinates(&target.coordinates, surface, writer);
+                writer.newline();
             }
             HirStatementKind::Pass => {
                 writer.writeln(surface.contextual_keyword(radix_lexer::KeywordId::Tacet));
@@ -1828,8 +1838,8 @@ fn is_common_inline_if_exit_stmt(stmt: &HirStatement) -> bool {
     match &stmt.kind {
         HirStatementKind::Return(_)
         | HirStatementKind::ReturnThread(_)
-        | HirStatementKind::Break
-        | HirStatementKind::Continue => true,
+        | HirStatementKind::Break(_)
+        | HirStatementKind::Continue(_) => true,
         HirStatementKind::Expr(expr) => matches!(expr.kind, HirExpressionKind::Throw(_)),
         HirStatementKind::Local(_)
         | HirStatementKind::ReduceNext(_)

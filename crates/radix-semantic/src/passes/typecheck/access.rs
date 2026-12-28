@@ -442,6 +442,15 @@ impl TypeChecker<'_> {
         if let Type::Tensor(elem, shape) | Type::Matrix(elem, shape) = resolved_kind {
             return self.check_tensor_bracket_index(elem, shape, idx_ty, index_span);
         }
+        if let Type::Space(def_id) = resolved_kind {
+            if !self.is_integer(idx_ty) {
+                self.invalid_operand_types(
+                    radix_diagnostics::DiagnosticId::ArrayIndexMustBeInt,
+                    index_span,
+                );
+            }
+            return self.types.point(radix_types::SpaceRef::Named(def_id));
+        }
         // Lane reads return the element, not an option, even at parametric
         // widths. Literal bounds are checked by expression-aware callers.
         if let Type::Vector(elem, _) = resolved_kind {
@@ -1459,7 +1468,12 @@ impl TypeChecker<'_> {
             &object.kind,
             HirExpressionKind::Path(def_id) if self.access_state.kernel_slice_bindings.contains(def_id)
         );
-        let obj_ty = self.with_kernel_slice_receiver(slice_receiver, |tc| tc.check_expr(object));
+        let obj_ty = if let Some(ty) = self.space_iteration_source_type(object) {
+            object.ty = Some(ty);
+            ty
+        } else {
+            self.with_kernel_slice_receiver(slice_receiver, |tc| tc.check_expr(object))
+        };
         if self
             .tensor_policy
             .tensor_edge_policies

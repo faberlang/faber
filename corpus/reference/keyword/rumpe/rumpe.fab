@@ -19,11 +19,11 @@ diagnostics = ["E1765"]
 +++ latex explain
 \subsection*{Model}
 \texttt{break} leaves the innermost breakable construct at once: a loop, or a
-\texttt{do} block. Execution resumes after that construct, and the statements
-after the \texttt{break} in the body are skipped. In nested loops only the
-inner one ends and the outer one carries on. A \texttt{switch} or
-\texttt{match} is not breakable, so a \texttt{break} written in one of their
-arms leaves the loop around it.
+\texttt{do} block. With a bracketed \texttt{at [coords]} clause it exits the
+targeted enclosing coordinate or atomic group directly. Execution resumes after
+that construct, and the statements after the \texttt{break} in the body are
+skipped. A \texttt{switch} or \texttt{match} is not breakable, so a
+\texttt{break} written in one of their arms leaves the loop around it.
 
 \subsection*{Recommended Patterns}
 \begin{itemize}
@@ -39,9 +39,11 @@ arms leaves the loop around it.
 \begin{itemize}
   \item \textbf{Using it outside a breakable block (\texttt{E1509}):} it
         needs an enclosing loop or \texttt{do} block.
-  \item \textbf{Expecting it to leave an outer loop:} it takes no label.
-        \texttt{break outer} is \texttt{break} followed by the name
-        \texttt{outer}, which is an unknown identifier (\texttt{E0510}).
+  \item \textbf{Expecting \texttt{break outer} to leave an outer loop:}
+        targeted exits require a bracketed \texttt{at} coordinate clause
+        (\texttt{break at [i]}). \texttt{break outer} is bare \texttt{break}
+        followed by the name \texttt{outer}, which is an unknown identifier
+        (\texttt{E0510}).
   \item \textbf{Using it in a reduction body (\texttt{E1509}):} a reduction
         is not a loop; it ends with \texttt{return} (or \texttt{stop} in a
         carried reduction).

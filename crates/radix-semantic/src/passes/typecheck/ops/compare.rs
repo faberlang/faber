@@ -489,6 +489,11 @@ impl TypeChecker<'_> {
         lhs: &mut HirExpression,
         rhs: &mut HirExpression,
     ) -> TypeId {
+        if matches!(op, HirBinOp::Eq | HirBinOp::NotEq)
+            && self.check_space_relation_operands(lhs, rhs)
+        {
+            return self.bool_type();
+        }
         let (lhs_ty, rhs_ty) = self.check_littera_operands(lhs, rhs, false);
         if let Some(bottom) = self.eager_bottom(lhs_ty, rhs_ty) {
             return bottom;

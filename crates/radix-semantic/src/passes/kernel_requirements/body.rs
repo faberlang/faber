@@ -481,8 +481,8 @@ impl BodyFacts<'_> {
             HirStatementKind::Guard(custodi) => self.visit_custodi(custodi),
             HirStatementKind::ReduceStop
             | HirStatementKind::UnsupportedReduceStop
-            | HirStatementKind::Break
-            | HirStatementKind::Continue
+            | HirStatementKind::Break(_)
+            | HirStatementKind::Continue(_)
             | HirStatementKind::Pass => {}
         }
     }
