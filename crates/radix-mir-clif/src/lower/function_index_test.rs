@@ -103,3 +103,108 @@ fn indexed_reachable_functions_preserve_first_definition_and_queue_order() {
         );
     }
 }
+
+#[test]
+fn indexed_value_chain_and_producers_preserve_first_definition() {
+    use radix_mir::{MirConstant, MirLocal, MirLocalId, MirValue, MirValueId};
+    use radix_types::FuncSig;
+
+    let mut types = TypeTable::new();
+    let void = types.primitive(Primitive::Void);
+    let ty = MirType::semantic(void);
+    let function_ty = MirType::semantic(types.function(FuncSig {
+        type_params: vec![],
+        params: vec![],
+        ret: void,
+        err: None,
+        is_async: false,
+        is_generator: false,
+        is_capturing: false,
+        is_pure: false,
+        is_readonly: false,
+        is_static: false,
+    }));
+    let n = 64;
+    let span = Default::default();
+    let mut functions: Vec<_> = (0..n)
+        .map(|id| {
+            let mut f = function(id, &[], ty.clone());
+            if id + 1 < n {
+                f.locals.push(MirLocal {
+                    id: MirLocalId(0),
+                    name: None,
+                    ty: function_ty,
+                    mutable: true,
+                    span,
+                });
+                f.blocks[0].statements.push(MirStatement {
+                    kind: MirStatementKind::Assign {
+                        place: MirPlace::local(MirLocalId(0)),
+                        value: MirValue {
+                            id: MirValueId(0),
+                            ty: function_ty,
+                            span,
+                            kind: MirValueKind::Operand(MirOperand::Constant(
+                                MirConstant::Function(MirFunctionId(id + 1)),
+                            )),
+                        },
+                    },
+                    span,
+                });
+            }
+            f
+        })
+        .collect();
+    for id in n..n * 2 {
+        let mut f = function(id, &[], ty.clone());
+        f.is_generator = true;
+        functions.push(f);
+    }
+    functions.push(function(1, &[n * 2 + 1], ty.clone()));
+    functions.push(function(n, &[n * 2 + 1], ty));
+    let program = MirProgram { functions };
+    let interner = Interner::new();
+    let structs = crate::StructMeta::default();
+    let input = ProgramInput {
+        structs: &structs,
+        program: &program,
+        types: &types,
+        interner: &interner,
+        entry: None,
+        tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+        cli_help: None,
+        device: None,
+    };
+    let isa = cranelift_native::builder()
+        .unwrap()
+        .finish(settings::Flags::new(settings::builder()))
+        .unwrap();
+    let mut module = JITModule::new(JITBuilder::with_isa(isa, default_libcall_names()));
+    let mut state = build_module_state(&mut module, &input, EntryMode::InProcess);
+    state.function_id(MirFunctionId(0)).unwrap();
+    for id in n..n * 2 {
+        let first = state.producer_body(MirFunctionId(id)).unwrap();
+        assert_eq!(state.producer_body(MirFunctionId(id)).unwrap(), first);
+    }
+    drain_pending_lowering(&mut state).unwrap();
+    assert_eq!(state.shims.len(), (n - 1) as usize);
+    assert_eq!(state.producer_bodies.len(), n as usize);
+    assert_eq!(state.functions.len(), (n * 2) as usize);
+    assert!(
+        state.pending.is_empty()
+            && state.pending_shims.is_empty()
+            && state.pending_producers.is_empty()
+    );
+    for id in 1..n - 1 {
+        assert!(
+            state.shims[&MirFunctionId(id)].as_u32() < state.shims[&MirFunctionId(id + 1)].as_u32()
+        );
+    }
+    assert_eq!(
+        state
+            .value_shim(MirFunctionId(n * 2 + 1))
+            .unwrap_err()
+            .shape,
+        "unknown function value"
+    );
+}

@@ -259,9 +259,7 @@ pub(super) fn define_producer_body(
     let function = state
         .input
         .program
-        .functions
-        .iter()
-        .find(|candidate| candidate.id == generator)
+        .indexed_function(&state.function_index, generator)
         .ok_or_else(|| Decline::new("unknown producer"))?;
     let inner = state.signature_for(function)?;
     let has_error = function.error_ty.is_some();
