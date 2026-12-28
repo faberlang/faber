@@ -201,7 +201,10 @@ impl ChannelEngine {
         if conv.lagged_bytes > 0 {
             conv.seq = conv.seq.wrapping_add(1);
             let lag = make_lagged_frame(conv_id, conv.seq, conv.lagged_bytes, conv.lagged_chunks);
-            if sc.conn.queue_control_frame(&lag, &mut self.reactor) {
+            if sc
+                .conn
+                .queue_ordered_control_frame(conv_id, &lag, &mut self.reactor)
+            {
                 conv.lagged_bytes = 0;
                 conv.lagged_chunks = 0;
             }
@@ -246,7 +249,8 @@ impl ChannelEngine {
                 conv.lagged_bytes,
                 conv.lagged_chunks,
             );
-            sc.conn.queue_control_frame(&lag, &mut self.reactor);
+            sc.conn
+                .queue_ordered_control_frame(conv.conv_id, &lag, &mut self.reactor);
         }
         let done = RawFrame::with_value(
             FrameKind::Done,
@@ -257,7 +261,10 @@ impl ChannelEngine {
             "",
             &Value::Nil,
         );
-        if sc.conn.queue_control_frame(&done, &mut self.reactor) {
+        if sc
+            .conn
+            .queue_ordered_control_frame(conv.conv_id, &done, &mut self.reactor)
+        {
             drop(tx.send(Ok(())));
         } else {
             self.drop_server_client(conv.scid);

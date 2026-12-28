@@ -4,7 +4,7 @@
 use super::codec::{arg_to_value, unpack_args, value_to_reply};
 use super::conn::is_unix_socket;
 use super::types::ChannelCmd;
-use super::unix_client::client;
+use super::unix_client::{client, default_peer_name, set_default_peer};
 use crate::error::LeafError;
 use crate::value::{Arg, Reply};
 use faber_channel_wire::Value;
@@ -124,6 +124,7 @@ pub(super) fn serve(route: &str, opener: &[Arg]) -> Option<Result<Reply, LeafErr
         "channel:reply_error" => serve_reply_error(&args),
         "channel:push_item" => serve_push_item(&args),
         "channel:finish" => serve_finish(&args),
+        "channel:set_default_peer" => serve_set_default_peer(&args),
         _ => return None,
     };
     Some(res)
@@ -160,7 +161,16 @@ fn serve_call(args: &[Arg]) -> Result<Reply, LeafError> {
     let peer_name = arg_str(R, args, 0, "peer")?.to_owned();
     let target_route = arg_str(R, args, 1, "route")?.to_owned();
     let payload = args.get(2).map_or(Value::Nil, arg_to_value);
-    let ch = client(R)?;
+    call_peer(R, peer_name, target_route, payload)
+}
+
+fn call_peer(
+    route: &'static str,
+    peer_name: String,
+    target_route: String,
+    payload: Value,
+) -> Result<Reply, LeafError> {
+    let ch = client(route)?;
     let (tx, rx) = mpsc::channel();
     ch.send_cmd(ChannelCmd::Call {
         peer_name,
@@ -168,11 +178,11 @@ fn serve_call(args: &[Arg]) -> Result<Reply, LeafError> {
         payload,
         tx,
     })
-    .map_err(|m| LeafError::unavailable(R, m))?;
+    .map_err(|m| LeafError::unavailable(route, m))?;
     match rx.recv() {
         Ok(Ok(val)) => Ok(value_to_reply(val)),
-        Ok(Err(msg)) => Err(io_err(R, msg)),
-        Err(_) => Err(LeafError::unavailable(R, "channel reactor stopped")),
+        Ok(Err(msg)) => Err(io_err(route, msg)),
+        Err(_) => Err(LeafError::unavailable(route, "channel reactor stopped")),
     }
 }
 
@@ -339,4 +349,38 @@ fn serve_finish(args: &[Arg]) -> Result<Reply, LeafError> {
         Ok(Err(msg)) => Err(io_err(R, msg)),
         Err(_) => Err(LeafError::unavailable(R, "channel reactor stopped")),
     }
+}
+
+fn serve_set_default_peer(args: &[Arg]) -> Result<Reply, LeafError> {
+    const R: &str = "channel:set_default_peer";
+    let peer = match args.first() {
+        None | Some(Arg::Nil) => None,
+        Some(Arg::Str(s)) if s.is_empty() => None,
+        Some(Arg::Str(s)) => Some(s.clone()),
+        Some(_) => return Err(LeafError::invalid_argument(R, "peer must be string or nil")),
+    };
+    set_default_peer(R, peer)?;
+    Ok(Reply::Unit)
+}
+
+/// Forward an unmatched scoped `@owner/pkg:...` route over the registered default peer, if any.
+pub(super) fn call_default_peer(
+    target_route: &str,
+    opener: &[Arg],
+) -> Option<Result<Reply, LeafError>> {
+    if !target_route.starts_with('@') {
+        return None;
+    }
+    let peer_name = default_peer_name()?;
+    let payload = match opener {
+        [] => Value::Nil,
+        [single] => arg_to_value(single),
+        many => Value::List(many.iter().map(arg_to_value).collect()),
+    };
+    Some(call_peer(
+        "channel:call",
+        peer_name,
+        target_route.to_owned(),
+        payload,
+    ))
 }

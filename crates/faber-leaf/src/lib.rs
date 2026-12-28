@@ -167,6 +167,22 @@ pub fn serve(route: &str, args: &[Arg]) -> Option<Result<Reply, LeafError>> {
         .find_map(|(_, serve)| serve(&normalized, args))
 }
 
+/// Whether an unmatched scoped route (`@owner/pkg:...`) currently has an active external
+/// transport fallback (such as a registered `faber:channel` default peer).
+#[must_use]
+pub fn has_external_fallback(route: &str) -> bool {
+    route.starts_with('@') && channel::has_default_peer()
+}
+
+/// Forward an unmatched scoped route (`@owner/pkg:...`) over an active external transport
+/// fallback, returning `None` when no fallback transport is registered.
+pub fn serve_external_fallback(route: &str, args: &[Arg]) -> Option<Result<Reply, LeafError>> {
+    if !route.starts_with('@') {
+        return None;
+    }
+    channel::call_default_peer(route, args)
+}
+
 #[cfg(test)]
 mod test_support;
 

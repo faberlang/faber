@@ -44,7 +44,7 @@ pub(super) struct WireConn {
     active_head: usize,
     ctrl_queue: VecDeque<Vec<u8>>,
     ctrl_bytes: usize,
-    data_queue: VecDeque<Vec<u8>>,
+    data_queue: VecDeque<(u32, Vec<u8>)>,
     data_bytes: usize,
     write_armed: bool,
     pub closing: bool,
@@ -95,6 +95,34 @@ impl WireConn {
         self.flush_nonblocking(reactor)
     }
 
+    /// Enqueue a stream-ordered control/terminal frame (such as `Done` or a `lagged` notice)
+    /// that must preserve FIFO order behind any already-queued stream `Item` frames on the
+    /// same `conv_id`, while still jumping ahead of unrelated streams when none are queued.
+    pub(super) fn queue_ordered_control_frame(
+        &mut self,
+        conv_id: u32,
+        frame: &RawFrame,
+        reactor: &mut Reactor,
+    ) -> bool {
+        if self.closing || self.pending_bytes() > MAX_OUTBOUND_HARD {
+            self.closing = true;
+            return false;
+        }
+        let mut encoded = Vec::with_capacity(64 + frame.route.len() + frame.payload.len());
+        if encode_raw_frame(frame, &mut encoded).is_err() {
+            self.closing = true;
+            return false;
+        }
+        if self.data_queue.iter().any(|(cid, _)| *cid == conv_id) {
+            self.data_bytes = self.data_bytes.saturating_add(encoded.len());
+            self.data_queue.push_back((conv_id, encoded));
+        } else {
+            self.ctrl_bytes = self.ctrl_bytes.saturating_add(encoded.len());
+            self.ctrl_queue.push_back(encoded);
+        }
+        self.flush_nonblocking(reactor)
+    }
+
     /// Enqueue a sheddable stream item frame; returns `false` without dropping the connection
     /// when the outbound buffer is above [`STREAM_HIGH_WATER`].
     pub(super) fn queue_stream_frame(&mut self, frame: &RawFrame, reactor: &mut Reactor) -> bool {
@@ -107,7 +135,7 @@ impl WireConn {
             return false;
         }
         self.data_bytes = self.data_bytes.saturating_add(encoded.len());
-        self.data_queue.push_back(encoded);
+        self.data_queue.push_back((frame.conv_id, encoded));
         self.flush_nonblocking(reactor)
     }
 
@@ -122,7 +150,7 @@ impl WireConn {
             self.active_write = next;
             return true;
         }
-        if let Some(next) = self.data_queue.pop_front() {
+        if let Some((_, next)) = self.data_queue.pop_front() {
             self.data_bytes = self.data_bytes.saturating_sub(next.len());
             self.active_write = next;
             return true;

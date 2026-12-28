@@ -23,6 +23,12 @@ mod server;
 mod types;
 
 #[cfg(test)]
+#[path = "channel_backpressure_test.rs"]
+mod backpressure_tests;
+#[cfg(test)]
+#[path = "channel_recovery_test.rs"]
+mod recovery_tests;
+#[cfg(test)]
 #[path = "channel_test.rs"]
 mod tests;
 
@@ -45,6 +51,7 @@ pub(crate) const ROUTES: &[&str] = &[
     "channel:reply_error",
     "channel:push_item",
     "channel:finish",
+    "channel:set_default_peer",
 ];
 
 /// Whether `route` belongs to the channel transport leaf.
@@ -68,6 +75,7 @@ mod unix_client {
         cmd_tx: Mutex<mpsc::Sender<ChannelCmd>>,
         wake_tx: RawFd,
         events: Arc<(Mutex<EventInbox>, Condvar)>,
+        default_peer: Mutex<Option<String>>,
     }
 
     static CLIENT: OnceLock<Result<ChannelClient, String>> = OnceLock::new();
@@ -89,6 +97,7 @@ mod unix_client {
                 cmd_tx: Mutex::new(cmd_tx),
                 wake_tx,
                 events,
+                default_peer: Mutex::new(None),
             })
         }
 
@@ -155,9 +164,37 @@ mod unix_client {
         }
     }
 
+    pub(super) fn set_default_peer(
+        route: &'static str,
+        peer: Option<String>,
+    ) -> Result<(), LeafError> {
+        let ch = client(route)?;
+        let mut guard = match ch.default_peer.lock() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        *guard = peer;
+        Ok(())
+    }
+
+    pub(super) fn default_peer_name() -> Option<String> {
+        let ch = CLIENT.get()?.as_ref().ok()?;
+        let guard = match ch.default_peer.lock() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        guard.clone()
+    }
+
     /// Close all active channel peers, listeners, and queued events between execution runs.
     pub(super) fn reset_handles() {
         if let Some(Ok(ch)) = CLIENT.get() {
+            let mut guard = match ch.default_peer.lock() {
+                Ok(g) => g,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            *guard = None;
+            drop(guard);
             let (tx, rx) = mpsc::channel();
             if ch.send_cmd(ChannelCmd::Reset { tx }).is_ok() {
                 rx.recv_timeout(Duration::from_secs(5)).ok();
@@ -185,7 +222,33 @@ pub fn serve(route: &str, _args: &[Arg]) -> Option<Result<Reply, LeafError>> {
     }
 }
 
-/// Reset active channel listeners and connections between executions.
+/// Whether a default fallback peer is currently registered for unmatched scoped routes.
+#[cfg(unix)]
+#[must_use]
+pub fn has_default_peer() -> bool {
+    unix_client::default_peer_name().is_some()
+}
+
+/// Non-Unix stub returning `false`.
+#[cfg(not(unix))]
+#[must_use]
+pub const fn has_default_peer() -> bool {
+    false
+}
+
+/// Forward an unmatched scoped `@owner/pkg:...` route over the registered default peer, if any.
+#[cfg(unix)]
+pub fn call_default_peer(route: &str, args: &[Arg]) -> Option<Result<Reply, LeafError>> {
+    dispatch::call_default_peer(route, args)
+}
+
+/// Non-Unix stub returning `None`.
+#[cfg(not(unix))]
+pub fn call_default_peer(_route: &str, _args: &[Arg]) -> Option<Result<Reply, LeafError>> {
+    None
+}
+
+/// Reset active channel listeners, connections, and default peer between executions.
 #[cfg(unix)]
 pub fn reset_handles() {
     unix_client::reset_handles();
