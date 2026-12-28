@@ -857,11 +857,10 @@ fn build_c_executable(
                 if let Some(provider) = faber_cli::runtime_cache::provider() {
                     (provider.invalidate_c)(&cc, &runtime_dir);
                 }
-                retry.unwrap_or(first)
-            } else {
-                // Preserve the original compiler diagnostics if fallback also fails.
-                first
             }
+            // When fallback also fails, report its diagnostics: these are the
+            // errors from compiling without the rejected PCH.
+            retry.unwrap_or(first)
         }
         _ => first,
     };

@@ -1237,8 +1237,9 @@ fn unified_cache_provider_uses_pch_retries_and_reuses_go_path() {
     fs::write(root.join("cached-c/faber.h.gch"), "stale").expect("stale PCH");
     let compiler = root.join("fake-cc");
     let script = format!(
-        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'; case \" $* \" in *' -include '*) exit 1;; esac\nexit 0\n",
-        root.join("cc.log").display()
+        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'; case \" $* \" in *' -include '*) [ \"$(cat '{}')\" = yes ] || exit 1;; esac\nexit 0\n",
+        root.join("cc.log").display(),
+        root.join("allow-pch").display()
     );
     write_file(&compiler, &script);
     use std::os::unix::fs::PermissionsExt;
@@ -1248,6 +1249,23 @@ fn unified_cache_provider_uses_pch_retries_and_reuses_go_path() {
     let manifest = must(manifest::load_single_manifest(&input, &["c"]), "manifest");
     let contract = manifest.cases[0].target("c").expect("c contract");
     let limits = super::super::isolation::ResourceLimits::default();
+    fs::write(root.join("allow-pch"), "yes").expect("allow PCH");
+    let success = root.join("success");
+    fs::create_dir(&success).expect("success workspace");
+    let prep = ProductionBackends.build_external(
+        "c",
+        b"#include \"faber.h\"\nint main(void) { return 0; }\n",
+        contract,
+        &success,
+        &limits,
+    );
+    assert!(matches!(prep, TargetPrep::Runnable { .. }), "{prep:?}");
+    let log = fs::read_to_string(root.join("cc.log")).expect("compiler log");
+    assert_eq!(log.lines().count(), 1);
+    assert!(log.contains("-include"));
+    assert!(!root.join("invalidated").exists());
+    fs::write(root.join("cc.log"), "").expect("clear log");
+    fs::write(root.join("allow-pch"), "no").expect("reject PCH");
     let prep = ProductionBackends.build_external(
         "c",
         b"#include \"faber.h\"\nint main(void) { return 0; }\n",
