@@ -659,6 +659,10 @@ impl EventHub {
         if let Ok(mut guard) = self.inner.0.lock()
             && slot < guard.current_generations.len()
         {
+            let cleared = guard.queues[slot].len();
+            guard.queues[slot].clear();
+            guard.total_queued = guard.total_queued.saturating_sub(cleared);
+            guard.stale_dropped += cleared;
             guard.current_generations[slot] = generation;
             guard.flooded[slot] = None;
         }
@@ -738,9 +742,9 @@ pub(super) struct EventSender {
 impl EventSender {
     /// Enqueue `event` without blocking.
     ///
-    /// Stale replies from replaced generations are dropped once the slot queue is full without
-    /// faulting the active replacement worker. Overflow from the active generation flags that slot
-    /// as flooded and returns [`EventSendError::Flooded`] so the reader stops immediately.
+    /// Stale replies from replaced generations are dropped immediately without occupying the
+    /// replacement worker's queue. Overflow from the active generation flags that slot as flooded
+    /// and returns [`EventSendError::Flooded`] so the reader stops immediately.
     ///
     /// # Errors
     ///
@@ -756,18 +760,16 @@ impl EventSender {
         }
         let Some(current_gen) = guard.current_generations.get(event.slot).copied() else {
             guard.stale_dropped += 1;
-            cvar.notify_one();
+            if guard.stale_dropped == 1 {
+                cvar.notify_one();
+            }
             return Ok(());
         };
         if event.worker_generation < current_gen {
-            if guard.queues[event.slot].len() < guard.max_per_slot {
-                guard.queues[event.slot].push_back(event);
-                guard.total_queued += 1;
-                guard.peak_queued = guard.peak_queued.max(guard.total_queued);
-            } else {
-                guard.stale_dropped += 1;
+            guard.stale_dropped += 1;
+            if guard.stale_dropped == 1 {
+                cvar.notify_one();
             }
-            cvar.notify_one();
             return Ok(());
         }
         if guard.queues[event.slot].len() >= guard.max_per_slot {

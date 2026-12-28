@@ -1437,3 +1437,179 @@ fn flooding_worker_is_bounded_and_does_not_starve_adjacent_timeout() {
         "expected flood backpressure or stale-reply fencing to engage"
     );
 }
+
+#[test]
+fn stale_generation_flood_does_not_occupy_replacement_queue_or_fail_job() {
+    struct StaleFloodBackend {
+        senders: BTreeMap<(usize, u64), EventSender>,
+        old_sender: Option<(u64, JobIdentity, EventSender)>,
+        threads: Vec<thread::JoinHandle<()>>,
+    }
+
+    impl WorkerBackend<u8> for StaleFloodBackend {
+        fn spawn(
+            &mut self,
+            slot: usize,
+            worker_generation: u64,
+            events: EventSender,
+        ) -> Result<(), String> {
+            self.senders.insert((slot, worker_generation), events);
+            Ok(())
+        }
+
+        fn submit(
+            &mut self,
+            slot: usize,
+            worker_generation: u64,
+            job: &JobSpec<u8>,
+        ) -> Result<(), String> {
+            let tx = self
+                .senders
+                .get(&(slot, worker_generation))
+                .cloned()
+                .ok_or_else(|| "missing sender".to_owned())?;
+            let id = identity_for(job, worker_generation);
+            if job.payload == 0 {
+                // First job hangs past timeout; save its stale sender for flooding later.
+                self.old_sender = Some((worker_generation, id, tx));
+            } else if let Some((old_gen, old_id, old_tx)) = self.old_sender.take() {
+                // Before the replacement worker sends its valid completion, flood 1,000 stale
+                // replies from the replaced generation (far exceeding `max_events_per_slot = 2`).
+                self.threads.push(thread::spawn(move || {
+                    for _ in 0..1_000 {
+                        let _sent = old_tx.send(WorkerEvent {
+                            slot,
+                            worker_generation: old_gen,
+                            kind: WorkerEventKind::Completed {
+                                identity: old_id.clone(),
+                                outcome: ok_outcome("stale-flood"),
+                                released: true,
+                            },
+                        });
+                    }
+                    let _sent = tx.send(WorkerEvent {
+                        slot,
+                        worker_generation,
+                        kind: WorkerEventKind::Completed {
+                            identity: id,
+                            outcome: ok_outcome("replacement-ok"),
+                            released: true,
+                        },
+                    });
+                }));
+            }
+            Ok(())
+        }
+
+        fn terminate(&mut self, slot: usize, worker_generation: u64) {
+            self.senders.remove(&(slot, worker_generation));
+        }
+
+        fn shutdown(&mut self, slot: usize, worker_generation: u64) {
+            self.senders.remove(&(slot, worker_generation));
+        }
+    }
+
+    // Also verify `set_slot_generation` clears pre-existing queued events from the old generation.
+    let hub = EventHub::new(1, 1);
+    let old_tx = hub.sender();
+    hub.set_slot_generation(0, 1);
+    let old_id = JobIdentity {
+        report_index: 0,
+        case_id: "c0".to_owned(),
+        target: "clif-jit".to_owned(),
+        attempt: 1,
+        worker_generation: 1,
+    };
+    old_tx
+        .send(WorkerEvent {
+            slot: 0,
+            worker_generation: 1,
+            kind: WorkerEventKind::Completed {
+                identity: old_id.clone(),
+                outcome: ok_outcome("queued-old"),
+                released: true,
+            },
+        })
+        .expect("enqueue old generation event");
+    hub.set_slot_generation(0, 2);
+    assert_eq!(hub.take_stale_dropped(), 1);
+    // Replacement generation's valid completion must fit without triggering flood.
+    let new_id = JobIdentity {
+        report_index: 1,
+        case_id: "c1".to_owned(),
+        target: "clif-jit".to_owned(),
+        attempt: 1,
+        worker_generation: 2,
+    };
+    assert!(
+        old_tx
+            .send(WorkerEvent {
+                slot: 0,
+                worker_generation: 1,
+                kind: WorkerEventKind::Completed {
+                    identity: old_id,
+                    outcome: ok_outcome("stale-after-rotate"),
+                    released: true,
+                },
+            })
+            .is_ok()
+    );
+    assert!(
+        old_tx
+            .send(WorkerEvent {
+                slot: 0,
+                worker_generation: 2,
+                kind: WorkerEventKind::Completed {
+                    identity: new_id,
+                    outcome: ok_outcome("fresh-ok"),
+                    released: true,
+                },
+            })
+            .is_ok()
+    );
+    assert_eq!(hub.take_stale_dropped(), 1);
+
+    let backend = StaleFloodBackend {
+        senders: BTreeMap::new(),
+        old_sender: None,
+        threads: Vec::new(),
+    };
+    let cfg = SupervisorConfig {
+        max_workers: 1,
+        max_pending: 2,
+        max_window: 2,
+        max_events_per_slot: 2,
+        ..SupervisorConfig::single_threaded_fork_safe()
+    };
+    let mut supervisor = ResidentSupervisor::new(cfg, backend).expect("create supervisor");
+    let jobs = vec![
+        make_job(0, 0_u8, Duration::from_millis(40)),
+        make_job(1, 1_u8, Duration::from_secs(2)),
+    ];
+    let mut results = Vec::new();
+    let stats = supervisor
+        .run(jobs, &mut |result| results.push(result))
+        .expect("run stale flood supervisor");
+    for handle in supervisor.backend.threads.drain(..) {
+        drop(handle.join());
+    }
+    assert_eq!(stats.emitted, 2);
+    assert_eq!(stats.timeouts, 1);
+    assert_eq!(stats.completed, 1);
+    assert_eq!(stats.malformed_responses, 0);
+    assert_eq!(stats.workers_replaced, 1);
+    assert!(stats.late_replies_ignored >= 1_000);
+    assert!(stats.peak_event_queue <= 2);
+    assert!(matches!(
+        results[0].status,
+        TerminalStatus::Failed(WorkerFailure::Timeout {
+            phase: TimeoutPhase::Execution,
+            ..
+        })
+    ));
+    assert!(matches!(
+        &results[1].status,
+        TerminalStatus::Completed(out) if out.streams.stdout == b"replacement-ok"
+    ));
+}
