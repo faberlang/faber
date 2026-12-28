@@ -809,6 +809,139 @@ fn nested_failable_async_future_in_await_lowers() {
 }
 
 #[test]
+fn stored_failable_async_ok_err_corpus_lowers() {
+    let raw = include_str!("../../../../corpus/behavior/async-await/stored-failable-async-ok-err/main.fab");
+    let source = corpus_body(raw);
+    // Stand-in `console` in `with_lowered_in` does not register provider methods;
+    // swap `console.out ⇇` to a local side-effect sink so every function and main
+    // lowers and validates end-to-end while keeping effect ordering intact.
+    let mut normalized = String::from("fn __sink(string msg) {}\n");
+    for line in source.lines() {
+        if line.contains("import from \"norma:console\"") {
+            continue;
+        }
+        if let Some((indent, rest)) = line.split_once("console.out ⇇ ") {
+            normalized.push_str(indent);
+            normalized.push_str("__sink(");
+            normalized.push_str(rest);
+            normalized.push_str(")\n");
+        } else {
+            normalized.push_str(line);
+            normalized.push('\n');
+        }
+    }
+    with_lowered_in("en", &normalized, |lowered| {
+        let char_snapshot = lowered
+            .validated
+            .program()
+            .functions
+            .iter()
+            .find(|function| {
+                function
+                    .name
+                    .is_some_and(|symbol| lowered.interner.resolve(symbol) == "char_snapshot")
+            })
+            .expect("char_snapshot");
+        assert!(
+            char_snapshot
+                .blocks
+                .iter()
+                .any(|block| matches!(block.terminator.kind, MirTerminatorKind::Return(Some(_)))),
+            "char_snapshot has no value return"
+        );
+        // Verify `value` is snapshotted into a temp before the mutation `value ← 'b'`
+        // and that the replayed call to `fetch_char` reads that snapshot temp rather
+        // than the mutated local.
+        let value_local = char_snapshot
+            .locals
+            .iter()
+            .find(|decl| {
+                decl.name
+                    .is_some_and(|name| lowered.interner.resolve(name) == "value")
+            })
+            .expect("value local")
+            .id;
+        let mut saw_assign_to_temp = false;
+        let mut saw_assign_to_local = false;
+        let mut saw_call_with_temp = false;
+        let mut snapshot_temp = None;
+        for block in &char_snapshot.blocks {
+            for stmt in &block.statements {
+                match &stmt.kind {
+                    MirStatementKind::Assign {
+                        place,
+                        value: MirValue { kind: MirValueKind::Operand(MirOperand::Place(src)), .. },
+                    } if matches!(place.base, MirPlaceBase::Temp(_))
+                        && src.base == MirPlaceBase::Local(value_local) =>
+                    {
+                        assert!(!saw_assign_to_local, "snapshot must happen before mutation");
+                        let MirPlaceBase::Temp(temp) = place.base else {
+                            unreachable!();
+                        };
+                        snapshot_temp = Some(temp);
+                        saw_assign_to_temp = true;
+                    }
+                    MirStatementKind::Assign { place, .. }
+                        if place.base == MirPlaceBase::Local(value_local) && saw_assign_to_temp =>
+                    {
+                        saw_assign_to_local = true;
+                    }
+                    _ => {}
+                }
+            }
+            if let MirTerminatorKind::TryCall { args, .. } = &block.terminator.kind {
+                assert_eq!(args.len(), 1, "fetch_char takes one argument");
+                assert_eq!(
+                    snapshot_temp,
+                    match &args[0] {
+                        MirOperand::Temp(temp) => Some(*temp),
+                        _ => None,
+                    },
+                    "fetch_char must receive the snapshot temp, got {args:?}"
+                );
+                saw_call_with_temp = true;
+            }
+        }
+        assert!(
+            saw_assign_to_temp && saw_assign_to_local && saw_call_with_temp,
+            "expected snapshot ({saw_assign_to_temp}), mutation ({saw_assign_to_local}), call ({saw_call_with_temp}): {char_snapshot:#?}"
+        );
+    })
+    .expect("stored-failable-async-ok-err must lower cleanly");
+
+    // Also verify `ascii[1]` literal bindings are treated as inert across a deferred carrier.
+    let inert_ascii = r#"
+fn fetch(list<signed> values, bool fail) async → signed ⇥ string {
+    if fail { throw "bad" }
+    return 42
+}
+fn caller(bool fail) async → signed ⇥ string {
+    let _ pending ← fetch([1, 2], fail)
+    let ascii[1] marker ← 'a'
+    let signed value ↢ pending
+    return value
+}
+main async {}
+"#;
+    lower_source_in("en", inert_ascii, &["caller"]).expect("inert ascii[1] literal binding should be allowed");
+
+    // And verify the unmodified corpus source has no E1829 / unresolved-local errors.
+    let raw_result = with_lowered_in("en", source, |_| {});
+    if let Err(errors) = raw_result {
+        for err in &errors {
+            assert_ne!(
+                err.issue, "unsupported_mir_lowering_async_value_carrier_not_yet",
+                "unexpected E1829 on unmodified fixture: {err:?}"
+            );
+            assert_ne!(
+                err.issue, "unsupported_mir_lowering_path_that_does_not_resolve_to_a_local_value_not_yet",
+                "unexpected unresolved local path on unmodified fixture: {err:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn stored_failable_async_callable_value_refuses_until_carrier() {
     let source =
         include_str!("../../../../corpus/behavior/async-await/rejects-stored-failable-async-callable-value/main.fab");

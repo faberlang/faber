@@ -43,6 +43,8 @@ mod readme_examples_test;
 mod release_skill_examples_test;
 #[cfg(feature = "mir-clif")]
 mod source_math_refusal;
+#[cfg(all(feature = "mir-clif", feature = "hir-fhir"))]
+mod stored_failable_async_replay_jit_test;
 mod types_test;
 #[cfg(feature = "mir-clif")]
 mod wide_signed_promotion_test;

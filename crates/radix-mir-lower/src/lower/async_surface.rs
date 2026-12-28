@@ -340,7 +340,7 @@ fn scalar_type(types: &TypeTable, ty: TypeId) -> bool {
                 | Primitive::Float
                 | Primitive::String
                 | Primitive::Ascii
-        )
+        ) | Type::BoundedAscii { .. }
     )
 }
 
@@ -507,7 +507,7 @@ pub(super) fn linear_stored_async(
                         continue;
                     }
                     let inert_middle = body.statements[index + 1..index + distance + 1].iter().all(|stmt| {
-                    matches!(&stmt.kind, HirStatementKind::Local(local) if !local.is_await && local.await_store.is_none() && local.ty.is_some_and(|ty| matches!(self.types.get(ty), Type::Primitive(Primitive::Bool | Primitive::Int | Primitive::Signed | Primitive::Float | Primitive::String | Primitive::Ascii))) && matches!(local.init.as_ref().map(|expr| &expr.kind), Some(HirExpressionKind::Literal(_))))
+                    matches!(&stmt.kind, HirStatementKind::Local(local) if !local.is_await && local.await_store.is_none() && local.ty.is_some_and(|ty| scalar_type(self.types, ty)) && matches!(local.init.as_ref().map(|expr| &expr.kind), Some(HirExpressionKind::Literal(_))))
                 });
                     if distance > 0
                         && !inert_middle
