@@ -1,0 +1,160 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# http-client-upload: streaming chunked request uploads over a live loopback
+# listener on one thread. Covers upload_open, upload_chunk (including empty
+# chunks), upload_finish -> finish_pending response exchange, framing header
+# and relative URL rejection, and aborting an unfinished upload via close.
+import from "norma:fault"
+
+import from "norma:http/client"
+
+import from "norma:http/headers"
+
+import from "norma:http/server"
+
+import from "norma:text"
+
+fn drain(client.Receive got) → string ⇥ fault.IoFault {
+    mut string body ← ""
+    mut bool done ← false
+
+    for ∞ until done {
+        let client.Chunk chunk ← got.next()
+        body ← body + chunk.text
+        done ← chunk.done
+    }
+
+    return body
+}
+
+fn is_invalid(fault.IoFault err) → bool {
+    match err {
+        case InvalidArgument let ? then return true
+        default then return false
+    }
+}
+
+fn is_closed(fault.IoFault err) → bool {
+    match err {
+        case Closed let ? then return true
+        default then return false
+    }
+}
+
+main {
+    let server.Listener listener ← server.bind_full(0, 4096, "127.0.0.1")
+    let signed port ← listener.port()
+    assert port ≻ 0
+    let string base ← "http://127.0.0.1:§"(port)
+
+    # Streamed chunked upload: empty chunks are ignored and non-empty chunks
+    # assemble in order on the server before upload_finish yields a pending
+    # response handle.
+    let headers.Headers upload_headers ← headers.empty()
+
+    if upload_headers.append("x-upload", "stream") {}
+
+    let client.Request upload ← client.upload_open("POST", base + "/upload", upload_headers)
+    client.upload_chunk(upload, ||)
+    client.upload_chunk(upload, text.encode("alpha-"))
+    client.upload_chunk(upload, ||)
+    client.upload_chunk(upload, text.encode("beta-"))
+    client.upload_chunk(upload, text.encode("gamma"))
+    let client.Request pending ← client.upload_finish(upload)
+    let server.Incoming incoming ← listener.accept()
+    assert incoming.req.method ≡ "POST"
+    assert incoming.req.path ≡ "/upload"
+    assert incoming.req.header("x-upload") ⁇ "" ≡ "stream"
+    assert incoming.req.body ≡ "alpha-beta-gamma"
+    let headers.Headers reply_headers ← headers.empty()
+
+    if reply_headers.append("x-proof", "uploaded") {}
+
+    server.reply(incoming, 200, reply_headers, "upload-complete")
+    let client.Receive got ← client.finish_pending(pending)
+    pending.close()
+    assert got.status ≡ 200
+    assert got.headers.get("x-proof") ⁇ "" ≡ "uploaded"
+    assert drain(got) ≡ "upload-complete"
+    got.close()
+
+    # Relative URLs and caller-supplied framing headers are refused.
+    mut signed rejected ← 0
+
+    do {
+        client.upload_open("POST", "/relative", headers.empty())
+    }
+    catch err {
+        if is_invalid(err) {
+            rejected ← rejected + 1
+        }
+    }
+
+    let headers.Headers cl_headers ← headers.empty()
+
+    if cl_headers.append("Content-Length", "5") {}
+
+    do {
+        client.upload_open("POST", base + "/bad-cl", cl_headers)
+    }
+    catch err {
+        if is_invalid(err) {
+            rejected ← rejected + 1
+        }
+    }
+
+    let headers.Headers te_headers ← headers.empty()
+
+    if te_headers.append("Transfer-Encoding", "chunked") {}
+
+    do {
+        client.upload_open("POST", base + "/bad-te", te_headers)
+    }
+    catch err {
+        if is_invalid(err) {
+            rejected ← rejected + 1
+        }
+    }
+
+    assert rejected ≡ 3
+
+    # Closing an upload before finish aborts it; subsequent calls fault Closed.
+    let client.Request aborted ← client.upload_open("POST", base + "/abort", headers.empty())
+    client.upload_chunk(aborted, text.encode("partial"))
+    aborted.close()
+    aborted.close()
+    mut signed closed ← 0
+
+    do {
+        client.upload_chunk(aborted, text.encode("late"))
+    }
+    catch err {
+        if is_closed(err) {
+            closed ← closed + 1
+        }
+    }
+
+    do {
+        client.upload_finish(aborted)
+    }
+    catch err {
+        if is_closed(err) {
+            closed ← closed + 1
+        }
+    }
+
+    assert closed ≡ 2
+
+    listener.stop()
+    console.out ⇇ "§\n"("http-client-upload-ok")
+}
+
++++ text stdout
+http-client-upload-ok
