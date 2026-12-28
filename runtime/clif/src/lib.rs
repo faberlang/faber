@@ -87,8 +87,7 @@ pub mod rt_v1_provider;
 pub mod rt_v1_tensor;
 pub mod rt_v1_wide;
 pub use restricted_startup::{
-    __faber_clif_v1_main_restricted, RestrictedRunHooks, run_program_restricted,
-    with_run_arena_restricted,
+    RestrictedRunHooks, run_program_restricted, with_run_arena_restricted,
 };
 // Public so the ABI layer (`crates/radix-mir-clif`) can reach it without an
 // export of its own: `-D warnings` treats an unreachable `pub` item in a
@@ -180,16 +179,16 @@ pub(crate) fn test_arena_ptr() -> *const Arena {
     crate::arena::test_arena_ptr()
 }
 
-/// Process-global argument state, updated by each run entry.
+/// Process-global fallback argument storage (never leaked or mutated per run).
 ///
-/// Stored as a leaked slice only when non-empty and changed from the current
-/// slice so [`arguments`] can keep returning `&'static [String]` soundly across
-/// consecutive in-process runs while thread-local `THREAD_ARGUMENTS` isolates
-/// concurrent threads and nested runs.
-static CONTEXT: Mutex<&'static [String]> = Mutex::new(&[]);
+/// Active runs install owned `Arc<[String]>` slices into thread-local
+/// `THREAD_ARGUMENTS`, restored unconditionally on [`ArgumentsGuard`] drop so
+/// repeated and nested in-process runs neither leak memory nor clobber other
+/// threads.
+static CONTEXT: OnceLock<Vec<String>> = OnceLock::new();
 thread_local! {
-    static THREAD_ARGUMENTS: std::cell::Cell<Option<&'static [String]>> =
-        const { std::cell::Cell::new(None) };
+    static THREAD_ARGUMENTS: std::cell::RefCell<Option<std::sync::Arc<[String]>>> =
+        const { std::cell::RefCell::new(None) };
 }
 static OUT: Mutex<Vec<u8>> = Mutex::new(Vec::new());
 struct CliHelpState {
@@ -242,57 +241,45 @@ pub(crate) fn cli_command() -> Option<String> {
 }
 
 pub(crate) struct ArgumentsGuard {
-    previous_thread: Option<&'static [String]>,
-    previous_context: &'static [String],
+    previous: Option<std::sync::Arc<[String]>>,
 }
 
 impl Drop for ArgumentsGuard {
     fn drop(&mut self) {
-        if self.previous_thread.is_some() {
-            let mut slot = CONTEXT
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            *slot = self.previous_context;
-        }
-        THREAD_ARGUMENTS.with(|cell| cell.set(self.previous_thread));
+        let previous = self.previous.take();
+        THREAD_ARGUMENTS.with(|cell| {
+            *cell.borrow_mut() = previous;
+        });
     }
 }
 
 pub(crate) fn install_run_arguments(arguments: &[String]) -> ArgumentsGuard {
-    let (slice, previous_context) = {
-        let mut slot = CONTEXT
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let previous_context = *slot;
-        let slice: &'static [String] = if arguments.is_empty() {
-            *slot = &[];
-            &[]
-        } else if previous_context == arguments {
-            previous_context
-        } else {
-            let owned: &'static [String] = Box::leak(arguments.to_vec().into_boxed_slice());
-            *slot = owned;
-            owned
-        };
-        (slice, previous_context)
-    };
-    let previous_thread = THREAD_ARGUMENTS.with(|cell| cell.replace(Some(slice)));
-    ArgumentsGuard {
-        previous_thread,
-        previous_context,
-    }
+    let owned: std::sync::Arc<[String]> = std::sync::Arc::from(arguments);
+    let previous = THREAD_ARGUMENTS.with(|cell| cell.borrow_mut().replace(owned));
+    ArgumentsGuard { previous }
 }
 
-/// The runtime's argument list for `argumenta`, excluding the host's `argv[0]`.
+/// Borrow the active run's argument list (excluding host `argv[0]`).
 ///
-/// Empty before [`__faber_clif_v1_main`] or [`__faber_clif_v1_main_restricted`] has run.
+/// Uses thread-local run arguments installed by [`with_run_arena_restricted`],
+/// falling back to process-global `CONTEXT` outside an active run.
+pub(crate) fn with_arguments<R>(body: impl FnOnce(&[String]) -> R) -> R {
+    THREAD_ARGUMENTS.with(|cell| {
+        let borrowed = cell.borrow();
+        if let Some(active) = borrowed.as_deref() {
+            body(active)
+        } else {
+            body(CONTEXT.get().map_or(&[], Vec::as_slice))
+        }
+    })
+}
+
+/// The process-global argument list for `argumenta`, excluding the host's `argv[0]`.
+///
+/// Empty unless `CONTEXT` was populated. Per-run isolation uses [`with_arguments`]
+/// and [`__faber_clif_v1_entry_args`] without leaking memory across repeated runs.
 pub fn arguments() -> &'static [String] {
-    if let Some(active) = THREAD_ARGUMENTS.with(std::cell::Cell::get) {
-        return active;
-    }
-    *CONTEXT
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+    CONTEXT.get().map_or(&[], Vec::as_slice)
 }
 
 pub(crate) fn default_tokens() -> &'static DisplayTokens {
@@ -477,7 +464,7 @@ fn entry_argument_list(arena: *const Arena, values: &[String]) -> *mut List {
 /// text handles are owned by the current run arena.
 #[unsafe(no_mangle)]
 pub extern "C" fn __faber_clif_v1_entry_args(arena: *const Arena) -> *mut List {
-    entry_argument_list(arena, arguments())
+    with_arguments(|values| entry_argument_list(arena, values))
 }
 
 /// Install the executing entry's output tokens on `arena`: true, false, none, tuple.
@@ -542,10 +529,12 @@ pub unsafe extern "C" fn __faber_clif_v1_cli_help(
         String::from_utf8_lossy(bytes).into_owned()
     };
     set_cli_usage(&text);
-    let asked = arguments()
-        .iter()
-        .take_while(|argument| argument.as_str() != "--")
-        .any(|argument| argument == "--help" || argument == "-h");
+    let asked = with_arguments(|values| {
+        values
+            .iter()
+            .take_while(|argument| argument.as_str() != "--")
+            .any(|argument| argument == "--help" || argument == "-h")
+    });
     if !asked {
         return 0;
     }

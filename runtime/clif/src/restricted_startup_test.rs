@@ -2,22 +2,20 @@
 
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
-use std::ffi::{CString, c_char, c_void};
+use std::ffi::c_void;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Mutex;
 
 use faber_leaf::registry::{ENTROPY_SERVICE, ServiceDescriptor, ServiceFamily};
 use faber_leaf::{Arg, Reply};
 
-use super::{
-    __faber_clif_v1_main_restricted, RestrictedRunHooks, run_program_restricted,
-    with_run_arena_restricted,
-};
+use super::{RestrictedRunHooks, run_program_restricted, with_run_arena_restricted};
 use crate::services::{ProcessContextHooks, ServiceBinding, active};
 use crate::{
-    __faber_clif_v1_entry_args, __faber_clif_v1_print_bool, __faber_clif_v1_set_display_tokens,
-    __faber_clif_v1_text_from_bool, Arena, OUT, arguments, cli_command, cli_usage, emit,
-    set_cli_command, set_cli_usage, text_str, text_string,
+    __faber_clif_v1_cli_help, __faber_clif_v1_entry_args, __faber_clif_v1_print_bool,
+    __faber_clif_v1_set_display_tokens, __faber_clif_v1_text_from_bool, Arena, OUT, arguments,
+    cli_command, cli_usage, emit, set_cli_command, set_cli_usage, text_str, text_string,
+    with_arguments,
 };
 
 // Serialize tests that inspect crate-global `OUT` or `CONTEXT` or global `ENTROPY_SERVICE`.
@@ -113,6 +111,18 @@ const DISABLED_SERVICES: &[ServiceDescriptor] = &[ServiceDescriptor {
     reset: Some(reset_disabled_hook),
 }];
 
+const ENTROPY_CUSTOM_ONLY_SERVICES: &[ServiceDescriptor] = &[ServiceDescriptor {
+    family: ServiceFamily::Entropy,
+    dispatch_rank: ServiceFamily::Entropy.dispatch_rank(),
+    teardown_rank: ServiceFamily::Entropy.teardown_rank(),
+    canonical_families: &[],
+    legacy_prefixes: &[],
+    normalize_route: norm_id,
+    is_route: |route| route == "aleator:fractum",
+    serve: |_, _| None,
+    reset: Some(reset_entropy_custom_hook),
+}];
+
 const ENTROPY_ONLY_SERVICES: &[ServiceDescriptor] = &[ENTROPY_SERVICE];
 
 unsafe fn list_texts(list: *const crate::List) -> Vec<String> {
@@ -131,13 +141,6 @@ unsafe extern "C" fn return_exit_seven(arena: *const c_void) -> i32 {
     7
 }
 
-unsafe extern "C" fn return_entry_arg_count(arena: *const c_void) -> i32 {
-    let arena_ptr = arena.cast::<Arena>();
-    let list = __faber_clif_v1_entry_args(arena_ptr);
-    let count = unsafe { (*list).items.as_slice().len() };
-    i32::try_from(count).unwrap_or(-1)
-}
-
 #[test]
 fn consecutive_runs_update_arguments_and_respect_process_context_binding() {
     let _lock = GLOBAL_TEST_LOCK
@@ -154,7 +157,7 @@ fn consecutive_runs_update_arguments_and_respect_process_context_binding() {
             Some("ignored.fab".to_owned()),
             |arena| {
                 assert!(active().is_some_and(|b| !b.has_process_context()));
-                assert_eq!(arguments(), &["alpha", "beta"]);
+                assert_eq!(with_arguments(<[String]>::to_vec), vec!["alpha", "beta"]);
                 let list = __faber_clif_v1_entry_args(arena.cast::<Arena>());
                 list_texts(list)
             },
@@ -162,6 +165,9 @@ fn consecutive_runs_update_arguments_and_respect_process_context_binding() {
     };
     assert_eq!(seen1, vec!["alpha", "beta"]);
     assert!(take_events().is_empty());
+    // After exit, no stale arguments remain in thread-local or global storage.
+    assert!(with_arguments(<[String]>::to_vec).is_empty());
+    assert!(arguments().is_empty());
 
     // Run 2: distinct arguments with bound ProcessContextHooks.
     let with_proc = RestrictedRunHooks::from_binding(ServiceBinding::empty().with_process_context(
@@ -177,7 +183,7 @@ fn consecutive_runs_update_arguments_and_respect_process_context_binding() {
             Some("app.fab".to_owned()),
             |arena| {
                 assert!(active().is_some_and(|b| b.has_process_context()));
-                assert_eq!(arguments(), &["gamma"]);
+                assert_eq!(with_arguments(<[String]>::to_vec), vec!["gamma"]);
                 let list = __faber_clif_v1_entry_args(arena.cast::<Arena>());
                 list_texts(list)
             },
@@ -185,17 +191,39 @@ fn consecutive_runs_update_arguments_and_respect_process_context_binding() {
     };
     assert_eq!(seen2, vec!["gamma"]);
     assert_eq!(take_events(), vec!["argv:gamma", "script:app.fab"]);
+    assert!(with_arguments(<[String]>::to_vec).is_empty());
+    assert!(arguments().is_empty());
 
     // Run 3: empty arguments clear prior state.
     let seen3 = unsafe {
         with_run_arena_restricted(minimal, Vec::new(), None, |arena| {
-            assert!(arguments().is_empty());
+            assert!(with_arguments(<[String]>::to_vec).is_empty());
             let list = __faber_clif_v1_entry_args(arena.cast::<Arena>());
             list_texts(list)
         })
     };
     assert!(seen3.is_empty());
+    assert!(with_arguments(<[String]>::to_vec).is_empty());
+    assert!(arguments().is_empty());
     assert!(active().is_none());
+
+    // Alternating runs keep per-run arguments isolated and clean after every exit.
+    for round in 0..8 {
+        let expected = if round % 2 == 0 {
+            vec![format!("even-{round}")]
+        } else {
+            vec![format!("odd-{round}"), "tail".to_owned()]
+        };
+        let observed = unsafe {
+            with_run_arena_restricted(minimal, expected.clone(), None, |arena| {
+                let list = __faber_clif_v1_entry_args(arena.cast::<Arena>());
+                list_texts(list)
+            })
+        };
+        assert_eq!(observed, expected);
+        assert!(with_arguments(<[String]>::to_vec).is_empty());
+        assert!(arguments().is_empty());
+    }
 }
 
 #[test]
@@ -255,6 +283,13 @@ fn canonical_hook_order_arena_liveness_and_stateful_cleanup() {
     assert!(active().is_none());
 }
 
+fn draw_float(binding: &ServiceBinding) -> f64 {
+    match binding.serve_leaf("aleator:fractum", &[]) {
+        Some(Ok(Reply::Float(v))) => v,
+        other => panic!("expected Float reply from aleator:fractum, got {other:?}"),
+    }
+}
+
 #[test]
 fn entropy_service_resets_seed_between_restricted_runs() {
     let _lock = GLOBAL_TEST_LOCK
@@ -264,19 +299,13 @@ fn entropy_service_resets_seed_between_restricted_runs() {
 
     let (first_seeded, second_seeded) = unsafe {
         with_run_arena_restricted(hooks, Vec::new(), None, |_arena| {
-            let binding = active().unwrap_or_else(ServiceBinding::empty);
+            let binding = active().expect("active binding must be installed");
             assert!(binding.is_leaf_route("aleator:semina"));
             assert!(!binding.is_leaf_route("faber:db/open"));
             let seeded = binding.serve_leaf("aleator:semina", &[Arg::Int(42)]);
             assert!(matches!(seeded, Some(Ok(Reply::Unit))));
-            let d1 = match binding.serve_leaf("aleator:fractum", &[]) {
-                Some(Ok(Reply::Float(v))) => v,
-                _ => 0.0,
-            };
-            let d2 = match binding.serve_leaf("aleator:fractum", &[]) {
-                Some(Ok(Reply::Float(v))) => v,
-                _ => 0.0,
-            };
+            let d1 = draw_float(&binding);
+            let d2 = draw_float(&binding);
             (d1, d2)
         })
     };
@@ -284,11 +313,8 @@ fn entropy_service_resets_seed_between_restricted_runs() {
     // After teardown reset, an unseeded draw must not continue the seed-42 stream.
     let unseeded_after = unsafe {
         with_run_arena_restricted(hooks, Vec::new(), None, |_arena| {
-            let binding = active().unwrap_or_else(ServiceBinding::empty);
-            match binding.serve_leaf("aleator:fractum", &[]) {
-                Some(Ok(Reply::Float(v))) => v,
-                _ => 0.0,
-            }
+            let binding = active().expect("active binding must be installed");
+            draw_float(&binding)
         })
     };
     assert_ne!(unseeded_after.to_bits(), second_seeded.to_bits());
@@ -296,13 +322,10 @@ fn entropy_service_resets_seed_between_restricted_runs() {
     // Re-seeding 42 in a later run must reproduce the exact first draw.
     let reseeded = unsafe {
         with_run_arena_restricted(hooks, Vec::new(), None, |_arena| {
-            let binding = active().unwrap_or_else(ServiceBinding::empty);
+            let binding = active().expect("active binding must be installed");
             let seeded = binding.serve_leaf("aleator:semina", &[Arg::Int(42)]);
             assert!(matches!(seeded, Some(Ok(Reply::Unit))));
-            match binding.serve_leaf("aleator:fractum", &[]) {
-                Some(Ok(Reply::Float(v))) => v,
-                _ => 0.0,
-            }
+            draw_float(&binding)
         })
     };
     assert_eq!(reseeded.to_bits(), first_seeded.to_bits());
@@ -316,7 +339,7 @@ fn unwind_preserves_teardown_flush_binding_and_arguments() {
     drop(take_events());
     STATEFUL_ACTIVE.with(|c| c.set(false));
 
-    let hooks = RestrictedRunHooks::from_services(CUSTOM_LIFECYCLE_SERVICES)
+    let hooks = RestrictedRunHooks::from_services(ENTROPY_CUSTOM_ONLY_SERVICES)
         .with_conversations(reset_conv_hook)
         .with_producers(reset_prod_hook);
 
@@ -325,8 +348,13 @@ fn unwind_preserves_teardown_flush_binding_and_arguments() {
         with_run_arena_restricted(outer, vec!["outer".to_owned()], None, |_outer_arena| {
             let panic_res = catch_unwind(AssertUnwindSafe(|| {
                 with_run_arena_restricted(hooks, vec!["inner".to_owned()], None, |arena| {
-                    assert_eq!(arguments(), &["inner"]);
-                    assert!(active().is_some_and(|b| b.family_of("faber:db/open").is_none()));
+                    assert_eq!(with_arguments(<[String]>::to_vec), vec!["inner"]);
+                    assert!(active().is_some_and(|b| {
+                        b.is_leaf_route("aleator:fractum")
+                            && b.family_of("faber:db/open").is_none()
+                            && !b.recognizes_route("faber:db/open")
+                            && b.serve_leaf("faber:db/open", &[]).is_none()
+                    }));
                     set_cli_usage("panic-usage");
                     emit(0, "flush-before-unwind");
                     STATEFUL_ACTIVE.with(|c| c.set(true));
@@ -337,7 +365,7 @@ fn unwind_preserves_teardown_flush_binding_and_arguments() {
             }));
             assert!(panic_res.is_err());
             // Outer binding and arguments must be restored after inner unwind.
-            assert_eq!(arguments(), &["outer"]);
+            assert_eq!(with_arguments(<[String]>::to_vec), vec!["outer"]);
             assert!(active().is_some_and(|b| !b.has_process_context()));
             assert_eq!(cli_usage(), None);
             assert!(
@@ -356,9 +384,9 @@ fn unwind_preserves_teardown_flush_binding_and_arguments() {
             "conv:arena=true:binding=true",
             "prod",
             "svc:entropy:was_active=true",
-            "svc:db",
         ]
     );
+    assert!(with_arguments(<[String]>::to_vec).is_empty());
     assert!(active().is_none());
 }
 
@@ -415,7 +443,7 @@ fn display_tokens_and_buffered_output_stay_isolated_per_run() {
 }
 
 #[test]
-fn run_program_and_c_abi_restricted_entry_return_status_and_capture_argv() {
+fn run_program_restricted_returns_status_and_drives_cli_help() {
     let _lock = GLOBAL_TEST_LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -430,27 +458,38 @@ fn run_program_and_c_abi_restricted_entry_return_status_and_capture_argv() {
         )
     };
     assert_eq!(status, 7);
+    assert!(with_arguments(<[String]>::to_vec).is_empty());
 
-    let argv0 = CString::new("prog").unwrap_or_default();
-    let argv1 = CString::new("one").unwrap_or_default();
-    let argv2 = CString::new("two").unwrap_or_default();
-    let argv3 = CString::new("three").unwrap_or_default();
-    let ptrs: [*const c_char; 4] = [
-        argv0.as_ptr(),
-        argv1.as_ptr(),
-        argv2.as_ptr(),
-        argv3.as_ptr(),
-    ];
-
-    let count_null = unsafe {
-        __faber_clif_v1_main_restricted(4, ptrs.as_ptr(), std::ptr::null(), return_entry_arg_count)
+    let asked = unsafe {
+        with_run_arena_restricted(hooks, vec!["--help".to_owned()], None, |arena| {
+            let msg = b"usage: demo";
+            __faber_clif_v1_cli_help(
+                arena.cast::<Arena>(),
+                msg.as_ptr(),
+                i64::try_from(msg.len()).unwrap_or(0),
+            )
+        })
     };
-    assert_eq!(count_null, 3);
-    assert_eq!(arguments(), &["one", "two", "three"]);
+    assert_eq!(asked, 1);
+    assert!(with_arguments(<[String]>::to_vec).is_empty());
+    assert!(active().is_none());
 
-    let count_explicit = unsafe {
-        __faber_clif_v1_main_restricted(4, ptrs.as_ptr(), &raw const hooks, return_entry_arg_count)
+    let not_asked = unsafe {
+        with_run_arena_restricted(
+            hooks,
+            vec!["--".to_owned(), "--help".to_owned()],
+            None,
+            |arena| {
+                let msg = b"usage: demo";
+                __faber_clif_v1_cli_help(
+                    arena.cast::<Arena>(),
+                    msg.as_ptr(),
+                    i64::try_from(msg.len()).unwrap_or(0),
+                )
+            },
+        )
     };
-    assert_eq!(count_explicit, 3);
+    assert_eq!(not_asked, 0);
+    assert!(with_arguments(<[String]>::to_vec).is_empty());
     assert!(active().is_none());
 }

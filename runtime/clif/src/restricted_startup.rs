@@ -18,15 +18,14 @@
 //! Downstream `#1891` (T08) constructs [`RestrictedRunHooks`] containing only the
 //! proven leaf descriptors (and `Some(sermo::reset_conversations)` /
 //! `Some(producer::reset_producers)` only when those subsystems are actually used)
-//! and enters [`run_program_restricted`], [`with_run_arena_restricted`], or
-//! [`__faber_clif_v1_main_restricted`].
+//! and enters [`run_program_restricted`] or [`with_run_arena_restricted`].
 //!
 //! # Canonical lifecycle order
 //!
-//! 1. Capture run arguments into `CONTEXT` / thread-local active arguments so
-//!    [`crate::arguments`] and [`crate::__faber_clif_v1_entry_args`] work without
-//!    touching `faber_leaf::process`.
-//! 2. Enter [`services::ServiceRunGuard::enter`] with `hooks.services`.
+//! 1. Capture run arguments into thread-local active arguments (restored on guard
+//!    drop with zero leaking) so [`crate::with_arguments`] and
+//!    [`crate::__faber_clif_v1_entry_args`] work without touching `faber_leaf::process`.
+//! 2. Enter [`ServiceRunGuard::enter`] with `hooks.services`.
 //! 3. Startup reset: `reset_conversations` (if `Some`), `reset_producers` (if `Some`),
 //!    `service_guard.reset_services()`, and [`crate::clear_cli_usage`].
 //! 4. Install process context (`argv`, `script_path`) iff `ProcessContextHooks` are bound.
@@ -39,18 +38,16 @@
 //!    e. `drop(arena)`
 //!    f. [`crate::flush`] buffered stdout
 //!    g. `drop(service_guard)` (restores previous active binding)
-//!    h. restore previous thread-local arguments (and nested `CONTEXT`)
+//!    h. restore previous thread-local arguments
 
 #[cfg(test)]
 #[path = "restricted_startup_test.rs"]
 mod tests;
 
-use std::ffi::c_char;
-
 use faber_leaf::registry::ServiceDescriptor;
 
 use crate::services::{ServiceBinding, ServiceRunGuard};
-use crate::{Arena, Incipit, capture_arguments, clear_cli_usage, flush, install_run_arguments};
+use crate::{Arena, Incipit, clear_cli_usage, flush, install_run_arguments};
 
 /// Explicit lifecycle hooks for a restricted native CLIF run.
 ///
@@ -152,7 +149,7 @@ impl Drop for TeardownGuard<'_> {
 /// 2. `drop(arena)`
 /// 3. `flush()`
 /// 4. `drop(service_guard)` (restores prior active binding)
-/// 5. restore prior thread-local arguments (and nested `CONTEXT`)
+/// 5. restore prior thread-local arguments
 ///
 /// # Safety
 ///
@@ -200,36 +197,4 @@ pub unsafe fn run_program_restricted(
     incipit: Incipit,
 ) -> i32 {
     unsafe { with_run_arena_restricted(hooks, arguments, script_path, |arena| incipit(arena)) }
-}
-
-/// C-ABI entry helper for a restricted AOT executable.
-///
-/// Captures `argv[1..argument_count]` without referencing `faber_leaf::process`,
-/// `services::full_binding`, `sermo::reset_conversations`, or
-/// `producer::reset_producers`. Passing a null `hooks` pointer selects
-/// [`RestrictedRunHooks::minimal`], making this directly callable from emitted C
-/// or CLIF `main` shims for minimal programs; Rust-linked AOT shims with selected
-/// descriptors may pass a pointer to a static [`RestrictedRunHooks`].
-///
-/// # Safety
-///
-/// `argument_values` addresses `argument_count` C strings (or is null), `hooks` is
-/// null or points to a valid [`RestrictedRunHooks`] for the duration of the call,
-/// and `incipit` is the program's emitted `faber_clif_incipit`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn __faber_clif_v1_main_restricted(
-    argument_count: i32,
-    argument_values: *const *const c_char,
-    hooks: *const RestrictedRunHooks,
-    incipit: Incipit,
-) -> i32 {
-    let selected = if hooks.is_null() {
-        RestrictedRunHooks::minimal()
-    } else {
-        // SAFETY: caller guarantees `hooks` points to a valid `RestrictedRunHooks`
-        // for the duration of this call.
-        unsafe { *hooks }
-    };
-    let arguments = capture_arguments(argument_count, argument_values);
-    unsafe { run_program_restricted(selected, arguments, None, incipit) }
 }
