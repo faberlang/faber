@@ -806,6 +806,7 @@ fn missing_vs_verified_empty_incomplete_dedup_determinism_and_colliding_def_ids(
         portable_key: Some("package::alpha::util::run".to_owned()),
         decl_kind: Some("function".to_owned()),
         member_name: Some("run".to_owned()),
+        namespace_binding: None,
     };
     let target_b = DependencyTarget {
         module: DependencyModuleKey::from_library_identity(&pkg_identity("beta", &["util"])),
@@ -813,6 +814,7 @@ fn missing_vs_verified_empty_incomplete_dedup_determinism_and_colliding_def_ids(
         portable_key: Some("package::beta::util::run".to_owned()),
         decl_kind: Some("function".to_owned()),
         member_name: Some("run".to_owned()),
+        namespace_binding: None,
     };
     assert_ne!(target_a, target_b);
     assert_ne!(target_a.cmp(&target_b), std::cmp::Ordering::Equal);

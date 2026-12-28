@@ -178,10 +178,11 @@ impl DependencyFactTable {
             ),
             ImportBindingKind::Selective => row
                 .edges_of_kind(DependencyEdgeKind::ImportedMemberUse)
-                .any(|(edge, _)| {
-                    (decl.local_def.is_some() && edge.target.local_def == decl.local_def)
-                        || (decl.portable_key.is_some()
-                            && edge.target.portable_key == decl.portable_key)
+                .any(|(edge, _)| match decl.local_def {
+                    Some(local_def) => edge.target.local_def == Some(local_def),
+                    None => {
+                        decl.portable_key.is_some() && edge.target.portable_key == decl.portable_key
+                    }
                 }),
             ImportBindingKind::Reexport => {
                 let binding_matches = decl

@@ -13,7 +13,7 @@ use super::types::{
 };
 use crate::analyzed_application::PackageImportIdentities;
 use crate::qualified_identity::QualifiedIdentityTable;
-use crate::{Resolver, TypeTable};
+use crate::{ConversionPair, Resolver, TypeTable};
 use radix_hir::visit::{HirVisitor, walk_expr, walk_pattern};
 use radix_hir::{
     DefId, HirConversionRoute, HirExpression, HirExpressionKind, HirFunction, HirItemKind,
@@ -249,6 +249,49 @@ impl<'ctx, 'input, 'row> DirectBodyVisitor<'ctx, 'input, 'row> {
         self.visit_call_args(args);
     }
 
+    fn record_conversion_assign_route(
+        &mut self,
+        expr: &HirExpression,
+        target: &HirExpression,
+        source: &HirExpression,
+        params: &[Symbol],
+        has_recovery: bool,
+    ) {
+        if !params.is_empty() {
+            self.row
+                .mark_incomplete(IncompleteEvidenceReason::SkippedForm(
+                    "conversion_assign_route".to_owned(),
+                ));
+            return;
+        }
+        let (Some(src_ty), Some(dst_ty)) = (source.ty, target.ty.or(expr.ty)) else {
+            self.row
+                .mark_incomplete(IncompleteEvidenceReason::SkippedForm(
+                    "conversion_assign_route".to_owned(),
+                ));
+            return;
+        };
+        let rows = self
+            .ctx
+            .resolver
+            .conversion_rows_for(ConversionPair::new(src_ty, dst_ty));
+        if rows.len() > 1 {
+            self.row
+                .mark_incomplete(IncompleteEvidenceReason::SkippedForm(
+                    "conversion_assign_route".to_owned(),
+                ));
+        }
+        let handled = has_recovery || self.in_handled_region;
+        self.with_handled(handled, |v| {
+            for row in rows {
+                if let Some(fn_def) = row.fn_def_id {
+                    let resolved = v.ctx.resolve_def_target(fn_def);
+                    v.record(resolved.target, DependencyEdgeKind::ConversionCall);
+                }
+            }
+        });
+    }
+
     fn visit_call_args(&mut self, args: &[radix_hir::HirCallArg]) {
         for arg in args {
             self.visit_expr(&arg.expr);
@@ -375,11 +418,18 @@ impl HirVisitor for DirectBodyVisitor<'_, '_, '_> {
                 target,
                 source,
                 recovery,
-                ..
+                params,
             } => {
                 self.visit_expr(target);
                 // Source evaluation precedes conversion recovery, matching function_facts.
                 self.visit_expr(source);
+                self.record_conversion_assign_route(
+                    expr,
+                    target,
+                    source,
+                    params,
+                    recovery.is_some(),
+                );
                 if let Some(recovery) = recovery {
                     self.visit_expr(recovery);
                 }

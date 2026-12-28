@@ -410,3 +410,373 @@ fn local_callable_binding_call_marks_indirect_call() {
         }
     }
 }
+
+#[test]
+fn aliased_namespace_member_edges_keep_distinct_local_bindings() {
+    let mut interner = Interner::new();
+    let mod_path = interner.intern("norma:math");
+    let alias_a_sym = interner.intern("alias_a");
+    let alias_b_sym = interner.intern("alias_b");
+    let foo_sym = interner.intern("foo");
+    let bar_sym = interner.intern("bar");
+    let f_sym = interner.intern("caller");
+
+    let ns_a = DefId(10);
+    let ns_b = DefId(11);
+    let f_def = DefId(20);
+
+    let mut libraries = LibraryRegistry::default();
+    for def in [ns_a, ns_b] {
+        libraries.bindings.insert(
+            def,
+            LibraryBinding {
+                local_def_id: def,
+                identity: lib_identity("norma", &["math"]),
+                rust_runtime_module: None,
+                rust_runtime_methods: BTreeMap::new(),
+            },
+        );
+    }
+
+    let import_ns = |id: u32, def_id, alias| HirItem {
+        id: HirId(id),
+        def_id: DefId(id),
+        annotations: vec![],
+        kind: HirItemKind::Import(HirImport {
+            path: mod_path,
+            visibility: Visibility::Private,
+            items: vec![HirImportItem {
+                def_id,
+                name: alias,
+                alias: Some(alias),
+            }],
+            selective: false,
+            target: None,
+        }),
+        span: span(),
+    };
+
+    let body = block(
+        vec![
+            expr_stmt(
+                100,
+                expr(
+                    101,
+                    HirExpressionKind::MethodCall(
+                        Box::new(expr(102, HirExpressionKind::Path(ns_a))),
+                        foo_sym,
+                        vec![],
+                        vec![],
+                        None,
+                    ),
+                ),
+            ),
+            expr_stmt(
+                103,
+                expr(
+                    104,
+                    HirExpressionKind::MethodCall(
+                        Box::new(expr(105, HirExpressionKind::Path(ns_b))),
+                        bar_sym,
+                        vec![],
+                        vec![],
+                        None,
+                    ),
+                ),
+            ),
+            expr_stmt(
+                106,
+                expr(
+                    107,
+                    HirExpressionKind::MethodCall(
+                        Box::new(expr(108, HirExpressionKind::Path(ns_b))),
+                        foo_sym,
+                        vec![],
+                        vec![],
+                        None,
+                    ),
+                ),
+            ),
+        ],
+        None,
+    );
+
+    let hir = make_module(vec![
+        import_ns(1, ns_a, alias_a_sym),
+        import_ns(2, ns_b, alias_b_sym),
+        fn_item(3, f_def.0, f_sym, Some(body)),
+    ]);
+    let table = analyze(
+        &hir,
+        &TypeTable::new(),
+        &Resolver::new(),
+        &libraries,
+        &QualifiedIdentityTable::new(),
+        &interner,
+    );
+    let row = table.get(&DependencyOwner::Function(f_def)).expect("row");
+    let calls: Vec<_> = row
+        .edges_of_kind(DependencyEdgeKind::DirectCall)
+        .map(|(edge, _)| {
+            (
+                edge.target.member_name.as_deref(),
+                edge.target.namespace_binding,
+            )
+        })
+        .collect();
+    assert_eq!(
+        calls,
+        vec![
+            (Some("bar"), Some(ns_b)),
+            (Some("foo"), Some(ns_a)),
+            (Some("foo"), Some(ns_b)),
+        ]
+    );
+}
+
+#[test]
+fn conversion_assign_records_registered_route_and_marks_untyped_incomplete() {
+    let mut interner = Interner::new();
+    let typed_sym = interner.intern("typed_assign");
+    let recovered_sym = interner.intern("recovered_assign");
+    let untyped_sym = interner.intern("untyped_assign");
+    let conv_sym = interner.intern("convert_fn");
+    let src_sym = interner.intern("src_call");
+    let dst_sym = interner.intern("dst");
+
+    let typed_def = DefId(1);
+    let recovered_def = DefId(2);
+    let untyped_def = DefId(3);
+    let conv_def = DefId(4);
+    let src_def = DefId(5);
+    let dst_def = DefId(6);
+
+    let src_ty = crate::TypeId(1);
+    let dst_ty = crate::TypeId(2);
+    let mut resolver = Resolver::new();
+    assert!(
+        resolver
+            .register_user_conversion(crate::ConversionPair::new(src_ty, dst_ty), conv_def, span())
+            .is_ok()
+    );
+
+    let typed_expr = |id: u32, kind, ty| HirExpression {
+        id: HirId(id),
+        kind,
+        span: span(),
+        ty,
+    };
+
+    let make_assign = |id: u32, src_t: Option<crate::TypeId>, dst_t: Option<crate::TypeId>, rec| {
+        typed_expr(
+            id,
+            HirExpressionKind::ConversionAssign {
+                target: Box::new(typed_expr(id + 1, HirExpressionKind::Path(dst_def), dst_t)),
+                source: Box::new(typed_expr(
+                    id + 2,
+                    HirExpressionKind::Call(
+                        Box::new(expr(id + 3, HirExpressionKind::Path(src_def))),
+                        vec![],
+                        vec![],
+                        None,
+                    ),
+                    src_t,
+                )),
+                recovery: rec,
+                params: vec![],
+            },
+            dst_t,
+        )
+    };
+
+    let hir = make_module(vec![
+        fn_item(
+            1,
+            typed_def.0,
+            typed_sym,
+            Some(block(
+                vec![expr_stmt(
+                    10,
+                    make_assign(11, Some(src_ty), Some(dst_ty), None),
+                )],
+                None,
+            )),
+        ),
+        fn_item(
+            2,
+            recovered_def.0,
+            recovered_sym,
+            Some(block(
+                vec![expr_stmt(
+                    20,
+                    make_assign(
+                        21,
+                        Some(src_ty),
+                        Some(dst_ty),
+                        Some(Box::new(expr(
+                            25,
+                            HirExpressionKind::Literal(HirLiteral::Int(0)),
+                        ))),
+                    ),
+                )],
+                None,
+            )),
+        ),
+        fn_item(
+            3,
+            untyped_def.0,
+            untyped_sym,
+            Some(block(
+                vec![expr_stmt(30, make_assign(31, None, None, None))],
+                None,
+            )),
+        ),
+        fn_item(4, conv_def.0, conv_sym, None),
+        fn_item(5, src_def.0, src_sym, None),
+        fn_item(6, dst_def.0, dst_sym, None),
+    ]);
+
+    let table = analyze(
+        &hir,
+        &TypeTable::new(),
+        &resolver,
+        &LibraryRegistry::default(),
+        &QualifiedIdentityTable::new(),
+        &interner,
+    );
+
+    let typed_row = table
+        .get(&DependencyOwner::Function(typed_def))
+        .expect("typed row");
+    assert!(typed_row.is_complete());
+    let (_, conv_prov) = typed_row
+        .edges_of_kind(DependencyEdgeKind::ConversionCall)
+        .find(|(e, _)| e.target.local_def == Some(conv_def))
+        .expect("conversion call edge");
+    assert!(conv_prov.outside_handled_region);
+    assert!(!conv_prov.inside_handled_region);
+
+    let rec_row = table
+        .get(&DependencyOwner::Function(recovered_def))
+        .expect("recovered row");
+    assert!(rec_row.is_complete());
+    let (_, rec_conv_prov) = rec_row
+        .edges_of_kind(DependencyEdgeKind::ConversionCall)
+        .find(|(e, _)| e.target.local_def == Some(conv_def))
+        .expect("recovered conversion call edge");
+    assert!(rec_conv_prov.inside_handled_region);
+    assert!(!rec_conv_prov.outside_handled_region);
+    let (_, src_prov) = rec_row
+        .edges_of_kind(DependencyEdgeKind::DirectCall)
+        .find(|(e, _)| e.target.local_def == Some(src_def))
+        .expect("source call edge");
+    assert!(src_prov.outside_handled_region);
+    assert!(!src_prov.inside_handled_region);
+
+    let untyped_row = table
+        .get(&DependencyOwner::Function(untyped_def))
+        .expect("untyped row");
+    match &untyped_row.status {
+        EvidenceStatus::Incomplete(reasons) => {
+            assert!(reasons.contains(&IncompleteEvidenceReason::SkippedForm(
+                "conversion_assign_route".to_owned(),
+            )));
+        }
+        EvidenceStatus::Complete => assert_eq!(format!("{:?}", untyped_row.status), "Incomplete"),
+    }
+}
+
+#[test]
+fn unused_imports_distinguishes_two_selective_aliases_of_same_symbol() {
+    let mut interner = Interner::new();
+    let sel_path = interner.intern("norma:math");
+    let orig_sym = interner.intern("sin");
+    let used_alias_sym = interner.intern("sin_used");
+    let unused_alias_sym = interner.intern("sin_unused");
+    let f_sym = interner.intern("caller");
+
+    let used_def = DefId(10);
+    let unused_def = DefId(11);
+    let f_def = DefId(20);
+
+    let mut libraries = LibraryRegistry::default();
+    let mut qualified = QualifiedIdentityTable::new();
+    let identity = lib_identity("norma", &["math"]);
+    for def in [used_def, unused_def] {
+        libraries.items.insert(
+            def,
+            LibraryItem {
+                def_id: def,
+                identity: identity.clone(),
+                exported_name: "sin".to_owned(),
+                kind: LibraryItemKind::Function,
+                is_failable: false,
+                is_async: false,
+                rust_runtime_type: None,
+                elide_rust_decl: false,
+            },
+        );
+        qualified.insert(
+            def,
+            QualifiedIdentity::from_library_identity(&identity, "sin", QualifiedDeclKind::Function),
+        );
+    }
+
+    let import_decl = HirItem {
+        id: HirId(1),
+        def_id: DefId(1),
+        annotations: vec![],
+        kind: HirItemKind::Import(HirImport {
+            path: sel_path,
+            visibility: Visibility::Private,
+            items: vec![
+                HirImportItem {
+                    def_id: used_def,
+                    name: orig_sym,
+                    alias: Some(used_alias_sym),
+                },
+                HirImportItem {
+                    def_id: unused_def,
+                    name: orig_sym,
+                    alias: Some(unused_alias_sym),
+                },
+            ],
+            selective: true,
+            target: None,
+        }),
+        span: span(),
+    };
+
+    let body = block(
+        vec![expr_stmt(
+            10,
+            expr(
+                11,
+                HirExpressionKind::Call(
+                    Box::new(expr(12, HirExpressionKind::Path(used_def))),
+                    vec![],
+                    vec![],
+                    None,
+                ),
+            ),
+        )],
+        None,
+    );
+
+    let hir = make_module(vec![import_decl, fn_item(2, f_def.0, f_sym, Some(body))]);
+    let table = analyze(
+        &hir,
+        &TypeTable::new(),
+        &Resolver::new(),
+        &libraries,
+        &qualified,
+        &interner,
+    );
+
+    let unused_defs: Vec<_> = table
+        .unused_imports()
+        .into_iter()
+        .filter_map(|d| d.local_def)
+        .collect();
+    assert_eq!(unused_defs, vec![unused_def]);
+}

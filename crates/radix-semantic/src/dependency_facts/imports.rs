@@ -349,6 +349,7 @@ impl<'a> DependencyContext<'a> {
                     portable_key: sel.portable_key.clone(),
                     decl_kind: sel.decl_kind.clone(),
                     member_name: Some(sel.exported_name.clone()),
+                    namespace_binding: None,
                 },
                 kind,
                 secondary_kind,
@@ -371,6 +372,7 @@ impl<'a> DependencyContext<'a> {
                     portable_key: Some(qid.display_key()),
                     decl_kind: Some(decl_kind_label(qid.kind).to_owned()),
                     member_name: Some(qid.export_name.clone()),
+                    namespace_binding: None,
                 },
                 kind,
                 secondary_kind,
@@ -395,6 +397,7 @@ impl<'a> DependencyContext<'a> {
                     portable_key: Some(portable_key),
                     decl_kind: None,
                     member_name: Some(lib_item.exported_name.clone()),
+                    namespace_binding: None,
                 },
                 kind,
                 secondary_kind,
@@ -415,6 +418,7 @@ impl<'a> DependencyContext<'a> {
                 portable_key: None,
                 decl_kind: None,
                 member_name: None,
+                namespace_binding: None,
             },
             kind,
             secondary_kind: None,
@@ -447,6 +451,7 @@ impl<'a> DependencyContext<'a> {
             portable_key,
             decl_kind: None,
             member_name: Some(member_name),
+            namespace_binding: Some(ns_def),
         }
     }
 }

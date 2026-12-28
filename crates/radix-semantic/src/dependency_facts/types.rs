@@ -253,6 +253,11 @@ pub struct DependencyTarget {
     pub decl_kind: Option<String>,
     /// Canonical exported member name for import/member targets, when known.
     pub member_name: Option<String>,
+    /// Originating namespace import binding ID for namespace member edges.
+    ///
+    /// Keeps two aliased namespace imports of the same module distinct even
+    /// when `module` and `portable_key` match.
+    pub namespace_binding: Option<DefId>,
 }
 
 impl Ord for DependencyTarget {
@@ -266,6 +271,11 @@ impl Ord for DependencyTarget {
                 self.local_def
                     .map(|d| d.0)
                     .cmp(&other.local_def.map(|d| d.0))
+            })
+            .then_with(|| {
+                self.namespace_binding
+                    .map(|d| d.0)
+                    .cmp(&other.namespace_binding.map(|d| d.0))
             })
     }
 }
