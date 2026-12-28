@@ -890,7 +890,20 @@ impl RuntimeHost for InfFloatPolicyHost {
                 self.infs.push(av + bv);
                 Ok(Some(Scalar::Ptr(id)))
             }
+            "__faber_rt_v1_inf_list_sum" => {
+                let [Scalar::Ptr(_), Scalar::Ptr(arr)] = args else {
+                    panic!("bad inf_list_sum args: {args:?}");
+                };
+                let sum = self.lists[(*arr - 0x7000) as usize]
+                    .iter()
+                    .map(|handle| self.infs[(*handle as u64 - 0x1000) as usize])
+                    .sum();
+                let id = self.infs.len() as u64 + 0x1000;
+                self.infs.push(sum);
+                Ok(Some(Scalar::Ptr(id)))
+            }
             "__faber_rt_v1_array_new" => {
+                assert_eq!(args[1], Scalar::I32(radix_abi::VALUE_KIND_MAGNUS as i32));
                 let id = self.lists.len() as u64 + 0x7000;
                 self.lists.push(Vec::new());
                 Ok(Some(Scalar::Ptr(id)))
@@ -1084,7 +1097,7 @@ fn inf_to_policy_float_clamps_saturating_and_traps_trapping() {
 }
 
 #[test]
-fn list_inf_sum_reads_element_pointers_without_relying_on_tag_inf() {
+fn list_inf_sum_uses_runtime_helper() {
     let mut types = TypeTable::new();
     let inf_id = types.sized_numeric(Primitive::Int, NumericWidth::Inf);
     let inf_ty = MirType::semantic(inf_id);
@@ -1155,23 +1168,10 @@ fn list_inf_sum_reads_element_pointers_without_relying_on_tag_inf() {
     };
     let decoded = decode_and_validate(&types, func);
     assert!(
-        !decoded
-            .imports
-            .iter()
-            .any(|i| i.name == "__faber_rt_v1_inf_list_sum"),
-        "list<inf>.sum() must not rely on TAG_INF in rt_v1_inf_list_sum"
-    );
-    assert!(
         decoded
             .imports
             .iter()
-            .any(|i| i.name == "__faber_rt_v1_array_get")
-    );
-    assert!(
-        decoded
-            .imports
-            .iter()
-            .any(|i| i.name == "__faber_rt_v1_inf_binary")
+            .any(|i| i.name == "__faber_rt_v1_inf_list_sum")
     );
 
     let checked = validate(&decoded).expect("LIR valid");
