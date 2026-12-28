@@ -416,9 +416,7 @@ impl HirVisitor for LaneFacts<'_> {
         }
         match &statement.kind {
             HirStatementKind::Local(_) => {}
-            HirStatementKind::Return(_)
-            | HirStatementKind::ReturnThread(_)
-            | HirStatementKind::Guard(_) => {
+            HirStatementKind::Return(_) | HirStatementKind::Guard(_) => {
                 self.refuse(LANE_RETURN_REFUSAL);
                 return;
             }
@@ -1066,7 +1064,9 @@ impl Emitter<'_> {
         if *mutable {
             self.mutable_defs.insert(*binding);
         }
+        let outer_lane = self.enter_lane(body);
         let result = self.block(&mut helper, body);
+        self.lane_exit = outer_lane;
         self.locals = outer_locals;
         self.scope = outer_scope;
         self.returns = outer_returns;
@@ -1335,7 +1335,9 @@ impl Emitter<'_> {
         for def_id in &lifted {
             self.ref_params.remove(def_id);
         }
+        let outer_lane = self.enter_lane(shape.body);
         let result = self.block(&mut helper, shape.body);
+        self.lane_exit = outer_lane;
         for def_id in &lifted {
             self.ref_params.insert(*def_id);
         }

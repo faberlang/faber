@@ -90,8 +90,21 @@ impl Emitter<'_> {
     pub(crate) fn block(&mut self, out: &mut String, block: &HirBlock) -> Result<(), CodegenError> {
         self.depth += 1;
         let result = self.block_contents(out, block);
+        if let Some((target, label, true)) = self.lane_exit
+            && target == block as *const HirBlock
+        {
+            self.line(out, &format!("faber_lane_exit_{label}: ;"));
+        }
         self.depth -= 1;
         result
+    }
+
+    /// Install a function-local label for the end of this lane's iteration.
+    pub(crate) fn enter_lane(&mut self, body: &HirBlock) -> Option<(*const HirBlock, u32, bool)> {
+        let label = self.lane_exit_seq;
+        self.lane_exit_seq += 1;
+        self.lane_exit
+            .replace((body as *const HirBlock, label, false))
     }
 
     /// Emit statements and an effect-position tail without changing indentation.
@@ -632,8 +645,7 @@ impl Emitter<'_> {
 
     /// Select the effect emitter for a normalized HIR statement kind.
     ///
-    /// `Tacet` intentionally emits nothing; pending thread-return lowering is refused
-    /// instead of being approximated by an ordinary C return.
+    /// `Tacet` intentionally emits nothing; thread returns leave only their lane.
     fn statement_kind(
         &mut self,
         out: &mut String,
@@ -643,7 +655,19 @@ impl Emitter<'_> {
             HirStatementKind::Local(local) => self.local(out, local),
             HirStatementKind::Expr(expr) => self.expr_statement(out, expr),
             HirStatementKind::Return(value) => self.redde(out, value.as_ref()),
-            HirStatementKind::ReturnThread(_) => Err(not_yet("return_thread_lowering_pending")),
+            HirStatementKind::ReturnThread(None) => {
+                if let Some((_, label, used)) = &mut self.lane_exit {
+                    *used = true;
+                    let label = *label;
+                    self.line(out, &format!("goto faber_lane_exit_{label};"));
+                    Ok(())
+                } else {
+                    Err(unsupported("return thread outside a lane"))
+                }
+            }
+            HirStatementKind::ReturnThread(Some(_)) => {
+                Err(unsupported("return thread with a value"))
+            }
             HirStatementKind::ReduceNext(next) => self.carried_next(out, next),
             HirStatementKind::ReduceStop => self.carried_stop(out),
             HirStatementKind::UnsupportedReduceStop => {
@@ -1273,14 +1297,24 @@ impl Emitter<'_> {
                     filter.as_deref(),
                     expr.ty,
                 );
-                self.itera(
+                let lane_body = materialized.as_ref();
+                let outer_lane = if filum.is_some() {
+                    Some(self.enter_lane(lane_body))
+                } else {
+                    None
+                };
+                let result = self.itera(
                     out,
                     coordinates,
                     (*binding, *binding_name),
                     iter,
-                    materialized.as_ref(),
+                    lane_body,
                     *mutable,
-                )
+                );
+                if let Some(outer) = outer_lane {
+                    self.lane_exit = outer;
+                }
+                result
             }
             HirExpressionKind::For {
                 mode: HirForMode::Range,
