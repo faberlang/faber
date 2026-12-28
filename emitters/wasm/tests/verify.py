@@ -3847,6 +3847,18 @@ def test_vector_matrix_host_abi():
     print(r.stdout.strip())
 
 
+def test_display_and_inf():
+    """Pin user-enum and list<f32> display and runaway inf multiplication."""
+    script = WASM_DIR / "tests" / "display_and_inf_test.mjs"
+    env = os.environ.copy()
+    env["FABER_BIN"] = FABER
+    env["FABER_EMIT_WASM_BIN"] = PLUGIN
+    r = subprocess.run([NODE, str(script)], capture_output=True, text=True, cwd=str(WASM_DIR), env=env)
+    if r.returncode != 0:
+        raise RuntimeError(f"display and inf test failed:\n{r.stderr}\n{r.stdout}")
+    print(r.stdout.strip())
+
+
 def test_tensor_support():
     """Verify Wave 11 PR 1 CPU N-D tensor support, word-boundary fix, enum display, and u128 width."""
     script = WASM_DIR / "tests" / "tensor_support_test.mjs"
@@ -4849,6 +4861,7 @@ if __name__ == "__main__":
     test_wave11_lists_and_burndown()
     test_vector_and_matrix()
     test_vector_matrix_host_abi()
+    test_display_and_inf()
     test_tensor_support()
     test_radix_traps_wide()
     test_wave4_traps_coalesce_convassign_loops()
