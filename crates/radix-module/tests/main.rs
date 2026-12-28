@@ -34,6 +34,8 @@ mod math_word_locale002;
 mod matrix_tensor_trap_test;
 
 #[cfg(feature = "hir-fhir")]
+mod artifact_expr_facts_test;
+#[cfg(feature = "hir-fhir")]
 mod format2_hir_test;
 #[cfg(feature = "hir-fhir")]
 mod portable_hir_compact_test;
