@@ -1,0 +1,220 @@
+//! Whole-case scheduling over isolated resident worker processes.
+
+use super::super::supervisor::{
+    DEFAULT_MAX_FRAME_BYTES, JobSpec, ProcessWorkerBackend, ProcessWorkerConfig,
+    ResidentSupervisor, StreamPolicy, SupervisorConfig, TerminalResult, TerminalStatus,
+    WorkerIsolationConfig,
+};
+use super::super::unified_worker::CaseRequest;
+use super::{
+    CaseManifestSet, CaseReport, ManifestCase, TargetReport, UnifiedConfig, UnifiedRunReport,
+    summarize_cases,
+};
+use std::collections::BTreeSet;
+
+// JSON represents each report byte as a decimal integer in the control frame. Keep the
+// report cap below the frame cap even in the worst case of four encoded bytes per byte.
+const REPORT_CAP: usize = (DEFAULT_MAX_FRAME_BYTES - 65536) / 4;
+
+pub(super) fn run_manifest(manifest: &CaseManifestSet, config: &UnifiedConfig) -> UnifiedRunReport {
+    let mut cases = Vec::with_capacity(manifest.cases.len());
+    let stats = run_ordered(manifest, config, &mut |case| cases.push(case));
+    summarize_cases(cases, stats)
+}
+
+// The callback is deliberately ordered; the JSONL streaming follow-up can consume it directly.
+fn run_ordered<F: FnMut(CaseReport)>(
+    manifest: &CaseManifestSet,
+    config: &UnifiedConfig,
+    on_case: &mut F,
+) -> Option<super::super::supervisor::SupervisorStats> {
+    let program = match std::env::current_exe() {
+        Ok(program) => program,
+        Err(error) => {
+            for case in &manifest.cases {
+                on_case(failed_case(
+                    case,
+                    &manifest.targets,
+                    &format!("worker executable: {error}"),
+                ));
+            }
+            return None;
+        }
+    };
+    run_with_worker(
+        manifest,
+        config,
+        on_case,
+        program,
+        vec!["--internal-corpus-worker".to_owned()],
+        None,
+    )
+}
+
+fn run_with_worker<F: FnMut(CaseReport)>(
+    manifest: &CaseManifestSet,
+    config: &UnifiedConfig,
+    on_case: &mut F,
+    program: std::path::PathBuf,
+    args: Vec<String>,
+    timeout_override: Option<std::time::Duration>,
+) -> Option<super::super::supervisor::SupervisorStats> {
+    let encoding_errors = std::cell::RefCell::new(std::collections::BTreeMap::new());
+    let jobs = manifest.cases.iter().map(|case| {
+        let request = CaseRequest::new(case.clone(), manifest.targets.clone(), config);
+        let payload = serde_json::to_vec(&request).unwrap_or_else(|error| {
+            encoding_errors
+                .borrow_mut()
+                .insert(case.index, error.to_string());
+            Vec::new()
+        });
+        let timeout = manifest
+            .targets
+            .iter()
+            .filter_map(|target| case.target(target))
+            .fold(config.limits.wall_timeout, |total, contract| {
+                total
+                    .saturating_add(contract.setup_timeout)
+                    .saturating_add(contract.run_timeout)
+            });
+        JobSpec {
+            report_index: case.index,
+            case_id: case.id.clone(),
+            target: "unified".to_owned(),
+            attempt: 1,
+            fingerprint: case.fingerprint.clone(),
+            timeout: timeout_override.unwrap_or(timeout),
+            workspace_dir: None,
+            payload,
+        }
+    });
+    let mut settings =
+        SupervisorConfig::isolated(config.max_workers.max(1).min(manifest.cases.len().max(1)));
+    settings.streams = StreamPolicy {
+        max_stdout_bytes: REPORT_CAP,
+        max_stderr_bytes: config.limits.max_stderr_bytes,
+    };
+    let backend = ProcessWorkerBackend::new(ProcessWorkerConfig {
+        program,
+        args,
+        max_frame_bytes: settings.max_frame_bytes,
+        streams: settings.streams,
+    })
+    .with_isolation(WorkerIsolationConfig {
+        workspace_root: config.workspace_root.clone(),
+        limits: config.limits.clone(),
+    })
+    .with_isolated_session();
+    let mut supervisor =
+        ResidentSupervisor::new(settings, backend).expect("valid unified worker configuration");
+    let mut emitted = 0;
+    let result = supervisor.run(jobs, &mut |terminal| {
+        let case = &manifest.cases[emitted];
+        let report = encoding_errors
+            .borrow_mut()
+            .remove(&case.index)
+            .map_or_else(
+                || decode_case(case, &manifest.targets, terminal),
+                |error| Err(format!("worker request encoding: {error}")),
+            )
+            .unwrap_or_else(|error| failed_case(case, &manifest.targets, &error));
+        emitted += 1;
+        on_case(report);
+    });
+    match result {
+        Ok(stats) => Some(stats),
+        Err(error) => {
+            for case in &manifest.cases[emitted..] {
+                on_case(failed_case(
+                    case,
+                    &manifest.targets,
+                    &format!("worker supervisor: {error}"),
+                ));
+            }
+            let mut stats = supervisor.stats().clone();
+            stats.worker_losses += 1;
+            Some(stats)
+        }
+    }
+}
+
+fn decode_case(
+    case: &ManifestCase,
+    targets: &[String],
+    terminal: TerminalResult,
+) -> Result<CaseReport, String> {
+    if terminal.report_index != case.index
+        || terminal.case_id != case.id
+        || terminal.target != "unified"
+        || terminal.fingerprint != case.fingerprint
+        || terminal.attempt != 1
+    {
+        return Err("worker terminal identity mismatch".to_owned());
+    }
+    let output = match terminal.status {
+        TerminalStatus::Completed(output) => output,
+        TerminalStatus::Failed(error) => return Err(format!("worker failure: {error:?}")),
+    };
+    if output.exit_code != 0
+        || output.streams.stdout_truncated
+        || output.streams.stderr_truncated
+        || output.streams.stdout.len() > REPORT_CAP
+    {
+        return Err("worker report failed or was truncated".to_owned());
+    }
+    let report: CaseReport = serde_json::from_slice(&output.streams.stdout)
+        .map_err(|error| format!("invalid worker report: {error}"))?;
+    let expected: BTreeSet<_> = targets.iter().collect();
+    let actual: BTreeSet<_> = report.targets.keys().collect();
+    if report.index != case.index
+        || report.case_id != case.id
+        || report.fingerprint != case.fingerprint
+        || expected.len() != targets.len()
+        || expected != actual
+        || report.targets.iter().any(|(key, row)| key != &row.target)
+    {
+        return Err("worker report identity or targets mismatch".to_owned());
+    }
+    Ok(report)
+}
+
+fn failed_case(case: &ManifestCase, targets: &[String], error: &str) -> CaseReport {
+    let targets = targets
+        .iter()
+        .map(|target| {
+            (
+                target.clone(),
+                TargetReport {
+                    target: target.clone(),
+                    status: "fail",
+                    phase: "setup",
+                    refusal_class: None,
+                    reason: Some(error.to_owned()),
+                    diagnostics: Some(error.to_owned()),
+                    exit_code: None,
+                    reanalyses: 0,
+                    elapsed_ms: 0.0,
+                    controls: None,
+                    cleanup: None,
+                },
+            )
+        })
+        .collect();
+    CaseReport {
+        index: case.index,
+        case_id: case.id.clone(),
+        fingerprint: case.fingerprint.clone(),
+        frontend_analyses: 0,
+        library_interfaces_analyzed: 0,
+        shared_mir_lowerings: 0,
+        dispatched_reanalyses: 0,
+        cache: None,
+        targets,
+        prep_ms: 0.0,
+        total_ms: 0.0,
+    }
+}
+
+#[cfg(test)]
+#[path = "unified_scheduler_test.rs"]
+mod tests;

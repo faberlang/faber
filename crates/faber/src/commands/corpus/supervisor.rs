@@ -57,6 +57,9 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+#[path = "supervisor_session.rs"]
+mod session_cleanup;
+
 /// Fixed 4-byte frame magic identifying resident worker control frames.
 pub(super) const FRAME_MAGIC: [u8; 4] = *b"FWR1";
 /// Wire protocol version exchanged in every control request and response.
@@ -378,6 +381,7 @@ pub(super) struct SupervisorStats {
     pub(super) releases_confirmed: usize,
     pub(super) workers_spawned: u64,
     pub(super) workers_replaced: u64,
+    pub(super) worker_losses: u64,
     pub(super) peak_pending: usize,
     pub(super) peak_active: usize,
     pub(super) peak_completed_buffered: usize,
@@ -1007,6 +1011,10 @@ impl<P, B: WorkerBackend<P>> ResidentSupervisor<P, B> {
         self.backend
     }
 
+    pub(super) fn stats(&self) -> &SupervisorStats {
+        &self.stats
+    }
+
     /// Execute `jobs` using the default FIFO dispatch policy, streaming ordered results.
     ///
     /// # Errors
@@ -1362,6 +1370,7 @@ impl<P, B: WorkerBackend<P>> ResidentSupervisor<P, B> {
                         self.stats.late_replies_ignored += 1;
                     }
                     self.stats.malformed_responses += 1;
+                    self.stats.worker_losses += 1;
                     let detail = format!(
                         "mismatched completion identity: expected ({}, {}, {}, attempt {}, gen {}), got ({}, {}, {}, attempt {}, gen {})",
                         active.report_index,
@@ -1414,6 +1423,7 @@ impl<P, B: WorkerBackend<P>> ResidentSupervisor<P, B> {
                 } else {
                     self.stats.malformed_responses += 1;
                 }
+                self.stats.worker_losses += 1;
                 self.slots[slot_idx].state = state;
                 self.terminate_slot(slot_idx);
             }
@@ -1441,12 +1451,14 @@ impl<P, B: WorkerBackend<P>> ResidentSupervisor<P, B> {
                     }
                 } else {
                     self.stats.malformed_responses += 1;
+                    self.stats.worker_losses += 1;
                     self.slots[slot_idx].state = SlotState::AwaitingRelease(pending);
                     self.terminate_slot(slot_idx);
                 }
             }
             SlotState::Active(active) => {
                 self.stats.malformed_responses += 1;
+                self.stats.worker_losses += 1;
                 let elapsed = active.started_at.elapsed();
                 self.record_terminal(active.into_terminal(
                     elapsed,
@@ -1465,6 +1477,7 @@ impl<P, B: WorkerBackend<P>> ResidentSupervisor<P, B> {
 
     fn handle_malformed(&mut self, slot_idx: usize, detail: String) {
         self.stats.malformed_responses += 1;
+        self.stats.worker_losses += 1;
         let state = std::mem::replace(&mut self.slots[slot_idx].state, SlotState::Dead);
         if let SlotState::Active(active) = state {
             let elapsed = active.started_at.elapsed();
@@ -1483,6 +1496,7 @@ impl<P, B: WorkerBackend<P>> ResidentSupervisor<P, B> {
         signal: Option<i32>,
         detail: String,
     ) {
+        self.stats.worker_losses += 1;
         let state = std::mem::replace(&mut self.slots[slot_idx].state, SlotState::Dead);
         let generation = self.slots[slot_idx].generation;
         let (exit_code, signal) = if exit_code.is_none() && signal.is_none() {
@@ -1519,6 +1533,7 @@ impl<P, B: WorkerBackend<P>> ResidentSupervisor<P, B> {
             let Some(phase) = expired else {
                 continue;
             };
+            self.stats.worker_losses += 1;
             let state = std::mem::replace(&mut self.slots[slot_idx].state, SlotState::Dead);
             match (phase, state) {
                 (TimeoutPhase::Execution, SlotState::Active(active)) => {
@@ -1610,6 +1625,7 @@ pub(super) struct WorkerIsolationConfig {
 struct ProcessWorkerHandle {
     generation: u64,
     pid: u32,
+    session_cleaned: bool,
     child: Child,
     controls: Option<ControlReport>,
     active_workspace: Option<JobWorkspace>,
@@ -1637,6 +1653,7 @@ pub(super) struct ProcessWorkerBackend {
     config: ProcessWorkerConfig,
     isolation: Option<WorkerIsolationConfig>,
     independent_channels: bool,
+    isolated_session: bool,
     handles: BTreeMap<usize, ProcessWorkerHandle>,
 }
 
@@ -1647,6 +1664,7 @@ impl ProcessWorkerBackend {
             config,
             isolation: None,
             independent_channels: false,
+            isolated_session: false,
             handles: BTreeMap::new(),
         }
     }
@@ -1664,6 +1682,12 @@ impl ProcessWorkerBackend {
         self
     }
 
+    /// Isolate whole-case workers from the parent session so nested target groups can be reaped.
+    pub(super) fn with_isolated_session(mut self) -> Self {
+        self.isolated_session = true;
+        self
+    }
+
     /// Inspect the recorded platform control report for a live worker slot.
     pub(super) fn slot_controls(&self, slot: usize) -> Option<&ControlReport> {
         self.handles.get(&slot)?.controls.as_ref()
@@ -1677,7 +1701,9 @@ impl ProcessWorkerBackend {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         #[cfg(unix)]
-        std::os::unix::process::CommandExt::process_group(&mut command, 0);
+        if !self.isolated_session {
+            std::os::unix::process::CommandExt::process_group(&mut command, 0);
+        }
         command
     }
 }
@@ -1702,6 +1728,16 @@ impl WorkerBackend<Vec<u8>> for ProcessWorkerBackend {
         worker_generation: u64,
         events: EventSender,
     ) -> Result<(), String> {
+        if self.isolated_session
+            && (!session_cleanup::available()
+                || self.independent_channels
+                || self.isolation.is_none())
+        {
+            return Err(
+                "isolated worker session requires process enumeration and stdio isolation"
+                    .to_owned(),
+            );
+        }
         struct SpawnedControl {
             pid: u32,
             child: Child,
@@ -1770,9 +1806,17 @@ impl WorkerBackend<Vec<u8>> for ProcessWorkerBackend {
             let (mut child, controls) = if let Some(iso) = &self.isolation {
                 let mut command = self.build_command();
                 let mut report = ControlReport::default();
-                let (child, failures) =
-                    isolation::spawn_with_controls(&mut command, &iso.limits, &mut report)
-                        .map_err(|error| error.to_string())?;
+                #[cfg(unix)]
+                let spawned = isolation::spawn_with_controls_mode(
+                    &mut command,
+                    &iso.limits,
+                    &mut report,
+                    self.isolated_session,
+                );
+                #[cfg(not(unix))]
+                let spawned =
+                    isolation::spawn_with_controls(&mut command, &iso.limits, &mut report);
+                let (child, failures) = spawned.map_err(|error| error.to_string())?;
                 isolation::apply_rlimit_report(&iso.limits, &failures, &mut report);
                 (child, Some(report))
             } else {
@@ -1965,6 +2009,7 @@ impl WorkerBackend<Vec<u8>> for ProcessWorkerBackend {
             ProcessWorkerHandle {
                 generation: worker_generation,
                 pid,
+                session_cleaned: false,
                 child,
                 controls,
                 active_workspace: None,
@@ -2082,6 +2127,10 @@ impl WorkerBackend<Vec<u8>> for ProcessWorkerBackend {
         if handle.generation != worker_generation {
             return (None, None);
         }
+        if self.isolated_session && !handle.session_cleaned {
+            session_cleanup::terminate(handle.pid);
+            handle.session_cleaned = true;
+        }
         let deadline = Instant::now() + EOF_REAP_GRACE;
         loop {
             match handle.child.try_wait() {
@@ -2135,7 +2184,13 @@ impl WorkerBackend<Vec<u8>> for ProcessWorkerBackend {
         };
         handle.shutting_down.store(true, Ordering::Release);
         drop(handle.writer_tx.take());
-        kill_process_group(handle.pid);
+        if self.isolated_session && !handle.session_cleaned {
+            session_cleanup::terminate(handle.pid);
+            handle.session_cleaned = true;
+        }
+        if !self.isolated_session {
+            kill_process_group(handle.pid);
+        }
         drop(handle.child.kill());
         drop(handle.child.wait());
         if let Some(mut workspace) = handle.active_workspace.take() {
@@ -2163,6 +2218,10 @@ impl WorkerBackend<Vec<u8>> for ProcessWorkerBackend {
         if let Some(writer_tx) = handle.writer_tx.take() {
             drop(writer_tx.try_send(WriterCommand::Shutdown));
         }
+        if self.isolated_session && !handle.session_cleaned {
+            session_cleanup::terminate(handle.pid);
+            handle.session_cleaned = true;
+        }
         let deadline = Instant::now() + EOF_REAP_GRACE;
         let reaped = loop {
             match handle.child.try_wait() {
@@ -2172,7 +2231,9 @@ impl WorkerBackend<Vec<u8>> for ProcessWorkerBackend {
             }
         };
         if !reaped {
-            kill_process_group(handle.pid);
+            if !self.isolated_session {
+                kill_process_group(handle.pid);
+            }
             drop(handle.child.kill());
             drop(handle.child.wait());
         }

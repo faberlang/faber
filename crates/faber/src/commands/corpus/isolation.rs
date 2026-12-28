@@ -933,11 +933,23 @@ pub(super) fn spawn_with_controls(
     limits: &ResourceLimits,
     controls: &mut ControlReport,
 ) -> Result<(Child, Vec<(u8, i32)>), IsolationError> {
+    spawn_with_controls_mode(command, limits, controls, false)
+}
+
+#[cfg(unix)]
+pub(super) fn spawn_with_controls_mode(
+    command: &mut Command,
+    limits: &ResourceLimits,
+    controls: &mut ControlReport,
+    session: bool,
+) -> Result<(Child, Vec<(u8, i32)>), IsolationError> {
     use std::os::unix::io::AsRawFd;
     use std::os::unix::process::CommandExt;
 
     let specs = collect_rlimit_specs(limits);
-    command.process_group(0);
+    if !session {
+        command.process_group(0);
+    }
     controls.process_group_cleanup = ControlStatus::applied("unix process_group(0) + killpg");
 
     let (mut read_end, write_end) =
@@ -951,6 +963,9 @@ pub(super) fn spawn_with_controls(
     unsafe {
         command.pre_exec(move || {
             let _closed = libc::close(read_fd);
+            if session && libc::setsid() < 0 {
+                return Err(io::Error::last_os_error());
+            }
             for spec in &specs {
                 if libc::setrlimit(spec.resource, &spec.limit) != 0 {
                     let errno = io::Error::last_os_error().raw_os_error().unwrap_or(-1);

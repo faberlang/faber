@@ -1,0 +1,240 @@
+use super::super::super::manifest;
+use super::super::super::supervisor::{CapturedStreams, WorkerFailure, WorkerOutcome};
+use super::*;
+
+fn fixture() -> CaseManifestSet {
+    let root = tempfile::tempdir().expect("tempdir");
+    let path = root.path().join("case.fab");
+    std::fs::write(&path, "+++ toml\nlocale = \"en\"\n\n+++ faber\nmain {}\n").expect("fixture");
+    manifest::load_single_manifest(&path, &["clif-jit", "c"])
+        .unwrap_or_else(|error| panic!("manifest: {}", error.message))
+}
+
+fn terminal(case: &ManifestCase, report: &CaseReport) -> TerminalResult {
+    TerminalResult {
+        report_index: case.index,
+        case_id: case.id.clone(),
+        target: "unified".into(),
+        attempt: 1,
+        worker_generation: 1,
+        fingerprint: case.fingerprint.clone(),
+        elapsed: std::time::Duration::ZERO,
+        status: TerminalStatus::Completed(WorkerOutcome {
+            exit_code: 0,
+            streams: CapturedStreams {
+                stdout: serde_json::to_vec(report).expect("encode"),
+                ..CapturedStreams::default()
+            },
+        }),
+    }
+}
+
+#[test]
+fn report_validation_rejects_missing_wrong_identity_and_truncation() {
+    let manifest = fixture();
+    let case = &manifest.cases[0];
+    let report = failed_case(case, &manifest.targets, "example");
+    assert!(decode_case(case, &manifest.targets, terminal(case, &report)).is_ok());
+    let mut missing = report.clone();
+    missing.targets.remove("c");
+    assert!(decode_case(case, &manifest.targets, terminal(case, &missing)).is_err());
+    let mut mismatch = report.clone();
+    mismatch.targets.get_mut("c").expect("target").target = "other".into();
+    assert!(decode_case(case, &manifest.targets, terminal(case, &mismatch)).is_err());
+    let mut truncated = terminal(case, &report);
+    if let TerminalStatus::Completed(output) = &mut truncated.status {
+        output.streams.stdout_truncated = true;
+    }
+    assert!(decode_case(case, &manifest.targets, truncated).is_err());
+    let mut wrong = terminal(case, &report);
+    wrong.fingerprint = None;
+    assert!(decode_case(case, &manifest.targets, wrong).is_err());
+    let mut failed = terminal(case, &report);
+    failed.status = TerminalStatus::Failed(WorkerFailure::MalformedResponse {
+        detail: "bad frame".into(),
+    });
+    assert!(decode_case(case, &manifest.targets, failed).is_err());
+}
+
+// The harness uses the real process backend and FWR1 transport, with only the worker's
+// execution behavior substituted. fd 3 remains the protocol pipe while libtest uses stdout.
+#[cfg(unix)]
+#[test]
+fn fake_unified_worker_entry() {
+    if std::env::var_os("FABER_TEST_CASE_WORKER").is_none() {
+        return;
+    }
+    use super::super::super::supervisor::{
+        ControlRequest, ControlResponse, PROTOCOL_VERSION, encode_frame, read_frame,
+    };
+    use std::io::Write;
+    use std::os::fd::FromRawFd;
+    use std::os::unix::process::CommandExt;
+    let mut input = std::io::stdin().lock();
+    let mut output = unsafe { std::fs::File::from_raw_fd(3) };
+    while let Some(message) =
+        read_frame::<_, ControlRequest>(&mut input, DEFAULT_MAX_FRAME_BYTES).expect("frame")
+    {
+        let ControlRequest::Run {
+            report_index,
+            case_id,
+            target,
+            attempt,
+            worker_generation,
+            payload,
+            ..
+        } = message
+        else {
+            break;
+        };
+        let request: CaseRequest = serde_json::from_slice(&payload).expect("request");
+        if case_id == "last-hang" {
+            std::thread::sleep(std::time::Duration::from_secs(30));
+        }
+        match report_index {
+            0 => std::thread::sleep(std::time::Duration::from_millis(200)),
+            1 => std::process::exit(9),
+            2 => {
+                let mut cmd = std::process::Command::new("/bin/sh");
+                cmd.args(["-c", "exec sleep 30"]).process_group(0);
+                let child = cmd.spawn().expect("nested target");
+                std::fs::write(&request.case.input, child.id().to_string()).expect("pid marker");
+                std::thread::sleep(std::time::Duration::from_secs(30));
+            }
+            _ => {}
+        }
+        let mut report = failed_case(&request.case, &request.targets, "fixture");
+        for row in report.targets.values_mut() {
+            row.status = "pass";
+            row.reason = None;
+        }
+        let response = ControlResponse::Completed {
+            protocol_version: PROTOCOL_VERSION,
+            report_index,
+            case_id,
+            target,
+            attempt,
+            worker_generation,
+            exit_code: 0,
+            stdout: serde_json::to_vec(&report).expect("report"),
+            stderr: Vec::new(),
+            stdout_truncated: false,
+            stderr_truncated: false,
+            released: true,
+        };
+        output
+            .write_all(&encode_frame(&response, DEFAULT_MAX_FRAME_BYTES).expect("encode"))
+            .expect("write");
+        output.flush().expect("flush");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn scheduler_orders_replaces_and_cleans_nested_target() {
+    let mut manifest = fixture();
+    let original = manifest.cases[0].clone();
+    let temp = tempfile::tempdir().expect("workspace");
+    manifest.cases = (0..4)
+        .map(|index| {
+            let mut case = original.clone();
+            case.index = index;
+            case.id = format!("case-{index}");
+            case.input = temp.path().join(format!("marker-{index}"));
+            case
+        })
+        .collect();
+    let mut config = UnifiedConfig::new(4, temp.path().join("work"));
+    config.max_workers = 2;
+    let exe = std::env::current_exe().expect("test executable");
+    let args = vec!["-c".into(), "exec 3>&1; exec 1>/dev/null; FABER_TEST_CASE_WORKER=1 exec \"$1\" --nocapture fake_unified_worker_entry".into(), "worker".into(), exe.to_string_lossy().into_owned()];
+    let mut reports = Vec::new();
+    let stats = run_with_worker(
+        &manifest,
+        &config,
+        &mut |report| reports.push(report),
+        "/bin/sh".into(),
+        args,
+        Some(std::time::Duration::from_secs(2)),
+    )
+    .expect("supervisor");
+    assert_eq!(
+        reports
+            .iter()
+            .map(|report| report.index)
+            .collect::<Vec<_>>(),
+        vec![0, 1, 2, 3]
+    );
+    assert!(stats.peak_active <= 2 && stats.peak_active > 1);
+    assert!(stats.peak_in_window <= 8);
+    assert!(stats.workers_replaced >= 2 && stats.timeouts >= 1 && stats.traps >= 1);
+    assert!(stats.worker_losses >= 2);
+    assert_eq!(reports[0].targets.len(), 2);
+    assert!(reports[1].targets.values().all(|row| row.status == "fail"));
+    assert!(reports[2].targets.values().all(|row| row.status == "fail"));
+    assert!(reports[3].targets.values().all(|row| row.status == "pass"));
+    let pid: i32 = std::fs::read_to_string(&manifest.cases[2].input)
+        .expect("child marker")
+        .parse()
+        .expect("pid");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    loop {
+        let status = std::process::Command::new("ps")
+            .args(["-o", "stat=", "-p", &pid.to_string()])
+            .output()
+            .expect("ps");
+        let state = String::from_utf8_lossy(&status.stdout);
+        if !status.status.success() || state.trim().starts_with('Z') {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "nested target still running: {state}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn scheduler_counts_final_crash_and_timeout() {
+    for last_id in ["last-crash", "last-hang"] {
+        let mut manifest = fixture();
+        let original = manifest.cases[0].clone();
+        let temp = tempfile::tempdir().expect("workspace");
+        manifest.cases = (0..2)
+            .map(|index| {
+                let mut case = original.clone();
+                case.index = index;
+                case.id = if index == 1 {
+                    last_id.to_owned()
+                } else {
+                    "first".to_owned()
+                };
+                case
+            })
+            .collect();
+        let mut config = UnifiedConfig::new(2, temp.path().join("work"));
+        config.max_workers = 1;
+        let exe = std::env::current_exe().expect("test executable");
+        let args = vec!["-c".into(), "exec 3>&1; exec 1>/dev/null; FABER_TEST_CASE_WORKER=1 exec \"$1\" --nocapture fake_unified_worker_entry".into(), "worker".into(), exe.to_string_lossy().into_owned()];
+        let mut reports = Vec::new();
+        let stats = run_with_worker(
+            &manifest,
+            &config,
+            &mut |report| reports.push(report),
+            "/bin/sh".into(),
+            args,
+            Some(std::time::Duration::from_secs(2)),
+        )
+        .expect("supervisor");
+        assert_eq!(reports.len(), 2);
+        assert!(reports[1].targets.values().all(|row| row.status == "fail"));
+        assert!(stats.worker_losses >= 1);
+        if last_id == "last-hang" {
+            assert_eq!(stats.timeouts, 1);
+        } else {
+            assert_eq!(stats.traps, 1);
+        }
+    }
+}
