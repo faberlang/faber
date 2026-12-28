@@ -40,6 +40,8 @@ pub mod fs;
 mod fs_lock;
 /// HTTP/1.1 client/server resources for `http:*` and the Rust-only binary download API.
 pub mod http;
+/// Non-blocking HTTP/1.1 codec, WebSocket framer, slab/timer, and Unix socket/TLS primitives.
+pub(crate) mod http_reactor;
 /// Host snapshots for `machina:specimen`: cached replay or wait-bounded macOS collection.
 pub mod machine;
 /// Host-installed device capability provider and neutral carrier.
