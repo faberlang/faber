@@ -131,6 +131,7 @@ impl<'a> RustCodegen<'a> {
             stable_closure_captures: RefCell::new(Vec::new()),
             current_self_def: Cell::new(None),
             current_self_receiver: Cell::new(SelfReceiverForm::None),
+            current_self_return_borrowed: Cell::new(false),
             instance_sharing_methods: collect_instance_sharing_methods(hir, interner, types),
             current_self_carrier: Cell::new(false),
             perge_routes: radix_codegen_shared::breakable::PergeRoutes::default(),

@@ -3336,6 +3336,24 @@ fn return_value_requires_borrowed_clone(
     let HirExpressionKind::Path(def_id) = expr.kind else {
         return false;
     };
+    if codegen.self_alias_matches(def_id)
+        && matches!(
+            codegen.current_self_receiver(),
+            crate::module::SelfReceiverForm::Shared | crate::module::SelfReceiverForm::Mutable
+        )
+    {
+        if codegen.current_self_return_borrowed() {
+            return false;
+        }
+        let Some(ret_ty) = codegen.current_return_ty().or(expr.ty) else {
+            return false;
+        };
+        let (_, payload) = types.peel_access_marker(ret_ty);
+        return !matches!(
+            types.get(payload),
+            Type::Ref(..) | Type::Option(_) | Type::Primitive(Primitive::Void)
+        ) && !type_is_trivially_copy(payload, types);
+    }
     if !codegen.binding_is_borrowed_param(def_id) || codegen.binding_stores_option(def_id) {
         return false;
     }
