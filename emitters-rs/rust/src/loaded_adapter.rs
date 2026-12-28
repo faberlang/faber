@@ -852,13 +852,10 @@ pub(crate) fn register_norma_sink_types_with_bridge(
     types: &mut TypeTable,
     info: &mut ImportedNamespaceInfo<'_>,
 ) {
-    let provider =
-        ["norma:sink", "faber:sink"]
-            .iter()
-            .find_map(|path| match provider_units.get(*path) {
-                Some(LoadedProviderEntry::Unit(provider)) => Some(provider),
-                _ => None,
-            });
+    let provider = crate::package::find_carried_provider_by_keys(
+        provider_units,
+        &["norma:sink".to_owned(), "faber:sink".to_owned()],
+    );
     let explicit_bindings = hir
         .items
         .iter()

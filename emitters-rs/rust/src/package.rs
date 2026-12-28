@@ -659,14 +659,21 @@ pub(crate) fn find_carried_provider<'a>(
     provider_units: &'a BTreeMap<String, LoadedProviderEntry>,
     provider: &EmitterProvider,
 ) -> Option<&'a LoadedProvider> {
-    for key in provider_lookup_keys(provider) {
-        if let Some(LoadedProviderEntry::Unit(unit)) = provider_units.get(&key) {
+    find_carried_provider_by_keys(provider_units, &provider_lookup_keys(provider))
+}
+
+pub(crate) fn find_carried_provider_by_keys<'a>(
+    provider_units: &'a BTreeMap<String, LoadedProviderEntry>,
+    keys: &[String],
+) -> Option<&'a LoadedProvider> {
+    for key in keys {
+        if let Some(LoadedProviderEntry::Unit(unit)) = provider_units.get(key) {
             return Some(unit.as_ref());
         }
     }
     for entry in provider_units.values() {
         if let LoadedProviderEntry::Unit(unit) = entry
-            && let Some(found) = find_carried_provider(&unit.nested, provider)
+            && let Some(found) = find_carried_provider_by_keys(&unit.nested, keys)
         {
             return Some(found);
         }
