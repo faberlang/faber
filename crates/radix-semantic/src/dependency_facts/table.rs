@@ -168,20 +168,33 @@ impl DependencyFactTable {
     }
 
     fn import_is_used(&self, decl: &ImportDeclarationFact) -> bool {
-        self.rows.values().any(|row| {
-            row.edges_of_kind(DependencyEdgeKind::ImportedMemberUse)
-                .any(|(edge, _)| match decl.binding_kind {
-                    ImportBindingKind::Selective => {
-                        (decl.local_def.is_some() && edge.target.local_def == decl.local_def)
-                            || (decl.portable_key.is_some()
-                                && edge.target.portable_key == decl.portable_key)
-                    }
-                    ImportBindingKind::Namespace => edge.target.module == decl.source_module,
-                    ImportBindingKind::Reexport => {
-                        edge.target.module == decl.source_module
-                            && edge.target.member_name.as_deref() == Some(&decl.exported_name)
-                    }
-                })
+        self.rows.values().any(|row| match decl.binding_kind {
+            ImportBindingKind::Namespace => decl.local_def.map_or_else(
+                || {
+                    row.edges_of_kind(DependencyEdgeKind::ImportedMemberUse)
+                        .any(|(edge, _)| edge.target.module == decl.source_module)
+                },
+                |ns_def| row.uses_namespace_binding(ns_def),
+            ),
+            ImportBindingKind::Selective => row
+                .edges_of_kind(DependencyEdgeKind::ImportedMemberUse)
+                .any(|(edge, _)| {
+                    (decl.local_def.is_some() && edge.target.local_def == decl.local_def)
+                        || (decl.portable_key.is_some()
+                            && edge.target.portable_key == decl.portable_key)
+                }),
+            ImportBindingKind::Reexport => {
+                let binding_matches = decl
+                    .local_def
+                    .is_none_or(|ns_def| row.uses_namespace_binding(ns_def));
+                binding_matches
+                    && row
+                        .edges_of_kind(DependencyEdgeKind::ImportedMemberUse)
+                        .any(|(edge, _)| {
+                            edge.target.module == decl.source_module
+                                && edge.target.member_name.as_deref() == Some(&decl.exported_name)
+                        })
+            }
         })
     }
 }

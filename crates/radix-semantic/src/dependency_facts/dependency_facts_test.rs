@@ -623,14 +623,21 @@ fn handled_region_calls_recorded_even_when_suppressed_from_function_facts() {
     assert!(handled_matches[0].1.inside_handled_region);
     assert!(handled_matches[0].1.outside_handled_region);
 
-    for def in [trap_def, default_def, if_catch_def, conv_def] {
+    for def in [trap_def, default_def, if_catch_def] {
         let prov = prov_of(def, DependencyEdgeKind::DirectCall);
         assert!(prov.inside_handled_region);
         assert!(!prov.outside_handled_region);
     }
 
+    // Conversion source runs BEFORE conversion recovery, so it stays outside;
+    // the conversion route function itself IS caught by recovery.
+    let conv_source_prov = prov_of(conv_def, DependencyEdgeKind::DirectCall);
+    assert!(conv_source_prov.outside_handled_region);
+    assert!(!conv_source_prov.inside_handled_region);
+
     let conv_prov = prov_of(conv_route_def, DependencyEdgeKind::ConversionCall);
-    assert!(conv_prov.outside_handled_region);
+    assert!(conv_prov.inside_handled_region);
+    assert!(!conv_prov.outside_handled_region);
 }
 
 #[test]

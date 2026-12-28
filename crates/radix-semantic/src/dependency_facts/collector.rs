@@ -153,20 +153,37 @@ impl<'ctx, 'input, 'row> DirectBodyVisitor<'ctx, 'input, 'row> {
     }
 
     fn record_def_ref(&mut self, def_id: DefId) {
-        let (target, kind) = self.ctx.resolve_def_target(def_id);
-        self.record(target, kind);
+        let resolved = self.ctx.resolve_def_target(def_id);
+        self.record(resolved.target.clone(), resolved.kind);
+        if let Some(secondary) = resolved.secondary_kind {
+            self.record(resolved.target, secondary);
+        }
     }
 
     fn record_def_call(&mut self, def_id: DefId) {
-        let (target, secondary_kind) = self.ctx.resolve_def_target(def_id);
+        let resolved = self.ctx.resolve_def_target(def_id);
+        self.record(resolved.target.clone(), DependencyEdgeKind::DirectCall);
+        self.record(resolved.target.clone(), resolved.kind);
+        if let Some(secondary) = resolved.secondary_kind {
+            self.record(resolved.target, secondary);
+        }
+    }
+
+    fn record_namespace_member_use(&mut self, ns_def: DefId, target: DependencyTarget) {
+        self.row.record_namespace_binding_use(ns_def);
+        self.record(target, DependencyEdgeKind::ImportedMemberUse);
+    }
+
+    fn record_namespace_member_call(&mut self, ns_def: DefId, target: DependencyTarget) {
+        self.row.record_namespace_binding_use(ns_def);
         self.record(target.clone(), DependencyEdgeKind::DirectCall);
-        self.record(target, secondary_kind);
+        self.record(target, DependencyEdgeKind::ImportedMemberUse);
     }
 
     fn record_err_conv(&mut self, err_conv: Option<DefId>) {
         if let Some(conv_def) = err_conv {
-            let (target, _) = self.ctx.resolve_def_target(conv_def);
-            self.record(target, DependencyEdgeKind::ConversionCall);
+            let resolved = self.ctx.resolve_def_target(conv_def);
+            self.record(resolved.target, DependencyEdgeKind::ConversionCall);
         }
     }
 
@@ -188,15 +205,48 @@ impl<'ctx, 'input, 'row> DirectBodyVisitor<'ctx, 'input, 'row> {
         &self,
         expr: &HirExpression,
         member: Symbol,
-    ) -> Option<DependencyTarget> {
+    ) -> Option<(DefId, DependencyTarget)> {
         let HirExpressionKind::Path(def_id) = &expr.kind else {
             return None;
         };
         let ns_info = self.ctx.namespace_info(*def_id)?;
-        Some(
-            self.ctx
-                .resolve_namespace_member_target(*def_id, &ns_info, member),
-        )
+        let target = self
+            .ctx
+            .resolve_namespace_member_target(*def_id, &ns_info, member);
+        Some((*def_id, target))
+    }
+
+    fn visit_call_expr(
+        &mut self,
+        callee: &HirExpression,
+        args: &[radix_hir::HirCallArg],
+        err_conv: Option<DefId>,
+    ) {
+        match &callee.kind {
+            HirExpressionKind::Path(def_id) => {
+                self.record_def_call(*def_id);
+                if self.ctx.is_local_callable_binding(*def_id) {
+                    self.row
+                        .mark_incomplete(IncompleteEvidenceReason::IndirectCall);
+                }
+            }
+            HirExpressionKind::Field(base, member) => {
+                if let Some((ns_def, target)) = self.namespace_member_target(base, *member) {
+                    self.record_namespace_member_call(ns_def, target);
+                } else {
+                    self.row
+                        .mark_incomplete(IncompleteEvidenceReason::IndirectCall);
+                    self.visit_expr(callee);
+                }
+            }
+            _ => {
+                self.row
+                    .mark_incomplete(IncompleteEvidenceReason::IndirectCall);
+                self.visit_expr(callee);
+            }
+        }
+        self.record_err_conv(err_conv);
+        self.visit_call_args(args);
     }
 
     fn visit_call_args(&mut self, args: &[radix_hir::HirCallArg]) {
@@ -211,59 +261,45 @@ impl HirVisitor for DirectBodyVisitor<'_, '_, '_> {
         match &expr.kind {
             HirExpressionKind::Path(def_id) => self.record_def_ref(*def_id),
             HirExpressionKind::Field(base, member) => {
-                if let Some(target) = self.namespace_member_target(base, *member) {
-                    self.record(target, DependencyEdgeKind::ImportedMemberUse);
+                if let Some((ns_def, target)) = self.namespace_member_target(base, *member) {
+                    self.record_namespace_member_use(ns_def, target);
                     return;
                 }
                 if let HirExpressionKind::Path(enum_def) = &base.kind
                     && let Some(variant_def) = self.ctx.resolver.variant_child(*enum_def, *member)
                 {
-                    let (target, _) = self.ctx.resolve_def_target(variant_def);
-                    self.record(target, DependencyEdgeKind::VariantRef);
+                    let resolved = self.ctx.resolve_def_target(variant_def);
+                    self.record(resolved.target, DependencyEdgeKind::VariantRef);
                     return;
                 }
                 self.visit_expr(base);
             }
             HirExpressionKind::OptionalChain(base, HirOptionalChainKind::Member(member)) => {
-                if let Some(target) = self.namespace_member_target(base, *member) {
-                    self.record(target, DependencyEdgeKind::ImportedMemberUse);
+                if let Some((ns_def, target)) = self.namespace_member_target(base, *member) {
+                    self.record_namespace_member_use(ns_def, target);
                     return;
                 }
                 self.visit_expr(base);
+            }
+            HirExpressionKind::OptionalChain(base, HirOptionalChainKind::Call(args)) => {
+                self.visit_call_expr(base, args, None);
             }
             HirExpressionKind::NonNull(base, HirNonNullKind::Member(member)) => {
-                if let Some(target) = self.namespace_member_target(base, *member) {
-                    self.record(target, DependencyEdgeKind::ImportedMemberUse);
+                if let Some((ns_def, target)) = self.namespace_member_target(base, *member) {
+                    self.record_namespace_member_use(ns_def, target);
                     return;
                 }
                 self.visit_expr(base);
             }
+            HirExpressionKind::NonNull(base, HirNonNullKind::Call(args)) => {
+                self.visit_call_expr(base, args, None);
+            }
             HirExpressionKind::Call(callee, _, args, err_conv) => {
-                match &callee.kind {
-                    HirExpressionKind::Path(def_id) => self.record_def_call(*def_id),
-                    HirExpressionKind::Field(base, member) => {
-                        if let Some(target) = self.namespace_member_target(base, *member) {
-                            self.record(target.clone(), DependencyEdgeKind::DirectCall);
-                            self.record(target, DependencyEdgeKind::ImportedMemberUse);
-                        } else {
-                            self.row
-                                .mark_incomplete(IncompleteEvidenceReason::IndirectCall);
-                            self.visit_expr(callee);
-                        }
-                    }
-                    _ => {
-                        self.row
-                            .mark_incomplete(IncompleteEvidenceReason::IndirectCall);
-                        self.visit_expr(callee);
-                    }
-                }
-                self.record_err_conv(*err_conv);
-                self.visit_call_args(args);
+                self.visit_call_expr(callee, args, *err_conv);
             }
             HirExpressionKind::MethodCall(receiver, method, _, args, err_conv) => {
-                if let Some(target) = self.namespace_member_target(receiver, *method) {
-                    self.record(target.clone(), DependencyEdgeKind::DirectCall);
-                    self.record(target, DependencyEdgeKind::ImportedMemberUse);
+                if let Some((ns_def, target)) = self.namespace_member_target(receiver, *method) {
+                    self.record_namespace_member_call(ns_def, target);
                 } else {
                     self.row
                         .mark_incomplete(IncompleteEvidenceReason::UnresolvedMethodCall);
@@ -273,8 +309,8 @@ impl HirVisitor for DirectBodyVisitor<'_, '_, '_> {
                 self.visit_call_args(args);
             }
             HirExpressionKind::Struct(def_id, fields) => {
-                let (target, _) = self.ctx.resolve_def_target(*def_id);
-                self.record(target, DependencyEdgeKind::StructConstruct);
+                let resolved = self.ctx.resolve_def_target(*def_id);
+                self.record(resolved.target, DependencyEdgeKind::StructConstruct);
                 for (_, value) in fields {
                     self.visit_expr(value);
                 }
@@ -316,14 +352,22 @@ impl HirVisitor for DirectBodyVisitor<'_, '_, '_> {
                 recovery,
                 ..
             } => {
-                if let Some(HirConversionRoute::Function { def_id, .. }) = route {
-                    let (target, _) = self.ctx.resolve_def_target(*def_id);
-                    self.record(target, DependencyEdgeKind::ConversionCall);
-                }
                 if let Some(recovery) = recovery {
-                    self.with_handled(true, |v| v.visit_expr(source));
+                    // Recovery catches failure of the conversion itself (its route
+                    // function); source runs beforehand under the outer region.
+                    if let Some(HirConversionRoute::Function { def_id, .. }) = route {
+                        self.with_handled(true, |v| {
+                            let resolved = v.ctx.resolve_def_target(*def_id);
+                            v.record(resolved.target, DependencyEdgeKind::ConversionCall);
+                        });
+                    }
+                    self.visit_expr(source);
                     self.visit_expr(recovery);
                 } else {
+                    if let Some(HirConversionRoute::Function { def_id, .. }) = route {
+                        let resolved = self.ctx.resolve_def_target(*def_id);
+                        self.record(resolved.target, DependencyEdgeKind::ConversionCall);
+                    }
                     self.visit_expr(source);
                 }
             }
@@ -334,11 +378,10 @@ impl HirVisitor for DirectBodyVisitor<'_, '_, '_> {
                 ..
             } => {
                 self.visit_expr(target);
+                // Source evaluation precedes conversion recovery, matching function_facts.
+                self.visit_expr(source);
                 if let Some(recovery) = recovery {
-                    self.with_handled(true, |v| v.visit_expr(source));
                     self.visit_expr(recovery);
-                } else {
-                    self.visit_expr(source);
                 }
             }
             HirExpressionKind::Closure(params, _, _, body) => {
@@ -370,8 +413,8 @@ impl HirVisitor for DirectBodyVisitor<'_, '_, '_> {
 
     fn visit_pattern(&mut self, pattern: &HirPattern) {
         if let HirPattern::Variant(def_id, _) = pattern {
-            let (target, _) = self.ctx.resolve_def_target(*def_id);
-            self.record(target, DependencyEdgeKind::VariantRef);
+            let resolved = self.ctx.resolve_def_target(*def_id);
+            self.record(resolved.target, DependencyEdgeKind::VariantRef);
         }
         walk_pattern(self, pattern);
     }

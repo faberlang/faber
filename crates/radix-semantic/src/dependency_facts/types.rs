@@ -364,6 +364,9 @@ pub struct OwnerDependencyRow {
     pub status: EvidenceStatus,
     /// Deduplicated, deterministically ordered direct edges with provenance.
     pub edges: BTreeMap<DependencyEdge, DependencyEdgeProvenance>,
+    /// Local `DefId::0` values of namespace import bindings used by this owner,
+    /// including uses routed through re-exports or aliased imports of one module.
+    pub used_namespace_bindings: BTreeSet<u32>,
 }
 
 impl OwnerDependencyRow {
@@ -373,6 +376,7 @@ impl OwnerDependencyRow {
         Self {
             status: EvidenceStatus::Complete,
             edges: BTreeMap::new(),
+            used_namespace_bindings: BTreeSet::new(),
         }
     }
 
@@ -382,6 +386,17 @@ impl OwnerDependencyRow {
             .entry(edge)
             .or_default()
             .record(in_handled_region);
+    }
+
+    /// Record a use through a specific namespace import binding.
+    pub fn record_namespace_binding_use(&mut self, ns_def: DefId) {
+        self.used_namespace_bindings.insert(ns_def.0);
+    }
+
+    /// Whether this owner used members through the given namespace import binding.
+    #[must_use]
+    pub fn uses_namespace_binding(&self, ns_def: DefId) -> bool {
+        self.used_namespace_bindings.contains(&ns_def.0)
     }
 
     /// Mark this row incomplete with a structured reason.
@@ -404,10 +419,10 @@ impl OwnerDependencyRow {
         matches!(self.status, EvidenceStatus::Complete)
     }
 
-    /// Whether this row is verified empty (`Complete` with zero edges).
+    /// Whether this row is verified empty (`Complete` with zero edges and no binding uses).
     #[must_use]
     pub fn is_verified_empty(&self) -> bool {
-        self.is_complete() && self.edges.is_empty()
+        self.is_complete() && self.edges.is_empty() && self.used_namespace_bindings.is_empty()
     }
 
     /// Iterate recorded edges in deterministic sorted order.

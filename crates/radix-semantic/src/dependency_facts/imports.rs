@@ -39,6 +39,15 @@ pub(super) struct DependencyContext<'a> {
     constants: BTreeSet<u32>,
 }
 
+/// Resolved target details for a direct [`DefId`] reference or call.
+pub(super) struct ResolvedDefTarget {
+    pub(super) target: DependencyTarget,
+    pub(super) kind: DependencyEdgeKind,
+    /// Set for imported constants so both `ConstantRef` and `ImportedMemberUse`
+    /// are recorded without flagging the import declaration as unused.
+    pub(super) secondary_kind: Option<DependencyEdgeKind>,
+}
+
 impl<'a> DependencyContext<'a> {
     pub(super) fn build(
         unit_module: DependencyModuleKey,
@@ -311,18 +320,30 @@ impl<'a> DependencyContext<'a> {
         })
     }
 
-    pub(super) fn resolve_def_target(
-        &self,
-        def_id: DefId,
-    ) -> (DependencyTarget, DependencyEdgeKind) {
+    pub(super) fn is_local_callable_binding(&self, def_id: DefId) -> bool {
+        if self.constants.contains(&def_id.0)
+            || self.selective.contains_key(&def_id.0)
+            || self.libraries.items.contains_key(&def_id)
+        {
+            return false;
+        }
+        self.resolver
+            .get_symbol(def_id)
+            .is_some_and(|sym| matches!(sym.kind, SymbolKind::Local | SymbolKind::Param))
+    }
+
+    pub(super) fn resolve_def_target(&self, def_id: DefId) -> ResolvedDefTarget {
         if let Some(sel) = self.selective.get(&def_id.0) {
-            let kind = if self.constants.contains(&def_id.0) {
-                DependencyEdgeKind::ConstantRef
+            let (kind, secondary_kind) = if self.constants.contains(&def_id.0) {
+                (
+                    DependencyEdgeKind::ConstantRef,
+                    Some(DependencyEdgeKind::ImportedMemberUse),
+                )
             } else {
-                DependencyEdgeKind::ImportedMemberUse
+                (DependencyEdgeKind::ImportedMemberUse, None)
             };
-            return (
-                DependencyTarget {
+            return ResolvedDefTarget {
+                target: DependencyTarget {
                     module: sel.module.clone(),
                     local_def: Some(def_id),
                     portable_key: sel.portable_key.clone(),
@@ -330,17 +351,21 @@ impl<'a> DependencyContext<'a> {
                     member_name: Some(sel.exported_name.clone()),
                 },
                 kind,
-            );
+                secondary_kind,
+            };
         }
 
         if let Some(qid) = self.qualified.get(def_id) {
-            let kind = if self.constants.contains(&def_id.0) {
-                DependencyEdgeKind::ConstantRef
+            let (kind, secondary_kind) = if self.constants.contains(&def_id.0) {
+                (
+                    DependencyEdgeKind::ConstantRef,
+                    Some(DependencyEdgeKind::ImportedMemberUse),
+                )
             } else {
-                DependencyEdgeKind::ImportedMemberUse
+                (DependencyEdgeKind::ImportedMemberUse, None)
             };
-            return (
-                DependencyTarget {
+            return ResolvedDefTarget {
+                target: DependencyTarget {
                     module: DependencyModuleKey::from_qualified_identity(qid),
                     local_def: Some(def_id),
                     portable_key: Some(qid.display_key()),
@@ -348,19 +373,23 @@ impl<'a> DependencyContext<'a> {
                     member_name: Some(qid.export_name.clone()),
                 },
                 kind,
-            );
+                secondary_kind,
+            };
         }
 
         if let Some(lib_item) = self.libraries.items.get(&def_id) {
             let module = DependencyModuleKey::from_library_identity(&lib_item.identity);
             let portable_key = format!("{}::{}", module.display_key(), lib_item.exported_name);
-            let kind = if lib_item.kind == LibraryItemKind::Const {
-                DependencyEdgeKind::ConstantRef
+            let (kind, secondary_kind) = if lib_item.kind == LibraryItemKind::Const {
+                (
+                    DependencyEdgeKind::ConstantRef,
+                    Some(DependencyEdgeKind::ImportedMemberUse),
+                )
             } else {
-                DependencyEdgeKind::ImportedMemberUse
+                (DependencyEdgeKind::ImportedMemberUse, None)
             };
-            return (
-                DependencyTarget {
+            return ResolvedDefTarget {
+                target: DependencyTarget {
                     module,
                     local_def: Some(def_id),
                     portable_key: Some(portable_key),
@@ -368,7 +397,8 @@ impl<'a> DependencyContext<'a> {
                     member_name: Some(lib_item.exported_name.clone()),
                 },
                 kind,
-            );
+                secondary_kind,
+            };
         }
 
         let kind = if self.constants.contains(&def_id.0) {
@@ -378,8 +408,8 @@ impl<'a> DependencyContext<'a> {
         } else {
             DependencyEdgeKind::ValueRef
         };
-        (
-            DependencyTarget {
+        ResolvedDefTarget {
+            target: DependencyTarget {
                 module: self.unit_module.clone(),
                 local_def: Some(def_id),
                 portable_key: None,
@@ -387,7 +417,8 @@ impl<'a> DependencyContext<'a> {
                 member_name: None,
             },
             kind,
-        )
+            secondary_kind: None,
+        }
     }
 
     pub(super) fn resolve_namespace_member_target(

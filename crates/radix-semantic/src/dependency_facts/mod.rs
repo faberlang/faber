@@ -25,6 +25,9 @@ mod table;
 mod types;
 
 #[cfg(test)]
+#[path = "dependency_facts_soundness_test.rs"]
+mod soundness_tests;
+#[cfg(test)]
 #[path = "dependency_facts_test.rs"]
 mod tests;
 
