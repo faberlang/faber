@@ -76,9 +76,7 @@ fn native_multiple_providers_reuse_and_recheck_behavior() {
                 "+++ toml\nlocale = \"la\"\n\n+++ faber\n@ publica\nfunctio value() → signatus {{\n    redde {value}\n}}\n"
             )
         } else {
-            format!(
-                "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn value() → signed {{\n    return {value}\n}}\n"
-            )
+            "+++ toml\nlocale = \"en\"\n\n+++ faber\nimport from \"first:lib\" let first\n@ public\nfn value() → signed {\n    return first.value() + 1\n}\n".to_owned()
         };
         write(&library.join("src/lib.fab"), &source);
         let path = library.display();
@@ -144,7 +142,10 @@ fn native_multiple_providers_reuse_and_recheck_behavior() {
     write(&leaf, leaf_v1);
     let provider = home.join("second/src/lib.fab");
     let provider_v1 = fs::read_to_string(&provider).expect("provider source");
-    write(&provider, &provider_v1.replace("return 3", "return 4"));
+    write(
+        &provider,
+        &provider_v1.replace("first.value() + 1", "first.value() + 2"),
+    );
     let (status, changed_provider) = run(&entry, &home, &cache);
     assert!(!status.success(), "changed provider: {changed_provider}");
     assert_eq!(changed_provider["status"], "fail");
@@ -166,4 +167,27 @@ fn native_multiple_providers_reuse_and_recheck_behavior() {
     assert_eq!(warm_repaired["cache_status"], "hit");
     assert_eq!(warm_repaired["frontend_analyses"], 0);
     assert_eq!(warm_repaired["verdicts_reused"], false);
+}
+
+#[test]
+fn deprecated_console_warning_does_not_create_a_baseline() {
+    let temp = tempfile::tempdir().expect("fixture root");
+    let entry = temp.path().join("main.fab");
+    write(
+        &entry,
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\nmain {\n    print \"legacy\"\n}\n\n+++ text stdout\nlegacy\n",
+    );
+    let home = temp.path().join("libraries");
+    fs::create_dir_all(&home).expect("library home");
+    let cache = temp.path().join("cache");
+    for _ in 0..2 {
+        let (status, row) = run(&entry, &home, &cache);
+        assert!(status.success(), "warning-bearing execution: {row}");
+        assert_eq!(row["status"], "pass");
+        assert_eq!(row["cache_status"], "miss");
+        assert_eq!(row["cache_miss_reason"], "warning_bearing_build");
+        assert!(row.get("cache_baseline_digest").is_none());
+        assert_eq!(row["frontend_analyses"], 1);
+        assert_eq!(row["verdicts_reused"], false);
+    }
 }

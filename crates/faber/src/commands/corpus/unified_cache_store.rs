@@ -247,17 +247,13 @@ pub(super) fn persist_fresh_entry(
     let package_name = program.spec.manifest_backed.then(|| pkg_id.name.clone());
     let mut bindings = BTreeMap::new();
     for node in program.nodes.values() {
-        for item in &node.analysis.hir.items {
-            let HirItemKind::Import(import) = &item.kind else {
-                continue;
-            };
-            if import.target.is_some() {
-                continue;
-            }
-            let path = node.analysis.interner.resolve(import.path);
-            if node.analysis.provider_units.get(path).is_none() {
+        for (path, _) in node.analysis.provider_units.iter() {
+            // Local carried imports have no provider prefix. Provider units include
+            // implicit compatibility dependencies that do not appear in authored HIR.
+            if !path.contains(':') {
                 continue;
             }
+            let mut resolved = false;
             for binding in &node.expanded_library_imports {
                 let module = &binding.module;
                 let suffix = module.module_path.join("/");
@@ -266,6 +262,7 @@ pub(super) fn persist_fresh_entry(
                 {
                     continue;
                 }
+                resolved = true;
                 if let Some(previous) = bindings.insert(path.to_owned(), binding.clone())
                     && (previous.module.package != binding.module.package
                         || previous.module.module_path != binding.module.module_path
@@ -273,6 +270,9 @@ pub(super) fn persist_fresh_entry(
                 {
                     return Err(format!("conflicting provider resolution for `{path}`"));
                 }
+            }
+            if !resolved {
+                return Err(format!("missing provider resolution for `{path}`"));
             }
         }
     }
