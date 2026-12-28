@@ -95,10 +95,6 @@ fn locate_runtime_artifacts() -> (PathBuf, PathBuf) {
     let exe = std::env::current_exe().expect("current_exe");
     let deps_dir = exe.parent().expect("deps dir").to_path_buf();
     let profile_dir = deps_dir.parent().expect("profile dir").to_path_buf();
-    let direct_rlib = profile_dir.join("libfaber_rt_clif.rlib");
-    if direct_rlib.exists() {
-        return (deps_dir, direct_rlib);
-    }
     let mut candidates: Vec<(std::time::SystemTime, PathBuf)> = std::fs::read_dir(&deps_dir)
         .expect("read deps dir")
         .filter_map(Result::ok)
@@ -115,6 +111,10 @@ fn locate_runtime_artifacts() -> (PathBuf, PathBuf) {
             Some((modified, path))
         })
         .collect();
+    let direct_rlib = profile_dir.join("libfaber_rt_clif.rlib");
+    if let Ok(modified) = std::fs::metadata(&direct_rlib).and_then(|m| m.modified()) {
+        candidates.push((modified, direct_rlib));
+    }
     candidates.sort_by_key(|(modified, _)| *modified);
     let rlib = candidates
         .pop()
