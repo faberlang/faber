@@ -82,6 +82,10 @@ impl<'a> RustCodegen<'a> {
             async_defs: collect_async_defs(hir),
             local_function_defs: collect_local_function_defs(hir),
             size_param_defs: collect_size_param_defs(hir),
+            #[cfg(test)]
+            linear_size_param_lookup: Cell::new(false),
+            #[cfg(test)]
+            size_param_item_visits: Cell::new(0),
             hir_functions,
             #[cfg(test)]
             linear_function_lookup: Cell::new(false),
@@ -892,6 +896,26 @@ impl<'a> RustCodegen<'a> {
     /// method: its value use emits through the i64 runtime witness binding
     /// (or a const generic), never the use-site's painted integer width.
     pub(crate) fn def_is_size_param(&self, def_id: DefId) -> bool {
+        #[cfg(test)]
+        if self.linear_size_param_lookup.get() {
+            let matches = |function: &HirFunction| {
+                function
+                    .type_params
+                    .iter()
+                    .any(|param| param.def_id == def_id && param.kind == GenericParamKind::Size)
+            };
+            return self.hir.items.iter().any(|item| {
+                self.size_param_item_visits
+                    .set(self.size_param_item_visits.get() + 1);
+                match &item.kind {
+                    HirItemKind::Function(function) => matches(function),
+                    HirItemKind::Struct(strukt) => {
+                        strukt.methods.iter().any(|method| matches(&method.func))
+                    }
+                    _ => false,
+                }
+            });
+        }
         self.size_param_defs.contains(&def_id)
     }
 
