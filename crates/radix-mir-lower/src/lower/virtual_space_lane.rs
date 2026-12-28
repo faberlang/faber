@@ -194,6 +194,9 @@ impl FunctionBuilder<'_> {
         let lowered = self.with_lane_owner(filum, expr.id, |builder, target_id| {
             builder
                 .with_breakable(Some(done), done, None, target_id, |builder| {
+                    if matches!(target_id, Some(radix_hir::ControlTargetId::Lane(_))) {
+                        builder.scopes.breakables.last_mut().unwrap().lane_exit = Some(done);
+                    }
                     builder.lower_guarded_loop_body(&remainder, 0, guard, filter)
                 })
                 .0

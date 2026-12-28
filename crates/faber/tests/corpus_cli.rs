@@ -967,10 +967,9 @@ fn corpus_roundtrip_checks_rejection_oracles_on_the_default_target() {
         String::from_utf8_lossy(&output.stdout)
     );
     let rows = records(&output.stdout);
-    assert_eq!(rows[0]["status"], "refused");
-    assert_eq!(rows[0]["reason"], "E1037");
+    assert_eq!(rows[0]["status"], "not-applicable");
     let summary = rows.last().expect("summary");
-    assert_eq!(summary["refused"], 1);
+    assert_eq!(summary["refused"], 0);
     assert_eq!(summary["failed"], 0);
 }
 

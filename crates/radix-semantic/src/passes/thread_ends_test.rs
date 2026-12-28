@@ -228,3 +228,48 @@ fn return_inside_a_closure_in_the_lane_is_not_a_thread_return() {
         "{found:?}"
     );
 }
+
+#[test]
+fn thread_return_target_gate_preserves_placement_diagnostics() {
+    let valid = lane("itera ab 1 … 4 sit n { redde filum }");
+    for (target, accepted) in [
+        (Target::HirFaber, true),
+        (Target::MirClif, false),
+        (Target::HirFhir, false),
+    ] {
+        let result = analyze_source_for_target_la(&valid, target);
+        if accepted {
+            assert!(result.success(), "{:?}", result.diagnostics);
+        } else {
+            assert!(
+                result
+                    .diagnostics
+                    .iter()
+                    .any(|d| d.diagnostic_id == Some(DiagnosticId::ReturnThreadLoweringPending)),
+                "{:?}",
+                result.diagnostics
+            );
+        }
+        for (source, expected) in [
+            (
+                "functio f() → vacuum { redde filum }".to_owned(),
+                DiagnosticId::ReturnThreadOutsideLane,
+            ),
+            (lane("redde filum 1"), DiagnosticId::ReturnThreadWithValue),
+            (
+                lane("sit (f32) → vacuum f ← functio (f32 x) → vacuum { redde filum }"),
+                DiagnosticId::ReturnThreadInNestedBody,
+            ),
+        ] {
+            let result = analyze_source_for_target_la(&source, target);
+            assert!(
+                result
+                    .diagnostics
+                    .iter()
+                    .any(|d| d.diagnostic_id == Some(expected)),
+                "{:?}",
+                result.diagnostics
+            );
+        }
+    }
+}

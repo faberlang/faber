@@ -721,6 +721,7 @@ impl FunctionBuilder<'_> {
                     Some(advance_blocks[level])
                 };
                 self.scopes.breakables.push(BreakableContext {
+                    lane_exit: None,
                     perge_target,
                     rumpe_target,
                     rumpe_used: false,
@@ -731,6 +732,7 @@ impl FunctionBuilder<'_> {
             }
             // Innermost unlabeled context preserves bare `break`/`continue` semantics on the flat walk.
             self.scopes.breakables.push(BreakableContext {
+                lane_exit: None,
                 perge_target: Some(increment),
                 rumpe_target: after,
                 rumpe_used: false,
@@ -741,6 +743,7 @@ impl FunctionBuilder<'_> {
             coordinates.len() + 1
         } else {
             self.scopes.breakables.push(BreakableContext {
+                lane_exit: None,
                 perge_target: Some(increment),
                 rumpe_target: after,
                 rumpe_used: false,
