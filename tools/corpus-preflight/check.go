@@ -23,6 +23,7 @@ type goContext struct {
 	imports types.Importer
 	err     error
 	missing *string
+	sizes   types.Sizes
 }
 type trackingImporter struct {
 	inner   types.Importer
@@ -57,6 +58,11 @@ func (c *checker) check(r request) response {
 func loadGoContext(ctx context) *goContext {
 	g := &goContext{}
 	g.missing = new(string)
+	g.sizes = types.SizesFor("gc", ctx.GoArch)
+	if g.sizes == nil {
+		g.err = fmt.Errorf("unsupported gc GOARCH %q", ctx.GoArch)
+		return g
+	}
 	if !filepath.IsAbs(ctx.RuntimeDir) || !version.IsValid(ctx.GoVersion) {
 		g.err = fmt.Errorf("absolute runtime_dir and go_version are required")
 		return g
@@ -76,8 +82,9 @@ func loadGoContext(ctx context) *goContext {
 	}
 	deadline, cancel := stdcontext.WithTimeout(stdcontext.Background(), 45*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(deadline, "go", "list", "-deps", "-export", "-json=ImportPath,Export", "std", "./...")
+	cmd := exec.CommandContext(deadline, "go", "list", "-compiler=gc", "-deps", "-export", "-json=ImportPath,Export", "std", "./...")
 	cmd.Dir = ctx.RuntimeDir
+	cmd.Env = append(os.Environ(), "GOARCH="+ctx.GoArch)
 	var stdout, stderr strings.Builder
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -132,7 +139,7 @@ func (c *checker) checkGo(r request) response {
 	}
 	*g.missing = ""
 	var diagnostics strings.Builder
-	cfg := types.Config{Importer: g.imports, GoVersion: r.Context.GoVersion, Error: func(err error) {
+	cfg := types.Config{Importer: g.imports, Sizes: g.sizes, GoVersion: r.Context.GoVersion, Error: func(err error) {
 		if diagnostics.Len() < maxDiagnostic {
 			message := err.Error()
 			remaining := maxDiagnostic - diagnostics.Len()

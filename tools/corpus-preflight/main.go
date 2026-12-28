@@ -16,6 +16,7 @@ const maxDiagnostic = 64 << 10
 type context struct {
 	RuntimeDir  string `json:"runtime_dir,omitempty"`
 	GoVersion   string `json:"go_version,omitempty"`
+	GoArch      string `json:"go_arch,omitempty"`
 	PCH         string `json:"pch,omitempty"`
 	IncludeDir  string `json:"include_dir,omitempty"`
 	Sysroot     string `json:"sysroot,omitempty"`

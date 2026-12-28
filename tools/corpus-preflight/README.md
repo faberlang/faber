@@ -24,7 +24,7 @@ include="$PWD/emitters-rs/c/runtime/c"
 
 Supply the compiler's absolute resource directory, its SDK/sysroot directory (`xcrun --show-sdk-path` on macOS; typically `/` on Linux), the absolute runtime include directory and the PCH path. Generate the PCH for the same compiler, target, flags, SDK and runtime header as the requests. The helper uses `-x c -O0 -pthread -I <include_dir> -include-pch <pch> -isysroot <sysroot> -resource-dir <resource_dir>`.
 
-For Go, supply the absolute directory of the exact `faber/rt` runtime module and a Go language version such as `go1.22`. On the first request for a context, the helper runs `go list -deps -export -json=ImportPath,Export std ./...` in that directory, using the service's inherited Go toolchain and environment. It caches export paths and importer data for that context. Ensure the Go executable, build cache, module dependencies, GOOS/GOARCH and relevant Go environment match the intended compilation. Arbitrary modules outside the runtime dependency closure and standard library are not resolved. Import data must remain readable for the life of the service.
+For Go, supply the absolute directory of the exact `faber/rt` runtime module and a Go language version such as `go1.22`, and an explicit target architecture such as `amd64` or `386`. On the first request for a context, the helper runs `go list -deps -export -json=ImportPath,Export std ./...` in that directory, using the service's inherited Go toolchain and environment. It uses the gc compiler with the requested GOARCH for export data and `go/types` integer sizes, and caches export paths and importer data for that context. Ensure the Go executable, build cache, module dependencies, GOOS and relevant Go environment match the intended compilation. Arbitrary modules outside the runtime dependency closure and standard library are not resolved. Import data must remain readable for the life of the service.
 
 Contexts and their files, environment and toolchain must stay immutable for a process lifetime; restart the helper after changes, including an unavailable context. Each C request creates and disposes a translation unit. Each Go request uses a new file set and package scope; only imported package data is shared. Requests are processed sequentially. The helper may execute `go list` once for each distinct Go context, never for each fixture in a reused context.
 
@@ -33,7 +33,7 @@ Contexts and their files, environment and toolchain must stay immutable for a pr
 Send one UTF-8 JSON object per line to stdin; stdout contains one JSON response line per request, in order. stderr is reserved for process errors. For example:
 
 ```json
-{"version":1,"id":"case-1","language":"go","source":"package main\nfunc main() {}\n","context":{"runtime_dir":"/absolute/runtime","go_version":"go1.22"}}
+{"version":1,"id":"case-1","language":"go","source":"package main\nfunc main() {}\n","context":{"runtime_dir":"/absolute/runtime","go_version":"go1.22","go_arch":"amd64"}}
 {"version":1,"id":"case-2","language":"c","source":"int main(void) { return 0; }\n","context":{"pch":"/absolute/faber.pch","include_dir":"/absolute/include","sysroot":"/absolute/sdk","resource_dir":"/absolute/clang/resources"}}
 ```
 

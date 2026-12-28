@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"go/importer"
 	"go/token"
+	"go/types"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -60,7 +62,7 @@ func TestResidentChecks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	contexts := map[string]context{"c": {PCH: pch, IncludeDir: dir, Sysroot: sysroot, ResourceDir: strings.TrimSpace(string(resource))}, "go": {RuntimeDir: runtimeDir, GoVersion: "go1.22"}}
+	contexts := map[string]context{"c": {PCH: pch, IncludeDir: dir, Sysroot: sysroot, ResourceDir: strings.TrimSpace(string(resource))}, "go": {RuntimeDir: runtimeDir, GoVersion: "go1.22", GoArch: runtime.GOARCH}}
 	sources := map[string][]string{"c": {"number f(void) { return 1; }", "number f(void) { return unknown; }", "number f(void) { return 2; }"}, "go": {"package p\nimport _ \"faber/rt\"\nvar _ = 1", "package p\nvar _ = missing", "package p\nvar _ = 2"}}
 	c := newChecker()
 	defer c.close()
@@ -169,5 +171,29 @@ func TestCorruptExportUnavailable(t *testing.T) {
 	imp := trackingImporter{inner: inner, missing: &missing}
 	if _, err := imp.Import("broken"); err == nil || missing != "broken" {
 		t.Fatalf("error=%v missing=%q", err, missing)
+	}
+}
+
+func TestGoArchitectureSizes(t *testing.T) {
+	checker := newChecker()
+	defer checker.close()
+	ctx := context{GoVersion: "go1.22", GoArch: "386"}
+	missing := ""
+	checker.goContexts[ctx] = &goContext{sizes: types.SizesFor("gc", ctx.GoArch), missing: &missing}
+	source := "package p\nconst n int = 1 << 32\n"
+	got := checker.check(request{ID: "overflow", Language: "go", Source: &source, Context: ctx})
+	dir := t.TempDir()
+	file := filepath.Join(dir, "overflow.go")
+	if err := os.WriteFile(file, []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("go", "tool", "compile", "-o", filepath.Join(dir, "overflow.o"), file)
+	cmd.Env = append(os.Environ(), "GOOS=linux", "GOARCH=386")
+	if err := cmd.Run(); err == nil || got.Status != "rejected" {
+		t.Fatalf("compiler=%v checker=%+v", err, got)
+	}
+	invalid := loadGoContext(context{GoArch: "not-an-architecture"})
+	if invalid.err == nil {
+		t.Fatal("unsupported GOARCH accepted")
 	}
 }
