@@ -1107,7 +1107,7 @@ fn three_local_graph_reuses_unchanged_dependents() {
 }
 
 #[test]
-fn provider_with_three_local_modules_is_ineligible() {
+fn provider_with_three_local_modules_reuses_cache() {
     let fx = EligibleFixture::new(HELPER_V1);
     write_file(
         &fx.app_root.join("src/extra.fab"),
@@ -1130,23 +1130,103 @@ fn provider_with_three_local_modules_is_ineligible() {
         &StubSingle::new(fx.script_dir.join("negative")),
     );
     let cache = report.cases[0].cache.as_ref().expect("cache");
-    assert!(matches!(
-        cache.miss_reason,
-        Some(CacheMissReason::IneligiblePackageShape { .. })
-    ));
+    assert_eq!(cache.status, CacheStatus::Miss);
     assert_eq!(report.cases[0].frontend_analyses, 3);
     assert!(!cache.verdicts_reused);
-    assert!(cache.baseline_digest.is_none());
+    assert!(cache.baseline_digest.is_some());
     let again = run_manifest(
         &manifest,
         &fx.config(&["c"]),
         &StubSingle::new(fx.script_dir.join("negative-again")),
     );
-    assert!(matches!(
-        again.cases[0].cache.as_ref().expect("cache").miss_reason,
-        Some(CacheMissReason::IneligiblePackageShape { .. })
-    ));
-    assert_eq!(again.cases[0].frontend_analyses, 3);
+    let cache = again.cases[0].cache.as_ref().expect("cache");
+    assert_eq!(cache.status, CacheStatus::Hit);
+    assert!(!cache.verdicts_reused);
+    assert_eq!(again.cases[0].frontend_analyses, 0);
+    assert_eq!(report.summary.passed, again.summary.passed);
+}
+
+#[test]
+fn empty_package_shape_is_ineligible() {
+    let root = PathBuf::from("/virtual/package");
+    let spec = radix::program::discovery::PackageSpec {
+        package_root: root.clone(),
+        source_root: root.clone(),
+        entry: root.join("main.fab"),
+        templates: BTreeMap::new(),
+        manifest_backed: true,
+        explicit_file_input: false,
+        entry_import_dir: None,
+    };
+    let program = radix::program::analyze::AnalyzedProgram::from_spec(spec);
+    assert!(super::unified_cache_store::check_eligible_shape(&program).is_err());
+}
+
+#[test]
+fn multiple_providers_are_reused_and_missing_provider_is_rechecked() {
+    let fx = EligibleFixture::new(HELPER_V1);
+    let second = fx.libhome.join("second");
+    write_file(
+        &second.join("faber.toml"),
+        &EXT_MANIFEST.replace("ext", "second"),
+    );
+    write_file(&second.join("src/lib.fab"), EXT_LIB);
+    let path = second.display();
+    let lock_path = fx.app_root.join("faber.lock");
+    let mut lock = fs::read_to_string(&lock_path).expect("lock");
+    lock.push_str(&format!("[[package]]\nname = \"second\"\nversion = \"1.0.0\"\nsource = \"path:{path}\"\npackage_root = \"{path}\"\nkind = \"source\"\ntarget_language = \"\"\ntarget_triple = \"\"\ntarget_manifest = \"\"\ninterface_root = \"{path}/src\"\nartifact = \"\"\ncrate = \"\"\nrustc = \"\"\n"));
+    write_file(&lock_path, &lock);
+    write_file(
+        &fx.app_root.join("faber.toml"),
+        &APP_MANIFEST.replace("ext = \"1.0.0\"", "ext = \"1.0.0\"\nsecond = \"1.0.0\""),
+    );
+    write_file(
+        &fx.entry,
+        &MAIN_SRC
+            .replace(
+                "import from \"ext:lib\" let ext",
+                "import from \"ext:lib\" let ext\nimport from \"second:lib\" let second",
+            )
+            .replace(
+                "helper.compute(5) + ext.scale(2)",
+                "helper.compute(5) + ext.scale(2) + second.scale(0)",
+            ),
+    );
+    let manifest = fx.manifest(&["c"]);
+    let cfg = fx.config(&["c"]);
+    let cold = run_manifest(
+        &manifest,
+        &cfg,
+        &StubSingle::new(fx.script_dir.join("multi-cold")),
+    );
+    assert!(
+        cold.cases[0]
+            .cache
+            .as_ref()
+            .expect("cold")
+            .baseline_digest
+            .is_some()
+    );
+    let warm = run_manifest(
+        &manifest,
+        &cfg,
+        &StubSingle::new(fx.script_dir.join("multi-warm")),
+    );
+    let cache = warm.cases[0].cache.as_ref().expect("warm");
+    assert_eq!(cache.status, CacheStatus::Hit);
+    assert_eq!(warm.cases[0].frontend_analyses, 0);
+    assert!(!cache.verdicts_reused);
+    assert_eq!(cold.summary.passed, warm.summary.passed);
+    fs::rename(second.join("src/lib.fab"), second.join("src/missing.fab")).expect("move provider");
+    let missing = run_manifest(
+        &manifest,
+        &cfg,
+        &StubSingle::new(fx.script_dir.join("multi-missing")),
+    );
+    assert_ne!(
+        missing.cases[0].cache.as_ref().expect("missing").status,
+        CacheStatus::Hit
+    );
 }
 
 fn find_first_blob(dir: &Path) -> Option<PathBuf> {
