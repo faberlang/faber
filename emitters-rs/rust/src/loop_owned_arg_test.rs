@@ -300,6 +300,73 @@ fn owned_binder_call_clones_only_when_reused() {
 }
 
 #[test]
+fn hir_function_index_preserves_first_function_only() {
+    let ids = Ids::new();
+    let mut interner = Interner::new();
+    let types = TypeTable::new();
+    let void = types.primitive(Primitive::Void);
+    let first = interner.intern("first");
+    let second = interner.intern("second");
+    let later = interner.intern("later");
+    let struct_name = interner.intern("Struct");
+    let method_name = interner.intern("method");
+    let duplicate = ids.def();
+    let shared = ids.def();
+    let method = ids.def();
+    let struct_only = ids.def();
+    let imported = ids.def();
+    let make_function = |def, name| func_item(&ids, def, name, vec![], void, block(vec![], None));
+    let make_struct = |def, methods| HirItem {
+        annotations: vec![],
+        id: ids.hir(),
+        def_id: def,
+        kind: HirItemKind::Struct(radix_hir::HirStruct {
+            name: struct_name,
+            type_params: vec![],
+            fields: vec![],
+            methods,
+            implements: vec![],
+        }),
+        span: span(),
+    };
+    let hir = module(vec![
+        make_function(duplicate, first),
+        make_function(duplicate, second),
+        make_struct(shared, vec![]),
+        make_function(shared, later),
+        make_struct(
+            struct_only,
+            vec![radix_hir::HirMethod {
+                def_id: method,
+                func: func(method_name, vec![], void, block(vec![], None)),
+                annotations: vec![],
+                receiver: radix_hir::HirReceiver::Ref,
+                span: span(),
+            }],
+        ),
+        HirItem {
+            annotations: vec![],
+            id: ids.hir(),
+            def_id: imported,
+            kind: HirItemKind::Import(radix_hir::HirImport {
+                path: interner.intern("./provider"),
+                visibility: radix_syntax::Visibility::Private,
+                items: vec![],
+                selective: true,
+                target: None,
+            }),
+            span: span(),
+        },
+    ]);
+    let codegen = RustCodegen::new_with_types(&hir, &interner, &types);
+    assert_eq!(codegen.hir_function(duplicate).unwrap().name, first);
+    assert_eq!(codegen.hir_function(shared).unwrap().name, later);
+    assert!(codegen.hir_function(struct_only).is_none());
+    assert!(codegen.hir_function(method).is_none());
+    assert!(codegen.hir_function(imported).is_none());
+}
+
+#[test]
 fn indexed_function_calls_match_linear_lookup_and_scale() {
     fn run(n: usize) -> (usize, usize) {
         let ids = Ids::new();
