@@ -46,6 +46,7 @@ fn norma_cache_reuses_rlib_and_links_shared_runtime() {
         BuildKind::Binary,
         false,
         false,
+        false,
         "fn main() { assert_eq!(faber_gen_norma::value(), faber::value()); }",
     );
     assert!(plan.needs_norma && plan.needs_faber && plan.needs_leaf);
