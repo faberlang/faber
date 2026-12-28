@@ -453,7 +453,7 @@ fn unsupported_probe_single_variant_discretio_zero_lowers() {
 
 #[test]
 fn map_fields_record_lowers_through_real_pipeline() {
-    let source = "functio copia(ratio<nomen: textus, aetas: numerus> r) → ratio<nomen: textus, aetas: numerus> { redde mapa ex r sit x { redde x } }";
+    let source = "functio copia(ratio<nomen: textus, aetas: signatus> r) → ratio<nomen: textus, aetas: signatus> { redde mapa ex r sit x { redde x } }";
     assert_eq!(lower_source(source), Ok(()));
 }
 
@@ -466,7 +466,7 @@ fn map_fields_class_lowers_with_static_field_excluded() {
 
 #[test]
 fn map_fields_rebuilds_from_captured_locals() {
-    let source = "functio copia(ratio<a: signatus, b: numerus> r) → ratio<a: signatus, b: numerus> { redde mapa ex r sit x { redde x } }";
+    let source = "functio copia(ratio<a: signatus, b: signatus> r) → ratio<a: signatus, b: signatus> { redde mapa ex r sit x { redde x } }";
     super::range_lockstep_pipeline_test::with_lowered_case_mode_and_interner(
         source,
         "la",

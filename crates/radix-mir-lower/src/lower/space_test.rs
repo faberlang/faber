@@ -1534,6 +1534,9 @@ fn observe() → record<values: tensor<signed, [3, 3]>, valid: tensor<bool, [3, 
 }
 "#,
     );
+    if std::env::var_os("FABER_DUMP_SPACE_MAP_MIR").is_some() {
+        eprintln!("{}", radix_mir::dump_program(lowered.validated.program()));
+    }
     let function = find_mir_function(&lowered, "observe");
     let calls: Vec<_> = function
         .blocks

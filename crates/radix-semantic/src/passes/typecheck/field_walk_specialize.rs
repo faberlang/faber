@@ -753,12 +753,17 @@ impl HirVisitorMut for Retarget<'_> {
                 HirExpressionKind::MapFields {
                     source,
                     additional,
+                    space_map,
+                    authored_body,
                     steps,
                     ..
                 } => {
                     self.visit_expr_mut(source);
                     for (source, _, _) in additional {
                         self.visit_expr_mut(source);
+                    }
+                    if *space_map {
+                        self.visit_block_mut(authored_body);
                     }
                     for step in steps {
                         self.visit_block_mut(&mut step.body);

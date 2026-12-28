@@ -1854,3 +1854,47 @@ fn monomorphized_functions_keep_distinct_local_binding_types_for_exact_store() {
         output.code
     );
 }
+
+#[test]
+fn space_map_is_refused_before_field_map_emission() {
+    let mut interner = Interner::new();
+    let function_name = interner.intern("observe");
+    let binder_name = interner.intern("point");
+    let types = TypeTable::new();
+    let integer = types.primitive(Primitive::Int);
+    let source = expr(2, HirExpressionKind::Literal(HirLiteral::Int(0)), integer);
+    let map = expr(
+        1,
+        HirExpressionKind::MapFields {
+            source: Box::new(source),
+            binder: DefId(3),
+            binder_name,
+            additional: vec![],
+            name_binding: None,
+            coordinates: vec![],
+            space_map: true,
+            conversion: None,
+            authored_body: Box::new(HirBlock::simple(Vec::new(), None, span())),
+            steps: vec![],
+        },
+        integer,
+    );
+    let function = method(DefId(1), function_name, integer, map).func;
+    let hir = module_of(vec![HirItem {
+        annotations: Vec::new(),
+        id: HirId(3),
+        def_id: DefId(1),
+        kind: HirItemKind::Function(Box::new(function)),
+        span: span(),
+    }]);
+    let error = GoCodegen::new(&hir, &types, &interner)
+        .generate(&hir, &types, &interner)
+        .expect_err("space maps must not be lowered as field maps");
+    assert!(
+        error
+            .args
+            .iter()
+            .any(|arg| arg.name == "issue" && arg.value == "go_space_map_unsupported_not_yet"),
+        "{error:?}"
+    );
+}

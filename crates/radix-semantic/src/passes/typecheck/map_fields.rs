@@ -112,15 +112,16 @@ pub(super) fn check_space_map_expr(
     checker.pop_scope();
     let term = checker.resolve_inferred_type(inferred.unwrap_or(checker.error_type));
     let element = conversion.unwrap_or(term);
+    let storage_element = checker.peel_nominal_aliases(checker.resolve_inferred_type(element));
     if !checker.is_tensor_numeric_element(element)
         || !matches!(
-            checker.types.get(element),
+            checker.types.get(storage_element),
             Type::Primitive(_) | Type::SizedNumeric(_, _)
         )
     {
         checker.error_id(
             SemanticErrorKind::TypeMismatch,
-            radix_diagnostics::DiagnosticId::TensorArithmeticNumericElementRequired,
+            radix_diagnostics::DiagnosticId::SpaceMapElementUnsupported,
             span,
         );
         return checker.error_type;

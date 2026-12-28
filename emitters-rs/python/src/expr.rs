@@ -2290,6 +2290,11 @@ fn write_remaining_value(
         HirExpressionKind::ForFields { .. } => {
             return Err(not_yet("itera_campi", "concrete field walk"));
         }
+        HirExpressionKind::MapFields {
+            space_map: true, ..
+        } => {
+            return Err(not_yet("space_map", "space map"));
+        }
         HirExpressionKind::MapFields { .. } => {
             return Err(not_yet("map_fields", "concrete field map"));
         }

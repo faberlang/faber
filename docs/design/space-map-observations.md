@@ -1,6 +1,6 @@
 # Mapping spaces to ordinary tensors
 
-This design settles [#3060](https://github.com/faberlang/faber/issues/3060). Space mapping and the saved-value reduction example remain implementation work in [#3061](https://github.com/faberlang/faber/issues/3061); the examples below are expectations, not claims of current execution. Spaces and tensors remain distinct: this design introduces no tensor indexed by a space type, implicit conversion between them, or change to `↠`, `↞`, or ordinary tensor semantics.
+This design settles [#3060](https://github.com/faberlang/faber/issues/3060) and specifies the behavior for [#3061](https://github.com/faberlang/faber/issues/3061). The examples below are expected results, not claims of execution. Spaces and tensors remain distinct: this design introduces no tensor indexed by a space type, implicit conversion between them, or change to `↠`, `↞`, or ordinary tensor semantics.
 
 ## Map result
 

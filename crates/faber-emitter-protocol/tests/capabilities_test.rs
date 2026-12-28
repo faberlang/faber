@@ -749,3 +749,27 @@ fn lir_negotiates_canonical_format_1_and_refuses_missing_features_pre_dispatch()
         }]
     );
 }
+
+#[test]
+fn wasm_advertised_hir_schema_is_checked_against_current_compiler() {
+    let source = include_str!("../../../emitters/wasm/src/protocol.fab");
+    let json = source
+        .split_once("return «")
+        .and_then(|(_, rest)| rest.split_once('»'))
+        .map(|(json, _)| json)
+        .expect("WASM capabilities document");
+    let caps: Capabilities = serde_json::from_str(json).expect("WASM capabilities parse");
+    let hir = caps
+        .input_tiers
+        .iter()
+        .find(|tier| tier.tier == faber_emitter_protocol::Tier::Hir)
+        .expect("WASM advertises HIR input");
+    if !hir.schema_versions.is_empty() && hir.formats.is_empty() {
+        let supported = hir.schema_versions.contains(&HIR_SCHEMA);
+        assert_eq!(
+            caps.validate().is_ok(),
+            supported,
+            "legacy HIR schema negotiation must follow the actual advertised set"
+        );
+    }
+}

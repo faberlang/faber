@@ -9246,3 +9246,7 @@ help = "list the destination's complete `at` coordinate tuple in declaration ord
 [diagnostics.E2035]
 message = "targeted control transfer cannot cross a control-flow boundary"
 help = "keep targeted control transfers inside the enclosing boundary"
+
+[diagnostics.E2036]
+message = "space map result element has no supported initialized tensor representation"
+help = "return a type with supported tensor storage and an initialized default"

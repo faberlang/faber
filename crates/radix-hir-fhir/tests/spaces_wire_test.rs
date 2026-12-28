@@ -466,7 +466,7 @@ fn multi_module_space_roundtrips_all_formats_preserving_identities_and_order() {
 
     validate_hir_artifact_with_external_defs(&artifact, &ext).expect("fresh fixture validates");
 
-    // 1. Legacy schema-171 S-expression round-trip (package scoped).
+    // 1. Legacy schema-172 S-expression round-trip (package scoped).
     let sexp_text = encode_sexp(&artifact).expect("encode legacy sexp");
     let decoded_sexp =
         decode_sexp_with_external_defs(&sexp_text, &ext).expect("decode package sexp");

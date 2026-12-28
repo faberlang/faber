@@ -611,6 +611,7 @@ impl HirVisitorMut for DefRewriter<'_> {
                 binder,
                 additional,
                 name_binding,
+                coordinates,
                 ..
             } => {
                 self.def(binder);
@@ -620,6 +621,7 @@ impl HirVisitorMut for DefRewriter<'_> {
                 if let Some((def, _)) = name_binding {
                     self.def(def);
                 }
+                self.defs(coordinates);
             }
             HirExpressionKind::Reduction {
                 coordinates,

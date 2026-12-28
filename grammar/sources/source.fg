@@ -2150,12 +2150,12 @@ qualified_ident := IDENTIFIER ('.' IDENTIFIER)*
 praefixum_expr := 'praefixum' block_stmt
 scriptum_expr  := 'scriptum' '(' STRING (',' expression)* ')'
 lege_expr      := 'lege' 'lineam'?
-# One concrete record or rebuildable accessible class source and one value
-# binder execute on clif. Pure bodies return each immediate field value with its
-# original type and label; the result retains the source type. Field order and
-# automatic descent are not promised. Multiple sources, coordinates, and result
-# conversion remain staged. `et` joins lockstep sources and binders; comma heads
-# are refused.
+# A field map walks immediate fields of records or rebuildable classes with a
+# pure body; lockstep sources have matching labels and `apud` binds a field name.
+# An explicit result type builds a record; field order and descent are not promised.
+# A space map binds positions with `apud` and builds initialized value and
+# validity tensors, retaining base positions and holes. `et` joins source binders;
+# comma heads are refused.
 mapa_expr := 'mapa' 'ex' equality ('et' equality)* apud_clause? ('sit' IDENTIFIER ('et' IDENTIFIER)*)? ('→' type_annotation)? block_stmt
 # General shaped-source reduction. `via` is mandatory; the operator is one of
 # the ten locale-pack words below. Grouping is contextual.

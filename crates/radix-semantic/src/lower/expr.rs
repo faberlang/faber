@@ -452,8 +452,6 @@ pub fn lower_expr(lowerer: &mut Lowerer, expr: &Expr) -> HirExpression {
         ExprKind::CarriedReduce(reduction) => lower_carried_reducta(lowerer, reduction, span),
         ExprKind::Scan(scan_expr) => lower_scan(lowerer, scan_expr, id),
         ExprKind::Map(map) => {
-            lowerer.interner.intern("values");
-            lowerer.interner.intern("valid");
             let space_source = map
                 .sources
                 .first()
@@ -480,6 +478,10 @@ pub fn lower_expr(lowerer: &mut Lowerer, expr: &Expr) -> HirExpression {
                     }
                     _ => false,
                 });
+            if space_source {
+                lowerer.interner.intern("values");
+                lowerer.interner.intern("valid");
+            }
             // Each source has one value binder; a field name has one coordinate.
             let head_refusal = if map.binders.len() != map.sources.len() {
                 Some(radix_diagnostics::DiagnosticId::MapFieldsRequiresSingleBinder)

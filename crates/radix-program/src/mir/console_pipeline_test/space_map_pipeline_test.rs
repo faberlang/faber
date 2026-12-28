@@ -25,6 +25,23 @@ main {
     assert result.valid[[0, 0]] ≡ true
     assert result.valid[[1, 1]] ≡ false
     assert result.valid[[1, 2]] ≡ true
+    let signed sum ← reduce via sum from Grid at [i, j] let p {
+        return result.values[[i, j]]
+    }
+    let signed minimum ← (reduce via min from Grid at [i, j] let p {
+        return result.values[[i, j]]
+    }) coalesce 0
+    let signed direct ← reduce via sum from Grid let p {
+        return p.x * p.x * p.y
+    }
+    assert sum ≡ 624
+    assert minimum ≡ 4
+    assert sum ≡ direct
+    let _ after ← Grid[4]
+    let list<signed, [2]> positions ← Grid.indices(after)
+    assert positions[0] ≡ 1
+    assert positions[1] ≡ 2
+    assert result.values[[positions[0], positions[1]]] ≡ 64
     let record<values: tensor<signed, [3, 3]>, valid: tensor<bool, [3, 3]>> empty ← map from Empty at [i, j] let p → signed {
         return p.x
     }

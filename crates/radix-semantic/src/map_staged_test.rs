@@ -700,3 +700,26 @@ fn observe() → record<values: tensor<signed, [2]>, valid: tensor<bool, [2]>> {
         result.result.diagnostics
     );
 }
+
+#[test]
+fn space_map_rejects_unsupported_element_storage() {
+    let mut config = crate::PassConfig::for_checking();
+    config.locale_pack = Some(
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .unwrap(),
+    );
+    let result = crate::test_support::analyze_source_with_config(
+        r#"
+space Grid { axis size x ∈ [2, 4] }
+fn observe() → signed {
+    return map from Grid at [i] let p → string { return "x" }
+}
+"#,
+        config,
+    );
+    assert!(
+        find_id(&result, DiagnosticId::SpaceMapElementUnsupported),
+        "{:?}",
+        result.result.diagnostics
+    );
+}

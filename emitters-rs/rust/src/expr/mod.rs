@@ -1724,6 +1724,17 @@ fn generate_expr_with_emitter_inner(
                 )],
             ));
         }
+        HirExpressionKind::MapFields {
+            space_map: true, ..
+        } => {
+            return Err(CodegenError::not_yet(
+                "space maps are not emitted".to_owned(),
+                vec![radix_diagnostics::DiagnosticArg::new(
+                    "issue",
+                    "rust_space_map_unsupported_not_yet",
+                )],
+            ));
+        }
         HirExpressionKind::MapFields { .. } => {
             // A concrete field map stays refused until its MIR lowering lands.
             return Err(CodegenError::not_yet(
