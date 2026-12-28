@@ -703,11 +703,11 @@ impl Emitter<'_> {
         // A character payload is a code point in the integer slot, but displays as
         // the Unicode scalar itself rather than its number.
         let shown = if class == Ty::Char {
-            self.support.need(Helper::Text);
-            format!(
-                "faber_char_text_into((uint32_t)({}), (char[5]){{0}})",
-                payload.text
-            )
+            // WHY: `faber_char_text_into` writes into a block-scoped stack buffer with no
+            // `faber_text_header`. Allocate via `faber_char_text` so both arms of the conditional
+            // carry valid text metadata and arena/static lifetime into `faber_join` or `faber_text_hdr`.
+            self.support.need(Helper::TextAlloc);
+            format!("faber_char_text(faber_a, (uint32_t)({}))", payload.text)
         } else {
             self.show(&payload)?
         };
@@ -722,3 +722,7 @@ impl Emitter<'_> {
         matches!(expr.kind, HirExpressionKind::Literal(HirLiteral::Nil))
     }
 }
+
+#[cfg(test)]
+#[path = "option_test.rs"]
+mod option_test;
