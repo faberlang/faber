@@ -276,3 +276,78 @@ fn conversation_table_reclaims_tombstoned_slots_without_growth_or_cross_reset_cl
         "tempus:monotonicum"
     );
 }
+
+#[test]
+fn stackless_handler_copies_frame_and_cleans_up_before_child_arena_release() {
+    static CANCELLED: AtomicUsize = AtomicUsize::new(0);
+    unsafe extern "C" fn resume(env: *mut u8, out: *mut i64, cancel: i8) -> i8 {
+        let frame = env.cast::<u128>();
+        if cancel != 0 {
+            CANCELLED.fetch_add(1, Ordering::AcqRel);
+            return 0;
+        }
+        unsafe { *out = *frame as i64 };
+        1
+    }
+    let root = Arena::new();
+    let arena = &raw const root;
+    let previous = arena_enter_child(arena);
+    let route = b"fixture:stackless-child";
+    let handle =
+        unsafe { __faber_clif_v1_sermo_open_handler(arena, route.as_ptr(), route.len() as i64) };
+    let mut env = [42_u128];
+    let installed = unsafe {
+        super::__faber_clif_v1_conversation_set_handler_stackless(
+            arena,
+            handle,
+            Some(resume),
+            env.as_ptr(),
+            16,
+            -1,
+            TAG_INT,
+        )
+    };
+    assert_eq!(installed, 1);
+    env[0] = 99;
+    assert_eq!(env[0], 99);
+    let frame = __faber_clif_v1_sermo_receive(arena, handle);
+    assert!(!frame.is_null());
+    assert_eq!(unsafe { (*frame).bits }, 42);
+    let cancelled = CANCELLED.load(Ordering::Acquire);
+    let child = arena_detach_active(arena, previous);
+    arena_release_child(arena, child);
+    assert_eq!(CANCELLED.load(Ordering::Acquire), cancelled + 1);
+    assert_handle_invalid(arena, handle);
+}
+
+#[test]
+fn stackless_handler_preserves_zero_error_payload() {
+    unsafe extern "C" fn fail(_env: *mut u8, out: *mut i64, _cancel: i8) -> i8 {
+        unsafe { *out = 0 };
+        -1
+    }
+    let root = Arena::new();
+    let arena = &raw const root;
+    let route = b"fixture:stackless-error";
+    let handle =
+        unsafe { __faber_clif_v1_sermo_open_handler(arena, route.as_ptr(), route.len() as i64) };
+    let env = [0_u128, 99_u128];
+    assert_eq!(
+        unsafe {
+            super::__faber_clif_v1_conversation_set_handler_stackless(
+                arena,
+                handle,
+                Some(fail),
+                env.as_ptr(),
+                32,
+                16,
+                TAG_INT,
+            )
+        },
+        1
+    );
+    assert!(__faber_clif_v1_sermo_receive(arena, handle).is_null());
+    assert_eq!(__faber_clif_v1_sermo_failed(arena, handle), 1);
+    assert_eq!(env[1], 99);
+    __faber_clif_v1_sermo_close(arena, handle);
+}

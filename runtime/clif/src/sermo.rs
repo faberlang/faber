@@ -652,7 +652,7 @@ struct Slot {
     /// losslessly across the handler-to-caller boundary.
     handler_reply: Option<(i32, i64)>,
     /// A parked generator and its arena-owned trampoline environment.
-    producer: Option<(i64, usize, i64)>,
+    producer: Option<(i64, usize, i64, bool)>,
     /// CLIF runtime cell tag of items yielded by this route's generator handler.
     generator_tag: i32,
     /// This route uses a generator, even after its producer is retired.
@@ -736,7 +736,7 @@ impl Slot {
         self.close_error = None;
         self.outgoing = VecDeque::new();
         (
-            self.producer.take().map(|(id, _, _)| id),
+            self.producer.take().map(|(id, _, _, _)| id),
             self.wire_stream.take(),
         )
     }
@@ -755,7 +755,7 @@ impl Drop for Slot {
         if let Some(stream) = self.wire_stream.take() {
             stream.close();
         }
-        if let Some((producer, _, _)) = self.producer.take() {
+        if let Some((producer, _, _, _)) = self.producer.take() {
             // SAFETY: `producer_finish` ignores `_arena`, cancels outside the
             // `CONVERSATIONS` lock, and joins the worker thread before the
             // arena's chunks (including the copied producer env) are reset or freed.
@@ -1598,6 +1598,60 @@ pub unsafe extern "C" fn __faber_clif_v1_conversation_set_handler_producer(
     error_offset: i64,
     reply_tag: i32,
 ) -> i64 {
+    unsafe {
+        install_handler_producer(
+            arena,
+            handle,
+            HandlerBody::Threaded(body),
+            env,
+            size,
+            error_offset,
+            reply_tag,
+        )
+    }
+}
+
+/// Attach a stackless callback using an arena-owned copy of its frame.
+///
+/// # Safety
+/// The callback and initialized frame must obey the stackless producer ABI.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_conversation_set_handler_stackless(
+    arena: *const super::Arena,
+    handle: i64,
+    body: Option<unsafe extern "C" fn(*mut u8, *mut i64, i8) -> i8>,
+    env: *const u128,
+    size: i64,
+    error_offset: i64,
+    reply_tag: i32,
+) -> i64 {
+    unsafe {
+        install_handler_producer(
+            arena,
+            handle,
+            HandlerBody::Stackless(body),
+            env,
+            size,
+            error_offset,
+            reply_tag,
+        )
+    }
+}
+
+enum HandlerBody {
+    Threaded(Option<unsafe extern "C" fn(*mut std::ffi::c_void) -> i64>),
+    Stackless(Option<unsafe extern "C" fn(*mut u8, *mut i64, i8) -> i8>),
+}
+
+unsafe fn install_handler_producer(
+    arena: *const super::Arena,
+    handle: i64,
+    body: HandlerBody,
+    env: *const u128,
+    size: i64,
+    error_offset: i64,
+    reply_tag: i32,
+) -> i64 {
     let Ok(size) = usize::try_from(size) else {
         return 0;
     };
@@ -1611,12 +1665,25 @@ pub unsafe extern "C" fn __faber_clif_v1_conversation_set_handler_producer(
     {
         return 0;
     }
-    // SAFETY: the caller supplies the initialized, aligned environment words.
+    // SAFETY: the caller supplies initialized, aligned environment words.
     let words = unsafe { std::slice::from_raw_parts(env, size / 16) };
     let copied = arena.put_slice(words) as *mut u128;
-    // SAFETY: the arena copy and body remain valid for the run.
-    let producer =
-        unsafe { super::producer::__faber_clif_v1_producer_start(arena, body, copied.cast()) };
+    let (producer, stackless) = match body {
+        HandlerBody::Threaded(body) => (
+            unsafe { super::producer::__faber_clif_v1_producer_start(arena, body, copied.cast()) },
+            false,
+        ),
+        HandlerBody::Stackless(body) => (
+            unsafe {
+                super::producer::__faber_clif_v1_producer_start_stackless(
+                    arena,
+                    body,
+                    copied.cast(),
+                )
+            },
+            true,
+        ),
+    };
     if producer == 0 {
         return 0;
     }
@@ -1629,8 +1696,8 @@ pub unsafe extern "C" fn __faber_clif_v1_conversation_set_handler_producer(
             Some(open) => {
                 let replaced = open
                     .producer
-                    .replace((producer, copied as usize, error_offset))
-                    .map(|(old, _, _)| old);
+                    .replace((producer, copied as usize, error_offset, stackless))
+                    .map(|(old, _, _, _)| old);
                 open.generator_tag = reply_tag;
                 open.generator = true;
                 open.generator_result = None;
@@ -1663,7 +1730,7 @@ fn generator_next(arena: *const super::Arena, handle: i64) -> Option<Option<(i32
         }
         (open.producer.take(), open.generator_tag)
     };
-    let Some((id, env, error_offset)) = producer else {
+    let Some((id, env, error_offset, stackless)) = producer else {
         return Some(None);
     };
     let mut value = 0;
@@ -1676,18 +1743,28 @@ fn generator_next(arena: *const super::Arena, handle: i64) -> Option<Option<(i32
         match slot(&mut table, handle) {
             None => ((status == 1).then_some(id), Some(None)),
             Some(open) if status == 1 && !open.closed && open.inbound_terminal.is_none() => {
-                open.producer = Some((id, env, error_offset));
+                open.producer = Some((id, env, error_offset, stackless));
                 (None, Some(Some(value)))
             }
             Some(open) => {
                 let finish_id = (status == 1).then_some(id);
                 if status == -1 && error_offset >= 0 {
+                    if stackless {
+                        // The callback returns its raw payload separately from the status.
+                        unsafe {
+                            *((env as *mut u8).add(error_offset as usize) as *mut i64) = value
+                        };
+                    }
                     // SAFETY: the trampoline stores its text error into this environment word
                     // before the terminal rendezvous, which synchronizes with this read.
                     let message = unsafe {
                         *((env as *const u8).add(error_offset as usize) as *const *const u8)
                     };
-                    let text = unsafe { super::text_str(super::text_bytes(message)).into_owned() };
+                    let text = if message.is_null() {
+                        String::new()
+                    } else {
+                        unsafe { super::text_str(super::text_bytes(message)).into_owned() }
+                    };
                     open.fault = Some(Fault::closed(LeafErrorKind::Unavailable, &text));
                     open.handler_error = Some(text);
                 }
@@ -3083,7 +3160,7 @@ pub extern "C" fn __faber_clif_v1_sermo_close(_arena: *const super::Arena, handl
             return 0;
         }
         open.closed = true;
-        let producer = open.producer.take().map(|(id, _, _)| id);
+        let producer = open.producer.take().map(|(id, _, _, _)| id);
         let wire_stream = open.wire_stream.take();
         if let Some(message) = open.ending_error() {
             open.close_error = Some(message);
@@ -3354,7 +3431,7 @@ pub(self) fn finish_with(
         if let Some(terminal) = open.inbound_terminal {
             return terminal;
         }
-        let producer = open.producer.take().map(|(id, _, _)| id);
+        let producer = open.producer.take().map(|(id, _, _, _)| id);
         let wire_stream = open.wire_stream.take();
         // The runner starts a not-yet-consumed leaf on inbound finish. Generator
         // handlers are already installed but remain parked until consumption.
