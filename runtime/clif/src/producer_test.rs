@@ -110,10 +110,33 @@ fn isolated_producer_test(name: &str) -> bool {
 fn table_entry() -> ProducerEntry {
     ProducerEntry {
         generation: 0,
+        order: 0,
+        owner: None,
         state: ProducerState::Dormant {
             body: empty_body,
             env: SendPtr(std::ptr::null_mut()),
         },
+    }
+}
+
+#[test]
+fn producer_reset_atomically_detaches_threaded_entries() {
+    let table = std::sync::Arc::new(std::sync::Mutex::new(ProducerTable::new()));
+    let handle = table.lock().unwrap().register(table_entry()).ok().unwrap();
+    let (ready, proceed) = std::sync::mpsc::channel();
+    let other = table.clone();
+    let pull = std::thread::spawn(move || {
+        proceed.recv().unwrap();
+        other.lock().unwrap().resume(handle).is_none()
+    });
+    let (handles, entries) = table.lock().unwrap().reset_handles();
+    ready.send(()).unwrap();
+    assert!(handles.is_empty());
+    assert_eq!(entries.len(), 1);
+    // A pull racing after reset acquired the lock cannot reserve this entry.
+    assert!(pull.join().unwrap());
+    for entry in entries {
+        close_entry(*entry);
     }
 }
 
@@ -417,6 +440,8 @@ fn producer_unread_reset_never_starts_worker() {
     let handle = local
         .register(ProducerEntry {
             generation: 0,
+            order: 0,
+            owner: None,
             state: ProducerState::Dormant {
                 body: silent_counting_body,
                 env: SendPtr(env_of(&state)),
@@ -661,6 +686,8 @@ fn table_reset_returns_and_joins_live_parked_producers() {
         let handle = local_table
             .register(ProducerEntry {
                 generation: 0,
+                order: 0,
+                owner: None,
                 state: ProducerState::Running {
                     resume: resume_to_body,
                     outcome: deliver_to_consumer,
@@ -773,6 +800,122 @@ fn stackless_producer_lifecycle_and_nested_callbacks() {
     assert_eq!(next(handle), (-1, 0));
     assert_eq!(next(handle), (0, 0));
     assert_eq!(failed.cancels, 0);
+}
+
+#[test]
+fn producer_reset_cancels_parent_before_reused_child_slot() {
+    if !isolated_producer_test("producer_reset_cancels_parent_before_reused_child_slot") {
+        return;
+    }
+    #[derive(Default)]
+    struct Frame {
+        child: i64,
+        child_cancels: usize,
+        observed_child_cleanup: bool,
+    }
+    unsafe extern "C" fn child(env: *mut u8, _: *mut i64, cancel: i8) -> i8 {
+        let frame = unsafe { &mut *env.cast::<Frame>() };
+        if cancel != 0 {
+            frame.child_cancels += 1;
+            0
+        } else {
+            1
+        }
+    }
+    unsafe extern "C" fn parent(env: *mut u8, _: *mut i64, cancel: i8) -> i8 {
+        if cancel != 0 {
+            let child_handle = unsafe { (*env.cast::<Frame>()).child };
+            finish(child_handle);
+            let frame = unsafe { &mut *env.cast::<Frame>() };
+            frame.observed_child_cleanup = frame.child_cancels == 1;
+            return 0;
+        }
+        let child_handle =
+            unsafe { __faber_clif_v1_producer_start_stackless(std::ptr::null(), Some(child), env) };
+        unsafe { (*env.cast::<Frame>()).child = child_handle };
+        assert_eq!(next(child_handle).0, 1);
+        1
+    }
+    let mut frame = Frame::default();
+    let env = std::ptr::from_mut(&mut frame).cast();
+    let dummy =
+        unsafe { __faber_clif_v1_producer_start_stackless(std::ptr::null(), Some(child), env) };
+    let outer =
+        unsafe { __faber_clif_v1_producer_start_stackless(std::ptr::null(), Some(parent), env) };
+    finish(dummy);
+    assert_eq!(next(outer).0, 1);
+    assert!(
+        ProducerTable::decode(frame.child).unwrap().0 < ProducerTable::decode(outer).unwrap().0
+    );
+    reset_producers();
+    assert!(frame.observed_child_cleanup);
+    assert_eq!(frame.child_cancels, 1);
+    assert_eq!(next(outer).0, 0);
+    assert_eq!(next(frame.child).0, 0);
+}
+
+#[test]
+fn producer_reset_preserves_owned_threaded_child_until_parent_cleanup() {
+    if !isolated_producer_test("producer_reset_preserves_owned_threaded_child_until_parent_cleanup")
+    {
+        return;
+    }
+    struct Frame {
+        state: std::sync::Arc<TestState>,
+        child: i64,
+        joined: bool,
+    }
+    unsafe extern "C" fn middle(env: *mut c_void) -> i64 {
+        let state = unsafe { &*env.cast::<TestState>() };
+        let _guard = state.enter();
+        let child = unsafe {
+            __faber_clif_v1_producer_start(std::ptr::null(), Some(silent_counting_body), env)
+        };
+        assert_eq!(next(child).0, 1);
+        unsafe { __faber_clif_v1_producer_yield(std::ptr::null(), 1) };
+        finish(child);
+        assert_eq!(state.live_bodies.load(Ordering::Acquire), 1);
+        0
+    }
+    unsafe extern "C" fn parent(env: *mut u8, _: *mut i64, cancel: i8) -> i8 {
+        let frame = unsafe { &mut *env.cast::<Frame>() };
+        if cancel != 0 {
+            finish(frame.child);
+            frame.joined = frame.state.live_bodies.load(Ordering::Acquire) == 0;
+            return 0;
+        }
+        frame.child = unsafe {
+            __faber_clif_v1_producer_start(std::ptr::null(), Some(middle), env_of(&frame.state))
+        };
+        assert_eq!(next(frame.child).0, 1);
+        1
+    }
+    let mut frame = Frame {
+        state: TestState::new(),
+        child: 0,
+        joined: false,
+    };
+    let handle = unsafe {
+        __faber_clif_v1_producer_start_stackless(
+            std::ptr::null(),
+            Some(parent),
+            std::ptr::from_mut(&mut frame).cast(),
+        )
+    };
+    assert_eq!(next(handle).0, 1);
+    let child = frame.child;
+    std::thread::spawn(move || {
+        reset_producers();
+        assert_eq!(next(child).0, 0);
+        finish(child);
+    })
+    .join()
+    .unwrap();
+    assert_eq!(frame.state.live_bodies.load(Ordering::Acquire), 2);
+    reset_producers();
+    assert!(frame.joined);
+    assert_eq!(frame.state.exits.load(Ordering::Acquire), 2);
+    assert_eq!(next(child).0, 0);
 }
 
 #[test]

@@ -26,13 +26,13 @@
 //!    drop with zero leaking) so [`crate::with_arguments`] and
 //!    [`crate::__faber_clif_v1_entry_args`] work without touching `faber_leaf::process`.
 //! 2. Enter [`ServiceRunGuard::enter`] with `hooks.services`.
-//! 3. Startup reset: `reset_conversations` (if `Some`), `reset_producers` (if `Some`),
+//! 3. Startup reset: `reset_producers` (if `Some`), `reset_conversations` (if `Some`),
 //!    `service_guard.reset_services()`, and [`crate::clear_cli_usage`].
 //! 4. Install process context (`argv`, `script_path`) iff `ProcessContextHooks` are bound.
 //! 5. Allocate the root [`Arena::new`] and run the body / `incipit`.
 //! 6. Ordered teardown (drop guards guarantee order on both normal return and unwind):
-//!    a. `reset_conversations` (if `Some`) while the arena is still live
-//!    b. `reset_producers` (if `Some`) while the arena is still live
+//!    a. `reset_producers` (if `Some`) while the arena is still live
+//!    b. `reset_conversations` (if `Some`) while the arena is still live
 //!    c. `service_guard.reset_services()` (selected stateful families in canonical order)
 //!    d. [`crate::clear_cli_usage`]
 //!    e. `drop(arena)`
@@ -108,11 +108,12 @@ impl RestrictedRunHooks {
     /// Execute optional conversation and producer resets, selected leaf service
     /// resets, and CLI usage cleanup in canonical order.
     pub fn reset_all(&self, service_guard: &ServiceRunGuard) {
-        if let Some(reset_conversations) = self.reset_conversations {
-            reset_conversations();
-        }
+        // Parent cancellation may finish nested conversation handles.
         if let Some(reset_producers) = self.reset_producers {
             reset_producers();
+        }
+        if let Some(reset_conversations) = self.reset_conversations {
+            reset_conversations();
         }
         service_guard.reset_services();
         clear_cli_usage();
