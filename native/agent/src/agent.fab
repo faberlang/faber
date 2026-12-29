@@ -163,7 +163,7 @@ fn run_tool_calls(config.Config cfg, signed step, list<gateway.ToolCall> calls, 
         log_tool_event(cfg, step, tc)
     }
 
-    let list<tools.BatchResult> results ← tools.execute_batch(calls, cfg.max_tool_output)
+    let list<tools.BatchResult> results ↢ tools.execute_batch(calls, cfg.max_tool_output, cfg.hosted)
 
     for from results let res {
         messages.append(make_tool_message(res.id, res.output))
@@ -317,8 +317,8 @@ fn maybe_prompt_synthesis(config.Config cfg, signed step, bool synthesize, mut l
     messages.append(make_message("user", "Maximum tool steps reached. Do not call any more tools. Emit your final response or JSON report now based on the evidence gathered."))
 }
 
-fn handle_no_tool_turn(config.Config cfg, signed step, gateway.TurnResult turn, signed length_retries, mut list<value> messages) → signed {
-    let tools.InboxEvent waited ← tools.wait_inbox()
+fn handle_no_tool_turn(config.Config cfg, signed step, gateway.TurnResult turn, signed length_retries, mut list<value> messages) async → signed {
+    let tools.InboxEvent waited ↢ tools.wait_inbox(cfg.hosted)
 
     if waited.cancelled then return 0
 
@@ -364,7 +364,7 @@ fn run(config.Config cfg) async → signed ⇥ string {
         messages.append(turn.raw_message)
 
         if turn.tool_calls.length() ≡ 0 {
-            let signed outcome ← handle_no_tool_turn(cfg, step, turn, length_retries, mut messages)
+            let signed outcome ↢ handle_no_tool_turn(cfg, step, turn, length_retries, mut messages)
 
             if outcome ≺ 0 then continue
 

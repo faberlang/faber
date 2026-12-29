@@ -201,6 +201,57 @@ delegate non-compiler routes to `LeafDispatch` (precedent:
   via `inbox_drain`, and parks on `inbox_wait` when active `notify`
   tasks remain.
 
+## Hosted session spike
+
+An embedding host can set `Config.hosted`, construct the generated
+`agent::run(cfg)` future, and wrap it in
+`faber_compiler_host::hosted::HostedSession::new(dispatch, future)`.
+Poll on a local executor that honors wakes. Each poll and cancellation
+installs that session's Sermo dispatch and console buffers for the duration
+of the operation. The CLI continues to use its original transport and
+blocking receivers.
+
+The embedding host supplies the following operations.
+
+- Answer `faber:compiler/tools_list` and `inbox_drain` immediately.
+  They still use synchronous receives. Return the allowed catalog for
+  the current session and enforce the same permissions on submission.
+- Accept the OpenAI-compatible request JSON on `faber:agent/complete`.
+  The host owns transport, credentials, timeouts and retries. Return
+  response JSON as a text item followed by done, or a Sermo error.
+- Retain response senders for pending completions, `tasks_submit` and
+  `inbox_wait`. Complete them when ready. Dropping the session signals
+  cancellation of outstanding asynchronous receives. The host remains
+  responsible for cleaning up its own underlying operations.
+
+The Unix integration test runs the generated loop against both HTTP
+reactors on loopback. A scripted host implements a two-level spawn and
+join, one tool per role and an immutable shared history prefix. It
+projects that prefix at HTTP admission, replaces part of alternate
+child views with a summary, and checks original source retrieval and
+cross-family denial. The agent still owns its local message tail.
+This fixture exercises the hosted interface independently of the CLI
+task supervisor, production plugins and live inference.
+
+With a matching Stage 1 binary set in `FABER_THIN_BIN`, run the small
+control first. The second command repeats the larger workload in a
+single process.
+
+```sh
+cargo test --locked -p faber-compiler-host --test reactor_sessions -- --nocapture
+AGENT_PARENTS=500 AGENT_FANOUT=8 AGENT_WINDOW=128 AGENT_WAVES=3 \
+  cargo test --locked -p faber-compiler-host --test reactor_sessions -- --nocapture
+```
+
+The barrier holds every parent's inbox wait and every child's first
+completion before admitting any child HTTP traffic. `AGENT_WINDOW` caps
+outstanding HTTP requests. `AGENT_CANCEL_EVERY` defaults to 7 and zero
+disables cancellation. These cancellations occur before HTTP admission.
+`AGENT_HISTORY_BYTES` sets the common prefix size (default 64).
+`AGENT_HOLD_MS` extends the barrier for external thread and RSS sampling.
+The fixture checks exact replies, cancellation and rejected late replies,
+empty queues and release of host references. Each wave has a 50 s watchdog.
+
 ## Not done (next steps if promoted)
 
 1. Stage-1 generation is build-time via `faber-thin`
@@ -214,4 +265,4 @@ delegate non-compiler routes to `LeafDispatch` (precedent:
    fallback below `[agent]` config.)
 4. Phase-2 gated routes (`test_run`, `corpus_run`, `run_source`,
    `emit_target`) per the route design.
-5. Sub-agent spawning (explicitly deferred).
+5. Connect the hosted session path to the CLI's plugin and task implementation.
