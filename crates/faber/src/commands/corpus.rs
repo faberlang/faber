@@ -68,6 +68,8 @@ pub(crate) mod metal_worker;
 #[cfg(test)]
 #[path = "corpus/reference_discovery_test.rs"]
 mod reference_discovery_test;
+#[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "mir-clif"))]
+mod resident_isa;
 #[cfg(test)]
 #[path = "corpus_runner_test.rs"]
 mod runner_test;

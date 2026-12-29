@@ -274,6 +274,8 @@ fn serve<
 #[cfg(unix)]
 pub(crate) fn run() -> Result<(), String> {
     use std::os::fd::{AsRawFd, FromRawFd};
+    #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "mir-clif"))]
+    super::resident_isa::enable_worker();
     // Duplicate both protocol descriptors with close-on-exec so target tools cannot inherit them.
     let in_fd = unsafe { libc::fcntl(libc::STDIN_FILENO, libc::F_DUPFD_CLOEXEC, 3) };
     if in_fd < 0 {

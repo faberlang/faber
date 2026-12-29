@@ -382,6 +382,7 @@ impl BackendHooks for RecordingBackends {
         _has_main_entry: bool,
         _contract: &TargetContract,
         _work_dir: &Path,
+        _limits: &ResourceLimits,
     ) -> TargetPrep {
         self.runnable("isa")
     }
@@ -889,6 +890,7 @@ impl BackendHooks for StubSingle {
         _has_main: bool,
         _contract: &TargetContract,
         _work_dir: &Path,
+        _limits: &ResourceLimits,
     ) -> TargetPrep {
         unreachable!()
     }

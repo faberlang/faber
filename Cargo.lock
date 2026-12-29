@@ -677,6 +677,7 @@ dependencies = [
  "handroll",
  "libc",
  "objc",
+ "object 0.39.1",
  "postcard",
  "proba",
  "radix",
