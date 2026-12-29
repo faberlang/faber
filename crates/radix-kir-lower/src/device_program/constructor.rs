@@ -2546,6 +2546,11 @@ impl<'a> KernelBuilder<'a> {
         }
 
         if head_product {
+            // Decomposition cannot rescue a lockstep head, so retain any ABI refusal
+            // instead of hiding its actual cause behind the decomposition error.
+            if let Err(error) = whole_signature {
+                return Err(error);
+            }
             return Err(DeviceProgramBuildError::KernelAbi {
                 function: function.id,
                 name: kernel_source_name(function, self.interner),

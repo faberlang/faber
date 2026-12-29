@@ -4840,6 +4840,48 @@ fn lane_copy_with_extent_reads(reads: &[(u32, u32)]) -> (TypeTable, Interner, Mi
     (types, interner, function)
 }
 
+#[test]
+fn lockstep_head_preserves_whole_signature_refusal() {
+    let (mut types, interner, mut function) = lane_copy_with_extent_reads(&[]);
+    let element = f32(&mut types).semantic_id();
+    let dimensions = (0..5)
+        .map(|_| types.intern_index(IndexExpr::Literal(2)))
+        .collect();
+    let shape = types.intern_index(IndexExpr::Tuple(dimensions));
+    let tensor = MirType::semantic(types.intern(Type::Tensor(element, shape)));
+    for index in 0..2 {
+        function.params[index].ty = tensor;
+        function.locals[index].ty = tensor;
+    }
+    let validated = validated(&types, vec![function]);
+    let expected =
+        radix_mir::abi::MirKernelSignature::storage_buffer_kernel_with_interner_for_target_entry(
+            &validated.program().functions[0],
+            validated.validation(),
+            &interner,
+        )
+        .expect_err("rank-five view is not admitted")
+        .message;
+    let mut metadata = fixture_metadata(&validated.program().functions);
+    metadata
+        .get_mut(&MirFunctionId(1))
+        .unwrap()
+        .lane_region_mode = radix_mir::device::MirThreadRegionMode::LaneProduct;
+    let error = build_device_program(
+        &validated,
+        &interner,
+        &MirCompanionMap::default(),
+        None,
+        DeviceProgramLifetime::SingleRun,
+        &metadata,
+    )
+    .expect_err("lockstep cannot decompose a refused signature");
+    assert!(matches!(
+        error,
+        super::DeviceProgramBuildError::KernelAbi { detail, .. } if detail == expected
+    ));
+}
+
 /// The signature's resources in dispatcher-slot (binding) order, as
 /// `(binding, kind)`.
 fn lane_signature_slots(reads: &[(u32, u32)]) -> Vec<(u32, MirKernelResourceKind)> {
