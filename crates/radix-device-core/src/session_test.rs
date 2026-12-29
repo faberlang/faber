@@ -1438,6 +1438,87 @@ fn upload_facts_invalidate_on_clear_async_release_and_failed_upload() {
 }
 
 #[test]
+fn proven_pair_replays_odd_suffix_with_template_bytes_and_held_write() {
+    let (mut session, injector) = session();
+    let module = session.compile(&image()).unwrap();
+    let buffer = session.alloc(16).unwrap();
+    let first = [1, 0, 0, 0, 11, 12, 13, 14];
+    let second = [2, 0, 0, 0, 21, 22, 23, 24];
+    let binding = Arg::Buffer {
+        id: buffer.id(),
+        offset_bytes: 0,
+        span_bytes: 16,
+    };
+    unsafe {
+        session
+            .defer_proven_launch(
+                module,
+                "run",
+                &[Arg::Bytes(&first), binding.clone()],
+                geometry(),
+                &[buffer],
+            )
+            .unwrap();
+        session
+            .defer_proven_launch(
+                module,
+                "run",
+                &[Arg::Bytes(&second), binding],
+                geometry(),
+                &[buffer],
+            )
+            .unwrap();
+        session.extend_proven_pair(3).unwrap();
+        session.extend_proven_pair(4).unwrap();
+        session.extend_proven_pair(5).unwrap();
+    }
+    assert_eq!(session.pending_proven_count(), 5);
+    assert_eq!(session.proven_revision(), 5);
+    session.write(buffer, 0, &[1]).unwrap();
+    assert_eq!(session.pending_proven_count(), 0);
+    assert_eq!(session.proven_replayed_launches(), 5);
+    assert_eq!(
+        injector.1.lock().unwrap().launch_inline_bytes,
+        vec![
+            vec![first.to_vec()],
+            vec![second.to_vec()],
+            vec![vec![3, 0, 0, 0, 11, 12, 13, 14]],
+            vec![vec![4, 0, 0, 0, 21, 22, 23, 24]],
+            vec![vec![5, 0, 0, 0, 11, 12, 13, 14]],
+        ]
+    );
+}
+
+#[test]
+fn proven_pair_discard_and_replay_error_clear_suffix() {
+    let (mut session, injector) = session();
+    let module = session.compile(&image()).unwrap();
+    let inline = [0; 8];
+    let args = [Arg::Bytes(&inline)];
+    for discard in [true, false] {
+        unsafe {
+            session
+                .defer_proven_launch(module, "run", &args, geometry(), &[])
+                .unwrap();
+            session
+                .defer_proven_launch(module, "run", &args, geometry(), &[])
+                .unwrap();
+            session.extend_proven_pair(42).unwrap();
+        }
+        if discard {
+            unsafe { session.discard_proven() };
+        } else {
+            injector.arm(Failure::Launch, HostError::invalid_args("replay rejected"));
+            assert!(session.flush_proven().is_err());
+        }
+        assert_eq!(session.pending_proven_count(), 0);
+        assert!(session.proven_starts.is_empty());
+    }
+    session.sync().unwrap();
+    assert_eq!(session.stats().launch_count, 0);
+}
+
+#[test]
 fn proven_capture_owns_arguments_and_drains_before_observation() {
     let (mut session, injector) = session();
     let module = session.compile(&image()).unwrap();

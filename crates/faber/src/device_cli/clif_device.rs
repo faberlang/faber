@@ -1600,10 +1600,56 @@ struct BridgeState {
     timing: Option<JitRunTiming>,
     build_phases: JitBuildPhases,
     blocks: blocks::BlockStack,
+    host_profile: Option<HostProfile>,
+}
+
+#[derive(Default)]
+struct HostProfile {
+    count: u32,
+    start: Option<Instant>,
+    previous_end: Option<Instant>,
+    prepare_ns: u128,
+    dispatch_ns: u128,
+    encode_ns: u128,
+    gap_ns: u128,
+}
+
+impl HostProfile {
+    fn record(
+        &mut self,
+        start: Instant,
+        prepare_start: Instant,
+        prepared: Instant,
+        dispatched: Instant,
+        end: Instant,
+    ) {
+        let window_start = *self.start.get_or_insert(start);
+        if let Some(previous_end) = self.previous_end {
+            self.gap_ns += start.duration_since(previous_end).as_nanos();
+        }
+        self.prepare_ns += prepared.duration_since(prepare_start).as_nanos();
+        self.dispatch_ns += dispatched.duration_since(prepared).as_nanos();
+        self.encode_ns += end.duration_since(dispatched).as_nanos();
+        self.previous_end = Some(end);
+        self.count += 1;
+        if self.count == 256 {
+            eprintln!(
+                "host_profile count={} prepare_ns={} dispatch_ns={} encode_ns={} span_ns={} gap_ns={}",
+                self.count,
+                self.prepare_ns,
+                self.dispatch_ns,
+                self.encode_ns,
+                end.duration_since(window_start).as_nanos(),
+                self.gap_ns
+            );
+            *self = Self::default();
+        }
+    }
 }
 
 thread_local! {
     static DEVICE_BRIDGE: RefCell<Option<BridgeState>> = const { RefCell::new(None) };
+    static HOST_PROFILE_ENABLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 struct DeviceBridgeHooksImpl;
@@ -1719,6 +1765,9 @@ fn install_bridge_with_build_phases(
     timing: Option<JitRunTiming>,
     build_phases: JitBuildPhases,
 ) {
+    let host_profile_enabled = faber_device_runtime::device::metal_schedule::fused_enabled()
+        && std::env::var_os("FABER_TEST_HOST_PROFILE").is_some_and(|value| value == "1");
+    HOST_PROFILE_ENABLED.with(|enabled| enabled.set(host_profile_enabled));
     DEVICE_BRIDGE.with(|cell| {
         *cell.borrow_mut() = Some(BridgeState {
             dispatcher: Some(dispatcher),
@@ -1727,6 +1776,7 @@ fn install_bridge_with_build_phases(
             timing,
             build_phases,
             blocks: blocks::BlockStack::default(),
+            host_profile: host_profile_enabled.then(HostProfile::default),
         });
     });
     host_bridge::install_with_hooks(
@@ -1862,6 +1912,7 @@ unsafe extern "C" fn device_call(
     mutable_mask: i64,
     arguments: *mut List,
 ) -> *mut List {
+    let start = HOST_PROFILE_ENABLED.with(|enabled| enabled.get().then(Instant::now));
     // SAFETY: the run's root arena pointer, live for the whole call.
     let arena = unsafe { &*arena };
     let function = MirFunctionId(u32::try_from(function).unwrap_or(u32::MAX));
@@ -1869,9 +1920,11 @@ unsafe extern "C" fn device_call(
         if state.build_phases.step_counts.contains_key(&function.0) {
             record_step(arena as *const Arena, function.0);
         }
+        let prepare_start = start.map(|_| Instant::now());
         // SAFETY: caller holds `arguments` live for the call.
         let mut values =
             unsafe { host_bridge::prepare_dispatch_arguments(arena, function, arguments) };
+        let prepared = start.map(|_| Instant::now());
         let owner = state.blocks.take_owner();
         let Some(dispatcher) = state.dispatcher.as_ref() else {
             host_bridge::trap_bridge(arena, "kernel dispatch without a device session");
@@ -1892,13 +1945,30 @@ unsafe extern "C" fn device_call(
             Ok(result) => result,
             Err(error) => fail_run(arena, state, &error),
         };
-        host_bridge::encode_dispatch_results(
+        let dispatch_end = start.map(|_| Instant::now());
+        let encoded = host_bridge::encode_dispatch_results(
             arena,
             function,
             mutable_mask,
             &values,
             result.as_ref(),
-        )
+        );
+        if let (
+            Some(profile),
+            Some(start),
+            Some(prepare_start),
+            Some(prepared),
+            Some(dispatch_end),
+        ) = (
+            &mut state.host_profile,
+            start,
+            prepare_start,
+            prepared,
+            dispatch_end,
+        ) {
+            profile.record(start, prepare_start, prepared, dispatch_end, Instant::now());
+        }
+        encoded
     })
 }
 

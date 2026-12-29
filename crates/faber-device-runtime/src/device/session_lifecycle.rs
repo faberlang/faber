@@ -225,9 +225,14 @@ impl KernelDispatcher for SessionKernelDispatcher {
                 .copied()
                 .unwrap_or(function);
             self.call_launches = 0;
-            // Release the buffers of host tensors that dropped since the last
-            // call, before this call can pin new ones.
+            // Release dropped host backings before any call can reuse or pin them.
             self.sweep();
+            if self
+                .try_fast_fusion_call(function, args)
+                .map_err(|error| device_error(span, &error))?
+            {
+                return Ok(None);
+            }
             if let Some(refusal) = self.refused.get(&function) {
                 let mut error = device_refusal(span, refusal.class, refusal.reason.clone());
                 if let Some(facts) = self.refusal_facts.get(&function) {
@@ -258,6 +263,7 @@ impl KernelDispatcher for SessionKernelDispatcher {
             };
             // One binding is the ordinary single-kernel call; several are the
             // ordered unit sequence of a decomposed function.
+            let mut direct = false;
             let result = if bindings.len() == 1 {
                 if let Some(mut unit_args) =
                     self.single_unit_args(function, &bindings[0].unit, args, span)?
@@ -270,12 +276,17 @@ impl KernelDispatcher for SessionKernelDispatcher {
                         span,
                     )?
                 } else {
+                    direct = true;
                     self.dispatch_unit(function, &bindings[0], args, span)?
                 }
             } else {
                 self.dispatch_sequence(function, &bindings, args, span)?
             };
-            self.shape_function_result(function, result, span)
+            let result = self.shape_function_result(function, result, span)?;
+            if direct && result.is_none() {
+                self.capture_fast_fusion_call(function, args, &bindings[0].unit.entry);
+            }
+            Ok(result)
         })();
         if result.is_err()
             && let Err(error) = self.drain_metal_fusion()
@@ -304,7 +315,25 @@ impl KernelDispatcher for SessionKernelDispatcher {
         // The download is the committing read; the fault arena read after it
         // adds no submit. A download that read nothing leaves delivery to the
         // next flush.
-        let result = self.download(token, range).and_then(|read| {
+        static HOST_PROFILE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let profiling = crate::device::metal_schedule::fused_enabled()
+            && *HOST_PROFILE.get_or_init(|| {
+                std::env::var_os("FABER_TEST_HOST_PROFILE").is_some_and(|value| value == "1")
+            });
+        let started = profiling.then(std::time::Instant::now);
+        let waited_before = profiling.then(|| self.session.blocking_wait_ns());
+        let download = self.download(token, range);
+        if let (Ok(true), Some(started), Some(waited_before)) = (&download, started, waited_before)
+        {
+            eprintln!(
+                "host_profile_read download_ns={} blocking_wait_ns={}",
+                started.elapsed().as_nanos(),
+                self.session
+                    .blocking_wait_ns()
+                    .saturating_sub(waited_before)
+            );
+        }
+        let result = download.and_then(|read| {
             if read {
                 self.deliver_faults_as_error()
             } else {

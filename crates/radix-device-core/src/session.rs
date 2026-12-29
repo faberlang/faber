@@ -130,6 +130,7 @@ pub struct DeviceSession {
     first_uploads: BTreeMap<u64, u64>,
     upload_facts: BTreeMap<u64, UploadFacts>,
     proven: VecDeque<proven::ProvenLaunch>,
+    proven_starts: Vec<u32>,
     draining_proven: bool,
     proven_revision: u64,
     proven_replayed: u64,
@@ -139,7 +140,7 @@ impl DeviceSession {
     /// Number of proven launches currently held by this session.
     #[must_use]
     pub fn pending_proven_count(&self) -> usize {
-        self.proven.len()
+        self.proven.len().saturating_add(self.proven_starts.len())
     }
 
     /// Monotonic revision of the pending command group.
@@ -189,6 +190,7 @@ impl DeviceSession {
             Ok(id) => {
                 self.proven_revision = self.proven_revision.saturating_add(1);
                 self.proven.clear();
+                self.proven_starts.clear();
                 Ok(Some(id))
             }
             Err(error) if is_pre_submission_rejection(&error) => {
@@ -198,6 +200,7 @@ impl DeviceSession {
             Err(error) => {
                 self.proven_revision = self.proven_revision.saturating_add(1);
                 self.proven.clear();
+                self.proven_starts.clear();
                 Err(error)
             }
         }
@@ -224,6 +227,9 @@ impl DeviceSession {
         readonly: &[SessionHandle],
     ) -> HostResult<()> {
         self.ensure_open()?;
+        if !self.proven_starts.is_empty() {
+            self.flush_proven()?;
+        }
         if self.proven_revision == u64::MAX {
             self.flush_proven()?;
             return Err(HostError::internal("proven queue revision exhausted"));
@@ -238,6 +244,37 @@ impl DeviceSession {
         self.proven.push_back(proven::ProvenLaunch::new(
             module, entry, args, geometry, readonly,
         ));
+        Ok(())
+    }
+
+    /// Extend two captured alternating templates with one scalar start.
+    ///
+    /// # Safety
+    /// The next launch must equal the appropriate alternating template except
+    /// for the first four bytes of argument zero, encoded little-endian. It
+    /// must satisfy the same proof requirements as `defer_proven_launch`.
+    ///
+    /// # Errors
+    /// Returns an error for a closed session, malformed templates, or an
+    /// earlier deferred submission failure.
+    pub unsafe fn extend_proven_pair(&mut self, start: u32) -> HostResult<()> {
+        self.ensure_open()?;
+        if self.proven_revision == u64::MAX {
+            self.flush_proven()?;
+            return Err(HostError::internal("proven queue revision exhausted"));
+        }
+        let valid = self.proven.len() == 2
+            && self.proven.iter().all(|command| {
+                matches!(command.args.first(), Some(proven::OwnedArg::Bytes(bytes)) if bytes.len() >= 4)
+            });
+        if !valid {
+            self.flush_proven()?;
+            return self.fail(HostError::invalid_args(
+                "proven pair requires two inline templates",
+            ));
+        }
+        self.proven_revision += 1;
+        self.proven_starts.push(start);
         Ok(())
     }
 
@@ -295,18 +332,17 @@ impl DeviceSession {
         }
         self.proven_revision = self.proven_revision.saturating_add(1);
         self.draining_proven = true;
+        let mut commands = std::mem::take(&mut self.proven);
+        let starts = std::mem::take(&mut self.proven_starts);
         let result = (|| {
-            while let Some(command) = self.proven.pop_front() {
-                let args = command.args();
-                self.launch_with(
-                    command.module,
-                    &command.entry,
-                    &args,
-                    command.geometry,
-                    None,
-                    &command.readonly,
-                )?;
-                self.proven_replayed = self.proven_replayed.saturating_add(1);
+            for command in &commands {
+                self.replay_proven(command)?;
+            }
+            for (index, start) in starts.into_iter().enumerate() {
+                let command = &mut commands[index % 2];
+                let updated = command.set_start(start);
+                debug_assert!(updated);
+                self.replay_proven(command)?;
             }
             Ok(())
         })();
@@ -315,6 +351,20 @@ impl DeviceSession {
         }
         self.draining_proven = false;
         result
+    }
+
+    fn replay_proven(&mut self, command: &proven::ProvenLaunch) -> HostResult<()> {
+        let args = command.args();
+        self.launch_with(
+            command.module,
+            &command.entry,
+            &args,
+            command.geometry,
+            None,
+            &command.readonly,
+        )?;
+        self.proven_replayed = self.proven_replayed.saturating_add(1);
+        Ok(())
     }
 
     /// Discard captures only after arranging an equivalent certified replacement.
@@ -327,6 +377,7 @@ impl DeviceSession {
             self.proven_revision = self.proven_revision.saturating_add(1);
         }
         self.proven.clear();
+        self.proven_starts.clear();
     }
 
     fn flush_if_held(&mut self, buffer: SessionHandle) -> HostResult<()> {
@@ -512,6 +563,7 @@ impl DeviceSession {
             first_uploads: BTreeMap::new(),
             upload_facts: BTreeMap::new(),
             proven: VecDeque::new(),
+            proven_starts: Vec::new(),
             draining_proven: false,
             proven_revision: 0,
             proven_replayed: 0,
@@ -1325,6 +1377,7 @@ impl DeviceSession {
             self.flush_proven().err()
         };
         self.proven.clear();
+        self.proven_starts.clear();
         self.first_uploads.clear();
         self.upload_facts.clear();
         if self.closed && self.handles.is_empty() {

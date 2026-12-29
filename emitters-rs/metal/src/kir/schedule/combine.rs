@@ -27,7 +27,7 @@ enum V {
     Num(Aff),
     Bool(bool),
     Min([u64; 4]),
-    Vec(Vec<V>),
+    Vec { first: usize, len: usize },
     Less([u64; 4], [u64; 4]),
 }
 fn number(v: V) -> Result<Aff, String> {
@@ -44,8 +44,40 @@ fn minval(v: V) -> Result<[u64; 4], String> {
         _ => Err("invalid minimum identity or operand".into()),
     }
 }
+#[derive(Default)]
+struct Vars {
+    dense: Vec<Option<V>>,
+    sparse: HashMap<VarId, V>,
+}
+impl Vars {
+    fn get(&self, id: &VarId) -> Option<&V> {
+        if id.0 < 4096 {
+            self.dense.get(id.0 as usize).and_then(Option::as_ref)
+        } else {
+            self.sparse.get(id)
+        }
+    }
+    fn insert(&mut self, id: VarId, value: V) -> Option<V> {
+        if id.0 < 4096 {
+            let index = id.0 as usize;
+            if self.dense.len() <= index {
+                self.dense.resize_with(index + 1, || None);
+            }
+            self.dense[index].replace(value)
+        } else {
+            self.sparse.insert(id, value)
+        }
+    }
+    fn remove(&mut self, id: &VarId) -> Option<V> {
+        if id.0 < 4096 {
+            self.dense.get_mut(id.0 as usize).and_then(Option::take)
+        } else {
+            self.sparse.remove(id)
+        }
+    }
+}
 struct Run<'a> {
-    vars: HashMap<VarId, V>,
+    vars: Vars,
     scalar: &'a str,
     input: &'a str,
     output: &'a str,
@@ -194,29 +226,40 @@ impl Run<'_> {
                 }
                 let base = i128::from(self.lane) * i128::from(self.width);
                 let count = width.lanes();
-                let mut out = Vec::new();
+                let first = idx.b.checked_sub(base).ok_or("load index overflow")?;
                 for i in 0..count {
-                    let j = idx.b + i as i128 - base;
+                    let j = idx
+                        .b
+                        .checked_add(i as i128)
+                        .and_then(|x| x.checked_sub(base))
+                        .ok_or("load index overflow")?;
                     if j < 0 || j >= i128::from(self.width) {
                         return Err("load outside lane row".into());
                     }
-                    let mut bits = [0; 4];
-                    bits[j as usize / 64] |= 1u64 << (j as usize % 64);
-                    out.push(V::Min(bits));
                 }
                 if count == 1 {
-                    out.remove(0)
+                    let j = first as usize;
+                    let mut bits = [0; 4];
+                    bits[j / 64] |= 1u64 << (j % 64);
+                    V::Min(bits)
                 } else {
-                    V::Vec(out)
+                    V::Vec {
+                        first: first as usize,
+                        len: count as usize,
+                    }
                 }
             }
             Expr::Extract { vector, lane } => {
-                let V::Vec(v) = self.expr(vector)? else {
+                let V::Vec { first, len } = self.expr(vector)? else {
                     return Err("extract of nonvector".into());
                 };
-                v.get(*lane as usize)
-                    .cloned()
-                    .ok_or("extract out of range")?
+                if *lane as usize >= len {
+                    return Err("extract out of range".into());
+                }
+                let j = first + *lane as usize;
+                let mut bits = [0; 4];
+                bits[j / 64] |= 1u64 << (j % 64);
+                V::Min(bits)
             }
             _ => return Err(format!("unsupported combine expression: {e:?}")),
         })
@@ -249,7 +292,7 @@ impl Run<'_> {
                         if !else_block.is_empty() {
                             return Err("minimum branch has else".into());
                         }
-                        let saved = self.vars.clone();
+                        let mut saved = Vec::with_capacity(then_block.len().saturating_sub(1));
                         let Some((Stmt::Assign { var, value }, prelude)) = then_block.split_last()
                         else {
                             return Err("empty minimum branch".into());
@@ -259,7 +302,7 @@ impl Run<'_> {
                                 return Err("minimum branch has effects".into());
                             };
                             let v = self.expr(value)?;
-                            self.vars.insert(*var, v);
+                            saved.push((*var, self.vars.insert(*var, v)));
                         }
                         let old = minval(
                             self.vars
@@ -275,7 +318,13 @@ impl Run<'_> {
                         for i in 0..4 {
                             merged[i] = a[i] | b[i]
                         }
-                        self.vars = saved;
+                        for (id, previous) in saved.into_iter().rev() {
+                            if let Some(value) = previous {
+                                self.vars.insert(id, value);
+                            } else {
+                                self.vars.remove(&id);
+                            }
+                        }
                         self.vars.insert(*var, V::Min(merged));
                     }
                     _ => return Err("invalid branch condition".into()),
@@ -400,7 +449,7 @@ pub(super) fn verify_recognized(
     }
     for lane in 0..groups {
         let mut run = Run {
-            vars: HashMap::new(),
+            vars: Vars::default(),
             scalar,
             input,
             output,
@@ -422,4 +471,103 @@ pub(super) fn verify_recognized(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use radix_kir::param::AlignFact;
+    use radix_kir::types::AccessWidth;
+
+    fn run() -> Run<'static> {
+        Run {
+            vars: Vars::default(),
+            scalar: "start",
+            input: "input",
+            output: "output",
+            lane: 0,
+            workgroup: 1,
+            width: 4,
+            per_outer: 1,
+            max_start: 0,
+            stores: 0,
+            fuel: 100,
+        }
+    }
+    fn load(index: Expr) -> Expr {
+        Expr::Load {
+            from: Place::Buffer {
+                param: "input".into(),
+                index: Box::new(index),
+            },
+            width: AccessWidth::W4,
+            align: AlignFact::Element,
+        }
+    }
+    fn int(value: i128) -> Expr {
+        Expr::Const(Constant::Int {
+            ty: ScalarType::I64,
+            value,
+        })
+    }
+    #[test]
+    fn dense_and_sparse_slots_preserve_updates_and_removals() {
+        let mut vars = Vars::default();
+        for id in [VarId(0), VarId(4095), VarId(4096), VarId(u32::MAX)] {
+            assert_eq!(vars.insert(id, V::Bool(true)), None);
+            assert_eq!(vars.insert(id, V::Bool(false)), Some(V::Bool(true)));
+            assert_eq!(vars.get(&id), Some(&V::Bool(false)));
+            assert_eq!(vars.remove(&id), Some(V::Bool(false)));
+            assert_eq!(vars.get(&id), None);
+        }
+    }
+    #[test]
+    fn load_and_extract_reject_invalid_indices() {
+        let mut r = run();
+        assert!(
+            r.expr(&Expr::Extract {
+                vector: Box::new(load(int(0))),
+                lane: 4
+            })
+            .is_err()
+        );
+        assert!(r.expr(&load(int(1))).is_err());
+        r.lane = 1;
+        assert!(r.expr(&load(int(i128::MIN))).is_err());
+        r.lane = 0;
+        assert!(r.expr(&load(int(i128::MAX))).is_err());
+    }
+    #[test]
+    fn minimum_branch_restores_duplicate_prelude_writes() {
+        let mut r = run();
+        let (a, b, temp) = (VarId(1), VarId(2), VarId(3));
+        r.vars.insert(a, V::Min([1, 0, 0, 0]));
+        r.vars.insert(b, V::Min([2, 0, 0, 0]));
+        r.vars.insert(temp, V::Bool(true));
+        let branch = Stmt::If {
+            cond: Expr::Compare(
+                CompareOp::Lt,
+                Box::new(Expr::Var(a)),
+                Box::new(Expr::Var(b)),
+            ),
+            then_block: vec![
+                Stmt::Let {
+                    var: temp,
+                    value: Expr::Const(Constant::Bool(false)),
+                },
+                Stmt::Let {
+                    var: temp,
+                    value: Expr::Const(Constant::Bool(true)),
+                },
+                Stmt::Assign {
+                    var: b,
+                    value: Expr::Var(a),
+                },
+            ],
+            else_block: vec![],
+        };
+        assert_eq!(r.block(&[branch]), Ok(false));
+        assert_eq!(r.vars.get(&temp), Some(&V::Bool(true)));
+        assert_eq!(r.vars.get(&b), Some(&V::Min([3, 0, 0, 0])));
+    }
 }

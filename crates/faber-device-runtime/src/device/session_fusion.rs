@@ -35,6 +35,100 @@ pub(super) struct FusionState {
     commands: usize,
     revision: u64,
     combine: Option<Combine>,
+    fast_producer: Option<FastCall>,
+    fast_combine: Option<FastCall>,
+    fast_calls: u32,
+}
+
+struct FastTensor {
+    tensor: Weak<RefCell<TensorValue>>,
+    data: std::sync::Weak<DenseCell>,
+    shape: Vec<i64>,
+    strides: Vec<isize>,
+    token: DeviceToken,
+    optional_elements: bool,
+}
+
+struct FastCall {
+    function: MirFunctionId,
+    unsigned: bool,
+    tensors: Vec<FastTensor>,
+}
+
+impl FastCall {
+    fn capture(function: MirFunctionId, args: &[Value], start: u32) -> Option<Self> {
+        let unsigned = match args.first()? {
+            Value::Int(n) if *n == i64::from(start) => false,
+            Value::UInt(n) if *n == u64::from(start) => true,
+            _ => return None,
+        };
+        let mut tensors = Vec::with_capacity(args.len().saturating_sub(1));
+        for arg in &args[1..] {
+            let Value::Tensor(tensor) = arg else {
+                return None;
+            };
+            let value = tensor.try_borrow().ok()?;
+            let (token, true) = value.device_residency()? else {
+                return None;
+            };
+            let elements = value
+                .shape
+                .iter()
+                .try_fold(1usize, |n, d| n.checked_mul(usize::try_from(*d).ok()?))?;
+            if value.offset != 0
+                || !value.is_contiguous()
+                || elements != value.data.len()
+                || value.edge_base.is_some()
+                || !value.edge_ops.is_empty()
+            {
+                return None;
+            }
+            tensors.push(FastTensor {
+                tensor: Rc::downgrade(tensor),
+                data: Arc::downgrade(&value.data),
+                shape: value.shape.clone(),
+                strides: value.strides.clone(),
+                token,
+                optional_elements: value.optional_elements,
+            });
+        }
+        Some(Self {
+            function,
+            unsigned,
+            tensors,
+        })
+    }
+
+    fn matches(&self, function: MirFunctionId, args: &[Value], start: u32) -> bool {
+        if self.function != function || args.len() != self.tensors.len() + 1 {
+            return false;
+        }
+        let scalar_ok = match args.first() {
+            Some(Value::Int(n)) if !self.unsigned => *n == i64::from(start),
+            Some(Value::UInt(n)) if self.unsigned => *n == u64::from(start),
+            _ => false,
+        };
+        scalar_ok
+            && self.tensors.iter().zip(&args[1..]).all(|(saved, arg)| {
+                let Value::Tensor(tensor) = arg else {
+                    return false;
+                };
+                if saved.tensor.as_ptr() != Rc::as_ptr(tensor) {
+                    return false;
+                }
+                let Ok(value) = tensor.try_borrow() else {
+                    return false;
+                };
+                saved.data.as_ptr() == Arc::as_ptr(&value.data)
+                    && value.shape == saved.shape
+                    && value.strides == saved.strides
+                    && value.offset == 0
+                    && value.edge_base.is_none()
+                    && value.edge_ops.is_empty()
+                    && value.optional_elements == saved.optional_elements
+                    && value.device_residency() == Some((saved.token, true))
+            })
+    }
 }
 
 fn scalar(slot: &LaunchSlot) -> Option<u32> {
@@ -64,6 +158,131 @@ fn valid_record(slot: &LaunchSlot, reservation: Option<&Reservation>) -> bool {
 }
 
 impl SessionKernelDispatcher {
+    pub(super) fn capture_fast_fusion_call(
+        &mut self,
+        function: MirFunctionId,
+        args: &[Value],
+        entry: &str,
+    ) {
+        if self.metal_fusion.is_none() {
+            return;
+        }
+        static DISABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if *DISABLED.get_or_init(|| std::env::var_os("FABER_TEST_NO_HOST_FAST").is_some()) {
+            return;
+        }
+        let direct = self.genus.get(entry).is_none_or(|row| row.is_empty())
+            && self.resource_sources.get(entry).is_none_or(|row| {
+                row.iter().enumerate().all(|(index, source)| {
+                    source
+                        .is_none_or(|source| source.field.is_none() && source.param_index == index)
+                })
+            });
+        if !direct {
+            return;
+        }
+        let Some(s) = self.metal_fusion.as_mut() else {
+            return;
+        };
+        if s.pairs == 0 && s.awaiting_combine {
+            let captured = FastCall::capture(function, args, 0);
+            s.fast_producer = captured.filter(|call| {
+                call.tensors.len() == 3
+                    && call
+                        .tensors
+                        .iter()
+                        .zip(&s.producer_slots[1..4])
+                        .all(|(tensor, slot)| {
+                            buffer(slot).is_some_and(|(id, _)| id == tensor.token.0)
+                        })
+            });
+        } else if s.pairs == 1 && !s.awaiting_combine && s.combine.is_some() {
+            let captured = FastCall::capture(function, args, 0);
+            let output = s
+                .combine
+                .as_ref()
+                .and_then(|c| buffer(&c.output))
+                .map(|(id, _)| id);
+            s.fast_combine = captured.filter(|call| {
+                call.tensors.len() == 2
+                    && call.tensors[0].token.0 == s.scratch
+                    && Some(call.tensors[1].token.0) == output
+            });
+        }
+    }
+
+    fn fast_fusion_resident(&self, s: &FusionState) -> bool {
+        s.fast_producer.iter().chain(&s.fast_combine).flat_map(|t| &t.tensors).all(|t| {
+            matches!(self.residency.get_resolved(t.token.0), Some((id, Residency::Resident(v)))
+                if id == t.token.0 && v.handle.id() == id && std::sync::Weak::ptr_eq(&v.data, &t.data))
+        })
+    }
+
+    pub(super) fn try_fast_fusion_call(
+        &mut self,
+        function: MirFunctionId,
+        args: &[Value],
+    ) -> HostResult<bool> {
+        let Some(mut s) = self.metal_fusion.take() else {
+            return Ok(false);
+        };
+        let template = if s.awaiting_combine {
+            &s.fast_combine
+        } else {
+            &s.fast_producer
+        };
+        let entry = if s.awaiting_combine {
+            s.combine.as_ref().map(|c| c.entry.as_str())
+        } else {
+            Some(s.producer_entry.as_str())
+        };
+        let valid = self.faults.owner().is_none()
+            && s.pairs > 0
+            && s.combine.is_some()
+            && s.fast_producer.is_some()
+            && s.fast_combine.is_some()
+            && self.session.pending_proven_count() == s.commands
+            && self.session.proven_revision() == s.revision
+            && template
+                .as_ref()
+                .is_some_and(|t| t.matches(function, args, s.next_start))
+            && self.fast_fusion_resident(&s)
+            && entry
+                .and_then(|entry| self.kir_launches.get(entry))
+                .is_some_and(|counts| !counts.is_empty());
+        if !valid {
+            if s.fast_calls > 0 {
+                self.session.flush_proven()?;
+            } else {
+                if s.pairs > 0 {
+                    s.fast_producer = None;
+                    s.fast_combine = None;
+                }
+                self.metal_fusion = Some(s);
+            }
+            return Ok(false);
+        }
+        // SAFETY: the first pair was admitted by the structural fusion proof;
+        // identity, layout, coherence and queue revision are unchanged.
+        unsafe { self.session.extend_proven_pair(s.next_start) }?;
+        self.settlement_proven = false;
+        s.commands += 1;
+        s.revision = self.session.proven_revision();
+        s.fast_calls += 1;
+        let count = entry
+            .and_then(|entry| self.kir_launches.get_mut(entry))
+            .and_then(|counts| counts.first_mut())
+            .expect("validated launch counter");
+        *count += 1;
+        if !s.awaiting_combine {
+            s.awaiting_combine = true;
+            self.metal_fusion = Some(s);
+            return Ok(true);
+        }
+        s.awaiting_combine = false;
+        s.pairs += 1;
+        self.finish_fusion_pair(s)
+    }
     /// An unexpected command or observation invalidates the local sequence.
     /// The session owns the original commands and drains them in program order.
     pub(super) fn drain_metal_fusion(&mut self) -> HostResult<()> {
@@ -140,6 +359,9 @@ impl SessionKernelDispatcher {
                     commands: 0,
                     revision: self.session.proven_revision(),
                     combine: None,
+                    fast_producer: None,
+                    fast_combine: None,
+                    fast_calls: 0,
                 });
             }
             let Some(mut s) = state else { return Ok(false) };
@@ -312,6 +534,10 @@ impl SessionKernelDispatcher {
         s.revision = self.session.proven_revision();
         s.pairs += 1;
         s.awaiting_combine = false;
+        self.finish_fusion_pair(s)
+    }
+
+    fn finish_fusion_pair(&mut self, mut s: FusionState) -> HostResult<bool> {
         let c = s.combine.as_ref().expect("combine was installed");
         if u64::from(s.pairs) * u64::from(s.producer_plan.rows) == u64::from(c.plan.rows) {
             let fused_slots = [
@@ -340,6 +566,9 @@ impl SessionKernelDispatcher {
                 self.call_launches = self
                     .call_launches
                     .saturating_add(u32::try_from(s.commands).unwrap_or(u32::MAX));
+            }
+            if s.fast_calls > 0 && std::env::var("FABER_TEST_HOST_PROFILE").as_deref() == Ok("1") {
+                eprintln!("metal fusion host fast calls: {}", s.fast_calls);
             }
             return Ok(true);
         }
