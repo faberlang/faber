@@ -70,6 +70,44 @@ fn undrained_actions_and_invalid_snapshots_fail_closed() {
 }
 
 #[test]
+fn partial_prefix_validation_matches_restore() {
+    for fragment in [&b"X"[..], &b"FCH1\xff"[..]] {
+        let mut relay = Relay::new(1, 1);
+        relay.connect(id(1), None).unwrap();
+        assert!(matches!(
+            relay.input(id(1), fragment),
+            Err(super::super::RelayError::Protocol(_))
+        ));
+        assert!(relay.take_actions().iter().any(|action| matches!(action, super::super::Action::Close { connection } if *connection == id(1))));
+        let saved = relay.checkpoint().unwrap();
+        assert!(Relay::restore(&saved).is_ok());
+    }
+
+    let mut frame = Relay::frame(FrameKind::Open, vec![1]);
+    frame.route = "é".into();
+    let encoded = encoded(&frame);
+    let mut relay = Relay::new(1, 1);
+    relay.connect(id(1), None).unwrap();
+    let split = crate::protocol::HEADER_LEN + 1;
+    relay.input(id(1), &encoded[..split]).unwrap();
+    let saved = relay.checkpoint().unwrap();
+    let mut restored = Relay::restore(&saved).unwrap();
+    assert_eq!(saved, restored.checkpoint().unwrap());
+    restored.input(id(1), &encoded[split..]).unwrap();
+
+    let mut invalid = encoded[..split].to_vec();
+    *invalid.last_mut().unwrap() = 0xff;
+    let mut relay = Relay::new(1, 1);
+    relay.connect(id(1), None).unwrap();
+    assert!(matches!(
+        relay.input(id(1), &invalid),
+        Err(super::super::RelayError::Protocol(
+            crate::protocol::ProtoError::InvalidUtf8
+        ))
+    ));
+}
+
+#[test]
 fn splice_half_close_survives_and_disconnect_reports_failure() {
     let mut relay = Relay::new(1, 1);
     for slot in 1..=2 {

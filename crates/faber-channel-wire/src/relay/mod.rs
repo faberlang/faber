@@ -147,7 +147,13 @@ impl Relay {
             let frame = c.decoder.next_frame();
             match frame {
                 Ok(Some(frame)) => self.handle(id, frame),
-                Ok(None) => break,
+                Ok(None) => {
+                    if let Err(error) = c.decoder.validate_partial() {
+                        self.drop_connection(id, true);
+                        return Err(error.into());
+                    }
+                    break;
+                }
                 Err(error) => {
                     self.drop_connection(id, true);
                     return Err(error.into());
