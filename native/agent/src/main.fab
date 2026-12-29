@@ -467,6 +467,40 @@ describe "tools" {
         let string capped ← tools.truncate_output("abcdefghij", 4)
         assert capped.starts_with("abcd\n... [truncated at 4 chars; total 10 chars]")
     }
+
+    test "builds batch wire and parses batch results and inbox events" {
+        do {
+            let list<gateway.ToolCall> calls ← [
+                gateway.ToolCall { id ← "c1", name ← "read_file", arguments ← «{"path":"a.fab"}» },
+                gateway.ToolCall { id ← "c2", name ← "spawn_agent", arguments ← «{"prompt":"check"}» }
+            ]
+            let string batch_wire ← tools.build_batch_wire(calls)
+            assert batch_wire.contains("c1")
+            assert batch_wire.contains("spawn_agent")
+
+            let list<tools.BatchResult> results ← tools.parse_batch_results(
+                «{"results":[{"id":"c1","output":"abcdef"},{"id":"c2","output":"{\"task_id\":\"t1\"}"}]}»,
+                4
+            )
+            assert results.length() ≡ 2
+            assert results[0].id ≡ "c1"
+            assert results[0].output.starts_with("abcd\n... [truncated")
+            assert results[1].id ≡ "c2"
+
+            let tools.InboxEvent ev ← tools.parse_inbox(
+                «{"done":false,"cancelled":false,"pending_notify":1,"messages":["[Task t1 (spawn_agent) completed]\nok"]}»,
+                true
+            )
+            assert ¬ev.done
+            assert ¬ev.cancelled
+            assert ev.pending_notify ≡ 1
+            assert ev.messages.length() ≡ 1
+            assert ev.messages[0].contains("Task t1")
+        }
+        catch err {
+            panic err
+        }
+    }
 }
 
 describe "compaction" {
