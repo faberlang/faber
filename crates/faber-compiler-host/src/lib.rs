@@ -30,12 +30,14 @@ use std::sync::{Arc, Mutex};
 
 pub mod subagent;
 pub mod tasks;
+pub mod test_tool;
 pub mod workspace_tools;
 
 pub use subagent::{AgentRunner, DEFAULT_MAX_DEPTH, SubagentConfig, register_subagent_tool};
 pub use tasks::{
     InboxBatch, TaskControl, TaskNotification, TaskStatus, TaskSupervisor, register_task_tools,
 };
+pub use test_tool::{DEFAULT_TEST_TIMEOUT, TestToolConfig, register_test_tool};
 pub use workspace_tools::{WorkspaceToolConfig, register_workspace_tools};
 
 #[cfg(test)]

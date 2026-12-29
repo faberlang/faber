@@ -25,8 +25,8 @@ mod workspace_tools_test;
 /// Default wall-clock timeout for `shell` invocations (120 seconds).
 pub const DEFAULT_SHELL_TIMEOUT: Duration = Duration::from_secs(120);
 
-/// Default sensitive environment variables stripped from `shell` children.
-const DEFAULT_SCRUB_ENV_VARS: &[&str] = &[
+/// Default sensitive environment variables stripped from spawned children.
+pub(crate) const DEFAULT_SCRUB_ENV_VARS: &[&str] = &[
     "OPENAI_API_KEY",
     "LEGATUS_API_KEY",
     "AIRMADA_MANAGED_LLM_TOKEN",
@@ -113,7 +113,7 @@ fn writable_annotations(title: &str, idempotent: bool, open_world: bool) -> Tool
     }
 }
 
-fn primary_root(roots: &WorkspaceRoots) -> Result<&Path, String> {
+pub(crate) fn primary_root(roots: &WorkspaceRoots) -> Result<&Path, String> {
     roots
         .roots()
         .first()
@@ -139,7 +139,10 @@ fn resolve_candidate(roots: &WorkspaceRoots, requested: &str) -> Result<PathBuf,
     }
 }
 
-fn resolve_existing_path(roots: &WorkspaceRoots, requested: &str) -> Result<PathBuf, String> {
+pub(crate) fn resolve_existing_path(
+    roots: &WorkspaceRoots,
+    requested: &str,
+) -> Result<PathBuf, String> {
     let candidate = resolve_candidate(roots, requested)?;
     let canonical = fs::canonicalize(&candidate)
         .map_err(|err| format!("unable to resolve path '{requested}': {err}"))?;
@@ -604,7 +607,7 @@ impl AgentTool for ShellTool {
     }
 }
 
-fn drain_bounded<R: Read + Send + 'static>(reader: R) -> thread::JoinHandle<String> {
+pub(crate) fn drain_bounded<R: Read + Send + 'static>(reader: R) -> thread::JoinHandle<String> {
     thread::spawn(move || {
         let mut buf = Vec::new();
         let mut limited = reader.take((MAX_SHELL_STREAM_BYTES + 1) as u64);

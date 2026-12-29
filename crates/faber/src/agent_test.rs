@@ -208,3 +208,38 @@ fn prepared_session_composes_tools_and_refuses_duplicate_install() {
     assert_eq!(first.run().unwrap(), 0);
     assert!(second.run().is_err());
 }
+
+#[test]
+fn prepared_session_registers_faber_test_respecting_read_only() {
+    let writable = super::prepare(super::AgentOptions {
+        roots: vec![std::env::current_dir().unwrap()],
+        diagnostics_locale: None,
+        library_home: None,
+        argv: vec!["--help".to_owned()],
+    })
+    .unwrap();
+    writable.register_test_tool(PathBuf::from("faber"));
+    assert!(
+        writable
+            .dispatch()
+            .tools_list()
+            .to_string()
+            .contains("\"faber_test\"")
+    );
+
+    let read_only = super::prepare(super::AgentOptions {
+        roots: vec![std::env::current_dir().unwrap()],
+        diagnostics_locale: None,
+        library_home: None,
+        argv: vec!["--read-only".to_owned(), "--help".to_owned()],
+    })
+    .unwrap();
+    read_only.register_test_tool(PathBuf::from("faber"));
+    assert!(
+        !read_only
+            .dispatch()
+            .tools_list()
+            .to_string()
+            .contains("\"faber_test\"")
+    );
+}
