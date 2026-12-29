@@ -165,6 +165,7 @@ where
     T: Into<std::ffi::OsString>,
 {
     let args: Vec<std::ffi::OsString> = args.into_iter().map(Into::into).collect();
+    let _invocation = commands::InvocationGuard::new(args.clone());
     if args.get(1).map(std::ffi::OsString::as_os_str)
         == Some(std::ffi::OsStr::new("--internal-metal-worker"))
     {
