@@ -207,6 +207,8 @@ pub(in crate::lower) fn analyze(function: &MirFunction) -> Lowered<Ownership> {
                             | MirSermoOp::Finish
                             | MirSermoOp::ReleaseStorage,
                         ) if child && call.args.len() == 1 => allowed = 1,
+                        MirIntrinsic::Channel(MirSermoOp::ReleaseStorage)
+                            if one && destination.is_none() && call.args.len() == 1 => {}
                         MirIntrinsic::Channel(_) | MirIntrinsic::ChannelSetOpener => {
                             return Err(Decline::new("continuation unsupported dynamic scope"));
                         }
