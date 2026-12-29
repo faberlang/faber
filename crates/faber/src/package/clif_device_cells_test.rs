@@ -637,7 +637,7 @@ fn tensor_to_bytes_bridge_symbol_shadows_runtime() {
 }
 
 #[test]
-fn tensor_to_bytes_matches_legacy_route_across_u32_f32_views_edges_and_deferred() {
+fn tensor_to_bytes_matches_legacy_route_across_i32_u32_f32_views_edges_and_deferred() {
     unsafe extern "C" fn entry(pointer: *const std::ffi::c_void) -> i32 {
         use radix_mir_values::dense::DenseStorage;
         use radix_mir_values::tensor_edge::{
@@ -701,6 +701,32 @@ fn tensor_to_bytes_matches_legacy_route_across_u32_f32_views_edges_and_deferred(
                 .collect();
             assert_eq!(actual, expected, "u32 exact bytes big={big}");
         }
+
+        let i32_values = vec![i32::MIN, -0x0102_0304, -1, 0, 1, i32::MAX];
+        let i32_tensor =
+            TensorValue::try_contiguous_typed(DenseStorage::I32(i32_values.clone()), vec![2, 3])
+                .expect("i32 tensor");
+        let i32_transposed = i32_tensor.transposed_view().expect("transposed i32");
+        for (big, flags) in [(false, 0), (true, 1)] {
+            let actual = check_parity(&i32_tensor, abi::TAG_INT, 4, flags, "i32 contiguous");
+            let expected: Vec<(i32, i64)> = i32_values
+                .iter()
+                .flat_map(|&v| {
+                    if big {
+                        v.to_be_bytes()
+                    } else {
+                        v.to_le_bytes()
+                    }
+                })
+                .map(|b| (abi::TAG_BITS as i32, i64::from(b)))
+                .collect();
+            assert_eq!(actual, expected, "i32 exact bytes big={big}");
+            check_parity(&i32_transposed, abi::TAG_INT, 4, flags, "transposed i32");
+        }
+        let i32_prefix = i32_tensor.sliced_axis_zero(0, 1, 1).expect("i32 prefix");
+        check_parity(&i32_prefix, abi::TAG_INT, 4, 0, "prefix i32");
+        let i32_offset = i32_tensor.sliced_axis_zero(1, 2, 1).expect("i32 offset");
+        check_parity(&i32_offset, abi::TAG_INT, 4, 1, "offset i32");
 
         let f32_values = vec![
             0.0_f32,
