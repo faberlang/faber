@@ -21,6 +21,7 @@
 mod tests;
 
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use radix::program::library::{EmbeddedCacheError, LibraryHomeKind, LibraryResolver};
 
@@ -30,6 +31,38 @@ pub(crate) fn install_stdlib_bundle() {
     #[cfg(feature = "mir-clif")]
     crate::package::clif_std::install();
     radix_program::stdlib_bundle::set_stdlib_bundle(stdlib_bundle());
+}
+
+/// Host-provided fallback, registered before command setup and never replaced.
+static HOST_LIBRARY_HOME: OnceLock<PathBuf> = OnceLock::new();
+
+/// Register a process-scoped default provider root for an embedding executable.
+///
+/// Call before configuring or dispatching a command. The directory must exist; relative paths
+/// are made absolute at registration so later working-directory changes do not change its meaning.
+/// CLI and nearest-manifest selections take precedence; absent those, this root takes precedence
+/// over managed and embedded defaults. Embedded Norma remains a secondary fallback.
+/// Invalid paths and every subsequent registration return an error without terminating the process.
+/// A failed validation does not consume the one available registration.
+pub fn set_host_library_home(home: PathBuf) -> Result<(), String> {
+    if HOST_LIBRARY_HOME.get().is_some() {
+        return Err("host library home is already registered".into());
+    }
+    let home = std::path::absolute(&home)
+        .map_err(|error| format!("cannot resolve host library home: {error}"))?;
+    if !home.is_dir() {
+        return Err(format!(
+            "host library home is not a directory: {}",
+            home.display()
+        ));
+    }
+    HOST_LIBRARY_HOME
+        .set(home)
+        .map_err(|_| "host library home is already registered".to_string())
+}
+
+fn host_library_home() -> Option<PathBuf> {
+    HOST_LIBRARY_HOME.get().cloned()
 }
 
 /// Provider names the binary's doctor command reports even when no checkout is found.
@@ -42,8 +75,8 @@ pub const KNOWN_LIBRARIES: &[&str] = &["norma", "triga", "gradus", "tela", "pagi
 /// when that home has no `norma/` checkout.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LibraryHomeSource {
-    /// Taken from the shared configured setting, without validating that the directory exists. This
-    /// also covers an embedded home previously installed into that setting.
+    /// Taken from the shared configured setting or the host default. Shared settings are not
+    /// validated here; this also covers an embedded home previously installed into that setting.
     Configured,
     /// Discovered directly by materializing the embedded runtime, not read from the setting.
     Embedded,
@@ -133,6 +166,9 @@ pub(crate) fn default_library_resolver() -> LibraryResolver {
         };
         return with_embedded_norma_fallback(resolver);
     }
+    if let Some(path) = host_library_home() {
+        return with_embedded_norma_fallback(LibraryResolver::new(path));
+    }
     if let Some(path) = managed_library_home() {
         return with_embedded_norma_fallback(
             LibraryResolver::new(path).with_home_kind(LibraryHomeKind::Managed),
@@ -213,7 +249,8 @@ pub(crate) fn default_library_home() -> Option<PathBuf> {
 /// Precedence: `flag` (the `--library-home` CLI flag, made absolute against the current directory),
 /// else the nearest `faber.toml`'s `[paths] library_home` walked up from `probe` (a directory, or a
 /// file's parent; the current directory when `probe` is `None`). A relative manifest path is joined
-/// onto the manifest directory. When nothing is chosen the process-wide setting is left untouched.
+/// onto the manifest directory. The registered host default is next. When nothing is chosen the
+/// process-wide setting is left untouched.
 ///
 /// The nearest manifest ends the walk even if it is unreadable, malformed, or lacks the key. These
 /// failures are ignored; this is discovery, not full manifest validation. Failure to make the flag
@@ -228,7 +265,8 @@ pub fn configure_library_home(flag: Option<&Path>, probe: Option<&Path>) {
     // where `..` names another place.
     let chosen = flag
         .map(|flag| std::path::absolute(flag).unwrap_or_else(|_| flag.to_path_buf()))
-        .or_else(|| manifest_library_home(probe));
+        .or_else(|| manifest_library_home(probe))
+        .or_else(host_library_home);
     if let Some(home) = chosen {
         radix::program::set_configured_library_home(Some(home));
     }
@@ -237,15 +275,18 @@ pub fn configure_library_home(flag: Option<&Path>, probe: Option<&Path>) {
 /// Configure embedded Norma for commands that use the standalone module import resolver.
 ///
 /// The embedded home is always installed as the Norma-only secondary home. When no primary home
-/// is configured, the managed library home is preferred, falling back to the embedded home. Materialization failure is ignored; an existing configured home is kept. The unset
-/// check and install are separate operations, not an atomic compare-and-set; the caller's policy
+/// is configured, prefer the registered host default, then the managed home, then the embedded
+/// home. Materialization failure is ignored; an existing configured home is kept. The unset check
+/// and install are separate operations, not an atomic compare-and-set; the caller's policy
 /// coordination must also cover this fallback step.
 pub fn configure_embedded_library_home_if_unset() {
     install_stdlib_bundle();
     let embedded = embedded_library_home();
     radix::program::set_norma_fallback_library_home(embedded.clone());
     if radix::program::configured_library_home_setting().is_none() {
-        if let Some(managed) = managed_library_home() {
+        if let Some(host) = host_library_home() {
+            radix::program::set_configured_library_home(Some(host));
+        } else if let Some(managed) = managed_library_home() {
             radix::program::set_managed_library_home(Some(managed));
         } else if let Some(embedded) = embedded {
             radix::program::set_configured_library_home(Some(embedded));
@@ -272,8 +313,9 @@ pub fn reconfigure_library_home_for_input(probe: &Path, embedded_fallback: bool)
 ///
 /// Precedence matches [`configure_library_home`]: `flag` (made absolute against the current
 /// directory), else the nearest manifest's `[paths] library_home` walked up from `probe`, else the
-/// managed home or embedded Norma home when `embedded_fallback` holds. The Norma-only secondary home is always
-/// updated from `embedded_fallback` so `norma:*` imports keep working even when `flag` or the
+/// host default, else the managed home or embedded Norma home when `embedded_fallback` holds.
+/// The Norma-only secondary home is updated from `embedded_fallback` so `norma:*` imports keep
+/// working even when `flag` or the
 /// manifest points to a directory without `norma/`.
 pub fn reconfigure_library_home_for_input_with_override(
     flag: Option<&Path>,
@@ -285,7 +327,8 @@ pub fn reconfigure_library_home_for_input_with_override(
     radix::program::set_norma_fallback_library_home(embedded.clone());
     let explicit = flag
         .map(|flag| std::path::absolute(flag).unwrap_or_else(|_| flag.to_path_buf()))
-        .or_else(|| manifest_library_home(Some(probe)));
+        .or_else(|| manifest_library_home(Some(probe)))
+        .or_else(host_library_home);
     if let Some(home) = explicit {
         radix::program::set_configured_library_home(Some(home));
     } else if let Some(managed) = embedded_fallback.then(managed_library_home).flatten() {
@@ -377,6 +420,12 @@ fn configured_or_managed_library_home_with_source() -> Option<ResolvedLibraryHom
         return Some(ResolvedLibraryHome { path, source });
     }
 
+    if let Some(path) = host_library_home() {
+        return Some(ResolvedLibraryHome {
+            path,
+            source: LibraryHomeSource::Configured,
+        });
+    }
     managed_library_home().map(|path| ResolvedLibraryHome {
         path,
         source: LibraryHomeSource::Managed,

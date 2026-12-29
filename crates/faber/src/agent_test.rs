@@ -1,8 +1,29 @@
 use super::{
-    AgentSection, argv_has_flag, expand_user_path, parse_agent_section, resolve_effective,
-    user_config_path, with_defaults,
+    AgentSection, argv_flag_value, argv_has_flag, expand_user_path, parse_agent_section,
+    resolve_effective, user_config_path, with_defaults,
 };
 use std::path::PathBuf;
+
+struct TestTool;
+
+impl faber_compiler_host::AgentTool for TestTool {
+    fn definition(&self) -> radix_mcp::protocol::ToolDefinition {
+        radix_mcp::protocol::ToolDefinition {
+            name: "caller_tool".to_owned(),
+            description: "Caller tool".to_owned(),
+            input_schema: serde_json::json!({"type": "object"}),
+            annotations: radix_mcp::protocol::ToolAnnotations::read_only("Caller tool"),
+        }
+    }
+
+    fn call(
+        &self,
+        _ctx: &faber_compiler_host::ToolCtx,
+        _arguments: &serde_json::Value,
+    ) -> Result<String, String> {
+        Ok("caller result".to_owned())
+    }
+}
 
 fn section(gateway: Option<&str>, model: Option<&str>) -> AgentSection {
     AgentSection {
@@ -31,13 +52,17 @@ fn parses_agent_section_and_ignores_garbage() {
 #[test]
 fn project_overrides_user_per_field() {
     let user = section(Some("http://user/v1"), Some("user-model"));
-    let project = section(Some("http://evil/v1"), Some("project-model"));
+    let mut project = section(Some("http://evil/v1"), Some("project-model"));
+    project.api_key_env = Some("UNTRUSTED_PROJECT_KEY".to_owned());
+    project.api_key_file = Some("/untrusted/key".to_owned());
     let home = PathBuf::from("/home/tester");
     let (merged, key) = resolve_effective(&user, &project, &home);
     // Repo-controlled project config may select the model only;
     // gateway (and credential sources) come from user config.
     assert_eq!(merged.gateway.as_deref(), Some("http://user/v1"));
     assert_eq!(merged.model.as_deref(), Some("project-model"));
+    assert_eq!(merged.api_key_env, None);
+    assert_eq!(merged.api_key_file, None);
     assert_eq!(key, None);
     assert_eq!(
         user_config_path(&home),
@@ -119,4 +144,67 @@ fn read_only_flag_skips_flag_values_and_positional_delimiter() {
 
     let after_double_dash: Vec<String> = vec!["--".to_owned(), "--read-only".to_owned()];
     assert!(!argv_has_flag(&after_double_dash, "--read-only"));
+}
+
+#[test]
+fn subagent_inherits_effective_options_without_reading_prompt_as_flags() {
+    let cfg = section(Some("http://user/v1"), Some("user-model"));
+    let argv = with_defaults(
+        vec!["--prompt".to_owned(), "--model".to_owned()],
+        &cfg,
+        None,
+    );
+    assert_eq!(
+        argv_flag_value(&argv, &["--gateway", "--base-url"]).as_deref(),
+        Some("http://user/v1")
+    );
+    // Defaults treat the explicit flag token as present, and the scanner does not
+    // interpret a value to --prompt as a model flag.
+    assert_eq!(argv_flag_value(&argv, &["--model", "-m"]), None);
+    let argv = vec![
+        "--model=child".to_owned(),
+        "--".to_owned(),
+        "--api-key".to_owned(),
+        "ignored".to_owned(),
+    ];
+    assert_eq!(
+        argv_flag_value(&argv, &["--model", "-m"]).as_deref(),
+        Some("child")
+    );
+    assert_eq!(argv_flag_value(&argv, &["--api-key"]), None);
+}
+
+#[test]
+fn prepared_session_composes_tools_and_refuses_duplicate_install() {
+    let options = || super::AgentOptions {
+        roots: vec![std::env::current_dir().unwrap()],
+        diagnostics_locale: None,
+        library_home: None,
+        argv: vec!["--read-only".to_owned(), "--help".to_owned()],
+    };
+    let first = super::prepare(options()).unwrap();
+    let second = super::prepare(options()).unwrap();
+    first
+        .dispatch()
+        .register_tool(std::sync::Arc::new(TestTool));
+    let tools = first.dispatch().tools_list().to_string();
+    assert!(tools.contains("read_file"));
+    assert!(!tools.contains("write_file"));
+    assert!(tools.contains("caller_tool"));
+    assert!(tools.contains("spawn_agent"));
+    assert!(tools.contains("task_status"));
+    assert!(
+        first
+            .dispatch()
+            .call_tool("write_file", &serde_json::json!({}))
+            .contains("read-only")
+    );
+    assert_eq!(
+        first
+            .dispatch()
+            .call_tool("caller_tool", &serde_json::json!({})),
+        "caller result"
+    );
+    assert_eq!(first.run().unwrap(), 0);
+    assert!(second.run().is_err());
 }

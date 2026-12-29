@@ -5,6 +5,21 @@ locale = "en"
 import from "norma:json"
 import from "norma:value"
 import from "./compiler"
+import from "./gateway"
+
+@ public
+class BatchResult {
+    let string id
+    let string output
+}
+
+@ public
+class InboxEvent {
+    let bool done
+    let bool cancelled
+    let signed pending_notify
+    let list<string> messages
+}
 
 fn default_schema() → value {
     let map<string, value> props ← empty
@@ -119,6 +134,48 @@ fn build_call_wire(string name, string raw_args) → string ⇥ string {
 }
 
 @ public
+fn build_batch_wire(list<gateway.ToolCall> calls) → string ⇥ string {
+    mut list<value> entries ← empty
+
+    for from calls let tc {
+        mut map<string, value> item ← empty
+        item["id"] ↤ tc.id
+        item["name"] ↤ tc.name
+        item["arguments"] ↤ tc.arguments
+        entries.append(item ↦ value)
+    }
+
+    mut map<string, value> payload ← empty
+    payload["calls"] ↤ entries
+    let value tree ↤ payload
+    let json doc ↤ tree
+    return json.stringify(doc)
+}
+
+@ public
+fn parse_batch_results(string wire, signed max_output) → list<BatchResult> ⇥ string {
+    let json doc ← json.parse(wire)
+    let value root ↤ doc
+    let value entries ← value.get(root, "results")
+
+    if entries ⊨ none or entries ⊭ list<value> {
+        throw "host tasks_submit response missing 'results' array"
+    }
+
+    let list<value> items ↤ entries ⊥ empty
+    let string empty_str ← ""
+    mut list<BatchResult> out ← empty
+
+    for from items let entry {
+        let string id ↤ (value.get(entry, "id")) ⊥ empty_str
+        let string raw_out ↤ (value.get(entry, "output")) ⊥ empty_str
+        out.append(BatchResult { id ← id, output ← truncate_output(raw_out, max_output) })
+    }
+
+    return out
+}
+
+@ public
 fn truncate_output(string text, signed max_chars) → string {
     if max_chars ≼ 0 or text.length() ≼ max_chars {
         return text
@@ -137,5 +194,88 @@ fn execute(string name, string raw_args, signed max_output) → string {
     }
     catch err {
         return "error: §"(err)
+    }
+}
+
+@ public
+fn execute_batch(list<gateway.ToolCall> calls, signed max_output) → list<BatchResult> {
+    do {
+        let string wire ← build_batch_wire(calls)
+        let string reply ← compiler.tasks_submit(wire)
+        return parse_batch_results(reply, max_output)
+    }
+    catch err {
+        mut list<BatchResult> fallback ← empty
+        let string msg ← "error: §"(err)
+
+        for from calls let tc {
+            fallback.append(BatchResult { id ← tc.id, output ← msg })
+        }
+
+        return fallback
+    }
+}
+
+fn empty_inbox(bool done) → InboxEvent {
+    let list<string> none_msgs ← empty
+    return InboxEvent { done ← done, cancelled ← false, pending_notify ← 0, messages ← none_msgs }
+}
+
+@ public
+fn parse_inbox(string wire, bool default_done) → InboxEvent {
+    mut value root ← null
+
+    do {
+        let json doc ← json.parse(wire)
+        root ↤ doc
+    }
+    catch err {
+        let string ? ← err
+        return empty_inbox(default_done)
+    }
+
+    let bool done ↤ (value.get(root, "done")) ⊥ default_done
+    let bool cancelled ↤ (value.get(root, "cancelled")) ⊥ false
+    let signed pending_notify ↤ (value.get(root, "pending_notify")) ⊥ 0
+    let value raw_msgs ← value.get(root, "messages")
+    mut list<string> msgs ← empty
+
+    if raw_msgs ⊨ list<value> {
+        let list<value> items ↤ raw_msgs ⊥ empty
+        let string empty_str ← ""
+
+        for from items let item {
+            let string text ↤ item ⊥ empty_str
+
+            if text.trim() ≢ "" {
+                msgs.append(text)
+            }
+        }
+    }
+
+    return InboxEvent { done ← done, cancelled ← cancelled, pending_notify ← pending_notify, messages ← msgs }
+}
+
+@ public
+fn drain_inbox() → InboxEvent {
+    do {
+        let string wire ← compiler.inbox_drain()
+        return parse_inbox(wire, false)
+    }
+    catch err {
+        let string ? ← err
+        return empty_inbox(false)
+    }
+}
+
+@ public
+fn wait_inbox() → InboxEvent {
+    do {
+        let string wire ← compiler.inbox_wait()
+        return parse_inbox(wire, true)
+    }
+    catch err {
+        let string ? ← err
+        return empty_inbox(true)
     }
 }

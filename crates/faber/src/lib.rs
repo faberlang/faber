@@ -18,12 +18,18 @@
 
 extern crate self as faber_cli;
 
+/// Prepare and run an agent with a caller-composed host.
+#[cfg(feature = "agent")]
+pub mod agent;
+
 mod cli;
 mod cli_reentry;
 pub use cli_reentry::{CliReentry, configure_cli_reentry};
 use cli_reentry::{cli_command_for, cli_reentry_command, cli_reentry_configured};
 
+mod cli_invocation;
 mod commands;
+pub use cli_invocation::CliInvocation;
 mod explain_locale;
 mod explain_render;
 /// Construct the product-configured compiler tools for in-process hosts.
@@ -168,31 +174,54 @@ where
     I: IntoIterator<Item = T>,
     T: Into<std::ffi::OsString>,
 {
+    run_cli_with_args_filtered(args, |_| true);
+}
+
+/// Parse and dispatch an invocation only if `allow` accepts its classification.
+///
+/// Returns `false` when declined and `true` when a handler returns normally.
+/// As with [`run_cli_with_args`], handlers and clap may terminate the process.
+/// The callback is not called for clap help or malformed arguments. Internal workers
+/// and the `fsh` multicall entry are classified before their handlers execute.
+pub fn run_cli_with_args_filtered<I, T, F>(args: I, allow: F) -> bool
+where
+    I: IntoIterator<Item = T>,
+    T: Into<std::ffi::OsString>,
+    F: FnOnce(CliInvocation) -> bool,
+{
     let args: Vec<std::ffi::OsString> = args.into_iter().map(Into::into).collect();
+    let _invocation = commands::InvocationGuard::new(args);
+    let args = commands::invocation_args();
     if args.get(1).map(std::ffi::OsString::as_os_str)
         == Some(std::ffi::OsStr::new("--internal-metal-worker"))
     {
+        if !allow(CliInvocation::InternalMetalWorker) {
+            return false;
+        }
         if let Err(error) = commands::corpus::metal_worker::run() {
             eprintln!("metal worker: {error}");
             std::process::exit(1);
         }
-        return;
+        return true;
     }
     if args.get(1).map(std::ffi::OsString::as_os_str)
         == Some(std::ffi::OsStr::new("--internal-corpus-worker"))
     {
+        if !allow(CliInvocation::InternalCorpusWorker) {
+            return false;
+        }
         if let Err(error) = commands::corpus::unified_worker::run() {
             eprintln!("corpus worker: {error}");
             std::process::exit(1);
         }
-        return;
+        return true;
     }
     restore_default_sigpipe();
     // The CLIF runtime is linked into this binary; hand its entry points to the compiler so
     // build-time `praefixum` evaluation runs on the Cranelift JIT with the linked runtime.
     #[cfg(feature = "mir-clif")]
     package::register_clif_runtime();
-    commands::run_with_args(args);
+    commands::run_with_args_filtered(allow)
 }
 
 /// Restore the default `SIGPIPE` disposition for the rest of the process.
