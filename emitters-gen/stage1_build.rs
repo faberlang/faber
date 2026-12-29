@@ -43,14 +43,21 @@ pub fn find_thin(root: &Path) -> Option<PathBuf> {
         .map(PathBuf::from)
         .unwrap_or_else(|| root.join("target"));
     let exe = if cfg!(windows) { ".exe" } else { "" };
+    let mut newest: Option<(std::time::SystemTime, PathBuf)> = None;
     for profile in ["release", "debug"] {
         let candidate = target_dir.join(profile).join(format!("faber-thin{exe}"));
         println!("cargo:rerun-if-changed={}", candidate.display());
         if candidate.is_file() {
-            return Some(candidate);
+            let modified = candidate
+                .metadata()
+                .and_then(|meta| meta.modified())
+                .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+            if newest.as_ref().is_none_or(|(at, _)| modified > *at) {
+                newest = Some((modified, candidate));
+            }
         }
     }
-    None
+    newest.map(|(_, path)| path)
 }
 
 /// Whether `thin` was built from the current checkout's generation

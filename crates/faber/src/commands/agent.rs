@@ -215,7 +215,11 @@ pub fn cmd_agent(args: &AgentArgs) {
                 std::process::exit(1);
             }
         };
-        let dispatch = faber_compiler_host::CliDispatch::new(radix_mcp::Server::new(config));
+        let read_only = args.argv.iter().any(|arg| arg == "--read-only");
+        let dispatch = faber_compiler_host::CliDispatch::with_options(
+            radix_mcp::Server::new(config),
+            read_only,
+        );
         if let Err(err) = dispatch.install() {
             eprintln!("error: faber agent dispatch install failed: {err}");
             std::process::exit(1);

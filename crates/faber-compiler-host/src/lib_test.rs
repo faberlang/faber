@@ -1,6 +1,64 @@
-use super::{CliDispatch, TOOLS_LIST_ROUTE, is_cli_route, route_for_tool, routes};
+use super::{
+    AgentTool, CliDispatch, TOOLS_LIST_ROUTE, ToolCtx, is_cli_route, route_for_tool, routes,
+};
+use radix_mcp::protocol::{ToolAnnotations, ToolDefinition};
 use radix_mcp::{Server, ServerConfig};
-use serde_json::json;
+use serde_json::{Value, json};
+use std::sync::Arc;
+
+struct EchoTool {
+    name: &'static str,
+    read_only: bool,
+}
+
+impl AgentTool for EchoTool {
+    fn definition(&self) -> ToolDefinition {
+        let annotations = if self.read_only {
+            ToolAnnotations::read_only("Echo")
+        } else {
+            ToolAnnotations {
+                title: Some("Echo".to_owned()),
+                read_only_hint: Some(false),
+                destructive_hint: Some(true),
+                idempotent_hint: None,
+                open_world_hint: Some(true),
+            }
+        };
+        ToolDefinition {
+            name: self.name.to_owned(),
+            description: "Spike echo tool".to_owned(),
+            input_schema: json!({ "type": "object", "properties": { "text": { "type": "string" } } }),
+            annotations,
+        }
+    }
+
+    fn call(&self, _ctx: &ToolCtx, arguments: &Value) -> Result<String, String> {
+        let text = arguments
+            .get("text")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        Ok(format!("echo:{text}"))
+    }
+}
+
+struct PanicTool;
+
+impl AgentTool for PanicTool {
+    fn definition(&self) -> ToolDefinition {
+        ToolDefinition {
+            name: "panic_spike".to_owned(),
+            description: "Spike panicking tool".to_owned(),
+            input_schema: json!({ "type": "object" }),
+            annotations: ToolAnnotations::read_only("Panic"),
+        }
+    }
+
+    fn call(&self, _ctx: &ToolCtx, _arguments: &Value) -> Result<String, String> {
+        panic!("spike panic");
+        #[allow(unreachable_code)]
+        Err("unreachable".to_owned())
+    }
+}
 
 fn dispatch() -> CliDispatch {
     CliDispatch::new(Server::new(ServerConfig::default()))
@@ -41,6 +99,67 @@ fn unknown_tool_is_error_text_not_panic() {
         reply.starts_with("error: unknown MCP tool 'faber_nope'"),
         "reply: {reply}"
     );
+}
+
+#[test]
+fn registered_plugin_dispatches_lists_and_routes() {
+    let host = dispatch();
+    host.register_tool(Arc::new(EchoTool {
+        name: "echo_spike",
+        read_only: true,
+    }));
+    assert_eq!(
+        host.call_tool("echo_spike", &json!({ "text": "hi" })),
+        "echo:hi"
+    );
+    assert!(
+        host.routes()
+            .contains(&"faber:compiler/echo_spike".to_owned())
+    );
+    let listed = host.tools_list();
+    let tools = listed.get("tools").and_then(|tools| tools.as_array());
+    assert!(tools.is_some_and(|tools| {
+        tools.iter().any(|tool| {
+            tool.get("route").and_then(|route| route.as_str()) == Some("faber:compiler/echo_spike")
+        })
+    }));
+}
+
+#[test]
+fn read_only_host_refuses_writable_plugin() {
+    let host = CliDispatch::with_options(Server::new(ServerConfig::default()), true);
+    host.register_tool(Arc::new(EchoTool {
+        name: "write_spike",
+        read_only: false,
+    }));
+    host.register_tool(Arc::new(EchoTool {
+        name: "echo_spike",
+        read_only: true,
+    }));
+    let refused = host.call_tool("write_spike", &json!({ "text": "x" }));
+    assert!(
+        refused.starts_with("error: tool 'write_spike' is not available in read-only mode"),
+        "reply: {refused}"
+    );
+    assert_eq!(
+        host.call_tool("echo_spike", &json!({ "text": "x" })),
+        "echo:x"
+    );
+}
+
+#[test]
+fn panicking_plugin_degrades_and_worker_survives() {
+    let host = dispatch();
+    host.register_tool(Arc::new(PanicTool));
+    assert_eq!(
+        host.call_tool("panic_spike", &json!({})),
+        "error: tool panicked"
+    );
+    let reply = host.call_tool(
+        "faber_check_source",
+        &json!({ "source": "main { let signed x ← 1 }" }),
+    );
+    assert!(reply.contains("\"diagnostics\""), "reply: {reply}");
 }
 
 #[test]

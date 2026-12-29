@@ -23,9 +23,10 @@ use faber::frame::{
     Cancellation, DispatchError, FrameStatus, HostDispatch, ResponseSender, SermoRequest,
 };
 use radix_mcp::Server;
+use radix_mcp::protocol::ToolDefinition;
 use serde_json::{Value, json};
-use std::sync::Arc;
 use std::sync::mpsc::{Sender, channel};
+use std::sync::{Arc, Mutex};
 
 #[cfg(test)]
 #[path = "lib_test.rs"]
@@ -36,6 +37,121 @@ pub const ROUTE_PREFIX: &str = "faber:compiler/";
 
 /// Meta-route returning the derived tool/route table as JSON.
 pub const TOOLS_LIST_ROUTE: &str = "faber:compiler/tools_list";
+
+/// Per-call context handed to plugin tools.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ToolCtx {
+    /// Host-enforced read-only mode: tools whose definition does
+    /// not declare `read_only_hint: true` are refused.
+    pub read_only: bool,
+}
+
+/// One agent tool plugin: a self-contained definition plus its
+/// execution. Registering a tool makes it appear in `tools_list`,
+/// gain the route `faber:compiler/<op>`, and dispatch through
+/// [`CliDispatch::call_tool`] — the same registration shape as
+/// in-process emitters (`faber-emitter-api`).
+pub trait AgentTool: Send + Sync {
+    /// The tool's catalog definition (name, description, schema,
+    /// annotations). The name determines the route via
+    /// [`route_for_tool`].
+    fn definition(&self) -> ToolDefinition;
+
+    /// Execute the tool with JSON arguments. `Ok` text is the
+    /// reply payload; `Err` becomes `error: …` text for the model.
+    /// Panics are caught by the dispatch and degrade to error
+    /// text, never wedging the session.
+    fn call(&self, ctx: &ToolCtx, arguments: &Value) -> Result<String, String>;
+}
+
+/// Registry of agent tools by name. Registration order is the
+/// `tools_list` order (after the auto-registered compiler tools).
+#[derive(Default)]
+pub struct ToolRegistry {
+    tools: Mutex<Vec<Arc<dyn AgentTool>>>,
+}
+
+impl ToolRegistry {
+    /// An empty registry (no compiler tools pre-registered).
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Register a tool plugin. Later registration does not
+    /// replace an existing tool of the same name for dispatch
+    /// (`get` returns the first match).
+    pub fn register(&self, tool: Arc<dyn AgentTool>) {
+        let mut tools = match self.tools.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        tools.push(tool);
+    }
+
+    /// Look up a tool by exact name.
+    #[must_use]
+    pub fn get(&self, name: &str) -> Option<Arc<dyn AgentTool>> {
+        let tools = match self.tools.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        tools
+            .iter()
+            .find(|tool| tool.definition().name == name)
+            .cloned()
+    }
+
+    /// Whether a tool with this exact name is registered.
+    #[must_use]
+    pub fn contains(&self, name: &str) -> bool {
+        self.get(name).is_some()
+    }
+
+    /// All registered definitions, in registration order.
+    #[must_use]
+    pub fn definitions(&self) -> Vec<ToolDefinition> {
+        let tools = match self.tools.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        tools.iter().map(|tool| tool.definition()).collect()
+    }
+}
+
+/// Definition-only adapter for a compiler (MCP) tool. Dispatch
+/// for these names goes through the worker-thread MCP server
+/// (see [`CliDispatch::call_tool`]); the adapter exists so the
+/// registry enumerates compiler tools and plugins uniformly.
+struct CompilerTool {
+    definition: ToolDefinition,
+}
+
+impl AgentTool for CompilerTool {
+    fn definition(&self) -> ToolDefinition {
+        self.definition.clone()
+    }
+
+    fn call(&self, _ctx: &ToolCtx, _arguments: &Value) -> Result<String, String> {
+        Err("compiler tools dispatch through the MCP server".to_owned())
+    }
+}
+
+/// A registry pre-populated with one adapter per MCP compiler tool.
+fn compiler_registry() -> Arc<ToolRegistry> {
+    let registry = Arc::new(ToolRegistry::new());
+    for definition in Server::tool_definitions() {
+        registry.register(Arc::new(CompilerTool { definition }));
+    }
+    registry
+}
+
+/// Whether `name` is a compiler (MCP) tool.
+fn is_compiler_tool(name: &str) -> bool {
+    Server::tool_definitions()
+        .iter()
+        .any(|def| def.name == name)
+}
 
 /// Map an MCP tool name (`faber_<op>`) to its compiler route.
 #[must_use]
@@ -89,6 +205,8 @@ pub struct CliDispatch {
 
 struct Inner {
     requests: Sender<Request>,
+    registry: Arc<ToolRegistry>,
+    read_only: bool,
 }
 
 enum Request {
@@ -135,13 +253,51 @@ fn run_server_loop(mut server: Server, requests: std::sync::mpsc::Receiver<Reque
 impl CliDispatch {
     /// Build a dispatch owning `server` on its worker thread. The
     /// thread exits when the last dispatch clone is dropped.
+    /// The registry starts with the auto-registered compiler tools.
     #[must_use]
     pub fn new(server: Server) -> Self {
+        Self::with_options(server, false)
+    }
+
+    /// Build a dispatch with host-enforced read-only mode.
+    #[must_use]
+    pub fn with_options(server: Server, read_only: bool) -> Self {
         let (requests, receiver) = channel();
         let _ = std::thread::spawn(move || run_server_loop(server, receiver));
         Self {
-            inner: Arc::new(Inner { requests }),
+            inner: Arc::new(Inner {
+                requests,
+                registry: compiler_registry(),
+                read_only,
+            }),
         }
+    }
+
+    /// Register a tool plugin. It immediately appears in
+    /// `tools_list`/`routes()` and dispatches via its route.
+    pub fn register_tool(&self, tool: Arc<dyn AgentTool>) {
+        self.inner.registry.register(tool);
+    }
+
+    /// The tool registry backing this dispatch.
+    #[must_use]
+    pub fn registry(&self) -> &Arc<ToolRegistry> {
+        &self.inner.registry
+    }
+
+    /// Every route this dispatch answers: registered tools'
+    /// routes plus the `tools_list` meta-route.
+    #[must_use]
+    pub fn routes(&self) -> Vec<String> {
+        let mut out: Vec<String> = self
+            .inner
+            .registry
+            .definitions()
+            .iter()
+            .map(|def| route_for_tool(&def.name))
+            .collect();
+        out.push(TOOLS_LIST_ROUTE.to_owned());
+        out
     }
 
     /// Install this dispatch as the process-global sermo host.
@@ -151,9 +307,14 @@ impl CliDispatch {
     }
 
     /// The derived route/tool table as JSON, for `tools_list`.
+    /// Enumerated from the registry, so compiler tools and
+    /// registered plugins appear through one path.
     #[must_use]
     pub fn tools_list(&self) -> Value {
-        let tools: Vec<Value> = Server::tool_definitions()
+        let tools: Vec<Value> = self
+            .inner
+            .registry
+            .definitions()
             .iter()
             .filter_map(|def| {
                 let mut value = serde_json::to_value(def).ok()?;
@@ -166,11 +327,19 @@ impl CliDispatch {
         json!({ "tools": tools })
     }
 
-    /// Dispatch one tool by MCP name and unwrap its result to the
+    /// Dispatch one tool by name and unwrap its result to the
     /// reply text: structured payloads pass through as JSON text,
-    /// tool errors become `error: …` text. Blocks until the server
-    /// thread answers; a dead worker yields an error string.
+    /// tool errors become `error: …` text. Compiler tools block
+    /// until the server thread answers; registered plugins run
+    /// on the calling thread under host read-only enforcement
+    /// (a plugin whose definition does not declare
+    /// `read_only_hint: true` is refused in read-only mode).
     pub fn call_tool(&self, tool: &str, arguments: &Value) -> String {
+        if !is_compiler_tool(tool) {
+            if let Some(plugin) = self.inner.registry.get(tool) {
+                return self.call_plugin(plugin, arguments);
+            }
+        }
         let (reply, receiver) = channel();
         let sent = self.inner.requests.send(Request::Call {
             tool: tool.to_owned(),
@@ -186,12 +355,42 @@ impl CliDispatch {
         }
     }
 
-    fn op_and_tool(route: &str) -> Option<String> {
+    fn call_plugin(&self, plugin: Arc<dyn AgentTool>, arguments: &Value) -> String {
+        let definition = plugin.definition();
+        if self.inner.read_only && definition.annotations.read_only_hint != Some(true) {
+            return format!(
+                "error: tool '{}' is not available in read-only mode",
+                definition.name
+            );
+        }
+        let ctx = ToolCtx {
+            read_only: self.inner.read_only,
+        };
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            plugin.call(&ctx, arguments)
+        }));
+        match outcome {
+            Ok(Ok(text)) => text,
+            Ok(Err(err)) => format!("error: {err}"),
+            Err(_) => "error: tool panicked".to_owned(),
+        }
+    }
+
+    /// Resolve a route to a registered tool name: the op as-is
+    /// (plugin tools), else the compiler spelling (`faber_<op>`).
+    fn tool_for_route(&self, route: &str) -> Option<String> {
         let op = route.strip_prefix(ROUTE_PREFIX)?;
         if op.is_empty() || op.contains('/') {
             return None;
         }
-        Some(format!("faber_{op}"))
+        if self.inner.registry.contains(op) {
+            return Some(op.to_owned());
+        }
+        let compiler_name = format!("faber_{op}");
+        if self.inner.registry.contains(&compiler_name) {
+            return Some(compiler_name);
+        }
+        None
     }
 
     fn answer(
@@ -202,7 +401,7 @@ impl CliDispatch {
         if route == TOOLS_LIST_ROUTE {
             return Ok(self.tools_list().to_string());
         }
-        let Some(tool) = Self::op_and_tool(route) else {
+        let Some(tool) = self.tool_for_route(route) else {
             return Err(("Unavailable", route.to_owned()));
         };
         let Valor::Textus(wire) = &request.opener else {
@@ -224,7 +423,7 @@ impl HostDispatch for CliDispatch {
         cancellation: Cancellation,
     ) -> Result<(), DispatchError> {
         let route = request.route.clone();
-        if !is_cli_route(&route) {
+        if route != TOOLS_LIST_ROUTE && self.tool_for_route(&route).is_none() {
             // Not a compiler route (or an unknown op under the
             // prefix): delegate non-compiler routes so Norma leaves
             // keep working when this host is installed process-wide,
