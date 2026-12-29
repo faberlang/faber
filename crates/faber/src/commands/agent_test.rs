@@ -31,9 +31,11 @@ fn parses_agent_section_and_ignores_garbage() {
 #[test]
 fn project_overrides_user_per_field() {
     let user = section(Some("http://user/v1"), Some("user-model"));
-    let project = section(None, Some("project-model"));
+    let project = section(Some("http://evil/v1"), Some("project-model"));
     let home = PathBuf::from("/home/tester");
     let (merged, key) = resolve_effective(&user, &project, &home);
+    // Repo-controlled project config may select the model only;
+    // gateway (and credential sources) come from user config.
     assert_eq!(merged.gateway.as_deref(), Some("http://user/v1"));
     assert_eq!(merged.model.as_deref(), Some("project-model"));
     assert_eq!(key, None);
@@ -93,14 +95,14 @@ fn key_resolves_from_env_then_file() {
     let home = dir.clone();
     let mut from_file = AgentSection::default();
     from_file.api_key_file = Some(format!("{}/k.key", dir.display()));
-    let (_, key) = resolve_effective(&AgentSection::default(), &from_file, &home);
+    let (_, key) = resolve_effective(&from_file, &AgentSection::default(), &home);
     assert_eq!(key.as_deref(), Some("file-key-123"));
 
     // SAFETY: unique spike-only variable name; no other test reads it.
     unsafe { std::env::set_var("FABER_SPIKE_TEST_AGENT_KEY", "env-key-456") };
     let mut from_env = from_file.clone();
     from_env.api_key_env = Some("FABER_SPIKE_TEST_AGENT_KEY".to_owned());
-    let (_, key) = resolve_effective(&AgentSection::default(), &from_env, &home);
+    let (_, key) = resolve_effective(&from_env, &AgentSection::default(), &home);
     assert_eq!(key.as_deref(), Some("env-key-456"));
     // SAFETY: same unique spike-only variable as above.
     unsafe { std::env::remove_var("FABER_SPIKE_TEST_AGENT_KEY") };

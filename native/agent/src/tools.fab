@@ -204,10 +204,11 @@ fn optional_int(map<string, value> args, string key) → signed ∪ none ⇥ str
 
 fn run_shell(map<string, value> args) → string ⇥ string {
     let string command ← require_string(args, "command")
+    let process.CaptureOptions options ← process.CaptureOptions { timeout_ms ← 120000, env_remove ← ["OPENAI_API_KEY", "LEGATUS_API_KEY", "AIRMADA_MANAGED_LLM_TOKEN", "AIRMADA_SKILLS_TOKEN"] }
     mut value res ← null
 
     do {
-        res ← process.capture(["sh", "-c", command])
+        res ← process.capture_with(["sh", "-c", command], options)
     }
     catch err {
         throw "shell failed: §"(err)
@@ -248,6 +249,29 @@ fn slice_lines(string content, signed lo, signed hi) → string {
     return joined
 }
 
+fn confined_path(string path) → string ⇥ string {
+    let string cwd ← process.cwd()
+    let list<string> segments ← path.split("/")
+
+    if segments.contains("..") {
+        throw "path escapes workspace: §"(path)
+    }
+
+    if path.starts_with("/") {
+        if path ≡ cwd or path.starts_with("§/"(cwd)) {
+            return path
+        }
+
+        throw "path is outside the workspace: §"(path)
+    }
+
+    if path ≡ "." or path ≡ "" {
+        return cwd
+    }
+
+    return "§/§"(cwd, path)
+}
+
 fn read_text_checked(string path, string label) → string ⇥ string {
     mut string content ← ""
 
@@ -271,7 +295,8 @@ fn write_text_checked(string path, string content, string label) → void ⇥ st
 }
 
 fn run_read_file(map<string, value> args) → string ⇥ string {
-    let string path ← require_string(args, "path")
+    let string raw_path ← require_string(args, "path")
+    let string path ← confined_path(raw_path)
     let signed ∪ none start_line ← optional_int(args, "start_line")
     let signed ∪ none end_line ← optional_int(args, "end_line")
     let string content ← read_text_checked(path, "read_file")
@@ -300,14 +325,16 @@ fn run_read_file(map<string, value> args) → string ⇥ string {
 }
 
 fn run_write_file(map<string, value> args) → string ⇥ string {
-    let string path ← require_string(args, "path")
+    let string raw_path ← require_string(args, "path")
+    let string path ← confined_path(raw_path)
     let string content ← require_string(args, "content")
     write_text_checked(path, content, "write_file")
     return "wrote § bytes to §"(content.length(), path)
 }
 
 fn run_edit_file(map<string, value> args) → string ⇥ string {
-    let string path ← require_string(args, "path")
+    let string raw_path ← require_string(args, "path")
+    let string path ← confined_path(raw_path)
     let string old_text ← require_string(args, "old_text")
     let string new_text ← require_string(args, "new_text")
 
@@ -332,7 +359,8 @@ fn run_edit_file(map<string, value> args) → string ⇥ string {
 }
 
 fn run_list_dir(map<string, value> args) → string ⇥ string {
-    let string path ← optional_string(args, "path", ".")
+    let string raw_path ← optional_string(args, "path", ".")
+    let string path ← confined_path(raw_path)
     mut list<string> entries ← empty
 
     do {
@@ -420,7 +448,8 @@ fn grep_walk(string path, string pattern, signed depth, mut list<string> hits) �
 
 fn run_grep(map<string, value> args) → string ⇥ string {
     let string pattern ← require_string(args, "pattern")
-    let string path ← optional_string(args, "path", ".")
+    let string raw_path ← optional_string(args, "path", ".")
+    let string path ← confined_path(raw_path)
     mut list<string> hits ← empty
     grep_walk(path, pattern, 0, mut hits)
 

@@ -9,11 +9,14 @@
 //! wiring, matching the CLI tool-orchestration boundary.
 //!
 //! Default upstream resolution (flags always win over config):
-//! project `faber.toml` `[agent]` section over user
-//! `~/.faber/config.toml` `[agent]`, per field, over the loop's
-//! env/default handling. Credential source is `api_key_env`
-//! (name of an environment variable) or `api_key_file` (path whose
-//! first line is the key; `~` expands to the user home).
+//! `model` from project `faber.toml` `[agent]` over user
+//! `~/.faber/config.toml` `[agent]`; `gateway` and credential
+//! sources from user config only (project config is
+//! repo-controlled and must not redirect credentials), over the
+//! loop's env/default handling. Credential source is
+//! `api_key_env` (name of an environment variable) or
+//! `api_key_file` (path whose first line is the key; `~` expands
+//! to the user home).
 
 use clap::Args;
 use faber_cli::exit_status;
@@ -54,8 +57,12 @@ struct AgentSection {
 #[cfg(feature = "agent")]
 fn parse_agent_section(text: &str) -> AgentSection {
     let mut section = AgentSection::default();
-    let Ok(doc) = toml::from_str::<toml::Value>(text) else {
-        return section;
+    let doc = match toml::from_str::<toml::Value>(text) {
+        Ok(doc) => doc,
+        Err(err) => {
+            eprintln!("warning: ignoring malformed config file: {err}");
+            return section;
+        }
     };
     let Some(agent) = doc.get("agent") else {
         return section;
@@ -64,7 +71,8 @@ fn parse_agent_section(text: &str) -> AgentSection {
         agent
             .get(name)
             .and_then(toml::Value::as_str)
-            .map(ToOwned::to_owned)
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty())
     };
     section.gateway = field("gateway");
     section.model = field("model");
@@ -136,11 +144,15 @@ fn resolve_effective(
     project: &AgentSection,
     home: &Path,
 ) -> (AgentSection, Option<String>) {
+    // Project config is repo-controlled: it may select the model,
+    // but never the gateway or credential source — otherwise
+    // cloning an untrusted repo and running `faber agent` could
+    // redirect the user's API key to an attacker endpoint.
     let merged = AgentSection {
-        gateway: choose(&project.gateway, &user.gateway),
+        gateway: user.gateway.clone(),
         model: choose(&project.model, &user.model),
-        api_key_env: choose(&project.api_key_env, &user.api_key_env),
-        api_key_file: choose(&project.api_key_file, &user.api_key_file),
+        api_key_env: user.api_key_env.clone(),
+        api_key_file: user.api_key_file.clone(),
     };
     let key = resolve_key(&merged, home);
     (merged, key)
@@ -148,7 +160,13 @@ fn resolve_effective(
 
 #[cfg(feature = "agent")]
 fn argv_has(argv: &[String], flags: &[&str]) -> bool {
-    argv.iter().any(|arg| flags.contains(&arg.as_str()))
+    argv.iter().any(|arg| {
+        flags.contains(&arg.as_str())
+            || flags.iter().any(|flag| {
+                arg.strip_prefix(flag)
+                    .is_some_and(|rest| rest.starts_with('='))
+            })
+    })
 }
 
 #[cfg(feature = "agent")]
@@ -210,7 +228,10 @@ pub fn cmd_agent(args: &AgentArgs) {
             );
         }
         let home = faber_cli::library::user_home_dir().unwrap_or_default();
-        let user_section = read_section_file(&user_config_path(&home));
+        let user_section = match faber_cli::library::user_home_dir() {
+            Some(home) => read_section_file(&user_config_path(&home)),
+            None => AgentSection::default(),
+        };
         let cwd = std::env::current_dir().unwrap_or_default();
         let project_section = find_project_manifest(&cwd)
             .map(|path| read_section_file(&path))

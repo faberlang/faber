@@ -464,13 +464,13 @@ describe "tools" {
     test "supports surgical edit_file and blocks it in read-only mode" {
         let string ? ← tools.execute(
             "write_file",
-            «{"path":"/tmp/legatus-test-edit.txt","content":"alpha\nbeta\ngamma\n"}»,
+            «{"path":"legatus-test-edit.txt","content":"alpha\nbeta\ngamma\n"}»,
             false,
             32768
         )
         let string blocked ← tools.execute(
             "edit_file",
-            «{"path":"/tmp/legatus-test-edit.txt","old_text":"beta","new_text":"BETA"}»,
+            «{"path":"legatus-test-edit.txt","old_text":"beta","new_text":"BETA"}»,
             true,
             32768
         )
@@ -478,22 +478,33 @@ describe "tools" {
 
         let string ok_msg ← tools.execute(
             "edit_file",
-            «{"path":"/tmp/legatus-test-edit.txt","old_text":"beta","new_text":"BETA"}»,
+            «{"path":"legatus-test-edit.txt","old_text":"beta","new_text":"BETA"}»,
             false,
             32768
         )
-        assert ok_msg.contains("edited /tmp/legatus-test-edit.txt")
+        assert ok_msg.contains("legatus-test-edit.txt")
 
-        let string body ← tools.execute("read_file", «{"path":"/tmp/legatus-test-edit.txt"}», true, 32768)
+        let string body ← tools.execute("read_file", «{"path":"legatus-test-edit.txt"}», true, 32768)
         assert body ≡ "alpha\nBETA\ngamma\n"
 
         let string miss ← tools.execute(
             "edit_file",
-            «{"path":"/tmp/legatus-test-edit.txt","old_text":"missing","new_text":"x"}»,
+            «{"path":"legatus-test-edit.txt","old_text":"missing","new_text":"x"}»,
             false,
             32768
         )
         assert miss.contains("old_text not found")
+    }
+
+    test "file tools refuse paths outside the workspace" {
+        let string traversal ← tools.execute("read_file", «{"path":"../outside.txt"}», true, 32768)
+        assert traversal.contains("escapes workspace")
+
+        let string absolute ← tools.execute("read_file", «{"path":"/etc/hostname"}», true, 32768)
+        assert absolute.contains("outside the workspace")
+
+        let string write_escape ← tools.execute("write_file", «{"path":"../outside.txt","content":"x"}», false, 32768)
+        assert write_escape.contains("escapes workspace")
     }
 
     test "compiler tools are advertised" {
@@ -590,7 +601,7 @@ describe "agent" {
     }
 
     test "turn-usage-events records per-turn and cumulative tokens and cost" {
-        let string tmp ← "/tmp/legatus-test-usage-§.jsonl"(process.pid())
+        let string tmp ← "legatus-test-usage-§.jsonl"(process.pid())
         do {
             let string ? ← tools.execute("write_file", «{"path":"§","content":""}»(tmp), false, 32768)
         }
@@ -654,10 +665,10 @@ describe "agent" {
     }
 
     test "loads seed messages JSON array from file" {
-        let string seed_path ← "/tmp/legatus-test-seed.json"
+        let string seed_path ← "legatus-test-seed.json"
         let string ? ← tools.execute(
             "write_file",
-            «{"path":"/tmp/legatus-test-seed.json","content":"[{\"role\":\"system\",\"content\":\"sys\"},{\"role\":\"user\",\"content\":\"hi\"}]"}»,
+            «{"path":"legatus-test-seed.json","content":"[{\"role\":\"system\",\"content\":\"sys\"},{\"role\":\"user\",\"content\":\"hi\"}]"}»,
             false,
             32768
         )

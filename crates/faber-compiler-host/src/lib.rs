@@ -74,10 +74,11 @@ pub fn is_cli_route(route: &str) -> bool {
 
 /// Sermo host dispatch backed by one `radix_mcp::Server`.
 ///
-/// The server is not `Send` (its workspace session holds
-/// reference-counted, cell-borrowed state), so it lives on a
-/// dedicated worker thread and tool calls reach it over a channel;
-/// calls serialize naturally on that thread. Cancellation is
+/// The server lives on a dedicated worker thread (constructed
+/// there from the moved-in value) and tool calls reach it over a
+/// channel; calls serialize naturally on that thread, and a
+/// panicking tool degrades to error text instead of killing the
+/// worker. Cancellation is
 /// honored before work starts and between the call and the reply,
 /// but a running check cannot be interrupted — its reply is
 /// abandoned on cancel.
@@ -105,16 +106,27 @@ fn run_server_loop(mut server: Server, requests: std::sync::mpsc::Receiver<Reque
             arguments,
             reply,
         } = request;
-        let result = server.call_tool(&tool, &arguments);
-        let text = result
-            .content
-            .first()
-            .map(|content| content.text.clone())
-            .unwrap_or_default();
-        let text = if result.is_error {
-            format!("error: {text}")
-        } else {
-            text
+        // A panicking tool must not kill the worker: the session
+        // would silently wedge behind "worker unavailable" for
+        // every later call. Degrade this one call to error text
+        // and keep serving.
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            server.call_tool(&tool, &arguments)
+        }));
+        let text = match outcome {
+            Ok(result) => {
+                let text = result
+                    .content
+                    .first()
+                    .map(|content| content.text.clone())
+                    .unwrap_or_default();
+                if result.is_error {
+                    format!("error: {text}")
+                } else {
+                    text
+                }
+            }
+            Err(_) => "error: compiler tool panicked".to_owned(),
         };
         let _ = reply.send(text);
     }
