@@ -91,6 +91,7 @@ mod pair_scalar;
 mod pair_scalar_test;
 mod place;
 mod policy_store;
+mod resume;
 mod runtime;
 mod scalar_wide;
 pub(crate) mod shaped_conversion;
@@ -1075,6 +1076,8 @@ struct ModuleState<'a> {
     /// Producer trampolines of generators walked lazily, by generator (see `stepped.rs`).
     producer_bodies: FxHashMap<MirFunctionId, FuncId>,
     pending_producers: Vec<MirFunctionId>,
+    resume_bodies: FxHashMap<MirFunctionId, FuncId>,
+    pending_resumes: Vec<MirFunctionId>,
     /// Functions deliberately exposed as runtime-callable entry points (entry shims, not the
     /// code pointers stored inside Faber function-value objects).
     runtime_addresses: FxHashSet<FuncId>,
@@ -1116,6 +1119,8 @@ fn build_module_state<'a>(
         pending_shims: Vec::new(),
         producer_bodies: FxHashMap::default(),
         pending_producers: Vec::new(),
+        resume_bodies: FxHashMap::default(),
+        pending_resumes: Vec::new(),
         runtime_addresses: FxHashSet::default(),
         sermo_handles: conversation::sermo_handle_types(input.program),
         patterns: PatternFacts::of_program(input.types, input.program),
@@ -1149,6 +1154,8 @@ fn drain_pending_lowering(state: &mut ModuleState<'_>) -> Result<(), Decline> {
             closure::define_value_shim(state, id)?;
         } else if let Some(id) = state.pending_producers.pop() {
             stepped::define_producer_body(state, id)?;
+        } else if let Some(id) = state.pending_resumes.pop() {
+            resume::define_resume_body(state, id)?;
         } else {
             break;
         }
@@ -1348,15 +1355,28 @@ struct FunctionLower<'f, 'a> {
     scalar_pairs: FxHashMap<(Slot, radix_lexer::Symbol), (Value, Rep)>,
     /// Snapshotted words for nonescaping fixed-arity tensor coordinates.
     tensor_coordinate_words: FxHashMap<MirTempId, Vec<Value>>,
+    resume: Option<resume::ResumeState>,
 }
 
 /// Seal all synthetic edges before defining the declared body.
 fn lower_function(state: &mut ModuleState<'_>, function: &MirFunction) -> Lowered<()> {
+    lower_function_body(state, function, None)
+}
+
+fn lower_function_body(
+    state: &mut ModuleState<'_>,
+    function: &MirFunction,
+    resumable: Option<(FuncId, continuation_plan::ContinuationPlan)>,
+) -> Lowered<()> {
     let signature = state.signature_for(function)?;
-    let func_id = *state
-        .functions
-        .get(&function.id)
-        .ok_or_else(|| Decline::new("function not declared"))?;
+    let func_id = if let Some((id, _)) = &resumable {
+        *id
+    } else {
+        *state
+            .functions
+            .get(&function.id)
+            .ok_or_else(|| Decline::new("function not declared"))?
+    };
     let ret_rep = rep_of(state.input.types, function.return_ty)?;
     let return_rounding =
         if ret_rep == Rep::Float && rounds_f32(state.input.types, function.return_ty) {
@@ -1388,7 +1408,11 @@ fn lower_function(state: &mut ModuleState<'_>, function: &MirFunction) -> Lowere
         })
         .collect();
     let mut context = state.module.make_context();
-    context.func.signature = signature;
+    context.func.signature = if resumable.is_some() {
+        resume::callback_signature(state)
+    } else {
+        signature.clone()
+    };
     let mut builder_context = FunctionBuilderContext::new();
     {
         let mut builder = FunctionBuilder::new(&mut context.func, &mut builder_context);
@@ -1406,13 +1430,28 @@ fn lower_function(state: &mut ModuleState<'_>, function: &MirFunction) -> Lowere
                     .id,
             )
             .ok_or_else(|| Decline::new("missing entry block"))?;
-        builder.append_block_params_for_function_params(entry);
-        builder.switch_to_block(entry);
+        let resume_setup = if let Some((_, plan)) = resumable {
+            Some(resume::prepare(
+                &mut builder,
+                state,
+                entry,
+                &signature,
+                plan,
+            )?)
+        } else {
+            builder.append_block_params_for_function_params(entry);
+            builder.switch_to_block(entry);
+            None
+        };
         let entry_params = builder.block_params(entry);
-        let arena = entry_params[0];
+        let arena = resume_setup
+            .as_ref()
+            .map_or(entry_params[0], |resume| resume.arena);
         let body_mode = if function.is_generator {
             BodyMode::Generator {
-                collector: entry_params[1],
+                collector: resume_setup
+                    .as_ref()
+                    .map_or(entry_params[1], |resume| resume.sink),
             }
         } else {
             BodyMode::Ordinary
@@ -1446,7 +1485,11 @@ fn lower_function(state: &mut ModuleState<'_>, function: &MirFunction) -> Lowere
             wide_stack_slots: FxHashMap::default(),
             scalar_pairs: FxHashMap::default(),
             tensor_coordinate_words: FxHashMap::default(),
+            resume: resume_setup,
         };
+        if lower.resume.is_some() {
+            lower.initialize_resume_dispatch()?;
+        }
         lower.run(function, entry)?;
         lower.builder.seal_all_blocks();
         let config = lower.state.module.isa().frontend_config();
@@ -1474,7 +1517,9 @@ impl FunctionLower<'_, '_> {
     /// Bind slots and parameters on the already-entered `entry` block, then translate live blocks
     /// in MIR order.
     fn run(&mut self, function: &MirFunction, entry: Block) -> Lowered<()> {
-        self.enter_function_frame()?;
+        if self.resume.is_none() {
+            self.enter_function_frame()?;
+        }
         if function.is_arena {
             self.enter_arena_child()?;
         }
@@ -1500,7 +1545,11 @@ impl FunctionLower<'_, '_> {
 
         let reachable = self.reachable_blocks(function);
         let temp_uses = fast_store::TempUses::collect(function);
-        let dense_loops = self.dense_loops(function, &temp_uses, &reachable);
+        let dense_loops = if self.resume.is_some() {
+            dense_loop::DenseLoops::default()
+        } else {
+            self.dense_loops(function, &temp_uses, &reachable)
+        };
         let scalar_pair_plan = pair_scalar::ScalarPairPlan::for_function(
             function,
             self.state.input.types,
@@ -1522,6 +1571,12 @@ impl FunctionLower<'_, '_> {
                 self.fixed_tensor_coordinate_temps(&block.statements, &temp_uses);
             let mut index = 0;
             while index < block.statements.len() {
+                if self.resume.is_some() {
+                    self.set_resume_location(block.id, index);
+                    self.statement(&block.statements[index])?;
+                    index += 1;
+                    continue;
+                }
                 if position == 0 {
                     if let Some(pair) = scalar_pair_plan.construct_at(index) {
                         self.lower_scalar_pair_construct(pair)?;

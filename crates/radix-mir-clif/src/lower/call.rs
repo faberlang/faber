@@ -2852,10 +2852,18 @@ impl FunctionLower<'_, '_> {
             ));
         }
         let reply_tag = Self::cell_tag(self.state.input.types, return_rep, return_ty)?;
+        let generator = self
+            .state
+            .input
+            .program
+            .indexed_function(&self.state.function_index, id)
+            .ok_or_else(|| Decline::new("unknown answer producer"))?;
+        let continuation = self.state.continuation_plan(generator);
         let words = u32::try_from(args.len() + 2)
             .ok()
             .and_then(|n| n.checked_mul(16))
             .ok_or_else(|| Decline::new("answer handler generator environment size overflow"))?;
+        let words = continuation.as_ref().map_or(words, |plan| plan.size);
         let slot = self.builder.create_sized_stack_slot(StackSlotData::new(
             StackSlotKind::ExplicitSlot,
             words,
@@ -2906,7 +2914,11 @@ impl FunctionLower<'_, '_> {
             self.builder.ins().store(flags, value, env, offset);
             position += 1;
         }
-        let body = self.state.producer_body(id)?;
+        let body = if continuation.is_some() {
+            self.state.resume_body(id)?
+        } else {
+            self.state.producer_body(id)?
+        };
         let reference = self
             .state
             .module
@@ -2922,7 +2934,11 @@ impl FunctionLower<'_, '_> {
         let reply_tag = self.builder.ins().iconst(types::I32, reply_tag);
         let started = self
             .call_runtime(
-                &abi::SERMO_SET_HANDLER_PRODUCER,
+                if continuation.is_some() {
+                    &abi::SERMO_SET_HANDLER_STACKLESS
+                } else {
+                    &abi::SERMO_SET_HANDLER_PRODUCER
+                },
                 &[handle, body, env, size, error_offset, reply_tag],
             )?
             .ok_or_else(|| Decline::new("missing answer handler producer start result"))?;

@@ -8,6 +8,7 @@
 use std::cell::RefCell;
 use std::ffi::c_void;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::thread::JoinHandle;
 
@@ -26,6 +27,44 @@ use crate::lower::ProgramInput;
 static SERIAL: Mutex<()> = Mutex::new(());
 static OUTPUT: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static PRODUCERS: Mutex<Vec<Option<StubProducer>>> = Mutex::new(Vec::new());
+static STACKLESS: Mutex<Vec<Option<StacklessProducer>>> = Mutex::new(Vec::new());
+static STACKLESS_STARTS: AtomicUsize = AtomicUsize::new(0);
+type Resume = unsafe extern "C" fn(*mut u8, *mut i64, i8) -> i8;
+struct StacklessProducer {
+    resume: Resume,
+    env: usize,
+    suspended: bool,
+}
+
+unsafe extern "C" fn producer_start_stackless(
+    _: *const c_void,
+    resume: Option<Resume>,
+    env: *mut u8,
+) -> i64 {
+    let Some(resume) = resume else {
+        return 0;
+    };
+    STACKLESS_STARTS.fetch_add(1, Ordering::SeqCst);
+    let mut table = STACKLESS.lock().unwrap();
+    table.push(Some(StacklessProducer {
+        resume,
+        env: env as usize,
+        suspended: false,
+    }));
+    -(table.len() as i64)
+}
+
+fn take_stackless(handle: i64) -> Option<(usize, StacklessProducer)> {
+    let index = usize::try_from(handle.checked_neg()?)
+        .ok()?
+        .checked_sub(1)?;
+    STACKLESS
+        .lock()
+        .unwrap()
+        .get_mut(index)?
+        .take()
+        .map(|entry| (index, entry))
+}
 static CONVERSATIONS: Mutex<Vec<Option<StubConversation>>> = Mutex::new(Vec::new());
 static STATIC_ROUTES: Mutex<Vec<(String, usize)>> = Mutex::new(Vec::new());
 
@@ -388,6 +427,19 @@ fn take_producer(handle: i64) -> Option<(usize, StubProducer)> {
 }
 
 unsafe extern "C" fn producer_next(_: *const c_void, handle: i64, cell: *mut i64) -> i8 {
+    if handle < 0 {
+        let Some((index, mut entry)) = take_stackless(handle) else {
+            return 0;
+        };
+        let status = unsafe { (entry.resume)(entry.env as *mut u8, cell, 0) };
+        if status == 1 {
+            entry.suspended = true;
+            STACKLESS.lock().unwrap()[index] = Some(entry);
+        } else {
+            assert!(status == 0 || status == -1);
+        }
+        return status;
+    }
     let Some((idx, entry)) = take_producer(handle) else {
         return 0;
     };
@@ -428,9 +480,54 @@ unsafe extern "C" fn producer_yield(_: *const c_void, value: i64) -> i8 {
 }
 
 unsafe extern "C" fn producer_finish(_: *const c_void, handle: i64) {
+    if handle < 0 {
+        if let Some((_, entry)) = take_stackless(handle) {
+            if entry.suspended {
+                let mut out = 0;
+                let status = unsafe { (entry.resume)(entry.env as *mut u8, &mut out, 1) };
+                assert_eq!(status, 0);
+            }
+        }
+        return;
+    }
     if let Some((_, entry)) = take_producer(handle) {
         close_stub(entry);
     }
+}
+
+unsafe extern "C" fn sermo_set_handler_stackless(
+    arena: *const c_void,
+    handle: i64,
+    resume: Option<Resume>,
+    env: *const u128,
+    size: i64,
+    _: i64,
+    reply_tag: i32,
+) -> i64 {
+    let words = usize::try_from(size).unwrap().div_ceil(16);
+    let mut copied = unsafe { std::slice::from_raw_parts(env, words) }.to_vec();
+    let producer = unsafe { producer_start_stackless(arena, resume, copied.as_mut_ptr().cast()) };
+    if producer == 0 {
+        return 0;
+    }
+    let index = usize::try_from(handle).unwrap() - 1;
+    let old = {
+        let mut table = CONVERSATIONS.lock().unwrap();
+        let slot = table[index].as_mut().unwrap();
+        let old = slot.producer.take();
+        slot.generator = true;
+        slot.generator_tag = reply_tag;
+        slot.generator_result = None;
+        (old, std::mem::replace(&mut slot.env_copy, copied))
+    };
+    if let Some(id) = old.0 {
+        unsafe { producer_finish(arena, id) };
+    }
+    CONVERSATIONS.lock().unwrap()[index]
+        .as_mut()
+        .unwrap()
+        .producer = Some(producer);
+    1
 }
 
 unsafe extern "C" fn sermo_open_handler(_: *const c_void, _: *const u8, _: i64) -> i64 {
@@ -699,6 +796,8 @@ fn run_jit(
     );
     OUTPUT.lock().unwrap().clear();
     PRODUCERS.lock().unwrap().clear();
+    STACKLESS.lock().unwrap().clear();
+    STACKLESS_STARTS.store(0, Ordering::SeqCst);
     CONVERSATIONS.lock().unwrap().clear();
     STATIC_ROUTES.lock().unwrap().clear();
     let input = ProgramInput {
@@ -738,6 +837,14 @@ fn run_jit(
         (abi::OPT_BITS_OR.name, opt_bits_or as *const u8),
         (abi::OPT_SOME.name, opt_some as *const u8),
         (abi::DYN_BOX.name, dyn_box as *const u8),
+        (
+            abi::PRODUCER_START_STACKLESS.name,
+            producer_start_stackless as *const u8,
+        ),
+        (
+            abi::SERMO_SET_HANDLER_STACKLESS.name,
+            sermo_set_handler_stackless as *const u8,
+        ),
         (abi::UNION_HAS_TAG.name, union_has_tag as *const u8),
         (
             abi::SERMO_REGISTER_STATIC_ROUTE.name,
@@ -2024,6 +2131,7 @@ fn regression_single_turn_int_string_void_and_int_generator_routes_retain_behavi
     };
     let output = run_jit(&program, &types, &structs, &interner);
     assert_eq!(output, ["42", "salve", "99", "7", "8"]);
+    assert_eq!(STACKLESS_STARTS.load(Ordering::SeqCst), 1);
 }
 
 #[test]

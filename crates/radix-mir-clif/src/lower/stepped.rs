@@ -315,7 +315,7 @@ pub(super) fn define_producer_body(
 }
 
 /// The environment offset of argument `position`; word 0 holds the arena.
-fn env_offset(position: usize) -> Lowered<i32> {
+pub(super) fn env_offset(position: usize) -> Lowered<i32> {
     u32::try_from(position + 1)
         .ok()
         .and_then(|word| word.checked_mul(ENV_WORD))
@@ -464,6 +464,7 @@ impl FunctionLower<'_, '_> {
                 )
             })
             .collect::<Lowered<_>>()?;
+        let continuation = self.state.continuation_plan(generator);
         let cursor = &self.protocol.stepped[&temp];
         let (handle, pulled, pending, current, failed, error_bits, env_var) = (
             cursor.handle,
@@ -495,6 +496,7 @@ impl FunctionLower<'_, '_> {
                     "stepped cursor stream with too many arguments"
                 )
             })?;
+        let words = continuation.as_ref().map_or(words, |plan| plan.size);
         let slot = self.builder.create_sized_stack_slot(StackSlotData::new(
             StackSlotKind::ExplicitSlot,
             words,
@@ -504,6 +506,12 @@ impl FunctionLower<'_, '_> {
         let env = self.builder.ins().stack_addr(pointer, slot, 0);
         self.builder.def_var(env_var, env);
         let flags = MemFlagsData::new();
+        if continuation.is_some() {
+            let zero = self.builder.ins().iconst(types::I64, 0);
+            for offset in (0..words).step_by(8) {
+                self.builder.ins().store(flags, zero, env, offset as i32);
+            }
+        }
         let arena = self.abi.arena();
         self.builder.ins().store(flags, arena, env, 0);
         let mut position = 0usize;
@@ -520,14 +528,25 @@ impl FunctionLower<'_, '_> {
                 .store(flags, value, env, env_offset(position)?);
             position += 1;
         }
-        let body = self.state.producer_body(id)?;
+        let body = if continuation.is_some() {
+            self.state.resume_body(id)?
+        } else {
+            self.state.producer_body(id)?
+        };
         let reference = self
             .state
             .module
             .declare_func_in_func(body, self.builder.func);
         let body = self.builder.ins().func_addr(pointer, reference);
         let started = self
-            .call_runtime(&abi::PRODUCER_START, &[body, env])?
+            .call_runtime(
+                if continuation.is_some() {
+                    &abi::PRODUCER_START_STACKLESS
+                } else {
+                    &abi::PRODUCER_START
+                },
+                &[body, env],
+            )?
             .ok_or_else(|| Decline::new("producer start result"))?;
         // Handle 0 is the runtime's fail-closed "no producer"; walking it would silently read
         // an empty stream, so a failed start stops the program instead.
@@ -723,6 +742,11 @@ impl FunctionLower<'_, '_> {
             self.release_arena_child(child)?;
         }
         self.leave_call_depth()?;
+        if self.resume.is_some() {
+            let done = self.builder.ins().iconst(types::I8, 0);
+            self.builder.ins().return_(&[done]);
+            return Ok(());
+        }
         if self.abi.is_failable() {
             let ok = self.builder.ins().iconst(types::I8, 0);
             let zero = self.builder.ins().iconst(types::I64, 0);
@@ -738,6 +762,9 @@ impl FunctionLower<'_, '_> {
     /// yield. When the yield reports cancellation (any status other than `YIELD_RESUMED`), branch
     /// directly to the generator's clean exit without running further effects.
     pub(super) fn cede_to_sink(&mut self, sink: Value, rep: Rep, item: Value) -> Lowered<()> {
+        if self.resume.is_some() {
+            return self.resume_yield(rep, item);
+        }
         let push = self.builder.create_block();
         let hand_off = self.builder.create_block();
         let cancelled = self.builder.create_block();
