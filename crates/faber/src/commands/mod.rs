@@ -414,8 +414,7 @@ impl Drop for InvocationGuard {
     }
 }
 
-pub(crate) fn run_with_args(args: Vec<std::ffi::OsString>) {
-    let _guard = InvocationGuard::new(args);
+pub(crate) fn run_with_args() {
     let args = invocation_args();
     if args
         .first()
