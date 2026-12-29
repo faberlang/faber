@@ -29,6 +29,45 @@ static BODY_CODES: Mutex<Vec<i64>> = Mutex::new(Vec::new());
 static COUNTS: Mutex<Counts> = Mutex::new(Counts::new());
 /// Live stub producers by one-based handle.
 static PRODUCERS: Mutex<Vec<Option<StubProducer>>> = Mutex::new(Vec::new());
+static STACKLESS: Mutex<Vec<Option<StacklessProducer>>> = Mutex::new(Vec::new());
+static STACKLESS_STARTS: AtomicUsize = AtomicUsize::new(0);
+type Resume = unsafe extern "C" fn(*mut u8, *mut i64, i8) -> i8;
+struct StacklessProducer {
+    resume: Resume,
+    env: usize,
+    suspended: bool,
+}
+
+unsafe extern "C" fn producer_start_stackless(
+    _: *const c_void,
+    resume: Option<Resume>,
+    env: *mut u8,
+) -> i64 {
+    let Some(resume) = resume else {
+        return 0;
+    };
+    COUNTS.lock().unwrap().starts += 1;
+    STACKLESS_STARTS.fetch_add(1, Ordering::SeqCst);
+    let mut table = STACKLESS.lock().unwrap();
+    table.push(Some(StacklessProducer {
+        resume,
+        env: env as usize,
+        suspended: false,
+    }));
+    -(table.len() as i64)
+}
+
+fn take_stackless(handle: i64) -> Option<(usize, StacklessProducer)> {
+    let index = usize::try_from(handle.checked_neg()?)
+        .ok()?
+        .checked_sub(1)?;
+    STACKLESS
+        .lock()
+        .unwrap()
+        .get_mut(index)?
+        .take()
+        .map(|entry| (index, entry))
+}
 /// Live producer OS threads currently running inside the stub runtime.
 static ACTIVE_THREADS: AtomicUsize = AtomicUsize::new(0);
 /// Peak concurrent producer OS threads observed during the current run.
@@ -310,6 +349,21 @@ fn take(handle: i64) -> Option<(usize, StubProducer)> {
 
 unsafe extern "C" fn producer_next(_: *const c_void, handle: i64, cell: *mut i64) -> i8 {
     COUNTS.lock().unwrap().nexts += 1;
+    if handle < 0 {
+        let Some((index, mut entry)) = take_stackless(handle) else {
+            return 0;
+        };
+        let status = unsafe { (entry.resume)(entry.env as *mut u8, cell, 0) };
+        if status == 1 {
+            COUNTS.lock().unwrap().yields += 1;
+            entry.suspended = true;
+            STACKLESS.lock().unwrap()[index] = Some(entry);
+        } else {
+            assert!(status == 0 || status == -1);
+            BODY_CODES.lock().unwrap().push(i64::from(status == -1));
+        }
+        return status;
+    }
     let Some((index, entry)) = take(handle) else {
         return 0;
     };
@@ -354,10 +408,54 @@ unsafe extern "C" fn producer_yield(_: *const c_void, value: i64) -> i8 {
 }
 
 unsafe extern "C" fn producer_finish(_: *const c_void, handle: i64) {
+    if handle < 0 {
+        if let Some((_, entry)) = take_stackless(handle) {
+            COUNTS.lock().unwrap().live_finishes += 1;
+            if entry.suspended {
+                let mut out = 0;
+                let status = unsafe { (entry.resume)(entry.env as *mut u8, &mut out, 1) };
+                assert_eq!(status, 0);
+                BODY_CODES.lock().unwrap().push(0);
+            }
+        }
+        return;
+    }
     if let Some((_, entry)) = take(handle) {
         COUNTS.lock().unwrap().live_finishes += 1;
         close_stub(entry);
     }
+}
+
+unsafe extern "C" fn sermo_set_handler_stackless(
+    arena: *const c_void,
+    handle: i64,
+    resume: Option<Resume>,
+    env: *const u128,
+    size: i64,
+    _: i64,
+    _: i32,
+) -> i64 {
+    let words = usize::try_from(size).unwrap().div_ceil(16);
+    let mut copied = unsafe { std::slice::from_raw_parts(env, words) }.to_vec();
+    let producer = unsafe { producer_start_stackless(arena, resume, copied.as_mut_ptr().cast()) };
+    if producer == 0 {
+        return 0;
+    }
+    let index = usize::try_from(handle).unwrap() - 1;
+    let old = {
+        let mut table = CONVERSATIONS.lock().unwrap();
+        let slot = table[index].as_mut().unwrap();
+        let old = slot.producer.take();
+        (old, std::mem::replace(&mut slot.env_copy, copied))
+    };
+    if let Some(id) = old.0 {
+        unsafe { producer_finish(arena, id) };
+    }
+    CONVERSATIONS.lock().unwrap()[index]
+        .as_mut()
+        .unwrap()
+        .producer = Some(producer);
+    1
 }
 
 unsafe extern "C" fn sermo_open_handler(_: *const c_void, _: *const u8, _: i64) -> i64 {
@@ -493,6 +591,117 @@ unsafe extern "C" fn opt_bits(_: *const c_void, opt: *mut StubPresent) -> i64 {
 
 unsafe extern "C" fn opt_some(_: *const c_void, tag: i32, bits: i64) -> *mut StubPresent {
     Box::into_raw(Box::new(StubPresent { tag, bits }))
+}
+
+// This fixture exercises signed 128-bit slots, whose runtime layout is a header and two limbs.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct TestWide {
+    bits: u16,
+    signed: u8,
+    is_bits: u8,
+    count: u32,
+    lo: u64,
+    hi: u64,
+}
+static WIDE_STATUS: AtomicIsize = AtomicIsize::new(0);
+static WIDE_HIGH: AtomicIsize = AtomicIsize::new(0);
+
+unsafe extern "C" fn wide_from_i64(
+    _: *const c_void,
+    out: *mut TestWide,
+    value: i64,
+    bits: i32,
+    signed: i32,
+    is_bits: i32,
+) {
+    assert_eq!((bits, signed, is_bits), (128, 1, 0));
+    unsafe {
+        out.write(TestWide {
+            bits: 128,
+            signed: 1,
+            is_bits: 0,
+            count: 2,
+            lo: value as u64,
+            hi: if value < 0 { u64::MAX } else { 0 },
+        })
+    };
+}
+unsafe extern "C" fn wide_copy(
+    _: *const c_void,
+    out: *mut TestWide,
+    value: *const TestWide,
+    bits: i32,
+) {
+    assert_eq!(bits, 128);
+    unsafe { out.write(value.read()) };
+}
+unsafe extern "C" fn wide_add(
+    _: *const c_void,
+    out: *mut TestWide,
+    op: i32,
+    lhs: *const TestWide,
+    rhs: *const TestWide,
+    bits: i32,
+    signed: i32,
+) {
+    assert_eq!((op, bits, signed), (0, 128, 1));
+    let left = unsafe { lhs.read() };
+    let right = unsafe { rhs.read() };
+    for value in [left, right] {
+        assert_eq!(
+            (value.bits, value.signed, value.is_bits, value.count),
+            (128, 1, 0, 2)
+        );
+    }
+    let left = ((left.hi as i128) << 64) | i128::from(left.lo);
+    let right = ((right.hi as i128) << 64) | i128::from(right.lo);
+    let result = left
+        .checked_add(right)
+        .expect("fixture wide addition overflow");
+    unsafe {
+        out.write(TestWide {
+            bits: 128,
+            signed: 1,
+            is_bits: 0,
+            count: 2,
+            lo: result as u64,
+            hi: (result >> 64) as u64,
+        })
+    };
+}
+unsafe extern "C" fn wide_narrow(
+    _: *const c_void,
+    value: *const TestWide,
+    lo_lo: i64,
+    lo_hi: i64,
+    hi_lo: i64,
+    hi_hi: i64,
+    policy: i32,
+    _: *const u8,
+    _: i64,
+) -> i64 {
+    let wide = unsafe { value.read() };
+    assert_eq!(
+        (wide.bits, wide.signed, wide.is_bits, wide.count),
+        (128, 1, 0, 2)
+    );
+    let value = ((wide.hi as i128) << 64) | i128::from(wide.lo);
+    let lo = ((lo_hi as i128) << 64) | i128::from(lo_lo as u64);
+    let hi = ((hi_hi as i128) << 64) | i128::from(hi_lo as u64);
+    assert!(
+        value >= lo && value <= hi,
+        "fixture wide conversion overflow (policy {policy})"
+    );
+    WIDE_STATUS.store(0, Ordering::SeqCst);
+    WIDE_HIGH.store((value >> 64) as isize, Ordering::SeqCst);
+    value as i64
+}
+unsafe extern "C" fn wide_status(_: *const c_void) -> i32 {
+    WIDE_STATUS.load(Ordering::SeqCst) as i32
+}
+unsafe extern "C" fn wide_high(_: *const c_void) -> i64 {
+    WIDE_HIGH.load(Ordering::SeqCst) as i64
 }
 
 unsafe extern "C" fn dyn_box(arena: *const c_void, tag: i32, bits: i64) -> *mut StubPresent {
@@ -1055,6 +1264,8 @@ fn run_with_meta_and_counter(
     BODY_CODES.lock().unwrap().clear();
     *COUNTS.lock().unwrap() = Counts::new();
     PRODUCERS.lock().unwrap().clear();
+    STACKLESS.lock().unwrap().clear();
+    STACKLESS_STARTS.store(0, Ordering::SeqCst);
     CONVERSATIONS.lock().unwrap().clear();
     STATIC_ROUTES.lock().unwrap().clear();
     ACTIVE_THREADS.store(0, Ordering::SeqCst);
@@ -1120,6 +1331,26 @@ fn run_with_meta_and_counter(
         (crate::abi::OPT_BITS.name, opt_bits as *const u8),
         (crate::abi::OPT_SOME.name, opt_some as *const u8),
         (crate::abi::DYN_BOX.name, dyn_box as *const u8),
+        (
+            crate::abi::WIDE_LIMBS_FROM_I64.name,
+            wide_from_i64 as *const u8,
+        ),
+        (crate::abi::WIDE_LIMBS_COPY.name, wide_copy as *const u8),
+        (crate::abi::WIDE_LIMBS_BINOP.name, wide_add as *const u8),
+        (
+            crate::abi::WIDE_LIMBS_TO_NARROW_STORE.name,
+            wide_narrow as *const u8,
+        ),
+        (crate::abi::PARSE_STATUS.name, wide_status as *const u8),
+        (crate::abi::WIDE_HI.name, wide_high as *const u8),
+        (
+            crate::abi::PRODUCER_START_STACKLESS.name,
+            producer_start_stackless as *const u8,
+        ),
+        (
+            crate::abi::SERMO_SET_HANDLER_STACKLESS.name,
+            sermo_set_handler_stackless as *const u8,
+        ),
         (crate::abi::UNION_HAS_TAG.name, union_has_tag as *const u8),
         (
             crate::abi::SERMO_REGISTER_STATIC_ROUTE.name,
@@ -1400,6 +1631,16 @@ fn run_failable_looping_producer(
     unit_arg: bool,
     is_async: bool,
 ) {
+    run_failable_looping_producer_mode(throw_value, propagate, unit_arg, is_async, false);
+}
+
+fn run_failable_looping_producer_mode(
+    throw_value: i64,
+    propagate: bool,
+    unit_arg: bool,
+    is_async: bool,
+    stackless: bool,
+) {
     let _serial = SERIAL
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -1409,6 +1650,15 @@ fn run_failable_looping_producer(
 
     let mut failable = throwing_generator(&types, throw_value);
     failable.is_async = is_async;
+    if stackless {
+        failable
+            .blocks
+            .iter_mut()
+            .find(|block| block.id == MirBlockId(4))
+            .unwrap()
+            .statements
+            .remove(1);
+    }
 
     // Consumer: walk the failable generator, settle via TryCall into error_block which prints error.
     let args = if unit_arg {
@@ -1521,7 +1771,13 @@ fn run_failable_looping_producer(
         );
     }
     let (printed, counts) = run(&program, &types);
-    assert_eq!(printed, [100, 0, 101, 1, 777, throw_value]);
+    if stackless {
+        assert_eq!(printed, [0, 1, 777, throw_value]);
+        assert_eq!(STACKLESS_STARTS.load(Ordering::Acquire), 1);
+        assert_eq!(PEAK_THREADS.load(Ordering::Acquire), 0);
+    } else {
+        assert_eq!(printed, [100, 0, 101, 1, 777, throw_value]);
+    }
     assert_eq!(counts.starts, 1);
     assert_eq!(counts.nexts, 3);
     assert_eq!(counts.yields, 2);
@@ -1541,6 +1797,16 @@ fn async_failable_looping_producer_interleaves_and_settles_thrown_error() {
 #[test]
 fn failable_looping_producer_throwing_zero_settles_as_error_not_completion() {
     run_failable_looping_producer(0, false, false, false);
+}
+
+#[test]
+fn failable_stackless_producer_preserves_zero_error_payload() {
+    run_failable_looping_producer_mode(0, false, false, false, true);
+}
+
+#[test]
+fn failable_stackless_producer_preserves_nonzero_error_payload() {
+    run_failable_looping_producer_mode(42, false, false, false, true);
 }
 
 #[test]
@@ -1713,6 +1979,125 @@ fn a_producer_body_that_walks_an_endless_producer_filters_lazily() {
 /// frame must be reclaimed before the next iteration (peak <= 1 live thread, balanced call depth).
 #[test]
 fn abandoning_over_one_thousand_stepped_generators_reclaims_threads_and_frames() {
+    check_abandoned_generators(false);
+}
+
+#[test]
+fn abandoning_over_one_thousand_stackless_generators_reclaims_frames_without_threads() {
+    check_abandoned_generators(true);
+}
+
+#[test]
+fn stepped_stackless_callback_ir() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut types = TypeTable::new();
+    let entry = consumer_of(&mut types, DefId(1), Vec::new(), 1);
+    let mut producer = generator(&types, false);
+    producer.blocks[1].statements.remove(1);
+    producer.blocks[1].statements.insert(
+        1,
+        statement(MirStatementKind::Call {
+            destination: None,
+            callee: MirCallee::Function(MirFunctionId(2)),
+            args: Vec::new(),
+        }),
+    );
+    let mut effect = helper(&types);
+    effect.blocks[0].statements.push(nota(
+        int(100),
+        MirType::semantic(types.primitive(Primitive::Void)),
+    ));
+    let program = MirProgram {
+        functions: vec![entry, producer, effect],
+    };
+    let ((printed, _), ir) = crate::lower::lower_test::with_captured_ir(|| run(&program, &types));
+    assert_eq!(STACKLESS_STARTS.load(Ordering::Acquire), 1);
+    assert_eq!(PEAK_THREADS.load(Ordering::Acquire), 0);
+    assert_eq!(printed, [100, 0, 100, 1]);
+    let callbacks: Vec<_> = ir
+        .iter()
+        .filter(|function| {
+            function
+                .lines()
+                .next()
+                .is_some_and(|header| header.contains("(i64, i64, i8) -> i8"))
+        })
+        .collect();
+    assert_eq!(callbacks.len(), 1, "expected one resume callback");
+    let callback = callbacks[0];
+    assert!(
+        callback.contains("load.i32"),
+        "resume dispatch loads the program counter"
+    );
+    assert!(
+        callback.contains("icmp") && callback.contains("brif"),
+        "resume dispatch branches on the program counter"
+    );
+    assert!(
+        callback
+            .lines()
+            .any(|line| line.trim_start().starts_with("store")),
+        "yield saves the frame"
+    );
+    assert!(
+        callback.contains("iconst.i8 1")
+            && callback
+                .lines()
+                .any(|line| line.trim_start().starts_with("return ")),
+        "yield returns the yielded status"
+    );
+}
+
+#[test]
+fn stepped_stackless_wide_temporary_dead_before_yield() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut types = TypeTable::new();
+    let number = MirType::semantic(types.primitive(Primitive::Int));
+    let wide = MirType::semantic(
+        types.sized_numeric(Primitive::Int, radix_types::NumericWidth::SignedBits(128)),
+    );
+    let entry = consumer_of(&mut types, DefId(1), Vec::new(), 2);
+    let mut producer = generator(&types, false);
+    producer.temps.push(temp(3, wide));
+    let body = &mut producer.blocks[1].statements;
+    body.remove(1);
+    body.insert(
+        1,
+        assign(
+            MirPlace::temp(MirTempId(3)),
+            20,
+            wide,
+            MirValueKind::Binary {
+                op: MirBinOp::Add,
+                lhs: place_local(0),
+                rhs: int(1),
+            },
+        ),
+    );
+    body.insert(
+        2,
+        assign(
+            MirPlace::local(MirLocalId(0)),
+            21,
+            number,
+            MirValueKind::Operand(MirOperand::Temp(MirTempId(3))),
+        ),
+    );
+    body.pop();
+    let program = MirProgram {
+        functions: vec![entry, producer],
+    };
+    let (printed, _) = run(&program, &types);
+    assert_eq!(printed, [1, 2]);
+    assert_eq!(STACKLESS_STARTS.load(Ordering::Acquire), 1);
+    assert_eq!(PEAK_THREADS.load(Ordering::Acquire), 0);
+}
+
+fn check_abandoned_generators(stackless: bool) {
     let _serial = SERIAL
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -1860,8 +2245,19 @@ fn abandoning_over_one_thousand_stepped_generators_reclaims_threads_and_frames()
         shader_stage: None,
         span: span(),
     };
+    let mut producer = generator(&types, false);
+    if stackless {
+        producer.blocks[1].statements.remove(1);
+    } else {
+        // A non-scalar temporary keeps this control on the legacy producer path.
+        let id = producer.temps.iter().map(|t| t.id.0).max().unwrap_or(0) + 1;
+        producer.temps.push(temp(
+            id,
+            MirType::semantic(types.primitive(Primitive::String)),
+        ));
+    }
     let program = MirProgram {
-        functions: vec![entry, generator(&types, false)],
+        functions: vec![entry, producer],
     };
     let (printed, counts) = run(&program, &types);
     assert_eq!(counts.starts, ITERATIONS as usize);
@@ -1869,11 +2265,19 @@ fn abandoning_over_one_thousand_stepped_generators_reclaims_threads_and_frames()
     assert_eq!(counts.live_finishes, ITERATIONS as usize);
     assert_eq!(
         PEAK_THREADS.load(Ordering::Acquire),
-        1,
+        usize::from(!stackless),
         "previous stepped generator thread is joined before starting the next"
     );
-    assert_eq!(printed.len(), (ITERATIONS as usize) * 2);
-    assert!(printed.chunks_exact(2).all(|pair| pair == [100, 0]));
+    assert_eq!(
+        STACKLESS_STARTS.load(Ordering::Acquire),
+        if stackless { ITERATIONS as usize } else { 0 }
+    );
+    if stackless {
+        assert_eq!(printed, vec![0; ITERATIONS as usize]);
+    } else {
+        assert_eq!(printed.len(), (ITERATIONS as usize) * 2);
+        assert!(printed.chunks_exact(2).all(|pair| pair == [100, 0]));
+    }
 }
 
 /// A compiled `@ answer` generator route: closing early while parked at `yield` cancels the

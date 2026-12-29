@@ -2051,6 +2051,8 @@ fn byte_list_carrier_scalar_payload_sinks_decline() {
         pending_shims: vec![],
         producer_bodies: Default::default(),
         pending_producers: vec![],
+        resume_bodies: Default::default(),
+        pending_resumes: vec![],
         runtime_addresses: Default::default(),
         sermo_handles: Default::default(),
         patterns: PatternFacts::of_program(&types, &program),
@@ -2089,6 +2091,7 @@ fn byte_list_carrier_scalar_payload_sinks_decline() {
         wide_stack_slots: Default::default(),
         scalar_pairs: Default::default(),
         tensor_coordinate_words: Default::default(),
+        resume: None,
     };
     assert_eq!(
         lower.element_bits(word, Rep::ByteRef).unwrap_err().shape,

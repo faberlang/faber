@@ -150,6 +150,9 @@ impl FunctionLower<'_, '_> {
             return Err(Decline::new("cede shape"));
         };
         let (value, rep) = self.operand_narrow(argument)?;
+        if self.resume.is_some() {
+            self.define_result(destination, value, rep)?;
+        }
         if let (Some(sink), Some(item)) = (self.abi.collector(), value) {
             let ret_rep = self.abi.ret_rep();
             let (yield_item, yield_rep) = if ret_rep == Rep::Opt && rep != Rep::Opt {
@@ -160,7 +163,11 @@ impl FunctionLower<'_, '_> {
             };
             self.cede_to_sink(sink, yield_rep, yield_item)?;
         }
-        self.define_result(destination, value, rep)
+        if self.resume.is_some() {
+            Ok(())
+        } else {
+            self.define_result(destination, value, rep)
+        }
     }
 
     /// Emit text abort followed by a terminal trap if the runtime unexpectedly returns.

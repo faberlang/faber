@@ -1,9 +1,9 @@
 use super::{
     BitsWidth, Block, Decline, FunctionLower, FxHashMap, FxHashSet, InstBuilder, IntCC, Lowered,
-    MirBlockId, MirConversion, MirFunction, MirIntrinsic, MirOperand, MirPlace, MirPlaceBase,
-    MirProgram, MirStatement, MirStatementKind, MirTerminator, MirTerminatorKind, MirType,
-    ModuleState, Primitive, Rep, Slot, Type, TypeId, Value, abi, convert, resolve, trap_text,
-    types,
+    MemFlagsData, MirBlockId, MirConversion, MirFunction, MirIntrinsic, MirOperand, MirPlace,
+    MirPlaceBase, MirProgram, MirStatement, MirStatementKind, MirTerminator, MirTerminatorKind,
+    MirType, ModuleState, Primitive, Rep, Slot, Type, TypeId, Value, abi, convert, resolve,
+    trap_text, types,
 };
 use crate::lower::conversion_payload::label;
 use radix_mir::visit::{
@@ -874,6 +874,20 @@ impl FunctionLower<'_, '_> {
             self.release_arena_child(child)?;
         }
         self.leave_call_depth()?;
+        if let Some(resume) = &self.resume {
+            // The stepped consumer still reads the frame word used by threaded producers,
+            // while the stackless runtime delivers the raw payload through its out cell.
+            let (env, offset) = resume.error_frame();
+            self.builder
+                .ins()
+                .store(MemFlagsData::new(), payload, env, offset);
+            self.builder
+                .ins()
+                .store(MemFlagsData::new(), payload, resume.out(), 0);
+            let failed = self.builder.ins().iconst(types::I8, -1);
+            self.builder.ins().return_(&[failed]);
+            return Ok(());
+        }
         self.builder.ins().return_(&results);
         Ok(())
     }
