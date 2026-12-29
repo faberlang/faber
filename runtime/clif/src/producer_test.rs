@@ -111,6 +111,7 @@ fn table_entry() -> ProducerEntry {
     ProducerEntry {
         generation: 0,
         order: 0,
+        owner: None,
         state: ProducerState::Dormant {
             body: empty_body,
             env: SendPtr(std::ptr::null_mut()),
@@ -440,6 +441,7 @@ fn producer_unread_reset_never_starts_worker() {
         .register(ProducerEntry {
             generation: 0,
             order: 0,
+            owner: None,
             state: ProducerState::Dormant {
                 body: silent_counting_body,
                 env: SendPtr(env_of(&state)),
@@ -685,6 +687,7 @@ fn table_reset_returns_and_joins_live_parked_producers() {
             .register(ProducerEntry {
                 generation: 0,
                 order: 0,
+                owner: None,
                 state: ProducerState::Running {
                     resume: resume_to_body,
                     outcome: deliver_to_consumer,
@@ -849,6 +852,62 @@ fn producer_reset_cancels_parent_before_reused_child_slot() {
     assert_eq!(frame.child_cancels, 1);
     assert_eq!(next(outer).0, 0);
     assert_eq!(next(frame.child).0, 0);
+}
+
+#[test]
+fn producer_reset_preserves_owned_threaded_child_until_parent_cleanup() {
+    if !isolated_producer_test("producer_reset_preserves_owned_threaded_child_until_parent_cleanup")
+    {
+        return;
+    }
+    struct Frame {
+        state: std::sync::Arc<TestState>,
+        child: i64,
+        joined: bool,
+    }
+    unsafe extern "C" fn parent(env: *mut u8, _: *mut i64, cancel: i8) -> i8 {
+        let frame = unsafe { &mut *env.cast::<Frame>() };
+        if cancel != 0 {
+            finish(frame.child);
+            frame.joined = frame.state.live_bodies.load(Ordering::Acquire) == 0;
+            return 0;
+        }
+        frame.child = unsafe {
+            __faber_clif_v1_producer_start(
+                std::ptr::null(),
+                Some(silent_counting_body),
+                env_of(&frame.state),
+            )
+        };
+        assert_eq!(next(frame.child).0, 1);
+        1
+    }
+    let mut frame = Frame {
+        state: TestState::new(),
+        child: 0,
+        joined: false,
+    };
+    let handle = unsafe {
+        __faber_clif_v1_producer_start_stackless(
+            std::ptr::null(),
+            Some(parent),
+            std::ptr::from_mut(&mut frame).cast(),
+        )
+    };
+    assert_eq!(next(handle).0, 1);
+    let child = frame.child;
+    std::thread::spawn(move || {
+        reset_producers();
+        assert_eq!(next(child).0, 0);
+        finish(child);
+    })
+    .join()
+    .unwrap();
+    assert_eq!(frame.state.live_bodies.load(Ordering::Acquire), 1);
+    reset_producers();
+    assert!(frame.joined);
+    assert_eq!(frame.state.exits.load(Ordering::Acquire), 1);
+    assert_eq!(next(child).0, 0);
 }
 
 #[test]

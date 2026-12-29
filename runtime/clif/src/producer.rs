@@ -114,6 +114,7 @@ struct ProducerSide {
 
 thread_local! {
     static SIDE: RefCell<Option<ProducerSide>> = const { RefCell::new(None) };
+    static STACKLESS_DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     #[cfg(test)]
     static FAIL_WORKER_START: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
@@ -124,7 +125,27 @@ struct ProducerEntry {
     /// drops the entry instead of aliasing a future handle.
     generation: u32,
     order: u64,
+    owner: Option<std::thread::ThreadId>,
     state: ProducerState,
+}
+
+struct StacklessGuard;
+impl StacklessGuard {
+    fn enter() -> Self {
+        STACKLESS_DEPTH.with(|depth| depth.set(depth.get() + 1));
+        Self
+    }
+}
+impl Drop for StacklessGuard {
+    fn drop(&mut self) {
+        STACKLESS_DEPTH.with(|depth| depth.set(depth.get() - 1));
+    }
+}
+impl ProducerEntry {
+    fn accessible(&self) -> bool {
+        self.owner
+            .is_none_or(|owner| owner == std::thread::current().id())
+    }
 }
 
 enum ProducerState {
@@ -132,7 +153,6 @@ enum ProducerState {
         body: StacklessProducerFn,
         env: SendPtr,
         yielded: bool,
-        owner: std::thread::ThreadId,
     },
     Dormant {
         body: ProducerFn,
@@ -239,14 +259,11 @@ impl ProducerTable {
         let mut threaded = Vec::new();
         for (index, slot) in self.slots.iter_mut().enumerate() {
             match slot {
-                Slot::Live(entry)
-                    if matches!(entry.state, ProducerState::Stackless { .. })
-                        && entry.state.accessible() =>
-                {
+                Slot::Live(entry) if entry.owner.is_some() && entry.accessible() => {
                     let encoded = (u64::from(entry.generation) << 32) | (index as u64 + 1);
                     handles.push((entry.order, encoded as i64));
                 }
-                Slot::Live(entry) if !matches!(entry.state, ProducerState::Stackless { .. }) => {
+                Slot::Live(entry) if entry.owner.is_none() => {
                     if let Slot::Live(entry) = std::mem::replace(slot, Slot::Free) {
                         threaded.push(entry);
                         if self.generations[index] < MAX_HANDLE_GENERATION {
@@ -294,12 +311,12 @@ impl ProducerTable {
     fn resume(&mut self, handle: i64) -> Option<(usize, Box<ProducerEntry>)> {
         let (index, generation) = Self::decode(handle)?;
         let slot = self.slots.get_mut(index)?;
-        if !matches!(slot, Slot::Live(entry) if entry.generation == generation && entry.state.accessible())
+        if !matches!(slot, Slot::Live(entry) if entry.generation == generation && entry.accessible())
         {
             return None;
         }
         let owner = match slot {
-            Slot::Live(entry) => entry.state.owner(),
+            Slot::Live(entry) => entry.owner,
             _ => None,
         };
         match std::mem::replace(slot, Slot::InFlight(generation, owner)) {
@@ -313,7 +330,7 @@ impl ProducerTable {
     fn cancel(&mut self, handle: i64) -> Option<Box<ProducerEntry>> {
         let (index, generation) = Self::decode(handle)?;
         let slot = self.slots.get_mut(index)?;
-        if !matches!(slot, Slot::Live(entry) if entry.generation == generation && entry.state.accessible())
+        if !matches!(slot, Slot::Live(entry) if entry.generation == generation && entry.accessible())
         {
             return None;
         }
@@ -454,6 +471,8 @@ pub unsafe extern "C" fn __faber_clif_v1_producer_start(
     let entry = ProducerEntry {
         generation: 0,
         order: 0,
+        owner: STACKLESS_DEPTH
+            .with(|depth| (depth.get() != 0).then(|| std::thread::current().id())),
         state: ProducerState::Dormant {
             body,
             env: SendPtr(env),
@@ -486,11 +505,11 @@ pub unsafe extern "C" fn __faber_clif_v1_producer_start_stackless(
     let entry = ProducerEntry {
         generation: 0,
         order: 0,
+        owner: Some(std::thread::current().id()),
         state: ProducerState::Stackless {
             body,
             env: SendPtr(env.cast()),
             yielded: false,
-            owner: std::thread::current().id(),
         },
     };
     match table().register(entry) {
@@ -529,6 +548,7 @@ fn close_entry(entry: ProducerEntry) {
             ..
         } => {
             let mut ignored = 0;
+            let _guard = StacklessGuard::enter();
             // SAFETY: a yielded frame is live until cancellation returns.
             unsafe { body(env.0.cast(), &mut ignored, 1) };
         }
@@ -565,23 +585,13 @@ fn start_worker(body: ProducerFn, env: SendPtr) -> std::io::Result<ProducerState
 }
 
 impl ProducerState {
-    fn owner(&self) -> Option<std::thread::ThreadId> {
-        match self {
-            Self::Stackless { owner, .. } => Some(*owner),
-            _ => None,
-        }
-    }
-
-    fn accessible(&self) -> bool {
-        self.owner()
-            .is_none_or(|owner| owner == std::thread::current().id())
-    }
     fn step(&mut self) -> Option<Outcome> {
         match self {
             Self::Stackless {
                 body, env, yielded, ..
             } => {
                 let mut bits = 0;
+                let _guard = StacklessGuard::enter();
                 // SAFETY: the callback and frame remain valid for this producer's lifetime.
                 let status = unsafe { body(env.0.cast(), &mut bits, 0) };
                 *yielded = status == NEXT_VALUE;
