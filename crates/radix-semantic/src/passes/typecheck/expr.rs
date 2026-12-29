@@ -2670,8 +2670,11 @@ impl TypeChecker<'_> {
             }
             _ => return None,
         };
-        let symbol = self.resolver.get_symbol(def_id)?;
-        (symbol.kind == crate::SymbolKind::Space).then(|| self.types.intern(Type::Space(def_id)))
+        // A bare selective-import (or test-section) binding denotes its nominal space
+        // through the selective-import index; the qualified arm above already resolved
+        // its nominal definition, for which this is the identity.
+        let space_def = self.resolver.bare_space_def_id(def_id)?;
+        Some(self.types.intern(Type::Space(space_def)))
     }
 
     /// Resolve a bare enum iteration source before ordinary value checking.

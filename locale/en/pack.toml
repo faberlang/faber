@@ -2983,7 +2983,7 @@ help = "use a current `faber:<module>` import instead"
 
 [diagnostics.E0578]
 message = "selective import names a member the module does not export"
-help = "import a member the module exports"
+help = "import a member the module exports, or mark its declaration `@ public` in that module"
 
 [diagnostics.E0579]
 message = "circular dependency"

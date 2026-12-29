@@ -458,8 +458,8 @@ pub fn lower_expr(lowerer: &mut Lowerer, expr: &Expr) -> HirExpression {
                 .is_some_and(|source| match &source.kind {
                     ExprKind::Ident(ident) => lowerer
                         .lookup_name(ident.name)
-                        .and_then(|id| lowerer.resolver.get_symbol(id))
-                        .is_some_and(|symbol| symbol.kind == crate::SymbolKind::Space),
+                        .and_then(|id| lowerer.resolver.bare_space_def_id(id))
+                        .is_some(),
                     ExprKind::Member(member) => {
                         let ExprKind::Ident(namespace) = &member.object.kind else {
                             return false;

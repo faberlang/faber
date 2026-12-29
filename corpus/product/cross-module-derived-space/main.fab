@@ -1,0 +1,18 @@
++++ toml
+[case]
+category = "package"
+
++++ faber
+import from "./owner" let sp
+import from "faber:console"
+
+main {
+    for from sp.Patches let p {
+        console.out ⇇ "§ §\n"(p.edge, p.samples())
+    }
+}
+
++++ text stdout
+2 4
+4 16
+8 64

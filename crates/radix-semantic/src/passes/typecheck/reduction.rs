@@ -931,15 +931,9 @@ pub(super) fn check_reduction_expr(
         return checker.error_type;
     }
     let has_filter = filter.is_some();
-    let space_source = if let HirExpressionKind::Path(id) = source.kind {
-        checker
-            .resolver
-            .get_symbol(id)
-            .is_some_and(|symbol| symbol.kind == crate::SymbolKind::Space)
-            .then(|| checker.types.intern(Type::Space(id)))
-    } else {
-        None
-    };
+    // Bare, selective-imported, and module-qualified space sources all denote their
+    // domain here, exactly as in `for` iteration sources.
+    let space_source = checker.space_iteration_source_type(source);
     let source_ty = if let Some(ty) = space_source {
         source.ty = Some(ty);
         ty

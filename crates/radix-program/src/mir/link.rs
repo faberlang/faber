@@ -1830,6 +1830,12 @@ pub(super) fn rewrite_analysis_namespace_calls(
     // Imported enum variants already have caller-side nominal identities. Resolve their value
     // paths before the general member walk so they use variant construction, not const linking.
     rewrite_namespace_variant_members(analysis);
+    // Imported spaces likewise already have caller-side nominal identities: a qualified
+    // `alias.Space` receiver denotes that space domain, not a nested namespace member.
+    // Resolve it to the caller's space path before the general member walk so domain
+    // queries (`alias.Space.capacity()`, `ordinal(p)`), iteration, and indexing lower
+    // exactly like their same-file forms instead of failing as nested namespace calls.
+    rewrite_namespace_space_members(analysis);
     // Imported struct methods are definitions in another analysis, not in the caller's own method
     // table. Explicit synthetic callees let lowering resolve those bodies after package merging.
     if let Some(methods) = method_targets.get(unit_path)
@@ -3611,6 +3617,60 @@ fn rewrite_namespace_variant_members(analysis: &mut radix_module::driver::Analyz
     }
 
     let mut rewriter = VariantMemberRewriter {
+        resolver: &analysis.resolver,
+    };
+    rewriter.visit_program_mut(&mut analysis.hir);
+}
+
+/// Replace qualified imported-space references with the resolver's caller-side space paths.
+///
+/// Imported file-interface metadata supplies the space definition, mirroring
+/// `space_iteration_source_type` in semantic analysis: a `Field(Path(namespace), member)`
+/// whose member resolves through `namespace_file_type_def` to a `Space` symbol denotes that
+/// domain. Only such fields change; other namespace members are left for the ordinary
+/// namespace-call and const passes. The expression retains its analyzed type (a `Space`
+/// type where analysis stamped one) so domain-query and iteration lowering see the same
+/// receiver shape as a same-file space reference.
+fn rewrite_namespace_space_members(analysis: &mut radix_module::driver::AnalyzedModule) {
+    /// Use imported space identities rather than allocating source identities.
+    struct SpaceMemberRewriter<'a> {
+        /// Resolver from the same analysis as the HIR being visited.
+        resolver: &'a Resolver,
+    }
+
+    impl HirVisitorMut for SpaceMemberRewriter<'_> {
+        fn visit_expr_mut(&mut self, expr: &mut HirExpression) {
+            // A bare selective-import (or co-located test section) space binding denotes
+            // its nominal space through the selective-import index. Resolve the path so
+            // domain queries on it lower like same-file receivers instead of being
+            // classified as namespace calls on the import binding.
+            if let HirExpressionKind::Path(def) = &expr.kind
+                && let Some(space_def) = self.resolver.bare_space_def_id(*def)
+                && space_def != *def
+            {
+                expr.kind = HirExpressionKind::Path(space_def);
+            }
+            if let HirExpressionKind::Field(object, field) = &expr.kind
+                && let HirExpressionKind::Path(namespace_def) = &object.kind
+                && let Some(namespace) = self
+                    .resolver
+                    .get_symbol(*namespace_def)
+                    .map(|symbol| symbol.name)
+                && let Some(space_def) = self.resolver.namespace_file_type_def(namespace, *field)
+                && self
+                    .resolver
+                    .get_symbol(space_def)
+                    .is_some_and(|symbol| symbol.kind == radix_module::semantic::SymbolKind::Space)
+            {
+                // The qualified form already resolved during analysis; the bare path is the
+                // same domain reference the same-file spelling produces.
+                expr.kind = HirExpressionKind::Path(space_def);
+            }
+            walk_expr_mut(self, expr);
+        }
+    }
+
+    let mut rewriter = SpaceMemberRewriter {
         resolver: &analysis.resolver,
     };
     rewriter.visit_program_mut(&mut analysis.hir);
