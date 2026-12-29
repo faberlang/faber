@@ -398,12 +398,41 @@ pub(super) fn eprint_write_error(path: &std::path::Path, err: &std::io::Error) -
 /// streams, launch tools, or execute user code. No caller-supplied session or reusable result is
 /// returned; embedders should use the compiler or package services rather than this entry point.
 pub fn run() {
-    if shell::invoked_as_fsh() {
-        let raw: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
-        shell::cmd_shell_from_raw("fsh", &raw);
+    run_with_args(std::env::args_os().collect());
+}
+
+thread_local! {
+    static INVOCATION_ARGS: std::cell::RefCell<Option<Vec<std::ffi::OsString>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The current dispatch's OS arguments, including argv[0]. Falls back to process arguments
+/// outside an explicit dispatch. Kept thread-local so nested dispatch restores its caller.
+pub(crate) fn invocation_args() -> Vec<std::ffi::OsString> {
+    INVOCATION_ARGS
+        .with(|current| current.borrow().clone())
+        .unwrap_or_else(|| std::env::args_os().collect())
+}
+
+struct InvocationGuard(Option<Vec<std::ffi::OsString>>);
+
+impl Drop for InvocationGuard {
+    fn drop(&mut self) {
+        INVOCATION_ARGS.with(|current| *current.borrow_mut() = self.0.take());
+    }
+}
+
+pub(crate) fn run_with_args(args: Vec<std::ffi::OsString>) {
+    let previous = INVOCATION_ARGS.with(|current| current.replace(Some(args)));
+    let _guard = InvocationGuard(previous);
+    let args = invocation_args();
+    if args
+        .first()
+        .is_some_and(|arg0| shell::is_fsh_program_name(arg0))
+    {
+        shell::cmd_shell_from_raw("fsh", &args[1..]);
         return;
     }
-    let cli = exit_status::parse_cli::<crate::cli::Cli>();
+    let cli = exit_status::parse_cli_from::<crate::cli::Cli, _, _>(args);
     if cli.version {
         version::cmd_version(cli.verify);
         return;
