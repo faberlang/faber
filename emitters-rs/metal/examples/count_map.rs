@@ -93,3 +93,7 @@ fn main() {
         std::process::exit(1);
     }
 }
+
+#[cfg(test)]
+#[path = "count_map/recognize_test.rs"]
+mod recognize_test;

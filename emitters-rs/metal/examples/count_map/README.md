@@ -28,3 +28,9 @@ combining group summaries, and interpreting packed scores. Each summary gives
 support and hit sums, eligible count, and the best eligible count, hits and
 index; ties prefer greater count then lower index. No eligible item has zero
 count in the best fields.
+
+The example tests include self-contained synthetic KIR inputs for four widths.
+They decode each input, verify recognition and native Metal population counts,
+and mutate the first input to check geometry, admission, mask, offset,
+accumulator and store-policy refusals. Each mutation must still decode, so a
+parser failure cannot count as a recognizer refusal.
