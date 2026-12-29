@@ -364,8 +364,8 @@ struct SendPtr(*mut c_void);
 unsafe impl Send for SendPtr {}
 
 /// Start a dormant producer. A null body or unavailable handle returns 0.
-/// Thread allocation is deferred until the first pull; failure there returns
-/// `NEXT_ERROR` with a zero payload rather than reporting normal exhaustion.
+/// Thread allocation is deferred until the first pull; failure traps as an
+/// operating-system spawn failure rather than returning a user error.
 ///
 /// # Safety
 ///
@@ -447,6 +447,25 @@ fn start_worker(body: ProducerFn, env: SendPtr) -> std::io::Result<ProducerState
     }
 }
 
+impl ProducerState {
+    fn step(&mut self) -> Option<Outcome> {
+        match self {
+            Self::Dormant { body, env } => {
+                *self = start_worker(*body, *env).unwrap_or_else(|error| {
+                    super::exit_trap(
+                        &format!("could not start producer worker: {error}"),
+                        super::TrapKind::OsSpawn,
+                    )
+                });
+                self.step()
+            }
+            Self::Running {
+                resume, outcome, ..
+            } => resume.send(()).ok().and_then(|()| outcome.recv().ok()),
+        }
+    }
+}
+
 /// Resume the producer one step: 1 ([`NEXT_VALUE`]) with the yielded value in
 /// the out cell, 0 ([`NEXT_DONE`]) when the producer completed normally or
 /// the handle names no live producer, -1 ([`NEXT_ERROR`]) with the error
@@ -469,23 +488,7 @@ pub unsafe extern "C" fn __faber_clif_v1_producer_next(
         write_value(value, 0);
         return NEXT_DONE;
     };
-    if let ProducerState::Dormant { body, env } = entry.state {
-        match start_worker(body, env) {
-            Ok(state) => entry.state = state,
-            Err(_) => {
-                table().release(index, entry.generation);
-                write_value(value, 0);
-                return NEXT_ERROR;
-            }
-        }
-    }
-    let ProducerState::Running {
-        resume, outcome, ..
-    } = &entry.state
-    else {
-        unreachable!();
-    };
-    let outcome = resume.send(()).ok().and_then(|()| outcome.recv().ok());
+    let outcome = entry.state.step();
     match outcome {
         Some(Outcome::Yield(bits)) => {
             let orphaned = table().restore(index, entry);

@@ -325,7 +325,7 @@ fn producer_sparse_pulls_allocate_only_demanded_workers() {
 }
 
 #[test]
-fn producer_unread_reset_and_worker_failure_are_distinct_from_exhaustion() {
+fn producer_unread_reset_never_starts_worker() {
     let state = TestState::new();
     let baseline = active_producer_threads();
     let mut local = ProducerTable::new();
@@ -345,13 +345,37 @@ fn producer_unread_reset_and_worker_failure_are_distinct_from_exhaustion() {
     assert!(local.resume(handle).is_none());
     assert_eq!(active_producer_threads(), baseline);
     assert_eq!(state.produced.load(Ordering::Acquire), 0);
+}
 
-    let handle = start(silent_counting_body, &state);
-    FAIL_WORKER_START.with(|fail| fail.set(true));
-    assert_eq!(next(handle), (NEXT_ERROR, 0));
-    assert_eq!(next(handle), (NEXT_DONE, 0));
-    assert_eq!(active_producer_threads(), baseline);
-    assert_eq!(state.produced.load(Ordering::Acquire), 0);
+#[test]
+fn producer_worker_start_failure_is_fatal() {
+    const CHILD_FLAG: &str = "FABER_PRODUCER_FAILURE_CHILD";
+    if std::env::var_os(CHILD_FLAG).is_some() {
+        let state = TestState::new();
+        let handle = start(silent_counting_body, &state);
+        FAIL_WORKER_START.with(|fail| fail.set(true));
+        let _ = next(handle);
+        panic!("worker failure returned normally");
+    }
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "producer::producer_test::producer_worker_start_failure_is_fatal",
+            "--nocapture",
+        ])
+        .env(CHILD_FLAG, "1")
+        .output()
+        .expect("run failure probe");
+    assert_eq!(
+        output.status.code(),
+        Some(radix_runtime_contract::trap::exit_status(
+            super::super::TrapKind::OsSpawn
+        ))
+    );
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("could not start producer worker: injected worker start failure")
+    );
 }
 
 unsafe extern "C" fn failing_after_yield_body(env: *mut c_void) -> i64 {
@@ -570,7 +594,7 @@ fn table_reset_returns_and_joins_live_parked_producers() {
             resume, outcome, ..
         } = &entry.state
         else {
-            unreachable!()
+            panic!("expected a running producer")
         };
         resume.send(()).expect("signal resume");
         assert!(matches!(outcome.recv(), Ok(Outcome::Yield(1))));
