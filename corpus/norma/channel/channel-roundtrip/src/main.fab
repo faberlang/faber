@@ -285,6 +285,45 @@ fn probe_tcp_listener_dispatch() → bool {
     return out ≡ 42
 }
 
+fn probe_ws_listener_dispatch() → bool {
+    mut map<string, string> auth ← empty
+    auth["Authorization"] ← "Bearer ch-tok"
+    let channel.Listener ∪ none maybe ← channel.open_listener("ws_rpc", "ws://127.0.0.1:0/v0/ch", true, null, auth) ⊥ null
+
+    if maybe ⊨ none then return false
+
+    let channel.Listener listener ← maybe
+    let string addr ← listener.addr()
+
+    if ¬ addr.starts_with("ws://127.0.0.1:") or ¬ addr.ends_with("/v0/ch") {
+        let bool ? ← listener.stop()
+        return false
+    }
+
+    let bool rejected_unauth ← ¬ (channel.connect("ws_unauth", addr) ⊥ false)
+    let bool rejected_tls_on_ws ← ¬ (channel.connect("ws_tls", addr, channel.TlsConfig {}) ⊥ false)
+    let bool connected ← channel.connect("ws_rpc", addr, null, auth) ⊥ false
+
+    if ¬ (connected and rejected_unauth and rejected_tls_on_ws) {
+        let bool ? ← listener.stop()
+        return false
+    }
+
+    listener.register_fn<signed, signed>("@acme/ws:quad", fn (signed x) capture → signed ∴ x * 4)
+    let signed sid ← channel.open_stream("ws_rpc", "@acme/ws:quad", 14 ↦ value) ⊥ 0
+
+    if sid ≼ 0 {
+        let bool ? ← listener.stop()
+        return false
+    }
+
+    let signed out ← wait_listener_int(listener, sid, true)
+    channel.close_stream(sid)
+    let bool ? ← channel.disconnect("ws_rpc")
+    let bool ? ← listener.stop()
+    return out ≡ 56
+}
+
 main {
     let string dir ← fs.create_temp_dir("", "fch-")
     let string sock ← fs.join([dir, "echo.sock"])
@@ -297,6 +336,7 @@ main {
     assert probe_listener_dispatch(dir)
     assert probe_two_listeners_and_client_reply(dir)
     assert probe_tcp_listener_dispatch()
+    assert probe_ws_listener_dispatch()
     let void ? ← fs.remove_tree(dir) ⊥ pass
     console.out ⇇ "§\n"("channel-roundtrip-ok")
 }

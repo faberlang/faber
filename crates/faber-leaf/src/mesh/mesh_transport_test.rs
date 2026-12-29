@@ -351,3 +351,251 @@ fn three_node_mtls_mesh_with_pinned_certs_splices_and_rejects_untrusted_peer() {
 
     crate::mesh::reset_handles();
 }
+
+#[cfg(unix)]
+#[test]
+fn wss_relay_node_zero_nat_traversal_lan_override_and_failover() {
+    let _guard = TEST_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    crate::mesh::reset_handles();
+
+    let pki = make_test_pki();
+    let dir = tempfile::Builder::new()
+        .prefix("fmesh-wss-relay-")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let auth_ok = Arg::Map(vec![(
+        "Authorization".to_owned(),
+        Arg::Str("Bearer org-relay-secret".to_owned()),
+    )]);
+    let auth_bad = Arg::Map(vec![(
+        "Authorization".to_owned(),
+        Arg::Str("Bearer wrong-secret".to_owned()),
+    )]);
+
+    // Node 0: wss:// relay hub accepting dynamic authenticated org peers.
+    let relay_tls = tls_map(&pki.server_cert_pem, &pki.server_key_pem, "", "", &[]);
+    let Reply::Int(h_relay) = serve(
+        "faber:mesh/start_node",
+        &[
+            Arg::Int(0),
+            Arg::Str("wss://127.0.0.1:0/v0/mesh".into()),
+            Arg::Str(String::new()),
+            relay_tls,
+            auth_ok.clone(),
+            Arg::Bool(true),
+        ],
+    )
+    .unwrap()
+    .unwrap() else {
+        panic!("expected relay handle");
+    };
+    let Reply::Str(relay_addr) = serve("faber:mesh/addr", &[Arg::Int(h_relay)])
+        .unwrap()
+        .unwrap()
+    else {
+        panic!("expected relay addr");
+    };
+    assert!(relay_addr.starts_with("wss://127.0.0.1:") && relay_addr.ends_with("/v0/mesh"));
+
+    // Node 1 (worker behind NAT, my_id=1 > peer_id=0): advertises service route, dials Node 0 outbound.
+    let worker_sock = dir
+        .path()
+        .join("worker.sock")
+        .to_string_lossy()
+        .into_owned();
+    let (h_worker, _) = start_and_addr(1, &worker_sock, "@acme/svc:infer", None);
+
+    // Node 2 (caller behind NAT, my_id=2 > peer_id=0): no local routes, dials Node 0 outbound.
+    let caller_sock = dir
+        .path()
+        .join("caller.sock")
+        .to_string_lossy()
+        .into_owned();
+    let (h_caller, _) = start_and_addr(2, &caller_sock, "", None);
+
+    // Node 3 (unauthorized peer): uses wrong Bearer token and must never join.
+    let rogue_sock = dir.path().join("rogue.sock").to_string_lossy().into_owned();
+    let (h_rogue, _) = start_and_addr(3, &rogue_sock, "@acme/svc:rogue", None);
+
+    let cli_tls = tls_map("", "", &pki.ca_pem, "localhost", &[&pki.server_pin]);
+
+    // Neither worker nor caller opens an inbound port to the relay; both dial Node 0 over wss://
+    // even though my_id (1, 2) > peer_id (0).
+    for (h, hdr) in [
+        (h_worker, auth_ok.clone()),
+        (h_caller, auth_ok),
+        (h_rogue, auth_bad),
+    ] {
+        assert_eq!(
+            serve(
+                "faber:mesh/add_link",
+                &[
+                    Arg::Int(h),
+                    Arg::Int(0),
+                    Arg::Str(relay_addr.clone()),
+                    cli_tls.clone(),
+                    hdr,
+                ],
+            )
+            .unwrap()
+            .unwrap(),
+            Reply::Bool(true)
+        );
+    }
+
+    // Caller converges to worker via 2-hop wss:// relay (next_hop = 0).
+    assert!(
+        wait_mesh_route(h_caller, "@acme/svc:infer", 2, 0),
+        "caller failed to learn worker route through Node 0 wss:// relay"
+    );
+
+    // Verify unauthorized Node 3 never joined the relay or leaked routes.
+    let Reply::Map(r_caller) = serve("faber:mesh/routes", &[Arg::Int(h_caller)])
+        .unwrap()
+        .unwrap()
+    else {
+        panic!("expected routes map");
+    };
+    let Reply::List(rows) = r_caller
+        .iter()
+        .find(|(k, _)| k == "routes")
+        .map(|(_, v)| v)
+        .unwrap()
+    else {
+        panic!("expected routes list");
+    };
+    assert!(
+        rows.iter()
+            .all(|r| field_str(r, "route") != Some("@acme/svc:rogue"))
+    );
+
+    // Send a 1.25 MiB payload from caller -> Node 0 (wss://) -> worker and verify byte-exact reply.
+    let payload: Vec<u8> = (0..(1_280 * 1024))
+        .map(|i| u8::try_from((i * 7) % 251).unwrap())
+        .collect();
+    serve(
+        "faber:mesh/call_async",
+        &[
+            Arg::Int(h_caller),
+            Arg::Int(401),
+            Arg::Str("@acme/svc:infer".into()),
+            Arg::Bytes(payload.clone()),
+        ],
+    )
+    .unwrap()
+    .unwrap();
+
+    let deadline = Instant::now() + Duration::from_secs(6);
+    let mut got_reply = false;
+    while !got_reply && Instant::now() < deadline {
+        if let Some(Ok(Reply::List(evs))) = serve(
+            "faber:mesh/next_events",
+            &[Arg::Int(h_worker), Arg::Int(20), Arg::Int(16)],
+        ) {
+            for ev in evs {
+                if field_str(&ev, "kind") == Some("request") {
+                    let in_id = field_i64(&ev, "in_id").unwrap();
+                    let Some(Reply::Bytes(got)) = field(&ev, "payload") else {
+                        panic!("expected bytes payload");
+                    };
+                    assert_eq!(got.as_slice(), payload.as_slice());
+                    serve(
+                        "faber:mesh/reply",
+                        &[Arg::Int(h_worker), Arg::Int(in_id), Arg::Bytes(got.clone())],
+                    )
+                    .unwrap()
+                    .unwrap();
+                }
+            }
+        }
+        if let Some(Ok(Reply::List(evs))) = serve(
+            "faber:mesh/next_events",
+            &[Arg::Int(h_caller), Arg::Int(20), Arg::Int(16)],
+        ) {
+            for ev in evs {
+                if field_str(&ev, "kind") == Some("reply") && field_i64(&ev, "req_id") == Some(401)
+                {
+                    assert_eq!(field(&ev, "ok"), Some(&Reply::Bool(true)));
+                    assert_eq!(field_i64(&ev, "hops"), Some(2));
+                    let Some(Reply::Bytes(got)) = field(&ev, "data") else {
+                        panic!("expected bytes reply");
+                    };
+                    assert_eq!(got.as_slice(), payload.as_slice());
+                    got_reply = true;
+                }
+            }
+        }
+    }
+    assert!(got_reply, "1.25 MiB wss:// relay RPC timed out");
+
+    let relay_stats = serve("faber:mesh/stats", &[Arg::Int(h_relay)])
+        .unwrap()
+        .unwrap();
+    assert!(field_i64(&relay_stats, "transit_forwarded").unwrap_or(0) >= 2);
+    assert_eq!(field_i64(&relay_stats, "local_served"), Some(0));
+    assert_eq!(field_i64(&relay_stats, "active_splices"), Some(0));
+
+    // Shortest-path LAN optimization: add direct 1-hop link between caller (2) and worker (1).
+    link_nodes(h_worker, 1, &worker_sock, h_caller, 2, &caller_sock);
+    assert!(
+        wait_mesh_route(h_caller, "@acme/svc:infer", 1, 1),
+        "OSPF-lite should prefer 1-hop direct link over 2-hop wss:// relay"
+    );
+
+    // Drop the direct link: OSPF-lite must automatically heal back to 2-hop wss:// relay.
+    serve("faber:mesh/drop_link", &[Arg::Int(h_worker), Arg::Int(2)])
+        .unwrap()
+        .unwrap();
+    serve("faber:mesh/drop_link", &[Arg::Int(h_caller), Arg::Int(1)])
+        .unwrap()
+        .unwrap();
+    assert!(
+        wait_mesh_route(h_caller, "@acme/svc:infer", 2, 0),
+        "OSPF-lite should fail back to 2-hop wss:// relay when direct link drops"
+    );
+
+    // Route withdrawal on worker -> caller removes route via relay LSA flood.
+    assert_eq!(
+        serve(
+            "faber:mesh/remove_route",
+            &[Arg::Int(h_worker), Arg::Str("@acme/svc:infer".into())],
+        )
+        .unwrap()
+        .unwrap(),
+        Reply::Bool(true)
+    );
+    let withdraw_dl = Instant::now() + Duration::from_secs(3);
+    let mut withdrawn = false;
+    while Instant::now() < withdraw_dl {
+        let Reply::Map(rm) = serve("faber:mesh/routes", &[Arg::Int(h_caller)])
+            .unwrap()
+            .unwrap()
+        else {
+            panic!("expected routes map");
+        };
+        let Reply::List(rs) = rm
+            .iter()
+            .find(|(k, _)| k == "routes")
+            .map(|(_, v)| v)
+            .unwrap()
+        else {
+            panic!("expected routes list");
+        };
+        if rs
+            .iter()
+            .all(|r| field_str(r, "route") != Some("@acme/svc:infer"))
+        {
+            withdrawn = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    assert!(
+        withdrawn,
+        "worker route withdrawal did not propagate through wss:// relay"
+    );
+
+    crate::mesh::reset_handles();
+}

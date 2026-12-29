@@ -1,11 +1,12 @@
 //! Autonomous OSPF-lite Link-State + zero-copy multi-hop routing mesh (`faber:mesh/*`).
 //!
-//! Each node binds one Unix domain socket, TCP socket, or TLS 1.3 / mTLS listener
-//! speaking `Hello { kind: "mesh", node_id }` peer links, propagates Link-State
+//! Each node binds one Unix domain socket, TCP socket, TLS 1.3 / mTLS listener,
+//! or RFC 6455 WebSocket (`ws://` / `wss://`) listener speaking
+//! `Hello { kind: "mesh", node_id }` peer links, propagates Link-State
 //! Advertisements (`Lsa`) with compact Database Description (`Dbd`) link-up sync,
 //! computes loop-free shortest paths with zero-alloc reusable BFS buffers, and
-//! zero-copy splices transit multi-hop conversations without decoding payload bytes
-//! or waking the host thread.
+//! zero-copy splices transit multi-hop RPCs and bidirectional streams without
+//! decoding payload bytes or waking the host thread.
 
 #[cfg(unix)]
 mod cmds;
@@ -19,6 +20,8 @@ mod node;
 mod router;
 #[cfg(unix)]
 mod splice;
+#[cfg(unix)]
+mod stream;
 #[cfg(unix)]
 mod types;
 #[cfg(unix)]
@@ -36,6 +39,9 @@ mod fallback_tests;
 #[cfg(test)]
 #[path = "mesh_healing_test.rs"]
 mod healing_tests;
+#[cfg(test)]
+#[path = "mesh_stream_test.rs"]
+mod stream_tests;
 #[cfg(test)]
 #[path = "mesh_test.rs"]
 mod tests;
@@ -57,8 +63,14 @@ pub(crate) const ROUTES: &[&str] = &[
     "mesh:add_route",
     "mesh:remove_route",
     "mesh:call_async",
+    "mesh:open",
+    "mesh:send",
+    "mesh:finish_send",
+    "mesh:close",
     "mesh:reply",
     "mesh:reply_error",
+    "mesh:push_item",
+    "mesh:finish",
     "mesh:next_events",
     "mesh:routes",
     "mesh:stats",

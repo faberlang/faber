@@ -1,6 +1,7 @@
 //! Single-thread `kqueue`/`epoll` background reactor loop coordinating both
 //! client peers and server listeners for `faber:channel`.
 
+use super::server::ListenSpec;
 use super::types::{
     ChannelCmd, ClientPeer, ConnectingPeer, EventInbox, InboundConv, KIND_CLIENT_PEER,
     KIND_CONNECTING_PEER, KIND_LISTENER, KIND_SERVER_CLIENT, ListenerEntry, READ_CHUNK_BYTES,
@@ -84,8 +85,9 @@ impl ChannelEngine {
                 endpoint,
                 target,
                 tls,
+                headers,
                 tx,
-            } => self.cmd_connect(name, endpoint, target, tls, tx),
+            } => self.cmd_connect(name, endpoint, target, tls, headers, tx),
             ChannelCmd::Disconnect { name, tx } => {
                 self.cancel_connecting_by_name(&name);
                 let removed = self.name_to_peer.get(&name).copied().is_some_and(|pid| {
@@ -121,8 +123,19 @@ impl ChannelEngine {
                 same_uid_only,
                 managed,
                 tls,
+                headers,
                 tx,
-            } => self.cmd_listen(name, &target, same_uid_only, managed, tls, &tx),
+            } => self.cmd_listen(
+                ListenSpec {
+                    name,
+                    target,
+                    same_uid_only,
+                    managed,
+                    tls,
+                    headers,
+                },
+                &tx,
+            ),
             ChannelCmd::ListenerAddr { name, tx } => {
                 tx.send(self.listener_addr(&name)).ok();
             }
@@ -260,6 +273,32 @@ impl ChannelEngine {
             }
             for ev in &os_events {
                 self.dispatch_event(ev, wake_rx);
+            }
+            self.drain_buffered_reads();
+        }
+    }
+
+    fn drain_buffered_reads(&mut self) {
+        let client_ids: Vec<u64> = self
+            .peers
+            .iter()
+            .filter(|(_, p)| p.conn.stream.has_buffered_read())
+            .map(|(&id, _)| id)
+            .collect();
+        for pid in client_ids {
+            if self.peers.contains_key(&pid) {
+                self.read_client_peer(pid);
+            }
+        }
+        let server_ids: Vec<u64> = self
+            .server_clients
+            .iter()
+            .filter(|(_, sc)| sc.conn.stream.has_buffered_read())
+            .map(|(&id, _)| id)
+            .collect();
+        for scid in server_ids {
+            if self.server_clients.contains_key(&scid) {
+                self.read_server_client(scid);
             }
         }
     }

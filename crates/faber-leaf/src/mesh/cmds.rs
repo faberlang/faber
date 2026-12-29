@@ -15,12 +15,20 @@ impl NodeState {
                 peer_id,
                 target,
                 tls,
+                headers,
                 tx,
             } => {
                 if peer_id != self.my_id {
-                    self.desired_peers
-                        .insert(peer_id, DesiredPeer { target, tls });
-                    if self.my_id < peer_id {
+                    let dial = self.should_dial(peer_id, &target);
+                    self.desired_peers.insert(
+                        peer_id,
+                        DesiredPeer {
+                            target,
+                            tls,
+                            headers,
+                        },
+                    );
+                    if dial {
                         self.dial_peer(peer_id);
                     }
                 }
@@ -28,7 +36,8 @@ impl NodeState {
             }
             NodeCmd::DropLink { peer_id, tx } => {
                 let existed = self.desired_peers.remove(&peer_id).is_some()
-                    | self.pending_dials.remove(&peer_id);
+                    | self.pending_dials.contains(&peer_id);
+                self.drop_pending_dial_conn(peer_id);
                 let dropped = self.peer_to_conn.get(&peer_id).copied().is_some_and(|cid| {
                     self.drop_conn(cid);
                     true
@@ -78,8 +87,19 @@ impl NodeState {
             NodeCmd::CallSync { route, payload, tx } => {
                 self.cmd_call(OutboundReplySink::Sync { tx }, route, payload);
             }
+            NodeCmd::Open { route, payload, tx } => self.cmd_open(route, payload, &tx),
+            NodeCmd::Send {
+                stream_id,
+                payload,
+                tx,
+            } => self.cmd_send(stream_id, payload, &tx),
+            NodeCmd::FinishSend { stream_id, tx } => self.cmd_finish_send(stream_id, &tx),
+            NodeCmd::Close { stream_id, tx } => self.cmd_close(stream_id, &tx),
             NodeCmd::Reply { in_id, payload } => self.cmd_reply(in_id, payload),
             NodeCmd::ReplyError { in_id, message } => self.cmd_reply_error(in_id, &message),
+            NodeCmd::PushItem { in_id, payload, tx } => self.cmd_push_item(in_id, payload, &tx),
+            NodeCmd::Finish { in_id, tx } => self.cmd_finish(in_id, &tx),
+            NodeCmd::GrantCredit { grants } => self.cmd_grant_credit(grants),
             NodeCmd::Routes { tx } => {
                 let val = self.build_routes_value();
                 drop(tx.send(val));
@@ -88,25 +108,47 @@ impl NodeState {
                 let val = self.build_stats_value();
                 drop(tx.send(val));
             }
-            NodeCmd::Stop { tx } => {
-                let cids: Vec<u64> = self.conns.keys().copied().collect();
-                for cid in cids {
-                    self.drop_conn(cid);
-                }
-                let pending_local: Vec<OutboundReplySink> =
-                    self.local_loopback.drain().map(|(_, sink)| sink).collect();
-                for sink in pending_local {
-                    self.deliver_outbound_err(sink, 0, "peer_disconnected");
-                }
-                push_node_event(
-                    &self.events,
-                    Value::Map(vec![("kind".to_owned(), Value::Str("shutdown".to_owned()))]),
-                );
-                self.cleanup_listener();
-                self.stopping = true;
-                tx.send(()).ok();
-            }
+            NodeCmd::Stop { tx } => self.cmd_stop(&tx),
         }
+    }
+
+    fn cmd_stop(&mut self, tx: &std::sync::mpsc::Sender<()>) {
+        let cids: Vec<u64> = self.conns.keys().copied().collect();
+        for cid in cids {
+            self.drop_conn(cid);
+        }
+        let pending_local: Vec<OutboundReplySink> =
+            self.local_loopback.drain().map(|(_, sink)| sink).collect();
+        for sink in pending_local {
+            self.deliver_outbound_err(sink, 0, "peer_disconnected");
+        }
+        let pending_streams: Vec<i64> = self
+            .local_loopback_streams
+            .drain()
+            .map(|(_, ls)| ls.stream_id)
+            .collect();
+        for stream_id in pending_streams {
+            self.stream_to_target.remove(&stream_id);
+            push_node_event(
+                &self.events,
+                Value::Map(vec![
+                    ("kind".to_owned(), Value::Str("error".to_owned())),
+                    ("stream_id".to_owned(), Value::Int(stream_id)),
+                    ("hops".to_owned(), Value::Int(0)),
+                    (
+                        "error".to_owned(),
+                        Value::Str("peer_disconnected".to_owned()),
+                    ),
+                ]),
+            );
+        }
+        push_node_event(
+            &self.events,
+            Value::Map(vec![("kind".to_owned(), Value::Str("shutdown".to_owned()))]),
+        );
+        self.cleanup_listener();
+        self.stopping = true;
+        tx.send(()).ok();
     }
 
     pub(super) fn deliver_outbound_ok(&self, sink: OutboundReplySink, hops: u8, data: Value) {
@@ -172,6 +214,7 @@ impl NodeState {
                         ("in_id".to_owned(), Value::Int(in_id)),
                         ("route".to_owned(), Value::Str(route)),
                         ("hops".to_owned(), Value::Int(0)),
+                        ("single_reply".to_owned(), Value::Bool(true)),
                         ("payload".to_owned(), payload),
                     ]),
                 );
@@ -221,6 +264,31 @@ impl NodeState {
             self.deliver_outbound_ok(sink, 0, payload);
             return;
         }
+        if let Some(ls) = self.local_loopback_streams.remove(&in_id) {
+            self.stream_to_target.remove(&ls.stream_id);
+            push_node_event(
+                &self.events,
+                Value::Map(vec![
+                    ("kind".to_owned(), Value::Str("item".to_owned())),
+                    ("stream_id".to_owned(), Value::Int(ls.stream_id)),
+                    (
+                        "seq".to_owned(),
+                        Value::Int(i64::from(ls.item_seq.saturating_add(1))),
+                    ),
+                    ("hops".to_owned(), Value::Int(0)),
+                    ("data".to_owned(), payload),
+                ]),
+            );
+            push_node_event(
+                &self.events,
+                Value::Map(vec![
+                    ("kind".to_owned(), Value::Str("done".to_owned())),
+                    ("stream_id".to_owned(), Value::Int(ls.stream_id)),
+                    ("hops".to_owned(), Value::Int(0)),
+                ]),
+            );
+            return;
+        }
         if let Some(req) = self.inbound_reqs.remove(&in_id) {
             if let Some(c) = self.conns.get_mut(&req.cid) {
                 c.active_inbound.remove(&req.conv_id);
@@ -231,7 +299,7 @@ impl NodeState {
                 ttl: CALL_TTL,
                 hops: req.hops,
                 conv_id: req.conv_id,
-                seq: 0,
+                seq: req.seq.saturating_add(1),
                 deadline_ms: 0,
                 route: String::new(),
                 payload: encode_value_vec(&payload),
@@ -243,6 +311,19 @@ impl NodeState {
     fn cmd_reply_error(&mut self, in_id: i64, message: &str) {
         if let Some(sink) = self.local_loopback.remove(&in_id) {
             self.deliver_outbound_err(sink, 0, message);
+            return;
+        }
+        if let Some(ls) = self.local_loopback_streams.remove(&in_id) {
+            self.stream_to_target.remove(&ls.stream_id);
+            push_node_event(
+                &self.events,
+                Value::Map(vec![
+                    ("kind".to_owned(), Value::Str("error".to_owned())),
+                    ("stream_id".to_owned(), Value::Int(ls.stream_id)),
+                    ("hops".to_owned(), Value::Int(0)),
+                    ("error".to_owned(), Value::Str(message.to_owned())),
+                ]),
+            );
             return;
         }
         if let Some(req) = self.inbound_reqs.remove(&in_id) {

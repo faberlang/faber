@@ -1,9 +1,10 @@
 //! Mesh node initialization, reactor event loop, connection teardown, and thread spawn.
 
 use super::types::{
-    BestRoute, CALL_TTL, DesiredPeer, FIRST_CONN_TOKEN, InboundReq, LsaEntry, NodeCmd, NodeConn,
-    NodeConnRole, NodeHandle, NodeStats, OutboundCall, OutboundReplySink, SplicePeer,
-    TOKEN_LISTENER, TOKEN_WAKE,
+    BestRoute, CALL_TTL, DesiredPeer, FIRST_CONN_TOKEN, InboundReq, LocalLoopbackStream, LsaEntry,
+    NodeCmd, NodeConn, NodeConnRole, NodeHandle, NodeStats, OutboundCall, OutboundReplySink,
+    OutboundStream, QueuedNodeEvent, SplicePeer, StreamTarget, TOKEN_LISTENER, TOKEN_WAKE,
+    push_node_event,
 };
 use crate::channel::tls::{TlsClientBundle, TlsServerBundle};
 use crate::channel::transport::{ResolvedEndpoint, TransportListener};
@@ -16,6 +17,15 @@ use std::io;
 use std::sync::{Arc, Condvar, Mutex, mpsc};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+/// Inbound peer admission policy for a mesh listener.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PeerAdmission {
+    /// Admit only peers registered in `desired_peers`.
+    DesiredOnly,
+    /// Admit any inbound peer passing transport/header authentication (e.g. relay hubs).
+    Dynamic,
+}
+
 /// Reactor state owned exclusively by one mesh node background thread.
 pub(super) struct NodeState {
     pub(super) my_id: u16,
@@ -23,6 +33,7 @@ pub(super) struct NodeState {
     pub(super) reactor: Reactor,
     pub(super) listener: TransportListener,
     pub(super) tls_client: Option<TlsClientBundle>,
+    pub(super) peer_admission: PeerAdmission,
     pub(super) next_conn_id: u64,
     pub(super) conns: HashMap<u64, NodeConn>,
     pub(super) peer_to_conn: HashMap<u16, u64>,
@@ -48,15 +59,27 @@ pub(super) struct NodeState {
 
     pub(super) splices: HashMap<(u64, u32), SplicePeer>,
     pub(super) outbound_calls: HashMap<(u64, u32), OutboundCall>,
+    pub(super) outbound_streams: HashMap<(u64, u32), OutboundStream>,
+    pub(super) stream_to_target: HashMap<i64, StreamTarget>,
     pub(super) inbound_reqs: HashMap<i64, InboundReq>,
     pub(super) local_loopback: HashMap<i64, OutboundReplySink>,
+    pub(super) local_loopback_streams: HashMap<i64, LocalLoopbackStream>,
     pub(super) next_in_id: i64,
+    pub(super) next_stream_id: i64,
 
     pub(super) stats: NodeStats,
-    pub(super) events: Arc<(Mutex<VecDeque<Value>>, Condvar)>,
+    pub(super) events: Arc<(Mutex<VecDeque<QueuedNodeEvent>>, Condvar)>,
     pub(super) pending_drops: Vec<u64>,
     pub(super) more_reads_pending: bool,
     pub(super) stopping: bool,
+}
+
+/// Transport credentials and admission options for spawning a mesh node reactor.
+struct NodeBindOptions {
+    tls_server: Option<TlsServerBundle>,
+    tls_client: Option<TlsClientBundle>,
+    ws_headers: Vec<(String, String)>,
+    peer_admission: PeerAdmission,
 }
 
 impl NodeState {
@@ -64,11 +87,10 @@ impl NodeState {
         my_id: u16,
         target: &ResolvedEndpoint,
         local_routes_list: Vec<String>,
-        tls_server: Option<TlsServerBundle>,
-        tls_client: Option<TlsClientBundle>,
-        events: Arc<(Mutex<VecDeque<Value>>, Condvar)>,
+        opts: NodeBindOptions,
+        events: Arc<(Mutex<VecDeque<QueuedNodeEvent>>, Condvar)>,
     ) -> io::Result<Self> {
-        let mut listener = TransportListener::bind(target, tls_server)?;
+        let mut listener = TransportListener::bind(target, opts.tls_server, opts.ws_headers)?;
         let mut reactor = match Reactor::new() {
             Ok(r) => r,
             Err(err) => {
@@ -129,7 +151,8 @@ impl NodeState {
             my_uid: current_uid(),
             reactor,
             listener,
-            tls_client,
+            tls_client: opts.tls_client,
+            peer_admission: opts.peer_admission,
             next_conn_id: FIRST_CONN_TOKEN,
             conns: HashMap::new(),
             peer_to_conn: HashMap::new(),
@@ -151,9 +174,13 @@ impl NodeState {
             bfs_queue: VecDeque::new(),
             splices: HashMap::new(),
             outbound_calls: HashMap::new(),
+            outbound_streams: HashMap::new(),
+            stream_to_target: HashMap::new(),
             inbound_reqs: HashMap::new(),
             local_loopback: HashMap::new(),
+            local_loopback_streams: HashMap::new(),
             next_in_id: 1,
+            next_stream_id: 1,
             stats: NodeStats::default(),
             events,
             pending_drops: Vec::new(),
@@ -246,15 +273,41 @@ impl NodeState {
             drop(self.reactor.set_write(fd, cid, false));
         }
 
-        // O(affected): fail all in-flight outbound calls traversing this connection.
+        // O(affected): fail all in-flight outbound calls and streams traversing this connection.
         for conv_id in conn.active_outbound {
             if let Some(call) = self.outbound_calls.remove(&(cid, conv_id)) {
                 self.deliver_outbound_err(call.sink, 0, "peer_disconnected");
             }
         }
 
+        for conv_id in conn.active_outbound_streams {
+            if let Some(st) = self.outbound_streams.remove(&(cid, conv_id)) {
+                self.stream_to_target.remove(&st.stream_id);
+                push_node_event(
+                    &self.events,
+                    Value::Map(vec![
+                        ("kind".to_owned(), Value::Str("error".to_owned())),
+                        ("stream_id".to_owned(), Value::Int(st.stream_id)),
+                        ("hops".to_owned(), Value::Int(0)),
+                        (
+                            "error".to_owned(),
+                            Value::Str("peer_disconnected".to_owned()),
+                        ),
+                    ]),
+                );
+            }
+        }
+
         for (_, in_id) in conn.active_inbound {
-            self.inbound_reqs.remove(&in_id);
+            if self.inbound_reqs.remove(&in_id).is_some() {
+                push_node_event(
+                    &self.events,
+                    Value::Map(vec![
+                        ("kind".to_owned(), Value::Str("inbound_cancel".to_owned())),
+                        ("in_id".to_owned(), Value::Int(in_id)),
+                    ]),
+                );
+            }
         }
 
         // O(affected): tear down transit splices and notify the surviving end.
@@ -362,6 +415,7 @@ impl NodeState {
                     break;
                 }
             }
+            self.drain_buffered_reads();
             self.drain_pending_drops();
             self.flush_ls_updates(false);
             if last_retry.elapsed() >= Duration::from_millis(10) {
@@ -374,15 +428,52 @@ impl NodeState {
         self.cleanup_listener();
         close_fd(wake_rx);
     }
+
+    fn drain_buffered_reads(&mut self) {
+        let buffered: Vec<u64> = self
+            .conns
+            .iter()
+            .filter(|(_, c)| c.raw.stream.has_buffered_read())
+            .map(|(&cid, _)| cid)
+            .collect();
+        for cid in buffered {
+            if self.conns.contains_key(&cid) {
+                self.read_conn(cid);
+                self.drain_pending_drops();
+            }
+        }
+    }
 }
 
 /// Spawn a standalone mesh node reactor thread bound to pre-resolved `target`.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn spawn_node_instance(
     my_id: u16,
     target: ResolvedEndpoint,
     local_routes: Vec<String>,
     tls_server: Option<TlsServerBundle>,
     tls_client: Option<TlsClientBundle>,
+) -> io::Result<Arc<NodeHandle>> {
+    spawn_node_instance_with_options(
+        my_id,
+        target,
+        local_routes,
+        tls_server,
+        tls_client,
+        Vec::new(),
+        false,
+    )
+}
+
+/// Spawn a standalone mesh node reactor thread with optional WS headers and dynamic peer admission.
+pub(super) fn spawn_node_instance_with_options(
+    my_id: u16,
+    target: ResolvedEndpoint,
+    local_routes: Vec<String>,
+    tls_server: Option<TlsServerBundle>,
+    tls_client: Option<TlsClientBundle>,
+    ws_headers: Vec<(String, String)>,
+    accept_peers: bool,
 ) -> io::Result<Arc<NodeHandle>> {
     ignore_sigpipe();
     let (wake_rx, wake_tx) = make_wake_pipe()?;
@@ -392,17 +483,21 @@ pub(super) fn spawn_node_instance(
     let ev_clone = Arc::clone(&events);
     let has_tls_client = tls_client.is_some();
 
+    let bind_opts = NodeBindOptions {
+        tls_server,
+        tls_client,
+        ws_headers,
+        peer_admission: if accept_peers {
+            PeerAdmission::Dynamic
+        } else {
+            PeerAdmission::DesiredOnly
+        },
+    };
+
     std::thread::Builder::new()
         .name(format!("faber-mesh-n{my_id}"))
         .spawn(move || {
-            let state = match NodeState::new(
-                my_id,
-                &target,
-                local_routes,
-                tls_server,
-                tls_client,
-                ev_clone,
-            ) {
+            let state = match NodeState::new(my_id, &target, local_routes, bind_opts, ev_clone) {
                 Ok(mut s) => {
                     if let Err(err) = s.reactor.add_read(wake_rx, TOKEN_WAKE) {
                         s.cleanup_listener();

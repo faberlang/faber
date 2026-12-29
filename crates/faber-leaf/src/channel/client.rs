@@ -1,4 +1,4 @@
-//! Client-side peer lifecycle, non-blocking Unix/TCP/TLS connection completion,
+//! Client-side peer lifecycle, non-blocking Unix/TCP/TLS/WebSocket connection completion,
 //! RPC/stream commands, and credit window grants for `ChannelEngine`.
 
 use super::conn::{
@@ -24,6 +24,7 @@ struct ConnectSpec {
     target: ResolvedEndpoint,
     addr_idx: usize,
     tls: Option<TlsClientBundle>,
+    headers: Vec<(String, String)>,
     deadline: Option<Instant>,
     tx: mpsc::Sender<io::Result<bool>>,
 }
@@ -138,10 +139,12 @@ impl ChannelEngine {
         endpoint: String,
         target: ResolvedEndpoint,
         tls: Option<TlsClientBundle>,
+        headers: Vec<(String, String)>,
         tx: mpsc::Sender<io::Result<bool>>,
     ) {
         if let Some(&old_id) = self.name_to_peer.get(&name) {
             if tls.is_none()
+                && headers.is_empty()
                 && self
                     .peers
                     .get(&old_id)
@@ -159,6 +162,7 @@ impl ChannelEngine {
             target,
             addr_idx: 0,
             tls,
+            headers,
             deadline: None,
             tx,
         });
@@ -168,7 +172,7 @@ impl ChannelEngine {
         loop {
             let attempt = match &spec.target {
                 ResolvedEndpoint::Unix(path) => start_nonblocking_connect(path),
-                ResolvedEndpoint::Tcp { addrs, .. } => {
+                ResolvedEndpoint::Tcp { addrs, .. } | ResolvedEndpoint::Ws { addrs, .. } => {
                     let Some(&addr) = addrs.get(spec.addr_idx) else {
                         drop(spec.tx.send(Err(io::Error::new(
                             io::ErrorKind::AddrNotAvailable,
@@ -200,6 +204,7 @@ impl ChannelEngine {
                             target: spec.target,
                             addr_idx: spec.addr_idx,
                             tls: spec.tls,
+                            headers: spec.headers,
                             stage: ConnectStage::SocketConnect,
                             stream,
                             read_armed: false,
@@ -225,6 +230,7 @@ impl ChannelEngine {
                             target: spec.target,
                             addr_idx: spec.addr_idx,
                             tls: spec.tls,
+                            headers: spec.headers,
                             deadline: dl,
                             tx: spec.tx,
                         });
@@ -232,8 +238,10 @@ impl ChannelEngine {
                     return;
                 }
                 Err(err) => {
-                    if let ResolvedEndpoint::Tcp { addrs, .. } = &spec.target
-                        && spec.addr_idx + 1 < addrs.len()
+                    if spec
+                        .target
+                        .tcp_addrs()
+                        .is_some_and(|addrs| spec.addr_idx + 1 < addrs.len())
                     {
                         spec.addr_idx += 1;
                         continue;
@@ -246,37 +254,64 @@ impl ChannelEngine {
     }
 
     fn on_socket_connected(&mut self, spec: ConnectSpec, stream: TransportStream) {
-        let Some(bundle) = spec.tls.as_ref() else {
-            let res = self.activate_client_peer(spec.name, spec.endpoint, stream);
-            drop(spec.tx.send(res.map(|()| true)));
-            return;
-        };
-        let default_host = match &spec.target {
-            ResolvedEndpoint::Tcp { host, .. } => host.as_str(),
-            ResolvedEndpoint::Unix(_) => "",
-        };
-        let mut tls_stream = match stream.into_tls_client(bundle, default_host) {
-            Ok(s) => s,
-            Err(err) => {
-                drop(spec.tx.send(Err(err)));
+        let mut upgraded = match &spec.target {
+            ResolvedEndpoint::Ws {
+                host,
+                port,
+                path_and_query,
+                ..
+            } => match stream.into_ws_client(
+                spec.tls.as_ref(),
+                host,
+                *port,
+                path_and_query,
+                &spec.headers,
+            ) {
+                Ok(s) => s,
+                Err(err) => {
+                    drop(spec.tx.send(Err(err)));
+                    return;
+                }
+            },
+            ResolvedEndpoint::Tcp {
+                host, tls: true, ..
+            } => {
+                let Some(bundle) = spec.tls.as_ref() else {
+                    drop(spec.tx.send(Err(io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        "missing TLS client bundle for tls:// endpoint",
+                    ))));
+                    return;
+                };
+                match stream.into_tls_client(bundle, host) {
+                    Ok(s) => s,
+                    Err(err) => {
+                        drop(spec.tx.send(Err(err)));
+                        return;
+                    }
+                }
+            }
+            ResolvedEndpoint::Unix(_) | ResolvedEndpoint::Tcp { tls: false, .. } => {
+                let res = self.activate_client_peer(spec.name, spec.endpoint, stream);
+                drop(spec.tx.send(res.map(|()| true)));
                 return;
             }
         };
-        match tls_stream.step_handshake() {
+        match upgraded.step_handshake() {
             Ok(true) => {
-                let res = self.activate_client_peer(spec.name, spec.endpoint, tls_stream);
+                let res = self.activate_client_peer(spec.name, spec.endpoint, upgraded);
                 drop(spec.tx.send(res.map(|()| true)));
             }
             Ok(false) => {
                 let cid = self.next_peer_id;
                 self.next_peer_id = self.next_peer_id.saturating_add(1);
                 let token = make_token(KIND_CONNECTING_PEER, cid);
-                let fd = tls_stream.as_raw_fd();
+                let fd = upgraded.as_raw_fd();
                 if let Err(err) = self.reactor.add_read(fd, token) {
                     drop(spec.tx.send(Err(err)));
                     return;
                 }
-                let want_write = tls_stream.wants_write();
+                let want_write = upgraded.wants_write();
                 if want_write && let Err(err) = self.reactor.set_write(fd, token, true) {
                     self.reactor.del_read(fd);
                     drop(spec.tx.send(Err(err)));
@@ -290,8 +325,9 @@ impl ChannelEngine {
                         target: spec.target,
                         addr_idx: spec.addr_idx,
                         tls: spec.tls,
-                        stage: ConnectStage::TlsHandshake,
-                        stream: tls_stream,
+                        headers: spec.headers,
+                        stage: ConnectStage::TransportHandshake,
+                        stream: upgraded,
                         read_armed: true,
                         write_armed: want_write,
                         tx: spec.tx,
@@ -320,14 +356,17 @@ impl ChannelEngine {
                             target: pending.target,
                             addr_idx: pending.addr_idx,
                             tls: pending.tls,
+                            headers: pending.headers,
                             deadline: None,
                             tx: pending.tx,
                         };
                         self.on_socket_connected(spec, pending.stream);
                     }
                     Err(err) => {
-                        if let ResolvedEndpoint::Tcp { addrs, .. } = &pending.target
-                            && pending.addr_idx + 1 < addrs.len()
+                        if pending
+                            .target
+                            .tcp_addrs()
+                            .is_some_and(|addrs| pending.addr_idx + 1 < addrs.len())
                         {
                             self.begin_connect(ConnectSpec {
                                 name: pending.name,
@@ -335,6 +374,7 @@ impl ChannelEngine {
                                 target: pending.target,
                                 addr_idx: pending.addr_idx + 1,
                                 tls: pending.tls,
+                                headers: pending.headers,
                                 deadline: None,
                                 tx: pending.tx,
                             });
@@ -344,7 +384,7 @@ impl ChannelEngine {
                     }
                 }
             }
-            ConnectStage::TlsHandshake => match pending.stream.step_handshake() {
+            ConnectStage::TransportHandshake => match pending.stream.step_handshake() {
                 Ok(true) => {
                     self.disarm_connecting(cid, &pending);
                     let res =
@@ -385,6 +425,7 @@ impl ChannelEngine {
                 target: item.target,
                 addr_idx: item.addr_idx,
                 tls: item.tls,
+                headers: item.headers,
                 deadline: Some(item.deadline),
                 tx: item.tx,
             });

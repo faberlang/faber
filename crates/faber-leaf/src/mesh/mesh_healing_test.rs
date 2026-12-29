@@ -339,6 +339,7 @@ fn uturn_guard_and_ttl_zero_reject_loops_cleanly() {
         peer_id: 0,
         target: ResolvedEndpoint::Unix(dir.path().join("n-0.sock").to_string_lossy().into_owned(),),
         tls: None,
+        headers: Vec::new(),
         tx,
     }));
     assert!(rx.recv().unwrap().unwrap());

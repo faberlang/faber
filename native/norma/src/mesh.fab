@@ -3,7 +3,7 @@ locale = "en"
 
 +++ faber
 # mesh.fab — Autonomous OSPF-lite Link-State + zero-copy multi-hop routing mesh
-# over Unix domain sockets, TCP, and TLS 1.3 / mTLS.
+# over Unix domain sockets, TCP, TLS 1.3 / mTLS, and WebSocket (`ws://`, `wss://`).
 
 import from "faber:fault"
 
@@ -12,7 +12,7 @@ fn io_fault(value raw) → fault.IoFault {
     return fault.io_fault_from(raw)
 }
 
-# TLS 1.3 / mTLS credentials for `tls://` mesh nodes and peer links.
+# TLS 1.3 / mTLS credentials for `tls://` and `wss://` mesh nodes and peer links.
 # `cert`, `key`, and `ca` accept either a filesystem path or inline PEM text.
 @ public
 class TlsConfig {
@@ -23,14 +23,19 @@ class TlsConfig {
     mut list<string> pinned_peers = empty
 }
 
-# One event drained from `next_events`: `"request"`, `"reply"`, or `"shutdown"`.
+# One event drained from `next_events`.
+# Server kinds: `"request"`, `"inbound_send"`, `"inbound_done"`, `"inbound_cancel"`, `"shutdown"`.
+# Client kinds: `"reply"`, `"item"`, `"done"`, `"error"`.
 @ public
 class Event {
     mut string kind = ""
     mut signed in_id = 0
     mut signed req_id = 0
+    mut signed stream_id = 0
+    mut signed seq = 0
     mut string route = ""
     mut signed hops = 0
+    mut bool single_reply = false
     mut bool ok = false
     mut string error = ""
     mut value payload = null
@@ -74,11 +79,19 @@ class Node {
     }
 
     fn add_link(signed peer_id, string endpoint) → bool ⇥ fault.IoFault {
-        return call 'faber:mesh/add_link' ([self.handle ↦ value, peer_id ↦ value, endpoint ↦ value]) ↦ bool
+        return add_link(self.handle, peer_id, endpoint)
     }
 
     fn add_link_tls(signed peer_id, string endpoint, TlsConfig tls) → bool ⇥ fault.IoFault {
-        return call 'faber:mesh/add_link' ([self.handle ↦ value, peer_id ↦ value, endpoint ↦ value, tls_to_value(tls)]) ↦ bool
+        return add_link(self.handle, peer_id, endpoint, tls)
+    }
+
+    fn add_link_ws(signed peer_id, string endpoint, map<string, string> headers) → bool ⇥ fault.IoFault {
+        return add_link(self.handle, peer_id, endpoint, null, headers)
+    }
+
+    fn add_link_wss(signed peer_id, string endpoint, TlsConfig tls, map<string, string> headers) → bool ⇥ fault.IoFault {
+        return add_link(self.handle, peer_id, endpoint, tls, headers)
     }
 
     fn drop_link(signed peer_id) → bool {
@@ -185,12 +198,36 @@ class Node {
         return call_async(self.handle, req_id, route, payload)
     }
 
+    fn open_stream(string route, value payload coalesce null) → signed ⇥ fault.IoFault {
+        return open_stream(self.handle, route, payload)
+    }
+
+    fn send_frame(signed stream_id, value payload) → void ⇥ fault.IoFault {
+        return send_frame(self.handle, stream_id, payload)
+    }
+
+    fn finish_send(signed stream_id) → void ⇥ fault.IoFault {
+        return finish_send(self.handle, stream_id)
+    }
+
+    fn close_stream(signed stream_id) → void {
+        close_stream(self.handle, stream_id)
+    }
+
     fn reply(signed in_id, value payload) → void ⇥ fault.IoFault {
         return reply(self.handle, in_id, payload)
     }
 
     fn reply_error(signed in_id, string message) → void ⇥ fault.IoFault {
         return reply_error(self.handle, in_id, message)
+    }
+
+    fn push_item(signed in_id, value payload) → bool ⇥ fault.IoFault {
+        return push_item(self.handle, in_id, payload)
+    }
+
+    fn finish(signed in_id) → void ⇥ fault.IoFault {
+        return finish(self.handle, in_id)
     }
 
     fn next_events(signed timeout_ms coalesce 50, signed max_batch coalesce 128) → list<Event> ⇥ fault.IoFault {
@@ -272,7 +309,7 @@ fn map_val(map<string, value> fields, string key) → value {
 
 fn parse_event(value raw) → Event {
     let map<string, value> f ↤ raw ⊥ empty
-    return Event { kind ← map_str(f, "kind"), in_id ← map_int(f, "in_id", 0), req_id ← map_int(f, "req_id", 0), route ← map_str(f, "route"), hops ← map_int(f, "hops", 0), ok ← map_bool(f, "ok", false), error ← map_str(f, "error"), payload ← map_val(f, "payload"), data ← map_val(f, "data") }
+    return Event { kind ← map_str(f, "kind"), in_id ← map_int(f, "in_id", 0), req_id ← map_int(f, "req_id", 0), stream_id ← map_int(f, "stream_id", 0), seq ← map_int(f, "seq", 0), route ← map_str(f, "route"), hops ← map_int(f, "hops", 0), single_reply ← map_bool(f, "single_reply", false), ok ← map_bool(f, "ok", false), error ← map_str(f, "error"), payload ← map_val(f, "payload"), data ← map_val(f, "data") }
 }
 
 fn parse_route_entry(value raw) → RouteEntry {
@@ -293,24 +330,73 @@ fn tls_to_value(TlsConfig ∪ none tls) → value {
     return doc ↦ value
 }
 
-# Start a mesh node reactor bound at `endpoint` (`tcp://`, `tls://`, `unix://`, or bare path),
-# advertising `local_routes`. For `tls://` nodes, `tls` configures both inbound and outbound links.
+fn headers_to_value(map<string, string> headers) → value {
+    if headers.is_empty() then return null ↦ value
+
+    mut map<string, value> doc ← empty
+    let list<string> ks ← headers.keys()
+
+    for from ks let k {
+        let string ∪ none v ← headers.get(k)
+
+        if v ⊭ none {
+            doc[k] ↤ v
+        }
+    }
+
+    return doc ↦ value
+}
+
+# Start a mesh node reactor bound at `endpoint` (`ws://`, `wss://`, `tcp://`, `tls://`, `unix://`, or bare path),
+# advertising `local_routes`. For `tls://` and `wss://` nodes, `tls` configures both inbound and outbound links.
+# `headers` enforces required Upgrade headers on `ws://`/`wss://` listeners; `accept_peers` admits dynamic inbound peers.
 @ public
-fn start_node(signed node_id, string endpoint, list<string> local_routes coalesce empty, TlsConfig ∪ none tls coalesce null) → Node ⇥ fault.IoFault {
-    let signed h ↤ call 'faber:mesh/start_node' ([node_id ↦ value, endpoint ↦ value, local_routes ↦ value, tls_to_value(tls)])
+fn start_node(signed node_id, string endpoint, list<string> local_routes coalesce empty, TlsConfig ∪ none tls coalesce null, map<string, string> headers coalesce empty, bool accept_peers coalesce false) → Node ⇥ fault.IoFault {
+    let signed h ↤ call 'faber:mesh/start_node' ([node_id ↦ value, endpoint ↦ value, local_routes ↦ value, tls_to_value(tls), headers_to_value(headers), accept_peers ↦ value])
     return Node { handle ← h }
 }
 
-# Return the canonical bound address for node `handle` (resolving `:0` ephemeral TCP/TLS ports), safe inside `arena`.
+# Return the canonical bound address for node `handle` (resolving `:0` ephemeral TCP/TLS/WS ports), safe inside `arena`.
 @ public
 fn addr(signed handle) → string {
     return call 'faber:mesh/addr' (handle) ↦ string ⊥ ""
 }
 
-# Send an asynchronous mesh RPC from node `handle` (safe inside scoped `arena` functions).
+# Register an outbound mesh link from node `handle` to `peer_id` at `endpoint` (safe inside `arena`).
+# `tls` configures TLS 1.3 / mTLS for `tls://` and `wss://`; `headers` sets HTTP Upgrade headers for `ws://` and `wss://`.
+@ public
+fn add_link(signed handle, signed peer_id, string endpoint, TlsConfig ∪ none tls coalesce null, map<string, string> headers coalesce empty) → bool ⇥ fault.IoFault {
+    return call 'faber:mesh/add_link' ([handle ↦ value, peer_id ↦ value, endpoint ↦ value, tls_to_value(tls), headers_to_value(headers)]) ↦ bool
+}
+
+# Send an asynchronous single-turn mesh RPC from node `handle` (safe inside scoped `arena` functions).
 @ public
 fn call_async(signed handle, signed req_id, string route, value payload coalesce null) → void ⇥ fault.IoFault {
     return call 'faber:mesh/call_async' ([handle ↦ value, req_id ↦ value, route ↦ value, payload]) ↦ void
+}
+
+# Open a bidirectional multiplexed stream across the mesh from node `handle`, returning `stream_id` (safe inside `arena`).
+@ public
+fn open_stream(signed handle, string route, value payload coalesce null) → signed ⇥ fault.IoFault {
+    return call 'faber:mesh/open' ([handle ↦ value, route ↦ value, payload]) ↦ signed
+}
+
+# Send a client-to-server payload frame on an open mesh `stream_id` (safe inside `arena`).
+@ public
+fn send_frame(signed handle, signed stream_id, value payload) → void ⇥ fault.IoFault {
+    return call 'faber:mesh/send' ([handle ↦ value, stream_id ↦ value, payload]) ↦ void
+}
+
+# Half-close the outbound send side of an open mesh `stream_id` while continuing to receive items (safe inside `arena`).
+@ public
+fn finish_send(signed handle, signed stream_id) → void ⇥ fault.IoFault {
+    return call 'faber:mesh/finish_send' ([handle ↦ value, stream_id ↦ value]) ↦ void
+}
+
+# Cancel and close an open client mesh `stream_id` (safe inside `arena`).
+@ public
+fn close_stream(signed handle, signed stream_id) → void {
+    let void ? ← call 'faber:mesh/close' ([handle ↦ value, stream_id ↦ value]) ↦ void ⊥ pass
 }
 
 # Send a successful reply to inbound request `in_id` on node `handle` (safe inside `arena`).
@@ -323,6 +409,19 @@ fn reply(signed handle, signed in_id, value payload) → void ⇥ fault.IoFault 
 @ public
 fn reply_error(signed handle, signed in_id, string message) → void ⇥ fault.IoFault {
     return call 'faber:mesh/reply_error' ([handle ↦ value, in_id ↦ value, message ↦ value]) ↦ void
+}
+
+# Push one streaming item frame on inbound conversation `in_id` on node `handle` (safe inside `arena`).
+# Returns `false` without dropping the peer link when backpressured by credit or outbound queue high-water.
+@ public
+fn push_item(signed handle, signed in_id, value payload) → bool ⇥ fault.IoFault {
+    return call 'faber:mesh/push_item' ([handle ↦ value, in_id ↦ value, payload]) ↦ bool
+}
+
+# Complete inbound streaming conversation `in_id` normally on node `handle` (safe inside `arena`).
+@ public
+fn finish(signed handle, signed in_id) → void ⇥ fault.IoFault {
+    return call 'faber:mesh/finish' ([handle ↦ value, in_id ↦ value]) ↦ void
 }
 
 # Drain up to `max_batch` request/reply/shutdown events for node `handle` (safe inside `arena`).

@@ -1,8 +1,9 @@
-//! Unified Unix-domain, TCP, and TLS 1.3 / mTLS endpoint parser, off-reactor
-//! resolver, non-blocking stream/listener wrappers, and socket lifecycle helpers
-//! shared by `faber:channel` and `faber:mesh`.
+//! Unified Unix-domain, TCP, TLS 1.3 / mTLS, and WebSocket (`ws://` / `wss://`)
+//! endpoint parser, off-reactor resolver, non-blocking stream/listener wrappers,
+//! and socket lifecycle helpers shared by `faber:channel` and `faber:mesh`.
 
 use super::tls::{NonBlockingTls, TlsClientBundle, TlsServerBundle};
+use super::ws::{NonBlockingWs, WsCarrier, format_ws_host_header};
 use faber_channel_wire::sys::{DEFAULT_UDS_BUF_BYTES, set_nonblocking, tune_socket_buffers};
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
@@ -20,6 +21,13 @@ pub(crate) enum Endpoint {
     Tcp { host: String, port: u16 },
     /// TLS 1.3 / mTLS over TCP (`tls://host:port`).
     Tls { host: String, port: u16 },
+    /// RFC 6455 WebSocket over TCP (`ws://`) or TLS 1.3 (`wss://`).
+    Ws {
+        host: String,
+        port: u16,
+        path_and_query: String,
+        tls: bool,
+    },
 }
 
 /// Pre-resolved dial or bind target so DNS resolution never stalls a reactor thread.
@@ -31,19 +39,41 @@ pub(crate) enum ResolvedEndpoint {
         addrs: Vec<SocketAddr>,
         tls: bool,
     },
+    Ws {
+        host: String,
+        port: u16,
+        path_and_query: String,
+        addrs: Vec<SocketAddr>,
+        tls: bool,
+    },
 }
 
 impl ResolvedEndpoint {
     pub(crate) const fn is_tls(&self) -> bool {
-        matches!(self, Self::Tcp { tls: true, .. })
+        matches!(
+            self,
+            Self::Tcp { tls: true, .. } | Self::Ws { tls: true, .. }
+        )
+    }
+
+    pub(crate) const fn is_ws(&self) -> bool {
+        matches!(self, Self::Ws { .. })
+    }
+
+    pub(crate) fn tcp_addrs(&self) -> Option<&[SocketAddr]> {
+        match self {
+            Self::Unix(_) => None,
+            Self::Tcp { addrs, .. } | Self::Ws { addrs, .. } => Some(addrs.as_slice()),
+        }
     }
 }
 
-/// Unified non-blocking stream transport (Unix, TCP, or TLS 1.3 / mTLS over TCP).
+/// Unified non-blocking stream transport (Unix, TCP, TLS 1.3 / mTLS, or WebSocket `ws://`/`wss://`).
 pub(crate) enum TransportStream {
     Unix(UnixStream),
     Tcp(TcpStream),
     Tls(Box<NonBlockingTls>),
+    Ws(Box<NonBlockingWs>),
 }
 
 impl TransportStream {
@@ -52,6 +82,7 @@ impl TransportStream {
             Self::Unix(s) => s.as_raw_fd(),
             Self::Tcp(s) => s.as_raw_fd(),
             Self::Tls(s) => s.as_raw_fd(),
+            Self::Ws(s) => s.as_raw_fd(),
         }
     }
 
@@ -63,6 +94,14 @@ impl TransportStream {
         match self {
             Self::Unix(_) | Self::Tcp(_) => true,
             Self::Tls(s) => s.is_ready(),
+            Self::Ws(s) => s.is_ready(),
+        }
+    }
+
+    pub(crate) fn has_buffered_read(&self) -> bool {
+        match self {
+            Self::Unix(_) | Self::Tcp(_) | Self::Tls(_) => false,
+            Self::Ws(s) => s.has_buffered_read(),
         }
     }
 
@@ -70,6 +109,7 @@ impl TransportStream {
         match self {
             Self::Unix(_) | Self::Tcp(_) => false,
             Self::Tls(s) => s.wants_write(),
+            Self::Ws(s) => s.wants_write(),
         }
     }
 
@@ -77,14 +117,16 @@ impl TransportStream {
         match self {
             Self::Unix(_) | Self::Tcp(_) => has_app_bytes,
             Self::Tls(s) => s.should_arm_write(has_app_bytes),
+            Self::Ws(s) => s.should_arm_write(has_app_bytes),
         }
     }
 
-    /// Flush any transport-internal buffered bytes (TLS ciphertext).
+    /// Flush any transport-internal buffered bytes (TLS ciphertext or WebSocket wire frames).
     pub(crate) fn drive_write(&mut self) -> io::Result<()> {
         match self {
             Self::Unix(_) | Self::Tcp(_) => Ok(()),
             Self::Tls(s) => s.drive_write(),
+            Self::Ws(s) => s.drive_write(),
         }
     }
 
@@ -100,18 +142,50 @@ impl TransportStream {
                 bundle,
                 default_host,
             )?))),
-            Self::Unix(_) | Self::Tls(_) => Err(io::Error::new(
+            Self::Unix(_) | Self::Tls(_) | Self::Ws(_) => Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "expected plain tcp stream for TLS upgrade",
             )),
         }
     }
 
-    /// Advance a non-blocking TLS handshake; immediately ready for Unix/TCP.
+    /// Wrap a connected TCP stream in a client-side `ws://` or `wss://` WebSocket upgrade.
+    pub(crate) fn into_ws_client(
+        self,
+        tls_bundle: Option<&TlsClientBundle>,
+        host: &str,
+        port: u16,
+        path_and_query: &str,
+        headers: &[(String, String)],
+    ) -> io::Result<Self> {
+        let Self::Tcp(tcp) = self else {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "expected plain tcp stream for WebSocket upgrade",
+            ));
+        };
+        let (carrier, is_tls) = match tls_bundle {
+            Some(bundle) => (
+                WsCarrier::Tls(Box::new(NonBlockingTls::new_client(tcp, bundle, host)?)),
+                true,
+            ),
+            None => (WsCarrier::Tcp(tcp), false),
+        };
+        let host_header = format_ws_host_header(host, port, is_tls);
+        Ok(Self::Ws(Box::new(NonBlockingWs::new_client(
+            carrier,
+            &host_header,
+            path_and_query,
+            headers,
+        )?)))
+    }
+
+    /// Advance a non-blocking TLS or WebSocket handshake; immediately ready for Unix/TCP.
     pub(crate) fn step_handshake(&mut self) -> io::Result<bool> {
         match self {
             Self::Unix(_) | Self::Tcp(_) => Ok(true),
             Self::Tls(s) => s.step_handshake(),
+            Self::Ws(s) => s.step_handshake(),
         }
     }
 }
@@ -122,6 +196,7 @@ impl Read for TransportStream {
             Self::Unix(s) => s.read(dst),
             Self::Tcp(s) => s.read(dst),
             Self::Tls(s) => s.read(dst),
+            Self::Ws(s) => s.read(dst),
         }
     }
 }
@@ -132,6 +207,7 @@ impl Write for TransportStream {
             Self::Unix(s) => s.write(src),
             Self::Tcp(s) => s.write(src),
             Self::Tls(s) => s.write(src),
+            Self::Ws(s) => s.write(src),
         }
     }
 
@@ -140,11 +216,12 @@ impl Write for TransportStream {
             Self::Unix(s) => s.flush(),
             Self::Tcp(s) => s.flush(),
             Self::Tls(s) => s.flush(),
+            Self::Ws(s) => s.flush(),
         }
     }
 }
 
-/// Unified non-blocking listener (Unix domain socket, TCP, or TLS 1.3 / mTLS over TCP).
+/// Unified non-blocking listener (Unix, TCP, TLS 1.3 / mTLS, or WebSocket `ws://`/`wss://`).
 pub(crate) enum TransportListener {
     Unix {
         listener: UnixListener,
@@ -160,6 +237,19 @@ pub(crate) enum TransportListener {
         tls: TlsServerBundle,
         bound_addr: String,
     },
+    Ws {
+        listener: TcpListener,
+        path: String,
+        required_headers: Vec<(String, String)>,
+        bound_addr: String,
+    },
+    Wss {
+        listener: TcpListener,
+        tls: TlsServerBundle,
+        path: String,
+        required_headers: Vec<(String, String)>,
+        bound_addr: String,
+    },
 }
 
 impl TransportListener {
@@ -168,77 +258,138 @@ impl TransportListener {
     pub(crate) fn bind(
         target: &ResolvedEndpoint,
         tls_server: Option<TlsServerBundle>,
+        ws_headers: Vec<(String, String)>,
     ) -> io::Result<Self> {
-        match target {
-            ResolvedEndpoint::Unix(raw_path) => {
-                if tls_server.is_some() {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidInput,
-                        "TLS configuration requires a tls:// endpoint",
-                    ));
-                }
-                let path = PathBuf::from(raw_path);
-                prepare_bind_path(&path)?;
-                if let Some(parent) = path.parent()
-                    && !parent.as_os_str().is_empty()
-                {
-                    std::fs::create_dir_all(parent)?;
-                }
-                let listener = UnixListener::bind(&path)?;
-                drop(std::fs::set_permissions(
-                    &path,
-                    std::fs::Permissions::from_mode(0o600),
-                ));
-                if let Err(err) = set_nonblocking(listener.as_raw_fd()) {
-                    drop(std::fs::remove_file(&path));
-                    return Err(err);
-                }
-                Ok(Self::Unix {
-                    listener,
-                    path: Some(path),
-                    bound_addr: raw_path.clone(),
-                })
-            }
-            ResolvedEndpoint::Tcp {
-                addrs, tls: false, ..
-            } => {
-                if tls_server.is_some() {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidInput,
-                        "TLS configuration requires a tls:// endpoint",
-                    ));
-                }
-                let listener = bind_tcp_listener(addrs)?;
-                let local = listener.local_addr()?;
-                Ok(Self::Tcp {
-                    listener,
-                    bound_addr: format!("tcp://{local}"),
-                })
-            }
-            ResolvedEndpoint::Tcp {
-                addrs, tls: true, ..
-            } => {
-                let tls = tls_server.ok_or_else(|| {
-                    io::Error::new(
-                        io::ErrorKind::InvalidInput,
-                        "tls:// listener requires TlsConfig with cert and key",
-                    )
-                })?;
-                let listener = bind_tcp_listener(addrs)?;
-                let local = listener.local_addr()?;
-                Ok(Self::Tls {
-                    listener,
-                    tls,
-                    bound_addr: format!("tls://{local}"),
-                })
-            }
+        if !target.is_ws() && !ws_headers.is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "headers require a ws:// or wss:// endpoint",
+            ));
         }
+        match target {
+            ResolvedEndpoint::Unix(raw_path) => Self::bind_unix(raw_path, tls_server.is_some()),
+            ResolvedEndpoint::Tcp { addrs, tls, .. } => Self::bind_tcp(addrs, *tls, tls_server),
+            ResolvedEndpoint::Ws {
+                path_and_query,
+                addrs,
+                tls,
+                ..
+            } => Self::bind_ws(addrs, path_and_query, *tls, tls_server, ws_headers),
+        }
+    }
+
+    fn bind_unix(raw_path: &str, has_tls: bool) -> io::Result<Self> {
+        if has_tls {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "TLS configuration requires a tls:// or wss:// endpoint",
+            ));
+        }
+        let path = PathBuf::from(raw_path);
+        prepare_bind_path(&path)?;
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent)?;
+        }
+        let listener = UnixListener::bind(&path)?;
+        drop(std::fs::set_permissions(
+            &path,
+            std::fs::Permissions::from_mode(0o600),
+        ));
+        if let Err(err) = set_nonblocking(listener.as_raw_fd()) {
+            drop(std::fs::remove_file(&path));
+            return Err(err);
+        }
+        Ok(Self::Unix {
+            listener,
+            path: Some(path),
+            bound_addr: raw_path.to_owned(),
+        })
+    }
+
+    fn bind_tcp(
+        addrs: &[SocketAddr],
+        use_tls: bool,
+        tls_server: Option<TlsServerBundle>,
+    ) -> io::Result<Self> {
+        if !use_tls {
+            if tls_server.is_some() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "TLS configuration requires a tls:// or wss:// endpoint",
+                ));
+            }
+            let listener = bind_tcp_listener(addrs)?;
+            let local = listener.local_addr()?;
+            return Ok(Self::Tcp {
+                listener,
+                bound_addr: format!("tcp://{local}"),
+            });
+        }
+        let tls = tls_server.ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "tls:// listener requires TlsConfig with cert and key",
+            )
+        })?;
+        let listener = bind_tcp_listener(addrs)?;
+        let local = listener.local_addr()?;
+        Ok(Self::Tls {
+            listener,
+            tls,
+            bound_addr: format!("tls://{local}"),
+        })
+    }
+
+    fn bind_ws(
+        addrs: &[SocketAddr],
+        path_and_query: &str,
+        use_tls: bool,
+        tls_server: Option<TlsServerBundle>,
+        ws_headers: Vec<(String, String)>,
+    ) -> io::Result<Self> {
+        let path = path_and_query.split('?').next().unwrap_or("/").to_owned();
+        if !use_tls {
+            if tls_server.is_some() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "TLS configuration requires a tls:// or wss:// endpoint",
+                ));
+            }
+            let listener = bind_tcp_listener(addrs)?;
+            let local = listener.local_addr()?;
+            return Ok(Self::Ws {
+                listener,
+                bound_addr: format!("ws://{local}{path}"),
+                path,
+                required_headers: ws_headers,
+            });
+        }
+        let tls = tls_server.ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "wss:// listener requires TlsConfig with cert and key",
+            )
+        })?;
+        let listener = bind_tcp_listener(addrs)?;
+        let local = listener.local_addr()?;
+        Ok(Self::Wss {
+            listener,
+            tls,
+            bound_addr: format!("wss://{local}{path}"),
+            path,
+            required_headers: ws_headers,
+        })
     }
 
     pub(crate) fn as_raw_fd(&self) -> RawFd {
         match self {
             Self::Unix { listener, .. } => listener.as_raw_fd(),
-            Self::Tcp { listener, .. } | Self::Tls { listener, .. } => listener.as_raw_fd(),
+            Self::Tcp { listener, .. }
+            | Self::Tls { listener, .. }
+            | Self::Ws { listener, .. }
+            | Self::Wss { listener, .. } => listener.as_raw_fd(),
         }
     }
 
@@ -246,11 +397,13 @@ impl TransportListener {
         match self {
             Self::Unix { bound_addr, .. }
             | Self::Tcp { bound_addr, .. }
-            | Self::Tls { bound_addr, .. } => bound_addr.as_str(),
+            | Self::Tls { bound_addr, .. }
+            | Self::Ws { bound_addr, .. }
+            | Self::Wss { bound_addr, .. } => bound_addr.as_str(),
         }
     }
 
-    /// Accept one pending non-blocking connection, configuring TCP options / TLS wrapper.
+    /// Accept one pending non-blocking connection, configuring TCP options and TLS/WS wrappers.
     pub(crate) fn accept(&self) -> io::Result<TransportStream> {
         match self {
             Self::Unix { listener, .. } => {
@@ -268,6 +421,36 @@ impl TransportListener {
                 Ok(TransportStream::Tls(Box::new(NonBlockingTls::new_server(
                     stream, tls,
                 )?)))
+            }
+            Self::Ws {
+                listener,
+                path,
+                required_headers,
+                ..
+            } => {
+                let (stream, _) = listener.accept()?;
+                configure_tcp_stream(&stream)?;
+                Ok(TransportStream::Ws(Box::new(NonBlockingWs::new_server(
+                    WsCarrier::Tcp(stream),
+                    path.clone(),
+                    required_headers.clone(),
+                ))))
+            }
+            Self::Wss {
+                listener,
+                tls,
+                path,
+                required_headers,
+                ..
+            } => {
+                let (stream, _) = listener.accept()?;
+                configure_tcp_stream(&stream)?;
+                let tls_stream = NonBlockingTls::new_server(stream, tls)?;
+                Ok(TransportStream::Ws(Box::new(NonBlockingWs::new_server(
+                    WsCarrier::Tls(Box::new(tls_stream)),
+                    path.clone(),
+                    required_headers.clone(),
+                ))))
             }
         }
     }
@@ -292,13 +475,31 @@ pub(crate) enum NonBlockingConnect {
     BacklogFull,
 }
 
-/// Parse a unified endpoint URI (`tcp://host:port`, `tls://host:port`, `unix://path`, or bare path).
+/// Parse a unified endpoint URI (`ws://`, `wss://`, `tcp://`, `tls://`, `unix://`, or bare path).
 pub(crate) fn parse_endpoint(raw: &str) -> io::Result<Endpoint> {
     if raw.is_empty() || raw.as_bytes().contains(&0) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "endpoint must be non-empty without NUL bytes",
         ));
+    }
+    if let Some(rest) = raw.strip_prefix("ws://") {
+        let (host, port, path_and_query) = parse_ws_authority_and_path(rest, 80)?;
+        return Ok(Endpoint::Ws {
+            host,
+            port,
+            path_and_query,
+            tls: false,
+        });
+    }
+    if let Some(rest) = raw.strip_prefix("wss://") {
+        let (host, port, path_and_query) = parse_ws_authority_and_path(rest, 443)?;
+        return Ok(Endpoint::Ws {
+            host,
+            port,
+            path_and_query,
+            tls: true,
+        });
     }
     if let Some(rest) = raw.strip_prefix("tcp://") {
         let (host, port) = parse_host_port(rest)?;
@@ -324,6 +525,90 @@ pub(crate) fn parse_endpoint(raw: &str) -> io::Result<Endpoint> {
         ));
     }
     Ok(Endpoint::Unix(raw.to_owned()))
+}
+
+fn parse_ws_authority_and_path(rest: &str, default_port: u16) -> io::Result<(String, u16, String)> {
+    if rest.is_empty() || rest.contains('#') || rest.bytes().any(|b| b <= 0x20 || b == 0x7f) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("invalid ws/wss endpoint: {rest}"),
+        ));
+    }
+    let split_idx = rest.find(['/', '?']);
+    let (authority, tail) = match split_idx {
+        Some(idx) => (&rest[..idx], &rest[idx..]),
+        None => (rest, ""),
+    };
+    let path_and_query = if tail.is_empty() {
+        "/".to_owned()
+    } else if tail.starts_with('?') {
+        format!("/{tail}")
+    } else {
+        tail.to_owned()
+    };
+    let (host, port) = parse_host_opt_port(authority, default_port)?;
+    Ok((host, port, path_and_query))
+}
+
+fn parse_host_opt_port(authority: &str, default_port: u16) -> io::Result<(String, u16)> {
+    if authority.is_empty() || authority.contains('@') {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("invalid ws/wss authority: {authority}"),
+        ));
+    }
+    if let Some(rest) = authority.strip_prefix('[') {
+        let Some((addr, tail)) = rest.split_once(']') else {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("unclosed IPv6 bracket in {authority}"),
+            ));
+        };
+        if addr.is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("missing host in {authority}"),
+            ));
+        }
+        if tail.is_empty() {
+            return Ok((addr.to_owned(), default_port));
+        }
+        let Some(port_str) = tail.strip_prefix(':') else {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("expected :port after IPv6 host in {authority}"),
+            ));
+        };
+        let port: u16 = port_str.parse().map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("invalid port in {authority}"),
+            )
+        })?;
+        return Ok((addr.to_owned(), port));
+    }
+    if let Some((h, p)) = authority.rsplit_once(':') {
+        if h.contains(':') {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("IPv6 host must be bracketed in {authority}"),
+            ));
+        }
+        if h.is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("missing host in {authority}"),
+            ));
+        }
+        let port: u16 = p.parse().map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("invalid port in {authority}"),
+            )
+        })?;
+        return Ok((h.to_owned(), port));
+    }
+    Ok((authority.to_owned(), default_port))
 }
 
 fn parse_host_port(authority: &str) -> io::Result<(String, u16)> {
@@ -410,6 +695,27 @@ fn resolve_with_port_policy(raw: &str, allow_ephemeral: bool) -> io::Result<Reso
                 host,
                 addrs,
                 tls: true,
+            })
+        }
+        Endpoint::Ws {
+            host,
+            port,
+            path_and_query,
+            tls,
+        } => {
+            if !allow_ephemeral && port == 0 {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "connect port must be 1..=65535",
+                ));
+            }
+            let addrs = resolve_tcp_addrs(&host, port)?;
+            Ok(ResolvedEndpoint::Ws {
+                host,
+                port,
+                path_and_query,
+                addrs,
+                tls,
             })
         }
     }

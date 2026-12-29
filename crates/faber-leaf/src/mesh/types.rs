@@ -15,16 +15,20 @@ pub(super) const TOKEN_LISTENER: u64 = 1;
 pub(super) const FIRST_CONN_TOKEN: u64 = 2;
 pub(super) const CALL_TTL: u8 = DEFAULT_TTL;
 pub(super) const OUTBOUND_SHRINK_TARGET: usize = DECODER_SHRINK_THRESHOLD;
+pub(super) const STREAM_HIGH_WATER: usize = 1024 * 1024;
 pub(super) const MAX_OUTBOUND_HARD: usize = 16 * 1024 * 1024;
+pub(super) const INITIAL_STREAM_WINDOW: u32 = 1024 * 1024;
+pub(super) const WINDOW_UPDATE_THRESHOLD: u32 = 256 * 1024;
 pub(super) const MAX_READ_BYTES_PER_TURN: usize = 256 * 1024;
 pub(super) const LSA_COALESCE_MS: u64 = 5;
 pub(super) const SPF_COALESCE_MS: u64 = 15;
 
-/// Desired outbound peer endpoint and optional per-link TLS client override.
+/// Desired outbound peer endpoint, optional TLS client override, and optional WS upgrade headers.
 #[derive(Clone)]
 pub(super) struct DesiredPeer {
     pub target: ResolvedEndpoint,
     pub tls: Option<TlsClientBundle>,
+    pub headers: Vec<(String, String)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -39,6 +43,7 @@ pub(super) struct NodeConn {
     pub role: NodeConnRole,
     next_conv_id: u32,
     pub active_outbound: HashSet<u32>,
+    pub active_outbound_streams: HashSet<u32>,
     pub active_splices: HashSet<u32>,
     pub active_inbound: HashMap<u32, i64>,
 }
@@ -50,6 +55,7 @@ impl NodeConn {
             role,
             next_conv_id: 1,
             active_outbound: HashSet::new(),
+            active_outbound_streams: HashSet::new(),
             active_splices: HashSet::new(),
             active_inbound: HashMap::new(),
         }
@@ -94,6 +100,9 @@ pub(super) struct BestRoute {
 pub(super) struct SplicePeer {
     pub peer_cid: u64,
     pub peer_conv: u32,
+    /// `true` on the `(initiator_cid, initiator_conv)` half; `false` on the responder half.
+    /// Client half-close (`Done` from initiator) preserves the splice until the responder terminates.
+    pub is_initiator: bool,
 }
 
 pub(super) enum OutboundReplySink {
@@ -111,10 +120,41 @@ pub(super) struct OutboundCall {
     pub hops: u8,
 }
 
+/// Active outbound bidirectional client stream traversing one mesh link.
+pub(super) struct OutboundStream {
+    pub stream_id: i64,
+    pub send_seq: u32,
+    pub unacked_bytes: u32,
+    pub send_finished: bool,
+}
+
+/// Destination for an active outbound stream handle (`stream_id`).
+#[derive(Clone, Copy)]
+pub(super) enum StreamTarget {
+    Remote { cid: u64, conv_id: u32 },
+    Local { in_id: i64 },
+}
+
+/// Active 0-hop local loopback stream pair (`stream_id` ↔ `in_id`).
+pub(super) struct LocalLoopbackStream {
+    pub stream_id: i64,
+    pub send_seq: u32,
+    pub item_seq: u32,
+    pub send_finished: bool,
+}
+
 pub(super) struct InboundReq {
     pub cid: u64,
     pub conv_id: u32,
     pub hops: u8,
+    pub seq: u32,
+    pub peer_credit: u32,
+}
+
+/// Event item paired with optional stream credit accounting for `WindowUpdate` feedback.
+pub(super) struct QueuedNodeEvent {
+    pub value: Value,
+    pub credit: Option<(i64, u32)>,
 }
 
 #[derive(Default)]
@@ -131,6 +171,7 @@ pub(super) enum NodeCmd {
         peer_id: u16,
         target: ResolvedEndpoint,
         tls: Option<TlsClientBundle>,
+        headers: Vec<(String, String)>,
         tx: mpsc::Sender<Result<bool, String>>,
     },
     DropLink {
@@ -155,6 +196,24 @@ pub(super) enum NodeCmd {
         payload: Value,
         tx: mpsc::Sender<Result<Value, String>>,
     },
+    Open {
+        route: String,
+        payload: Value,
+        tx: mpsc::Sender<Result<i64, String>>,
+    },
+    Send {
+        stream_id: i64,
+        payload: Value,
+        tx: mpsc::Sender<Result<(), String>>,
+    },
+    FinishSend {
+        stream_id: i64,
+        tx: mpsc::Sender<Result<(), String>>,
+    },
+    Close {
+        stream_id: i64,
+        tx: mpsc::Sender<Result<(), String>>,
+    },
     Reply {
         in_id: i64,
         payload: Value,
@@ -162,6 +221,18 @@ pub(super) enum NodeCmd {
     ReplyError {
         in_id: i64,
         message: String,
+    },
+    PushItem {
+        in_id: i64,
+        payload: Value,
+        tx: mpsc::Sender<Result<bool, String>>,
+    },
+    Finish {
+        in_id: i64,
+        tx: mpsc::Sender<Result<(), String>>,
+    },
+    GrantCredit {
+        grants: Vec<(i64, u32)>,
     },
     Routes {
         tx: mpsc::Sender<Value>,
@@ -177,7 +248,7 @@ pub(super) enum NodeCmd {
 pub(super) struct NodeHandle {
     cmd_tx: Mutex<mpsc::Sender<NodeCmd>>,
     wake_tx: RawFd,
-    events: Arc<(Mutex<VecDeque<Value>>, Condvar)>,
+    events: Arc<(Mutex<VecDeque<QueuedNodeEvent>>, Condvar)>,
     bound_addr: String,
     has_tls_client: bool,
 }
@@ -186,7 +257,7 @@ impl NodeHandle {
     pub(super) fn new(
         cmd_tx: mpsc::Sender<NodeCmd>,
         wake_tx: RawFd,
-        events: Arc<(Mutex<VecDeque<Value>>, Condvar)>,
+        events: Arc<(Mutex<VecDeque<QueuedNodeEvent>>, Condvar)>,
         bound_addr: String,
         has_tls_client: bool,
     ) -> Self {
@@ -231,9 +302,9 @@ impl NodeHandle {
         max_batch: usize,
         server_only: bool,
     ) -> Vec<Value> {
-        let is_ready = |q: &VecDeque<Value>| {
+        let is_ready = |q: &VecDeque<QueuedNodeEvent>| {
             if server_only {
-                q.iter().any(is_server_event)
+                q.iter().any(|ev| is_server_event(&ev.value))
             } else {
                 !q.is_empty()
             }
@@ -272,12 +343,16 @@ impl NodeHandle {
             }
         }
         let limit = max_batch.max(1);
+        let mut credits = Vec::new();
         let out = if server_only {
             let mut matched = Vec::new();
             let mut remaining = VecDeque::with_capacity(guard.len());
             while let Some(ev) = guard.pop_front() {
-                if matched.len() < limit && is_server_event(&ev) {
-                    matched.push(ev);
+                if matched.len() < limit && is_server_event(&ev.value) {
+                    if let Some(c) = ev.credit {
+                        credits.push(c);
+                    }
+                    matched.push(ev.value);
                 } else {
                     remaining.push_back(ev);
                 }
@@ -289,13 +364,20 @@ impl NodeHandle {
             let mut batch = Vec::with_capacity(n);
             for _ in 0..n {
                 if let Some(ev) = guard.pop_front() {
-                    batch.push(ev);
+                    if let Some(c) = ev.credit {
+                        credits.push(c);
+                    }
+                    batch.push(ev.value);
                 }
             }
             batch
         };
         if guard.is_empty() && guard.capacity() > 4096 {
             guard.shrink_to(1024);
+        }
+        drop(guard);
+        if !credits.is_empty() {
+            let _sent = self.send_cmd(NodeCmd::GrantCredit { grants: credits });
         }
         out
     }
@@ -309,15 +391,29 @@ impl NodeHandle {
 }
 
 fn is_server_event(ev: &Value) -> bool {
-    matches!(ev.get_str("kind"), Some("request" | "shutdown"))
+    matches!(
+        ev.get_str("kind"),
+        Some("request" | "inbound_send" | "inbound_done" | "inbound_cancel" | "shutdown")
+    )
 }
 
-pub(super) fn push_node_event(events: &Arc<(Mutex<VecDeque<Value>>, Condvar)>, ev: Value) {
+pub(super) fn push_node_event(
+    events: &Arc<(Mutex<VecDeque<QueuedNodeEvent>>, Condvar)>,
+    ev: Value,
+) {
+    push_node_event_with_credit(events, ev, None);
+}
+
+pub(super) fn push_node_event_with_credit(
+    events: &Arc<(Mutex<VecDeque<QueuedNodeEvent>>, Condvar)>,
+    ev: Value,
+    credit: Option<(i64, u32)>,
+) {
     let (lock, cv) = &**events;
     let mut guard = match lock.lock() {
         Ok(g) => g,
         Err(poisoned) => poisoned.into_inner(),
     };
-    guard.push_back(ev);
+    guard.push_back(QueuedNodeEvent { value: ev, credit });
     cv.notify_all();
 }

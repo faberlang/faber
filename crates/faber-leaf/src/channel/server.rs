@@ -14,6 +14,16 @@ use std::collections::HashMap;
 use std::io;
 use std::sync::mpsc;
 
+/// Pre-resolved listener bind parameters passed into `ChannelEngine::cmd_listen`.
+pub(super) struct ListenSpec {
+    pub name: String,
+    pub target: ResolvedEndpoint,
+    pub same_uid_only: bool,
+    pub managed: bool,
+    pub tls: Option<TlsServerBundle>,
+    pub headers: Vec<(String, String)>,
+}
+
 impl ChannelEngine {
     pub(super) fn drop_server_client(&mut self, scid: u64) {
         let Some(mut sc) = self.server_clients.remove(&scid) else {
@@ -45,19 +55,19 @@ impl ChannelEngine {
         cvar.notify_all();
     }
 
-    pub(super) fn cmd_listen(
-        &mut self,
-        name: String,
-        target: &ResolvedEndpoint,
-        same_uid_only: bool,
-        managed: bool,
-        tls: Option<TlsServerBundle>,
-        tx: &mpsc::Sender<io::Result<bool>>,
-    ) {
+    pub(super) fn cmd_listen(&mut self, spec: ListenSpec, tx: &mpsc::Sender<io::Result<bool>>) {
+        let ListenSpec {
+            name,
+            target,
+            same_uid_only,
+            managed,
+            tls,
+            headers,
+        } = spec;
         if self.name_to_listener.contains_key(&name) {
             self.stop_listener_by_name(&name);
         }
-        let mut listener = match TransportListener::bind(target, tls) {
+        let mut listener = match TransportListener::bind(&target, tls, headers) {
             Ok(l) => l,
             Err(err) => {
                 drop(tx.send(Err(err)));

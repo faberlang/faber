@@ -9,6 +9,7 @@ use super::tls::{TlsClientBundle, build_client_bundle, build_server_bundle, pars
 use super::transport::{ResolvedEndpoint, resolve_bind_endpoint, resolve_endpoint};
 use super::types::ChannelCmd;
 use super::unix_client::{client, default_peer_name, set_default_peer};
+use super::ws::parse_ws_headers;
 use crate::error::{LeafError, LeafErrorKind};
 use crate::value::{Arg, Reply};
 use faber_channel_wire::Value;
@@ -58,6 +59,7 @@ fn connect_raw(
     endpoint: String,
     target: ResolvedEndpoint,
     tls: Option<TlsClientBundle>,
+    headers: Vec<(String, String)>,
 ) -> Result<io::Result<bool>, LeafError> {
     let ch = client(route)?;
     let (tx, rx) = mpsc::channel();
@@ -66,6 +68,7 @@ fn connect_raw(
         endpoint,
         target,
         tls,
+        headers,
         tx,
     })
     .map_err(|m| LeafError::unavailable(route, m))?;
@@ -91,7 +94,14 @@ fn discover_dir(dir: &str) -> Result<Reply, LeafError> {
         };
         let sock_str = path.to_string_lossy().into_owned();
         let target = ResolvedEndpoint::Unix(sock_str.clone());
-        match connect_raw(ROUTE, stem.to_owned(), sock_str.clone(), target, None)? {
+        match connect_raw(
+            ROUTE,
+            stem.to_owned(),
+            sock_str.clone(),
+            target,
+            None,
+            Vec::new(),
+        )? {
             Ok(_) => {
                 live.push(Reply::Map(vec![
                     ("peer".to_owned(), Reply::Str(stem.to_owned())),
@@ -145,6 +155,7 @@ fn serve_connect(args: &[Arg]) -> Result<Reply, LeafError> {
     let name = arg_str(R, args, 0, "peer")?.to_owned();
     let endpoint = arg_str(R, args, 1, "endpoint")?.to_owned();
     let tls_opts = parse_tls_options(R, args.get(2))?;
+    let headers = parse_ws_headers(R, args.get(3))?;
     let target = resolve_endpoint(&endpoint).map_err(|err| {
         if err.kind() == io::ErrorKind::InvalidInput {
             LeafError::invalid_argument(R, err.to_string())
@@ -152,19 +163,24 @@ fn serve_connect(args: &[Arg]) -> Result<Reply, LeafError> {
             LeafError::from_io(R, &endpoint, &err)
         }
     })?;
-    let is_tls = matches!(target, ResolvedEndpoint::Tcp { tls: true, .. });
-    if !is_tls && tls_opts.is_some() {
+    if !target.is_tls() && tls_opts.is_some() {
         return Err(LeafError::invalid_argument(
             R,
-            "tls config requires a tls:// endpoint",
+            "tls config requires a tls:// or wss:// endpoint",
         ));
     }
-    let tls = if is_tls {
+    if !target.is_ws() && !headers.is_empty() {
+        return Err(LeafError::invalid_argument(
+            R,
+            "headers require a ws:// or wss:// endpoint",
+        ));
+    }
+    let tls = if target.is_tls() {
         Some(build_client_bundle(R, tls_opts.as_ref())?)
     } else {
         None
     };
-    match connect_raw(R, name, endpoint.clone(), target, tls)? {
+    match connect_raw(R, name, endpoint.clone(), target, tls, headers)? {
         Ok(ok) => Ok(Reply::Bool(ok)),
         Err(err) => Err(LeafError::from_io(R, &endpoint, &err)),
     }
@@ -323,6 +339,7 @@ pub(super) fn serve_listen_with_resolver(
         Some(_) => return Err(LeafError::invalid_argument(R, "managed must be bool")),
     };
     let tls_opts = parse_tls_options(R, args.get(4))?;
+    let headers = parse_ws_headers(R, args.get(5))?;
     // Resolve hostnames on the caller thread before dispatching `ChannelCmd::Listen`
     // so a slow DNS lookup never stalls active connections on the reactor thread.
     let target = resolver(&raw_endpoint).map_err(|err| {
@@ -335,12 +352,21 @@ pub(super) fn serve_listen_with_resolver(
     if !target.is_tls() && tls_opts.is_some() {
         return Err(LeafError::invalid_argument(
             R,
-            "tls config requires a tls:// endpoint",
+            "tls config requires a tls:// or wss:// endpoint",
+        ));
+    }
+    if !target.is_ws() && !headers.is_empty() {
+        return Err(LeafError::invalid_argument(
+            R,
+            "headers require a ws:// or wss:// endpoint",
         ));
     }
     let tls = if target.is_tls() {
         let opts = tls_opts.ok_or_else(|| {
-            LeafError::invalid_argument(R, "tls:// listener requires TlsConfig with cert and key")
+            LeafError::invalid_argument(
+                R,
+                "tls:// or wss:// listener requires TlsConfig with cert and key",
+            )
         })?;
         Some(build_server_bundle(R, &opts)?)
     } else {
@@ -354,6 +380,7 @@ pub(super) fn serve_listen_with_resolver(
         same_uid_only,
         managed,
         tls,
+        headers,
         tx,
     })
     .map_err(|m| LeafError::unavailable(R, m))?;
