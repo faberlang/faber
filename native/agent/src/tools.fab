@@ -198,10 +198,10 @@ fn execute(string name, string raw_args, signed max_output) → string {
 }
 
 @ public
-fn execute_batch(list<gateway.ToolCall> calls, signed max_output) → list<BatchResult> {
+fn execute_batch(list<gateway.ToolCall> calls, signed max_output, bool hosted) async → list<BatchResult> {
     do {
         let string wire ← build_batch_wire(calls)
-        let string reply ← compiler.tasks_submit(wire)
+        let string reply ↢ compiler.submit(wire, hosted)
         return parse_batch_results(reply, max_output)
     }
     catch err {
@@ -269,9 +269,9 @@ fn drain_inbox() → InboxEvent {
 }
 
 @ public
-fn wait_inbox() → InboxEvent {
+fn wait_inbox(bool hosted) async → InboxEvent {
     do {
-        let string wire ← compiler.inbox_wait()
+        let string wire ↢ compiler.wait_for_inbox(hosted)
         return parse_inbox(wire, true)
     }
     catch err {

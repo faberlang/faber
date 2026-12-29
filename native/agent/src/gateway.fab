@@ -11,20 +11,21 @@ import from "norma:process"
 import from "norma:time"
 import from "norma:value"
 import from "./config"
+import from "./compiler"
 
 const signed DEFAULT_HTTP_TIMEOUT_MS = 300000
 const signed MAX_PRE_DISPATCH_ATTEMPTS = 5
 const signed MAX_RETRY_DELAY_MS = 2000
 const signed MAX_RETRY_JITTER_MS = 250
 
-@ public {}
+@ public
 class ToolCall {
     mut string id = ""
     mut string name = ""
     mut string arguments = ""
 }
 
-@ public {}
+@ public
 class TurnResult {
     mut string content = ""
     mut string reasoning = ""
@@ -39,28 +40,22 @@ class TurnResult {
 fn usage_count(value usage, string key) → signed {
     let value v ← value.get(usage, key)
 
-    if ¬ value.is_int(v) {
-        return 0
-    }
+    if ¬ value.is_int(v) then return 0
 
     let signed n ↤ v ⊥ 0
 
-    if n ≺ 0 {
-        return 0
-    }
+    if n ≺ 0 then return 0
 
     return n
 }
 
 fn chat_completions_url(string base) → string {
-    if base.ends_with("/") {
-        return "§chat/completions"(base)
-    }
+    if base.ends_with("/") then return "§chat/completions"(base)
 
     return "§/chat/completions"(base)
 }
 
-@ public {}
+@ public
 fn build_request_body(config.Config cfg, list<value> messages, list<value> tool_defs) → string ⇥ string {
     mut map<string, value> payload ← empty
     payload["model"] ↤ cfg.model
@@ -83,9 +78,7 @@ fn build_request_body(config.Config cfg, list<value> messages, list<value> tool_
 fn parse_tool_calls(value calls_val) → list<ToolCall> {
     mut list<ToolCall> out ← empty
 
-    if calls_val ⊭ list<value> {
-        return out
-    }
+    if calls_val ⊭ list<value> then return out
 
     let list<value> calls_list ↤ calls_val ⊥ empty
 
@@ -103,9 +96,7 @@ fn parse_tool_calls(value calls_val) → list<ToolCall> {
 fn extract_string_field(value obj, string key) → string {
     let value v ← value.get(obj, key)
 
-    if v ⊭ string {
-        return ""
-    }
+    if v ⊭ string then return ""
 
     return v ↦ string ⊥ ""
 }
@@ -113,14 +104,12 @@ fn extract_string_field(value obj, string key) → string {
 fn extract_reasoning(value msg) → string {
     let string primary ← extract_string_field(msg, "reasoning")
 
-    if primary.trim().length() ≻ 0 {
-        return primary
-    }
+    if primary.trim().length() ≻ 0 then return primary
 
     return extract_string_field(msg, "reasoning_content")
 }
 
-@ public {}
+@ public
 fn parse_turn(string wire) → TurnResult ⇥ string {
     let json doc ← json.parse(wire)
     let value root ↤ doc
@@ -133,9 +122,7 @@ fn parse_turn(string wire) → TurnResult ⇥ string {
 
     let value first ← value.get_index(choices, 0)
 
-    if first ⊨ none {
-        throw "gateway response 'choices' array is empty"
-    }
+    if first ⊨ none then throw "gateway response 'choices' array is empty"
 
     let value msg ← value.get(first, "message")
 
@@ -150,13 +137,11 @@ fn parse_turn(string wire) → TurnResult ⇥ string {
     return result
 }
 
-@ public {}
+@ public
 fn resolve_http_timeout_ms(string raw) → signed {
     let signed parsed ↤ (raw.trim()) ⊥ 0
 
-    if parsed ≺ 1000 {
-        return DEFAULT_HTTP_TIMEOUT_MS
-    }
+    if parsed ≺ 1000 then return DEFAULT_HTTP_TIMEOUT_MS
 
     return parsed
 }
@@ -164,7 +149,7 @@ fn resolve_http_timeout_ms(string raw) → signed {
 # Only explicit pre-dispatch rejections (503 storage_unavailable or 429
 # in_flight_budget) prove the request was rejected before upstream generation
 # and billing began. Other 5xx, 429, 402, and transport errors remain single-attempt.
-@ public {}
+@ public
 fn is_retryable_pre_dispatch_error(signed status, string body) → bool {
     if status ≢ 503 and status ≢ 429 {
         return false
@@ -183,14 +168,12 @@ fn is_retryable_pre_dispatch_error(signed status, string body) → bool {
         return false
     }
 
-    if status ≡ 503 {
-        return err_type ≡ "storage_unavailable"
-    }
+    if status ≡ 503 then return err_type ≡ "storage_unavailable"
 
     return err_type ≡ "in_flight_budget"
 }
 
-@ public {}
+@ public
 fn pre_dispatch_backoff_ms(signed retry_index, signed jitter_seed) → signed {
     mut signed base ← 250
 
@@ -214,7 +197,7 @@ fn pre_dispatch_backoff_ms(signed retry_index, signed jitter_seed) → signed {
     return base + jitter
 }
 
-@ public {}
+@ public
 fn in_flight_backoff_ms(signed retry_index, signed jitter_seed) → signed {
     mut signed base ← 1000
 
@@ -238,10 +221,15 @@ fn in_flight_backoff_ms(signed retry_index, signed jitter_seed) → signed {
     return base + jitter
 }
 
-@ public {}
+@ public
 fn complete(config.Config cfg, list<value> messages, list<value> tool_defs) async → TurnResult ⇥ string {
     let string url ← chat_completions_url(cfg.gateway)
     let string body ← build_request_body(cfg, messages, tool_defs)
+
+    if cfg.hosted {
+        let string wire ↢ compiler.complete(body)
+        return parse_turn(wire)
+    }
 
     mut map<string, string> hdr_map ← empty
     hdr_map["Content-Type"] ← "application/json"
@@ -269,9 +257,7 @@ fn complete(config.Config cfg, list<value> messages, list<value> tool_defs) asyn
 
         cli.close()
 
-        if resp.is_ok() {
-            return parse_turn(resp.body)
-        }
+        if resp.is_ok() then return parse_turn(resp.body)
 
         attempt ← attempt + 1
 

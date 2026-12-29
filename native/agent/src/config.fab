@@ -25,6 +25,9 @@ class Config {
     mut signed max_tool_output = 32768
     mut signed context_budget_chars = 96000
     mut bool enable_tools = true
+
+    # Set only by an embedding host that supplies the completion route.
+    mut bool hosted = false
     mut bool read_only = false
     mut bool final_synthesis = true
     mut bool verbose = false
