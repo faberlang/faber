@@ -196,3 +196,7 @@ radix-mir-lower = { path = "../radix-mir-lower" }
 radix-parser = { path = "../radix-parser" }
 radix-semantic = { path = "../radix-semantic" }
 radix-target = { path = "../radix-target" }
+
+[[example]]
+name = "agent_host"
+required-features = ["agent"]
