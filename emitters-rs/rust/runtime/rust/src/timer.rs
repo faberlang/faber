@@ -1,4 +1,7 @@
 //! Shared monotonic sleep deadlines for the default host dispatcher.
+//!
+//! The active window is bounded; eager host admission retains overflow
+//! requests without a bound so valid sleeps are never rejected at capacity.
 use crate::{Cancellation, DispatchError, ResponseSender};
 use faber_leaf::Arg;
 use std::collections::BTreeMap;
@@ -7,7 +10,6 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 const LIMIT: usize = 4096;
-const CANCEL_POLL: Duration = Duration::from_millis(5);
 const ROUTE: &str = "tempus:dormiet";
 
 struct Entry {
@@ -92,8 +94,7 @@ fn run(shared: &Shared) {
     let mut state = shared.state.lock().unwrap_or_else(|e| e.into_inner());
     loop {
         let now = Instant::now();
-        // Cancellation tokens do not provide a notification hook. Poll both
-        // sets so a cancelled overflow request releases its sender promptly.
+        // Cancellation wakes the owner, which also checks overflow entries.
         let ready: Vec<_> = state
             .entries
             .iter()
@@ -135,7 +136,7 @@ fn run(shared: &Shared) {
             return;
         }
         state = if let Some((deadline, _)) = state.entries.keys().next() {
-            let wait = deadline.saturating_duration_since(now).min(CANCEL_POLL);
+            let wait = deadline.saturating_duration_since(now);
             shared
                 .changed
                 .wait_timeout(state, wait)
@@ -152,6 +153,13 @@ fn run(shared: &Shared) {
 
 static TIMER: OnceLock<Timer> = OnceLock::new();
 
+pub(crate) fn notify_cancellation() {
+    if let Some(timer) = TIMER.get() {
+        let _state = timer.shared.state.lock().unwrap_or_else(|e| e.into_inner());
+        timer.shared.changed.notify_one();
+    }
+}
+
 pub(crate) fn start(
     args: &[Arg],
     responses: ResponseSender,
@@ -164,7 +172,7 @@ pub(crate) fn start(
     let ms = match args.first() {
         Some(Arg::Int(ms)) if *ms >= 0 => *ms as u64,
         _ => {
-            let _ = responses.error_with_facts("InvalidArgument", ROUTE);
+            let _ = responses.error_with_facts("InvalidArgument", "");
             return Ok(());
         }
     };
@@ -173,7 +181,7 @@ pub(crate) fn start(
         return Ok(());
     }
     let Some(deadline) = Instant::now().checked_add(Duration::from_millis(ms)) else {
-        let _ = responses.error_with_facts("InvalidArgument", ROUTE);
+        let _ = responses.error_with_facts("InvalidArgument", "");
         return Ok(());
     };
     TIMER.get_or_init(|| Timer::new(LIMIT)).insert(

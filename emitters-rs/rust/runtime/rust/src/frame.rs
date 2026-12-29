@@ -316,6 +316,8 @@ pub struct Cancellation {
 impl Cancellation {
     pub fn cancel(&self) {
         self.cancelled.store(true, Ordering::SeqCst);
+        #[cfg(feature = "leaf")]
+        crate::timer::notify_cancellation();
     }
 
     #[must_use]

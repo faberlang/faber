@@ -82,6 +82,10 @@ fn timer_cancel_isolated_and_shutdown() {
         .unwrap();
     queued_cancel.cancel();
     cancel.cancel();
+    {
+        let _state = timer.shared.state.lock().unwrap();
+        timer.shared.changed.notify_one();
+    }
     await_released(&cancelled);
     await_released(&queued);
     assert!(!other.released());
@@ -108,6 +112,17 @@ fn timer_invalid_and_zero_duration() {
         start(&args, entry.responses, entry.cancellation).unwrap();
         let frame = frame::sermo_recv(&mut sermo).unwrap();
         assert_eq!(frame.status, FrameStatus::Error);
+        let crate::Valor::Tabula(facts) = frame.data else {
+            panic!("expected fault facts")
+        };
+        assert_eq!(
+            facts.get("kind"),
+            Some(&crate::Valor::Textus("InvalidArgument".into()))
+        );
+        assert_eq!(
+            facts.get("path"),
+            Some(&crate::Valor::Textus(String::new()))
+        );
     }
     let (mut sermo, entry) = entry();
     start(&[Arg::Int(0)], entry.responses, entry.cancellation).unwrap();
