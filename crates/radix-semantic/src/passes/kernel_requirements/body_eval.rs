@@ -612,7 +612,7 @@ impl BodyFacts<'_> {
                     body,
                     spec.group,
                     false,
-                    false,
+                    true,
                 );
             } else {
                 // `group` is intentionally not evaluated: typecheck refuses
