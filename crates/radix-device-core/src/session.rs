@@ -23,7 +23,10 @@ use crate::runtime::{
     SpanPlacement, StreamEvent,
 };
 use crate::stream::{Ring, StreamHostInputs, StreamOutcome};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+#[path = "session_proven.rs"]
+mod proven;
 
 /// Opaque id for a module or buffer owned by a [`DeviceSession`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -37,6 +40,17 @@ pub struct UploadFacts {
     pub i32_max: Option<i32>,
     pub u8_min: u8,
     pub u8_max: u8,
+}
+
+fn is_pre_submission_rejection(error: &HostError) -> bool {
+    error.launch_ids.is_empty()
+        && matches!(
+            error.code.as_str(),
+            crate::error::E_INVALID_ARGS
+                | crate::error::E_DEVICE_INVALID_HANDLE
+                | crate::error::E_DEVICE_UNSUPPORTED
+                | crate::error::E_DEVICE_UNSUPPORTED_NOT_YET
+        )
 }
 
 impl SessionHandle {
@@ -115,9 +129,213 @@ pub struct DeviceSession {
     watched_upload_sizes: BTreeSet<u64>,
     first_uploads: BTreeMap<u64, u64>,
     upload_facts: BTreeMap<u64, UploadFacts>,
+    proven: VecDeque<proven::ProvenLaunch>,
+    draining_proven: bool,
+    proven_revision: u64,
+    proven_replayed: u64,
 }
 
 impl DeviceSession {
+    /// Number of proven launches currently held by this session.
+    #[must_use]
+    pub fn pending_proven_count(&self) -> usize {
+        self.proven.len()
+    }
+
+    /// Monotonic revision of the pending command group.
+    #[must_use]
+    pub fn proven_revision(&self) -> u64 {
+        self.proven_revision
+    }
+
+    /// Physical submissions made while replaying captured launches.
+    #[must_use]
+    pub fn proven_replayed_launches(&self) -> u64 {
+        self.proven_replayed
+    }
+
+    /// Submit a certified replacement and discard the captured group only on
+    /// success. A documented pre-execution rejection replays the group.
+    ///
+    /// # Safety
+    /// The replacement must be proven fault-free and preserve all observable
+    /// effects and ordering of the entire captured group. Listed read-only
+    /// handles must not be written through any alias by the exact entry.
+    ///
+    /// # Errors
+    /// Returns ambiguous, fatal, or replay errors. An ambiguous submission is
+    /// never replayed because it may already have had effects.
+    pub unsafe fn replace_proven(
+        &mut self,
+        module: SessionHandle,
+        entry: &str,
+        args: &[Arg<'_>],
+        geometry: LaunchGeometry,
+        readonly: &[SessionHandle],
+    ) -> HostResult<Option<LaunchId>> {
+        self.ensure_open()?;
+        if self.proven.is_empty() || self.draining_proven {
+            return Err(HostError::invalid_args("no replaceable proven group"));
+        }
+        if self.validate_proven_args(module, args, readonly).is_err() {
+            self.flush_proven()?;
+            return Ok(None);
+        }
+        // Keep the queue available until the runtime confirms submission.
+        self.draining_proven = true;
+        let result = self.launch_with(module, entry, args, geometry, None, readonly);
+        self.draining_proven = false;
+        match result {
+            Ok(id) => {
+                self.proven_revision = self.proven_revision.saturating_add(1);
+                self.proven.clear();
+                Ok(Some(id))
+            }
+            Err(error) if is_pre_submission_rejection(&error) => {
+                self.flush_proven()?;
+                Ok(None)
+            }
+            Err(error) => {
+                self.proven_revision = self.proven_revision.saturating_add(1);
+                self.proven.clear();
+                Err(error)
+            }
+        }
+    }
+
+    /// Queue an already-proven fault-free launch, retaining owned arguments.
+    ///
+    /// # Safety
+    /// The launch must be infallible and its effects limited to the buffers
+    /// described by the caller. Every listed read-only handle must be
+    /// genuinely read-only through all aliases for this exact compiled entry.
+    /// The caller must either flush the queue or replace it with an equivalent
+    /// certified submission before using `discard_proven`.
+    ///
+    /// # Errors
+    /// Returns an invalid-handle or invalid-argument error, or a preceding
+    /// deferred launch error if an invalid capture forces a drain.
+    pub unsafe fn defer_proven_launch(
+        &mut self,
+        module: SessionHandle,
+        entry: &str,
+        args: &[Arg<'_>],
+        geometry: LaunchGeometry,
+        readonly: &[SessionHandle],
+    ) -> HostResult<()> {
+        self.ensure_open()?;
+        if self.proven_revision == u64::MAX {
+            self.flush_proven()?;
+            return Err(HostError::internal("proven queue revision exhausted"));
+        }
+        let validation = self.validate_proven_args(module, args, readonly);
+        if let Err(error) = validation {
+            self.flush_proven()?;
+            return self.fail(error);
+        }
+        self.invalidate_arguments(args, readonly);
+        self.proven_revision += 1;
+        self.proven.push_back(proven::ProvenLaunch::new(
+            module, entry, args, geometry, readonly,
+        ));
+        Ok(())
+    }
+
+    fn validate_proven_args(
+        &self,
+        module: SessionHandle,
+        args: &[Arg<'_>],
+        readonly: &[SessionHandle],
+    ) -> HostResult<()> {
+        if !matches!(self.handles.get(&module.id()), Some(HandleToken::Module(_))) {
+            return Err(HostError::device_invalid_handle(
+                "session handle is not a live module",
+            ));
+        }
+        for arg in args {
+            if let Arg::Buffer {
+                id,
+                offset_bytes,
+                span_bytes,
+            } = arg
+            {
+                let Some(HandleToken::Buffer(buffer)) = self.handles.get(id) else {
+                    return Err(HostError::device_invalid_handle(
+                        "launch names an unknown or non-buffer session handle",
+                    ));
+                };
+                if *offset_bytes % BUFFER_BINDING_ALIGNMENT_BYTES != 0
+                    || offset_bytes
+                        .checked_add(*span_bytes)
+                        .is_none_or(|end| buffer.len_bytes().is_none_or(|len| end > len))
+                {
+                    return Err(HostError::invalid_args(
+                        "deferred buffer range or alignment is invalid",
+                    ));
+                }
+            }
+        }
+        if readonly.iter().any(|handle| {
+            !args
+                .iter()
+                .any(|arg| matches!(arg, Arg::Buffer { id, .. } if *id == handle.id()))
+        }) {
+            return Err(HostError::invalid_args("read-only handle is not bound"));
+        }
+        Ok(())
+    }
+
+    /// Submit queued launches in order; completed submissions are not replayed.
+    ///
+    /// # Errors
+    /// Returns the first physical submission error and abandons later entries.
+    pub fn flush_proven(&mut self) -> HostResult<()> {
+        if self.draining_proven || self.proven.is_empty() {
+            return Ok(());
+        }
+        self.proven_revision = self.proven_revision.saturating_add(1);
+        self.draining_proven = true;
+        let result = (|| {
+            while let Some(command) = self.proven.pop_front() {
+                let args = command.args();
+                self.launch_with(
+                    command.module,
+                    &command.entry,
+                    &args,
+                    command.geometry,
+                    None,
+                    &command.readonly,
+                )?;
+                self.proven_replayed = self.proven_replayed.saturating_add(1);
+            }
+            Ok(())
+        })();
+        if result.is_err() {
+            self.proven.clear();
+        }
+        self.draining_proven = false;
+        result
+    }
+
+    /// Discard captures only after arranging an equivalent certified replacement.
+    ///
+    /// # Safety
+    /// The caller must preserve all observable effects and ordering of every
+    /// discarded command using its replacement submissions.
+    pub unsafe fn discard_proven(&mut self) {
+        if !self.proven.is_empty() {
+            self.proven_revision = self.proven_revision.saturating_add(1);
+        }
+        self.proven.clear();
+    }
+
+    fn flush_if_held(&mut self, buffer: SessionHandle) -> HostResult<()> {
+        if self.proven.iter().any(|command| command.holds(buffer.id())) {
+            self.flush_proven()?;
+        }
+        Ok(())
+    }
+
     /// Track complete first writes to subsequent allocations. Existing buffers
     /// are deliberately excluded because their prior state is unknown.
     pub fn watch_first_upload_size(&mut self, bytes: u64) {
@@ -234,6 +452,7 @@ impl DeviceSession {
         operation: crate::runtime::PartitionOperation,
     ) -> HostResult<()> {
         self.ensure_open()?;
+        self.flush_proven()?;
         let Some(HandleToken::Module(module_id)) = self.handles.get(&module.0) else {
             return self.fail(HostError::device_invalid_handle(
                 "partition plan names no module",
@@ -292,6 +511,10 @@ impl DeviceSession {
             watched_upload_sizes: BTreeSet::new(),
             first_uploads: BTreeMap::new(),
             upload_facts: BTreeMap::new(),
+            proven: VecDeque::new(),
+            draining_proven: false,
+            proven_revision: 0,
+            proven_replayed: 0,
         })
     }
 
@@ -554,6 +777,7 @@ impl DeviceSession {
         bytes: &[u8],
     ) -> HostResult<()> {
         self.ensure_open()?;
+        self.flush_if_held(buffer)?;
         if self.track_uploads {
             self.upload_facts.remove(&buffer.id());
         }
@@ -592,6 +816,7 @@ impl DeviceSession {
         bytes: &[u8],
     ) -> HostResult<()> {
         self.ensure_open()?;
+        self.flush_if_held(buffer)?;
         self.invalidate_upload(buffer.id());
         let token = self.buffer_token(buffer)?;
         match self.traced(
@@ -622,6 +847,7 @@ impl DeviceSession {
         len_bytes: u64,
     ) -> HostResult<()> {
         self.ensure_open()?;
+        self.flush_if_held(buffer)?;
         self.invalidate_upload(buffer.id());
         let token = self.buffer_token(buffer)?;
         match self.traced(
@@ -651,6 +877,7 @@ impl DeviceSession {
         len_bytes: u64,
     ) -> HostResult<Vec<u8>> {
         self.ensure_open()?;
+        self.flush_proven()?;
         let token = self.buffer_token(buffer)?;
         let readback_id = self.mint_readback_trace()?;
         match self.traced(
@@ -683,6 +910,7 @@ impl DeviceSession {
         len_bytes: u64,
     ) -> HostResult<crate::runtime::AsyncReadback> {
         self.ensure_open()?;
+        self.flush_proven()?;
         let token = self.buffer_token(buffer)?;
         match self.traced_read_async(token, buffer, offset_bytes, len_bytes) {
             Ok(readback) => Ok(readback),
@@ -701,6 +929,7 @@ impl DeviceSession {
         readback: crate::runtime::AsyncReadback,
     ) -> HostResult<Vec<u8>> {
         self.ensure_open()?;
+        self.flush_proven()?;
         let token = readback.token();
         let readback_id = readback.session_trace();
         match self.traced(
@@ -740,6 +969,7 @@ impl DeviceSession {
         mut sink: impl FnMut(u64, &[u8]),
     ) -> HostResult<()> {
         self.ensure_open()?;
+        self.flush_proven()?;
         let chunk = if chunk_bytes == 0 {
             len_bytes
         } else {
@@ -842,6 +1072,7 @@ impl DeviceSession {
         args: &[Arg<'_>],
         geometry: LaunchGeometry,
     ) -> HostResult<LaunchId> {
+        self.flush_proven()?;
         self.launch_with(module, entry, args, geometry, None, &[])
     }
 
@@ -860,6 +1091,7 @@ impl DeviceSession {
         geometry: LaunchGeometry,
         span: &LaunchSpan,
     ) -> HostResult<LaunchId> {
+        self.flush_proven()?;
         self.launch_with(module, entry, args, geometry, Some(span), &[])
     }
 
@@ -876,6 +1108,7 @@ impl DeviceSession {
         geometry: LaunchGeometry,
         readonly: &[SessionHandle],
     ) -> HostResult<LaunchId> {
+        self.flush_proven()?;
         self.launch_with(module, entry, args, geometry, None, readonly)
     }
 
@@ -940,6 +1173,7 @@ impl DeviceSession {
         ring: &mut Ring<StreamEvent, Option<ReadbackToken>>,
     ) -> HostResult<StreamOutcome> {
         self.ensure_open()?;
+        self.flush_proven()?;
         self.invalidate_arguments(args, &[]);
         // Every windowed binding is replaced per chunk by a ring allocation,
         // so its handle needs no translation: passing the placeholder through
@@ -1042,6 +1276,7 @@ impl DeviceSession {
     /// Returns a runtime error; a fatal one closes the session.
     pub fn sync(&mut self) -> HostResult<()> {
         self.ensure_open()?;
+        self.flush_proven()?;
         match self.traced("sync", String::new, |runtime| runtime.sync()) {
             Ok(()) => Ok(()),
             Err(error) => self.fail(error),
@@ -1055,6 +1290,7 @@ impl DeviceSession {
     /// Returns an invalid-handle or runtime error; a fatal one closes the session.
     pub fn release(&mut self, handle: SessionHandle) -> HostResult<()> {
         self.ensure_open()?;
+        self.flush_proven()?;
         self.invalidate_upload(handle.id());
         let Some(token) = self.handles.get(&handle.0).cloned() else {
             return self.fail(HostError::device_invalid_handle(
@@ -1083,12 +1319,17 @@ impl DeviceSession {
     ///
     /// Returns the first runtime release error after attempting all handles.
     pub fn teardown(&mut self) -> HostResult<()> {
+        let mut first_error = if self.draining_proven {
+            None
+        } else {
+            self.flush_proven().err()
+        };
+        self.proven.clear();
         self.first_uploads.clear();
         self.upload_facts.clear();
         if self.closed && self.handles.is_empty() {
-            return Ok(());
+            return first_error.map_or(Ok(()), Err);
         }
-        let mut first_error = None;
         let mut failed_ids = Vec::new();
         while let Some(id) = self.creation_order.pop() {
             let Some(token) = self.handles.get(&id).cloned() else {
@@ -1150,10 +1391,17 @@ impl DeviceSession {
 
     /// Return `error`; close the session first unless it is recoverable.
     fn fail<T>(&mut self, error: HostError) -> HostResult<T> {
+        // A failure in an otherwise unrelated operation must not overtake a
+        // deferred submission's failure. Avoid recursion during replay.
+        let earlier = if self.draining_proven {
+            None
+        } else {
+            self.flush_proven().err()
+        };
         if !error.is_recoverable() {
             let _ = self.teardown();
         }
-        Err(error)
+        Err(earlier.unwrap_or(error))
     }
 }
 

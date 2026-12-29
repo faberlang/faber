@@ -92,7 +92,7 @@ fn validate_shape(extent: u32, alternatives: usize) -> Result<(), String> {
 /// element types and aliasing, all value arithmetic and faults, effects of moving
 /// loads, and the dispatch mapping. Dispatch 128 threads if paired, otherwise 256.
 pub fn generate(r: &Reduction, bounds: &ScheduleBounds, paired: bool) -> Result<String, String> {
-    generate_impl(r, bounds, paired, false)
+    generate_impl(r, bounds, paired, false, None)
 }
 
 /// Generate the paired producer preserving the original per-coordinate scratch output.
@@ -107,7 +107,24 @@ pub fn generate_producer(r: &Reduction, bounds: &ScheduleBounds) -> Result<Strin
     {
         return Err("producer scratch index exceeds u32 domain".into());
     }
-    generate_impl(r, bounds, true, true)
+    generate_impl(r, bounds, true, true, None)
+}
+
+/// Generate the paired full-output kernel after the caller has proved the
+/// original combine stage and all producer preconditions.
+pub fn generate_fused(
+    r: &Reduction,
+    bounds: &ScheduleBounds,
+    tile_rows: u32,
+) -> Result<String, String> {
+    if tile_rows == 0
+        || tile_rows > bounds.groups
+        || bounds.groups % tile_rows != 0
+        || tile_rows.checked_mul(r.extent).is_none()
+    {
+        return Err("invalid last-tile scratch geometry".into());
+    }
+    generate_impl(r, bounds, true, false, Some(tile_rows))
 }
 
 fn generate_impl(
@@ -115,6 +132,7 @@ fn generate_impl(
     bounds: &ScheduleBounds,
     paired: bool,
     producer: bool,
+    fused_rows: Option<u32>,
 ) -> Result<String, String> {
     validate_shape(r.extent, r.alternatives.len())?;
     let mut terms = Vec::with_capacity(r.alternatives.len());
@@ -168,6 +186,7 @@ fn generate_impl(
             &common_inner_lane,
             chunks,
             producer,
+            fused_rows.map(|rows| (bounds.groups, rows)),
         );
     }
     let mut out = String::new();
@@ -246,10 +265,13 @@ fn generate_two(
     common_inner_lane: &[String],
     chunks: usize,
     producer: bool,
+    fused_tile: Option<(u32, u32)>,
 ) -> Result<String, String> {
     let mut out = String::new();
     if producer {
         writeln!(out, "#include <metal_stdlib>\nusing namespace metal;\nkernel void scheduled_producer(constant uint2 *k_stage [[buffer(0)]], device const int *t [[buffer(1)]], device const uchar *prefixes [[buffer(2)]], device int *out [[buffer(3)]], device atomic_uint *kir_fault [[buffer(4)]], uint group [[threadgroup_position_in_grid]], uint lane [[thread_index_in_threadgroup]]) {{\n  const int start = *(constant int*)((constant uchar*)k_stage);\n  (void)kir_fault;\n  const uint e0 = min(lane, {}u), e1 = min(lane + 128u, {}u);", extent-1, extent-1).map_err(|e| e.to_string())?;
+    } else if fused_tile.is_some() {
+        writeln!(out, "#include <metal_stdlib>\nusing namespace metal;\nkernel void scheduled_fused(device const int *t [[buffer(0)]], device const uchar *prefixes [[buffer(1)]], device int *out [[buffer(2)]], device int *tile_scratch [[buffer(3)]], uint group [[threadgroup_position_in_grid]], uint lane [[thread_index_in_threadgroup]], uint simd_group [[simdgroup_index_in_threadgroup]], uint simd_count [[simdgroups_per_threadgroup]]) {{\n  const uint start = 0;\n  const uint e0 = min(lane, {}u), e1 = min(lane + 128u, {}u);", extent-1, extent-1).map_err(|e| e.to_string())?;
     } else {
         writeln!(out, "#include <metal_stdlib>\nusing namespace metal;\nkernel void candidate(device const int *t [[buffer(0)]], device const uchar *prefixes [[buffer(1)]], device int *out [[buffer(2)]], uint group [[threadgroup_position_in_grid]], uint lane [[thread_index_in_threadgroup]], uint simd_group [[simdgroup_index_in_threadgroup]], uint simd_count [[simdgroups_per_threadgroup]]) {{\n  const uint start = 0;\n  const uint e0 = min(lane, {}u), e1 = min(lane + 128u, {}u);", extent-1, extent-1).map_err(|e| e.to_string())?;
     }
@@ -327,6 +349,9 @@ fn generate_two(
         }
         if producer {
             writeln!(out, "    if (lane + {}u < {extent}u) out[group * {extent}u + lane + {}u] = common_left + min(min(best.x, best.y), min(best.z, best.w));\n  }}", i*128, i*128).map_err(|e| e.to_string())?;
+        } else if let Some((groups, rows)) = fused_tile {
+            let first = groups - rows;
+            writeln!(out, "    if (lane + {}u < {extent}u) {{\n      const int lane_value = common_left + min(min(best.x, best.y), min(best.z, best.w));\n      v = min(v, lane_value);\n      if (group >= {first}u && group < {groups}u) tile_scratch[(group - {first}u) * {extent}u + lane + {}u] = lane_value;\n    }}\n  }}", i*128, i*128).map_err(|e| e.to_string())?;
         } else {
             writeln!(out, "    if (lane + {}u < {extent}u) v = min(v, common_left + min(min(best.x, best.y), min(best.z, best.w)));\n  }}", i*128).map_err(|e| e.to_string())?;
         }
@@ -360,6 +385,47 @@ mod tests {
     fn vector_padding_repeats_last_actual_alternative() {
         let groups = vec![terms(&["a"]), terms(&["b"]), terms(&["c"])];
         assert_eq!(vector(&groups, 0), "int4(a, b, c, c)");
+    }
+
+    #[test]
+    fn fused_entry_writes_last_tile_and_reduces_to_group_output() {
+        let reduction = Reduction {
+            counter: VarId(0),
+            extent: 2,
+            alternatives: vec![vec![Expr::Load {
+                from: Place::Buffer {
+                    param: "table".into(),
+                    index: Box::new(Expr::u32(0)),
+                },
+                width: AccessWidth::W1,
+                align: AlignFact::Element,
+            }]],
+        };
+        let bounds = ScheduleBounds {
+            groups: 1,
+            prefix_count: 1,
+            prefix_max: 0,
+            table_count: 1,
+        };
+        let source = generate_fused(&reduction, &bounds, 1).expect("bounded fused kernel");
+        assert!(source.contains("kernel void scheduled_fused("));
+        assert!(source.contains("t [[buffer(0)]]"));
+        assert!(source.contains("prefixes [[buffer(1)]]"));
+        assert!(source.contains("out [[buffer(2)]]"));
+        assert!(source.contains("tile_scratch [[buffer(3)]]"));
+        assert!(source.contains("group >= 0u && group < 1u"));
+        assert!(source.contains("tile_scratch[(group - 0u) * 2u + lane + 0u] = lane_value"));
+        assert!(source.contains("tile_scratch[(group - 0u) * 2u + lane + 128u] = lane_value"));
+        assert!(source.contains("out[group] = winner"));
+        let loop_position = source.find("for (uint f =").unwrap();
+        let write_position = source.find("tile_scratch[(group -").unwrap();
+        let reduce_position = source.find("simd_min(v)").unwrap();
+        assert!(loop_position < write_position && write_position < reduce_position);
+        assert!(generate_fused(&reduction, &bounds, 0).is_err());
+        assert!(generate_fused(&reduction, &bounds, 2).is_err());
+        let mut misaligned = bounds;
+        misaligned.groups = 5;
+        assert!(generate_fused(&reduction, &misaligned, 2).is_err());
     }
 
     #[test]

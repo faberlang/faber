@@ -49,6 +49,7 @@ struct RuntimeObservations {
     completion_errors: Vec<(usize, HostError)>,
     pending_async: bool,
     pending_bytes: BTreeMap<crate::runtime::ReadbackToken, Vec<u8>>,
+    launch_inline_bytes: Vec<Vec<Vec<u8>>>,
 }
 
 #[derive(Clone, Default)]
@@ -190,6 +191,14 @@ impl DeviceRuntime for InjectingRuntime {
         geometry: LaunchGeometry,
     ) -> HostResult<LaunchId> {
         self.injector.fire(Failure::Launch)?;
+        self.injector.1.lock().unwrap().launch_inline_bytes.push(
+            args.iter()
+                .filter_map(|arg| match arg {
+                    Arg::Bytes(bytes) => Some(bytes.to_vec()),
+                    _ => None,
+                })
+                .collect(),
+        );
         self.inner.launch(module, entry, args, geometry)
     }
     fn launch_windowed(
@@ -1426,4 +1435,202 @@ fn upload_facts_invalidate_on_clear_async_release_and_failed_upload() {
     assert!(session.upload_facts(failed).is_none());
     session.write(failed, 0, &[1; 8]).unwrap();
     assert!(session.upload_facts(failed).is_none());
+}
+
+#[test]
+fn proven_capture_owns_arguments_and_drains_before_observation() {
+    let (mut session, injector) = session();
+    let module = session.compile(&image()).unwrap();
+    let buffer = session.alloc(16).unwrap();
+    let unrelated = session.alloc(16).unwrap();
+    let mut inline = vec![7_u8, 8];
+    let args = [
+        Arg::Buffer {
+            id: buffer.id(),
+            offset_bytes: 0,
+            span_bytes: 16,
+        },
+        Arg::Bytes(&inline),
+    ];
+    // The fake kernel has no side effects or faults.
+    unsafe {
+        session
+            .defer_proven_launch(module, "run", &args, geometry(), &[buffer])
+            .unwrap();
+    }
+    let first_revision = session.proven_revision();
+    assert_eq!(session.pending_proven_count(), 1);
+    assert_eq!(session.stats().launch_count, 0);
+    inline[0] = 99;
+    session.write(unrelated, 0, &[1]).unwrap();
+    assert_eq!(session.pending_proven_count(), 1);
+    let _ = session.read(buffer, 0, 1).unwrap();
+    assert_eq!(session.pending_proven_count(), 0);
+    assert!(session.proven_revision() > first_revision);
+    assert_eq!(injector.1.lock().unwrap().launch_inline_bytes.len(), 1);
+    assert_eq!(
+        injector.1.lock().unwrap().launch_inline_bytes[0],
+        vec![vec![7, 8]]
+    );
+}
+
+#[test]
+fn proven_capture_flushes_on_held_write_and_ordinary_launch() {
+    let (mut session, injector) = session();
+    let module = session.compile(&image()).unwrap();
+    let buffer = session.alloc(16).unwrap();
+    let args = [Arg::Buffer {
+        id: buffer.id(),
+        offset_bytes: 0,
+        span_bytes: 16,
+    }];
+    unsafe {
+        session
+            .defer_proven_launch(module, "run", &args, geometry(), &[buffer])
+            .unwrap();
+    }
+    session.write_async(buffer, 0, &[1]).unwrap();
+    assert_eq!(session.pending_proven_count(), 0);
+    assert_eq!(injector.1.lock().unwrap().launch_inline_bytes.len(), 1);
+    unsafe {
+        session
+            .defer_proven_launch(module, "run", &args, geometry(), &[buffer])
+            .unwrap();
+    }
+    session.launch(module, "run", &args, geometry()).unwrap();
+    assert_eq!(injector.1.lock().unwrap().launch_inline_bytes.len(), 3);
+    assert_eq!(session.pending_proven_count(), 0);
+}
+
+#[test]
+fn proven_capture_abandons_remaining_commands_on_submission_error() {
+    let (mut session, injector) = session();
+    let module = session.compile(&image()).unwrap();
+    let buffer = session.alloc(16).unwrap();
+    let args = [Arg::Buffer {
+        id: buffer.id(),
+        offset_bytes: 0,
+        span_bytes: 16,
+    }];
+    unsafe {
+        session
+            .defer_proven_launch(module, "run", &args, geometry(), &[buffer])
+            .unwrap();
+        session
+            .defer_proven_launch(module, "run", &args, geometry(), &[buffer])
+            .unwrap();
+    }
+    injector.arm(Failure::Launch, HostError::invalid_args("replay rejected"));
+    assert!(session.flush_proven().is_err());
+    assert_eq!(session.pending_proven_count(), 0);
+    session.sync().unwrap();
+    assert_eq!(session.stats().launch_count, 0);
+}
+
+#[test]
+fn proven_capture_discard_and_validation_never_create_fake_launches() {
+    let (mut session, _) = session();
+    let module = session.compile(&image()).unwrap();
+    let buffer = session.alloc(16).unwrap();
+    let args = [Arg::Buffer {
+        id: buffer.id(),
+        offset_bytes: 0,
+        span_bytes: 16,
+    }];
+    unsafe {
+        session
+            .defer_proven_launch(module, "run", &args, geometry(), &[buffer])
+            .unwrap();
+    }
+    let revision = session.proven_revision();
+    // The test's no-op has an equivalent empty replacement.
+    unsafe {
+        session.discard_proven();
+    }
+    assert_eq!(session.pending_proven_count(), 0);
+    assert!(session.proven_revision() > revision);
+    assert_eq!(session.stats().launch_count, 0);
+    let bad = [Arg::Buffer {
+        id: buffer.id(),
+        offset_bytes: 16,
+        span_bytes: 1,
+    }];
+    assert!(unsafe { session.defer_proven_launch(module, "run", &bad, geometry(), &[]) }.is_err());
+    assert_eq!(session.pending_proven_count(), 0);
+}
+
+#[test]
+fn proven_replacement_submits_once_and_discards_only_after_success() {
+    let (mut session, injector) = session();
+    let module = session.compile(&image()).unwrap();
+    let buffer = session.alloc(16).unwrap();
+    let args = [Arg::Buffer {
+        id: buffer.id(),
+        offset_bytes: 0,
+        span_bytes: 16,
+    }];
+    unsafe {
+        session
+            .defer_proven_launch(module, "run", &args, geometry(), &[buffer])
+            .unwrap();
+        session
+            .defer_proven_launch(module, "run", &args, geometry(), &[buffer])
+            .unwrap();
+    }
+    let revision = session.proven_revision();
+    // All test launches are no-ops; one is an equivalent replacement for two.
+    let result =
+        unsafe { session.replace_proven(module, "run", &args, geometry(), &[buffer]) }.unwrap();
+    assert!(result.is_some());
+    assert!(session.proven_revision() > revision);
+    assert_eq!(session.pending_proven_count(), 0);
+    assert_eq!(session.proven_replayed_launches(), 0);
+    assert_eq!(injector.1.lock().unwrap().launch_inline_bytes.len(), 1);
+}
+
+#[test]
+fn proven_replacement_replays_only_pre_execution_rejections() {
+    let (mut session, injector) = session();
+    let module = session.compile(&image()).unwrap();
+    let buffer = session.alloc(16).unwrap();
+    let args = [Arg::Buffer {
+        id: buffer.id(),
+        offset_bytes: 0,
+        span_bytes: 16,
+    }];
+    unsafe {
+        session
+            .defer_proven_launch(module, "run", &args, geometry(), &[buffer])
+            .unwrap();
+        session
+            .defer_proven_launch(module, "run", &args, geometry(), &[buffer])
+            .unwrap();
+    }
+    injector.arm(
+        Failure::Launch,
+        HostError::invalid_args("rejected before submission"),
+    );
+    assert!(
+        unsafe { session.replace_proven(module, "run", &args, geometry(), &[buffer]) }
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(session.pending_proven_count(), 0);
+    assert_eq!(session.proven_replayed_launches(), 2);
+    assert_eq!(injector.1.lock().unwrap().launch_inline_bytes.len(), 2);
+    unsafe {
+        session
+            .defer_proven_launch(module, "run", &args, geometry(), &[buffer])
+            .unwrap();
+    }
+    injector.arm(
+        Failure::Launch,
+        HostError::device_kernel_fault("ambiguous", vec![LaunchId::new(1)]),
+    );
+    assert!(
+        unsafe { session.replace_proven(module, "run", &args, geometry(), &[buffer]) }.is_err()
+    );
+    assert_eq!(session.pending_proven_count(), 0);
+    assert_eq!(session.proven_replayed_launches(), 2);
+    assert_eq!(injector.1.lock().unwrap().launch_inline_bytes.len(), 2);
 }

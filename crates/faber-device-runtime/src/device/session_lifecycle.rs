@@ -127,6 +127,12 @@ impl SessionKernelDispatcher {
 
 impl KernelDispatcher for SessionKernelDispatcher {
     fn host_wrote(&mut self, token: DeviceToken) {
+        if self.metal_fusion.is_some()
+            && let Err(error) = self.drain_metal_fusion()
+        {
+            self.deferred
+                .get_or_insert_with(|| device_error(Span::default(), &error));
+        }
         if let Some((_, Residency::Resident(state))) = self.residency.get_resolved(token.0) {
             self.session.invalidate_upload_facts(state.handle);
         }
@@ -156,6 +162,13 @@ impl KernelDispatcher for SessionKernelDispatcher {
     /// `None` means no owner, not a default block. Deferred producers preserve their original
     /// tag even if another call changes it before the producer launches.
     fn set_launch_owner(&mut self, owner: Option<u64>) {
+        if self.metal_fusion.is_some()
+            && self.faults.owner() != owner
+            && let Err(error) = self.drain_metal_fusion()
+        {
+            self.deferred
+                .get_or_insert_with(|| device_error(Span::default(), &error));
+        }
         self.faults.set_owner(owner);
     }
 
@@ -204,63 +217,72 @@ impl KernelDispatcher for SessionKernelDispatcher {
         args: &mut [Value],
         span: Span,
     ) -> Result<Option<Value>, RunnerError> {
-        self.session.record_cpu_logical_call();
-        let function = self
-            .inferred_entries
-            .get(&function)
-            .copied()
-            .unwrap_or(function);
-        self.call_launches = 0;
-        // Release the buffers of host tensors that dropped since the last
-        // call, before this call can pin new ones.
-        self.sweep();
-        if let Some(refusal) = self.refused.get(&function) {
-            let mut error = device_refusal(span, refusal.class, refusal.reason.clone());
-            if let Some(facts) = self.refusal_facts.get(&function) {
-                error.args.push(("kernel".to_owned(), facts.kernel.clone()));
-                error.args.push(("reason".to_owned(), facts.reason.clone()));
-            }
-            // A kernel KIR does not take is unavailable on a device that launches only through
-            // KIR: exit 69.
-            if self.launches_only_through_kir() && refusal.class != DeviceRefusalClass::Internal {
-                error
-                    .args
-                    .push(("refusal".to_owned(), "kir_only".to_owned()));
-                error.args.push((
-                    "device_class".to_owned(),
-                    self.session.class().spelling().to_owned(),
-                ));
-            }
-            return Err(error);
-        }
-        let Some(bindings) = self.kernels.get(&function).map(Arc::clone) else {
-            let message = self
-                .omitted
+        let result = (|| {
+            self.session.record_cpu_logical_call();
+            let function = self
+                .inferred_entries
                 .get(&function)
-                .cloned()
-                .unwrap_or_else(|| format!("no device kernel for function {}", function.0));
-            return Err(missing_fact(span, E_DEVICE_UNSUPPORTED, message));
-        };
-        // One binding is the ordinary single-kernel call; several are the
-        // ordered unit sequence of a decomposed function.
-        let result = if bindings.len() == 1 {
-            if let Some(mut unit_args) =
-                self.single_unit_args(function, &bindings[0].unit, args, span)?
-            {
-                self.dispatch_unit_with_sources(
-                    function,
-                    &bindings[0],
-                    &mut unit_args,
-                    false,
-                    span,
-                )?
-            } else {
-                self.dispatch_unit(function, &bindings[0], args, span)?
+                .copied()
+                .unwrap_or(function);
+            self.call_launches = 0;
+            // Release the buffers of host tensors that dropped since the last
+            // call, before this call can pin new ones.
+            self.sweep();
+            if let Some(refusal) = self.refused.get(&function) {
+                let mut error = device_refusal(span, refusal.class, refusal.reason.clone());
+                if let Some(facts) = self.refusal_facts.get(&function) {
+                    error.args.push(("kernel".to_owned(), facts.kernel.clone()));
+                    error.args.push(("reason".to_owned(), facts.reason.clone()));
+                }
+                // A kernel KIR does not take is unavailable on a device that launches only through
+                // KIR: exit 69.
+                if self.launches_only_through_kir() && refusal.class != DeviceRefusalClass::Internal
+                {
+                    error
+                        .args
+                        .push(("refusal".to_owned(), "kir_only".to_owned()));
+                    error.args.push((
+                        "device_class".to_owned(),
+                        self.session.class().spelling().to_owned(),
+                    ));
+                }
+                return Err(error);
             }
-        } else {
-            self.dispatch_sequence(function, &bindings, args, span)?
-        };
-        self.shape_function_result(function, result, span)
+            let Some(bindings) = self.kernels.get(&function).map(Arc::clone) else {
+                let message = self
+                    .omitted
+                    .get(&function)
+                    .cloned()
+                    .unwrap_or_else(|| format!("no device kernel for function {}", function.0));
+                return Err(missing_fact(span, E_DEVICE_UNSUPPORTED, message));
+            };
+            // One binding is the ordinary single-kernel call; several are the
+            // ordered unit sequence of a decomposed function.
+            let result = if bindings.len() == 1 {
+                if let Some(mut unit_args) =
+                    self.single_unit_args(function, &bindings[0].unit, args, span)?
+                {
+                    self.dispatch_unit_with_sources(
+                        function,
+                        &bindings[0],
+                        &mut unit_args,
+                        false,
+                        span,
+                    )?
+                } else {
+                    self.dispatch_unit(function, &bindings[0], args, span)?
+                }
+            } else {
+                self.dispatch_sequence(function, &bindings, args, span)?
+            };
+            self.shape_function_result(function, result, span)
+        })();
+        if result.is_err()
+            && let Err(error) = self.drain_metal_fusion()
+        {
+            return Err(device_error(span, &error));
+        }
+        result
     }
 
     /// Settle a held producer, then read a registered token's physical backing-element range.
