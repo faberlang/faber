@@ -702,3 +702,118 @@ fn table_reset_returns_and_joins_live_parked_producers() {
         assert!(local_table.resume(handle).is_none());
     }
 }
+
+#[test]
+fn stackless_producer_lifecycle_and_nested_callbacks() {
+    #[derive(Default)]
+    struct Frame {
+        calls: usize,
+        cancels: usize,
+        fail: bool,
+        nested: bool,
+    }
+    unsafe extern "C" fn resume(env: *mut u8, out: *mut i64, cancel: i8) -> i8 {
+        let frame = unsafe { &mut *env.cast::<Frame>() };
+        if cancel != 0 {
+            frame.cancels += 1;
+            return 0;
+        }
+        frame.calls += 1;
+        if frame.nested {
+            let mut nested = Frame::default();
+            let handle = unsafe {
+                __faber_clif_v1_producer_start_stackless(
+                    std::ptr::null(),
+                    Some(resume),
+                    (&raw mut nested).cast(),
+                )
+            };
+            assert_eq!(next(handle), (1, 0));
+            finish(handle);
+            assert_eq!(nested.cancels, 1);
+            frame.nested = false;
+        }
+        unsafe { *out = 0 };
+        if frame.fail {
+            return -1;
+        }
+        if frame.calls == 1 { 1 } else { 0 }
+    }
+    fn start(frame: &mut Frame) -> i64 {
+        unsafe {
+            __faber_clif_v1_producer_start_stackless(
+                std::ptr::null(),
+                Some(resume),
+                std::ptr::from_mut(frame).cast(),
+            )
+        }
+    }
+    let mut frame = Frame::default();
+    let handle = start(&mut frame);
+    finish(handle);
+    assert_eq!((frame.calls, frame.cancels), (0, 0));
+    let handle = start(&mut frame);
+    assert_eq!(next(handle), (1, 0));
+    finish(handle);
+    assert_eq!((frame.calls, frame.cancels), (1, 1));
+    assert_eq!(next(handle), (0, 0));
+    let mut nested = Frame {
+        nested: true,
+        ..Frame::default()
+    };
+    let handle = start(&mut nested);
+    assert_eq!(next(handle), (1, 0));
+    assert_eq!(next(handle), (0, 0));
+    assert_eq!(nested.cancels, 0);
+    let mut failed = Frame {
+        fail: true,
+        ..Frame::default()
+    };
+    let handle = start(&mut failed);
+    assert_eq!(next(handle), (-1, 0));
+    assert_eq!(next(handle), (0, 0));
+    assert_eq!(failed.cancels, 0);
+}
+
+#[test]
+fn stackless_foreign_operations_preserve_frame_until_owner_cleanup() {
+    if !isolated_producer_test("stackless_foreign_operations_preserve_frame_until_owner_cleanup") {
+        return;
+    }
+    #[derive(Default)]
+    struct Frame {
+        calls: usize,
+        cancels: usize,
+    }
+    unsafe extern "C" fn resume(env: *mut u8, out: *mut i64, cancel: i8) -> i8 {
+        let frame = unsafe { &mut *env.cast::<Frame>() };
+        if cancel != 0 {
+            frame.cancels += 1;
+            return 0;
+        }
+        frame.calls += 1;
+        unsafe { *out = 42 };
+        1
+    }
+    let mut frame = Frame::default();
+    let handle = unsafe {
+        __faber_clif_v1_producer_start_stackless(
+            std::ptr::null(),
+            Some(resume),
+            (&raw mut frame).cast(),
+        )
+    };
+    assert_eq!(next(handle), (1, 42));
+    std::thread::spawn(move || {
+        assert_eq!(next(handle), (0, 0));
+        finish(handle);
+        reset_producers();
+        assert_eq!(next(handle), (0, 0));
+    })
+    .join()
+    .unwrap();
+    assert_eq!((frame.calls, frame.cancels), (1, 0));
+    assert_eq!(next(handle), (1, 42));
+    finish(handle);
+    assert_eq!((frame.calls, frame.cancels), (2, 1));
+}

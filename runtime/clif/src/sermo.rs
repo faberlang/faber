@@ -652,7 +652,7 @@ struct Slot {
     /// losslessly across the handler-to-caller boundary.
     handler_reply: Option<(i32, i64)>,
     /// A parked generator and its arena-owned trampoline environment.
-    producer: Option<(i64, usize, i64)>,
+    producer: Option<(i64, usize, i64, bool)>,
     /// CLIF runtime cell tag of items yielded by this route's generator handler.
     generator_tag: i32,
     /// This route uses a generator, even after its producer is retired.
@@ -736,7 +736,7 @@ impl Slot {
         self.close_error = None;
         self.outgoing = VecDeque::new();
         (
-            self.producer.take().map(|(id, _, _)| id),
+            self.producer.take().map(|(id, _, _, _)| id),
             self.wire_stream.take(),
         )
     }
@@ -755,7 +755,7 @@ impl Drop for Slot {
         if let Some(stream) = self.wire_stream.take() {
             stream.close();
         }
-        if let Some((producer, _, _)) = self.producer.take() {
+        if let Some((producer, _, _, _)) = self.producer.take() {
             // SAFETY: `producer_finish` ignores `_arena`, cancels outside the
             // `CONVERSATIONS` lock, and joins the worker thread before the
             // arena's chunks (including the copied producer env) are reset or freed.
@@ -773,6 +773,7 @@ struct TableEntry {
     generation: u32,
     /// Address of the live arena-owned [`Slot`], or `0` when tombstoned/free.
     slot: usize,
+    owner: Option<std::thread::ThreadId>,
 }
 
 /// The process-global conversation table. Handles combine a generation with a
@@ -796,12 +797,19 @@ impl ConversationTable {
         }
     }
 
-    /// Invalidate all handles before the arena their slots reference is freed.
-    /// Generation exhaustion permanently disables new handles rather than
-    /// allowing an old generation to be reused.
+    /// Invalidate this thread's handles while preserving foreign-owned stackless handlers.
+    /// Retain slot generations so a later registration cannot revive a stale handle.
     fn reset(&mut self) {
-        self.slots.clear();
         self.free.clear();
+        let current = std::thread::current().id();
+        for (index, entry) in self.slots.iter_mut().enumerate() {
+            if entry.slot != 0 && entry.owner.is_some_and(|owner| owner != current) {
+                continue;
+            }
+            entry.slot = 0;
+            entry.owner = None;
+            self.free.push(index);
+        }
         self.generation = if self.generation == 0 || self.generation == MAX_HANDLE_GENERATION {
             0
         } else {
@@ -845,12 +853,14 @@ impl ConversationTable {
             self.slots.push(TableEntry {
                 generation: slot_gen,
                 slot: slot as usize,
+                owner: None,
             });
         } else {
             self.free.pop();
             self.slots[slot_idx] = TableEntry {
                 generation: slot_gen,
                 slot: slot as usize,
+                owner: None,
             };
         }
         // SAFETY: `slot` is freshly allocated and exclusively referenced here.
@@ -900,7 +910,12 @@ fn slot(table: &mut ConversationTable, handle: i64) -> Option<&mut Slot> {
         .ok()?
         .checked_sub(1)?;
     let entry = table.slots.get(index)?;
-    if entry.slot == 0 || entry.generation != generation {
+    if entry.slot == 0
+        || entry.generation != generation
+        || entry
+            .owner
+            .is_some_and(|owner| owner != std::thread::current().id())
+    {
         return None;
     }
     let slot = entry.slot as *mut Slot;
@@ -1598,10 +1613,67 @@ pub unsafe extern "C" fn __faber_clif_v1_conversation_set_handler_producer(
     error_offset: i64,
     reply_tag: i32,
 ) -> i64 {
+    unsafe {
+        install_handler_producer(
+            arena,
+            handle,
+            HandlerBody::Threaded(body),
+            env,
+            size,
+            error_offset,
+            reply_tag,
+        )
+    }
+}
+
+/// Attach a stackless callback using an arena-owned copy of its frame.
+///
+/// # Safety
+/// The callback and initialized frame must obey the stackless producer ABI. Its arena
+/// must remain live through completion or owner-thread cancellation and be destroyed on
+/// the installing thread. On failure with `error_offset >= 0`, the callback must return
+/// a valid text handle (or zero for an empty message) as its raw payload.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_conversation_set_handler_stackless(
+    arena: *const super::Arena,
+    handle: i64,
+    body: Option<unsafe extern "C" fn(*mut u8, *mut i64, i8) -> i8>,
+    env: *const u128,
+    size: i64,
+    error_offset: i64,
+    reply_tag: i32,
+) -> i64 {
+    unsafe {
+        install_handler_producer(
+            arena,
+            handle,
+            HandlerBody::Stackless(body),
+            env,
+            size,
+            error_offset,
+            reply_tag,
+        )
+    }
+}
+
+enum HandlerBody {
+    Threaded(Option<unsafe extern "C" fn(*mut std::ffi::c_void) -> i64>),
+    Stackless(Option<unsafe extern "C" fn(*mut u8, *mut i64, i8) -> i8>),
+}
+
+unsafe fn install_handler_producer(
+    arena: *const super::Arena,
+    handle: i64,
+    body: HandlerBody,
+    env: *const u128,
+    size: i64,
+    error_offset: i64,
+    reply_tag: i32,
+) -> i64 {
     let Ok(size) = usize::try_from(size) else {
         return 0;
     };
-    if env.is_null() || size == 0 || size % 16 != 0 {
+    if env.is_null() || (env as usize) % 16 != 0 || size == 0 || size % 16 != 0 {
         return 0;
     }
     if error_offset != -1
@@ -1611,12 +1683,25 @@ pub unsafe extern "C" fn __faber_clif_v1_conversation_set_handler_producer(
     {
         return 0;
     }
-    // SAFETY: the caller supplies the initialized, aligned environment words.
+    // SAFETY: the caller supplies initialized, aligned environment words.
     let words = unsafe { std::slice::from_raw_parts(env, size / 16) };
     let copied = arena.put_slice(words) as *mut u128;
-    // SAFETY: the arena copy and body remain valid for the run.
-    let producer =
-        unsafe { super::producer::__faber_clif_v1_producer_start(arena, body, copied.cast()) };
+    let (producer, stackless) = match body {
+        HandlerBody::Threaded(body) => (
+            unsafe { super::producer::__faber_clif_v1_producer_start(arena, body, copied.cast()) },
+            false,
+        ),
+        HandlerBody::Stackless(body) => (
+            unsafe {
+                super::producer::__faber_clif_v1_producer_start_stackless(
+                    arena,
+                    body,
+                    copied.cast(),
+                )
+            },
+            true,
+        ),
+    };
     if producer == 0 {
         return 0;
     }
@@ -1624,13 +1709,13 @@ pub unsafe extern "C" fn __faber_clif_v1_conversation_set_handler_producer(
         let mut table = CONVERSATIONS
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        match slot(&mut table, handle) {
+        let result = match slot(&mut table, handle) {
             None => (false, Some(producer)),
             Some(open) => {
                 let replaced = open
                     .producer
-                    .replace((producer, copied as usize, error_offset))
-                    .map(|(old, _, _)| old);
+                    .replace((producer, copied as usize, error_offset, stackless))
+                    .map(|(old, _, _, _)| old);
                 open.generator_tag = reply_tag;
                 open.generator = true;
                 open.generator_result = None;
@@ -1640,10 +1725,29 @@ pub unsafe extern "C" fn __faber_clif_v1_conversation_set_handler_producer(
                 open.received = false;
                 (true, replaced)
             }
+        };
+        if result.0 && stackless {
+            let encoded = handle.unsigned_abs();
+            let index = ((encoded & HANDLE_INDEX_MASK) - 1) as usize;
+            table.slots[index].owner = Some(std::thread::current().id());
         }
+        result
     };
     if let Some(old) = finish_producer {
         unsafe { super::producer::__faber_clif_v1_producer_finish(arena, old) };
+    }
+    if installed && !stackless {
+        let mut table = CONVERSATIONS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let encoded = handle.unsigned_abs();
+        let index = ((encoded & HANDLE_INDEX_MASK) - 1) as usize;
+        let still_installed = slot(&mut table, handle)
+            .and_then(|open| open.producer.as_ref())
+            .is_some_and(|(id, _, _, _)| *id == producer);
+        if still_installed {
+            table.slots[index].owner = None;
+        }
     }
     i64::from(installed)
 }
@@ -1663,7 +1767,7 @@ fn generator_next(arena: *const super::Arena, handle: i64) -> Option<Option<(i32
         }
         (open.producer.take(), open.generator_tag)
     };
-    let Some((id, env, error_offset)) = producer else {
+    let Some((id, env, error_offset, stackless)) = producer else {
         return Some(None);
     };
     let mut value = 0;
@@ -1676,18 +1780,28 @@ fn generator_next(arena: *const super::Arena, handle: i64) -> Option<Option<(i32
         match slot(&mut table, handle) {
             None => ((status == 1).then_some(id), Some(None)),
             Some(open) if status == 1 && !open.closed && open.inbound_terminal.is_none() => {
-                open.producer = Some((id, env, error_offset));
+                open.producer = Some((id, env, error_offset, stackless));
                 (None, Some(Some(value)))
             }
             Some(open) => {
                 let finish_id = (status == 1).then_some(id);
                 if status == -1 && error_offset >= 0 {
+                    if stackless {
+                        // The callback returns its raw payload separately from the status.
+                        unsafe {
+                            *((env as *mut u8).add(error_offset as usize) as *mut i64) = value
+                        };
+                    }
                     // SAFETY: the trampoline stores its text error into this environment word
                     // before the terminal rendezvous, which synchronizes with this read.
                     let message = unsafe {
                         *((env as *const u8).add(error_offset as usize) as *const *const u8)
                     };
-                    let text = unsafe { super::text_str(super::text_bytes(message)).into_owned() };
+                    let text = if message.is_null() {
+                        String::new()
+                    } else {
+                        unsafe { super::text_str(super::text_bytes(message)).into_owned() }
+                    };
                     open.fault = Some(Fault::closed(LeafErrorKind::Unavailable, &text));
                     open.handler_error = Some(text);
                 }
@@ -3083,7 +3197,7 @@ pub extern "C" fn __faber_clif_v1_sermo_close(_arena: *const super::Arena, handl
             return 0;
         }
         open.closed = true;
-        let producer = open.producer.take().map(|(id, _, _)| id);
+        let producer = open.producer.take().map(|(id, _, _, _)| id);
         let wire_stream = open.wire_stream.take();
         if let Some(message) = open.ending_error() {
             open.close_error = Some(message);
@@ -3354,7 +3468,7 @@ pub(self) fn finish_with(
         if let Some(terminal) = open.inbound_terminal {
             return terminal;
         }
-        let producer = open.producer.take().map(|(id, _, _)| id);
+        let producer = open.producer.take().map(|(id, _, _, _)| id);
         let wire_stream = open.wire_stream.take();
         // The runner starts a not-yet-consumed leaf on inbound finish. Generator
         // handlers are already installed but remain parked until consumption.
