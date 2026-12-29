@@ -113,6 +113,10 @@ impl AgentTool for SpawnAgentTool {
         }
     }
 
+    fn manages_own_task(&self) -> bool {
+        true
+    }
+
     fn call(&self, ctx: &ToolCtx, arguments: &Value) -> Result<String, String> {
         let Some(prompt) = arguments
             .get("prompt")

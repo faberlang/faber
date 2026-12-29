@@ -243,3 +243,59 @@ fn prepared_session_registers_faber_test_respecting_read_only() {
             .contains("\"faber_test\"")
     );
 }
+
+#[test]
+fn prepared_session_registers_network_tools_respecting_read_only() {
+    let writable = super::prepare(super::AgentOptions {
+        roots: vec![std::env::current_dir().unwrap()],
+        diagnostics_locale: None,
+        library_home: None,
+        argv: vec!["--help".to_owned()],
+    })
+    .unwrap();
+    let writable_tools = writable.dispatch().tools_list().to_string();
+    for name in [
+        "http_request",
+        "http_server_start",
+        "http_server_requests",
+        "http_server_respond",
+        "http_server_stop",
+        "tcp_request",
+        "tcp_listen",
+        "tcp_events",
+        "tcp_stop",
+        "mesh_node_start",
+        "mesh_link",
+        "mesh_call",
+        "mesh_reply",
+        "mesh_events",
+        "mesh_node_stop",
+    ] {
+        assert!(
+            writable_tools.contains(&format!("\"{name}\"")),
+            "writable session missing network tool {name}"
+        );
+    }
+
+    let read_only = super::prepare(super::AgentOptions {
+        roots: vec![std::env::current_dir().unwrap()],
+        diagnostics_locale: None,
+        library_home: None,
+        argv: vec!["--read-only".to_owned(), "--help".to_owned()],
+    })
+    .unwrap();
+    let ro_tools = read_only.dispatch().tools_list().to_string();
+    for name in [
+        "http_request",
+        "http_server_start",
+        "tcp_request",
+        "tcp_listen",
+        "mesh_node_start",
+        "mesh_call",
+    ] {
+        assert!(
+            !ro_tools.contains(&format!("\"{name}\"")),
+            "read-only session leaked network tool {name}"
+        );
+    }
+}

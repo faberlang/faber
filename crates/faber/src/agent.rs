@@ -20,6 +20,7 @@ pub struct AgentOptions {
 /// A prepared session. Register additional tools on its dispatch before calling `run`.
 pub struct PreparedAgent {
     dispatch: faber_compiler_host::CliDispatch,
+    network: faber_compiler_host::NetworkHandle,
     argv: Vec<String>,
     roots: radix_mcp::WorkspaceRoots,
     library_home: Option<PathBuf>,
@@ -52,6 +53,7 @@ impl PreparedAgent {
         Ok(InstalledAgent {
             argv: self.argv,
             tasks,
+            network: self.network,
         })
     }
 
@@ -65,6 +67,7 @@ impl PreparedAgent {
 pub struct InstalledAgent {
     argv: Vec<String>,
     tasks: faber_compiler_host::TaskSupervisor,
+    network: faber_compiler_host::NetworkHandle,
 }
 
 impl InstalledAgent {
@@ -72,6 +75,7 @@ impl InstalledAgent {
     pub fn run(self) -> i32 {
         let code = faber_compiler_host::block_on(faber_gen_agent::run_from_argv(self.argv));
         self.tasks.cancel_all();
+        self.network.shutdown_all();
         i32::try_from(code).unwrap_or(1)
     }
 }
@@ -109,6 +113,10 @@ pub fn prepare(options: AgentOptions) -> Result<PreparedAgent, String> {
         faber_compiler_host::CliDispatch::with_options(radix_mcp::Server::new(config), read_only);
     faber_compiler_host::register_workspace_tools(&dispatch, workspace_tools);
     faber_compiler_host::register_task_tools(&dispatch);
+    let network = faber_compiler_host::register_network_tools(
+        &dispatch,
+        faber_compiler_host::NetworkConfig::default(),
+    );
     let mut subagent_cfg =
         faber_compiler_host::SubagentConfig::new(std::sync::Arc::new(|child_argv| {
             faber_compiler_host::block_on(faber_gen_agent::run_from_argv(child_argv))
@@ -119,6 +127,7 @@ pub fn prepare(options: AgentOptions) -> Result<PreparedAgent, String> {
     faber_compiler_host::register_subagent_tool(&dispatch, subagent_cfg);
     Ok(PreparedAgent {
         dispatch,
+        network,
         argv,
         roots,
         library_home,

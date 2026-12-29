@@ -66,6 +66,7 @@ struct ControlState {
     paused: bool,
     cancelled: bool,
     injected: VecDeque<String>,
+    on_cancel: Vec<Box<dyn FnOnce() + Send>>,
 }
 
 /// Outcome returned when a controlled task polls its control handle.
@@ -105,12 +106,36 @@ impl TaskControl {
         self.inner.1.notify_all();
     }
 
-    /// Request immediate cancellation, waking any parked checkpoint.
-    pub fn cancel(&self) {
+    /// Register a one-shot cleanup hook invoked when this task is cancelled
+    /// (or immediately if cancellation has already been requested).
+    pub fn on_cancel(&self, hook: impl FnOnce() + Send + 'static) {
         let mut state = lock_unpoisoned(&self.inner.0);
-        state.cancelled = true;
-        state.paused = false;
-        self.inner.1.notify_all();
+        if state.cancelled {
+            drop(state);
+            drop(std::panic::catch_unwind(std::panic::AssertUnwindSafe(hook)));
+            return;
+        }
+        state.on_cancel.push(Box::new(hook));
+    }
+
+    pub(crate) fn clear_cancel_hooks(&self) {
+        let mut state = lock_unpoisoned(&self.inner.0);
+        state.on_cancel.clear();
+    }
+
+    /// Request immediate cancellation, waking any parked checkpoint and
+    /// running registered cancellation hooks.
+    pub fn cancel(&self) {
+        let hooks = {
+            let mut state = lock_unpoisoned(&self.inner.0);
+            state.cancelled = true;
+            state.paused = false;
+            self.inner.1.notify_all();
+            std::mem::take(&mut state.on_cancel)
+        };
+        for hook in hooks {
+            drop(std::panic::catch_unwind(std::panic::AssertUnwindSafe(hook)));
+        }
     }
 
     /// Whether cancellation has been requested.
@@ -244,7 +269,22 @@ impl TaskSupervisor {
     where
         F: FnOnce(TaskControl) -> Result<String, String> + Send + 'static,
     {
-        let (task_id, _) = self.spawn_tracked(tool, notify, work);
+        self.spawn_detached_with_id(tool, notify, move |_id, control| work(control))
+    }
+
+    /// Spawn a detached background closure that also receives its own assigned
+    /// `task_id` (useful for long-lived listeners emitting streaming events via
+    /// [`Self::push_event`]).
+    pub fn spawn_detached_with_id<F>(
+        &self,
+        tool: impl Into<String>,
+        notify: bool,
+        work: F,
+    ) -> String
+    where
+        F: FnOnce(String, TaskControl) -> Result<String, String> + Send + 'static,
+    {
+        let (task_id, _) = self.spawn_tracked_with_id(tool, notify, work);
         task_id
     }
 
@@ -258,6 +298,18 @@ impl TaskSupervisor {
     ) -> (String, Arc<(Mutex<bool>, Condvar)>)
     where
         F: FnOnce(TaskControl) -> Result<String, String> + Send + 'static,
+    {
+        self.spawn_tracked_with_id(tool, notify, move |_id, control| work(control))
+    }
+
+    pub(crate) fn spawn_tracked_with_id<F>(
+        &self,
+        tool: impl Into<String>,
+        notify: bool,
+        work: F,
+    ) -> (String, Arc<(Mutex<bool>, Condvar)>)
+    where
+        F: FnOnce(String, TaskControl) -> Result<String, String> + Send + 'static,
     {
         let seq = self.next_id.fetch_add(1, Ordering::Relaxed);
         let task_id = format!("t{seq}");
@@ -283,10 +335,12 @@ impl TaskSupervisor {
 
         let supervisor = self.clone();
         let id_for_thread = task_id.clone();
+        let id_for_work = task_id.clone();
         let done_for_thread = Arc::clone(&done_signal);
         drop(thread::spawn(move || {
-            let outcome =
-                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(control.clone())));
+            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                work(id_for_work, control.clone())
+            }));
             let (status, text) = if control.is_cancelled() {
                 (TaskStatus::Cancelled, "task cancelled".to_owned())
             } else {
@@ -305,6 +359,29 @@ impl TaskSupervisor {
         (task_id, done_signal)
     }
 
+    /// Push a streaming event notification for a running `notify` task (such as
+    /// an inbound HTTP request, TCP connection, or mesh call) onto the owning
+    /// agent's inbox and wake any parked `wait_inbox`.
+    pub fn push_event(&self, task_id: &str, text: impl Into<String>) {
+        let mut state = lock_unpoisoned(&self.state.0);
+        let notification = state.tasks.get(task_id).and_then(|record| {
+            if record.notify && !record.status.is_terminal() {
+                Some(TaskNotification {
+                    task_id: record.id.clone(),
+                    tool: record.tool.clone(),
+                    status: TaskStatus::Running,
+                    text: text.into(),
+                })
+            } else {
+                None
+            }
+        });
+        if let Some(note) = notification {
+            state.inbox.push_back(note);
+            self.state.1.notify_all();
+        }
+    }
+
     fn finish_task(&self, task_id: &str, status: TaskStatus, text: String) {
         let mut state = lock_unpoisoned(&self.state.0);
         let notification = if let Some(record) = state.tasks.get_mut(task_id) {
@@ -314,6 +391,7 @@ impl TaskSupervisor {
             } else {
                 record.status = status;
                 record.output = Some(text.clone());
+                record.control.clear_cancel_hooks();
                 if record.notify {
                     Some(TaskNotification {
                         task_id: record.id.clone(),
@@ -416,43 +494,57 @@ impl TaskSupervisor {
     ///
     /// Returns an error if `task_id` is unknown.
     pub fn cancel_task(&self, task_id: &str) -> Result<Value, String> {
-        let mut state = lock_unpoisoned(&self.state.0);
-        let Some(record) = state.tasks.get_mut(task_id) else {
-            return Err(format!("unknown task '{task_id}'"));
-        };
-        let mut notification = None;
-        if !record.status.is_terminal() {
-            record.status = TaskStatus::Cancelled;
-            record.output = Some("task cancelled".to_owned());
-            record.control.cancel();
-            if record.notify {
-                notification = Some(TaskNotification {
-                    task_id: record.id.clone(),
-                    tool: record.tool.clone(),
-                    status: TaskStatus::Cancelled,
-                    text: "task cancelled".to_owned(),
-                });
+        let (snapshot, to_cancel) = {
+            let mut state = lock_unpoisoned(&self.state.0);
+            let Some(record) = state.tasks.get_mut(task_id) else {
+                return Err(format!("unknown task '{task_id}'"));
+            };
+            let mut notification = None;
+            let mut control = None;
+            if !record.status.is_terminal() {
+                record.status = TaskStatus::Cancelled;
+                record.output = Some("task cancelled".to_owned());
+                control = Some(record.control.clone());
+                if record.notify {
+                    notification = Some(TaskNotification {
+                        task_id: record.id.clone(),
+                        tool: record.tool.clone(),
+                        status: TaskStatus::Cancelled,
+                        text: "task cancelled".to_owned(),
+                    });
+                }
             }
+            let snapshot = record.snapshot();
+            if let Some(note) = notification {
+                state.inbox.push_back(note);
+            }
+            self.state.1.notify_all();
+            (snapshot, control)
+        };
+        if let Some(control) = to_cancel {
+            control.cancel();
         }
-        let snapshot = record.snapshot();
-        if let Some(note) = notification {
-            state.inbox.push_back(note);
-        }
-        self.state.1.notify_all();
         Ok(snapshot)
     }
 
     /// Cancel every non-terminal task owned by this supervisor.
     pub fn cancel_all(&self) {
-        let mut state = lock_unpoisoned(&self.state.0);
-        for record in state.tasks.values_mut() {
-            if !record.status.is_terminal() {
-                record.status = TaskStatus::Cancelled;
-                record.output = Some("task cancelled".to_owned());
-                record.control.cancel();
+        let controls: Vec<TaskControl> = {
+            let mut state = lock_unpoisoned(&self.state.0);
+            let mut out = Vec::new();
+            for record in state.tasks.values_mut() {
+                if !record.status.is_terminal() {
+                    record.status = TaskStatus::Cancelled;
+                    record.output = Some("task cancelled".to_owned());
+                    out.push(record.control.clone());
+                }
             }
+            self.state.1.notify_all();
+            out
+        };
+        for control in controls {
+            control.cancel();
         }
-        self.state.1.notify_all();
     }
 
     /// Non-blocking drain of all queued inbox notifications.

@@ -756,6 +756,7 @@ name = "faber-compiler-host"
 version = "0.1.0"
 dependencies = [
  "faber-gen-agent",
+ "faber-leaf",
  "faber-rt-rust",
  "radix-mcp",
  "serde_json",
