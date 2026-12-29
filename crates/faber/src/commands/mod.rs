@@ -388,19 +388,6 @@ pub(super) fn eprint_write_error(path: &std::path::Path, err: &std::io::Error) -
     exit_status::exit_for_diagnostic(&diagnostic);
 }
 
-/// Parse process arguments and run the requested command with process-wide CLI policy.
-///
-/// With the `runner` feature, `-c`/`--command` takes precedence over subcommand dispatch. Without
-/// that feature, evaluation and runner-dependent commands report `UNAVAILABLE`. Clap help/version
-/// keep success status; malformed arguments or a missing subcommand exit with `USAGE`.
-///
-/// Normal completion returns `()`. A handler may instead exit, read or write files and standard
-/// streams, launch tools, or execute user code. No caller-supplied session or reusable result is
-/// returned; embedders should use the compiler or package services rather than this entry point.
-pub fn run() {
-    run_with_args(std::env::args_os().collect());
-}
-
 thread_local! {
     static INVOCATION_ARGS: std::cell::RefCell<Option<Vec<std::ffi::OsString>>> = const { std::cell::RefCell::new(None) };
 }
