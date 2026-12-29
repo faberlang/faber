@@ -197,6 +197,10 @@ radix-parser = { path = "../radix-parser" }
 radix-semantic = { path = "../radix-semantic" }
 radix-target = { path = "../radix-target" }
 
+[[example]]
+name = "agent_host"
+required-features = ["agent"]
+
 [[test]]
 name = "reentry_host"
 path = "tests/reentry_host.rs"
