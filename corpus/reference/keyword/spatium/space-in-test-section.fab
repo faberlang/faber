@@ -4,6 +4,8 @@ kind = "keyword"
 locale = "en"
 category = "type"
 summary = "A public space is usable in a co-located test section as a domain."
+grammar = ["fab_file", "program", "statement", "spatium_decl", "space_member", "space_axis_decl", "space_constraint", "itera_stmt"]
+no_expected = "prints-nothing"
 
 [case.expect]
 check_only = true

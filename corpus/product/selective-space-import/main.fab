@@ -14,9 +14,11 @@ main {
     let unsigned cap ← ChipSweep.capacity()
     let unsigned len ← ChipSweep.length()
     mut unsigned total ← 0
+
     for from ChipSweep let p {
         total ← total + model_of(p)
     }
+
     let point<ChipSweep> first ← ChipSweep[0]
     console.out ⇇ "§ § § §\n"(cap, len, total, ChipSweep.ordinal(first))
 }
