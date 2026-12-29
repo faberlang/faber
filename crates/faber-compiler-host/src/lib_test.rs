@@ -1,5 +1,6 @@
 use super::{
-    AgentTool, CliDispatch, TOOLS_LIST_ROUTE, ToolCtx, is_cli_route, route_for_tool, routes,
+    AgentTool, CliDispatch, TOOLS_CALL_ROUTE, TOOLS_LIST_ROUTE, ToolCtx, is_cli_route,
+    route_for_tool, routes,
 };
 use radix_mcp::protocol::{ToolAnnotations, ToolDefinition};
 use radix_mcp::{Server, ServerConfig};
@@ -70,12 +71,14 @@ fn routes_are_derived_from_tool_definitions() {
     assert!(all.contains(&"faber:compiler/check_source".to_owned()));
     assert!(all.contains(&"faber:compiler/explain".to_owned()));
     assert!(all.contains(&TOOLS_LIST_ROUTE.to_owned()));
-    assert_eq!(all.len(), Server::tool_definitions().len() + 1);
+    assert!(all.contains(&TOOLS_CALL_ROUTE.to_owned()));
+    assert_eq!(all.len(), Server::tool_definitions().len() + 2);
     assert_eq!(
         route_for_tool("faber_corpus_search"),
         "faber:compiler/corpus_search"
     );
     assert!(is_cli_route("faber:compiler/check_source"));
+    assert!(is_cli_route(TOOLS_CALL_ROUTE));
     assert!(!is_cli_route("faber:compiler/nope"));
     assert!(!is_cli_route("faber:process/captura"));
 }
@@ -145,6 +148,61 @@ fn read_only_host_refuses_writable_plugin() {
         host.call_tool("echo_spike", &json!({ "text": "x" })),
         "echo:x"
     );
+    let listed = host.tools_list();
+    let names: Vec<&str> = listed["tools"]
+        .as_array()
+        .expect("tools array")
+        .iter()
+        .filter_map(|tool| tool["name"].as_str())
+        .collect();
+    assert!(names.contains(&"echo_spike"));
+    assert!(!names.contains(&"write_spike"));
+}
+
+#[test]
+fn tools_call_route_dispatches_plugins_and_compiler_tools() {
+    let host = dispatch();
+    host.register_tool(Arc::new(EchoTool {
+        name: "echo_spike",
+        read_only: true,
+    }));
+    // Duplicate registration is ignored so tools_list stays deduplicated.
+    host.register_tool(Arc::new(EchoTool {
+        name: "echo_spike",
+        read_only: false,
+    }));
+    let count = host
+        .tools_list()
+        .get("tools")
+        .and_then(|tools| tools.as_array())
+        .map(|tools| {
+            tools
+                .iter()
+                .filter(|tool| tool.get("name").and_then(|n| n.as_str()) == Some("echo_spike"))
+                .count()
+        })
+        .unwrap_or(0);
+    assert_eq!(count, 1);
+
+    let plugin_reply = host
+        .answer_tools_call(r#"{"name":"echo_spike","arguments":{"text":"via-call"}}"#)
+        .expect("plugin call");
+    assert_eq!(plugin_reply, "echo:via-call");
+
+    let compiler_reply = host
+        .answer_tools_call(
+            r#"{"name":"faber_check_source","arguments":{"source":"main { let signed x ← 1 }"}}"#,
+        )
+        .expect("compiler call");
+    assert!(
+        compiler_reply.contains("\"diagnostics\""),
+        "reply: {compiler_reply}"
+    );
+
+    let bad_args = host
+        .answer_tools_call(r#"{"name":"echo_spike","arguments":[1,2]}"#)
+        .expect("bad args become tool error");
+    assert!(bad_args.starts_with("error:"), "reply: {bad_args}");
 }
 
 #[test]

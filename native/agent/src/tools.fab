@@ -2,30 +2,48 @@
 locale = "en"
 
 +++ faber
-import from "norma:fs"
 import from "norma:json"
-import from "norma:process"
 import from "norma:value"
 import from "./compiler"
 
-fn make_prop(string kind, string desc) → value {
-    mut map<string, value> prop ← empty
-    prop["type"] ↤ kind
-    prop["description"] ↤ desc
-    return prop ↦ value
+fn default_schema() → value {
+    let map<string, value> props ← empty
+    mut map<string, value> obj ← empty
+    obj["type"] ↤ "object"
+    obj["properties"] ↤ props
+    return obj ↦ value
 }
 
-fn make_tool(string name, string desc, map<string, value> props, list<string> required) → value {
-    mut list<value> req_vals ← empty
+fn is_read_only_entry(value entry) → bool {
+    let value annotations ← value.get(entry, "annotations")
 
-    for from required let r {
-        req_vals.append(r ↦ value)
-    }
+    if annotations ⊭ map<string, value> then return false
 
-    mut map<string, value> params ← empty
-    params["type"] ↤ "object"
-    params["properties"] ↤ props
-    params["required"] ↤ req_vals
+    let value hint ← value.get(annotations, "readOnlyHint")
+
+    if hint ⊭ bool then return false
+
+    let bool fallback ← false
+    let bool flag ↤ hint ⊥ fallback
+    return flag
+}
+
+fn project_openai_tool(value entry) → value {
+    if entry ⊭ map<string, value> then return null
+
+    let value raw_name ← value.get(entry, "name")
+
+    if raw_name ⊭ string then return null
+
+    let string empty_str ← ""
+    let string name ↤ raw_name ⊥ empty_str
+
+    if name.trim() ≡ "" then return null
+
+    let value raw_desc ← value.get(entry, "description")
+    let string desc ↤ raw_desc ⊥ empty_str
+    let value raw_schema ← value.get(entry, "inputSchema")
+    let value params ← when raw_schema ⊨ map<string, value> then raw_schema else default_schema()
 
     mut map<string, value> func ← empty
     func["name"] ↤ name
@@ -38,107 +56,42 @@ fn make_tool(string name, string desc, map<string, value> props, list<string> re
     return tool ↦ value
 }
 
-fn source_or_path_props() → map<string, value> {
-    mut map<string, value> props ← empty
-    props["path"] ← make_prop("string", "Workspace-confined path to a .fab file (mutually exclusive with 'source')")
-    props["source"] ← make_prop("string", "Inline .fab document text (mutually exclusive with 'path')")
-    props["name"] ← make_prop("string", "Optional virtual file label when passing 'source'")
-    return props
-}
+@ public
+fn parse_catalog(string wire, bool read_only) → list<value> ⇥ string {
+    let json doc ← json.parse(wire)
+    let value root ↤ doc
+    let value entries ← value.get(root, "tools")
 
-@ public {}
-fn definitions(bool read_only) → list<value> {
-    let list<string> none_required ← empty
-    mut map<string, value> read_props ← empty
-    read_props["path"] ← make_prop("string", "Path to the file to read")
-    read_props["start_line"] ← make_prop("integer", "Optional 1-indexed start line")
-    read_props["end_line"] ← make_prop("integer", "Optional 1-indexed inclusive end line")
-
-    mut map<string, value> list_props ← empty
-    list_props["path"] ← make_prop("string", "Directory path to list")
-
-    mut map<string, value> grep_props ← empty
-    grep_props["pattern"] ← make_prop("string", "Literal substring to search for")
-    grep_props["path"] ← make_prop("string", "File or directory path to search (defaults to '.')")
-
-    mut list<value> tools ← [make_tool("read_file", "Read a UTF-8 text file (optionally bounded by start_line and end_line).", read_props, ["path"]), make_tool("list_dir", "List entries in a directory.", list_props, ["path"]), make_tool("grep", "Search files for a literal substring (rg -n style output).", grep_props, ["pattern"])]
-
-    mut map<string, value> check_props ← empty
-    check_props["source"] ← make_prop("string", "Raw .fab document text (including optional +++ frontmatter)")
-    check_props["name"] ← make_prop("string", "Optional virtual file label for diagnostics (default: '<memory>.fab')")
-    tools.append(make_tool("faber_check_source", "Typecheck and lint an in-memory Faber (.fab) source snippet via the resident compiler. Returns structured diagnostics with codes, severities, and 1-based line/column spans.", check_props, ["source"]))
-
-    mut map<string, value> check_file_props ← empty
-    check_file_props["path"] ← make_prop("string", "Path to a .fab file inside the allowed workspace roots")
-    tools.append(make_tool("faber_check_file", "Typecheck and lint a .fab file inside the configured workspace roots via the resident compiler. Returns structured diagnostics.", check_file_props, ["path"]))
-
-    tools.append(make_tool("faber_document_symbols", "Return the hierarchical symbol outline for a workspace .fab file or inline source via the resident compiler.", source_or_path_props(), none_required))
-
-    mut map<string, value> ws_symbol_props ← empty
-    ws_symbol_props["query"] ← make_prop("string", "Case-insensitive substring query (empty lists all indexed workspace symbols)")
-    tools.append(make_tool("faber_workspace_symbols", "Search for symbols across all .fab files inside the configured workspace roots via the resident compiler.", ws_symbol_props, ["query"]))
-
-    mut map<string, value> hover_props ← source_or_path_props()
-    hover_props["symbol"] ← make_prop("string", "Exact symbol name or qualified Container.member name, or use 1-based line/column")
-    hover_props["line"] ← make_prop("integer", "1-based line number (used with 'column')")
-    hover_props["column"] ← make_prop("integer", "1-based Unicode character column (used with 'line')")
-    tools.append(make_tool("faber_hover", "Inspect inferred types, callable signatures, and doc comments for a symbol via the resident compiler.", hover_props, none_required))
-    tools.append(make_tool("faber_definition", "Find declaration location(s) in a .fab file or inline source by symbol name OR 1-based line and column via the resident compiler.", source_or_path_props(), none_required))
-
-    mut map<string, value> ref_props ← source_or_path_props()
-    ref_props["symbol"] ← make_prop("string", "Exact symbol name or qualified Container.member name, or use 1-based line/column")
-    ref_props["line"] ← make_prop("integer", "1-based line number (used with 'column')")
-    ref_props["column"] ← make_prop("integer", "1-based Unicode character column (used with 'line')")
-    ref_props["include_declaration"] ← make_prop("boolean", "Whether to include the declaration site (default: true)")
-    tools.append(make_tool("faber_references", "Find all references in a .fab file or inline source by symbol name OR 1-based line and column via the resident compiler.", ref_props, none_required))
-
-    mut map<string, value> format_props ← empty
-    format_props["source"] ← make_prop("string", "Raw .fab document text to format")
-    format_props["name"] ← make_prop("string", "Optional virtual file label (default: '<memory>.fab')")
-    tools.append(make_tool("faber_format_source", "Format an in-memory Faber (.fab) document into canonical source text via the resident compiler without modifying disk.", format_props, ["source"]))
-
-    mut map<string, value> emit_props ← source_or_path_props()
-    emit_props["stage"] ← make_prop("string", "Target IR lowering stage: 'hir', 'mir', 'kir', or 'lir'")
-    emit_props["profile"] ← make_prop("string", "Optional KIR target profile (default: 'cranelift')")
-    tools.append(make_tool("faber_emit_ir", "Emit canonical S-expression IR ('hir', 'mir', 'kir', or 'lir') on demand via the resident compiler.", emit_props, none_required))
-
-    mut map<string, value> explain_props ← empty
-    explain_props["query"] ← make_prop("string", "Diagnostic code (e.g. 'E0308'), keyword/operator, concept, or built-in type name")
-    explain_props["locale"] ← make_prop("string", "Optional code/reader locale (e.g. 'en', 'la')")
-    tools.append(make_tool("faber_explain", "Look up an embedded Faber diagnostic code, language keyword/operator, concept, or built-in type via the resident compiler.", explain_props, ["query"]))
-
-    mut map<string, value> corpus_props ← empty
-    corpus_props["query"] ← make_prop("string", "Non-empty search terms")
-    corpus_props["locale"] ← make_prop("string", "Optional reader locale (e.g. en or la)")
-    tools.append(make_tool("faber_corpus_search", "Search embedded corpus examples by query, including source text and metadata, via the resident compiler.", corpus_props, ["query"]))
-
-    mut map<string, value> doc_props ← empty
-    doc_props["target"] ← make_prop("string", "'norma', 'norma:<module>', or a workspace-confined .fab file path")
-    tools.append(make_tool("faber_doc", "Read embedded Norma documentation or document a confined workspace .fab file via the resident compiler.", doc_props, ["target"]))
-
-    if ¬ read_only {
-        mut map<string, value> shell_props ← empty
-        shell_props["command"] ← make_prop("string", "Shell command to run via sh -c")
-
-        mut map<string, value> write_props ← empty
-        write_props["path"] ← make_prop("string", "Path to the file to write")
-        write_props["content"] ← make_prop("string", "UTF-8 text content to write")
-
-        mut map<string, value> edit_props ← empty
-        edit_props["path"] ← make_prop("string", "Path to the existing UTF-8 text file to edit")
-        edit_props["old_text"] ← make_prop("string", "Exact unique substring to replace")
-        edit_props["new_text"] ← make_prop("string", "Replacement text")
-
-        tools.append(make_tool("shell", "Execute a shell command and return exit status, stdout, and stderr.", shell_props, ["command"]))
-        tools.append(make_tool("write_file", "Write UTF-8 text content to a file on disk.", write_props, ["path", "content"]))
-        tools.append(make_tool("edit_file", "Replace one exact unique substring in an existing file.", edit_props, ["path", "old_text", "new_text"]))
+    if entries ⊨ none or entries ⊭ list<value> {
+        throw "host tools_list response missing 'tools' array"
     }
 
-    return tools
+    let list<value> items ↤ entries ⊥ empty
+    mut list<value> out ← empty
+
+    for from items let entry {
+        if read_only and ¬ is_read_only_entry(entry) {
+            continue
+        }
+
+        let value projected ← project_openai_tool(entry)
+
+        if projected ⊭ none {
+            out.append(projected)
+        }
+    }
+
+    return out
+}
+
+@ public
+fn definitions(bool read_only) → list<value> ⇥ string {
+    let string wire ← compiler.tools_list()
+    return parse_catalog(wire, read_only)
 }
 
 fn parse_args_map(string raw_args) → map<string, value> ⇥ string {
-    if raw_args ≡ "" {
+    if raw_args.trim() ≡ "" {
         let map<string, value> empty_map ← empty
         return empty_map
     }
@@ -146,321 +99,26 @@ fn parse_args_map(string raw_args) → map<string, value> ⇥ string {
     let json doc ← json.parse(raw_args)
     let value tree ↤ doc
 
-    if tree ⊭ map<string, value> {
-        throw "tool arguments must be a JSON object"
-    }
+    if tree ⊭ map<string, value> then throw "tool arguments must be a JSON object"
 
-    let map<string, value> m ↤ tree ⊥ empty
-    return m
+    let map<string, value> args ↤ tree ⊥ empty
+    return args
 }
 
-fn require_string(map<string, value> args, string key) → string ⇥ string {
-    let value v ← args.get(key)
+@ public
+fn build_call_wire(string name, string raw_args) → string ⇥ string {
+    if name.trim() ≡ "" then throw "tool name must not be empty"
 
-    if v ⊨ none {
-        throw "missing required argument: §"(key)
-    }
-
-    if v ⊭ string {
-        throw "argument '§' must be a string"(key)
-    }
-
-    return v ↦ string ⊥ ""
+    let map<string, value> args ← parse_args_map(raw_args)
+    mut map<string, value> payload ← empty
+    payload["name"] ↤ name
+    payload["arguments"] ↤ args
+    let value tree ↤ payload
+    let json doc ↤ tree
+    return json.stringify(doc)
 }
 
-fn optional_string(map<string, value> args, string key, string default_val) → string ⇥ string {
-    let value v ← args.get(key)
-
-    if v ⊨ none {
-        return default_val
-    }
-
-    if v ⊭ string {
-        throw "argument '§' must be a string"(key)
-    }
-
-    let string s ↤ v ⊥ ""
-
-    if s ≡ "" {
-        return default_val
-    }
-
-    return s
-}
-
-fn optional_int(map<string, value> args, string key) → signed ∪ none ⇥ string {
-    let value v ← args.get(key)
-
-    if v ⊨ none {
-        return null
-    }
-
-    if v ⊭ signed {
-        throw "argument '§' must be an integer"(key)
-    }
-
-    return v ↦ signed ⊥ 0
-}
-
-fn run_shell(map<string, value> args) → string ⇥ string {
-    let string command ← require_string(args, "command")
-    let process.CaptureOptions options ← process.CaptureOptions { timeout_ms ← 120000, env_remove ← ["OPENAI_API_KEY", "LEGATUS_API_KEY", "AIRMADA_MANAGED_LLM_TOKEN", "AIRMADA_SKILLS_TOKEN"] }
-    mut value res ← null
-
-    do {
-        res ← process.capture_with(["sh", "-c", command], options)
-    }
-    catch err {
-        throw "shell failed: §"(err)
-    }
-
-    let signed status ↤ (value.get(res, "status")) ⊥ -1
-    let string out ↤ (value.get(res, "stdout")) ⊥ ""
-    let string err ↤ (value.get(res, "stderr")) ⊥ ""
-    return "exit: §\nstdout:\n§\nstderr:\n§"(status, out, err)
-}
-
-fn slice_lines(string content, signed lo, signed hi) → string {
-    if content ≡ "" {
-        return ""
-    }
-
-    let bool trailing_nl ← content.ends_with("\n")
-    let list<string> raw ← content.split("\n")
-    let signed total ← when trailing_nl then raw.length() - 1 else raw.length()
-
-    if lo ≻ total {
-        return ""
-    }
-
-    let signed eff_hi ← when hi ≻ 0 and hi ≺ total then hi else total
-    mut list<string> kept ← empty
-
-    for range lo - 1 ‥ eff_hi let i {
-        kept.append(raw[i])
-    }
-
-    let string joined ← kept.join("\n")
-
-    if eff_hi ≺ total or trailing_nl {
-        return "§\n"(joined)
-    }
-
-    return joined
-}
-
-fn confined_path(string path) → string ⇥ string {
-    let string cwd ← process.cwd()
-    let list<string> segments ← path.split("/")
-
-    if segments.contains("..") {
-        throw "path escapes workspace: §"(path)
-    }
-
-    if path.starts_with("/") {
-        if path ≡ cwd or path.starts_with("§/"(cwd)) {
-            return path
-        }
-
-        throw "path is outside the workspace: §"(path)
-    }
-
-    if path ≡ "." or path ≡ "" {
-        return cwd
-    }
-
-    return "§/§"(cwd, path)
-}
-
-fn read_text_checked(string path, string label) → string ⇥ string {
-    mut string content ← ""
-
-    do {
-        content ← fs.read_file<string>(path)
-    }
-    catch err {
-        throw "§ failed: §"(label, err)
-    }
-
-    return content
-}
-
-fn write_text_checked(string path, string content, string label) → void ⇥ string {
-    do {
-        fs.write_file(path, content) ⊥ pass
-    }
-    catch err {
-        throw "§ failed: §"(label, err)
-    }
-}
-
-fn run_read_file(map<string, value> args) → string ⇥ string {
-    let string raw_path ← require_string(args, "path")
-    let string path ← confined_path(raw_path)
-    let signed ∪ none start_line ← optional_int(args, "start_line")
-    let signed ∪ none end_line ← optional_int(args, "end_line")
-    let string content ← read_text_checked(path, "read_file")
-
-    if start_line ≡ null and end_line ≡ null {
-        return content
-    }
-
-    let signed lo ← start_line ⁇ 1
-
-    if lo ≺ 1 {
-        throw "start_line must be >= 1"
-    }
-
-    if end_line ≢ null {
-        let signed hi ← end_line ⁇ lo
-
-        if hi ≺ lo {
-            throw "end_line must be >= start_line"
-        }
-
-        return slice_lines(content, lo, hi)
-    }
-
-    return slice_lines(content, lo, 0)
-}
-
-fn run_write_file(map<string, value> args) → string ⇥ string {
-    let string raw_path ← require_string(args, "path")
-    let string path ← confined_path(raw_path)
-    let string content ← require_string(args, "content")
-    write_text_checked(path, content, "write_file")
-    return "wrote § bytes to §"(content.length(), path)
-}
-
-fn run_edit_file(map<string, value> args) → string ⇥ string {
-    let string raw_path ← require_string(args, "path")
-    let string path ← confined_path(raw_path)
-    let string old_text ← require_string(args, "old_text")
-    let string new_text ← require_string(args, "new_text")
-
-    if old_text ≡ "" {
-        throw "edit_file failed: old_text must not be empty"
-    }
-
-    let string content ← read_text_checked(path, "edit_file")
-    let list<string> parts ← content.split(old_text)
-
-    if parts.length() ≡ 1 {
-        throw "edit_file failed: old_text not found in '§'"(path)
-    }
-
-    if parts.length() ≻ 2 {
-        throw "edit_file failed: old_text matched § times in '§'; include more surrounding context"(parts.length() - 1, path)
-    }
-
-    let string updated ← "§§§"(parts[0], new_text, parts[1])
-    write_text_checked(path, updated, "edit_file")
-    return "edited § (replaced § chars with § chars)"(path, old_text.length(), new_text.length())
-}
-
-fn run_list_dir(map<string, value> args) → string ⇥ string {
-    let string raw_path ← optional_string(args, "path", ".")
-    let string path ← confined_path(raw_path)
-    mut list<string> entries ← empty
-
-    do {
-        entries ← fs.list_dir(path)
-    }
-    catch err {
-        throw "list_dir failed: §"(err)
-    }
-
-    if entries.length() ≡ 0 {
-        return ""
-    }
-
-    return "§\n"(entries.join("\n"))
-}
-
-const signed GREP_MAX_DEPTH = 8
-const signed GREP_MAX_HITS = 200
-
-fn grep_child_path(string dir, string entry) → string {
-    if dir ≡ "." {
-        return entry
-    }
-
-    if dir.ends_with("/") {
-        return "§§"(dir, entry)
-    }
-
-    return "§/§"(dir, entry)
-}
-
-fn grep_file(string path, string pattern, mut list<string> hits) → void {
-    mut string content ← ""
-
-    do {
-        content ← fs.read_file<string>(path)
-    }
-    catch err {
-        return
-    }
-
-    let list<string> lines ← content.split("\n")
-    mut signed i ← 0
-
-    for from lines let line {
-        i ↑
-
-        if hits.length() ≺ GREP_MAX_HITS and line.contains(pattern) {
-            hits.append("§:§:§"(path, i, line))
-        }
-    }
-}
-
-fn grep_walk(string path, string pattern, signed depth, mut list<string> hits) → void {
-    if hits.length() ≽ GREP_MAX_HITS or depth ≻ GREP_MAX_DEPTH {
-        return
-    }
-
-    if ¬ fs.is_directory(path) {
-        grep_file(path, pattern, mut hits)
-        return
-    }
-
-    mut list<string> entries ← empty
-
-    do {
-        entries ← fs.list_dir(path)
-    }
-    catch err {
-        return
-    }
-
-    for from entries let entry {
-        if hits.length() ≽ GREP_MAX_HITS {
-            return
-        }
-
-        if entry.starts_with(".") or entry ≡ "target" {
-            continue
-        }
-
-        grep_walk(grep_child_path(path, entry), pattern, depth + 1, mut hits)
-    }
-}
-
-fn run_grep(map<string, value> args) → string ⇥ string {
-    let string pattern ← require_string(args, "pattern")
-    let string raw_path ← optional_string(args, "path", ".")
-    let string path ← confined_path(raw_path)
-    mut list<string> hits ← empty
-    grep_walk(path, pattern, 0, mut hits)
-
-    if hits.length() ≡ 0 {
-        return "(no matches)"
-    }
-
-    return hits.join("\n")
-}
-
-@ public {}
+@ public
 fn truncate_output(string text, signed max_chars) → string {
     if max_chars ≼ 0 or text.length() ≼ max_chars {
         return text
@@ -470,108 +128,12 @@ fn truncate_output(string text, signed max_chars) → string {
     return "§\n... [truncated at § chars; total § chars]"(head, max_chars, text.length())
 }
 
-fn call_compiler_route(string name, string wire) → string ⇥ string {
-    if name ≡ "faber_check_file" {
-        return compiler.check_file(wire)
-    }
-
-    if name ≡ "faber_document_symbols" {
-        return compiler.document_symbols(wire)
-    }
-
-    if name ≡ "faber_workspace_symbols" {
-        return compiler.workspace_symbols(wire)
-    }
-
-    if name ≡ "faber_hover" {
-        return compiler.hover(wire)
-    }
-
-    if name ≡ "faber_definition" {
-        return compiler.definition(wire)
-    }
-
-    if name ≡ "faber_references" {
-        return compiler.references(wire)
-    }
-
-    if name ≡ "faber_format_source" {
-        return compiler.format_source(wire)
-    }
-
-    if name ≡ "faber_emit_ir" {
-        return compiler.emit_ir(wire)
-    }
-
-    if name ≡ "faber_explain" {
-        return compiler.explain(wire)
-    }
-
-    if name ≡ "faber_corpus_search" {
-        return compiler.corpus_search(wire)
-    }
-
-    if name ≡ "faber_doc" {
-        return compiler.doc(wire)
-    }
-
-    return compiler.check_source(wire)
-}
-
-fn run_compiler_tool(string name, map<string, value> args) → string {
-    mut string wire ← ""
-    mut string reply ← ""
-
+@ public
+fn execute(string name, string raw_args, signed max_output) → string {
     do {
-        let value tree ↤ args
-        let json doc ↤ tree
-        wire ← json.stringify(doc)
-        reply ← call_compiler_route(name, wire)
-        return reply
-    }
-    catch err {
-        return "error: compiler tools unavailable: §"(err)
-    }
-}
-
-@ public {}
-fn execute(string name, string raw_args, bool read_only, signed max_output) → string {
-    do {
-        if read_only and name ∈ ["shell", "write_file", "edit_file"] {
-            return "error: tool '§' is disabled in --read-only mode"(name)
-        }
-
-        let map<string, value> args ← parse_args_map(raw_args)
-
-        if name ≡ "read_file" {
-            return truncate_output(run_read_file(args), max_output)
-        }
-
-        if name ≡ "list_dir" {
-            return truncate_output(run_list_dir(args), max_output)
-        }
-
-        if name ≡ "grep" {
-            return truncate_output(run_grep(args), max_output)
-        }
-
-        if name ≡ "shell" {
-            return truncate_output(run_shell(args), max_output)
-        }
-
-        if name ≡ "write_file" {
-            return truncate_output(run_write_file(args), max_output)
-        }
-
-        if name ≡ "edit_file" {
-            return truncate_output(run_edit_file(args), max_output)
-        }
-
-        if name ∈ ["faber_check_source", "faber_check_file", "faber_document_symbols", "faber_workspace_symbols", "faber_hover", "faber_definition", "faber_references", "faber_format_source", "faber_emit_ir", "faber_explain", "faber_corpus_search", "faber_doc"] {
-            return truncate_output(run_compiler_tool(name, args), max_output)
-        }
-
-        return "error: unknown tool '§'"(name)
+        let string wire ← build_call_wire(name, raw_args)
+        let string reply ← compiler.tools_call(wire)
+        return truncate_output(reply, max_output)
     }
     catch err {
         return "error: §"(err)

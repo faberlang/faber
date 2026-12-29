@@ -10,7 +10,7 @@ import from "./config"
 import from "./gateway"
 import from "./tools"
 
-@ public {}
+@ public
 fn make_message(string role, string content) → value {
     mut map<string, value> msg ← empty
     msg["role"] ↤ role
@@ -26,7 +26,7 @@ fn make_tool_message(string tool_call_id, string content) → value {
     return msg ↦ value
 }
 
-@ public {}
+@ public
 fn load_seed_messages(string path) → list<value> ⇥ string {
     let string raw ← config.read_text_file(path).trim()
     let string wrapped ← when raw.starts_with("[") then «{"messages":§}»(raw) else raw
@@ -67,7 +67,7 @@ fn write_event(string path, map<string, value> ev) → void {
     config.append_event_file(path, ev)
 }
 
-@ public {}
+@ public
 class UsageTotals {
     mut signed prompt_tokens = 0
     mut signed completion_tokens = 0
@@ -75,7 +75,7 @@ class UsageTotals {
 }
 
 # One local formula is the only source of cost: provider-reported usage.cost is ignored.
-@ public {}
+@ public
 fn turn_cost_usd(signed prompt_tokens, signed completion_tokens, float prompt_rate, float completion_rate) → float {
     let float p ↤ prompt_tokens ⊥ 0.0
     let float c ↤ completion_tokens ⊥ 0.0
@@ -85,7 +85,7 @@ fn turn_cost_usd(signed prompt_tokens, signed completion_tokens, float prompt_ra
     return rounded / 100000000.0
 }
 
-@ public {}
+@ public
 fn turn_usage_event(mut UsageTotals totals, config.Config cfg, signed step, gateway.TurnResult turn) → map<string, value> {
     let float cost ← turn_cost_usd(turn.prompt_tokens, turn.completion_tokens, cfg.prompt_usd_per_1m, cfg.completion_usd_per_1m)
     totals.prompt_tokens ← totals.prompt_tokens + turn.prompt_tokens
@@ -109,7 +109,7 @@ fn turn_usage_event(mut UsageTotals totals, config.Config cfg, signed step, gate
     return ev
 }
 
-@ public {}
+@ public
 fn log_turn_usage(config.Config cfg, signed step, mut UsageTotals totals, gateway.TurnResult turn) → void {
     let map<string, value> ev ← turn_usage_event(mut totals, cfg, step, turn)
 
@@ -161,16 +161,13 @@ fn log_max_steps_event(config.Config cfg, signed step, bool synthesized, signed 
 fn run_tool_calls(config.Config cfg, signed step, list<gateway.ToolCall> calls, mut list<value> messages) async → void {
     for from calls let tc {
         log_tool_event(cfg, step, tc)
-        mut string result ← ""
-        result ← tools.execute(tc.name, tc.arguments, cfg.read_only, cfg.max_tool_output)
+        let string result ← tools.execute(tc.name, tc.arguments, cfg.max_tool_output)
         messages.append(make_tool_message(tc.id, result))
     }
 }
 
 fn log_step_request(config.Config cfg, signed step, bool synthesize) → void {
-    if ¬ cfg.verbose {
-        return
-    }
+    if ¬ cfg.verbose then return
 
     if synthesize {
         console.err ⇇ "[step §/§] final synthesis step (tools disabled)\n"(step + 1, cfg.max_steps)
@@ -183,20 +180,18 @@ fn log_step_request(config.Config cfg, signed step, bool synthesize) → void {
 const signed MAX_LENGTH_RETRIES = 2
 const signed MAX_REASONING_EXCERPT_CHARS = 6000
 
-@ public {}
+@ public
 fn should_retry_length_truncation(gateway.TurnResult turn, bool has_next_step, signed retries_used) → bool {
     if ¬ has_next_step or retries_used ≽ MAX_LENGTH_RETRIES {
         return false
     }
 
-    if turn.tool_calls.length() ≻ 0 {
-        return false
-    }
+    if turn.tool_calls.length() ≻ 0 then return false
 
     return turn.finish_reason ≡ "length" or turn.content.trim().length() ≡ 0
 }
 
-@ public {}
+@ public
 fn tail_excerpt(string text, signed max_chars) → string {
     let string trimmed ← text.trim()
 
@@ -212,9 +207,7 @@ fn tail_excerpt(string text, signed max_chars) → string {
 fn length_warning_prefix(signed max_tokens, signed attempt, signed max_attempts) → string {
     let string budget ← when max_tokens ≻ 0 then "§-token per-turn max_tokens limit (which includes both reasoning and output)"(max_tokens) else "per-turn max_tokens limit (which includes both reasoning and output)"
 
-    if attempt ≽ max_attempts {
-        return "Hit the § (warning §/§ — FINAL warning: hitting this limit again will terminate this session immediately)."(budget, attempt, max_attempts)
-    }
+    if attempt ≽ max_attempts then return "Hit the § (warning §/§ — FINAL warning: hitting this limit again will terminate this session immediately)."(budget, attempt, max_attempts)
 
     return "Hit the § (warning §/§ — repeated hits will terminate this session)."(budget, attempt, max_attempts)
 }
@@ -222,28 +215,22 @@ fn length_warning_prefix(signed max_tokens, signed attempt, signed max_attempts)
 fn empty_stop_warning_prefix(string finish_reason, signed attempt, signed max_attempts) → string {
     let string fr ← when finish_reason.length() ≻ 0 then finish_reason else "unknown"
 
-    if attempt ≽ max_attempts {
-        return "Received an empty turn (finish_reason=§, no content or tool calls; warning §/§ — FINAL warning: another empty turn will terminate this session immediately)."(fr, attempt, max_attempts)
-    }
+    if attempt ≽ max_attempts then return "Received an empty turn (finish_reason=§, no content or tool calls; warning §/§ — FINAL warning: another empty turn will terminate this session immediately)."(fr, attempt, max_attempts)
 
     return "Received an empty turn (finish_reason=§, no content or tool calls; warning §/§ — repeated empty turns will terminate this session)."(fr, attempt, max_attempts)
 }
 
-@ public {}
+@ public
 fn build_length_nudge(gateway.TurnResult turn, signed max_tokens, signed attempt, signed max_attempts) → string {
     let bool is_len ← turn.finish_reason ≡ "length"
     let string notice ← when is_len then length_warning_prefix(max_tokens, attempt, max_attempts) else empty_stop_warning_prefix(turn.finish_reason, attempt, max_attempts)
     let bool empty_content ← turn.content.trim().length() ≡ 0
 
-    if ¬ empty_content {
-        return "§ Your previous response was truncated mid-output. Keep reasoning minimal and emit the complete final response/JSON concisely in one turn without repeating earlier reasoning."(notice)
-    }
+    if ¬ empty_content then return "§ Your previous response was truncated mid-output. Keep reasoning minimal and emit the complete final response/JSON concisely in one turn without repeating earlier reasoning."(notice)
 
     let string excerpt ← tail_excerpt(turn.reasoning, MAX_REASONING_EXCERPT_CHARS)
 
-    if excerpt.length() ≻ 0 {
-        return "§ Your turn ended before emitting output. Working notes right before it stopped:\n---\n§\n---\nPick up from these conclusions without re-analyzing from scratch, stay well under the turn token budget, and immediately emit your concise final response/JSON or next tool call."(notice, excerpt)
-    }
+    if excerpt.length() ≻ 0 then return "§ Your turn ended before emitting output. Working notes right before it stopped:\n---\n§\n---\nPick up from these conclusions without re-analyzing from scratch, stay well under the turn token budget, and immediately emit your concise final response/JSON or next tool call."(notice, excerpt)
 
     return "§ Your previous turn produced no output or tool calls. Stay well under the turn token budget and immediately emit your concise final response/JSON or next tool call."(notice)
 }
@@ -307,10 +294,16 @@ fn finish_past_budget_tools(config.Config cfg, signed step, gateway.TurnResult t
     return 3
 }
 
-@ public {}
+fn load_tool_defs(config.Config cfg) → list<value> ⇥ string {
+    if ¬ cfg.enable_tools then return empty
+
+    return tools.definitions(cfg.read_only)
+}
+
+@ public
 fn run(config.Config cfg) async → signed ⇥ string {
     mut list<value> messages ← init_messages(cfg)
-    let list<value> tool_defs ← when cfg.enable_tools then tools.definitions(cfg.read_only) else empty
+    let list<value> tool_defs ← load_tool_defs(cfg)
     mut UsageTotals usage ← UsageTotals {}
     mut signed length_retries ← 0
     let signed total_budget ← cfg.max_steps + MAX_LENGTH_RETRIES
@@ -339,13 +332,9 @@ fn run(config.Config cfg) async → signed ⇥ string {
 
         messages.append(turn.raw_message)
 
-        if turn.tool_calls.length() ≡ 0 {
-            return finish_text_turn(cfg, step, turn, length_retries)
-        }
+        if turn.tool_calls.length() ≡ 0 then return finish_text_turn(cfg, step, turn, length_retries)
 
-        if past_tool_budget {
-            return finish_past_budget_tools(cfg, step, turn)
-        }
+        if past_tool_budget then return finish_past_budget_tools(cfg, step, turn)
 
         let void ? ← await run_tool_calls(cfg, step, turn.tool_calls, mut messages)
     }

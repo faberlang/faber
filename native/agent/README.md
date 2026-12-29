@@ -163,6 +163,25 @@ delegate non-compiler routes to `LeafDispatch` (precedent:
   stub-LLM tool-call turn. `faber test` in this package: 27
   passed (gateway stub test is timing-flaky under the JIT runner).
 
+## Follow-on: dynamic plugin catalog + workspace tool plugins
+
+- `faber-compiler-host` now exposes `faber:compiler/tools_call`
+  alongside `faber:compiler/tools_list`, filters `tools_list` in
+  `--read-only` mode, enforces read-only annotations uniformly in
+  `call_tool`, deduplicates `ToolRegistry::register`, and ships
+  the six workspace `AgentTool` plugins (`read_file`, `list_dir`,
+  `grep`, `write_file`, `edit_file`, `shell`) bound to
+  `WorkspaceRoots` with canonical symlink confinement, real write
+  error propagation, bounded 120s shell execution, and scrubbing
+  of both built-in and configured `api_key_env` secrets.
+- `native/agent` (`compiler.fab`, `tools.fab`, `agent.fab`) no
+  longer hardcodes tool schemas or file/shell implementations:
+  it discovers the active session's toolset dynamically from
+  `faber:compiler/tools_list` and dispatches every tool call
+  through `faber:compiler/tools_call`. Any `AgentTool` registered
+  on `CliDispatch` is immediately advertised and callable without
+  rebuilding `native/agent`.
+
 ## Not done (next steps if promoted)
 
 1. Stage-1 generation is build-time via `faber-thin`
@@ -171,9 +190,9 @@ delegate non-compiler routes to `LeafDispatch` (precedent:
    feature is part of `all-emitters`. Remaining: locked-release
    pregenerated-reuse flow validation on a real release build.
 2. Split the three over-budget functions; drop the budget raise.
-3. Dynamic tool advertisement from `tools_list`; shell/write
-   gating defaults. (`LEGATUS_*` env remains only as the final
+3. External MCP servers as `AgentTool` plugins; shell/write
+   approval UX. (`LEGATUS_*` env remains only as the final
    fallback below `[agent]` config.)
 4. Phase-2 gated routes (`test_run`, `corpus_run`, `run_source`,
-   `emit_target`, host-confined writes) per the route design.
+   `emit_target`) per the route design.
 5. Sub-agent spawning (explicitly deferred).
