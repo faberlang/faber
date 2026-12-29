@@ -16,6 +16,74 @@ pub struct LsaData {
     pub endpoints: Vec<String>,
 }
 
+/// Accept newer advertisements, including an endpoint-aware upgrade at equal version.
+pub fn should_accept_lsa(previous: &LsaData, incoming: &LsaData) -> bool {
+    let old = (previous.incarnation, previous.seq);
+    let new = (incoming.incarnation, incoming.seq);
+    new > old
+        || (new == old
+            && previous.endpoints.is_empty()
+            && !incoming.endpoints.is_empty()
+            && previous.neighbors == incoming.neighbors
+            && previous.routes == incoming.routes)
+}
+
+/// Whether a conversation frame terminates both halves of a transit splice.
+pub fn splice_terminal(kind: crate::FrameKind, flags: u8, initiator: bool) -> bool {
+    use crate::{FLAG_END_STREAM, FrameKind};
+    matches!(kind, FrameKind::Error | FrameKind::Cancel)
+        || (!initiator
+            && (kind == FrameKind::Done
+                || (kind == FrameKind::Item && flags & FLAG_END_STREAM != 0)))
+}
+
+/// Populate reusable BFS scratch buffers for symmetric, live mesh adjacencies.
+pub fn shortest_paths<'a>(
+    me: u16,
+    neighbors: impl Fn(u16) -> Option<&'a [u16]>,
+    live: impl Fn(u16) -> bool,
+    dist: &mut [u32],
+    first: &mut [u32],
+    visited: &mut Vec<u16>,
+    queue: &mut std::collections::VecDeque<u16>,
+) {
+    for &id in visited.iter() {
+        if let Some(d) = dist.get_mut(usize::from(id)) {
+            *d = u32::MAX;
+        }
+        if let Some(f) = first.get_mut(usize::from(id)) {
+            *f = u32::MAX;
+        }
+    }
+    visited.clear();
+    queue.clear();
+    dist[usize::from(me)] = 0;
+    first[usize::from(me)] = u32::MAX;
+    visited.push(me);
+    queue.push_back(me);
+    while let Some(u) = queue.pop_front() {
+        let d = dist[usize::from(u)];
+        let fh = first[usize::from(u)];
+        let Some(adjacent) = neighbors(u) else {
+            continue;
+        };
+        for &v in adjacent {
+            let idx = usize::from(v);
+            if idx >= dist.len()
+                || dist[idx] != u32::MAX
+                || (u == me && !live(v))
+                || !neighbors(v).is_some_and(|other| other.binary_search(&u).is_ok())
+            {
+                continue;
+            }
+            dist[idx] = d.saturating_add(1);
+            first[idx] = if fh == u32::MAX { u32::from(v) } else { fh };
+            visited.push(v);
+            queue.push_back(v);
+        }
+    }
+}
+
 /// Maximum number of advertised network endpoints in one LSA.
 pub const MAX_LSA_ENDPOINTS: usize = 16;
 const MAX_ENDPOINT_LEN: usize = 512;

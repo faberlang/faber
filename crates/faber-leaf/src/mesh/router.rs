@@ -31,14 +31,17 @@ fn lsa_payload_for_peer(entry: &LsaEntry, supports_endpoints: bool) -> Vec<u8> {
 }
 
 fn should_accept_lsa(prev: &LsaEntry, decoded: &faber_channel_wire::routing::LsaData) -> bool {
-    let previous = (prev.incarnation, prev.seq);
-    let incoming = (decoded.incarnation, decoded.seq);
-    incoming > previous
-        || (incoming == previous
-            && prev.endpoints.is_empty()
-            && !decoded.endpoints.is_empty()
-            && prev.neighbors == decoded.neighbors
-            && prev.routes == decoded.routes)
+    faber_channel_wire::routing::should_accept_lsa(
+        &faber_channel_wire::routing::LsaData {
+            origin: prev.origin,
+            incarnation: prev.incarnation,
+            seq: prev.seq,
+            neighbors: prev.neighbors.clone(),
+            routes: prev.routes.clone(),
+            endpoints: prev.endpoints.clone(),
+        },
+        decoded,
+    )
 }
 
 /// Sentinel for unvisited nodes in `bfs_dist` (disjoint from all `u16` hop counts).
@@ -341,55 +344,15 @@ impl NodeState {
             self.bfs_fh.resize(cap, BFS_NO_FIRST_HOP);
         }
 
-        // Clear only previously visited slots in O(visited).
-        for &v in &self.bfs_visited {
-            let idx = usize::from(v);
-            if idx < self.bfs_dist.len() {
-                self.bfs_dist[idx] = BFS_UNVISITED;
-                self.bfs_fh[idx] = BFS_NO_FIRST_HOP;
-            }
-        }
-        self.bfs_visited.clear();
-        self.bfs_queue.clear();
-
-        let me = usize::from(self.my_id);
-        self.bfs_dist[me] = 0;
-        self.bfs_fh[me] = BFS_NO_FIRST_HOP;
-        self.bfs_visited.push(self.my_id);
-        self.bfs_queue.push_back(self.my_id);
-
-        while let Some(u) = self.bfs_queue.pop_front() {
-            let u_idx = usize::from(u);
-            let d = self.bfs_dist[u_idx];
-            let fh = self.bfs_fh[u_idx];
-            let Some(lsa_u) = self.lsdb.get(&u) else {
-                continue;
-            };
-            for &v in &lsa_u.neighbors {
-                let v_idx = usize::from(v);
-                if v_idx >= self.bfs_dist.len() || self.bfs_dist[v_idx] != BFS_UNVISITED {
-                    continue;
-                }
-                if u == self.my_id && !self.peer_to_conn.contains_key(&v) {
-                    continue;
-                }
-                let symmetric = self
-                    .lsdb
-                    .get(&v)
-                    .is_some_and(|lv| lv.neighbors.binary_search(&u).is_ok());
-                if !symmetric {
-                    continue;
-                }
-                self.bfs_dist[v_idx] = d.saturating_add(1);
-                self.bfs_fh[v_idx] = if fh == BFS_NO_FIRST_HOP {
-                    u32::from(v)
-                } else {
-                    fh
-                };
-                self.bfs_visited.push(v);
-                self.bfs_queue.push_back(v);
-            }
-        }
+        faber_channel_wire::routing::shortest_paths(
+            self.my_id,
+            |id| self.lsdb.get(&id).map(|lsa| lsa.neighbors.as_slice()),
+            |id| self.peer_to_conn.contains_key(&id),
+            &mut self.bfs_dist,
+            &mut self.bfs_fh,
+            &mut self.bfs_visited,
+            &mut self.bfs_queue,
+        );
 
         self.route_gen = self.route_gen.saturating_add(1);
         let cur_gen = self.route_gen;

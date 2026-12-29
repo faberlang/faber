@@ -7,6 +7,7 @@
 
 pub mod protocol;
 pub mod reactor;
+pub mod relay;
 pub mod routing;
 pub mod sys;
 
