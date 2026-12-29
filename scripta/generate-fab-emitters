@@ -1,23 +1,25 @@
 #!/usr/bin/env python3
-"""Stage-1 generator: emit Norma and pure-Faber emitters to Rust.
+"""Stage-1 generation driver: build faber-thin, then build the wrapper
+crates whose build scripts emit their Faber packages at build time.
 
-Runs a Stage-1 `faber` binary (typically `target/<profile>/faber-thin`, which
-links `faber_cli` + `faber-emit-rust`) against each selected pure-Faber emitter
-package and writes `<out>/<target>.rs` for Stage-2 compilation into
-`faber-bundle` (`faber-full`).
-
-Only overwrites `<out>/<target>.rs` when content actually changes so Cargo
-fingerprints stay warm across incremental Stage-2 builds.
+Generation itself lives in each wrapper crate's build.rs (shared
+helper: emitters-gen/stage1_build.rs), which invokes the Stage-1
+faber-thin binary located via FABER_THIN_BIN (set here) or the
+target directory. This script only orchestrates: resolve or build
+faber-thin, then cargo-build the selected gen crates with
+FABER_GENERATED_EMITTERS_DIR pointing at --out so fresh raw output
+is cached there for downstream (locked-release) reuse.
 
 Usage:
-  scripta/generate-fab-emitters [--faber <path>] [--out <dir>] [TARGET ...]
+  scripta/generate-fab-emitters [--faber <path>] [--out <dir>] [--jobs N] [TARGET ...]
+
+Targets: norma, agent, fortran, haskell, pascal, isa, wasm, wgsl
+(default: all).
 """
 
 from __future__ import annotations
 
 import argparse
-import concurrent.futures
-import hashlib
 import os
 import subprocess
 import sys
@@ -26,133 +28,99 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
-# Pure-Faber emitters wired into `emitters-gen/*` and `faber-bundle`.
-DEFAULT_TARGETS: tuple[str, ...] = (
-    "fortran",
-    "haskell",
-    "pascal",
-    "isa",
-    "wasm",
-    "wgsl",
-)
+PACKAGES: dict[str, str] = {
+    "norma": "faber-gen-norma",
+    "agent": "faber-gen-agent",
+    "fortran": "faber-gen-fortran",
+    "haskell": "faber-gen-haskell",
+    "pascal": "faber-gen-pascal",
+    "isa": "faber-gen-isa",
+    "wasm": "faber-gen-wasm",
+    "wgsl": "faber-gen-wgsl",
+}
+
+DEFAULT_TARGETS: tuple[str, ...] = tuple(PACKAGES)
 
 
-def resolve_faber(explicit: Path | None) -> Path:
-    if explicit is not None:
-        resolved = explicit.resolve()
-        if not resolved.is_file():
-            raise SystemExit(f"generate-fab-emitters: --faber not found: {resolved}")
-        return resolved
-    target_dir = Path(os.environ.get("CARGO_TARGET_DIR") or (ROOT / "target"))
+def target_dir() -> Path:
+    return Path(os.environ.get("CARGO_TARGET_DIR") or (ROOT / "target"))
+
+
+def locate_thin() -> Path | None:
     exe_suffix = ".exe" if sys.platform == "win32" else ""
     for profile in ("release", "debug"):
-        cand = target_dir / profile / f"faber-thin{exe_suffix}"
+        cand = target_dir() / profile / f"faber-thin{exe_suffix}"
         if cand.is_file():
             return cand
-    raise SystemExit(
-        "generate-fab-emitters: could not locate faber-thin; "
-        "build it first (`cargo build -p faber-bundle --bin faber-thin "
-        "--no-default-features --features emit-rust`) or pass --faber <path>"
-    )
+    return None
 
 
-def emit_one(faber: Path, out_dir: Path, target: str) -> tuple[str, bool, str]:
-    pkg_dir = ROOT / "native" / "norma" if target == "norma" else ROOT / "emitters" / target
-    if not pkg_dir.is_dir():
-        return target, False, f"missing package directory: {pkg_dir}"
-    emit_env = os.environ.copy()
-    fingerprint = None
-    if target == "norma":
-        emit_env.pop("FABER_STAGE1_EXTERNAL_NORMA", None)
-        probe = subprocess.run(
-            [str(faber), "--print-norma-fingerprint", str(ROOT)],
-            capture_output=True, text=True, encoding="utf-8", env=emit_env, check=False,
-        )
-        fingerprint = probe.stdout.strip()
-        if probe.returncode or len(fingerprint) != 64 or any(c not in "0123456789abcdef" for c in fingerprint):
-            return target, False, "rebuild faber-thin for this checkout: " + probe.stderr.strip()
-    else:
-        emit_env["FABER_STAGE1_EXTERNAL_NORMA"] = "1"
-    t0 = time.monotonic()
-    res = subprocess.run(
-        [str(faber), "emit", "--target", "rust", "--library", str(pkg_dir)],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        check=False,
-        env=emit_env,
-    )
-    dt = time.monotonic() - t0
+def build_thin(jobs: int | None) -> Path:
+    cmd = [
+        "cargo", "build", "-p", "faber-bundle", "--bin", "faber-thin",
+        "--no-default-features", "--features", "emit-rust,prebuilt-clif-runtime",
+    ]
+    if jobs:
+        cmd += ["-j", str(jobs)]
+    print("generate-fab-emitters: building faber-thin", flush=True)
+    res = subprocess.run(cmd, cwd=ROOT)
     if res.returncode != 0:
-        detail = (res.stderr or res.stdout).strip()
-        tail = "\n".join(detail.splitlines()[-15:])
-        return target, False, f"exit {res.returncode} ({dt:.1f}s):\n{tail}"
-    dest = out_dir / f"{target}.rs"
-    content = res.stdout
-    if target == "norma":
-        lines = content.splitlines()
-        has_module = any(line.startswith("pub mod ") and line.rstrip().endswith(" {") for line in lines)
-        has_main = any(line.startswith(("fn main(", "pub fn main(")) for line in lines)
-        has_self_reexport = any(line.lstrip().startswith("pub use faber_gen_norma::") for line in lines)
-        if not has_module or has_main or has_self_reexport:
-            return target, False, (
-                "invalid generated Norma source; expected an exported module, no entry main "
-                "and no external Norma reexports; regenerate with the current faber-thin"
-            )
-    if target in DEFAULT_TARGETS and not any(
-        line.lstrip().startswith("pub use faber_gen_norma::")
-        for line in content.splitlines()
-    ):
-        return target, False, (
-            "generated source does not reference faber_gen_norma; "
-            "rebuild faber-thin with external Norma support and regenerate"
-        )
-    if fingerprint is not None:
-        digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
-        content = f"// faber-norma-v1 {fingerprint} {digest}\n{content}"
-    unchanged = dest.is_file() and dest.read_bytes() == content.encode("utf-8")
-    if not unchanged:
-        dest.write_bytes(content.encode("utf-8"))
-    state = "unchanged" if unchanged else "wrote"
-    return target, True, f"{state} {len(content)} bytes ({len(content.splitlines())} lines) in {dt:.1f}s"
+        raise SystemExit(f"generate-fab-emitters: faber-thin build failed ({res.returncode})")
+    thin = locate_thin()
+    if thin is None:
+        raise SystemExit("generate-fab-emitters: faber-thin build produced no binary")
+    return thin
 
 
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--faber", type=Path, default=None, help="Path to Stage-1 faber binary")
+    parser.add_argument("--faber", type=Path, default=None, help="Stage-1 faber binary (default: locate or build faber-thin)")
     parser.add_argument(
         "--out",
         type=Path,
         default=None,
-        help="Output directory for generated <target>.rs files (default: <target-dir>/generated-emitters)",
+        help="Cache directory for fresh raw generated output (default: <target-dir>/generated-emitters)",
     )
-    parser.add_argument(
-        "--jobs",
-        type=int,
-        default=min(6, os.cpu_count() or 2),
-        help="Parallel emitter invocations",
-    )
-    parser.add_argument("targets", nargs="*", help="Target names (default: all wired pure-Faber emitters)")
+    parser.add_argument("--jobs", type=int, default=None, help="Parallel cargo jobs")
+    parser.add_argument("targets", nargs="*", help="Target names (default: all Stage-1 targets)")
     args = parser.parse_args(argv)
 
-    faber = resolve_faber(args.faber)
-    default_out = Path(os.environ.get("CARGO_TARGET_DIR") or (ROOT / "target")) / "generated-emitters"
-    out_dir = (args.out or default_out).resolve()
-    out_dir.mkdir(parents=True, exist_ok=True)
-    selected = args.targets if args.targets else DEFAULT_TARGETS
-    targets = tuple(dict.fromkeys(("norma", *selected)))
+    targets = tuple(dict.fromkeys(args.targets)) if args.targets else DEFAULT_TARGETS
+    unknown = [t for t in targets if t not in PACKAGES]
+    if unknown:
+        raise SystemExit(f"generate-fab-emitters: unknown target(s) {unknown}; known: {sorted(PACKAGES)}")
 
-    print(f"generate-fab-emitters: using {faber} -> {out_dir} ({len(targets)} target(s))", flush=True)
-    failed = 0
-    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
-        futures = [pool.submit(emit_one, faber, out_dir, t) for t in targets]
-        for fut in futures:
-            target, ok, msg = fut.result()
-            tag = "ok  " if ok else "FAIL"
-            print(f"  {tag} {target:10s} {msg}", flush=True)
-            if not ok:
-                failed += 1
-    return 1 if failed else 0
+    if args.faber is not None:
+        thin = args.faber.resolve()
+        if not thin.is_file():
+            raise SystemExit(f"generate-fab-emitters: --faber not found: {thin}")
+    else:
+        thin = locate_thin() or build_thin(args.jobs)
+
+    out_dir = (args.out or (target_dir() / "generated-emitters")).resolve()
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    env = os.environ.copy()
+    env["FABER_THIN_BIN"] = str(thin)
+    env["FABER_GENERATED_EMITTERS_DIR"] = str(out_dir)
+
+    cmd = ["cargo", "build"]
+    if args.jobs:
+        cmd += ["-j", str(args.jobs)]
+    for target in targets:
+        cmd += ["-p", PACKAGES[target]]
+    print(f"generate-fab-emitters: using {thin} -> {out_dir} ({len(targets)} target(s))", flush=True)
+    t0 = time.monotonic()
+    res = subprocess.run(cmd, cwd=ROOT, env=env)
+    if res.returncode != 0:
+        print(f"generate-fab-emitters: FAILED ({res.returncode}) after {time.monotonic() - t0:.1f}s")
+        return res.returncode
+    for target in targets:
+        cached = out_dir / f"{target}.rs"
+        state = f"cached {cached}" if cached.is_file() else "built (no cache write)"
+        print(f"generate-fab-emitters: {state}")
+    print(f"generate-fab-emitters: done in {time.monotonic() - t0:.1f}s")
+    return 0
 
 
 if __name__ == "__main__":

@@ -390,6 +390,10 @@ else
 fi
 
 # Stage 2: compile remaining emitters + Stage-1 generated emitters reusing libfaber_cli.rlib
+# Wrapper build scripts emit via faber-thin at build time; point them at the
+# Stage-1 binary built above (empty in the pre-generated reuse flow, where
+# the cache dir below is authoritative).
+export FABER_THIN_BIN="${STAGE1_BIN_OVERRIDE:-${HOST_STAGE1_BINARY:-${STAGE1_BINARY:-}}}"
 if [[ "$TRIPLE" == *-linux-gnu ]]; then
   if [[ -z "$ZIG_VERSION" ]]; then
     command -v cargo-zigbuild >/dev/null && command -v zig >/dev/null \
