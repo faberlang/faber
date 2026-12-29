@@ -11,6 +11,8 @@ mod check_annotation_stage_lints_test;
 #[cfg(feature = "mir-clif")]
 mod clif_alloc_probe_test;
 #[cfg(feature = "mir-clif")]
+mod clif_async_timer_pipeline_test;
+#[cfg(feature = "mir-clif")]
 mod clif_byte_list_probe_test;
 #[cfg(feature = "mir-clif")]
 mod clif_carrier_chain_pipeline_test;

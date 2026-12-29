@@ -1084,6 +1084,8 @@ pub(super) struct ProtocolState {
     pub(super) byte_list_valors: FxHashSet<Slot>,
     /// Conversation handles opened once and consumed by a single `sermo_convert`.
     pub(super) one_shot_sermo: FxHashSet<Slot>,
+    /// Clock conversations from async bodies eligible for an explicitly admitted host timer.
+    pub(super) async_timer_sermo: FxHashSet<Slot>,
 }
 
 #[cfg(test)]
