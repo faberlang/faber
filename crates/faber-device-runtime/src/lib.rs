@@ -53,3 +53,24 @@ pub mod system_registry;
 
 #[cfg(test)]
 pub mod test_support;
+
+/// Install the host's compiler reentry command for locally spawned cluster workers.
+/// Configure this before starting runtime work; it is shared across worker threads.
+///
+/// # Errors
+/// Returns the callback if reentry was already configured.
+pub fn configure_worker_reentry(
+    factory: fn() -> std::io::Result<std::process::Command>,
+) -> Result<(), fn() -> std::io::Result<std::process::Command>> {
+    WORKER_REENTRY.set(factory)
+}
+
+static WORKER_REENTRY: std::sync::OnceLock<fn() -> std::io::Result<std::process::Command>> =
+    std::sync::OnceLock::new();
+
+fn worker_reentry_command() -> std::io::Result<std::process::Command> {
+    match WORKER_REENTRY.get() {
+        Some(factory) => factory(),
+        None => Ok(std::process::Command::new(std::env::current_exe()?)),
+    }
+}

@@ -738,10 +738,10 @@ fn metal_probe_cause(scenarios: &[SelectedScenario]) -> Option<String> {
         .min_by_key(|(scenario, variant)| scenario.variant_package(variant).as_os_str().len())?;
     let (scenario, variant) = candidate;
     let package = scenario.variant_package(variant);
-    let Some(exe) = std::env::current_exe().ok() else {
+    let Some(mut command) = crate::cli_reentry_command().ok() else {
         return Some("metal probe could not locate the running executable".to_owned());
     };
-    let Ok(output) = Command::new(exe)
+    let Ok(output) = command
         .args(["run", "--device", "metal"])
         .arg(&package)
         .output()
@@ -948,7 +948,7 @@ fn run_scenario(
         if variant.mode == "run-device" {
             built.push(((*variant).clone(), package));
         } else {
-            let mut command = Command::new(&compiler);
+            let mut command = crate::cli_command_for(&compiler);
             command
                 .arg("build")
                 .arg(&package)
@@ -1392,7 +1392,7 @@ fn run_variant(
         .collect();
     let started = Instant::now();
     let mut command = if variant.mode == "run-device" {
-        let mut cmd = Command::new(compiler);
+        let mut cmd = crate::cli_command_for(compiler);
         let device = match variant.device.as_str() {
             "gpu" => "metal",
             other => other,
@@ -2138,7 +2138,7 @@ fn query_corpus_rows(
     args: &PerfArgs,
     root: &Path,
 ) -> Result<Vec<serde_json::Value>, String> {
-    let mut cmd = Command::new(compiler);
+    let mut cmd = crate::cli_command_for(compiler);
     cmd.arg("corpus")
         .arg(input)
         .arg("--target")
@@ -2212,7 +2212,7 @@ fn time_recorded_command(
     let mut samples = Vec::with_capacity(repeat);
     let mut first_rep_ms: Option<f64> = None;
     for index in 0..(warmup + repeat) {
-        let mut child = Command::new(&argv[0]);
+        let mut child = crate::cli_command_for(Path::new(&argv[0]));
         child.args(&argv[1..]).current_dir(&cwd);
         let started = Instant::now();
         let output = run_bounded(&mut child, Stdio::null(), Duration::from_secs(120))

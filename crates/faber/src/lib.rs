@@ -19,6 +19,10 @@
 extern crate self as faber_cli;
 
 mod cli;
+mod cli_reentry;
+pub use cli_reentry::{CliReentry, configure_cli_reentry};
+use cli_reentry::{cli_command_for, cli_reentry_command, cli_reentry_configured};
+
 mod commands;
 mod explain_locale;
 mod explain_render;

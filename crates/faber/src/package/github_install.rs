@@ -336,7 +336,7 @@ fn unpack(bytes: &[u8], dest: &std::path::Path, sha: &str) -> Result<(), String>
 /// # Errors
 /// Returns an error when the build fails or does not produce exactly one executable.
 pub fn compile(snapshot: &Path, entry: &str) -> Result<Vec<u8>, String> {
-    use std::process::{Command, Stdio};
+    use std::process::Stdio;
     let out = snapshot
         .parent()
         .ok_or("invalid snapshot location")?
@@ -344,7 +344,8 @@ pub fn compile(snapshot: &Path, entry: &str) -> Result<Vec<u8>, String> {
             "build-{}",
             entry.trim_end_matches(".fab").replace('/', "_")
         ));
-    let status = Command::new(std::env::current_exe().map_err(|e| e.to_string())?)
+    let status = crate::cli_reentry_command()
+        .map_err(|e| e.to_string())?
         .args(["build", "--target", "clif", "--package", "--out-dir"])
         .arg(&out)
         .arg(snapshot.join(entry))
