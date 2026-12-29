@@ -1,7 +1,10 @@
 //! Transport-neutral mesh transit engine. The host owns all connections and I/O.
 
+mod checkpoint;
 mod control;
 mod transit;
+
+pub use checkpoint::CheckpointError;
 
 use crate::protocol::{FrameDecoder, FrameKind, ProtoError, RawFrame, encode_raw_frame};
 use crate::routing::LsaData;
