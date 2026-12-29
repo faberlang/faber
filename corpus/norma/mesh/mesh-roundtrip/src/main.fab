@@ -53,9 +53,11 @@ fn wait_endpoint(signed handle, bool present) arena → bool {
         do {
             let list<mesh.EndpointEntry> rows ← mesh.endpoints(handle)
             let bool found ← rows.any(fn (mesh.EndpointEntry row) capture ∴ endpoint_matches(row))
+
             if ¬ present and ¬ found {
                 return true
             }
+
             if present and rows.any(fn (mesh.EndpointEntry row) capture ∴ endpoint_routed(row)) {
                 return true
             }
@@ -64,15 +66,24 @@ fn wait_endpoint(signed handle, bool present) arena → bool {
             let _ ? ← err
             return false
         }
+
         time.sleep(15)
     }
+
     return false
 }
 
 fn check_endpoints(mesh.Node observer, mesh.Node origin) → bool {
     if ¬ (origin.set_endpoints(["tls://example.com:443"]) ⊥ false) then return false
+
     if ¬ wait_endpoint(observer.handle, true) then return false
+
+    let list<mesh.EndpointEntry> entries ← observer.endpoints() ⊥ empty
+
+    if ¬ entries.any(fn (mesh.EndpointEntry row) capture ∴ endpoint_routed(row)) then return false
+
     if ¬ (mesh.set_endpoints(origin.handle, empty) ⊥ false) then return false
+
     return wait_endpoint(observer.handle, false)
 }
 
