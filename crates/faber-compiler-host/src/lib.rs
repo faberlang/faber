@@ -28,11 +28,16 @@ use serde_json::{Value, json};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
 
+pub mod network;
 pub mod subagent;
 pub mod tasks;
 pub mod test_tool;
 pub mod workspace_tools;
 
+pub use network::{
+    DEFAULT_HTTP_TIMEOUT_MS, DEFAULT_MAX_BODY_BYTES, DEFAULT_MESH_TIMEOUT_MS,
+    DEFAULT_TCP_TIMEOUT_MS, NetworkConfig, NetworkHandle, register_network_tools,
+};
 pub use subagent::{AgentRunner, DEFAULT_MAX_DEPTH, SubagentConfig, register_subagent_tool};
 pub use tasks::{
     InboxBatch, TaskControl, TaskNotification, TaskStatus, TaskSupervisor, register_task_tools,
@@ -63,11 +68,22 @@ pub const INBOX_DRAIN_ROUTE: &str = "faber:compiler/inbox_drain";
 pub const INBOX_WAIT_ROUTE: &str = "faber:compiler/inbox_wait";
 
 /// Per-call context handed to plugin tools.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Default)]
 pub struct ToolCtx {
     /// Host-enforced read-only mode: tools whose definition does
     /// not declare `read_only_hint: true` are refused.
     pub read_only: bool,
+    /// Detached task supervisor owned by the calling agent session
+    /// (isolated per sub-agent on `fork_child`).
+    pub tasks: TaskSupervisor,
+}
+
+impl std::fmt::Debug for ToolCtx {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ToolCtx")
+            .field("read_only", &self.read_only)
+            .finish_non_exhaustive()
+    }
 }
 
 /// One agent tool plugin: a self-contained definition plus its
@@ -80,6 +96,14 @@ pub trait AgentTool: Send + Sync {
     /// annotations). The name determines the route via
     /// [`route_for_tool`].
     fn definition(&self) -> ToolDefinition;
+
+    /// Whether this tool spawns its own detached background task and consumes
+    /// `notify` directly (for example `spawn_agent` or inbound network
+    /// listeners). When `true`, `tasks_submit` passes `notify` straight through
+    /// instead of wrapping the call in an outer detached task.
+    fn manages_own_task(&self) -> bool {
+        false
+    }
 
     /// Execute the tool with JSON arguments. `Ok` text is the
     /// reply payload; `Err` becomes `error: …` text for the model.
@@ -500,6 +524,7 @@ impl CliDispatch {
         }
         let ctx = ToolCtx {
             read_only: self.inner.read_only,
+            tasks: self.inner.tasks.clone(),
         };
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             plugin.call(&ctx, arguments)
@@ -550,7 +575,7 @@ impl CliDispatch {
         Ok(self.call_tool(name, &arguments))
     }
 
-    fn answer_tasks_submit(&self, wire: &str) -> Result<String, (&'static str, String)> {
+    pub(crate) fn answer_tasks_submit(&self, wire: &str) -> Result<String, (&'static str, String)> {
         let payload: Value = serde_json::from_str(wire)
             .map_err(|_| ("InvalidArgument", TASKS_SUBMIT_ROUTE.to_owned()))?;
         let Some(calls) = payload.get("calls").and_then(Value::as_array) else {
@@ -628,9 +653,12 @@ impl CliDispatch {
             let mut args = raw_args;
             let mut detach_now = false;
             let mut notify = true;
-            if name != "spawn_agent"
-                && let Value::Object(fields) = &mut args
-            {
+            let manages_own = self
+                .inner
+                .registry
+                .get(&name)
+                .is_some_and(|tool| tool.manages_own_task());
+            if !manages_own && let Value::Object(fields) = &mut args {
                 if let Some(flag) = fields.remove("detached").and_then(|v| v.as_bool()) {
                     detach_now = flag;
                 }
