@@ -23,11 +23,21 @@ use crate::runtime::{
     SpanPlacement, StreamEvent,
 };
 use crate::stream::{Ring, StreamHostInputs, StreamOutcome};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Opaque id for a module or buffer owned by a [`DeviceSession`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct SessionHandle(u64);
+
+/// Facts measured over a complete first upload to a watched allocation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UploadFacts {
+    pub bytes: u64,
+    pub i32_min: Option<i32>,
+    pub i32_max: Option<i32>,
+    pub u8_min: u8,
+    pub u8_max: u8,
+}
 
 impl SessionHandle {
     /// Session-local id, for constructing a buffer launch argument.
@@ -101,9 +111,105 @@ pub struct DeviceSession {
     next_readback: u64,
     closed: bool,
     trace: Option<Vec<SessionTraceEvent>>,
+    track_uploads: bool,
+    watched_upload_sizes: BTreeSet<u64>,
+    first_uploads: BTreeMap<u64, u64>,
+    upload_facts: BTreeMap<u64, UploadFacts>,
 }
 
 impl DeviceSession {
+    /// Track complete first writes to subsequent allocations. Existing buffers
+    /// are deliberately excluded because their prior state is unknown.
+    pub fn watch_first_upload_size(&mut self, bytes: u64) {
+        if bytes != 0 {
+            self.track_uploads = true;
+            self.watched_upload_sizes.insert(bytes);
+        }
+    }
+
+    #[must_use]
+    pub fn upload_facts(&self, handle: SessionHandle) -> Option<UploadFacts> {
+        self.upload_facts.get(&handle.id()).copied()
+    }
+
+    /// Forget facts before a host backing changes or becomes stale.
+    pub fn invalidate_upload_facts(&mut self, handle: SessionHandle) {
+        self.invalidate_upload(handle.id());
+    }
+
+    fn record_allocation(
+        &mut self,
+        handle: SessionHandle,
+        len: u64,
+        eligible: bool,
+    ) -> SessionHandle {
+        if self.track_uploads && eligible && self.watched_upload_sizes.contains(&len) {
+            self.first_uploads.insert(handle.id(), len);
+        }
+        handle
+    }
+
+    fn invalidate_upload(&mut self, id: u64) {
+        if !self.track_uploads {
+            return;
+        }
+        self.first_uploads.remove(&id);
+        self.upload_facts.remove(&id);
+    }
+
+    fn invalidate_arguments(&mut self, args: &[Arg<'_>], readonly: &[SessionHandle]) {
+        if !self.track_uploads {
+            return;
+        }
+        for arg in args {
+            if let Arg::Buffer { id, .. } = arg
+                && !readonly.iter().any(|handle| handle.id() == *id)
+            {
+                self.invalidate_upload(*id);
+            }
+        }
+    }
+
+    fn completed_first_upload(&mut self, buffer: SessionHandle, offset: u64, bytes: &[u8]) {
+        if !self.track_uploads {
+            return;
+        }
+        let expected = self.first_uploads.remove(&buffer.id());
+        if offset != 0 || expected != u64::try_from(bytes.len()).ok() || bytes.is_empty() {
+            return;
+        }
+        let (mut u8_min, mut u8_max) = (u8::MAX, u8::MIN);
+        let (mut i32_min, mut i32_max) = (None, None);
+        let words = bytes.chunks_exact(4);
+        let remainder = words.remainder();
+        let aligned = remainder.is_empty();
+        for word in words {
+            for &byte in word {
+                u8_min = u8_min.min(byte);
+                u8_max = u8_max.max(byte);
+            }
+            if aligned {
+                let value = i32::from_le_bytes([word[0], word[1], word[2], word[3]]);
+                i32_min = Some(i32_min.map_or(value, |old: i32| old.min(value)));
+                i32_max = Some(i32_max.map_or(value, |old: i32| old.max(value)));
+            }
+        }
+        for &byte in remainder {
+            u8_min = u8_min.min(byte);
+            u8_max = u8_max.max(byte);
+        }
+        self.upload_facts.insert(
+            buffer.id(),
+            UploadFacts {
+                bytes: bytes.len() as u64,
+                i32_min,
+                i32_max,
+                u8_min,
+                u8_max,
+            },
+        );
+    }
+
     /// Whether launch submission needs explicit private ownership facts.
     #[must_use]
     pub fn owns_private_partitions(&self) -> bool {
@@ -182,6 +288,10 @@ impl DeviceSession {
             next_readback: 1,
             closed: false,
             trace: None,
+            track_uploads: false,
+            watched_upload_sizes: BTreeSet::new(),
+            first_uploads: BTreeMap::new(),
+            upload_facts: BTreeMap::new(),
         })
     }
 
@@ -349,7 +459,9 @@ impl DeviceSession {
     pub fn alloc(&mut self, len_bytes: u64) -> HostResult<SessionHandle> {
         self.ensure_open()?;
         match self.traced("alloc", String::new, |runtime| runtime.alloc(len_bytes)) {
-            Ok(buffer) => self.insert(HandleToken::Buffer(buffer)),
+            Ok(buffer) => self
+                .insert(HandleToken::Buffer(buffer))
+                .map(|h| self.record_allocation(h, len_bytes, true)),
             Err(error) => self.fail(error),
         }
     }
@@ -365,7 +477,9 @@ impl DeviceSession {
         match self.traced("alloc_zeroed", String::new, |runtime| {
             runtime.alloc_zeroed(len_bytes)
         }) {
-            Ok(buffer) => self.insert(HandleToken::Buffer(buffer)),
+            Ok(buffer) => self
+                .insert(HandleToken::Buffer(buffer))
+                .map(|h| self.record_allocation(h, len_bytes, false)),
             Err(error) => self.fail(error),
         }
     }
@@ -382,7 +496,9 @@ impl DeviceSession {
         match self.traced("alloc_laid_out", String::new, |runtime| {
             runtime.alloc_laid_out(len_bytes, layout)
         }) {
-            Ok(buffer) => self.insert(HandleToken::Buffer(buffer)),
+            Ok(buffer) => self
+                .insert(HandleToken::Buffer(buffer))
+                .map(|h| self.record_allocation(h, len_bytes, false)),
             Err(error) => self.fail(error),
         }
     }
@@ -403,7 +519,9 @@ impl DeviceSession {
         match self.traced("alloc_laid_out_zeroed", String::new, |runtime| {
             runtime.alloc_laid_out_zeroed(len_bytes, layout)
         }) {
-            Ok(buffer) => self.insert(HandleToken::Buffer(buffer)),
+            Ok(buffer) => self
+                .insert(HandleToken::Buffer(buffer))
+                .map(|h| self.record_allocation(h, len_bytes, false)),
             Err(error) => self.fail(error),
         }
     }
@@ -436,6 +554,9 @@ impl DeviceSession {
         bytes: &[u8],
     ) -> HostResult<()> {
         self.ensure_open()?;
+        if self.track_uploads {
+            self.upload_facts.remove(&buffer.id());
+        }
         let token = self.buffer_token(buffer)?;
         match self.traced(
             "write",
@@ -448,8 +569,14 @@ impl DeviceSession {
             },
             |runtime| runtime.write(token, offset_bytes, bytes),
         ) {
-            Ok(()) => Ok(()),
-            Err(error) => self.fail(error),
+            Ok(()) => {
+                self.completed_first_upload(buffer, offset_bytes, bytes);
+                Ok(())
+            }
+            Err(error) => {
+                self.invalidate_upload(buffer.id());
+                self.fail(error)
+            }
         }
     }
 
@@ -465,6 +592,7 @@ impl DeviceSession {
         bytes: &[u8],
     ) -> HostResult<()> {
         self.ensure_open()?;
+        self.invalidate_upload(buffer.id());
         let token = self.buffer_token(buffer)?;
         match self.traced(
             "write_async",
@@ -494,6 +622,7 @@ impl DeviceSession {
         len_bytes: u64,
     ) -> HostResult<()> {
         self.ensure_open()?;
+        self.invalidate_upload(buffer.id());
         let token = self.buffer_token(buffer)?;
         match self.traced(
             "clear",
@@ -713,7 +842,7 @@ impl DeviceSession {
         args: &[Arg<'_>],
         geometry: LaunchGeometry,
     ) -> HostResult<LaunchId> {
-        self.launch_with(module, entry, args, geometry, None)
+        self.launch_with(module, entry, args, geometry, None, &[])
     }
 
     /// [`Self::launch`] with the caller's proof of how the launch may span
@@ -731,7 +860,23 @@ impl DeviceSession {
         geometry: LaunchGeometry,
         span: &LaunchSpan,
     ) -> HostResult<LaunchId> {
-        self.launch_with(module, entry, args, geometry, Some(span))
+        self.launch_with(module, entry, args, geometry, Some(span), &[])
+    }
+
+    /// Launch while retaining facts for handles proven read-only by the caller.
+    ///
+    /// # Safety
+    /// The exact compiled entry must never write any listed physical buffer,
+    /// including through aliased bindings, for this submission.
+    pub unsafe fn launch_with_readonly(
+        &mut self,
+        module: SessionHandle,
+        entry: &str,
+        args: &[Arg<'_>],
+        geometry: LaunchGeometry,
+        readonly: &[SessionHandle],
+    ) -> HostResult<LaunchId> {
+        self.launch_with(module, entry, args, geometry, None, readonly)
     }
 
     fn launch_with(
@@ -741,8 +886,10 @@ impl DeviceSession {
         args: &[Arg<'_>],
         geometry: LaunchGeometry,
         span: Option<&LaunchSpan>,
+        readonly: &[SessionHandle],
     ) -> HostResult<LaunchId> {
         self.ensure_open()?;
+        self.invalidate_arguments(args, readonly);
         let (module_id, runtime_args) = self.translate_module_and_args(module, args, &[])?;
         let launched = self.traced(
             "launch",
@@ -793,6 +940,7 @@ impl DeviceSession {
         ring: &mut Ring<StreamEvent, Option<ReadbackToken>>,
     ) -> HostResult<StreamOutcome> {
         self.ensure_open()?;
+        self.invalidate_arguments(args, &[]);
         // Every windowed binding is replaced per chunk by a ring allocation,
         // so its handle needs no translation: passing the placeholder through
         // keeps the binding invariant (an unknown handle is refused) for every
@@ -907,6 +1055,7 @@ impl DeviceSession {
     /// Returns an invalid-handle or runtime error; a fatal one closes the session.
     pub fn release(&mut self, handle: SessionHandle) -> HostResult<()> {
         self.ensure_open()?;
+        self.invalidate_upload(handle.id());
         let Some(token) = self.handles.get(&handle.0).cloned() else {
             return self.fail(HostError::device_invalid_handle(
                 "unknown or released session handle",
@@ -934,6 +1083,8 @@ impl DeviceSession {
     ///
     /// Returns the first runtime release error after attempting all handles.
     pub fn teardown(&mut self) -> HostResult<()> {
+        self.first_uploads.clear();
+        self.upload_facts.clear();
         if self.closed && self.handles.is_empty() {
             return Ok(());
         }

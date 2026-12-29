@@ -126,6 +126,12 @@ impl SessionKernelDispatcher {
 }
 
 impl KernelDispatcher for SessionKernelDispatcher {
+    fn host_wrote(&mut self, token: DeviceToken) {
+        if let Some((_, Residency::Resident(state))) = self.residency.get_resolved(token.0) {
+            self.session.invalidate_upload_facts(state.handle);
+        }
+    }
+
     /// Claim an ordinary function only when its mapped image unit exists and is not refused.
     /// The mapping may name a separate inferred entry or the function itself.
     ///
@@ -342,6 +348,9 @@ impl KernelDispatcher for SessionKernelDispatcher {
             // session through the runtime's failure policy.
             return flushed;
         }
+        // The session owns compiled modules until teardown (and can share a
+        // module cache entry), so drop only our handles and plans here.
+        self.metal_plans.clear();
         if let Some(arena) = self.faults.take_arena() {
             self.session.release(arena).ok();
         }
