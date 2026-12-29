@@ -299,3 +299,46 @@ fn continuation_declines_shared_cell_reads() {
     )];
     assert!(plan(&f, &types, 0).is_err());
 }
+
+#[test]
+fn continuation_declines_dynamic_scopes_and_unit_error() {
+    let types = TypeTable::new();
+    let ty = MirType::semantic(types.primitive(Primitive::Int));
+    let void = MirType::semantic(types.primitive(Primitive::Void));
+    let mut f = function(ty);
+    f.return_ty = void;
+    f.blocks = vec![block(
+        0,
+        vec![yield_stmt(ty)],
+        MirTerminatorKind::Goto(MirBlockId(0)),
+    )];
+    assert!(plan(&f, &types, 0).is_ok());
+    f.error_ty = Some(void);
+    assert!(plan(&f, &types, 0).is_err());
+    f.error_ty = None;
+    for intrinsic in [
+        MirIntrinsic::DeviceBlock(MirDeviceBlockOp::Enter {
+            omnia: false,
+            handler: MirBlockId(0),
+        }),
+        MirIntrinsic::EligibilityScope(MirEligibilityScopeOp::Enter),
+    ] {
+        f.blocks[0].statements.insert(
+            0,
+            MirStatement {
+                kind: MirStatementKind::RuntimeCall {
+                    destination: None,
+                    call: MirRuntimeCall {
+                        intrinsic,
+                        args: vec![],
+                        return_ty: void,
+                    },
+                },
+                span: Span::default(),
+            },
+        );
+        assert!(plan(&f, &types, 0).is_err());
+        f.blocks[0].statements.remove(0);
+    }
+    assert!(plan(&f, &types, 0).is_ok());
+}

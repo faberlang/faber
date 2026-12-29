@@ -54,7 +54,7 @@ pub(super) fn plan(
     }
     if let Some(error_ty) = function.error_ty {
         let rep = rep_of(types, error_ty)?;
-        if !scalar_rep(rep) {
+        if !scalar_rep(rep) || rep == Rep::Unit {
             return Err(Decline::new(
                 "continuation unsupported error representation",
             ));
@@ -183,9 +183,11 @@ pub(super) fn plan(
                         MirIntrinsic::ChannelOpen
                             | MirIntrinsic::ChannelSetOpener
                             | MirIntrinsic::Channel(_)
+                            | MirIntrinsic::DeviceBlock(_)
+                            | MirIntrinsic::EligibilityScope(_)
                     )
                 {
-                    return Err(Decline::new("continuation nested cursor or channel state"));
+                    return Err(Decline::new("continuation unsupported dynamic scope"));
                 }
                 if matches!(call.intrinsic, MirIntrinsic::Suspend) {
                     if destination
