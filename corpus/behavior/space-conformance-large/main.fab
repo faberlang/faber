@@ -12,6 +12,7 @@ space Huge {
 }
 
 # Deliberately compile only: exhaustive execution would visit 10^12 points.
+@ public
 fn count_points() → unsigned {
     mut unsigned count ← 0
 
@@ -20,8 +21,4 @@ fn count_points() → unsigned {
     }
 
     return count
-}
-
-main {
-    assert count_points() ≡ 1000000000000
 }
