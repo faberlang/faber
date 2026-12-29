@@ -4,7 +4,7 @@ origin = "issue-3156"
 
 [case.expect]
 exit_nonzero = true
-stderr_contains = "integer overflow"
+stderr_contains = "a value does not fit in `i32` (assignment to `stop`)"
 
 [case.targets.c]
 diagnostics = ["E1765"]

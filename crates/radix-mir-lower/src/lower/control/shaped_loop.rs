@@ -317,7 +317,7 @@ impl FunctionBuilder<'_> {
             self.assign(MirPlace::local(binding), value, MirType::semantic(element), iter.span);
         }
         self.scopes.breakables.push(BreakableContext {
-            lane_exit: None,
+            lane_exit: matches!(target_id, Some(radix_hir::ControlTargetId::Lane(_))).then_some(increment_id),
             perge_target: Some(increment_id),
             rumpe_target: loop_after_id,
             rumpe_used: false,
@@ -404,7 +404,7 @@ impl FunctionBuilder<'_> {
         }
         self.switch_to(body_id);
         self.scopes.breakables.push(BreakableContext {
-            lane_exit: None,
+            lane_exit: matches!(target_id, Some(radix_hir::ControlTargetId::Lane(_))).then_some(increment_id),
             perge_target: Some(increment_id),
             rumpe_target: loop_after_id,
             rumpe_used: false,
