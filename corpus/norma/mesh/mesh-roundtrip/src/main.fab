@@ -315,7 +315,31 @@ fn probe_ws_relay_stream(signed h_src, signed h_dst) arena → bool {
 
     if ¬ serve_stream_turn(h_dst) then return false
 
-    return collect_stream_reply(h_src, sid)
+    let bool ok ← collect_stream_reply(h_src, sid)
+    mesh.close_stream(h_src, sid)
+    return ok
+}
+
+fn probe_node_stream_methods(mesh.Node caller, mesh.Node worker) → bool {
+    let signed sid ← caller.open_stream("@ws/svc:stream", "open-m" ↦ value) ⊥ 0
+
+    if sid ≼ 0 then return false
+
+    let void ? ← caller.send_frame(sid, "ctx-m" ↦ value) ⊥ pass
+    let void ? ← caller.finish_send(sid) ⊥ pass
+    let signed in_id ← wait_stream_open(worker.handle)
+
+    if in_id ≼ 0 or ¬ wait_stream_send_and_done(worker.handle, in_id) {
+        caller.close_stream(sid)
+        return false
+    }
+
+    let bool p1 ← worker.push_item(in_id, "m-1" ↦ value) ⊥ false
+    let bool p2 ← worker.push_item(in_id, "m-2" ↦ value) ⊥ false
+    let void ? ← worker.finish(in_id) ⊥ pass
+    let bool ok ← p1 and p2 and collect_stream_reply(caller.handle, sid)
+    caller.close_stream(sid)
+    return ok
 }
 
 fn probe_ws_relay_and_streaming() → bool {
@@ -341,14 +365,15 @@ fn probe_ws_relay_and_streaming() → bool {
         return false
     }
 
+    let bool rejected_wss_on_ws ← ¬ (caller.add_link_wss(99, r_addr, mesh.TlsConfig {}, auth) ⊥ false)
     let bool linked ← (worker.add_link_ws(0, r_addr, auth) ⊥ false) and (caller.add_link_ws(0, r_addr, auth) ⊥ false)
-    let bool converged ← linked and wait_route_hop(caller, "@ws/svc:stream", 2, 0)
-    let bool streamed ← converged and probe_ws_relay_stream(caller.handle, worker.handle)
+    let bool converged ← rejected_wss_on_ws and linked and wait_route_hop(caller, "@ws/svc:stream", 2, 0)
+    let bool streamed ← converged and probe_ws_relay_stream(caller.handle, worker.handle) and probe_node_stream_methods(caller, worker)
     let mesh.NodeStats st ← relay.stats() ⊥ mesh.NodeStats {}
     let bool ? ← caller.stop()
     let bool ? ← worker.stop()
     let bool ? ← relay.stop()
-    return streamed and st.transit_forwarded ≽ 6 and st.local_served ≡ 0 and st.active_splices ≡ 0
+    return streamed and st.transit_forwarded ≽ 12 and st.local_served ≡ 0 and st.active_splices ≡ 0
 }
 
 main {
