@@ -41,6 +41,29 @@ Only use the native probe for trusted shallow handlers. The 64 KiB guarded fiber
 
 ## Dormant channels and sparse demand
 
+### Stock runtime control
+
+On macOS, run `bash stock-control` to build the checkout's production CLIF
+runtime, compile `dormant.fab` with the installed Faber, and relink its object
+against that runtime. It runs two fresh processes with 32 open streams: stride
+32 starts one handler, while stride 1 starts all 32. Each verifies two values
+per started handler and cancels all streams. During the three-second sleep,
+the script samples RSS, process threads and open descriptors; logs and samples
+are saved under `target/`. These are snapshots, not timing or resource limits.
+The producer unit test additionally checks unread and fully exhausted cohorts,
+repeated reuse, stale handles and worker reclamation without timing thresholds.
+
+One run with Faber 1.44.0-danger-zone and the checkout debug runtime measured:
+
+| Open | Started | Threads | RSS (KiB) | Descriptors |
+| ---: | ---: | ---: | ---: | ---: |
+| 32 | 1 | 2 | 8736 | 3 |
+| 32 | 32 | 33 | 9920 | 3 |
+
+These single-process snapshots include the host thread and process baseline;
+they illustrate the cost of started handlers, not a per-registration memory
+estimate or a performance guarantee. The fixture uses no network sockets.
+
 `dormant.fab` opens all channels and takes a value from every Nth channel in descending order. After a host sleep it checks the next value from each of those channels, then cancels the entire set. A stride of 1 starts every handler. `sample` checks the peak parked and delivered counts and records thread, descriptor and RSS samples while the process sleeps. Observations are single runs. This fixture has no sockets or network, and the sleep deliberately blocks the host.
 
 ```sh
