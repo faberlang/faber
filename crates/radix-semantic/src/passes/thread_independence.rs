@@ -968,6 +968,7 @@ fn is_pure_value_method(
                 && matches!(
                     entry.receiver,
                     IntrinsicReceiver::Numeric
+                        | IntrinsicReceiver::WordBits
                         | IntrinsicReceiver::Float
                         | IntrinsicReceiver::Decimal
                         | IntrinsicReceiver::Vector

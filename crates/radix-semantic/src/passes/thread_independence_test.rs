@@ -39,6 +39,33 @@ fn intrinsic_argument_reads_keep_neighbor_check() {
 }
 
 #[test]
+fn word_bit_methods_in_thread_loops_keep_receiver_read_checks() {
+    use crate::test_support::analyze_source_la;
+    use radix_diagnostics::DiagnosticId;
+
+    let program = |word: &str, index: &str| {
+        format!(
+            "incipit {{\n    varia tensor<{word}, [4]> grid ← vacua\n    itera ex grid apud [i] filum lane sit value {{\n        grid[i] ← grid[{index}].ones()\n    }}\n}}"
+        )
+    };
+    for word in ["u32", "b32"] {
+        let own = analyze_source_la(&program(word, "i"));
+        assert!(own.success(), "{word}: {:?}", own.diagnostics);
+        let neighbor = analyze_source_la(&program(word, "i + 1"));
+        assert!(
+            neighbor.diagnostics.iter().any(|error| {
+                error.diagnostic_id == Some(DiagnosticId::LaneIndependenceUnproven)
+                    && error.args.iter().any(|arg| {
+                        arg.name == "reason" && arg.value == "written_storage_neighbor_read"
+                    })
+            }),
+            "{word}: {:?}",
+            neighbor.diagnostics
+        );
+    }
+}
+
+#[test]
 fn helper_root_substitution_keeps_unknown_and_view_order() {
     use super::{Facts, Root, Storage, Transform, substitute_roots};
     use handroll::FxHashMap;
