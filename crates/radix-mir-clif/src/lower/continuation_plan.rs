@@ -49,12 +49,16 @@ pub(super) fn plan(
     types: &TypeTable,
     prefix_size: u32,
 ) -> Lowered<ContinuationPlan> {
-    if !function.is_generator
-        || function.is_async
-        || function.is_arena
-        || function.error_ty.is_some()
-    {
+    if !function.is_generator || function.is_async || function.is_arena {
         return Err(Decline::new("unsupported continuation function state"));
+    }
+    if let Some(error_ty) = function.error_ty {
+        let rep = rep_of(types, error_ty)?;
+        if !scalar_rep(rep) {
+            return Err(Decline::new(
+                "continuation unsupported error representation",
+            ));
+        }
     }
     if function
         .params
@@ -100,11 +104,7 @@ pub(super) fn plan(
         )
     {
         let rep = rep_of(types, ty)?;
-        if !matches!(
-            rep,
-            Rep::Int | Rep::Float | Rep::Bool | Rep::Bits(_) | Rep::Unit
-        ) || wide_limbs::wide_rep_bits(rep).is_some()
-        {
+        if !scalar_rep(rep) {
             return Err(Decline::new("continuation unsupported slot representation"));
         }
         let offset =
@@ -143,10 +143,16 @@ pub(super) fn plan(
                 pending.push(default.0);
                 pending.extend(cases.iter().map(|c| c.target.0));
             }
-            MirTerminatorKind::Return(_) | MirTerminatorKind::Unreachable => {}
-            MirTerminatorKind::TryCall { .. } | MirTerminatorKind::ReturnError(_) => {
-                return Err(Decline::new("continuation failable control flow"));
+            MirTerminatorKind::TryCall {
+                ok_block,
+                error_block,
+                ..
+            } => {
+                pending.extend([ok_block.0, error_block.0]);
             }
+            MirTerminatorKind::Return(_)
+            | MirTerminatorKind::ReturnError(_)
+            | MirTerminatorKind::Unreachable => {}
         }
     }
     let mut points = Vec::new();
@@ -176,8 +182,11 @@ pub(super) fn plan(
                     return Err(Decline::new("continuation nested cursor or channel state"));
                 }
                 if matches!(call.intrinsic, MirIntrinsic::Suspend) {
-                    if destination.is_none()
+                    if destination
+                        .as_ref()
+                        .is_none_or(|place| !place.projections.is_empty())
                         || call.args.len() != 1
+                        || !scalar_rep(rep_of(types, call.return_ty)?)
                         || rep_of(types, call.return_ty)? == Rep::Unit
                     {
                         return Err(Decline::new("continuation suspend shape"));
@@ -217,6 +226,13 @@ pub(super) fn plan(
         pc_offset,
         size,
     })
+}
+
+fn scalar_rep(rep: Rep) -> bool {
+    matches!(
+        rep,
+        Rep::Int | Rep::Float | Rep::Bool | Rep::Bits(_) | Rep::Unit
+    ) && wide_limbs::wide_rep_bits(rep).is_none()
 }
 
 struct ValueUse<'a> {

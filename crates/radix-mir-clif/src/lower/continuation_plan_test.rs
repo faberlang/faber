@@ -205,3 +205,82 @@ fn continuation_declines_cross_block_values() {
     ];
     assert!(plan(&f, &types, 0).is_err());
 }
+
+#[test]
+fn continuation_void_return_yields_integer_in_loop() {
+    let types = TypeTable::new();
+    let number = MirType::semantic(types.primitive(Primitive::Int));
+    let void = MirType::semantic(types.primitive(Primitive::Void));
+    let mut f = function(number);
+    f.return_ty = void;
+    f.blocks = vec![
+        block(0, vec![], MirTerminatorKind::Goto(MirBlockId(1))),
+        block(
+            1,
+            vec![yield_stmt(number)],
+            MirTerminatorKind::Branch {
+                condition: MirOperand::Constant(MirConstant::Bool(true)),
+                then_block: MirBlockId(1),
+                else_block: MirBlockId(2),
+            },
+        ),
+        block(2, vec![], MirTerminatorKind::Return(None)),
+    ];
+    let p = plan(&f, &types, 0).unwrap();
+    assert_eq!(
+        (p.points[0].block, p.points[0].statement),
+        (MirBlockId(1), 0)
+    );
+    let MirStatementKind::RuntimeCall { call, .. } = &mut f.blocks[1].statements[0].kind else {
+        unreachable!()
+    };
+    call.return_ty = void;
+    assert!(plan(&f, &types, 0).is_err());
+    let MirStatementKind::RuntimeCall { call, destination } = &mut f.blocks[1].statements[0].kind
+    else {
+        unreachable!()
+    };
+    call.return_ty = number;
+    destination
+        .as_mut()
+        .unwrap()
+        .projections
+        .push(MirProjection::SharedCell);
+    assert!(plan(&f, &types, 0).is_err());
+}
+
+#[test]
+fn continuation_failable_edges_reach_both_yields() {
+    let types = TypeTable::new();
+    let ty = MirType::semantic(types.primitive(Primitive::Int));
+    let mut f = function(ty);
+    f.error_ty = Some(ty);
+    f.blocks = vec![
+        block(
+            0,
+            vec![],
+            MirTerminatorKind::TryCall {
+                destination: Some(MirPlace::temp(MirTempId(1))),
+                callee: MirCallee::Function(MirFunctionId(1)),
+                args: vec![],
+                ok_block: MirBlockId(1),
+                error_place: MirPlace::local(MirLocalId(3)),
+                error_block: MirBlockId(2),
+            },
+        ),
+        block(1, vec![yield_stmt(ty)], MirTerminatorKind::Return(None)),
+        block(
+            2,
+            vec![yield_stmt(ty)],
+            MirTerminatorKind::ReturnError(MirOperand::Place(MirPlace::local(MirLocalId(3)))),
+        ),
+    ];
+    let p = plan(&f, &types, 0).unwrap();
+    assert_eq!(
+        p.points
+            .iter()
+            .map(|point| point.block.0)
+            .collect::<Vec<_>>(),
+        vec![1, 2]
+    );
+}
