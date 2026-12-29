@@ -198,6 +198,78 @@ fn remapped_validation_keeps_colliding_struct_and_variant_consumers() {
 }
 
 #[test]
+fn struct_metadata_follows_its_owner_through_overlapping_package_ids() {
+    // A fieldless imported struct lands on the old local ID of a populated
+    // struct. Its empty order is a subsequence of every declaration order.
+    let types = TypeTable::new();
+    let mut context = radix_mir::MirValidationContext::new(&types);
+    let empty = DefId(4100);
+    let populated = DefId(4110);
+    let destination = DefId(4120);
+    let required = Symbol(10);
+    let optional = Symbol(11);
+    let ty = MirType::semantic(types.primitive(Primitive::String));
+    context.struct_fields.entry(empty).or_default();
+    context.struct_field_order.insert(empty, vec![]);
+    context
+        .struct_fields
+        .entry(populated)
+        .or_default()
+        .extend([(required, ty), (optional, ty)]);
+    context
+        .struct_field_order
+        .insert(populated, vec![required, optional]);
+    context
+        .optional_struct_fields
+        .entry(populated)
+        .or_default()
+        .insert(optional);
+    context
+        .nullable_struct_fields
+        .entry(populated)
+        .or_default()
+        .insert(optional);
+    context
+        .mutable_struct_fields
+        .entry(populated)
+        .or_default()
+        .insert(required);
+    context
+        .json_struct_field_keys
+        .entry(populated)
+        .or_default()
+        .insert(required, "key".into());
+    let remap = HashMap::from([(empty, populated), (populated, destination)]);
+    rewrite_validation_def_ids(&mut context, &HashMap::new(), &remap);
+    let mut supplement = RemappedValidation::default();
+    supplement.struct_fields.entry(populated).or_default();
+    supplement.struct_field_order.insert(populated, vec![]);
+    supplement.apply(&mut context);
+
+    assert!(context.struct_fields[&populated].is_empty());
+    assert!(context.struct_field_order[&populated].is_empty());
+    assert!(!context.struct_fields.contains_key(&empty));
+    assert_eq!(
+        context.struct_field_order[&destination],
+        [required, optional]
+    );
+    assert_eq!(context.struct_fields[&destination][&required], ty);
+    for (rows, field) in [
+        (&context.optional_struct_fields, optional),
+        (&context.nullable_struct_fields, optional),
+        (&context.mutable_struct_fields, required),
+    ] {
+        assert!(!rows.contains_key(&populated));
+        assert!(rows[&destination].contains(&field));
+    }
+    assert!(!context.json_struct_field_keys.contains_key(&populated));
+    assert_eq!(
+        context.json_struct_field_keys[&destination][&required],
+        "key"
+    );
+}
+
+#[test]
 fn rewrite_validation_def_ids_moves_source_local_fields_off_remapped_dests() {
     // dtype.fab after remap: DType.I32 dest is 4116 (empty payload), while
     // source-local DTypeError.UnknownName still occupies DefId 4116 with
