@@ -680,7 +680,7 @@ kernel best(tensor<i32, [61]> t) → point<Choices> {
 }
 "#;
     let unit = analyze_prepared_program_name(
-        &Session::new(Config::default().with_target(FrontendTarget::HirTypeScript)),
+        &Session::new(Config::default().with_target(FrontendTarget::MirMetal)),
         "virtual-table.fab",
         source,
     )
