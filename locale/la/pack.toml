@@ -2675,7 +2675,7 @@ help = "utere importatione hodierna `faber:<modulus>`"
 
 [diagnostics.E0578]
 message = "importatio selectiva membrum nominat quod modulus non exportat"
-help = "importa membrum quod modulus exportat"
+help = "importa membrum quod modulus exportat, aut declarationem eius `@ publica` in eo modulo nota"
 
 [diagnostics.E0579]
 message = "dependentia circularis"
