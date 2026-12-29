@@ -1,0 +1,121 @@
++++ toml
+locale = "en"
+
+[build]
+target = "clif"
+
++++ faber
+import from "norma:console"
+
+answer '@test/gen:scalar' (signed base) generator → signed {
+    mut signed current ← base
+    yield current
+
+    for exclusive 3 let i {
+        current ← current + 1
+
+        if i ≡ 1 {
+            yield current * 10
+        }
+        else {
+            yield current
+        }
+    }
+}
+
+fn inner(signed base) generator → signed {
+    yield base + 1
+    yield base + 2
+}
+
+answer '@test/gen:sequence' (signed base) generator → signed ⇥ string {
+    yield base
+
+    if base ≡ 20 {
+        yield 29
+    }
+
+    for from inner(base) let item {
+        yield item
+    }
+
+    if base ≡ 30 then throw "expected-error"
+}
+
+answer '@test/gen:aggregate' (signed base) generator → list<signed> {
+    let list<signed> first ← [base, base + 1]
+    let list<signed> second ← [base + 2, base + 3]
+    yield first
+    yield second
+}
+
+fn expect(channel<signed, signed> stream, signed expected) → void {
+    let frame<signed> ∪ none item ← stream.receive<signed>().get()
+    assert item?data ⁇ (-1) ≡ expected
+}
+
+fn admitted_scalar_cases() → void {
+    let channel<signed, signed> a ← open '@test/gen:scalar' (10)
+    let channel<signed, signed> b ← open '@test/gen:scalar' (20)
+    expect(a, 10)
+    expect(b, 20)
+    expect(a, 11)
+    expect(b, 21)
+    expect(a, 120)
+    expect(b, 220)
+    expect(a, 13)
+    let frame<signed> ∪ none done ← a.receive<signed>().get()
+    assert done ⊨ none
+    assert b.receive<signed>().finish() ≡ status.cancel
+}
+
+fn scalar_cases() → void {
+    let channel<signed, signed> a ← open '@test/gen:sequence' (20)
+    let channel<signed, signed> b ← open '@test/gen:sequence' (30)
+    expect(a, 20)
+    expect(b, 30)
+    expect(a, 29)
+    expect(b, 31)
+    expect(a, 21)
+    expect(b, 32)
+    expect(a, 22)
+    let frame<signed> ∪ none done ← a.receive<signed>().get()
+    assert done ⊨ none
+    let receive<signed> failed ← b.receive<signed>()
+    let frame<signed> ∪ none err ← failed.get()
+    assert err ⊨ none
+    assert failed.finish() ≡ status.error
+}
+
+fn aggregate_case() → void {
+    let channel<signed, list<signed>> stream ← open '@test/gen:aggregate' (40)
+    let frame<list<signed>> ∪ none first ← stream.receive<list<signed>>().get()
+    let frame<list<signed>> ∪ none second ← stream.receive<list<signed>>().get()
+    let list<signed> fallback ← empty
+    let list<signed> a ← first?data ⁇ fallback
+    let list<signed> b ← second?data ⁇ fallback
+    assert a.length() ≡ 2 and b.length() ≡ 2
+    assert a[0] ≡ 40 and a[1] ≡ 41
+    assert b[0] ≡ 42 and b[1] ≡ 43
+}
+
+fn cancel_case() → void {
+    let channel<signed, signed> stream ← open '@test/gen:sequence' (10)
+    expect(stream, 10)
+    assert stream.receive<signed>().finish() ≡ status.cancel
+    let channel<signed, signed> fresh ← open '@test/gen:sequence' (50)
+    expect(fresh, 50)
+    expect(fresh, 51)
+    assert fresh.receive<signed>().finish() ≡ status.cancel
+}
+
+main {
+    admitted_scalar_cases()
+    scalar_cases()
+    aggregate_case()
+    cancel_case()
+    console.out ⇇ "generator-ownership-ok\n"
+}
+
++++ text stdout
+generator-ownership-ok

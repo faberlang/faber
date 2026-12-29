@@ -1,39 +1,40 @@
 //! Resumable producers: the runtime half of lazy generator streams.
 //!
-//! A CLIF frame is a native C-ABI frame: it cannot be parked and resumed the
-//! way the MIR interpreter parks a generator frame, so a producer body runs
-//! on its own OS thread and the consumer resumes it one value at a time
-//! through a rendezvous hand-off (`std::sync::mpsc` channels of capacity
-//! zero: every `send` blocks until the other side receives). Exactly one
-//! side runs at any moment — a producer acts only between the consumer's
-//! `producer_next` and the yield or terminal outcome it answers with — so
-//! the ordering of producer and consumer effects is the same as lazy
-//! evaluation, which is what a stepped cursor stream must keep observable.
+//! The registry supports two execution modes. A threaded producer registers
+//! dormant; its first pull allocates a worker and zero-capacity rendezvous
+//! channels. The body runs on that worker and yields one value at a time to
+//! the consumer. A worker spawn failure traps as an operating-system error.
+//! A stackless producer instead invokes a direct resume callback on the thread
+//! that registered it; it never starts a worker. Neither mode holds the
+//! registry lock while executing producer code, so callbacks may drive nested
+//! producers.
 //!
-//! WHY a thread: the alternatives were running the producer eagerly (reorders
-//! and duplicates effects, precisely what the CLIF capability check refuses)
-//! and stack switching (not available to this archive). A thread per producer
-//! is simple and correct.
+//! Finishing an unread producer runs no body or callback. For a threaded
+//! producer, finishing or resetting a registered parked entry drops its
+//! rendezvous channels; a body parked at yield receives `YIELD_CANCELLED` and
+//! must clean up without further user effects. The runtime joins that worker
+//! before returning. An in-flight pull handles its entry when it returns. For a stackless
+//! producer that has yielded, finishing or owner-thread reset invokes its
+//! callback with the cancellation flag set, so the frame can clean up without
+//! further user effects. On completion or failure the callback must perform
+//! terminal cleanup itself; it does not receive cancellation afterward. The
+//! caller owns the frame storage.
 //!
-//! Cancellation is disconnection, not unwinding: `producer_finish` (and
-//! `reset_producers`) drops the consumer's channel ends, waking any park the
-//! producer is in. A producer parked inside [`__faber_clif_v1_producer_yield`]
-//! receives [`YIELD_CANCELLED`] (`-1`) across the C-ABI boundary without
-//! unwinding an `extern "C"` frame; generated bodies immediately branch to
-//! their clean generator return path (leaving the frame and finishing any
-//! nested stepped cursors) without running further producer effects. A
-//! producer never yet resumed, or parked delivering its terminal outcome,
-//! likewise exits cleanly. `producer_finish` then joins the producer's OS
-//! thread before returning so no thread or stack leaks and at most one host
-//! thread touches the arena at any instant.
+//! Stackless callbacks and their frames are confined to the registering thread.
+//! Foreign `next` and `finish` calls fail closed without taking the entry, and
+//! a foreign reset preserves it for its owner. The caller must keep the frame
+//! and its arena alive through completion or owner-thread cancellation and
+//! destroy the arena on that thread after cleanup.
 //!
-//! A producer error is carried to the consumer's `next`: the body ends by
-//! returning, `0` for normal completion and any other return as the error
-//! payload, and `producer_next` reports the error and its payload instead of
-//! exhaustion.
+//! `producer_next` reports status separately from its output: `1` yields bits,
+//! `0` means completion or an inaccessible handle, and `-1` reports an error
+//! payload, including zero. A threaded body normally returns zero for completion
+//! or a nonzero error payload; `producer_fail` records an explicit payload,
+//! including zero. A stackless callback returns the status and writes the raw
+//! yielded value or error payload to its output cell.
 //!
-//! Handles are run-scoped like the conversation handles: a generation plus a
-//! one-based index, with 0 the fail-closed "no producer" value. The ABI table
+//! Handles are run-scoped like conversation handles: a generation plus a
+//! one-based index, with `0` the fail-closed "no producer" value. The ABI table
 //! in `crates/radix-mir-clif` owns the signatures and export identity, and its
 //! `tests/abi_symbols.rs` keeps table and export in agreement.
 
@@ -178,9 +179,11 @@ impl ProducerTable {
         }
     }
 
-    /// Take every live producer out for cancellation and invalidate all
-    /// handles. Callers must close the returned entries after releasing the
-    /// table lock. Retain generation high-water marks to prevent reuse.
+    /// Take accessible registered entries for cancellation and invalidate their
+    /// handles. In-flight entries are invalidated and handled by their pull on
+    /// return; foreign-owned stackless entries and reservations stay intact.
+    /// Close returned entries after releasing the lock. Retain generation
+    /// high-water marks to prevent stale handle reuse.
     fn reset(&mut self) -> Vec<Box<ProducerEntry>> {
         self.free.clear();
         let mut entries = Vec::new();
@@ -324,8 +327,10 @@ fn table() -> std::sync::MutexGuard<'static, ProducerTable> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// Cancel and join every live producer and invalidate all handles, before the
-/// arena a run's producers may reference is freed. Called at each run boundary.
+/// Cancel accessible registered entries and join their parked workers outside
+/// the registry lock. In-flight entries are handled when their pull returns;
+/// foreign-owned stackless entries remain registered for their owner. Call at
+/// run boundaries before freeing arenas referenced by the entries being reset.
 pub(crate) fn reset_producers() {
     let entries = table().reset();
     for entry in entries {
