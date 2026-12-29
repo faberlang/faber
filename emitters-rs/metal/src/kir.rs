@@ -220,6 +220,7 @@ mod math;
 mod matmul2d;
 mod numbers;
 mod packed;
+pub mod schedule;
 mod statements;
 mod tile;
 #[cfg(test)]

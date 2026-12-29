@@ -386,6 +386,7 @@ fn emit_metal_lane_group(
                 ));
             }
             for (lane, dispatch) in admitted.into_iter().zip(dispatches) {
+                retain_metal_candidate(out, &lane, sink, 1);
                 commit_printed_lane(
                     out,
                     lane.function,
@@ -419,6 +420,116 @@ const fn is_batch_isolatable_refusal(error: &radix_kir::printer::PrintError) -> 
     )
 }
 
+// A cheap necessary condition only; the registered provider still proves the
+// body, binding shapes, arithmetic, and runtime preflight before scheduling.
+#[cfg(all(feature = "device", feature = "device-runtime"))]
+fn eligible_metal_program(program: &radix_kir::Program) -> bool {
+    use radix_kir::param::{Access, Param};
+    use radix_kir::program::{KernelDomain, StageWork};
+    use radix_kir::size::Size;
+    use radix_kir::types::{ElemType, ScalarType, Type};
+
+    if !matches!(program.target.0.as_str(), "metal" | "metal4")
+        || !program.scratch.is_empty()
+        || program.selection.is_some()
+    {
+        return false;
+    }
+    let [stage] = program.stages.as_slice() else {
+        return false;
+    };
+    let StageWork::Kernel(kernel) = &stage.work else {
+        return false;
+    };
+    if kernel.domain != KernelDomain::Lane
+        || kernel.signature != kernel.params
+        || !kernel.shared.is_empty()
+        || !kernel.private.is_empty()
+        || !kernel.assumptions.is_empty()
+    {
+        return false;
+    }
+    let [
+        Param::Scalar {
+            name: scalar,
+            ty: Type::Scalar(ScalarType::I32),
+        },
+        Param::Buffer {
+            name: table,
+            elem: ElemType::Value(Type::Scalar(ScalarType::I32)),
+            access: Access::Read,
+            ..
+        },
+        Param::Buffer {
+            name: prefix,
+            elem: ElemType::Value(Type::Scalar(ScalarType::U8)),
+            access: Access::Read,
+            ..
+        },
+        Param::Buffer {
+            name: output,
+            elem: ElemType::Value(Type::Scalar(ScalarType::I32)),
+            access: Access::Write | Access::ReadWrite,
+            ..
+        },
+    ] = kernel.params.as_slice()
+    else {
+        return false;
+    };
+    let names = [scalar, table, prefix, output];
+    if names
+        .iter()
+        .enumerate()
+        .any(|(i, a)| names.iter().skip(i + 1).any(|b| a == b))
+    {
+        return false;
+    }
+    let literal = |size: &Size| match size.fold() {
+        Ok(Size::Literal(n)) if n > 0 => Some(n),
+        _ => None,
+    };
+    for axis in 1..3 {
+        if literal(&stage.launch.workgroup[axis]) != Some(1)
+            || literal(&stage.launch.grid[axis]) != Some(1)
+        {
+            return false;
+        }
+    }
+    match (
+        literal(&stage.launch.workgroup[0]),
+        literal(&stage.launch.grid[0]),
+    ) {
+        (Some(workgroup), Some(grid)) => workgroup
+            .checked_mul(grid)
+            .and_then(|lanes| u32::try_from(lanes).ok())
+            .is_some(),
+        _ => false,
+    }
+}
+
+fn retain_metal_candidate(
+    out: &mut KirRowUnits,
+    lane: &PreparedGpuLane<'_>,
+    sink: &ModuleSink,
+    classes: usize,
+) {
+    #[cfg(all(feature = "device", feature = "device-runtime"))]
+    if lane.target.kind == TargetKind::Metal
+        && !lane.refusal.spanned
+        && !sink.is_dry()
+        && classes == 1
+        && super::metal_schedule::enabled()
+        && eligible_metal_program(&lane.program)
+    {
+        out.metal_candidates.insert(
+            lane.entry.to_owned(),
+            std::sync::Arc::new(lane.program.clone()),
+        );
+    }
+    #[cfg(not(all(feature = "device", feature = "device-runtime")))]
+    let _ = (out, lane, sink, classes);
+}
+
 fn emit_lane_individually(
     lane: PreparedGpuLane<'_>,
     functions: &[radix_mir::MirFunction],
@@ -431,8 +542,14 @@ fn emit_lane_individually(
     let entry = lane.entry;
     let reduction_tail_partials = lane.reduction_tail_partials;
     let refusal = lane.refusal;
-    match print_programs_classified(&[lane.program], &lane.target, sink, gpu_library) {
+    match print_programs_classified(
+        std::slice::from_ref(&lane.program),
+        &lane.target,
+        sink,
+        gpu_library,
+    ) {
         Ok(classes) => {
+            retain_metal_candidate(out, &lane, sink, classes.len());
             commit_printed_lane(out, function, entry, reduction_tail_partials, classes);
             Ok(())
         }

@@ -1327,3 +1327,103 @@ fn session_trace_preserves_fatal_read_and_teardown_events() {
     );
     assert_eq!(events.len(), 3);
 }
+
+#[test]
+fn upload_facts_track_only_watched_complete_first_writes_and_mutations() {
+    let (mut session, _) = session();
+    let unwatched = session.alloc(8).unwrap();
+    session.write(unwatched, 0, &[0; 8]).unwrap();
+    assert!(session.upload_facts(unwatched).is_none());
+    session.watch_first_upload_size(8);
+    let buf = session.alloc(8).unwrap();
+    let bytes = [(-7_i32).to_le_bytes(), 42_i32.to_le_bytes()].concat();
+    session.write(buf, 0, &bytes).unwrap();
+    let facts = session.upload_facts(buf).unwrap();
+    assert_eq!(
+        (facts.bytes, facts.i32_min, facts.i32_max),
+        (8, Some(-7), Some(42))
+    );
+    assert_eq!((facts.u8_min, facts.u8_max), (0, 255));
+    session.write(buf, 0, &[1]).unwrap();
+    assert!(session.upload_facts(buf).is_none());
+    session.write(buf, 0, &bytes).unwrap();
+    assert!(
+        session.upload_facts(buf).is_none(),
+        "rewrites do not regain first-upload facts"
+    );
+    let partial = session.alloc(8).unwrap();
+    session.write(partial, 0, &[0; 4]).unwrap();
+    session.write(partial, 0, &[0; 8]).unwrap();
+    assert!(session.upload_facts(partial).is_none());
+    let wrong_size = session.alloc(4).unwrap();
+    session.write(wrong_size, 0, &[0; 4]).unwrap();
+    assert!(session.upload_facts(wrong_size).is_none());
+}
+
+#[test]
+fn upload_facts_survive_only_explicitly_proven_readonly_launches() {
+    let (mut session, _) = session();
+    session.watch_first_upload_size(8);
+    let module = session.compile(&image()).unwrap();
+    let input = session.alloc(8).unwrap();
+    let output = session.alloc(8).unwrap();
+    session.write(input, 0, &[0; 8]).unwrap();
+    session.write(output, 0, &[0; 8]).unwrap();
+    let args = [
+        Arg::Buffer {
+            id: input.id(),
+            offset_bytes: 0,
+            span_bytes: 8,
+        },
+        Arg::Buffer {
+            id: output.id(),
+            offset_bytes: 0,
+            span_bytes: 8,
+        },
+    ];
+    // The fake test kernel is a no-op, so the input is read-only.
+    unsafe {
+        session
+            .launch_with_readonly(module, "run", &args, geometry(), &[input])
+            .unwrap();
+    }
+    assert!(session.upload_facts(input).is_some());
+    assert!(session.upload_facts(output).is_none());
+    session.launch(module, "run", &args, geometry()).unwrap();
+    assert!(session.upload_facts(input).is_none());
+    session.release(input).unwrap();
+    assert!(session.upload_facts(input).is_none());
+}
+
+#[test]
+fn upload_facts_invalidate_on_clear_async_release_and_failed_upload() {
+    let (mut session, injector) = session();
+    session.watch_first_upload_size(8);
+    let clear = session.alloc(8).unwrap();
+    session.write(clear, 0, &[1; 8]).unwrap();
+    assert!(session.upload_facts(clear).is_some());
+    session.clear_range(clear, 0, 1).unwrap();
+    assert!(session.upload_facts(clear).is_none());
+
+    let asynchronous = session.alloc(8).unwrap();
+    session.write(asynchronous, 0, &[1; 8]).unwrap();
+    session.write_async(asynchronous, 0, &[2; 8]).unwrap();
+    assert!(session.upload_facts(asynchronous).is_none());
+    session.write(asynchronous, 0, &[2; 8]).unwrap();
+    assert!(session.upload_facts(asynchronous).is_none());
+
+    let released = session.alloc(8).unwrap();
+    session.write(released, 0, &[1; 8]).unwrap();
+    session.release(released).unwrap();
+    assert!(session.upload_facts(released).is_none());
+
+    let failed = session.alloc(8).unwrap();
+    injector.arm(
+        Failure::CopyIn,
+        HostError::invalid_args("injected upload failure"),
+    );
+    assert!(session.write(failed, 0, &[1; 8]).is_err());
+    assert!(session.upload_facts(failed).is_none());
+    session.write(failed, 0, &[1; 8]).unwrap();
+    assert!(session.upload_facts(failed).is_none());
+}

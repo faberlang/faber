@@ -205,6 +205,15 @@ pub struct KirClass {
     template: KirLaunchTemplate,
 }
 
+/// Per-class experimental schedule and its compiled device module. A shape
+/// change discards the selection; no failed proof changes ordinary dispatch.
+struct MetalPlanState {
+    shapes: Vec<Vec<u64>>,
+    plan: Option<Arc<super::metal_schedule::ProducerPlan>>,
+    module: Option<SessionHandle>,
+    failed: bool,
+}
+
 /// One KIR class's launch plan: the parts of a launch that never change for
 /// the class, resolved with the image, so a launch parses no binding name and
 /// builds no scratch map.
@@ -753,6 +762,8 @@ pub struct SessionKernelDispatcher {
     /// The printed module behind each KIR class program, compiled when a call
     /// first selects the class.
     pub kir_modules: Vec<KirModule>,
+    metal_candidates: BTreeMap<String, Arc<radix_kir::Program>>,
+    metal_plans: BTreeMap<usize, MetalPlanState>,
     /// The CPU image a late class module compiles through, held until teardown.
     #[cfg(feature = "mir-clif")]
     cpu_image: Option<std::sync::Arc<super::cpu_engine::CpuImage>>,
@@ -2268,6 +2279,16 @@ impl SessionKernelDispatcher {
                 continue;
             }
             if let Some((arg_slot, Value::Tensor(tensor))) = resolved {
+                if self.metal_candidates.contains_key(&unit.entry)
+                    && resource.access == MirKernelResourceAccess::Read
+                    && matches!((slot, kind.width()), (1, 4) | (2, 1))
+                    && let Some(bytes) = u64::try_from(tensor.borrow().data.len())
+                        .ok()
+                        .and_then(|n| n.checked_mul(kind.width() as u64))
+                    && bytes > 0
+                {
+                    self.session.watch_first_upload_size(bytes);
+                }
                 if stream_plan
                     .as_ref()
                     .is_some_and(|plan| plan.covers_argument(bound.len()))
@@ -4664,20 +4685,48 @@ impl SessionKernelDispatcher {
                     streamed = Some(outcome);
                     continue;
                 }
+                let alternative = if launch.stage_index == 0
+                    && classes.len() == 1
+                    && launch.span.is_none()
+                    && stream.is_none()
+                {
+                    self.metal_producer(
+                        unit,
+                        class,
+                        shapes,
+                        launch.geometry,
+                        stage_slots,
+                        launch.record.as_ref(),
+                    )
+                    .map_err(|error| device_error(span, &error))?
+                } else {
+                    None
+                };
+                let (selected_module, selected_entry, selected_geometry, readonly) =
+                    match &alternative {
+                        Some((module, geometry, readonly)) => (
+                            *module,
+                            "scheduled_producer",
+                            *geometry,
+                            Some(readonly.as_slice()),
+                        ),
+                        None => (module, stage.entry.as_str(), launch.geometry, None),
+                    };
                 self.submit_kir_launch_stage(
                     function,
-                    module,
+                    selected_module,
                     unit,
                     stage,
-                    &stage.entry,
-                    launch.geometry,
+                    selected_entry,
+                    selected_geometry,
                     stage_slots,
                     launch.span.as_ref(),
                     launch.record,
+                    readonly,
                     span,
                 )?;
                 #[cfg(feature = "test-device")]
-                self.launch_log.push((stage.entry.clone(), role));
+                self.launch_log.push((selected_entry.to_owned(), role));
             }
             Ok(())
         })();
@@ -4959,6 +5008,175 @@ impl SessionKernelDispatcher {
         Ok(outcome)
     }
 
+    /// Select only the fully admitted, explicitly registered single-stage producer.
+    /// Any missing fact, unsupported layout, or compilation failure retains the
+    /// original stage and its existing scratch and fault bindings.
+    fn metal_producer(
+        &mut self,
+        unit: &KernelUnit,
+        class: &KirClass,
+        shapes: &[Vec<u64>],
+        geometry: LaunchGeometry,
+        slots: &[LaunchSlot],
+        record: Option<&Reservation>,
+    ) -> HostResult<Option<(SessionHandle, LaunchGeometry, [SessionHandle; 2])>> {
+        let mut fatal = None;
+        let result = (|| {
+            if !self.metal_candidates.contains_key(&unit.entry) {
+                return None;
+            }
+            if self.session.class().backend() != Some(DeviceBackend::Metal)
+                || self.spanned
+                || self.private_facts_enabled
+                || self.faults.has_recoverable_sites(&unit.entry)
+                || class.record.stages.len() != 1
+                || geometry.grid[1..] != [1, 1]
+                || geometry.block[1..] != [1, 1]
+            {
+                return None;
+            }
+            let [
+                LaunchSlot::Bytes(scalar),
+                LaunchSlot::Buffer {
+                    id: table,
+                    offset: 0,
+                    span_bytes: table_bytes,
+                },
+                LaunchSlot::Buffer {
+                    id: prefix,
+                    offset: 0,
+                    span_bytes: prefix_bytes,
+                },
+                LaunchSlot::Buffer {
+                    id: output,
+                    offset: 0,
+                    span_bytes: output_bytes,
+                },
+                LaunchSlot::Record {
+                    id: fault,
+                    offset: fault_offset,
+                    span_bytes: fault_bytes,
+                },
+            ] = slots
+            else {
+                return None;
+            };
+            let scalar = scalar.as_slice();
+            let record = record?;
+            if scalar.len() != 8
+                || shapes.len() != 4
+                || shapes[0] != [1]
+                || !record.kir
+                || record.arena.id() != *fault
+                || record.offset != *fault_offset
+                || record.size != *fault_bytes
+                || *fault_bytes != radix_device_core::runtime::FAULT_RECORD_BYTES
+            {
+                return None;
+            }
+            let start = i32::from_le_bytes(scalar[..4].try_into().ok()?);
+            let start = u32::try_from(start).ok()?;
+            let physical = |id| match self.residency.get_resolved(id) {
+                Some((_, Residency::Resident(state))) => Some(state.handle),
+                _ => None,
+            };
+            let table_handle = physical(*table)?;
+            let prefix_handle = physical(*prefix)?;
+            let output_handle = physical(*output)?;
+            let program = self.metal_candidates.get(&unit.entry)?.clone();
+            if let Some(previous) = self.metal_plans.get(&class.class_id) {
+                if previous.shapes != shapes {
+                    return None;
+                }
+            } else {
+                let plan = super::metal_schedule::candidate(&program, shapes).map(Arc::new);
+                self.metal_plans.insert(
+                    class.class_id,
+                    MetalPlanState {
+                        shapes: shapes.to_vec(),
+                        plan,
+                        module: None,
+                        failed: false,
+                    },
+                );
+            }
+            let plan = self.metal_plans.get(&class.class_id)?.plan.clone()?;
+            let lanes = u64::from(geometry.grid[0]).checked_mul(u64::from(geometry.block[0]))?;
+            let shape_bytes = |slot: usize, width: u64| {
+                shapes
+                    .get(slot)?
+                    .iter()
+                    .try_fold(width, |a, n| a.checked_mul(*n))
+            };
+            if shape_bytes(1, 4)? != *table_bytes
+                || shape_bytes(2, 1)? != *prefix_bytes
+                || shape_bytes(3, 4)? != *output_bytes
+            {
+                return None;
+            }
+            if !super::metal_schedule::valid_resources(
+                [*table, *prefix, *output],
+                [table_handle.id(), prefix_handle.id(), output_handle.id()],
+                *fault,
+                *output_bytes,
+                lanes,
+            ) {
+                return None;
+            }
+            let table_facts = self.session.upload_facts(table_handle);
+            let prefix_facts = self.session.upload_facts(prefix_handle);
+            let table_facts = table_facts?;
+            let prefix_facts = prefix_facts?;
+            if table_facts.bytes != *table_bytes || prefix_facts.bytes != *prefix_bytes {
+                return None;
+            }
+            if !super::metal_schedule::admits(
+                &plan,
+                start,
+                lanes,
+                table_facts.i32_min?,
+                table_facts.i32_max?,
+                prefix_facts.u8_max,
+            ) {
+                return None;
+            }
+            let cached = self.metal_plans.get(&class.class_id)?;
+            if cached.failed {
+                return None;
+            }
+            let module = if let Some(module) = cached.module {
+                module
+            } else {
+                let source = ModuleSource::new(
+                    plan.source.as_bytes().to_vec(),
+                    vec!["scheduled_producer".to_owned()],
+                );
+                match self.session.compile(&source) {
+                    Ok(module) => {
+                        self.metal_plans.get_mut(&class.class_id)?.module = Some(module);
+                        module
+                    }
+                    Err(error) => {
+                        self.metal_plans.get_mut(&class.class_id)?.failed = true;
+                        if !error.is_recoverable() {
+                            fatal = Some(error);
+                        }
+                        return None;
+                    }
+                }
+            };
+            Some((
+                module,
+                LaunchGeometry::new([plan.rows, 1, 1], [128, 1, 1]),
+                [table_handle, prefix_handle],
+            ))
+        })();
+        match fatal {
+            Some(error) => Err(error),
+            None => Ok(result),
+        }
+    }
+
     /// Submit one launch on the ordinary path: the private-placement runtime's
     /// partition configure, the launch (spanned when planned) with its submit
     /// timing, and the stage's fault record queued once its launch is encoded:
@@ -4977,6 +5195,7 @@ impl SessionKernelDispatcher {
         slots: &[LaunchSlot],
         launch_span: Option<&LaunchSpan>,
         record: Option<Reservation>,
+        readonly: Option<&[SessionHandle]>,
         span: Span,
     ) -> Result<(), RunnerError> {
         if self.private_facts_enabled {
@@ -5023,12 +5242,22 @@ impl SessionKernelDispatcher {
         let submit_started = std::time::Instant::now();
         let submit_waited_before = self.session.blocking_wait_ns();
         self.settlement_proven = false;
-        let result = with_launch_args(slots, |args| match launch_span {
-            Some(launch_span) => {
+        let result = with_launch_args(slots, |args| match (launch_span, readonly) {
+            (None, Some(readonly)) => {
+                // SAFETY: the registered producer is admitted only for its
+                // validated read-only table and prefix bindings; all other
+                // bindings, including the fault record, are physically disjoint.
+                unsafe {
+                    self.session
+                        .launch_with_readonly(module, entry, args, geometry, readonly)
+                }
+            }
+            (Some(launch_span), None) => {
                 self.session
                     .launch_spanned(module, entry, args, geometry, launch_span)
             }
-            None => self.session.launch(module, entry, args, geometry),
+            (None, None) => self.session.launch(module, entry, args, geometry),
+            (Some(_), Some(_)) => unreachable!("scheduled producer cannot be spanned"),
         });
         let submit_ns = u64::try_from(submit_started.elapsed().as_nanos()).unwrap_or(u64::MAX);
         let submit_wait_ns = self
@@ -5085,6 +5314,7 @@ impl SessionKernelDispatcher {
             &launch.slots,
             launch.span.as_ref(),
             launch.record,
+            None,
             span,
         )
     }

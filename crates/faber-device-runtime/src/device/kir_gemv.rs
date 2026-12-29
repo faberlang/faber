@@ -19,6 +19,7 @@ impl KirRowUnits {
     /// Fold the kernels another recipe family lowered into this set.
     pub fn absorb(&mut self, other: Self) {
         self.units.extend(other.units);
+        self.metal_candidates.extend(other.metal_candidates);
         debug_assert!(
             other.modules.is_empty(),
             "modules belong to the shared sink"

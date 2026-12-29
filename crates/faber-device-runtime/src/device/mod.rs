@@ -99,6 +99,8 @@ pub mod kir_product;
 pub mod kir_target;
 #[cfg(all(feature = "device", feature = "device-runtime"))]
 pub mod kir_units;
+#[cfg(feature = "device-runtime")]
+pub mod metal_schedule;
 pub mod residency_machine;
 pub use kir_gemv::kir_gemv_units;
 #[cfg(all(feature = "device", feature = "device-runtime"))]

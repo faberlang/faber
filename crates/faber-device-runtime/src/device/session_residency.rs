@@ -130,6 +130,8 @@ impl SessionKernelDispatcher {
             RefCell::new(Self {
                 me: me.clone(),
                 session,
+                metal_candidates: BTreeMap::new(),
+                metal_plans: BTreeMap::new(),
                 retain_session: false,
                 settlement_proven: true,
                 module,
@@ -331,11 +333,14 @@ impl SessionKernelDispatcher {
             attention_shapes,
             rope_operands,
             reduction_tails,
+            metal_candidates,
             refused,
             refusal_classes,
             not_yet,
             ..
         } = units;
+        self.metal_candidates = metal_candidates;
+        self.metal_plans.clear();
         self.kir_attention = attention_shapes;
         self.kir_rope_operands = rope_operands;
         self.kir_reduction_tails = reduction_tails;
