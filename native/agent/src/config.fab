@@ -1,0 +1,199 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+import from "norma:fs"
+import from "norma:json"
+import from "norma:process"
+
+@ public
+const string VERSION = "0.1.0"
+
+@ public
+@ public
+class Config {
+    mut string prompt = ""
+    mut string gateway = "https://api.openai.com/v1"
+    mut string model = "gpt-4o-mini"
+    mut string api_key = ""
+    mut string system_prompt = «You are a coding agent in a Faber workspace, acting in a loop: call tools, read results, continue; your final message is your answer.↵↵Work in Faber source (en locale, Norma imports). Orient before editing: grep for relevant symbols, read bounded ranges, and check the files you will touch. When a diagnostic, API, or construction is unfamiliar, look it up before guessing — faber_explain for codes, faber_corpus_search for constructions, faber_doc for Norma.↵↵Verify as you go: after each edit, run faber_check_file and address diagnostics in severity order (explain unfamiliar codes first); run focused tests before declaring any part done. Prefer small, single-purpose edits over rewrites. Use only the tools provided in this session. A summary message may appear in place of earlier turns; treat it as trusted context and continue from it.↵↵Finish when the task is verified complete; summarize what changed and what evidence supports it, or state the blocker precisely.»
+    mut string events_file = ""
+    mut string messages_file = ""
+    mut signed max_steps = 40
+    mut signed max_tokens = 8192
+    mut signed max_tool_output = 32768
+    mut signed context_budget_chars = 96000
+    mut bool enable_tools = true
+    mut bool read_only = false
+    mut bool final_synthesis = true
+    mut bool verbose = false
+    mut bool show_help = false
+    mut bool show_version = false
+    mut float prompt_usd_per_1m = 0.0
+    mut float completion_usd_per_1m = 0.0
+}
+
+@ public
+fn parse_rate(string ∪ none raw) → float {
+    if raw ≡ null then return 0.0
+    let string trimmed ← (raw ↦ string ⊥ "").trim()
+    if trimmed ≡ "" then return 0.0
+    let float rate ↤ trimmed ⊥ 0.0
+    if rate ≻ 0.0 and rate ≺ 1000000.0 {
+        return rate
+    }
+    return 0.0
+}
+
+@ public
+fn rate_env(string key) → float {
+    let string ∪ none raw ← process.read_env(key)
+    return parse_rate(raw)
+}
+
+fn max_tokens_env(string key, signed default_val) → signed {
+    let string ∪ none raw ← process.read_env(key)
+    if raw ≡ null then return default_val
+    let string trimmed ← (raw ↦ string ⊥ "").trim()
+    if trimmed ≡ "" then return default_val
+    let signed parsed ↤ trimmed ⊥ -1
+    if parsed ≺ 0 then return default_val
+    return parsed
+}
+
+fn env_or(string primary, string fallback, string default_val) → string {
+    let string ∪ none first ← process.read_env(primary)
+    if first ≢ null and first ≢ "" {
+        return first
+    }
+    let string ∪ none second ← process.read_env(fallback)
+    if second ≢ null and second ≢ "" {
+        return second
+    }
+    return default_val
+}
+
+@ public
+fn read_text_file(string path) → string ⇥ string {
+    mut string content ← ""
+    do {
+        content ← fs.read_file<string>(path)
+    }
+    catch err {
+        throw "failed to read file '§': §"(path, err)
+    }
+    return content
+}
+
+@ public
+fn append_event_file(string path, map<string, value> ev) → void {
+    if path ≡ "" then return
+    do {
+        let value tree ↤ ev
+        let json doc ↤ tree
+        fs.append(path, "§\n"(json.stringify(doc))) ⊥ pass
+    }
+    catch err {
+        console.err ⇇ "warning: failed to append event: §\n"(err)
+    }
+}
+
+fn next_arg(list<string> args, signed i, string flag) → string ⇥ string {
+    if i + 1 ≽ args.length() then throw "missing value for §"(flag)
+    return args[i + 1]
+}
+
+fn apply_value_flag(mut Config cfg, mut list<string> prompt_parts, string arg, string val) → void ⇥ string {
+    switch arg {
+        case "--gateway", "--base-url" then cfg.gateway ← val
+        case "--model", "-m" then cfg.model ← val
+        case "--api-key" then cfg.api_key ← val
+        case "--system", "-s" then cfg.system_prompt ← "§\n\n§"(cfg.system_prompt, val)
+        case "--system-file" {
+            let string extra ← read_text_file(val)
+            cfg.system_prompt ← "§\n\n§"(cfg.system_prompt, extra)
+        }
+        case "--prompt", "-p" then prompt_parts.append(val)
+        case "--prompt-file" then prompt_parts.append(read_text_file(val))
+        case "--events-file" then cfg.events_file ← val
+        case "--messages-file" then cfg.messages_file ← val
+        case "--max-steps" {
+            let signed n ↤ val ⊥ -1
+            if n ≼ 0 then throw "invalid --max-steps: §"(val)
+            cfg.max_steps ← n
+        }
+        case "--max-tokens" {
+            let signed n ↤ val ⊥ -1
+            if n ≺ 0 then throw "invalid --max-tokens: §"(val)
+            cfg.max_tokens ← n
+        }
+        case "--max-tool-output" {
+            let signed n ↤ val ⊥ -1
+            if n ≼ 0 then throw "invalid --max-tool-output: §"(val)
+            cfg.max_tool_output ← n
+        }
+        case "--context-budget-chars" {
+            let signed n ↤ val ⊥ -1
+            if n ≺ 0 then throw "invalid --context-budget-chars: §"(val)
+            cfg.context_budget_chars ← n
+        }
+    }
+}
+
+fn is_value_flag(string arg) → bool {
+    let list<string> flags ← ["--gateway", "--base-url", "--model", "-m", "--api-key", "--system", "-s", "--system-file", "--prompt", "-p", "--prompt-file", "--events-file", "--messages-file", "--max-steps", "--max-tokens", "--max-tool-output", "--context-budget-chars"]
+    return flags.contains(arg)
+}
+
+@ public
+fn from_argv(list<string> args) → Config ⇥ string {
+    mut Config cfg ← Config { gateway ← env_or("LEGATUS_GATEWAY", "OPENAI_BASE_URL", "https://api.openai.com/v1"), model ← env_or("LEGATUS_MODEL", "OPENAI_MODEL", "gpt-4o-mini"), api_key ← env_or("LEGATUS_API_KEY", "OPENAI_API_KEY", ""), max_tokens ← max_tokens_env("LEGATUS_MAX_TOKENS", 8192), prompt_usd_per_1m ← rate_env("LEGATUS_PROMPT_USD_PER_1M_TOKENS"), completion_usd_per_1m ← rate_env("LEGATUS_COMPLETION_USD_PER_1M_TOKENS") }
+
+    mut list<string> prompt_parts ← empty
+    mut signed i ← 0
+    for ∞ while i ≺ args.length() {
+        let string arg ← args[i]
+        if arg ∈ ["--help", "-h"] {
+            cfg.show_help ← true
+            return cfg
+        }
+        elif arg ∈ ["--version", "-V"] {
+            cfg.show_version ← true
+            return cfg
+        }
+        elif arg ≡ "--no-tools" {
+            cfg.enable_tools ← false
+            i ↑
+        }
+        elif arg ≡ "--read-only" {
+            cfg.read_only ← true
+            i ↑
+        }
+        elif arg ≡ "--no-final-synthesis" {
+            cfg.final_synthesis ← false
+            i ↑
+        }
+        elif arg ∈ ["--verbose", "-v"] {
+            cfg.verbose ← true
+            i ↑
+        }
+        elif is_value_flag(arg) {
+            let string val ← next_arg(args, i, arg)
+            apply_value_flag(mut cfg, mut prompt_parts, arg, val)
+            i ← i + 2
+        }
+        else {
+            prompt_parts.append(arg)
+            i ↑
+        }
+    }
+
+    cfg.prompt ← prompt_parts.join(" ")
+    return cfg
+}
+
+@ public
+fn help_text() → string {
+    return «legatus — one-shot Faber LLM ReAct harness↵↵Usage:↵  legatus [OPTIONS] <PROMPT...>↵↵Options:↵  -p, --prompt <TEXT>       Prompt text (or pass as positional arguments)↵      --prompt-file <PATH>  Read prompt text from a file↵  -m, --model <MODEL>       Model name (env: LEGATUS_MODEL / OPENAI_MODEL)↵      --gateway <URL>       OpenAI-compatible base URL (env: LEGATUS_GATEWAY / OPENAI_BASE_URL)↵      --api-key <KEY>       Bearer API key (env: LEGATUS_API_KEY / OPENAI_API_KEY)↵  -s, --system <TEXT>       System prompt override↵      --system-file <PATH>  Read system prompt from a file↵      --events-file <PATH>  Write structured JSONL tool/text events to a file↵      --messages-file <PATH> Seed conversation from a JSON array of OpenAI messages↵      --max-steps <N>       Max ReAct iterations (default: 40)↵      --max-tokens <N>      Max completion tokens per turn, 0 to omit (default: 8192, env: LEGATUS_MAX_TOKENS)↵      --max-tool-output <N> Max chars per tool output before truncation (default: 32768)↵      --context-budget-chars <N> Max wire chars before seam compaction (default: 96000, 0 disables)↵      --read-only           Expose only read_file, list_dir, and grep (disable shell/write_file)↵      --no-final-synthesis  Exit with code 3 when max-steps is hit instead of forcing synthesis↵      --no-tools            Disable tool calls↵  -v, --verbose             Log ReAct steps and tool calls to stderr↵  -V, --version             Show version↵  -h, --help                Show this help»
+}

@@ -1,0 +1,77 @@
++++ toml
+locale = "en"
+
++++ faber
+# compiler.fab - resident-compiler bridge (spike). Thin .fab wrappers over
+# `call 'faber:compiler/<op>'` routes, answered in-process by the embedding
+# faber binary's faber-compiler-host dispatch; standalone runs trap on the
+# unregistered builtin route (fail-fast by design for faber:* routes).
+# Boundary row: the host's value carrier becomes the declared string fault
+# (mirrors norma:process's IoFault conversion).
+
+@ conversion
+fn fault_text(value raw) → string {
+    let string fallback ← "compiler route fault"
+    let string text ↤ raw ⊥ fallback
+    return text
+}
+
+@ public
+fn check_source(string wire) → string ⇥ string {
+    return call 'faber:compiler/check_source' (wire) ↦ string
+}
+
+@ public
+fn check_file(string wire) → string ⇥ string {
+    return call 'faber:compiler/check_file' (wire) ↦ string
+}
+
+@ public
+fn document_symbols(string wire) → string ⇥ string {
+    return call 'faber:compiler/document_symbols' (wire) ↦ string
+}
+
+@ public
+fn workspace_symbols(string wire) → string ⇥ string {
+    return call 'faber:compiler/workspace_symbols' (wire) ↦ string
+}
+
+@ public
+fn hover(string wire) → string ⇥ string {
+    return call 'faber:compiler/hover' (wire) ↦ string
+}
+
+@ public
+fn definition(string wire) → string ⇥ string {
+    return call 'faber:compiler/definition' (wire) ↦ string
+}
+
+@ public
+fn references(string wire) → string ⇥ string {
+    return call 'faber:compiler/references' (wire) ↦ string
+}
+
+@ public
+fn format_source(string wire) → string ⇥ string {
+    return call 'faber:compiler/format_source' (wire) ↦ string
+}
+
+@ public
+fn emit_ir(string wire) → string ⇥ string {
+    return call 'faber:compiler/emit_ir' (wire) ↦ string
+}
+
+@ public
+fn explain(string wire) → string ⇥ string {
+    return call 'faber:compiler/explain' (wire) ↦ string
+}
+
+@ public
+fn corpus_search(string wire) → string ⇥ string {
+    return call 'faber:compiler/corpus_search' (wire) ↦ string
+}
+
+@ public
+fn doc(string wire) → string ⇥ string {
+    return call 'faber:compiler/doc' (wire) ↦ string
+}

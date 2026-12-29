@@ -1,0 +1,14 @@
+[package]
+name = "faber-gen-agent"
+version = "0.1.0"
+edition = "2024"
+description = "Stage-2 Rust library generated from native/agent (spike)"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+faber = { package = "faber-rt-rust", path = "../../emitters-rs/rust/runtime/rust", default-features = false, features = ["leaf", "regex"] }
+faber-gen-norma = { path = "../../crates/faber-gen-norma" }

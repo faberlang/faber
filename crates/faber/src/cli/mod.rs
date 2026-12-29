@@ -204,6 +204,7 @@ Package & Execution:
   run        Run Faber source (single file or package)
   shell      Run Faber scripts and inline snippets (`fsh`, `fsh -c`, `fsh -e`)
   test       Run test cases on the Cranelift JIT (no Cargo / rustc on the package)
+  agent      Run the agent loop with in-process compiler services (spike)
 
 Source & Reference:
   format     Format Faber source (HIR re-emit at the source's own locale)
@@ -399,6 +400,9 @@ pub enum Command {
 
     /// Run the official read-only Faber Model Context Protocol (MCP) server over stdio
     Mcp(crate::commands::mcp::McpArgs),
+
+    /// Run the Faber agent loop with in-process compiler services (spike; requires the `agent` feature)
+    Agent(crate::commands::agent::AgentArgs),
 }
 
 impl Command {

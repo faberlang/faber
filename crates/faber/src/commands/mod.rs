@@ -19,6 +19,7 @@
 //! in `format`/`convert`, and execution in the feature-gated `run` module.
 
 mod abi;
+pub(crate) mod agent;
 pub(super) mod cache;
 mod cache_doctor;
 mod check_air;
@@ -1379,6 +1380,7 @@ fn dispatch(command: Command) {
         Command::Model(args) => cmd_model(args.command),
         Command::Lsp(args) => lsp::cmd_lsp(&args),
         Command::Mcp(args) => mcp::cmd_mcp(&args),
+        Command::Agent(args) => agent::cmd_agent(&args),
         Command::Update(args) => cmd_update(&args),
         Command::Uninstall(args) => cmd_uninstall(&args),
         Command::Versions(args) => cmd_versions(&args),

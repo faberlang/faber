@@ -89,6 +89,9 @@ radix-runtime-contract = { path = "../radix-runtime-contract" }
 faber-leaf = { path = "../faber-leaf" }
 faber-emitter-protocol = { path = "../faber-emitter-protocol" }
 faber-device-runtime = { path = "../faber-device-runtime", default-features = false, optional = true }
+# `faber agent` (spike): in-process compiler-route host + generated agent library.
+faber-compiler-host = { path = "../faber-compiler-host", optional = true }
+faber-gen-agent = { path = "../../emitters-gen/agent", optional = true }
 # `faber run --target clif-jit` runs the program in this process: the CLIF
 # runtime is linked as an rlib and its entry points are registered with the JIT
 # from an explicit table. `faber build --target clif` uses only its embedded archive.
@@ -126,6 +129,9 @@ radix-target = { path = "../radix-target" }
 
 [features]
 private-tests = ["faber-device-runtime?/private-tests"]
+# `faber agent`: run the generated native/agent loop with compiler
+# services answered in-process by faber-compiler-host (spike).
+agent = ["dep:faber-compiler-host", "dep:faber-gen-agent"]
 # Enables test-only arena allocation counters in `faber-host-clif` for CLIF allocation probes.
 clif-test-counters = ["faber-host-clif?/test-counters"]
 default = ["run", "prebuilt-clif-runtime", "hir-faber", "hir-fhir"]

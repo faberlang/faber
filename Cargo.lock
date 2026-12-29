@@ -654,8 +654,10 @@ version = "1.45.0"
 dependencies = [
  "cc",
  "clap",
+ "faber-compiler-host",
  "faber-device-runtime",
  "faber-emitter-protocol",
+ "faber-gen-agent",
  "faber-host-clif",
  "faber-leaf",
  "flate2",
@@ -715,6 +717,7 @@ dependencies = [
  "faber-emit-swift",
  "faber-emit-ts",
  "faber-emitter-api",
+ "faber-gen-agent",
  "faber-gen-fortran",
  "faber-gen-haskell",
  "faber-gen-isa",
@@ -731,6 +734,16 @@ name = "faber-channel-wire"
 version = "0.1.0"
 dependencies = [
  "libc",
+]
+
+[[package]]
+name = "faber-compiler-host"
+version = "0.1.0"
+dependencies = [
+ "faber-gen-agent",
+ "faber-rt-rust",
+ "radix-mcp",
+ "serde_json",
 ]
 
 [[package]]
@@ -1002,6 +1015,14 @@ dependencies = [
  "radix-mir",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "faber-gen-agent"
+version = "0.1.0"
+dependencies = [
+ "faber-gen-norma",
+ "faber-rt-rust",
 ]
 
 [[package]]

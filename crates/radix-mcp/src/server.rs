@@ -28,7 +28,11 @@ use std::path::Path;
 /// Keeping these behind a trait keeps `radix-mcp` decoupled from CLI/packaging
 /// crates while allowing `faber mcp serve` to expose embedded `explain`,
 /// `doc` (`norma:*`), and in-memory `format` tools over the same MCP session.
-pub trait HostServices {
+///
+/// Implementations must be `Send + Sync`: in-process hosts
+/// (`faber-compiler-host`) move the whole server onto a worker
+/// thread, so a non-`Send` service would make `Server` unmovable.
+pub trait HostServices: Send + Sync {
     /// Look up a Faber diagnostic code, language term, or built-in type.
     ///
     /// # Errors
@@ -414,6 +418,28 @@ impl Server {
         }
     }
 
+    /// Dispatch one tool call directly, without stdio JSON-RPC framing or the
+    /// `initialize` handshake. Shared by `tools/call` handling and in-process
+    /// hosts (e.g. `faber-compiler-host` answering `faber:compiler/*` routes);
+    /// unknown tools return an error-text result rather than a protocol error.
+    pub fn call_tool(&mut self, name: &str, arguments: &Value) -> CallToolResult {
+        match name {
+            "faber_check_source" => self.tool_check_source(arguments),
+            "faber_check_file" => self.tool_check_file(arguments),
+            "faber_document_symbols" => self.tool_document_symbols(arguments),
+            "faber_workspace_symbols" => self.tool_workspace_symbols(arguments),
+            "faber_hover" => self.tool_hover(arguments),
+            "faber_definition" => self.tool_definition(arguments),
+            "faber_references" => self.tool_references(arguments),
+            "faber_format_source" => self.tool_format_source(arguments),
+            "faber_emit_ir" => self.tool_emit_ir(arguments),
+            "faber_explain" => self.tool_explain(arguments),
+            "faber_doc" => self.tool_doc(arguments),
+            "faber_corpus_search" => self.tool_corpus_search(arguments),
+            other => CallToolResult::err_text(format!("unknown MCP tool '{other}'")),
+        }
+    }
+
     fn handle_call_tool(&mut self, id: RequestId, params: Option<Value>) -> OutgoingResponse {
         if !self.initialized {
             return OutgoingResponse::err(
@@ -431,27 +457,7 @@ impl Server {
             );
         };
 
-        let tool_result = match call.name.as_str() {
-            "faber_check_source" => self.tool_check_source(&call.arguments),
-            "faber_check_file" => self.tool_check_file(&call.arguments),
-            "faber_document_symbols" => self.tool_document_symbols(&call.arguments),
-            "faber_workspace_symbols" => self.tool_workspace_symbols(&call.arguments),
-            "faber_hover" => self.tool_hover(&call.arguments),
-            "faber_definition" => self.tool_definition(&call.arguments),
-            "faber_references" => self.tool_references(&call.arguments),
-            "faber_format_source" => self.tool_format_source(&call.arguments),
-            "faber_emit_ir" => self.tool_emit_ir(&call.arguments),
-            "faber_explain" => self.tool_explain(&call.arguments),
-            "faber_doc" => self.tool_doc(&call.arguments),
-            "faber_corpus_search" => self.tool_corpus_search(&call.arguments),
-            other => {
-                return OutgoingResponse::err(
-                    Some(id),
-                    ERR_INVALID_PARAMS,
-                    format!("unknown MCP tool '{other}'"),
-                );
-            }
-        };
+        let tool_result = self.call_tool(&call.name, &call.arguments);
 
         match serde_json::to_value(tool_result) {
             Ok(value) => OutgoingResponse::ok(id, value),
