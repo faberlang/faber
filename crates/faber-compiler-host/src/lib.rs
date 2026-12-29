@@ -28,6 +28,10 @@ use serde_json::{Value, json};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
 
+pub mod workspace_tools;
+
+pub use workspace_tools::{WorkspaceToolConfig, register_workspace_tools};
+
 #[cfg(test)]
 #[path = "lib_test.rs"]
 mod lib_test;
@@ -37,6 +41,9 @@ pub const ROUTE_PREFIX: &str = "faber:compiler/";
 
 /// Meta-route returning the derived tool/route table as JSON.
 pub const TOOLS_LIST_ROUTE: &str = "faber:compiler/tools_list";
+
+/// Meta-route dispatching any registered tool by `{ "name", "arguments" }`.
+pub const TOOLS_CALL_ROUTE: &str = "faber:compiler/tools_call";
 
 /// Per-call context handed to plugin tools.
 #[derive(Clone, Copy, Debug, Default)]
@@ -78,14 +85,21 @@ impl ToolRegistry {
         Self::default()
     }
 
-    /// Register a tool plugin. Later registration does not
-    /// replace an existing tool of the same name for dispatch
-    /// (`get` returns the first match).
+    /// Register a tool plugin. First registration wins: registering
+    /// another tool with an existing name is ignored so `definitions()`
+    /// and `get()` never diverge.
     pub fn register(&self, tool: Arc<dyn AgentTool>) {
+        let name = tool.definition().name;
         let mut tools = match self.tools.lock() {
             Ok(guard) => guard,
             Err(poisoned) => poisoned.into_inner(),
         };
+        if tools
+            .iter()
+            .any(|existing| existing.definition().name == name)
+        {
+            return;
+        }
         tools.push(tool);
     }
 
@@ -161,7 +175,7 @@ pub fn route_for_tool(tool: &str) -> String {
 }
 
 /// Every route this host answers, derived from the MCP tool catalog
-/// plus the `tools_list` meta-route.
+/// plus the `tools_list` and `tools_call` meta-routes.
 #[must_use]
 pub fn routes() -> Vec<String> {
     let mut out: Vec<String> = Server::tool_definitions()
@@ -169,6 +183,7 @@ pub fn routes() -> Vec<String> {
         .map(|def| route_for_tool(&def.name))
         .collect();
     out.push(TOOLS_LIST_ROUTE.to_owned());
+    out.push(TOOLS_CALL_ROUTE.to_owned());
     out
 }
 
@@ -183,6 +198,7 @@ pub fn block_on<F: std::future::Future>(future: F) -> F::Output {
 #[must_use]
 pub fn is_cli_route(route: &str) -> bool {
     route == TOOLS_LIST_ROUTE
+        || route == TOOLS_CALL_ROUTE
         || Server::tool_definitions()
             .iter()
             .any(|def| route_for_tool(&def.name) == route)
@@ -246,7 +262,7 @@ fn run_server_loop(mut server: Server, requests: std::sync::mpsc::Receiver<Reque
             }
             Err(_) => "error: compiler tool panicked".to_owned(),
         };
-        let _ = reply.send(text);
+        drop(reply.send(text));
     }
 }
 
@@ -263,7 +279,9 @@ impl CliDispatch {
     #[must_use]
     pub fn with_options(server: Server, read_only: bool) -> Self {
         let (requests, receiver) = channel();
-        let _ = std::thread::spawn(move || run_server_loop(server, receiver));
+        drop(std::thread::spawn(move || {
+            run_server_loop(server, receiver);
+        }));
         Self {
             inner: Arc::new(Inner {
                 requests,
@@ -286,7 +304,7 @@ impl CliDispatch {
     }
 
     /// Every route this dispatch answers: registered tools'
-    /// routes plus the `tools_list` meta-route.
+    /// routes plus the `tools_list` and `tools_call` meta-routes.
     #[must_use]
     pub fn routes(&self) -> Vec<String> {
         let mut out: Vec<String> = self
@@ -297,6 +315,7 @@ impl CliDispatch {
             .map(|def| route_for_tool(&def.name))
             .collect();
         out.push(TOOLS_LIST_ROUTE.to_owned());
+        out.push(TOOLS_CALL_ROUTE.to_owned());
         out
     }
 
@@ -308,18 +327,21 @@ impl CliDispatch {
 
     /// The derived route/tool table as JSON, for `tools_list`.
     /// Enumerated from the registry, so compiler tools and
-    /// registered plugins appear through one path.
+    /// registered plugins appear through one path. In read-only
+    /// mode, tools without `read_only_hint: true` are omitted.
     #[must_use]
     pub fn tools_list(&self) -> Value {
         let tools: Vec<Value> = self
             .inner
             .registry
             .definitions()
-            .iter()
+            .into_iter()
+            .filter(|def| !self.inner.read_only || def.annotations.read_only_hint == Some(true))
             .filter_map(|def| {
+                let route = route_for_tool(&def.name);
                 let mut value = serde_json::to_value(def).ok()?;
                 if let Value::Object(fields) = &mut value {
-                    fields.insert("route".to_owned(), Value::String(route_for_tool(&def.name)));
+                    fields.insert("route".to_owned(), Value::String(route));
                 }
                 Some(value)
             })
@@ -332,12 +354,15 @@ impl CliDispatch {
     /// tool errors become `error: …` text. Compiler tools block
     /// until the server thread answers; registered plugins run
     /// on the calling thread under host read-only enforcement
-    /// (a plugin whose definition does not declare
+    /// (a tool whose definition does not declare
     /// `read_only_hint: true` is refused in read-only mode).
     pub fn call_tool(&self, tool: &str, arguments: &Value) -> String {
-        if !is_compiler_tool(tool) {
-            if let Some(plugin) = self.inner.registry.get(tool) {
-                return self.call_plugin(plugin, arguments);
+        if let Some(entry) = self.inner.registry.get(tool) {
+            if self.inner.read_only && entry.definition().annotations.read_only_hint != Some(true) {
+                return format!("error: tool '{tool}' is not available in read-only mode");
+            }
+            if !is_compiler_tool(tool) {
+                return self.call_plugin(entry, arguments);
             }
         }
         let (reply, receiver) = channel();
@@ -393,6 +418,28 @@ impl CliDispatch {
         None
     }
 
+    fn answer_tools_call(&self, wire: &str) -> Result<String, (&'static str, String)> {
+        let payload: Value = serde_json::from_str(wire)
+            .map_err(|_| ("InvalidArgument", TOOLS_CALL_ROUTE.to_owned()))?;
+        let Some(fields) = payload.as_object() else {
+            return Err(("InvalidArgument", TOOLS_CALL_ROUTE.to_owned()));
+        };
+        let Some(name) = fields
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+        else {
+            return Err(("InvalidArgument", TOOLS_CALL_ROUTE.to_owned()));
+        };
+        let arguments = match fields.get("arguments") {
+            None | Some(Value::Null) => Value::Object(serde_json::Map::new()),
+            Some(value @ Value::Object(_)) => value.clone(),
+            Some(_) => return Ok("error: tool arguments must be a JSON object".to_owned()),
+        };
+        Ok(self.call_tool(name, &arguments))
+    }
+
     fn answer(
         &self,
         route: &str,
@@ -400,6 +447,12 @@ impl CliDispatch {
     ) -> Result<String, (&'static str, String)> {
         if route == TOOLS_LIST_ROUTE {
             return Ok(self.tools_list().to_string());
+        }
+        if route == TOOLS_CALL_ROUTE {
+            let Valor::Textus(wire) = &request.opener else {
+                return Err(("InvalidArgument", route.to_owned()));
+            };
+            return self.answer_tools_call(wire);
         }
         let Some(tool) = self.tool_for_route(route) else {
             return Err(("Unavailable", route.to_owned()));
@@ -423,7 +476,10 @@ impl HostDispatch for CliDispatch {
         cancellation: Cancellation,
     ) -> Result<(), DispatchError> {
         let route = request.route.clone();
-        if route != TOOLS_LIST_ROUTE && self.tool_for_route(&route).is_none() {
+        if route != TOOLS_LIST_ROUTE
+            && route != TOOLS_CALL_ROUTE
+            && self.tool_for_route(&route).is_none()
+        {
             // Not a compiler route (or an unknown op under the
             // prefix): delegate non-compiler routes so Norma leaves
             // keep working when this host is installed process-wide,
@@ -439,26 +495,26 @@ impl HostDispatch for CliDispatch {
         let dispatch = self.clone();
         std::thread::spawn(move || {
             if cancellation.is_cancelled() {
-                let _ = responses.cancel();
+                drop(responses.cancel());
                 return;
             }
             let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 dispatch.answer(&route, &request)
             }));
             if cancellation.is_cancelled() {
-                let _ = responses.cancel();
+                drop(responses.cancel());
                 return;
             }
             match outcome {
                 Ok(Ok(text)) => {
-                    let _ = responses.send(FrameStatus::Item, Valor::Textus(text));
-                    let _ = responses.send(FrameStatus::Done, Valor::Nihil);
+                    drop(responses.send(FrameStatus::Item, Valor::Textus(text)));
+                    drop(responses.send(FrameStatus::Done, Valor::Nihil));
                 }
                 Ok(Err((kind, path))) => {
-                    let _ = responses.error_with_facts(kind, &path);
+                    drop(responses.error_with_facts(kind, &path));
                 }
                 Err(_) => {
-                    let _ = responses.error_with_facts("Internal", &route);
+                    drop(responses.error_with_facts("Internal", &route));
                 }
             }
         });

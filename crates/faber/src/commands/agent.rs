@@ -20,7 +20,9 @@
 
 use clap::Args;
 use faber_cli::exit_status;
-use std::path::{Path, PathBuf};
+#[cfg(feature = "agent")]
+use std::path::Path;
+use std::path::PathBuf;
 
 #[cfg(all(test, feature = "agent"))]
 #[path = "agent_test.rs"]
@@ -194,6 +196,47 @@ fn with_defaults(argv: Vec<String>, section: &AgentSection, api_key: Option<&str
     out
 }
 
+#[cfg(feature = "agent")]
+const AGENT_VALUE_FLAGS: &[&str] = &[
+    "--gateway",
+    "--base-url",
+    "--model",
+    "-m",
+    "--api-key",
+    "--system",
+    "-s",
+    "--system-file",
+    "--prompt",
+    "-p",
+    "--prompt-file",
+    "--events-file",
+    "--messages-file",
+    "--max-steps",
+    "--max-tokens",
+    "--max-tool-output",
+    "--context-budget-chars",
+];
+
+#[cfg(feature = "agent")]
+fn argv_has_flag(argv: &[String], flag: &str) -> bool {
+    let mut index = 0;
+    while index < argv.len() {
+        let arg = argv[index].as_str();
+        if arg == "--" {
+            break;
+        }
+        if arg == flag {
+            return true;
+        }
+        if AGENT_VALUE_FLAGS.contains(&arg) {
+            index += 2;
+            continue;
+        }
+        index += 1;
+    }
+    false
+}
+
 /// Dispatch `faber agent`.
 pub fn cmd_agent(args: &AgentArgs) {
     #[cfg(not(feature = "agent"))]
@@ -215,11 +258,28 @@ pub fn cmd_agent(args: &AgentArgs) {
                 std::process::exit(1);
             }
         };
-        let read_only = args.argv.iter().any(|arg| arg == "--read-only");
+        let home = faber_cli::library::user_home_dir().unwrap_or_default();
+        let user_section = match faber_cli::library::user_home_dir() {
+            Some(home) => read_section_file(&user_config_path(&home)),
+            None => AgentSection::default(),
+        };
+        let cwd = std::env::current_dir().unwrap_or_default();
+        let project_section = find_project_manifest(&cwd)
+            .map(|path| read_section_file(&path))
+            .unwrap_or_default();
+        let (section, key) = resolve_effective(&user_section, &project_section, &home);
+
+        let workspace_roots = config.roots.clone();
+        let read_only = argv_has_flag(&args.argv, "--read-only");
         let dispatch = faber_compiler_host::CliDispatch::with_options(
             radix_mcp::Server::new(config),
             read_only,
         );
+        let mut workspace_tools = faber_compiler_host::WorkspaceToolConfig::new(workspace_roots);
+        if let Some(env_name) = &section.api_key_env {
+            workspace_tools.scrub_env_var(env_name.clone());
+        }
+        faber_compiler_host::register_workspace_tools(&dispatch, workspace_tools);
         if let Err(err) = dispatch.install() {
             eprintln!("error: faber agent dispatch install failed: {err}");
             std::process::exit(1);
@@ -231,16 +291,6 @@ pub fn cmd_agent(args: &AgentArgs) {
                  target/generated-agent/ and rebuild"
             );
         }
-        let home = faber_cli::library::user_home_dir().unwrap_or_default();
-        let user_section = match faber_cli::library::user_home_dir() {
-            Some(home) => read_section_file(&user_config_path(&home)),
-            None => AgentSection::default(),
-        };
-        let cwd = std::env::current_dir().unwrap_or_default();
-        let project_section = find_project_manifest(&cwd)
-            .map(|path| read_section_file(&path))
-            .unwrap_or_default();
-        let (section, key) = resolve_effective(&user_section, &project_section, &home);
         let argv = with_defaults(args.argv.clone(), &section, key.as_deref());
         let code = faber_compiler_host::block_on(faber_gen_agent::run_from_argv(argv));
         std::process::exit(i32::try_from(code).unwrap_or(1));

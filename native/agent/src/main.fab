@@ -7,7 +7,7 @@ import from "norma:process"
 import from "./agent"
 import from "./config"
 
-@ public {}
+@ public
 fn run_from_argv(list<string> argv) async → signed {
     do {
         let config.Config cfg ← config.from_argv(argv)
@@ -395,128 +395,77 @@ srv.serve_forever()
 }
 
 describe "tools" {
-    test "builds eighteen full tools and fifteen read-only tools" {
-        assert tools.definitions(false).length() ≡ 18
-        assert tools.definitions(true).length() ≡ 15
+    test "parses dynamic host tools_list catalog into OpenAI function definitions" {
+        do {
+            let string wire ← «{"tools":[{"name":"faber_check_source","description":"Check source","inputSchema":{"type":"object","properties":{"source":{"type":"string"}},"required":["source"]},"annotations":{"readOnlyHint":true},"route":"faber:compiler/check_source"},{"name":"custom_plugin","description":"Custom plugin","inputSchema":{"type":"object","properties":{"text":{"type":"string"}}},"annotations":{"readOnlyHint":true},"route":"faber:compiler/custom_plugin"},{"name":"shell","description":"Run shell","inputSchema":{"type":"object","properties":{"command":{"type":"string"}},"required":["command"]},"annotations":{"readOnlyHint":false},"route":"faber:compiler/shell"}]}»
+            let list<value> full ← tools.parse_catalog(wire, false)
+            assert full.length() ≡ 3
+            let value first_fn ← value.get(full[0], "function")
+            assert (value.get(first_fn, "name") ↦ string ⊥ "") ≡ "faber_check_source"
+            assert (value.get(first_fn, "description") ↦ string ⊥ "") ≡ "Check source"
+            let value first_params ← value.get(first_fn, "parameters")
+            assert (value.get(first_params, "type") ↦ string ⊥ "") ≡ "object"
+
+            let list<value> ro ← tools.parse_catalog(wire, true)
+            assert ro.length() ≡ 2
+            mut string ro_names ← ""
+            for from ro let item {
+                let value func ← value.get(item, "function")
+                let string nm ← value.get(func, "name") ↦ string ⊥ ""
+                ro_names ← "§ §"(ro_names, nm)
+            }
+            assert ro_names.contains("faber_check_source")
+            assert ro_names.contains("custom_plugin")
+            assert ¬ro_names.contains("shell")
+        }
+        catch err {
+            panic err
+        }
     }
 
-    test "executes shell tool when writable and blocks when read-only" {
-        let string out ← tools.execute("shell", «{"command":"echo legatus-ok"}», false, 32768)
-        assert out.contains("exit: 0")
-        assert out.contains("legatus-ok")
-
-        let string blocked ← tools.execute("shell", «{"command":"echo legatus-ok"}», true, 32768)
-        assert blocked.contains("disabled in --read-only mode")
+    test "rejects malformed host tools_list catalog" {
+        mut bool failed ← false
+        do {
+            let list<value> ? ← tools.parse_catalog("{}", false)
+        }
+        catch err {
+            failed ← err.contains("missing 'tools' array")
+        }
+        assert failed
     }
 
-    test "supports read_file line range, list_dir, and grep with dash patterns" {
-        let string slice ← tools.execute(
-            "read_file",
-            «{"path":"faber.toml","start_line":2,"end_line":3}»,
-            true,
-            32768
-        )
-        assert slice.contains("name = \"agent\"")
-        assert ¬slice.contains("[package]")
+    test "builds tools_call request wire and rejects non-object arguments" {
+        do {
+            let string wire ← tools.build_call_wire("custom_plugin", «{"text":"hi"}»)
+            let json doc ← json.parse(wire)
+            let value root ↤ doc
+            assert (value.get(root, "name") ↦ string ⊥ "") ≡ "custom_plugin"
+            let value args ← value.get(root, "arguments")
+            assert (value.get(args, "text") ↦ string ⊥ "") ≡ "hi"
 
-        let string tail_slice ← tools.execute(
-            "read_file",
-            «{"path":"faber.toml","start_line":2}»,
-            true,
-            32768
-        )
-        assert tail_slice.contains("name = \"agent\"")
-        assert ¬tail_slice.contains("[package]")
+            let string empty_wire ← tools.build_call_wire("list_dir", "")
+            let json empty_doc ← json.parse(empty_wire)
+            let value empty_root ↤ empty_doc
+            assert (value.get(empty_root, "name") ↦ string ⊥ "") ≡ "list_dir"
+            assert (value.get(empty_root, "arguments")) ⊨ map<string, value>
+        }
+        catch err {
+            panic err
+        }
 
-        let string past_eof ← tools.execute(
-            "read_file",
-            «{"path":"faber.toml","start_line":99999}»,
-            true,
-            32768
-        )
-        assert past_eof ≡ ""
-
-        let string dir_listing ← tools.execute("list_dir", «{"path":"src"}», true, 32768)
-        assert dir_listing.contains("agent.fab")
-
-        let string hit ← tools.execute(
-            "grep",
-            «{"pattern":"agent","path":"faber.toml"}»,
-            true,
-            32768
-        )
-        assert hit.contains("name = \"agent\"")
-
-        let string dash_hit ← tools.execute(
-            "grep",
-            «{"pattern":"--read-only","path":"src/config.fab"}»,
-            true,
-            32768
-        )
-        assert dash_hit.contains("--read-only")
+        mut bool rejected ← false
+        do {
+            let string ? ← tools.build_call_wire("custom_plugin", "[1,2]")
+        }
+        catch err {
+            rejected ← err.contains("JSON object")
+        }
+        assert rejected
     }
 
     test "truncates oversized tool output" {
         let string capped ← tools.truncate_output("abcdefghij", 4)
         assert capped.starts_with("abcd\n... [truncated at 4 chars; total 10 chars]")
-    }
-
-    test "supports surgical edit_file and blocks it in read-only mode" {
-        let string ? ← tools.execute(
-            "write_file",
-            «{"path":"legatus-test-edit.txt","content":"alpha\nbeta\ngamma\n"}»,
-            false,
-            32768
-        )
-        let string blocked ← tools.execute(
-            "edit_file",
-            «{"path":"legatus-test-edit.txt","old_text":"beta","new_text":"BETA"}»,
-            true,
-            32768
-        )
-        assert blocked.contains("disabled in --read-only mode")
-
-        let string ok_msg ← tools.execute(
-            "edit_file",
-            «{"path":"legatus-test-edit.txt","old_text":"beta","new_text":"BETA"}»,
-            false,
-            32768
-        )
-        assert ok_msg.contains("legatus-test-edit.txt")
-
-        let string body ← tools.execute("read_file", «{"path":"legatus-test-edit.txt"}», true, 32768)
-        assert body ≡ "alpha\nBETA\ngamma\n"
-
-        let string miss ← tools.execute(
-            "edit_file",
-            «{"path":"legatus-test-edit.txt","old_text":"missing","new_text":"x"}»,
-            false,
-            32768
-        )
-        assert miss.contains("old_text not found")
-    }
-
-    test "file tools refuse paths outside the workspace" {
-        let string traversal ← tools.execute("read_file", «{"path":"../outside.txt"}», true, 32768)
-        assert traversal.contains("escapes workspace")
-
-        let string absolute ← tools.execute("read_file", «{"path":"/etc/hostname"}», true, 32768)
-        assert absolute.contains("outside the workspace")
-
-        let string write_escape ← tools.execute("write_file", «{"path":"../outside.txt","content":"x"}», false, 32768)
-        assert write_escape.contains("escapes workspace")
-    }
-
-    test "compiler tools are advertised" {
-        let list<value> defs ← tools.definitions(true)
-        mut string names ← ""
-        for from defs let d {
-            let value func ← value.get(d, "function")
-            let string nm ← value.get(func, "name") ↦ string ⊥ ""
-            names ← "§ §"(names, nm)
-        }
-        assert names.contains("faber_check_source")
-        assert names.contains("faber_explain")
     }
 }
 
@@ -601,9 +550,9 @@ describe "agent" {
     }
 
     test "turn-usage-events records per-turn and cumulative tokens and cost" {
-        let string tmp ← "legatus-test-usage-§.jsonl"(process.pid())
+        let string tmp ← "§/legatus-test-usage-§.jsonl"(fs.temp_dir(), process.pid())
         do {
-            let string ? ← tools.execute("write_file", «{"path":"§","content":""}»(tmp), false, 32768)
+            fs.write_file(tmp, "")
         }
         catch err {
             panic err
@@ -665,14 +614,9 @@ describe "agent" {
     }
 
     test "loads seed messages JSON array from file" {
-        let string seed_path ← "legatus-test-seed.json"
-        let string ? ← tools.execute(
-            "write_file",
-            «{"path":"legatus-test-seed.json","content":"[{\"role\":\"system\",\"content\":\"sys\"},{\"role\":\"user\",\"content\":\"hi\"}]"}»,
-            false,
-            32768
-        )
+        let string seed_path ← "§/legatus-test-seed-§.json"(fs.temp_dir(), process.pid())
         do {
+            fs.write_file(seed_path, «[{"role":"system","content":"sys"},{"role":"user","content":"hi"}]»)
             let list<value> msgs ← agent.load_seed_messages(seed_path)
             assert msgs.length() ≡ 2
         }

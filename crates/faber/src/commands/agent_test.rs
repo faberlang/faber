@@ -1,6 +1,6 @@
 use super::{
-    AgentSection, expand_user_path, parse_agent_section, resolve_effective, user_config_path,
-    with_defaults,
+    AgentSection, argv_has_flag, expand_user_path, parse_agent_section, resolve_effective,
+    user_config_path, with_defaults,
 };
 use std::path::PathBuf;
 
@@ -107,4 +107,16 @@ fn key_resolves_from_env_then_file() {
     // SAFETY: same unique spike-only variable as above.
     unsafe { std::env::remove_var("FABER_SPIKE_TEST_AGENT_KEY") };
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn read_only_flag_skips_flag_values_and_positional_delimiter() {
+    let as_flag: Vec<String> = vec!["--read-only".to_owned(), "inspect".to_owned()];
+    assert!(argv_has_flag(&as_flag, "--read-only"));
+
+    let inside_prompt_value: Vec<String> = vec!["--prompt".to_owned(), "--read-only".to_owned()];
+    assert!(!argv_has_flag(&inside_prompt_value, "--read-only"));
+
+    let after_double_dash: Vec<String> = vec!["--".to_owned(), "--read-only".to_owned()];
+    assert!(!argv_has_flag(&after_double_dash, "--read-only"));
 }
