@@ -82,10 +82,6 @@ fn timer_cancel_isolated_and_shutdown() {
         .unwrap();
     queued_cancel.cancel();
     cancel.cancel();
-    {
-        let _state = timer.shared.state.lock().unwrap();
-        timer.shared.changed.notify_one();
-    }
     await_released(&cancelled);
     await_released(&queued);
     assert!(!other.released());

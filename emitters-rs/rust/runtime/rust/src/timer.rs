@@ -5,7 +5,7 @@
 use crate::{Cancellation, DispatchError, ResponseSender};
 use faber_leaf::Arg;
 use std::collections::BTreeMap;
-use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -23,6 +23,7 @@ struct State {
     // original deadlines so admission pressure never extends a valid sleep.
     entries: BTreeMap<(Instant, u64), Entry>,
     waiting: BTreeMap<(Instant, u64), Entry>,
+    cancelled: Vec<(Instant, u64)>,
     next: u64,
     shutdown: bool,
 }
@@ -31,6 +32,12 @@ struct Shared {
     state: Mutex<State>,
     changed: Condvar,
     limit: usize,
+}
+
+#[derive(Debug)]
+pub(crate) struct Registration {
+    shared: Weak<Shared>,
+    key: (Instant, u64),
 }
 
 struct Timer {
@@ -54,6 +61,7 @@ impl Timer {
     }
 
     fn insert(&self, deadline: Instant, entry: Entry) -> Result<(), DispatchError> {
+        let cancellation = entry.cancellation.clone();
         let mut state = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
         let id = state.next;
         state.next = state.next.wrapping_add(1);
@@ -73,6 +81,15 @@ impl Timer {
             state.waiting.insert(key, entry);
         }
         self.shared.changed.notify_one();
+        drop(state);
+        let mut registration = cancellation.timer.lock().unwrap_or_else(|e| e.into_inner());
+        *registration = Some(Registration {
+            shared: Arc::downgrade(&self.shared),
+            key,
+        });
+        if cancellation.is_cancelled() {
+            enqueue_cancel(registration.as_ref().unwrap());
+        }
         Ok(())
     }
 }
@@ -94,16 +111,22 @@ fn run(shared: &Shared) {
     let mut state = shared.state.lock().unwrap_or_else(|e| e.into_inner());
     loop {
         let now = Instant::now();
-        // Cancellation wakes the owner, which also checks overflow entries.
-        let ready: Vec<_> = state
-            .entries
-            .iter()
-            .chain(state.waiting.iter())
-            .filter_map(|(key, entry)| {
-                (state.shutdown || key.0 <= now || entry.cancellation.is_cancelled())
-                    .then_some(*key)
-            })
-            .collect();
+        let mut ready = std::mem::take(&mut state.cancelled);
+        while ready.len() < shared.limit {
+            let Some((&key, _)) = state.entries.first_key_value() else {
+                break;
+            };
+            if !state.shutdown && key.0 > now {
+                break;
+            }
+            if let Some(entry) = state.entries.remove(&key) {
+                state.waiting.insert(key, entry);
+                ready.push(key);
+            }
+        }
+        if state.shutdown && ready.is_empty() {
+            ready.extend(state.waiting.keys().take(shared.limit).copied());
+        }
         if !ready.is_empty() {
             let shutdown = state.shutdown;
             let entries: Vec<_> = ready
@@ -153,10 +176,18 @@ fn run(shared: &Shared) {
 
 static TIMER: OnceLock<Timer> = OnceLock::new();
 
-pub(crate) fn notify_cancellation() {
-    if let Some(timer) = TIMER.get() {
-        let _state = timer.shared.state.lock().unwrap_or_else(|e| e.into_inner());
-        timer.shared.changed.notify_one();
+fn enqueue_cancel(registration: &Registration) {
+    if let Some(shared) = registration.shared.upgrade() {
+        let mut state = shared.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.cancelled.push(registration.key);
+        shared.changed.notify_one();
+    }
+}
+
+pub(crate) fn notify_cancellation(cancellation: &Cancellation) {
+    let registration = cancellation.timer.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(registration) = registration.as_ref() {
+        enqueue_cancel(registration);
     }
 }
 
