@@ -136,6 +136,9 @@ impl Relay {
     /// The host must durably publish the resulting state and account for delivery
     /// atomically with its event processing. Ambiguous sends must not be replayed
     /// automatically: checkpointing alone provides neither delivery nor exactly-once execution.
+    ///
+    /// # Errors
+    /// Returns an error for undrained actions, oversized, or invalid state.
     pub fn checkpoint(&self) -> Result<Vec<u8>> {
         if !self.actions.is_empty() {
             return Err(CheckpointError::PendingActions);
@@ -209,6 +212,9 @@ impl Relay {
     ///
     /// The host must reject stale state and preserve ordering and delivery records;
     /// restoration does not authorize replay of work whose outcome is ambiguous.
+    ///
+    /// # Errors
+    /// Returns an error for oversized, malformed, or inconsistent checkpoints.
     pub fn restore(bytes: &[u8]) -> Result<Self> {
         if bytes.len() > MAX_SNAPSHOT {
             return Err(CheckpointError::TooLarge);
@@ -262,9 +268,6 @@ impl Relay {
             if next_conv == 0
                 || generations.get(&id.slot) != Some(&id.generation)
                 || conns
-                    .keys()
-                    .any(|other: &ConnectionId| other.slot == id.slot)
-                || conns
                     .insert(
                         id,
                         Connection {
@@ -278,8 +281,7 @@ impl Relay {
             {
                 return Err(CheckpointError::Invalid);
             }
-            if !matches!(role, Role::Pending) && next_conv % 2 != if node_id < peer { 1 } else { 0 }
-            {
+            if !matches!(role, Role::Pending) && next_conv % 2 != u32::from(node_id < peer) {
                 return Err(CheckpointError::Invalid);
             }
         }
@@ -291,6 +293,8 @@ impl Relay {
             let other_conv = r.u32()?;
             let initiator = r.boolean()?;
             if id == other
+                || conv == 0
+                || other_conv == 0
                 || !conns
                     .get(&id)
                     .is_some_and(|c| matches!(c.role, Role::Mesh(_)))
@@ -309,6 +313,18 @@ impl Relay {
                     .is_some()
             {
                 return Err(CheckpointError::Invalid);
+            }
+            if !initiator {
+                let Some(Connection {
+                    role: Role::Mesh(peer),
+                    ..
+                }) = conns.get(&id)
+                else {
+                    return Err(CheckpointError::Invalid);
+                };
+                if conv % 2 != u32::from(node_id < *peer) {
+                    return Err(CheckpointError::Invalid);
+                }
             }
         }
         if r.pos != bytes.len() {
@@ -343,6 +359,7 @@ impl Relay {
             splices,
             actions: Vec::new(),
             endpoints,
+            route_cache: std::cell::RefCell::new(None),
         })
     }
 }

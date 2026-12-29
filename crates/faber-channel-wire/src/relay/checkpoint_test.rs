@@ -13,8 +13,8 @@ fn encoded(frame: &RawFrame) -> Vec<u8> {
     encode_raw_frame(frame, &mut bytes).unwrap();
     bytes
 }
-fn deliver(relay: &mut Relay, id: ConnectionId, frame: RawFrame) {
-    relay.input(id, &encoded(&frame)).unwrap();
+fn deliver(relay: &mut Relay, id: ConnectionId, frame: &RawFrame) {
+    relay.input(id, &encoded(frame)).unwrap();
 }
 fn hello(peer: u16) -> RawFrame {
     Relay::frame(
@@ -43,7 +43,12 @@ fn partial_handshake_and_generation_survive() {
         Err(super::super::RelayError::StaleGeneration)
     );
     restored.input(id(1), &hello[7..]).unwrap();
-    assert!(!restored.take_actions().is_empty());
+    assert!(
+        restored
+            .take_actions()
+            .iter()
+            .any(|action| matches!(action, super::super::Action::Send { .. }))
+    );
 }
 
 #[test]
@@ -69,13 +74,17 @@ fn splice_half_close_survives_and_disconnect_reports_failure() {
     let mut relay = Relay::new(1, 1);
     for slot in 1..=2 {
         relay.connect(id(slot), None).unwrap();
-        deliver(&mut relay, id(slot), hello((slot + 1) as u16));
+        deliver(
+            &mut relay,
+            id(slot),
+            &hello(u16::try_from(slot + 1).unwrap()),
+        );
     }
     relay.take_actions();
     deliver(
         &mut relay,
         id(2),
-        Relay::frame(
+        &Relay::frame(
             FrameKind::Lsa,
             encode_lsa(3, 1, 1, &[1], &["service".into()]),
         ),
@@ -85,16 +94,27 @@ fn splice_half_close_survives_and_disconnect_reports_failure() {
     open.route = "service".into();
     open.ttl = 3;
     open.conv_id = 9;
-    deliver(&mut relay, id(1), open);
+    deliver(&mut relay, id(1), &open);
     relay.take_actions();
     let mut done = Relay::frame(FrameKind::Done, vec![]);
     done.conv_id = 9;
-    deliver(&mut relay, id(1), done);
+    deliver(&mut relay, id(1), &done);
     relay.take_actions();
     let snapshot = relay.checkpoint().unwrap();
     let mut inconsistent = snapshot.clone();
     *inconsistent.last_mut().unwrap() ^= 1;
     assert!(Relay::restore(&inconsistent).is_err());
+    // Both copies of the locally allocated conversation must agree and have
+    // the local allocator's parity; mutate both so reciprocity still holds.
+    let mut bad_parity = snapshot.clone();
+    let end = bad_parity.len();
+    bad_parity[end - 46] ^= 1;
+    bad_parity[end - 25] ^= 1;
+    assert!(Relay::restore(&bad_parity).is_err());
+    let mut zero_conv = snapshot.clone();
+    zero_conv[end - 46..end - 42].fill(0);
+    zero_conv[end - 25..end - 21].fill(0);
+    assert!(Relay::restore(&zero_conv).is_err());
     let mut restored = Relay::restore(&snapshot).unwrap();
     assert_eq!(snapshot, restored.checkpoint().unwrap());
     assert_eq!(restored.splices.len(), 2);
