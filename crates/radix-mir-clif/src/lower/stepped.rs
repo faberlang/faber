@@ -736,6 +736,7 @@ impl FunctionLower<'_, '_> {
     /// and return normal completion.
     pub(super) fn return_from_generator(&mut self) -> Lowered<()> {
         let child = self.detach_arena_child()?;
+        self.finish_resume_children()?;
         self.finish_stepped_cursors()?;
         self.leave_tensor_roots()?;
         if let Some(child) = child {

@@ -61,7 +61,49 @@ impl ModuleState<'_> {
         let prefix = u32::try_from(signature.params.len())
             .ok()?
             .checked_mul(16)?;
-        continuation_plan::plan(generator, self.input.types, prefix).ok()
+        let plan = continuation_plan::plan(generator, self.input.types, prefix).ok()?;
+        for child in &plan.children {
+            let route = generator
+                .blocks
+                .first()?
+                .statements
+                .iter()
+                .find_map(|statement| {
+                    let radix_mir::MirStatementKind::RuntimeCall {
+                        destination: Some(place),
+                        call,
+                    } = &statement.kind
+                    else {
+                        return None;
+                    };
+                    let slot = match place.base {
+                        radix_mir::MirPlaceBase::Local(id) => super::Slot::Local(id),
+                        radix_mir::MirPlaceBase::Temp(id) => super::Slot::Temp(id),
+                    };
+                    if slot != child.open
+                        || !matches!(call.intrinsic, radix_mir::MirIntrinsic::ChannelOpen)
+                    {
+                        return None;
+                    }
+                    let [radix_mir::MirOperand::Constant(radix_mir::MirConstant::String(symbol))] =
+                        call.args.as_slice()
+                    else {
+                        return None;
+                    };
+                    Some(radix_lexer::string_literal::decode_textus_literal(
+                        self.input.interner.resolve(*symbol),
+                    ))
+                })?;
+            let id = self.input.structs.handler_targets.get(&route)?;
+            let handler = self
+                .input
+                .program
+                .indexed_function(&self.function_index, *id)?;
+            if !handler.is_generator {
+                return None;
+            }
+        }
+        Some(plan)
     }
     pub(super) fn resume_body(&mut self, generator: MirFunctionId) -> Lowered<FuncId> {
         if let Some(id) = self.resume_bodies.get(&generator) {
@@ -163,6 +205,7 @@ impl FunctionLower<'_, '_> {
         let active = self.builder.create_block();
         self.builder.ins().brif(cancel, cancelled, &[], active, &[]);
         self.builder.switch_to_block(cancelled);
+        self.finish_resume_children()?;
         let done = self.builder.ins().iconst(types::I8, 0);
         self.builder.ins().return_(&[done]);
         self.builder.switch_to_block(active);
@@ -198,6 +241,56 @@ impl FunctionLower<'_, '_> {
         if let Some(resume) = &mut self.resume {
             resume.location = Some((block, statement));
         }
+    }
+
+    /// Remember an admitted child independently of its aliases and spilled locals.
+    pub(super) fn remember_resume_child(&mut self, slot: super::Slot, handle: Value) {
+        let Some(resume) = &self.resume else { return };
+        let Some(child) = resume.plan.children.iter().find(|child| child.open == slot) else {
+            return;
+        };
+        self.builder
+            .ins()
+            .store(MemFlagsData::new(), handle, resume.env, child.offset);
+    }
+
+    /// Cancel owned inbound children without resuming their ordinary execution.
+    pub(super) fn finish_resume_children(&mut self) -> Lowered<()> {
+        let Some(resume) = &self.resume else {
+            return Ok(());
+        };
+        let env = resume.env;
+        let offsets: Vec<_> = resume
+            .plan
+            .children
+            .iter()
+            .map(|child| child.offset)
+            .collect();
+        for offset in offsets {
+            let handle = self
+                .builder
+                .ins()
+                .load(types::I64, MemFlagsData::new(), env, offset);
+            let zero = self.builder.ins().iconst(types::I64, 0);
+            // Clear before invoking runtime cancellation, which may call nested callbacks.
+            self.builder
+                .ins()
+                .store(MemFlagsData::new(), zero, env, offset);
+            let live = self.builder.ins().icmp(
+                cranelift_codegen::ir::condcodes::IntCC::NotEqual,
+                handle,
+                zero,
+            );
+            let finish = self.builder.create_block();
+            let next = self.builder.create_block();
+            self.builder.ins().brif(live, finish, &[], next, &[]);
+            self.builder.switch_to_block(finish);
+            let inbound = self.builder.ins().ineg(handle);
+            self.call_runtime(&super::abi::SERMO_FINISH, &[inbound])?;
+            self.builder.ins().jump(next, &[]);
+            self.builder.switch_to_block(next);
+        }
+        Ok(())
     }
 
     pub(super) fn resume_yield(&mut self, rep: Rep, item: Value) -> Lowered<()> {

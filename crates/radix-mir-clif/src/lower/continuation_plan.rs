@@ -8,10 +8,12 @@ use super::{Decline, Lowered, Rep, Slot, rep_of, wide_limbs};
 use radix_mir::visit::{MirVisitor, walk_operand, walk_place};
 use radix_mir::{
     MirAggregateKind, MirBlockId, MirFunction, MirIntrinsic, MirOperand, MirParamMode, MirPlace,
-    MirProjection, MirStatement, MirStatementKind, MirTempId, MirTerminatorKind, MirType,
-    MirValueId,
+    MirProjection, MirStatement, MirStatementKind, MirTerminatorKind, MirType, MirValueId,
 };
 use radix_types::TypeTable;
+
+#[path = "continuation_children.rs"]
+pub(super) mod children;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct ResumePoint {
@@ -35,6 +37,13 @@ pub(super) struct ContinuationPlan {
     pub slots: Vec<FrameSlot>,
     pub pc_offset: i32,
     pub size: u32,
+    pub children: Vec<FrameChild>,
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct FrameChild {
+    pub open: Slot,
+    pub offset: i32,
 }
 
 fn next_cell(offset: u32) -> Lowered<u32> {
@@ -103,8 +112,18 @@ pub(super) fn plan(
     let pc_offset =
         i32::try_from(aligned).map_err(|_| Decline::new("continuation frame size overflow"))?;
     let mut size = next_cell(aligned)?;
+    let ownership = children::analyze(function)?;
+    let mut children = Vec::new();
+    for open in &ownership.opens {
+        children.push(FrameChild {
+            open: *open,
+            offset: i32::try_from(size)
+                .map_err(|_| Decline::new("continuation frame size overflow"))?,
+        });
+        size = next_cell(size)?;
+    }
     let mut slots = Vec::new();
-    let mut wide_temps = Vec::new();
+    let mut unspilled = Vec::new();
     for (slot, ty) in locals
         .into_iter()
         .map(|(id, ty)| (Slot::Local(radix_mir::MirLocalId(id)), ty))
@@ -115,14 +134,9 @@ pub(super) fn plan(
         )
     {
         let rep = rep_of(types, ty)?;
-        if !scalar_rep(rep) {
-            if let Slot::Temp(id) = slot
-                && wide_limbs::is_wide_rep(rep)
-            {
-                wide_temps.push(id);
-                continue;
-            }
-            return Err(Decline::new("continuation unsupported slot representation"));
+        if !scalar_rep(rep) && !(rep == Rep::Record && ownership.aliases.contains(&slot)) {
+            unspilled.push((slot, rep));
+            continue;
         }
         let offset =
             i32::try_from(size).map_err(|_| Decline::new("continuation frame size overflow"))?;
@@ -216,11 +230,7 @@ pub(super) fn plan(
                 if matches!(&call.intrinsic, MirIntrinsic::CursorStream(stream) if stream.stepped)
                     || matches!(
                         call.intrinsic,
-                        MirIntrinsic::ChannelOpen
-                            | MirIntrinsic::ChannelSetOpener
-                            | MirIntrinsic::Channel(_)
-                            | MirIntrinsic::DeviceBlock(_)
-                            | MirIntrinsic::EligibilityScope(_)
+                        MirIntrinsic::DeviceBlock(_) | MirIntrinsic::EligibilityScope(_)
                     )
                 {
                     return Err(Decline::new("continuation unsupported dynamic scope"));
@@ -268,12 +278,18 @@ pub(super) fn plan(
     if points.is_empty() {
         return Err(Decline::new("continuation without yields"));
     }
-    for temp in wide_temps {
+    for (slot, rep) in unspilled {
         if points
             .iter()
-            .any(|point| temp_live_after_yield(&blocks, point, temp))
+            .any(|point| slot_live_after_yield(&blocks, point, slot))
         {
-            return Err(Decline::new("continuation live wide temporary"));
+            return Err(Decline::new(
+                if matches!(slot, Slot::Temp(_)) && wide_limbs::is_wide_rep(rep) {
+                    "continuation live wide temporary"
+                } else {
+                    "continuation unsupported slot representation"
+                },
+            ));
         }
     }
     Ok(ContinuationPlan {
@@ -281,16 +297,17 @@ pub(super) fn plan(
         slots,
         pc_offset,
         size,
+        children,
     })
 }
 
 /// A temp is live if any path can read it before a definite whole-temp write.
 /// Treat projected destinations and all terminator destinations as reads: this
 /// can decline extra shapes, but cannot hide a value needed after resumption.
-fn temp_live_after_yield(
+pub(super) fn slot_live_after_yield(
     blocks: &BTreeMap<u32, &radix_mir::MirBlock>,
     point: &ResumePoint,
-    temp: MirTempId,
+    slot: Slot,
 ) -> bool {
     let mut pending = vec![(point.block.0, point.statement + 1)];
     let mut seen = BTreeSet::new();
@@ -303,7 +320,14 @@ fn temp_live_after_yield(
         };
         let mut overwritten = false;
         for statement in &block.statements[start..] {
-            let mut reads = TempRead { temp, found: false };
+            // CLIF treats this lexical storage marker as a no-op; it does not
+            // require the handle's value to survive suspension.
+            if matches!(&statement.kind, MirStatementKind::RuntimeCall { destination: None, call }
+                if matches!(call.intrinsic, MirIntrinsic::Channel(radix_mir::MirSermoOp::ReleaseStorage)) && call.args.len() == 1)
+            {
+                continue;
+            }
+            let mut reads = SlotRead { slot, found: false };
             let destination = statement_destination(statement);
             match &statement.kind {
                 MirStatementKind::Assign { value, .. } => reads.visit_value(value),
@@ -324,10 +348,9 @@ fn temp_live_after_yield(
             if reads.found {
                 return true;
             }
-            if destination.is_some_and(|place| {
-                place.projections.is_empty()
-                    && matches!(place.base, radix_mir::MirPlaceBase::Temp(id) if id == temp)
-            }) {
+            if destination
+                .is_some_and(|place| place.projections.is_empty() && place_slot(place) == slot)
+            {
                 overwritten = true;
                 break;
             }
@@ -335,7 +358,7 @@ fn temp_live_after_yield(
         if overwritten {
             continue;
         }
-        let mut reads = TempRead { temp, found: false };
+        let mut reads = SlotRead { slot, found: false };
         reads.visit_terminator(&block.terminator);
         if reads.found {
             return true;
@@ -358,19 +381,26 @@ fn statement_destination(statement: &MirStatement) -> Option<&MirPlace> {
     }
 }
 
-struct TempRead {
-    temp: MirTempId,
+fn place_slot(place: &MirPlace) -> Slot {
+    match place.base {
+        radix_mir::MirPlaceBase::Temp(id) => Slot::Temp(id),
+        radix_mir::MirPlaceBase::Local(id) => Slot::Local(id),
+    }
+}
+
+struct SlotRead {
+    slot: Slot,
     found: bool,
 }
-impl MirVisitor for TempRead {
+impl MirVisitor for SlotRead {
     fn visit_operand(&mut self, operand: &MirOperand) {
-        if matches!(operand, MirOperand::Temp(id) if *id == self.temp) {
+        if matches!(operand, MirOperand::Temp(id) if Slot::Temp(*id) == self.slot) {
             self.found = true;
         }
         walk_operand(self, operand);
     }
     fn visit_place(&mut self, place: &MirPlace) {
-        if matches!(place.base, radix_mir::MirPlaceBase::Temp(id) if id == self.temp) {
+        if place_slot(place) == self.slot {
             self.found = true;
         }
         walk_place(self, place);

@@ -501,3 +501,169 @@ fn continuation_declines_mismatched_presented_entry() {
         "continuation entry block ordering"
     );
 }
+
+#[test]
+fn continuation_child_aliases_do_not_escape() {
+    let types = TypeTable::new();
+    let ty = MirType::semantic(types.primitive(Primitive::Int));
+    let mut f = function(ty);
+    let runtime = |destination, intrinsic, args| MirStatement {
+        kind: MirStatementKind::RuntimeCall {
+            destination,
+            call: MirRuntimeCall {
+                intrinsic,
+                args,
+                return_ty: ty,
+            },
+        },
+        span: Span::default(),
+    };
+    let copy = |to, from, id| MirStatement {
+        kind: MirStatementKind::Assign {
+            place: MirPlace::local(MirLocalId(to)),
+            value: MirValue {
+                id: MirValueId(id),
+                ty,
+                kind: MirValueKind::Operand(MirOperand::Temp(MirTempId(from))),
+                span: Span::default(),
+            },
+        },
+        span: Span::default(),
+    };
+    let temp = |id| Some(MirPlace::temp(MirTempId(id)));
+    let local = |id| MirOperand::Place(MirPlace::local(MirLocalId(id)));
+    f.blocks = vec![block(
+        0,
+        vec![
+            runtime(temp(2), MirIntrinsic::ChannelOpen, vec![]),
+            runtime(
+                None,
+                MirIntrinsic::ChannelSetOpener,
+                vec![
+                    MirOperand::Temp(MirTempId(2)),
+                    MirOperand::Constant(MirConstant::Int(1)),
+                ],
+            ),
+            copy(4, 2, 1),
+            runtime(
+                temp(3),
+                MirIntrinsic::Channel(MirSermoOp::ReceiveView),
+                vec![local(4)],
+            ),
+            copy(5, 3, 2),
+            yield_stmt(ty),
+            runtime(
+                None,
+                MirIntrinsic::Channel(MirSermoOp::ReleaseStorage),
+                vec![local(5)],
+            ),
+        ],
+        MirTerminatorKind::Return(None),
+    )];
+    let ownership = super::continuation_plan::children::analyze(&f).unwrap();
+    assert_eq!(ownership.opens, vec![Slot::Temp(MirTempId(2))]);
+    assert!(ownership.aliases.contains(&Slot::Local(MirLocalId(5))));
+    f.blocks[0].terminator.kind = MirTerminatorKind::Return(Some(local(5)));
+    assert!(super::continuation_plan::children::analyze(&f).is_err());
+    f.blocks[0].terminator.kind = MirTerminatorKind::Return(None);
+    f.blocks[0].statements.swap(1, 5);
+    assert!(super::continuation_plan::children::analyze(&f).is_err());
+}
+
+#[test]
+fn continuation_non_scalar_local_must_be_dead_at_yield() {
+    let mut types = TypeTable::new();
+    let integer = types.primitive(Primitive::Int);
+    let ty = MirType::semantic(integer);
+    let list = MirType::semantic(types.array(integer));
+    let mut f = function(ty);
+    f.locals.push(MirLocal {
+        id: MirLocalId(4),
+        name: None,
+        ty: list,
+        mutable: true,
+        span: Span::default(),
+    });
+    let read = MirStatement {
+        kind: MirStatementKind::Assign {
+            place: MirPlace::temp(MirTempId(1)),
+            value: MirValue {
+                id: MirValueId(20),
+                ty,
+                kind: MirValueKind::Operand(MirOperand::Place(MirPlace::local(MirLocalId(4)))),
+                span: Span::default(),
+            },
+        },
+        span: Span::default(),
+    };
+    let write = MirStatement {
+        kind: MirStatementKind::Assign {
+            place: MirPlace::local(MirLocalId(4)),
+            value: MirValue {
+                id: MirValueId(21),
+                ty: list,
+                kind: MirValueKind::Operand(MirOperand::Constant(MirConstant::Nil)),
+                span: Span::default(),
+            },
+        },
+        span: Span::default(),
+    };
+    f.blocks = vec![block(
+        0,
+        vec![yield_stmt(ty), write, read.clone()],
+        MirTerminatorKind::Return(None),
+    )];
+    assert!(plan(&f, &types, 0).is_ok());
+    f.blocks[0].statements.insert(1, read);
+    assert_eq!(
+        plan(&f, &types, 0).unwrap_err().shape,
+        "continuation unsupported slot representation"
+    );
+}
+
+#[test]
+fn continuation_storage_release_does_not_keep_a_slot_live() {
+    let mut types = TypeTable::new();
+    let integer = types.primitive(Primitive::Int);
+    let ty = MirType::semantic(integer);
+    let list = MirType::semantic(types.array(integer));
+    let mut f = function(ty);
+    f.locals.push(MirLocal {
+        id: MirLocalId(4),
+        name: None,
+        ty: list,
+        mutable: false,
+        span: Span::default(),
+    });
+    f.blocks = vec![block(
+        0,
+        vec![
+            yield_stmt(ty),
+            MirStatement {
+                kind: MirStatementKind::RuntimeCall {
+                    destination: None,
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::Channel(MirSermoOp::ReleaseStorage),
+                        args: vec![MirOperand::Place(MirPlace::local(MirLocalId(4)))],
+                        return_ty: ty,
+                    },
+                },
+                span: Span::default(),
+            },
+        ],
+        MirTerminatorKind::Return(None),
+    )];
+    // The channel admission proof rejects an unrelated marker; exercise the
+    // liveness helper directly, independently of channel ownership.
+    let blocks = f.blocks.iter().map(|b| (b.id.0, b)).collect();
+    let point = super::continuation_plan::ResumePoint {
+        pc: 1,
+        block: MirBlockId(0),
+        statement: 0,
+    };
+    assert!(!super::continuation_plan::slot_live_after_yield(
+        &blocks,
+        &point,
+        Slot::Local(MirLocalId(4))
+    ));
+}

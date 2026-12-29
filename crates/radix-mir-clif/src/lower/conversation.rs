@@ -26,6 +26,7 @@ enum AllowedSermoUse {
     None,
     SetOpener(Slot),
     Convert(Slot),
+    ReleaseStorage(Slot),
 }
 
 struct OneShotSermoScanner {
@@ -82,6 +83,7 @@ impl OneShotSermoScanner {
                     entry.convert = Some((self.block, self.stmt_idx));
                 }
             }
+            AllowedSermoUse::ReleaseStorage(expected) if expected == slot => {}
             _ => entry.bad = true,
         }
     }
@@ -137,6 +139,19 @@ impl MirVisitor for OneShotSermoScanner {
                     self.visit_with_allowed(AllowedSermoUse::None, |me| walk_place(me, dest));
                 }
                 match &call.intrinsic {
+                    MirIntrinsic::Channel(radix_mir::MirSermoOp::ReleaseStorage)
+                        if destination.is_none() && call.args.len() == 1 =>
+                    {
+                        if let Some(slot) = Self::whole_slot(&call.args[0]) {
+                            self.visit_with_allowed(AllowedSermoUse::ReleaseStorage(slot), |me| {
+                                me.visit_operand(&call.args[0]);
+                            });
+                        } else {
+                            self.visit_with_allowed(AllowedSermoUse::None, |me| {
+                                me.visit_operand(&call.args[0]);
+                            });
+                        }
+                    }
                     MirIntrinsic::ChannelSetOpener
                         if destination.is_none() && call.args.len() == 2 =>
                     {
@@ -932,6 +947,7 @@ impl FunctionLower<'_, '_> {
             }
         }
         results.push(payload);
+        self.finish_resume_children()?;
         self.finish_stepped_cursors()?;
         self.leave_tensor_roots()?;
         self.write_back_pointer_params()?;

@@ -236,6 +236,12 @@ fn one_shot_open_opener_convert_emits_sermo_release() {
                     MirPlace::local(MirLocalId(0)),
                     None,
                 ),
+                rt_stmt(
+                    MirIntrinsic::Channel(MirSermoOp::ReleaseStorage),
+                    vec![MirOperand::Temp(MirTempId(0))],
+                    None,
+                    void_ty,
+                ),
             ],
             MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(MirLocalId(0))))),
         )],
