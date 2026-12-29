@@ -683,6 +683,27 @@ kernel best(tensor<i32, [61]> t) → point<Choices> {
     }
 }
 "#;
+    if frontend_target == radix_module::codegen::Target::MirMetal {
+        let external = source
+            .replace(
+                "tensor<i32, [61]> t)",
+                "tensor<i32, [61]> t, point<Choices> q)",
+            )
+            .replace("let i32 x ← p.x", "let i32 x ← q.x");
+        let result = analyze_prepared_program_name(
+            &Session::new(Config::default().with_target(frontend_target)),
+            "external-point.fab",
+            &external,
+        );
+        match result {
+            Err(errors) => assert!(
+                errors.iter().any(|d| d.diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::KernelWideIntermediate)),
+                "{errors:?}"
+            ),
+            Ok(_) => panic!("external point must not inherit space bounds"),
+        }
+    }
     let unit = analyze_prepared_program_name(
         &Session::new(Config::default().with_target(frontend_target)),
         "virtual-table.fab",
