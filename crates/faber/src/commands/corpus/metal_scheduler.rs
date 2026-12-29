@@ -517,7 +517,7 @@ pub(super) struct WorkerResourceState {
 }
 
 /// Raw execution result returned by a [`MetalWorkerHandle`] for one case.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(not(test), allow(dead_code))]
 pub(super) struct CaseExecutionOutput {
     pub(super) verdict: CaseVerdict,
@@ -527,6 +527,18 @@ pub(super) struct CaseExecutionOutput {
     pub(super) retained_buffers_after: u64,
     pub(super) session_released: bool,
     pub(super) detail: Option<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub(super) struct MetalWorkerRequest {
+    pub(super) path: PathBuf,
+    pub(super) reps: usize,
+}
+
+#[derive(Serialize, Deserialize)]
+pub(super) struct MetalWorkerResponse {
+    pub(super) output: CaseExecutionOutput,
+    pub(super) state: WorkerResourceState,
 }
 
 /// Classify a program execution using the Metal launch-guard rules from `metal.rs`.
@@ -1274,6 +1286,17 @@ pub(super) fn run_metal_schedule<R: MetalWorkerRuntime>(
     history: &CostHistory,
     runtime: &R,
 ) -> Result<ScheduleRunReport, ScheduleError> {
+    run_metal_schedule_with_observer(cases, policy, config, history, runtime, &|_| {})
+}
+
+pub(super) fn run_metal_schedule_with_observer<R: MetalWorkerRuntime>(
+    cases: &[MetalCaseSpec],
+    policy: MetalSchedulePolicy,
+    config: &ScheduleConfig,
+    history: &CostHistory,
+    runtime: &R,
+    observer: &(impl Fn(&CaseLaunchReceipt) + Sync),
+) -> Result<ScheduleRunReport, ScheduleError> {
     let workers = validate_inputs(cases, config)?;
     let queue = Mutex::new(SharedQueue::new(
         cases,
@@ -1349,7 +1372,9 @@ pub(super) fn run_metal_schedule<R: MetalWorkerRuntime>(
                     agg.cases += 1;
 
                     let verdict = output.verdict;
-                    local_receipts.push(build_receipt(
+                    let replace_worker = verdict == CaseVerdict::WorkerExit
+                        || (!chosen.spec.missing && !output.session_released);
+                    let receipt = build_receipt(
                         chosen,
                         worker_id,
                         generation,
@@ -1360,9 +1385,11 @@ pub(super) fn run_metal_schedule<R: MetalWorkerRuntime>(
                         completed_us,
                         retained_after,
                         output,
-                    ));
+                    );
+                    observer(&receipt);
+                    local_receipts.push(receipt);
 
-                    if verdict == CaseVerdict::WorkerExit {
+                    if replace_worker {
                         agg.record_generation_end();
                         agg.workers_replaced += 1;
                         worker_handle = None;

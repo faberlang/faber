@@ -59,7 +59,12 @@ mod fork_control;
 mod go_target_diagnostics_test;
 mod isolation;
 mod manifest;
+#[cfg(target_os = "macos")]
+mod metal_dispatch;
+#[cfg(target_os = "macos")]
+mod metal_process;
 mod metal_scheduler;
+pub(crate) mod metal_worker;
 #[cfg(test)]
 #[path = "corpus/reference_discovery_test.rs"]
 mod reference_discovery_test;
@@ -824,6 +829,13 @@ fn resolve_corpus_run_input(input: Option<&Path>) -> ResolvedCorpusInput {
 }
 
 fn cmd_corpus_run(args: &CorpusRunArgs) {
+    if std::env::var_os("FABER_CORPUS_METAL_RESIDENT").is_some() {
+        #[cfg(target_os = "macos")]
+        metal_dispatch::execute(args);
+        #[cfg(not(target_os = "macos"))]
+        fail_unavailable("resident Metal corpus requires macOS");
+        return;
+    }
     if args.unified {
         unified::execute(args);
         return;

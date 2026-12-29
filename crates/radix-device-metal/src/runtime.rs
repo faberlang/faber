@@ -80,6 +80,7 @@ pub struct MetalRuntime<D: MetalDriver> {
     blocking_wait_ns: u64,
     live_modules: u64,
     live_buffers: u64,
+    buffer_peak: Option<std::sync::Arc<std::sync::atomic::AtomicU64>>,
 }
 
 impl<D: MetalDriver> MetalRuntime<D> {
@@ -111,6 +112,19 @@ impl<D: MetalDriver> MetalRuntime<D> {
             blocking_wait_ns: 0,
             live_modules: 0,
             live_buffers: 0,
+            buffer_peak: None,
+        }
+    }
+
+    /// Attach a per-runtime high-water counter for live logical buffers.
+    pub fn with_buffer_peak(mut self, peak: std::sync::Arc<std::sync::atomic::AtomicU64>) -> Self {
+        self.buffer_peak = Some(peak);
+        self
+    }
+
+    fn record_buffer_peak(&self) {
+        if let Some(peak) = &self.buffer_peak {
+            peak.fetch_max(self.live_buffers, std::sync::atomic::Ordering::Relaxed);
         }
     }
 
@@ -392,6 +406,7 @@ impl<D: MetalDriver> MetalRuntime<D> {
             self.allocated_bytes += len_bytes;
             self.peak_allocated_bytes = self.peak_allocated_bytes.max(self.allocated_bytes);
             self.live_buffers += 1;
+            self.record_buffer_peak();
             let handle = self.handle(id, DeviceHandleKind::Buffer { len_bytes })?;
             return Ok((handle, provenance));
         }
@@ -421,6 +436,7 @@ impl<D: MetalDriver> MetalRuntime<D> {
         self.allocated_bytes = total;
         self.peak_allocated_bytes = self.peak_allocated_bytes.max(total);
         self.live_buffers += 1;
+        self.record_buffer_peak();
         let handle = self.handle(id, DeviceHandleKind::Buffer { len_bytes })?;
         Ok((handle, BufferProvenance::Fresh))
     }

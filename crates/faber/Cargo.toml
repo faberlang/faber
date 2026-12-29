@@ -98,6 +98,9 @@ faber-host-clif = { path = "../../runtime/clif", optional = true }
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+[target.'cfg(target_os = "macos")'.dependencies]
+objc = "0.2"
+
 [build-dependencies]
 zstd = { version = "0.13", default-features = false }
 cc = "1"
