@@ -659,6 +659,12 @@ fn tensor_to_bytes_matches_legacy_route_across_i32_u32_f32_views_edges_and_defer
             let before_boxed = tensor.data.boxed_elements();
             let direct_list = unsafe { tensor_to_bytes(arena, handle, width, flags) };
             let after_boxed = tensor.data.boxed_elements();
+            if tensor.data.is_deferred_zeros() {
+                with_bridge(arena, |state| {
+                    let actual = lookup_tensor(arena, state, handle);
+                    assert!(actual.borrow().data.is_deferred_zeros(), "{label}");
+                });
+            }
             if tensor.is_dense_row_major() && !tensor.data.is_deferred_zeros() {
                 assert_eq!(
                     after_boxed, before_boxed,
@@ -808,6 +814,17 @@ fn tensor_to_bytes_matches_legacy_route_across_i32_u32_f32_views_edges_and_defer
             deferred.data.is_deferred_zeros(),
             "serialization must not materialize deferred zeros"
         );
+
+        let deferred_i32 = TensorValue::try_contiguous_typed(
+            DenseStorage::fresh_zeros(DenseKind::I32, 4),
+            vec![2, 2],
+        )
+        .expect("deferred zeros i32");
+        assert!(deferred_i32.data.is_deferred_zeros());
+        for flags in [0, 1] {
+            let bytes = check_parity(&deferred_i32, abi::TAG_INT, 4, flags, "deferred zeros i32");
+            assert_eq!(bytes, vec![(abi::TAG_BITS as i32, 0); 16]);
+        }
 
         0
     }
