@@ -1,0 +1,357 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# http-reactor-server: arena-safe event-driven HTTP/1.1, SSE, and WebSocket
+# reactor proof over live loopback exchanges on one thread. Exercises every
+# reactor route inside scoped `arena` functions so ServerConfig, ServerEvent,
+# and ServerStats stay free of E1973 promotion errors.
+import from "norma:fault"
+
+import from "norma:http/client"
+
+import from "norma:http/headers"
+
+import from "norma:http/server"
+
+import from "norma:net"
+
+import from "norma:net/connection"
+
+import from "norma:text"
+
+import from "norma:websocket"
+
+class PrimaryState {
+    mut bool bin_done = false
+    mut bool sse_done = false
+    mut bool ws_text_done = false
+    mut bool ws_bytes_done = false
+    mut signed sse_writer = 0
+    mut signed ws_id = 0
+}
+
+class StreamState {
+    mut bool head_seen = false
+    mut bool end_seen = false
+    mut bool closed_seen = false
+    mut signed body_len = 0
+    mut signed content_length = 0
+    mut string req_id = ""
+}
+
+fn make_config(bool stream_bodies, signed high_water, signed low_water) arena → server.ServerConfig {
+    mut server.ServerConfig cfg ← server.default_config()
+    cfg.host ← "127.0.0.1"
+    cfg.port ← 0
+    cfg.workers ← 2
+    cfg.stream_bodies ← stream_bodies
+    cfg.write_high_water ← high_water
+    cfg.write_low_water ← low_water
+    return cfg
+}
+
+fn inspect_stats(signed handle) arena → server.ServerStats ⇥ fault.IoFault {
+    return server.stats(handle)
+}
+
+fn poll_events(signed handle, signed timeout_ms, signed max_events) arena → list<server.ServerEvent> ⇥ fault.IoFault {
+    return server.next_events(handle, timeout_ms, max_events)
+}
+
+fn handle_primary_request(server.ServerEvent ev, mut PrimaryState state) → void ⇥ fault.IoFault {
+    switch ev.path {
+        case "/bin" {
+            mut headers.Headers hdrs ← headers.empty()
+
+            if hdrs.append("x-mode", "binary") {}
+
+            let bool queued ← server.reply_bytes(ev.id, 200, hdrs, |ff 00 fe 01|)
+            assert queued
+            state.bin_done ← true
+        }
+        case "/sse" {
+            mut headers.Headers hdrs ← headers.empty()
+
+            if hdrs.append("Content-Type", "text/event-stream") {}
+
+            let signed writer ← server.open_stream(ev.id, 200, hdrs)
+            assert writer ≻ 0
+            let bool queued ← server.push_chunk(writer, text.encode("data: one\n\n"), false)
+            assert queued
+            state.sse_writer ← writer
+            state.sse_done ← true
+        }
+        case "/ws" {
+            let signed ws_id ← server.upgrade_ws(ev.id)
+            assert ws_id ≻ 0
+            state.ws_id ← ws_id
+        }
+        default {}
+    }
+}
+
+fn handle_primary_event(server.ServerEvent ev, mut PrimaryState state) → void ⇥ fault.IoFault {
+    switch ev.kind {
+        case "request" then handle_primary_request(ev, mut state)
+        case "ws_text" {
+            assert ev.text ≡ "hello"
+            let bool queued ← server.ws_send_text(ev.ws_id, "world", false)
+            assert queued
+            state.ws_text_done ← true
+        }
+        case "ws_bytes" {
+            assert ev.data ≡ |ff 00 fe 01|
+            let bool queued ← server.ws_send_bytes(ev.ws_id, |ff 00 fe 01|, false)
+            assert queued
+            state.ws_bytes_done ← true
+        }
+        default {}
+    }
+}
+
+fn poll_primary_step(signed handle, PrimaryState prev) arena → PrimaryState ⇥ fault.IoFault {
+    mut PrimaryState next ← PrimaryState {} from prev
+    let list<server.ServerEvent> events ← server.next_events(handle, 50, 64)
+
+    for from events let ev {
+        handle_primary_event(ev, mut next)
+    }
+
+    return next
+}
+
+fn handle_stream_event(server.ServerEvent ev, mut StreamState state) → void ⇥ fault.IoFault {
+    switch ev.kind {
+        case "request_head" {
+            assert ev.method ≡ "POST"
+            assert ev.path ≡ "/upload"
+            state.head_seen ← true
+            state.content_length ← ev.content_length
+            state.req_id ← ev.id
+        }
+        case "request_chunk" {
+            state.body_len ← state.body_len + ev.data.length()
+            server.body_credit(ev.id, 8192)
+        }
+        case "request_end" {
+            state.end_seen ← true
+            let bool queued ← server.reply_bytes(ev.id, 200, headers.empty(), text.encode("uploaded"))
+            assert queued
+        }
+        case "closed" then state.closed_seen ← true
+        default {}
+    }
+}
+
+fn poll_stream_step(signed handle, StreamState prev) arena → StreamState ⇥ fault.IoFault {
+    mut StreamState next ← StreamState {} from prev
+    let list<server.ServerEvent> events ← server.next_events(handle, 50, 64)
+
+    for from events let ev {
+        handle_stream_event(ev, mut next)
+    }
+
+    return next
+}
+
+fn drain_text(mut client.Receive got) → string ⇥ fault.IoFault {
+    mut string body ← ""
+    mut bool done ← false
+
+    for ∞ until done {
+        let client.Chunk chunk ← got.next()
+        body ← body + chunk.text
+        done ← chunk.done
+    }
+
+    return body
+}
+
+fn drain_bytes(mut client.Receive got) → list<b8> ⇥ fault.IoFault {
+    mut list<b8> out ← ||
+    mut bool done ← false
+
+    for ∞ until done {
+        let client.ByteChunk chunk ← got.next_bytes()
+        out.extend(chunk.bytes)
+        done ← chunk.done
+    }
+
+    return out
+}
+
+fn run_primary_server() → void ⇥ fault.IoFault {
+    let server.ServerConfig cfg ← make_config(false, 262144, 65536)
+    let server.Listener listener ← server.bind_config(cfg)
+    let signed port ← listener.port()
+    assert port ≻ 0
+    let string base ← "http://127.0.0.1:§"(port)
+
+    let client.Request http_req ← client.open_pending("GET", base + "/bin", headers.empty(), "")
+    let client.Request sse_req ← client.open_pending("GET", base + "/sse", headers.empty(), "")
+    let websocket.Socket ws_client ← websocket.connect_open("ws://127.0.0.1:§/ws"(port))
+
+    mut PrimaryState state ← PrimaryState {}
+    mut signed tries ← 0
+
+    for ∞ until (state.bin_done and state.sse_done and state.ws_id ≻ 0) or tries ≽ 100 {
+        state ← poll_primary_step(listener.handle, state)
+        tries ↑
+    }
+
+    assert state.bin_done
+    assert state.sse_done
+    assert state.ws_id ≻ 0
+
+    mut client.Receive got_bin ← client.finish_pending(http_req)
+    assert got_bin.status ≡ 200
+    assert got_bin.headers.get("x-mode") ⁇ "" ≡ "binary"
+    assert drain_bytes(mut got_bin) ≡ |ff 00 fe 01|
+
+    websocket.connect_finish(ws_client)
+    ws_client.send("hello")
+    ws_client.send_bytes(|ff 00 fe 01|)
+
+    tries ← 0
+
+    for ∞ until (state.ws_text_done and state.ws_bytes_done) or tries ≽ 100 {
+        state ← poll_primary_step(listener.handle, state)
+        tries ↑
+    }
+
+    assert state.ws_text_done
+    assert state.ws_bytes_done
+
+    let websocket.Message msg1 ← ws_client.receive_message()
+
+    match msg1 {
+        case Text let data then assert data ≡ "world"
+        default then assert false
+    }
+
+    let websocket.Message msg2 ← ws_client.receive_message()
+
+    match msg2 {
+        case Binary let data then assert data ≡ |ff 00 fe 01|
+        default then assert false
+    }
+
+    server.ws_close(state.ws_id, 1000, "bye")
+    let websocket.Message msg3 ← ws_client.receive_message()
+
+    match msg3 {
+        case Close {}
+        default then assert false
+    }
+
+    ws_client.close()
+
+    assert server.push_chunk(state.sse_writer, text.encode("data: two\n\n"), false)
+    server.finish_writer(state.sse_writer, false)
+    mut client.Receive got_sse ← client.finish_pending(sse_req)
+    assert got_sse.status ≡ 200
+    assert got_sse.headers.get("content-type") ⁇ "" ≡ "text/event-stream"
+    assert drain_text(mut got_sse) ≡ "data: one\n\ndata: two\n\n"
+
+    let server.ServerStats stats ← inspect_stats(listener.handle)
+    assert stats.total_accepted ≽ 3
+    assert stats.total_requests ≽ 3
+    assert stats.total_ws_messages ≽ 2
+    assert stats.bytes_in ≻ 0
+    assert stats.bytes_out ≻ 0
+    listener.stop()
+}
+
+fn make_payload(signed count) → list<b8> {
+    mut list<b8> out ← ||
+
+    for exclusive count let i {
+        out.append((i % 251 ↦ u8 ⊥ 0) ↦ b8)
+    }
+
+    return out
+}
+
+fn run_streaming_body_server() → void ⇥ fault.IoFault {
+    let server.ServerConfig cfg ← make_config(true, 4096, 1024)
+    let server.Listener listener ← server.bind_config(cfg)
+    let signed port ← listener.port()
+    assert port ≻ 0
+
+    let connection.Socket raw ← net.connect("127.0.0.1", port, false)
+    let list<b8> payload ← make_payload(5000)
+    mut list<b8> wire ← text.encode("POST /upload HTTP/1.1\r\nHost: localhost\r\nContent-Length: 5000\r\nConnection: close\r\n\r\n")
+    wire.extend(payload)
+    raw.write_bytes(wire)
+
+    mut StreamState state ← StreamState {}
+    mut signed tries ← 0
+
+    for ∞ until state.end_seen or tries ≽ 100 {
+        state ← poll_stream_step(listener.handle, state)
+        tries ↑
+    }
+
+    assert state.head_seen
+    assert state.end_seen
+    assert state.content_length ≡ 5000
+    assert state.body_len ≡ 5000
+
+    let list<b8> reply_wire ← raw.read_bytes(1024) ⁇ ||
+    let string reply_text ← text.decode(reply_wire) ⊥ ""
+    assert reply_text.contains("uploaded")
+    raw.close()
+
+    # Open a second streaming upload and disconnect mid-body to observe "closed".
+    let connection.Socket abort_sock ← net.connect("127.0.0.1", port, false)
+    abort_sock.write_bytes(text.encode("POST /upload HTTP/1.1\r\nHost: localhost\r\nContent-Length: 5000\r\n\r\n"))
+
+    mut StreamState abort_state ← StreamState {}
+    tries ← 0
+
+    for ∞ until abort_state.head_seen or tries ≽ 100 {
+        abort_state ← poll_stream_step(listener.handle, abort_state)
+        tries ↑
+    }
+
+    assert abort_state.head_seen
+    abort_sock.close()
+
+    mut bool closed ← abort_state.closed_seen
+    tries ← 0
+
+    for ∞ until closed or tries ≽ 100 {
+        let list<server.ServerEvent> events ← poll_events(listener.handle, 50, 64)
+
+        for from events let ev {
+            if ev.kind ≡ "closed" and ev.id ≡ abort_state.req_id {
+                closed ← true
+            }
+        }
+
+        tries ↑
+    }
+
+    assert closed
+
+    let server.ServerStats stats ← inspect_stats(listener.handle)
+    assert stats.total_requests ≽ 1
+    assert stats.bytes_in ≻ 0
+    assert stats.bytes_out ≻ 0
+    listener.stop()
+}
+
+main {
+    run_primary_server()
+    run_streaming_body_server()
+    console.out ⇇ "§\n"("http-reactor-server-ok")
+}
+
++++ text stdout
+http-reactor-server-ok

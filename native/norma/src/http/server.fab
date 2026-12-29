@@ -47,7 +47,7 @@ fn fault_from_value(value raw) → fault.IoFault {
     return fault.io_fault_from(raw)
 }
 
-# Opaque listener handle from http:listen.
+# Opaque listener handle from http:listen or http:server_bind.
 @ public
 class Listener {
     mut signed handle = 0
@@ -63,6 +63,77 @@ class Listener {
     fn port() → signed {
         return listener_port(self.handle)
     }
+}
+
+# Configuration for the event-driven HTTP/1.1, SSE, and WebSocket server reactor.
+# Only concrete arena-promotable fields are stored so callers can pass and return
+# ServerConfig across `arena` boundaries.
+@ public
+class ServerConfig {
+    mut string host = "0.0.0.0"
+    mut signed port = 0
+    mut signed workers = 0
+    mut signed backlog = 4096
+    mut bool reuse_port = false
+    mut signed max_connections = 16384
+    mut signed max_in_flight = 16384
+    mut signed max_header_bytes = 65536
+    mut signed max_body_bytes = 1048576
+    mut bool stream_bodies = false
+    mut signed write_high_water = 262144
+    mut signed write_low_water = 65536
+    mut signed max_ws_message_bytes = 16777216
+    mut signed handshake_timeout_ms = 10000
+    mut signed header_timeout_ms = 10000
+    mut signed body_timeout_ms = 30000
+    mut signed idle_timeout_ms = 60000
+    mut signed write_stall_timeout_ms = 30000
+    mut string cert = ""
+    mut string key = ""
+    mut string ca = ""
+}
+
+# One event drained from `next_events`.
+# Kinds: "request", "request_head", "request_chunk", "request_end",
+# "writable", "ws_text", "ws_bytes", "ws_close", "closed".
+@ public
+class ServerEvent {
+    mut string kind = ""
+    mut string id = ""
+    mut signed connection = 0
+    mut signed writer = 0
+    mut signed ws_id = 0
+    mut string method = ""
+    mut string path = ""
+    mut headers.Headers headers = headers.Headers {}
+    mut list<b8> data = empty
+    mut string text = ""
+    mut signed content_length = 0
+    mut signed code = 0
+    mut string reason = ""
+}
+
+# Snapshot of atomic counters returned by `stats`.
+@ public
+class ServerStats {
+    mut signed active_conns = 0
+    mut signed idle_conns = 0
+    mut signed ws_conns = 0
+    mut signed in_flight_reqs = 0
+    mut signed streaming_resps = 0
+    mut signed total_accepted = 0
+    mut signed total_requests = 0
+    mut signed total_ws_messages = 0
+    mut signed timeouts_handshake = 0
+    mut signed timeouts_header = 0
+    mut signed timeouts_body = 0
+    mut signed timeouts_idle = 0
+    mut signed timeouts_write = 0
+    mut signed emfile_pauses = 0
+    mut signed backpressure_events = 0
+    mut signed peer_resets = 0
+    mut signed bytes_in = 0
+    mut signed bytes_out = 0
 }
 
 # One accepted request plus the provider ids needed to respond.
@@ -172,6 +243,104 @@ fn listener_port(signed handle) → signed {
     return call 'faber:http/port' (handle) ↦ signed
 }
 
+# Construct a default ServerConfig (host "0.0.0.0", ephemeral port 0, engine-default workers).
+@ public
+fn default_config() → ServerConfig {
+    return ServerConfig {}
+}
+
+# Bind the sharded event-driven HTTP/1.1, SSE, and WebSocket server reactor.
+# Packs an explicit config map so `ServerConfig` stays concrete and arena-safe.
+@ public
+fn bind_config(ServerConfig cfg) → Listener ⇥ fault.IoFault {
+    let map<string, value> doc ← config_to_map(cfg)
+    let signed handle ↤ call 'faber:http/server_bind' (doc ↦ value)
+    return Listener { handle ← handle }
+}
+
+# Wait up to `timeout_ms` and drain up to `max_events` reactor events for `handle`.
+@ public
+fn next_events(signed handle, signed timeout_ms coalesce 50, signed max_events coalesce 256) → list<ServerEvent> ⇥ fault.IoFault {
+    let value raw ↤ call 'faber:http/server_next_events' ([handle ↦ value, timeout_ms ↦ value, max_events ↦ value])
+    let list<value> rows ↤ raw ⊥ empty
+    mut list<ServerEvent> out ← empty
+
+    for from rows let row {
+        out.append(parse_event(row))
+    }
+
+    return out
+}
+
+# Send a one-shot response with raw binary body bytes for request `req_id`.
+@ public
+fn reply_bytes(string req_id, signed status, headers.Headers headers, list<b8> body) → bool ⇥ fault.IoFault {
+    let list<value> args ← [req_id ↦ value, status ↦ value, headers_carrier(headers) ↦ value, body ↦ value]
+    return call 'faber:http/server_reply' (args) ↦ bool
+}
+
+# Open a chunked/SSE response stream for request `req_id`, returning its writer handle.
+@ public
+fn open_stream(string req_id, signed status, headers.Headers headers) → signed ⇥ fault.IoFault {
+    let list<value> args ← [req_id ↦ value, status ↦ value, headers_carrier(headers) ↦ value]
+    return call 'faber:http/server_open_stream' (args) ↦ signed
+}
+
+# Push one chunk onto streaming `writer`. Returns false when shed under backpressure.
+@ public
+fn push_chunk(signed writer, list<b8> data, bool shed_on_backpressure coalesce false) → bool ⇥ fault.IoFault {
+    let list<value> args ← [writer ↦ value, data ↦ value, shed_on_backpressure ↦ value]
+    return call 'faber:http/server_push_chunk' (args) ↦ bool
+}
+
+# Finish streaming `writer` and either return the connection to keep-alive or close it.
+@ public
+fn finish_writer(signed writer, bool keep_alive) → void ⇥ fault.IoFault {
+    let list<value> args ← [writer ↦ value, keep_alive ↦ value]
+    return call 'faber:http/server_finish_writer' (args) ↦ void
+}
+
+# Upgrade HTTP request `req_id` to an in-place reactor WebSocket, returning `ws_id`.
+@ public
+fn upgrade_ws(string req_id) → signed ⇥ fault.IoFault {
+    return call 'faber:http/server_upgrade_ws' (req_id) ↦ signed
+}
+
+# Send a UTF-8 text frame on reactor WebSocket `ws_id`.
+@ public
+fn ws_send_text(signed ws_id, string text, bool shed_on_backpressure coalesce false) → bool ⇥ fault.IoFault {
+    let list<value> args ← [ws_id ↦ value, false ↦ value, text ↦ value, shed_on_backpressure ↦ value]
+    return call 'faber:http/server_ws_send' (args) ↦ bool
+}
+
+# Send a binary frame on reactor WebSocket `ws_id`.
+@ public
+fn ws_send_bytes(signed ws_id, list<b8> data, bool shed_on_backpressure coalesce false) → bool ⇥ fault.IoFault {
+    let list<value> args ← [ws_id ↦ value, true ↦ value, data ↦ value, shed_on_backpressure ↦ value]
+    return call 'faber:http/server_ws_send' (args) ↦ bool
+}
+
+# Initiate a close handshake on reactor WebSocket `ws_id`.
+@ public
+fn ws_close(signed ws_id, signed code coalesce 1000, string reason coalesce "") → void ⇥ fault.IoFault {
+    let list<value> args ← [ws_id ↦ value, code ↦ value, reason ↦ value]
+    return call 'faber:http/server_ws_close' (args) ↦ void
+}
+
+# Grant inbound request-body flow-control credit (in bytes) for streaming request `req_id`.
+@ public
+fn body_credit(string req_id, signed bytes) → void ⇥ fault.IoFault {
+    let list<value> args ← [req_id ↦ value, bytes ↦ value]
+    return call 'faber:http/server_body_credit' (args) ↦ void
+}
+
+# Snapshot all atomic telemetry counters for reactor listener `handle`.
+@ public
+fn stats(signed handle) → ServerStats ⇥ fault.IoFault {
+    let value raw ↤ call 'faber:http/server_stats' (handle)
+    return parse_stats(raw)
+}
+
 @ public
 fn incoming_of(value raw) → Incoming {
     # Why: a carrier that is not {id, connection, method, path, headers, body}
@@ -267,6 +436,105 @@ fn send_event(Stream stream, sse.Event event) → void ⇥ fault.IoFault {
 fn finish_stream(Stream stream, bool keep_alive) → void ⇥ fault.IoFault {
     let list<value> args ← [stream.writer ↦ value, keep_alive ↦ value]
     return respond_finish(args)
+}
+
+fn config_to_map(ServerConfig cfg) → map<string, value> {
+    mut map<string, value> doc ← empty
+    doc.put("host", cfg.host ↦ value)
+    doc.put("port", cfg.port ↦ value)
+
+    if cfg.workers ≻ 0 {
+        doc.put("workers", cfg.workers ↦ value)
+    }
+
+    doc.put("backlog", cfg.backlog ↦ value)
+    doc.put("reuse_port", cfg.reuse_port ↦ value)
+    doc.put("max_connections", cfg.max_connections ↦ value)
+    doc.put("max_in_flight", cfg.max_in_flight ↦ value)
+    doc.put("max_header_bytes", cfg.max_header_bytes ↦ value)
+    doc.put("max_body_bytes", cfg.max_body_bytes ↦ value)
+    doc.put("stream_bodies", cfg.stream_bodies ↦ value)
+    doc.put("write_high_water", cfg.write_high_water ↦ value)
+    doc.put("write_low_water", cfg.write_low_water ↦ value)
+    doc.put("max_ws_message_bytes", cfg.max_ws_message_bytes ↦ value)
+    config_add_timeouts(mut doc, cfg)
+    config_add_tls(mut doc, cfg)
+    return doc
+}
+
+fn config_add_timeouts(mut map<string, value> doc, ServerConfig cfg) → void {
+    doc.put("handshake_timeout_ms", cfg.handshake_timeout_ms ↦ value)
+    doc.put("header_timeout_ms", cfg.header_timeout_ms ↦ value)
+    doc.put("body_timeout_ms", cfg.body_timeout_ms ↦ value)
+    doc.put("idle_timeout_ms", cfg.idle_timeout_ms ↦ value)
+    doc.put("write_stall_timeout_ms", cfg.write_stall_timeout_ms ↦ value)
+}
+
+fn config_add_tls(mut map<string, value> doc, ServerConfig cfg) → void {
+    if ¬ cfg.cert.is_empty() {
+        doc.put("cert", cfg.cert ↦ value)
+    }
+
+    if ¬ cfg.key.is_empty() {
+        doc.put("key", cfg.key ↦ value)
+    }
+
+    if ¬ cfg.ca.is_empty() {
+        doc.put("ca", cfg.ca ↦ value)
+    }
+}
+
+fn map_str(map<string, value> fields, string key) → string {
+    let value ∪ none raw ← fields.get(key)
+
+    if raw ⊨ none then return ""
+
+    let string out ↤ raw ⊥ ""
+    return out
+}
+
+fn map_int(map<string, value> fields, string key) → signed {
+    let value ∪ none raw ← fields.get(key)
+
+    if raw ⊨ none then return 0
+
+    let signed out ↤ raw ⊥ 0
+    return out
+}
+
+fn map_bytes(map<string, value> fields, string key) → list<b8> {
+    let value ∪ none raw ← fields.get(key)
+
+    if raw ⊨ none then return empty
+
+    let list<b8> out ↤ raw ⊥ empty
+    return out
+}
+
+fn map_headers(map<string, value> fields, string key) → headers.Headers {
+    let value ∪ none raw ← fields.get(key)
+
+    if raw ⊨ none then return headers.empty()
+
+    let value val ← raw ⁇ (null ↦ value)
+    return headers_from_carrier(val)
+}
+
+fn event_data(map<string, value> fields, string kind) → list<b8> {
+    if kind ≡ "request" then return map_bytes(fields, "body")
+
+    return map_bytes(fields, "data")
+}
+
+fn parse_event(value raw) → ServerEvent {
+    let map<string, value> f ↤ raw ⊥ empty
+    let string kind ← map_str(f, "kind")
+    return ServerEvent { kind ← kind, id ← map_str(f, "id"), connection ← map_int(f, "connection"), writer ← map_int(f, "writer"), ws_id ← map_int(f, "ws_id"), method ← map_str(f, "method"), path ← map_str(f, "path"), headers ← map_headers(f, "headers"), data ← event_data(f, kind), text ← map_str(f, "text"), content_length ← map_int(f, "content_length"), code ← map_int(f, "code"), reason ← map_str(f, "reason") }
+}
+
+fn parse_stats(value raw) → ServerStats {
+    let map<string, value> f ↤ raw ⊥ empty
+    return ServerStats { active_conns ← map_int(f, "active_conns"), idle_conns ← map_int(f, "idle_conns"), ws_conns ← map_int(f, "ws_conns"), in_flight_reqs ← map_int(f, "in_flight_reqs"), streaming_resps ← map_int(f, "streaming_resps"), total_accepted ← map_int(f, "total_accepted"), total_requests ← map_int(f, "total_requests"), total_ws_messages ← map_int(f, "total_ws_messages"), timeouts_handshake ← map_int(f, "timeouts_handshake"), timeouts_header ← map_int(f, "timeouts_header"), timeouts_body ← map_int(f, "timeouts_body"), timeouts_idle ← map_int(f, "timeouts_idle"), timeouts_write ← map_int(f, "timeouts_write"), emfile_pauses ← map_int(f, "emfile_pauses"), backpressure_events ← map_int(f, "backpressure_events"), peer_resets ← map_int(f, "peer_resets"), bytes_in ← map_int(f, "bytes_in"), bytes_out ← map_int(f, "bytes_out") }
 }
 
 fn is_http10(string version) → bool {
