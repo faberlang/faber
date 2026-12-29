@@ -3162,6 +3162,7 @@ pub extern "C" fn __faber_clif_v1_sermo_drain(arena: *const super::Arena, handle
 /// use the standard clock service and drop the root arena after cancellation.
 #[unsafe(no_mangle)]
 pub extern "C" fn __faber_clif_v1_async_timer_drain(arena: *const super::Arena, handle: i64) {
+    let binding = full_or_active_binding();
     if super::async_timer::is_abandonable(arena) {
         let delay = {
             let mut table = CONVERSATIONS
@@ -3176,7 +3177,7 @@ pub extern "C" fn __faber_clif_v1_async_timer_drain(arena: *const super::Arena, 
                     return None;
                 }
                 match (
-                    open.conversation.route(),
+                    binding.normalize_route(open.conversation.route()).as_ref(),
                     open.conversation.opener_arguments(),
                 ) {
                     ("tempus:dormiet", [Arg::Int(ms)]) if *ms >= 0 => Some(*ms),
@@ -3197,7 +3198,7 @@ pub extern "C" fn __faber_clif_v1_async_timer_drain(arena: *const super::Arena, 
             return;
         }
     }
-    drain_with(arena, handle, full_or_active_binding());
+    drain_with(arena, handle, binding);
 }
 
 /// Whether conversation `handle` is in a failed state: 1 when its slot has a

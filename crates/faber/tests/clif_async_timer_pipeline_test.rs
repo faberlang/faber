@@ -25,6 +25,10 @@ fn await_spike_emits_async_timer_marker() {
     .unwrap_or_else(|errors| panic!("await spike lowers: {errors:?}"));
 }
 
+#[cfg(any(
+    all(unix, any(target_arch = "x86_64", target_arch = "aarch64")),
+    all(windows, target_arch = "x86_64")
+))]
 struct JobEnv {
     arena: *const std::ffi::c_void,
     entry: unsafe extern "C" fn(*const std::ffi::c_void, *mut i64) -> i32,
@@ -32,6 +36,10 @@ struct JobEnv {
     returned: bool,
 }
 
+#[cfg(any(
+    all(unix, any(target_arch = "x86_64", target_arch = "aarch64")),
+    all(windows, target_arch = "x86_64")
+))]
 unsafe extern "C" fn run_job(env: *mut std::ffi::c_void) -> i64 {
     let env = unsafe { &mut *env.cast::<JobEnv>() };
     let status = unsafe { (env.entry)(env.arena, env.result.as_mut_ptr()) };
@@ -40,6 +48,10 @@ unsafe extern "C" fn run_job(env: *mut std::ffi::c_void) -> i64 {
 }
 
 #[test]
+#[cfg(any(
+    all(unix, any(target_arch = "x86_64", target_arch = "aarch64")),
+    all(windows, target_arch = "x86_64")
+))]
 fn await_spike_jobs_park_and_finish_in_deadline_order() {
     use faber_rt_clif::async_timer::{Fiber, TimerJobs};
     use radix::module::{codegen::Target, driver::Config};

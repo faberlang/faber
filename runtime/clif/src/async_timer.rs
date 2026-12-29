@@ -10,7 +10,26 @@ use std::time::{Duration, Instant};
 
 use crate::{Arena, producer};
 
+#[cfg(any(
+    all(unix, any(target_arch = "x86_64", target_arch = "aarch64")),
+    all(windows, target_arch = "x86_64")
+))]
 mod fiber;
+#[cfg(not(any(
+    all(unix, any(target_arch = "x86_64", target_arch = "aarch64")),
+    all(windows, target_arch = "x86_64")
+)))]
+#[path = "async_timer/fiber_unsupported.rs"]
+mod fiber;
+#[cfg(all(
+    test,
+    any(
+        all(unix, any(target_arch = "x86_64", target_arch = "aarch64")),
+        all(windows, target_arch = "x86_64")
+    )
+))]
+#[path = "async_timer/fiber_unsupported.rs"]
+mod unsupported_test;
 pub(crate) use fiber::is_abandonable;
 pub use fiber::{__faber_clif_v1_async_timer_suspend, Fiber, suspend as suspend_fiber};
 

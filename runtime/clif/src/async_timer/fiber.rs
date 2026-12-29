@@ -310,4 +310,20 @@ mod tests {
             1
         );
     }
+
+    #[test]
+    fn timer_drain_falls_back_for_negative_delay() {
+        let arena = Arena::new();
+        let route = b"faber:clock/dormiet";
+        let handle = unsafe {
+            crate::sermo::__faber_clif_v1_sermo_open(&arena, route.as_ptr(), route.len() as i64)
+        };
+        crate::sermo::__faber_clif_v1_sermo_set_opener_i64(&arena, handle, -1);
+        crate::sermo::__faber_clif_v1_async_timer_drain(&arena, handle);
+        assert_eq!(
+            crate::sermo::__faber_clif_v1_sermo_failed(&arena, handle),
+            1
+        );
+        crate::sermo::__faber_clif_v1_sermo_release(&arena, handle);
+    }
 }
