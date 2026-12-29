@@ -773,6 +773,7 @@ struct TableEntry {
     generation: u32,
     /// Address of the live arena-owned [`Slot`], or `0` when tombstoned/free.
     slot: usize,
+    owner: Option<std::thread::ThreadId>,
 }
 
 /// The process-global conversation table. Handles combine a generation with a
@@ -845,12 +846,14 @@ impl ConversationTable {
             self.slots.push(TableEntry {
                 generation: slot_gen,
                 slot: slot as usize,
+                owner: None,
             });
         } else {
             self.free.pop();
             self.slots[slot_idx] = TableEntry {
                 generation: slot_gen,
                 slot: slot as usize,
+                owner: None,
             };
         }
         // SAFETY: `slot` is freshly allocated and exclusively referenced here.
@@ -900,7 +903,12 @@ fn slot(table: &mut ConversationTable, handle: i64) -> Option<&mut Slot> {
         .ok()?
         .checked_sub(1)?;
     let entry = table.slots.get(index)?;
-    if entry.slot == 0 || entry.generation != generation {
+    if entry.slot == 0
+        || entry.generation != generation
+        || entry
+            .owner
+            .is_some_and(|owner| owner != std::thread::current().id())
+    {
         return None;
     }
     let slot = entry.slot as *mut Slot;
@@ -1614,7 +1622,10 @@ pub unsafe extern "C" fn __faber_clif_v1_conversation_set_handler_producer(
 /// Attach a stackless callback using an arena-owned copy of its frame.
 ///
 /// # Safety
-/// The callback and initialized frame must obey the stackless producer ABI.
+/// The callback and initialized frame must obey the stackless producer ABI. Its arena
+/// must remain live through completion or owner-thread cancellation and be destroyed on
+/// the installing thread. On failure with `error_offset >= 0`, the callback must return
+/// a valid text handle (or zero for an empty message) as its raw payload.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn __faber_clif_v1_conversation_set_handler_stackless(
     arena: *const super::Arena,
@@ -1655,7 +1666,7 @@ unsafe fn install_handler_producer(
     let Ok(size) = usize::try_from(size) else {
         return 0;
     };
-    if env.is_null() || size == 0 || size % 16 != 0 {
+    if env.is_null() || (env as usize) % 16 != 0 || size == 0 || size % 16 != 0 {
         return 0;
     }
     if error_offset != -1
@@ -1691,7 +1702,7 @@ unsafe fn install_handler_producer(
         let mut table = CONVERSATIONS
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        match slot(&mut table, handle) {
+        let result = match slot(&mut table, handle) {
             None => (false, Some(producer)),
             Some(open) => {
                 let replaced = open
@@ -1707,7 +1718,13 @@ unsafe fn install_handler_producer(
                 open.received = false;
                 (true, replaced)
             }
+        };
+        if result.0 && stackless {
+            let encoded = handle.unsigned_abs();
+            let index = ((encoded & HANDLE_INDEX_MASK) - 1) as usize;
+            table.slots[index].owner = Some(std::thread::current().id());
         }
+        result
     };
     if let Some(old) = finish_producer {
         unsafe { super::producer::__faber_clif_v1_producer_finish(arena, old) };

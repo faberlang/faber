@@ -774,3 +774,43 @@ fn stackless_producer_lifecycle_and_nested_callbacks() {
     assert_eq!(next(handle), (0, 0));
     assert_eq!(failed.cancels, 0);
 }
+
+#[test]
+fn stackless_foreign_operations_preserve_frame_until_owner_cleanup() {
+    #[derive(Default)]
+    struct Frame {
+        calls: usize,
+        cancels: usize,
+    }
+    unsafe extern "C" fn resume(env: *mut u8, out: *mut i64, cancel: i8) -> i8 {
+        let frame = unsafe { &mut *env.cast::<Frame>() };
+        if cancel != 0 {
+            frame.cancels += 1;
+            return 0;
+        }
+        frame.calls += 1;
+        unsafe { *out = 42 };
+        1
+    }
+    let mut frame = Frame::default();
+    let handle = unsafe {
+        __faber_clif_v1_producer_start_stackless(
+            std::ptr::null(),
+            Some(resume),
+            (&raw mut frame).cast(),
+        )
+    };
+    assert_eq!(next(handle), (1, 42));
+    std::thread::spawn(move || {
+        assert_eq!(next(handle), (0, 0));
+        finish(handle);
+        reset_producers();
+        assert_eq!(next(handle), (0, 0));
+    })
+    .join()
+    .unwrap();
+    assert_eq!((frame.calls, frame.cancels), (1, 0));
+    assert_eq!(next(handle), (1, 42));
+    finish(handle);
+    assert_eq!((frame.calls, frame.cancels), (2, 1));
+}

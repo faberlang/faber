@@ -130,6 +130,7 @@ enum ProducerState {
         body: StacklessProducerFn,
         env: SendPtr,
         yielded: bool,
+        owner: std::thread::ThreadId,
     },
     Dormant {
         body: ProducerFn,
@@ -151,7 +152,7 @@ enum Slot {
     /// A resumable producer, parked between steps.
     Live(Box<ProducerEntry>),
     /// Taken out by a `producer_next` that is running its body now.
-    InFlight(u32),
+    InFlight(u32, Option<std::thread::ThreadId>),
 }
 
 /// The process-global producer table. Handles combine a per-slot generation with a
@@ -184,6 +185,14 @@ impl ProducerTable {
         self.free.clear();
         let mut entries = Vec::new();
         for (index, slot) in self.slots.iter_mut().enumerate() {
+            let foreign = match slot {
+                Slot::Live(entry) => !entry.state.accessible(),
+                Slot::InFlight(_, Some(owner)) => *owner != std::thread::current().id(),
+                _ => false,
+            };
+            if foreign {
+                continue;
+            }
             if let Slot::Live(entry) = std::mem::replace(slot, Slot::Free) {
                 entries.push(entry);
             }
@@ -244,12 +253,17 @@ impl ProducerTable {
     fn resume(&mut self, handle: i64) -> Option<(usize, Box<ProducerEntry>)> {
         let (index, generation) = Self::decode(handle)?;
         let slot = self.slots.get_mut(index)?;
-        if !matches!(slot, Slot::Live(entry) if entry.generation == generation) {
+        if !matches!(slot, Slot::Live(entry) if entry.generation == generation && entry.state.accessible())
+        {
             return None;
         }
-        match std::mem::replace(slot, Slot::InFlight(generation)) {
+        let owner = match slot {
+            Slot::Live(entry) => entry.state.owner(),
+            _ => None,
+        };
+        match std::mem::replace(slot, Slot::InFlight(generation, owner)) {
             Slot::Live(entry) => Some((index, entry)),
-            Slot::Free | Slot::InFlight(_) => None,
+            Slot::Free | Slot::InFlight(_, _) => None,
         }
     }
 
@@ -258,7 +272,8 @@ impl ProducerTable {
     fn cancel(&mut self, handle: i64) -> Option<Box<ProducerEntry>> {
         let (index, generation) = Self::decode(handle)?;
         let slot = self.slots.get_mut(index)?;
-        if !matches!(slot, Slot::Live(entry) if entry.generation == generation) {
+        if !matches!(slot, Slot::Live(entry) if entry.generation == generation && entry.state.accessible())
+        {
             return None;
         }
         match std::mem::replace(slot, Slot::Free) {
@@ -268,7 +283,7 @@ impl ProducerTable {
                 }
                 Some(entry)
             }
-            Slot::Free | Slot::InFlight(_) => None,
+            Slot::Free | Slot::InFlight(_, _) => None,
         }
     }
 
@@ -278,7 +293,7 @@ impl ProducerTable {
     /// table lock rather than aliasing a live handle.
     fn restore(&mut self, index: usize, entry: Box<ProducerEntry>) -> Option<Box<ProducerEntry>> {
         if let Some(slot) = self.slots.get_mut(index)
-            && matches!(slot, Slot::InFlight(generation) if *generation == entry.generation)
+            && matches!(slot, Slot::InFlight(generation, _) if *generation == entry.generation)
         {
             *slot = Slot::Live(entry);
             None
@@ -291,7 +306,7 @@ impl ProducerTable {
     /// outcome.
     fn release(&mut self, index: usize, generation: u32) {
         if let Some(slot) = self.slots.get_mut(index)
-            && matches!(slot, Slot::InFlight(slot_generation) if *slot_generation == generation)
+            && matches!(slot, Slot::InFlight(slot_generation, _) if *slot_generation == generation)
         {
             *slot = Slot::Free;
             if generation < MAX_HANDLE_GENERATION {
@@ -407,7 +422,8 @@ pub unsafe extern "C" fn __faber_clif_v1_producer_start(
 /// Start a stackless producer without running it or starting a thread.
 ///
 /// # Safety
-/// The callback and caller-owned environment must remain valid until completion or finish.
+/// The callback and caller-owned environment must remain valid until completion or finish,
+/// and their arena must be destroyed on the creating thread only after cleanup.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn __faber_clif_v1_producer_start_stackless(
     _arena: *const super::Arena,
@@ -423,6 +439,7 @@ pub unsafe extern "C" fn __faber_clif_v1_producer_start_stackless(
             body,
             env: SendPtr(env.cast()),
             yielded: false,
+            owner: std::thread::current().id(),
         },
     };
     match table().register(entry) {
@@ -458,6 +475,7 @@ fn close_entry(entry: ProducerEntry) {
             body,
             env,
             yielded: true,
+            ..
         } => {
             let mut ignored = 0;
             // SAFETY: a yielded frame is live until cancellation returns.
@@ -496,9 +514,22 @@ fn start_worker(body: ProducerFn, env: SendPtr) -> std::io::Result<ProducerState
 }
 
 impl ProducerState {
+    fn owner(&self) -> Option<std::thread::ThreadId> {
+        match self {
+            Self::Stackless { owner, .. } => Some(*owner),
+            _ => None,
+        }
+    }
+
+    fn accessible(&self) -> bool {
+        self.owner()
+            .is_none_or(|owner| owner == std::thread::current().id())
+    }
     fn step(&mut self) -> Option<Outcome> {
         match self {
-            Self::Stackless { body, env, yielded } => {
+            Self::Stackless {
+                body, env, yielded, ..
+            } => {
                 let mut bits = 0;
                 // SAFETY: the callback and frame remain valid for this producer's lifetime.
                 let status = unsafe { body(env.0.cast(), &mut bits, 0) };

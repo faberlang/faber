@@ -351,3 +351,77 @@ fn stackless_handler_preserves_zero_error_payload() {
     assert_eq!(env[1], 99);
     __faber_clif_v1_sermo_close(arena, handle);
 }
+
+#[test]
+fn stackless_handler_foreign_close_and_release_preserve_owner_frame() {
+    unsafe extern "C" fn resume(env: *mut u8, out: *mut i64, cancel: i8) -> i8 {
+        if cancel != 0 {
+            return 0;
+        }
+        unsafe { *out = *env.cast::<u128>() as i64 };
+        1
+    }
+    let root = Arena::new();
+    let arena = &raw const root;
+    let route = b"fixture:owner";
+    let handle =
+        unsafe { __faber_clif_v1_sermo_open_handler(arena, route.as_ptr(), route.len() as i64) };
+    let env = [42_u128];
+    assert_eq!(
+        unsafe {
+            super::__faber_clif_v1_conversation_set_handler_stackless(
+                arena,
+                handle,
+                Some(resume),
+                env.as_ptr(),
+                16,
+                -1,
+                TAG_INT,
+            )
+        },
+        1
+    );
+    std::thread::spawn(move || {
+        assert_eq!(__faber_clif_v1_sermo_close(std::ptr::null(), handle), 0);
+        super::__faber_clif_v1_sermo_release(std::ptr::null(), handle);
+    })
+    .join()
+    .unwrap();
+    let frame = __faber_clif_v1_sermo_receive(arena, handle);
+    assert!(!frame.is_null());
+    assert_eq!(unsafe { (*frame).bits }, 42);
+    assert_eq!(__faber_clif_v1_sermo_close(arena, handle), 1);
+}
+
+#[test]
+fn stackless_handler_nonzero_text_error_is_recorded() {
+    unsafe extern "C" fn fail(env: *mut u8, out: *mut i64, _: i8) -> i8 {
+        unsafe { *out = *env.cast::<u128>() as i64 };
+        -1
+    }
+    let root = Arena::new();
+    let arena = &raw const root;
+    let route = b"fixture:text-error";
+    let handle =
+        unsafe { __faber_clif_v1_sermo_open_handler(arena, route.as_ptr(), route.len() as i64) };
+    let text = crate::text_new(arena, b"failure");
+    let env = [text as u128, 0];
+    assert_eq!(
+        unsafe {
+            super::__faber_clif_v1_conversation_set_handler_stackless(
+                arena,
+                handle,
+                Some(fail),
+                env.as_ptr(),
+                32,
+                16,
+                TAG_INT,
+            )
+        },
+        1
+    );
+    assert!(__faber_clif_v1_sermo_receive(arena, handle).is_null());
+    let message = super::__faber_clif_v1_sermo_fault_message(arena, handle);
+    assert_eq!(unsafe { crate::text::text_bytes(message) }, b"failure");
+    __faber_clif_v1_sermo_close(arena, handle);
+}

@@ -2959,7 +2959,9 @@ pub const SERMO_SET_HANDLER_PRODUCER: RuntimeSymbol = RuntimeSymbol {
     params: &[I64, Ptr, Ptr, I64, I64, I32],
     ret: Some(I64),
 };
-/// Attach a stackless callback with an arena-owned copy of its frame.
+/// Attach a stackless callback with an arena-owned copy of its frame. The arena and
+/// handler remain on the installing thread. If error_offset is supplied, an error
+/// payload must be a valid text handle or zero for an empty message.
 pub const SERMO_SET_HANDLER_STACKLESS: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_conversation_set_handler_stackless",
     params: &[I64, Ptr, Ptr, I64, I64, I32],
@@ -3209,7 +3211,8 @@ pub const PRODUCER_START: RuntimeSymbol = RuntimeSymbol {
 };
 /// Start a direct callback producer using a caller-owned frame. The callback is
 /// `(env, out, cancel) -> i8`: 1 yields, 0 completes, and -1 reports an error.
-/// Cancellation is delivered only to a previously yielded live frame.
+/// Cancellation is delivered only to a previously yielded live frame. Callback execution
+/// and frame destruction must remain on the creating thread; foreign operations fail closed.
 pub const PRODUCER_START_STACKLESS: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_producer_start_stackless",
     params: &[Ptr, Ptr],
