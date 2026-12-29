@@ -69,11 +69,6 @@ fn continuation_reachable_branch_loop_and_multiple_yields_are_stable() {
     let mut f = function(ty);
     f.blocks = vec![
         block(
-            4,
-            vec![yield_stmt(ty)],
-            MirTerminatorKind::Goto(MirBlockId(1)),
-        ),
-        block(
             0,
             vec![],
             MirTerminatorKind::Branch {
@@ -81,6 +76,11 @@ fn continuation_reachable_branch_loop_and_multiple_yields_are_stable() {
                 then_block: MirBlockId(4),
                 else_block: MirBlockId(1),
             },
+        ),
+        block(
+            4,
+            vec![yield_stmt(ty)],
+            MirTerminatorKind::Goto(MirBlockId(1)),
         ),
         block(9, vec![yield_stmt(ty)], MirTerminatorKind::Return(None)),
         block(
@@ -341,4 +341,98 @@ fn continuation_declines_dynamic_scopes_and_unit_error() {
         f.blocks[0].statements.remove(0);
     }
     assert!(plan(&f, &types, 0).is_ok());
+    f.blocks.push(block(
+        1,
+        vec![MirStatement {
+            kind: MirStatementKind::RuntimeCall {
+                destination: None,
+                call: MirRuntimeCall {
+                    intrinsic: MirIntrinsic::DeviceBlock(MirDeviceBlockOp::Enter {
+                        omnia: true,
+                        handler: MirBlockId(1),
+                    }),
+                    args: vec![],
+                    return_ty: void,
+                },
+            },
+            span: Span::default(),
+        }],
+        MirTerminatorKind::Return(None),
+    ));
+    assert!(plan(&f, &types, 0).is_err());
+}
+
+#[test]
+fn continuation_declines_detached_conversion_recovery_yield() {
+    let types = TypeTable::new();
+    let ty = MirType::semantic(types.primitive(Primitive::Int));
+    let mut f = function(ty);
+    let conversion = MirConversion {
+        store: None,
+        flavor: MirConversionFlavor::Runtime,
+        source_ty: ty,
+        target_ty: ty,
+        params: vec![],
+        recovery: Some(MirOperand::Temp(MirTempId(1))),
+        recovery_block: None,
+        struct_defaults: vec![],
+    };
+    let convert = MirStatement {
+        kind: MirStatementKind::RuntimeCall {
+            destination: Some(MirPlace::temp(MirTempId(1))),
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::Convert(conversion),
+                args: vec![MirOperand::Constant(MirConstant::Int(0))],
+                return_ty: ty,
+            },
+        },
+        span: Span::default(),
+    };
+    f.blocks = vec![
+        block(
+            0,
+            vec![convert, yield_stmt(ty)],
+            MirTerminatorKind::Return(None),
+        ),
+        block(1, vec![yield_stmt(ty)], MirTerminatorKind::Return(None)),
+    ];
+    assert_eq!(
+        plan(&f, &types, 0).unwrap_err().shape,
+        "continuation deferred conversion recovery"
+    );
+    let MirStatementKind::RuntimeCall { call, .. } = &mut f.blocks[0].statements[0].kind else {
+        unreachable!()
+    };
+    let MirIntrinsic::Convert(conversion) = &mut call.intrinsic else {
+        unreachable!()
+    };
+    conversion.recovery = None;
+    conversion.recovery_block = Some(MirBlockId(1));
+    assert_eq!(
+        plan(&f, &types, 0).unwrap_err().shape,
+        "continuation deferred conversion recovery"
+    );
+    let MirStatementKind::RuntimeCall { call, .. } = &mut f.blocks[0].statements[0].kind else {
+        unreachable!()
+    };
+    let MirIntrinsic::Convert(conversion) = &mut call.intrinsic else {
+        unreachable!()
+    };
+    conversion.recovery_block = None;
+    assert_eq!(plan(&f, &types, 0).unwrap().points.len(), 1);
+}
+
+#[test]
+fn continuation_declines_mismatched_presented_entry() {
+    let types = TypeTable::new();
+    let ty = MirType::semantic(types.primitive(Primitive::Int));
+    let mut f = function(ty);
+    f.blocks = vec![
+        block(1, vec![yield_stmt(ty)], MirTerminatorKind::Return(None)),
+        block(0, vec![yield_stmt(ty)], MirTerminatorKind::Return(None)),
+    ];
+    assert_eq!(
+        plan(&f, &types, 0).unwrap_err().shape,
+        "continuation entry block ordering"
+    );
 }

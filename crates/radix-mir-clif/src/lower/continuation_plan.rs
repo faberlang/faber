@@ -52,6 +52,15 @@ pub(super) fn plan(
     if !function.is_generator || function.is_async || function.is_arena {
         return Err(Decline::new("unsupported continuation function state"));
     }
+    // The ordinary CLIF lowering starts at the first presented block, while MIR's
+    // canonical entry is bb0. Do not plan a different entry from the emitter.
+    if function
+        .blocks
+        .first()
+        .is_none_or(|block| block.id != MirBlockId(0))
+    {
+        return Err(Decline::new("continuation entry block ordering"));
+    }
     if let Some(error_ty) = function.error_ty {
         let rep = rep_of(types, error_ty)?;
         if !scalar_rep(rep) || rep == Rep::Unit {
@@ -119,6 +128,17 @@ pub(super) fn plan(
     }
     let mut blocks = BTreeMap::new();
     for block in &function.blocks {
+        // The CLIF prologue scans even dead blocks for omnia device scopes and
+        // can create hidden state not represented in the continuation frame.
+        if block.statements.iter().any(|statement| {
+            matches!(
+                &statement.kind,
+                MirStatementKind::RuntimeCall { call, .. }
+                    if matches!(call.intrinsic, MirIntrinsic::DeviceBlock(_))
+            )
+        }) {
+            return Err(Decline::new("continuation unsupported dynamic scope"));
+        }
         if blocks.insert(block.id.0, block).is_some() {
             return Err(Decline::new("duplicate continuation block"));
         }
@@ -177,6 +197,14 @@ pub(super) fn plan(
                 return Err(Decline::new("continuation value crosses suspension"));
             }
             if let MirStatementKind::RuntimeCall { destination, call } = &statement.kind {
+                // CLIF discovers detached recovery regions through a temp as well as
+                // the explicit recovery edge. Neither is represented by the
+                // terminator-only reachability above.
+                if matches!(&call.intrinsic, MirIntrinsic::Convert(conversion)
+                    if conversion.recovery_block.is_some() || matches!(conversion.recovery, Some(MirOperand::Temp(_))))
+                {
+                    return Err(Decline::new("continuation deferred conversion recovery"));
+                }
                 if matches!(&call.intrinsic, MirIntrinsic::CursorStream(stream) if stream.stepped)
                     || matches!(
                         call.intrinsic,
