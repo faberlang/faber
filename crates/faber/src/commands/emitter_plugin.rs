@@ -451,9 +451,8 @@ fn spawn_prepare(
             "--library requires a standalone AIR tier",
         ));
     }
-    let exe = std::env::current_exe()
+    let mut command = crate::cli_reentry_command()
         .map_err(|error| format!("cannot locate the faber executable: {error}"))?;
-    let mut command = Command::new(exe);
     command.env_remove(phase_counts::ENV_VAR);
     command.args(["emit", "--target", tier.document_target()]);
     if tier == Tier::Air && request.standalone_air {
