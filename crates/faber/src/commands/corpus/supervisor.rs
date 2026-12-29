@@ -1698,7 +1698,7 @@ impl ProcessWorkerBackend {
     }
 
     fn build_command(&self) -> Command {
-        let mut command = Command::new(&self.config.program);
+        let mut command = crate::cli_command_for(&self.config.program);
         command
             .args(&self.config.args)
             .stdin(Stdio::piped())
@@ -1769,7 +1769,7 @@ impl WorkerBackend<Vec<u8>> for ProcessWorkerBackend {
             #[cfg(unix)]
             {
                 use std::os::unix::io::AsRawFd;
-                let mut command = Command::new(&self.config.program);
+                let mut command = crate::cli_command_for(&self.config.program);
                 command.args(&self.config.args);
                 let (channels, controls) = if let Some(iso) = &self.isolation {
                     let mut report = ControlReport::default();

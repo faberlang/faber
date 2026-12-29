@@ -801,7 +801,7 @@ fn header_diagnostics_check(ctx: &CaseCtx<'_>, emitting: Instant) -> Option<Valu
     ];
     super::append_library_home_args(&mut check_args, library_home);
     let checked = run_bounded(
-        Command::new(faber)
+        crate::cli_command_for(faber)
             .args(&check_args[1..])
             .current_dir(&case.dir),
         Stdio::null(),
@@ -920,7 +920,7 @@ fn emit_case(ctx: &CaseCtx<'_>, route: &EmitRoute, emitting: Instant) -> Result<
             build_args.push("--release".to_owned());
         }
         let built = run_bounded(
-            Command::new(faber)
+            crate::cli_command_for(faber)
                 .args(&build_args[1..])
                 .current_dir(case_dir),
             Stdio::null(),
@@ -1067,7 +1067,7 @@ fn emit_case(ctx: &CaseCtx<'_>, route: &EmitRoute, emitting: Instant) -> Result<
         };
         super::append_library_home_args(&mut emit_args, library_home);
         let emitted = run_bounded(
-            Command::new(faber)
+            crate::cli_command_for(faber)
                 .args(&emit_args[1..])
                 .current_dir(&case.dir),
             Stdio::null(),
@@ -1399,7 +1399,7 @@ fn run_and_judge(
             let mut runner_args =
                 super::runner_run_args_for_threads(case, runner_files.dir(), Some(threads));
             super::append_library_home_args(&mut runner_args, library_home);
-            let mut runner = Command::new(faber);
+            let mut runner = crate::cli_command_for(faber);
             runner.args(&runner_args).current_dir(&case.dir);
             let runner_stdin = match stdin_stream(case.stdin.as_ref()) {
                 Ok(stdin) => stdin,
@@ -1663,7 +1663,7 @@ fn package_build_for_thread_count(
     }
     let emitting = Instant::now();
     let built = run_bounded(
-        Command::new(faber)
+        crate::cli_command_for(faber)
             .args(&build_args[1..])
             .current_dir(case_dir),
         Stdio::null(),
@@ -1874,7 +1874,7 @@ fn emit_build_for_thread_count(
             super::append_library_home_args(&mut emit_args, library_home);
             let emitting = Instant::now();
             let emitted = run_bounded(
-                Command::new(faber)
+                crate::cli_command_for(faber)
                     .args(&emit_args[1..])
                     .current_dir(case_dir),
                 Stdio::null(),
@@ -2002,7 +2002,7 @@ fn c_check_only_library_entry(
     };
     let mut args = library_probe_run_args(case);
     super::append_library_home_args(&mut args, library_home);
-    let mut probe = Command::new(faber);
+    let mut probe = crate::cli_command_for(faber);
     probe.args(&args).current_dir(&case.dir);
     let Ok(output) = run_bounded(&mut probe, Stdio::null(), case.timeout) else {
         return code.to_owned();
@@ -2059,7 +2059,7 @@ pub(super) fn lower_library_detour_with_probe(
         None => {
             let mut probe_args = library_probe_run_args(case);
             super::append_library_home_args(&mut probe_args, library_home);
-            let mut command = Command::new(faber);
+            let mut command = crate::cli_command_for(faber);
             command.args(&probe_args).current_dir(&case.dir);
             let Ok(output) = run_bounded(&mut command, Stdio::null(), case.timeout) else {
                 return;
@@ -2074,7 +2074,7 @@ pub(super) fn lower_library_detour_with_probe(
 
     let mut lower_args = runner_lower_args(case);
     super::append_library_home_args(&mut lower_args, library_home);
-    let mut lower = Command::new(faber);
+    let mut lower = crate::cli_command_for(faber);
     lower.args(&lower_args).current_dir(&case.dir);
     let mut lower_argv = vec![faber.display().to_string()];
     lower_argv.extend(lower_args.iter().cloned());

@@ -14,7 +14,7 @@ use super::fixture::{Fixture, stdin_stream};
 use super::{Case, FileOutputs, Judged, ms, run_bounded, summary_status};
 use serde_json::{Value, json};
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::Output;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
@@ -338,7 +338,7 @@ fn run_case_on(case: &Case, faber: &Path, device: &str, library_home: Option<&Pa
     super::append_library_home_args(&mut run_args, library_home);
     let mut argv = vec![faber.display().to_string()];
     argv.extend(run_args.iter().cloned());
-    let mut command = Command::new(faber);
+    let mut command = crate::cli_command_for(faber);
     command.args(&run_args).current_dir(&case.dir);
     let running = Instant::now();
     let output = match run_bounded(&mut command, stdin, case.timeout) {

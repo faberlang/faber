@@ -110,10 +110,9 @@ impl MetalWorkerRuntime for ProcessRuntime {
     fn open_worker(&self, _worker_id: usize, _generation: u64) -> Self::Handle {
         let temp = tempfile::tempdir().map_err(|e| e.to_string());
         let result = temp.as_ref().map_err(Clone::clone).and_then(|dir| {
-            std::env::current_exe()
+            crate::cli_reentry_command()
                 .map_err(|e| e.to_string())
-                .and_then(|exe| {
-                    let mut command = Command::new(exe);
+                .and_then(|mut command| {
                     command
                         .arg("--internal-metal-worker")
                         .process_group(0)

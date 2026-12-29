@@ -414,19 +414,26 @@ impl Drop for InvocationGuard {
     }
 }
 
-pub(crate) fn run_with_args() {
+pub(crate) fn run_with_args_filtered(allow: impl FnOnce(crate::CliInvocation) -> bool) -> bool {
     let args = invocation_args();
-    if args
-        .first()
-        .is_some_and(|arg0| shell::is_fsh_program_name(arg0))
-    {
+    if shell::invoked_as_fsh() {
+        if !allow(crate::CliInvocation::Shell) {
+            return false;
+        }
         shell::cmd_shell_from_raw("fsh", &args[1..]);
-        return;
+        return true;
     }
     let cli = exit_status::parse_cli_from::<crate::cli::Cli, _, _>(args);
+    let Some(invocation) = crate::cli_invocation::classify(&cli) else {
+        eprintln!("error: no subcommand provided; use `faber --help` for usage");
+        exit_status::exit_usage();
+    };
+    if !allow(invocation) {
+        return false;
+    }
     if cli.version {
         version::cmd_version(cli.verify);
-        return;
+        return true;
     }
     if cli.eval_source.is_some() {
         exit_interpreter_feature_unavailable("-c/--command");
@@ -436,6 +443,7 @@ pub(crate) fn run_with_args() {
         exit_status::exit_usage();
     };
     dispatch(command);
+    true
 }
 
 /// Reject mixing explicit stdin (`-`) with filesystem paths in either order.

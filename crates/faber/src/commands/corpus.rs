@@ -904,7 +904,7 @@ fn run_multiple_embedded_suites(args: &CorpusRunArgs, suite_dirs: &[PathBuf]) {
             Err(selection::SelectionError::Usage(message)) => fail_usage(&message),
         }
         ran_any = true;
-        let mut child = Command::new(&faber);
+        let mut child = crate::cli_command_for(&faber);
         child.arg("corpus").arg("run").arg(suite_dir);
         child.args(["--target", &args.target]);
         child.args(["--device", &args.device]);
@@ -2728,7 +2728,7 @@ fn run_case_with_library_home(case: &Case, faber: &Path, library_home: Option<&P
         append_library_home_args(&mut run_args, library_home);
         let mut argv = vec![faber.display().to_string()];
         argv.extend(run_args.iter().cloned());
-        let mut command = Command::new(faber);
+        let mut command = crate::cli_command_for(faber);
         command.args(&run_args).current_dir(&case.dir);
         match run_bounded(&mut command, stdin, case.timeout) {
             Ok(output) => runs.push((threads, argv, output, file_output)),
@@ -2764,7 +2764,7 @@ fn run_case_with_library_home(case: &Case, faber: &Path, library_home: Option<&P
     let library = if is_library_shaped(case, &output) {
         let mut lower_args = runner_lower_args(case);
         append_library_home_args(&mut lower_args, library_home);
-        let mut lower = Command::new(faber);
+        let mut lower = crate::cli_command_for(faber);
         lower.args(&lower_args).current_dir(&case.dir);
         Some(match run_bounded(&mut lower, Stdio::null(), case.timeout) {
             Ok(lowered) => (lower_args, lowered),

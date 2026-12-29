@@ -102,7 +102,7 @@ pub(super) fn stage_rust_modules(
                 ));
             }
             let imported_source = read_imported_source(&imported_path)?;
-            let mut command = Command::new(faber);
+            let mut command = crate::cli_command_for(faber);
             command.args(["emit", "-t", "rust"]);
             if format {
                 command.arg("--format");
@@ -351,7 +351,7 @@ pub(super) fn stage_python_modules(
         entry_python,
         working_dir,
         |imported_path| {
-            let mut command = Command::new(faber);
+            let mut command = crate::cli_command_for(faber);
             command.args(["emit", "-t", "python"]);
             if format {
                 command.arg("--format");
