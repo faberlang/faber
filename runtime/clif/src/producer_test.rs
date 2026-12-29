@@ -777,6 +777,9 @@ fn stackless_producer_lifecycle_and_nested_callbacks() {
 
 #[test]
 fn stackless_foreign_operations_preserve_frame_until_owner_cleanup() {
+    if !isolated_producer_test("stackless_foreign_operations_preserve_frame_until_owner_cleanup") {
+        return;
+    }
     #[derive(Default)]
     struct Frame {
         calls: usize,

@@ -428,6 +428,26 @@ fn stackless_handler_nonzero_text_error_is_recorded() {
 
 #[test]
 fn stackless_handler_survives_foreign_registry_resets() {
+    const CHILD_FLAG: &str = "FABER_SERMO_RESET_ISOLATED_CHILD";
+    if std::env::var_os(CHILD_FLAG).is_none() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "sermo::sermo_child_test::stackless_handler_survives_foreign_registry_resets",
+                "--nocapture",
+            ])
+            .env(CHILD_FLAG, "1")
+            .output()
+            .expect("run isolated conversation reset test");
+        assert!(
+            output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+            "isolated test failed: {}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+
     unsafe extern "C" fn resume(env: *mut u8, out: *mut i64, cancel: i8) -> i8 {
         if cancel != 0 {
             return 0;
