@@ -112,7 +112,7 @@ use shared::{directory_entries, parse_toml, run_bounded};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Output, Stdio};
 use std::time::{Duration, Instant};
 
 /// File name that marks a directory as a case.
