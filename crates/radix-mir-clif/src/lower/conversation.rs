@@ -867,6 +867,7 @@ impl FunctionLower<'_, '_> {
             }
         }
         results.push(payload);
+        self.finish_resume_children()?;
         self.finish_stepped_cursors()?;
         self.leave_tensor_roots()?;
         self.write_back_pointer_params()?;

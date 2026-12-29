@@ -2333,6 +2333,7 @@ impl FunctionLower<'_, '_> {
             self.text_literal(trap_text::sermo_route_before_provider(&text).as_bytes())?;
         self.trap_with_text(message)?;
         self.builder.switch_to_block(next);
+        self.remember_resume_child(Self::base_slot(destination), handle);
         self.define_result(destination, Some(handle), Rep::Record)?;
         if let Some(handler) = handler {
             self.protocol
