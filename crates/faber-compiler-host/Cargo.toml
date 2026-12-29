@@ -1,0 +1,21 @@
+[package]
+name = "faber-compiler-host"
+version = "0.1.0"
+edition = "2024"
+description = "In-process sermo host answering faber:compiler/* routes from radix-mcp services"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+name = "faber_compiler_host"
+
+[lints]
+workspace = true
+
+[dependencies]
+faber = { package = "faber-rt-rust", path = "../../emitters-rs/rust/runtime/rust", default-features = false, features = ["leaf"] }
+radix-mcp = { path = "../radix-mcp" }
+serde_json = "1"
+
+[dev-dependencies]
+faber-gen-agent = { path = "../../emitters-gen/agent" }

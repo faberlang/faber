@@ -13,7 +13,7 @@ is cached there for downstream (locked-release) reuse.
 Usage:
   scripta/generate-fab-emitters [--faber <path>] [--out <dir>] [--jobs N] [TARGET ...]
 
-Targets: norma, fortran, haskell, pascal, isa, wasm, wgsl
+Targets: norma, agent, fortran, haskell, pascal, isa, wasm, wgsl
 (default: all).
 """
 
@@ -30,6 +30,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 PACKAGES: dict[str, str] = {
     "norma": "faber-gen-norma",
+    "agent": "faber-gen-agent",
     "fortran": "faber-gen-fortran",
     "haskell": "faber-gen-haskell",
     "pascal": "faber-gen-pascal",

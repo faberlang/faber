@@ -1,0 +1,292 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+import from "norma:http/client"
+import from "norma:http/headers"
+import from "norma:http/response"
+import from "norma:json"
+import from "norma:process"
+import from "norma:time"
+import from "norma:value"
+import from "./config"
+
+const signed DEFAULT_HTTP_TIMEOUT_MS = 300000
+const signed MAX_PRE_DISPATCH_ATTEMPTS = 5
+const signed MAX_RETRY_DELAY_MS = 2000
+const signed MAX_RETRY_JITTER_MS = 250
+
+@ public {}
+class ToolCall {
+    mut string id = ""
+    mut string name = ""
+    mut string arguments = ""
+}
+
+@ public {}
+class TurnResult {
+    mut string content = ""
+    mut string reasoning = ""
+    mut string finish_reason = ""
+    mut list<ToolCall> tool_calls = empty
+    mut value raw_message = null
+    mut signed prompt_tokens = 0
+    mut signed completion_tokens = 0
+}
+
+# Provider-reported usage only: a missing, non-integer or negative count is zero, never estimated.
+fn usage_count(value usage, string key) → signed {
+    let value v ← value.get(usage, key)
+
+    if ¬ value.is_int(v) {
+        return 0
+    }
+
+    let signed n ↤ v ⊥ 0
+
+    if n ≺ 0 {
+        return 0
+    }
+
+    return n
+}
+
+fn chat_completions_url(string base) → string {
+    if base.ends_with("/") {
+        return "§chat/completions"(base)
+    }
+
+    return "§/chat/completions"(base)
+}
+
+@ public {}
+fn build_request_body(config.Config cfg, list<value> messages, list<value> tool_defs) → string ⇥ string {
+    mut map<string, value> payload ← empty
+    payload["model"] ↤ cfg.model
+    payload["messages"] ↤ messages
+
+    if cfg.max_tokens ≻ 0 {
+        payload["max_tokens"] ↤ cfg.max_tokens
+    }
+
+    if cfg.enable_tools and tool_defs.length() ≻ 0 {
+        payload["tools"] ↤ tool_defs
+        payload["tool_choice"] ↤ "auto"
+    }
+
+    let value tree ↤ payload
+    let json doc ↤ tree
+    return json.stringify(doc)
+}
+
+fn parse_tool_calls(value calls_val) → list<ToolCall> {
+    mut list<ToolCall> out ← empty
+
+    if calls_val ⊭ list<value> {
+        return out
+    }
+
+    let list<value> calls_list ↤ calls_val ⊥ empty
+
+    for from calls_list let call_item {
+        let string id ↤ (value.get(call_item, "id")) ⊥ ""
+        let value fn_obj ← value.get(call_item, "function")
+        let string name ↤ (value.get(fn_obj, "name")) ⊥ ""
+        let string raw_args ↤ (value.get(fn_obj, "arguments")) ⊥ "{}"
+        out.append(ToolCall { id ← id, name ← name, arguments ← raw_args })
+    }
+
+    return out
+}
+
+fn extract_string_field(value obj, string key) → string {
+    let value v ← value.get(obj, key)
+
+    if v ⊭ string {
+        return ""
+    }
+
+    return v ↦ string ⊥ ""
+}
+
+fn extract_reasoning(value msg) → string {
+    let string primary ← extract_string_field(msg, "reasoning")
+
+    if primary.trim().length() ≻ 0 {
+        return primary
+    }
+
+    return extract_string_field(msg, "reasoning_content")
+}
+
+@ public {}
+fn parse_turn(string wire) → TurnResult ⇥ string {
+    let json doc ← json.parse(wire)
+    let value root ↤ doc
+
+    let value choices ← value.get(root, "choices")
+
+    if choices ⊨ none or choices ⊭ list<value> {
+        throw "gateway response missing 'choices' array"
+    }
+
+    let value first ← value.get_index(choices, 0)
+
+    if first ⊨ none {
+        throw "gateway response 'choices' array is empty"
+    }
+
+    let value msg ← value.get(first, "message")
+
+    if msg ⊨ none or msg ⊭ map<string, value> {
+        throw "gateway response missing 'choices[0].message'"
+    }
+
+    mut TurnResult result ← TurnResult { raw_message ← msg, finish_reason ← extract_string_field(first, "finish_reason").trim().lowercase(), content ← extract_string_field(msg, "content"), reasoning ← extract_reasoning(msg), tool_calls ← parse_tool_calls(value.get(msg, "tool_calls")) }
+    let value usage ← value.get(root, "usage")
+    result.prompt_tokens ← usage_count(usage, "prompt_tokens")
+    result.completion_tokens ← usage_count(usage, "completion_tokens")
+    return result
+}
+
+@ public {}
+fn resolve_http_timeout_ms(string raw) → signed {
+    let signed parsed ↤ (raw.trim()) ⊥ 0
+
+    if parsed ≺ 1000 {
+        return DEFAULT_HTTP_TIMEOUT_MS
+    }
+
+    return parsed
+}
+
+# Only explicit pre-dispatch rejections (503 storage_unavailable or 429
+# in_flight_budget) prove the request was rejected before upstream generation
+# and billing began. Other 5xx, 429, 402, and transport errors remain single-attempt.
+@ public {}
+fn is_retryable_pre_dispatch_error(signed status, string body) → bool {
+    if status ≢ 503 and status ≢ 429 {
+        return false
+    }
+
+    mut string err_type ← ""
+
+    do {
+        let json doc ← json.parse(body)
+        let value root ↤ doc
+        let value err_obj ← value.get(root, "error")
+        err_type ↤ (value.get(err_obj, "type")) ⊥ ""
+    }
+    catch err {
+        let string ? ← err
+        return false
+    }
+
+    if status ≡ 503 {
+        return err_type ≡ "storage_unavailable"
+    }
+
+    return err_type ≡ "in_flight_budget"
+}
+
+@ public {}
+fn pre_dispatch_backoff_ms(signed retry_index, signed jitter_seed) → signed {
+    mut signed base ← 250
+
+    if retry_index ≡ 2 {
+        base ← 500
+    }
+    elif retry_index ≡ 3 {
+        base ← 1000
+    }
+    elif retry_index ≽ 4 {
+        base ← MAX_RETRY_DELAY_MS
+    }
+
+    mut signed seed ← jitter_seed
+
+    if seed ≺ 0 {
+        seed ← 0 - seed
+    }
+
+    let signed jitter ← seed % (MAX_RETRY_JITTER_MS + 1)
+    return base + jitter
+}
+
+@ public {}
+fn in_flight_backoff_ms(signed retry_index, signed jitter_seed) → signed {
+    mut signed base ← 1000
+
+    if retry_index ≡ 2 {
+        base ← 2000
+    }
+    elif retry_index ≡ 3 {
+        base ← 4000
+    }
+    elif retry_index ≽ 4 {
+        base ← 6000
+    }
+
+    mut signed seed ← jitter_seed
+
+    if seed ≺ 0 {
+        seed ← 0 - seed
+    }
+
+    let signed jitter ← seed % 501
+    return base + jitter
+}
+
+@ public {}
+fn complete(config.Config cfg, list<value> messages, list<value> tool_defs) async → TurnResult ⇥ string {
+    let string url ← chat_completions_url(cfg.gateway)
+    let string body ← build_request_body(cfg, messages, tool_defs)
+
+    mut map<string, string> hdr_map ← empty
+    hdr_map["Content-Type"] ← "application/json"
+
+    if cfg.api_key ≢ "" {
+        hdr_map["Authorization"] ← "Bearer §"(cfg.api_key)
+    }
+
+    let headers.Headers hdrs ← client.headers_from_map(hdr_map)
+    let signed timeout_ms ← resolve_http_timeout_ms(process.read_env("LEGATUS_HTTP_TIMEOUT_MS") ⁇ "")
+
+    mut signed attempt ← 0
+
+    for ∞ {
+        let client.Client cli ← client.session_timeout(timeout_ms)
+        mut response.Response resp ← response.Response {}
+
+        do {
+            resp ← client.send_on(cli, "POST", url, hdrs, body)
+        }
+        catch err {
+            cli.close()
+            throw "request to § failed: §"(url, err)
+        }
+
+        cli.close()
+
+        if resp.is_ok() {
+            return parse_turn(resp.body)
+        }
+
+        attempt ← attempt + 1
+
+        if attempt ≺ MAX_PRE_DISPATCH_ATTEMPTS and is_retryable_pre_dispatch_error(resp.status, resp.body) {
+            let signed seed ← time.monotonic() + attempt * 37
+            let signed delay_ms ← when resp.status ≡ 429 then in_flight_backoff_ms(attempt, seed) else pre_dispatch_backoff_ms(attempt, seed)
+
+            if cfg.verbose {
+                console.err ⇇ "[gateway] pre-dispatch HTTP § (attempt §/§), retrying in §ms\n"(resp.status, attempt, MAX_PRE_DISPATCH_ATTEMPTS, delay_ms)
+            }
+
+            time.sleep(delay_ms)
+            continue
+        }
+
+        throw "gateway HTTP §: §"(resp.status, resp.body)
+    }
+}

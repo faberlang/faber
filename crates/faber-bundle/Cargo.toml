@@ -36,6 +36,7 @@ faber-gen-haskell = { path = "../../emitters-gen/haskell", optional = true }
 faber-gen-isa = { path = "../../emitters-gen/isa", optional = true }
 faber-gen-wasm = { path = "../../emitters-gen/wasm", optional = true }
 faber-gen-wgsl = { path = "../../emitters-gen/wgsl", optional = true }
+faber-gen-agent = { path = "../../emitters-gen/agent", optional = true }
 
 [features]
 default = ["all-emitters"]
@@ -77,7 +78,11 @@ all-fab-emitters = [
     "emit-wasm",
     "emit-wgsl",
 ]
-all-emitters = ["all-rs-emitters", "all-fab-emitters"]
+# `faber agent`: generated native/agent library + the CLI feature that
+# installs faber-compiler-host and enters it. Part of all-emitters so
+# faber-full (the default bundle binary) ships the agent loop.
+agent = ["dep:faber-gen-agent", "faber/agent"]
+all-emitters = ["all-rs-emitters", "all-fab-emitters", "agent"]
 
 [dev-dependencies]
 serde_json = "1"

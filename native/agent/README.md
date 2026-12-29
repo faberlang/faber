@@ -1,0 +1,179 @@
+# native/agent — spike (peer/agent-spike, follow-on peer/agent-spike2)
+
+Port of `airmada-engine/legatus` (one-shot Faber LLM ReAct harness) into the
+Faber tree as `native/agent`, to test whether `faber agent` can reach the
+resident compiler **in-process** via `call`/`answer` routes instead of shelling
+out to `faber mcp serve` or the CLI. This is a spike, not a promotion. The
+follow-on section below records the `faber-compiler-host` implementation;
+Stage-1 automation is still manual (see Not done).
+
+## What changed vs legatus
+
+- Stripped all Airmada couplings: `fetch_skill` tool, `AIRMADA_*` env reads,
+  skill URL/token helpers, and the async special case in the agent loop.
+- `int` → `signed` throughout (installed `faber 1.44.0-danger-zone` rejects
+  `int` with `E1980`); `∈` idiom fixes for `W0073`.
+- Fixed the gateway stub test's python (`signed(...)` → `int(...)` — the
+  stub crashed with `NameError` before this).
+- Added `src/compiler.fab`: `norma:process`-pattern wrappers over typed
+  `call 'faber:compiler/<op>' (args-json) ↦ string` routes (one per MCP
+  tool), with a `@ conversion` row (`value → string` fault) mirroring
+  `norma:process`'s IoFault conversion (`E1357` otherwise). An earlier
+  draft used a scoped `external` declaration for standalone degradation;
+  see the route-spelling finding below.
+- Added two read-only tools backed by those routes: `faber_check_source`,
+  `faber_explain` (definitions in `tools.fab`).
+- `[check] complexity-budget = 16` in `faber.toml`: ported
+  `gateway.complete` (16), `config.from_argv` (13), `agent.run` (13) exceed
+  the default 12. Split them before any non-spike promotion.
+
+## Verification (lane faber-03, installed faber 1.44.0-danger-zone)
+
+- `faber check --deny W0046 native/agent` — **ok** (embedded Norma).
+  With `--library-home native` it fails on pre-existing lane skew:
+  lane `native/norma/src/http/client.fab` uses `http:upload_*` routes the
+  installed binary does not know (`E1934`). Unrelated to this package;
+  re-verify with a same-revision binary.
+- `faber test .` (inside `native/agent`) — **20 passed, 1 failed**.
+  The failure is `gateway/recovers from transient pre-dispatch 503s …`
+  (`IoFault.Closed` under the `faber test` JIT runner). The same scenario
+  against a local python stub **passes** with the built binary
+  (`faber build .` → retries 503×2 → `ok-after-retry`, count=3): a
+  JIT-runner HTTP difference, not a port regression.
+- `faber emit -t rust .` — 5,583 lines; the bridge compiles to
+  `faber::frame::sermo_open("@faberlang/agent:tools_call")` +
+  `try_sermo_materialize_textus(...).map_err(string_fault)` — the standard
+  in-process route seam, no subprocess.
+
+## Key finding: route spelling decides trap vs fault
+
+The first spike draft raw-called `'faber:compiler/tools_call'`. Without an
+installed host that **traps** (`channel route … before runner provider
+runtime`, exit 70) under the `faber test` JIT runner and the CLIF-built
+binary. That trap is deliberate, not a bug: `faber:*` is the reserved
+runtime namespace (`E1461` — user programs cannot declare `answer
+'faber:…'` contracts), and CLIF/LIR lowering traps on a null provider
+handle for unregistered builtin routes (`radix-mir-clif/src/lower/call.rs`,
+`radix-lir-lower/src/ad_routes.rs`) — fail-fast for compiler-owned surface
+with no provider registered.
+
+The sanctioned spelling is a user-scoped declared contract, now used here:
+`answer '@faberlang/agent:tools_call' (…) external`. With no host installed
+it faults gracefully to the `⇥` channel on both hosts (verified: `faber
+test` degradation case passes; built binary returns `error: compiler tools
+unavailable: …` as a tool result and exits 0).
+
+Two adjacent defects surfaced, neither blocking:
+
+1. A `@conversion` body written `return raw ↦ string ⊥ …` recursed when
+   invoked on a non-string fault payload (JIT: call-depth limit; generated
+   Rust emitted a self-calling `string_fault`). The total convert-assign
+   form (`let string text ↤ raw ⊥ …`, current `compiler.fab`) compiles to
+   `FromValor::unwrap_or` and works. Worth a compiler issue: a conversion
+   whose body materializes to its own target type should not self-recurse.
+2. In generated Rust the declared-external route enters the static route
+   table with a panic stub (`__answer_0 reached Rust codegen without a
+   body`), and the static tier precedes host dispatch. The eventual
+   `faber agent` shim therefore cannot rely on `install_host_dispatch`
+   alone for this route — it must either filter the generated static
+   table at install time or keep the raw-call spelling for the Rust host
+   and accept the standalone trap. Decide during shim design.
+
+Embedding design (unchanged): install `HostDispatch` once in `cmd_agent`,
+delegate non-compiler routes to `LeafDispatch` (precedent:
+`commands/corpus/rust.rs` shim), answer compiler routes from
+`radix-mcp` handlers via a new direct `call_tool` dispatch.
+
+## Follow-on spike: faber-compiler-host (implemented, peer/agent-spike2)
+
+- `crates/faber-compiler-host` answers `faber:compiler/<op>` for every
+  `radix-mcp` tool (route table derived from `tool_definitions()`) plus
+  `faber:compiler/tools_list`. `radix-mcp` gained a direct
+  `Server::call_tool` dispatch and `Send + Sync` bounds on
+  `HostServices` (the server moves to a worker thread).
+- `native/agent` now raw-calls typed per-route wrappers in
+  `compiler.fab`; `main` delegates to `@ public run_from_argv`.
+  Regenerate with `faber emit -t rust --library native/agent >
+  target/generated-agent/agent.rs`; `emitters-gen/agent` wraps it
+  (stub fallback when generation is absent).
+- `faber agent` (feature `agent`, off by default) installs the host
+  and enters the generated entry. Verified: `cargo check -p faber`
+  and `--features agent` clean; `cargo test -p faber-compiler-host`
+  4/4; built `faber-bare agent` drives a stub-LLM `faber_check_source`
+  tool call end-to-end with diagnostics as the tool result.
+  Example harness: `cargo run -p faber-compiler-host --example
+  agent_spike`.
+- Known issues: `faber agent --help` prints clap help (trailing
+  capture starts at the first positional — put `--root` first);
+  convert-assign fallback literals from `value` miscompile in the
+  Rust emitter (`unwrap_or("…")` type error — workaround in
+  `compiler.fab` binds a `string` local); `radix-mcp` has one
+  pre-existing failure at this base
+  (`multi_file_workspace_symbols…`, count 1 vs 3, fails on clean
+  main too). `W0014` warns the fault conversion is "unused"
+  (conversion usage counts only `↦` reachability).
+
+## Follow-on spike 2: tools wired, fs IO, seam compaction
+
+- All 12 `faber:compiler/*` wrappers are wired into `tools.fab`
+  definitions + dispatch (schemas mirror `radix-mcp`); no stubs.
+  Definitions are still compiled in statically — the loop does not
+  yet consume `tools_list` dynamically.
+- `read_file`/`write_file`/`edit_file`/`list_dir`/`grep` and config
+  file reads / event appends now ride `norma:fs` routes instead of
+  `cat`/`ls`/`sh -c`/`rg` subprocesses. `grep` is a literal-substring
+  recursive walk (depth 8, 200-hit cap, hidden/`target` skipped).
+  `shell` remains the gated escape hatch.
+- `compaction.fab` adapts Tower's seam compaction
+  (`airmada/tower/src/memory.fab`): seam = one ReAct step, oldest
+  5 seams folded per pass via a silent structured-JSON compaction
+  turn (`summary/decisions/open_questions/entities/actions_taken`),
+  recent 4 seams always raw, re-folding summaries bumps the level,
+  wire rendering matches Tower's
+  `[Earlier conversation summary · seams #a..#b (L)]` format.
+  Budget via `--context-budget-chars` (default 96000, 0 disables);
+  folds log `compaction` events. Simplifications vs Tower: no
+  persistent entry ids (seam numbering is per-session positional)
+  and no background job queue (folding is inline, max 3 per step).
+- Verified: `faber test .` in `native/agent` 25 passed / 1 failed
+  (the pre-existing JIT-runner gateway-stub failure); built
+  `faber-bare agent` against a scripted stub LLM folds seams under
+  a 400-char budget and the next turn sees the summary
+  (`saw-summary`, compaction events in the events file).
+- Emitter bugs worked around: `const string` in `starts_with`
+  miscompiles (`&str` vs `String`) — `summary_prefix()` fn instead.
+
+## Follow-on spike 3: system prompt + [agent] config
+
+- Default system prompt is now a short loop contract in
+  `config.fab` (orientation → lookup tools → edit → verify →
+  finish), relying on tool definitions for schemas and on
+  fine-tuned weights for language idiom. `--system`/`--system-file`
+  **append** to the core instead of replacing it.
+- `faber agent` resolves upstream defaults before entering the
+  loop: CLI flags > project `faber.toml` `[agent]` > user
+  `~/.faber/config.toml` `[agent]` > loop env/defaults. Fields:
+  `gateway`, `model`, `api_key_env` (env var name holding the
+  key), `api_key_file` (path, `~/` expands, first line is the
+  key; env wins over file). Resolved values are injected as
+  leading argv flags only when absent from the user's argv.
+- Verified: `cargo test -p faber --lib --features agent agent::`
+  4/4; built `faber-bare agent` in a scratch project with only
+  `[agent]` config (no `--gateway`/`--model` flags) completes a
+  stub-LLM tool-call turn. `faber test` in this package: 27
+  passed (gateway stub test is timing-flaky under the JIT runner).
+
+## Not done (next steps if promoted)
+
+1. Stage-1 generation is build-time via `faber-thin`
+   (`emitters-gen/stage1_build.rs`); `scripta/generate-fab-emitters`
+   orchestrates thin + gen-crate builds, and the `agent` bundle
+   feature is part of `all-emitters`. Remaining: locked-release
+   pregenerated-reuse flow validation on a real release build.
+2. Split the three over-budget functions; drop the budget raise.
+3. Dynamic tool advertisement from `tools_list`; shell/write
+   gating defaults. (`LEGATUS_*` env remains only as the final
+   fallback below `[agent]` config.)
+4. Phase-2 gated routes (`test_run`, `corpus_run`, `run_source`,
+   `emit_target`, host-confined writes) per the route design.
+5. Sub-agent spawning (explicitly deferred).

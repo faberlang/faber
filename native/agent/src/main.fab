@@ -1,0 +1,683 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+import from "norma:process"
+import from "./agent"
+import from "./config"
+
+@ public {}
+fn run_from_argv(list<string> argv) async → signed {
+    do {
+        let config.Config cfg ← config.from_argv(argv)
+
+        if cfg.show_help {
+            console.out ⇇ "§\n"(config.help_text())
+            return 0
+        }
+        elif cfg.show_version {
+            console.out ⇇ "legatus §\n"(config.VERSION)
+            return 0
+        }
+        elif cfg.prompt ≡ "" and cfg.messages_file ≡ "" {
+            console.err ⇇ "error: prompt or --messages-file is required (pass --help for usage)\n"
+            return 64
+        }
+        else {
+            let signed rc ← await agent.run(cfg)
+            return rc
+        }
+    }
+    catch err {
+        console.err ⇇ "error: §\n"(err)
+        return 1
+    }
+}
+
+main async {
+    let signed rc ← await run_from_argv(process.argv())
+
+    if rc ≢ 0 {
+        process.exit_process(rc)
+    }
+}
+
++++ faber test
+import from "norma:fs"
+import from "norma:json"
+import from "norma:process"
+import from "norma:value"
+import from "./agent"
+import from "./config"
+import from "./gateway"
+import from "./compaction"
+import from "./tools"
+
+describe "config" {
+    test "parses flags and positional prompt" {
+        do {
+            let config.Config cfg ← config.from_argv([
+                "--model", "claude-3-5-sonnet",
+                "--gateway", "http://localhost:4000/v1",
+                "--max-steps", "5",
+                "--max-tool-output", "4096",
+                "--events-file", "/tmp/events.jsonl",
+                "--messages-file", "/tmp/seed.json",
+                "--read-only",
+                "--no-final-synthesis",
+                "--no-tools",
+                "--verbose",
+                "explain", "this", "repo"
+            ])
+            assert cfg.model ≡ "claude-3-5-sonnet"
+            assert cfg.gateway ≡ "http://localhost:4000/v1"
+            assert cfg.max_steps ≡ 5
+            assert cfg.max_tool_output ≡ 4096
+            assert cfg.events_file ≡ "/tmp/events.jsonl"
+            assert cfg.messages_file ≡ "/tmp/seed.json"
+            assert cfg.read_only
+            assert ¬cfg.final_synthesis
+            assert ¬cfg.enable_tools
+            assert cfg.verbose
+            assert cfg.prompt ≡ "explain this repo"
+        }
+        catch err {
+            panic err
+        }
+    }
+
+    test "parses version flag" {
+        do {
+            let config.Config cfg ← config.from_argv(["--version"])
+            assert cfg.show_version
+        }
+        catch err {
+            panic err
+        }
+    }
+
+    test "reads prompt and system from files" {
+        do {
+            let config.Config cfg ← config.from_argv([
+                "--prompt-file", "faber.toml",
+                "--system-file", "faber.toml"
+            ])
+            assert cfg.prompt.contains("name = \"agent\"")
+            assert cfg.system_prompt.contains("name = \"agent\"")
+            assert cfg.system_prompt.contains("coding agent in a Faber workspace")
+        }
+        catch err {
+            panic err
+        }
+    }
+
+    test "default system prompt is the core, and --system appends" {
+        do {
+            let config.Config plain ← config.from_argv(["hello"])
+            assert plain.system_prompt.starts_with("You are a coding agent")
+            assert plain.system_prompt.contains("look it up before guessing")
+            let config.Config appended ← config.from_argv(["--system", "extra task rules", "hello"])
+            assert appended.system_prompt.contains("coding agent in a Faber workspace")
+            assert appended.system_prompt.contains("extra task rules")
+            assert appended.system_prompt.starts_with("You are a coding agent")
+        }
+        catch err {
+            panic err
+        }
+    }
+}
+
+describe "gateway" {
+    test "parses assistant text response" {
+        do {
+            let string wire ← «{"choices":[{"message":{"role":"assistant","content":"Salve!"}}]}»
+            let gateway.TurnResult turn ← gateway.parse_turn(wire)
+            assert turn.content ≡ "Salve!"
+            assert turn.tool_calls.length() ≡ 0
+        }
+        catch err {
+            panic err
+        }
+    }
+
+    test "parses assistant tool_calls response" {
+        do {
+            let string wire ← «{"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[{"id":"call_1","type":"function","function":{"name":"shell","arguments":"{\"command\":\"echo hi\"}"}}]}}]}»
+            let gateway.TurnResult turn ← gateway.parse_turn(wire)
+            assert turn.tool_calls.length() ≡ 1
+            assert turn.tool_calls[0].id ≡ "call_1"
+            assert turn.tool_calls[0].name ≡ "shell"
+        }
+        catch err {
+            panic err
+        }
+    }
+
+    test "resolves HTTP timeout with 300s default for long synthesis turns" {
+        assert gateway.resolve_http_timeout_ms("") ≡ 300000
+        assert gateway.resolve_http_timeout_ms("invalid") ≡ 300000
+        assert gateway.resolve_http_timeout_ms("500") ≡ 300000
+        assert gateway.resolve_http_timeout_ms("180000") ≡ 180000
+    }
+
+    test "retries only explicit pre-dispatch 503 storage_unavailable and 429 in_flight_budget responses" {
+        let string storage_body ← «{"error":{"type":"storage_unavailable","message":"Lease lookup temporarily unavailable"}}»
+        let string in_flight_body ← «{"error":{"type":"in_flight_budget","message":"Provider in-flight credit reservation temporarily full"}}»
+        assert gateway.is_retryable_pre_dispatch_error(503, storage_body)
+        assert gateway.is_retryable_pre_dispatch_error(429, in_flight_body)
+        assert ¬gateway.is_retryable_pre_dispatch_error(503, in_flight_body)
+        assert ¬gateway.is_retryable_pre_dispatch_error(429, storage_body)
+        assert ¬gateway.is_retryable_pre_dispatch_error(429, «{"error":{"type":"rate_limited","message":"too many"}}»)
+        assert ¬gateway.is_retryable_pre_dispatch_error(402, in_flight_body)
+        assert ¬gateway.is_retryable_pre_dispatch_error(500, storage_body)
+        assert ¬gateway.is_retryable_pre_dispatch_error(502, storage_body)
+        assert ¬gateway.is_retryable_pre_dispatch_error(403, storage_body)
+        assert ¬gateway.is_retryable_pre_dispatch_error(503, «{"error":{"type":"control_paused","message":"paused"}}»)
+        assert ¬gateway.is_retryable_pre_dispatch_error(503, «{"error":{"type":"all_models_paused","message":"cap"}}»)
+        assert ¬gateway.is_retryable_pre_dispatch_error(503, «{"error":{"type":"gateway_not_configured","message":"none"}}»)
+        assert ¬gateway.is_retryable_pre_dispatch_error(503, "not-json")
+        assert ¬gateway.is_retryable_pre_dispatch_error(503, "{}")
+    }
+
+    test "sends bounded default max_tokens and honors --max-tokens override" {
+        do {
+            let config.Config def_cfg ← config.from_argv(["hi"])
+            assert def_cfg.max_tokens ≡ 8192
+            let string def_body ← gateway.build_request_body(def_cfg, empty, empty)
+            assert def_body.contains(«"max_tokens":8192»)
+
+            let config.Config custom_cfg ← config.from_argv(["--max-tokens", "4096", "hi"])
+            assert custom_cfg.max_tokens ≡ 4096
+            let string custom_body ← gateway.build_request_body(custom_cfg, empty, empty)
+            assert custom_body.contains(«"max_tokens":4096»)
+
+            let config.Config omit_cfg ← config.from_argv(["--max-tokens", "0", "hi"])
+            assert omit_cfg.max_tokens ≡ 0
+            let string omit_body ← gateway.build_request_body(omit_cfg, empty, empty)
+            assert ¬omit_body.contains("max_tokens")
+        }
+        catch err {
+            panic err
+        }
+    }
+
+    test "parses finish_reason and reasoning and builds escalating length-recovery nudges" {
+        do {
+            let string len_wire ← «{"choices":[{"finish_reason":"length","message":{"role":"assistant","content":null,"reasoning":"checked edge case A, conclusion: approve"}}]}»
+            let gateway.TurnResult len_turn ← gateway.parse_turn(len_wire)
+            assert len_turn.finish_reason ≡ "length"
+            assert len_turn.reasoning.contains("conclusion: approve")
+            assert agent.should_retry_length_truncation(len_turn, true, 0)
+            assert agent.should_retry_length_truncation(len_turn, true, 1)
+            assert ¬agent.should_retry_length_truncation(len_turn, true, 2)
+            assert ¬agent.should_retry_length_truncation(len_turn, false, 0)
+
+            let string nudge1 ← agent.build_length_nudge(len_turn, 8192, 1, 2)
+            assert nudge1.contains("8192-token")
+            assert nudge1.contains("warning 1/2")
+            assert nudge1.contains("repeated hits will terminate this session")
+            assert nudge1.contains("conclusion: approve")
+
+            let string nudge2 ← agent.build_length_nudge(len_turn, 8192, 2, 2)
+            assert nudge2.contains("warning 2/2")
+            assert nudge2.contains("FINAL warning")
+            assert nudge2.contains("terminate this session immediately")
+
+            let string rc_wire ← «{"choices":[{"finish_reason":"length","message":{"role":"assistant","content":"","reasoning_content":"fallback field notes"}}]}»
+            let gateway.TurnResult rc_turn ← gateway.parse_turn(rc_wire)
+            assert rc_turn.reasoning ≡ "fallback field notes"
+
+            assert agent.tail_excerpt("abcdefghij", 4) ≡ "... [earlier reasoning omitted]\nghij"
+            assert agent.tail_excerpt("abc", 4) ≡ "abc"
+
+            let string partial_wire ← «{"choices":[{"finish_reason":"length","message":{"role":"assistant","content":"{\"partial\":tr"}}]}»
+            let gateway.TurnResult partial_turn ← gateway.parse_turn(partial_wire)
+            assert agent.should_retry_length_truncation(partial_turn, true, 0)
+            let string partial_nudge ← agent.build_length_nudge(partial_turn, 8192, 1, 2)
+            assert partial_nudge.contains("truncated mid-output")
+
+            let string tool_wire ← «{"choices":[{"finish_reason":"length","message":{"role":"assistant","content":null,"tool_calls":[{"id":"call_1","type":"function","function":{"name":"shell","arguments":"{}"}}]}}]}»
+            let gateway.TurnResult tool_turn ← gateway.parse_turn(tool_wire)
+            assert ¬agent.should_retry_length_truncation(tool_turn, true, 0)
+
+            let string stop_empty_wire ← «{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":null}}]}»
+            let gateway.TurnResult stop_empty_turn ← gateway.parse_turn(stop_empty_wire)
+            assert stop_empty_turn.finish_reason ≡ "stop"
+            assert agent.should_retry_length_truncation(stop_empty_turn, true, 0)
+            assert ¬agent.should_retry_length_truncation(stop_empty_turn, true, 2)
+            let string empty_nudge ← agent.build_length_nudge(stop_empty_turn, 8192, 1, 2)
+            assert empty_nudge.contains("Received an empty turn (finish_reason=stop")
+            assert empty_nudge.contains("warning 1/2")
+
+            let string stop_ok_wire ← «{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"{\"verdict\":\"approved\"}"}}]}»
+            let gateway.TurnResult stop_ok_turn ← gateway.parse_turn(stop_ok_wire)
+            assert ¬agent.should_retry_length_truncation(stop_ok_turn, true, 0)
+        }
+        catch err {
+            panic err
+        }
+    }
+
+    test "computes bounded exponential backoff with jitter" {
+        assert gateway.pre_dispatch_backoff_ms(1, 0) ≡ 250
+        assert gateway.pre_dispatch_backoff_ms(1, 250) ≡ 500
+        assert gateway.pre_dispatch_backoff_ms(1, 251) ≡ 250
+        assert gateway.pre_dispatch_backoff_ms(2, 100) ≡ 600
+        assert gateway.pre_dispatch_backoff_ms(3, 200) ≡ 1200
+        assert gateway.pre_dispatch_backoff_ms(4, 50) ≡ 2050
+        assert gateway.pre_dispatch_backoff_ms(9, -75) ≡ 2075
+        assert gateway.in_flight_backoff_ms(1, 0) ≡ 1000
+        assert gateway.in_flight_backoff_ms(2, 250) ≡ 2250
+        assert gateway.in_flight_backoff_ms(3, 500) ≡ 4500
+        assert gateway.in_flight_backoff_ms(4, 501) ≡ 6000
+    }
+
+    test "recovers from transient pre-dispatch 503s and stops on non-retryable or exhausted errors" async {
+        do {
+            let string stub_script ← «import http.server, json, sys
+mode_file, count_file, port_file = sys.argv[1], sys.argv[2], sys.argv[3]
+counts = {}
+class H(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    def log_message(self, *a): pass
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        if n > 0: self.rfile.read(n)
+        mode = open(mode_file, encoding="utf-8").read().strip()
+        counts[mode] = counts.get(mode, 0) + 1
+        with open(count_file, "w", encoding="utf-8") as cf:
+            cf.write(str(counts[mode]))
+        if mode == "recover" and counts[mode] < 3:
+            code, payload = 503, {"error": {"type": "storage_unavailable", "message": "temporary"}}
+        elif mode == "in_flight" and counts[mode] < 2:
+            code, payload = 429, {"error": {"type": "in_flight_budget", "message": "settle"}}
+        elif mode == "exhaust":
+            code, payload = 503, {"error": {"type": "storage_unavailable", "message": "temporary"}}
+        elif mode == "paused":
+            code, payload = 503, {"error": {"type": "control_paused", "message": "paused"}}
+        elif mode == "ambiguous":
+            code, payload = 500, {"error": {"type": "internal", "message": "boom"}}
+        else:
+            code, payload = 200, {"choices": [{"message": {"role": "assistant", "content": "ok-after-retry"}}], "usage": {"prompt_tokens": 2, "completion_tokens": 1}}
+        body = json.dumps(payload).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.wfile.write(body)
+srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+with open(port_file, "w", encoding="utf-8") as pf:
+    pf.write(str(srv.server_port))
+srv.serve_forever()
+»
+            let string dir ← "§/legatus-gw-retry"(fs.temp_dir())
+            let value ? ← process.capture(["mkdir", "-p", dir])
+            let string py_file ← "§/stub.py"(dir)
+            let string mode_file ← "§/mode.txt"(dir)
+            let string count_file ← "§/count.txt"(dir)
+            let string port_file ← "§/port.txt"(dir)
+            let string pid_file ← "§/pid.txt"(dir)
+            fs.write_file(py_file, stub_script)
+            fs.write_file(mode_file, "recover")
+            let value ? ← process.capture([
+                "sh", "-c",
+                «python3 "$1" "$2" "$3" "$4" >/dev/null 2>&1 & echo $! > "$5"; for i in $(seq 1 50); do [ -s "$4" ] && exit 0; sleep 0.05; done; exit 1»,
+                "_", py_file, mode_file, count_file, port_file, pid_file
+            ])
+            let string port ← config.read_text_file(port_file).trim()
+            let string pid ← config.read_text_file(pid_file).trim()
+
+            mut config.Config cfg ← config.Config {}
+            cfg.gateway ← "http://127.0.0.1:§/v1"(port)
+            cfg.model ← "test/model"
+            cfg.enable_tools ← false
+            mut list<value> msgs ← empty
+            mut map<string, value> u ← empty
+            u["role"] ← "user" ↦ value
+            u["content"] ← "hi" ↦ value
+            msgs.append(u ↦ value)
+
+            # 1. Transient 503 storage_unavailable recovers on 3rd attempt
+            let gateway.TurnResult ok_turn ↢ gateway.complete(cfg, msgs, empty)
+            assert ok_turn.content ≡ "ok-after-retry"
+            assert config.read_text_file(count_file).trim() ≡ "3"
+
+            # 1b. Transient 429 in_flight_budget recovers on 2nd attempt
+            fs.write_file(mode_file, "in_flight")
+            let gateway.TurnResult ifb_turn ↢ gateway.complete(cfg, msgs, empty)
+            assert ifb_turn.content ≡ "ok-after-retry"
+            assert config.read_text_file(count_file).trim() ≡ "2"
+
+            # 2. Non-retryable 503 control_paused fails immediately after 1 attempt
+            fs.write_file(mode_file, "paused")
+            mut bool paused_failed ← false
+            do {
+                let gateway.TurnResult ? ↢ gateway.complete(cfg, msgs, empty)
+            }
+            catch err {
+                paused_failed ← err.contains("gateway HTTP 503")
+            }
+            assert paused_failed
+            assert config.read_text_file(count_file).trim() ≡ "1"
+
+            # 3. Ambiguous 500 fails immediately after 1 attempt
+            fs.write_file(mode_file, "ambiguous")
+            mut bool amb_failed ← false
+            do {
+                let gateway.TurnResult ? ↢ gateway.complete(cfg, msgs, empty)
+            }
+            catch err {
+                amb_failed ← err.contains("gateway HTTP 500")
+            }
+            assert amb_failed
+            assert config.read_text_file(count_file).trim() ≡ "1"
+
+            # 4. Persistent 503 storage_unavailable exhausts after 5 attempts
+            fs.write_file(mode_file, "exhaust")
+            mut bool exh_failed ← false
+            do {
+                let gateway.TurnResult ? ↢ gateway.complete(cfg, msgs, empty)
+            }
+            catch err {
+                exh_failed ← err.contains("gateway HTTP 503")
+            }
+            assert exh_failed
+            assert config.read_text_file(count_file).trim() ≡ "5"
+
+            let value ? ← process.capture(["sh", "-c", «kill "$1" >/dev/null 2>&1 || true», "_", pid])
+        }
+        catch err {
+            panic err
+        }
+    }
+}
+
+describe "tools" {
+    test "builds eighteen full tools and fifteen read-only tools" {
+        assert tools.definitions(false).length() ≡ 18
+        assert tools.definitions(true).length() ≡ 15
+    }
+
+    test "executes shell tool when writable and blocks when read-only" {
+        let string out ← tools.execute("shell", «{"command":"echo legatus-ok"}», false, 32768)
+        assert out.contains("exit: 0")
+        assert out.contains("legatus-ok")
+
+        let string blocked ← tools.execute("shell", «{"command":"echo legatus-ok"}», true, 32768)
+        assert blocked.contains("disabled in --read-only mode")
+    }
+
+    test "supports read_file line range, list_dir, and grep with dash patterns" {
+        let string slice ← tools.execute(
+            "read_file",
+            «{"path":"faber.toml","start_line":2,"end_line":3}»,
+            true,
+            32768
+        )
+        assert slice.contains("name = \"agent\"")
+        assert ¬slice.contains("[package]")
+
+        let string tail_slice ← tools.execute(
+            "read_file",
+            «{"path":"faber.toml","start_line":2}»,
+            true,
+            32768
+        )
+        assert tail_slice.contains("name = \"agent\"")
+        assert ¬tail_slice.contains("[package]")
+
+        let string past_eof ← tools.execute(
+            "read_file",
+            «{"path":"faber.toml","start_line":99999}»,
+            true,
+            32768
+        )
+        assert past_eof ≡ ""
+
+        let string dir_listing ← tools.execute("list_dir", «{"path":"src"}», true, 32768)
+        assert dir_listing.contains("agent.fab")
+
+        let string hit ← tools.execute(
+            "grep",
+            «{"pattern":"agent","path":"faber.toml"}»,
+            true,
+            32768
+        )
+        assert hit.contains("name = \"agent\"")
+
+        let string dash_hit ← tools.execute(
+            "grep",
+            «{"pattern":"--read-only","path":"src/config.fab"}»,
+            true,
+            32768
+        )
+        assert dash_hit.contains("--read-only")
+    }
+
+    test "truncates oversized tool output" {
+        let string capped ← tools.truncate_output("abcdefghij", 4)
+        assert capped.starts_with("abcd\n... [truncated at 4 chars; total 10 chars]")
+    }
+
+    test "supports surgical edit_file and blocks it in read-only mode" {
+        let string ? ← tools.execute(
+            "write_file",
+            «{"path":"legatus-test-edit.txt","content":"alpha\nbeta\ngamma\n"}»,
+            false,
+            32768
+        )
+        let string blocked ← tools.execute(
+            "edit_file",
+            «{"path":"legatus-test-edit.txt","old_text":"beta","new_text":"BETA"}»,
+            true,
+            32768
+        )
+        assert blocked.contains("disabled in --read-only mode")
+
+        let string ok_msg ← tools.execute(
+            "edit_file",
+            «{"path":"legatus-test-edit.txt","old_text":"beta","new_text":"BETA"}»,
+            false,
+            32768
+        )
+        assert ok_msg.contains("legatus-test-edit.txt")
+
+        let string body ← tools.execute("read_file", «{"path":"legatus-test-edit.txt"}», true, 32768)
+        assert body ≡ "alpha\nBETA\ngamma\n"
+
+        let string miss ← tools.execute(
+            "edit_file",
+            «{"path":"legatus-test-edit.txt","old_text":"missing","new_text":"x"}»,
+            false,
+            32768
+        )
+        assert miss.contains("old_text not found")
+    }
+
+    test "file tools refuse paths outside the workspace" {
+        let string traversal ← tools.execute("read_file", «{"path":"../outside.txt"}», true, 32768)
+        assert traversal.contains("escapes workspace")
+
+        let string absolute ← tools.execute("read_file", «{"path":"/etc/hostname"}», true, 32768)
+        assert absolute.contains("outside the workspace")
+
+        let string write_escape ← tools.execute("write_file", «{"path":"../outside.txt","content":"x"}», false, 32768)
+        assert write_escape.contains("escapes workspace")
+    }
+
+    test "compiler tools are advertised" {
+        let list<value> defs ← tools.definitions(true)
+        mut string names ← ""
+        for from defs let d {
+            let value func ← value.get(d, "function")
+            let string nm ← value.get(func, "name") ↦ string ⊥ ""
+            names ← "§ §"(names, nm)
+        }
+        assert names.contains("faber_check_source")
+        assert names.contains("faber_explain")
+    }
+}
+
+describe "compaction" {
+    test "parses structured compaction response with fences stripped" {
+        let compaction.ParsedCompaction parsed ← compaction.parse_compaction_response(«```json
+{"summary":"Did things.","decisions":["Use fs routes"],"open_questions":["grep speed"],"entities":["tools.fab"],"actions_taken":["rewrote read_file"]}
+```»)
+        assert parsed.ok
+        assert parsed.summary ≡ "Did things."
+        assert parsed.decisions_json.contains("Use fs routes")
+        assert parsed.actions_json.contains("rewrote read_file")
+    }
+
+    test "plain-text compaction response falls back to summary" {
+        let compaction.ParsedCompaction parsed ← compaction.parse_compaction_response("just a summary")
+        assert parsed.ok
+        assert parsed.summary ≡ "just a summary"
+        assert parsed.decisions_json ≡ "[]"
+        let compaction.ParsedCompaction empty ← compaction.parse_compaction_response("  ")
+        assert ¬empty.ok
+    }
+
+    test "wire text renders summary sections like tower" {
+        let compaction.ParsedCompaction parsed ← compaction.ParsedCompaction { ok ← true, summary ← "Sum.", decisions_json ← "[\"d1\"]", open_questions_json ← "[]", entities_json ← "[\"tools.fab\"]", actions_json ← "[\"a1\"]" }
+        let string wire ← compaction.compaction_wire_text(parsed, 1, 5, 1)
+        assert wire.starts_with("[Earlier conversation summary · seams #1..#5 (L1)]")
+        assert wire.contains("Decisions: [\"d1\"]")
+        assert wire.contains("Actions taken: [\"a1\"]")
+        assert ¬wire.contains("tools.fab")
+    }
+
+    test "find_chunk folds oldest seams and keeps the tail raw" {
+        mut list<value> msgs ← []
+        msgs.append(agent.make_message("system", "sys"))
+        msgs.append(agent.make_message("user", "task"))
+        for exclusive 8 let i {
+            msgs.append(agent.make_message("assistant", "turn §"(i)))
+            msgs.append(agent.make_message("tool", "result §"(i)))
+        }
+        let compaction.FoldChunk chunk ← compaction.find_chunk(msgs)
+        assert chunk.ready
+        assert chunk.lo ≡ 2
+        assert chunk.hi ≡ 10
+        assert chunk.to_seam ≡ 4
+        assert chunk.level ≡ 1
+        assert compaction.estimate_chars(msgs) ≻ 0
+        let string transcript ← compaction.transcript_for_range(msgs, chunk.lo, chunk.hi)
+        assert transcript.contains("assistant: turn 0")
+        assert transcript.contains("tool: result 3")
+        assert ¬transcript.contains("turn 4")
+    }
+
+    test "summary seam re-fold bumps the level" {
+        mut list<value> msgs ← []
+        msgs.append(agent.make_message("system", "sys"))
+        msgs.append(agent.make_message("user", "task"))
+        msgs.append(agent.make_message("user", "[Earlier conversation summary · seams #1..#4 (L1)]\nold"))
+        for exclusive 6 let i {
+            msgs.append(agent.make_message("assistant", "turn §"(i)))
+        }
+        let compaction.FoldChunk chunk ← compaction.find_chunk(msgs)
+        assert chunk.ready
+        assert chunk.level ≡ 2
+        assert compaction.is_summary_message(msgs[2])
+    }
+}
+
+describe "agent" {
+    test "usage-pricing computes cost from per-1M rates and defaults to zero" {
+        let config.Config priced ← config.Config { prompt_usd_per_1m ← 0.15, completion_usd_per_1m ← 0.6 }
+        let float turn1 ← agent.turn_cost_usd(1000, 500, priced.prompt_usd_per_1m, priced.completion_usd_per_1m)
+        assert turn1 ≡ 0.00045
+        let config.Config unpriced ← config.Config {}
+        assert agent.turn_cost_usd(1000, 500, unpriced.prompt_usd_per_1m, unpriced.completion_usd_per_1m) ≡ 0.0
+        assert config.parse_rate(null) ≡ 0.0
+        assert config.parse_rate("abc") ≡ 0.0
+        assert config.parse_rate("-1") ≡ 0.0
+        assert config.parse_rate("0") ≡ 0.0
+        assert config.parse_rate("inf") ≡ 0.0
+        assert config.parse_rate(" 2.5 ") ≡ 2.5
+    }
+
+    test "turn-usage-events records per-turn and cumulative tokens and cost" {
+        let string tmp ← "legatus-test-usage-§.jsonl"(process.pid())
+        do {
+            let string ? ← tools.execute("write_file", «{"path":"§","content":""}»(tmp), false, 32768)
+        }
+        catch err {
+            panic err
+        }
+        mut config.Config cfg ← config.Config { prompt_usd_per_1m ← 1.0, completion_usd_per_1m ← 2.0, events_file ← tmp }
+        mut agent.UsageTotals totals ← agent.UsageTotals {}
+        let gateway.TurnResult t1 ← gateway.TurnResult { content ← "one", prompt_tokens ← 1000000, completion_tokens ← 1000000 }
+        let gateway.TurnResult t2 ← gateway.TurnResult { content ← "two", prompt_tokens ← 500000, completion_tokens ← 250000 }
+        let map<string, value> ev1 ← agent.turn_usage_event(mut totals, cfg, 1, t1)
+        let map<string, value> ev2 ← agent.turn_usage_event(mut totals, cfg, 2, t2)
+        assert (value.get((ev1 ↦ value), "cost_usd") ↦ float ⊥ 0.0) ≡ 3.0
+        assert (value.get((ev1 ↦ value), "cumulative_cost_usd") ↦ float ⊥ 0.0) ≡ 3.0
+        assert (value.get((ev2 ↦ value), "cost_usd") ↦ float ⊥ 0.0) ≡ 1.0
+        assert (value.get((ev2 ↦ value), "cumulative_cost_usd") ↦ float ⊥ 0.0) ≡ 4.0
+        assert (value.get((ev2 ↦ value), "cumulative_prompt_tokens") ↦ signed ⊥ 0) ≡ 1500000
+        assert (value.get((ev2 ↦ value), "cumulative_completion_tokens") ↦ signed ⊥ 0) ≡ 1250000
+        assert (value.get((ev2 ↦ value), "cumulative_total_tokens") ↦ signed ⊥ 0) ≡ 2750000
+        assert (value.get((ev2 ↦ value), "total_tokens") ↦ signed ⊥ 0) ≡ 750000
+        assert (value.get((ev1 ↦ value), "type") ↦ string ⊥ "") ≡ "turn_usage"
+
+        cfg.prompt_usd_per_1m ← 0.0
+        cfg.completion_usd_per_1m ← 0.0
+        mut agent.UsageTotals free ← agent.UsageTotals {}
+        let map<string, value> ev3 ← agent.turn_usage_event(mut free, cfg, 1, t2)
+        assert (value.get((ev3 ↦ value), "cost_usd") ↦ float ⊥ 1.0) ≡ 0.0
+        assert (value.get((ev3 ↦ value), "prompt_tokens") ↦ signed ⊥ 0) ≡ 500000
+
+        cfg.prompt_usd_per_1m ← 1.0
+        cfg.completion_usd_per_1m ← 2.0
+        mut agent.UsageTotals logged ← agent.UsageTotals {}
+        agent.log_turn_usage(cfg, 1, mut logged, t1)
+        do {
+            let string body ← fs.read_file<string>(tmp)
+            let value ev ← json.parse(body.trim()) ↦ value
+            assert (value.get(ev, "type") ↦ string ⊥ "") ≡ "turn_usage"
+            assert (value.get(ev, "prompt_tokens") ↦ signed ⊥ 0) ≡ 1000000
+            assert (value.get(ev, "cost_usd") ↦ float ⊥ 0.0) ≡ 3.0
+            assert (value.get(ev, "cumulative_cost_usd") ↦ float ⊥ 0.0) ≡ 3.0
+        }
+        catch err {
+            panic err
+        }
+    }
+
+    test "usage-pricing parses provider usage and zeroes bad counts" {
+        do {
+            let string wire ← «{"choices":[{"message":{"role":"assistant","content":"Salve!"}}],"usage":{"prompt_tokens":12,"completion_tokens":7,"total_tokens":19}}»
+            let gateway.TurnResult turn ← gateway.parse_turn(wire)
+            assert turn.prompt_tokens ≡ 12
+            assert turn.completion_tokens ≡ 7
+            let string no_usage ← «{"choices":[{"message":{"role":"assistant","content":"Salve!"}}],"usage":{"prompt_tokens":"12","completion_tokens":-4}}»
+            let gateway.TurnResult empty_turn ← gateway.parse_turn(no_usage)
+            assert empty_turn.prompt_tokens ≡ 0
+            assert empty_turn.completion_tokens ≡ 0
+        }
+        catch err {
+            panic err
+        }
+    }
+
+    test "loads seed messages JSON array from file" {
+        let string seed_path ← "legatus-test-seed.json"
+        let string ? ← tools.execute(
+            "write_file",
+            «{"path":"legatus-test-seed.json","content":"[{\"role\":\"system\",\"content\":\"sys\"},{\"role\":\"user\",\"content\":\"hi\"}]"}»,
+            false,
+            32768
+        )
+        do {
+            let list<value> msgs ← agent.load_seed_messages(seed_path)
+            assert msgs.length() ≡ 2
+        }
+        catch err {
+            panic err
+        }
+    }
+}
