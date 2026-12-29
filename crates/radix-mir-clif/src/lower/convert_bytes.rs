@@ -519,7 +519,7 @@ impl FunctionLower<'_, '_> {
         }
     }
 
-    /// Encode a dense tensor's logical elements to bytes, routing `u32` and `f32` directly
+    /// Encode a dense tensor's logical elements to bytes, routing `i32`, `u32` and `f32` directly
     /// through `TENSOR_TO_BYTES` and keeping `TENSOR_FLATTEN` + `LIST_ENCODE_BYTES` for all
     /// other dense element widths.
     pub(super) fn dense_tensor_bytes_call(
@@ -552,7 +552,7 @@ impl FunctionLower<'_, '_> {
             .iconst(types::I32, big | if float { 4 } else { 0 } | bf16_flag);
         if matches!(
             resolved,
-            Type::SizedNumeric(Primitive::Int, NumericWidth::U32)
+            Type::SizedNumeric(Primitive::Int, NumericWidth::U32 | NumericWidth::I32)
                 | Type::SizedNumeric(Primitive::Float, NumericWidth::F32)
         ) {
             self.call_runtime(&abi::device::TENSOR_TO_BYTES, &[tensor, width, flags])

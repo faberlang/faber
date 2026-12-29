@@ -7045,7 +7045,7 @@ fn fault_union_message_projection_checks_all_members() {
 }
 
 #[test]
-fn dense_u32_and_f32_tensor_bytes_lower_directly_without_flatten_or_list_encode() {
+fn dense_i32_u32_and_f32_tensor_bytes_lower_directly_without_flatten_or_list_encode() {
     let mut types = TypeTable::new();
     let extent = types.intern_index(IndexExpr::Literal(4));
     let shape = types.intern_index(IndexExpr::Tuple(vec![extent]));
@@ -7056,11 +7056,12 @@ fn dense_u32_and_f32_tensor_bytes_lower_directly_without_flatten_or_list_encode(
     let be = interner.intern("be");
 
     let direct_elements = [
+        types.sized_numeric(Primitive::Int, NumericWidth::I32),
         types.sized_numeric(Primitive::Int, NumericWidth::U32),
         types.sized_numeric(Primitive::Float, NumericWidth::F32),
     ];
     let fallback_elements = [
-        types.sized_numeric(Primitive::Int, NumericWidth::I32),
+        types.sized_numeric(Primitive::Int, NumericWidth::I16),
         types.sized_numeric(Primitive::Int, NumericWidth::U16),
         types.sized_numeric(Primitive::Float, NumericWidth::F64),
     ];
@@ -7115,11 +7116,11 @@ fn dense_u32_and_f32_tensor_bytes_lower_directly_without_flatten_or_list_encode(
             );
             assert!(
                 !names(&object, crate::abi::device::TENSOR_FLATTEN.name),
-                "dense u32/f32 byte conversion must not emit TENSOR_FLATTEN"
+                "dense i32/u32/f32 byte conversion must not emit TENSOR_FLATTEN"
             );
             assert!(
                 !names(&object, crate::abi::LIST_ENCODE_BYTES.name),
-                "dense u32/f32 byte conversion must not emit LIST_ENCODE_BYTES"
+                "dense i32/u32/f32 byte conversion must not emit LIST_ENCODE_BYTES"
             );
         }
     }
@@ -7128,15 +7129,15 @@ fn dense_u32_and_f32_tensor_bytes_lower_directly_without_flatten_or_list_encode(
         let object = emit_tensor_to_bytes(element, le);
         assert!(
             names(&object, crate::abi::device::TENSOR_FLATTEN.name),
-            "non-u32/f32 dense conversion keeps TENSOR_FLATTEN"
+            "other dense conversion keeps TENSOR_FLATTEN"
         );
         assert!(
             names(&object, crate::abi::LIST_ENCODE_BYTES.name),
-            "non-u32/f32 dense conversion keeps LIST_ENCODE_BYTES"
+            "other dense conversion keeps LIST_ENCODE_BYTES"
         );
         assert!(
             !names(&object, crate::abi::device::TENSOR_TO_BYTES.name),
-            "non-u32/f32 dense conversion must not emit TENSOR_TO_BYTES"
+            "other dense conversion must not emit TENSOR_TO_BYTES"
         );
     }
 }

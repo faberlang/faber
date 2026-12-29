@@ -4065,7 +4065,7 @@ pub mod device {
         params: &[I64, I32],
         ret: Some(Ptr),
     };
-    /// Encode a dense `u32` or `f32` tensor's logical cells directly into an exact-sized
+    /// Encode a dense `i32`, `u32` or `f32` tensor's logical cells directly into an exact-sized
     /// `list<b8>`: (handle, byte width, flags) -> list handle. Flags follow
     /// [`LIST_ENCODE_BYTES`] (bit 0 big-endian, bit 2 float). Contiguous row-major dense
     /// storage is read without intermediate value vectors, typed lists, or temporary

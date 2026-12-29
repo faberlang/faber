@@ -1280,7 +1280,7 @@ pub(super) unsafe extern "C" fn tensor_flatten(
     })
 }
 
-/// Encode a dense `u32` or `f32` tensor's logical cells directly into an exact-sized
+/// Encode a dense `i32`, `u32` or `f32` tensor's logical cells directly into an exact-sized
 /// `list<b8>`, avoiding intermediate logical value vectors, typed lists, and temporary
 /// tagged byte vectors when a contiguous row-major read is valid.
 ///
@@ -1331,6 +1331,21 @@ pub(super) unsafe extern "C" fn tensor_to_bytes(
                         })
                     })
                     .flatten()
+                    .or_else(|| {
+                        snapshot
+                            .data
+                            .with_slice::<i32, _>(|items| {
+                                items.get(..count).map(|slice| {
+                                    faber_rt_clif::list_from_four_byte_words(
+                                        arena,
+                                        slice.len(),
+                                        big_endian,
+                                        slice.iter().map(|value| value.cast_unsigned()),
+                                    )
+                                })
+                            })
+                            .flatten()
+                    })
             };
             if let Some(result) = encoded {
                 return result.unwrap_or_else(|| trap(arena, "tensor byte list size overflow"));
