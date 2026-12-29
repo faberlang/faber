@@ -276,6 +276,60 @@ fn four_targets() -> Vec<String> {
     ]
 }
 
+#[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "mir-clif"))]
+#[test]
+fn resident_isa_report_counts_execution_once() {
+    use super::super::isolation::{CleanupReport, ControlReport, IsolatedRun, JobKey, RunOutcome};
+
+    let work = TempDir::new().expect("work dir");
+    let input = work.path().join("main.fab");
+    write_file(&input, "+++ toml\nlocale = \"en\"\n\n+++ faber\nmain {}\n");
+    let manifest = must(manifest::load_single_manifest(&input, &["isa"]), "manifest");
+    let entry = &manifest.cases[0];
+    let contract = entry.target("isa").expect("isa contract");
+    let run = IsolatedRun {
+        key: JobKey::new("case", "isa", 1),
+        workspace_path: work.path().to_path_buf(),
+        outcome: RunOutcome::Exited { code: 0 },
+        stdout: Vec::new(),
+        stderr: Vec::new(),
+        stdout_truncated: false,
+        stderr_truncated: false,
+        stdout_discarded_bytes: 0,
+        stderr_discarded_bytes: 0,
+        max_stdout_bytes: 1024,
+        max_stderr_bytes: 1024,
+        elapsed: Duration::from_millis(80),
+        peak_rss_bytes: None,
+        controls: ControlReport::default(),
+        cleanup: CleanupReport {
+            direct_reaped: true,
+            group_signaled: true,
+            group_empty: true,
+            workspace_removed: true,
+            cleanup_error: None,
+        },
+    };
+    let mut queued = Vec::new();
+    let mut reports = BTreeMap::new();
+    super::record_prep(
+        entry,
+        contract,
+        TargetPrep::IsolatedIsa {
+            run,
+            output_dir: None,
+        },
+        0,
+        125.0,
+        &mut queued,
+        &mut reports,
+    );
+    assert!(queued.is_empty());
+    let report = reports.get("isa").expect("ISA report");
+    assert_eq!(report.status, "pass");
+    assert_eq!(report.elapsed_ms, 125.0);
+}
+
 #[cfg(unix)]
 #[test]
 fn successful_build_with_reject_oracle_is_not_queued() {

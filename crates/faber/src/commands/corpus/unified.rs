@@ -1486,7 +1486,8 @@ fn record_prep(
                         .then(|| String::from_utf8_lossy(&streams.stderr).into_owned()),
                     exit_code,
                     reanalyses: 0,
-                    elapsed_ms: elapsed_ms + run.elapsed.as_secs_f64() * 1000.0,
+                    // The measured preparation branch already includes the isolated run.
+                    elapsed_ms,
                     controls: Some(run.controls),
                     cleanup: Some(run.cleanup),
                     tests: None,
