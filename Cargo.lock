@@ -758,8 +758,10 @@ dependencies = [
  "faber-gen-agent",
  "faber-leaf",
  "faber-rt-rust",
+ "libc",
  "radix-mcp",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]

@@ -45,7 +45,8 @@ pub fn cmd_agent(args: &AgentArgs) {
             }
         };
         if let Ok(exe) = std::env::current_exe() {
-            prepared.register_test_tool(exe);
+            prepared.register_test_tool(exe.clone());
+            prepared.register_run_tool(exe);
         }
         let installed = match prepared.install() {
             Ok(installed) => installed,

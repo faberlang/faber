@@ -69,13 +69,13 @@ pub fn register_subagent_tool(dispatch: &CliDispatch, config: SubagentConfig) {
         return;
     }
     dispatch.register_tool(Arc::new(SpawnAgentTool {
-        parent: dispatch.clone(),
+        parent: Arc::downgrade(&dispatch.inner),
         config,
     }));
 }
 
 struct SpawnAgentTool {
-    parent: CliDispatch,
+    parent: std::sync::Weak<crate::Inner>,
     config: SubagentConfig,
 }
 
@@ -156,23 +156,23 @@ impl AgentTool for SpawnAgentTool {
             Some(_) => return Err("argument 'tools' must be an array of strings".to_owned()),
         };
 
-        let parent = self.parent.clone();
+        let parent = CliDispatch {
+            inner: self.parent.upgrade().ok_or("parent session closed")?,
+        };
         let config = self.config.clone();
-        let task_id = self.parent.tasks().spawn_detached(
-            "spawn_agent",
-            notify,
-            move |control: TaskControl| {
-                run_child_agent(
-                    &parent,
-                    &config,
-                    control,
-                    child_read_only,
-                    allowed_tools.as_deref(),
-                    max_steps,
-                    prompt,
-                )
-            },
-        );
+        let task_id =
+            ctx.tasks
+                .spawn_detached("spawn_agent", notify, move |control: TaskControl| {
+                    run_child_agent(
+                        &parent,
+                        &config,
+                        control,
+                        child_read_only,
+                        allowed_tools.as_deref(),
+                        max_steps,
+                        prompt,
+                    )
+                });
 
         Ok(json!({
             "task_id": task_id,
