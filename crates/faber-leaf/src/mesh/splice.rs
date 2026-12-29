@@ -245,11 +245,11 @@ impl NodeState {
         //    until the responder emits terminal `Done`, `Item(END_STREAM)`, `Error`, or either
         //    side emits `Error`/`Cancel`.
         if let Some(&sp) = self.splices.get(&(cid, conv_id)) {
-            let terminal = matches!(packet.kind(), FrameKind::Error | FrameKind::Cancel)
-                || (!sp.is_initiator
-                    && (packet.kind() == FrameKind::Done
-                        || (packet.kind() == FrameKind::Item
-                            && (packet.flags() & FLAG_END_STREAM) != 0)));
+            let terminal = faber_channel_wire::routing::splice_terminal(
+                packet.kind(),
+                packet.flags(),
+                sp.is_initiator,
+            );
 
             if terminal {
                 self.splices.remove(&(cid, conv_id));
