@@ -1,12 +1,13 @@
-//! Non-blocking Unix-domain, TCP, and TLS 1.3 / mTLS multiplexed client & server
-//! channels (`faber:channel/*`).
+//! Non-blocking Unix-domain, TCP, TLS 1.3 / mTLS, and WebSocket (`ws://` / `wss://`)
+//! multiplexed client & server channels (`faber:channel/*`).
 //!
 //! Speaks the canonical `FCH1` wire format (`crates/faber-channel-wire`) over
 //! one lazily started `kqueue`/`epoll` background reactor thread. Supports both
 //! outbound peer connections (`connect`, `discover`, `call`, `open`, `send`, `close`)
 //! and inbound listeners (`listen`, `listener_addr`, `stop_listen`, `reply`,
 //! `reply_error`, `push_item`, `finish`) with peer-UID verification on Unix sockets,
-//! optional TLS 1.3 / mTLS with SHA-256 certificate pinning, and credit-paced flow control.
+//! optional TLS 1.3 / mTLS with SHA-256 certificate pinning, RFC 6455 WebSocket
+//! upgrades with custom headers, and credit-paced flow control.
 
 #[cfg(unix)]
 mod client;
@@ -28,6 +29,8 @@ pub(crate) mod tls;
 pub(crate) mod transport;
 #[cfg(unix)]
 mod types;
+#[cfg(unix)]
+pub(crate) mod ws;
 
 #[cfg(test)]
 #[path = "channel_backpressure_test.rs"]
@@ -44,6 +47,9 @@ mod tests;
 #[cfg(test)]
 #[path = "transport_test.rs"]
 pub(crate) mod transport_tests;
+#[cfg(test)]
+#[path = "ws_test.rs"]
+mod ws_tests;
 
 pub use stream::{ChannelStream, StreamEvent, open_external_stream, stream_error};
 

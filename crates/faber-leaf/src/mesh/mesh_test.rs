@@ -68,6 +68,7 @@ pub(super) fn add_bidirectional_link_ids(
         peer_id: id_b,
         target: ResolvedEndpoint::Unix(sock_b.to_owned()),
         tls: None,
+        headers: Vec::new(),
         tx: tx_a,
     }));
     assert!(rx_a.recv().unwrap().unwrap());
@@ -77,6 +78,7 @@ pub(super) fn add_bidirectional_link_ids(
         peer_id: id_a,
         target: ResolvedEndpoint::Unix(sock_a.to_owned()),
         tls: None,
+        headers: Vec::new(),
         tx: tx_b,
     }));
     assert!(rx_b.recv().unwrap().unwrap());

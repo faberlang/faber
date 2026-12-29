@@ -6,7 +6,7 @@
 //! never copy payload bytes in userspace from receive through in-place header mutation
 //! (`conv_id`, `ttl`, `hops`) to outbound write.
 
-use super::types::{MAX_OUTBOUND_HARD, OUTBOUND_SHRINK_TARGET};
+use super::types::{MAX_OUTBOUND_HARD, OUTBOUND_SHRINK_TARGET, STREAM_HIGH_WATER};
 use crate::channel::transport::TransportStream;
 use faber_channel_wire::protocol::{
     FrameKind, HEADER_LEN, MAGIC, MAX_PAYLOAD_BYTES, MAX_ROUTE_BYTES, ProtoError, RawFrame,
@@ -266,6 +266,10 @@ impl MeshConn {
 
     pub(super) fn needs_flush(&self) -> bool {
         self.stream.wants_write() || (self.pending_bytes() > 0 && self.stream.is_ready())
+    }
+
+    pub(super) fn can_accept_stream_chunk(&self) -> bool {
+        !self.closing && self.pending_bytes() < STREAM_HIGH_WATER
     }
 
     /// Queue already-framed wire bytes without copying or re-encoding payload bytes.

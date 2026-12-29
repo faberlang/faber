@@ -50,6 +50,7 @@ pub(super) enum ChannelCmd {
         endpoint: String,
         target: ResolvedEndpoint,
         tls: Option<TlsClientBundle>,
+        headers: Vec<(String, String)>,
         tx: mpsc::Sender<io::Result<bool>>,
     },
     Disconnect {
@@ -91,6 +92,7 @@ pub(super) enum ChannelCmd {
         same_uid_only: bool,
         managed: bool,
         tls: Option<TlsServerBundle>,
+        headers: Vec<(String, String)>,
         tx: mpsc::Sender<io::Result<bool>>,
     },
     ListenerAddr {
@@ -176,17 +178,18 @@ impl ClientPeer {
 pub(super) enum ConnectStage {
     /// Awaiting non-blocking `connect(2)` completion via `SO_ERROR`.
     SocketConnect,
-    /// Socket connected; driving non-blocking TLS 1.3 / mTLS handshake + cert pinning.
-    TlsHandshake,
+    /// Socket connected; driving non-blocking TLS 1.3 / mTLS and/or WebSocket Upgrade handshake.
+    TransportHandshake,
 }
 
-/// In-progress non-blocking outbound `connect()` or TLS handshake awaiting reactor readiness.
+/// In-progress non-blocking outbound `connect()` or transport handshake awaiting reactor readiness.
 pub(super) struct ConnectingPeer {
     pub name: String,
     pub endpoint: String,
     pub target: ResolvedEndpoint,
     pub addr_idx: usize,
     pub tls: Option<TlsClientBundle>,
+    pub headers: Vec<(String, String)>,
     pub stage: ConnectStage,
     pub stream: TransportStream,
     pub read_armed: bool,
@@ -201,6 +204,7 @@ pub(super) struct RetryConnect {
     pub target: ResolvedEndpoint,
     pub addr_idx: usize,
     pub tls: Option<TlsClientBundle>,
+    pub headers: Vec<(String, String)>,
     pub deadline: Instant,
     pub tx: mpsc::Sender<io::Result<bool>>,
 }

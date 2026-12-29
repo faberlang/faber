@@ -1,13 +1,14 @@
 //! Multi-node handle registry, default-node fallback selection, argument validation,
 //! and command dispatch for `faber:mesh/*`.
 
-use super::node::spawn_node_instance;
+use super::node::spawn_node_instance_with_options;
 use super::types::{NodeCmd, NodeHandle};
 use crate::channel::codec::{
     arg_to_value, encode_fallback_payload, transport_call_error, unpack_args, value_to_reply,
 };
 use crate::channel::tls::{build_client_bundle, build_server_bundle, parse_tls_options};
-use crate::channel::transport::{ResolvedEndpoint, resolve_bind_endpoint, resolve_endpoint};
+use crate::channel::transport::{resolve_bind_endpoint, resolve_endpoint};
+use crate::channel::ws::parse_ws_headers;
 use crate::error::{LeafError, LeafErrorKind};
 use crate::value::{Arg, Reply};
 use faber_channel_wire::Value;
@@ -219,8 +220,14 @@ pub(super) fn serve(route: &str, opener: &[Arg]) -> Option<Result<Reply, LeafErr
         "mesh:add_route" => serve_add_route(&args),
         "mesh:remove_route" => serve_remove_route(&args),
         "mesh:call_async" => serve_call_async(&args),
+        "mesh:open" => serve_open(&args),
+        "mesh:send" => serve_send(&args),
+        "mesh:finish_send" => serve_finish_send(&args),
+        "mesh:close" => serve_close(&args),
         "mesh:reply" => serve_reply(&args),
         "mesh:reply_error" => serve_reply_error(&args),
+        "mesh:push_item" => serve_push_item(&args),
+        "mesh:finish" => serve_finish(&args),
         "mesh:next_events" => serve_next_events(&args),
         "mesh:routes" => serve_routes(&args),
         "mesh:stats" => serve_stats(&args),
@@ -257,6 +264,14 @@ fn serve_start_node(args: &[Arg]) -> Result<Reply, LeafError> {
         }
     };
     let tls_opts = parse_tls_options(R, args.get(3))?;
+    let headers = parse_ws_headers(R, args.get(4))?;
+    let accept_peers = match args.get(5) {
+        None | Some(Arg::Nil) => false,
+        Some(Arg::Bool(v)) => *v,
+        Some(_) => {
+            return Err(LeafError::invalid_argument(R, "accept_peers must be bool"));
+        }
+    };
     let target = resolve_bind_endpoint(&raw_endpoint).map_err(|err| {
         if err.kind() == io::ErrorKind::InvalidInput {
             LeafError::invalid_argument(R, err.to_string())
@@ -267,12 +282,21 @@ fn serve_start_node(args: &[Arg]) -> Result<Reply, LeafError> {
     if !target.is_tls() && tls_opts.is_some() {
         return Err(LeafError::invalid_argument(
             R,
-            "tls config requires a tls:// endpoint",
+            "tls config requires a tls:// or wss:// endpoint",
+        ));
+    }
+    if !target.is_ws() && !headers.is_empty() {
+        return Err(LeafError::invalid_argument(
+            R,
+            "headers require a ws:// or wss:// endpoint",
         ));
     }
     let (tls_server, tls_client) = if target.is_tls() {
         let opts = tls_opts.ok_or_else(|| {
-            LeafError::invalid_argument(R, "tls:// mesh node requires TlsConfig with cert and key")
+            LeafError::invalid_argument(
+                R,
+                "tls:// or wss:// mesh node requires TlsConfig with cert and key",
+            )
         })?;
         (
             Some(build_server_bundle(R, &opts)?),
@@ -281,8 +305,16 @@ fn serve_start_node(args: &[Arg]) -> Result<Reply, LeafError> {
     } else {
         (None, None)
     };
-    let handle = spawn_node_instance(node_id, target, routes, tls_server, tls_client)
-        .map_err(|err| LeafError::from_io(R, &raw_endpoint, &err))?;
+    let handle = spawn_node_instance_with_options(
+        node_id,
+        target,
+        routes,
+        tls_server,
+        tls_client,
+        headers,
+        accept_peers,
+    )
+    .map_err(|err| LeafError::from_io(R, &raw_endpoint, &err))?;
     let mut guard = match registry().lock() {
         Ok(g) => g,
         Err(poisoned) => poisoned.into_inner(),
@@ -343,6 +375,7 @@ fn serve_add_link(args: &[Arg]) -> Result<Reply, LeafError> {
     let peer_id = arg_u16(R, args, 1, "peer_id")?;
     let raw_endpoint = arg_str(R, args, 2, "endpoint")?.to_owned();
     let tls_opts = parse_tls_options(R, args.get(3))?;
+    let headers = parse_ws_headers(R, args.get(4))?;
     let target = resolve_endpoint(&raw_endpoint).map_err(|err| {
         if err.kind() == io::ErrorKind::InvalidInput {
             LeafError::invalid_argument(R, err.to_string())
@@ -350,11 +383,17 @@ fn serve_add_link(args: &[Arg]) -> Result<Reply, LeafError> {
             LeafError::from_io(R, &raw_endpoint, &err)
         }
     })?;
-    let is_tls = matches!(target, ResolvedEndpoint::Tcp { tls: true, .. });
+    let is_tls = target.is_tls();
     if !is_tls && tls_opts.is_some() {
         return Err(LeafError::invalid_argument(
             R,
-            "tls config requires a tls:// endpoint",
+            "tls config requires a tls:// or wss:// endpoint",
+        ));
+    }
+    if !target.is_ws() && !headers.is_empty() {
+        return Err(LeafError::invalid_argument(
+            R,
+            "headers require a ws:// or wss:// endpoint",
         ));
     }
     let node = lookup_node(R, handle_id)?;
@@ -374,6 +413,7 @@ fn serve_add_link(args: &[Arg]) -> Result<Reply, LeafError> {
         peer_id,
         target,
         tls,
+        headers,
         tx,
     }) {
         return Err(LeafError::unavailable(R, "mesh node stopped"));
@@ -446,6 +486,80 @@ fn serve_call_async(args: &[Arg]) -> Result<Reply, LeafError> {
     Ok(Reply::Unit)
 }
 
+fn serve_open(args: &[Arg]) -> Result<Reply, LeafError> {
+    const R: &str = "mesh:open";
+    let handle_id = arg_int(R, args, 0, "handle")?;
+    let target_route = arg_str(R, args, 1, "route")?.to_owned();
+    let payload = args.get(2).map_or(Value::Nil, arg_to_value);
+    let node = lookup_node(R, handle_id)?;
+    let (tx, rx) = mpsc::channel();
+    if !node.send_cmd(NodeCmd::Open {
+        route: target_route.clone(),
+        payload,
+        tx,
+    }) {
+        return Err(LeafError::unavailable(R, "mesh node stopped"));
+    }
+    match rx.recv() {
+        Ok(Ok(stream_id)) => Ok(Reply::Int(stream_id)),
+        Ok(Err(msg)) => Err(transport_call_error(R, &target_route, msg)),
+        Err(_) => Err(LeafError::unavailable(R, "mesh node stopped")),
+    }
+}
+
+fn serve_send(args: &[Arg]) -> Result<Reply, LeafError> {
+    const R: &str = "mesh:send";
+    let handle_id = arg_int(R, args, 0, "handle")?;
+    let stream_id = arg_int(R, args, 1, "stream_id")?;
+    let payload = args.get(2).map_or(Value::Nil, arg_to_value);
+    let node = lookup_node(R, handle_id)?;
+    let (tx, rx) = mpsc::channel();
+    if !node.send_cmd(NodeCmd::Send {
+        stream_id,
+        payload,
+        tx,
+    }) {
+        return Err(LeafError::unavailable(R, "mesh node stopped"));
+    }
+    match rx.recv() {
+        Ok(Ok(())) => Ok(Reply::Unit),
+        Ok(Err(msg)) => Err(io_err(R, msg)),
+        Err(_) => Err(LeafError::unavailable(R, "mesh node stopped")),
+    }
+}
+
+fn serve_finish_send(args: &[Arg]) -> Result<Reply, LeafError> {
+    const R: &str = "mesh:finish_send";
+    let handle_id = arg_int(R, args, 0, "handle")?;
+    let stream_id = arg_int(R, args, 1, "stream_id")?;
+    let node = lookup_node(R, handle_id)?;
+    let (tx, rx) = mpsc::channel();
+    if !node.send_cmd(NodeCmd::FinishSend { stream_id, tx }) {
+        return Err(LeafError::unavailable(R, "mesh node stopped"));
+    }
+    match rx.recv() {
+        Ok(Ok(())) => Ok(Reply::Unit),
+        Ok(Err(msg)) => Err(io_err(R, msg)),
+        Err(_) => Err(LeafError::unavailable(R, "mesh node stopped")),
+    }
+}
+
+fn serve_close(args: &[Arg]) -> Result<Reply, LeafError> {
+    const R: &str = "mesh:close";
+    let handle_id = arg_int(R, args, 0, "handle")?;
+    let stream_id = arg_int(R, args, 1, "stream_id")?;
+    let node = lookup_node(R, handle_id)?;
+    let (tx, rx) = mpsc::channel();
+    if !node.send_cmd(NodeCmd::Close { stream_id, tx }) {
+        return Err(LeafError::unavailable(R, "mesh node stopped"));
+    }
+    match rx.recv() {
+        Ok(Ok(())) => Ok(Reply::Unit),
+        Ok(Err(msg)) => Err(io_err(R, msg)),
+        Err(_) => Err(LeafError::unavailable(R, "mesh node stopped")),
+    }
+}
+
 fn serve_reply(args: &[Arg]) -> Result<Reply, LeafError> {
     const R: &str = "mesh:reply";
     let handle_id = arg_int(R, args, 0, "handle")?;
@@ -468,6 +582,39 @@ fn serve_reply_error(args: &[Arg]) -> Result<Reply, LeafError> {
         return Err(LeafError::unavailable(R, "mesh node stopped"));
     }
     Ok(Reply::Unit)
+}
+
+fn serve_push_item(args: &[Arg]) -> Result<Reply, LeafError> {
+    const R: &str = "mesh:push_item";
+    let handle_id = arg_int(R, args, 0, "handle")?;
+    let in_id = arg_int(R, args, 1, "in_id")?;
+    let payload = args.get(2).map_or(Value::Nil, arg_to_value);
+    let node = lookup_node(R, handle_id)?;
+    let (tx, rx) = mpsc::channel();
+    if !node.send_cmd(NodeCmd::PushItem { in_id, payload, tx }) {
+        return Err(LeafError::unavailable(R, "mesh node stopped"));
+    }
+    match rx.recv() {
+        Ok(Ok(sent)) => Ok(Reply::Bool(sent)),
+        Ok(Err(msg)) => Err(io_err(R, msg)),
+        Err(_) => Err(LeafError::unavailable(R, "mesh node stopped")),
+    }
+}
+
+fn serve_finish(args: &[Arg]) -> Result<Reply, LeafError> {
+    const R: &str = "mesh:finish";
+    let handle_id = arg_int(R, args, 0, "handle")?;
+    let in_id = arg_int(R, args, 1, "in_id")?;
+    let node = lookup_node(R, handle_id)?;
+    let (tx, rx) = mpsc::channel();
+    if !node.send_cmd(NodeCmd::Finish { in_id, tx }) {
+        return Err(LeafError::unavailable(R, "mesh node stopped"));
+    }
+    match rx.recv() {
+        Ok(Ok(())) => Ok(Reply::Unit),
+        Ok(Err(msg)) => Err(io_err(R, msg)),
+        Err(_) => Err(LeafError::unavailable(R, "mesh node stopped")),
+    }
 }
 
 fn serve_next_events(args: &[Arg]) -> Result<Reply, LeafError> {

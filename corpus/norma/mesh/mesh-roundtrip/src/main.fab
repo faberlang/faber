@@ -239,6 +239,118 @@ fn check_arena_handle_helpers(signed h0, signed h3) arena → bool {
     return st.node_id ≡ 0 and st.routes_count ≻ 0
 }
 
+fn wait_stream_open(signed h_dst) arena → signed {
+    for exclusive 150 {
+        let list<mesh.Event> evs ← mesh.next_events(h_dst, 20, 1) ⊥ empty
+
+        for from evs let ev {
+            if ev.kind ≡ "request" and ¬ ev.single_reply {
+                return ev.in_id
+            }
+        }
+    }
+
+    return 0
+}
+
+fn wait_stream_send_and_done(signed h_dst, signed in_id) arena → bool {
+    mut signed sends ← 0
+
+    for exclusive 150 {
+        let list<mesh.Event> evs ← mesh.next_events(h_dst, 20, 16) ⊥ empty
+
+        for from evs let ev {
+            if ev.kind ≡ "inbound_send" and ev.in_id ≡ in_id {
+                sends ← sends + 1
+            }
+            elif ev.kind ≡ "inbound_done" and ev.in_id ≡ in_id {
+                return sends ≡ 1
+            }
+        }
+    }
+
+    return false
+}
+
+fn serve_stream_turn(signed h_dst) arena → bool {
+    let signed in_id ← wait_stream_open(h_dst)
+
+    if in_id ≼ 0 then return false
+
+    if ¬ wait_stream_send_and_done(h_dst, in_id) then return false
+
+    let bool p1 ← mesh.push_item(h_dst, in_id, "tok-1" ↦ value) ⊥ false
+    let bool p2 ← mesh.push_item(h_dst, in_id, "tok-2" ↦ value) ⊥ false
+    let void ? ← mesh.finish(h_dst, in_id) ⊥ pass
+    return p1 and p2
+}
+
+fn collect_stream_reply(signed h_src, signed sid) arena → bool {
+    mut signed items ← 0
+    mut bool got_done ← false
+
+    for exclusive 150 while ¬ got_done {
+        let list<mesh.Event> evs ← mesh.next_events(h_src, 20, 16) ⊥ empty
+
+        for from evs let ev {
+            if ev.kind ≡ "item" and ev.stream_id ≡ sid and ev.hops ≡ 2 {
+                items ← items + 1
+            }
+            elif ev.kind ≡ "done" and ev.stream_id ≡ sid and ev.hops ≡ 2 {
+                got_done ← true
+            }
+        }
+    }
+
+    return items ≡ 2 and got_done
+}
+
+fn probe_ws_relay_stream(signed h_src, signed h_dst) arena → bool {
+    let signed sid ← mesh.open_stream(h_src, "@ws/svc:stream", "open-0" ↦ value) ⊥ 0
+
+    if sid ≼ 0 then return false
+
+    let void ? ← mesh.send_frame(h_src, sid, "ctx-1" ↦ value) ⊥ pass
+    let void ? ← mesh.finish_send(h_src, sid) ⊥ pass
+
+    if ¬ serve_stream_turn(h_dst) then return false
+
+    return collect_stream_reply(h_src, sid)
+}
+
+fn probe_ws_relay_and_streaming() → bool {
+    mut map<string, string> auth ← empty
+    auth["Authorization"] ← "Bearer relay-tok"
+    let mesh.Node ∪ none mr ← mesh.start_node(0, "ws://127.0.0.1:0/v0/mesh", empty, null, auth, true) ⊥ null
+    let mesh.Node ∪ none mw ← mesh.start_node(21, "tcp://127.0.0.1:0", ["@ws/svc:stream"]) ⊥ null
+    let mesh.Node ∪ none mc ← mesh.start_node(22, "tcp://127.0.0.1:0") ⊥ null
+
+    if mr ⊨ none or mw ⊨ none or mc ⊨ none {
+        return false
+    }
+
+    let mesh.Node relay ← mr
+    let mesh.Node worker ← mw
+    let mesh.Node caller ← mc
+    let string r_addr ← relay.addr()
+
+    if ¬ r_addr.starts_with("ws://127.0.0.1:") or ¬ r_addr.ends_with("/v0/mesh") {
+        let bool ? ← relay.stop()
+        let bool ? ← worker.stop()
+        let bool ? ← caller.stop()
+        return false
+    }
+
+    let bool linked ← (worker.add_link_ws(0, r_addr, auth) ⊥ false) and (caller.add_link_ws(0, r_addr, auth) ⊥ false)
+    let bool converged ← linked and wait_route_hop(caller, "@ws/svc:stream", 2, 0)
+    let bool streamed ← converged and probe_ws_relay_stream(caller.handle, worker.handle)
+    let mesh.NodeStats st ← relay.stats() ⊥ mesh.NodeStats {}
+    let bool ? ← caller.stop()
+    let bool ? ← worker.stop()
+    let bool ? ← relay.stop()
+    return streamed and st.transit_forwarded ≽ 6 and st.local_served ≡ 0 and st.active_splices ≡ 0
+}
+
 main {
     let string dir ← fs.create_temp_dir("", "fmesh-")
     let string s0 ← fs.join([dir, "n-0.sock"])
@@ -263,6 +375,7 @@ main {
     assert n1.stop()
     assert n2.stop()
     assert n3.stop()
+    assert probe_ws_relay_and_streaming()
     let void ? ← fs.remove_tree(dir) ⊥ pass
     console.out ⇇ "§\n"("mesh-roundtrip-ok")
 }

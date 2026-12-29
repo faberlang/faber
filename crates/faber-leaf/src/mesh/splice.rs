@@ -2,8 +2,10 @@
 //! for `NodeState`. Transit hops mutate only `conv_id`, `ttl`, and `hops` in-place
 //! on the owned [`WirePacket`] buffer without copying or decoding payload bytes.
 
-use super::node::NodeState;
-use super::types::{InboundReq, NodeConnRole, SplicePeer, WirePacket, push_node_event};
+use super::node::{NodeState, PeerAdmission};
+use super::types::{
+    INITIAL_STREAM_WINDOW, InboundReq, NodeConnRole, SplicePeer, WirePacket, push_node_event,
+};
 use faber_channel_wire::protocol::{FLAG_END_STREAM, FrameKind, RawFrame, Value, decode_value};
 
 impl NodeState {
@@ -31,7 +33,8 @@ impl NodeState {
                     | FrameKind::Item
                     | FrameKind::Done
                     | FrameKind::Error
-                    | FrameKind::Cancel => self.handle_mesh_conv_packet(cid, packet),
+                    | FrameKind::Cancel
+                    | FrameKind::WindowUpdate => self.handle_mesh_conv_packet(cid, packet),
                     FrameKind::Ping => {
                         let pong = RawFrame {
                             kind: FrameKind::Pong,
@@ -46,7 +49,7 @@ impl NodeState {
                         };
                         self.send_frame_to_cid(cid, &pong);
                     }
-                    FrameKind::Hello | FrameKind::Pong | FrameKind::WindowUpdate => {}
+                    FrameKind::Hello | FrameKind::Pong => {}
                 }
             }
         }
@@ -70,9 +73,20 @@ impl NodeState {
             self.drop_conn(cid);
             return;
         };
-        if !self.desired_peers.contains_key(&peer_id) {
+        if self.peer_admission == PeerAdmission::DesiredOnly
+            && !self.desired_peers.contains_key(&peer_id)
+        {
             self.drop_conn(cid);
             return;
+        }
+        // RFC 4271 §6.8 collision resolution when both peers dialed simultaneously:
+        // the lower `node_id` keeps its outbound dial; the higher `node_id` keeps inbound.
+        if self.pending_dials.contains(&peer_id) {
+            if self.my_id < peer_id {
+                self.drop_conn(cid);
+                return;
+            }
+            self.drop_pending_dial_conn(peer_id);
         }
         if let Some(old_cid) = self.peer_to_conn.get(&peer_id).copied()
             && old_cid != cid
@@ -123,6 +137,7 @@ impl NodeState {
                 self.send_error_frame(in_cid, in_conv, hops, "bad_payload");
                 return;
             };
+            let single_reply = (packet.flags() & FLAG_END_STREAM) != 0;
             let route_owned = route.to_owned();
             let req_in_id = self.next_in_id;
             self.next_in_id = self.next_in_id.saturating_add(1);
@@ -133,6 +148,8 @@ impl NodeState {
                     cid: in_cid,
                     conv_id: in_conv,
                     hops,
+                    seq: 0,
+                    peer_credit: INITIAL_STREAM_WINDOW,
                 },
             );
             if let Some(conn) = self.conns.get_mut(&in_cid) {
@@ -145,6 +162,7 @@ impl NodeState {
                     ("in_id".to_owned(), Value::Int(req_in_id)),
                     ("route".to_owned(), Value::Str(route_owned)),
                     ("hops".to_owned(), Value::Int(i64::from(hops))),
+                    ("single_reply".to_owned(), Value::Bool(single_reply)),
                     ("payload".to_owned(), payload),
                 ]),
             );
@@ -192,6 +210,7 @@ impl NodeState {
             SplicePeer {
                 peer_cid: out_cid,
                 peer_conv: out_conv,
+                is_initiator: true,
             },
         );
         self.splices.insert(
@@ -199,6 +218,7 @@ impl NodeState {
             SplicePeer {
                 peer_cid: in_cid,
                 peer_conv: in_conv,
+                is_initiator: false,
             },
         );
         if let Some(c) = self.conns.get_mut(&in_cid) {
@@ -218,12 +238,15 @@ impl NodeState {
     fn handle_mesh_conv_packet(&mut self, cid: u64, mut packet: WirePacket) {
         let conv_id = packet.conv_id();
         // 1. Transit zero-copy splice: mutate only `conv_id` in-place and hand off owned bytes.
+        //    `Done` from the initiator half-closes only the send side; keep the splice alive
+        //    until the responder emits terminal `Done`, `Item(END_STREAM)`, `Error`, or either
+        //    side emits `Error`/`Cancel`.
         if let Some(&sp) = self.splices.get(&(cid, conv_id)) {
-            let terminal = matches!(
-                packet.kind(),
-                FrameKind::Done | FrameKind::Error | FrameKind::Cancel
-            ) || (packet.kind() == FrameKind::Item
-                && (packet.flags() & FLAG_END_STREAM) != 0);
+            let terminal = matches!(packet.kind(), FrameKind::Error | FrameKind::Cancel)
+                || (!sp.is_initiator
+                    && (packet.kind() == FrameKind::Done
+                        || (packet.kind() == FrameKind::Item
+                            && (packet.flags() & FLAG_END_STREAM) != 0)));
 
             if terminal {
                 self.splices.remove(&(cid, conv_id));
@@ -241,21 +264,20 @@ impl NodeState {
             return;
         }
 
-        // 2. Reply to our outbound call.
+        // 2. Reply to our single-turn outbound call.
         if self.outbound_calls.contains_key(&(cid, conv_id)) {
             self.handle_outbound_reply(cid, conv_id, &packet);
             return;
         }
 
-        // 3. Cancel for an inbound local request.
-        if packet.kind() == FrameKind::Cancel
-            && let Some(in_id) = self
-                .conns
-                .get_mut(&cid)
-                .and_then(|c| c.active_inbound.remove(&conv_id))
-        {
-            self.inbound_reqs.remove(&in_id);
+        // 3. Streaming item/done/error for an open outbound client stream.
+        if self.outbound_streams.contains_key(&(cid, conv_id)) {
+            self.handle_outbound_stream_packet(cid, conv_id, &packet);
+            return;
         }
+
+        // 4. Send/Done/Cancel/WindowUpdate for an inbound local conversation.
+        self.handle_inbound_conv_packet(cid, conv_id, &packet);
     }
 
     fn handle_outbound_reply(&mut self, cid: u64, conv_id: u32, packet: &WirePacket) {

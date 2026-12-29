@@ -1,7 +1,8 @@
 # Faber Channel Wire v1 (`FCH1`) Specification
 
 Status: Canonical wire framing for `faber:channel`, `faber:mesh`, and external
-peers interoperating with Faber over Unix domain sockets, TCP, or TLS 1.3 / mTLS.
+peers interoperating with Faber over Unix domain sockets, TCP, TLS 1.3 / mTLS,
+or RFC 6455 WebSockets (`ws://` and `wss://`).
 
 Implementation authority: `crates/faber-channel-wire`.
 
@@ -110,3 +111,15 @@ payloads begin with a 1-byte tag (maximum nesting depth `64`):
 [entry_count: u16 LE]
 ([origin: u16 LE] [incarnation: u64 LE] [seq: u64 LE]) * entry_count
 ```
+
+---
+
+## WebSocket Transport Binding (`ws://` and `wss://`)
+
+When carried over RFC 6455 WebSockets (`ws://host[:port]/path` or `wss://host[:port]/path`):
+
+- `FCH1` wire bytes travel exclusively inside **binary** WebSocket frames (`opcode = 2`); text frames are rejected as protocol errors.
+- Outbound writes are chunked at **512 KiB** per WebSocket binary frame so `FCH1` payloads up to `16 MiB` never exceed 1 MiB edge-proxy WebSocket message limits while normal messages stay single-frame.
+- Custom HTTP/1.1 Upgrade headers (such as `Authorization: Bearer ...`) authenticate clients during the `101 Switching Protocols` handshake before any `FCH1` frame is exchanged.
+- On `faber:mesh`, `ws://`/`wss://` peer links always dial outbound regardless of `my_id < peer_id` (enabling NAT'd nodes to connect to a lower-ID relay such as Node 0), while `my_id < peer_id` continues to govern link-local `conv_id` odd/even parity and simultaneous-dial collision tie-breaking.
+- Transit splices preserve half-closed bidirectional streams: `Done` from the initiator forwards without tearing down the splice, while terminal `Done`, `Item(FLAG_END_STREAM)`, `Error`, or `Cancel` from the responder (or `Error`/`Cancel` from the initiator) releases both halves. `WindowUpdate` frames splice zero-copy end-to-end.
