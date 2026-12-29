@@ -1,0 +1,475 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# http-reactor-proxy: single-process pure-Faber HTTP, SSE, and WebSocket
+# reverse-proxy proof exercising every arena-safe multiplexed client pool route
+# in `norma:http/client` across two reactor listeners and two client pools.
+import from "norma:fault"
+
+import from "norma:http/client"
+
+import from "norma:http/headers"
+
+import from "norma:http/server"
+
+import from "norma:text"
+
+class ForwardLink {
+    mut signed up_req_id = 0
+    mut string down_req_id = ""
+    mut signed down_writer = 0
+    mut bool streaming = false
+}
+
+class UpstreamState {
+    mut signed sse_writer = 0
+    mut bool sse_chunk2_sent = false
+    mut bool upload_seen = false
+    mut signed ws_id = 0
+    mut signed bin_count = 0
+}
+
+class ProxyState {
+    mut list<ForwardLink> links = empty
+    mut signed down_ws_id = 0
+    mut signed up_ws_id = 0
+    mut bool up_ws_open = false
+}
+
+class DriverState {
+    mut signed bin_done = 0
+    mut signed active_req = 0
+    mut bool sse_head_seen = false
+    mut bool sse_end_seen = false
+    mut list<b8> sse_body = empty
+    mut bool upload_done = false
+    mut signed ws_id = 0
+    mut bool ws_open = false
+    mut bool ws_text_done = false
+    mut bool ws_bytes_done = false
+    mut bool ws_close_seen = false
+    mut signed cancel_req_id = 0
+    mut bool cancel_seen = false
+}
+
+fn make_server_config() arena → server.ServerConfig {
+    mut server.ServerConfig cfg ← server.default_config()
+    cfg.host ← "127.0.0.1"
+    cfg.port ← 0
+    cfg.workers ← 1
+    return cfg
+}
+
+fn make_pool_config() arena → client.ClientPoolConfig {
+    mut client.ClientPoolConfig cfg ← client.default_pool_config()
+    cfg.max_idle_per_host ← 16
+    cfg.max_total_conns ← 64
+    cfg.idle_timeout_ms ← 30000
+    cfg.connect_timeout_ms ← 5000
+    cfg.header_timeout_ms ← 5000
+    cfg.response_timeout_ms ← 5000
+    return cfg
+}
+
+fn inspect_pool_stats(signed pool) arena → client.ClientStats ⇥ fault.IoFault {
+    return client.pool_stats(pool)
+}
+
+fn expected_upload_body() → list<b8> {
+    mut list<b8> out ← text.encode("chunk-one|")
+    out.extend(|00 ff 7f 80|)
+    return out
+}
+
+fn find_link(list<ForwardLink> links, signed up_req_id) → signed {
+    mut signed i ← 0
+
+    for from links let link {
+        if link.up_req_id ≡ up_req_id then return i
+
+        i ↑
+    }
+
+    return -1
+}
+
+fn remove_link(mut list<ForwardLink> links, signed idx) → void {
+    mut list<ForwardLink> kept ← empty
+    mut signed i ← 0
+
+    for from links let link {
+        if i ≢ idx {
+            kept.append(link)
+        }
+
+        i ↑
+    }
+
+    links ← kept
+}
+
+fn handle_upstream_request(server.ServerEvent ev, mut UpstreamState state) → void ⇥ fault.IoFault {
+    switch ev.path {
+        case "/bin" {
+            let headers.Headers hdrs ← headers.empty()
+
+            if hdrs.append("x-mode", "binary") {}
+
+            assert server.reply_bytes(ev.id, 200, hdrs, |ff 00 fe 02|)
+            state.bin_count ↑
+        }
+        case "/sse" {
+            let headers.Headers hdrs ← headers.empty()
+
+            if hdrs.append("Content-Type", "text/event-stream") {}
+
+            let signed writer ← server.open_stream(ev.id, 200, hdrs)
+            assert writer ≻ 0
+            assert server.push_chunk(writer, text.encode("data: alpha\n\n"), false)
+            state.sse_writer ← writer
+        }
+        case "/upload" {
+            assert ev.method ≡ "POST"
+            assert ev.data ≡ expected_upload_body()
+            assert server.reply_bytes(ev.id, 200, headers.empty(), text.encode("upload-ok"))
+            state.upload_seen ← true
+        }
+        case "/ws" {
+            let signed ws_id ← server.upgrade_ws(ev.id)
+            assert ws_id ≻ 0
+            state.ws_id ← ws_id
+        }
+        default {}
+    }
+}
+
+fn handle_upstream_event(server.ServerEvent ev, mut UpstreamState state) → void ⇥ fault.IoFault {
+    switch ev.kind {
+        case "request" then handle_upstream_request(ev, mut state)
+        case "ws_text" then assert server.ws_send_text(ev.ws_id, "echo:" + ev.text, false)
+        case "ws_bytes" then assert server.ws_send_bytes(ev.ws_id, ev.data, false)
+        case "ws_close" then server.ws_close(ev.ws_id, ev.code, ev.reason)
+        default {}
+    }
+}
+
+fn poll_upstream_step(signed handle, UpstreamState prev) arena → UpstreamState ⇥ fault.IoFault {
+    mut UpstreamState next ← UpstreamState {} from prev
+    let list<server.ServerEvent> events ← server.next_events(handle, 10, 64)
+
+    for from events let ev {
+        handle_upstream_event(ev, mut next)
+    }
+
+    return next
+}
+
+fn forward_proxy_http(server.ServerEvent ev, signed proxy_pool, signed upstream_port, mut ProxyState state) → void ⇥ fault.IoFault {
+    let bool is_sse ← ev.path ≡ "/sse"
+    let string url ← "http://127.0.0.1:§§"(upstream_port, ev.path)
+
+    if ev.path ≡ "/upload" {
+        let signed up_id ← client.start_stream_request(proxy_pool, ev.method, url, ev.headers, false, 5000)
+        assert client.send_body_chunk(proxy_pool, up_id, ev.data)
+        client.finish_body(proxy_pool, up_id)
+        state.links.append(ForwardLink { up_req_id ← up_id, down_req_id ← ev.id, streaming ← false })
+        return
+    }
+
+    let signed up_id ← client.start_request(proxy_pool, ev.method, url, ev.headers, ev.data, is_sse, 5000)
+    state.links.append(ForwardLink { up_req_id ← up_id, down_req_id ← ev.id, streaming ← is_sse })
+}
+
+fn handle_proxy_server_event(server.ServerEvent ev, signed proxy_pool, signed upstream_port, mut ProxyState state) → void ⇥ fault.IoFault {
+    switch ev.kind {
+        case "request" {
+            if ev.path ≡ "/ws" {
+                let signed down_ws ← server.upgrade_ws(ev.id)
+                let signed up_ws ← client.connect_ws(proxy_pool, "ws://127.0.0.1:§/ws"(upstream_port), headers.empty(), 5000)
+                state.down_ws_id ← down_ws
+                state.up_ws_id ← up_ws
+                return
+            }
+
+            forward_proxy_http(ev, proxy_pool, upstream_port, mut state)
+        }
+        case "ws_text" then assert client.ws_send_text(proxy_pool, state.up_ws_id, ev.text, false)
+        case "ws_bytes" then assert client.ws_send_bytes(proxy_pool, state.up_ws_id, ev.data, false)
+        case "ws_close" then client.ws_close(proxy_pool, state.up_ws_id, ev.code, ev.reason)
+        default {}
+    }
+}
+
+fn handle_proxy_client_http(client.ClientEvent ev, mut ProxyState state) → void ⇥ fault.IoFault {
+    let signed idx ← find_link(state.links, ev.req_id)
+
+    if idx ≺ 0 then return
+
+    let ForwardLink link ← state.links[idx]
+
+    switch ev.kind {
+        case "response" {
+            assert server.reply_bytes(link.down_req_id, ev.status, ev.headers, ev.data)
+            remove_link(mut state.links, idx)
+        }
+        case "response_head" {
+            let signed writer ← server.open_stream(link.down_req_id, ev.status, ev.headers)
+            assert writer ≻ 0
+            state.links[idx] ← ForwardLink { up_req_id ← link.up_req_id, down_req_id ← link.down_req_id, down_writer ← writer, streaming ← true }
+        }
+        case "response_chunk" then assert server.push_chunk(link.down_writer, ev.data, false)
+        case "response_end" {
+            server.finish_writer(link.down_writer, true)
+            remove_link(mut state.links, idx)
+        }
+        default {}
+    }
+}
+
+fn handle_proxy_client_event(client.ClientEvent ev, mut ProxyState state) → void ⇥ fault.IoFault {
+    switch ev.kind {
+        case "ws_open" then state.up_ws_open ← true
+        case "ws_text" then assert server.ws_send_text(state.down_ws_id, ev.text, false)
+        case "ws_bytes" then assert server.ws_send_bytes(state.down_ws_id, ev.data, false)
+        case "ws_close" then server.ws_close(state.down_ws_id, ev.code, ev.reason)
+        default then handle_proxy_client_http(ev, mut state)
+    }
+}
+
+fn poll_proxy_step(signed proxy_handle, signed proxy_pool, signed upstream_port, ProxyState prev) arena → ProxyState ⇥ fault.IoFault {
+    mut ProxyState next ← ProxyState {} from prev
+    let list<server.ServerEvent> sevents ← server.next_events(proxy_handle, 10, 64)
+
+    for from sevents let ev {
+        handle_proxy_server_event(ev, proxy_pool, upstream_port, mut next)
+    }
+
+    let list<client.ClientEvent> cevents ← client.pool_next_events(proxy_pool, 10, 64)
+
+    for from cevents let ev {
+        handle_proxy_client_event(ev, mut next)
+    }
+
+    return next
+}
+
+fn handle_driver_response(client.ClientEvent ev, mut DriverState state) → void {
+    assert ev.status ≡ 200
+
+    if state.bin_done ≺ 2 {
+        assert ev.headers.get("x-mode") ⁇ "" ≡ "binary"
+        assert ev.data ≡ |ff 00 fe 02|
+        state.bin_done ↑
+        state.active_req ← 0
+        return
+    }
+
+    assert ev.data ≡ text.encode("upload-ok")
+    state.upload_done ← true
+    state.active_req ← 0
+}
+
+fn handle_driver_event(client.ClientEvent ev, mut DriverState state) → void {
+    switch ev.kind {
+        case "response" then handle_driver_response(ev, mut state)
+        case "response_head" {
+            assert ev.status ≡ 200
+            assert ev.headers.get("content-type") ⁇ "" ≡ "text/event-stream"
+            state.sse_head_seen ← true
+        }
+        case "response_chunk" then state.sse_body.extend(ev.data)
+        case "response_end" then state.sse_end_seen ← true
+        case "ws_open" then state.ws_open ← true
+        case "ws_text" {
+            assert ev.text ≡ "echo:ping-ws"
+            state.ws_text_done ← true
+        }
+        case "ws_bytes" {
+            assert ev.data ≡ |de ad be ef|
+            state.ws_bytes_done ← true
+        }
+        case "ws_close" then state.ws_close_seen ← true
+        case "error" {
+            if ev.req_id ≡ state.cancel_req_id and ev.error_kind ≡ "Cancelled" {
+                state.cancel_seen ← true
+            }
+        }
+        default {}
+    }
+}
+
+fn poll_driver_step(signed driver_pool, DriverState prev) arena → DriverState ⇥ fault.IoFault {
+    mut DriverState next ← DriverState {} from prev
+    let list<client.ClientEvent> events ← client.pool_next_events(driver_pool, 10, 64)
+
+    for from events let ev {
+        handle_driver_event(ev, mut next)
+    }
+
+    return next
+}
+
+fn run_bin_reuse(signed upstream_handle, signed proxy_handle, signed proxy_pool, signed driver_pool, signed upstream_port, string proxy_base, mut UpstreamState ustate, mut ProxyState pstate, mut DriverState dstate) → void ⇥ fault.IoFault {
+    for exclusive 2 let round {
+        let signed req_id ← client.start_request(driver_pool, "GET", proxy_base + "/bin", headers.empty(), ||, false, 5000)
+        dstate.active_req ← req_id
+        let signed want ← round + 1
+        mut signed tries ← 0
+
+        for ∞ until dstate.bin_done ≽ want or tries ≽ 200 {
+            pstate ← poll_proxy_step(proxy_handle, proxy_pool, upstream_port, pstate)
+            ustate ← poll_upstream_step(upstream_handle, ustate)
+            dstate ← poll_driver_step(driver_pool, dstate)
+            tries ↑
+        }
+
+        assert dstate.bin_done ≡ want
+    }
+}
+
+fn run_sse_proxy(signed upstream_handle, signed proxy_handle, signed proxy_pool, signed driver_pool, signed upstream_port, string proxy_base, mut UpstreamState ustate, mut ProxyState pstate, mut DriverState dstate) → void ⇥ fault.IoFault {
+    let signed ? ← client.start_request(driver_pool, "GET", proxy_base + "/sse", headers.empty(), ||, true, 5000)
+    mut signed tries ← 0
+
+    for ∞ until dstate.sse_end_seen or tries ≽ 200 {
+        pstate ← poll_proxy_step(proxy_handle, proxy_pool, upstream_port, pstate)
+        ustate ← poll_upstream_step(upstream_handle, ustate)
+        dstate ← poll_driver_step(driver_pool, dstate)
+
+        if dstate.sse_body.length() ≻ 0 and ¬ ustate.sse_chunk2_sent {
+            assert server.push_chunk(ustate.sse_writer, text.encode("data: beta\n\n"), false)
+            server.finish_writer(ustate.sse_writer, true)
+            ustate.sse_chunk2_sent ← true
+        }
+
+        tries ↑
+    }
+
+    assert dstate.sse_head_seen
+    assert dstate.sse_end_seen
+    assert dstate.sse_body ≡ text.encode("data: alpha\n\ndata: beta\n\n")
+}
+
+fn run_upload_proxy(signed upstream_handle, signed proxy_handle, signed proxy_pool, signed driver_pool, signed upstream_port, string proxy_base, mut UpstreamState ustate, mut ProxyState pstate, mut DriverState dstate) → void ⇥ fault.IoFault {
+    let signed req_id ← client.start_stream_request(driver_pool, "POST", proxy_base + "/upload", headers.empty(), false, 5000)
+    assert client.send_body_chunk(driver_pool, req_id, text.encode("chunk-one|"))
+    assert client.send_body_chunk(driver_pool, req_id, |00 ff 7f 80|)
+    client.finish_body(driver_pool, req_id)
+    mut signed tries ← 0
+
+    for ∞ until dstate.upload_done or tries ≽ 200 {
+        pstate ← poll_proxy_step(proxy_handle, proxy_pool, upstream_port, pstate)
+        ustate ← poll_upstream_step(upstream_handle, ustate)
+        dstate ← poll_driver_step(driver_pool, dstate)
+        tries ↑
+    }
+
+    assert ustate.upload_seen
+    assert dstate.upload_done
+}
+
+fn run_ws_proxy(signed upstream_handle, signed proxy_handle, signed proxy_pool, signed driver_pool, signed upstream_port, signed proxy_port, mut UpstreamState ustate, mut ProxyState pstate, mut DriverState dstate) → void ⇥ fault.IoFault {
+    dstate.ws_id ← client.connect_ws(driver_pool, "ws://127.0.0.1:§/ws"(proxy_port), headers.empty(), 5000)
+    mut signed tries ← 0
+
+    for ∞ until (dstate.ws_open and pstate.up_ws_open) or tries ≽ 200 {
+        pstate ← poll_proxy_step(proxy_handle, proxy_pool, upstream_port, pstate)
+        ustate ← poll_upstream_step(upstream_handle, ustate)
+        dstate ← poll_driver_step(driver_pool, dstate)
+        tries ↑
+    }
+
+    assert dstate.ws_open
+    assert pstate.up_ws_open
+    assert client.ws_send_text(driver_pool, dstate.ws_id, "ping-ws", false)
+    assert client.ws_send_bytes(driver_pool, dstate.ws_id, |de ad be ef|, false)
+    tries ← 0
+
+    for ∞ until (dstate.ws_text_done and dstate.ws_bytes_done) or tries ≽ 200 {
+        pstate ← poll_proxy_step(proxy_handle, proxy_pool, upstream_port, pstate)
+        ustate ← poll_upstream_step(upstream_handle, ustate)
+        dstate ← poll_driver_step(driver_pool, dstate)
+        tries ↑
+    }
+
+    assert dstate.ws_text_done
+    assert dstate.ws_bytes_done
+    client.ws_close(driver_pool, dstate.ws_id, 1000, "done")
+    tries ← 0
+
+    for ∞ until dstate.ws_close_seen or tries ≽ 200 {
+        pstate ← poll_proxy_step(proxy_handle, proxy_pool, upstream_port, pstate)
+        ustate ← poll_upstream_step(upstream_handle, ustate)
+        dstate ← poll_driver_step(driver_pool, dstate)
+        tries ↑
+    }
+
+    assert dstate.ws_close_seen
+}
+
+fn run_cancel_check(signed upstream_handle, signed proxy_handle, signed proxy_pool, signed driver_pool, signed upstream_port, string proxy_base, mut UpstreamState ustate, mut ProxyState pstate, mut DriverState dstate) → void ⇥ fault.IoFault {
+    let signed req_id ← client.start_request(driver_pool, "GET", proxy_base + "/slow", headers.empty(), ||, false, 10000)
+    dstate.cancel_req_id ← req_id
+    client.cancel_request(driver_pool, req_id)
+    mut signed tries ← 0
+
+    for ∞ until dstate.cancel_seen or tries ≽ 200 {
+        pstate ← poll_proxy_step(proxy_handle, proxy_pool, upstream_port, pstate)
+        ustate ← poll_upstream_step(upstream_handle, ustate)
+        dstate ← poll_driver_step(driver_pool, dstate)
+        tries ↑
+    }
+
+    assert dstate.cancel_seen
+}
+
+fn run_proxy_proof() → void ⇥ fault.IoFault {
+    let server.Listener upstream ← server.bind_config(make_server_config())
+    let server.Listener proxy ← server.bind_config(make_server_config())
+    let signed proxy_pool ← client.open_pool(make_pool_config())
+    let signed driver_pool ← client.open_pool(make_pool_config())
+    let signed upstream_port ← upstream.port()
+    let string proxy_base ← "http://127.0.0.1:§"(proxy.port())
+
+    mut UpstreamState ustate ← UpstreamState {}
+    mut ProxyState pstate ← ProxyState {}
+    mut DriverState dstate ← DriverState {}
+
+    run_bin_reuse(upstream.handle, proxy.handle, proxy_pool, driver_pool, upstream_port, proxy_base, mut ustate, mut pstate, mut dstate)
+    run_sse_proxy(upstream.handle, proxy.handle, proxy_pool, driver_pool, upstream_port, proxy_base, mut ustate, mut pstate, mut dstate)
+    run_upload_proxy(upstream.handle, proxy.handle, proxy_pool, driver_pool, upstream_port, proxy_base, mut ustate, mut pstate, mut dstate)
+    run_ws_proxy(upstream.handle, proxy.handle, proxy_pool, driver_pool, upstream_port, proxy.port(), mut ustate, mut pstate, mut dstate)
+    run_cancel_check(upstream.handle, proxy.handle, proxy_pool, driver_pool, upstream_port, proxy_base, mut ustate, mut pstate, mut dstate)
+
+    let client.ClientStats pstats ← inspect_pool_stats(proxy_pool)
+    let client.ClientStats dstats ← inspect_pool_stats(driver_pool)
+    assert pstats.total_requests ≻ 0
+    assert pstats.pool_hits ≻ 0
+    assert pstats.total_ws_messages ≻ 0
+    assert pstats.bytes_in ≻ 0
+    assert pstats.bytes_out ≻ 0
+    assert dstats.total_requests ≻ 0
+    assert dstats.pool_hits ≻ 0
+    assert dstats.total_ws_messages ≻ 0
+    assert dstats.bytes_in ≻ 0
+    assert dstats.bytes_out ≻ 0
+
+    client.close_pool(driver_pool)
+    client.close_pool(proxy_pool)
+    proxy.stop()
+    upstream.stop()
+}
+
+main {
+    run_proxy_proof()
+    console.out ⇇ "§\n"("http-reactor-proxy-ok")
+}
+
++++ text stdout
+http-reactor-proxy-ok
