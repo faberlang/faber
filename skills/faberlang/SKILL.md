@@ -378,10 +378,10 @@ Source (.fab) ──► radix-lexer ──► radix-parser ──► radix-synta
      `amd`, `c`, `cuda`, `go`, `metal`, `python`, `rust`, `swift`, `ts`. Keep a
      strict IR-only dependency boundary (no parser, semantic frontend, or device
      runtime; `crates/radix-hygiene/tests/emitter_isolation.rs` guards compiler
-     ↔ emitter isolation). Build and stage into `target/emitters/` with
-     `./scripta/build-emitters [--release] [<target> ...]`, or link in-process
-     via `faber-emitter-api` / `faber-bundle` (supporting zero-serialization
-     `EmitterInput::SealedIr`).
+     ↔ emitter isolation). Link in-process via `faber-emitter-api` /
+     `faber-bundle` (supporting zero-serialization `EmitterInput::SealedIr`);
+     standalone binaries are built per-crate with cargo for bare-CLI
+     isolated testing (`FABER_BARE_PLUGIN_DIR`), not distributed.
    - **`emitters-gen/` (5 Stage-2 generated Rust emitter crates):**
      `fortran`, `haskell`, `isa`, `wasm`, `wgsl`, generated from `emitters/*`
      and linked into `faber-bundle` (`faber-full`). `emitters-gen/isa`
