@@ -198,6 +198,8 @@ mod ordered_group;
 #[path = "grid_virtual_grouped.rs"]
 mod virtual_grouped;
 use virtual_grouped::build_virtual_grouped_arg;
+#[path = "grid_virtual_reads.rs"]
+mod virtual_reads;
 
 /// Lanes of every workgroup of both stages.
 pub const GRID_LANES: u32 = 256;
@@ -3557,6 +3559,19 @@ fn build_virtual_into(
     });
 
     let mut kernel = KernelBuilder::new(&format!("{}.virtual_partials", spec.name));
+    if fused.is_some() {
+        for capture in &domain.term.captures {
+            if let TermCapture::Tensor {
+                name, elem, axes, ..
+            } = capture
+            {
+                kernel.buffer(name, *elem, Access::Read);
+                for axis in axes {
+                    kernel.extent(name, *axis);
+                }
+            }
+        }
+    }
     let slot_count = layout
         .slot_count
         .eval(&radix_kir::NamedExtents::new())
@@ -3984,14 +3999,18 @@ impl FusedVirtual {
     }
 }
 
-// Only fully proven, capture-free expressions can run as fold elements: a
-// fault there could otherwise report a workgroup lane instead of the ordinal.
+// Only fully proven expressions can run as fold elements: a fault there
+// could otherwise report a workgroup lane instead of the ordinal.
 fn virtual_fusable(
     domain: &VirtualDomain,
     compute: ScalarType,
     op: FoldOp,
 ) -> Option<FusedVirtual> {
-    if !domain.term.captures.is_empty()
+    if domain
+        .term
+        .captures
+        .iter()
+        .any(|c| !matches!(c, TermCapture::Tensor { .. }))
         || domain
             .membership
             .as_ref()
@@ -3999,22 +4018,40 @@ fn virtual_fusable(
     {
         return None;
     }
-    let ranges: HashMap<_, _> = domain
+    let mut ranges: HashMap<_, _> = domain
         .term
         .coords
         .iter()
         .copied()
         .zip(domain.extents.iter().map(|n| (0, i128::from(*n - 1))))
         .collect();
+    let membership_ranges = ranges.clone();
     let empty = HashMap::new();
-    let value = crate::lane::term_value_expr(
-        &domain.term.block,
-        &domain.term.value,
-        &empty,
-        &domain.term.coords,
-        &[],
-        &ranges,
-    )?;
+    let (value, reads) = if domain.term.captures.is_empty() {
+        (
+            crate::lane::term_value_expr(
+                &domain.term.block,
+                &domain.term.value,
+                &empty,
+                &domain.term.coords,
+                &[],
+                &ranges,
+            )?,
+            HashMap::new(),
+        )
+    } else {
+        let mut prepared = virtual_reads::prepare(&domain.term, &mut ranges)?;
+        let value = crate::lane::term_value_expr_budget(
+            &prepared.block,
+            &prepared.value,
+            &empty,
+            &prepared.free,
+            &prepared.floats,
+            &ranges,
+            &mut prepared.budget,
+        )?;
+        (value, prepared.reads)
+    };
     if let Some((lo, hi)) = radix_kir::semantics::integer_range(compute) {
         match (compute, crate::lane::term_int_range(&value, &ranges)) {
             (_, Some((a, b))) if a >= lo && b <= hi => {}
@@ -4030,14 +4067,14 @@ fn virtual_fusable(
             &empty,
             &domain.term.coords,
             &[],
-            &ranges,
+            &membership_ranges,
         )?,
         None => radix_kir::build::expr::lit_bool(true),
     };
     Some(FusedVirtual {
         coords: domain.term.coords.clone(),
         extents: domain.extents.iter().copied().map(lit_u64).collect(),
-        value,
+        value: crate::lane::term_value_over(&value, &reads),
         member,
         value_scalar: domain.term.value_scalar,
         compute,

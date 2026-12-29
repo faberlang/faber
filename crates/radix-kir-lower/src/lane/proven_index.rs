@@ -558,6 +558,8 @@ fn substitute_expr(expr: &mut Expr, originals: &HashMap<VarId, Expr>, open: &mut
     for_each_child_mut(expr, |child| substitute_expr(child, originals, open));
 }
 
+pub(crate) const TERM_PROOF_BUDGET: usize = 4096;
+
 /// Symbolically evaluate a non-faulting term, bounding expansion and branch
 /// environment copies. Unproved statements retain the element-indexed stage.
 /// `ranges` bounds the free integer variables the value may read (the element
@@ -571,7 +573,19 @@ pub(crate) fn term_value_expr(
     float_vars: &[VarId],
     ranges: &HashMap<VarId, (i128, i128)>,
 ) -> Option<Expr> {
-    const BUDGET: usize = 4096;
+    let mut budget = TERM_PROOF_BUDGET;
+    term_value_expr_budget(block, value, outer, free, float_vars, ranges, &mut budget)
+}
+
+pub(crate) fn term_value_expr_budget(
+    block: &[Stmt],
+    value: &Expr,
+    outer: &HashMap<VarId, Expr>,
+    free: &[VarId],
+    float_vars: &[VarId],
+    ranges: &HashMap<VarId, (i128, i128)>,
+    budget: &mut usize,
+) -> Option<Expr> {
     struct Eval {
         bindings: HashMap<VarId, Expr>,
         declared: HashSet<VarId>,
@@ -686,6 +700,9 @@ pub(crate) fn term_value_expr(
                     // A provably false branch cannot execute its effects. Keep
                     // only assignments to already-declared outer locals.
                     if term_known_bool(&cond, &env.ranges) == Some(false) {
+                        if else_block.is_empty() {
+                            continue;
+                        }
                         let mut selected = copy(env, budget)?;
                         execute(else_block, &mut selected, budget)?;
                         for var in &env.mutable {
@@ -752,10 +769,9 @@ pub(crate) fn term_value_expr(
         Some(())
     }
     let mut allowed: HashSet<_> = free.iter().copied().collect();
-    let mut budget = BUDGET;
     for expr in outer.values() {
-        let cost = size(expr, budget)?;
-        charge(&mut budget, cost)?;
+        let cost = size(expr, *budget)?;
+        charge(budget, cost)?;
         read_vars_of(expr, &mut |v| {
             allowed.insert(v);
         });
@@ -768,8 +784,8 @@ pub(crate) fn term_value_expr(
         allowed,
         ranges: ranges.clone(),
     };
-    execute(block, &mut env, &mut budget)?;
-    expand(value, &env, &mut budget)
+    execute(block, &mut env, budget)?;
+    expand(value, &env, budget)
 }
 
 fn term_expr_float(expr: &Expr, floats: &HashSet<VarId>) -> bool {

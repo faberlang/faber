@@ -81,6 +81,171 @@ fn fused_virtual_sum_uses_coordinates_without_a_source_or_terms_scratch() {
 }
 
 #[test]
+fn virtual_tensor_reads_fuse_only_with_proven_bounds() {
+    use radix_kir::build::expr::{buffer_at, load};
+    for (count, fused) in [(10, true), (9, false)] {
+        let mut spec = virtual_spec(FoldOp::ArgMin, 5, false);
+        spec.output_elem = ScalarType::U64;
+        let term = &mut spec.virtual_domain.as_mut().unwrap().term;
+        term.value = load(buffer_at("table", Expr::Var(term.coords[0])));
+        term.captures.push(TermCapture::Tensor {
+            name: "table".into(),
+            elem: ScalarType::F32,
+            axes: vec![0],
+            static_count: Some(count),
+            static_extents: Some(vec![count]),
+        });
+        let target = Target::metal();
+        let program = build(&spec, &target, KernelTier::Default).unwrap();
+        radix_kir::validate(&program, &target).unwrap();
+        assert_eq!(
+            program.scratch.iter().all(|s| s.name != "virtual_terms"),
+            fused
+        );
+        if fused {
+            let mut memory = Memory::new()
+                .with_buffer(
+                    "table",
+                    Buffer::from_f32(&[5., 3., 1., 1., 4., 0., 0., 0., 0., 0.]),
+                )
+                .with_buffer("out", Buffer::zeroed(ScalarType::U64, 1))
+                .with_buffer("present", Buffer::zeroed(ScalarType::U32, 1));
+            run(&program, &mut memory).unwrap();
+            assert_eq!(
+                u64::from_le_bytes(memory.buffer("out").unwrap().bytes().try_into().unwrap()),
+                2
+            );
+        }
+    }
+}
+
+#[test]
+fn virtual_multi_buffer_argmin_matches_independent_oracle() {
+    use radix_kir::build::expr::{add, buffer_at, load};
+    let left = [9., 1., 8., 2., 4., 3., 7., 6., 5., 0.];
+    let right = [0., 5., 1., 0., 3., 1., 2., 1., 0., 9.];
+    let expected = left
+        .iter()
+        .zip(right.iter())
+        .enumerate()
+        .min_by(|(_, (a, b)), (_, (c, d))| {
+            let x: f32 = **a + **b;
+            let y: f32 = **c + **d;
+            x.total_cmp(&y)
+        })
+        .unwrap()
+        .0 as u64;
+    let mut spec = virtual_spec(FoldOp::ArgMin, 10, false);
+    spec.output_elem = ScalarType::U64;
+    let term = &mut spec.virtual_domain.as_mut().unwrap().term;
+    let coord = Expr::Var(term.coords[0]);
+    term.value = add(
+        load(buffer_at("left", coord.clone())),
+        load(buffer_at("right", coord)),
+    );
+    for name in ["left", "right"] {
+        term.captures.push(TermCapture::Tensor {
+            name: name.into(),
+            elem: ScalarType::F32,
+            axes: vec![0],
+            static_count: Some(10),
+            static_extents: Some(vec![10]),
+        });
+    }
+    let target = Target::metal();
+    let program = build(&spec, &target, KernelTier::Default).unwrap();
+    radix_kir::validate(&program, &target).unwrap();
+    assert!(program.scratch.iter().all(|s| s.name != "virtual_terms"));
+    let mut memory = Memory::new()
+        .with_buffer("left", Buffer::from_f32(&left))
+        .with_buffer("right", Buffer::from_f32(&right))
+        .with_buffer("out", Buffer::zeroed(ScalarType::U64, 1))
+        .with_buffer("present", Buffer::zeroed(ScalarType::U32, 1));
+    run(&program, &mut memory).unwrap();
+    assert_eq!(
+        u64::from_le_bytes(memory.buffer("out").unwrap().bytes().try_into().unwrap()),
+        expected
+    );
+}
+
+#[test]
+fn virtual_seven_table_reads_fuse_with_wide_score() {
+    use radix_kir::build::expr::{add, buffer_at, lit_int, load};
+    let mut spec = virtual_spec(FoldOp::ArgMin, 10, false);
+    spec.output_elem = ScalarType::U64;
+    let term = &mut spec.virtual_domain.as_mut().unwrap().term;
+    let mut score = lit_int(ScalarType::I64, 0);
+    for n in 0..7 {
+        let id = VarId(TERM_VAR_BASE + 10 + n);
+        term.block.push(Stmt::Let {
+            var: id,
+            value: convert(
+                load(buffer_at("table", Expr::Var(term.coords[0]))),
+                ScalarType::I64,
+            ),
+        });
+        score = add(score, Expr::Var(id));
+    }
+    term.value = score;
+    term.value_scalar = ScalarType::I64;
+    term.captures.push(TermCapture::Tensor {
+        name: "table".into(),
+        elem: ScalarType::I32,
+        axes: vec![0],
+        static_count: Some(10),
+        static_extents: Some(vec![10]),
+    });
+    let target = Target::metal();
+    let program = build(&spec, &target, KernelTier::Default).unwrap();
+    radix_kir::validate(&program, &target).unwrap();
+    assert!(program.scratch.iter().all(|s| s.name != "virtual_terms"));
+}
+
+#[test]
+fn virtual_dependent_read_and_data_fault_remain_staged() {
+    use radix_kir::build::expr::{buffer_at, lit_int, load};
+    use radix_kir::ir::CompareOp;
+    for dependent in [false, true] {
+        let mut spec = virtual_spec(FoldOp::ArgMin, 5, false);
+        spec.output_elem = ScalarType::U64;
+        let term = &mut spec.virtual_domain.as_mut().unwrap().term;
+        let read = load(buffer_at("table", Expr::Var(term.coords[0])));
+        term.value_scalar = ScalarType::I32;
+        term.captures.push(TermCapture::Tensor {
+            name: "table".into(),
+            elem: ScalarType::I32,
+            axes: vec![0],
+            static_count: Some(10),
+            static_extents: Some(vec![10]),
+        });
+        if dependent {
+            term.value = load(buffer_at("table", read));
+        } else {
+            let cell = VarId(TERM_VAR_BASE + 10);
+            term.block.push(Stmt::Let {
+                var: cell,
+                value: read,
+            });
+            term.block.push(Stmt::If {
+                cond: Expr::Compare(
+                    CompareOp::Gt,
+                    Box::new(Expr::Var(cell)),
+                    Box::new(lit_int(ScalarType::I32, 0)),
+                ),
+                then_block: vec![Stmt::Fault(FaultRecord {
+                    code: radix_kir::FAULT_FATAL_BOUNDS,
+                    detail: None,
+                })],
+                else_block: vec![],
+            });
+            term.value = Expr::Var(cell);
+        }
+        let program = build(&spec, &Target::metal(), KernelTier::Default).unwrap();
+        assert!(program.scratch.iter().any(|s| s.name == "virtual_terms"));
+    }
+}
+
+#[test]
 fn masked_faulting_term_and_extremum_presence_are_preserved() {
     for (limit, expected) in [(5, Some(4.0)), (0, None)] {
         let spec = virtual_spec(FoldOp::Max, limit, true);
@@ -488,6 +653,68 @@ fn virtual_grouped_arg_ties_cross_chunks_after_masked_prefix() {
         assert_eq!(words(&out), [256, 256]);
         assert_eq!(words(&present), [1, 1]);
     }
+}
+
+#[test]
+fn virtual_table_argmin_from_source_fuses() {
+    use radix_module::codegen::Target as FrontendTarget;
+    use radix_module::driver::{Config, Session};
+    use radix_module::mir::{MirLoweringOptions, lower_analyzed_unit};
+    use radix_module::program::analyze_prepared_program_name;
+    let source = r#"+++
+locale = "en"
++++
+space Choices {
+    axis i32 x ∈ 0 ‥ 4
+    axis i32 y ∈ 0 ‥ 4
+    axis i32 z ∈ 0 ‥ 4
+}
+@ public
+kernel best(tensor<i32, [61]> t) → point<Choices> {
+    return reduce via argmin from Choices thread lane let p {
+        let i32 x ← p.x
+        let i32 y ← p.y
+        let i32 z ← p.z
+        return (t[0] ↦ i64) + (t[1 + x] ↦ i64) + (t[5 + y] ↦ i64) + (t[9 + z] ↦ i64) + (t[13 + 4 * x + y] ↦ i64) + (t[29 + 4 * x + z] ↦ i64) + (t[45 + 4 * y + z] ↦ i64)
+    }
+}
+"#;
+    let unit = analyze_prepared_program_name(
+        &Session::new(Config::default().with_target(FrontendTarget::HirTypeScript)),
+        "virtual-table.fab",
+        source,
+    )
+    .unwrap_or_else(|errors| panic!("analysis: {errors:?}"));
+    let lowered =
+        lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default()).unwrap();
+    let (device, _, emissions) = crate::device_program::build_device_program_with_emissions(
+        &lowered.validated,
+        &lowered.interner,
+        &lowered.companions,
+        None,
+        crate::device_program::DeviceProgramLifetime::SingleRun,
+        &lowered.device_function_metadata,
+        &crate::device_program::DeviceProgramBuildOptions::default(),
+        None,
+    )
+    .unwrap();
+    let target = Target::metal();
+    let programs = crate::profile::lower_kernel(
+        &lowered.validated,
+        &lowered.device_function_metadata,
+        &device.kernels[0],
+        &emissions[0],
+        &target,
+        Determinism::Deterministic,
+    )
+    .unwrap();
+    radix_kir::validate(&programs[0], &target).unwrap();
+    assert!(
+        programs[0]
+            .scratch
+            .iter()
+            .all(|s| s.name != "virtual_terms")
+    );
 }
 
 #[test]

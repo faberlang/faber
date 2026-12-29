@@ -149,7 +149,8 @@ pub use advice::{
 };
 pub(crate) use extents::{tensor_field_rank, tensor_rank, tensor_static_extents};
 pub(crate) use proven_index::{
-    replace_expr_children, term_int_range, term_value_expr, term_value_over, term_word_result,
+    TERM_PROOF_BUDGET, replace_expr_children, term_int_range, term_value_expr,
+    term_value_expr_budget, term_value_over, term_word_result,
 };
 pub use single::{
     lower_single_lane_kernel, lower_single_lane_kernel_with_prelaunch,
