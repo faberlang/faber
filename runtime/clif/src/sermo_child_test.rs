@@ -425,3 +425,103 @@ fn stackless_handler_nonzero_text_error_is_recorded() {
     assert_eq!(unsafe { crate::text::text_bytes(message) }, b"failure");
     __faber_clif_v1_sermo_close(arena, handle);
 }
+
+#[test]
+fn stackless_handler_survives_foreign_registry_resets() {
+    unsafe extern "C" fn resume(env: *mut u8, out: *mut i64, cancel: i8) -> i8 {
+        if cancel != 0 {
+            return 0;
+        }
+        unsafe { *out = *env.cast::<u128>() as i64 };
+        1
+    }
+    let root = Arena::new();
+    let arena = &raw const root;
+    let route = b"fixture:foreign-reset";
+    let handle =
+        unsafe { __faber_clif_v1_sermo_open_handler(arena, route.as_ptr(), route.len() as i64) };
+    let env = [42_u128];
+    assert_eq!(
+        unsafe {
+            super::__faber_clif_v1_conversation_set_handler_stackless(
+                arena,
+                handle,
+                Some(resume),
+                env.as_ptr(),
+                16,
+                -1,
+                TAG_INT,
+            )
+        },
+        1
+    );
+    let first = __faber_clif_v1_sermo_receive(arena, handle);
+    assert_eq!(unsafe { (*first).bits }, 42);
+    std::thread::spawn(move || {
+        super::reset_conversations();
+        crate::producer::reset_producers();
+        let other_arena = Arena::new();
+        let other_ptr = &raw const other_arena;
+        let route = b"fixture:after-reset";
+        let other = unsafe {
+            __faber_clif_v1_sermo_open_handler(other_ptr, route.as_ptr(), route.len() as i64)
+        };
+        assert_ne!(other, handle);
+        assert_eq!(__faber_clif_v1_sermo_close(other_ptr, other), 1);
+    })
+    .join()
+    .unwrap();
+    let next = __faber_clif_v1_sermo_receive(arena, handle);
+    assert!(!next.is_null());
+    assert_eq!(unsafe { (*next).bits }, 42);
+    assert_eq!(__faber_clif_v1_sermo_close(arena, handle), 1);
+}
+
+#[test]
+fn handler_replacement_updates_thread_owner_in_both_directions() {
+    unsafe extern "C" fn resume(_: *mut u8, _: *mut i64, _: i8) -> i8 {
+        0
+    }
+    let root = Arena::new();
+    let arena = &raw const root;
+    let route = b"fixture:replacement-owner";
+    let handle =
+        unsafe { __faber_clif_v1_sermo_open_handler(arena, route.as_ptr(), route.len() as i64) };
+    let env = [42_u128];
+    let install_stackless = || unsafe {
+        super::__faber_clif_v1_conversation_set_handler_stackless(
+            arena,
+            handle,
+            Some(resume),
+            env.as_ptr(),
+            16,
+            -1,
+            TAG_INT,
+        )
+    };
+    let install_threaded = || unsafe {
+        __faber_clif_v1_conversation_set_handler_producer(
+            arena,
+            handle,
+            Some(child_env_producer),
+            env.as_ptr(),
+            16,
+            -1,
+            TAG_INT,
+        )
+    };
+    let owner = || {
+        let table = CONVERSATIONS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let index = ((handle as u64 & HANDLE_INDEX_MASK) - 1) as usize;
+        table.slots[index].owner
+    };
+    assert_eq!(install_stackless(), 1);
+    assert_eq!(owner(), Some(std::thread::current().id()));
+    assert_eq!(install_threaded(), 1);
+    assert_eq!(owner(), None);
+    assert_eq!(install_stackless(), 1);
+    assert_eq!(owner(), Some(std::thread::current().id()));
+    assert_eq!(__faber_clif_v1_sermo_close(arena, handle), 1);
+}

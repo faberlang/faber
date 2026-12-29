@@ -797,12 +797,19 @@ impl ConversationTable {
         }
     }
 
-    /// Invalidate all handles before the arena their slots reference is freed.
-    /// Generation exhaustion permanently disables new handles rather than
-    /// allowing an old generation to be reused.
+    /// Invalidate this thread's handles while preserving foreign-owned stackless handlers.
+    /// Retain slot generations so a later registration cannot revive a stale handle.
     fn reset(&mut self) {
-        self.slots.clear();
         self.free.clear();
+        let current = std::thread::current().id();
+        for (index, entry) in self.slots.iter_mut().enumerate() {
+            if entry.slot != 0 && entry.owner.is_some_and(|owner| owner != current) {
+                continue;
+            }
+            entry.slot = 0;
+            entry.owner = None;
+            self.free.push(index);
+        }
         self.generation = if self.generation == 0 || self.generation == MAX_HANDLE_GENERATION {
             0
         } else {
@@ -1728,6 +1735,19 @@ unsafe fn install_handler_producer(
     };
     if let Some(old) = finish_producer {
         unsafe { super::producer::__faber_clif_v1_producer_finish(arena, old) };
+    }
+    if installed && !stackless {
+        let mut table = CONVERSATIONS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let encoded = handle.unsigned_abs();
+        let index = ((encoded & HANDLE_INDEX_MASK) - 1) as usize;
+        let still_installed = slot(&mut table, handle)
+            .and_then(|open| open.producer.as_ref())
+            .is_some_and(|(id, _, _, _)| *id == producer);
+        if still_installed {
+            table.slots[index].owner = None;
+        }
     }
     i64::from(installed)
 }
