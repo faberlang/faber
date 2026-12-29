@@ -676,6 +676,7 @@ dependencies = [
  "flate2",
  "handroll",
  "libc",
+ "objc",
  "postcard",
  "proba",
  "radix",

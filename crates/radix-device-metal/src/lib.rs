@@ -1405,6 +1405,7 @@ pub struct SharedMetalContext {
         std::sync::Mutex<BTreeMap<Vec<u8>, BTreeMap<String, metal::ComputePipelineState>>>,
     >,
     zero_fill: std::sync::Arc<std::sync::Mutex<Option<metal::ComputePipelineState>>>,
+    cache_hits: std::sync::Arc<std::sync::atomic::AtomicU64>,
 }
 
 #[cfg(target_os = "macos")]
@@ -1440,8 +1441,23 @@ impl SharedMetalContext {
                 queue,
                 pipelines: std::sync::Arc::new(std::sync::Mutex::new(BTreeMap::new())),
                 zero_fill: std::sync::Arc::new(std::sync::Mutex::new(None)),
+                cache_hits: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
             })
         })
+    }
+
+    /// Stable identity and measured module pipeline cache counters for this context.
+    pub fn cache_snapshot(&self) -> (u64, u64, u64) {
+        let cache = self
+            .pipelines
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let pipelines = cache.values().map(|entries| entries.len() as u64).sum();
+        (
+            std::sync::Arc::as_ptr(&self.pipelines) as usize as u64,
+            pipelines,
+            self.cache_hits.load(std::sync::atomic::Ordering::Relaxed),
+        )
     }
 }
 
@@ -2019,6 +2035,11 @@ impl MetalDriver for SystemMetalDriver {
                 .cloned()
         });
         if let Some(cached) = cached {
+            if let Some(shared) = &self.shared {
+                shared
+                    .cache_hits
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
             let id = self.token()?;
             self.modules.insert(id, MetalModule { pipelines: cached });
             self.counters.module_loads += 1;
