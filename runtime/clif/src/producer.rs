@@ -123,6 +123,7 @@ struct ProducerEntry {
     /// The generation the handle was issued with; a restore after a reset
     /// drops the entry instead of aliasing a future handle.
     generation: u32,
+    order: u64,
     state: ProducerState,
 }
 
@@ -165,6 +166,7 @@ struct ProducerTable {
     /// Last issued generation for each slot, retained across resets.
     generations: Vec<u32>,
     free: Vec<usize>,
+    next_order: u64,
 }
 
 const HANDLE_INDEX_MASK: u64 = u32::MAX as u64;
@@ -176,6 +178,7 @@ impl ProducerTable {
             slots: Vec::new(),
             generations: Vec::new(),
             free: Vec::new(),
+            next_order: 0,
         }
     }
 
@@ -184,6 +187,7 @@ impl ProducerTable {
     /// return; foreign-owned stackless entries and reservations stay intact.
     /// Close returned entries after releasing the lock. Retain generation
     /// high-water marks to prevent stale handle reuse.
+    #[cfg(test)]
     fn reset(&mut self) -> Vec<Box<ProducerEntry>> {
         self.free.clear();
         let mut entries = Vec::new();
@@ -210,6 +214,9 @@ impl ProducerTable {
     /// back when the generation or slot index cannot be represented by the ABI
     /// handle so the caller can cancel and join it outside the table lock.
     fn register(&mut self, mut entry: ProducerEntry) -> Result<i64, ProducerEntry> {
+        let Some(order) = self.next_order.checked_add(1) else {
+            return Err(entry);
+        };
         let slot = self.free.last().copied().unwrap_or(self.slots.len());
         let Some(index) = u32::try_from(slot)
             .ok()
@@ -223,6 +230,8 @@ impl ProducerTable {
             return Err(entry);
         };
         entry.generation = generation;
+        entry.order = order;
+        self.next_order = order;
         if slot == self.slots.len() {
             self.slots.push(Slot::Live(Box::new(entry)));
             self.generations.push(generation);
@@ -232,6 +241,32 @@ impl ProducerTable {
             self.generations[slot] = generation;
         }
         Ok(handle)
+    }
+
+    /// Invalidate in-flight reservations, but leave parked entries reachable
+    /// until their turn. Parents register before children, so cancellation of a
+    /// parent can synchronously finish a child through its ordinary handle.
+    fn reset_handles(&mut self) -> Vec<i64> {
+        let mut handles = Vec::new();
+        for (index, slot) in self.slots.iter_mut().enumerate() {
+            match slot {
+                Slot::Live(entry) if entry.state.accessible() => {
+                    let encoded = (u64::from(entry.generation) << 32) | (index as u64 + 1);
+                    handles.push((entry.order, encoded as i64));
+                }
+                Slot::InFlight(_, owner)
+                    if owner.is_none_or(|owner| owner == std::thread::current().id()) =>
+                {
+                    *slot = Slot::Free;
+                    if self.generations[index] < MAX_HANDLE_GENERATION {
+                        self.free.push(index);
+                    }
+                }
+                _ => {}
+            }
+        }
+        handles.sort_unstable_by_key(|(order, _)| *order);
+        handles.into_iter().map(|(_, handle)| handle).collect()
     }
 
     /// Decode a handle's slot index; the slot validates its generation.
@@ -332,9 +367,12 @@ fn table() -> std::sync::MutexGuard<'static, ProducerTable> {
 /// foreign-owned stackless entries remain registered for their owner. Call at
 /// run boundaries before freeing arenas referenced by the entries being reset.
 pub(crate) fn reset_producers() {
-    let entries = table().reset();
-    for entry in entries {
-        close_entry(*entry);
+    let handles = table().reset_handles();
+    for handle in handles {
+        let entry = table().cancel(handle);
+        if let Some(entry) = entry {
+            close_entry(*entry);
+        }
     }
 }
 
@@ -409,6 +447,7 @@ pub unsafe extern "C" fn __faber_clif_v1_producer_start(
     };
     let entry = ProducerEntry {
         generation: 0,
+        order: 0,
         state: ProducerState::Dormant {
             body,
             env: SendPtr(env),
@@ -440,6 +479,7 @@ pub unsafe extern "C" fn __faber_clif_v1_producer_start_stackless(
     };
     let entry = ProducerEntry {
         generation: 0,
+        order: 0,
         state: ProducerState::Stackless {
             body,
             env: SendPtr(env.cast()),

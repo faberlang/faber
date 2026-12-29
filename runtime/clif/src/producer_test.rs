@@ -110,6 +110,7 @@ fn isolated_producer_test(name: &str) -> bool {
 fn table_entry() -> ProducerEntry {
     ProducerEntry {
         generation: 0,
+        order: 0,
         state: ProducerState::Dormant {
             body: empty_body,
             env: SendPtr(std::ptr::null_mut()),
@@ -417,6 +418,7 @@ fn producer_unread_reset_never_starts_worker() {
     let handle = local
         .register(ProducerEntry {
             generation: 0,
+            order: 0,
             state: ProducerState::Dormant {
                 body: silent_counting_body,
                 env: SendPtr(env_of(&state)),
@@ -661,6 +663,7 @@ fn table_reset_returns_and_joins_live_parked_producers() {
         let handle = local_table
             .register(ProducerEntry {
                 generation: 0,
+                order: 0,
                 state: ProducerState::Running {
                     resume: resume_to_body,
                     outcome: deliver_to_consumer,
@@ -773,6 +776,58 @@ fn stackless_producer_lifecycle_and_nested_callbacks() {
     assert_eq!(next(handle), (-1, 0));
     assert_eq!(next(handle), (0, 0));
     assert_eq!(failed.cancels, 0);
+}
+
+#[test]
+fn producer_reset_cancels_parent_before_reused_child_slot() {
+    if !isolated_producer_test("producer_reset_cancels_parent_before_reused_child_slot") {
+        return;
+    }
+    #[derive(Default)]
+    struct Frame {
+        child: i64,
+        child_cancels: usize,
+        observed_child_cleanup: bool,
+    }
+    unsafe extern "C" fn child(env: *mut u8, _: *mut i64, cancel: i8) -> i8 {
+        let frame = unsafe { &mut *env.cast::<Frame>() };
+        if cancel != 0 {
+            frame.child_cancels += 1;
+            0
+        } else {
+            1
+        }
+    }
+    unsafe extern "C" fn parent(env: *mut u8, _: *mut i64, cancel: i8) -> i8 {
+        if cancel != 0 {
+            let child_handle = unsafe { (*env.cast::<Frame>()).child };
+            finish(child_handle);
+            let frame = unsafe { &mut *env.cast::<Frame>() };
+            frame.observed_child_cleanup = frame.child_cancels == 1;
+            return 0;
+        }
+        let child_handle =
+            unsafe { __faber_clif_v1_producer_start_stackless(std::ptr::null(), Some(child), env) };
+        unsafe { (*env.cast::<Frame>()).child = child_handle };
+        assert_eq!(next(child_handle).0, 1);
+        1
+    }
+    let mut frame = Frame::default();
+    let env = std::ptr::from_mut(&mut frame).cast();
+    let dummy =
+        unsafe { __faber_clif_v1_producer_start_stackless(std::ptr::null(), Some(child), env) };
+    let outer =
+        unsafe { __faber_clif_v1_producer_start_stackless(std::ptr::null(), Some(parent), env) };
+    finish(dummy);
+    assert_eq!(next(outer).0, 1);
+    assert!(
+        ProducerTable::decode(frame.child).unwrap().0 < ProducerTable::decode(outer).unwrap().0
+    );
+    reset_producers();
+    assert!(frame.observed_child_cleanup);
+    assert_eq!(frame.child_cancels, 1);
+    assert_eq!(next(outer).0, 0);
+    assert_eq!(next(frame.child).0, 0);
 }
 
 #[test]
