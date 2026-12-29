@@ -146,7 +146,26 @@ pub fn package_not_yet(message: impl Into<String>) -> radix::module::diagnostics
 /// No error value is translated here: the dispatcher owns parse failures and unavailable commands,
 /// and each handler reports failure or terminates explicitly rather than returning it to the caller.
 pub fn run_cli() {
-    if std::env::args_os().nth(1).as_deref()
+    run_cli_with_args(std::env::args_os());
+}
+
+/// Run the process-owning CLI with an explicit OS argument vector.
+///
+/// The first element is the invoked program name, as in `args_os()`. Its file stem
+/// selects the `fsh` multicall interface; the next element selects a command (or
+/// an internal worker). An empty vector has no program name or command. Arguments
+/// are retained as OS strings, including paths that are not UTF-8.
+///
+/// This has the same process-wide effects, standard streams, and terminating error
+/// paths as [`run_cli`]. Register linked emitters first; callers needing reusable,
+/// non-terminating results should use the compiler or package service APIs instead.
+pub fn run_cli_with_args<I, T>(args: I)
+where
+    I: IntoIterator<Item = T>,
+    T: Into<std::ffi::OsString>,
+{
+    let args: Vec<std::ffi::OsString> = args.into_iter().map(Into::into).collect();
+    if args.get(1).map(std::ffi::OsString::as_os_str)
         == Some(std::ffi::OsStr::new("--internal-metal-worker"))
     {
         if let Err(error) = commands::corpus::metal_worker::run() {
@@ -155,7 +174,7 @@ pub fn run_cli() {
         }
         return;
     }
-    if std::env::args_os().nth(1).as_deref()
+    if args.get(1).map(std::ffi::OsString::as_os_str)
         == Some(std::ffi::OsStr::new("--internal-corpus-worker"))
     {
         if let Err(error) = commands::corpus::unified_worker::run() {
@@ -169,7 +188,7 @@ pub fn run_cli() {
     // build-time `praefixum` evaluation runs on the Cranelift JIT with the linked runtime.
     #[cfg(feature = "mir-clif")]
     package::register_clif_runtime();
-    commands::run();
+    commands::run_with_args(args);
 }
 
 /// Restore the default `SIGPIPE` disposition for the rest of the process.
