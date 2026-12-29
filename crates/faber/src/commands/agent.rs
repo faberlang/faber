@@ -237,6 +237,31 @@ fn argv_has_flag(argv: &[String], flag: &str) -> bool {
     false
 }
 
+#[cfg(feature = "agent")]
+fn argv_flag_value(argv: &[String], flags: &[&str]) -> Option<String> {
+    let mut index = 0;
+    while index < argv.len() {
+        let arg = argv[index].as_str();
+        if arg == "--" {
+            break;
+        }
+        if flags.contains(&arg) {
+            return argv.get(index + 1).cloned();
+        }
+        for flag in flags {
+            if let Some(rest) = arg.strip_prefix(flag).and_then(|s| s.strip_prefix('=')) {
+                return Some(rest.to_owned());
+            }
+        }
+        if AGENT_VALUE_FLAGS.contains(&arg) {
+            index += 2;
+            continue;
+        }
+        index += 1;
+    }
+    None
+}
+
 /// Dispatch `faber agent`.
 pub fn cmd_agent(args: &AgentArgs) {
     #[cfg(not(feature = "agent"))]
@@ -269,6 +294,7 @@ pub fn cmd_agent(args: &AgentArgs) {
             .unwrap_or_default();
         let (section, key) = resolve_effective(&user_section, &project_section, &home);
 
+        let argv = with_defaults(args.argv.clone(), &section, key.as_deref());
         let workspace_roots = config.roots.clone();
         let read_only = argv_has_flag(&args.argv, "--read-only");
         let dispatch = faber_compiler_host::CliDispatch::with_options(
@@ -280,6 +306,17 @@ pub fn cmd_agent(args: &AgentArgs) {
             workspace_tools.scrub_env_var(env_name.clone());
         }
         faber_compiler_host::register_workspace_tools(&dispatch, workspace_tools);
+        faber_compiler_host::register_task_tools(&dispatch);
+        let mut subagent_cfg =
+            faber_compiler_host::SubagentConfig::new(std::sync::Arc::new(|child_argv| {
+                faber_compiler_host::block_on(faber_gen_agent::run_from_argv(child_argv))
+            }));
+        subagent_cfg.gateway = argv_flag_value(&argv, &["--gateway", "--base-url"]);
+        subagent_cfg.model = argv_flag_value(&argv, &["--model", "-m"]);
+        subagent_cfg.api_key = argv_flag_value(&argv, &["--api-key"]);
+        faber_compiler_host::register_subagent_tool(&dispatch, subagent_cfg);
+
+        let tasks = dispatch.tasks().clone();
         if let Err(err) = dispatch.install() {
             eprintln!("error: faber agent dispatch install failed: {err}");
             std::process::exit(1);
@@ -291,8 +328,8 @@ pub fn cmd_agent(args: &AgentArgs) {
                  target/generated-agent/ and rebuild"
             );
         }
-        let argv = with_defaults(args.argv.clone(), &section, key.as_deref());
         let code = faber_compiler_host::block_on(faber_gen_agent::run_from_argv(argv));
+        tasks.cancel_all();
         std::process::exit(i32::try_from(code).unwrap_or(1));
     }
 }

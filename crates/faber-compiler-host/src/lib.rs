@@ -28,8 +28,14 @@ use serde_json::{Value, json};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
 
+pub mod subagent;
+pub mod tasks;
 pub mod workspace_tools;
 
+pub use subagent::{AgentRunner, DEFAULT_MAX_DEPTH, SubagentConfig, register_subagent_tool};
+pub use tasks::{
+    InboxBatch, TaskControl, TaskNotification, TaskStatus, TaskSupervisor, register_task_tools,
+};
 pub use workspace_tools::{WorkspaceToolConfig, register_workspace_tools};
 
 #[cfg(test)]
@@ -44,6 +50,15 @@ pub const TOOLS_LIST_ROUTE: &str = "faber:compiler/tools_list";
 
 /// Meta-route dispatching any registered tool by `{ "name", "arguments" }`.
 pub const TOOLS_CALL_ROUTE: &str = "faber:compiler/tools_call";
+
+/// Meta-route submitting a batch of tool calls as detached parallel tasks.
+pub const TASKS_SUBMIT_ROUTE: &str = "faber:compiler/tasks_submit";
+
+/// Meta-route draining pending inbox notifications and checking sub-agent pause/cancel.
+pub const INBOX_DRAIN_ROUTE: &str = "faber:compiler/inbox_drain";
+
+/// Meta-route parking until a `notify` task finishes (or reporting `done: true`).
+pub const INBOX_WAIT_ROUTE: &str = "faber:compiler/inbox_wait";
 
 /// Per-call context handed to plugin tools.
 #[derive(Clone, Copy, Debug, Default)]
@@ -131,6 +146,16 @@ impl ToolRegistry {
         };
         tools.iter().map(|tool| tool.definition()).collect()
     }
+
+    /// Snapshot all registered tool plugins, in registration order.
+    #[must_use]
+    pub fn all(&self) -> Vec<Arc<dyn AgentTool>> {
+        let tools = match self.tools.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        tools.clone()
+    }
 }
 
 /// Definition-only adapter for a compiler (MCP) tool. Dispatch
@@ -175,7 +200,7 @@ pub fn route_for_tool(tool: &str) -> String {
 }
 
 /// Every route this host answers, derived from the MCP tool catalog
-/// plus the `tools_list` and `tools_call` meta-routes.
+/// plus the task/inbox meta-routes.
 #[must_use]
 pub fn routes() -> Vec<String> {
     let mut out: Vec<String> = Server::tool_definitions()
@@ -184,6 +209,9 @@ pub fn routes() -> Vec<String> {
         .collect();
     out.push(TOOLS_LIST_ROUTE.to_owned());
     out.push(TOOLS_CALL_ROUTE.to_owned());
+    out.push(TASKS_SUBMIT_ROUTE.to_owned());
+    out.push(INBOX_DRAIN_ROUTE.to_owned());
+    out.push(INBOX_WAIT_ROUTE.to_owned());
     out
 }
 
@@ -194,11 +222,22 @@ pub fn block_on<F: std::future::Future>(future: F) -> F::Output {
     faber::r#gen::block_on(future)
 }
 
+/// Whether `route` is one of the static meta-routes answered by this host.
+fn is_meta_route(route: &str) -> bool {
+    matches!(
+        route,
+        TOOLS_LIST_ROUTE
+            | TOOLS_CALL_ROUTE
+            | TASKS_SUBMIT_ROUTE
+            | INBOX_DRAIN_ROUTE
+            | INBOX_WAIT_ROUTE
+    )
+}
+
 /// Whether `route` is answered by this host.
 #[must_use]
 pub fn is_cli_route(route: &str) -> bool {
-    route == TOOLS_LIST_ROUTE
-        || route == TOOLS_CALL_ROUTE
+    is_meta_route(route)
         || Server::tool_definitions()
             .iter()
             .any(|def| route_for_tool(&def.name) == route)
@@ -219,10 +258,18 @@ pub struct CliDispatch {
     inner: Arc<Inner>,
 }
 
+struct ConsoleCapture {
+    stdout: Arc<Mutex<String>>,
+    stderr: Arc<Mutex<String>>,
+}
+
 struct Inner {
     requests: Sender<Request>,
     registry: Arc<ToolRegistry>,
+    tasks: TaskSupervisor,
     read_only: bool,
+    parent_control: Option<TaskControl>,
+    console_capture: Option<ConsoleCapture>,
 }
 
 enum Request {
@@ -286,9 +333,63 @@ impl CliDispatch {
             inner: Arc::new(Inner {
                 requests,
                 registry: compiler_registry(),
+                tasks: TaskSupervisor::new(),
                 read_only,
+                parent_control: None,
+                console_capture: None,
             }),
         }
+    }
+
+    /// Create a partitioned child dispatch for an in-process sub-agent sharing
+    /// the parent's resident compiler worker, with its own filtered tool
+    /// registry, isolated task supervisor/inbox, cooperative control handle,
+    /// and captured console output.
+    #[must_use]
+    pub fn fork_child(
+        &self,
+        child_read_only: bool,
+        allowed_tools: Option<&[String]>,
+        parent_control: TaskControl,
+        stdout: Arc<Mutex<String>>,
+        stderr: Arc<Mutex<String>>,
+    ) -> Self {
+        let effective_read_only = self.inner.read_only || child_read_only;
+        let child_registry = Arc::new(ToolRegistry::new());
+        for tool in self.inner.registry.all() {
+            let def = tool.definition();
+            if matches!(
+                def.name.as_str(),
+                "task_status" | "task_pause" | "task_resume" | "task_cancel" | "spawn_agent"
+            ) {
+                continue;
+            }
+            if effective_read_only && def.annotations.read_only_hint != Some(true) {
+                continue;
+            }
+            if let Some(allow) = allowed_tools
+                && !allow.iter().any(|name| name == &def.name)
+            {
+                continue;
+            }
+            child_registry.register(tool);
+        }
+        Self {
+            inner: Arc::new(Inner {
+                requests: self.inner.requests.clone(),
+                registry: child_registry,
+                tasks: TaskSupervisor::new(),
+                read_only: effective_read_only,
+                parent_control: Some(parent_control),
+                console_capture: Some(ConsoleCapture { stdout, stderr }),
+            }),
+        }
+    }
+
+    /// The detached task supervisor owned by this dispatch.
+    #[must_use]
+    pub fn tasks(&self) -> &TaskSupervisor {
+        &self.inner.tasks
     }
 
     /// Register a tool plugin. It immediately appears in
@@ -304,7 +405,7 @@ impl CliDispatch {
     }
 
     /// Every route this dispatch answers: registered tools'
-    /// routes plus the `tools_list` and `tools_call` meta-routes.
+    /// routes plus the task/inbox meta-routes.
     #[must_use]
     pub fn routes(&self) -> Vec<String> {
         let mut out: Vec<String> = self
@@ -316,6 +417,9 @@ impl CliDispatch {
             .collect();
         out.push(TOOLS_LIST_ROUTE.to_owned());
         out.push(TOOLS_CALL_ROUTE.to_owned());
+        out.push(TASKS_SUBMIT_ROUTE.to_owned());
+        out.push(INBOX_DRAIN_ROUTE.to_owned());
+        out.push(INBOX_WAIT_ROUTE.to_owned());
         out
     }
 
@@ -440,6 +544,199 @@ impl CliDispatch {
         Ok(self.call_tool(name, &arguments))
     }
 
+    fn answer_tasks_submit(&self, wire: &str) -> Result<String, (&'static str, String)> {
+        let payload: Value = serde_json::from_str(wire)
+            .map_err(|_| ("InvalidArgument", TASKS_SUBMIT_ROUTE.to_owned()))?;
+        let Some(calls) = payload.get("calls").and_then(Value::as_array) else {
+            return Err(("InvalidArgument", TASKS_SUBMIT_ROUTE.to_owned()));
+        };
+
+        enum PendingEntry {
+            Immediate {
+                call_id: String,
+                output: String,
+            },
+            Wait {
+                call_id: String,
+                task_id: String,
+                done: Arc<(Mutex<bool>, std::sync::Condvar)>,
+            },
+        }
+
+        let mut pending = Vec::with_capacity(calls.len());
+        for entry in calls {
+            let call_id = entry
+                .get("id")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned();
+            let Some(name) = entry
+                .get("name")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .map(ToOwned::to_owned)
+            else {
+                pending.push(PendingEntry::Immediate {
+                    call_id,
+                    output: "error: tool name must not be empty".to_owned(),
+                });
+                continue;
+            };
+            let raw_args = match entry.get("arguments") {
+                None | Some(Value::Null) => Value::Object(serde_json::Map::new()),
+                Some(Value::String(text)) => {
+                    if text.trim().is_empty() {
+                        Value::Object(serde_json::Map::new())
+                    } else {
+                        match serde_json::from_str::<Value>(text) {
+                            Ok(value @ Value::Object(_)) => value,
+                            Ok(_) => {
+                                pending.push(PendingEntry::Immediate {
+                                    call_id,
+                                    output: "error: tool arguments must be a JSON object"
+                                        .to_owned(),
+                                });
+                                continue;
+                            }
+                            Err(err) => {
+                                pending.push(PendingEntry::Immediate {
+                                    call_id,
+                                    output: format!("error: invalid tool arguments JSON: {err}"),
+                                });
+                                continue;
+                            }
+                        }
+                    }
+                }
+                Some(value @ Value::Object(_)) => value.clone(),
+                Some(_) => {
+                    pending.push(PendingEntry::Immediate {
+                        call_id,
+                        output: "error: tool arguments must be a JSON object".to_owned(),
+                    });
+                    continue;
+                }
+            };
+
+            let mut args = raw_args;
+            let mut detach_now = false;
+            let mut notify = true;
+            if name != "spawn_agent"
+                && let Value::Object(fields) = &mut args
+            {
+                if let Some(flag) = fields.remove("detached").and_then(|v| v.as_bool()) {
+                    detach_now = flag;
+                }
+                if let Some(flag) = fields.remove("notify").and_then(|v| v.as_bool()) {
+                    notify = flag;
+                    if !notify {
+                        detach_now = true;
+                    }
+                }
+            }
+
+            let dispatch = self.clone();
+            let tool_name = name.clone();
+            if detach_now {
+                let task_id = self.inner.tasks.spawn_detached(name, notify, move |_| {
+                    Ok(dispatch.call_tool(&tool_name, &args))
+                });
+                let receipt = json!({
+                    "task_id": task_id,
+                    "status": "running",
+                    "notify": notify,
+                })
+                .to_string();
+                pending.push(PendingEntry::Immediate {
+                    call_id,
+                    output: receipt,
+                });
+            } else {
+                let (task_id, done) = self.inner.tasks.spawn_tracked(name, true, move |_| {
+                    Ok(dispatch.call_tool(&tool_name, &args))
+                });
+                pending.push(PendingEntry::Wait {
+                    call_id,
+                    task_id,
+                    done,
+                });
+            }
+        }
+
+        let mut results = Vec::with_capacity(pending.len());
+        for entry in pending {
+            let (call_id, output) = match entry {
+                PendingEntry::Immediate { call_id, output } => (call_id, output),
+                PendingEntry::Wait {
+                    call_id,
+                    task_id,
+                    done,
+                } => (call_id, self.inner.tasks.wait_task(&task_id, &done)),
+            };
+            results.push(json!({ "id": call_id, "output": output }));
+        }
+        Ok(json!({ "results": results }).to_string())
+    }
+
+    fn answer_inbox_drain(&self) -> String {
+        let mut messages = Vec::new();
+        let mut cancelled = false;
+        if let Some(control) = &self.inner.parent_control {
+            let poll = control.checkpoint();
+            cancelled = poll.cancelled;
+            messages.extend(poll.messages);
+        }
+        let batch = self.inner.tasks.drain_inbox();
+        messages.extend(batch.messages);
+        json!({
+            "cancelled": cancelled,
+            "pending_notify": batch.pending_notify,
+            "messages": messages,
+        })
+        .to_string()
+    }
+
+    fn answer_inbox_wait(&self) -> String {
+        if let Some(control) = &self.inner.parent_control {
+            let poll = control.checkpoint();
+            if poll.cancelled {
+                return json!({
+                    "done": true,
+                    "cancelled": true,
+                    "pending_notify": 0,
+                    "messages": [],
+                })
+                .to_string();
+            }
+            if !poll.messages.is_empty() {
+                return json!({
+                    "done": false,
+                    "cancelled": false,
+                    "pending_notify": 0,
+                    "messages": poll.messages,
+                })
+                .to_string();
+            }
+        }
+        let batch = self
+            .inner
+            .tasks
+            .wait_inbox(self.inner.parent_control.as_ref());
+        let cancelled = self
+            .inner
+            .parent_control
+            .as_ref()
+            .is_some_and(TaskControl::is_cancelled);
+        json!({
+            "done": batch.done || cancelled,
+            "cancelled": cancelled,
+            "pending_notify": batch.pending_notify,
+            "messages": batch.messages,
+        })
+        .to_string()
+    }
+
     fn answer(
         &self,
         route: &str,
@@ -454,6 +751,18 @@ impl CliDispatch {
             };
             return self.answer_tools_call(wire);
         }
+        if route == TASKS_SUBMIT_ROUTE {
+            let Valor::Textus(wire) = &request.opener else {
+                return Err(("InvalidArgument", route.to_owned()));
+            };
+            return self.answer_tasks_submit(wire);
+        }
+        if route == INBOX_DRAIN_ROUTE {
+            return Ok(self.answer_inbox_drain());
+        }
+        if route == INBOX_WAIT_ROUTE {
+            return Ok(self.answer_inbox_wait());
+        }
         let Some(tool) = self.tool_for_route(route) else {
             return Err(("Unavailable", route.to_owned()));
         };
@@ -466,6 +775,30 @@ impl CliDispatch {
         };
         Ok(self.call_tool(&tool, &arguments))
     }
+
+    fn try_capture_console(&self, request: &SermoRequest, responses: &ResponseSender) -> bool {
+        let Some(capture) = &self.inner.console_capture else {
+            return false;
+        };
+        let target = match request.route.as_str() {
+            "faber:console/dic" | "faber:console/dicet" | "consolum:dic" | "consolum:dicet" => {
+                &capture.stdout
+            }
+            "faber:console/mone" | "faber:console/monet" | "consolum:mone" | "consolum:monet" => {
+                &capture.stderr
+            }
+            _ => return false,
+        };
+        if let Valor::Textus(text) = &request.opener {
+            let mut guard = match target.lock() {
+                Ok(guard) => guard,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            guard.push_str(text);
+        }
+        drop(responses.send(FrameStatus::Done, Valor::Nihil));
+        true
+    }
 }
 
 impl HostDispatch for CliDispatch {
@@ -475,11 +808,11 @@ impl HostDispatch for CliDispatch {
         responses: ResponseSender,
         cancellation: Cancellation,
     ) -> Result<(), DispatchError> {
+        if self.try_capture_console(&request, &responses) {
+            return Ok(());
+        }
         let route = request.route.clone();
-        if route != TOOLS_LIST_ROUTE
-            && route != TOOLS_CALL_ROUTE
-            && self.tool_for_route(&route).is_none()
-        {
+        if !is_meta_route(&route) && self.tool_for_route(&route).is_none() {
             // Not a compiler route (or an unknown op under the
             // prefix): delegate non-compiler routes so Norma leaves
             // keep working when this host is installed process-wide,

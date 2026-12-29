@@ -161,8 +161,18 @@ fn log_max_steps_event(config.Config cfg, signed step, bool synthesized, signed 
 fn run_tool_calls(config.Config cfg, signed step, list<gateway.ToolCall> calls, mut list<value> messages) async → void {
     for from calls let tc {
         log_tool_event(cfg, step, tc)
-        let string result ← tools.execute(tc.name, tc.arguments, cfg.max_tool_output)
-        messages.append(make_tool_message(tc.id, result))
+    }
+
+    let list<tools.BatchResult> results ← tools.execute_batch(calls, cfg.max_tool_output)
+
+    for from results let res {
+        messages.append(make_tool_message(res.id, res.output))
+    }
+}
+
+fn append_inbox(list<string> notes, mut list<value> messages) → void {
+    for from notes let note {
+        messages.append(make_message("user", note))
     }
 }
 
@@ -300,6 +310,26 @@ fn load_tool_defs(config.Config cfg) → list<value> ⇥ string {
     return tools.definitions(cfg.read_only)
 }
 
+fn maybe_prompt_synthesis(config.Config cfg, signed step, bool synthesize, mut list<value> messages) → void {
+    if ¬ synthesize then return
+
+    log_max_steps_event(cfg, step, true, 0)
+    messages.append(make_message("user", "Maximum tool steps reached. Do not call any more tools. Emit your final response or JSON report now based on the evidence gathered."))
+}
+
+fn handle_no_tool_turn(config.Config cfg, signed step, gateway.TurnResult turn, signed length_retries, mut list<value> messages) → signed {
+    let tools.InboxEvent waited ← tools.wait_inbox()
+
+    if waited.cancelled then return 0
+
+    if ¬ waited.done {
+        append_inbox(waited.messages, mut messages)
+        return -1
+    }
+
+    return finish_text_turn(cfg, step, turn, length_retries)
+}
+
 @ public
 fn run(config.Config cfg) async → signed ⇥ string {
     mut list<value> messages ← init_messages(cfg)
@@ -309,22 +339,23 @@ fn run(config.Config cfg) async → signed ⇥ string {
     let signed total_budget ← cfg.max_steps + MAX_LENGTH_RETRIES
 
     for exclusive total_budget let step {
+        let tools.InboxEvent drained ← tools.drain_inbox()
+
+        if drained.cancelled then return 0
+
+        append_inbox(drained.messages, mut messages)
         let bool past_tool_budget ← step ≽ cfg.max_steps - 1
         let bool synthesize ← step ≡ cfg.max_steps - 1 and cfg.final_synthesis and tool_defs.length() ≻ 0
         let list<value> step_tools ← when past_tool_budget and cfg.final_synthesis then empty else tool_defs
 
-        if synthesize {
-            log_max_steps_event(cfg, step, true, 0)
-            messages.append(make_message("user", "Maximum tool steps reached. Do not call any more tools. Emit your final response or JSON report now based on the evidence gathered."))
-        }
-
+        maybe_prompt_synthesis(cfg, step, synthesize, mut messages)
         log_step_request(cfg, step, synthesize)
         let void ? ← await compaction.maybe_compact(cfg, mut messages)
 
         let gateway.TurnResult turn ← await gateway.complete(cfg, messages, step_tools)
         log_turn_usage(cfg, step + 1, mut usage, turn)
 
-        if should_retry_length_truncation(turn, step + 1 ≺ total_budget, length_retries) {
+        if drained.pending_notify ≡ 0 and should_retry_length_truncation(turn, step + 1 ≺ total_budget, length_retries) {
             length_retries ↑
             nudge_length_truncation(cfg, step, length_retries, turn, mut messages)
             continue
@@ -332,7 +363,13 @@ fn run(config.Config cfg) async → signed ⇥ string {
 
         messages.append(turn.raw_message)
 
-        if turn.tool_calls.length() ≡ 0 then return finish_text_turn(cfg, step, turn, length_retries)
+        if turn.tool_calls.length() ≡ 0 {
+            let signed outcome ← handle_no_tool_turn(cfg, step, turn, length_retries, mut messages)
+
+            if outcome ≺ 0 then continue
+
+            return outcome
+        }
 
         if past_tool_budget then return finish_past_budget_tools(cfg, step, turn)
 

@@ -452,7 +452,36 @@ pub trait HostDispatch: Send + Sync {
 
 static HOST_DISPATCH: OnceLock<Arc<dyn HostDispatch>> = OnceLock::new();
 
+thread_local! {
+    static THREAD_HOST_DISPATCH: std::cell::RefCell<Option<Arc<dyn HostDispatch>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 static STATIC_ROUTES: OnceLock<&'static [StaticRoute]> = OnceLock::new();
+
+fn current_host_dispatch() -> Option<Arc<dyn HostDispatch>> {
+    THREAD_HOST_DISPATCH
+        .with(|slot| slot.borrow().clone())
+        .or_else(|| HOST_DISPATCH.get().cloned())
+}
+
+/// Run `f` with `dispatch` installed as the active [`HostDispatch`] on the
+/// current thread, taking precedence over [`install_host_dispatch`] without
+/// affecting other threads. Restores the prior thread-local dispatch on return
+/// or unwind.
+pub fn with_thread_host_dispatch<T>(dispatch: Arc<dyn HostDispatch>, f: impl FnOnce() -> T) -> T {
+    struct Restore(Option<Arc<dyn HostDispatch>>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            THREAD_HOST_DISPATCH.with(|slot| {
+                *slot.borrow_mut() = self.0.take();
+            });
+        }
+    }
+    let previous = THREAD_HOST_DISPATCH.with(|slot| slot.borrow_mut().replace(dispatch));
+    let _restore = Restore(previous);
+    f()
+}
 
 /// Install the program's tier-1 route table (generated entry prologue).
 ///
@@ -1715,7 +1744,7 @@ fn answer_leaf_pure_read_inline(
     if static_route(inner).is_some()
         || is_builtin_route(&request.route)
         || inner.host_dispatch.is_some()
-        || HOST_DISPATCH.get().is_some()
+        || current_host_dispatch().is_some()
         || !faber_leaf::clock::is_pure_read(&request.route)
     {
         return false;
@@ -1756,7 +1785,7 @@ fn route_conversation(inner: &mut SermoInner, request: &SermoRequest) -> Runtime
         .host_dispatch
         .as_ref()
         .map(|override_dispatch| Arc::clone(&override_dispatch.0))
-        .or_else(|| HOST_DISPATCH.get().cloned());
+        .or_else(current_host_dispatch);
     if let Some(dispatch) = host {
         inner.answering_tier = Some(AnsweringTier::Host);
         return RuntimeDispatch::Host(dispatch);

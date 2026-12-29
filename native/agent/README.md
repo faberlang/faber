@@ -182,6 +182,25 @@ delegate non-compiler routes to `LeafDispatch` (precedent:
   on `CliDispatch` is immediately advertised and callable without
   rebuilding `native/agent`.
 
+## Follow-on: detached tasks, parallel tool batching, and partitioned sub-agents
+
+- `faber-rt-rust` (`frame.rs`, `stdout.rs`) gained thread-local
+  `with_thread_host_dispatch` and `with_thread_capture` scopes so
+  multiple compiled agent instances run concurrently in-process on
+  separate threads with isolated tool views and captured stdout/stderr.
+- `faber-compiler-host` (`tasks.rs`, `subagent.rs`) adds a detached
+  `TaskSupervisor` (`faber:compiler/tasks_submit`, `inbox_drain`,
+  `inbox_wait`), lifecycle plugins (`task_status`, `task_pause`,
+  `task_resume`, `task_cancel`), and `spawn_agent`: every tool call
+  runs detached (unordered parallel batches in one turn, optional
+  `notify: false` quiet polling, or `detached: true`), and
+  sub-agents share the resident compiler worker with an attenuated
+  `ToolRegistry` slice and cooperative pause/resume/steering.
+- `native/agent` (`compiler.fab`, `tools.fab`, `agent.fab`) submits
+  tool call batches via `tasks_submit`, drains notifications/steering
+  via `inbox_drain`, and parks on `inbox_wait` when active `notify`
+  tasks remain.
+
 ## Not done (next steps if promoted)
 
 1. Stage-1 generation is build-time via `faber-thin`

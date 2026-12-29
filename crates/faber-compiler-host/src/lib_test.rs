@@ -1,6 +1,6 @@
 use super::{
-    AgentTool, CliDispatch, TOOLS_CALL_ROUTE, TOOLS_LIST_ROUTE, ToolCtx, is_cli_route,
-    route_for_tool, routes,
+    AgentTool, CliDispatch, INBOX_DRAIN_ROUTE, INBOX_WAIT_ROUTE, TASKS_SUBMIT_ROUTE,
+    TOOLS_CALL_ROUTE, TOOLS_LIST_ROUTE, ToolCtx, is_cli_route, route_for_tool, routes,
 };
 use radix_mcp::protocol::{ToolAnnotations, ToolDefinition};
 use radix_mcp::{Server, ServerConfig};
@@ -72,13 +72,19 @@ fn routes_are_derived_from_tool_definitions() {
     assert!(all.contains(&"faber:compiler/explain".to_owned()));
     assert!(all.contains(&TOOLS_LIST_ROUTE.to_owned()));
     assert!(all.contains(&TOOLS_CALL_ROUTE.to_owned()));
-    assert_eq!(all.len(), Server::tool_definitions().len() + 2);
+    assert!(all.contains(&TASKS_SUBMIT_ROUTE.to_owned()));
+    assert!(all.contains(&INBOX_DRAIN_ROUTE.to_owned()));
+    assert!(all.contains(&INBOX_WAIT_ROUTE.to_owned()));
+    assert_eq!(all.len(), Server::tool_definitions().len() + 5);
     assert_eq!(
         route_for_tool("faber_corpus_search"),
         "faber:compiler/corpus_search"
     );
     assert!(is_cli_route("faber:compiler/check_source"));
     assert!(is_cli_route(TOOLS_CALL_ROUTE));
+    assert!(is_cli_route(TASKS_SUBMIT_ROUTE));
+    assert!(is_cli_route(INBOX_DRAIN_ROUTE));
+    assert!(is_cli_route(INBOX_WAIT_ROUTE));
     assert!(!is_cli_route("faber:compiler/nope"));
     assert!(!is_cli_route("faber:process/captura"));
 }
