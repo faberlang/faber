@@ -304,7 +304,7 @@ pub(super) fn plan(
 /// A temp is live if any path can read it before a definite whole-temp write.
 /// Treat projected destinations and all terminator destinations as reads: this
 /// can decline extra shapes, but cannot hide a value needed after resumption.
-fn slot_live_after_yield(
+pub(super) fn slot_live_after_yield(
     blocks: &BTreeMap<u32, &radix_mir::MirBlock>,
     point: &ResumePoint,
     slot: Slot,
@@ -320,6 +320,13 @@ fn slot_live_after_yield(
         };
         let mut overwritten = false;
         for statement in &block.statements[start..] {
+            // CLIF treats this lexical storage marker as a no-op; it does not
+            // require the handle's value to survive suspension.
+            if matches!(&statement.kind, MirStatementKind::RuntimeCall { destination: None, call }
+                if matches!(call.intrinsic, MirIntrinsic::Channel(radix_mir::MirSermoOp::ReleaseStorage)) && call.args.len() == 1)
+            {
+                continue;
+            }
             let mut reads = SlotRead { slot, found: false };
             let destination = statement_destination(statement);
             match &statement.kind {

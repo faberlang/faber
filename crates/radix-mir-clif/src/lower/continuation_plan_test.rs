@@ -620,3 +620,50 @@ fn continuation_non_scalar_local_must_be_dead_at_yield() {
         "continuation unsupported slot representation"
     );
 }
+
+#[test]
+fn continuation_storage_release_does_not_keep_a_slot_live() {
+    let mut types = TypeTable::new();
+    let integer = types.primitive(Primitive::Int);
+    let ty = MirType::semantic(integer);
+    let list = MirType::semantic(types.array(integer));
+    let mut f = function(ty);
+    f.locals.push(MirLocal {
+        id: MirLocalId(4),
+        name: None,
+        ty: list,
+        mutable: false,
+        span: Span::default(),
+    });
+    f.blocks = vec![block(
+        0,
+        vec![
+            yield_stmt(ty),
+            MirStatement {
+                kind: MirStatementKind::RuntimeCall {
+                    destination: None,
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::Channel(MirSermoOp::ReleaseStorage),
+                        args: vec![MirOperand::Place(MirPlace::local(MirLocalId(4)))],
+                        return_ty: ty,
+                    },
+                },
+                span: Span::default(),
+            },
+        ],
+        MirTerminatorKind::Return(None),
+    )];
+    // The channel admission proof rejects an unrelated marker; exercise the
+    // liveness helper directly, independently of channel ownership.
+    let blocks = f.blocks.iter().map(|b| (b.id.0, b)).collect();
+    let point = super::continuation_plan::ResumePoint {
+        pc: 1,
+        block: MirBlockId(0),
+        statement: 0,
+    };
+    assert!(!super::continuation_plan::slot_live_after_yield(
+        &blocks,
+        &point,
+        Slot::Local(MirLocalId(4))
+    ));
+}
