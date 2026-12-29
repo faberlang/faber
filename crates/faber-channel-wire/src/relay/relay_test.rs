@@ -113,3 +113,143 @@ fn routes_splices_and_disconnect() {
     );
     assert!(r.splices.is_empty());
 }
+
+fn transit_relay() -> Relay {
+    let mut r = Relay::new(1, 7);
+    for slot in 1..=2 {
+        r.connect(id(slot), None).unwrap();
+        deliver(&mut r, id(slot), hello((slot + 1) as u16));
+    }
+    deliver(
+        &mut r,
+        id(2),
+        Relay::frame(
+            FrameKind::Lsa,
+            encode_lsa(3, 1, 1, &[1], &["service".into()]),
+        ),
+    );
+    r.take_actions();
+    r
+}
+fn open(conv: u32) -> RawFrame {
+    let mut f = Relay::frame(FrameKind::Open, vec![]);
+    f.route = "service".into();
+    f.ttl = 3;
+    f.conv_id = conv;
+    f
+}
+
+#[test]
+fn allocation_wrap_and_duplicate_open_preserve_existing_splices() {
+    let mut r = transit_relay();
+    r.conns.get_mut(&id(2)).unwrap().next_conv = u32::MAX;
+    deliver(&mut r, id(1), open(9));
+    assert_eq!(frames(r.take_actions())[0].1.conv_id, u32::MAX);
+    deliver(&mut r, id(1), open(11));
+    assert_eq!(frames(r.take_actions())[0].1.conv_id, 1);
+    r.conns.get_mut(&id(2)).unwrap().next_conv = u32::MAX;
+    deliver(&mut r, id(1), open(13));
+    assert_eq!(frames(r.take_actions())[0].1.conv_id, 3);
+    assert_eq!(r.active_splices(), 3);
+    deliver(&mut r, id(1), open(9));
+    let actions = r.take_actions();
+    assert!(
+        actions
+            .iter()
+            .any(|a| matches!(a, Action::Close { connection } if *connection == id(1)))
+    );
+    let cancels = frames(actions);
+    assert_eq!(
+        cancels
+            .iter()
+            .filter(|(_, f)| f.kind == FrameKind::Cancel)
+            .count(),
+        3
+    );
+    assert_eq!(r.active_splices(), 0);
+}
+
+#[test]
+fn host_close_discards_abandoned_sends_but_keeps_open_before_cancel() {
+    let mut r = transit_relay();
+    deliver(&mut r, id(1), open(9));
+    let ping = Relay::frame(FrameKind::Ping, vec![]);
+    deliver(&mut r, id(1), ping);
+    r.close(id(1)).unwrap();
+    let actions = r.take_actions();
+    assert!(
+        !actions
+            .iter()
+            .any(|a| matches!(a, Action::Send { connection, .. } if *connection == id(1)))
+    );
+    let sent = frames(actions);
+    let kinds: Vec<_> = sent
+        .iter()
+        .filter(|(cid, _)| *cid == id(2))
+        .map(|(_, f)| f.kind)
+        .collect();
+    assert_eq!(&kinds[..2], &[FrameKind::Open, FrameKind::Cancel]);
+    assert_eq!(r.active_splices(), 0);
+}
+
+#[test]
+fn endpoint_aware_and_legacy_dbd_exchange() {
+    use crate::routing::{decode_lsa, encode_dbd_summary, encode_endpoint_dbd};
+    let mut r = Relay::new(1, 7);
+    r.set_endpoints(vec!["tcp://example.com:443".into()])
+        .unwrap();
+    for (slot, aware) in [(1, false), (2, true)] {
+        r.connect(id(slot), None).unwrap();
+        let mut h = hello((slot + 1) as u16);
+        if !aware {
+            h.payload = encode_value_vec(&Value::Map(vec![
+                ("kind".into(), Value::Str("mesh".into())),
+                ("node_id".into(), Value::Int((slot + 1) as i64)),
+            ]));
+        }
+        deliver(&mut r, id(slot), h);
+        r.take_actions();
+        let payload = if aware {
+            encode_endpoint_dbd(&[])
+        } else {
+            encode_dbd_summary(&[])
+        };
+        deliver(&mut r, id(slot), Relay::frame(FrameKind::Dbd, payload));
+        let entries = frames(r.take_actions());
+        let own = entries
+            .iter()
+            .find_map(|(_, f)| {
+                (f.kind == FrameKind::Lsa)
+                    .then(|| decode_lsa(&f.payload))
+                    .flatten()
+                    .filter(|l| l.origin == 1)
+            })
+            .unwrap();
+        assert_eq!(!own.endpoints.is_empty(), aware);
+    }
+}
+
+#[test]
+fn route_cache_refreshes_when_lsa_changes() {
+    let mut r = transit_relay();
+    deliver(&mut r, id(1), open(9));
+    assert_eq!(r.active_splices(), 1);
+    assert!(r.route_cache.borrow().is_some());
+    r.take_actions();
+    deliver(
+        &mut r,
+        id(2),
+        Relay::frame(FrameKind::Lsa, encode_lsa(3, 1, 2, &[1], &[])),
+    );
+    assert!(r.route_cache.borrow().is_none());
+    r.take_actions();
+    deliver(&mut r, id(1), open(11));
+    assert!(
+        frames(r.take_actions())
+            .iter()
+            .any(|(cid, frame)| *cid == id(1)
+                && frame.kind == FrameKind::Error
+                && frame.conv_id == 11)
+    );
+    assert_eq!(r.active_splices(), 1);
+}

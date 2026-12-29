@@ -18,14 +18,30 @@ pub struct LsaData {
 
 /// Accept newer advertisements, including an endpoint-aware upgrade at equal version.
 pub fn should_accept_lsa(previous: &LsaData, incoming: &LsaData) -> bool {
-    let old = (previous.incarnation, previous.seq);
+    should_accept_lsa_parts(
+        (previous.incarnation, previous.seq),
+        &previous.neighbors,
+        &previous.routes,
+        &previous.endpoints,
+        incoming,
+    )
+}
+
+/// Compare an advertisement against borrowed prior fields without copying them.
+pub fn should_accept_lsa_parts(
+    old: (u64, u64),
+    neighbors: &[u16],
+    routes: &[String],
+    endpoints: &[String],
+    incoming: &LsaData,
+) -> bool {
     let new = (incoming.incarnation, incoming.seq);
     new > old
         || (new == old
-            && previous.endpoints.is_empty()
+            && endpoints.is_empty()
             && !incoming.endpoints.is_empty()
-            && previous.neighbors == incoming.neighbors
-            && previous.routes == incoming.routes)
+            && neighbors == incoming.neighbors
+            && routes == incoming.routes)
 }
 
 /// Whether a conversation frame terminates both halves of a transit splice.

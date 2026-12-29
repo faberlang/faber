@@ -53,15 +53,31 @@ impl Relay {
     }
 
     fn next_hop(&self, route: &str) -> Option<u16> {
-        let seen = self.reachable();
-        self.lsdb
-            .values()
-            .filter_map(|lsa| {
-                let &(distance, first) = seen.get(&lsa.origin)?;
-                (lsa.routes.iter().any(|r| r == route)).then_some((distance, lsa.origin, first))
-            })
-            .min_by_key(|&(d, origin, _)| (d, origin))
-            .and_then(|(_, _, first)| first)
+        if self.route_cache.borrow().is_none() {
+            let seen = self.reachable();
+            let mut nodes: Vec<_> = self
+                .lsdb
+                .values()
+                .filter_map(|lsa| {
+                    let &(distance, Some(first)) = seen.get(&lsa.origin)? else {
+                        return None;
+                    };
+                    Some((distance, lsa.origin, first, lsa))
+                })
+                .collect();
+            nodes.sort_unstable_by_key(|&(distance, origin, _, _)| (distance, origin));
+            let mut routes = HashMap::new();
+            for (_, _, first, lsa) in nodes {
+                for name in &lsa.routes {
+                    routes.entry(name.clone()).or_insert(first);
+                }
+            }
+            *self.route_cache.borrow_mut() = Some(routes);
+        }
+        self.route_cache
+            .borrow()
+            .as_ref()
+            .and_then(|routes| routes.get(route).copied())
     }
     pub(super) fn error(&mut self, id: ConnectionId, conv: u32, hops: u8, msg: &str) {
         let mut frame = Self::frame(FrameKind::Error, encode_value_vec(&Value::Str(msg.into())));
@@ -72,6 +88,11 @@ impl Relay {
         self.send(id, frame);
     }
     pub(super) fn open(&mut self, id: ConnectionId, mut frame: RawFrame) {
+        if frame.conv_id == 0 || self.splices.contains_key(&(id, frame.conv_id)) {
+            // A duplicate cannot be rejected on the wire without terminating the old call.
+            self.drop_connection(id, true);
+            return;
+        }
         if frame.ttl == 0 {
             self.error(id, frame.conv_id, frame.hops, "ttl_exceeded");
             return;
@@ -90,7 +111,20 @@ impl Relay {
         let Role::Mesh(peer) = conn.role else {
             return;
         };
-        let conv = conn.next_conv;
+        let start = conn.next_conv;
+        let mut conv = start;
+        while self.splices.contains_key(&(other, conv)) {
+            let next = conv.wrapping_add(2);
+            conv = if next == 0 {
+                if self.node_id < peer { 1 } else { 2 }
+            } else {
+                next
+            };
+            if conv == start {
+                self.error(id, frame.conv_id, frame.hops, "no_route");
+                return;
+            }
+        }
         let next = conv.wrapping_add(2);
         conn.next_conv = if next == 0 {
             if self.node_id < peer { 1 } else { 2 }

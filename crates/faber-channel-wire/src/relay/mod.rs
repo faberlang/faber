@@ -5,6 +5,7 @@ mod transit;
 
 use crate::protocol::{FrameDecoder, FrameKind, ProtoError, RawFrame, encode_raw_frame};
 use crate::routing::LsaData;
+use std::cell::RefCell;
 use std::collections::HashMap;
 
 #[cfg(test)]
@@ -76,6 +77,7 @@ pub struct Relay {
     splices: HashMap<(ConnectionId, u32), Splice>,
     actions: Vec<Action>,
     endpoints: Vec<String>,
+    route_cache: RefCell<Option<HashMap<String, u16>>>,
 }
 impl Relay {
     pub fn new(node_id: u16, incarnation: u64) -> Self {
@@ -90,6 +92,7 @@ impl Relay {
             splices: HashMap::new(),
             actions: Vec::new(),
             endpoints: Vec::new(),
+            route_cache: RefCell::new(None),
         };
         relay.originate();
         relay
@@ -159,6 +162,10 @@ impl Relay {
     pub fn take_actions(&mut self) -> Vec<Action> {
         std::mem::take(&mut self.actions)
     }
+    /// Number of active bidirectional transit conversations.
+    pub fn active_splices(&self) -> usize {
+        self.splices.len() / 2
+    }
     /// Set locally advertised endpoints, validating the production wire constraints.
     pub fn set_endpoints(&mut self, mut endpoints: Vec<String>) -> Result<(), RelayError> {
         if endpoints.len() > crate::routing::MAX_LSA_ENDPOINTS
@@ -202,6 +209,12 @@ impl Relay {
         let Some(conn) = self.conns.remove(&id) else {
             return;
         };
+        if !request_close {
+            // The host has already lost this connection; writes queued for it cannot be delivered.
+            self.actions.retain(
+                |action| !matches!(action, Action::Send { connection, .. } if *connection == id),
+            );
+        }
         if request_close {
             self.actions.push(Action::Close { connection: id });
         }

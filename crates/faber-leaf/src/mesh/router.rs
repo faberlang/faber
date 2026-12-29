@@ -31,15 +31,11 @@ fn lsa_payload_for_peer(entry: &LsaEntry, supports_endpoints: bool) -> Vec<u8> {
 }
 
 fn should_accept_lsa(prev: &LsaEntry, decoded: &faber_channel_wire::routing::LsaData) -> bool {
-    faber_channel_wire::routing::should_accept_lsa(
-        &faber_channel_wire::routing::LsaData {
-            origin: prev.origin,
-            incarnation: prev.incarnation,
-            seq: prev.seq,
-            neighbors: prev.neighbors.clone(),
-            routes: prev.routes.clone(),
-            endpoints: prev.endpoints.clone(),
-        },
+    faber_channel_wire::routing::should_accept_lsa_parts(
+        (prev.incarnation, prev.seq),
+        &prev.neighbors,
+        &prev.routes,
+        &prev.endpoints,
         decoded,
     )
 }

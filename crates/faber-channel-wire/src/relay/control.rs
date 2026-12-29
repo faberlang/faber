@@ -59,6 +59,7 @@ impl Relay {
         self.send_dbd(id);
     }
     pub(super) fn originate(&mut self) {
+        self.route_cache.get_mut().take();
         self.seq = self.seq.saturating_add(1);
         let mut neighbors: Vec<_> = self.peers.keys().copied().collect();
         neighbors.sort_unstable();
@@ -190,6 +191,7 @@ impl Relay {
         incoming.endpoints.dedup();
         let origin = incoming.origin;
         self.lsdb.insert(origin, incoming);
+        self.route_cache.get_mut().take();
         self.flood(origin, Some(id));
     }
 }
