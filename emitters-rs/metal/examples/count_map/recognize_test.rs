@@ -36,10 +36,6 @@ fn rejects_geometry_and_mutated_semantics() {
             "(\"value\" (string \"1431655764\"))",
         ),
         (
-            "(\"value\" (string \"256\"))",
-            "(\"value\" (string \"257\"))",
-        ),
-        (
             "(\"value\" (string \"0\")))))))) (\"var\" (number 50))",
             "(\"value\" (string \"1\")))))))) (\"var\" (number 50))",
         ),
@@ -55,4 +51,16 @@ fn rejects_geometry_and_mutated_semantics() {
             "accepted mutation: {old}"
         );
     }
+
+    // An offset can be valid in isolation while disagreeing with the other
+    // geometries. The generator must reject that cross-plan mismatch.
+    let old = "(\"value\" (string \"256\"))";
+    assert!(source.contains(old));
+    let mutated = source.replacen(old, "(\"value\" (string \"257\"))", 1);
+    let mut plans: Vec<_> = INPUTS
+        .iter()
+        .map(|(width, rows, text)| recognize::recognize(&decode(text), *width, *rows).unwrap())
+        .collect();
+    plans[0] = recognize::recognize(&decode(&mutated), 32, 32).unwrap();
+    assert!(generate::generate(&plans, 1).is_err());
 }

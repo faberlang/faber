@@ -33,4 +33,5 @@ The example tests include self-contained synthetic KIR inputs for four widths.
 They decode each input, verify recognition and native Metal population counts,
 and mutate the first input to check geometry, admission, mask, offset,
 accumulator and store-policy refusals. Each mutation must still decode, so a
-parser failure cannot count as a recognizer refusal.
+parser failure cannot count as a refusal. The offset control checks consistency
+across the four plans at generation time.
