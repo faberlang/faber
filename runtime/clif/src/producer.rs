@@ -117,7 +117,7 @@ thread_local! {
 /// pair the body holds the other halves of, and the body's thread. Dropping
 /// this is cancellation: the body's parks all resolve as disconnection.
 struct ProducerEntry {
-    /// The run generation the handle was issued in; a restore after a reset
+    /// The generation the handle was issued with; a restore after a reset
     /// drops the entry instead of aliasing a future handle.
     generation: u32,
     /// Resume signal: one `()` per permitted run of the body.
@@ -137,16 +137,18 @@ enum Slot {
     /// A resumable producer, parked between steps.
     Live(Box<ProducerEntry>),
     /// Taken out by a `producer_next` that is running its body now.
-    InFlight,
+    InFlight(u32),
 }
 
-/// The process-global producer table. Handles combine a run generation with a
+/// The process-global producer table. Handles combine a unique issuance generation with a
 /// one-based slot index, so a reset cannot make an old handle resolve to a
 /// producer installed by a later run, and an in-flight slot is never reissued,
 /// so a nested producer cannot alias the producer whose body started it.
 struct ProducerTable {
+    /// Next unique issuance generation, or zero when exhausted.
     generation: u32,
     slots: Vec<Slot>,
+    free: Vec<usize>,
 }
 
 const HANDLE_INDEX_MASK: u64 = u32::MAX as u64;
@@ -157,6 +159,7 @@ impl ProducerTable {
         Self {
             generation: 1,
             slots: Vec::new(),
+            free: Vec::new(),
         }
     }
 
@@ -170,14 +173,10 @@ impl ProducerTable {
             .drain(..)
             .filter_map(|slot| match slot {
                 Slot::Live(entry) => Some(entry),
-                Slot::Free | Slot::InFlight => None,
+                Slot::Free | Slot::InFlight(_) => None,
             })
             .collect();
-        self.generation = if self.generation == 0 || self.generation == MAX_HANDLE_GENERATION {
-            0
-        } else {
-            self.generation + 1
-        };
+        self.free.clear();
         entries
     }
 
@@ -188,11 +187,7 @@ impl ProducerTable {
         if self.generation == 0 {
             return Err(entry);
         }
-        let slot = self
-            .slots
-            .iter()
-            .position(|slot| matches!(slot, Slot::Free))
-            .unwrap_or(self.slots.len());
+        let slot = self.free.last().copied().unwrap_or(self.slots.len());
         let Some(index) = u32::try_from(slot)
             .ok()
             .and_then(|index| index.checked_add(1))
@@ -204,19 +199,25 @@ impl ProducerTable {
             return Err(entry);
         };
         entry.generation = self.generation;
+        self.generation = if self.generation == MAX_HANDLE_GENERATION {
+            0
+        } else {
+            self.generation + 1
+        };
         if slot == self.slots.len() {
             self.slots.push(Slot::Live(Box::new(entry)));
         } else {
+            self.free.pop();
             self.slots[slot] = Slot::Live(Box::new(entry));
         }
         Ok(handle)
     }
 
-    /// The slot index a handle of the current generation names.
+    /// Decode a handle's slot index; the slot validates its generation.
     fn index(&self, handle: i64) -> Option<usize> {
         let encoded = u64::try_from(handle).ok()?;
         let generation = u32::try_from(encoded >> 32).ok()?;
-        if generation == 0 || generation != self.generation {
+        if generation == 0 {
             return None;
         }
         usize::try_from(encoded & HANDLE_INDEX_MASK)
@@ -232,13 +233,14 @@ impl ProducerTable {
     /// generation, or a slot not live (a finished or in-flight handle).
     fn resume(&mut self, handle: i64) -> Option<(usize, Box<ProducerEntry>)> {
         let index = self.index(handle)?;
+        let generation = u32::try_from(u64::try_from(handle).ok()? >> 32).ok()?;
         let slot = self.slots.get_mut(index)?;
-        if !matches!(slot, Slot::Live(_)) {
+        if !matches!(slot, Slot::Live(entry) if entry.generation == generation) {
             return None;
         }
-        match std::mem::replace(slot, Slot::InFlight) {
+        match std::mem::replace(slot, Slot::InFlight(generation)) {
             Slot::Live(entry) => Some((index, entry)),
-            Slot::Free | Slot::InFlight => None,
+            Slot::Free | Slot::InFlight(_) => None,
         }
     }
 
@@ -246,13 +248,17 @@ impl ProducerTable {
     /// in-flight or free slot is left as it is.
     fn cancel(&mut self, handle: i64) -> Option<Box<ProducerEntry>> {
         let index = self.index(handle)?;
+        let generation = u32::try_from(u64::try_from(handle).ok()? >> 32).ok()?;
         let slot = self.slots.get_mut(index)?;
-        if !matches!(slot, Slot::Live(_)) {
+        if !matches!(slot, Slot::Live(entry) if entry.generation == generation) {
             return None;
         }
         match std::mem::replace(slot, Slot::Free) {
-            Slot::Live(entry) => Some(entry),
-            Slot::Free | Slot::InFlight => None,
+            Slot::Live(entry) => {
+                self.free.push(index);
+                Some(entry)
+            }
+            Slot::Free | Slot::InFlight(_) => None,
         }
     }
 
@@ -261,9 +267,8 @@ impl ProducerTable {
     /// hands the entry back so the caller cancels and joins it outside the
     /// table lock rather than aliasing a live handle.
     fn restore(&mut self, index: usize, entry: Box<ProducerEntry>) -> Option<Box<ProducerEntry>> {
-        if entry.generation == self.generation
-            && let Some(slot) = self.slots.get_mut(index)
-            && matches!(slot, Slot::InFlight)
+        if let Some(slot) = self.slots.get_mut(index)
+            && matches!(slot, Slot::InFlight(generation) if *generation == entry.generation)
         {
             *slot = Slot::Live(entry);
             None
@@ -275,11 +280,11 @@ impl ProducerTable {
     /// Free an in-flight reservation whose producer reached its terminal
     /// outcome.
     fn release(&mut self, index: usize, generation: u32) {
-        if generation == self.generation
-            && let Some(slot) = self.slots.get_mut(index)
-            && matches!(slot, Slot::InFlight)
+        if let Some(slot) = self.slots.get_mut(index)
+            && matches!(slot, Slot::InFlight(slot_generation) if *slot_generation == generation)
         {
             *slot = Slot::Free;
+            self.free.push(index);
         }
     }
 }
