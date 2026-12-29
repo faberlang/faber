@@ -140,14 +140,14 @@ enum Slot {
     InFlight(u32),
 }
 
-/// The process-global producer table. Handles combine a unique issuance generation with a
+/// The process-global producer table. Handles combine a per-slot generation with a
 /// one-based slot index, so a reset cannot make an old handle resolve to a
 /// producer installed by a later run, and an in-flight slot is never reissued,
 /// so a nested producer cannot alias the producer whose body started it.
 struct ProducerTable {
-    /// Next unique issuance generation, or zero when exhausted.
-    generation: u32,
     slots: Vec<Slot>,
+    /// Last issued generation for each slot, retained across resets.
+    generations: Vec<u32>,
     free: Vec<usize>,
 }
 
@@ -157,26 +157,26 @@ const MAX_HANDLE_GENERATION: u32 = (i64::MAX as u64 >> 32) as u32;
 impl ProducerTable {
     const fn new() -> Self {
         Self {
-            generation: 1,
             slots: Vec::new(),
+            generations: Vec::new(),
             free: Vec::new(),
         }
     }
 
     /// Take every live producer out for cancellation and invalidate all
     /// handles. Callers must close the returned entries after releasing the
-    /// table lock. Generation exhaustion permanently disables new handles
-    /// rather than allowing an old generation to be reused.
+    /// table lock. Retain generation high-water marks to prevent reuse.
     fn reset(&mut self) -> Vec<Box<ProducerEntry>> {
-        let entries = self
-            .slots
-            .drain(..)
-            .filter_map(|slot| match slot {
-                Slot::Live(entry) => Some(entry),
-                Slot::Free | Slot::InFlight(_) => None,
-            })
-            .collect();
         self.free.clear();
+        let mut entries = Vec::new();
+        for (index, slot) in self.slots.iter_mut().enumerate() {
+            if let Slot::Live(entry) = std::mem::replace(slot, Slot::Free) {
+                entries.push(entry);
+            }
+            if self.generations[index] < MAX_HANDLE_GENERATION {
+                self.free.push(index);
+            }
+        }
         entries
     }
 
@@ -184,9 +184,6 @@ impl ProducerTable {
     /// back when the generation or slot index cannot be represented by the ABI
     /// handle so the caller can cancel and join it outside the table lock.
     fn register(&mut self, mut entry: ProducerEntry) -> Result<i64, ProducerEntry> {
-        if self.generation == 0 {
-            return Err(entry);
-        }
         let slot = self.free.last().copied().unwrap_or(self.slots.len());
         let Some(index) = u32::try_from(slot)
             .ok()
@@ -194,35 +191,34 @@ impl ProducerTable {
         else {
             return Err(entry);
         };
-        let encoded = (u64::from(self.generation) << 32) | u64::from(index);
+        let generation = self.generations.get(slot).copied().unwrap_or(0) + 1;
+        let encoded = (u64::from(generation) << 32) | u64::from(index);
         let Ok(handle) = i64::try_from(encoded) else {
             return Err(entry);
         };
-        entry.generation = self.generation;
-        self.generation = if self.generation == MAX_HANDLE_GENERATION {
-            0
-        } else {
-            self.generation + 1
-        };
+        entry.generation = generation;
         if slot == self.slots.len() {
             self.slots.push(Slot::Live(Box::new(entry)));
+            self.generations.push(generation);
         } else {
             self.free.pop();
             self.slots[slot] = Slot::Live(Box::new(entry));
+            self.generations[slot] = generation;
         }
         Ok(handle)
     }
 
     /// Decode a handle's slot index; the slot validates its generation.
-    fn index(&self, handle: i64) -> Option<usize> {
+    fn decode(handle: i64) -> Option<(usize, u32)> {
         let encoded = u64::try_from(handle).ok()?;
         let generation = u32::try_from(encoded >> 32).ok()?;
         if generation == 0 {
             return None;
         }
-        usize::try_from(encoded & HANDLE_INDEX_MASK)
+        let index = usize::try_from(encoded & HANDLE_INDEX_MASK)
             .ok()?
-            .checked_sub(1)
+            .checked_sub(1)?;
+        Some((index, generation))
     }
 
     /// Take a live entry out for one rendezvous, leaving its slot reserved
@@ -232,8 +228,7 @@ impl ProducerTable {
     /// `None` for handle 0, a negative handle, a handle from another
     /// generation, or a slot not live (a finished or in-flight handle).
     fn resume(&mut self, handle: i64) -> Option<(usize, Box<ProducerEntry>)> {
-        let index = self.index(handle)?;
-        let generation = u32::try_from(u64::try_from(handle).ok()? >> 32).ok()?;
+        let (index, generation) = Self::decode(handle)?;
         let slot = self.slots.get_mut(index)?;
         if !matches!(slot, Slot::Live(entry) if entry.generation == generation) {
             return None;
@@ -247,15 +242,16 @@ impl ProducerTable {
     /// Remove a live entry for good (a cancel), freeing its slot. An
     /// in-flight or free slot is left as it is.
     fn cancel(&mut self, handle: i64) -> Option<Box<ProducerEntry>> {
-        let index = self.index(handle)?;
-        let generation = u32::try_from(u64::try_from(handle).ok()? >> 32).ok()?;
+        let (index, generation) = Self::decode(handle)?;
         let slot = self.slots.get_mut(index)?;
         if !matches!(slot, Slot::Live(entry) if entry.generation == generation) {
             return None;
         }
         match std::mem::replace(slot, Slot::Free) {
             Slot::Live(entry) => {
-                self.free.push(index);
+                if generation < MAX_HANDLE_GENERATION {
+                    self.free.push(index);
+                }
                 Some(entry)
             }
             Slot::Free | Slot::InFlight(_) => None,
@@ -284,7 +280,9 @@ impl ProducerTable {
             && matches!(slot, Slot::InFlight(slot_generation) if *slot_generation == generation)
         {
             *slot = Slot::Free;
-            self.free.push(index);
+            if generation < MAX_HANDLE_GENERATION {
+                self.free.push(index);
+            }
         }
     }
 }

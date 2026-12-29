@@ -138,14 +138,27 @@ fn producer_reset_rejects_taken_entry_and_old_release() {
 }
 
 #[test]
-fn producer_generation_exhaustion_fails_closed_across_reset() {
+fn producer_generation_exhaustion_retires_only_the_exhausted_slot() {
     let mut table = ProducerTable::new();
-    table.generation = MAX_HANDLE_GENERATION;
+    let old = table.register(table_entry()).ok().unwrap();
+    assert!(table.cancel(old).is_some());
+    table.generations[0] = MAX_HANDLE_GENERATION - 1;
     let handle = table.register(table_entry()).ok().unwrap();
-    assert!(table.register(table_entry()).is_err());
+    assert_eq!(
+        ProducerTable::decode(handle),
+        Some((0, MAX_HANDLE_GENERATION))
+    );
     assert!(table.cancel(handle).is_some());
+    let replacement = table.register(table_entry()).ok().unwrap();
+    assert_eq!(ProducerTable::decode(replacement), Some((1, 1)));
+    assert!(table.cancel(old).is_none());
+    assert!(table.cancel(handle).is_none());
     table.reset();
-    assert!(table.register(table_entry()).is_err());
+    let after_reset = table.register(table_entry()).ok().unwrap();
+    assert_eq!(ProducerTable::decode(after_reset), Some((1, 2)));
+    assert!(table.cancel(replacement).is_none());
+    assert!(table.cancel(handle).is_none());
+    assert!(table.cancel(after_reset).is_some());
 }
 
 unsafe extern "C" fn three_value_body(env: *mut c_void) -> i64 {
