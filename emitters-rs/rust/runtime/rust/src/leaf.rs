@@ -32,19 +32,19 @@ impl HostDispatch for LeafDispatch {
             normalized_request.route = normalized_route;
             return start_database(&normalized_request, responses, cancellation);
         }
+        if normalized_route == "tempus:dormiet" {
+            return crate::timer::start(&opener_args(&request.opener), responses, cancellation);
+        }
         // Runtime dispatch starts after releasing the conversation lock, so
         // responses may safely lock it. Keep ordinary leaf work on a worker:
-        // several routes can block on I/O or sleep, and startup should remain
+        // several routes can block on I/O, and startup should remain
         // non-blocking. Pure clock reads use `frame.rs`'s inline path instead.
         thread::spawn(move || {
             if cancellation.is_cancelled() {
                 let _ = responses.cancel();
                 return;
             }
-            let reply = if normalized_route == "tempus:dormiet" {
-                let args = opener_args(&request.opener);
-                leaf::clock::sleep_interruptible(&args, &|| cancellation.is_cancelled())
-            } else if leaf::is_route(&normalized_route) {
+            let reply = if leaf::is_route(&normalized_route) {
                 let args = opener_args(&request.opener);
                 match leaf::serve(&normalized_route, &args) {
                     Some(result) => result,
@@ -176,8 +176,8 @@ fn deliver_reply(reply: Reply, mut send: impl FnMut(FrameStatus, Valor)) {
 /// encoding is the shared [`deliver_reply`] and the error terminal is the
 /// shared fault-facts payload, so this path is behavior-identical to the
 /// spawned thread in [`LeafDispatch::start`], which keeps every other leaf
-/// route (blocking, side-effecting, or cancellable — `tempus:dormiet`
-/// included).
+/// route that needs blocking or side-effecting work. Sleep uses the shared
+/// timer owner instead.
 pub(crate) fn serve_pure_read_inline(
     request: &SermoRequest,
     cancellation: &Cancellation,
