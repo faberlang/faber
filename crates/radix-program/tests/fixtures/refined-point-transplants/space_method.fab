@@ -1,0 +1,12 @@
+import from "./base"
+
+#  Caller predicates at provider's exact byte span..
+@ public
+fn local() → signed ∴ (point<base.Grid { with x ≡ 2 }> { x ← 2 }).x
+
+import from "./space_owner"
+
+main {
+    let point<space_owner.Tool> tool ← space_owner.make_tool()
+    assert tool.check() ≡ false
+}

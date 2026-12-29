@@ -214,7 +214,8 @@ pub(super) fn capture_units(
             &mut unit.analysis,
             air_plan,
             source_rewrites,
-        );
+        )
+        .map_err(|message| vec![mir_lowering_diag(&path, message)])?;
         let lowered = lower_unit_with_air_imports(
             unit,
             &cli_plan.entry_records,
@@ -246,8 +247,15 @@ pub(super) fn capture_units(
                 let nominals = NominalIdentities::capture(analysis);
                 let aliases =
                     imported_method_source_rewrites(analysis, path, &links.method_targets);
-                let air =
-                    air_backward::materialize_for_caller(path, analysis, air_plan, source_rewrites);
+                let air = match air_backward::materialize_for_caller(
+                    path,
+                    analysis,
+                    air_plan,
+                    source_rewrites,
+                ) {
+                    Ok(air) => air,
+                    Err(message) => return Ok(Err(vec![mir_lowering_diag(path, message)])),
+                };
                 let bundle = match air_backward::prepare_with_roots(
                     analysis,
                     &air,

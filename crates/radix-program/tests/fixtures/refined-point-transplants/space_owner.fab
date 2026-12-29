@@ -1,0 +1,13 @@
+import from "./base"
+
+@ public
+space Tool {
+    axis signed k ∈ [1, 2]
+
+    fn check() → bool ∴ null ⊨ point<base.Grid { with x ≡ 1 }>
+}
+
+@ public
+fn make_tool() → point<Tool> {
+    return point<Tool> { k ← 1 }
+}

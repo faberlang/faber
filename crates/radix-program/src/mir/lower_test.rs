@@ -82,6 +82,14 @@ fn sibling_space_metadata_rehomes_distinct_definitions_and_refinements() {
         target.space_refinement(first_spans[&(7, 9)]),
         target.space_refinement(second_spans[&(7, 9)])
     );
+    let mut type_only = TypeTable::new();
+    type_only.point(radix_types::SpaceRef::Refine {
+        base: Box::new(radix_types::SpaceRef::Named(DefId(4100))),
+        span: (7, 9),
+    });
+    let type_only_spans = rehome_space_refinement_spans(&type_only, &target);
+    assert_ne!(type_only_spans[&(7, 9)], first_spans[&(7, 9)]);
+    assert_ne!(type_only_spans[&(7, 9)], second_spans[&(7, 9)]);
 }
 
 #[test]

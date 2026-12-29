@@ -1,0 +1,10 @@
+import from "./base"
+
+@ public
+fn local() → signed ∴ (point<base.Grid { with x ≡ 2 }> { x ← 2 }).x
+
+import from "./owner"
+
+main {
+    assert owner.ONE.x ≡ 1
+}

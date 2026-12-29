@@ -181,6 +181,7 @@ pub(super) fn imported_space_methods_for_caller<'a>(
                 &source.interner,
                 &mut caller.interner,
             );
+            let unmapped_space_refinement = std::cell::Cell::new(false);
             let nominal = NominalImportContext {
                 nominal_map: &nominal_map,
                 def_remap: &empty_def_remap,
@@ -189,6 +190,7 @@ pub(super) fn imported_space_methods_for_caller<'a>(
                 param_symbols: &param_symbols,
                 record_field_symbols: &record_field_symbols,
                 space_refinement_spans: None,
+                unmapped_space_refinement: &unmapped_space_refinement,
             };
 
             let mut def_remap: HashMap<DefId, DefId> = variant_map;
@@ -248,6 +250,16 @@ pub(super) fn imported_space_methods_for_caller<'a>(
                     Some(&nominal),
                 ));
             }
+            if unmapped_space_refinement.replace(false) {
+                imported_types.clear();
+                diagnostics.push(mir_issue_diag(
+                    caller_path,
+                    "package_mir_imported_space_method_unsupported",
+                    "imported space method contains a refined point without a checked refinement mapping"
+                        .to_owned(),
+                ));
+                continue;
+            }
 
             for method_idx in method_indices {
                 let method_spec = &domain.methods[method_idx];
@@ -293,6 +305,16 @@ pub(super) fn imported_space_methods_for_caller<'a>(
                         continue;
                     }
                 };
+                if unmapped_space_refinement.replace(false) {
+                    imported_types.clear();
+                    diagnostics.push(mir_issue_diag(
+                        caller_path,
+                        "package_mir_imported_space_method_unsupported",
+                        "imported space method contains a refined point without a checked refinement mapping"
+                            .to_owned(),
+                    ));
+                    continue;
+                }
                 let method = HirSpaceMethod {
                     def_id: method_spec.def_id,
                     name: remap_symbol(src_method.name, &source.interner, &mut caller.interner),

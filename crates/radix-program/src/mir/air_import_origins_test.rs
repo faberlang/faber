@@ -123,7 +123,7 @@ fn wrap() → f32 { return util.make() }
         .collect();
     let mut source_rewrites = links.sources.clone();
     let mut next_synthetic = links.next_synthetic;
-    let plan = super::collect_air_import_plan(
+    let mut plan = super::collect_air_import_plan(
         &entry_path,
         &package.nodes[&entry_id].analysis,
         &entry_interface,
@@ -135,7 +135,81 @@ fn wrap() → f32 { return util.make() }
         &mut next_synthetic,
     );
     let caller = &mut package.nodes.get_mut(&entry_id).unwrap().analysis;
-    let imported = super::materialize_for_caller(&entry_path, caller, &plan, &source_rewrites);
+    // Distinct provider and caller predicates at the identical span must not silently collide.
+    // Keep this probe separate from the original caller so the existing origin proof remains intact.
+    let target = plan.targets_by_caller[&entry_path][0].clone();
+    let provider_predicate =
+        radix_types::SpacePredicateExpr::Value(radix_types::SpaceAxisValue::Int(1));
+    let caller_predicate =
+        radix_types::SpacePredicateExpr::Value(radix_types::SpaceAxisValue::Int(99));
+    assert_ne!(provider_predicate, caller_predicate);
+    let (original_return, original_provider_refinement) = {
+        let provider = plan.providers.get_mut(&target.provider_path).unwrap();
+        let prev_refinement = provider.analysis.types.space_refinement((7, 9)).cloned();
+        provider
+            .analysis
+            .types
+            .register_space_refinement((7, 9), provider_predicate.clone());
+        let point = provider
+            .analysis
+            .types
+            .point(radix_types::SpaceRef::Refine {
+                base: Box::new(radix_types::SpaceRef::Named(radix_types::DefId(4100))),
+                span: (7, 9),
+            });
+        let item = provider
+            .analysis
+            .hir
+            .items
+            .iter_mut()
+            .find(|item| item.def_id == target.provider_def)
+            .unwrap();
+        let radix_module::hir::HirItemKind::Function(function) = &mut item.kind else {
+            panic!("provider function")
+        };
+        (function.ret_ty.replace(point), prev_refinement)
+    };
+    let mut collision_caller = caller.clone();
+    collision_caller
+        .types
+        .register_space_refinement((7, 9), caller_predicate.clone());
+    assert_eq!(
+        plan.providers[&target.provider_path]
+            .analysis
+            .types
+            .space_refinement((7, 9)),
+        Some(&provider_predicate)
+    );
+    assert_eq!(
+        collision_caller.types.space_refinement((7, 9)),
+        Some(&caller_predicate)
+    );
+    let error =
+        super::materialize_for_caller(&entry_path, &mut collision_caller, &plan, &source_rewrites)
+            .expect_err("unmapped refined point must refuse");
+    assert!(error.contains("refined point without a checked refinement mapping"));
+    {
+        let provider = plan.providers.get_mut(&target.provider_path).unwrap();
+        if let Some(prev) = original_provider_refinement {
+            provider
+                .analysis
+                .types
+                .register_space_refinement((7, 9), prev);
+        }
+        let item = provider
+            .analysis
+            .hir
+            .items
+            .iter_mut()
+            .find(|item| item.def_id == target.provider_def)
+            .unwrap();
+        let radix_module::hir::HirItemKind::Function(function) = &mut item.kind else {
+            panic!("provider function")
+        };
+        function.ret_ty = original_return;
+    }
+    let imported =
+        super::materialize_for_caller(&entry_path, caller, &plan, &source_rewrites).unwrap();
     assert_eq!(imported.len(), 1);
     let air = radix_module::air::lower_program_with_imports(
         &caller.hir,
@@ -289,7 +363,8 @@ fn air_import_preserves_unroll_origins() {
         .collect();
     assert_eq!(caller_iters, (0..=1).collect::<BTreeSet<_>>());
 
-    let imported = super::materialize_for_caller(&entry_path, caller, &plan, &source_rewrites);
+    let imported =
+        super::materialize_for_caller(&entry_path, caller, &plan, &source_rewrites).unwrap();
     assert_eq!(
         caller.air_forward_origins, caller_before,
         "rehoming must not rewrite the caller's origin table"
