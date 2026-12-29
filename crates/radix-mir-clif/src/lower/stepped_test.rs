@@ -36,6 +36,28 @@ static PEAK_THREADS: AtomicUsize = AtomicUsize::new(0);
 /// Balanced call-frame depth across `CALL_ENTER` and `CALL_LEAVE`.
 static CALL_DEPTH: AtomicIsize = AtomicIsize::new(0);
 static STEP_ENTRIES: AtomicUsize = AtomicUsize::new(0);
+static STATIC_ROUTES: Mutex<Vec<(String, usize)>> = Mutex::new(Vec::new());
+
+unsafe extern "C" fn register_static_route(
+    _: *const c_void,
+    route: *const u8,
+    len: i64,
+    handler: *const c_void,
+) {
+    if route.is_null() || handler.is_null() || len <= 0 {
+        return;
+    }
+    let bytes = unsafe { std::slice::from_raw_parts(route, len as usize) };
+    if let Ok(route) = std::str::from_utf8(bytes) {
+        let mut routes = STATIC_ROUTES.lock().unwrap();
+        routes.retain(|(name, _)| name != route);
+        routes.push((route.to_owned(), handler as usize));
+    }
+}
+
+unsafe extern "C" fn union_has_tag(_: *const c_void, handle: *const StubPresent, tag: i32) -> i8 {
+    i8::from(unsafe { handle.as_ref() }.is_some_and(|present| present.tag == tag))
+}
 
 unsafe extern "C" fn step_entry(_arena: *const c_void, id: i64) {
     if id == 1 {
@@ -471,6 +493,14 @@ unsafe extern "C" fn opt_bits(_: *const c_void, opt: *mut StubPresent) -> i64 {
 
 unsafe extern "C" fn opt_some(_: *const c_void, tag: i32, bits: i64) -> *mut StubPresent {
     Box::into_raw(Box::new(StubPresent { tag, bits }))
+}
+
+unsafe extern "C" fn dyn_box(arena: *const c_void, tag: i32, bits: i64) -> *mut StubPresent {
+    assert!(matches!(
+        i64::from(tag),
+        crate::abi::TAG_INT | crate::abi::TAG_FLOAT | crate::abi::TAG_BOOL | crate::abi::TAG_TEXT
+    ));
+    unsafe { opt_some(arena, tag, bits) }
 }
 
 fn span() -> Span {
@@ -1026,6 +1056,7 @@ fn run_with_meta_and_counter(
     *COUNTS.lock().unwrap() = Counts::new();
     PRODUCERS.lock().unwrap().clear();
     CONVERSATIONS.lock().unwrap().clear();
+    STATIC_ROUTES.lock().unwrap().clear();
     ACTIVE_THREADS.store(0, Ordering::SeqCst);
     PEAK_THREADS.store(0, Ordering::SeqCst);
     CALL_DEPTH.store(0, Ordering::SeqCst);
@@ -1088,6 +1119,12 @@ fn run_with_meta_and_counter(
         (crate::abi::RECORD_GET.name, record_get as *const u8),
         (crate::abi::OPT_BITS.name, opt_bits as *const u8),
         (crate::abi::OPT_SOME.name, opt_some as *const u8),
+        (crate::abi::DYN_BOX.name, dyn_box as *const u8),
+        (crate::abi::UNION_HAS_TAG.name, union_has_tag as *const u8),
+        (
+            crate::abi::SERMO_REGISTER_STATIC_ROUTE.name,
+            register_static_route as *const u8,
+        ),
     ];
     let jit = crate::lower::lower_program_jit(&input, &stubs).expect("stepped walk lowers");
     // SAFETY: every runtime entry is a local stub with the declared ABI.

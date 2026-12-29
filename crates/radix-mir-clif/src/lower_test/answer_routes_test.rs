@@ -27,6 +27,28 @@ static SERIAL: Mutex<()> = Mutex::new(());
 static OUTPUT: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static PRODUCERS: Mutex<Vec<Option<StubProducer>>> = Mutex::new(Vec::new());
 static CONVERSATIONS: Mutex<Vec<Option<StubConversation>>> = Mutex::new(Vec::new());
+static STATIC_ROUTES: Mutex<Vec<(String, usize)>> = Mutex::new(Vec::new());
+
+unsafe extern "C" fn register_static_route(
+    _: *const c_void,
+    route: *const u8,
+    len: i64,
+    handler: *const c_void,
+) {
+    if route.is_null() || handler.is_null() || len <= 0 {
+        return;
+    }
+    let bytes = unsafe { std::slice::from_raw_parts(route, len as usize) };
+    if let Ok(route) = std::str::from_utf8(bytes) {
+        let mut routes = STATIC_ROUTES.lock().unwrap();
+        routes.retain(|(name, _)| name != route);
+        routes.push((route.to_owned(), handler as usize));
+    }
+}
+
+unsafe extern "C" fn union_has_tag(_: *const c_void, handle: *const StubPresent, tag: i32) -> i8 {
+    i8::from(unsafe { handle.as_ref() }.is_some_and(|present| present.tag == tag))
+}
 
 type Body = unsafe extern "C" fn(*mut c_void) -> i64;
 
@@ -166,9 +188,13 @@ fn alloc_text(bytes: &[u8]) -> *const u8 {
 unsafe extern "C" fn set_tokens(
     _: *const c_void,
     _: *const u8,
+    _: i64,
     _: *const u8,
+    _: i64,
     _: *const u8,
+    _: i64,
     _: *const u8,
+    _: i64,
 ) {
 }
 unsafe extern "C" fn call_enter(_: *const c_void) {}
@@ -279,8 +305,19 @@ unsafe extern "C" fn record_get(_: *const c_void, record: *mut c_void, index: i6
 unsafe extern "C" fn opt_bits(_: *const c_void, opt: *mut StubPresent) -> i64 {
     unsafe { (*opt).bits }
 }
+unsafe extern "C" fn opt_bits_or(_: *const c_void, opt: *const StubPresent, fallback: i64) -> i64 {
+    unsafe { opt.as_ref() }.map_or(fallback, |present| present.bits)
+}
 unsafe extern "C" fn opt_some(_: *const c_void, tag: i32, bits: i64) -> *mut StubPresent {
     Box::into_raw(Box::new(StubPresent { tag, bits }))
+}
+
+unsafe extern "C" fn dyn_box(arena: *const c_void, tag: i32, bits: i64) -> *mut StubPresent {
+    assert!(matches!(
+        i64::from(tag),
+        abi::TAG_INT | abi::TAG_FLOAT | abi::TAG_BOOL | abi::TAG_TEXT
+    ));
+    unsafe { opt_some(arena, tag, bits) }
 }
 unsafe extern "C" fn duplicate(_: *const c_void, tag: i32, bits: i64) -> i64 {
     if bits == 0 {
@@ -632,6 +669,21 @@ unsafe extern "C" fn sermo_close(arena: *const c_void, handle: i64) -> i8 {
     1
 }
 
+unsafe extern "C" fn sermo_release(arena: *const c_void, handle: i64) {
+    let producer = {
+        let mut table = CONVERSATIONS.lock().unwrap();
+        usize::try_from(handle)
+            .ok()
+            .and_then(|index| index.checked_sub(1))
+            .and_then(|index| table.get_mut(index))
+            .and_then(Option::take)
+            .and_then(|conversation| conversation.producer)
+    };
+    if let Some(id) = producer {
+        unsafe { producer_finish(arena, id) };
+    }
+}
+
 fn run_jit(
     program: &MirProgram,
     types: &TypeTable,
@@ -648,6 +700,7 @@ fn run_jit(
     OUTPUT.lock().unwrap().clear();
     PRODUCERS.lock().unwrap().clear();
     CONVERSATIONS.lock().unwrap().clear();
+    STATIC_ROUTES.lock().unwrap().clear();
     let input = ProgramInput {
         structs,
         program,
@@ -682,7 +735,14 @@ fn run_jit(
         (abi::RECORD_SET.name, record_set as *const u8),
         (abi::RECORD_GET.name, record_get as *const u8),
         (abi::OPT_BITS.name, opt_bits as *const u8),
+        (abi::OPT_BITS_OR.name, opt_bits_or as *const u8),
         (abi::OPT_SOME.name, opt_some as *const u8),
+        (abi::DYN_BOX.name, dyn_box as *const u8),
+        (abi::UNION_HAS_TAG.name, union_has_tag as *const u8),
+        (
+            abi::SERMO_REGISTER_STATIC_ROUTE.name,
+            register_static_route as *const u8,
+        ),
         (abi::DUPLICATE.name, duplicate as *const u8),
         (abi::PRODUCER_START.name, producer_start as *const u8),
         (abi::PRODUCER_NEXT.name, producer_next as *const u8),
@@ -732,6 +792,7 @@ fn run_jit(
             sermo_fault_message as *const u8,
         ),
         (abi::SERMO_CLOSE.name, sermo_close as *const u8),
+        (abi::SERMO_RELEASE.name, sermo_release as *const u8),
     ];
     let jit = crate::lower::lower_program_jit(&input, &stubs)
         .expect("answer route program must lower without E0051");
