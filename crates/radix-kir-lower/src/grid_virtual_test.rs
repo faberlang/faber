@@ -120,6 +120,55 @@ fn virtual_tensor_reads_fuse_only_with_proven_bounds() {
 }
 
 #[test]
+fn virtual_multi_buffer_argmin_matches_independent_oracle() {
+    use radix_kir::build::expr::{add, buffer_at, load};
+    let left = [9., 1., 8., 2., 4., 3., 7., 6., 5., 0.];
+    let right = [0., 5., 1., 0., 3., 1., 2., 1., 0., 9.];
+    let expected = left
+        .iter()
+        .zip(right.iter())
+        .enumerate()
+        .min_by(|(_, (a, b)), (_, (c, d))| {
+            let x: f32 = **a + **b;
+            let y: f32 = **c + **d;
+            x.total_cmp(&y)
+        })
+        .unwrap()
+        .0 as u64;
+    let mut spec = virtual_spec(FoldOp::ArgMin, 10, false);
+    spec.output_elem = ScalarType::U64;
+    let term = &mut spec.virtual_domain.as_mut().unwrap().term;
+    let coord = Expr::Var(term.coords[0]);
+    term.value = add(
+        load(buffer_at("left", coord.clone())),
+        load(buffer_at("right", coord)),
+    );
+    for name in ["left", "right"] {
+        term.captures.push(TermCapture::Tensor {
+            name: name.into(),
+            elem: ScalarType::F32,
+            axes: vec![0],
+            static_count: Some(10),
+            static_extents: Some(vec![10]),
+        });
+    }
+    let target = Target::metal();
+    let program = build(&spec, &target, KernelTier::Default).unwrap();
+    radix_kir::validate(&program, &target).unwrap();
+    assert!(program.scratch.iter().all(|s| s.name != "virtual_terms"));
+    let mut memory = Memory::new()
+        .with_buffer("left", Buffer::from_f32(&left))
+        .with_buffer("right", Buffer::from_f32(&right))
+        .with_buffer("out", Buffer::zeroed(ScalarType::U64, 1))
+        .with_buffer("present", Buffer::zeroed(ScalarType::U32, 1));
+    run(&program, &mut memory).unwrap();
+    assert_eq!(
+        u64::from_le_bytes(memory.buffer("out").unwrap().bytes().try_into().unwrap()),
+        expected
+    );
+}
+
+#[test]
 fn virtual_seven_table_reads_fuse_with_wide_score() {
     use radix_kir::build::expr::{add, buffer_at, lit_int, load};
     let mut spec = virtual_spec(FoldOp::ArgMin, 10, false);
