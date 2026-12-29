@@ -4251,13 +4251,68 @@ fn interface_parameter_type_from_type_expr(
     Some(InterfaceTypeSnapshot::Ref(mutability, Box::new(snapshot)))
 }
 
+/// Snapshot applied generic arguments for a nominal base, preserving declaration order and
+/// argument kinds. `base` names the applied head for scoped-policy slot lookup; range and
+/// inferred-policy arguments have no portable form and reject the enclosing snapshot.
+fn interface_applied_args_from_generic_args(
+    params: &[radix_syntax::GenericArgExpr],
+    base: &str,
+    interner: &crate::lexer::Interner,
+    type_params: &BTreeSet<&str>,
+    nominal_kinds: &BTreeMap<String, InterfaceNominalKind>,
+    ctx: &SnapshotContext,
+) -> Option<Vec<crate::file_interface::InterfaceAppliedArg>> {
+    let mut applied_args = Vec::with_capacity(params.len());
+    for (index, param) in params.iter().enumerate() {
+        let arg = match param {
+            radix_syntax::GenericArgExpr::Type(_) | radix_syntax::GenericArgExpr::Name(_) => {
+                crate::file_interface::InterfaceAppliedArg::Type(interface_type_from_generic_arg(
+                    param,
+                    interner,
+                    type_params,
+                    nominal_kinds,
+                    ctx,
+                )?)
+            }
+            radix_syntax::GenericArgExpr::Size(size) => {
+                crate::file_interface::InterfaceAppliedArg::Size(interface_index_snapshot(size, interner)?)
+            }
+            radix_syntax::GenericArgExpr::Policy { name, .. } => {
+                let spelling = interner.resolve(name.name);
+                let policy = if type_params.contains(spelling) {
+                    crate::file_interface::InterfacePolicyArg::Param(spelling.to_owned())
+                } else {
+                    let slot = ctx
+                        .policy_domain_slots
+                        .get(base)
+                        .and_then(|slots| slots.get(index))
+                        .copied()
+                        .flatten();
+                    let value = if slot.is_some() {
+                        spelling.to_owned()
+                    } else {
+                        canonicalize_policy_member(spelling, ctx.locale_pack.as_ref())
+                    };
+                    crate::file_interface::InterfacePolicyArg::Policy(value)
+                };
+                crate::file_interface::InterfaceAppliedArg::Via(policy)
+            }
+            radix_syntax::GenericArgExpr::Range(_) | radix_syntax::GenericArgExpr::PolicyInfer { .. } => {
+                return None;
+            }
+        };
+        applied_args.push(arg);
+    }
+    Some(applied_args)
+}
+
 /// Translate the supported type-syntax subset into portable, arena-independent interface types.
 ///
 /// Requires the AST's interner, its in-scope generic names, and local nominal categories. This is
 /// not semantic type inference: bare generics stay `Param`, recognized canonical primitives and
 /// containers get structural forms, and unknown bare names become nominal guesses. Qualified
-/// nominals use the first path segment's import identity and the last segment's type name; generic
-/// qualified forms are unsupported. Unknown applied types return `None` rather than a guessed
+/// nominals use the first path segment's import identity and the last segment's type name, with
+/// applied arguments snapshotted like local applied nominals. Unknown applied types return `None` rather than a guessed
 /// application. Type access modes are handled only by the parameter-specific wrapper above.
 ///
 /// Two-member unions with `nihil` become `Option`; larger unions remain explicit. Callable and
@@ -4305,6 +4360,9 @@ fn interface_type_from_type_expr(
                     "u32" => Some(InterfaceTypeSnapshot::SizedNumeric(Primitive::Int, NumericWidth::U32)),
                     "u64" => Some(InterfaceTypeSnapshot::SizedNumeric(Primitive::Int, NumericWidth::U64)),
                     "f16" => Some(InterfaceTypeSnapshot::SizedNumeric(Primitive::Float, NumericWidth::F16)),
+                    // A guessed `bf16` nominal fails consumer import
+                    // (NominalTypeUnsupported { kind: Struct }) and drops the export.
+                    "bf16" => Some(InterfaceTypeSnapshot::SizedNumeric(Primitive::Float, NumericWidth::BF16)),
                     "f32" => Some(InterfaceTypeSnapshot::SizedNumeric(Primitive::Float, NumericWidth::F32)),
                     "f64" => Some(InterfaceTypeSnapshot::SizedNumeric(Primitive::Float, NumericWidth::F64)),
                     // The unbounded integer is a bare width marker, never a nominal.
@@ -4471,7 +4529,7 @@ fn interface_type_from_type_expr(
             let alternate = interface_type_from_type_expr(alternate, interner, type_params, nominal_kinds, ctx)?;
             Some(InterfaceTypeSnapshot::PromissumFailable(Box::new(success), Box::new(alternate)))
         }
-        TypeExprKind::Qualified(path, params) if params.is_empty() => {
+        TypeExprKind::Qualified(path, params) => {
             let name = path.last().map(|segment| interner.resolve(segment.name))?;
             // The leading path segment is the importing module's binding for
             // the sibling module (`visus.Visus`); resolve it to the sibling's
@@ -4482,7 +4540,19 @@ fn interface_type_from_type_expr(
                 .map(|segment| interner.resolve(segment.name))
                 .and_then(|binding| ctx.bindings.get(binding))
                 .cloned();
-            Some(nominal_snapshot_qualified(name, nominal_kinds, qualifier_identity))
+            let base = nominal_snapshot_qualified(name, nominal_kinds, qualifier_identity);
+            if params.is_empty() {
+                return Some(base);
+            }
+            // Qualified applied nominals (`quant.Bundle<size Out>`) occur in
+            // provider signatures whose home is a sibling module the consumer
+            // never imports directly. Dropping the whole export here left the
+            // consumer with a dynamic receiver (E1127) in format-mode
+            // analysis while check/run, which snapshot from analyzed
+            // providers, resolved the same signature.
+            let args =
+                interface_applied_args_from_generic_args(params, name, interner, type_params, nominal_kinds, ctx)?;
+            Some(InterfaceTypeSnapshot::Applied(Box::new(base), args))
         }
         TypeExprKind::Union(members) if members.len() == 2 => {
             let left = interface_type_from_type_expr(&members[0], interner, type_params, nominal_kinds, ctx)?;
