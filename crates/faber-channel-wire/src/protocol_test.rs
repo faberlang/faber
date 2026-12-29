@@ -1,6 +1,80 @@
 use super::*;
 
 #[test]
+fn partial_checkpoint_restores_every_split_and_coalesced_tail() {
+    let frame = RawFrame {
+        kind: FrameKind::Item,
+        flags: 3,
+        ttl: 2,
+        hops: 1,
+        conv_id: 4,
+        seq: 5,
+        deadline_ms: 6,
+        route: "route/é".into(),
+        payload: vec![42; 256 * 1024],
+    };
+    let mut wire = Vec::new();
+    encode_raw_frame(&frame, &mut wire).unwrap();
+    let splits = (0..=HEADER_LEN).chain([HEADER_LEN + 1, HEADER_LEN + 7, wire.len() - 1]);
+    for split in splits {
+        let mut decoder = FrameDecoder::from_partial(&wire[..split]).unwrap();
+        assert_eq!(decoder.pending_bytes(), &wire[..split]);
+        assert_eq!(decoder.next_frame().unwrap(), None);
+        decoder.push(&wire[split..]);
+        assert_eq!(decoder.next_frame().unwrap(), Some(frame.clone()));
+        assert_eq!(decoder.pending_bytes(), []);
+    }
+    let mut decoder = FrameDecoder::default();
+    decoder.push(&wire);
+    decoder.push(&wire);
+    decoder.push(&wire[..HEADER_LEN + 2]);
+    assert_eq!(decoder.next_frame().unwrap(), Some(frame.clone()));
+    assert_eq!(decoder.next_frame().unwrap(), Some(frame.clone()));
+    assert_eq!(decoder.pending_bytes(), &wire[..HEADER_LEN + 2]);
+    let mut restored = FrameDecoder::from_partial(decoder.pending_bytes()).unwrap();
+    restored.push(&wire[HEADER_LEN + 2..]);
+    assert_eq!(restored.next_frame().unwrap(), Some(frame));
+    assert_eq!(restored.pending_bytes(), []);
+}
+
+#[test]
+fn partial_checkpoint_rejects_invalid_prefixes_and_complete_frames() {
+    assert!(matches!(
+        FrameDecoder::from_partial(b"X"),
+        Err(ProtoError::BadMagic(_))
+    ));
+    assert!(matches!(
+        FrameDecoder::from_partial(b"FCH1\xff"),
+        Err(ProtoError::InvalidFrameKind(255))
+    ));
+    let mut wire = Vec::new();
+    let frame = RawFrame::with_value(FrameKind::Open, 0, 1, 0, 0, "abc", &Value::Nil);
+    encode_raw_frame(&frame, &mut wire).unwrap();
+    assert!(matches!(
+        FrameDecoder::from_partial(&wire),
+        Err(ProtoError::CompleteFrame)
+    ));
+    let mut invalid = wire.clone();
+    invalid[20..22].copy_from_slice(&u16::MAX.to_le_bytes());
+    assert!(matches!(
+        FrameDecoder::from_partial(&invalid[..22]),
+        Err(ProtoError::RouteTooLong(_))
+    ));
+    invalid = wire.clone();
+    invalid[24..28].copy_from_slice(&u32::MAX.to_le_bytes());
+    assert!(matches!(
+        FrameDecoder::from_partial(&invalid[..28]),
+        Err(ProtoError::PayloadTooLong(_))
+    ));
+    invalid = wire.clone();
+    invalid[HEADER_LEN] = 0xff;
+    assert!(matches!(
+        FrameDecoder::from_partial(&invalid[..=HEADER_LEN]),
+        Err(ProtoError::InvalidUtf8)
+    ));
+}
+
+#[test]
 fn round_trip_chunked_frames_all_value_types() {
     let val = Value::Map(vec![
         ("nil".into(), Value::Nil),
