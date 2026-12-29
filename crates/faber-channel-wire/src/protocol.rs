@@ -487,6 +487,18 @@ impl FrameDecoder {
     ///
     /// Returns a [`ProtoError`] for malformed, oversized, or complete input.
     pub fn from_partial(bytes: &[u8]) -> Result<Self, ProtoError> {
+        Self::validate_partial_bytes(bytes)?;
+        Ok(Self {
+            buf: bytes.to_vec(),
+            head: 0,
+        })
+    }
+
+    pub(crate) fn validate_partial(&self) -> Result<(), ProtoError> {
+        Self::validate_partial_bytes(self.pending_bytes())
+    }
+
+    fn validate_partial_bytes(bytes: &[u8]) -> Result<(), ProtoError> {
         let magic_len = bytes.len().min(MAGIC.len());
         if bytes[..magic_len] != MAGIC[..magic_len] {
             let mut magic = [0; 4];
@@ -524,10 +536,7 @@ impl FrameDecoder {
                 return Err(ProtoError::CompleteFrame);
             }
         }
-        Ok(Self {
-            buf: bytes.to_vec(),
-            head: 0,
-        })
+        Ok(())
     }
 
     /// Append freshly read stream bytes into the decoder buffer.
