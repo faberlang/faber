@@ -31,6 +31,12 @@ pub(super) const DEFAULT_UNIFIED_TARGETS: &[&str] = &["isa", "clif-jit", "c", "g
 /// Outcome of a target-local emission or preparation step before execution.
 #[derive(Clone, Debug)]
 pub(super) enum TargetPrep {
+    /// An ISA image executed by the same monitored isolation machinery as linked programs.
+    #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "mir-clif"))]
+    IsolatedIsa {
+        run: isolation::IsolatedRun,
+        output_dir: Option<PathBuf>,
+    },
     /// Runnable executable staged inside the target's private directory, ready for `ResidentSupervisor`.
     Runnable {
         program: PathBuf,
@@ -125,6 +131,7 @@ pub(super) trait BackendHooks {
         has_main_entry: bool,
         contract: &TargetContract,
         work_dir: &Path,
+        limits: &ResourceLimits,
     ) -> TargetPrep;
 
     fn prepare_clif_jit(
@@ -311,7 +318,40 @@ impl BackendHooks for ProductionBackends {
         has_main_entry: bool,
         contract: &TargetContract,
         work_dir: &Path,
+        limits: &ResourceLimits,
     ) -> TargetPrep {
+        #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "mir-clif"))]
+        if has_main_entry && contract.reject_tokens.is_empty() && is_single_threaded() {
+            if let Some(entry) = super::resident_isa::prepare(object_bytes) {
+                let output_dir = match prepare_file_output_dir(contract, work_dir) {
+                    Ok(dir) => dir,
+                    Err(diagnostics) => {
+                        return TargetPrep::Failed {
+                            phase: "setup",
+                            diagnostics,
+                        };
+                    }
+                };
+                let args = contract.resolve_args(output_dir.as_deref());
+                let mut run_limits = limits.clone();
+                run_limits.wall_timeout = contract.run_timeout;
+                let key = isolation::JobKey::new("resident-isa", "isa", 0);
+                if is_single_threaded() {
+                    return match isolation::run_isolated_fork(work_dir, &key, &run_limits, || {
+                        // SAFETY: entry belongs to the inherited validated image and the child
+                        // exits before the worker can evict that image.
+                        unsafe { faber_rt_clif::run_program(args, entry) }
+                    }) {
+                        Ok(run) => TargetPrep::IsolatedIsa { run, output_dir },
+                        Err(error) => TargetPrep::Failed {
+                            phase: "run",
+                            diagnostics: format!("resident ISA isolation: {error}"),
+                        },
+                    };
+                }
+            }
+        }
+        let _ = limits;
         prepare_isa_executable(object_bytes, has_main_entry, contract, work_dir)
     }
 

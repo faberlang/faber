@@ -564,6 +564,175 @@ pub(super) fn run_isolated(
     })
 }
 
+/// Execute a prepared image in a fork of a verified single-threaded worker.
+/// The caller must verify that no other threads exist immediately before calling.
+#[cfg(all(unix, feature = "mir-clif"))]
+pub(super) fn run_isolated_fork(
+    base_dir: &Path,
+    key: &JobKey,
+    limits: &ResourceLimits,
+    child_fn: impl FnOnce() -> i32,
+) -> Result<IsolatedRun, IsolationError> {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::io::AsRawFd;
+
+    if limits.wall_timeout.is_zero() || limits.rss_poll_interval.is_zero() {
+        return Err(IsolationError::InvalidLimits(
+            "timeouts and RSS poll interval must be greater than zero".to_owned(),
+        ));
+    }
+    let mut workspace = JobWorkspace::create(base_dir, key)
+        .map_err(|e| IsolationError::Workspace(e.to_string()))?;
+    let workspace_path = workspace.attempt_dir().to_path_buf();
+    let tmp = CString::new(workspace.tmp_dir().as_os_str().as_bytes())
+        .map_err(|e| IsolationError::Spawn(e.to_string()))?;
+    let cwd = CString::new(workspace.work_dir().as_os_str().as_bytes())
+        .map_err(|e| IsolationError::Spawn(e.to_string()))?;
+    let (stdout_read, stdout_write) =
+        open_cloexec_pipe().map_err(|e| IsolationError::Spawn(e.to_string()))?;
+    let (stderr_read, stderr_write) =
+        open_cloexec_pipe().map_err(|e| IsolationError::Spawn(e.to_string()))?;
+    let (mut status_read, status_write) =
+        open_cloexec_pipe().map_err(|e| IsolationError::Spawn(e.to_string()))?;
+    let input = fs::File::open("/dev/null").map_err(|e| IsolationError::Spawn(e.to_string()))?;
+    let specs = collect_rlimit_specs(limits);
+    let start = Instant::now();
+    // SAFETY: caller guarantees this worker is single-threaded; the child owns its copy
+    // of the image and exits without returning to the worker loop.
+    let pid = unsafe { libc::fork() };
+    if pid < 0 {
+        return Err(IsolationError::Spawn(
+            io::Error::last_os_error().to_string(),
+        ));
+    }
+    if pid == 0 {
+        let status_fd = status_write.as_raw_fd();
+        // SAFETY: child exclusively owns these descriptors and process state.
+        unsafe {
+            libc::close(status_read.as_raw_fd());
+            libc::close(stdout_read.as_raw_fd());
+            libc::close(stderr_read.as_raw_fd());
+            super::fork_control::close_in_child();
+            let mut failed = libc::setpgid(0, 0) != 0
+                || libc::dup2(input.as_raw_fd(), libc::STDIN_FILENO) < 0
+                || libc::dup2(stdout_write.as_raw_fd(), libc::STDOUT_FILENO) < 0
+                || libc::dup2(stderr_write.as_raw_fd(), libc::STDERR_FILENO) < 0;
+            if !limits.preserve_cwd && libc::chdir(cwd.as_ptr()) != 0 {
+                failed = true;
+            }
+            for name in [c"TMPDIR", c"TMP", c"TEMP"] {
+                if libc::setenv(name.as_ptr(), tmp.as_ptr(), 1) != 0 {
+                    failed = true;
+                }
+            }
+            if failed {
+                let _ = libc::write(status_fd, [0_u8, 0, 0, 0, 0].as_ptr().cast(), 5);
+                libc::_exit(127);
+            }
+            for spec in &specs {
+                if libc::setrlimit(spec.resource, &spec.limit) != 0 {
+                    let errno = io::Error::last_os_error()
+                        .raw_os_error()
+                        .unwrap_or(-1)
+                        .to_le_bytes();
+                    let record = [spec.tag, errno[0], errno[1], errno[2], errno[3]];
+                    let _ = libc::write(status_fd, record.as_ptr().cast(), record.len());
+                }
+            }
+            libc::close(status_fd);
+            libc::close(stdout_write.as_raw_fd());
+            libc::close(stderr_write.as_raw_fd());
+            libc::close(input.as_raw_fd());
+            let code =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(child_fn)).unwrap_or(101);
+            use std::io::Write;
+            let _ = io::stdout().flush();
+            let _ = io::stderr().flush();
+            libc::fflush(std::ptr::null_mut());
+            libc::_exit(code);
+        }
+    }
+    drop(status_write);
+    drop(stdout_write);
+    drop(stderr_write);
+    drop(input);
+    let mut raw = Vec::new();
+    let pid = pid as u32;
+    if let Err(e) = status_read.read_to_end(&mut raw) {
+        kill_process_group(pid);
+        unsafe { libc::waitpid(pid as libc::pid_t, std::ptr::null_mut(), 0) };
+        return Err(IsolationError::Spawn(e.to_string()));
+    }
+    if raw.chunks_exact(5).any(|r| r[0] == 0) {
+        kill_process_group(pid);
+        unsafe { libc::waitpid(pid as libc::pid_t, std::ptr::null_mut(), 0) };
+        return Err(IsolationError::Spawn("fork child setup failed".to_owned()));
+    }
+    let mut controls = ControlReport {
+        temp_isolation: ControlStatus::applied(workspace.tmp_dir().display().to_string()),
+        wall_timeout: ControlStatus::applied(format!("{}ms", limits.wall_timeout.as_millis())),
+        output_capture_limit: ControlStatus::applied(format!(
+            "stdout={}B, stderr={}B",
+            limits.max_stdout_bytes, limits.max_stderr_bytes
+        )),
+        process_group_cleanup: ControlStatus::applied("unix process_group(0) + killpg"),
+        ..ControlReport::default()
+    };
+    apply_rlimit_report(limits, &decode_rlimit_failures(&raw), &mut controls);
+    let streams = StreamPairDrain::spawn(
+        Some(stdout_read),
+        Some(stderr_read),
+        limits.max_stdout_bytes,
+        limits.max_stderr_bytes,
+    );
+    let monitor = monitor_process(|| poll_pid(pid), pid, limits, start, &mut controls);
+    let group_signaled = kill_process_group(pid);
+    let direct_reaped = if monitor.exit_status.is_some() {
+        true
+    } else {
+        let mut status = 0;
+        loop {
+            let rc = unsafe { libc::waitpid(pid as libc::pid_t, &mut status, 0) };
+            if rc >= 0 {
+                break true;
+            }
+            if io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
+                break false;
+            }
+        }
+    };
+    let group_empty = wait_group_empty(pid, GROUP_CLEANUP_GRACE);
+    let captured = streams.finish(Instant::now() + DRAIN_GRACE);
+    let (workspace_removed, cleanup_error) = match workspace.cleanup() {
+        Ok(()) => (!workspace_path.exists(), None),
+        Err(e) => (false, Some(e.to_string())),
+    };
+    Ok(IsolatedRun {
+        key: key.clone(),
+        workspace_path,
+        outcome: monitor.outcome,
+        stdout: captured.stdout.bytes,
+        stderr: captured.stderr.bytes,
+        stdout_truncated: captured.stdout.truncated,
+        stderr_truncated: captured.stderr.truncated,
+        stdout_discarded_bytes: captured.stdout.discarded_bytes,
+        stderr_discarded_bytes: captured.stderr.discarded_bytes,
+        max_stdout_bytes: limits.max_stdout_bytes,
+        max_stderr_bytes: limits.max_stderr_bytes,
+        elapsed: start.elapsed(),
+        peak_rss_bytes: monitor.peak_rss_bytes,
+        controls,
+        cleanup: CleanupReport {
+            direct_reaped,
+            group_signaled,
+            group_empty,
+            workspace_removed,
+            cleanup_error,
+        },
+    })
+}
+
 struct MonitorResult {
     outcome: RunOutcome,
     exit_status: Option<ExitStatus>,
@@ -583,6 +752,16 @@ fn monitor_child(
     start: Instant,
     controls: &mut ControlReport,
 ) -> MonitorResult {
+    monitor_process(|| poll_child(child), pid, limits, start, controls)
+}
+
+fn monitor_process(
+    mut poll: impl FnMut() -> io::Result<Option<(ExitStatus, Option<u64>)>>,
+    pid: u32,
+    limits: &ResourceLimits,
+    start: Instant,
+    controls: &mut ControlReport,
+) -> MonitorResult {
     let deadline = start + limits.wall_timeout;
     let mut next_rss_sample = start;
     let mut peak_rss: Option<u64> = None;
@@ -592,7 +771,7 @@ fn monitor_child(
     }
 
     loop {
-        match poll_child(child) {
+        match poll() {
             Ok(Some((status, exit_rss))) => {
                 if let Some(bytes) = exit_rss {
                     peak_rss = Some(peak_rss.map_or(bytes, |prev| prev.max(bytes)));
@@ -695,10 +874,13 @@ fn reap_child_bounded(child: &mut Child) -> bool {
 
 #[cfg(unix)]
 fn poll_child(child: &mut Child) -> io::Result<Option<(ExitStatus, Option<u64>)>> {
+    poll_pid(child.id())
+}
+
+#[cfg(unix)]
+fn poll_pid(id: u32) -> io::Result<Option<(ExitStatus, Option<u64>)>> {
     use std::os::unix::process::ExitStatusExt;
-    let Ok(pid) = libc::pid_t::try_from(child.id()) else {
-        return child.try_wait().map(|opt| opt.map(|st| (st, None)));
-    };
+    let pid = libc::pid_t::try_from(id).map_err(|_| io::Error::other("invalid child pid"))?;
     let mut raw_status: libc::c_int = 0;
     let mut usage = std::mem::MaybeUninit::<libc::rusage>::zeroed();
     // SAFETY: `pid` is owned by `child` and has not yet been reaped; `raw_status` and `usage`

@@ -104,6 +104,9 @@ libc = "0.2"
 [target.'cfg(target_os = "macos")'.dependencies]
 objc = "0.2"
 
+[target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
+object = { version = "0.39", default-features = false, features = ["read", "std"] }
+
 [build-dependencies]
 zstd = { version = "0.13", default-features = false }
 cc = "1"

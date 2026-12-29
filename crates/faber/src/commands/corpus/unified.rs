@@ -1095,6 +1095,7 @@ pub(super) fn run_single_case<H: BackendHooks>(
                                                 has_main_entry,
                                                 contract,
                                                 &case_work_dir,
+                                                &config.limits,
                                             ),
                                         EmitBytesOutcome::Refused { class, diagnostics } => {
                                             TargetPrep::Refused {
@@ -1425,6 +1426,74 @@ fn record_prep(
         return;
     }
     match prep {
+        #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "mir-clif"))]
+        TargetPrep::IsolatedIsa { run, output_dir } => {
+            let streams = super::supervisor::CapturedStreams {
+                stdout: run.stdout,
+                stderr: run.stderr,
+                stdout_truncated: run.stdout_truncated,
+                stderr_truncated: run.stderr_truncated,
+                stdout_discarded_bytes: run.stdout_discarded_bytes,
+                stderr_discarded_bytes: run.stderr_discarded_bytes,
+            };
+            let overflows = streams.overflow_reports(super::supervisor::StreamPolicy {
+                max_stdout_bytes: run.max_stdout_bytes,
+                max_stderr_bytes: run.max_stderr_bytes,
+            });
+            let (exit_code, signal, failure) = match run.outcome {
+                super::isolation::RunOutcome::Exited { code } => (Some(code), None, None),
+                super::isolation::RunOutcome::Signaled { signal } => (None, Some(signal), None),
+                super::isolation::RunOutcome::TimedOut { limit } => (
+                    None,
+                    None,
+                    Some(format!("timed out after {}ms", limit.as_millis())),
+                ),
+                super::isolation::RunOutcome::MemoryLimitExceeded {
+                    limit_bytes,
+                    observed_bytes,
+                } => (
+                    None,
+                    None,
+                    Some(format!(
+                        "memory limit {limit_bytes} exceeded ({observed_bytes} bytes)"
+                    )),
+                ),
+                super::isolation::RunOutcome::Unknown => {
+                    (None, None, Some("unknown child outcome".to_owned()))
+                }
+            };
+            let (status, refusal_class, reason) = match failure {
+                Some(reason) => ("fail", None, Some(reason)),
+                None => judge_run_against_contract(
+                    contract,
+                    exit_code,
+                    signal,
+                    &streams.stdout,
+                    &streams.stderr,
+                    output_dir.as_deref(),
+                    &overflows,
+                ),
+            };
+            reports.insert(
+                contract.target.clone(),
+                TargetReport {
+                    target: contract.target.clone(),
+                    status,
+                    phase: "run",
+                    refusal_class,
+                    reason,
+                    diagnostics: (!streams.stderr.is_empty())
+                        .then(|| String::from_utf8_lossy(&streams.stderr).into_owned()),
+                    exit_code,
+                    reanalyses: 0,
+                    elapsed_ms: elapsed_ms + run.elapsed.as_secs_f64() * 1000.0,
+                    controls: Some(run.controls),
+                    cleanup: Some(run.cleanup),
+                    tests: None,
+                    preflight_note: None,
+                },
+            );
+        }
         TargetPrep::Runnable {
             program,
             args,

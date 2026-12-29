@@ -237,6 +237,7 @@ impl BackendHooks for MockBackends {
         _has_main_entry: bool,
         contract: &TargetContract,
         _work_dir: &Path,
+        _limits: &super::super::isolation::ResourceLimits,
     ) -> TargetPrep {
         self.script_for("isa", contract)
     }
@@ -737,8 +738,13 @@ fn cross_platform_isa_refusal_path_never_panics_or_falls_back() {
     );
     let manifest = must(manifest::load_single_manifest(&input, &["isa"]), "manifest");
     let contract = manifest.cases[0].target("isa").expect("isa contract");
-    let prep =
-        ProductionBackends.prepare_isa_runnable(b"not-an-object", true, contract, work.path());
+    let prep = ProductionBackends.prepare_isa_runnable(
+        b"not-an-object",
+        true,
+        contract,
+        work.path(),
+        &super::super::isolation::ResourceLimits::default(),
+    );
     match prep {
         TargetPrep::Refused {
             phase, diagnostics, ..
