@@ -420,13 +420,26 @@ impl TaskSupervisor {
         let Some(record) = state.tasks.get_mut(task_id) else {
             return Err(format!("unknown task '{task_id}'"));
         };
+        let mut notification = None;
         if !record.status.is_terminal() {
             record.status = TaskStatus::Cancelled;
             record.output = Some("task cancelled".to_owned());
             record.control.cancel();
-            self.state.1.notify_all();
+            if record.notify {
+                notification = Some(TaskNotification {
+                    task_id: record.id.clone(),
+                    tool: record.tool.clone(),
+                    status: TaskStatus::Cancelled,
+                    text: "task cancelled".to_owned(),
+                });
+            }
         }
-        Ok(record.snapshot())
+        let snapshot = record.snapshot();
+        if let Some(note) = notification {
+            state.inbox.push_back(note);
+        }
+        self.state.1.notify_all();
+        Ok(snapshot)
     }
 
     /// Cancel every non-terminal task owned by this supervisor.
@@ -531,17 +544,33 @@ fn wait_unpoisoned<'a, T>(
 /// Register the four task lifecycle tools (`task_status`, `task_pause`,
 /// `task_resume`, `task_cancel`) against `dispatch`'s own [`TaskSupervisor`].
 pub fn register_task_tools(dispatch: &CliDispatch) {
+    register_task_tools_filtered(dispatch, None);
+}
+
+/// Register only the task lifecycle tools admitted by `allowed_tools` (or all
+/// four when `allowed_tools` is `None`).
+pub fn register_task_tools_filtered(dispatch: &CliDispatch, allowed_tools: Option<&[String]>) {
     let tasks = dispatch.tasks().clone();
-    dispatch.register_tool(Arc::new(TaskStatusTool {
-        tasks: tasks.clone(),
-    }));
-    dispatch.register_tool(Arc::new(TaskPauseTool {
-        tasks: tasks.clone(),
-    }));
-    dispatch.register_tool(Arc::new(TaskResumeTool {
-        tasks: tasks.clone(),
-    }));
-    dispatch.register_tool(Arc::new(TaskCancelTool { tasks }));
+    let allow =
+        |name: &str| allowed_tools.is_none_or(|names| names.iter().any(|entry| entry == name));
+    if allow("task_status") {
+        dispatch.register_tool(Arc::new(TaskStatusTool {
+            tasks: tasks.clone(),
+        }));
+    }
+    if allow("task_pause") {
+        dispatch.register_tool(Arc::new(TaskPauseTool {
+            tasks: tasks.clone(),
+        }));
+    }
+    if allow("task_resume") {
+        dispatch.register_tool(Arc::new(TaskResumeTool {
+            tasks: tasks.clone(),
+        }));
+    }
+    if allow("task_cancel") {
+        dispatch.register_tool(Arc::new(TaskCancelTool { tasks }));
+    }
 }
 
 struct TaskStatusTool {

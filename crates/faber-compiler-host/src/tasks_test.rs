@@ -63,3 +63,29 @@ fn pause_resume_with_steering_and_cancel_work_on_control_handle() {
     assert_eq!(woken.messages.len(), 1);
     assert!(woken.messages[0].contains("steered:focus on ISA"));
 }
+
+#[test]
+fn cancelled_notify_task_delivers_cancelled_notification_once() {
+    let tasks = TaskSupervisor::new();
+    let id = tasks.spawn_detached("long_job", true, |control: TaskControl| {
+        while !control.is_cancelled() {
+            thread::sleep(Duration::from_millis(5));
+        }
+        Ok("exited".to_owned())
+    });
+
+    let cancelled = tasks.cancel_task(&id).expect("cancel");
+    assert_eq!(cancelled["status"], "cancelled");
+
+    let woken = tasks.wait_inbox(None);
+    assert!(!woken.done);
+    assert_eq!(woken.messages.len(), 1);
+    assert!(woken.messages[0].contains(&id));
+    assert!(woken.messages[0].contains("cancelled"));
+
+    // Allow the background thread to reach finish_task and ensure no duplicate notification arrives.
+    thread::sleep(Duration::from_millis(25));
+    let drained = tasks.drain_inbox();
+    assert!(drained.messages.is_empty());
+    assert!(drained.done);
+}

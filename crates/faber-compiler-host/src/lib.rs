@@ -461,13 +461,17 @@ impl CliDispatch {
     /// (a tool whose definition does not declare
     /// `read_only_hint: true` is refused in read-only mode).
     pub fn call_tool(&self, tool: &str, arguments: &Value) -> String {
-        if let Some(entry) = self.inner.registry.get(tool) {
-            if self.inner.read_only && entry.definition().annotations.read_only_hint != Some(true) {
-                return format!("error: tool '{tool}' is not available in read-only mode");
+        let Some(entry) = self.inner.registry.get(tool) else {
+            if is_compiler_tool(tool) {
+                return format!("error: tool '{tool}' is not available in this session");
             }
-            if !is_compiler_tool(tool) {
-                return self.call_plugin(entry, arguments);
-            }
+            return format!("error: unknown MCP tool '{tool}'");
+        };
+        if self.inner.read_only && entry.definition().annotations.read_only_hint != Some(true) {
+            return format!("error: tool '{tool}' is not available in read-only mode");
+        }
+        if !is_compiler_tool(tool) {
+            return self.call_plugin(entry, arguments);
         }
         let (reply, receiver) = channel();
         let sent = self.inner.requests.send(Request::Call {

@@ -5,7 +5,7 @@
 //! worker, partitioned [`ToolRegistry`] subset, captured console output, and
 //! cooperative pause/resume/cancel via [`TaskControl`].
 
-use crate::tasks::{TaskControl, register_task_tools};
+use crate::tasks::{TaskControl, register_task_tools_filtered};
 use crate::{AgentTool, CliDispatch, ToolCtx};
 use radix_mcp::protocol::{ToolAnnotations, ToolDefinition};
 use serde_json::{Value, json};
@@ -226,17 +226,7 @@ fn run_child_agent(
         Arc::clone(&stdout_buf),
         Arc::clone(&stderr_buf),
     );
-    let allow_task_tools = allowed_tools.is_none_or(|names| {
-        names.iter().any(|name| {
-            matches!(
-                name.as_str(),
-                "task_status" | "task_pause" | "task_resume" | "task_cancel"
-            )
-        })
-    });
-    if allow_task_tools {
-        register_task_tools(&child);
-    }
+    register_task_tools_filtered(&child, allowed_tools);
     let next_config = config.next_depth();
     let allow_nested_spawn =
         allowed_tools.is_none_or(|names| names.iter().any(|name| name == "spawn_agent"));

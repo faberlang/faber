@@ -212,6 +212,44 @@ fn tools_call_route_dispatches_plugins_and_compiler_tools() {
 }
 
 #[test]
+fn forked_child_refuses_filtered_compiler_tools_and_respects_task_allowlist() {
+    let parent = dispatch();
+    parent.register_tool(Arc::new(EchoTool {
+        name: "read_file",
+        read_only: true,
+    }));
+    let allow = vec!["read_file".to_owned(), "task_status".to_owned()];
+    let child = parent.fork_child(
+        true,
+        Some(&allow),
+        crate::TaskControl::new(),
+        Arc::new(std::sync::Mutex::new(String::new())),
+        Arc::new(std::sync::Mutex::new(String::new())),
+    );
+    crate::tasks::register_task_tools_filtered(&child, Some(&allow));
+
+    // Only the exact allowlisted tools are visible in tools_list.
+    let listed = child.tools_list();
+    let names: Vec<&str> = listed["tools"]
+        .as_array()
+        .expect("tools array")
+        .iter()
+        .filter_map(|tool| tool["name"].as_str())
+        .collect();
+    assert_eq!(names, vec!["read_file", "task_status"]);
+
+    // Excluded compiler tool cannot execute by direct name either.
+    let refused = child.call_tool(
+        "faber_check_source",
+        &json!({ "source": "main { let signed x ← 1 }" }),
+    );
+    assert!(
+        refused.contains("not available in this session"),
+        "reply: {refused}"
+    );
+}
+
+#[test]
 fn panicking_plugin_degrades_and_worker_survives() {
     let host = dispatch();
     host.register_tool(Arc::new(PanicTool));
