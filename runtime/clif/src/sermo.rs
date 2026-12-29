@@ -3158,6 +3158,49 @@ pub extern "C" fn __faber_clif_v1_sermo_drain(arena: *const super::Arena, handle
     drain_with(arena, handle, full_or_active_binding());
 }
 
+/// Timer drain for explicitly admitted, abandonable async jobs. The host must
+/// use the standard clock service and drop the root arena after cancellation.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_async_timer_drain(arena: *const super::Arena, handle: i64) {
+    let binding = full_or_active_binding();
+    if super::async_timer::is_abandonable(arena) {
+        let delay = {
+            let mut table = CONVERSATIONS
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            slot(&mut table, handle).and_then(|open| {
+                if open.generator
+                    || open.handler_reply.is_some()
+                    || open.handler_error.is_some()
+                    || open.conversation.served.is_some()
+                {
+                    return None;
+                }
+                match (
+                    binding.normalize_route(open.conversation.route()).as_ref(),
+                    open.conversation.opener_arguments(),
+                ) {
+                    ("tempus:dormiet", [Arg::Int(ms)]) if *ms >= 0 => Some(*ms),
+                    _ => None,
+                }
+            })
+        };
+        if let Some(ms) = delay
+            && super::async_timer::__faber_clif_v1_async_timer_suspend(arena, ms) == 1
+        {
+            let mut table = CONVERSATIONS
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(open) = slot(&mut table, handle) {
+                open.conversation.served = Some(Ok(Reply::Unit));
+                open.fault = None;
+            }
+            return;
+        }
+    }
+    drain_with(arena, handle, binding);
+}
+
 /// Whether conversation `handle` is in a failed state: 1 when its slot has a
 /// recorded fault, or when the handle is unknown (fail closed), else 0.
 #[unsafe(no_mangle)]

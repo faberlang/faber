@@ -1466,6 +1466,11 @@ fn lower_function_body(
         let (inf_tracked, inf_owned_temps) = inf_tracked_locals(function, state.input.types);
         let mut protocol = ProtocolState::default();
         protocol.one_shot_sermo = conversation::one_shot_sermo_handles(function);
+        protocol.async_timer_sermo = conversation::async_timer_handles(
+            function,
+            state.input.interner,
+            &protocol.one_shot_sermo,
+        );
         let mut lower = FunctionLower {
             builder,
             state,

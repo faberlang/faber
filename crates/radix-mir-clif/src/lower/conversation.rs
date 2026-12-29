@@ -327,6 +327,49 @@ pub(super) fn one_shot_sermo_handles(function: &MirFunction) -> FxHashSet<Slot> 
         .collect()
 }
 
+/// Only async bodies carry the timer marker; sync wrappers retain ordinary drain.
+/// The runtime additionally requires an explicitly admitted host job.
+pub(super) fn async_timer_handles(
+    function: &MirFunction,
+    interner: &radix_lexer::Interner,
+    one_shot: &FxHashSet<Slot>,
+) -> FxHashSet<Slot> {
+    if !function.is_async {
+        return FxHashSet::default();
+    }
+    function
+        .blocks
+        .iter()
+        .flat_map(|block| &block.statements)
+        .filter_map(|stmt| {
+            let MirStatementKind::RuntimeCall {
+                destination: Some(dest),
+                call,
+            } = &stmt.kind
+            else {
+                return None;
+            };
+            if !matches!(call.intrinsic, MirIntrinsic::ChannelOpen) || !dest.projections.is_empty()
+            {
+                return None;
+            }
+            let [MirOperand::Constant(radix_mir::MirConstant::String(route))] =
+                call.args.as_slice()
+            else {
+                return None;
+            };
+            if !matches!(
+                interner.resolve(*route),
+                "tempus:dormiet" | "faber:clock/dormiet"
+            ) {
+                return None;
+            }
+            let slot = place_slot(dest);
+            one_shot.contains(&slot).then_some(slot)
+        })
+        .collect()
+}
+
 /// Use `SermoOpen` result types as conversation identities.
 pub(super) fn sermo_handle_types(program: &MirProgram) -> FxHashSet<TypeId> {
     let mut handles = FxHashSet::default();
@@ -463,6 +506,14 @@ impl FunctionLower<'_, '_> {
                 .contains(&Self::base_slot(place)),
             _ => false,
         };
+        let async_timer = match argument {
+            MirOperand::Temp(temp) => self.protocol.async_timer_sermo.contains(&Slot::Temp(*temp)),
+            MirOperand::Place(place) if place.projections.is_empty() => self
+                .protocol
+                .async_timer_sermo
+                .contains(&Self::base_slot(place)),
+            _ => false,
+        };
         let region = self.recovery_region(conversion);
         let crossing = conversion.recovery.is_none();
         if crossing && !self.abi.error_exit().accepts_sermo_crossing() {
@@ -477,7 +528,14 @@ impl FunctionLower<'_, '_> {
             if !matches!(reply, Reply::Drain) {
                 return Err(Decline::new("conversion without destination"));
             }
-            self.call_runtime(&abi::SERMO_DRAIN, &[handle])?;
+            self.call_runtime(
+                if async_timer {
+                    &abi::ASYNC_TIMER_DRAIN
+                } else {
+                    &abi::SERMO_DRAIN
+                },
+                &[handle],
+            )?;
             self.sermo_recovery_branch(handle, conversion, one_shot)?;
             if crossing {
                 self.sermo_fault_crossing(handle, one_shot)?;
@@ -490,7 +548,14 @@ impl FunctionLower<'_, '_> {
         let mut integer_status = None;
         let (value, rep) = match reply {
             Reply::Drain => {
-                self.call_runtime(&abi::SERMO_DRAIN, &[handle])?;
+                self.call_runtime(
+                    if async_timer {
+                        &abi::ASYNC_TIMER_DRAIN
+                    } else {
+                        &abi::SERMO_DRAIN
+                    },
+                    &[handle],
+                )?;
                 self.sermo_recovery_branch(handle, conversion, one_shot)?;
                 if crossing {
                     self.sermo_fault_crossing(handle, one_shot)?;

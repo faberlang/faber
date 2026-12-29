@@ -128,6 +128,77 @@ fn object_names_symbol(object: &[u8], name: &str) -> bool {
 }
 
 #[test]
+fn async_clock_drain_uses_host_marker_but_sync_clock_does_not() {
+    let mut types = TypeTable::new();
+    let handle = handle_ty(&mut types);
+    let void = MirType::semantic(types.primitive(Primitive::Void));
+    let mut interner = Interner::new();
+    let route = interner.intern("faber:clock/dormiet");
+    let conversion = MirConversion {
+        source_ty: handle,
+        target_ty: void,
+        flavor: MirConversionFlavor::Runtime,
+        params: Vec::new(),
+        recovery: None,
+        recovery_block: None,
+        store: None,
+        struct_defaults: Vec::new(),
+    };
+    let mut function = mk_fn(
+        Vec::new(),
+        vec![temp(0, handle)],
+        vec![mk_block(
+            0,
+            vec![
+                rt_stmt(
+                    MirIntrinsic::ChannelOpen,
+                    vec![MirOperand::Constant(MirConstant::String(route))],
+                    Some(MirPlace::temp(MirTempId(0))),
+                    handle,
+                ),
+                rt_stmt(
+                    MirIntrinsic::ChannelSetOpener,
+                    vec![
+                        MirOperand::Temp(MirTempId(0)),
+                        MirOperand::Constant(MirConstant::Int(1)),
+                    ],
+                    None,
+                    void,
+                ),
+                rt_stmt(
+                    MirIntrinsic::Convert(conversion),
+                    vec![MirOperand::Temp(MirTempId(0))],
+                    None,
+                    void,
+                ),
+            ],
+            MirTerminatorKind::Return(None),
+        )],
+        void,
+        None,
+    );
+    for (is_async, expected) in [
+        (false, "__faber_clif_v1_sermo_drain"),
+        (true, "__faber_clif_v1_async_timer_drain"),
+    ] {
+        function.is_async = is_async;
+        let program = MirProgram {
+            functions: vec![function.clone()],
+        };
+        let object = emit_program(
+            &program,
+            &types,
+            &interner,
+            Some(MirFunctionId(0)),
+            ["true", "false", "none", "tuple"].map(str::to_owned),
+            &StructMeta::default(),
+        )
+        .expect("clock drain lowers");
+        assert!(object_names_symbol(&object.bytes, expected));
+    }
+}
+
+#[test]
 fn one_shot_open_opener_convert_emits_sermo_release() {
     let mut types = TypeTable::new();
     let h = handle_ty(&mut types);

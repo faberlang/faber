@@ -73,6 +73,7 @@ pub(crate) mod float_sum {
         pub use crate::magnus::Magnus;
     }
 }
+pub mod async_timer;
 mod producer;
 mod promote;
 pub mod restricted_startup;

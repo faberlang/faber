@@ -474,6 +474,7 @@ pub fn runtime_symbols() -> Vec<(&'static str, *const u8)> {
         sym!(sermo, __faber_clif_v1_sermo_close_error),
         sym!(sermo, __faber_clif_v1_sermo_close_failed),
         sym!(sermo, __faber_clif_v1_sermo_drain),
+        sym!(sermo, __faber_clif_v1_async_timer_drain),
         sym!(sermo, __faber_clif_v1_sermo_failed),
         sym!(sermo, __faber_clif_v1_sermo_fault_kind),
         sym!(sermo, __faber_clif_v1_sermo_fault_message),

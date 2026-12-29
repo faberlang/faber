@@ -3108,6 +3108,12 @@ pub const SERMO_DRAIN: RuntimeSymbol = RuntimeSymbol {
     params: &[I64],
     ret: None,
 };
+/// Drain an async clock conversation, using a timer only in an admitted host job.
+pub const ASYNC_TIMER_DRAIN: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_async_timer_drain",
+    params: &[I64],
+    ret: None,
+};
 /// Whether a conversation is failed: (handle) -> 1 on fault or unknown handle, else 0.
 pub const SERMO_FAILED: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_sermo_failed",
@@ -5035,6 +5041,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     SERMO_FAULT_RECORD,
     SERMO_FAULT_MESSAGE,
     SERMO_DRAIN,
+    ASYNC_TIMER_DRAIN,
     SERMO_FAILED,
     SERMO_SEND,
     SERMO_RECEIVE,
