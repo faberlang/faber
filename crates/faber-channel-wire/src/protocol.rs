@@ -501,9 +501,9 @@ impl FrameDecoder {
             if len > MAX_ROUTE_BYTES {
                 return Err(ProtoError::RouteTooLong(len));
             }
-            Some(len)
+            len
         } else {
-            None
+            0
         };
         if bytes.len() >= HEADER_LEN {
             let payload_len = usize::try_from(u32::from_le_bytes([
@@ -513,12 +513,12 @@ impl FrameDecoder {
             if payload_len > MAX_PAYLOAD_BYTES {
                 return Err(ProtoError::PayloadTooLong(payload_len));
             }
-            let route_end = HEADER_LEN + route_len.expect("header includes route length");
+            let route_end = HEADER_LEN + route_len;
             let route = &bytes[HEADER_LEN..bytes.len().min(route_end)];
-            if let Err(err) = std::str::from_utf8(route) {
-                if err.error_len().is_some() || bytes.len() >= route_end {
-                    return Err(ProtoError::InvalidUtf8);
-                }
+            if let Err(err) = std::str::from_utf8(route)
+                && (err.error_len().is_some() || bytes.len() >= route_end)
+            {
+                return Err(ProtoError::InvalidUtf8);
             }
             if bytes.len() >= route_end + payload_len {
                 return Err(ProtoError::CompleteFrame);

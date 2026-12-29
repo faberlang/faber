@@ -22,7 +22,7 @@ fn partial_checkpoint_restores_every_split_and_coalesced_tail() {
         assert_eq!(decoder.next_frame().unwrap(), None);
         decoder.push(&wire[split..]);
         assert_eq!(decoder.next_frame().unwrap(), Some(frame.clone()));
-        assert!(decoder.pending_bytes().is_empty());
+        assert_eq!(decoder.pending_bytes(), []);
     }
     let mut decoder = FrameDecoder::default();
     decoder.push(&wire);
@@ -34,7 +34,7 @@ fn partial_checkpoint_restores_every_split_and_coalesced_tail() {
     let mut restored = FrameDecoder::from_partial(decoder.pending_bytes()).unwrap();
     restored.push(&wire[HEADER_LEN + 2..]);
     assert_eq!(restored.next_frame().unwrap(), Some(frame));
-    assert!(restored.pending_bytes().is_empty());
+    assert_eq!(restored.pending_bytes(), []);
 }
 
 #[test]
@@ -69,7 +69,7 @@ fn partial_checkpoint_rejects_invalid_prefixes_and_complete_frames() {
     invalid = wire.clone();
     invalid[HEADER_LEN] = 0xff;
     assert!(matches!(
-        FrameDecoder::from_partial(&invalid[..HEADER_LEN + 1]),
+        FrameDecoder::from_partial(&invalid[..=HEADER_LEN]),
         Err(ProtoError::InvalidUtf8)
     ));
 }
