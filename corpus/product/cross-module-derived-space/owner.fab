@@ -1,0 +1,12 @@
++++ faber
+@ public
+space Patch<size Side> {
+    axis unsigned edge ∈ [2, 4, 8]
+
+    with Side % edge ≡ 0
+
+    fn samples() → unsigned ∴ edge * edge
+}
+
+@ public
+space Patches = Patch<size 16>

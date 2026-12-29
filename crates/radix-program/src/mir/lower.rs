@@ -1947,7 +1947,14 @@ fn rehome_space_metadata(
         .map(|(_, domain)| domain.clone())
         .collect();
     domains.sort_by_key(|domain| domain.space_def_id.0);
-    let mut members = HashMap::new();
+    // WHY per-destination keys: a derived domain (`space Patches = Patch<size 16>`)
+    // shares its base domain's axis/method `DefId`s in the source arena, while a
+    // canonical destination domain reconstructed from an imported interface may
+    // carry distinct per-domain member identities (equal `origin`, different
+    // `DefId`). Keying by source member alone would reject that legitimate pair
+    // as conflicting identities; keying by (destination domain, source member)
+    // keeps each domain's remap consistent with its own canonical axes.
+    let mut members: HashMap<(DefId, DefId), DefId> = HashMap::new();
     for domain in &domains {
         let destination = definitions
             .get(&domain.space_def_id)
@@ -1971,7 +1978,7 @@ fn rehome_space_metadata(
                     return Err("canonical space axis origin mismatch".to_owned());
                 }
                 if members
-                    .insert(axis.def_id, target_axis.def_id)
+                    .insert((destination, axis.def_id), target_axis.def_id)
                     .is_some_and(|old| old != target_axis.def_id)
                 {
                     return Err("space axis has conflicting destination identities".to_owned());
@@ -1994,7 +2001,7 @@ fn rehome_space_metadata(
                     return Err("canonical space method origin mismatch".to_owned());
                 }
                 if members
-                    .insert(method.def_id, target_method.def_id)
+                    .insert((destination, method.def_id), target_method.def_id)
                     .is_some_and(|old| old != target_method.def_id)
                 {
                     return Err("space method has conflicting destination identities".to_owned());
@@ -2003,13 +2010,16 @@ fn rehome_space_metadata(
         }
     }
     for domain in &domains {
+        let destination = definitions[&domain.space_def_id];
         for member in domain
             .axes
             .iter()
             .map(|axis| axis.def_id)
             .chain(domain.methods.iter().map(|method| method.def_id))
         {
-            if let std::collections::hash_map::Entry::Vacant(slot) = members.entry(member) {
+            if let std::collections::hash_map::Entry::Vacant(slot) =
+                members.entry((destination, member))
+            {
                 let id = DefId(*next);
                 *next = next
                     .checked_add(1)
@@ -2028,7 +2038,7 @@ fn rehome_space_metadata(
             *name = remap_symbol(*name, source_interner, target_interner);
         }
         for axis in &mut domain.axes {
-            axis.def_id = members[&axis.def_id];
+            axis.def_id = members[&(destination, axis.def_id)];
             axis.name = remap_symbol(axis.name, source_interner, target_interner);
             axis.ty = types
                 .iter()
@@ -2075,7 +2085,7 @@ fn rehome_space_metadata(
             }
         }
         for method in &mut domain.methods {
-            method.def_id = members[&method.def_id];
+            method.def_id = members[&(destination, method.def_id)];
             method.name = remap_symbol(method.name, source_interner, target_interner);
             method.return_ty = types
                 .iter()
@@ -2083,7 +2093,7 @@ fn rehome_space_metadata(
                 .unwrap_or(method.return_ty);
             for dependency in &mut method.axis_deps {
                 *dependency = *members
-                    .get(dependency)
+                    .get(&(destination, *dependency))
                     .ok_or_else(|| "space method axis has no destination identity".to_owned())?;
             }
             for (name, index) in &mut method.size_bindings {
