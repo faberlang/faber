@@ -146,11 +146,11 @@ fn an_invalid_literal_width_conversion_passes_through() {
     let mut builder = FunctionBuilder::new(&types);
     let argument = HirExpression {
         id: HirId(1),
-        kind: HirExpressionKind::Literal(HirLiteral::Int(-1)),
+        kind: HirExpressionKind::Literal(HirLiteral::Int(65_536)),
         ty: Some(i32_ty),
         span: Span::default(),
     };
-    let operand = MirOperand::Constant(MirConstant::Int(-1));
+    let operand = MirOperand::Constant(MirConstant::Int(65_536));
     let lifted = builder.lift_extremum_operand_to_call_width(operand.clone(), &argument, MirType::semantic(u16_ty));
     assert_eq!(lifted, operand);
     assert!(builder.temps.is_empty());
