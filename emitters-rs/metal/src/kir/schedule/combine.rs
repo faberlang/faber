@@ -351,6 +351,29 @@ pub fn verify(
     if reduction.extent != extent {
         return Err("producer and combine extent differ".into());
     }
+    verify_recognized(k1, extent, groups_per_outer, groups, workgroup, max_start)
+}
+
+/// Verify the combine after the caller has already proven the producer and
+/// established its matching reduction extent.
+pub(super) fn verify_recognized(
+    k1: &Kernel,
+    extent: u32,
+    groups_per_outer: u32,
+    groups: u32,
+    workgroup: u32,
+    max_start: u32,
+) -> Result<(), String> {
+    if extent == 0
+        || extent > 256
+        || groups == 0
+        || workgroup == 0
+        || groups % workgroup != 0
+        || groups_per_outer == 0
+        || groups % groups_per_outer != 0
+    {
+        return Err("invalid extent or launch shape".into());
+    }
     let [
         Param::Scalar {
             name: scalar,

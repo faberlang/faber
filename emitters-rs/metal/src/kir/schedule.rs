@@ -1,6 +1,8 @@
 //! Explicitly opted-in producer schedule. The returned plan is conditional on
 //! the runtime preflight documented on [`ProducerPlan`]; ordinary printing and
 //! dispatch do not use this module.
+#[path = "schedule/combine.rs"]
+mod combine;
 #[path = "schedule/generate.rs"]
 mod generate;
 #[path = "schedule/index.rs"]
@@ -37,7 +39,138 @@ pub fn producer(program: &Program, shapes: &[Vec<u64>]) -> Option<ProducerPlan> 
     try_producer(program, shapes).ok()
 }
 
+/// Propose a full-output fused schedule after proving the combine stage.
+/// `rows` is the total output element count, one 128-thread workgroup each.
+/// The caller must enforce [`ProducerPlan`]'s buffer/value preflight, including
+/// exact combine shapes, and dispatch the fused kernel over all `rows`.
+/// The generated ABI has four buffers: table, prefixes, full output, and the
+/// original producer's last-tile scratch. The scratch must have the producer
+/// output's exact shape and be disjoint from the other three buffers.
+pub fn fused(
+    producer_program: &Program,
+    producer_shapes: &[Vec<u64>],
+    combine_program: &Program,
+    combine_shapes: &[Vec<u64>],
+) -> Option<ProducerPlan> {
+    try_fused(
+        producer_program,
+        producer_shapes,
+        combine_program,
+        combine_shapes,
+    )
+    .ok()
+}
+
+fn try_fused(
+    producer_program: &Program,
+    producer_shapes: &[Vec<u64>],
+    combine_program: &Program,
+    combine_shapes: &[Vec<u64>],
+) -> Result<ProducerPlan, String> {
+    let prepared = prepare_producer(producer_program, producer_shapes)?;
+    let producer_output = producer_shapes
+        .last()
+        .ok_or("missing producer output shape")?;
+    let [input, output] = match combine_shapes {
+        [scalar, input, output] if scalar_shape_supported(scalar) => [input, output],
+        [input, output] => [input, output],
+        _ => return Err("unexpected combine shapes".into()),
+    };
+    if input != producer_output
+        || output.as_slice()
+            != [
+                u64::from(prepared.max_start + prepared.start_step),
+                u64::from(prepared.per_outer),
+            ]
+    {
+        return Err("combine shapes differ".into());
+    }
+    if combine_program.target != producer_program.target
+        || !supported_target(&combine_program.target.0)
+        || combine_program.stages.len() != 1
+        || !combine_program.scratch.is_empty()
+        || combine_program.selection.is_some()
+    {
+        return Err("unsupported combine program".into());
+    }
+    let stage = &combine_program.stages[0];
+    let StageWork::Kernel(kernel) = &stage.work else {
+        return Err("combine is not a kernel".into());
+    };
+    if !matches!(
+        kernel.domain,
+        KernelDomain::Lane | KernelDomain::Cooperative
+    ) || kernel.signature != kernel.params
+        || !kernel.assumptions.is_empty()
+        || !kernel.shared.is_empty()
+        || !kernel.private.is_empty()
+    {
+        return Err("unsupported combine kernel".into());
+    }
+    let [
+        Param::Scalar { name: scalar, .. },
+        Param::Buffer { name: input, .. },
+        Param::Buffer { name: output, .. },
+    ] = kernel.params.as_slice()
+    else {
+        return Err("unsupported combine ABI".into());
+    };
+    if scalar == input || scalar == output || input == output {
+        return Err("duplicate combine binding".into());
+    }
+    if launch_lanes(&stage.launch)? != prepared.rows {
+        return Err("combine launch differs".into());
+    }
+    let workgroup = match stage.launch.workgroup[0]
+        .fold()
+        .map_err(|e| e.to_string())?
+    {
+        radix_kir::size::Size::Literal(n) => u32::try_from(n).map_err(|_| "workgroup too large")?,
+        _ => return Err("nonliteral workgroup".into()),
+    };
+    combine::verify_recognized(
+        kernel,
+        prepared.reduction.extent,
+        prepared.per_outer,
+        prepared.rows,
+        workgroup,
+        prepared.max_start,
+    )?;
+    let source = generate::generate_fused(&prepared.reduction, &prepared.bounds, prepared.rows)?;
+    Ok(prepared.into_plan(source, true))
+}
+
 fn try_producer(program: &Program, shapes: &[Vec<u64>]) -> Result<ProducerPlan, String> {
+    let prepared = prepare_producer(program, shapes)?;
+    let source = generate::generate_producer(&prepared.reduction, &prepared.bounds)?;
+    Ok(prepared.into_plan(source, false))
+}
+
+struct Prepared {
+    reduction: recognize::Reduction,
+    bounds: generate::ScheduleBounds,
+    rows: u32,
+    per_outer: u32,
+    start_step: u32,
+    max_start: u32,
+    max_terms: u32,
+    prefix_max: u8,
+}
+
+impl Prepared {
+    fn into_plan(self, source: String, fused: bool) -> ProducerPlan {
+        ProducerPlan {
+            source,
+            rows: if fused { self.bounds.groups } else { self.rows },
+            start_step: self.start_step,
+            max_start: self.max_start,
+            max_terms: self.max_terms,
+            prefix_max: self.prefix_max,
+        }
+    }
+}
+
+fn prepare_producer(program: &Program, shapes: &[Vec<u64>]) -> Result<Prepared, String> {
     let [table_shape, prefix_shape, output_shape] = match shapes {
         [scalar, table, prefix, output] if scalar_shape_supported(scalar) => {
             [table, prefix, output]
@@ -206,10 +339,11 @@ fn try_producer(program: &Program, shapes: &[Vec<u64>]) -> Result<ProducerPlan, 
         prefix_max: u32::from(prefix_max),
         table_count,
     };
-    let source = generate::generate_producer(&reduction, &bounds)?;
-    Ok(ProducerPlan {
-        source,
+    Ok(Prepared {
+        reduction,
+        bounds,
         rows,
+        per_outer,
         start_step: tile_rows,
         max_start,
         max_terms,

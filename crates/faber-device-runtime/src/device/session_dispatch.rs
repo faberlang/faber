@@ -136,6 +136,8 @@ mod partition_dispatch_test;
 pub mod runtime_rope;
 #[path = "runtime_shape_dispatch.rs"]
 mod runtime_shape_dispatch;
+#[path = "session_fusion.rs"]
+mod session_fusion;
 #[path = "session_lifecycle.rs"]
 mod session_lifecycle;
 #[path = "session_residency.rs"]
@@ -764,6 +766,8 @@ pub struct SessionKernelDispatcher {
     pub kir_modules: Vec<KirModule>,
     metal_candidates: BTreeMap<String, Arc<radix_kir::Program>>,
     metal_plans: BTreeMap<usize, MetalPlanState>,
+    metal_fusion: Option<session_fusion::FusionState>,
+    metal_fused_cache: BTreeMap<(usize, usize), session_fusion::CachedCombine>,
     /// The CPU image a late class module compiles through, held until teardown.
     #[cfg(feature = "mir-clif")]
     cpu_image: Option<std::sync::Arc<super::cpu_engine::CpuImage>>,
@@ -4702,6 +4706,24 @@ impl SessionKernelDispatcher {
                 } else {
                     None
                 };
+                if launch.stage_index == 0
+                    && classes.len() == 1
+                    && launch.span.is_none()
+                    && stream.is_none()
+                    && self
+                        .try_metal_fusion(
+                            unit,
+                            class,
+                            shapes,
+                            launch.geometry,
+                            stage_slots,
+                            launch.record.as_ref(),
+                            alternative.as_ref(),
+                        )
+                        .map_err(|error| device_error(span, &error))?
+                {
+                    continue;
+                }
                 let (selected_module, selected_entry, selected_geometry, readonly) =
                     match &alternative {
                         Some((module, geometry, readonly)) => (

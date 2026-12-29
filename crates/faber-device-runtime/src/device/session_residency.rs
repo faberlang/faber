@@ -132,6 +132,8 @@ impl SessionKernelDispatcher {
                 session,
                 metal_candidates: BTreeMap::new(),
                 metal_plans: BTreeMap::new(),
+                metal_fusion: None,
+                metal_fused_cache: BTreeMap::new(),
                 retain_session: false,
                 settlement_proven: true,
                 module,
@@ -324,6 +326,10 @@ impl SessionKernelDispatcher {
         feature = "mir-clif"
     ))]
     pub fn set_kir_units(&mut self, units: super::KirRowUnits) {
+        if let Err(error) = self.session.flush_proven() {
+            self.deferred
+                .get_or_insert_with(|| device_error(Span::default(), &error));
+        }
         #[cfg(feature = "mir-clif")]
         let cpu_image = units.cpu_image.clone();
         let super::KirRowUnits {
@@ -341,6 +347,8 @@ impl SessionKernelDispatcher {
         } = units;
         self.metal_candidates = metal_candidates;
         self.metal_plans.clear();
+        self.metal_fusion = None;
+        self.metal_fused_cache.clear();
         self.kir_attention = attention_shapes;
         self.kir_rope_operands = rope_operands;
         self.kir_reduction_tails = reduction_tails;
@@ -1132,7 +1140,9 @@ impl SessionKernelDispatcher {
                 launches
             },
             kir_not_yet: self.kir_not_yet.clone(),
-            kir_stage_launches: self.kir_stage_launches,
+            kir_stage_launches: self
+                .kir_stage_launches
+                .saturating_add(self.session.proven_replayed_launches()),
             old_path: {
                 let target = self.session.class().spelling();
                 self.old_path

@@ -423,7 +423,7 @@ const fn is_batch_isolatable_refusal(error: &radix_kir::printer::PrintError) -> 
 // A cheap necessary condition only; the registered provider still proves the
 // body, binding shapes, arithmetic, and runtime preflight before scheduling.
 #[cfg(all(feature = "device", feature = "device-runtime"))]
-fn eligible_metal_program(program: &radix_kir::Program) -> bool {
+fn eligible_metal_program(program: &radix_kir::Program, combine: bool) -> bool {
     use radix_kir::param::{Access, Param};
     use radix_kir::program::{KernelDomain, StageWork};
     use radix_kir::size::Size;
@@ -441,7 +441,12 @@ fn eligible_metal_program(program: &radix_kir::Program) -> bool {
     let StageWork::Kernel(kernel) = &stage.work else {
         return false;
     };
-    if kernel.domain != KernelDomain::Lane
+    if (!combine && kernel.domain != KernelDomain::Lane)
+        || (combine
+            && !matches!(
+                kernel.domain,
+                KernelDomain::Lane | KernelDomain::Cooperative
+            ))
         || kernel.signature != kernel.params
         || !kernel.shared.is_empty()
         || !kernel.private.is_empty()
@@ -449,34 +454,51 @@ fn eligible_metal_program(program: &radix_kir::Program) -> bool {
     {
         return false;
     }
-    let [
-        Param::Scalar {
-            name: scalar,
-            ty: Type::Scalar(ScalarType::I32),
-        },
-        Param::Buffer {
-            name: table,
-            elem: ElemType::Value(Type::Scalar(ScalarType::I32)),
-            access: Access::Read,
-            ..
-        },
-        Param::Buffer {
-            name: prefix,
-            elem: ElemType::Value(Type::Scalar(ScalarType::U8)),
-            access: Access::Read,
-            ..
-        },
-        Param::Buffer {
-            name: output,
-            elem: ElemType::Value(Type::Scalar(ScalarType::I32)),
-            access: Access::Write | Access::ReadWrite,
-            ..
-        },
-    ] = kernel.params.as_slice()
-    else {
-        return false;
+    let names: Vec<_> = match kernel.params.as_slice() {
+        [
+            Param::Scalar {
+                name: scalar,
+                ty: Type::Scalar(ScalarType::I32),
+            },
+            Param::Buffer {
+                name: table,
+                elem: ElemType::Value(Type::Scalar(ScalarType::I32)),
+                access: Access::Read,
+                ..
+            },
+            Param::Buffer {
+                name: prefix,
+                elem: ElemType::Value(Type::Scalar(ScalarType::U8)),
+                access: Access::Read,
+                ..
+            },
+            Param::Buffer {
+                name: output,
+                elem: ElemType::Value(Type::Scalar(ScalarType::I32)),
+                access: Access::Write | Access::ReadWrite,
+                ..
+            },
+        ] if !combine => vec![scalar, table, prefix, output],
+        [
+            Param::Scalar {
+                name: scalar,
+                ty: Type::Scalar(ScalarType::I32),
+            },
+            Param::Buffer {
+                name: input,
+                elem: ElemType::Value(Type::Scalar(ScalarType::I32)),
+                access: Access::Read,
+                ..
+            },
+            Param::Buffer {
+                name: output,
+                elem: ElemType::Value(Type::Scalar(ScalarType::I32)),
+                access: Access::Write | Access::ReadWrite,
+                ..
+            },
+        ] if combine => vec![scalar, input, output],
+        _ => return false,
     };
-    let names = [scalar, table, prefix, output];
     if names
         .iter()
         .enumerate()
@@ -518,8 +540,10 @@ fn retain_metal_candidate(
         && !lane.refusal.spanned
         && !sink.is_dry()
         && classes == 1
-        && super::metal_schedule::enabled()
-        && eligible_metal_program(&lane.program)
+        && ((super::metal_schedule::enabled() || super::metal_schedule::fused_enabled())
+            && eligible_metal_program(&lane.program, false)
+            || super::metal_schedule::fused_enabled()
+                && eligible_metal_program(&lane.program, true))
     {
         out.metal_candidates.insert(
             lane.entry.to_owned(),

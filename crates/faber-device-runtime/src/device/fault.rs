@@ -304,6 +304,9 @@ pub(super) struct FaultChannel {
 }
 
 impl FaultChannel {
+    pub(super) fn owner(&self) -> Option<u64> {
+        self.owner
+    }
     pub(super) fn arena_for_replay(&self, id: u64) -> Option<SessionHandle> {
         self.arena.filter(|arena| arena.id() == id)
     }

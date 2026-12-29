@@ -2,7 +2,8 @@
 //! Registration does not alter dispatch unless the runtime proves the launch contract.
 use std::sync::OnceLock;
 
-/// A producer with the original stage ABI and one workgroup per output row.
+/// An opted-in Metal schedule with one workgroup per output row.
+/// The producer and fused callbacks define different buffer ABIs and row counts.
 #[derive(Clone)]
 pub struct ProducerPlan {
     pub source: String,
@@ -14,7 +15,10 @@ pub struct ProducerPlan {
 }
 
 pub type ProducerCallback = fn(&radix_kir::Program, &[Vec<u64>]) -> Option<ProducerPlan>;
+pub type FusedCallback =
+    fn(&radix_kir::Program, &[Vec<u64>], &radix_kir::Program, &[Vec<u64>]) -> Option<ProducerPlan>;
 static CALLBACK: OnceLock<ProducerCallback> = OnceLock::new();
+static FUSED_CALLBACK: OnceLock<FusedCallback> = OnceLock::new();
 
 /// Install one process-local opt-in provider. A second registration is refused.
 ///
@@ -26,8 +30,36 @@ pub unsafe fn register(callback: ProducerCallback) -> Result<(), ProducerCallbac
     CALLBACK.set(callback)
 }
 
+/// Install an opt-in fused producer and combine provider.
+///
+/// # Safety
+/// Each returned plan must preserve both kernels' effects under its declared
+/// runtime preflight and use the standalone `scheduled_fused` ABI with table,
+/// prefix, output and last-tile scratch buffers at slots 0 through 3. One
+/// dispatch must produce the complete output and preserve the final producer
+/// tile in scratch. It must never write either input buffer, including through
+/// aliases; writes must stay within the output and scratch bounds.
+pub unsafe fn register_fused(callback: FusedCallback) -> Result<(), FusedCallback> {
+    FUSED_CALLBACK.set(callback)
+}
+
 pub fn enabled() -> bool {
     CALLBACK.get().is_some()
+}
+
+pub fn fused_enabled() -> bool {
+    FUSED_CALLBACK.get().is_some()
+}
+
+pub(super) fn fused_candidate(
+    producer: &radix_kir::Program,
+    producer_shapes: &[Vec<u64>],
+    combine: &radix_kir::Program,
+    combine_shapes: &[Vec<u64>],
+) -> Option<ProducerPlan> {
+    FUSED_CALLBACK
+        .get()
+        .and_then(|callback| callback(producer, producer_shapes, combine, combine_shapes))
 }
 
 pub(super) fn candidate(program: &radix_kir::Program, shapes: &[Vec<u64>]) -> Option<ProducerPlan> {
