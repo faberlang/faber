@@ -5,10 +5,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{Decline, Lowered, Rep, Slot, rep_of, wide_limbs};
-use radix_mir::visit::{MirVisitor, walk_operand};
+use radix_mir::visit::{MirVisitor, walk_operand, walk_place};
 use radix_mir::{
-    MirBlockId, MirFunction, MirIntrinsic, MirOperand, MirParamMode, MirStatementKind,
-    MirTerminatorKind, MirType, MirValueId,
+    MirAggregateKind, MirBlockId, MirFunction, MirIntrinsic, MirOperand, MirParamMode, MirPlace,
+    MirProjection, MirStatementKind, MirTerminatorKind, MirType, MirValueId,
 };
 use radix_types::TypeTable;
 
@@ -165,8 +165,14 @@ pub(super) fn plan(
                 forbidden: &suspended,
                 defined: &before_suspend,
                 found: false,
+                shared: false,
             };
             checker.visit_stmt(statement);
+            if checker.shared
+                || matches!(&statement.kind, MirStatementKind::Construct { aggregate, .. } if matches!(aggregate.kind, MirAggregateKind::SharedCell | MirAggregateKind::ClosureEnvironment(_)))
+            {
+                return Err(Decline::new("continuation shared cell or capture"));
+            }
             if checker.found {
                 return Err(Decline::new("continuation value crosses suspension"));
             }
@@ -211,8 +217,12 @@ pub(super) fn plan(
             forbidden: &suspended,
             defined: &before_suspend,
             found: false,
+            shared: false,
         };
         checker.visit_terminator(&block.terminator);
+        if checker.shared {
+            return Err(Decline::new("continuation shared cell or capture"));
+        }
         if checker.found {
             return Err(Decline::new("continuation value crosses suspension"));
         }
@@ -239,6 +249,7 @@ struct ValueUse<'a> {
     forbidden: &'a BTreeSet<u32>,
     defined: &'a BTreeSet<u32>,
     found: bool,
+    shared: bool,
 }
 impl MirVisitor for ValueUse<'_> {
     fn visit_operand(&mut self, operand: &MirOperand) {
@@ -248,5 +259,17 @@ impl MirVisitor for ValueUse<'_> {
             self.found = true;
         }
         walk_operand(self, operand);
+    }
+
+    fn visit_place(&mut self, place: &MirPlace) {
+        if place.projections.iter().any(|p| {
+            matches!(
+                p,
+                MirProjection::SharedCell | MirProjection::ClosureCapture { .. }
+            )
+        }) {
+            self.shared = true;
+        }
+        walk_place(self, place);
     }
 }

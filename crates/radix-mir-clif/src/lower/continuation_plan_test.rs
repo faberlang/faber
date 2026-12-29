@@ -284,3 +284,18 @@ fn continuation_failable_edges_reach_both_yields() {
         vec![1, 2]
     );
 }
+
+#[test]
+fn continuation_declines_shared_cell_reads() {
+    let types = TypeTable::new();
+    let ty = MirType::semantic(types.primitive(Primitive::Int));
+    let mut f = function(ty);
+    let mut place = MirPlace::local(MirLocalId(3));
+    place.projections.push(MirProjection::SharedCell);
+    f.blocks = vec![block(
+        0,
+        vec![yield_stmt(ty)],
+        MirTerminatorKind::Return(Some(MirOperand::Place(place))),
+    )];
+    assert!(plan(&f, &types, 0).is_err());
+}
