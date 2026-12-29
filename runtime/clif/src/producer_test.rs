@@ -86,6 +86,27 @@ fn finish(handle: i64) {
     unsafe { __faber_clif_v1_producer_finish(std::ptr::null(), handle) };
 }
 
+/// Thread-count assertions need a process with no other producer tests.
+fn isolated_producer_test(name: &str) -> bool {
+    const CHILD_FLAG: &str = "FABER_PRODUCER_ISOLATED_CHILD";
+    if std::env::var_os(CHILD_FLAG).is_some() {
+        return true;
+    }
+    let test_name = format!("producer::producer_test::{name}");
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", &test_name, "--nocapture"])
+        .env(CHILD_FLAG, "1")
+        .output()
+        .expect("run isolated producer test");
+    assert!(
+        output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+        "isolated test failed: {}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    false
+}
+
 fn table_entry() -> ProducerEntry {
     ProducerEntry {
         generation: 0,
@@ -305,6 +326,9 @@ fn finish_before_first_next_skips_body_and_joins_thread() {
 
 #[test]
 fn producer_sparse_pulls_allocate_only_demanded_workers() {
+    if !isolated_producer_test("producer_sparse_pulls_allocate_only_demanded_workers") {
+        return;
+    }
     let state = TestState::new();
     let baseline = active_producer_threads();
     let handles: Vec<_> = (0..32)
@@ -326,6 +350,9 @@ fn producer_sparse_pulls_allocate_only_demanded_workers() {
 
 #[test]
 fn producer_unread_reset_never_starts_worker() {
+    if !isolated_producer_test("producer_unread_reset_never_starts_worker") {
+        return;
+    }
     let state = TestState::new();
     let baseline = active_producer_threads();
     let mut local = ProducerTable::new();
