@@ -151,6 +151,7 @@ fn prepared_session_composes_tools_and_refuses_duplicate_install() {
     let options = || super::AgentOptions {
         roots: vec![std::env::current_dir().unwrap()],
         diagnostics_locale: None,
+        library_home: None,
         argv: vec!["--read-only".to_owned(), "--help".to_owned()],
     };
     let first = super::prepare(options()).unwrap();

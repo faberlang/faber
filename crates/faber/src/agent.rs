@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 pub struct AgentOptions {
     /// Allowed workspace roots; an empty list selects the current directory.
     pub roots: Vec<PathBuf>,
+    /// Explicit library home for this host’s compiler services.
+    pub library_home: Option<PathBuf>,
     /// Diagnostic message locale.
     pub diagnostics_locale: Option<String>,
     /// Arguments passed to the generated agent.
@@ -61,7 +63,7 @@ pub fn prepare(options: AgentOptions) -> Result<PreparedAgent, String> {
     let config = crate::mcp_service::build_server_config(crate::mcp_service::ServiceOptions {
         roots: options.roots,
         diagnostics_locale: options.diagnostics_locale,
-        library_home: None,
+        library_home: options.library_home,
     })?;
     let home = crate::library::user_home_dir().unwrap_or_default();
     let user_section = crate::library::user_home_dir()

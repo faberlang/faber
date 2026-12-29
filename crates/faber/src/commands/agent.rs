@@ -34,6 +34,7 @@ pub fn cmd_agent(args: &AgentArgs) {
     {
         let prepared = match crate::agent::prepare(crate::agent::AgentOptions {
             roots: args.root.clone(),
+            library_home: None,
             diagnostics_locale: args.diagnostics_locale.clone(),
             argv: args.argv.clone(),
         }) {
