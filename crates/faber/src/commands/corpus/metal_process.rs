@@ -4,13 +4,16 @@ use super::metal_scheduler::{
     MetalWorkerHandle, MetalWorkerRequest, MetalWorkerResponse, MetalWorkerRuntime,
     WorkerResourceState,
 };
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 const FRAME_LIMIT: usize = 1024 * 1024;
+// A worker's output capture is a regular file. Limit writes in the child before any fixture runs;
+// exceeding the bound terminates the worker and is reported as WorkerExit by the supervisor.
+pub(super) const CAPTURE_LIMIT: libc::rlim_t = 1024 * 1024;
 
 pub(super) struct ProcessRuntime;
 
@@ -84,6 +87,24 @@ fn read_frame<T: serde::de::DeserializeOwned>(
     serde_json::from_slice(&bytes).map_err(|e| format!("invalid worker frame: {e}"))
 }
 
+fn limit_capture(command: &mut Command) {
+    // SAFETY: the closure calls only async-signal-safe libc functions after fork.
+    unsafe {
+        command.pre_exec(|| {
+            let mut limits = std::mem::MaybeUninit::<libc::rlimit>::uninit();
+            if libc::getrlimit(libc::RLIMIT_FSIZE, limits.as_mut_ptr()) != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            let mut limits = limits.assume_init();
+            limits.rlim_cur = limits.rlim_cur.min(CAPTURE_LIMIT);
+            if libc::setrlimit(libc::RLIMIT_FSIZE, &limits) != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+}
+
 impl MetalWorkerRuntime for ProcessRuntime {
     type Handle = ProcessWorker;
     fn open_worker(&self, _worker_id: usize, _generation: u64) -> Self::Handle {
@@ -92,15 +113,16 @@ impl MetalWorkerRuntime for ProcessRuntime {
             std::env::current_exe()
                 .map_err(|e| e.to_string())
                 .and_then(|exe| {
-                    Command::new(exe)
+                    let mut command = Command::new(exe);
+                    command
                         .arg("--internal-metal-worker")
                         .process_group(0)
                         .env("TMPDIR", dir.path())
                         .stdin(Stdio::piped())
                         .stdout(Stdio::piped())
-                        .stderr(Stdio::inherit())
-                        .spawn()
-                        .map_err(|e| e.to_string())
+                        .stderr(Stdio::inherit());
+                    limit_capture(&mut command);
+                    command.spawn().map_err(|e| e.to_string())
                 })
         });
         let (child, error) = match result {
@@ -120,6 +142,26 @@ impl MetalWorkerRuntime for ProcessRuntime {
             }
         }
         worker
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn worker_file_limit_bounds_oversized_capture() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("capture");
+        let file = std::fs::File::create(&path).unwrap();
+        let mut command = Command::new("/bin/dd");
+        command
+            .args(["if=/dev/zero", "bs=1048576", "count=2"])
+            .stdout(Stdio::from(file))
+            .stderr(Stdio::null());
+        limit_capture(&mut command);
+        assert!(!command.status().unwrap().success());
+        assert!(std::fs::metadata(path).unwrap().len() <= CAPTURE_LIMIT);
     }
 }
 

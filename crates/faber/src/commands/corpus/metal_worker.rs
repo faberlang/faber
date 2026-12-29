@@ -156,11 +156,26 @@ mod platform {
                 } else {
                     launch.warm_runs_us = launch.warm_runs_us.saturating_add(elapsed);
                 }
-                let _ = std::io::stdout().flush();
+                if let Err(e) = std::io::stdout().flush() {
+                    detail = Some(format!("capture flush: {e}"));
+                    break;
+                }
+                let limit = super::super::metal_process::CAPTURE_LIMIT;
+                match capture.metadata() {
+                    Ok(metadata) if metadata.len() >= limit => {
+                        detail = Some(format!("capture reached {limit}-byte limit"));
+                        break;
+                    }
+                    Err(e) => {
+                        detail = Some(format!("capture metadata: {e}"));
+                        break;
+                    }
+                    _ => {}
+                }
                 let mut output = String::new();
                 if let Err(e) = capture
                     .seek(SeekFrom::Start(0))
-                    .and_then(|_| capture.read_to_string(&mut output))
+                    .and_then(|_| (&mut *capture).take(limit).read_to_string(&mut output))
                 {
                     detail = Some(format!("capture: {e}"));
                     break;
@@ -168,9 +183,7 @@ mod platform {
                 let stats = d.borrow().runtime_stats();
                 launch.session_open_during_run &= !d.borrow().session_is_closed();
                 if code != 0 || normalize_section_text(&want) != normalize_section_text(&output) {
-                    detail = Some(format!(
-                        "attempt={i} status={code} got={output:?} expected={want:?}"
-                    ));
+                    detail = Some(format!("attempt={i} status={code}; stdout did not match"));
                     break;
                 }
                 if stats.cpu_launch_count != 0 {

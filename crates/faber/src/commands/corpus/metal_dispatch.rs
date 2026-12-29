@@ -5,17 +5,19 @@
 //! zero-argument contracts are supported. The caller must select trusted, side-effect-free
 //! programs with no file side effects that do not spawn children: the worker is not a security
 //! sandbox. Each case has a private working directory; TMPDIR is private to the worker and is
-//! shared across that worker's cases. Set `FABER_CORPUS_METAL_HISTORY` to persist observed costs.
+//! shared across that worker's cases. Worker file writes, including stdout capture, are limited
+//! to less than 1 MiB. Set `FABER_CORPUS_METAL_HISTORY` to persist observed costs.
 use super::manifest::{self, ExitExpectation, ResolvedOutcome};
 use super::metal_process::ProcessRuntime;
 use super::metal_scheduler::{
-    CostHistory, DevicePlacement, MetalCaseSpec, MetalSchedulePolicy, ScheduleConfig,
+    CaseVerdict, CostHistory, DevicePlacement, MetalCaseSpec, MetalSchedulePolicy, ScheduleConfig,
     run_metal_schedule_with_observer, verify_schedule_parity,
 };
 use super::{corpus_worker_count, fail_config, fail_usage};
 use crate::cli::CorpusRunArgs;
-use std::io::Write;
+use std::io::{self, Write};
 use std::path::PathBuf;
+use std::sync::Mutex;
 use std::time::Duration;
 
 pub(super) fn execute(args: &CorpusRunArgs) {
@@ -116,13 +118,14 @@ pub(super) fn execute(args: &CorpusRunArgs) {
         .unwrap_or_else(|error| fail_config(&error.to_string()))
         .0;
     let config = ScheduleConfig::new(corpus_worker_count(cases.len()));
+    let output = ReceiptOutput::new(io::stdout());
     let baseline = run_metal_schedule_with_observer(
         &cases,
         MetalSchedulePolicy::StaticShards,
         &config,
         &history,
         &ProcessRuntime,
-        &|receipt| emit_receipt("static_shards", receipt),
+        &|receipt| output.emit(&serde_json::json!({"mode": "resident_metal", "policy": "static_shards", "receipt": receipt})),
     )
     .unwrap_or_else(|error| fail_config(&error.to_string()));
     history.update_from_receipts(&baseline.receipts);
@@ -132,7 +135,7 @@ pub(super) fn execute(args: &CorpusRunArgs) {
         &config,
         &history,
         &ProcessRuntime,
-        &|receipt| emit_receipt("cost_prioritized", receipt),
+        &|receipt| output.emit(&serde_json::json!({"mode": "resident_metal", "policy": "cost_prioritized", "receipt": receipt})),
     )
     .unwrap_or_else(|error| fail_config(&error.to_string()));
     let parity = verify_schedule_parity(&baseline, &candidate);
@@ -142,18 +145,118 @@ pub(super) fn execute(args: &CorpusRunArgs) {
             .save_atomic(&path)
             .unwrap_or_else(|error| fail_config(&error.to_string()));
     }
-    println!(
-        "{}",
-        serde_json::json!({
+    let success = successful_run(
+        baseline.receipts.iter().map(|receipt| receipt.verdict),
+        candidate.receipts.iter().map(|receipt| receipt.verdict),
+        parity.is_ok(),
+    );
+    output.emit(&serde_json::json!({
             "mode": "resident_metal", "baseline": baseline, "candidate": candidate,
             "parity": parity.as_ref().map_or_else(|errors| format!("{errors:?}"), |()| "pass".to_owned()),
-        })
-    );
+        }));
+    if let Err(error) = output.finish() {
+        eprintln!("resident Metal receipt output failed: {error}");
+        std::process::exit(faber_cli::exit_status::FAILURE);
+    }
+    if !success {
+        std::process::exit(faber_cli::exit_status::FAILURE);
+    }
 }
 
-fn emit_receipt(policy: &str, receipt: &super::metal_scheduler::CaseLaunchReceipt) {
-    let mut output = std::io::stdout().lock();
-    let row = serde_json::json!({"mode": "resident_metal", "policy": policy, "receipt": receipt});
-    let _ = writeln!(output, "{row}");
-    let _ = output.flush();
+fn successful_run(
+    baseline: impl Iterator<Item = CaseVerdict>,
+    candidate: impl Iterator<Item = CaseVerdict>,
+    parity_ok: bool,
+) -> bool {
+    parity_ok
+        && baseline
+            .chain(candidate)
+            .all(|verdict| verdict == CaseVerdict::Pass)
+}
+
+struct ReceiptOutput<W> {
+    state: Mutex<(W, Option<io::Error>)>,
+}
+
+impl<W: Write> ReceiptOutput<W> {
+    fn new(writer: W) -> Self {
+        Self {
+            state: Mutex::new((writer, None)),
+        }
+    }
+
+    fn emit(&self, row: &serde_json::Value) {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if state.1.is_none() {
+            let result = writeln!(state.0, "{row}").and_then(|()| state.0.flush());
+            if let Err(error) = result {
+                state.1 = Some(error);
+            }
+        }
+    }
+
+    fn finish(self) -> io::Result<()> {
+        let (_, error) = self
+            .state
+            .into_inner()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        error.map_or(Ok(()), Err)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn requires_passing_cases_on_both_schedules_and_parity() {
+        let pass = [CaseVerdict::Pass];
+        assert!(successful_run(pass.into_iter(), pass.into_iter(), true));
+        assert!(!successful_run(pass.into_iter(), pass.into_iter(), false));
+        for failure in [
+            CaseVerdict::Fail,
+            CaseVerdict::Missing,
+            CaseVerdict::WorkerExit,
+            CaseVerdict::ZeroLaunch,
+        ] {
+            assert!(!successful_run(
+                [failure].into_iter(),
+                pass.into_iter(),
+                true
+            ));
+            assert!(!successful_run(
+                pass.into_iter(),
+                [failure].into_iter(),
+                true
+            ));
+        }
+    }
+
+    #[test]
+    fn receipt_output_propagates_write_and_flush_errors() {
+        struct Broken(bool);
+        impl Write for Broken {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                if self.0 {
+                    Ok(bytes.len())
+                } else {
+                    Err(io::ErrorKind::BrokenPipe.into())
+                }
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Err(io::ErrorKind::BrokenPipe.into())
+            }
+        }
+        for fail_flush in [false, true] {
+            let output = ReceiptOutput::new(Broken(fail_flush));
+            output.emit(&serde_json::json!({"case": "fixture"}));
+            assert_eq!(
+                output.finish().unwrap_err().kind(),
+                io::ErrorKind::BrokenPipe
+            );
+        }
+    }
 }
