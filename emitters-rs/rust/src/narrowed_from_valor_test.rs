@@ -232,6 +232,12 @@ mod faber {{
     impl Valor {{
         pub fn is_nihil(&self) -> bool {{ matches!(self, Self::Nihil) }}
     }}
+    impl From<String> for Valor {{
+        fn from(value: String) -> Self {{ Self::Textus(value) }}
+    }}
+    impl From<HashMap<String, Valor>> for Valor {{
+        fn from(value: HashMap<String, Valor>) -> Self {{ Self::Tabula(value) }}
+    }}
     #[derive(Clone, Debug)]
     pub struct Magnus(pub i64);
     impl Magnus {{
@@ -832,4 +838,115 @@ fn non_shadowed_narrowed_valor_storage_shapes_borrow_payload() {
     );
 
     compile_check_with_stub("non_shadowed", &emitted);
+}
+
+#[test]
+fn narrowed_option_string_boxes_into_valor() {
+    let ids = Ids::new();
+    let mut interner = Interner::new();
+    let mut types = TypeTable::new();
+
+    let void_ty = types.primitive(Primitive::Void);
+    let none_ty = types.primitive(Primitive::None);
+    let bool_ty = types.primitive(Primitive::Bool);
+    let str_ty = types.primitive(Primitive::String);
+    let val_ty = types.primitive(Primitive::Value);
+    let opt_str_ty = types.intern(Type::Option(str_ty));
+    let raw_sym = interner.intern("raw");
+    let boxed_sym = interner.intern("boxed");
+    let copy_sym = interner.intern("copy");
+
+    let make_box_fn = |name: &str, force_unshadowed: bool, interner: &mut Interner| {
+        let init_def = ids.def();
+        let raw_def = ids.def();
+        let boxed_def = ids.def();
+        let copy_def = ids.def();
+        let check = expr(
+            &ids,
+            bool_ty,
+            HirExpressionKind::TypeCheck {
+                positive: false,
+                expr: Box::new(path_expr(&ids, raw_def, opt_str_ty)),
+                ty: none_ty,
+            },
+        );
+        let mut then_stmts = vec![local_stmt(
+            &ids,
+            boxed_def,
+            boxed_sym,
+            val_ty,
+            conversion_expr(&ids, path_expr(&ids, raw_def, str_ty), val_ty, None),
+        )];
+        if force_unshadowed {
+            // Force a non-narrowed Option<String> read so guard rebinding rewinds.
+            then_stmts.push(local_stmt(
+                &ids,
+                copy_def,
+                copy_sym,
+                opt_str_ty,
+                path_expr(&ids, raw_def, opt_str_ty),
+            ));
+        }
+        let guard = HirStatement {
+            id: ids.hir(),
+            kind: HirStatementKind::Expr(expr(
+                &ids,
+                void_ty,
+                HirExpressionKind::If {
+                    cond: Box::new(check),
+                    then_block: HirBlock::simple(then_stmts, None, span()),
+                    then_catch: None,
+                    else_block: None,
+                },
+            )),
+            span: span(),
+        };
+        fn_item(
+            &ids,
+            simple_func(
+                interner.intern(name),
+                vec![param(
+                    init_def,
+                    raw_sym,
+                    opt_str_ty,
+                    HirParamMode::Owned,
+                    false,
+                )],
+                void_ty,
+                vec![
+                    local_stmt(
+                        &ids,
+                        raw_def,
+                        raw_sym,
+                        opt_str_ty,
+                        path_expr(&ids, init_def, opt_str_ty),
+                    ),
+                    guard,
+                ],
+            ),
+        )
+    };
+
+    let module = HirModule {
+        items: vec![
+            make_box_fn("box_shadowed", false, &mut interner),
+            make_box_fn("box_unshadowed", true, &mut interner),
+        ],
+        entry: None,
+        entry_annotations: Vec::new(),
+        entry_args_name: None,
+        entry_is_async: false,
+    };
+    let emitted = emit_module(&module, &interner, &types);
+
+    assert!(emitted.contains("if let Some(l_raw) = &l_raw"), "{emitted}");
+    assert!(
+        emitted.contains("faber::Valor::from(l_raw.clone())"),
+        "{emitted}"
+    );
+    assert!(
+        emitted.contains("faber::Valor::from(l_raw.clone().unwrap())"),
+        "{emitted}"
+    );
+    compile_check_with_stub("box_string", &emitted);
 }

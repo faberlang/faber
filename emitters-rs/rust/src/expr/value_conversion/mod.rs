@@ -325,6 +325,10 @@ pub(super) fn write_value_boxing_source(
     if write_bounded_text_for_value(emitter, source)? {
         return Ok(());
     }
+    if super::expr_requires_narrowed_option_unwrap(emitter.codegen, emitter.types, source) {
+        emitter.generate_narrowed_owned(source)?;
+        return Ok(());
+    }
     emitter.expr(source)?;
     let clones = match planned {
         Some(planned) => planned,
