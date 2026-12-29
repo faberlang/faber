@@ -33,6 +33,17 @@ pub(super) struct ProvenLaunch {
     pub readonly: Vec<SessionHandle>,
 }
 impl ProvenLaunch {
+    pub fn set_start(&mut self, start: u32) -> bool {
+        let Some(OwnedArg::Bytes(bytes)) = self.args.first_mut() else {
+            return false;
+        };
+        let Some(prefix) = bytes.get_mut(..4) else {
+            return false;
+        };
+        prefix.copy_from_slice(&start.to_le_bytes());
+        true
+    }
+
     pub fn new(
         module: SessionHandle,
         entry: &str,
