@@ -3,7 +3,7 @@
 use super::{
     AbiParam, Block, BlockArg, Decline, FuncId, FunctionBuilder, FunctionLower, InstBuilder,
     Lowered, MemFlagsData, MirBlockId, MirFunctionId, ModuleState, Rep, Signature, TrapCode, Value,
-    continuation_plan, lower_function_body, types,
+    continuation_plan, lower_function_body, rep_of, types,
 };
 
 pub(super) struct ResumeState {
@@ -218,15 +218,18 @@ impl FunctionLower<'_, '_> {
             r.out,
             r.plan.pc_offset,
         );
-        let slots: Vec<_> = r
-            .plan
-            .slots
-            .iter()
-            .map(|s| (s.slot, s.rep, s.offset))
-            .collect();
+        let mut slots = Vec::with_capacity(r.plan.slots.len());
+        for planned in &r.plan.slots {
+            if self.slots.ty(planned.slot) != Some(planned.ty)
+                || rep_of(self.state.input.types, planned.ty)? != planned.rep
+            {
+                return Err(Decline::new("continuation slot type mismatch"));
+            }
+            slots.push((planned.slot, planned.offset));
+        }
         let bits = self.element_bits(item, rep)?;
         self.builder.ins().store(MemFlagsData::new(), bits, out, 0);
-        for (slot, _, offset) in &slots {
+        for (slot, offset) in &slots {
             let (var, rep) = self.slot(*slot)?;
             if rep == Rep::Unit {
                 continue;
@@ -244,7 +247,7 @@ impl FunctionLower<'_, '_> {
         let yielded = self.builder.ins().iconst(types::I8, 1);
         self.builder.ins().return_(&[yielded]);
         self.builder.switch_to_block(target);
-        for (slot, _, offset) in slots {
+        for (slot, offset) in slots {
             let (var, rep) = self.slot(slot)?;
             if rep == Rep::Unit {
                 continue;
