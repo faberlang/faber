@@ -22,6 +22,8 @@ mod cli;
 mod commands;
 mod explain_locale;
 mod explain_render;
+/// Construct the product-configured compiler tools for in-process hosts.
+pub mod mcp_service;
 // Shared with `build.rs` (which includes the same file); in the lib the code
 // is live only for the contract tests.
 #[cfg_attr(not(test), allow(dead_code))]
