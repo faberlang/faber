@@ -6,6 +6,7 @@
 //! target for CI's crate-level hygiene check. Feature gates stay on each
 //! module as its own `#![cfg(...)]`.
 
+mod agent_run_test;
 mod bare_discovery_test;
 mod check_annotation_stage_lints_test;
 #[cfg(feature = "mir-clif")]

@@ -37,13 +37,22 @@ impl PreparedAgent {
     /// Register the workspace-confined `faber_test` tool using `faber_bin`
     /// (typically `std::env::current_exe()` in the `faber` CLI).
     pub fn register_test_tool(&self, faber_bin: PathBuf) {
-        let mut cfg = faber_compiler_host::TestToolConfig::new(faber_bin, self.roots.clone());
+        faber_compiler_host::register_test_tool(&self.dispatch, self.cli_config(faber_bin));
+    }
+
+    /// Register device-aware execution of workspace paths and private memory drafts.
+    pub fn register_run_tool(&self, faber_bin: PathBuf) {
+        faber_compiler_host::register_run_tool(&self.dispatch, self.cli_config(faber_bin));
+    }
+
+    fn cli_config(&self, faber_bin: PathBuf) -> faber_compiler_host::CliToolConfig {
+        let mut cfg = faber_compiler_host::CliToolConfig::new(faber_bin, self.roots.clone());
         cfg.library_home = self.library_home.clone();
         cfg.diagnostics_locale = self.diagnostics_locale.clone();
         if let Some(env_name) = &self.api_key_env {
             cfg.scrub_env_var(env_name.clone());
         }
-        faber_compiler_host::register_test_tool(&self.dispatch, cfg);
+        cfg
     }
 
     /// Install the composed host once. Returns an error if one is already installed.
@@ -112,6 +121,7 @@ pub fn prepare(options: AgentOptions) -> Result<PreparedAgent, String> {
     let dispatch =
         faber_compiler_host::CliDispatch::with_options(radix_mcp::Server::new(config), read_only);
     faber_compiler_host::register_workspace_tools(&dispatch, workspace_tools);
+    faber_compiler_host::register_memory_tools(&dispatch);
     faber_compiler_host::register_task_tools(&dispatch);
     let network = faber_compiler_host::register_network_tools(
         &dispatch,

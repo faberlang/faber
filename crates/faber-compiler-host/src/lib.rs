@@ -28,17 +28,23 @@ use serde_json::{Value, json};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
 
+mod cli_tool;
 pub mod hosted;
+mod memory;
 pub mod network;
+mod run_tool;
 pub mod subagent;
 pub mod tasks;
 pub mod test_tool;
 pub mod workspace_tools;
 
+pub use cli_tool::CliToolConfig;
+pub use memory::{SessionMemory, register_memory_tools};
 pub use network::{
     DEFAULT_HTTP_TIMEOUT_MS, DEFAULT_MAX_BODY_BYTES, DEFAULT_MESH_TIMEOUT_MS,
     DEFAULT_TCP_TIMEOUT_MS, NetworkConfig, NetworkHandle, register_network_tools,
 };
+pub use run_tool::register_run_tool;
 pub use subagent::{AgentRunner, DEFAULT_MAX_DEPTH, SubagentConfig, register_subagent_tool};
 pub use tasks::{
     InboxBatch, TaskControl, TaskNotification, TaskStatus, TaskSupervisor, register_task_tools,
@@ -77,6 +83,8 @@ pub struct ToolCtx {
     /// Detached task supervisor owned by the calling agent session
     /// (isolated per sub-agent on `fork_child`).
     pub tasks: TaskSupervisor,
+    /// Private draft storage shared by calls in this session only.
+    pub memory: SessionMemory,
 }
 
 impl std::fmt::Debug for ToolCtx {
@@ -294,6 +302,7 @@ struct Inner {
     requests: Sender<Request>,
     registry: Arc<ToolRegistry>,
     tasks: TaskSupervisor,
+    memory: SessionMemory,
     read_only: bool,
     parent_control: Option<TaskControl>,
     console_capture: Option<ConsoleCapture>,
@@ -361,6 +370,7 @@ impl CliDispatch {
                 requests,
                 registry: compiler_registry(),
                 tasks: TaskSupervisor::new(),
+                memory: SessionMemory::default(),
                 read_only,
                 parent_control: None,
                 console_capture: None,
@@ -406,6 +416,7 @@ impl CliDispatch {
                 requests: self.inner.requests.clone(),
                 registry: child_registry,
                 tasks: TaskSupervisor::new(),
+                memory: SessionMemory::default(),
                 read_only: effective_read_only,
                 parent_control: Some(parent_control),
                 console_capture: Some(ConsoleCapture { stdout, stderr }),
@@ -526,6 +537,7 @@ impl CliDispatch {
         let ctx = ToolCtx {
             read_only: self.inner.read_only,
             tasks: self.inner.tasks.clone(),
+            memory: self.inner.memory.clone(),
         };
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             plugin.call(&ctx, arguments)

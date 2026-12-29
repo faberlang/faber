@@ -201,3 +201,44 @@ fn compiled_agent_discovers_and_calls_dynamic_and_workspace_plugins() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn disabled_tools_reject_unsolicited_run_before_submission() {
+    use faber::frame::{Cancellation, DispatchError, HostDispatch, ResponseSender, SermoRequest};
+    use faber::{FaberZero, Valor};
+    use faber_compiler_host::hosted::{COMPLETE_ROUTE, HostedSession};
+
+    struct Unsolicited;
+    impl HostDispatch for Unsolicited {
+        fn start(
+            &self,
+            request: SermoRequest,
+            sender: ResponseSender,
+            _: Cancellation,
+        ) -> Result<(), DispatchError> {
+            let reply = match request.route.as_str() {
+                faber_compiler_host::INBOX_DRAIN_ROUTE => json!({"messages":[]}),
+                COMPLETE_ROUTE => json!({"choices":[{"finish_reason":"tool_calls","message":{
+                    "role":"assistant","content":null,"tool_calls":[{
+                        "type":"function","id":"run","function":{
+                            "name":"faber_run","arguments":json!({"path":"."}).to_string()
+                        }
+                    }]
+                }}]}),
+                other => panic!("unexpected host dispatch while tools disabled: {other}"),
+            };
+            sender.item(Valor::Textus(reply.to_string())).unwrap();
+            sender.done().unwrap();
+            Ok(())
+        }
+    }
+    let cfg = faber_gen_agent::config::Config {
+        hosted: true,
+        enable_tools: false,
+        prompt: "text only".into(),
+        max_steps: 3,
+        ..faber_gen_agent::config::Config::faber_zero()
+    };
+    let session = HostedSession::new(Arc::new(Unsolicited), faber_gen_agent::agent::run(cfg));
+    assert!(faber_compiler_host::block_on(session).result.is_err());
+}

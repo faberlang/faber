@@ -5,75 +5,25 @@
 //! confining every path to [`WorkspaceRoots`], scrubbing sensitive env vars,
 //! and enforcing a bounded wall-clock timeout per target invocation.
 
-use crate::workspace_tools::{
-    DEFAULT_SCRUB_ENV_VARS, drain_bounded, primary_root, resolve_existing_path,
+pub use crate::cli_tool::{
+    CliToolConfig as TestToolConfig, DEFAULT_TIMEOUT as DEFAULT_TEST_TIMEOUT,
 };
+use crate::workspace_tools::resolve_existing_path;
 use crate::{AgentTool, CliDispatch, ToolCtx};
 use radix_mcp::WorkspaceRoots;
 use radix_mcp::protocol::{ToolAnnotations, ToolDefinition};
 use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
-use std::time::{Duration, Instant};
 
 #[cfg(test)]
 #[path = "test_tool_test.rs"]
 mod test_tool_test;
 
-/// Default wall-clock timeout per target `faber test` invocation (120 seconds).
-pub const DEFAULT_TEST_TIMEOUT: Duration = Duration::from_secs(120);
-
 /// Maximum number of targets executed concurrently in one multi-path `faber_test` call.
 const MAX_PARALLEL_TARGETS: usize = 4;
-
-/// Poll interval while waiting for a bounded `faber test` child to exit.
-const POLL_INTERVAL: Duration = Duration::from_millis(10);
-
-/// Configuration for the [`register_test_tool`] `faber_test` plugin.
-#[derive(Clone, Debug)]
-pub struct TestToolConfig {
-    /// Path to the `faber` executable invoked for `faber test --json`.
-    pub faber_bin: PathBuf,
-    /// Allowed canonicalized workspace root directories.
-    pub roots: WorkspaceRoots,
-    /// Optional `--library-home` directory forwarded to `faber test`.
-    pub library_home: Option<PathBuf>,
-    /// Optional `--diagnostics-locale` forwarded to `faber test`.
-    pub diagnostics_locale: Option<String>,
-    /// Wall-clock timeout enforced per target invocation.
-    pub timeout: Duration,
-    /// Environment variable names stripped from child `faber test` processes.
-    pub scrub_env_vars: Vec<String>,
-}
-
-impl TestToolConfig {
-    /// Create a test tool configuration bound to `faber_bin` and `roots`.
-    #[must_use]
-    pub fn new(faber_bin: PathBuf, roots: WorkspaceRoots) -> Self {
-        Self {
-            faber_bin,
-            roots,
-            library_home: None,
-            diagnostics_locale: None,
-            timeout: DEFAULT_TEST_TIMEOUT,
-            scrub_env_vars: DEFAULT_SCRUB_ENV_VARS
-                .iter()
-                .map(|name| (*name).to_owned())
-                .collect(),
-        }
-    }
-
-    /// Add an extra environment variable name to strip from `faber test` children.
-    pub fn scrub_env_var(&mut self, name: impl Into<String>) {
-        let name = name.into();
-        if !name.is_empty() && !self.scrub_env_vars.contains(&name) {
-            self.scrub_env_vars.push(name);
-        }
-    }
-}
 
 /// Register the `faber_test` plugin on `dispatch`.
 pub fn register_test_tool(dispatch: &CliDispatch, config: TestToolConfig) {
@@ -197,7 +147,7 @@ fn parse_query(roots: &WorkspaceRoots, args: &Value) -> Result<TestQuery, String
 }
 
 fn build_test_args(config: &TestToolConfig, query: &TestQuery, target: &Path) -> Vec<String> {
-    let mut argv = vec!["test".to_owned(), "--json".to_owned()];
+    let mut argv = vec!["--json".to_owned()];
     if let Some(home) = &config.library_home {
         argv.push("--library-home".to_owned());
         argv.push(home.display().to_string());
@@ -241,79 +191,24 @@ fn build_test_args(config: &TestToolConfig, query: &TestQuery, target: &Path) ->
 }
 
 fn run_one_target(config: &TestToolConfig, query: &TestQuery, label: &str, target: &Path) -> Value {
-    let cwd = match primary_root(&config.roots) {
-        Ok(root) => root,
-        Err(err) => {
-            return json!({
-                "target": label,
-                "success": false,
-                "error": err,
-            });
-        }
+    let mut cmd = match config.command("test") {
+        Ok(cmd) => cmd,
+        Err(err) => return json!({"target":label,"success":false,"error":err}),
     };
-    let argv = build_test_args(config, query, target);
-    let mut cmd = Command::new(&config.faber_bin);
-    cmd.args(&argv)
-        .current_dir(cwd)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    for var in &config.scrub_env_vars {
-        cmd.env_remove(var);
+    cmd.args(build_test_args(config, query, target));
+    let result = match config.execute(cmd) {
+        Ok(result) => result,
+        Err(err) => return json!({"target":label,"success":false,"error":err}),
+    };
+    let stderr = result.stderr.text;
+    let Some(status) = result.status else {
+        return json!({"target":label,"success":false,"error":format!("faber test timed out after {}ms",config.timeout.as_millis()),"stderr":stderr.trim()});
+    };
+    if result.stdout.truncated {
+        return json!({"target":label,"success":false,"error":"incomplete or oversized faber test report","stderr":stderr.trim()});
     }
-    let mut child = match cmd.spawn() {
-        Ok(child) => child,
-        Err(err) => {
-            return json!({
-                "target": label,
-                "success": false,
-                "error": format!("failed to spawn faber test: {err}"),
-            });
-        }
-    };
-    let stdout_handle = child.stdout.take().map(drain_bounded);
-    let stderr_handle = child.stderr.take().map(drain_bounded);
-
-    let deadline = Instant::now() + config.timeout;
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break Some(status),
-            Ok(None) => {
-                if Instant::now() >= deadline {
-                    drop(child.kill());
-                    drop(child.wait());
-                    break None;
-                }
-                thread::sleep(POLL_INTERVAL);
-            }
-            Err(err) => {
-                drop(child.kill());
-                drop(child.wait());
-                return json!({
-                    "target": label,
-                    "success": false,
-                    "error": format!("failed waiting on faber test: {err}"),
-                });
-            }
-        }
-    };
-
-    let stdout = stdout_handle
-        .and_then(|handle| handle.join().ok())
-        .unwrap_or_default();
-    let stderr = stderr_handle
-        .and_then(|handle| handle.join().ok())
-        .unwrap_or_default();
-
-    let Some(exit_status) = status else {
-        return json!({
-            "target": label,
-            "success": false,
-            "error": format!("faber test timed out after {}ms", config.timeout.as_millis()),
-            "stderr": stderr.trim(),
-        });
-    };
-    let exit_code = exit_status.code().unwrap_or(-1);
+    let stdout = result.stdout.text;
+    let exit_code = status.code().unwrap_or(-1);
 
     if let Ok(Value::Object(mut report)) = serde_json::from_str::<Value>(stdout.trim()) {
         report.insert("target".to_owned(), Value::String(label.to_owned()));

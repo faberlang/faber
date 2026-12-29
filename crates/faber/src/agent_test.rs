@@ -299,3 +299,32 @@ fn prepared_session_registers_network_tools_respecting_read_only() {
         );
     }
 }
+
+#[test]
+fn prepared_session_exposes_private_memory_and_opt_in_run() {
+    for read_only in [false, true] {
+        let session = super::prepare(super::AgentOptions {
+            argv: if read_only {
+                vec!["--read-only".into()]
+            } else {
+                Vec::new()
+            },
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(!session.dispatch().registry().contains("faber_run"));
+        session.register_run_tool(PathBuf::from("faber"));
+        let tools = session.dispatch().tools_list();
+        let names: Vec<_> = tools["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|tool| tool["name"].as_str())
+            .collect();
+        assert!(names.contains(&"memory_get"));
+        assert!(names.contains(&"memory_list"));
+        for name in ["memory_put", "memory_delete", "faber_run"] {
+            assert_eq!(names.contains(&name), !read_only);
+        }
+    }
+}

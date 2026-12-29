@@ -169,8 +169,13 @@ printf '{"passed":1,"failed":0,"blocked":0,"skipped":0,"success":true,"cases":[]
     let clean: Value = serde_json::from_str(&clean_raw).expect("clean json");
     assert_eq!(clean["success"], true);
 
+    let start = std::time::Instant::now();
     let timed_out_raw =
         host.call_tool("faber_test", &json!({ "path": "ok.fab", "filter": "slow" }));
+    assert!(
+        start.elapsed() < Duration::from_secs(2),
+        "timeout must include pipe drain"
+    );
     let timed_out: Value = serde_json::from_str(&timed_out_raw).expect("timeout json");
     assert_eq!(timed_out["success"], false);
     assert!(

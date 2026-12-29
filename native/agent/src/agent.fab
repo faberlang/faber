@@ -371,6 +371,8 @@ fn run(config.Config cfg) async → signed ⇥ string {
             return outcome
         }
 
+        if ¬ cfg.enable_tools then throw "gateway returned tool calls while tools are disabled"
+
         if past_tool_budget then return finish_past_budget_tools(cfg, step, turn)
 
         let void ? ← await run_tool_calls(cfg, step, turn.tool_calls, mut messages)

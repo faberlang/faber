@@ -201,6 +201,50 @@ delegate non-compiler routes to `LeafDispatch` (precedent:
   via `inbox_drain`, and parks on `inbox_wait` when active `notify`
   tasks remain.
 
+## Private drafts and device execution
+
+Each prepared agent starts with an empty UTF-8 key-value store. A child
+agent gets a separate store even when it inherits the same tool plugins.
+Keys are opaque names of up to 256 UTF-8 bytes. A session can keep up to
+256 keys and 4 MiB of values. An oversized replacement leaves the original
+value intact. `memory_get` returns the text, `memory_list` lists keys and
+byte counts, and `memory_delete` removes one key. Existing transcript and
+event logging settings still apply to tool arguments and results.
+
+For example, send these calls in **separate batches** so the save finishes
+before the run starts.
+
+```json
+{"name":"memory_put","arguments":{"key":"probe","value":"main {}"}}
+{"name":"faber_run","arguments":{"key":"probe","device":"cpu"}}
+```
+
+To run an existing file or package, supply a workspace `path` instead of
+`key`. For example, from the repository root with a Metal-capable CLI,
+
+```json
+{"name":"faber_run","arguments":{"path":"corpus/device/c2-device-smoke","device":"metal"}}
+```
+
+The CLI invokes its own `faber run` command. Omit `device` to keep CLI
+and manifest defaults or select `cpu`, `metal`, `cuda` or `amd` explicitly.
+`threads` and `partitions` pass through to the runner. The string array
+`args` follows the program argument separator. Inspect `success`, `exit_code`,
+`timed_out`, `stdout` and `stderr` in the JSON result. The CLI emits device
+receipts and diagnostics on stderr. The requested device is recorded
+separately because a host-only program may never dispatch a kernel.
+
+Saving a draft uses RAM. Running a key snapshots the current value in a
+private temporary directory as `main.fab` with IR caching disabled. The
+parent removes the snapshot when the invocation returns. Use a disk path
+for package discovery or relative imports. Programs run with the host's
+permissions and the primary workspace root as the working directory.
+Execution and memory mutations are unavailable in `--read-only` sessions.
+Embedding hosts opt into execution with `PreparedAgent::register_run_tool`
+and supply a trusted CLI executable. The default invocation deadline is
+120 seconds. Capture retains up to 2 MiB per stream before the agent's
+ordinary tool output limit applies.
+
 ## Hosted session spike
 
 An embedding host can set `Config.hosted`, construct the generated
