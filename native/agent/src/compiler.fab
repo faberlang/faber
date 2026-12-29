@@ -3,8 +3,8 @@ locale = "en"
 
 +++ faber
 # compiler.fab - in-process agent tool host bridge over sermo routes.
-# Queries the host registry via `faber:compiler/tools_list` and dispatches
-# registered compiler tools and plugins via `faber:compiler/tools_call`.
+# Queries `faber:compiler/tools_list`, dispatches via `tools_call` /
+# `tasks_submit`, and drives the detached task inbox (`inbox_drain`/`inbox_wait`).
 # Standalone runs trap on unregistered builtin `faber:*` routes by design.
 
 @ conversion
@@ -23,4 +23,21 @@ fn tools_list() → string ⇥ string {
 @ public
 fn tools_call(string wire) → string ⇥ string {
     return call 'faber:compiler/tools_call' (wire) ↦ string
+}
+
+@ public
+fn tasks_submit(string wire) → string ⇥ string {
+    return call 'faber:compiler/tasks_submit' (wire) ↦ string
+}
+
+@ public
+fn inbox_drain() → string ⇥ string {
+    let string req ← ""
+    return call 'faber:compiler/inbox_drain' (req) ↦ string
+}
+
+@ public
+fn inbox_wait() → string ⇥ string {
+    let string req ← ""
+    return call 'faber:compiler/inbox_wait' (req) ↦ string
 }

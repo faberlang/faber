@@ -31,8 +31,12 @@ impl PreparedAgent {
 
     /// Install the composed host once. Returns an error if one is already installed.
     pub fn install(self) -> Result<InstalledAgent, String> {
+        let tasks = self.dispatch.tasks().clone();
         self.dispatch.install().map_err(|error| error.to_string())?;
-        Ok(InstalledAgent { argv: self.argv })
+        Ok(InstalledAgent {
+            argv: self.argv,
+            tasks,
+        })
     }
 
     /// Install the host and return the agent's completion status.
@@ -44,12 +48,14 @@ impl PreparedAgent {
 /// A session whose host has been installed in this process.
 pub struct InstalledAgent {
     argv: Vec<String>,
+    tasks: faber_compiler_host::TaskSupervisor,
 }
 
 impl InstalledAgent {
     /// Run the generated agent and return its completion status.
     pub fn run(self) -> i32 {
         let code = faber_compiler_host::block_on(faber_gen_agent::run_from_argv(self.argv));
+        self.tasks.cancel_all();
         i32::try_from(code).unwrap_or(1)
     }
 }
@@ -74,6 +80,7 @@ pub fn prepare(options: AgentOptions) -> Result<PreparedAgent, String> {
         .map(|path| read_section_file(&path))
         .unwrap_or_default();
     let (section, key) = resolve_effective(&user_section, &project_section, &home);
+    let argv = with_defaults(options.argv.clone(), &section, key.as_deref());
     let read_only = argv_has_flag(&options.argv, "--read-only");
     let mut workspace_tools = faber_compiler_host::WorkspaceToolConfig::new(config.roots.clone());
     if let Some(env_name) = &section.api_key_env {
@@ -82,7 +89,15 @@ pub fn prepare(options: AgentOptions) -> Result<PreparedAgent, String> {
     let dispatch =
         faber_compiler_host::CliDispatch::with_options(radix_mcp::Server::new(config), read_only);
     faber_compiler_host::register_workspace_tools(&dispatch, workspace_tools);
-    let argv = with_defaults(options.argv, &section, key.as_deref());
+    faber_compiler_host::register_task_tools(&dispatch);
+    let mut subagent_cfg =
+        faber_compiler_host::SubagentConfig::new(std::sync::Arc::new(|child_argv| {
+            faber_compiler_host::block_on(faber_gen_agent::run_from_argv(child_argv))
+        }));
+    subagent_cfg.gateway = argv_flag_value(&argv, &["--gateway", "--base-url"]);
+    subagent_cfg.model = argv_flag_value(&argv, &["--model", "-m"]);
+    subagent_cfg.api_key = argv_flag_value(&argv, &["--api-key"]);
+    faber_compiler_host::register_subagent_tool(&dispatch, subagent_cfg);
     Ok(PreparedAgent { dispatch, argv })
 }
 
@@ -262,6 +277,30 @@ fn argv_has_flag(argv: &[String], flag: &str) -> bool {
         index += 1;
     }
     false
+}
+
+fn argv_flag_value(argv: &[String], flags: &[&str]) -> Option<String> {
+    let mut index = 0;
+    while index < argv.len() {
+        let arg = argv[index].as_str();
+        if arg == "--" {
+            break;
+        }
+        if flags.contains(&arg) {
+            return argv.get(index + 1).cloned();
+        }
+        for flag in flags {
+            if let Some(rest) = arg.strip_prefix(flag).and_then(|s| s.strip_prefix('=')) {
+                return Some(rest.to_owned());
+            }
+        }
+        if AGENT_VALUE_FLAGS.contains(&arg) {
+            index += 2;
+            continue;
+        }
+        index += 1;
+    }
+    None
 }
 
 #[cfg(test)]

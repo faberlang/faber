@@ -400,7 +400,13 @@ pub(crate) fn invocation_args() -> Vec<std::ffi::OsString> {
         .unwrap_or_else(|| std::env::args_os().collect())
 }
 
-struct InvocationGuard(Option<Vec<std::ffi::OsString>>);
+pub(crate) struct InvocationGuard(Option<Vec<std::ffi::OsString>>);
+
+impl InvocationGuard {
+    pub(crate) fn new(args: Vec<std::ffi::OsString>) -> Self {
+        Self(INVOCATION_ARGS.with(|current| current.replace(Some(args))))
+    }
+}
 
 impl Drop for InvocationGuard {
     fn drop(&mut self) {
@@ -408,9 +414,7 @@ impl Drop for InvocationGuard {
     }
 }
 
-pub(crate) fn run_with_args(args: Vec<std::ffi::OsString>) {
-    let previous = INVOCATION_ARGS.with(|current| current.replace(Some(args)));
-    let _guard = InvocationGuard(previous);
+pub(crate) fn run_with_args() {
     let args = invocation_args();
     if args
         .first()

@@ -1110,3 +1110,43 @@ fn database_fault_materialization_preserves_provider_facts() {
         },
     );
 }
+
+#[test]
+fn thread_host_dispatch_isolates_concurrent_threads_and_restores_on_exit() {
+    struct TaggedDispatch(&'static str);
+    impl HostDispatch for TaggedDispatch {
+        fn start(
+            &self,
+            _request: SermoRequest,
+            responses: ResponseSender,
+            _cancellation: Cancellation,
+        ) -> Result<(), DispatchError> {
+            let tag = self.0;
+            responses
+                .send(FrameStatus::Item, Valor::Textus(tag.to_owned()))
+                .expect("send item");
+            responses
+                .send(FrameStatus::Done, Valor::Nihil)
+                .expect("send done");
+            Ok(())
+        }
+    }
+
+    let handle_a = std::thread::spawn(|| {
+        frame::with_thread_host_dispatch(Arc::new(TaggedDispatch("alpha")), || {
+            let mut sermo = frame::sermo_open("test:scoped");
+            frame::sermo_set_opener(&mut sermo, Valor::Textus("hi".into()));
+            frame::sermo_materialize_textus(&mut sermo)
+        })
+    });
+    let handle_b = std::thread::spawn(|| {
+        frame::with_thread_host_dispatch(Arc::new(TaggedDispatch("beta")), || {
+            let mut sermo = frame::sermo_open("test:scoped");
+            frame::sermo_set_opener(&mut sermo, Valor::Textus("hi".into()));
+            frame::sermo_materialize_textus(&mut sermo)
+        })
+    });
+
+    assert_eq!(handle_a.join().expect("thread a"), "alpha");
+    assert_eq!(handle_b.join().expect("thread b"), "beta");
+}

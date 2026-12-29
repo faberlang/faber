@@ -1,6 +1,6 @@
 use super::{
-    AgentTool, CliDispatch, TOOLS_CALL_ROUTE, TOOLS_LIST_ROUTE, ToolCtx, is_cli_route,
-    route_for_tool, routes,
+    AgentTool, CliDispatch, INBOX_DRAIN_ROUTE, INBOX_WAIT_ROUTE, TASKS_SUBMIT_ROUTE,
+    TOOLS_CALL_ROUTE, TOOLS_LIST_ROUTE, ToolCtx, is_cli_route, route_for_tool, routes,
 };
 use radix_mcp::protocol::{ToolAnnotations, ToolDefinition};
 use radix_mcp::{Server, ServerConfig};
@@ -72,13 +72,19 @@ fn routes_are_derived_from_tool_definitions() {
     assert!(all.contains(&"faber:compiler/explain".to_owned()));
     assert!(all.contains(&TOOLS_LIST_ROUTE.to_owned()));
     assert!(all.contains(&TOOLS_CALL_ROUTE.to_owned()));
-    assert_eq!(all.len(), Server::tool_definitions().len() + 2);
+    assert!(all.contains(&TASKS_SUBMIT_ROUTE.to_owned()));
+    assert!(all.contains(&INBOX_DRAIN_ROUTE.to_owned()));
+    assert!(all.contains(&INBOX_WAIT_ROUTE.to_owned()));
+    assert_eq!(all.len(), Server::tool_definitions().len() + 5);
     assert_eq!(
         route_for_tool("faber_corpus_search"),
         "faber:compiler/corpus_search"
     );
     assert!(is_cli_route("faber:compiler/check_source"));
     assert!(is_cli_route(TOOLS_CALL_ROUTE));
+    assert!(is_cli_route(TASKS_SUBMIT_ROUTE));
+    assert!(is_cli_route(INBOX_DRAIN_ROUTE));
+    assert!(is_cli_route(INBOX_WAIT_ROUTE));
     assert!(!is_cli_route("faber:compiler/nope"));
     assert!(!is_cli_route("faber:process/captura"));
 }
@@ -203,6 +209,44 @@ fn tools_call_route_dispatches_plugins_and_compiler_tools() {
         .answer_tools_call(r#"{"name":"echo_spike","arguments":[1,2]}"#)
         .expect("bad args become tool error");
     assert!(bad_args.starts_with("error:"), "reply: {bad_args}");
+}
+
+#[test]
+fn forked_child_refuses_filtered_compiler_tools_and_respects_task_allowlist() {
+    let parent = dispatch();
+    parent.register_tool(Arc::new(EchoTool {
+        name: "read_file",
+        read_only: true,
+    }));
+    let allow = vec!["read_file".to_owned(), "task_status".to_owned()];
+    let child = parent.fork_child(
+        true,
+        Some(&allow),
+        crate::TaskControl::new(),
+        Arc::new(std::sync::Mutex::new(String::new())),
+        Arc::new(std::sync::Mutex::new(String::new())),
+    );
+    crate::tasks::register_task_tools_filtered(&child, Some(&allow));
+
+    // Only the exact allowlisted tools are visible in tools_list.
+    let listed = child.tools_list();
+    let names: Vec<&str> = listed["tools"]
+        .as_array()
+        .expect("tools array")
+        .iter()
+        .filter_map(|tool| tool["name"].as_str())
+        .collect();
+    assert_eq!(names, vec!["read_file", "task_status"]);
+
+    // Excluded compiler tool cannot execute by direct name either.
+    let refused = child.call_tool(
+        "faber_check_source",
+        &json!({ "source": "main { let signed x ← 1 }" }),
+    );
+    assert!(
+        refused.contains("not available in this session"),
+        "reply: {refused}"
+    );
 }
 
 #[test]

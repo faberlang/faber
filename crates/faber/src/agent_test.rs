@@ -1,6 +1,6 @@
 use super::{
-    AgentSection, argv_has_flag, expand_user_path, parse_agent_section, resolve_effective,
-    user_config_path, with_defaults,
+    AgentSection, argv_flag_value, argv_has_flag, expand_user_path, parse_agent_section,
+    resolve_effective, user_config_path, with_defaults,
 };
 use std::path::PathBuf;
 
@@ -147,6 +147,34 @@ fn read_only_flag_skips_flag_values_and_positional_delimiter() {
 }
 
 #[test]
+fn subagent_inherits_effective_options_without_reading_prompt_as_flags() {
+    let cfg = section(Some("http://user/v1"), Some("user-model"));
+    let argv = with_defaults(
+        vec!["--prompt".to_owned(), "--model".to_owned()],
+        &cfg,
+        None,
+    );
+    assert_eq!(
+        argv_flag_value(&argv, &["--gateway", "--base-url"]).as_deref(),
+        Some("http://user/v1")
+    );
+    // Defaults treat the explicit flag token as present, and the scanner does not
+    // interpret a value to --prompt as a model flag.
+    assert_eq!(argv_flag_value(&argv, &["--model", "-m"]), None);
+    let argv = vec![
+        "--model=child".to_owned(),
+        "--".to_owned(),
+        "--api-key".to_owned(),
+        "ignored".to_owned(),
+    ];
+    assert_eq!(
+        argv_flag_value(&argv, &["--model", "-m"]).as_deref(),
+        Some("child")
+    );
+    assert_eq!(argv_flag_value(&argv, &["--api-key"]), None);
+}
+
+#[test]
 fn prepared_session_composes_tools_and_refuses_duplicate_install() {
     let options = || super::AgentOptions {
         roots: vec![std::env::current_dir().unwrap()],
@@ -163,6 +191,8 @@ fn prepared_session_composes_tools_and_refuses_duplicate_install() {
     assert!(tools.contains("read_file"));
     assert!(!tools.contains("write_file"));
     assert!(tools.contains("caller_tool"));
+    assert!(tools.contains("spawn_agent"));
+    assert!(tools.contains("task_status"));
     assert!(
         first
             .dispatch()
