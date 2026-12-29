@@ -6,6 +6,8 @@
 
 #![allow(clippy::missing_errors_doc)]
 
+/// Shared configuration for compiler child invocations.
+pub mod cli_reentry;
 mod discovery;
 mod exit_status;
 

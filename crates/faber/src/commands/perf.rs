@@ -1506,6 +1506,9 @@ fn execute_shell(
     }
 }
 
+#[path = "perf_reentry.rs"]
+mod perf_reentry;
+
 #[allow(clippy::too_many_arguments)]
 fn execute_shell_raw(
     command_text: &str,
@@ -1537,8 +1540,9 @@ fn execute_shell_raw(
         .arg(&command)
         .current_dir(cwd)
         .env("CARGO_TARGET_DIR", scratch.join("cargo-target"));
-    let faber = std::env::current_exe().map_err(|error| error.to_string())?;
-    process.env("FABER_BIN", faber);
+    let invocation = crate::cli_reentry::cli_reentry().map_err(|error| error.to_string())?;
+    let adapter = perf_reentry::Adapter::new(&invocation)?;
+    process.env("FABER_BIN", adapter.path());
     let result = run_bounded(&mut process, Stdio::null(), Duration::from_secs(120))
         .map_err(|error| describe_child(&error, &format!("command {command_text:?}")))?;
     Ok(result)

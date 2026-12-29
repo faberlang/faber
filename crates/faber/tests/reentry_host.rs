@@ -19,6 +19,7 @@ fn main() {
             vec!["--embedded compiler".into()],
         )
         .unwrap();
+        assert!(faber_cli::configure_cli_reentry("other".into(), vec![]).is_err());
         let cli_args = std::iter::once(OsString::from("faber")).chain(args.into_iter().skip(2));
         faber_cli::run_cli_with_args(cli_args);
         return;

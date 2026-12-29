@@ -287,7 +287,8 @@ impl WorkerProcess {
     pub fn spawn(config: &ClusterWorkerConfig) -> Result<Self, String> {
         let bytes = serde_json::to_vec(config).map_err(|e| e.to_string())?;
         let (directory, path, log) = prepare_worker_files(config.worker.0, &bytes)?;
-        let child = crate::worker_reentry_command()
+        let child = faber_emitter_protocol::cli_reentry::cli_reentry()
+            .map(|invocation| invocation.command())
             .map_err(|e| e.to_string())?
             .arg("worker")
             .arg("--config")
