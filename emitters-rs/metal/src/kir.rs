@@ -215,6 +215,7 @@ mod dot;
 mod expressions;
 mod folds;
 mod hardware;
+mod invariant;
 mod math;
 mod matmul2d;
 mod numbers;
@@ -945,6 +946,8 @@ struct KernelPrinter<'a> {
     entry: &'a str,
     /// The interval facts of the body, shared with the other printers.
     facts: Facts,
+    /// Enable loop induction only in kernels that contain a candidate select.
+    word_induction: bool,
     /// Whether the stage binds the device fault record.
     fault_record: bool,
     /// Shared arrays: KIR name to (MSL name, element type).
@@ -1012,6 +1015,7 @@ impl<'a> KernelPrinter<'a> {
     ) -> Result<Self, PrintError> {
         let program = legal.program();
         let fault_record = kernel.faults_with_scratch(&program.scratch);
+        let word_induction = invariant::has_loop_minmax(&kernel.body, false);
         let mut printer = Self {
             program,
             simd: target.subgroup_width,
@@ -1021,7 +1025,17 @@ impl<'a> KernelPrinter<'a> {
             kernel,
             launch,
             entry,
-            facts: Facts::analyze_kernel(kernel, Some(launch)),
+            facts: if word_induction {
+                Facts::analyze_without_checks_with_assumptions(
+                    &kernel.body,
+                    &kernel.params,
+                    Some(launch),
+                    &kernel.assumptions,
+                )
+            } else {
+                Facts::analyze_kernel(kernel, Some(launch))
+            },
+            word_induction,
             fault_record,
             shared: BTreeMap::new(),
             private: BTreeMap::new(),
@@ -1505,7 +1519,11 @@ impl<'a> KernelPrinter<'a> {
                     self.record_index_offset(*var, value);
                 }
                 Stmt::Assign { var, value } => {
-                    self.facts.invalidate_flow_var(*var);
+                    if self.word_induction {
+                        self.facts.record_flow_assign(*var, value);
+                    } else {
+                        self.facts.invalidate_flow_var(*var);
+                    }
                     self.record_index_offset(*var, value);
                 }
                 Stmt::Atomic {

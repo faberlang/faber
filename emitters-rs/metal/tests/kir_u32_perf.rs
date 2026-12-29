@@ -181,7 +181,19 @@ fn trapping_loop_store_elides_only_proven_range_checks() {
         1,
         "{text}"
     );
-    assert!(text.contains("2147483647l"), "{text}");
+    let first_store = text.find("b_out[v0] = (int)((int)v0);").expect(&text);
+    let load = text.find("const long v1 = b_input[v0];").expect(&text);
+    let guard = text
+        .find("if (((((ulong)(v1) + 0x80000000ul) >> 32u) != 0ul))")
+        .expect(&text);
+    let fault = text
+        .find("kir_fault_write(kir_fault, kir_f_want, 2147483650u, 0ul);")
+        .expect(&text);
+    let second_store = text.find("b_out[v0] = (int)v1;").expect(&text);
+    assert!(
+        first_store < load && load < guard && guard < fault && fault < second_store,
+        "{text}"
+    );
 }
 
 #[test]

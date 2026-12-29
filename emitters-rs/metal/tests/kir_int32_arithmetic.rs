@@ -1100,3 +1100,192 @@ fn packed_and_float_bits_word_shifts() {
         );
     }
 }
+
+#[test]
+fn signed_loop_minimum_narrows_only_with_an_inductive_bound() {
+    use radix_kir::build::expr::{lit_i32, lt, select};
+
+    for unsafe_write in [false, true] {
+        let target = Target::metal();
+        let mut k = KernelBuilder::new("min_loop");
+        let input = k.buffer("input", ScalarType::I32, Access::Read);
+        let out = k.buffer("out", ScalarType::I64, Access::Write);
+        let acc = k.var(ScalarType::I64, lit_int(ScalarType::I64, 2147483647));
+        k.for_range(lit_i32(0), lit_i32(4), Size::lit(1), |k, i| {
+            let candidate = k.bind(convert(input.load(i), ScalarType::I64));
+            let min = k.bind(select(
+                lt(candidate.clone(), acc.get()),
+                candidate,
+                acc.get(),
+            ));
+            k.assign(acc, min);
+            if unsafe_write {
+                k.assign(acc, lit_int(ScalarType::I64, 2147483648));
+            }
+        });
+        k.store(out.at(lit_i32(0)), acc.get());
+        let mut p = ProgramBuilder::new("min_loop", &target, KernelTier::Default);
+        p.stage(k.finish(), Launch::linear(Size::lit(1), Size::lit(1)));
+        let text = msl(&p.build()).expect("prints");
+        if unsafe_write {
+            assert!(!text.contains("((int)(v"), "{text}");
+        } else {
+            assert!(text.contains("((int)(v"), "{text}");
+        }
+    }
+}
+
+#[test]
+fn a_wide_range_fault_guard_is_not_narrowed_by_its_own_check() {
+    use radix_kir::build::expr::{gt, lit_i32, lt};
+    let target = Target::metal();
+    let mut k = KernelBuilder::new("wide_guard");
+    let input = k.buffer("input", ScalarType::I64, Access::Read);
+    let value = k.bind(input.load(lit_i32(0)));
+    k.if_then(
+        lt(
+            value.clone(),
+            lit_int(ScalarType::I64, i128::from(i32::MIN)),
+        ),
+        |k| k.fault(1, Some(value.clone())),
+    );
+    k.if_then(
+        gt(value, lit_int(ScalarType::I64, i128::from(i32::MAX))),
+        |k| k.fault(2, None),
+    );
+    let mut p = ProgramBuilder::new("wide_guard", &target, KernelTier::Default);
+    p.stage(k.finish(), Launch::linear(Size::lit(1), Size::lit(1)));
+    let text = msl(&p.build()).expect("prints");
+    assert!(text.contains("< (-2147483648l)"), "{text}");
+    assert!(text.contains("ulong(v0)"), "{text}");
+    assert!(text.contains("> 2147483647l"), "{text}");
+    assert!(!text.contains("((int)(v"), "{text}");
+}
+
+#[test]
+fn loop_minimum_requires_guard_to_exit_before_using_wide_candidate() {
+    use radix_kir::build::expr::{gt, lit_i32, lt, select};
+    for exits in [true, false] {
+        let target = Target::metal();
+        let mut k = KernelBuilder::new("guarded_min");
+        let input = k.buffer("input", ScalarType::I64, Access::Read);
+        let out = k.buffer("out", ScalarType::I64, Access::Write);
+        let acc = k.var(
+            ScalarType::I64,
+            lit_int(ScalarType::I64, i128::from(i32::MAX)),
+        );
+        k.for_range(lit_i32(0), lit_i32(4), Size::lit(1), |k, i| {
+            let value = k.bind(input.load(i));
+            let below = lt(
+                value.clone(),
+                lit_int(ScalarType::I64, i128::from(i32::MIN)),
+            );
+            let above = gt(
+                value.clone(),
+                lit_int(ScalarType::I64, i128::from(i32::MAX)),
+            );
+            k.if_then(below, |k| {
+                if exits {
+                    k.fault(1, None)
+                }
+            });
+            k.if_then(above, |k| {
+                if exits {
+                    k.fault(2, None)
+                }
+            });
+            let selected = k.bind(select(lt(value.clone(), acc.get()), value, acc.get()));
+            k.assign(acc, selected);
+        });
+        k.store(out.at(lit_i32(0)), acc.get());
+        let mut p = ProgramBuilder::new("guarded_min", &target, KernelTier::Default);
+        p.stage(k.finish(), Launch::linear(Size::lit(1), Size::lit(1)));
+        let text = msl(&p.build()).expect("prints");
+        assert_eq!(text.contains("((int)(v"), exits, "{text}");
+    }
+}
+
+#[test]
+fn loop_invariant_does_not_reuse_a_guard_after_its_operand_is_overwritten() {
+    use radix_kir::build::expr::{gt, lit_i32, lt, select};
+    let target = Target::metal();
+    let mut k = KernelBuilder::new("overwritten_guard");
+    let input = k.buffer("input", ScalarType::I64, Access::Read);
+    let out = k.buffer("out", ScalarType::I64, Access::Write);
+    let acc = k.var(ScalarType::I64, lit_int(ScalarType::I64, 0));
+    k.for_range(lit_i32(0), lit_i32(4), Size::lit(1), |k, i| {
+        let value = k.var(ScalarType::I64, input.load(i));
+        k.if_then(
+            lt(value.get(), lit_int(ScalarType::I64, i128::from(i32::MIN))),
+            |k| k.fault(1, None),
+        );
+        k.if_else(
+            gt(value.get(), lit_int(ScalarType::I64, i128::from(i32::MAX))),
+            |k| k.fault(2, None),
+            |k| k.assign(value, lit_int(ScalarType::I64, i128::from(i32::MAX) + 1)),
+        );
+        let selected = k.bind(select(lt(value.get(), acc.get()), value.get(), acc.get()));
+        k.assign(acc, selected);
+    });
+    k.store(out.at(lit_i32(0)), acc.get());
+    let mut p = ProgramBuilder::new("overwritten_guard", &target, KernelTier::Default);
+    p.stage(k.finish(), Launch::linear(Size::lit(1), Size::lit(1)));
+    let text = msl(&p.build()).expect("prints");
+    assert!(!text.contains("((int)(v"), "{text}");
+}
+
+#[test]
+fn exact_i32_range_fault_uses_unsigned_bias_without_changing_boundaries() {
+    use radix_kir::build::expr::{gt, lit_i32, lt, or};
+    for value in [
+        i64::MIN,
+        i64::from(i32::MIN) - 1,
+        i64::from(i32::MIN),
+        -1,
+        0,
+        i64::from(i32::MAX),
+        i64::from(i32::MAX) + 1,
+        i64::MAX,
+    ] {
+        let biased = (value as u64).wrapping_add(0x8000_0000) >> 32 != 0;
+        assert_eq!(
+            biased,
+            value < i64::from(i32::MIN) || value > i64::from(i32::MAX)
+        );
+    }
+    for mode in 0..4 {
+        let target = Target::metal();
+        let mut k = KernelBuilder::new("range_fault");
+        let input = k.buffer("input", ScalarType::I64, Access::Read);
+        let value = k.bind(input.load(lit_i32(0)));
+        let other = k.bind(input.load(lit_i32(1)));
+        let lhs = if mode == 3 {
+            input.load(lit_i32(0))
+        } else {
+            value.clone()
+        };
+        let rhs = if mode == 1 {
+            other
+        } else if mode == 3 {
+            input.load(lit_i32(0))
+        } else {
+            value.clone()
+        };
+        let max = if mode == 2 {
+            i128::from(i32::MAX) - 1
+        } else {
+            i128::from(i32::MAX)
+        };
+        k.if_then(
+            or(
+                lt(lhs, lit_int(ScalarType::I64, i128::from(i32::MIN))),
+                gt(rhs, lit_int(ScalarType::I64, max)),
+            ),
+            |k| k.fault(3, None),
+        );
+        let mut p = ProgramBuilder::new("range_fault", &target, KernelTier::Default);
+        p.stage(k.finish(), Launch::linear(Size::lit(1), Size::lit(1)));
+        let text = msl(&p.build()).expect("prints");
+        assert_eq!(text.contains("0x80000000ul"), mode == 0, "{text}");
+    }
+}
