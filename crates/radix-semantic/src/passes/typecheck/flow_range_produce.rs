@@ -4,7 +4,8 @@
 //! supplies guard refinements, binder seeds, and expression-range queries; `control`, `stmt`,
 //! and loop/reduction checking choose when to apply them. Consumers in `flow_range_access`
 //! and `flow_range_index` decide whether these facts discharge an access requirement. No
-//! runtime check is removed here, and no field-path interval fact is produced.
+//! runtime check is removed here. Coordinate field reads from immutable space-iteration
+//! binders can use the resolved axis domain; arbitrary point values do not establish membership.
 //!
 //! Queries use types, bindings, symbols, index substitutions, and range state from one checker
 //! run. Guards require integer operands and at least one visible binding path. Loop endpoints
@@ -1079,6 +1080,38 @@ impl TypeChecker<'_> {
         .normalized()
     }
 
+    fn space_coordinate_range(&self, object: &HirExpression, member: Symbol) -> IntRange {
+        let HirExpressionKind::Path(def) = object.kind else {
+            return IntRange::default();
+        };
+        if !self.flow.space_point_binders.contains(&def) {
+            return IntRange::default();
+        }
+        let Some(ty) = self.value_type(object) else {
+            return IntRange::default();
+        };
+        let Type::Point(space) = self.types.get(
+            self.types
+                .peel_access_marker(self.resolve_inferred_type(ty))
+                .1,
+        ) else {
+            return IntRange::default();
+        };
+        let Ok(Some(domain)) = self.types.resolve_space_ref_domain_readonly(space) else {
+            return IntRange::default();
+        };
+        let Some((lo, hi)) = domain.axis(member).and_then(|axis| {
+            super::super::space_axis_bounds::integer_bounds(&axis.domain, self.types)
+        }) else {
+            return IntRange::default();
+        };
+        IntRange {
+            lo: Some(Endpoint::new(BoundKey::Const(lo), false)),
+            hi: Some(Endpoint::new(BoundKey::Const(hi), false)),
+            extra_hi: Vec::new(),
+        }
+    }
+
     /// A read of a ranged cell lies in its declared range, whatever policy the
     /// cell applies at a store. A witness-ended cell keeps its symbolic ends:
     /// a half-open high end is the strict relation against its axis witness.
@@ -1157,6 +1190,9 @@ impl TypeChecker<'_> {
     fn symbolic_range(&self, expr: &HirExpression) -> IntRange {
         match &expr.kind {
             HirExpressionKind::Path(def_id) => self.path_range(*def_id),
+            HirExpressionKind::Field(object, member) => {
+                self.space_coordinate_range(object, *member)
+            }
             // An implicit store into a plain trapping integer either traps or
             // keeps the value; a lossless `inf` widening always keeps it. A
             // modular or saturating slot reduces, so it carries no source fact.

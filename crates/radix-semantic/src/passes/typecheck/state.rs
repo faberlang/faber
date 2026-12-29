@@ -1968,6 +1968,9 @@ pub(crate) struct FlowRefinementTables {
     /// restored and joined with the type facts at every branch edge.
     pub(super) range_flow: flow_range::RangeFlow,
 
+    /// Immutable point binders whose values come directly from a space iteration.
+    pub(super) space_point_binders: FxHashSet<DefId>,
+
     /// Synchronized stack of per-block assertion-refinement undo frames.
     pub(super) assert_stack: CheckerAssertStack,
 }

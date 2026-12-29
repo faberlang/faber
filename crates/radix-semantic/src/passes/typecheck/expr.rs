@@ -2535,6 +2535,15 @@ impl TypeChecker<'_> {
             );
         }
         self.insert_binding_with_scalar(binding, elem_ty, false, mutable);
+        let space_point_binder = !mutable
+            && matches!(mode, radix_hir::HirForMode::From)
+            && matches!(
+                self.types.get(self.types.peel_access_marker(dispatch_ty).1),
+                Type::Space(_)
+            );
+        if space_point_binder {
+            self.flow.space_point_binders.insert(binding);
+        }
         // Interval facts for the binders, seeded before the loop-entry policy
         // runs so a body that may write a mutable source drops them.
         match mode {
@@ -2638,6 +2647,9 @@ impl TypeChecker<'_> {
             self.loop_facts.group_prefix_stack.pop();
         }
         self.nominals.lane_positive_size_params = previous_positive_size_params;
+        if space_point_binder {
+            self.flow.space_point_binders.remove(&binding);
+        }
         self.loop_facts.computed_range_binders.remove(&binding);
         *binding_ty = Some(self.resolve_inferred_type(elem_ty));
         self.release_range_binders(
