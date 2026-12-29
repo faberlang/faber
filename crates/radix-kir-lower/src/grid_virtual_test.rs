@@ -657,7 +657,11 @@ fn virtual_grouped_arg_ties_cross_chunks_after_masked_prefix() {
 
 #[test]
 fn virtual_table_argmin_from_source_fuses() {
-    use radix_module::codegen::Target as FrontendTarget;
+    virtual_table_argmin_from_source_fuses_for(radix_module::codegen::Target::HirTypeScript);
+    virtual_table_argmin_from_source_fuses_for(radix_module::codegen::Target::MirMetal);
+}
+
+fn virtual_table_argmin_from_source_fuses_for(frontend_target: radix_module::codegen::Target) {
     use radix_module::driver::{Config, Session};
     use radix_module::mir::{MirLoweringOptions, lower_analyzed_unit};
     use radix_module::program::analyze_prepared_program_name;
@@ -680,7 +684,7 @@ kernel best(tensor<i32, [61]> t) → point<Choices> {
 }
 "#;
     let unit = analyze_prepared_program_name(
-        &Session::new(Config::default().with_target(FrontendTarget::MirMetal)),
+        &Session::new(Config::default().with_target(frontend_target)),
         "virtual-table.fab",
         source,
     )
