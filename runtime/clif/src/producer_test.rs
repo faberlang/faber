@@ -86,6 +86,81 @@ fn finish(handle: i64) {
     unsafe { __faber_clif_v1_producer_finish(std::ptr::null(), handle) };
 }
 
+fn table_entry() -> ProducerEntry {
+    let (resume, _) = sync_channel(0);
+    let (_, outcome) = sync_channel(0);
+    ProducerEntry {
+        generation: 0,
+        resume,
+        outcome,
+        join: None,
+    }
+}
+
+#[test]
+fn producer_table_reuses_slots_without_reviving_stale_handles() {
+    let mut table = ProducerTable::new();
+    let first = table.register(table_entry()).ok().unwrap();
+    let other = table.register(table_entry()).ok().unwrap();
+    let (other_index, other_entry) = table.resume(other).unwrap();
+    drop(table.cancel(first).unwrap());
+    let replacement = table.register(table_entry()).ok().unwrap();
+    assert_eq!(first as u32, replacement as u32);
+    assert_ne!(first, replacement);
+    assert!(table.resume(first).is_none());
+    assert!(table.cancel(first).is_none());
+    assert!(table.restore(other_index, other_entry).is_none());
+    let mut current = replacement;
+    for _ in 0..1000 {
+        let entry = table.cancel(current).unwrap();
+        let next = table.register(*entry).ok().unwrap();
+        assert!(table.cancel(current).is_none());
+        current = next;
+    }
+    assert!(table.cancel(current).is_some());
+    assert!(table.cancel(other).is_some());
+}
+
+#[test]
+fn producer_reset_rejects_taken_entry_and_old_release() {
+    let mut table = ProducerTable::new();
+    let old = table.register(table_entry()).ok().unwrap();
+    let (index, entry) = table.resume(old).unwrap();
+    assert!(table.reset().is_empty());
+    let new = table.register(table_entry()).ok().unwrap();
+    let (new_index, new_entry) = table.resume(new).unwrap();
+    assert_eq!(index, new_index);
+    table.release(index, entry.generation);
+    assert!(table.restore(index, entry).is_some());
+    assert!(table.restore(new_index, new_entry).is_none());
+    assert!(table.cancel(old).is_none());
+    assert!(table.cancel(new).is_some());
+}
+
+#[test]
+fn producer_generation_exhaustion_retires_only_the_exhausted_slot() {
+    let mut table = ProducerTable::new();
+    let old = table.register(table_entry()).ok().unwrap();
+    assert!(table.cancel(old).is_some());
+    table.generations[0] = MAX_HANDLE_GENERATION - 1;
+    let handle = table.register(table_entry()).ok().unwrap();
+    assert_eq!(
+        ProducerTable::decode(handle),
+        Some((0, MAX_HANDLE_GENERATION))
+    );
+    assert!(table.cancel(handle).is_some());
+    let replacement = table.register(table_entry()).ok().unwrap();
+    assert_eq!(ProducerTable::decode(replacement), Some((1, 1)));
+    assert!(table.cancel(old).is_none());
+    assert!(table.cancel(handle).is_none());
+    table.reset();
+    let after_reset = table.register(table_entry()).ok().unwrap();
+    assert_eq!(ProducerTable::decode(after_reset), Some((1, 2)));
+    assert!(table.cancel(replacement).is_none());
+    assert!(table.cancel(handle).is_none());
+    assert!(table.cancel(after_reset).is_some());
+}
+
 unsafe extern "C" fn three_value_body(env: *mut c_void) -> i64 {
     let state = unsafe { &*(env.cast::<TestState>()) };
     let _guard = state.enter();
