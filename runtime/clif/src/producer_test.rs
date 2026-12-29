@@ -119,6 +119,27 @@ fn table_entry() -> ProducerEntry {
 }
 
 #[test]
+fn producer_reset_atomically_detaches_threaded_entries() {
+    let table = std::sync::Arc::new(std::sync::Mutex::new(ProducerTable::new()));
+    let handle = table.lock().unwrap().register(table_entry()).ok().unwrap();
+    let (ready, proceed) = std::sync::mpsc::channel();
+    let other = table.clone();
+    let pull = std::thread::spawn(move || {
+        proceed.recv().unwrap();
+        other.lock().unwrap().resume(handle).is_none()
+    });
+    let (handles, entries) = table.lock().unwrap().reset_handles();
+    ready.send(()).unwrap();
+    assert!(handles.is_empty());
+    assert_eq!(entries.len(), 1);
+    // A pull racing after reset acquired the lock cannot reserve this entry.
+    assert!(pull.join().unwrap());
+    for entry in entries {
+        close_entry(*entry);
+    }
+}
+
+#[test]
 fn producer_table_reuses_slots_without_reviving_stale_handles() {
     let mut table = ProducerTable::new();
     let first = table.register(table_entry()).ok().unwrap();

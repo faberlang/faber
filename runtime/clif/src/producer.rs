@@ -189,22 +189,10 @@ impl ProducerTable {
     /// high-water marks to prevent stale handle reuse.
     #[cfg(test)]
     fn reset(&mut self) -> Vec<Box<ProducerEntry>> {
-        self.free.clear();
-        let mut entries = Vec::new();
-        for (index, slot) in self.slots.iter_mut().enumerate() {
-            let foreign = match slot {
-                Slot::Live(entry) => !entry.state.accessible(),
-                Slot::InFlight(_, Some(owner)) => *owner != std::thread::current().id(),
-                _ => false,
-            };
-            if foreign {
-                continue;
-            }
-            if let Slot::Live(entry) = std::mem::replace(slot, Slot::Free) {
+        let (handles, mut entries) = self.reset_handles();
+        for handle in handles {
+            if let Some(entry) = self.cancel(handle) {
                 entries.push(entry);
-            }
-            if self.generations[index] < MAX_HANDLE_GENERATION {
-                self.free.push(index);
             }
         }
         entries
@@ -246,13 +234,25 @@ impl ProducerTable {
     /// Invalidate in-flight reservations, but leave parked entries reachable
     /// until their turn. Parents register before children, so cancellation of a
     /// parent can synchronously finish a child through its ordinary handle.
-    fn reset_handles(&mut self) -> Vec<i64> {
+    fn reset_handles(&mut self) -> (Vec<i64>, Vec<Box<ProducerEntry>>) {
         let mut handles = Vec::new();
+        let mut threaded = Vec::new();
         for (index, slot) in self.slots.iter_mut().enumerate() {
             match slot {
-                Slot::Live(entry) if entry.state.accessible() => {
+                Slot::Live(entry)
+                    if matches!(entry.state, ProducerState::Stackless { .. })
+                        && entry.state.accessible() =>
+                {
                     let encoded = (u64::from(entry.generation) << 32) | (index as u64 + 1);
                     handles.push((entry.order, encoded as i64));
+                }
+                Slot::Live(entry) if !matches!(entry.state, ProducerState::Stackless { .. }) => {
+                    if let Slot::Live(entry) = std::mem::replace(slot, Slot::Free) {
+                        threaded.push(entry);
+                        if self.generations[index] < MAX_HANDLE_GENERATION {
+                            self.free.push(index);
+                        }
+                    }
                 }
                 Slot::InFlight(_, owner)
                     if owner.is_none_or(|owner| owner == std::thread::current().id()) =>
@@ -266,7 +266,10 @@ impl ProducerTable {
             }
         }
         handles.sort_unstable_by_key(|(order, _)| *order);
-        handles.into_iter().map(|(_, handle)| handle).collect()
+        (
+            handles.into_iter().map(|(_, handle)| handle).collect(),
+            threaded,
+        )
     }
 
     /// Decode a handle's slot index; the slot validates its generation.
@@ -367,12 +370,15 @@ fn table() -> std::sync::MutexGuard<'static, ProducerTable> {
 /// foreign-owned stackless entries remain registered for their owner. Call at
 /// run boundaries before freeing arenas referenced by the entries being reset.
 pub(crate) fn reset_producers() {
-    let handles = table().reset_handles();
+    let (handles, threaded) = table().reset_handles();
     for handle in handles {
         let entry = table().cancel(handle);
         if let Some(entry) = entry {
             close_entry(*entry);
         }
+    }
+    for entry in threaded {
+        close_entry(*entry);
     }
 }
 
