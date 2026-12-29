@@ -8,7 +8,8 @@ use super::{Decline, Lowered, Rep, Slot, rep_of, wide_limbs};
 use radix_mir::visit::{MirVisitor, walk_operand, walk_place};
 use radix_mir::{
     MirAggregateKind, MirBlockId, MirFunction, MirIntrinsic, MirOperand, MirParamMode, MirPlace,
-    MirProjection, MirStatementKind, MirTerminatorKind, MirType, MirValueId,
+    MirProjection, MirStatement, MirStatementKind, MirTempId, MirTerminatorKind, MirType,
+    MirValueId,
 };
 use radix_types::TypeTable;
 
@@ -103,6 +104,7 @@ pub(super) fn plan(
         i32::try_from(aligned).map_err(|_| Decline::new("continuation frame size overflow"))?;
     let mut size = next_cell(aligned)?;
     let mut slots = Vec::new();
+    let mut wide_temps = Vec::new();
     for (slot, ty) in locals
         .into_iter()
         .map(|(id, ty)| (Slot::Local(radix_mir::MirLocalId(id)), ty))
@@ -114,6 +116,12 @@ pub(super) fn plan(
     {
         let rep = rep_of(types, ty)?;
         if !scalar_rep(rep) {
+            if let Slot::Temp(id) = slot
+                && wide_limbs::is_wide_rep(rep)
+            {
+                wide_temps.push(id);
+                continue;
+            }
             return Err(Decline::new("continuation unsupported slot representation"));
         }
         let offset =
@@ -260,12 +268,113 @@ pub(super) fn plan(
     if points.is_empty() {
         return Err(Decline::new("continuation without yields"));
     }
+    for temp in wide_temps {
+        if points
+            .iter()
+            .any(|point| temp_live_after_yield(&blocks, point, temp))
+        {
+            return Err(Decline::new("continuation live wide temporary"));
+        }
+    }
     Ok(ContinuationPlan {
         points,
         slots,
         pc_offset,
         size,
     })
+}
+
+/// A temp is live if any path can read it before a definite whole-temp write.
+/// Treat projected destinations and all terminator destinations as reads: this
+/// can decline extra shapes, but cannot hide a value needed after resumption.
+fn temp_live_after_yield(
+    blocks: &BTreeMap<u32, &radix_mir::MirBlock>,
+    point: &ResumePoint,
+    temp: MirTempId,
+) -> bool {
+    let mut pending = vec![(point.block.0, point.statement + 1)];
+    let mut seen = BTreeSet::new();
+    while let Some((id, start)) = pending.pop() {
+        if !seen.insert((id, start)) {
+            continue;
+        }
+        let Some(block) = blocks.get(&id) else {
+            return true;
+        };
+        let mut overwritten = false;
+        for statement in &block.statements[start..] {
+            let mut reads = TempRead { temp, found: false };
+            let destination = statement_destination(statement);
+            match &statement.kind {
+                MirStatementKind::Assign { value, .. } => reads.visit_value(value),
+                MirStatementKind::Call { callee, args, .. } => {
+                    reads.visit_callee(callee);
+                    for arg in args {
+                        reads.visit_operand(arg);
+                    }
+                }
+                MirStatementKind::RuntimeCall { call, .. } => reads.visit_runtime_call(call),
+                MirStatementKind::Construct { aggregate, .. } => reads.visit_aggregate(aggregate),
+            }
+            if let Some(place) = destination
+                && !place.projections.is_empty()
+            {
+                reads.visit_place(place);
+            }
+            if reads.found {
+                return true;
+            }
+            if destination.is_some_and(|place| {
+                place.projections.is_empty()
+                    && matches!(place.base, radix_mir::MirPlaceBase::Temp(id) if id == temp)
+            }) {
+                overwritten = true;
+                break;
+            }
+        }
+        if overwritten {
+            continue;
+        }
+        let mut reads = TempRead { temp, found: false };
+        reads.visit_terminator(&block.terminator);
+        if reads.found {
+            return true;
+        }
+        pending.extend(
+            radix_mir::visit::terminator_successors(&block.terminator.kind)
+                .into_iter()
+                .map(|next| (next.0, 0)),
+        );
+    }
+    false
+}
+
+fn statement_destination(statement: &MirStatement) -> Option<&MirPlace> {
+    match &statement.kind {
+        MirStatementKind::Assign { place, .. } => Some(place),
+        MirStatementKind::Call { destination, .. }
+        | MirStatementKind::RuntimeCall { destination, .. } => destination.as_ref(),
+        MirStatementKind::Construct { destination, .. } => Some(destination),
+    }
+}
+
+struct TempRead {
+    temp: MirTempId,
+    found: bool,
+}
+impl MirVisitor for TempRead {
+    fn visit_operand(&mut self, operand: &MirOperand) {
+        if matches!(operand, MirOperand::Temp(id) if *id == self.temp) {
+            self.found = true;
+        }
+        walk_operand(self, operand);
+    }
+    fn visit_place(&mut self, place: &MirPlace) {
+        if matches!(place.base, radix_mir::MirPlaceBase::Temp(id) if id == self.temp) {
+            self.found = true;
+        }
+        walk_place(self, place);
+    }
 }
 
 fn scalar_rep(rep: Rep) -> bool {

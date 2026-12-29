@@ -147,7 +147,72 @@ fn continuation_declines_unsupported_state_and_missing_edges() {
     assert!(plan(&f, &types, 0).is_err());
     f.params[0].mode = MirParamMode::Owned;
     f.temps[0].ty = MirType::semantic(types.bits(BitsWidth::Width(128)));
+    f.blocks[0].terminator.kind = MirTerminatorKind::Return(Some(MirOperand::Temp(MirTempId(1))));
     assert!(plan(&f, &types, 0).is_err());
+}
+
+#[test]
+fn continuation_wide_temp_liveness_follows_loop_and_branch() {
+    let mut types = TypeTable::new();
+    let number = MirType::semantic(types.primitive(Primitive::Int));
+    let wide = MirType::semantic(
+        types.sized_numeric(Primitive::Int, radix_types::NumericWidth::SignedBits(128)),
+    );
+    let mut f = function(number);
+    f.temps.push(MirTemp {
+        id: MirTempId(2),
+        ty: wide,
+        span: Span::default(),
+    });
+    let write = MirStatement {
+        kind: MirStatementKind::Assign {
+            place: MirPlace::temp(MirTempId(2)),
+            value: MirValue {
+                id: MirValueId(7),
+                ty: wide,
+                kind: MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(4))),
+                span: Span::default(),
+            },
+        },
+        span: Span::default(),
+    };
+    let consume = MirStatement {
+        kind: MirStatementKind::Assign {
+            place: MirPlace::temp(MirTempId(1)),
+            value: MirValue {
+                id: MirValueId(8),
+                ty: number,
+                kind: MirValueKind::Operand(MirOperand::Temp(MirTempId(2))),
+                span: Span::default(),
+            },
+        },
+        span: Span::default(),
+    };
+    f.blocks = vec![
+        block(0, vec![], MirTerminatorKind::Goto(MirBlockId(1))),
+        block(
+            1,
+            vec![write.clone(), consume.clone(), yield_stmt(number)],
+            MirTerminatorKind::Branch {
+                condition: MirOperand::Constant(MirConstant::Bool(true)),
+                then_block: MirBlockId(1),
+                else_block: MirBlockId(2),
+            },
+        ),
+        block(2, vec![], MirTerminatorKind::Return(None)),
+    ];
+    let p = plan(&f, &types, 33).unwrap();
+    assert_eq!(p.size, 96);
+    assert!(
+        p.slots
+            .iter()
+            .all(|slot| slot.slot != Slot::Temp(MirTempId(2)))
+    );
+    f.blocks[2].statements.push(consume);
+    assert_eq!(
+        plan(&f, &types, 33).unwrap_err().shape,
+        "continuation live wide temporary"
+    );
 }
 #[test]
 fn continuation_declines_value_used_after_yield() {
