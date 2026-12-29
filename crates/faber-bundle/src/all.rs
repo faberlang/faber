@@ -1,6 +1,8 @@
 //! Complete CLI distribution. Cargo requires all emitter dependencies for this binary.
 //! Generated crates can compile as stubs for development, so verify their contents too.
 
+mod metal_schedule;
+
 const _: () = assert!(
     !faber_emit_rust::STALE_NORMA,
     "stale Norma artifact. Rebuild faber-thin and run scripta/generate-fab-emitters"
@@ -31,6 +33,7 @@ fn main() {
     faber_emitter_api::register(&faber_emit_go::PLUGIN);
     faber_emitter_api::register(&faber_gen_isa::PLUGIN);
     faber_emitter_api::register(&faber_emit_metal::PLUGIN);
+    metal_schedule::register();
     faber_emitter_api::register(&faber_emit_python::PLUGIN);
     faber_emitter_api::register(&faber_emit_rust::PLUGIN);
     faber_emitter_api::register(&faber_emit_swift::PLUGIN);
