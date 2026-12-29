@@ -13,7 +13,7 @@ const _: () = assert!(
 ///
 /// Call this before using the CLI or querying its in-process targets. Generated
 /// emitters must be available when this function is linked. Repeated calls
-/// replace the same emitter registrations and do not duplicate plugins.
+/// reuse the initial registration without installing duplicate plugins.
 #[cfg(feature = "all-emitters")]
 pub fn register() {
     // Evaluate at code generation so metadata-only checks can use the
