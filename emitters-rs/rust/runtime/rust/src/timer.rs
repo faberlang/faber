@@ -17,7 +17,10 @@ struct Entry {
 
 #[derive(Default)]
 struct State {
+    // The active window contains the earliest deadlines; overflow keeps its
+    // original deadlines so admission pressure never extends a valid sleep.
     entries: BTreeMap<(Instant, u64), Entry>,
+    waiting: BTreeMap<(Instant, u64), Entry>,
     next: u64,
     shutdown: bool,
 }
@@ -25,12 +28,12 @@ struct State {
 struct Shared {
     state: Mutex<State>,
     changed: Condvar,
+    limit: usize,
 }
 
 struct Timer {
     shared: Arc<Shared>,
     worker: Option<JoinHandle<()>>,
-    limit: usize,
 }
 
 impl Timer {
@@ -38,27 +41,35 @@ impl Timer {
         let shared = Arc::new(Shared {
             state: Mutex::new(State::default()),
             changed: Condvar::new(),
+            limit,
         });
         let worker_shared = Arc::clone(&shared);
         let worker = thread::spawn(move || run(&worker_shared));
         Self {
             shared,
             worker: Some(worker),
-            limit,
         }
     }
 
     fn insert(&self, deadline: Instant, entry: Entry) -> Result<(), DispatchError> {
         let mut state = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
-        if state.entries.len() >= self.limit {
-            return Err(DispatchError::new(
-                "timer_capacity",
-                "timer capacity exhausted",
-            ));
-        }
         let id = state.next;
         state.next = state.next.wrapping_add(1);
-        state.entries.insert((deadline, id), entry);
+        let key = (deadline, id);
+        if state.entries.len() < self.shared.limit {
+            state.entries.insert(key, entry);
+        } else if state
+            .entries
+            .last_key_value()
+            .is_some_and(|(last, _)| key < *last)
+        {
+            if let Some((last, displaced)) = state.entries.pop_last() {
+                state.waiting.insert(last, displaced);
+            }
+            state.entries.insert(key, entry);
+        } else {
+            state.waiting.insert(key, entry);
+        }
         self.shared.changed.notify_one();
         Ok(())
     }
@@ -81,9 +92,12 @@ fn run(shared: &Shared) {
     let mut state = shared.state.lock().unwrap_or_else(|e| e.into_inner());
     loop {
         let now = Instant::now();
+        // Cancellation tokens do not provide a notification hook. Poll both
+        // sets so a cancelled overflow request releases its sender promptly.
         let ready: Vec<_> = state
             .entries
             .iter()
+            .chain(state.waiting.iter())
             .filter_map(|(key, entry)| {
                 (state.shutdown || key.0 <= now || entry.cancellation.is_cancelled())
                     .then_some(*key)
@@ -93,8 +107,19 @@ fn run(shared: &Shared) {
             let shutdown = state.shutdown;
             let entries: Vec<_> = ready
                 .into_iter()
-                .filter_map(|key| state.entries.remove(&key))
+                .filter_map(|key| {
+                    state
+                        .entries
+                        .remove(&key)
+                        .or_else(|| state.waiting.remove(&key))
+                })
                 .collect();
+            while state.entries.len() < shared.limit {
+                let Some((key, entry)) = state.waiting.pop_first() else {
+                    break;
+                };
+                state.entries.insert(key, entry);
+            }
             drop(state);
             for entry in entries {
                 if shutdown || entry.cancellation.is_cancelled() {

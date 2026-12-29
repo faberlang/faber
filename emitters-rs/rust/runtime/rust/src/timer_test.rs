@@ -33,10 +33,19 @@ fn timer_deadline_order_and_capacity_reuse() {
     timer
         .insert(now + Duration::from_millis(25), fast_entry)
         .unwrap();
-    assert!(
-        timer
-            .insert(now + Duration::from_secs(1), extra_entry)
-            .is_err()
+    timer
+        .insert(now + Duration::from_millis(10), extra_entry)
+        .unwrap();
+    {
+        let state = timer.shared.state.lock().unwrap();
+        assert_eq!(state.entries.len(), 2);
+        assert_eq!(state.waiting.len(), 1);
+    }
+    await_released(&extra);
+    assert!(!slow.released());
+    assert_eq!(
+        frame::sermo_recv(&mut extra).unwrap().status,
+        FrameStatus::Done
     );
     await_released(&fast);
     assert!(!slow.released());
@@ -55,7 +64,6 @@ fn timer_deadline_order_and_capacity_reuse() {
         frame::sermo_recv(&mut slow).unwrap().status,
         FrameStatus::Done
     );
-    let _ = frame::sermo_recv(&mut extra);
 }
 
 #[test]
@@ -64,12 +72,23 @@ fn timer_cancel_isolated_and_shutdown() {
     let (mut cancelled, cancelled_entry) = entry();
     let cancel = cancelled_entry.cancellation.clone();
     let (mut other, other_entry) = entry();
+    let (mut queued, queued_entry) = entry();
+    let queued_cancel = queued_entry.cancellation.clone();
     let deadline = Instant::now() + Duration::from_secs(10);
     timer.insert(deadline, cancelled_entry).unwrap();
     timer.insert(deadline, other_entry).unwrap();
+    timer
+        .insert(deadline + Duration::from_secs(1), queued_entry)
+        .unwrap();
+    queued_cancel.cancel();
     cancel.cancel();
     await_released(&cancelled);
+    await_released(&queued);
     assert!(!other.released());
+    assert_eq!(
+        frame::sermo_recv(&mut queued).unwrap().status,
+        FrameStatus::Cancel
+    );
     assert_eq!(
         frame::sermo_recv(&mut cancelled).unwrap().status,
         FrameStatus::Cancel
