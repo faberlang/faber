@@ -1,39 +1,38 @@
 //! Resumable producers: the runtime half of lazy generator streams.
 //!
-//! A CLIF frame is a native C-ABI frame: it cannot be parked and resumed the
-//! way the MIR interpreter parks a generator frame, so a producer body runs
-//! on its own OS thread and the consumer resumes it one value at a time
-//! through a rendezvous hand-off (`std::sync::mpsc` channels of capacity
-//! zero: every `send` blocks until the other side receives). Exactly one
-//! side runs at any moment — a producer acts only between the consumer's
-//! `producer_next` and the yield or terminal outcome it answers with — so
-//! the ordering of producer and consumer effects is the same as lazy
-//! evaluation, which is what a stepped cursor stream must keep observable.
+//! The registry supports two execution modes. A threaded producer registers
+//! dormant; its first pull allocates a worker and zero-capacity rendezvous
+//! channels. The body runs on that worker and yields one value at a time to
+//! the consumer. A worker spawn failure traps as an operating-system error.
+//! A stackless producer instead invokes a direct resume callback on the thread
+//! that registered it; it never starts a worker. Neither mode holds the
+//! registry lock while executing producer code, so callbacks may drive nested
+//! producers.
 //!
-//! WHY a thread: the alternatives were running the producer eagerly (reorders
-//! and duplicates effects, precisely what the CLIF capability check refuses)
-//! and stack switching (not available to this archive). A thread per producer
-//! is simple and correct.
+//! Finishing an unread producer runs no body or callback. For a threaded
+//! producer, finishing or resetting drops the rendezvous channels; a body
+//! parked at yield receives `YIELD_CANCELLED` and must clean up without further
+//! user effects. The runtime joins the worker before returning. For a stackless
+//! producer that has yielded, finishing or owner-thread reset invokes its
+//! callback with the cancellation flag set, so the frame can clean up without
+//! further user effects. Completion and failure already clean up the frame and
+//! do not receive cancellation.
 //!
-//! Cancellation is disconnection, not unwinding: `producer_finish` (and
-//! `reset_producers`) drops the consumer's channel ends, waking any park the
-//! producer is in. A producer parked inside [`__faber_clif_v1_producer_yield`]
-//! receives [`YIELD_CANCELLED`] (`-1`) across the C-ABI boundary without
-//! unwinding an `extern "C"` frame; generated bodies immediately branch to
-//! their clean generator return path (leaving the frame and finishing any
-//! nested stepped cursors) without running further producer effects. A
-//! producer never yet resumed, or parked delivering its terminal outcome,
-//! likewise exits cleanly. `producer_finish` then joins the producer's OS
-//! thread before returning so no thread or stack leaks and at most one host
-//! thread touches the arena at any instant.
+//! Stackless callbacks and their frames are confined to the registering thread.
+//! Foreign `next` and `finish` calls fail closed without taking the entry, and
+//! a foreign reset preserves it for its owner. The caller must keep the frame
+//! and its arena alive through completion or owner-thread cancellation and
+//! destroy the arena on that thread after cleanup.
 //!
-//! A producer error is carried to the consumer's `next`: the body ends by
-//! returning, `0` for normal completion and any other return as the error
-//! payload, and `producer_next` reports the error and its payload instead of
-//! exhaustion.
+//! `producer_next` reports status separately from its output: `1` yields bits,
+//! `0` means completion or an inaccessible handle, and `-1` reports an error
+//! payload, including zero. A threaded body normally returns zero for completion
+//! or a nonzero error payload; `producer_fail` records an explicit payload,
+//! including zero. A stackless callback returns the status and writes the raw
+//! yielded value or error payload to its output cell.
 //!
-//! Handles are run-scoped like the conversation handles: a generation plus a
-//! one-based index, with 0 the fail-closed "no producer" value. The ABI table
+//! Handles are run-scoped like conversation handles: a generation plus a
+//! one-based index, with `0` the fail-closed "no producer" value. The ABI table
 //! in `crates/radix-mir-clif` owns the signatures and export identity, and its
 //! `tests/abi_symbols.rs` keeps table and export in agreement.
 
