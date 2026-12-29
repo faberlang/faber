@@ -165,6 +165,8 @@ where
     T: Into<std::ffi::OsString>,
 {
     let args: Vec<std::ffi::OsString> = args.into_iter().map(Into::into).collect();
+    let _invocation = commands::InvocationGuard::new(args);
+    let args = commands::invocation_args();
     if args.get(1).map(std::ffi::OsString::as_os_str)
         == Some(std::ffi::OsStr::new("--internal-metal-worker"))
     {
@@ -188,7 +190,7 @@ where
     // build-time `praefixum` evaluation runs on the Cranelift JIT with the linked runtime.
     #[cfg(feature = "mir-clif")]
     package::register_clif_runtime();
-    commands::run_with_args(args);
+    commands::run_with_args();
 }
 
 /// Restore the default `SIGPIPE` disposition for the rest of the process.

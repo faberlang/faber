@@ -30,7 +30,7 @@ const DEVICE_RUNTIME_FALLBACK: &str = "runtime";
 
 /// Raw CLI arguments passed to the current `faber` invocation (excluding `argv[0]`).
 pub(crate) fn raw_cli_args() -> Vec<OsString> {
-    std::env::args_os().skip(1).collect()
+    super::invocation_args().into_iter().skip(1).collect()
 }
 
 /// Map a CLI `--device` choice to its backend plugin suffix (`None` for interpreter).

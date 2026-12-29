@@ -67,11 +67,11 @@ pub(crate) enum ShellSource {
     ImplicitStdinOrInteractive,
 }
 
-/// Whether process `argv[0]` invokes the `fsh` multi-call entry point.
+/// Whether the selected invocation's `argv[0]` invokes the `fsh` multi-call entry point.
 pub(crate) fn invoked_as_fsh() -> bool {
-    std::env::args_os()
-        .next()
-        .is_some_and(|arg0| is_fsh_program_name(&arg0))
+    super::invocation_args()
+        .first()
+        .is_some_and(|arg0| is_fsh_program_name(arg0))
 }
 
 /// Match `fsh` (including directory prefixes and `.exe`) by file stem.

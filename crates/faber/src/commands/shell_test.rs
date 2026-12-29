@@ -14,6 +14,53 @@ fn os(args: &[&str]) -> Vec<OsString> {
 }
 
 #[test]
+fn selected_invocation_controls_shell_and_raw_device_arguments() {
+    let original = super::invocation_args();
+    {
+        let _outer = super::InvocationGuard::new(os(&["/outer/fsh", "outer", "extra"]));
+        assert!(super::shell::invoked_as_fsh());
+        {
+            let selected = os(&[
+                "faber",
+                "shell",
+                "script with spaces",
+                "",
+                "--opt",
+                "one",
+                "--opt",
+                "two",
+                "--",
+            ]);
+            let _inner = super::InvocationGuard::new(selected.clone());
+            assert!(!super::shell::invoked_as_fsh());
+            assert_eq!(super::device_plugin::raw_cli_args(), selected[1..]);
+            let ShellAction::Execute(request) = parse_shell_args(&selected[2..]).expect("parse")
+            else {
+                panic!("expected execution");
+            };
+            assert_eq!(request.args, ["", "--opt", "one", "--opt", "two", "--"]);
+        }
+        assert!(super::shell::invoked_as_fsh());
+        assert_eq!(
+            super::device_plugin::raw_cli_args(),
+            os(&["outer", "extra"])
+        );
+        {
+            let selected = os(&["fsh", "--", "script with spaces", "", "--", "-x", "-x"]);
+            let _inner = super::InvocationGuard::new(selected.clone());
+            assert!(super::shell::invoked_as_fsh());
+            assert_eq!(super::device_plugin::raw_cli_args(), selected[1..]);
+            let ShellAction::Execute(request) = parse_shell_args(&selected[1..]).expect("parse")
+            else {
+                panic!("expected execution");
+            };
+            assert_eq!(request.args, ["", "--", "-x", "-x"]);
+        }
+    }
+    assert_eq!(super::invocation_args(), original);
+}
+
+#[test]
 fn fsh_program_name_matches_basename_and_stem() {
     assert!(is_fsh_program_name(OsStr::new("fsh")));
     assert!(is_fsh_program_name(OsStr::new("/opt/faber/bin/fsh")));
