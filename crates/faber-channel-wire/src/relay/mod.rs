@@ -98,6 +98,9 @@ impl Relay {
         relay
     }
     /// Register an accepted connection (`None`) or an outgoing connection to a known peer.
+    ///
+    /// # Errors
+    /// Returns an error if the slot is occupied, the generation is stale, or the peer is this node.
     pub fn connect(&mut self, id: ConnectionId, peer: Option<u16>) -> Result<(), RelayError> {
         if self.conns.keys().any(|existing| existing.slot == id.slot) {
             return Err(RelayError::SlotInUse);
@@ -128,17 +131,17 @@ impl Relay {
         Ok(())
     }
     /// Deliver arbitrary binary fragments. Protocol errors close the offending connection.
+    ///
+    /// # Errors
+    /// Returns an error for an unknown connection or malformed wire frame.
     pub fn input(&mut self, id: ConnectionId, bytes: &[u8]) -> Result<(), RelayError> {
         self.conns
             .get_mut(&id)
             .ok_or(RelayError::UnknownConnection)?
             .decoder
             .push(bytes);
-        loop {
-            let frame = match self.conns.get_mut(&id) {
-                Some(c) => c.decoder.next_frame(),
-                None => break,
-            };
+        while let Some(c) = self.conns.get_mut(&id) {
+            let frame = c.decoder.next_frame();
             match frame {
                 Ok(Some(frame)) => self.handle(id, frame),
                 Ok(None) => break,
@@ -151,6 +154,9 @@ impl Relay {
         Ok(())
     }
     /// Notify the relay that the host connection has closed.
+    ///
+    /// # Errors
+    /// Returns an error if the connection is unknown.
     pub fn close(&mut self, id: ConnectionId) -> Result<(), RelayError> {
         if !self.conns.contains_key(&id) {
             return Err(RelayError::UnknownConnection);
@@ -167,6 +173,9 @@ impl Relay {
         self.splices.len() / 2
     }
     /// Set locally advertised endpoints, validating the production wire constraints.
+    ///
+    /// # Errors
+    /// Returns an error if the endpoints exceed the wire limit or are invalid.
     pub fn set_endpoints(&mut self, mut endpoints: Vec<String>) -> Result<(), RelayError> {
         if endpoints.len() > crate::routing::MAX_LSA_ENDPOINTS
             || !endpoints
@@ -183,9 +192,9 @@ impl Relay {
         }
         Ok(())
     }
-    fn send(&mut self, id: ConnectionId, frame: RawFrame) {
+    fn send(&mut self, id: ConnectionId, frame: &RawFrame) {
         let mut bytes = Vec::new();
-        if encode_raw_frame(&frame, &mut bytes).is_ok() {
+        if encode_raw_frame(frame, &mut bytes).is_ok() {
             self.actions.push(Action::Send {
                 connection: id,
                 bytes,
@@ -230,17 +239,17 @@ impl Relay {
                 if sp.initiator {
                     let mut cancel = Self::frame(FrameKind::Cancel, Vec::new());
                     cancel.conv_id = sp.conv;
-                    self.send(sp.other, cancel);
+                    self.send(sp.other, &cancel);
                 } else {
                     self.error(sp.other, sp.conv, 0, "peer_disconnected");
                 }
             }
         }
-        if let Role::Mesh(peer) = conn.role {
-            if self.peers.get(&peer) == Some(&id) {
-                self.peers.remove(&peer);
-                self.originate();
-            }
+        if let Role::Mesh(peer) = conn.role
+            && self.peers.get(&peer) == Some(&id)
+        {
+            self.peers.remove(&peer);
+            self.originate();
         }
     }
     fn handle(&mut self, id: ConnectionId, frame: RawFrame) {
@@ -248,7 +257,7 @@ impl Relay {
             return;
         };
         match role {
-            Role::Pending | Role::Dialing(_) => self.handshake(id, role, frame),
+            Role::Pending | Role::Dialing(_) => self.handshake(id, role, &frame),
             Role::Mesh(peer) => match frame.kind {
                 FrameKind::Lsa => self.lsa(id, peer, &frame.payload),
                 FrameKind::Dbd => self.dbd(id, &frame.payload),
@@ -262,7 +271,7 @@ impl Relay {
                 FrameKind::Ping => {
                     let mut pong = Self::frame(FrameKind::Pong, Vec::new());
                     pong.seq = frame.seq;
-                    self.send(id, pong);
+                    self.send(id, &pong);
                 }
                 FrameKind::Hello | FrameKind::Pong => {}
             },

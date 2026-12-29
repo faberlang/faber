@@ -88,7 +88,7 @@ pub fn shortest_paths<'a>(
             if idx >= dist.len()
                 || dist[idx] != u32::MAX
                 || (u == me && !live(v))
-                || !neighbors(v).is_some_and(|other| other.binary_search(&u).is_ok())
+                || neighbors(v).is_none_or(|other| other.binary_search(&u).is_err())
             {
                 continue;
             }

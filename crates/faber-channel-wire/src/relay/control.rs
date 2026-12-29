@@ -13,9 +13,9 @@ impl Relay {
             ("lsa_endpoints".into(), Value::Int(1)),
             ("node_id".into(), Value::Int(i64::from(self.node_id))),
         ]));
-        self.send(id, Self::frame(FrameKind::Hello, payload));
+        self.send(id, &Self::frame(FrameKind::Hello, payload));
     }
-    pub(super) fn handshake(&mut self, id: ConnectionId, role: Role, frame: RawFrame) {
+    pub(super) fn handshake(&mut self, id: ConnectionId, role: Role, frame: &RawFrame) {
         let value = decode_value(&frame.payload).unwrap_or(Value::Nil);
         let peer = value.get_i64("node_id").and_then(|n| u16::try_from(n).ok());
         if frame.kind != FrameKind::Hello
@@ -107,7 +107,7 @@ impl Relay {
             .collect();
         for id in ids {
             if let Some(payload) = self.payload(origin, id) {
-                self.send(id, Self::frame(FrameKind::Lsa, payload));
+                self.send(id, &Self::frame(FrameKind::Lsa, payload));
             }
         }
     }
@@ -127,7 +127,7 @@ impl Relay {
                     .collect::<Vec<_>>(),
             )
         };
-        self.send(id, Self::frame(FrameKind::Dbd, payload));
+        self.send(id, &Self::frame(FrameKind::Dbd, payload));
     }
     pub(super) fn dbd(&mut self, id: ConnectionId, payload: &[u8]) {
         let supports = self.conns.get(&id).is_some_and(|c| c.endpoints);
@@ -160,7 +160,7 @@ impl Relay {
             .collect();
         for origin in origins {
             if let Some(payload) = self.payload(origin, id) {
-                self.send(id, Self::frame(FrameKind::Lsa, payload));
+                self.send(id, &Self::frame(FrameKind::Lsa, payload));
             }
         }
     }

@@ -15,8 +15,8 @@ fn bytes(frame: &RawFrame) -> Vec<u8> {
     encode_raw_frame(frame, &mut out).unwrap();
     out
 }
-fn deliver(relay: &mut Relay, id: ConnectionId, frame: RawFrame) {
-    relay.input(id, &bytes(&frame)).unwrap();
+fn deliver(relay: &mut Relay, id: ConnectionId, frame: &RawFrame) {
+    relay.input(id, &bytes(frame)).unwrap();
 }
 fn hello(peer: u16) -> RawFrame {
     Relay::frame(
@@ -48,7 +48,7 @@ fn fragmented_handshake_and_stale_generation() {
     r.connect(id(1), None).unwrap();
     let data = bytes(&hello(2));
     r.input(id(1), &data[..5]).unwrap();
-    assert!(r.take_actions().is_empty());
+    assert_eq!(r.take_actions(), []);
     r.input(id(1), &data[5..]).unwrap();
     assert!(
         frames(r.take_actions())
@@ -64,13 +64,13 @@ fn routes_splices_and_disconnect() {
     let mut r = Relay::new(1, 7);
     for slot in 1..=2 {
         r.connect(id(slot), None).unwrap();
-        deliver(&mut r, id(slot), hello((slot + 1) as u16));
+        deliver(&mut r, id(slot), &hello(u16::try_from(slot + 1).unwrap()));
     }
     r.take_actions();
     deliver(
         &mut r,
         id(2),
-        Relay::frame(
+        &Relay::frame(
             FrameKind::Lsa,
             encode_lsa(3, 1, 1, &[1], &["service".into()]),
         ),
@@ -80,7 +80,7 @@ fn routes_splices_and_disconnect() {
     open.route = "service".into();
     open.ttl = 3;
     open.conv_id = 9;
-    deliver(&mut r, id(1), open);
+    deliver(&mut r, id(1), &open);
     let forwarded = frames(r.take_actions());
     assert_eq!(forwarded.len(), 1);
     assert_eq!(forwarded[0].0, id(2));
@@ -88,13 +88,13 @@ fn routes_splices_and_disconnect() {
     let out_conv = forwarded[0].1.conv_id;
     let mut done = Relay::frame(FrameKind::Done, vec![]);
     done.conv_id = 9;
-    deliver(&mut r, id(1), done);
+    deliver(&mut r, id(1), &done);
     r.take_actions();
     assert_eq!(r.splices.len(), 2);
     let mut item = Relay::frame(FrameKind::Item, vec![5]);
     item.flags = FLAG_END_STREAM;
     item.conv_id = out_conv;
-    deliver(&mut r, id(2), item);
+    deliver(&mut r, id(2), &item);
     let result = frames(r.take_actions());
     assert_eq!(result[0].1.conv_id, 9);
     assert!(r.splices.is_empty());
@@ -102,7 +102,7 @@ fn routes_splices_and_disconnect() {
     open.route = "service".into();
     open.ttl = 2;
     open.conv_id = 11;
-    deliver(&mut r, id(1), open);
+    deliver(&mut r, id(1), &open);
     r.take_actions();
     r.close(id(2)).unwrap();
     let result = frames(r.take_actions());
@@ -118,12 +118,12 @@ fn transit_relay() -> Relay {
     let mut r = Relay::new(1, 7);
     for slot in 1..=2 {
         r.connect(id(slot), None).unwrap();
-        deliver(&mut r, id(slot), hello((slot + 1) as u16));
+        deliver(&mut r, id(slot), &hello(u16::try_from(slot + 1).unwrap()));
     }
     deliver(
         &mut r,
         id(2),
-        Relay::frame(
+        &Relay::frame(
             FrameKind::Lsa,
             encode_lsa(3, 1, 1, &[1], &["service".into()]),
         ),
@@ -143,15 +143,15 @@ fn open(conv: u32) -> RawFrame {
 fn allocation_wrap_and_duplicate_open_preserve_existing_splices() {
     let mut r = transit_relay();
     r.conns.get_mut(&id(2)).unwrap().next_conv = u32::MAX;
-    deliver(&mut r, id(1), open(9));
+    deliver(&mut r, id(1), &open(9));
     assert_eq!(frames(r.take_actions())[0].1.conv_id, u32::MAX);
-    deliver(&mut r, id(1), open(11));
+    deliver(&mut r, id(1), &open(11));
     assert_eq!(frames(r.take_actions())[0].1.conv_id, 1);
     r.conns.get_mut(&id(2)).unwrap().next_conv = u32::MAX;
-    deliver(&mut r, id(1), open(13));
+    deliver(&mut r, id(1), &open(13));
     assert_eq!(frames(r.take_actions())[0].1.conv_id, 3);
     assert_eq!(r.active_splices(), 3);
-    deliver(&mut r, id(1), open(9));
+    deliver(&mut r, id(1), &open(9));
     let actions = r.take_actions();
     assert!(
         actions
@@ -172,9 +172,9 @@ fn allocation_wrap_and_duplicate_open_preserve_existing_splices() {
 #[test]
 fn host_close_discards_abandoned_sends_but_keeps_open_before_cancel() {
     let mut r = transit_relay();
-    deliver(&mut r, id(1), open(9));
+    deliver(&mut r, id(1), &open(9));
     let ping = Relay::frame(FrameKind::Ping, vec![]);
-    deliver(&mut r, id(1), ping);
+    deliver(&mut r, id(1), &ping);
     r.close(id(1)).unwrap();
     let actions = r.take_actions();
     assert!(
@@ -200,21 +200,24 @@ fn endpoint_aware_and_legacy_dbd_exchange() {
         .unwrap();
     for (slot, aware) in [(1, false), (2, true)] {
         r.connect(id(slot), None).unwrap();
-        let mut h = hello((slot + 1) as u16);
+        let mut h = hello(u16::try_from(slot + 1).unwrap());
         if !aware {
             h.payload = encode_value_vec(&Value::Map(vec![
                 ("kind".into(), Value::Str("mesh".into())),
-                ("node_id".into(), Value::Int((slot + 1) as i64)),
+                (
+                    "node_id".into(),
+                    Value::Int(i64::try_from(slot + 1).unwrap()),
+                ),
             ]));
         }
-        deliver(&mut r, id(slot), h);
+        deliver(&mut r, id(slot), &h);
         r.take_actions();
         let payload = if aware {
             encode_endpoint_dbd(&[])
         } else {
             encode_dbd_summary(&[])
         };
-        deliver(&mut r, id(slot), Relay::frame(FrameKind::Dbd, payload));
+        deliver(&mut r, id(slot), &Relay::frame(FrameKind::Dbd, payload));
         let entries = frames(r.take_actions());
         let own = entries
             .iter()
@@ -232,18 +235,18 @@ fn endpoint_aware_and_legacy_dbd_exchange() {
 #[test]
 fn route_cache_refreshes_when_lsa_changes() {
     let mut r = transit_relay();
-    deliver(&mut r, id(1), open(9));
+    deliver(&mut r, id(1), &open(9));
     assert_eq!(r.active_splices(), 1);
     assert!(r.route_cache.borrow().is_some());
     r.take_actions();
     deliver(
         &mut r,
         id(2),
-        Relay::frame(FrameKind::Lsa, encode_lsa(3, 1, 2, &[1], &[])),
+        &Relay::frame(FrameKind::Lsa, encode_lsa(3, 1, 2, &[1], &[])),
     );
     assert!(r.route_cache.borrow().is_none());
     r.take_actions();
-    deliver(&mut r, id(1), open(11));
+    deliver(&mut r, id(1), &open(11));
     assert!(
         frames(r.take_actions())
             .iter()

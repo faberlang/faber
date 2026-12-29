@@ -85,7 +85,7 @@ impl Relay {
         frame.ttl = DEFAULT_TTL;
         frame.conv_id = conv;
         frame.hops = hops;
-        self.send(id, frame);
+        self.send(id, &frame);
     }
     pub(super) fn open(&mut self, id: ConnectionId, mut frame: RawFrame) {
         if frame.conv_id == 0 || self.splices.contains_key(&(id, frame.conv_id)) {
@@ -105,13 +105,13 @@ impl Relay {
             self.error(id, frame.conv_id, frame.hops, "no_route");
             return;
         };
-        let Some(conn) = self.conns.get_mut(&other) else {
+        let Some(connection) = self.conns.get_mut(&other) else {
             return;
         };
-        let Role::Mesh(peer) = conn.role else {
+        let Role::Mesh(peer) = connection.role else {
             return;
         };
-        let start = conn.next_conv;
+        let start = connection.next_conv;
         let mut conv = start;
         while self.splices.contains_key(&(other, conv)) {
             let next = conv.wrapping_add(2);
@@ -126,7 +126,7 @@ impl Relay {
             }
         }
         let next = conv.wrapping_add(2);
-        conn.next_conv = if next == 0 {
+        connection.next_conv = if next == 0 {
             if self.node_id < peer { 1 } else { 2 }
         } else {
             next
@@ -151,7 +151,7 @@ impl Relay {
         frame.conv_id = conv;
         frame.ttl -= 1;
         frame.hops = frame.hops.saturating_add(1);
-        self.send(other, frame);
+        self.send(other, &frame);
     }
     pub(super) fn forward(&mut self, id: ConnectionId, mut frame: RawFrame) {
         let key = (id, frame.conv_id);
@@ -163,6 +163,6 @@ impl Relay {
             self.splices.remove(&(sp.other, sp.conv));
         }
         frame.conv_id = sp.conv;
-        self.send(sp.other, frame);
+        self.send(sp.other, &frame);
     }
 }
