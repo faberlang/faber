@@ -1,0 +1,38 @@
+#!/bin/bash
+# Build the unchanged checkout runtime and sample bounded sparse/dense demand on macOS.
+set -euo pipefail
+cd "$(dirname "$0")"
+unset SERMO_EAGER
+ulimit -c 0
+mkdir -p target
+cargo build --locked --manifest-path ../../Cargo.toml -p faber-host-clif --lib
+faber build --library-home ../../native --target clif --out-dir target dormant.fab
+archive=$(cargo locate-project --workspace --message-format plain --manifest-path ../../Cargo.toml)
+archive=$(dirname "$archive")/target/debug/libfaber_rt_clif.a
+# Respect Cargo's optional shared target directory.
+if [[ -n ${CARGO_TARGET_DIR:-} ]]; then archive="$CARGO_TARGET_DIR/debug/libfaber_rt_clif.a"; fi
+clang target/dormant.o "$archive" -framework Security -framework CoreFoundation -Wl,-dead_strip -o target/stock-control
+for stride in 32 1; do
+    log="target/stock-32-$stride"
+    /usr/bin/time -l target/stock-control 32 "$stride" 3000 >"$log.log" 2>&1 &
+    timer=$!
+    trap 'kill -TERM "$timer" 2>/dev/null || true' EXIT
+    pid=''
+    for ((i=0;i<100;i++)); do
+        pid=$(pgrep -P "$timer" -x stock-control || true)
+        [[ -n $pid ]] && break
+        kill -0 "$timer" 2>/dev/null || break
+        sleep 0.05
+    done
+    [[ -n $pid ]] || { echo "stock process did not start" >&2; exit 1; }
+    sleep 1
+    {
+        printf 'open=32 started=%s\n' "$((32 / stride))"
+        ps -o rss= -p "$pid" | awk '{print "rss_kib=" $1}'
+        ps -M -p "$pid" | awk 'END {print "threads=" NR-1}'
+        lsof -nP -a -p "$pid" -Ff | awk '/^f[0-9]+$/{n++}END{print "descriptors=" n+0}'
+    } | tee "$log.sample"
+    wait "$timer"
+    trap - EXIT
+    grep -E "^streams=32 stride=$stride " "$log.log"
+done

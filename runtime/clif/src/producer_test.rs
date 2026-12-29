@@ -349,6 +349,64 @@ fn producer_sparse_pulls_allocate_only_demanded_workers() {
 }
 
 #[test]
+fn producer_bounded_cohorts_and_repeated_cancellation() {
+    if !isolated_producer_test("producer_bounded_cohorts_and_repeated_cancellation") {
+        return;
+    }
+    const OPEN: usize = 32;
+    let baseline = active_producer_threads();
+    for started in [0, 4, OPEN] {
+        let state = TestState::new();
+        let handles: Vec<_> = (0..OPEN).map(|_| start(three_value_body, &state)).collect();
+        assert!(handles.iter().all(|&handle| handle > 0));
+        assert_eq!(active_producer_threads(), baseline);
+        assert_eq!(state.live_bodies.load(Ordering::Acquire), 0);
+        for &handle in &handles[..started] {
+            for value in [11, 22, 33] {
+                assert_eq!(next(handle), (NEXT_VALUE, value));
+            }
+        }
+        assert_eq!(state.live_bodies.load(Ordering::Acquire), started);
+        assert_eq!(active_producer_threads(), baseline + started);
+        for (index, handle) in handles.into_iter().enumerate() {
+            if started == OPEN {
+                assert_eq!(next(handle), (NEXT_DONE, 0));
+            } else {
+                finish(handle);
+            }
+            assert_eq!(next(handle), (NEXT_DONE, 0), "stale handle {index}");
+        }
+        assert_eq!(state.live_bodies.load(Ordering::Acquire), 0);
+        assert_eq!(state.exits.load(Ordering::Acquire), started);
+        assert_eq!(
+            state.cancelled_yields.load(Ordering::Acquire),
+            if started == OPEN { 0 } else { started }
+        );
+        assert_eq!(active_producer_threads(), baseline);
+    }
+
+    let state = TestState::new();
+    for _ in 0..8 {
+        let handles: Vec<_> = (0..16)
+            .map(|_| start(silent_counting_body, &state))
+            .collect();
+        for &handle in &handles[..4] {
+            assert_eq!(next(handle), (NEXT_VALUE, 1));
+        }
+        assert_eq!(state.live_bodies.load(Ordering::Acquire), 4);
+        for handle in handles {
+            finish(handle);
+            assert_eq!(next(handle), (NEXT_DONE, 0));
+        }
+        assert_eq!(state.live_bodies.load(Ordering::Acquire), 0);
+        assert_eq!(active_producer_threads(), baseline);
+    }
+    assert_eq!(state.produced.load(Ordering::Acquire), 32);
+    assert_eq!(state.exits.load(Ordering::Acquire), 32);
+    assert_eq!(state.cancelled_yields.load(Ordering::Acquire), 32);
+}
+
+#[test]
 fn producer_unread_reset_never_starts_worker() {
     if !isolated_producer_test("producer_unread_reset_never_starts_worker") {
         return;
