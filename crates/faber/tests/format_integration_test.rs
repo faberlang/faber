@@ -641,3 +641,103 @@ fn format_check_multifile_package_signed_and_unsigned() {
         "format --check must emit zero W0027/E0877 diagnostics:\n{stderr}"
     );
 }
+
+/// Issue #3642: `format --common` must agree with `check` for a consumer of a
+/// library-provider package whose exported signatures mention a sibling
+/// module's applied struct (`b.Bundle<size N>`) and `bf16` tensors. The
+/// syntax-built file interface used to drop those exports (qualified applied
+/// nominals unsupported; bare `bf16` guessed as a nominal), surfacing as a
+/// W0027 flood plus E1127 on qualified generic calls.
+#[test]
+fn format_check_library_provider_qualified_applied_and_bf16() {
+    let temp_root = TempDir::new("faber-format", "library-provider-qualified-bf16");
+    let providers_dir = temp_root.join("providers");
+    let lib_src = providers_dir.join("mylib").join("src");
+    let app_src = temp_root.join("app").join("src");
+    fs::create_dir_all(&lib_src).expect("create provider src dir");
+    fs::create_dir_all(&app_src).expect("create app src dir");
+
+    fs::write(
+        providers_dir.join("mylib").join("faber.toml"),
+        "[package]\nname = \"mylib\"\nversion = \"0.1.0\"\nedition = \"balbus\"\n\n[library]\nprovider = \"mylib\"\n\n[paths]\nsource = \"src\"\nlibrary_home = \"..\"\n\n[build]\nkind = \"lib\"\ntarget = \"clif\"\ntargets = [\"clif\"]\n\n[locale]\nlocale = \"en\"\n",
+    )
+    .expect("write provider faber.toml");
+    fs::write(
+        lib_src.join("b.fab"),
+        concat!(
+            "+++ toml\nlocale = \"en\"\n\n+++ faber\n",
+            "@ public\nclass Bundle<size N> {\n    let signed total\n}\n",
+        ),
+    )
+    .expect("write b.fab");
+    fs::write(
+        lib_src.join("w.fab"),
+        concat!(
+            "+++ toml\nlocale = \"en\"\n\n+++ faber\n",
+            "import from \"mylib:b\" let b\n\n",
+            "@ public\nclass Fault {\n    let string message\n}\n\n",
+            "@ public\nfn risky(signed n) → signed ⇥ Fault {\n",
+            "    if n ≺ 0 {\n        throw Fault { message ← \"negative\" }\n    }\n    return n\n}\n\n",
+            "@ public\nfn make_bundle(signed n) → b.Bundle<size 4> {\n    return b.Bundle<size 4> { total ← n }\n}\n\n",
+            "@ public\nfn bundle_total<size N>(b.Bundle<size N> bundle) → signed {\n    return bundle.total\n}\n\n",
+            "@ public\nkernel scale_bf16<size N>(tensor<bf16, [N]> xs, mut tensor<bf16, [N]> ys) → void {\n",
+            "    for from ys at [i] thread lane {\n        ys[[i]] ← xs[[i]]\n    }\n}\n",
+        ),
+    )
+    .expect("write w.fab");
+
+    let app_root = temp_root.join("app");
+    fs::write(
+        app_root.join("faber.toml"),
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"balbus\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\nlibrary_home = \"../providers\"\n\n[locale]\nlocale = \"en\"\n",
+    )
+    .expect("write app faber.toml");
+    let main_path = app_src.join("main.fab");
+    fs::write(
+        &main_path,
+        concat!(
+            "+++ toml\nlocale = \"en\"\n\n+++ faber\n",
+            "import from \"mylib:w\" let lw\n\n",
+            "fn run() → signed ⇥ string {\n",
+            "    do {\n",
+            "        let _ bundle ← lw.make_bundle(10)\n",
+            "        let signed total ← lw.bundle_total<size 4>(bundle)\n",
+            "        let tensor<bf16, [4]> buf ← tbf16[4] {}\n",
+            "        mut tensor<bf16, [4]> out ← tbf16[4] {}\n",
+            "        lw.scale_bf16<size 4>(buf, mut out)\n",
+            "        return total + lw.risky(total)\n",
+            "    } catch err {\n        throw err.message\n    }\n}\n\n",
+            "main {\n    let signed ? ← run() ⊥ 0\n}\n",
+        ),
+    )
+    .expect("write main.fab");
+
+    let main_str = main_path.to_str().expect("utf8 main path");
+    let write_output = run_faber_capture(&["format", "--common", "--write", main_str], None);
+    let write_stderr = String::from_utf8_lossy(&write_output.stderr);
+    assert!(
+        write_output.status.success(),
+        "format --common --write must accept the library-provider consumer.\nstderr:\n{write_stderr}"
+    );
+    assert!(
+        !write_stderr.contains("W0027")
+            && !write_stderr.contains("E1127")
+            && !write_stderr.contains("NominalTypeUnsupported"),
+        "format must emit zero W0027/E1127/NominalTypeUnsupported diagnostics:\n{write_stderr}"
+    );
+
+    let check_output = run_faber_capture(&["format", "--common", "--check", main_str], None);
+    let check_stderr = String::from_utf8_lossy(&check_output.stderr);
+    assert!(
+        check_output.status.success(),
+        "format --common --check must succeed after --write.\nstderr:\n{check_stderr}"
+    );
+
+    let semantic_output =
+        run_faber_capture(&["check", app_root.to_str().expect("utf8 app path")], None);
+    let semantic_stderr = String::from_utf8_lossy(&semantic_output.stderr);
+    assert!(
+        semantic_output.status.success(),
+        "check must agree with format on the same consumer.\nstderr:\n{semantic_stderr}"
+    );
+}
