@@ -557,7 +557,7 @@ fn close_entry(entry: ProducerEntry) {
 }
 
 /// Allocate the rendezvous and worker only on first demand.
-fn start_worker(body: ProducerFn, env: SendPtr) -> std::io::Result<ProducerState> {
+fn start_worker(body: ProducerFn, env: SendPtr, owned: bool) -> std::io::Result<ProducerState> {
     #[cfg(test)]
     if FAIL_WORKER_START.with(|fail| fail.replace(false)) {
         return Err(std::io::Error::other("injected worker start failure"));
@@ -569,6 +569,7 @@ fn start_worker(body: ProducerFn, env: SendPtr) -> std::io::Result<ProducerState
         .name("faber-producer".to_owned())
         .spawn(move || {
             let _guard = ActiveThreadGuard;
+            let _owner_scope = owned.then(StacklessGuard::enter);
             run_body(body, env, resume_of_body, deliver_of_body);
         });
     match result {
@@ -585,7 +586,7 @@ fn start_worker(body: ProducerFn, env: SendPtr) -> std::io::Result<ProducerState
 }
 
 impl ProducerState {
-    fn step(&mut self) -> Option<Outcome> {
+    fn step(&mut self, owned: bool) -> Option<Outcome> {
         match self {
             Self::Stackless {
                 body, env, yielded, ..
@@ -602,13 +603,13 @@ impl ProducerState {
                 })
             }
             Self::Dormant { body, env } => {
-                *self = start_worker(*body, *env).unwrap_or_else(|error| {
+                *self = start_worker(*body, *env, owned).unwrap_or_else(|error| {
                     super::exit_trap(
                         &format!("could not start producer worker: {error}"),
                         super::TrapKind::OsSpawn,
                     )
                 });
-                self.step()
+                self.step(owned)
             }
             Self::Running {
                 resume, outcome, ..
@@ -639,7 +640,7 @@ pub unsafe extern "C" fn __faber_clif_v1_producer_next(
         write_value(value, 0);
         return NEXT_DONE;
     };
-    let outcome = entry.state.step();
+    let outcome = entry.state.step(entry.owner.is_some());
     match outcome {
         Some(Outcome::Yield(bits)) => {
             let orphaned = table().restore(index, entry);

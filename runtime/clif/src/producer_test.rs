@@ -865,6 +865,18 @@ fn producer_reset_preserves_owned_threaded_child_until_parent_cleanup() {
         child: i64,
         joined: bool,
     }
+    unsafe extern "C" fn middle(env: *mut c_void) -> i64 {
+        let state = unsafe { &*env.cast::<TestState>() };
+        let _guard = state.enter();
+        let child = unsafe {
+            __faber_clif_v1_producer_start(std::ptr::null(), Some(silent_counting_body), env)
+        };
+        assert_eq!(next(child).0, 1);
+        unsafe { __faber_clif_v1_producer_yield(std::ptr::null(), 1) };
+        finish(child);
+        assert_eq!(state.live_bodies.load(Ordering::Acquire), 1);
+        0
+    }
     unsafe extern "C" fn parent(env: *mut u8, _: *mut i64, cancel: i8) -> i8 {
         let frame = unsafe { &mut *env.cast::<Frame>() };
         if cancel != 0 {
@@ -873,11 +885,7 @@ fn producer_reset_preserves_owned_threaded_child_until_parent_cleanup() {
             return 0;
         }
         frame.child = unsafe {
-            __faber_clif_v1_producer_start(
-                std::ptr::null(),
-                Some(silent_counting_body),
-                env_of(&frame.state),
-            )
+            __faber_clif_v1_producer_start(std::ptr::null(), Some(middle), env_of(&frame.state))
         };
         assert_eq!(next(frame.child).0, 1);
         1
@@ -903,10 +911,10 @@ fn producer_reset_preserves_owned_threaded_child_until_parent_cleanup() {
     })
     .join()
     .unwrap();
-    assert_eq!(frame.state.live_bodies.load(Ordering::Acquire), 1);
+    assert_eq!(frame.state.live_bodies.load(Ordering::Acquire), 2);
     reset_producers();
     assert!(frame.joined);
-    assert_eq!(frame.state.exits.load(Ordering::Acquire), 1);
+    assert_eq!(frame.state.exits.load(Ordering::Acquire), 2);
     assert_eq!(next(child).0, 0);
 }
 
