@@ -49,6 +49,25 @@ fn normalize_policy_route(route: &str) -> std::borrow::Cow<'_, str> {
     std::borrow::Cow::Owned(format!("{legacy}:{op}"))
 }
 
+/// Non-blocking HTTP/1.1 + WebSocket client reactor routes (Unix `clif`/`rust` only).
+fn is_http_client_reactor_route(normalized_route: &str) -> bool {
+    matches!(
+        normalized_route,
+        "http:client_open_pool"
+            | "http:client_close_pool"
+            | "http:client_start"
+            | "http:client_start_stream"
+            | "http:client_send_body"
+            | "http:client_finish_body"
+            | "http:client_cancel"
+            | "http:client_ws_connect"
+            | "http:client_ws_send"
+            | "http:client_ws_close"
+            | "http:client_next_events"
+            | "http:client_stats"
+    )
+}
+
 /// UDP socket routes currently implemented only on `faber-leaf` backends (`clif`, `rust`).
 fn is_udp_route(normalized_route: &str) -> bool {
     matches!(
@@ -258,6 +277,42 @@ pub fn reject_unsupported_leaf_for_platform(
                 return Err(CodegenError::not_yet(
                     format!(
                         "the HTTP server reactor route `{route}` is not supported on a non-unix {target} host"
+                    ),
+                    vec![
+                        DiagnosticArg::new("issue", ISSUE),
+                        DiagnosticArg::new("leaf", "http"),
+                        DiagnosticArg::new("route", route.as_str()),
+                        DiagnosticArg::new("target", target.as_str()),
+                        DiagnosticArg::new("host", "non-unix"),
+                    ],
+                ));
+            }
+        }
+        if is_http_client_reactor_route(normalized.as_ref()) {
+            if matches!(target.as_str(), "faber" | "fhir") {
+                continue;
+            }
+            if !matches!(target.as_str(), "clif" | "rust") {
+                let mut args = vec![
+                    DiagnosticArg::new("issue", ISSUE),
+                    DiagnosticArg::new("leaf", "http"),
+                    DiagnosticArg::new("route", route.as_str()),
+                    DiagnosticArg::new("target", target.as_str()),
+                ];
+                if host_environment == HostEnvironment::Browser {
+                    args.push(DiagnosticArg::new("host", "browser"));
+                }
+                return Err(CodegenError::not_yet(
+                    format!(
+                        "the HTTP client reactor route `{route}` is not supported on the {target} target"
+                    ),
+                    args,
+                ));
+            }
+            if !is_unix_host {
+                return Err(CodegenError::not_yet(
+                    format!(
+                        "the HTTP client reactor route `{route}` is not supported on a non-unix {target} host"
                     ),
                     vec![
                         DiagnosticArg::new("issue", ISSUE),

@@ -376,6 +376,121 @@ fn unix_resources_refuse_unsupported_targets_with_identity() {
 }
 
 #[test]
+fn http_client_reactor_routes_admit_unix_clif_rust_and_refuse_others() {
+    for route in [
+        "http:client_open_pool",
+        "faber:http/client_open_pool",
+        "http:client_close_pool",
+        "faber:http/client_close_pool",
+        "http:client_start",
+        "faber:http/client_start",
+        "http:client_start_stream",
+        "faber:http/client_start_stream",
+        "http:client_send_body",
+        "faber:http/client_send_body",
+        "http:client_finish_body",
+        "faber:http/client_finish_body",
+        "http:client_cancel",
+        "faber:http/client_cancel",
+        "http:client_ws_connect",
+        "faber:http/client_ws_connect",
+        "http:client_ws_send",
+        "faber:http/client_ws_send",
+        "http:client_ws_close",
+        "faber:http/client_ws_close",
+        "http:client_next_events",
+        "faber:http/client_next_events",
+        "http:client_stats",
+        "faber:http/client_stats",
+    ] {
+        for target in [
+            Target::HirGo,
+            Target::HirTypeScript,
+            Target::MirWasm,
+            Target::HirC,
+            Target::HirPython,
+            Target::HirSwift,
+        ] {
+            let err = reject_unsupported_leaf(&[route.to_owned()], target).unwrap_err();
+            for (name, value) in [
+                ("issue", "leaf_unsupported_on_target_not_yet"),
+                ("leaf", "http"),
+                ("route", route),
+                ("target", target.as_str()),
+            ] {
+                assert!(
+                    err.args
+                        .iter()
+                        .any(|arg| arg.name == name && arg.value == value),
+                    "{err:?}"
+                );
+            }
+        }
+        let browser_err = reject_unsupported_leaf_for_host(
+            &[route.to_owned()],
+            Target::HirTypeScript,
+            HostEnvironment::Browser,
+        )
+        .unwrap_err();
+        assert!(
+            browser_err
+                .args
+                .iter()
+                .any(|arg| arg.name == "leaf" && arg.value == "http"),
+            "{browser_err:?}"
+        );
+        assert!(
+            browser_err
+                .args
+                .iter()
+                .any(|arg| arg.name == "host" && arg.value == "browser"),
+            "{browser_err:?}"
+        );
+        for target in [Target::MirClif, Target::HirRust] {
+            let non_unix_err = reject_unsupported_leaf_for_platform(
+                &[route.to_owned()],
+                target,
+                HostEnvironment::Process,
+                false,
+            )
+            .unwrap_err();
+            assert!(
+                non_unix_err
+                    .args
+                    .iter()
+                    .any(|arg| arg.name == "leaf" && arg.value == "http"),
+                "{non_unix_err:?}"
+            );
+            assert!(
+                non_unix_err
+                    .args
+                    .iter()
+                    .any(|arg| arg.name == "host" && arg.value == "non-unix"),
+                "{non_unix_err:?}"
+            );
+            reject_unsupported_leaf_for_platform(
+                &[route.to_owned()],
+                target,
+                HostEnvironment::Process,
+                true,
+            )
+            .unwrap();
+        }
+        for target in [Target::HirFaber, Target::HirFhir] {
+            for is_unix in [true, false] {
+                reject_unsupported_leaf_for_platform(
+                    &[route.to_owned()],
+                    target,
+                    HostEnvironment::Process,
+                    is_unix,
+                )
+                .unwrap();
+            }
+        }
+    }
+}
+
+#[test]
 fn udp_routes_admit_clif_rust_and_refuse_unsupported_targets() {
     for route in [
         "caelum:udp_bind",
