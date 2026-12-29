@@ -233,6 +233,7 @@ pub enum ProtoError {
     DepthExceeded,
     InvalidValueTag(u8),
     TrailingBytes,
+    CompleteFrame,
 }
 
 impl fmt::Display for ProtoError {
@@ -247,6 +248,7 @@ impl fmt::Display for ProtoError {
             Self::DepthExceeded => write!(f, "value nesting depth exceeded limit"),
             Self::InvalidValueTag(tag) => write!(f, "invalid value tag in channel frame: {tag}"),
             Self::TrailingBytes => write!(f, "trailing bytes in channel value payload"),
+            Self::CompleteFrame => write!(f, "saved channel frame is already complete"),
         }
     }
 }
@@ -469,6 +471,65 @@ pub struct FrameDecoder {
 }
 
 impl FrameDecoder {
+    /// Borrow the unconsumed stream tail. Copy it before discarding this decoder.
+    /// Drain all complete frames first: this is frame data, not a socket attachment.
+    pub fn pending_bytes(&self) -> &[u8] {
+        &self.buf[self.head..]
+    }
+
+    /// Restore an empty or incomplete frame from owned-copy bytes.
+    ///
+    /// The route and payload limits are [`MAX_ROUTE_BYTES`] and
+    /// [`MAX_PAYLOAD_BYTES`]. Lengths and available prefix fields are validated
+    /// before copying; a complete frame is not a valid checkpoint.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`ProtoError`] for malformed, oversized, or complete input.
+    pub fn from_partial(bytes: &[u8]) -> Result<Self, ProtoError> {
+        let magic_len = bytes.len().min(MAGIC.len());
+        if bytes[..magic_len] != MAGIC[..magic_len] {
+            let mut magic = [0; 4];
+            magic[..magic_len].copy_from_slice(&bytes[..magic_len]);
+            return Err(ProtoError::BadMagic(magic));
+        }
+        if let Some(&kind) = bytes.get(4) {
+            FrameKind::from_u8(kind)?;
+        }
+        let route_len = if bytes.len() >= 22 {
+            let len = usize::from(u16::from_le_bytes([bytes[20], bytes[21]]));
+            if len > MAX_ROUTE_BYTES {
+                return Err(ProtoError::RouteTooLong(len));
+            }
+            Some(len)
+        } else {
+            None
+        };
+        if bytes.len() >= HEADER_LEN {
+            let payload_len = usize::try_from(u32::from_le_bytes([
+                bytes[24], bytes[25], bytes[26], bytes[27],
+            ]))
+            .map_err(|_| ProtoError::PayloadTooLong(usize::MAX))?;
+            if payload_len > MAX_PAYLOAD_BYTES {
+                return Err(ProtoError::PayloadTooLong(payload_len));
+            }
+            let route_end = HEADER_LEN + route_len.expect("header includes route length");
+            let route = &bytes[HEADER_LEN..bytes.len().min(route_end)];
+            if let Err(err) = std::str::from_utf8(route) {
+                if err.error_len().is_some() || bytes.len() >= route_end {
+                    return Err(ProtoError::InvalidUtf8);
+                }
+            }
+            if bytes.len() >= route_end + payload_len {
+                return Err(ProtoError::CompleteFrame);
+            }
+        }
+        Ok(Self {
+            buf: bytes.to_vec(),
+            head: 0,
+        })
+    }
+
     /// Append freshly read stream bytes into the decoder buffer.
     pub fn push(&mut self, data: &[u8]) {
         if self.head > 0 && self.head == self.buf.len() {
