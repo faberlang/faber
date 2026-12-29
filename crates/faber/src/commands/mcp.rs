@@ -10,12 +10,9 @@ use clap::{Args, Subcommand};
 use faber_cli::diagnostic_explain;
 use faber_cli::exit_status;
 use faber_cli::explain::{self, Registry};
-use faber_cli::package;
 use radix::module::driver::Config;
 use radix::module::locale::LocalePack;
-use radix_mcp::{
-    HostServices, IrViewOutput, IrViewProvider, IrViewRequest, Server, ServerConfig, WorkspaceRoots,
-};
+use radix_mcp::{HostServices, IrViewOutput, IrViewProvider, IrViewRequest, Server, ServerConfig};
 use std::path::{Path, PathBuf};
 
 /// Top-level CLI arguments for `faber mcp`.
@@ -144,43 +141,10 @@ impl HostServices for FaberHostServices {
 /// Returns an error message if workspace roots cannot be resolved or the
 /// requested locale pack cannot be loaded.
 pub fn build_server_config(args: &McpServeArgs) -> Result<ServerConfig, String> {
-    faber_cli::library::configure_embedded_library_home_if_unset();
-    let default_pack = package::embedded_conversion_locale_pack(package::DEFAULT_CODE_LOCALE)
-        .map_err(|diag| radix::module::diagnostics::render_plain(&diag))?;
-    let mut compiler_config = package::product_locale_base().with_locale_pack(default_pack.clone());
-    if compiler_config.library_home.is_none()
-        && let Some(home) = faber_cli::library::resolved_library_home()
-    {
-        compiler_config.library_home = Some(home.path);
-    }
-    if compiler_config.norma_fallback_home.is_none() {
-        compiler_config.norma_fallback_home = radix::program::norma_fallback_library_home_setting();
-    }
-    let diagnostics_pack = match args.diagnostics_locale.as_deref() {
-        Some(locale) => package::embedded_conversion_locale_pack(locale)
-            .map_err(|diag| radix::module::diagnostics::render_plain(&diag))?,
-        None => default_pack,
-    };
-    let root_paths = if args.root.is_empty() {
-        vec![
-            std::env::current_dir()
-                .map_err(|err| format!("failed to determine current working directory: {err}"))?,
-        ]
-    } else {
-        args.root.clone()
-    };
-    let roots = WorkspaceRoots::new(root_paths)?;
-    let host = FaberHostServices::new(
-        compiler_config.clone(),
-        args.diagnostics_locale.clone(),
-        Some(diagnostics_pack.clone()),
-    );
-    Ok(ServerConfig {
-        compiler_config,
-        diagnostics_pack: Some(diagnostics_pack),
-        roots,
-        server_version: env!("CARGO_PKG_VERSION").to_owned(),
-        host: Box::new(host),
+    crate::mcp_service::build_server_config(crate::mcp_service::ServiceOptions {
+        roots: args.root.clone(),
+        library_home: None,
+        diagnostics_locale: args.diagnostics_locale.clone(),
     })
 }
 
