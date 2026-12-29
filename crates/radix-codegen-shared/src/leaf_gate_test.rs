@@ -442,3 +442,90 @@ fn udp_routes_admit_clif_rust_and_refuse_unsupported_targets() {
         }
     }
 }
+
+#[test]
+fn http_server_reactor_routes_gate_to_unix_clif_rust_faber_fhir() {
+    for route in [
+        "http:server_bind",
+        "faber:http/server_bind",
+        "http:server_next_events",
+        "http:server_reply",
+        "http:server_open_stream",
+        "http:server_push_chunk",
+        "http:server_finish_writer",
+        "http:server_upgrade_ws",
+        "http:server_ws_send",
+        "http:server_ws_close",
+        "http:server_body_credit",
+        "http:server_stats",
+    ] {
+        for target in [
+            Target::HirGo,
+            Target::HirTypeScript,
+            Target::MirWasm,
+            Target::HirC,
+            Target::HirPython,
+            Target::HirSwift,
+        ] {
+            let err = reject_unsupported_leaf(&[route.to_owned()], target).unwrap_err();
+            for (name, value) in [
+                ("issue", "leaf_unsupported_on_target_not_yet"),
+                ("leaf", "http"),
+                ("route", route),
+                ("target", target.as_str()),
+            ] {
+                assert!(
+                    err.args
+                        .iter()
+                        .any(|arg| arg.name == name && arg.value == value),
+                    "{err:?}"
+                );
+            }
+        }
+        let browser_err = reject_unsupported_leaf_for_host(
+            &[route.to_owned()],
+            Target::HirTypeScript,
+            HostEnvironment::Browser,
+        )
+        .unwrap_err();
+        assert!(
+            browser_err
+                .args
+                .iter()
+                .any(|arg| arg.name == "host" && arg.value == "browser"),
+            "{browser_err:?}"
+        );
+        for target in [Target::MirClif, Target::HirRust] {
+            let non_unix_err = reject_unsupported_leaf_for_platform(
+                &[route.to_owned()],
+                target,
+                HostEnvironment::Process,
+                false,
+            )
+            .unwrap_err();
+            assert!(
+                non_unix_err
+                    .args
+                    .iter()
+                    .any(|arg| arg.name == "host" && arg.value == "non-unix"),
+                "{non_unix_err:?}"
+            );
+            reject_unsupported_leaf_for_platform(
+                &[route.to_owned()],
+                target,
+                HostEnvironment::Process,
+                true,
+            )
+            .unwrap();
+        }
+        for target in [Target::HirFaber, Target::HirFhir] {
+            reject_unsupported_leaf_for_platform(
+                &[route.to_owned()],
+                target,
+                HostEnvironment::Process,
+                false,
+            )
+            .unwrap();
+        }
+    }
+}

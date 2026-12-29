@@ -366,6 +366,14 @@ mod unix_tls {
             drop(self.flush_tls());
         }
 
+        /// Unwrap a server TLS stream into its raw descriptor and `rustls::ServerConnection`.
+        pub(crate) fn into_server_connection(self) -> Option<(RawFd, ServerConnection)> {
+            match self.conn {
+                Connection::Server(server) => Some((self.io.0, server)),
+                Connection::Client(_) => None,
+            }
+        }
+
         fn flush_tls(&mut self) -> io::Result<bool> {
             while self.conn.wants_write() {
                 match self.conn.write_tls(&mut self.io) {
