@@ -12,6 +12,7 @@ use crate::channel::ws::parse_ws_headers;
 use crate::error::{LeafError, LeafErrorKind};
 use crate::value::{Arg, Reply};
 use faber_channel_wire::Value;
+use faber_channel_wire::routing::{MAX_LSA_ENDPOINTS, valid_mesh_endpoint};
 use std::collections::HashMap;
 use std::io;
 use std::sync::{Arc, Mutex, OnceLock, mpsc};
@@ -217,6 +218,8 @@ pub(super) fn serve(route: &str, opener: &[Arg]) -> Option<Result<Reply, LeafErr
         "mesh:set_default_node" => serve_set_default_node(&args),
         "mesh:add_link" => serve_add_link(&args),
         "mesh:drop_link" => serve_drop_link(&args),
+        "mesh:set_endpoints" => serve_set_endpoints(&args),
+        "mesh:endpoints" => serve_endpoints(&args),
         "mesh:add_route" => serve_add_route(&args),
         "mesh:remove_route" => serve_remove_route(&args),
         "mesh:call_async" => serve_call_async(&args),
@@ -638,6 +641,60 @@ fn serve_next_events(args: &[Arg]) -> Result<Reply, LeafError> {
     let node = lookup_node(R, handle_id)?;
     let evs = node.next_events_filtered(timeout_ms, max_batch, server_only);
     Ok(Reply::List(evs.into_iter().map(value_to_reply).collect()))
+}
+
+fn serve_set_endpoints(args: &[Arg]) -> Result<Reply, LeafError> {
+    const R: &str = "mesh:set_endpoints";
+    let handle_id = arg_int(R, args, 0, "handle")?;
+    let mut endpoints = match args.get(1) {
+        Some(Arg::Strs(items)) => items.clone(),
+        Some(Arg::List(items)) => items
+            .iter()
+            .map(|item| match item {
+                Arg::Str(s) => Ok(s.clone()),
+                _ => Err(LeafError::invalid_argument(
+                    R,
+                    "endpoints must contain only strings",
+                )),
+            })
+            .collect::<Result<Vec<_>, _>>()?,
+        _ => {
+            return Err(LeafError::invalid_argument(
+                R,
+                "endpoints must be a string list",
+            ));
+        }
+    };
+    if endpoints.len() > MAX_LSA_ENDPOINTS
+        || !endpoints
+            .iter()
+            .all(|endpoint| valid_mesh_endpoint(endpoint))
+    {
+        return Err(LeafError::invalid_argument(R, "invalid endpoints"));
+    }
+    endpoints.sort();
+    endpoints.dedup();
+    let node = lookup_node(R, handle_id)?;
+    let (tx, rx) = mpsc::channel();
+    if !node.send_cmd(NodeCmd::SetEndpoints { endpoints, tx }) {
+        return Err(LeafError::unavailable(R, "mesh node stopped"));
+    }
+    rx.recv()
+        .map(Reply::Bool)
+        .map_err(|_| LeafError::unavailable(R, "mesh node stopped"))
+}
+
+fn serve_endpoints(args: &[Arg]) -> Result<Reply, LeafError> {
+    const R: &str = "mesh:endpoints";
+    let handle_id = arg_int(R, args, 0, "handle")?;
+    let node = lookup_node(R, handle_id)?;
+    let (tx, rx) = mpsc::channel();
+    if !node.send_cmd(NodeCmd::Endpoints { tx }) {
+        return Err(LeafError::unavailable(R, "mesh node stopped"));
+    }
+    rx.recv()
+        .map(value_to_reply)
+        .map_err(|_| LeafError::unavailable(R, "mesh node stopped"))
 }
 
 fn serve_routes(args: &[Arg]) -> Result<Reply, LeafError> {

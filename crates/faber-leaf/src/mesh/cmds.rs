@@ -100,6 +100,18 @@ impl NodeState {
             NodeCmd::PushItem { in_id, payload, tx } => self.cmd_push_item(in_id, payload, &tx),
             NodeCmd::Finish { in_id, tx } => self.cmd_finish(in_id, &tx),
             NodeCmd::GrantCredit { grants } => self.cmd_grant_credit(grants),
+            NodeCmd::SetEndpoints { endpoints, tx } => {
+                let changed = self.local_endpoints != endpoints;
+                if changed {
+                    self.local_endpoints = endpoints;
+                    self.mark_my_lsa_dirty();
+                }
+                tx.send(changed).ok();
+            }
+            NodeCmd::Endpoints { tx } => {
+                let val = self.build_endpoints_value();
+                drop(tx.send(val));
+            }
             NodeCmd::Routes { tx } => {
                 let val = self.build_routes_value();
                 drop(tx.send(val));

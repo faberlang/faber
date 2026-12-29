@@ -98,6 +98,7 @@ impl NodeState {
                 peer_id,
                 handshake_done: true,
             };
+            c.lsa_endpoints = val.get_i64("lsa_endpoints") == Some(1);
             c.init_parity(self.my_id, peer_id);
         }
         self.peer_to_conn.insert(peer_id, cid);
@@ -110,6 +111,7 @@ impl NodeState {
             self.drop_conn(cid);
             return;
         }
+        let val = decode_value(packet.payload()).unwrap_or(Value::Nil);
         self.pending_dials.remove(&peer_id);
         if let Some(old_cid) = self.peer_to_conn.get(&peer_id).copied()
             && old_cid != cid
@@ -121,6 +123,7 @@ impl NodeState {
                 peer_id,
                 handshake_done: true,
             };
+            c.lsa_endpoints = val.get_i64("lsa_endpoints") == Some(1);
         }
         self.peer_to_conn.insert(peer_id, cid);
         self.on_mesh_link_up(cid);

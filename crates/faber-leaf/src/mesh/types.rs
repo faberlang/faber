@@ -41,6 +41,7 @@ pub(super) enum NodeConnRole {
 pub(super) struct NodeConn {
     pub raw: MeshConn,
     pub role: NodeConnRole,
+    pub lsa_endpoints: bool,
     next_conv_id: u32,
     pub active_outbound: HashSet<u32>,
     pub active_outbound_streams: HashSet<u32>,
@@ -53,6 +54,7 @@ impl NodeConn {
         Self {
             raw: MeshConn::new(id, stream),
             role,
+            lsa_endpoints: false,
             next_conv_id: 1,
             active_outbound: HashSet::new(),
             active_outbound_streams: HashSet::new(),
@@ -84,6 +86,7 @@ pub(super) struct LsaEntry {
     pub seq: u64,
     pub neighbors: Vec<u16>,
     pub routes: Vec<String>,
+    pub endpoints: Vec<String>,
     pub raw_payload: Vec<u8>,
 }
 
@@ -233,6 +236,13 @@ pub(super) enum NodeCmd {
     },
     GrantCredit {
         grants: Vec<(i64, u32)>,
+    },
+    SetEndpoints {
+        endpoints: Vec<String>,
+        tx: mpsc::Sender<bool>,
+    },
+    Endpoints {
+        tx: mpsc::Sender<Value>,
     },
     Routes {
         tx: mpsc::Sender<Value>,

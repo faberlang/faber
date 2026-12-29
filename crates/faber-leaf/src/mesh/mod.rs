@@ -34,6 +34,9 @@ mod dynamic_routes_tests;
 #[path = "mesh_edge_test.rs"]
 mod edge_tests;
 #[cfg(test)]
+#[path = "mesh_endpoint_test.rs"]
+mod endpoint_tests;
+#[cfg(test)]
 #[path = "mesh_fallback_test.rs"]
 mod fallback_tests;
 #[cfg(test)]
@@ -60,6 +63,8 @@ pub(crate) const ROUTES: &[&str] = &[
     "mesh:set_default_node",
     "mesh:add_link",
     "mesh:drop_link",
+    "mesh:set_endpoints",
+    "mesh:endpoints",
     "mesh:add_route",
     "mesh:remove_route",
     "mesh:call_async",

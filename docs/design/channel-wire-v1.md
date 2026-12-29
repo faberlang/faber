@@ -95,6 +95,27 @@ payloads begin with a 1-byte tag (maximum nesting depth `64`):
 
 ## Compact Mesh Routing Payloads
 
+### Endpoint advertisement
+
+Endpoint advertisement is opt-in. A node replaces its advertised URI list with
+`set_endpoints`; an empty list withdraws it. The returned boolean indicates
+whether the list changed. Advertisements are visible mesh-wide, and discovery
+returns endpoints for reachable remote origins with their node ID, hop count,
+and next hop. Advertising an endpoint neither grants authorization nor causes
+an automatic dial.
+
+An advertisement contains at most 16 ASCII URIs, each at most 512 bytes. URIs
+use `tcp`, `tls`, `ws`, or `wss`, with an explicit host and port; WebSocket URIs
+may include a path. Query strings, userinfo, fragments, Unix endpoints, and
+wildcard hosts are not allowed.
+
+Mesh `Hello` value maps may include the optional integer `lsa_endpoints: 1`
+to signal support for the endpoint extension. An LSA carries the extension only
+on capable links and only when its advertisement is nonempty. Legacy LSA
+encoding and DBD summaries remain unchanged. For capable links, a DBD may
+indicate which ordered entries have nonempty endpoints; an equal-version LSA
+is resent only to fill in endpoints missing at the peer.
+
 ### Link-State Advertisement (`FrameKind::Lsa`)
 
 ```text
@@ -103,6 +124,8 @@ payloads begin with a 1-byte tag (maximum nesting depth `64`):
 [seq: u64 LE]
 [nbr_count: u16 LE] [neighbor_id: u16 LE] * nbr_count
 [route_count: u16 LE] ([route_len: u16 LE] [utf8_route]) * route_count
+[optional: 0x45 0x50] [version: u8 = 1] [endpoint_count: u8]
+    ([endpoint_len: u16 LE] [utf8_endpoint]) * endpoint_count
 ```
 
 ### Database Description Summary (`FrameKind::Dbd`)
@@ -110,7 +133,11 @@ payloads begin with a 1-byte tag (maximum nesting depth `64`):
 ```text
 [entry_count: u16 LE]
 ([origin: u16 LE] [incarnation: u64 LE] [seq: u64 LE]) * entry_count
+[optional: 0x45 0x50] [version: u8 = 1] [endpoint_bitmap: ceil(entry_count / 8) bytes]
 ```
+
+The bitmap is least-significant-bit first and marks entries known to have
+nonempty endpoint advertisements. Omit the trailer when none are marked.
 
 ---
 

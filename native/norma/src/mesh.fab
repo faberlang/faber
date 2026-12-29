@@ -51,6 +51,15 @@ class RouteEntry {
     mut signed origin = 0
 }
 
+# One advertised endpoint for a reachable remote node.
+@ public
+class EndpointEntry {
+    mut signed node_id = 0
+    mut string endpoint = ""
+    mut signed hops = 0
+    mut signed next_hop = -1
+}
+
 # Snapshot of live counters returned by `stats`.
 @ public
 class NodeStats {
@@ -238,6 +247,14 @@ class Node {
         return routes(self.handle)
     }
 
+    fn set_endpoints(list<string> endpoints) → bool ⇥ fault.IoFault {
+        return set_endpoints(self.handle, endpoints)
+    }
+
+    fn endpoints() → list<EndpointEntry> ⇥ fault.IoFault {
+        return endpoints(self.handle)
+    }
+
     fn stats() → NodeStats ⇥ fault.IoFault {
         return stats(self.handle)
     }
@@ -315,6 +332,11 @@ fn parse_event(value raw) → Event {
 fn parse_route_entry(value raw) → RouteEntry {
     let map<string, value> f ↤ raw ⊥ empty
     return RouteEntry { route ← map_str(f, "route"), hops ← map_int(f, "hops", 0), next_hop ← map_int(f, "next_hop", -1), origin ← map_int(f, "origin", 0) }
+}
+
+fn parse_endpoint_entry(value raw) → EndpointEntry {
+    let map<string, value> f ↤ raw ⊥ empty
+    return EndpointEntry { node_id ← map_int(f, "node_id", 0), endpoint ← map_str(f, "endpoint"), hops ← map_int(f, "hops", 0), next_hop ← map_int(f, "next_hop", -1) }
 }
 
 fn tls_to_value(TlsConfig ∪ none tls) → value {
@@ -449,6 +471,26 @@ fn routes(signed handle) → list<RouteEntry> ⇥ fault.IoFault {
 
     for from rows let row {
         out.append(parse_route_entry(row))
+    }
+
+    return out
+}
+
+# Replace this node's opt-in advertisements; an empty list withdraws them (safe inside `arena`).
+@ public
+fn set_endpoints(signed handle, list<string> endpoints) → bool ⇥ fault.IoFault {
+    return call 'faber:mesh/set_endpoints' ([handle ↦ value, endpoints ↦ value]) ↦ bool
+}
+
+# Read advertised endpoints of reachable remote origins (safe inside `arena`).
+@ public
+fn endpoints(signed handle) → list<EndpointEntry> ⇥ fault.IoFault {
+    let value raw ↤ call 'faber:mesh/endpoints' ([handle ↦ value])
+    let list<value> rows ↤ raw ⊥ empty
+    mut list<EndpointEntry> out ← empty
+
+    for from rows let row {
+        out.append(parse_endpoint_entry(row))
     }
 
     return out
