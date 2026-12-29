@@ -5,7 +5,7 @@
 //! `detached: true` / `notify: true|false` background execution. All inbound
 //! listeners (`http_server_start`, `tcp_listen`, `mesh_node_start`) spawn
 //! detached background tasks on the calling agent's [`TaskSupervisor`], push
-//! live inbox notifications when `notify: true`, and tear down cleanly via
+//! live inbox notifications when requested, and tear down cleanly via
 //! their stop tools, `task_cancel`, or session exit (`cancel_all`).
 
 mod http_client;

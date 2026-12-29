@@ -43,7 +43,7 @@ fn http_server_routes_echo_and_client_roundtrip() {
                 "GET /health": { "status": 200, "headers": { "X-Kind": "health" }, "body": "ok" },
                 "POST /items": { "status": 201, "body": "created" }
             },
-            "echo": true
+            "echo_unmatched_requests": true
         }),
     );
     let server_id = started["server_id"].as_str().unwrap().to_owned();
@@ -121,7 +121,7 @@ fn http_server_manual_mode_with_detached_client_and_inbox_notify() {
         json!([{
             "id": "c1",
             "name": "http_server_start",
-            "arguments": { "manual": true, "notify": true }
+            "arguments": { "manual_response": true, "notify_on_request": true }
         }]),
     );
     let started: Value =
@@ -214,9 +214,9 @@ fn http_server_max_requests_and_task_cancel_cleanup() {
         &dispatch,
         "http_server_start",
         json!({
-            "default_body": "once",
-            "notify": true,
-            "max_requests": 1
+            "default_response_body": "once",
+            "notify_on_request": true,
+            "stop_after_requests": 1
         }),
     );
     let url = started["url"].as_str().unwrap().to_owned();
@@ -239,7 +239,7 @@ fn http_server_max_requests_and_task_cancel_cleanup() {
     let second = call_json(
         &dispatch,
         "http_server_start",
-        json!({ "default_body": "alive", "notify": true }),
+        json!({ "default_response_body": "alive", "notify_on_request": true }),
     );
     let task_id = second["task_id"].as_str().unwrap().to_owned();
     let second_url = second["url"].as_str().unwrap().to_owned();

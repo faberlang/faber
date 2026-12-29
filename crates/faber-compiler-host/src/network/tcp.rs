@@ -169,27 +169,26 @@ impl AgentTool for TcpRequestTool {
     fn definition(&self) -> ToolDefinition {
         ToolDefinition {
             name: "tcp_request".to_owned(),
-            description: "Open an outbound TCP connection to host:port, optionally send UTF-8 or hex data, optionally read the reply, and close. Supports parallel batching and detached=true / notify=false."
-                .to_owned(),
+            description: "Exchange data with a TCP host:port and close the connection.".to_owned(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
-                    "addr": { "type": "string", "description": "Target host:port address (e.g. 127.0.0.1:8080)" },
-                    "data": { "type": "string", "description": "Optional payload to send after connecting" },
-                    "encoding": { "type": "string", "description": "Payload encoding: 'utf8' (default) or 'hex'" },
-                    "shutdown_write": { "type": "boolean", "description": "Half-close write side (TCP FIN) after sending data (default: false)" },
-                    "read_reply": { "type": "boolean", "description": "Read response bytes after sending (default: true)" },
-                    "max_bytes": { "type": "integer", "description": "Maximum bytes to read (default: 65536, max: 1048576)" },
-                    "timeout_ms": { "type": "integer", "description": "Connect/read/write timeout in milliseconds (default: 5000, range: 50..=120000)" }
+                    "address": { "type": "string" },
+                    "data": { "type": "string" },
+                    "encoding": { "type": "string", "enum": ["utf8", "hex"], "default": "utf8" },
+                    "shutdown_write": { "type": "boolean", "default": false },
+                    "read_reply": { "type": "boolean", "default": true },
+                    "max_reply_bytes": { "type": "integer", "minimum": 1, "maximum": MAX_TCP_READ_BYTES, "default": DEFAULT_TCP_READ_BYTES },
+                    "timeout_ms": { "type": "integer", "minimum": 50, "maximum": 120000, "default": self.manager.config.tcp_timeout_ms }
                 },
-                "required": ["addr"]
+                "required": ["address"]
             }),
             annotations: network_annotations("TCP Request"),
         }
     }
 
     fn call(&self, _ctx: &ToolCtx, arguments: &Value) -> Result<String, String> {
-        let addr = require_str(arguments, "addr")?;
+        let addr = require_str(arguments, "address")?;
         let encoding = optional_str(arguments, "encoding")?.unwrap_or("utf8");
         let send_bytes = match optional_str(arguments, "data")? {
             Some(text) => encode_payload(text, encoding)?,
@@ -199,7 +198,7 @@ impl AgentTool for TcpRequestTool {
         let read_reply = optional_bool(arguments, "read_reply", true)?;
         let max_bytes = usize::try_from(optional_u64(
             arguments,
-            "max_bytes",
+            "max_reply_bytes",
             DEFAULT_TCP_READ_BYTES,
             1,
             MAX_TCP_READ_BYTES,
@@ -261,22 +260,21 @@ impl AgentTool for TcpListenTool {
     fn definition(&self) -> ToolDefinition {
         ToolDefinition {
             name: "tcp_listen".to_owned(),
-            description: "Start a detached local TCP listener on host:port (port 0 picks an ephemeral port). Supports echo mode, canned replies, connection logging, max_connections auto-stop, and optional inbox notify."
+            description: "Start a detached TCP listener. Bind port 0 selects a free port."
                 .to_owned(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
-                    "host": { "type": "string", "description": "Bind address (default: 127.0.0.1)" },
-                    "port": { "type": "integer", "description": "Bind port 0..=65535 (default: 0)" },
-                    "echo": { "type": "boolean", "description": "Echo received bytes back to each client (default: false)" },
-                    "reply": { "type": "string", "description": "Optional canned reply payload sent to each client" },
-                    "reply_encoding": { "type": "string", "description": "Encoding for reply: 'utf8' (default) or 'hex'" },
-                    "read_first": { "type": "boolean", "description": "Read incoming client bytes before replying (default: true; false for banner-first protocols)" },
-                    "read_timeout_ms": { "type": "integer", "description": "Per-connection read timeout in milliseconds (default: 2000)" },
-                    "notify": { "type": "boolean", "description": "Push inbox notifications on incoming TCP connections (default: false)" },
-                    "max_connections": { "type": "integer", "description": "Optional connection limit after which the listener stops automatically" }
-                },
-                "required": []
+                    "bind_address": { "type": "string", "default": "127.0.0.1" },
+                    "bind_port": { "type": "integer", "minimum": 0, "maximum": 65535, "default": 0 },
+                    "echo": { "type": "boolean", "default": false },
+                    "reply": { "type": "string" },
+                    "reply_encoding": { "type": "string", "enum": ["utf8", "hex"], "default": "utf8" },
+                    "read_before_reply": { "type": "boolean", "default": true },
+                    "read_timeout_ms": { "type": "integer", "minimum": 50, "maximum": 60000, "default": DEFAULT_LISTENER_READ_TIMEOUT_MS },
+                    "notify_on_connection": { "type": "boolean", "default": false },
+                    "stop_after_connections": { "type": "integer", "minimum": 1, "maximum": 100000 }
+                }
             }),
             annotations: network_annotations("Start Local TCP Listener"),
         }
@@ -287,18 +285,18 @@ impl AgentTool for TcpListenTool {
     }
 
     fn call(&self, ctx: &ToolCtx, arguments: &Value) -> Result<String, String> {
-        let host = optional_str(arguments, "host")?
+        let host = optional_str(arguments, "bind_address")?
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .unwrap_or("127.0.0.1");
-        let port = u16::try_from(optional_u64(arguments, "port", 0, 0, 65_535)?).unwrap_or(0);
+        let port = u16::try_from(optional_u64(arguments, "bind_port", 0, 0, 65_535)?).unwrap_or(0);
         let echo = optional_bool(arguments, "echo", false)?;
         let reply_encoding = optional_str(arguments, "reply_encoding")?.unwrap_or("utf8");
         let reply = match optional_str(arguments, "reply")? {
             Some(text) => Some(encode_payload(text, reply_encoding)?),
             None => None,
         };
-        let read_first = optional_bool(arguments, "read_first", true)?;
+        let read_first = optional_bool(arguments, "read_before_reply", true)?;
         let read_timeout_ms = optional_u64(
             arguments,
             "read_timeout_ms",
@@ -306,10 +304,16 @@ impl AgentTool for TcpListenTool {
             50,
             60_000,
         )?;
-        let notify = optional_bool(arguments, "notify", false)?;
-        let max_connections = match arguments.get("max_connections") {
+        let notify = optional_bool(arguments, "notify_on_connection", false)?;
+        let max_connections = match arguments.get("stop_after_connections") {
             None | Some(Value::Null) => None,
-            Some(_) => Some(optional_u64(arguments, "max_connections", 1, 1, 100_000)?),
+            Some(_) => Some(optional_u64(
+                arguments,
+                "stop_after_connections",
+                1,
+                1,
+                100_000,
+            )?),
         };
 
         let listener = TcpListener::bind((host, port))
@@ -382,16 +386,15 @@ impl AgentTool for TcpEventsTool {
     fn definition(&self) -> ToolDefinition {
         ToolDefinition {
             name: "tcp_events".to_owned(),
-            description: "Inspect recorded connections for a local TCP listener (or omit listener_id to list all local TCP listeners)."
+            description: "Inspect recorded connections or omit listener_id to list listeners."
                 .to_owned(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
-                    "listener_id": { "type": "string", "description": "Optional TCP listener id" },
-                    "since_seq": { "type": "integer", "description": "Only return events with seq > since_seq" },
-                    "limit": { "type": "integer", "description": "Maximum events to return (default: 50, max: 256)" }
-                },
-                "required": []
+                    "listener_id": { "type": "string" },
+                    "since_seq": { "type": "integer", "minimum": 0, "default": 0 },
+                    "limit": { "type": "integer", "minimum": 1, "maximum": 256, "default": 50 }
+                }
             }),
             annotations: network_annotations("Inspect TCP Listener Events"),
         }
@@ -438,11 +441,11 @@ impl AgentTool for TcpStopTool {
     fn definition(&self) -> ToolDefinition {
         ToolDefinition {
             name: "tcp_stop".to_owned(),
-            description: "Stop a running local TCP listener and release its port.".to_owned(),
+            description: "Stop a TCP listener and release its port.".to_owned(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
-                    "listener_id": { "type": "string", "description": "TCP listener id returned by tcp_listen" }
+                    "listener_id": { "type": "string" }
                 },
                 "required": ["listener_id"]
             }),

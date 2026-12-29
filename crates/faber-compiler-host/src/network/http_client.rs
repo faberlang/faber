@@ -35,32 +35,15 @@ impl AgentTool for HttpRequestTool {
     fn definition(&self) -> ToolDefinition {
         ToolDefinition {
             name: "http_request".to_owned(),
-            description: "Send an outbound HTTP or HTTPS request and return status, headers, and response body. Runs concurrently in parallel tool batches and supports detached=true / notify=false."
-                .to_owned(),
+            description: "Send an HTTP(S) request and return status, headers and body.".to_owned(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
-                    "url": {
-                        "type": "string",
-                        "description": "Target http:// or https:// URL"
-                    },
-                    "method": {
-                        "type": "string",
-                        "description": "HTTP method (default: GET)"
-                    },
-                    "headers": {
-                        "type": "object",
-                        "additionalProperties": { "type": "string" },
-                        "description": "Optional request headers as string key-value pairs"
-                    },
-                    "body": {
-                        "type": "string",
-                        "description": "Optional UTF-8 request body"
-                    },
-                    "timeout_ms": {
-                        "type": "integer",
-                        "description": "Socket read/write timeout in milliseconds (default: 30000, range: 100..=120000)"
-                    }
+                    "url": { "type": "string" },
+                    "method": { "type": "string", "default": "GET" },
+                    "headers": { "type": "object", "additionalProperties": { "type": "string" } },
+                    "body": { "type": "string" },
+                    "timeout_ms": { "type": "integer", "minimum": MIN_TIMEOUT_MS, "maximum": MAX_TIMEOUT_MS, "default": self.manager.config.http_timeout_ms }
                 },
                 "required": ["url"]
             }),

@@ -83,31 +83,17 @@ impl AgentTool for SpawnAgentTool {
     fn definition(&self) -> ToolDefinition {
         ToolDefinition {
             name: "spawn_agent".to_owned(),
-            description: "Spawn a detached in-process sub-agent sharing the resident compiler with an optional partitioned subset of tools. Returns a task_id immediately; use notify=true (default) to wake on completion or notify=false to poll via task_status."
-                .to_owned(),
+            description: "Start a detached sub-agent and return its task ID. A read-only parent cannot grant writes.".to_owned(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
-                    "prompt": { "type": "string", "description": "Task instructions for the sub-agent" },
-                    "tools": {
-                        "type": "array",
-                        "items": { "type": "string" },
-                        "description": "Optional allowlist of tool names from the parent registry to expose to the sub-agent"
-                    },
-                    "read_only": {
-                        "type": "boolean",
-                        "description": "Restrict sub-agent to read-only tools (default: true; cannot escalate if parent is read-only)"
-                    },
-                    "notify": {
-                        "type": "boolean",
-                        "description": "Wake parent automatically when the sub-agent completes (default: true; false to poll via task_status)"
-                    },
-                    "max_steps": {
-                        "type": "integer",
-                        "description": "Maximum ReAct turns for the sub-agent (default: 20)"
-                    }
+                    "task_instructions": { "type": "string", "minLength": 1 },
+                    "allowed_tools": { "type": "array", "items": { "type": "string" } },
+                    "read_only": { "type": "boolean", "default": true },
+                    "notify_on_completion": { "type": "boolean", "default": true },
+                    "max_agent_turns": { "type": "integer", "minimum": 1, "default": DEFAULT_CHILD_MAX_STEPS }
                 },
-                "required": ["prompt"]
+                "required": ["task_instructions"]
             }),
             annotations: ToolAnnotations::read_only("Spawn Sub-Agent"),
         }
@@ -119,13 +105,13 @@ impl AgentTool for SpawnAgentTool {
 
     fn call(&self, ctx: &ToolCtx, arguments: &Value) -> Result<String, String> {
         let Some(prompt) = arguments
-            .get("prompt")
+            .get("task_instructions")
             .and_then(Value::as_str)
             .map(str::trim)
             .filter(|text| !text.is_empty())
             .map(ToOwned::to_owned)
         else {
-            return Err("missing required argument: prompt".to_owned());
+            return Err("missing required argument: task_instructions".to_owned());
         };
         let requested_read_only = arguments
             .get("read_only")
@@ -133,27 +119,31 @@ impl AgentTool for SpawnAgentTool {
             .unwrap_or(true);
         let child_read_only = ctx.read_only || requested_read_only;
         let notify = arguments
-            .get("notify")
+            .get("notify_on_completion")
             .and_then(Value::as_bool)
             .unwrap_or(true);
         let max_steps = arguments
-            .get("max_steps")
+            .get("max_agent_turns")
             .and_then(Value::as_i64)
             .filter(|steps| *steps > 0)
             .unwrap_or(DEFAULT_CHILD_MAX_STEPS);
-        let allowed_tools: Option<Vec<String>> = match arguments.get("tools") {
+        let allowed_tools: Option<Vec<String>> = match arguments.get("allowed_tools") {
             None | Some(Value::Null) => None,
             Some(Value::Array(items)) => {
                 let mut names = Vec::with_capacity(items.len());
                 for item in items {
                     let Some(name) = item.as_str() else {
-                        return Err("argument 'tools' must be an array of strings".to_owned());
+                        return Err(
+                            "argument 'allowed_tools' must be an array of strings".to_owned()
+                        );
                     };
                     names.push(name.to_owned());
                 }
                 Some(names)
             }
-            Some(_) => return Err("argument 'tools' must be an array of strings".to_owned()),
+            Some(_) => {
+                return Err("argument 'allowed_tools' must be an array of strings".to_owned());
+            }
         };
 
         let parent = CliDispatch {

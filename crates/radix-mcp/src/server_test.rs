@@ -365,12 +365,12 @@ fn multi_file_workspace_symbols_and_cross_file_navigation_work_over_mcp() {
     let check_json = check.structured_content.expect("check json");
     assert_eq!(check_json["ok"], Value::Bool(true));
 
-    // 2. Cross-file definition on `twice` in `math.twice(5)` (line 3, col 22) jumps to math.fab.
+    // 2. Cross-file definition on `twice` in `math.twice(5)` (line 3, col 25) jumps to math.fab.
     let def = call_tool(
         &mut server,
         11,
         "faber_definition",
-        &json!({ "path": "main.fab", "line": 3, "column": 22 }),
+        &json!({ "path": "main.fab", "line": 3, "column": 25 }),
     );
     assert!(!def.is_error);
     let def_json = def.structured_content.expect("def json");
@@ -499,10 +499,11 @@ fn emit_ir_supports_inline_source_confined_file_and_rejects_escape_or_bad_stage(
         &mut server,
         2,
         "faber_emit_ir",
-        &json!({ "source": "fn a() → signed { return 1 }\n", "stage": "hir" }),
+        &json!({ "virtual_filename":"input.fab","source": "fn a() → signed { return 1 }\n", "stage": "hir" }),
     );
     assert!(!hir.is_error);
     let hir_json = hir.structured_content.expect("hir json");
+    assert_eq!(hir_json["document"], "input.fab");
     assert_eq!(hir_json["stage"], json!("hir"));
     assert_eq!(hir_json["section_header"], json!("+++ sexp hir"));
     assert!(
@@ -516,7 +517,7 @@ fn emit_ir_supports_inline_source_confined_file_and_rejects_escape_or_bad_stage(
         &mut server,
         3,
         "faber_emit_ir",
-        &json!({ "path": "sample.fab", "stage": "kir", "profile": "metal" }),
+        &json!({ "path": "sample.fab", "stage": "kir", "kir_profile": "metal" }),
     );
     assert!(!kir.is_error);
     let kir_json = kir.structured_content.expect("kir json");

@@ -233,27 +233,18 @@ impl AgentTool for MeshNodeStartTool {
     fn definition(&self) -> ToolDefinition {
         ToolDefinition {
             name: "mesh_node_start".to_owned(),
-            description: "Start a local faber:mesh OSPF-lite node with a detached event pump. Supports tcp://, unix://, ws:// endpoints, advertised routes, auto_replies/echo, and optional inbox notify on inbound mesh requests."
-                .to_owned(),
+            description: "Start a mesh node with a tcp://, unix:// or ws:// endpoint.".to_owned(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
-                    "node_id": { "type": "integer", "description": "Optional unique mesh node id 0..=65535 (auto-assigned if omitted)" },
-                    "endpoint": { "type": "string", "description": "Bind endpoint (default: 'tcp://127.0.0.1:0'; supports tcp://, unix://, ws://)" },
-                    "routes": {
-                        "type": "array",
-                        "items": { "type": "string" },
-                        "description": "Optional list of routes served by this node (e.g. ['@demo/ping:echo'])"
-                    },
-                    "accept_peers": { "type": "boolean", "description": "Dynamically admit inbound peer links without requiring symmetric add_link (default: true)" },
-                    "echo": { "type": "boolean", "description": "Automatically reply to inbound requests echoing { route, payload } (default: false)" },
-                    "auto_replies": {
-                        "type": "object",
-                        "description": "Optional map of route -> JSON value to reply automatically on inbound requests"
-                    },
-                    "notify": { "type": "boolean", "description": "Push inbox notifications on inbound mesh requests (default: false)" }
-                },
-                "required": []
+                    "node_id": { "type": "integer", "minimum": 0, "maximum": 65535 },
+                    "bind_endpoint": { "type": "string", "default": "tcp://127.0.0.1:0" },
+                    "routes": { "type": "array", "items": { "type": "string" } },
+                    "accept_peers": { "type": "boolean", "default": true },
+                    "echo": { "type": "boolean", "default": false },
+                    "auto_replies_by_route": { "type": "object" },
+                    "notify_on_request": { "type": "boolean", "default": false }
+                }
             }),
             annotations: network_annotations("Start Mesh Node"),
         }
@@ -270,15 +261,15 @@ impl AgentTool for MeshNodeStartTool {
                 u16::try_from(optional_u64(arguments, "node_id", 1, 0, 65_535)?).unwrap_or(1)
             }
         };
-        let endpoint = optional_str(arguments, "endpoint")?
+        let endpoint = optional_str(arguments, "bind_endpoint")?
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .unwrap_or("tcp://127.0.0.1:0");
         let routes = parse_string_list(arguments.get("routes"), "routes")?;
         let accept_peers = optional_bool(arguments, "accept_peers", true)?;
         let echo = optional_bool(arguments, "echo", false)?;
-        let notify = optional_bool(arguments, "notify", false)?;
-        let auto_replies = parse_auto_replies(arguments.get("auto_replies"))?;
+        let notify = optional_bool(arguments, "notify_on_request", false)?;
+        let auto_replies = parse_auto_replies(arguments.get("auto_replies_by_route"))?;
 
         let start_reply = faber_leaf::serve(
             "mesh:start_node",
@@ -367,19 +358,19 @@ impl AgentTool for MeshLinkTool {
     fn definition(&self) -> ToolDefinition {
         ToolDefinition {
             name: "mesh_link".to_owned(),
-            description: "Connect a running mesh node to a peer endpoint and/or add local routes, optionally waiting for a route to converge in the OSPF-lite routing table."
+            description: "Link a node using peer_id and peer_endpoint, add local routes, or both."
                 .to_owned(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
-                    "handle": { "type": "integer", "description": "Local mesh node handle returned by mesh_node_start" },
-                    "peer_id": { "type": "integer", "description": "Remote peer node_id 0..=65535 (required with endpoint)" },
-                    "endpoint": { "type": "string", "description": "Remote peer endpoint (e.g. tcp://127.0.0.1:54321)" },
-                    "headers": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Optional WebSocket upgrade headers for ws:// or wss:// links" },
-                    "bidirectional": { "type": "boolean", "description": "When peer_id/endpoint matches another local mesh node in this session, also link the peer back automatically so symmetric tcp:///unix:// links converge regardless of node_id order (default: true)" },
-                    "add_routes": { "type": "array", "items": { "type": "string" }, "description": "Optional additional routes to advertise on this node" },
-                    "wait_for_route": { "type": "string", "description": "Optional route name to wait for convergence before returning" },
-                    "wait_timeout_ms": { "type": "integer", "description": "Convergence wait timeout in milliseconds (default: 2000)" }
+                    "handle": { "type": "integer" },
+                    "peer_id": { "type": "integer", "minimum": 0, "maximum": 65535 },
+                    "peer_endpoint": { "type": "string" },
+                    "websocket_headers": { "type": "object", "additionalProperties": { "type": "string" } },
+                    "bidirectional": { "type": "boolean", "default": true, "description": "Also link back when the peer is local to this session." },
+                    "add_routes": { "type": "array", "items": { "type": "string" } },
+                    "wait_for_route": { "type": "string" },
+                    "wait_timeout_ms": { "type": "integer", "minimum": 50, "maximum": 30000, "default": DEFAULT_LINK_WAIT_MS }
                 },
                 "required": ["handle"]
             }),
@@ -397,13 +388,13 @@ impl AgentTool for MeshLinkTool {
             return Err(format!("mesh node handle {handle} is stopped"));
         }
         let add_routes = parse_string_list(arguments.get("add_routes"), "add_routes")?;
-        let endpoint = optional_str(arguments, "endpoint")?
+        let endpoint = optional_str(arguments, "peer_endpoint")?
             .map(str::trim)
             .filter(|s| !s.is_empty());
         let has_peer = arguments.get("peer_id").is_some_and(|v| !v.is_null());
 
         if endpoint.is_none() && !has_peer && add_routes.is_empty() {
-            return Err("provide peer_id + endpoint and/or add_routes".to_owned());
+            return Err("provide peer_id + peer_endpoint and/or add_routes".to_owned());
         }
         let mut linked = false;
         let mut reciprocal_linked = false;
@@ -414,7 +405,7 @@ impl AgentTool for MeshLinkTool {
             }
             let peer_id = u16::try_from(optional_u64(arguments, "peer_id", 0, 0, 65_535)?)
                 .map_err(|_| "peer_id out of range".to_owned())?;
-            let headers = parse_headers_object(arguments.get("headers"))?;
+            let headers = parse_headers_object(arguments.get("websocket_headers"))?;
             let headers_arg = if headers.is_empty() {
                 Arg::Nil
             } else {
@@ -459,7 +450,7 @@ impl AgentTool for MeshLinkTool {
                 }
             }
         } else if has_peer {
-            return Err("missing required argument: endpoint".to_owned());
+            return Err("missing required argument: peer_endpoint".to_owned());
         }
 
         for route in &add_routes {
@@ -511,16 +502,15 @@ impl AgentTool for MeshCallTool {
     fn definition(&self) -> ToolDefinition {
         ToolDefinition {
             name: "mesh_call".to_owned(),
-            description: "Send an outbound RPC call across a running faber:mesh node and return the reply. Supports parallel batching and detached=true / notify=false."
-                .to_owned(),
+            description: "Call a mesh route and return the reply.".to_owned(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
-                    "handle": { "type": "integer", "description": "Local mesh node handle returned by mesh_node_start" },
-                    "route": { "type": "string", "description": "Target mesh route (e.g. '@demo/ping:echo')" },
-                    "payload": { "description": "Optional JSON payload sent with the mesh call" },
-                    "timeout_ms": { "type": "integer", "description": "Reply timeout in milliseconds (default: 10000, range: 100..=120000)" },
-                    "wait_for_route_ms": { "type": "integer", "description": "Brief route-convergence wait before sending (default: 500, 0 to disable)" }
+                    "handle": { "type": "integer" },
+                    "route": { "type": "string" },
+                    "payload": {},
+                    "timeout_ms": { "type": "integer", "minimum": 100, "maximum": 120000, "default": self.manager.config.mesh_timeout_ms },
+                    "wait_for_route_ms": { "type": "integer", "minimum": 0, "maximum": 30000, "default": DEFAULT_CALL_ROUTE_WAIT_MS }
                 },
                 "required": ["handle", "route"]
             }),
@@ -624,17 +614,17 @@ impl AgentTool for MeshReplyTool {
     fn definition(&self) -> ToolDefinition {
         ToolDefinition {
             name: "mesh_reply".to_owned(),
-            description: "Reply to an inbound mesh request received by a local mesh node (via mesh_events or inbox notification)."
+            description: "Answer a pending mesh request. An error overrides the payload."
                 .to_owned(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
-                    "handle": { "type": "integer", "description": "Local mesh node handle" },
-                    "in_id": { "type": "integer", "description": "Inbound request in_id" },
-                    "payload": { "description": "JSON response payload (ignored if error is set)" },
-                    "error": { "type": "string", "description": "Optional error string to fail the inbound request instead of replying" }
+                    "handle": { "type": "integer" },
+                    "inbound_request_id": { "type": "integer" },
+                    "payload": {},
+                    "error": { "type": "string" }
                 },
-                "required": ["handle", "in_id"]
+                "required": ["handle", "inbound_request_id"]
             }),
             annotations: network_annotations("Reply to Mesh Request"),
         }
@@ -649,7 +639,7 @@ impl AgentTool for MeshReplyTool {
         if !entry.running.load(Ordering::Acquire) {
             return Err(format!("mesh node handle {handle} is stopped"));
         }
-        let in_id = require_i64(arguments, "in_id")?;
+        let in_id = require_i64(arguments, "inbound_request_id")?;
         let error_msg = optional_str(arguments, "error")?
             .map(str::trim)
             .filter(|s| !s.is_empty());
@@ -697,17 +687,16 @@ impl AgentTool for MeshEventsTool {
     fn definition(&self) -> ToolDefinition {
         ToolDefinition {
             name: "mesh_events".to_owned(),
-            description: "Inspect recorded inbound requests, routing table, and stats for a local mesh node (or omit handle to list all local mesh nodes)."
+            description: "Inspect requests, routes and statistics or omit handle to list nodes."
                 .to_owned(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
-                    "handle": { "type": "integer", "description": "Optional mesh node handle (omit to list all nodes)" },
-                    "since_seq": { "type": "integer", "description": "Only return events with seq > since_seq" },
-                    "pending_only": { "type": "boolean", "description": "Only return inbound requests still awaiting mesh_reply" },
-                    "limit": { "type": "integer", "description": "Maximum events to return (default: 50, max: 256)" }
-                },
-                "required": []
+                    "handle": { "type": "integer" },
+                    "since_seq": { "type": "integer", "minimum": 0, "default": 0 },
+                    "pending_only": { "type": "boolean", "default": false },
+                    "limit": { "type": "integer", "minimum": 1, "maximum": 256, "default": 50 }
+                }
             }),
             annotations: network_annotations("Inspect Mesh Node Events"),
         }
@@ -760,12 +749,11 @@ impl AgentTool for MeshNodeStopTool {
     fn definition(&self) -> ToolDefinition {
         ToolDefinition {
             name: "mesh_node_stop".to_owned(),
-            description: "Stop a running local faber:mesh node and clean up its links and socket."
-                .to_owned(),
+            description: "Stop a mesh node and release its links and socket.".to_owned(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
-                    "handle": { "type": "integer", "description": "Mesh node handle returned by mesh_node_start" }
+                    "handle": { "type": "integer" }
                 },
                 "required": ["handle"]
             }),
@@ -819,7 +807,7 @@ fn parse_auto_replies(value: Option<&Value>) -> Result<HashMap<String, Value>, S
     }
     let map = value
         .as_object()
-        .ok_or_else(|| "argument 'auto_replies' must be an object".to_owned())?;
+        .ok_or_else(|| "argument 'auto_replies_by_route' must be an object".to_owned())?;
     Ok(map.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
 }
 

@@ -290,15 +290,15 @@ faber mcp serve --root /path/to/workspace
 
 | Tool | Inputs | Description |
 | --- | --- | --- |
-| `faber_check_source` | `source`, optional `name` | Typecheck and lint an in-memory `.fab` snippet; returns structured diagnostics with codes, severities, help text, and 1-based line/column spans |
+| `faber_check_source` | `source`, optional `virtual_filename` | Typecheck and lint an in-memory `.fab` snippet; returns structured diagnostics with codes, severities, help text, and 1-based line/column spans |
 | `faber_check_file` | `path` | Typecheck and lint a `.fab` file inside `--root` with full `faber.toml` import resolution |
-| `faber_document_symbols` | `path` or `source` (optional `name` with `source`) | Return the hierarchical outline of classes, enums, interfaces, functions, methods, fields, variants, and constants |
+| `faber_document_symbols` | `path` or `source` (optional `virtual_filename` with `source`) | Return the hierarchical outline of classes, enums, interfaces, functions, methods, fields, variants, and constants |
 | `faber_workspace_symbols` | optional `query` | Case-insensitive substring search for symbols across all `.fab` files under `--root` |
-| `faber_hover` | `path` or `source` (optional `name`), plus `symbol` or `line` + `column` | Return inferred type, callable signature, and `#` doc comment |
-| `faber_definition` | `path` or `source` (optional `name`), plus `symbol` or `line` + `column` | Return declaration file path and 1-based line/column range (including cross-file definitions) |
-| `faber_references` | `path` or `source` (optional `name`), plus `symbol` or `line` + `column`, optional `include_declaration` (default `true`) | Return all reference locations and source line snippets across the workspace |
-| `faber_format_source` | `source`, optional `name` | Format a `.fab` document into canonical source text in memory without writing to disk |
-| `faber_emit_ir` | `path` or `source`, `stage` (`hir`/`mir`/`kir`/`lir`), optional `profile` (`kir` requires a workspace `path`) | Lower to canonical S-expression IR in memory without modifying disk or running code |
+| `faber_hover` | `path` or `source` (optional `virtual_filename`), plus `symbol` or `line` + `column` | Return inferred type, callable signature, and `#` doc comment |
+| `faber_definition` | `path` or `source` (optional `virtual_filename`), plus `symbol` or `line` + `column` | Return declaration file path and 1-based line/column range (including cross-file definitions) |
+| `faber_references` | `path` or `source` (optional `virtual_filename`), plus `symbol` or `line` + `column`, optional `include_declaration` (default `true`) | Return all reference locations and source line snippets across the workspace |
+| `faber_format_source` | `source`, optional `virtual_filename` | Format a `.fab` document into canonical source text in memory without writing to disk |
+| `faber_emit_ir` | `path` or `source`, `stage` (`hir`/`mir`/`kir`/`lir`), optional `kir_profile` (`kir` requires a workspace `path`) | Lower to canonical S-expression IR in memory without modifying disk or running code |
 | `faber_explain` | `query`, optional `locale` | Look up embedded diagnostic codes (`E0308`, `W0014`), keywords, operators, glyphs, or built-in types |
 | `faber_corpus_search` | `query`, optional `locale` | Search embedded verified corpus examples and return matching source and metadata |
 | `faber_doc` | `target` | Read embedded `norma` module list, `norma:<module>` API docs, or docs for a confined `.fab` file |

@@ -1,9 +1,7 @@
 //! Device-aware execution via the same Faber CLI that the host selected.
-//! Only a memory snapshot receives a temporary source path. A workspace
-//! target retains ordinary package discovery and relative import resolution.
 
 use crate::workspace_tools::resolve_existing_path;
-use crate::{AgentTool, CliDispatch, CliToolConfig, ToolCtx, memory};
+use crate::{AgentTool, CliDispatch, CliToolConfig, ToolCtx};
 use radix_mcp::protocol::{ToolAnnotations, ToolDefinition};
 use serde_json::{Value, json};
 use std::process::Command;
@@ -24,18 +22,18 @@ impl AgentTool for RunTool {
     fn definition(&self) -> ToolDefinition {
         ToolDefinition {
             name: "faber_run".to_owned(),
-            description: "Execute Faber code via faber run. Choose exactly one workspace path or a key saved with memory_put in an earlier batch. Returns exit status, stdout and stderr including device diagnostics. Programs have host process permissions.".into(),
+            description: "Run a workspace file or package with host permissions and return status, stdout and stderr.".to_owned(),
             input_schema: json!({
-                "type":"object",
-                "properties":{
-                    "key":{"type":"string","description":"Session key holding a standalone Faber program. A private temporary .fab snapshot is used only for this run."},
-                    "path":{"type":"string","description":"Workspace source file or package directory."},
-                    "device":{"type":"string","enum":["cpu","metal","cuda","amd"],"description":"Explicit kernel backend. Omit to use the CLI default or package settings."},
-                    "threads":{"type":"integer","minimum":1,"description":"CPU workers."},
-                    "partitions":{"type":"integer","minimum":1,"description":"Device partitions."},
-                    "args":{"type":"array","items":{"type":"string"},"description":"Program arguments after --."}
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "minLength": 1 },
+                    "device": { "type": "string", "enum": ["cpu", "metal", "cuda", "amd"] },
+                    "cpu_threads": { "type": "integer", "minimum": 1, "maximum": u32::MAX },
+                    "device_partitions": { "type": "integer", "minimum": 1, "maximum": u32::MAX },
+                    "program_args": { "type": "array", "items": { "type": "string" } }
                 },
-                "required":[]
+                "required": ["path"],
+                "additionalProperties": false
             }),
             annotations: ToolAnnotations {
                 title: Some("Run Faber".to_owned()),
@@ -47,7 +45,17 @@ impl AgentTool for RunTool {
         }
     }
 
-    fn call(&self, ctx: &ToolCtx, args: &Value) -> Result<String, String> {
+    fn call(&self, _ctx: &ToolCtx, args: &Value) -> Result<String, String> {
+        if let Some(fields) = args.as_object() {
+            for name in fields.keys() {
+                if !matches!(
+                    name.as_str(),
+                    "path" | "device" | "cpu_threads" | "device_partitions" | "program_args"
+                ) {
+                    return Err(format!("unknown run argument: {name}"));
+                }
+            }
+        }
         let mut cmd = self.0.command("run")?;
         if let Some(home) = &self.0.library_home {
             cmd.arg("--library-home").arg(home);
@@ -57,46 +65,28 @@ impl AgentTool for RunTool {
         }
         device_options(&mut cmd, args)?;
 
-        // Keep the guard in the parent. Compilation failure, a program exit or
-        // a killed CLI cannot bypass cleanup by exiting the child process.
-        let scratch;
-        let target = match (args.get("key"), args.get("path")) {
-            (Some(_), None) => {
-                let key = memory::key(args)?;
-                let source = ctx.memory.get(key)?;
-                let mut builder = tempfile::Builder::new();
-                builder.prefix("faber-agent-");
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::PermissionsExt;
-                    builder.permissions(std::fs::Permissions::from_mode(0o700));
-                }
-                scratch = builder
-                    .tempdir()
-                    .map_err(|e| format!("cannot create private run directory: {e}"))?;
-                let path = scratch.path().join("main.fab");
-                std::fs::write(&path, source.as_bytes())
-                    .map_err(|e| format!("cannot stage draft: {e}"))?;
-                cmd.arg("--no-ir-cache").arg(path);
-                json!({"key":key})
-            }
-            (None, Some(Value::String(raw))) => {
-                let path = resolve_existing_path(&self.0.roots, raw)?;
-                if !path.is_file() && !path.is_dir() {
-                    return Err("path must be a regular file or directory".into());
-                }
-                cmd.arg(&path);
-                json!({"path":self.0.roots.display_relative(&path)})
-            }
-            _ => return Err("provide exactly one of 'key' or 'path' as a string".into()),
-        };
-        if let Some(values) = args.get("args") {
+        let raw = args
+            .get("path")
+            .and_then(Value::as_str)
+            .filter(|s| !s.trim().is_empty())
+            .ok_or("path must be a non-empty workspace path")?;
+        let path = resolve_existing_path(&self.0.roots, raw)?;
+        if !path.is_file() && !path.is_dir() {
+            return Err("path must be a regular file or directory".into());
+        }
+        cmd.arg(&path);
+        let target = json!({"path":self.0.roots.display_relative(&path)});
+        if let Some(values) = args.get("program_args") {
             let values = values
                 .as_array()
-                .ok_or("args must be an array of strings")?;
+                .ok_or("program_args must be an array of strings")?;
             cmd.arg("--");
             for value in values {
-                cmd.arg(value.as_str().ok_or("args must be an array of strings")?);
+                cmd.arg(
+                    value
+                        .as_str()
+                        .ok_or("program_args must be an array of strings")?,
+                );
             }
         }
         let result = self.0.execute(cmd)?;
@@ -124,14 +114,17 @@ fn device_options(cmd: &mut Command, args: &Value) -> Result<(), String> {
             _ => return Err("device must be cpu, metal, cuda or amd".into()),
         }
     }
-    for key in ["threads", "partitions"] {
+    for (key, flag) in [
+        ("cpu_threads", "--threads"),
+        ("device_partitions", "--partitions"),
+    ] {
         if let Some(value) = args.get(key) {
             let count = value
                 .as_u64()
                 .and_then(|n| u32::try_from(n).ok())
                 .filter(|n| *n > 0)
                 .ok_or_else(|| format!("{key} must be a positive 32-bit integer"))?;
-            cmd.arg(format!("--{key}")).arg(count.to_string());
+            cmd.arg(flag).arg(count.to_string());
         }
     }
     Ok(())

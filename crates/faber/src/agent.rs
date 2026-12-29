@@ -40,7 +40,7 @@ impl PreparedAgent {
         faber_compiler_host::register_test_tool(&self.dispatch, self.cli_config(faber_bin));
     }
 
-    /// Register device-aware execution of workspace paths and private memory drafts.
+    /// Register device-aware execution of workspace files and packages.
     pub fn register_run_tool(&self, faber_bin: PathBuf) {
         faber_compiler_host::register_run_tool(&self.dispatch, self.cli_config(faber_bin));
     }
@@ -121,7 +121,6 @@ pub fn prepare(options: AgentOptions) -> Result<PreparedAgent, String> {
     let dispatch =
         faber_compiler_host::CliDispatch::with_options(radix_mcp::Server::new(config), read_only);
     faber_compiler_host::register_workspace_tools(&dispatch, workspace_tools);
-    faber_compiler_host::register_memory_tools(&dispatch);
     faber_compiler_host::register_task_tools(&dispatch);
     let network = faber_compiler_host::register_network_tools(
         &dispatch,

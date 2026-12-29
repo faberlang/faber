@@ -311,14 +311,13 @@ impl AgentTool for ReadFileTool {
     fn definition(&self) -> ToolDefinition {
         ToolDefinition {
             name: "read_file".to_owned(),
-            description: "Read a UTF-8 text file (optionally bounded by start_line and end_line)."
-                .to_owned(),
+            description: "Read UTF-8 text with optional inclusive line bounds.".to_owned(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
-                    "path": { "type": "string", "description": "Path to the file to read" },
-                    "start_line": { "type": "integer", "description": "Optional 1-indexed start line" },
-                    "end_line": { "type": "integer", "description": "Optional 1-indexed inclusive end line" }
+                    "path": { "type": "string" },
+                    "start_line": { "type": "integer", "minimum": 1, "default": 1 },
+                    "end_line": { "type": "integer", "minimum": 1 }
                 },
                 "required": ["path"]
             }),
@@ -360,13 +359,12 @@ impl AgentTool for ListDirTool {
     fn definition(&self) -> ToolDefinition {
         ToolDefinition {
             name: "list_dir".to_owned(),
-            description: "List entries in a directory.".to_owned(),
+            description: "List directory entries.".to_owned(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
-                    "path": { "type": "string", "description": "Directory path to list (defaults to '.')" }
-                },
-                "required": []
+                    "path": { "type": "string", "default": "." }
+                }
             }),
             annotations: ToolAnnotations::read_only("List Directory"),
         }
@@ -397,12 +395,12 @@ impl AgentTool for GrepTool {
     fn definition(&self) -> ToolDefinition {
         ToolDefinition {
             name: "grep".to_owned(),
-            description: "Search files for a literal substring (rg -n style output).".to_owned(),
+            description: "Find literal text in files and return matching lines.".to_owned(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
-                    "pattern": { "type": "string", "description": "Literal substring to search for" },
-                    "path": { "type": "string", "description": "File or directory path to search (defaults to '.')" }
+                    "pattern": { "type": "string", "minLength": 1 },
+                    "path": { "type": "string", "default": "." }
                 },
                 "required": ["pattern"]
             }),
@@ -499,12 +497,12 @@ impl AgentTool for WriteFileTool {
     fn definition(&self) -> ToolDefinition {
         ToolDefinition {
             name: "write_file".to_owned(),
-            description: "Write UTF-8 text content to a file on disk.".to_owned(),
+            description: "Create or overwrite a UTF-8 workspace file.".to_owned(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
-                    "path": { "type": "string", "description": "Path to the file to write" },
-                    "content": { "type": "string", "description": "UTF-8 text content to write" }
+                    "path": { "type": "string" },
+                    "content": { "type": "string" }
                 },
                 "required": ["path", "content"]
             }),
@@ -530,13 +528,13 @@ impl AgentTool for EditFileTool {
     fn definition(&self) -> ToolDefinition {
         ToolDefinition {
             name: "edit_file".to_owned(),
-            description: "Replace one exact unique substring in an existing file.".to_owned(),
+            description: "Replace exactly one occurrence of old_text in a UTF-8 file.".to_owned(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
-                    "path": { "type": "string", "description": "Path to the existing UTF-8 text file to edit" },
-                    "old_text": { "type": "string", "description": "Exact unique substring to replace" },
-                    "new_text": { "type": "string", "description": "Replacement text" }
+                    "path": { "type": "string" },
+                    "old_text": { "type": "string", "minLength": 1 },
+                    "new_text": { "type": "string" }
                 },
                 "required": ["path", "old_text", "new_text"]
             }),
@@ -582,12 +580,11 @@ impl AgentTool for ShellTool {
     fn definition(&self) -> ToolDefinition {
         ToolDefinition {
             name: "shell".to_owned(),
-            description: "Execute a shell command and return exit status, stdout, and stderr."
-                .to_owned(),
+            description: "Run a shell command and return status, stdout and stderr.".to_owned(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
-                    "command": { "type": "string", "description": "Shell command to run via sh -c" }
+                    "command": { "type": "string" }
                 },
                 "required": ["command"]
             }),

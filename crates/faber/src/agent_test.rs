@@ -301,7 +301,7 @@ fn prepared_session_registers_network_tools_respecting_read_only() {
 }
 
 #[test]
-fn prepared_session_exposes_private_memory_and_opt_in_run() {
+fn prepared_session_exposes_only_opted_in_workspace_execution() {
     for read_only in [false, true] {
         let session = super::prepare(super::AgentOptions {
             argv: if read_only {
@@ -321,10 +321,9 @@ fn prepared_session_exposes_private_memory_and_opt_in_run() {
             .iter()
             .filter_map(|tool| tool["name"].as_str())
             .collect();
-        assert!(names.contains(&"memory_get"));
-        assert!(names.contains(&"memory_list"));
-        for name in ["memory_put", "memory_delete", "faber_run"] {
-            assert_eq!(names.contains(&name), !read_only);
+        assert_eq!(names.contains(&"faber_run"), !read_only);
+        for name in ["memory_put", "memory_get", "memory_list", "memory_delete"] {
+            assert!(!session.dispatch().registry().contains(name));
         }
     }
 }

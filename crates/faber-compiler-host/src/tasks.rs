@@ -673,14 +673,12 @@ impl AgentTool for TaskStatusTool {
     fn definition(&self) -> ToolDefinition {
         ToolDefinition {
             name: "task_status".to_owned(),
-            description: "Inspect status and output of one detached task by task_id, or list all tasks in this session."
-                .to_owned(),
+            description: "Inspect one task or omit task_id to list all tasks.".to_owned(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
-                    "task_id": { "type": "string", "description": "Optional task_id (omit to list all tasks)" }
-                },
-                "required": []
+                    "task_id": { "type": "string" }
+                }
             }),
             annotations: ToolAnnotations::read_only("Task Status"),
         }
@@ -705,12 +703,11 @@ impl AgentTool for TaskPauseTool {
     fn definition(&self) -> ToolDefinition {
         ToolDefinition {
             name: "task_pause".to_owned(),
-            description: "Cooperatively pause a running detached task (such as a sub-agent) at its next checkpoint."
-                .to_owned(),
+            description: "Pause a task at its next checkpoint.".to_owned(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
-                    "task_id": { "type": "string", "description": "Task identifier to pause" }
+                    "task_id": { "type": "string" }
                 },
                 "required": ["task_id"]
             }),
@@ -740,13 +737,12 @@ impl AgentTool for TaskResumeTool {
     fn definition(&self) -> ToolDefinition {
         ToolDefinition {
             name: "task_resume".to_owned(),
-            description: "Resume a paused detached task, optionally injecting a steering message."
-                .to_owned(),
+            description: "Resume a paused task.".to_owned(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
-                    "task_id": { "type": "string", "description": "Task identifier to resume" },
-                    "message": { "type": "string", "description": "Optional message injected into a resumed sub-agent" }
+                    "task_id": { "type": "string" },
+                    "steering_message": { "type": "string" }
                 },
                 "required": ["task_id"]
             }),
@@ -764,7 +760,7 @@ impl AgentTool for TaskResumeTool {
             return Err("missing required argument: task_id".to_owned());
         };
         let message = arguments
-            .get("message")
+            .get("steering_message")
             .and_then(Value::as_str)
             .map(ToOwned::to_owned);
         let snapshot = self.tasks.resume_task(task_id, message)?;
@@ -780,11 +776,11 @@ impl AgentTool for TaskCancelTool {
     fn definition(&self) -> ToolDefinition {
         ToolDefinition {
             name: "task_cancel".to_owned(),
-            description: "Cancel a running or paused detached task.".to_owned(),
+            description: "Request task cancellation.".to_owned(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
-                    "task_id": { "type": "string", "description": "Task identifier to cancel" }
+                    "task_id": { "type": "string" }
                 },
                 "required": ["task_id"]
             }),

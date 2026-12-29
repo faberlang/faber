@@ -74,7 +74,7 @@ printf '{"passed":3,"failed":0,"blocked":0,"skipped":0,"success":true,"cases":[{
     // Single file run
     let single_raw = host.call_tool(
         "faber_test",
-        &json!({ "path": "a.fab", "filter": "a1", "jobs": 2 }),
+        &json!({ "path": "a.fab", "name_filter": "a1", "jobs_per_target": 2 }),
     );
     let single: Value = serde_json::from_str(&single_raw).expect("single json");
     assert_eq!(single["success"], true);
@@ -170,8 +170,10 @@ printf '{"passed":1,"failed":0,"blocked":0,"skipped":0,"success":true,"cases":[]
     assert_eq!(clean["success"], true);
 
     let start = std::time::Instant::now();
-    let timed_out_raw =
-        host.call_tool("faber_test", &json!({ "path": "ok.fab", "filter": "slow" }));
+    let timed_out_raw = host.call_tool(
+        "faber_test",
+        &json!({ "path": "ok.fab", "name_filter": "slow" }),
+    );
     assert!(
         start.elapsed() < Duration::from_secs(2),
         "timeout must include pipe drain"
