@@ -205,6 +205,9 @@ mod sincos_scope_test;
 #[path = "slot_lift_test.rs"]
 mod slot_lift_test;
 #[cfg(test)]
+#[path = "space_coordinate_range_test.rs"]
+mod space_coordinate_range_test;
+#[cfg(test)]
 #[path = "target_import_condition_test.rs"]
 mod target_import_condition_test;
 #[cfg(test)]
@@ -1128,6 +1131,7 @@ impl<'a> TypeChecker<'a> {
                 field_facts: FxHashMap::default(),
                 persistent_field_facts: FxHashMap::default(),
                 range_flow: flow_range::RangeFlow::default(),
+                space_point_binders: FxHashSet::default(),
                 assert_stack: CheckerAssertStack::default(),
             },
             index_infer,

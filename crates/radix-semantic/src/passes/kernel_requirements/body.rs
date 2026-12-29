@@ -197,6 +197,8 @@ pub(super) struct ParamTracking {
 /// Coordinate-vector and range-only binding classifications for one body walk.
 #[derive(Default)]
 pub(super) struct CoordinateBindings {
+    /// Immutable point bindings produced directly by a space walk.
+    pub(super) space_point_binders: FxHashSet<DefId>,
     /// Bindings holding a launch extent or lane coordinate rather than a
     /// device value cell: recording their `int` source type would demand a
     /// 64-bit lane the value does not need.
@@ -696,6 +698,7 @@ impl BodyFacts<'_> {
         body: &HirBlock,
         group: Option<&HirExpression>,
         lane_domain: bool,
+        immutable_space_binding: bool,
     ) {
         let mutated = mutated_bindings_in_loop(None, body);
         let before = self.flow.ranges.clone();
@@ -735,7 +738,21 @@ impl BodyFacts<'_> {
                     .map_or_else(Vec::new, |ty| shape_dimensions(ty, self.env.types)),
             );
         }
+        let space_binder = immutable_space_binding
+            && !mutated.contains(&binding)
+            && iter.ty.is_some_and(|ty| {
+                matches!(
+                    self.env.types.get(self.env.types.peel_access_marker(ty).1),
+                    crate::Type::Space(_)
+                )
+            });
+        if space_binder {
+            self.coords.space_point_binders.insert(binding);
+        }
         self.visit_block_stateful(body);
+        if space_binder {
+            self.coords.space_point_binders.remove(&binding);
+        }
         self.scope.lane_positive_extents = previous_positive_extents;
         let after = self.flow.ranges.clone();
         self.flow.ranges = merge_loop_ranges(before, &after, &mutated);

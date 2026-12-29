@@ -1331,6 +1331,9 @@ pub(super) fn check_reduction_expr(
                 })
             })
             .cloned();
+        if space_domain.is_some() && (prelude.is_empty() || pattern.is_some()) {
+            checker.flow.space_point_binders.insert(binding.0);
+        }
         if let Some(witness) = pattern {
             if let Some(domain) = &space_domain {
                 point_pattern_defs.extend(prelude_binder_defs(prelude));
@@ -1432,6 +1435,9 @@ pub(super) fn check_reduction_expr(
         }
         element
     };
+    if let Some(binding) = binding {
+        checker.flow.space_point_binders.remove(&binding.0);
+    }
     checker.release_range_binders(coordinates.iter().map(|(id, _)| *id));
     checker.pop_scope();
     if matches!(op, HirReductionOp::Param(_)) {
