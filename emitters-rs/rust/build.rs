@@ -124,11 +124,13 @@ fn embed_norma(root: &Path, out_dir: &Path) {
     // fall back to the cache file only when no thin binary exists
     // (pre-generated locked-release reuse), and to no embedded
     // Norma for standalone emitter builds before Stage 1.
-    let stamped = match stage1_build::find_thin(&workspace) {
+    let thin = stage1_build::find_thin(&workspace)
+        .filter(|thin| stage1_build::thin_is_current(thin, &workspace));
+    let stamped = match thin {
         Some(thin) => {
             let pkg_dir = workspace.join("native/norma");
             stage1_build::rerun_for_package(&pkg_dir, &thin);
-            let raw = stage1_build::emit_library(&thin, &pkg_dir, false);
+            let raw = stage1_build::emit_library(&thin, &workspace, &pkg_dir, false);
             assert!(
                 validate_generated::valid_norma_library(&raw),
                 "invalid generated Norma source; regenerate with faber-thin"

@@ -13,7 +13,7 @@ is cached there for downstream (locked-release) reuse.
 Usage:
   scripta/generate-fab-emitters [--faber <path>] [--out <dir>] [--jobs N] [TARGET ...]
 
-Targets: norma, agent, fortran, haskell, pascal, isa, wasm, wgsl
+Targets: norma, fortran, haskell, pascal, isa, wasm, wgsl
 (default: all).
 """
 
@@ -30,7 +30,6 @@ ROOT = Path(__file__).resolve().parent.parent
 
 PACKAGES: dict[str, str] = {
     "norma": "faber-gen-norma",
-    "agent": "faber-gen-agent",
     "fortran": "faber-gen-fortran",
     "haskell": "faber-gen-haskell",
     "pascal": "faber-gen-pascal",
@@ -57,7 +56,7 @@ def locate_thin() -> Path | None:
 
 def build_thin(jobs: int | None) -> Path:
     cmd = [
-        "cargo", "build", "-p", "faber-bundle", "--bin", "faber-thin",
+        "cargo", "build", "--locked", "--release", "-p", "faber-bundle", "--bin", "faber-thin",
         "--no-default-features", "--features", "emit-rust,prebuilt-clif-runtime",
     ]
     if jobs:
@@ -104,7 +103,7 @@ def main(argv: list[str]) -> int:
     env["FABER_THIN_BIN"] = str(thin)
     env["FABER_GENERATED_EMITTERS_DIR"] = str(out_dir)
 
-    cmd = ["cargo", "build"]
+    cmd = ["cargo", "build", "--locked"]
     if args.jobs:
         cmd += ["-j", str(args.jobs)]
     for target in targets:
@@ -115,6 +114,23 @@ def main(argv: list[str]) -> int:
     if res.returncode != 0:
         print(f"generate-fab-emitters: FAILED ({res.returncode}) after {time.monotonic() - t0:.1f}s")
         return res.returncode
+    # A warm cargo cache may skip build scripts entirely, leaving the
+    # requested cache dir unpopulated; force those crates once and
+    # re-check so success here always means cache-complete.
+    missing = [t for t in targets if not (out_dir / f"{t}.rs").is_file()]
+    if missing:
+        pkgs = [PACKAGES[t] for t in missing]
+        print(f"generate-fab-emitters: cache incomplete for {missing}; cleaning and rebuilding", flush=True)
+        clean = ["cargo", "clean"] + sum((["-p", p] for p in pkgs), [])
+        subprocess.run(clean, cwd=ROOT, env=env, check=False)
+        res = subprocess.run(cmd, cwd=ROOT, env=env)
+        if res.returncode != 0:
+            print(f"generate-fab-emitters: FAILED ({res.returncode}) after {time.monotonic() - t0:.1f}s")
+            return res.returncode
+        missing = [t for t in targets if not (out_dir / f"{t}.rs").is_file()]
+        if missing:
+            print(f"generate-fab-emitters: cache still missing {missing} after clean rebuild")
+            return 1
     for target in targets:
         cached = out_dir / f"{target}.rs"
         state = f"cached {cached}" if cached.is_file() else "built (no cache write)"

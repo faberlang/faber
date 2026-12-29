@@ -22,7 +22,7 @@ fn main() {
     let raw = match stage1_build::find_thin(&root) {
         Some(thin) => {
             stage1_build::rerun_for_package(&pkg_dir, &thin);
-            let raw = stage1_build::emit_library(&thin, &pkg_dir, true);
+            let raw = stage1_build::emit_library(&thin, &root, &pkg_dir, true);
             stage1_build::write_cached(&root, TARGET, &raw);
             raw
         }

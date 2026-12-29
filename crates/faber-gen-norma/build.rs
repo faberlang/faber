@@ -22,7 +22,7 @@ fn main() {
     let stamped = match stage1_build::find_thin(&root) {
         Some(thin) => {
             stage1_build::rerun_for_package(&pkg_dir, &thin);
-            let raw = stage1_build::emit_library(&thin, &pkg_dir, false);
+            let raw = stage1_build::emit_library(&thin, &root, &pkg_dir, false);
             assert!(
                 validate_generated::valid_norma_library(&raw),
                 "invalid generated Norma source; expected an exported module, no entry main and no external Norma reexports; regenerate with the current faber-thin"

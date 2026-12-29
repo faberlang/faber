@@ -16,14 +16,27 @@ use std::process::Command;
 use std::{env, fs};
 
 /// Locate the Stage-1 `faber-thin` binary.
+///
+/// `FABER_THIN_BIN` set-and-empty disables the search (returns
+/// `None` immediately — the locked-release pre-generated flow);
+/// set-but-missing panics rather than silently falling through to
+/// an unrelated binary.
 pub fn find_thin(root: &Path) -> Option<PathBuf> {
     println!("cargo:rerun-if-env-changed=FABER_THIN_BIN");
     println!("cargo:rerun-if-env-changed=CARGO_TARGET_DIR");
-    if let Some(explicit) = env::var_os("FABER_THIN_BIN").filter(|value| !value.is_empty()) {
-        let candidate = PathBuf::from(explicit);
-        if candidate.is_file() {
-            return Some(candidate);
+    match env::var("FABER_THIN_BIN") {
+        Ok(value) if value.is_empty() => return None,
+        Ok(value) => {
+            let candidate = PathBuf::from(&value);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+            panic!("FABER_THIN_BIN is set but not found: {value}");
         }
+        Err(env::VarError::NotUnicode(_)) => {
+            panic!("FABER_THIN_BIN is not valid UTF-8");
+        }
+        Err(env::VarError::NotPresent) => {}
     }
     let target_dir = env::var_os("CARGO_TARGET_DIR")
         .filter(|value| !value.is_empty())
@@ -32,11 +45,26 @@ pub fn find_thin(root: &Path) -> Option<PathBuf> {
     let exe = if cfg!(windows) { ".exe" } else { "" };
     for profile in ["release", "debug"] {
         let candidate = target_dir.join(profile).join(format!("faber-thin{exe}"));
+        println!("cargo:rerun-if-changed={}", candidate.display());
         if candidate.is_file() {
             return Some(candidate);
         }
     }
     None
+}
+
+/// Whether `thin` was built from the current checkout's generation
+/// inputs (the Stage-1 binary self-checks its embedded fingerprint
+/// digest against the tree via `--print-norma-fingerprint`).
+pub fn thin_is_current(thin: &Path, root: &Path) -> bool {
+    let output = Command::new(thin)
+        .args(["--print-norma-fingerprint"])
+        .arg(root)
+        .output();
+    match output {
+        Ok(out) => out.status.success(),
+        Err(_) => false,
+    }
 }
 
 /// Print `rerun-if-changed` for every `.fab` source and manifest in
@@ -68,8 +96,16 @@ pub fn rerun_for_package(pkg_dir: &Path, thin: &Path) {
 
 /// Emit one package to a Rust library through `faber-thin` and
 /// return the raw stdout. Panics with the emitter's stderr tail on
-/// failure — generation problems must be loud, never stubbed.
-pub fn emit_library(thin: &Path, pkg_dir: &Path, external_norma: bool) -> String {
+/// failure — generation problems must be loud, never stubbed. A
+/// thin whose generation inputs are stale is refused up front so
+/// old-compiler output can never be stamped as current.
+pub fn emit_library(thin: &Path, root: &Path, pkg_dir: &Path, external_norma: bool) -> String {
+    if !thin_is_current(thin, root) {
+        panic!(
+            "Stage-1 thin {} is stale relative to this checkout's generation inputs; rebuild it (`cargo build -p faber-bundle --bin faber-thin --no-default-features --features emit-rust`)",
+            thin.display()
+        );
+    }
     let mut command = Command::new(thin);
     command.args(["emit", "--target", "rust", "--library"]);
     command.arg(pkg_dir);
@@ -83,9 +119,20 @@ pub fn emit_library(thin: &Path, pkg_dir: &Path, external_norma: bool) -> String
         .unwrap_or_else(|err| panic!("failed to run {}: {err}", thin.display()));
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        let tail: Vec<&str> = stderr.lines().rev().take(15).collect();
-        let mut tail: Vec<&str> = tail.into_iter().rev().collect();
-        tail.reverse();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let source = if stderr.trim().is_empty() {
+            &stdout
+        } else {
+            &stderr
+        };
+        let tail: Vec<&str> = source
+            .lines()
+            .rev()
+            .take(15)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
         panic!(
             "Stage-1 emit failed for {} (status {}):\n{}",
             pkg_dir.display(),
@@ -151,7 +198,11 @@ pub fn read_cached(root: &Path, target: &str) -> Option<String> {
 /// Write-if-changed keeps downstream fingerprints stable.
 pub fn write_cached(root: &Path, target: &str, raw: &str) {
     let dir = cache_dir(root);
-    if fs::create_dir_all(&dir).is_err() {
+    if let Err(err) = fs::create_dir_all(&dir) {
+        println!(
+            "cargo:warning=failed to create generated cache {}: {err}",
+            dir.display()
+        );
         return;
     }
     let dest = dir.join(format!("{target}.rs"));
@@ -159,8 +210,19 @@ pub fn write_cached(root: &Path, target: &str, raw: &str) {
         // Atomic replace: several wrapper build scripts may refresh
         // the same cache entry (norma) concurrently.
         let tmp = dir.join(format!("{target}.rs.tmp-{}", std::process::id()));
-        if fs::write(&tmp, raw).is_ok() {
-            let _ = fs::rename(&tmp, &dest);
+        if let Err(err) = fs::write(&tmp, raw) {
+            println!(
+                "cargo:warning=failed to write generated cache {}: {err}",
+                tmp.display()
+            );
+            return;
+        }
+        if let Err(err) = fs::rename(&tmp, &dest) {
+            println!(
+                "cargo:warning=failed to install generated cache {}: {err}",
+                dest.display()
+            );
+            let _ = fs::remove_file(&tmp);
         }
     }
 }
