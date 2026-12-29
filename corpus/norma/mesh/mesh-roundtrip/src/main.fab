@@ -40,6 +40,53 @@ fn wait_route_hop(mesh.Node node, string target, signed want_hops, signed want_n
     return false
 }
 
+fn endpoint_matches(mesh.EndpointEntry row) → bool {
+    return row.node_id ≡ 3 and row.endpoint ≡ "tls://example.com:443"
+}
+
+fn endpoint_routed(mesh.EndpointEntry row) → bool {
+    return endpoint_matches(row) and row.hops ≡ 2 and row.next_hop ≡ 1
+}
+
+fn wait_endpoint(signed handle, bool present) arena → bool {
+    for exclusive 200 {
+        do {
+            let list<mesh.EndpointEntry> rows ← mesh.endpoints(handle)
+            let bool found ← rows.any(fn (mesh.EndpointEntry row) capture ∴ endpoint_matches(row))
+
+            if ¬ present and ¬ found {
+                return true
+            }
+
+            if present and rows.any(fn (mesh.EndpointEntry row) capture ∴ endpoint_routed(row)) {
+                return true
+            }
+        }
+        catch err {
+            let _ ? ← err
+            return false
+        }
+
+        time.sleep(15)
+    }
+
+    return false
+}
+
+fn check_endpoints(mesh.Node observer, mesh.Node origin) → bool {
+    if ¬ (origin.set_endpoints(["tls://example.com:443"]) ⊥ false) then return false
+
+    if ¬ wait_endpoint(observer.handle, true) then return false
+
+    let list<mesh.EndpointEntry> entries ← observer.endpoints() ⊥ empty
+
+    if ¬ entries.any(fn (mesh.EndpointEntry row) capture ∴ endpoint_routed(row)) then return false
+
+    if ¬ (mesh.set_endpoints(origin.handle, empty) ⊥ false) then return false
+
+    return wait_endpoint(observer.handle, false)
+}
+
 fn link_pair(mesh.Node a, signed a_id, string a_sock, mesh.Node b, signed b_id, string b_sock) → bool {
     let bool ok_a ← a.add_link(b_id, b_sock) ⊥ false
     let bool ok_b ← b.add_link(a_id, a_sock) ⊥ false
@@ -391,6 +438,7 @@ main {
     assert link_pair(n0, 0, s0, n2, 2, s2)
     assert link_pair(n2, 2, s2, n3, 3, s3)
     assert check_anycast_and_transit(n0, n1, n3)
+    assert check_endpoints(n0, n3)
     assert check_arena_handle_helpers(n0.handle, n3.handle)
     assert check_inflight_drop_and_healing(n0, n1, n2, n3)
     assert probe_tcp_multihop_mesh()

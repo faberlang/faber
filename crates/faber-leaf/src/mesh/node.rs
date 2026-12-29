@@ -42,6 +42,7 @@ pub(super) struct NodeState {
 
     pub(super) local_routes: HashMap<String, u64>,
     pub(super) local_routes_sorted: Vec<String>,
+    pub(super) local_endpoints: Vec<String>,
     pub(super) best_routes: HashMap<String, BestRoute>,
 
     // Link-State (OSPF-lite) database + reusable BFS scratch & coalescing timers
@@ -138,6 +139,7 @@ impl NodeState {
                 seq: 1,
                 neighbors: Vec::new(),
                 routes: local_routes_sorted.clone(),
+                endpoints: Vec::new(),
                 raw_payload: init_raw,
             },
         );
@@ -160,6 +162,7 @@ impl NodeState {
             desired_peers: HashMap::new(),
             local_routes,
             local_routes_sorted,
+            local_endpoints: Vec::new(),
             best_routes,
             my_incarnation,
             my_lsa_seq: 1,
@@ -232,6 +235,7 @@ impl NodeState {
     pub(super) fn send_hello_mesh(&mut self, cid: u64) {
         let payload = encode_value_vec(&Value::Map(vec![
             ("kind".to_owned(), Value::Str("mesh".to_owned())),
+            ("lsa_endpoints".to_owned(), Value::Int(1)),
             ("node_id".to_owned(), Value::Int(i64::from(self.my_id))),
         ]));
         let frame = RawFrame {
