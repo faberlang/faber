@@ -18,6 +18,10 @@
 
 extern crate self as faber_cli;
 
+/// Prepare and run an agent with a caller-composed host.
+#[cfg(feature = "agent")]
+pub mod agent;
+
 mod cli;
 mod commands;
 mod explain_locale;
