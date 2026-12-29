@@ -22,8 +22,8 @@ pub(crate) const SERVER_ROUTES: &[&str] = &[
 mod unix_routes {
     use super::super::server_engine::{bind_server, next_events, server_stats};
     use super::super::server_engine_dispatch::{
-        alloc_writer_id, alloc_ws_id, lookup_request_target, remove_writer_id, remove_ws_id,
-        send_request_cmd, send_writer_cmd, send_ws_cmd,
+        alloc_writer_id, alloc_ws_id, fire_ws_cmd, lookup_request_target, remove_writer_id,
+        remove_ws_id, send_request_cmd, send_writer_cmd, send_ws_cmd,
     };
     use super::super::server_types::{ServerConfig, ShardCmd};
     use super::super::sys::build_http_server_tls;
@@ -431,15 +431,12 @@ mod unix_routes {
                 return Err(LeafError::invalid_argument(ROUTE, "reason must be textus"));
             }
         };
-        drop(send_ws_cmd(ws_id, ROUTE, |target, result| {
-            ShardCmd::WsClose {
-                ws_id,
-                conn_key: target.conn_key,
-                code,
-                reason,
-                result,
-            }
-        }));
+        fire_ws_cmd(ws_id, |target| ShardCmd::WsClose {
+            ws_id,
+            conn_key: target.conn_key,
+            code,
+            reason,
+        });
         Ok(Reply::Unit)
     }
 

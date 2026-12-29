@@ -86,10 +86,8 @@ impl Shard {
                 conn_key,
                 code,
                 reason,
-                result,
             } => {
                 self.cmd_ws_close(ws_id, conn_key, code, &reason);
-                drop(result.send(Ok(())));
             }
             ShardCmd::BodyCredit {
                 req_id,
@@ -202,13 +200,29 @@ impl Shard {
             },
         };
         let bodyless = (100..200).contains(&status) || matches!(status, 204 | 205 | 304);
-        let mut wire = Vec::new();
-        serialize_response_head(&mut wire, status, &header_refs, Some(body.len()), framing)
-            .map_err(|err| LeafError::invalid_argument("http:server_reply", err.to_string()))?;
-        if !bodyless && !meta.head_request {
-            wire.extend_from_slice(body);
+        let prev_len = conn.write_buf.back_mut().len();
+        let extra = if !bodyless && !meta.head_request {
+            body.len()
+        } else {
+            0
+        };
+        conn.write_buf.back_mut().reserve(128 + extra);
+        if let Err(err) = serialize_response_head(
+            conn.write_buf.back_mut(),
+            status,
+            &header_refs,
+            Some(body.len()),
+            framing,
+        ) {
+            conn.write_buf.back_mut().truncate(prev_len);
+            return Err(LeafError::invalid_argument(
+                "http:server_reply",
+                err.to_string(),
+            ));
         }
-        conn.write_buf.push_slice(&wire);
+        if extra > 0 {
+            conn.write_buf.push_slice(body);
+        }
         self.cleanup.remove_request(req_id);
         let mut env = ShardEnv {
             listener_id: self.listener_id,
@@ -291,11 +305,20 @@ impl Shard {
                 ConnectionDirective::Close
             },
         };
-        let mut wire = Vec::new();
-        serialize_response_head(&mut wire, status, &header_refs, None, framing).map_err(|err| {
-            LeafError::invalid_argument("http:server_open_stream", err.to_string())
-        })?;
-        conn.write_buf.push_slice(&wire);
+        let prev_len = conn.write_buf.back_mut().len();
+        if let Err(err) = serialize_response_head(
+            conn.write_buf.back_mut(),
+            status,
+            &header_refs,
+            None,
+            framing,
+        ) {
+            conn.write_buf.back_mut().truncate(prev_len);
+            return Err(LeafError::invalid_argument(
+                "http:server_open_stream",
+                err.to_string(),
+            ));
+        }
         self.cleanup.remove_request(req_id);
         dec_stat(&self.stats.in_flight_reqs);
         self.stats.streaming_resps.fetch_add(1, Ordering::Relaxed);

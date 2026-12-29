@@ -35,7 +35,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 #[cfg(unix)]
-const MAX_ACCEPT_BURST: usize = 64;
+const MAX_ACCEPT_BURST: usize = 256;
 #[cfg(unix)]
 const EMFILE_PAUSE_MS: u64 = 20;
 #[cfg(unix)]
@@ -49,6 +49,7 @@ const WAKE_TOKEN: u64 = 2;
 pub(super) struct ShardHandle {
     pub tx: Sender<ShardCmd>,
     pub wake_tx: RawFd,
+    pub wake_pending: Arc<AtomicBool>,
     pub join: Option<JoinHandle<()>>,
 }
 
@@ -58,7 +59,9 @@ impl ShardHandle {
         if self.tx.send(cmd).is_err() {
             return false;
         }
-        trigger_wake(self.wake_tx);
+        if !self.wake_pending.swap(true, Ordering::SeqCst) {
+            trigger_wake(self.wake_tx);
+        }
         true
     }
 }
@@ -152,6 +155,7 @@ pub(crate) fn bind_server(config: &ServerConfig) -> Result<i64, LeafError> {
         };
         let (cmd_tx, cmd_rx) = mpsc::channel();
         let (ready_tx, ready_rx) = mpsc::sync_channel::<std::io::Result<()>>(1);
+        let wake_pending = Arc::new(AtomicBool::new(false));
         let init = ShardInit {
             listener_id: handle_id,
             shard_idx,
@@ -162,6 +166,7 @@ pub(crate) fn bind_server(config: &ServerConfig) -> Result<i64, LeafError> {
             next_conn: Arc::clone(&next_conn),
             next_request: Arc::clone(&next_request),
             wake_rx,
+            wake_pending: Arc::clone(&wake_pending),
             cmd_rx,
         };
         let join = match thread::Builder::new()
@@ -202,10 +207,11 @@ pub(crate) fn bind_server(config: &ServerConfig) -> Result<i64, LeafError> {
                 return Err(LeafError::unavailable(ROUTE, "shard failed to initialize"));
             }
         }
-        dispatch.push((cmd_tx.clone(), wake_tx));
+        dispatch.push((cmd_tx.clone(), wake_tx, Arc::clone(&wake_pending)));
         shards.push(ShardHandle {
             tx: cmd_tx,
             wake_tx,
+            wake_pending,
             join: Some(join),
         });
     }
@@ -266,7 +272,7 @@ fn run_acceptor(
     stop: &AtomicBool,
     stats: &ServerStats,
     max_connections: usize,
-    shards: &[(Sender<ShardCmd>, RawFd)],
+    shards: &[(Sender<ShardCmd>, RawFd, Arc<AtomicBool>)],
 ) {
     let Ok(mut reactor) = Reactor::new() else {
         close_fd(listener_fd);
@@ -281,6 +287,7 @@ fn run_acceptor(
         return;
     }
     let mut events = Vec::with_capacity(16);
+    let mut touched = vec![false; shards.len()];
     let mut next_shard = 0usize;
     let mut paused_until: Option<Instant> = None;
 
@@ -315,13 +322,15 @@ fn run_acceptor(
         if !listener_ready {
             continue;
         }
+        touched.fill(false);
+        let mut dispatched = 0usize;
         for _ in 0..MAX_ACCEPT_BURST {
             if stop.load(Ordering::Acquire) {
                 break;
             }
             let active =
                 usize::try_from(stats.active_conns.load(Ordering::Relaxed)).unwrap_or(usize::MAX);
-            if active >= max_connections {
+            if active.saturating_add(dispatched) >= max_connections {
                 reactor.del_read(listener_fd);
                 paused_until = Some(Instant::now() + Duration::from_millis(CAP_PAUSE_MS));
                 break;
@@ -330,9 +339,9 @@ fn run_acceptor(
                 Ok(Some((fd, _peer))) => {
                     let idx = next_shard % shards.len();
                     next_shard = next_shard.wrapping_add(1);
-                    let (ref tx, wake_tx) = shards[idx];
-                    if tx.send(ShardCmd::Accept { fd }).is_ok() {
-                        trigger_wake(wake_tx);
+                    if shards[idx].0.send(ShardCmd::Accept { fd }).is_ok() {
+                        touched[idx] = true;
+                        dispatched += 1;
                     } else {
                         close_fd(fd);
                         break;
@@ -350,6 +359,13 @@ fn run_acceptor(
                     reactor.del_read(listener_fd);
                     paused_until = Some(Instant::now() + Duration::from_millis(EMFILE_PAUSE_MS));
                     break;
+                }
+            }
+        }
+        if dispatched > 0 {
+            for (&did_touch, (_, wake_tx, wake_pending)) in touched.iter().zip(shards) {
+                if did_touch && !wake_pending.swap(true, Ordering::SeqCst) {
+                    trigger_wake(*wake_tx);
                 }
             }
         }

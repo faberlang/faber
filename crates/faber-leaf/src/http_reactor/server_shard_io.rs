@@ -37,6 +37,13 @@ pub(crate) fn flush_conn(conn: &mut Conn, env: &mut ShardEnv<'_>) -> StepOutcome
     {
         Ok((written, _want_write)) => {
             add_bytes(&env.stats.bytes_out, written);
+            if written > 0 && conn.flags.write_timer_armed() && !conn.write_buf.is_empty() {
+                env.timers.schedule(
+                    conn.key.pack_token(),
+                    TimerKind::Write,
+                    Instant::now() + env.config.write_stall_timeout,
+                );
+            }
             if was_backpressured && conn.write_buf.len() <= env.config.write_low_water {
                 conn.flags.set_backpressured(false);
                 if !matches!(conn.state, ConnState::DrainingClose { .. }) {
@@ -265,8 +272,21 @@ pub(crate) fn process_buffered(conn: &mut Conn, env: &mut ShardEnv<'_>) -> StepO
                 }
             }
             ConnState::WebSocket { .. } => return step_ws_decode(conn, env),
+            ConnState::IdleKeepAlive => {
+                if conn.read_buf.is_empty() {
+                    return StepOutcome::Continue;
+                }
+                let token = conn.key.pack_token();
+                dec_stat(&env.stats.idle_conns);
+                env.timers.cancel(token, TimerKind::Idle);
+                conn.state = ConnState::ReadingHead;
+                env.timers.schedule(
+                    token,
+                    TimerKind::ReadHeader,
+                    Instant::now() + env.config.header_timeout,
+                );
+            }
             ConnState::TlsHandshake
-            | ConnState::IdleKeepAlive
             | ConnState::InFlight { .. }
             | ConnState::StreamingResponse { .. }
             | ConnState::DrainingClose { .. } => return StepOutcome::Continue,

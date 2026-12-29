@@ -240,7 +240,6 @@ pub(crate) enum ShardCmd {
         conn_key: SlabKey,
         code: Option<u16>,
         reason: String,
-        result: SyncSender<Result<(), LeafError>>,
     },
     BodyCredit {
         req_id: String,

@@ -5,6 +5,9 @@
 // Client reactor primitives land ahead of the client event-loop integration; keep builds quiet until wired.
 #![allow(dead_code, unused_imports)]
 
+#[cfg(all(test, unix))]
+#[path = "chaos_test.rs"]
+mod chaos_tests;
 mod client_args;
 mod client_dns;
 mod client_engine;

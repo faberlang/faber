@@ -105,6 +105,9 @@ impl ConnTransport {
                     let count = usize::try_from(n).unwrap_or(0);
                     out.extend_from_slice(&scratch[..count]);
                     total += count;
+                    if count < want {
+                        break;
+                    }
                 }
                 Ok((total, eof, false))
             }

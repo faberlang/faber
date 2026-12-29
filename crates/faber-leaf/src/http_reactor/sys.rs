@@ -124,6 +124,18 @@ mod unix_impl {
             }
             if let Err(err) = configure_accepted_socket(fd) {
                 close_fd(fd);
+                if matches!(
+                    err.raw_os_error(),
+                    Some(
+                        libc::EINVAL
+                            | libc::ECONNRESET
+                            | libc::ECONNABORTED
+                            | libc::ENOTCONN
+                            | libc::EPIPE
+                    )
+                ) {
+                    continue;
+                }
                 return Err(err);
             }
             let peer = storage_to_socket_addr(&storage)?;

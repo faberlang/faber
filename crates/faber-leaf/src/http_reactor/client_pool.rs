@@ -35,6 +35,7 @@ mod unix_pool {
         stats: Arc<ClientStats>,
         cmd_tx: Mutex<Option<Sender<ClientCmd>>>,
         wake_write_fd: Mutex<Option<RawFd>>,
+        wake_pending: Arc<AtomicBool>,
         events: Arc<(Mutex<VecDeque<ClientEvent>>, Condvar)>,
         closed: Arc<AtomicBool>,
         worker: Mutex<Option<JoinHandle<()>>>,
@@ -61,12 +62,14 @@ mod unix_pool {
             let stats = Arc::new(ClientStats::default());
             let events = Arc::new((Mutex::new(VecDeque::new()), Condvar::new()));
             let closed = Arc::new(AtomicBool::new(false));
+            let wake_pending = Arc::new(AtomicBool::new(false));
             let (cmd_tx, cmd_rx) = mpsc::channel::<ClientCmd>();
             let (ready_tx, ready_rx) = mpsc::sync_channel::<io::Result<()>>(1);
 
             let stats_thread = Arc::clone(&stats);
             let events_thread = Arc::clone(&events);
             let closed_thread = Arc::clone(&closed);
+            let wake_pending_thread = Arc::clone(&wake_pending);
 
             let worker = match thread::Builder::new()
                 .name("faber-http-client".to_owned())
@@ -99,7 +102,7 @@ mod unix_pool {
                         event_queue: events_thread,
                         pending_events: Vec::new(),
                     };
-                    reactor_state.run(&cmd_rx, wake_read_fd, &closed_thread);
+                    reactor_state.run(&cmd_rx, wake_read_fd, &wake_pending_thread, &closed_thread);
                 }) {
                 Ok(handle) => handle,
                 Err(err) => {
@@ -127,6 +130,7 @@ mod unix_pool {
                 stats,
                 cmd_tx: Mutex::new(Some(cmd_tx)),
                 wake_write_fd: Mutex::new(Some(wake_write_fd)),
+                wake_pending,
                 events,
                 closed,
                 worker: Mutex::new(Some(worker)),
@@ -142,7 +146,7 @@ mod unix_pool {
                 };
                 guard.as_ref().is_some_and(|tx| tx.send(cmd).is_ok())
             };
-            if sent {
+            if sent && !self.wake_pending.swap(true, Ordering::SeqCst) {
                 let wfd = match self.wake_write_fd.lock() {
                     Ok(g) => *g,
                     Err(p) => *p.into_inner(),
