@@ -10,13 +10,15 @@
 //! producers.
 //!
 //! Finishing an unread producer runs no body or callback. For a threaded
-//! producer, finishing or resetting drops the rendezvous channels; a body
-//! parked at yield receives `YIELD_CANCELLED` and must clean up without further
-//! user effects. The runtime joins the worker before returning. For a stackless
+//! producer, finishing or resetting a registered parked entry drops its
+//! rendezvous channels; a body parked at yield receives `YIELD_CANCELLED` and
+//! must clean up without further user effects. The runtime joins that worker
+//! before returning. An in-flight pull handles its entry when it returns. For a stackless
 //! producer that has yielded, finishing or owner-thread reset invokes its
 //! callback with the cancellation flag set, so the frame can clean up without
-//! further user effects. Completion and failure already clean up the frame and
-//! do not receive cancellation.
+//! further user effects. On completion or failure the callback must perform
+//! terminal cleanup itself; it does not receive cancellation afterward. The
+//! caller owns the frame storage.
 //!
 //! Stackless callbacks and their frames are confined to the registering thread.
 //! Foreign `next` and `finish` calls fail closed without taking the entry, and
@@ -177,9 +179,11 @@ impl ProducerTable {
         }
     }
 
-    /// Take every live producer out for cancellation and invalidate all
-    /// handles. Callers must close the returned entries after releasing the
-    /// table lock. Retain generation high-water marks to prevent reuse.
+    /// Take accessible registered entries for cancellation and invalidate their
+    /// handles. In-flight entries are invalidated and handled by their pull on
+    /// return; foreign-owned stackless entries and reservations stay intact.
+    /// Close returned entries after releasing the lock. Retain generation
+    /// high-water marks to prevent stale handle reuse.
     fn reset(&mut self) -> Vec<Box<ProducerEntry>> {
         self.free.clear();
         let mut entries = Vec::new();
@@ -323,8 +327,10 @@ fn table() -> std::sync::MutexGuard<'static, ProducerTable> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// Cancel and join every live producer and invalidate all handles, before the
-/// arena a run's producers may reference is freed. Called at each run boundary.
+/// Cancel accessible registered entries and join their parked workers outside
+/// the registry lock. In-flight entries are handled when their pull returns;
+/// foreign-owned stackless entries remain registered for their owner. Call at
+/// run boundaries before freeing arenas referenced by the entries being reset.
 pub(crate) fn reset_producers() {
     let entries = table().reset();
     for entry in entries {
