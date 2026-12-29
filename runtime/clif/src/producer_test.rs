@@ -87,13 +87,12 @@ fn finish(handle: i64) {
 }
 
 fn table_entry() -> ProducerEntry {
-    let (resume, _) = sync_channel(0);
-    let (_, outcome) = sync_channel(0);
     ProducerEntry {
         generation: 0,
-        resume,
-        outcome,
-        join: None,
+        state: ProducerState::Dormant {
+            body: empty_body,
+            env: SendPtr(std::ptr::null_mut()),
+        },
     }
 }
 
@@ -304,6 +303,57 @@ fn finish_before_first_next_skips_body_and_joins_thread() {
     assert_eq!(next(handle), (NEXT_DONE, 0));
 }
 
+#[test]
+fn producer_sparse_pulls_allocate_only_demanded_workers() {
+    let state = TestState::new();
+    let baseline = active_producer_threads();
+    let handles: Vec<_> = (0..32)
+        .map(|_| start(silent_counting_body, &state))
+        .collect();
+    assert_eq!(active_producer_threads(), baseline);
+    assert_eq!(state.produced.load(Ordering::Acquire), 0);
+    for &handle in &handles[..3] {
+        assert_eq!(next(handle), (NEXT_VALUE, 1));
+    }
+    assert_eq!(active_producer_threads(), baseline + 3);
+    for handle in handles {
+        finish(handle);
+    }
+    assert_eq!(active_producer_threads(), baseline);
+    assert_eq!(state.produced.load(Ordering::Acquire), 3);
+    assert_eq!(state.exits.load(Ordering::Acquire), 3);
+}
+
+#[test]
+fn producer_unread_reset_and_worker_failure_are_distinct_from_exhaustion() {
+    let state = TestState::new();
+    let baseline = active_producer_threads();
+    let mut local = ProducerTable::new();
+    let handle = local
+        .register(ProducerEntry {
+            generation: 0,
+            state: ProducerState::Dormant {
+                body: silent_counting_body,
+                env: SendPtr(env_of(&state)),
+            },
+        })
+        .ok()
+        .unwrap();
+    for entry in local.reset() {
+        close_entry(*entry);
+    }
+    assert!(local.resume(handle).is_none());
+    assert_eq!(active_producer_threads(), baseline);
+    assert_eq!(state.produced.load(Ordering::Acquire), 0);
+
+    let handle = start(silent_counting_body, &state);
+    FAIL_WORKER_START.with(|fail| fail.set(true));
+    assert_eq!(next(handle), (NEXT_ERROR, 0));
+    assert_eq!(next(handle), (NEXT_DONE, 0));
+    assert_eq!(active_producer_threads(), baseline);
+    assert_eq!(state.produced.load(Ordering::Acquire), 0);
+}
+
 unsafe extern "C" fn failing_after_yield_body(env: *mut c_void) -> i64 {
     let state = unsafe { &*(env.cast::<TestState>()) };
     let _guard = state.enter();
@@ -502,9 +552,11 @@ fn table_reset_returns_and_joins_live_parked_producers() {
         let handle = local_table
             .register(ProducerEntry {
                 generation: 0,
-                resume: resume_to_body,
-                outcome: deliver_to_consumer,
-                join: Some(join),
+                state: ProducerState::Running {
+                    resume: resume_to_body,
+                    outcome: deliver_to_consumer,
+                    join,
+                },
             })
             .ok()
             .expect("register entry");
@@ -514,8 +566,14 @@ fn table_reset_returns_and_joins_live_parked_producers() {
     // Resume two of the four so two are parked mid-yield and two are parked pre-first-yield.
     for &handle in &handles[..2] {
         let (index, entry) = local_table.resume(handle).expect("resume handle");
-        entry.resume.send(()).expect("signal resume");
-        assert!(matches!(entry.outcome.recv(), Ok(Outcome::Yield(1))));
+        let ProducerState::Running {
+            resume, outcome, ..
+        } = &entry.state
+        else {
+            unreachable!()
+        };
+        resume.send(()).expect("signal resume");
+        assert!(matches!(outcome.recv(), Ok(Outcome::Yield(1))));
         assert!(local_table.restore(index, entry).is_none());
     }
     assert_eq!(state.live_bodies.load(Ordering::Acquire), 2);

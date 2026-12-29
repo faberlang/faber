@@ -111,21 +111,28 @@ struct ProducerSide {
 
 thread_local! {
     static SIDE: RefCell<Option<ProducerSide>> = const { RefCell::new(None) };
+    #[cfg(test)]
+    static FAIL_WORKER_START: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// One live producer from the consumer's side: the ends of the rendezvous
-/// pair the body holds the other halves of, and the body's thread. Dropping
-/// this is cancellation: the body's parks all resolve as disconnection.
+/// One producer, dormant until first demand.
 struct ProducerEntry {
     /// The generation the handle was issued with; a restore after a reset
     /// drops the entry instead of aliasing a future handle.
     generation: u32,
-    /// Resume signal: one `()` per permitted run of the body.
-    resume: SyncSender<()>,
-    /// The next yield or terminal outcome.
-    outcome: Receiver<Outcome>,
-    /// The body's thread. Joined on both terminal outcomes and cancellation.
-    join: Option<JoinHandle<()>>,
+    state: ProducerState,
+}
+
+enum ProducerState {
+    Dormant {
+        body: ProducerFn,
+        env: SendPtr,
+    },
+    Running {
+        resume: SyncSender<()>,
+        outcome: Receiver<Outcome>,
+        join: JoinHandle<()>,
+    },
 }
 
 /// One table slot. A slot whose producer is mid-rendezvous stays reserved:
@@ -356,9 +363,9 @@ struct SendPtr(*mut c_void);
 // own, inside the body the consumer supplied for exactly that thread.
 unsafe impl Send for SendPtr {}
 
-/// Start a producer: spawn its thread parked, install it in the table, and
-/// return its run-scoped handle. 0 is the fail-closed "no producer" value: a
-/// null body or a thread the host cannot spawn.
+/// Start a dormant producer. A null body or unavailable handle returns 0.
+/// Thread allocation is deferred until the first pull; failure there returns
+/// `NEXT_ERROR` with a zero payload rather than reporting normal exhaustion.
 ///
 /// # Safety
 ///
@@ -373,25 +380,12 @@ pub unsafe extern "C" fn __faber_clif_v1_producer_start(
     let Some(body) = body else {
         return 0;
     };
-    let (resume_to_body, resume_of_body) = sync_channel::<()>(0);
-    let (deliver_of_body, deliver_to_consumer) = sync_channel::<Outcome>(0);
-    let env = SendPtr(env);
-    ACTIVE_PRODUCER_THREADS.fetch_add(1, Ordering::AcqRel);
-    let Ok(join) = std::thread::Builder::new()
-        .name("faber-producer".to_owned())
-        .spawn(move || {
-            let _guard = ActiveThreadGuard;
-            run_body(body, env, resume_of_body, deliver_of_body);
-        })
-    else {
-        ACTIVE_PRODUCER_THREADS.fetch_sub(1, Ordering::AcqRel);
-        return 0;
-    };
     let entry = ProducerEntry {
         generation: 0,
-        resume: resume_to_body,
-        outcome: deliver_to_consumer,
-        join: Some(join),
+        state: ProducerState::Dormant {
+            body,
+            env: SendPtr(env),
+        },
     };
     let registered = table().register(entry);
     match registered {
@@ -414,15 +408,42 @@ fn write_value(cell: *mut i64, bits: i64) {
 /// Release a producer: drop the consumer's channel ends (waking any parked
 /// receive/yield as disconnection) and join the producer's OS thread.
 fn close_entry(entry: ProducerEntry) {
-    let ProducerEntry {
+    if let ProducerState::Running {
         resume,
         outcome,
         join,
-        ..
-    } = entry;
-    drop((resume, outcome));
-    if let Some(join) = join {
+    } = entry.state
+    {
+        drop((resume, outcome));
         let _ = join.join();
+    }
+}
+
+/// Allocate the rendezvous and worker only on first demand.
+fn start_worker(body: ProducerFn, env: SendPtr) -> std::io::Result<ProducerState> {
+    #[cfg(test)]
+    if FAIL_WORKER_START.with(|fail| fail.replace(false)) {
+        return Err(std::io::Error::other("injected worker start failure"));
+    }
+    let (resume, resume_of_body) = sync_channel(0);
+    let (deliver_of_body, outcome) = sync_channel(0);
+    ACTIVE_PRODUCER_THREADS.fetch_add(1, Ordering::AcqRel);
+    let result = std::thread::Builder::new()
+        .name("faber-producer".to_owned())
+        .spawn(move || {
+            let _guard = ActiveThreadGuard;
+            run_body(body, env, resume_of_body, deliver_of_body);
+        });
+    match result {
+        Ok(join) => Ok(ProducerState::Running {
+            resume,
+            outcome,
+            join,
+        }),
+        Err(error) => {
+            ACTIVE_PRODUCER_THREADS.fetch_sub(1, Ordering::AcqRel);
+            Err(error)
+        }
     }
 }
 
@@ -444,15 +465,27 @@ pub unsafe extern "C" fn __faber_clif_v1_producer_next(
     // The entry is taken out for the whole rendezvous: no lock is held while
     // the body runs, so a producer body may itself start and drive nested
     // producers through these same entries.
-    let Some((index, entry)) = table().resume(handle) else {
+    let Some((index, mut entry)) = table().resume(handle) else {
         write_value(value, 0);
         return NEXT_DONE;
     };
-    let outcome = entry
-        .resume
-        .send(())
-        .ok()
-        .and_then(|()| entry.outcome.recv().ok());
+    if let ProducerState::Dormant { body, env } = entry.state {
+        match start_worker(body, env) {
+            Ok(state) => entry.state = state,
+            Err(_) => {
+                table().release(index, entry.generation);
+                write_value(value, 0);
+                return NEXT_ERROR;
+            }
+        }
+    }
+    let ProducerState::Running {
+        resume, outcome, ..
+    } = &entry.state
+    else {
+        unreachable!();
+    };
+    let outcome = resume.send(()).ok().and_then(|()| outcome.recv().ok());
     match outcome {
         Some(Outcome::Yield(bits)) => {
             let orphaned = table().restore(index, entry);
