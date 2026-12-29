@@ -296,12 +296,14 @@ mod unix_engine {
             mut self,
             cmd_rx: &Receiver<ClientCmd>,
             wake_read_fd: RawFd,
+            wake_pending: &AtomicBool,
             closed: &AtomicBool,
         ) {
             let mut events = Vec::with_capacity(256);
             let mut dns_buf = Vec::new();
             let mut shutting_down = false;
             loop {
+                wake_pending.store(false, Ordering::SeqCst);
                 loop {
                     match cmd_rx.try_recv() {
                         Ok(cmd) => {
@@ -321,6 +323,10 @@ mod unix_engine {
                 self.flush_events();
                 if shutting_down {
                     break;
+                }
+                if wake_pending.load(Ordering::Acquire) {
+                    drain_wake(wake_read_fd);
+                    continue;
                 }
                 let timeout_ms = self.timers.next_deadline().map(|dl| {
                     let dur = dl.saturating_duration_since(Instant::now());

@@ -133,6 +133,24 @@ pub(crate) fn send_ws_cmd<T>(
 }
 
 #[cfg(unix)]
+pub(crate) fn fire_ws_cmd(ws_id: i64, build: impl FnOnce(RouteTarget) -> ShardCmd) {
+    let found = with_engine(|eng| {
+        let target = eng
+            .websockets
+            .lock()
+            .ok()
+            .and_then(|map| map.get(&ws_id).copied())?;
+        let entry = eng.listeners.get(&target.listener_id).cloned()?;
+        Some((target, entry))
+    });
+    if let Some((target, entry)) = found
+        && let Some(shard) = entry.shards.get(target.shard_idx)
+    {
+        let _sent = shard.send(build(target));
+    }
+}
+
+#[cfg(unix)]
 pub(crate) fn alloc_writer_id(target: RouteTarget) -> i64 {
     with_engine(|eng| {
         let id = eng.next_writer.fetch_add(1, Ordering::Relaxed);

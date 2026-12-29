@@ -27,6 +27,9 @@ mod unix_io {
                     let count = usize::try_from(n).unwrap_or(0);
                     out.extend_from_slice(&scratch[..count]);
                     step.bytes += count;
+                    if count < want {
+                        break;
+                    }
                 }
                 std::cmp::Ordering::Equal => {
                     step.eof = true;

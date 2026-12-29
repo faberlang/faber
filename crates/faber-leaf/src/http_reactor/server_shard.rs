@@ -24,7 +24,7 @@ use std::os::unix::io::RawFd;
 #[cfg(unix)]
 use std::sync::Arc;
 #[cfg(unix)]
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 #[cfg(unix)]
 use std::sync::mpsc::Receiver;
 #[cfg(unix)]
@@ -45,6 +45,7 @@ pub(crate) struct Shard {
     pub(super) next_request: Arc<AtomicI64>,
     pub(super) reactor: Reactor,
     wake_rx: RawFd,
+    wake_pending: Arc<AtomicBool>,
     cmd_rx: Receiver<ShardCmd>,
     pub(super) conns: Slab<Conn>,
     pub(super) timers: DeadlineHeap,
@@ -65,6 +66,7 @@ pub(crate) struct ShardInit {
     pub next_conn: Arc<AtomicI64>,
     pub next_request: Arc<AtomicI64>,
     pub wake_rx: RawFd,
+    pub wake_pending: Arc<AtomicBool>,
     pub cmd_rx: Receiver<ShardCmd>,
 }
 
@@ -84,6 +86,7 @@ impl Shard {
             next_request: init.next_request,
             reactor,
             wake_rx: init.wake_rx,
+            wake_pending: init.wake_pending,
             cmd_rx: init.cmd_rx,
             conns: Slab::new(),
             timers: DeadlineHeap::new(),
@@ -105,6 +108,18 @@ impl Shard {
             for ev in &ready {
                 if ev.token == WAKE_TOKEN {
                     saw_wake = true;
+                    break;
+                }
+            }
+            if saw_wake || self.wake_pending.load(Ordering::Acquire) {
+                if saw_wake {
+                    drain_wake(self.wake_rx);
+                }
+                self.wake_pending.store(false, Ordering::SeqCst);
+                self.drain_commands();
+            }
+            for ev in &ready {
+                if ev.token == WAKE_TOKEN {
                     continue;
                 }
                 let key = SlabKey::unpack_token(ev.token);
@@ -115,8 +130,9 @@ impl Shard {
                     self.drive_conn(key, false, true);
                 }
             }
-            if saw_wake {
+            if self.wake_pending.load(Ordering::Acquire) {
                 drain_wake(self.wake_rx);
+                self.wake_pending.store(false, Ordering::SeqCst);
                 self.drain_commands();
             }
             self.drain_fair_queue();
@@ -133,7 +149,7 @@ impl Shard {
     }
 
     fn next_wait_ms(&mut self) -> Option<u64> {
-        if !self.fair_queue.is_empty() {
+        if !self.fair_queue.is_empty() || self.wake_pending.load(Ordering::Acquire) {
             return Some(0);
         }
         let now = Instant::now();

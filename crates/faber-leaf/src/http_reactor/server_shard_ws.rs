@@ -51,11 +51,16 @@ impl Shard {
         let accept_key = validate_server_upgrade_headers(&meta.headers).map_err(|err| {
             LeafError::invalid_argument("http:server_upgrade_ws", err.to_string())
         })?;
-        let mut wire = Vec::new();
-        serialize_server_upgrade_response(&mut wire, &accept_key, &[]).map_err(|err| {
-            LeafError::invalid_argument("http:server_upgrade_ws", err.to_string())
-        })?;
-        conn.write_buf.push_slice(&wire);
+        let prev_len = conn.write_buf.back_mut().len();
+        if let Err(err) =
+            serialize_server_upgrade_response(conn.write_buf.back_mut(), &accept_key, &[])
+        {
+            conn.write_buf.back_mut().truncate(prev_len);
+            return Err(LeafError::invalid_argument(
+                "http:server_upgrade_ws",
+                err.to_string(),
+            ));
+        }
         self.cleanup.remove_request(req_id);
         dec_stat(&self.stats.in_flight_reqs);
         self.stats.ws_conns.fetch_add(1, Ordering::Relaxed);
