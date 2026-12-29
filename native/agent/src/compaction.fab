@@ -18,13 +18,13 @@ import from "norma:value"
 import from "./config"
 import from "./gateway"
 
-@ public
+@ public {}
 const signed SEAMS_PER_COMPACTION = 5
 
-@ public
+@ public {}
 const signed KEEP_TAIL_SEAMS = 4
 
-@ public
+@ public {}
 const signed MAX_FOLDS_PER_CALL = 3
 
 const signed TRANSCRIPT_MSG_CAP = 1500
@@ -34,7 +34,7 @@ fn summary_prefix() → string {
     return "[Earlier conversation summary"
 }
 
-@ public
+@ public {}
 class ParsedCompaction {
     let bool ok
     let string summary
@@ -44,7 +44,7 @@ class ParsedCompaction {
     let string actions_json
 }
 
-@ public
+@ public {}
 class FoldChunk {
     let bool ready
     let signed lo
@@ -73,106 +73,143 @@ fn text_of(value m) → string {
     return text
 }
 
-@ public
+@ public {}
 fn is_summary_message(value m) → bool {
     return role_of(m) ≡ "user" and text_of(m).starts_with(summary_prefix())
 }
 
-@ public
+@ public {}
 fn estimate_chars(list<value> messages) → signed {
     return estimate_range(messages, 0, messages.length())
 }
 
-@ public
+@ public {}
 fn estimate_range(list<value> messages, signed lo, signed hi) → signed {
     mut signed total ← 0
+
     for range lo ‥ hi let at {
         total ← total + text_of(messages[at]).length() + 32
     }
+
     return total
 }
 
 fn pinned_end(list<value> messages) → signed {
     mut signed end ← 0
+
     if messages.length() ≻ 0 and role_of(messages[0]) ≡ "system" {
         end ← 1
     }
+
     if end ≺ messages.length() and role_of(messages[end]) ≡ "user" and ¬ is_summary_message(messages[end]) {
         end ← end + 1
     }
+
     return end
 }
 
 fn seam_starts(list<value> messages, signed pinned) → list<signed> {
     mut list<signed> starts ← empty
     mut signed at ← pinned
+
     for ∞ while at ≺ messages.length() {
         let value m ← messages[at]
+
         if role_of(m) ≡ "assistant" or is_summary_message(m) {
             starts.append(at)
         }
+
         at ↑
     }
+
     return starts
 }
 
 fn summary_level_of(value m) → signed {
-    if ¬ is_summary_message(m) then return 0
+    if ¬ is_summary_message(m) {
+        return 0
+    }
+
     let list<string> parts ← text_of(m).split("(L")
-    if parts.length() ≺ 2 then return 1
+
+    if parts.length() ≺ 2 {
+        return 1
+    }
+
     let string digits ← parts[1].split(")")[0]
     let signed level ↤ digits ⊥ 1
-    if level ≺ 1 then return 1
+
+    if level ≺ 1 {
+        return 1
+    }
+
     return level
 }
 
-@ public
+@ public {}
 fn find_chunk(list<value> messages) → FoldChunk {
     let signed pinned ← pinned_end(messages)
     let list<signed> starts ← seam_starts(messages, pinned)
     let signed foldable ← starts.length() - KEEP_TAIL_SEAMS
-    if foldable ≼ 0 then return FoldChunk { ready ← false, lo ← pinned, hi ← pinned, from_seam ← 0, to_seam ← 0, level ← 0 }
+
+    if foldable ≼ 0 {
+        return FoldChunk { ready ← false, lo ← pinned, hi ← pinned, from_seam ← 0, to_seam ← 0, level ← 0 }
+    }
+
     let signed fold_count ← when foldable ≻ SEAMS_PER_COMPACTION then SEAMS_PER_COMPACTION else foldable
     let signed hi ← starts[fold_count]
     mut signed level ← 1
+
     for range pinned ‥ hi let at {
         let signed lv ← summary_level_of(messages[at])
+
         if lv ≽ level {
             level ← lv + 1
         }
     }
+
     return FoldChunk { ready ← true, lo ← pinned, hi ← hi, from_seam ← 1, to_seam ← fold_count, level ← level }
 }
 
 fn clip_text(string text, signed cap) → string {
-    if text.length() ≼ cap then return text
+    if text.length() ≼ cap {
+        return text
+    }
+
     return "§\n…[clipped § chars]"(text[0 ‥ cap], text.length() - cap)
 }
 
-@ public
+@ public {}
 fn transcript_for_range(list<value> messages, signed lo, signed hi) → string {
     mut list<string> lines ← empty
     mut signed total ← 0
     mut signed at ← lo
+
     for ∞ while at ≺ hi and at ≺ messages.length() {
         let value m ← messages[at]
         mut string line ← "§: §"(role_of(m), clip_text(text_of(m), TRANSCRIPT_MSG_CAP))
+
         if text_of(m).trim() ≡ "" {
             line ← "§: §"(role_of(m), clip_text(value_to_json_text(m), TRANSCRIPT_MSG_CAP))
         }
+
         total ← total + line.length() + 1
+
         if total ≻ TRANSCRIPT_CAP {
             lines.append("…[transcript clipped]")
             break
         }
+
         lines.append(line)
         at ↑
     }
+
     return lines.join("\n")
 }
 
 fn value_to_json_text(value v) → string {
     mut string out ← "[]"
+
     do {
         let json doc ↤ v
         out ← json.stringify(doc)
@@ -180,29 +217,45 @@ fn value_to_json_text(value v) → string {
     catch err {
         return "[]"
     }
+
     return out
 }
 
 fn strip_code_fences(string raw) → string {
     let string s ← raw.trim()
-    if ¬ s.starts_with("```") then return s
+
+    if ¬ s.starts_with("```") {
+        return s
+    }
+
     let list<string> lines ← s.split("\n")
-    if lines.length() ≺ 3 then return s
+
+    if lines.length() ≺ 3 {
+        return s
+    }
+
     mut list<string> body ← empty
     mut signed i ← 1
+
     for ∞ while i ≺ lines.length() - 1 {
         body.append(lines[i])
         i ↑
     }
+
     return body.join("\n").trim()
 }
 
-@ public
+@ public {}
 fn parse_compaction_response(string content) → ParsedCompaction {
     let string trimmed ← content.trim()
-    if trimmed ≡ "" then return ParsedCompaction { ok ← false, summary ← "", decisions_json ← "[]", open_questions_json ← "[]", entities_json ← "[]", actions_json ← "[]" }
+
+    if trimmed ≡ "" {
+        return ParsedCompaction { ok ← false, summary ← "", decisions_json ← "[]", open_questions_json ← "[]", entities_json ← "[]", actions_json ← "[]" }
+    }
+
     let string cleaned ← strip_code_fences(trimmed)
     mut value root ← null
+
     do {
         let json doc ← json.parse(cleaned)
         root ↤ doc
@@ -210,23 +263,32 @@ fn parse_compaction_response(string content) → ParsedCompaction {
     catch err {
         return ParsedCompaction { ok ← true, summary ← cleaned, decisions_json ← "[]", open_questions_json ← "[]", entities_json ← "[]", actions_json ← "[]" }
     }
+
     let string sum ↤ (value.get(root, "summary")) ⊥ ""
-    if sum.trim() ≡ "" then return ParsedCompaction { ok ← true, summary ← cleaned, decisions_json ← "[]", open_questions_json ← "[]", entities_json ← "[]", actions_json ← "[]" }
+
+    if sum.trim() ≡ "" {
+        return ParsedCompaction { ok ← true, summary ← cleaned, decisions_json ← "[]", open_questions_json ← "[]", entities_json ← "[]", actions_json ← "[]" }
+    }
+
     return ParsedCompaction { ok ← true, summary ← sum.trim(), decisions_json ← value_to_json_text(value.get(root, "decisions")), open_questions_json ← value_to_json_text(value.get(root, "open_questions")), entities_json ← value_to_json_text(value.get(root, "entities")), actions_json ← value_to_json_text(value.get(root, "actions_taken")) }
 }
 
-@ public
+@ public {}
 fn compaction_wire_text(ParsedCompaction parsed, signed from_seam, signed to_seam, signed level) → string {
     mut string body ← "[Earlier conversation summary · seams #§..#§ (L§)]\n§"(from_seam, to_seam, level, parsed.summary)
+
     if parsed.decisions_json.length() ≻ 2 and parsed.decisions_json ≢ "[]" {
         body ← "§\nDecisions: §"(body, parsed.decisions_json)
     }
+
     if parsed.open_questions_json.length() ≻ 2 and parsed.open_questions_json ≢ "[]" {
         body ← "§\nOpen questions: §"(body, parsed.open_questions_json)
     }
+
     if parsed.actions_json.length() ≻ 2 and parsed.actions_json ≢ "[]" {
         body ← "§\nActions taken: §"(body, parsed.actions_json)
     }
+
     return body
 }
 
@@ -249,51 +311,72 @@ fn log_compaction_event(config.Config cfg, FoldChunk chunk, signed before_chars,
 
 fn fold_once(config.Config cfg, mut list<value> messages) async → bool {
     let FoldChunk chunk ← find_chunk(messages)
-    if ¬ chunk.ready then return false
+
+    if ¬ chunk.ready {
+        return false
+    }
+
     let signed before_chars ← estimate_chars(messages)
     let string transcript ← transcript_for_range(messages, chunk.lo, chunk.hi)
     let list<value> request ← compaction_request_messages(chunk, transcript)
     mut string content ← ""
+
     do {
-        let gateway.TurnResult turn ↢ gateway.complete(cfg, request, empty)
+        let gateway.TurnResult turn ← await gateway.complete(cfg, request, empty)
         content ← turn.content
     }
     catch err {
         if cfg.verbose {
             console.err ⇇ "compaction failed (continuing unfolded): §\n"(err)
         }
+
         return false
     }
+
     let ParsedCompaction parsed ← parse_compaction_response(content)
+
     if ¬ parsed.ok or parsed.summary.trim() ≡ "" {
         return false
     }
+
     let string wire ← compaction_wire_text(parsed, chunk.from_seam, chunk.to_seam, chunk.level)
     mut list<value> rebuilt ← empty
     mut signed at ← 0
+
     for ∞ while at ≺ chunk.lo {
         rebuilt.append(messages[at])
         at ↑
     }
+
     rebuilt.append(make_msg("user", wire))
     at ← chunk.hi
+
     for ∞ while at ≺ messages.length() {
         rebuilt.append(messages[at])
         at ↑
     }
+
     let signed after_chars ← before_chars - estimate_range(messages, chunk.lo, chunk.hi) + wire.length() + 32
     messages ← rebuilt
     log_compaction_event(cfg, chunk, before_chars, after_chars)
     return true
 }
 
-@ public
+@ public {}
 fn maybe_compact(config.Config cfg, mut list<value> messages) async → void {
-    if cfg.context_budget_chars ≼ 0 then return
+    if cfg.context_budget_chars ≼ 0 {
+        return
+    }
+
     mut signed folds ← 0
+
     for ∞ while folds ≺ MAX_FOLDS_PER_CALL and estimate_chars(messages) ≻ cfg.context_budget_chars {
-        let bool folded ↢ fold_once(cfg, mut messages)
-        if ¬ folded then return
+        let bool folded ← await fold_once(cfg, mut messages)
+
+        if ¬ folded {
+            return
+        }
+
         folds ↑
     }
 }

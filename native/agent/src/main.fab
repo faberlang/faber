@@ -7,10 +7,11 @@ import from "norma:process"
 import from "./agent"
 import from "./config"
 
-@ public
+@ public {}
 fn run_from_argv(list<string> argv) async → signed {
     do {
         let config.Config cfg ← config.from_argv(argv)
+
         if cfg.show_help {
             console.out ⇇ "§\n"(config.help_text())
             return 0
@@ -24,7 +25,7 @@ fn run_from_argv(list<string> argv) async → signed {
             return 64
         }
         else {
-            let signed rc ↢ agent.run(cfg)
+            let signed rc ← await agent.run(cfg)
             return rc
         }
     }
@@ -35,7 +36,8 @@ fn run_from_argv(list<string> argv) async → signed {
 }
 
 main async {
-    let signed rc ↢ run_from_argv(process.argv())
+    let signed rc ← await run_from_argv(process.argv())
+
     if rc ≢ 0 {
         process.exit_process(rc)
     }

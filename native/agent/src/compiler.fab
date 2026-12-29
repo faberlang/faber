@@ -9,69 +9,69 @@ locale = "en"
 # Boundary row: the host's value carrier becomes the declared string fault
 # (mirrors norma:process's IoFault conversion).
 
-@ conversion
+@ conversion {}
 fn fault_text(value raw) → string {
     let string fallback ← "compiler route fault"
     let string text ↤ raw ⊥ fallback
     return text
 }
 
-@ public
+@ public {}
 fn check_source(string wire) → string ⇥ string {
     return call 'faber:compiler/check_source' (wire) ↦ string
 }
 
-@ public
+@ public {}
 fn check_file(string wire) → string ⇥ string {
     return call 'faber:compiler/check_file' (wire) ↦ string
 }
 
-@ public
+@ public {}
 fn document_symbols(string wire) → string ⇥ string {
     return call 'faber:compiler/document_symbols' (wire) ↦ string
 }
 
-@ public
+@ public {}
 fn workspace_symbols(string wire) → string ⇥ string {
     return call 'faber:compiler/workspace_symbols' (wire) ↦ string
 }
 
-@ public
+@ public {}
 fn hover(string wire) → string ⇥ string {
     return call 'faber:compiler/hover' (wire) ↦ string
 }
 
-@ public
+@ public {}
 fn definition(string wire) → string ⇥ string {
     return call 'faber:compiler/definition' (wire) ↦ string
 }
 
-@ public
+@ public {}
 fn references(string wire) → string ⇥ string {
     return call 'faber:compiler/references' (wire) ↦ string
 }
 
-@ public
+@ public {}
 fn format_source(string wire) → string ⇥ string {
     return call 'faber:compiler/format_source' (wire) ↦ string
 }
 
-@ public
+@ public {}
 fn emit_ir(string wire) → string ⇥ string {
     return call 'faber:compiler/emit_ir' (wire) ↦ string
 }
 
-@ public
+@ public {}
 fn explain(string wire) → string ⇥ string {
     return call 'faber:compiler/explain' (wire) ↦ string
 }
 
-@ public
+@ public {}
 fn corpus_search(string wire) → string ⇥ string {
     return call 'faber:compiler/corpus_search' (wire) ↦ string
 }
 
-@ public
+@ public {}
 fn doc(string wire) → string ⇥ string {
     return call 'faber:compiler/doc' (wire) ↦ string
 }

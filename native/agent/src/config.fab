@@ -7,11 +7,11 @@ import from "norma:fs"
 import from "norma:json"
 import from "norma:process"
 
-@ public
+@ public {}
 const string VERSION = "0.1.0"
 
-@ public
-@ public
+@ public {}
+@ public {}
 class Config {
     mut string prompt = ""
     mut string gateway = "https://api.openai.com/v1"
@@ -34,19 +34,28 @@ class Config {
     mut float completion_usd_per_1m = 0.0
 }
 
-@ public
+@ public {}
 fn parse_rate(string ∪ none raw) → float {
-    if raw ≡ null then return 0.0
+    if raw ≡ null {
+        return 0.0
+    }
+
     let string trimmed ← (raw ↦ string ⊥ "").trim()
-    if trimmed ≡ "" then return 0.0
+
+    if trimmed ≡ "" {
+        return 0.0
+    }
+
     let float rate ↤ trimmed ⊥ 0.0
+
     if rate ≻ 0.0 and rate ≺ 1000000.0 {
         return rate
     }
+
     return 0.0
 }
 
-@ public
+@ public {}
 fn rate_env(string key) → float {
     let string ∪ none raw ← process.read_env(key)
     return parse_rate(raw)
@@ -54,41 +63,62 @@ fn rate_env(string key) → float {
 
 fn max_tokens_env(string key, signed default_val) → signed {
     let string ∪ none raw ← process.read_env(key)
-    if raw ≡ null then return default_val
+
+    if raw ≡ null {
+        return default_val
+    }
+
     let string trimmed ← (raw ↦ string ⊥ "").trim()
-    if trimmed ≡ "" then return default_val
+
+    if trimmed ≡ "" {
+        return default_val
+    }
+
     let signed parsed ↤ trimmed ⊥ -1
-    if parsed ≺ 0 then return default_val
+
+    if parsed ≺ 0 {
+        return default_val
+    }
+
     return parsed
 }
 
 fn env_or(string primary, string fallback, string default_val) → string {
     let string ∪ none first ← process.read_env(primary)
+
     if first ≢ null and first ≢ "" {
         return first
     }
+
     let string ∪ none second ← process.read_env(fallback)
+
     if second ≢ null and second ≢ "" {
         return second
     }
+
     return default_val
 }
 
-@ public
+@ public {}
 fn read_text_file(string path) → string ⇥ string {
     mut string content ← ""
+
     do {
         content ← fs.read_file<string>(path)
     }
     catch err {
         throw "failed to read file '§': §"(path, err)
     }
+
     return content
 }
 
-@ public
+@ public {}
 fn append_event_file(string path, map<string, value> ev) → void {
-    if path ≡ "" then return
+    if path ≡ "" {
+        return
+    }
+
     do {
         let value tree ↤ ev
         let json doc ↤ tree
@@ -100,42 +130,77 @@ fn append_event_file(string path, map<string, value> ev) → void {
 }
 
 fn next_arg(list<string> args, signed i, string flag) → string ⇥ string {
-    if i + 1 ≽ args.length() then throw "missing value for §"(flag)
+    if i + 1 ≽ args.length() {
+        throw "missing value for §"(flag)
+    }
+
     return args[i + 1]
 }
 
 fn apply_value_flag(mut Config cfg, mut list<string> prompt_parts, string arg, string val) → void ⇥ string {
     switch arg {
-        case "--gateway", "--base-url" then cfg.gateway ← val
-        case "--model", "-m" then cfg.model ← val
-        case "--api-key" then cfg.api_key ← val
-        case "--system", "-s" then cfg.system_prompt ← "§\n\n§"(cfg.system_prompt, val)
+        case "--gateway", "--base-url" {
+            cfg.gateway ← val
+        }
+        case "--model", "-m" {
+            cfg.model ← val
+        }
+        case "--api-key" {
+            cfg.api_key ← val
+        }
+        case "--system", "-s" {
+            cfg.system_prompt ← "§\n\n§"(cfg.system_prompt, val)
+        }
         case "--system-file" {
             let string extra ← read_text_file(val)
             cfg.system_prompt ← "§\n\n§"(cfg.system_prompt, extra)
         }
-        case "--prompt", "-p" then prompt_parts.append(val)
-        case "--prompt-file" then prompt_parts.append(read_text_file(val))
-        case "--events-file" then cfg.events_file ← val
-        case "--messages-file" then cfg.messages_file ← val
+        case "--prompt", "-p" {
+            prompt_parts.append(val)
+        }
+        case "--prompt-file" {
+            prompt_parts.append(read_text_file(val))
+        }
+        case "--events-file" {
+            cfg.events_file ← val
+        }
+        case "--messages-file" {
+            cfg.messages_file ← val
+        }
         case "--max-steps" {
             let signed n ↤ val ⊥ -1
-            if n ≼ 0 then throw "invalid --max-steps: §"(val)
+
+            if n ≼ 0 {
+                throw "invalid --max-steps: §"(val)
+            }
+
             cfg.max_steps ← n
         }
         case "--max-tokens" {
             let signed n ↤ val ⊥ -1
-            if n ≺ 0 then throw "invalid --max-tokens: §"(val)
+
+            if n ≺ 0 {
+                throw "invalid --max-tokens: §"(val)
+            }
+
             cfg.max_tokens ← n
         }
         case "--max-tool-output" {
             let signed n ↤ val ⊥ -1
-            if n ≼ 0 then throw "invalid --max-tool-output: §"(val)
+
+            if n ≼ 0 {
+                throw "invalid --max-tool-output: §"(val)
+            }
+
             cfg.max_tool_output ← n
         }
         case "--context-budget-chars" {
             let signed n ↤ val ⊥ -1
-            if n ≺ 0 then throw "invalid --context-budget-chars: §"(val)
+
+            if n ≺ 0 {
+                throw "invalid --context-budget-chars: §"(val)
+            }
+
             cfg.context_budget_chars ← n
         }
     }
@@ -146,14 +211,16 @@ fn is_value_flag(string arg) → bool {
     return flags.contains(arg)
 }
 
-@ public
+@ public {}
 fn from_argv(list<string> args) → Config ⇥ string {
     mut Config cfg ← Config { gateway ← env_or("LEGATUS_GATEWAY", "OPENAI_BASE_URL", "https://api.openai.com/v1"), model ← env_or("LEGATUS_MODEL", "OPENAI_MODEL", "gpt-4o-mini"), api_key ← env_or("LEGATUS_API_KEY", "OPENAI_API_KEY", ""), max_tokens ← max_tokens_env("LEGATUS_MAX_TOKENS", 8192), prompt_usd_per_1m ← rate_env("LEGATUS_PROMPT_USD_PER_1M_TOKENS"), completion_usd_per_1m ← rate_env("LEGATUS_COMPLETION_USD_PER_1M_TOKENS") }
 
     mut list<string> prompt_parts ← empty
     mut signed i ← 0
+
     for ∞ while i ≺ args.length() {
         let string arg ← args[i]
+
         if arg ∈ ["--help", "-h"] {
             cfg.show_help ← true
             return cfg
@@ -193,7 +260,7 @@ fn from_argv(list<string> args) → Config ⇥ string {
     return cfg
 }
 
-@ public
+@ public {}
 fn help_text() → string {
     return «legatus — one-shot Faber LLM ReAct harness↵↵Usage:↵  legatus [OPTIONS] <PROMPT...>↵↵Options:↵  -p, --prompt <TEXT>       Prompt text (or pass as positional arguments)↵      --prompt-file <PATH>  Read prompt text from a file↵  -m, --model <MODEL>       Model name (env: LEGATUS_MODEL / OPENAI_MODEL)↵      --gateway <URL>       OpenAI-compatible base URL (env: LEGATUS_GATEWAY / OPENAI_BASE_URL)↵      --api-key <KEY>       Bearer API key (env: LEGATUS_API_KEY / OPENAI_API_KEY)↵  -s, --system <TEXT>       System prompt override↵      --system-file <PATH>  Read system prompt from a file↵      --events-file <PATH>  Write structured JSONL tool/text events to a file↵      --messages-file <PATH> Seed conversation from a JSON array of OpenAI messages↵      --max-steps <N>       Max ReAct iterations (default: 40)↵      --max-tokens <N>      Max completion tokens per turn, 0 to omit (default: 8192, env: LEGATUS_MAX_TOKENS)↵      --max-tool-output <N> Max chars per tool output before truncation (default: 32768)↵      --context-budget-chars <N> Max wire chars before seam compaction (default: 96000, 0 disables)↵      --read-only           Expose only read_file, list_dir, and grep (disable shell/write_file)↵      --no-final-synthesis  Exit with code 3 when max-steps is hit instead of forcing synthesis↵      --no-tools            Disable tool calls↵  -v, --verbose             Log ReAct steps and tool calls to stderr↵  -V, --version             Show version↵  -h, --help                Show this help»
 }
