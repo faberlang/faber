@@ -23,6 +23,10 @@ extern crate self as faber_cli;
 pub mod agent;
 
 mod cli;
+mod cli_reentry;
+pub use cli_reentry::{CliReentry, configure_cli_reentry};
+use cli_reentry::{cli_command_for, cli_reentry_command, cli_reentry_configured};
+
 mod cli_invocation;
 mod commands;
 pub use cli_invocation::CliInvocation;

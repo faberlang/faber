@@ -1131,7 +1131,8 @@ impl ChildProcessRunner {
         let raw_exe = std::env::current_exe()
             .map_err(|err| format!("cannot resolve current executable: {err}"))?;
         let exe = std::fs::canonicalize(&raw_exe).unwrap_or(raw_exe);
-        let invoked_as_fsh_binary = is_fsh_program_name(exe.as_os_str());
+        let invoked_as_fsh_binary =
+            !crate::cli_reentry_configured() && is_fsh_program_name(exe.as_os_str());
         Ok(Self {
             exe,
             invoked_as_fsh_binary,
@@ -1224,7 +1225,7 @@ impl SnippetRunner for ChildProcessRunner {
         locale_override: Option<&str>,
         args: &[String],
     ) -> Result<i32, String> {
-        use std::process::{Command, Stdio};
+        use std::process::Stdio;
 
         // Pass the snippet outside stdin so the executed child inherits the real terminal on stdin
         // (allowing pasted programs to call `norma:console.read_line()` interactively). For normal
@@ -1233,7 +1234,7 @@ impl SnippetRunner for ChildProcessRunner {
         // stage to a temporary file while still inheriting terminal stdin.
         const MAX_INLINE_ARG_BYTES: usize = 64 * 1024;
 
-        let mut cmd = Command::new(&self.exe);
+        let mut cmd = crate::cli_reentry_command().map_err(|err| err.to_string())?;
         if !self.invoked_as_fsh_binary {
             cmd.arg("shell");
         }
@@ -1320,7 +1321,7 @@ impl SnippetRunner for ChildProcessRunner {
                 Command::new(faber_exe)
             }
         } else {
-            Command::new(&self.exe)
+            crate::cli_reentry_command().map_err(|err| err.to_string())?
         };
         cmd.arg("test");
         if let Some(library_home) = &self.library_home {

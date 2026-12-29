@@ -196,3 +196,8 @@ radix-mir-lower = { path = "../radix-mir-lower" }
 radix-parser = { path = "../radix-parser" }
 radix-semantic = { path = "../radix-semantic" }
 radix-target = { path = "../radix-target" }
+
+[[test]]
+name = "reentry_host"
+path = "tests/reentry_host.rs"
+harness = false

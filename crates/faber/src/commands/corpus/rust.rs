@@ -270,7 +270,9 @@ pub(super) fn execute(
         super::append_library_home_args(&mut argv, library_home);
         let emitting = Instant::now();
         let emitted = run_bounded(
-            Command::new(faber).args(&argv[1..]).current_dir(&case.dir),
+            crate::cli_command_for(faber)
+                .args(&argv[1..])
+                .current_dir(&case.dir),
             Stdio::null(),
             case.setup_timeout(),
         );

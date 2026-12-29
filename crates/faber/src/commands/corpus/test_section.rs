@@ -15,7 +15,7 @@ use super::Case;
 use super::shared::run_bounded;
 use serde_json::{Value, json};
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 /// What one `faber test` run of a case reported.
 pub(super) struct TestRun {
@@ -67,7 +67,7 @@ pub(super) fn run_input(
     super::append_library_home_args(&mut args, library_home);
     let mut argv = vec![faber.display().to_string()];
     argv.extend(args.iter().cloned());
-    let mut command = Command::new(faber);
+    let mut command = crate::cli_command_for(faber);
     command.args(&args).current_dir(dir);
     let output = run_bounded(&mut command, Stdio::null(), timeout)
         .map_err(|error| error.describe("faber test"))?;
@@ -93,7 +93,7 @@ pub(super) fn run_isolated_input(
     super::append_library_home_args(&mut args, library_home);
     let mut argv = vec![faber.display().to_string()];
     argv.extend(args.iter().cloned());
-    let mut command = Command::new(faber);
+    let mut command = crate::cli_command_for(faber);
     command.args(&args).current_dir(dir);
     let mut limits = limits.clone();
     limits.wall_timeout = timeout;
