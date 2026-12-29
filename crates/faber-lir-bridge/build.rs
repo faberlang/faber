@@ -1,32 +1,23 @@
+#[path = "../../emitters-gen/stage1_build.rs"]
+mod stage1_build;
+
+use std::env;
 use std::path::PathBuf;
-use std::{env, fs};
 
 fn main() {
     println!("cargo:rustc-check-cfg=cfg(faber_generated_norma)");
-    println!("cargo:rerun-if-env-changed=FABER_GENERATED_EMITTERS_DIR");
     println!("cargo:rerun-if-changed=build.rs");
-
+    println!("cargo:rerun-if-changed=../../emitters-gen/stage1_build.rs");
     let manifest_dir =
         PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
-    let explicit_dir = env::var_os("FABER_GENERATED_EMITTERS_DIR")
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from);
-    let source_path = explicit_dir.as_ref().map_or_else(
-        || manifest_dir.join("../../target/generated-emitters/norma.rs"),
-        |dir| dir.join("norma.rs"),
-    );
-    if source_path.is_file() || explicit_dir.is_some() {
-        println!("cargo:rerun-if-changed={}", source_path.display());
-    } else if let Some(parent) = source_path.parent() {
-        if !parent.is_dir() {
-            let _ = fs::create_dir_all(parent);
-        }
-        if parent.is_dir() {
-            println!("cargo:rerun-if-changed={}", parent.display());
-        }
-    }
-
-    if source_path.is_file() {
+    let root = manifest_dir.join("../..");
+    // The generated Norma types this bridge projects onto are
+    // available iff faber-gen-norma can generate them: a Stage-1
+    // thin binary exists, or a pre-generated cache entry does.
+    // (faber-gen-norma's own build script fails loudly otherwise.)
+    let generated = stage1_build::find_thin(&root).is_some()
+        || stage1_build::read_cached(&root, "norma").is_some();
+    if generated {
         println!("cargo:rustc-cfg=faber_generated_norma");
     }
 }

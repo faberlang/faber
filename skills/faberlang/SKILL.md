@@ -408,16 +408,26 @@ emitters (`emitters-gen/`) build through a deterministic three-stage bootstrap:
    `./scripta/check-target-fab-generated`.
 2. **Stage-1 (`faber-thin` → `faber-gen-norma` + `emitters-gen/*`):**
    Build `cargo build --locked -p faber-bundle --bin faber-thin --no-default-features --features emit-rust`
-   (links `faber_cli` + in-process `faber-emit-rust`). Run
-   `./scripta/generate-fab-emitters --faber target/debug/faber-thin [TARGET ...]`
-   to emit `faber-gen-norma` and selected `emitters-gen/{fortran,haskell,isa,wasm,wgsl}`
-   sources into `target/generated-emitters/` (write-if-changed preserves Cargo
-   mtimes).
+   (links `faber_cli` + in-process `faber-emit-rust`). Wrapper build
+   scripts (`emitters-gen/stage1_build.rs`, shared) invoke that
+   `faber-thin` binary at build time to emit their package
+   (`native/norma` fingerprinted into `faber-gen-norma`;
+   `emitters/{fortran,haskell,pascal,isa,wasm,wgsl}` and
+   `native/agent` with external Norma), failing closed when no thin
+   binary (`FABER_THIN_BIN` or `target/{release,debug}/faber-thin`)
+   and no pre-generated cache (`FABER_GENERATED_EMITTERS_DIR`) exist.
+   Registration is the wrapper crate itself — there is no script
+   target list. `./scripta/generate-fab-emitters [--faber PATH]
+   [--out DIR] [TARGET ...]` is the orchestrator: it locates or
+   builds `faber-thin`, then cargo-builds the selected gen crates
+   with `FABER_THIN_BIN` set, refreshing the `--out` cache
+   (write-if-changed) for locked-release reuse.
 3. **Stage-2 (`faber-full`):**
-   Generate all five emitters by omitting the optional target list. Build
-   `cargo build --locked -p faber-bundle --bin faber-full`. The default
-   `all-emitters` feature is required. Missing generated providers fail
-   the full build. The managed `faber` command selects this variant by default.
+   Build `cargo build --locked -p faber-bundle --bin faber-full` after
+   Stage-1's thin exists. The default `all-emitters` feature is
+   required (it also enables `agent`). Generation failures in
+   wrapper build scripts fail the build directly. The managed
+   `faber` command selects this variant by default.
 
 ## Default-on v2 IR Cache & Out-of-Place IR Docs
 
