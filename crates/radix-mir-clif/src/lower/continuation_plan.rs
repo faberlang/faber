@@ -1,0 +1,236 @@
+//! Conservative, deterministic frame and program-counter plan for stackless generators.
+//!
+//! Every declared slot is retained at every suspension. This deliberately trades space for
+//! correctness until liveness and resource ownership can be proven more precisely.
+use std::collections::{BTreeMap, BTreeSet};
+
+use super::{Decline, Lowered, Rep, Slot, rep_of, wide_limbs};
+use radix_mir::visit::{MirVisitor, walk_operand};
+use radix_mir::{
+    MirBlockId, MirFunction, MirIntrinsic, MirOperand, MirParamMode, MirStatementKind,
+    MirTerminatorKind, MirType, MirValueId,
+};
+use radix_types::TypeTable;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct ResumePoint {
+    pub pc: u32,
+    pub block: MirBlockId,
+    /// Index of the suspend statement. Resume executes immediately after it.
+    pub statement: usize,
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct FrameSlot {
+    pub slot: Slot,
+    pub rep: Rep,
+    pub ty: MirType,
+    pub offset: i32,
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct ContinuationPlan {
+    pub points: Vec<ResumePoint>,
+    pub slots: Vec<FrameSlot>,
+    pub pc_offset: i32,
+    pub size: u32,
+}
+
+fn next_cell(offset: u32) -> Lowered<u32> {
+    offset
+        .checked_add(16)
+        .filter(|x| i32::try_from(*x).is_ok())
+        .ok_or_else(|| Decline::new("continuation frame size overflow"))
+}
+
+/// `prefix_size` reserves the existing arena, arguments, and error channel.
+pub(super) fn plan(
+    function: &MirFunction,
+    types: &TypeTable,
+    prefix_size: u32,
+) -> Lowered<ContinuationPlan> {
+    if !function.is_generator
+        || function.is_async
+        || function.is_arena
+        || function.error_ty.is_some()
+    {
+        return Err(Decline::new("unsupported continuation function state"));
+    }
+    if function
+        .params
+        .iter()
+        .any(|p| !matches!(p.mode, MirParamMode::Owned | MirParamMode::Move))
+    {
+        return Err(Decline::new("continuation borrowed parameter"));
+    }
+    let mut locals = BTreeMap::new();
+    for param in &function.params {
+        if locals.insert(param.local.0, param.ty).is_some() {
+            return Err(Decline::new("duplicate continuation parameter"));
+        }
+    }
+    for local in &function.locals {
+        if let Some(old) = locals.insert(local.id.0, local.ty)
+            && old != local.ty
+        {
+            return Err(Decline::new("conflicting continuation local type"));
+        }
+    }
+    let mut temps = BTreeMap::new();
+    for temp in &function.temps {
+        if temps.insert(temp.id.0, temp.ty).is_some() {
+            return Err(Decline::new("duplicate continuation temp"));
+        }
+    }
+    let aligned = prefix_size
+        .checked_add(15)
+        .map(|n| n & !15)
+        .ok_or_else(|| Decline::new("continuation frame size overflow"))?;
+    let pc_offset =
+        i32::try_from(aligned).map_err(|_| Decline::new("continuation frame size overflow"))?;
+    let mut size = next_cell(aligned)?;
+    let mut slots = Vec::new();
+    for (slot, ty) in locals
+        .into_iter()
+        .map(|(id, ty)| (Slot::Local(radix_mir::MirLocalId(id)), ty))
+        .chain(
+            temps
+                .into_iter()
+                .map(|(id, ty)| (Slot::Temp(radix_mir::MirTempId(id)), ty)),
+        )
+    {
+        let rep = rep_of(types, ty)?;
+        if !matches!(
+            rep,
+            Rep::Int | Rep::Float | Rep::Bool | Rep::Bits(_) | Rep::Unit
+        ) || wide_limbs::wide_rep_bits(rep).is_some()
+        {
+            return Err(Decline::new("continuation unsupported slot representation"));
+        }
+        let offset =
+            i32::try_from(size).map_err(|_| Decline::new("continuation frame size overflow"))?;
+        slots.push(FrameSlot {
+            slot,
+            rep,
+            ty,
+            offset,
+        });
+        size = next_cell(size)?;
+    }
+    let mut blocks = BTreeMap::new();
+    for block in &function.blocks {
+        if blocks.insert(block.id.0, block).is_some() {
+            return Err(Decline::new("duplicate continuation block"));
+        }
+    }
+    let mut pending = vec![0];
+    let mut reachable = BTreeSet::new();
+    while let Some(id) = pending.pop() {
+        if !reachable.insert(id) {
+            continue;
+        }
+        let block = blocks
+            .get(&id)
+            .ok_or_else(|| Decline::new("missing continuation block"))?;
+        match &block.terminator.kind {
+            MirTerminatorKind::Goto(target) => pending.push(target.0),
+            MirTerminatorKind::Branch {
+                then_block,
+                else_block,
+                ..
+            } => pending.extend([then_block.0, else_block.0]),
+            MirTerminatorKind::Switch { cases, default, .. } => {
+                pending.push(default.0);
+                pending.extend(cases.iter().map(|c| c.target.0));
+            }
+            MirTerminatorKind::Return(_) | MirTerminatorKind::Unreachable => {}
+            MirTerminatorKind::TryCall { .. } | MirTerminatorKind::ReturnError(_) => {
+                return Err(Decline::new("continuation failable control flow"));
+            }
+        }
+    }
+    let mut points = Vec::new();
+    for id in reachable {
+        let block = blocks[&id];
+        let mut before_suspend = BTreeSet::new();
+        let mut suspended = BTreeSet::new();
+        for (index, statement) in block.statements.iter().enumerate() {
+            let mut checker = ValueUse {
+                forbidden: &suspended,
+                defined: &before_suspend,
+                found: false,
+            };
+            checker.visit_stmt(statement);
+            if checker.found {
+                return Err(Decline::new("continuation value crosses suspension"));
+            }
+            if let MirStatementKind::RuntimeCall { destination, call } = &statement.kind {
+                if matches!(&call.intrinsic, MirIntrinsic::CursorStream(stream) if stream.stepped)
+                    || matches!(
+                        call.intrinsic,
+                        MirIntrinsic::ChannelOpen
+                            | MirIntrinsic::ChannelSetOpener
+                            | MirIntrinsic::Channel(_)
+                    )
+                {
+                    return Err(Decline::new("continuation nested cursor or channel state"));
+                }
+                if matches!(call.intrinsic, MirIntrinsic::Suspend) {
+                    if destination.is_none()
+                        || call.args.len() != 1
+                        || rep_of(types, call.return_ty)? == Rep::Unit
+                    {
+                        return Err(Decline::new("continuation suspend shape"));
+                    }
+                    let pc = u32::try_from(points.len())
+                        .ok()
+                        .and_then(|n| n.checked_add(1))
+                        .ok_or_else(|| Decline::new("continuation pc overflow"))?;
+                    points.push(ResumePoint {
+                        pc,
+                        block: MirBlockId(id),
+                        statement: index,
+                    });
+                    suspended.extend(before_suspend.iter().copied());
+                }
+            }
+            if let MirStatementKind::Assign { value, .. } = &statement.kind {
+                before_suspend.insert(value.id.0);
+            }
+        }
+        let mut checker = ValueUse {
+            forbidden: &suspended,
+            defined: &before_suspend,
+            found: false,
+        };
+        checker.visit_terminator(&block.terminator);
+        if checker.found {
+            return Err(Decline::new("continuation value crosses suspension"));
+        }
+    }
+    if points.is_empty() {
+        return Err(Decline::new("continuation without yields"));
+    }
+    Ok(ContinuationPlan {
+        points,
+        slots,
+        pc_offset,
+        size,
+    })
+}
+
+struct ValueUse<'a> {
+    forbidden: &'a BTreeSet<u32>,
+    defined: &'a BTreeSet<u32>,
+    found: bool,
+}
+impl MirVisitor for ValueUse<'_> {
+    fn visit_operand(&mut self, operand: &MirOperand) {
+        if let MirOperand::Value(MirValueId(id)) = operand
+            && (self.forbidden.contains(id) || !self.defined.contains(id))
+        {
+            self.found = true;
+        }
+        walk_operand(self, operand);
+    }
+}

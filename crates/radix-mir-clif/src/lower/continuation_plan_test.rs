@@ -1,0 +1,207 @@
+use super::continuation_plan::plan;
+use super::{Rep, Slot};
+use radix_lexer::Span;
+use radix_mir::*;
+use radix_types::{BitsWidth, Primitive, TypeTable};
+
+fn block(id: u32, statements: Vec<MirStatement>, kind: MirTerminatorKind) -> MirBlock {
+    MirBlock {
+        id: MirBlockId(id),
+        statements,
+        terminator: MirTerminator {
+            kind,
+            span: Span::default(),
+        },
+        span: Span::default(),
+    }
+}
+fn yield_stmt(ty: MirType) -> MirStatement {
+    MirStatement {
+        kind: MirStatementKind::RuntimeCall {
+            destination: Some(MirPlace::temp(MirTempId(1))),
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::Suspend,
+                args: vec![MirOperand::Constant(MirConstant::Int(1))],
+                return_ty: ty,
+            },
+        },
+        span: Span::default(),
+    }
+}
+fn function(ty: MirType) -> MirFunction {
+    MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: vec![MirParam {
+            local: MirLocalId(3),
+            name: None,
+            ty,
+            mode: MirParamMode::Owned,
+            span: Span::default(),
+        }],
+        locals: vec![MirLocal {
+            id: MirLocalId(3),
+            name: None,
+            ty,
+            mutable: false,
+            span: Span::default(),
+        }],
+        temps: vec![MirTemp {
+            id: MirTempId(1),
+            ty,
+            span: Span::default(),
+        }],
+        blocks: vec![],
+        return_ty: ty,
+        error_ty: None,
+        is_async: false,
+        is_generator: true,
+        is_arena: false,
+        shader_stage: None,
+        span: Span::default(),
+    }
+}
+#[test]
+fn continuation_reachable_branch_loop_and_multiple_yields_are_stable() {
+    let types = TypeTable::new();
+    let ty = MirType::semantic(types.primitive(Primitive::Int));
+    let mut f = function(ty);
+    f.blocks = vec![
+        block(
+            4,
+            vec![yield_stmt(ty)],
+            MirTerminatorKind::Goto(MirBlockId(1)),
+        ),
+        block(
+            0,
+            vec![],
+            MirTerminatorKind::Branch {
+                condition: MirOperand::Constant(MirConstant::Bool(true)),
+                then_block: MirBlockId(4),
+                else_block: MirBlockId(1),
+            },
+        ),
+        block(9, vec![yield_stmt(ty)], MirTerminatorKind::Return(None)),
+        block(
+            1,
+            vec![yield_stmt(ty), yield_stmt(ty)],
+            MirTerminatorKind::Goto(MirBlockId(4)),
+        ),
+    ];
+    let p = plan(&f, &types, 33).unwrap();
+    assert_eq!(
+        p.points
+            .iter()
+            .map(|x| (x.pc, x.block.0, x.statement))
+            .collect::<Vec<_>>(),
+        vec![(1, 1, 0), (2, 1, 1), (3, 4, 0)]
+    );
+    assert_eq!(p.pc_offset, 48);
+    assert_eq!(p.size, 96);
+    assert_eq!(
+        p.slots
+            .iter()
+            .map(|s| (s.slot, s.offset))
+            .collect::<Vec<_>>(),
+        vec![
+            (Slot::Local(MirLocalId(3)), 64),
+            (Slot::Temp(MirTempId(1)), 80)
+        ]
+    );
+    assert!(p.slots.iter().all(|s| s.rep == Rep::Int && s.ty == ty));
+}
+#[test]
+fn continuation_typed_slots_and_checked_frame() {
+    let mut types = TypeTable::new();
+    let ty = MirType::semantic(types.primitive(Primitive::Int));
+    let bits = MirType::semantic(types.bits(BitsWidth::B8));
+    let mut f = function(ty);
+    f.temps[0].ty = bits;
+    f.blocks = vec![block(
+        0,
+        vec![yield_stmt(ty)],
+        MirTerminatorKind::Return(None),
+    )];
+    let p = plan(&f, &types, 0).unwrap();
+    assert!(matches!(p.slots[1].rep, Rep::Bits(BitsWidth::B8)));
+    assert!(plan(&f, &types, u32::MAX).is_err());
+    assert!(plan(&f, &types, i32::MAX as u32 - 15).is_err());
+}
+#[test]
+fn continuation_declines_unsupported_state_and_missing_edges() {
+    let mut types = TypeTable::new();
+    let ty = MirType::semantic(types.primitive(Primitive::Int));
+    let mut f = function(ty);
+    f.blocks = vec![block(0, vec![], MirTerminatorKind::Goto(MirBlockId(3)))];
+    assert!(plan(&f, &types, 0).is_err());
+    f.blocks = vec![block(
+        0,
+        vec![yield_stmt(ty)],
+        MirTerminatorKind::Return(None),
+    )];
+    f.is_arena = true;
+    assert!(plan(&f, &types, 0).is_err());
+    f.is_arena = false;
+    f.params[0].mode = MirParamMode::Ref;
+    assert!(plan(&f, &types, 0).is_err());
+    f.params[0].mode = MirParamMode::Owned;
+    f.temps[0].ty = MirType::semantic(types.bits(BitsWidth::Width(128)));
+    assert!(plan(&f, &types, 0).is_err());
+}
+#[test]
+fn continuation_declines_value_used_after_yield() {
+    let types = TypeTable::new();
+    let ty = MirType::semantic(types.primitive(Primitive::Int));
+    let mut f = function(ty);
+    let assignment = MirStatement {
+        kind: MirStatementKind::Assign {
+            place: MirPlace::temp(MirTempId(1)),
+            value: MirValue {
+                id: MirValueId(5),
+                ty,
+                kind: MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(7))),
+                span: Span::default(),
+            },
+        },
+        span: Span::default(),
+    };
+    f.blocks = vec![block(
+        0,
+        vec![assignment, yield_stmt(ty)],
+        MirTerminatorKind::Return(Some(MirOperand::Value(MirValueId(5)))),
+    )];
+    assert!(plan(&f, &types, 0).is_err());
+}
+
+#[test]
+fn continuation_declines_cross_block_values() {
+    let types = TypeTable::new();
+    let ty = MirType::semantic(types.primitive(Primitive::Int));
+    let mut f = function(ty);
+    let assignment = MirStatement {
+        kind: MirStatementKind::Assign {
+            place: MirPlace::temp(MirTempId(1)),
+            value: MirValue {
+                id: MirValueId(5),
+                ty,
+                kind: MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(7))),
+                span: Span::default(),
+            },
+        },
+        span: Span::default(),
+    };
+    f.blocks = vec![
+        block(
+            0,
+            vec![assignment, yield_stmt(ty)],
+            MirTerminatorKind::Goto(MirBlockId(1)),
+        ),
+        block(
+            1,
+            vec![],
+            MirTerminatorKind::Return(Some(MirOperand::Value(MirValueId(5)))),
+        ),
+    ];
+    assert!(plan(&f, &types, 0).is_err());
+}

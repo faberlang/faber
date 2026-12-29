@@ -75,6 +75,10 @@ mod frame;
 mod jit;
 pub(crate) use jit::jit_libcall_symbols;
 mod call;
+mod continuation_plan;
+#[cfg(test)]
+#[path = "lower/continuation_plan_test.rs"]
+mod continuation_plan_test;
 mod conversation;
 mod lift;
 pub(crate) mod matrix;
