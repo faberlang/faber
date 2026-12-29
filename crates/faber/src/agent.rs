@@ -21,12 +21,28 @@ pub struct AgentOptions {
 pub struct PreparedAgent {
     dispatch: faber_compiler_host::CliDispatch,
     argv: Vec<String>,
+    roots: radix_mcp::WorkspaceRoots,
+    library_home: Option<PathBuf>,
+    diagnostics_locale: Option<String>,
+    api_key_env: Option<String>,
 }
 
 impl PreparedAgent {
     /// The shared registry and dispatch used by this session.
     pub fn dispatch(&self) -> &faber_compiler_host::CliDispatch {
         &self.dispatch
+    }
+
+    /// Register the workspace-confined `faber_test` tool using `faber_bin`
+    /// (typically `std::env::current_exe()` in the `faber` CLI).
+    pub fn register_test_tool(&self, faber_bin: PathBuf) {
+        let mut cfg = faber_compiler_host::TestToolConfig::new(faber_bin, self.roots.clone());
+        cfg.library_home = self.library_home.clone();
+        cfg.diagnostics_locale = self.diagnostics_locale.clone();
+        if let Some(env_name) = &self.api_key_env {
+            cfg.scrub_env_var(env_name.clone());
+        }
+        faber_compiler_host::register_test_tool(&self.dispatch, cfg);
     }
 
     /// Install the composed host once. Returns an error if one is already installed.
@@ -66,11 +82,14 @@ impl InstalledAgent {
 /// user configuration. The host enforces `--read-only` and workspace root restrictions.
 /// Returns an error if the roots or diagnostic locale cannot be resolved.
 pub fn prepare(options: AgentOptions) -> Result<PreparedAgent, String> {
+    let diagnostics_locale = options.diagnostics_locale.clone();
     let config = crate::mcp_service::build_server_config(crate::mcp_service::ServiceOptions {
         roots: options.roots,
         diagnostics_locale: options.diagnostics_locale,
         library_home: options.library_home,
     })?;
+    let roots = config.roots.clone();
+    let library_home = config.compiler_config.library_home.clone();
     let home = crate::library::user_home_dir().unwrap_or_default();
     let user_section = crate::library::user_home_dir()
         .map(|home| read_section_file(&user_config_path(&home)))
@@ -82,7 +101,7 @@ pub fn prepare(options: AgentOptions) -> Result<PreparedAgent, String> {
     let (section, key) = resolve_effective(&user_section, &project_section, &home);
     let argv = with_defaults(options.argv.clone(), &section, key.as_deref());
     let read_only = argv_has_flag(&options.argv, "--read-only");
-    let mut workspace_tools = faber_compiler_host::WorkspaceToolConfig::new(config.roots.clone());
+    let mut workspace_tools = faber_compiler_host::WorkspaceToolConfig::new(roots.clone());
     if let Some(env_name) = &section.api_key_env {
         workspace_tools.scrub_env_var(env_name.clone());
     }
@@ -98,7 +117,14 @@ pub fn prepare(options: AgentOptions) -> Result<PreparedAgent, String> {
     subagent_cfg.model = argv_flag_value(&argv, &["--model", "-m"]);
     subagent_cfg.api_key = argv_flag_value(&argv, &["--api-key"]);
     faber_compiler_host::register_subagent_tool(&dispatch, subagent_cfg);
-    Ok(PreparedAgent { dispatch, argv })
+    Ok(PreparedAgent {
+        dispatch,
+        argv,
+        roots,
+        library_home,
+        diagnostics_locale,
+        api_key_env: section.api_key_env,
+    })
 }
 
 /// One `[agent]` config section (all fields optional).
