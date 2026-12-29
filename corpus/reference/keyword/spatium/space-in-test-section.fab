@@ -1,0 +1,36 @@
++++ toml
+term = "spatium"
+kind = "keyword"
+locale = "en"
+category = "type"
+summary = "A public space is usable in a co-located test section as a domain."
+
+[case.expect]
+check_only = true
+
++++ faber
+@ public
+space ChipSweep {
+    axis unsigned model_id ∈ [1, 2]
+    axis unsigned layer ∈ [0, 1]
+
+    without model_id ≡ 2 and layer ≡ 1
+}
+
+main {}
+
++++ faber test
+test "domain queries" {
+    assert ChipSweep.capacity() ≡ 4
+    assert ChipSweep.length() ≡ 3
+    assert ChipSweep.rank() ≡ 2
+}
+
+test "iteration and ordinal" {
+    mut unsigned seen ← 0
+    for from ChipSweep let p {
+        seen ← seen + ChipSweep.ordinal(p)
+    }
+    assert seen ≡ 3
+    assert ChipSweep[1].layer ≡ 1
+}

@@ -1012,8 +1012,8 @@ fn resolve_clause_sources(
             && let ExprKind::Ident(ident) = &source.kind
             && resolver
                 .lookup(ident.name)
-                .and_then(|id| resolver.get_symbol(id))
-                .is_some_and(|symbol| symbol.kind == SymbolKind::Space)
+                .and_then(|id| resolver.bare_space_def_id(id))
+                .is_some()
         {
             continue;
         }

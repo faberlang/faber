@@ -3640,6 +3640,16 @@ fn rewrite_namespace_space_members(analysis: &mut radix_module::driver::Analyzed
 
     impl HirVisitorMut for SpaceMemberRewriter<'_> {
         fn visit_expr_mut(&mut self, expr: &mut HirExpression) {
+            // A bare selective-import (or co-located test section) space binding denotes
+            // its nominal space through the selective-import index. Resolve the path so
+            // domain queries on it lower like same-file receivers instead of being
+            // classified as namespace calls on the import binding.
+            if let HirExpressionKind::Path(def) = &expr.kind
+                && let Some(space_def) = self.resolver.bare_space_def_id(*def)
+                && space_def != *def
+            {
+                expr.kind = HirExpressionKind::Path(space_def);
+            }
             if let HirExpressionKind::Field(object, field) = &expr.kind
                 && let HirExpressionKind::Path(namespace_def) = &object.kind
                 && let Some(namespace) = self
