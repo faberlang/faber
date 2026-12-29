@@ -48,6 +48,8 @@ mod tensor_loop_access;
 pub mod tensor_packed;
 pub mod textus;
 pub mod textus_bounded;
+#[cfg(feature = "leaf")]
+mod timer;
 pub mod trap;
 pub mod valor;
 pub mod zero;
