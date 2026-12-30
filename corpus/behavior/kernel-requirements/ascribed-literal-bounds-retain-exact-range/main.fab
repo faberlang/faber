@@ -1,0 +1,47 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Dominating ascribed literal bounds retain their exact value in kernel range
+# refinement for both membership and comparison spellings, avoiding E0696.
+@ public
+kernel double_membership(tensor<i64, [4]> src, mut tensor<i64, [4]> dst) → void {
+    for from dst at [i] thread lane {
+        let i64 x ← src[[i]]
+        assert x ∈ (0 ∷ i64) … (2251799813685248 ∷ i64)
+        dst[[i]] ← x + x
+    }
+}
+
+@ public
+kernel double_comparison(tensor<i64, [4]> src, mut tensor<i64, [4]> dst) → void {
+    for from dst at [i] thread lane {
+        let i64 x ← src[[i]]
+        assert x ≽ (0 ∷ i64) and x ≼ (2251799813685248 ∷ i64)
+        dst[[i]] ← x + x
+    }
+}
+
+main {
+    mut tensor<i64, [4]> src ← empty
+    mut tensor<i64, [4]> dst_mem ← empty
+    mut tensor<i64, [4]> dst_cmp ← empty
+    src[[0]] ← 2251799813685248
+
+    do device {
+        double_membership(src, mut dst_mem)
+        double_comparison(src, mut dst_cmp)
+    }
+
+    console.out ⇇ "§\n"(dst_mem[[0]])
+    console.out ⇇ "§\n"(dst_cmp[[0]])
+}
+
++++ text stdout
+4503599627370496
+4503599627370496
