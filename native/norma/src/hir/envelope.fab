@@ -2106,7 +2106,7 @@ fn presentation_marks(sexp.Tree tree, signed exprs) → void ⇥ wire.WireError 
         let signed kind_node ← wire.child(tree, mark, 1)
         let string kind ← wire.symbol(tree, kind_node)
 
-        if kind ∉ ["guard-if", "switch-expr", "glyph", "coalesce-each", "fourth-root", "numeric-twin", "empty-dense", "inferred-ctor", "field-conv-assign", "field-equals", "closure-then", "parenthesized-call", "match-default"] then throw variant Invalid { reason = "invalid expression mark", node = kind_node }
+        if kind ∉ ["guard-if", "switch-expr", "glyph", "coalesce-each", "fourth-root", "numeric-twin", "empty-dense", "inferred-ctor", "field-conv-assign", "field-equals", "closure-then", "parenthesized-call", "match-default", "deprecated-debug-output"] then throw variant Invalid { reason = "invalid expression mark", node = kind_node }
 
         wire.integer(tree, wire.child(tree, mark, 2), false)
     }
