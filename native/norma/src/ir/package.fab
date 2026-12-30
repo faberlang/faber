@@ -1,7 +1,71 @@
 +++ toml
 locale = "en"
 
++++ latex explain
+\subsection*{Ownership and Boundary}
+\texttt{norma:ir/package} performs pure, in-memory decoding and graph
+validation for version-1 IR package envelopes. It performs no filesystem I/O
+and never resolves provider coordinates as filesystem paths: callers either
+pass bytes directly through \texttt{supplied\_document} /
+\texttt{select\_document} or hand a validated \texttt{DocumentHandle} to
+\texttt{norma:ir/package\_fs}. Graph and handle failures throw
+\texttt{PackageError}; \texttt{select\_document} delegates tier selection to
+\texttt{norma:ir/document} and reports errors as \texttt{string}.
+
+\subsection*{Admission Order in \texttt{decode}}
+\begin{enumerate}
+  \item \textbf{Non-negative limits:} reject negative \texttt{modules},
+        \texttt{imports}, \texttt{providers}, or \texttt{bytes}, and reject
+        \texttt{wire.length() > limits.bytes} with \texttt{Limit}.
+  \item \textbf{Exact UTF-8 wire size:} sum per-scalar UTF-8 byte widths
+        without allocating a byte buffer; reject overflow past
+        \texttt{limits.bytes} with \texttt{Limit("bytes")}.
+  \item \textbf{JSON nesting cap:} scan the bounded byte view outside quoted
+        strings (respecting escapes) and reject nesting above 128 with
+        \texttt{Limit("depth")} before invoking the recursive JSON parser.
+  \item \textbf{JSON parse and version:} parse via \texttt{faber:json} (mapping
+        syntax failures to \texttt{Invalid}); require signed
+        \texttt{version == 1} (\texttt{Version}).
+  \item \textbf{Top-level envelope and HIR metadata:} require nullable string
+        \texttt{manifest}, \texttt{entry}, and \texttt{device}, plus a
+        \texttt{modules} array within \texttt{limits.modules}. Check that
+        \texttt{hir\_encoding} and \texttt{hir\_bfab\_version} agree
+        (\texttt{"text"} forbids a version; \texttt{"bfab"} requires
+        \texttt{1}).
+  \item \textbf{Graph table bounds:} before allocating validation tables, bound
+        total \texttt{imports} across \texttt{modules} by
+        \texttt{limits.imports}, and total \texttt{providers} across
+        \texttt{modules} plus \texttt{mir\_providers} by
+        \texttt{limits.providers}.
+  \item \textbf{Module and provider collection:} validate \texttt{safe\_path}
+        and non-empty segment identities; enforce unique module
+        \texttt{source}, \texttt{document}, length-prefixed segment identity,
+        and explicit \texttt{unit\_id}; validate optional
+        \texttt{module\_digest}, \texttt{kind}, and \texttt{owner}; then
+        collect \texttt{mir\_providers} with globally unique \texttt{document}
+        paths and length-prefixed \texttt{(provider, module)} keys.
+  \item \textbf{MIR edge closure:} check optional \texttt{mir\_links} and
+        \texttt{mir\_nominals} on every module and MIR provider. Keys must be
+        canonical unsigned decimal \texttt{u32} strings; target documents must
+        exist in the collected document set; IDs must fit in
+        \texttt{0..=4294967295}. Body schemas and arena existence remain
+        tier-consumer responsibilities.
+  \item \textbf{Targets, module links, and test focus:} verify \texttt{entry}
+        is a production module source, \texttt{device} is a safe path disjoint
+        from all module/provider documents, explicit \texttt{unit\_id} does not
+        collide with another module's \texttt{source}, each
+        \texttt{test\_section} has a unique production \texttt{owner}, import
+        bindings are unique per module and target production sources, provider
+        entries are well-formed (bindings need not be unique per module), and
+        optional \texttt{test\_focus} unit IDs resolve uniquely within
+        effective unit IDs.
+\end{enumerate}
+
 +++ faber
+# Pure in-memory decoding, limits, and graph validation for IR package envelopes.
+# Performs no filesystem I/O; graph errors throw `PackageError` while document
+# tier selection delegates to `norma:ir/document` (`string` errors).
+# See the `latex explain` section for the full `decode` admission order.
 import from "faber:json" let json_codec
 import from "faber:ir/document"
 
@@ -64,6 +128,9 @@ class TestFocus {
     let signed focused_cases
 }
 
+# =============================================================================
+# ACCESSORS
+# =============================================================================
 @ public
 fn modules(Package package) → list<ModuleHandle> ⇥ PackageError {
     let list<value> records ← array(package.metadata, "modules")
@@ -201,6 +268,9 @@ fn select_document(DocumentHandle handle, list<b8> bytes, string tier, signed ma
     return document.select(bytes, tier, max_bytes, max_sections)
 }
 
+# =============================================================================
+# SCOPED HANDLES & MIR LINK RESOLUTION
+# =============================================================================
 # Resolve provider coordinates against the package, never as filesystem paths.
 @ public
 fn provider_document(Package package, string provider, list<string> module) → DocumentHandle ⇥ PackageError {
@@ -405,6 +475,9 @@ fn supplied_document(Package package, string owner, map<string, list<b8>> suppli
     return supplied[owner]
 }
 
+# =============================================================================
+# JSON HELPERS & FIELD VALIDATORS
+# =============================================================================
 fn object(value item) → map<string, value> ⇥ PackageError {
     if item ⊭ map<string, value> then throw variant Invalid { reason = "expected object" }
 
@@ -650,6 +723,9 @@ fn identity_key(list<string> parts) → string {
     return encoded.join("")
 }
 
+# =============================================================================
+# WIRE BOUNDS & GRAPH ADMISSION
+# =============================================================================
 class DepthState {
     mut signed depth = 0
     mut bool quoted = false
