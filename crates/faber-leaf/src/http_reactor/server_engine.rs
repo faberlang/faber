@@ -2,6 +2,8 @@
 //! dedicated bounded-burst acceptor with `EMFILE`/`ENFILE` backoff, and shard spawning.
 
 #[cfg(unix)]
+use super::server_events::{cancel_inbox, rearm_inbox, subscribe_inbox};
+#[cfg(unix)]
 use super::server_shard::{Shard, ShardInit};
 #[cfg(unix)]
 use super::server_types::{
@@ -15,6 +17,10 @@ use super::sys::{
 };
 #[cfg(unix)]
 use crate::error::LeafError;
+#[cfg(unix)]
+use crate::readiness::{
+    RearmStatus, RegisterStatus, SubscriptionLease, SubscriptionMode, WakeTarget,
+};
 #[cfg(unix)]
 use faber_channel_wire::reactor::Reactor;
 #[cfg(unix)]
@@ -453,6 +459,34 @@ pub(crate) fn server_stats(id: i64) -> Result<crate::value::Reply, LeafError> {
     let entry = with_engine(|eng| eng.listeners.get(&id).cloned())
         .ok_or_else(|| LeafError::closed("http:server_stats", "listener closed"))?;
     Ok(entry.stats.snapshot_reply())
+}
+
+#[cfg(unix)]
+pub(crate) fn subscribe_listener_readiness(
+    id: i64,
+    mode: SubscriptionMode,
+    target: WakeTarget,
+) -> RegisterStatus {
+    let Some(entry) = with_engine(|eng| eng.listeners.get(&id).cloned()) else {
+        return RegisterStatus::Closed;
+    };
+    subscribe_inbox(&entry.inbox, mode, target)
+}
+
+#[cfg(unix)]
+pub(crate) fn rearm_listener_readiness(id: i64, lease: SubscriptionLease) -> RearmStatus {
+    let Some(entry) = with_engine(|eng| eng.listeners.get(&id).cloned()) else {
+        return RearmStatus::Closed;
+    };
+    rearm_inbox(&entry.inbox, lease)
+}
+
+#[cfg(unix)]
+pub(crate) fn cancel_listener_readiness(id: i64, lease: SubscriptionLease) -> bool {
+    let Some(entry) = with_engine(|eng| eng.listeners.get(&id).cloned()) else {
+        return false;
+    };
+    cancel_inbox(&entry.inbox, lease)
 }
 
 #[cfg(unix)]

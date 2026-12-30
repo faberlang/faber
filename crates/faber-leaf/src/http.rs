@@ -2276,5 +2276,72 @@ impl Drop for IoStream {
     }
 }
 
+/// Subscribe to readiness notifications for an HTTP server listener's event inbox.
+///
+/// Evaluates queue readiness and registers atomically under the inbox lock. Returns
+/// [`crate::readiness::RegisterStatus::Closed`] if `listener_id` is unknown or already closed.
+#[must_use]
+pub fn subscribe_listener_readiness(
+    listener_id: i64,
+    mode: crate::readiness::SubscriptionMode,
+    target: crate::readiness::WakeTarget,
+) -> crate::readiness::RegisterStatus {
+    crate::http_reactor::subscribe_listener_readiness(listener_id, mode, target)
+}
+
+/// Re-arm a persistent readiness subscription for an HTTP server listener after draining.
+///
+/// Returns [`crate::readiness::RearmStatus::Ready`] without re-arming if events are still queued,
+/// or [`crate::readiness::RearmStatus::Closed`] if `listener_id` is unknown or closed.
+#[must_use]
+pub fn rearm_listener_readiness(
+    listener_id: i64,
+    lease: crate::readiness::SubscriptionLease,
+) -> crate::readiness::RearmStatus {
+    crate::http_reactor::rearm_listener_readiness(listener_id, lease)
+}
+
+/// Cancel a readiness subscription for an HTTP server listener.
+///
+/// Returns `false` if `listener_id` is unknown or `lease` is stale or already cancelled.
+pub fn cancel_listener_readiness(
+    listener_id: i64,
+    lease: crate::readiness::SubscriptionLease,
+) -> bool {
+    crate::http_reactor::cancel_listener_readiness(listener_id, lease)
+}
+
+/// Subscribe to readiness notifications for an HTTP client pool's event queue.
+///
+/// Evaluates queue readiness and registers atomically under the queue lock. Returns
+/// [`crate::readiness::RegisterStatus::Closed`] if `pool_id` is unknown or already closed.
+#[must_use]
+pub fn subscribe_pool_readiness(
+    pool_id: i64,
+    mode: crate::readiness::SubscriptionMode,
+    target: crate::readiness::WakeTarget,
+) -> crate::readiness::RegisterStatus {
+    crate::http_reactor::client_routes::subscribe_pool_readiness(pool_id, mode, target)
+}
+
+/// Re-arm a persistent readiness subscription for an HTTP client pool after draining.
+///
+/// Returns [`crate::readiness::RearmStatus::Ready`] without re-arming if events are still queued,
+/// or [`crate::readiness::RearmStatus::Closed`] if `pool_id` is unknown or closed.
+#[must_use]
+pub fn rearm_pool_readiness(
+    pool_id: i64,
+    lease: crate::readiness::SubscriptionLease,
+) -> crate::readiness::RearmStatus {
+    crate::http_reactor::client_routes::rearm_pool_readiness(pool_id, lease)
+}
+
+/// Cancel a readiness subscription for an HTTP client pool.
+///
+/// Returns `false` if `pool_id` is unknown or `lease` is stale or already cancelled.
+pub fn cancel_pool_readiness(pool_id: i64, lease: crate::readiness::SubscriptionLease) -> bool {
+    crate::http_reactor::client_routes::cancel_pool_readiness(pool_id, lease)
+}
+
 /// Transport alias for the WebSocket leaf; ownership moves rather than duplicating TLS state.
 pub(crate) use IoStream as HttpStream;

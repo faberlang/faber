@@ -20,6 +20,9 @@ mod client_state;
 mod client_types;
 mod client_ws;
 pub(crate) mod parser;
+#[cfg(all(test, unix))]
+#[path = "readiness_test.rs"]
+mod readiness_tests;
 pub(crate) mod server_engine;
 pub(crate) mod server_engine_dispatch;
 pub(crate) mod server_events;
@@ -39,9 +42,34 @@ pub(crate) mod sys;
 pub(crate) mod ws_codec;
 
 #[cfg(unix)]
-pub(crate) use server_engine::{reset_server_handles, server_port, server_stop};
+pub(crate) use server_engine::{
+    cancel_listener_readiness, rearm_listener_readiness, reset_server_handles, server_port,
+    server_stop, subscribe_listener_readiness,
+};
 #[cfg(unix)]
 pub(crate) use server_engine_dispatch::take_server_upgrade;
+#[cfg(not(unix))]
+pub(crate) fn subscribe_listener_readiness(
+    _id: i64,
+    _mode: crate::readiness::SubscriptionMode,
+    _target: crate::readiness::WakeTarget,
+) -> crate::readiness::RegisterStatus {
+    crate::readiness::RegisterStatus::Closed
+}
+#[cfg(not(unix))]
+pub(crate) fn rearm_listener_readiness(
+    _id: i64,
+    _lease: crate::readiness::SubscriptionLease,
+) -> crate::readiness::RearmStatus {
+    crate::readiness::RearmStatus::Closed
+}
+#[cfg(not(unix))]
+pub(crate) fn cancel_listener_readiness(
+    _id: i64,
+    _lease: crate::readiness::SubscriptionLease,
+) -> bool {
+    false
+}
 #[cfg(not(unix))]
 pub(crate) fn reset_server_handles() {}
 #[cfg(not(unix))]
