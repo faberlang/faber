@@ -112,15 +112,36 @@ class CheckReleaseBuildParity(unittest.TestCase):
             cargo.write_text(
                 "#!/bin/sh\n"
                 'case "$1" in --version) echo "cargo 1.99.1 fake"; exit 0;; esac\n'
-                'printf %s "${CARGO_ENCODED_RUSTFLAGS-<unset>}" > "$MARKER_DIR/encoded"\n'
-                'printf %s "${RUSTFLAGS-<unset>}" > "$MARKER_DIR/rustflags"\n'
-                "triple=\nprev=\n"
-                'for arg in "$@"; do [ "$prev" = --target ] && triple="$arg"; prev="$arg"; done\n'
-                'mkdir -p "$CARGO_TARGET_DIR/$triple/release"\n'
-                'printf \'#!/bin/sh\\necho "faber fake"\\n\' > "$CARGO_TARGET_DIR/$triple/release/faber-thin"\n'
-                'chmod +x "$CARGO_TARGET_DIR/$triple/release/faber-thin"\n'
-                'printf \'#!/bin/sh\\necho "faber fake"\\n\' > "$CARGO_TARGET_DIR/$triple/release/faber-full"\n'
-                'chmod +x "$CARGO_TARGET_DIR/$triple/release/faber-full"\n'
+                'printf \'%s\\n\' "${CARGO_ENCODED_RUSTFLAGS-<unset>}" >> "$MARKER_DIR/encoded"\n'
+                "bin=\n"
+                "triple=\n"
+                "prev=\n"
+                'for arg in "$@"; do\n'
+                '  case "$prev" in\n'
+                '    --bin) bin="$arg" ;;\n'
+                '    --target) triple="$arg" ;;\n'
+                "    -p)\n"
+                '      if [ "$1" = build ] && [ -n "${FABER_GENERATED_EMITTERS_DIR:-}" ]; then\n'
+                '        case "$arg" in\n'
+                "          faber-gen-*)\n"
+                '            name="${arg#faber-gen-}"\n'
+                '            mkdir -p "$FABER_GENERATED_EMITTERS_DIR"\n'
+                '            printf \'%s\\n\' "pub fn fixture() {}" > "$FABER_GENERATED_EMITTERS_DIR/$name.rs"\n'
+                "            ;;\n"
+                "        esac\n"
+                "      fi\n"
+                "      ;;\n"
+                "  esac\n"
+                '  prev="$arg"\n'
+                "done\n"
+                'if [ -n "$triple" ] && [ -n "$bin" ]; then\n'
+                '  printf %s "${CARGO_ENCODED_RUSTFLAGS-<unset>}" > "$MARKER_DIR/encoded.$bin"\n'
+                '  printf %s "${RUSTFLAGS-<unset>}" > "$MARKER_DIR/rustflags.$bin"\n'
+                '  mkdir -p "$CARGO_TARGET_DIR/$triple/release"\n'
+                '  printf \'#!/bin/sh\\necho "faber fake"\\n\' > "$CARGO_TARGET_DIR/$triple/release/$bin"\n'
+                '  chmod +x "$CARGO_TARGET_DIR/$triple/release/$bin"\n'
+                '  [ "$bin" = faber-full ] && exit 99\n'
+                "fi\n"
                 "exit 0\n",
                 encoding="utf-8",
             )
@@ -135,19 +156,25 @@ class CheckReleaseBuildParity(unittest.TestCase):
             env["CARGO_TARGET_DIR"] = str(tmpdir / "target")
             env["CARGO_ENCODED_RUSTFLAGS"] = "--cfg caller_injected"
             env.pop("RUSTFLAGS", None)
-            subprocess.run(
+            result = subprocess.run(
                 ["bash", str(RECIPE), "aarch64-apple-darwin"],
                 env=env,
                 capture_output=True,
                 text=True,
                 check=False,
             )
-            self.assertEqual((markers / "encoded").read_text(encoding="utf-8"), "<unset>")
-            rustflags = (markers / "rustflags").read_text(encoding="utf-8")
-            self.assertNotIn("-D warnings", rustflags)
-            self.assertIn("--remap-path-prefix", rustflags)
-            self.assertIn("=/cargo/registry", rustflags)
-            self.assertIn("=/cargo/git", rustflags)
+            self.assertEqual(result.returncode, 99, result.stdout + result.stderr)
+            encoded_lines = (markers / "encoded").read_text(encoding="utf-8").splitlines()
+            self.assertGreaterEqual(len(encoded_lines), 3)
+            self.assertTrue(all(line == "<unset>" for line in encoded_lines), encoded_lines)
+            for binary in ("faber-thin", "faber-full"):
+                with self.subTest(binary=binary):
+                    self.assertEqual((markers / f"encoded.{binary}").read_text(encoding="utf-8"), "<unset>")
+                    rustflags = (markers / f"rustflags.{binary}").read_text(encoding="utf-8")
+                    self.assertNotIn("-D warnings", rustflags)
+                    self.assertIn("--remap-path-prefix", rustflags)
+                    self.assertIn("=/cargo/registry", rustflags)
+                    self.assertIn("=/cargo/git", rustflags)
 
     def test_recipe_docs_only_name_existing_callers(self):
         documented_callers = (

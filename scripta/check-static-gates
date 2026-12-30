@@ -234,6 +234,7 @@ gate python3 scripta/check-workspace-lint-allows
 # One shipping build-and-package recipe (scripta/locked-release-build), shared
 # by release and local callers. Callers may not restate pipeline steps.
 gate python3 scripta/check-release-build-parity
+gate python3 scripta/check-release-build-parity-test.py
 # The dev-kit verification runs against a launcher with no Rust emitter (the
 # `rust` target is the external faber-emit-rust plugin); its fixture tests
 # prove that with a stub launcher.
