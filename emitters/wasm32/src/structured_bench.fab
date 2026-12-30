@@ -183,7 +183,7 @@ fn fmt_samples_ms(list<signed> xs) → string {
 }
 
 fn fmt_samples_us(list<signed> xs) → string {
-    return xs.map(fn (signed x) ∴ "§"(x)).join(", ")
+    return xs.map(fn (signed x) capture ∴ "§"(x)).join(", ")
 }
 
 fn make_diamond_mod(string name, string export_name, bool trapping) → ir.Module {
@@ -311,9 +311,7 @@ fn verify_case_semantics(string name, string st_path, string dp_path) → void {
                 expect_invoke(p, "safe_div", ["1", "4"], "25")
                 expect_trap(p, "safe_div", ["1", "0"])
             }
-            case "loop_sum" {
-                expect_invoke(p, "sum_to", ["100"], "5050")
-            }
+            case "loop_sum" then expect_invoke(p, "sum_to", ["100"], "5050")
             case "loop_gcd" {
                 expect_invoke(p, "gcd", ["48", "18"], "6")
                 expect_invoke(p, "gcd", ["1071", "462"], "21")
@@ -425,15 +423,7 @@ fn print_report(list<CaseStats> stats) → void {
 main {
     let string work_dir ← make_work_dir()
     let profile.TargetProfile wasm ← profile.wasm32()
-    let list<BenchCase> cases ← [
-        BenchCase { name ← "diamond_pure", module ← make_diamond_mod("diamond_pure_mod", "pick", false), export_name ← "pick", expect_kind ← stack_structured.StructuredKind.Diamond, bench_args ← ["1", "5"], bench_expect ← "105" },
-        BenchCase { name ← "diamond_trap", module ← make_diamond_mod("diamond_trap_mod", "safe_div", true), export_name ← "safe_div", expect_kind ← stack_structured.StructuredKind.Diamond, bench_args ← ["1", "4"], bench_expect ← "25" },
-        BenchCase { name ← "loop_sum", module ← make_sum_loop_mod(), export_name ← "sum_to", expect_kind ← stack_structured.StructuredKind.NaturalLoop, bench_args ← ["50000000"], bench_expect ← "1250000025000000" },
-        BenchCase { name ← "loop_gcd", module ← make_gcd_mod(), export_name ← "gcd", expect_kind ← stack_structured.StructuredKind.NaturalLoop, bench_args ← ["1071", "462"], bench_expect ← "21" },
-        BenchCase { name ← "loop_swap", module ← make_swap_loop_mod(), export_name ← "swap_n", expect_kind ← stack_structured.StructuredKind.NaturalLoop, bench_args ← ["11", "99", "50000000"], bench_expect ← "11" },
-        BenchCase { name ← "loop_self", module ← make_self_loop_mod(), export_name ← "self_sum", expect_kind ← stack_structured.StructuredKind.NaturalLoop, bench_args ← ["100", "0"], bench_expect ← "5050" },
-        BenchCase { name ← "irred", module ← make_irred_mod(), export_name ← "irred", expect_kind ← stack_structured.StructuredKind.FallbackDispatcher, bench_args ← ["1", "1000000", "0"], bench_expect ← "5500000" }
-    ]
+    let list<BenchCase> cases ← [BenchCase { name ← "diamond_pure", module ← make_diamond_mod("diamond_pure_mod", "pick", false), export_name ← "pick", expect_kind ← stack_structured.StructuredKind.Diamond, bench_args ← ["1", "5"], bench_expect ← "105" }, BenchCase { name ← "diamond_trap", module ← make_diamond_mod("diamond_trap_mod", "safe_div", true), export_name ← "safe_div", expect_kind ← stack_structured.StructuredKind.Diamond, bench_args ← ["1", "4"], bench_expect ← "25" }, BenchCase { name ← "loop_sum", module ← make_sum_loop_mod(), export_name ← "sum_to", expect_kind ← stack_structured.StructuredKind.NaturalLoop, bench_args ← ["50000000"], bench_expect ← "1250000025000000" }, BenchCase { name ← "loop_gcd", module ← make_gcd_mod(), export_name ← "gcd", expect_kind ← stack_structured.StructuredKind.NaturalLoop, bench_args ← ["1071", "462"], bench_expect ← "21" }, BenchCase { name ← "loop_swap", module ← make_swap_loop_mod(), export_name ← "swap_n", expect_kind ← stack_structured.StructuredKind.NaturalLoop, bench_args ← ["11", "99", "50000000"], bench_expect ← "11" }, BenchCase { name ← "loop_self", module ← make_self_loop_mod(), export_name ← "self_sum", expect_kind ← stack_structured.StructuredKind.NaturalLoop, bench_args ← ["100", "0"], bench_expect ← "5050" }, BenchCase { name ← "irred", module ← make_irred_mod(), export_name ← "irred", expect_kind ← stack_structured.StructuredKind.FallbackDispatcher, bench_args ← ["1", "1000000", "0"], bench_expect ← "5500000" }]
     mut list<CaseStats> stats ← empty
 
     for from cases let bc {

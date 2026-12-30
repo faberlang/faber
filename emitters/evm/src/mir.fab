@@ -13,18 +13,24 @@ import from "norma:text"
 
 @ public
 fn head_sym(sexp.Tree tree, signed id) → string {
-    if id ≺ 0 or ¬sexp.is_list(tree, id) then return ""
+    if id ≺ 0 or ¬ sexp.is_list(tree, id) {
+        return ""
+    }
 
     let list<signed> ks ← sexp.kids_of(tree, id)
 
-    if ks.length() ≡ 0 or ¬sexp.is_symbol(tree, ks[0]) then return ""
+    if ks.length() ≡ 0 or ¬ sexp.is_symbol(tree, ks[0]) {
+        return ""
+    }
 
     return sexp.text(tree, ks[0])
 }
 
 @ public
 fn find_child_by_tag(sexp.Tree tree, signed parent_id, string tag) → signed {
-    if parent_id ≺ 0 or ¬sexp.is_list(tree, parent_id) then return -1
+    if parent_id ≺ 0 or ¬ sexp.is_list(tree, parent_id) {
+        return -1
+    }
 
     let list<signed> ks ← sexp.kids_of(tree, parent_id)
 
@@ -40,7 +46,9 @@ fn find_child_by_tag(sexp.Tree tree, signed parent_id, string tag) → signed {
 # Read a named field value from a serde-encoded MIR struct `((k v) (k v) ...)`.
 @ public
 fn field_val(sexp.Tree tree, signed struct_id, string name) → signed {
-    if struct_id ≺ 0 or ¬sexp.is_list(tree, struct_id) then return -1
+    if struct_id ≺ 0 or ¬ sexp.is_list(tree, struct_id) {
+        return -1
+    }
 
     let list<signed> pairs ← sexp.kids_of(tree, struct_id)
 
@@ -48,7 +56,9 @@ fn field_val(sexp.Tree tree, signed struct_id, string name) → signed {
         if sexp.is_list(tree, pair_id) {
             let list<signed> pks ← sexp.kids_of(tree, pair_id)
 
-            if pks.length() ≽ 2 and sexp.is_symbol(tree, pks[0]) and sexp.text(tree, pks[0]) ≡ name then return pks[1]
+            if pks.length() ≽ 2 and sexp.is_symbol(tree, pks[0]) and sexp.text(tree, pks[0]) ≡ name {
+                return pks[1]
+            }
         }
     }
 
@@ -68,15 +78,21 @@ fn variant_tag(sexp.Tree tree, signed id) → string {
 # Inner value of a serde newtype variant `(Variant (newtype inner))`.
 @ public
 fn variant_newtype(sexp.Tree tree, signed id) → signed {
-    if id ≺ 0 or ¬sexp.is_list(tree, id) then return -1
+    if id ≺ 0 or ¬ sexp.is_list(tree, id) {
+        return -1
+    }
 
     let list<signed> ks ← sexp.kids_of(tree, id)
 
-    if ks.length() ≺ 2 or ¬sexp.is_list(tree, ks[1]) then return -1
+    if ks.length() ≺ 2 or ¬ sexp.is_list(tree, ks[1]) {
+        return -1
+    }
 
     let list<signed> inner ← sexp.kids_of(tree, ks[1])
 
-    if inner.length() ≽ 2 and sexp.is_symbol(tree, inner[0]) and sexp.text(tree, inner[0]) ≡ "newtype" then return inner[1]
+    if inner.length() ≽ 2 and sexp.is_symbol(tree, inner[0]) and sexp.text(tree, inner[0]) ≡ "newtype" {
+        return inner[1]
+    }
 
     return -1
 }
@@ -84,15 +100,21 @@ fn variant_newtype(sexp.Tree tree, signed id) → signed {
 # Struct field list of a serde struct variant `(Variant (struct ((k v) ...)))`.
 @ public
 fn variant_struct(sexp.Tree tree, signed id) → signed {
-    if id ≺ 0 or ¬sexp.is_list(tree, id) then return -1
+    if id ≺ 0 or ¬ sexp.is_list(tree, id) {
+        return -1
+    }
 
     let list<signed> ks ← sexp.kids_of(tree, id)
 
-    if ks.length() ≺ 2 or ¬sexp.is_list(tree, ks[1]) then return -1
+    if ks.length() ≺ 2 or ¬ sexp.is_list(tree, ks[1]) {
+        return -1
+    }
 
     let list<signed> inner ← sexp.kids_of(tree, ks[1])
 
-    if inner.length() ≽ 2 and sexp.is_symbol(tree, inner[0]) and sexp.text(tree, inner[0]) ≡ "struct" then return inner[1]
+    if inner.length() ≽ 2 and sexp.is_symbol(tree, inner[0]) and sexp.text(tree, inner[0]) ≡ "struct" {
+        return inner[1]
+    }
 
     return -1
 }
@@ -104,7 +126,9 @@ fn is_nil(sexp.Tree tree, signed id) → bool {
 
 @ public
 fn is_true(sexp.Tree tree, signed id) → bool {
-    if id ≺ 0 or ¬sexp.is_symbol(tree, id) then return false
+    if id ≺ 0 or ¬ sexp.is_symbol(tree, id) {
+        return false
+    }
 
     let string t ← sexp.text(tree, id)
     return t ≡ "#true" or t ≡ "#t"
@@ -121,7 +145,7 @@ fn parse_int_atom(sexp.Tree tree, signed id) → signed {
     if id ≺ 0 then return -1
 
     let string cleaned ← strip_leading_plus(sexp.text(tree, id))
-    let signed v ↤ cleaned ⊥ (-1)
+    let signed v ↤ cleaned ⊥ -1
     return v
 }
 
@@ -145,13 +169,15 @@ fn parse_i128_str(string raw) → i128 {
     mut i128 acc ← 0
     mut signed start ← 0
 
-    if raw.starts_with("-") or raw.starts_with("+") then start ← 1
+    if raw.starts_with("-") or raw.starts_with("+") {
+        start ← 1
+    }
 
     for range start ‥ bytes.length() let i {
-        let signed b ← (bytes[i] ↦ u8) ↦ signed
+        let signed b ↤ bytes[i] ↦ u8
 
         if b ≽ 48 and b ≼ 57 {
-            let i128 d ↤ (b - 48)
+            let i128 d ↤ b - 48
             acc ← acc * 10 + d
         }
     }
@@ -178,7 +204,9 @@ fn unquote_string(sexp.Tree tree, signed id) → string {
 
 @ public
 fn resolve_symbol(list<string> interner, signed sym_id) → string {
-    if sym_id ≺ 0 or sym_id ≽ interner.length() then return ""
+    if sym_id ≺ 0 or sym_id ≽ interner.length() {
+        return ""
+    }
 
     return interner[sym_id]
 }
@@ -198,7 +226,9 @@ fn mir_type_semantic(sexp.Tree mtree, signed mir_ty_node) → signed {
 fn mir_type_layout(sexp.Tree mtree, signed mir_ty_node) → signed {
     let signed lay ← field_val(mtree, mir_ty_node, "layout")
 
-    if lay ≺ 0 or is_nil(mtree, lay) then return -1
+    if lay ≺ 0 or is_nil(mtree, lay) {
+        return -1
+    }
 
     return parse_int_atom(mtree, lay)
 }

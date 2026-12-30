@@ -57,7 +57,9 @@ fn err_contract_meta(signed class_def, string issue, string shape) → ContractM
 fn method_param_abi_types(sexp.Tree htree, list<signed> type_nodes, signed params_list) → list<string> ∪ none {
     mut list<string> param_abi ← []
 
-    if params_list ≺ 0 or ¬sexp.is_list(htree, params_list) then return param_abi
+    if params_list ≺ 0 or ¬ sexp.is_list(htree, params_list) {
+        return param_abi
+    }
 
     let list<signed> pks ← sexp.kids_of(htree, params_list)
 
@@ -109,9 +111,7 @@ fn collect_contract_methods(sexp.Tree htree, list<signed> type_nodes, signed cla
     mut list<ContractMethodMeta> out_methods ← []
     mut map<string, bool> seen_selectors ← {}
 
-    if methods_node ≺ 0 {
-        return ContractMetadata { present ← true, class_def_id ← class_def, methods ← out_methods, err_issue ← "", err_shape ← "" }
-    }
+    if methods_node ≺ 0 then return ContractMetadata { present ← true, class_def_id ← class_def, methods ← out_methods, err_issue ← "", err_shape ← "" }
 
     let list<signed> mks ← sexp.kids_of(htree, methods_node)
 
@@ -128,7 +128,7 @@ fn collect_contract_methods(sexp.Tree htree, list<signed> type_nodes, signed cla
         let signed fnode ← mparts[2]
         let bool is_pub ← hir.has_annotation(htree, mparts[3], "publica", "public")
 
-        if ¬is_pub {
+        if ¬ is_pub {
             out_methods.append(ContractMethodMeta { def_id ← mdef, is_public ← false, selector ← 0 })
             continue
         }
@@ -147,7 +147,7 @@ fn collect_contract_methods(sexp.Tree htree, list<signed> type_nodes, signed cla
         let signed sel ← keccak.function_selector_u32(sig)
         let string skey ← "§"(sel)
 
-        if seen_selectors.get(skey) coalesce false then return err_contract_meta(class_def, "selector_collision", sig)
+        if seen_selectors.get(skey) ⁇ false then return err_contract_meta(class_def, "selector_collision", sig)
 
         seen_selectors[skey] ← true
         out_methods.append(ContractMethodMeta { def_id ← mdef, is_public ← true, selector ← sel })
@@ -157,7 +157,9 @@ fn collect_contract_methods(sexp.Tree htree, list<signed> type_nodes, signed cla
 }
 
 fn kids_or_empty(sexp.Tree tree, signed node_id) → list<signed> {
-    if node_id ≽ 0 and sexp.is_list(tree, node_id) then return sexp.kids_of(tree, node_id)
+    if node_id ≽ 0 and sexp.is_list(tree, node_id) {
+        return sexp.kids_of(tree, node_id)
+    }
 
     return []
 }
@@ -211,7 +213,7 @@ class EvmEmitter {
 
             if iks.length() ≺ 5 then continue
 
-            if ¬hir.has_evm_contract_annotation(self.htree, iks[3]) then continue
+            if ¬ hir.has_evm_contract_annotation(self.htree, iks[3]) then continue
 
             if selected.present then return err_contract_meta(-1, "multiple_contracts", "contract")
 
@@ -263,7 +265,7 @@ class EvmEmitter {
             }
 
             let signed fnode ↤ fnode_opt
-            let signed recv_local ← receivers.get(fkey) coalesce (-1)
+            let signed recv_local ← receivers.get(fkey) ⁇ (-1)
             mut frame.Frame fr ← frame.build_frame(self.htree, self.type_nodes, self.mtree, fnode, mut next_offset, recv_local)
 
             if fr.has_err() {
@@ -428,7 +430,7 @@ class EvmEmitter {
         let signed plid ← mir.parse_int_atom(self.mtree, mir.field_val(self.mtree, pnode, "local"))
 
         if target_fr.receiver ≡ plid {
-            if ¬caller_fr.is_receiver(self.mtree, arg_node) {
+            if ¬ caller_fr.is_receiver(self.mtree, arg_node) {
                 self.set_err("invalid_receiver_argument", "arg")
                 return
             }
@@ -508,7 +510,7 @@ class EvmEmitter {
         asm.jump(target_entry)
         asm.mark(cont)
 
-        if dest_node ≽ 0 and ¬mir.is_nil(self.mtree, dest_node) {
+        if dest_node ≽ 0 and ¬ mir.is_nil(self.mtree, dest_node) {
             asm.load(target_fr.result)
             self.store_destination(mut asm, caller_fr, dest_node)
         }
@@ -518,12 +520,12 @@ class EvmEmitter {
         let list<signed> cparams ← kids_or_empty(self.mtree, mir.field_val(self.mtree, conv, "params"))
         let signed rec ← mir.field_val(self.mtree, conv, "recovery")
         let list<signed> sdefs ← kids_or_empty(self.mtree, mir.field_val(self.mtree, conv, "struct_defaults"))
-        let bool has_rec ← rec ≽ 0 and ¬mir.is_nil(self.mtree, rec)
-        return cparams.length() ≡ 0 and ¬has_rec and sdefs.length() ≡ 0 and args.length() ≡ 1
+        let bool has_rec ← rec ≽ 0 and ¬ mir.is_nil(self.mtree, rec)
+        return cparams.length() ≡ 0 and ¬ has_rec and sdefs.length() ≡ 0 and args.length() ≡ 1
     }
 
     fn emit_convert(mut assemble.Assembly asm, frame.Frame fr, signed block_id, signed dest_node, signed conv, list<signed> args) → void {
-        if ¬self.check_convert_shape(conv, args) {
+        if ¬ self.check_convert_shape(conv, args) {
             self.set_err("unsupported_conversion_not_yet", "Convert")
             return
         }
@@ -543,10 +545,9 @@ class EvmEmitter {
             return
         }
 
-        let bool compatible ← (src_sc.kind ≡ numeric.SCALAR_INT and tgt_sc.kind ≡ numeric.SCALAR_INT)
-            or (src_sc.kind ≡ numeric.SCALAR_BOOL and tgt_sc.kind ≡ numeric.SCALAR_BOOL)
+        let bool compatible ← (src_sc.kind ≡ numeric.SCALAR_INT and tgt_sc.kind ≡ numeric.SCALAR_INT) or (src_sc.kind ≡ numeric.SCALAR_BOOL and tgt_sc.kind ≡ numeric.SCALAR_BOOL)
 
-        if ¬compatible {
+        if ¬ compatible {
             self.set_err("unsupported_conversion_not_yet", "Convert")
             return
         }
@@ -565,7 +566,7 @@ class EvmEmitter {
             return
         }
 
-        if dest_node ≽ 0 and ¬mir.is_nil(self.mtree, dest_node) {
+        if dest_node ≽ 0 and ¬ mir.is_nil(self.mtree, dest_node) {
             self.store_destination(mut asm, fr, dest_node)
         }
         else {
@@ -618,7 +619,7 @@ class EvmEmitter {
             let signed place ← mir.field_val(self.mtree, st, "place")
             let signed val ← mir.field_val(self.mtree, st, "value")
             let signed vid ← mir.parse_int_atom(self.mtree, mir.field_val(self.mtree, val, "id"))
-            let bool is_wrap ← wrapping_values.get("§"(vid)) coalesce false
+            let bool is_wrap ← wrapping_values.get("§"(vid)) ⁇ false
             let operations.OpError oe ← operations.emit_value(mut asm, fr, self.mtree, block_id, val, self.trap, is_wrap)
 
             if oe.is_err() {
@@ -664,7 +665,7 @@ class EvmEmitter {
     fn emit_return_term(mut assemble.Assembly asm, signed fnode, frame.Frame fr, signed block_id, signed kind) → void {
         let signed inner ← mir.variant_newtype(self.mtree, kind)
 
-        if inner ≽ 0 and ¬mir.is_nil(self.mtree, inner) {
+        if inner ≽ 0 and ¬ mir.is_nil(self.mtree, inner) {
             let operations.OpError oe ← operations.emit_operand(mut asm, fr, self.mtree, block_id, inner)
 
             if oe.is_err() {
@@ -858,7 +859,7 @@ class EvmEmitter {
         for from funcs let fnode {
             let signed src_node ← mir.field_val(self.mtree, fnode, "source")
 
-            if src_node ≽ 0 and ¬mir.is_nil(self.mtree, src_node) {
+            if src_node ≽ 0 and ¬ mir.is_nil(self.mtree, src_node) {
                 if mir.parse_int_atom(self.mtree, src_node) ≡ def_id {
                     matching.append(fnode)
                 }
@@ -939,13 +940,7 @@ class EvmEmitter {
         return true
     }
 
-    fn bind_one_contract_method(
-        signed class_def_id,
-        ContractMethodMeta m,
-        list<signed> funcs,
-        mut map<string, signed> receivers,
-        mut list<ContractEntry> entries
-    ) → void {
+    fn bind_one_contract_method(signed class_def_id, ContractMethodMeta m, list<signed> funcs, mut map<string, signed> receivers, mut list<ContractEntry> entries) → void {
         let signed fnode ← self.find_contract_method_mir(funcs, m.def_id)
 
         if self.has_err() then return
@@ -958,7 +953,7 @@ class EvmEmitter {
             return
         }
 
-        if ¬self.check_contract_receiver(class_def_id, pks[0]) then return
+        if ¬ self.check_contract_receiver(class_def_id, pks[0]) then return
 
         let string fkey ← "§"(fid)
 
@@ -993,7 +988,7 @@ class EvmEmitter {
             for from rr.order let rid {
                 let string rkey ← "§"(rid)
 
-                if ¬(seen_funcs.get(rkey) coalesce false) {
+                if ¬ (seen_funcs.get(rkey) ⁇ false) {
                     seen_funcs[rkey] ← true
                     order.append(rid)
                 }
@@ -1079,7 +1074,7 @@ class EvmEmitter {
             self.func_by_id["§"(fid)] ← fnode
             let signed src_node ← mir.field_val(self.mtree, fnode, "source")
 
-            if src_node ≽ 0 and ¬mir.is_nil(self.mtree, src_node) {
+            if src_node ≽ 0 and ¬ mir.is_nil(self.mtree, src_node) {
                 let string skey ← "§"(mir.parse_int_atom(self.mtree, src_node))
 
                 if self.func_by_source.get(skey) ⊨ none {
@@ -1095,7 +1090,7 @@ class EvmEmitter {
         for from funcs let fnode {
             let signed name_node ← mir.field_val(self.mtree, fnode, "name")
 
-            if name_node ≽ 0 and ¬mir.is_nil(self.mtree, name_node) {
+            if name_node ≽ 0 and ¬ mir.is_nil(self.mtree, name_node) {
                 if mir.resolve_symbol(self.interner, mir.parse_int_atom(self.mtree, name_node)) ≡ "evm_entry" {
                     matching.append(mir.parse_int_atom(self.mtree, mir.field_val(self.mtree, fnode, "id")))
                 }
@@ -1147,25 +1142,6 @@ class EvmEmitter {
 }
 
 @ public
-fn new_emitter(
-    sexp.Tree htree,
-    list<signed> type_nodes,
-    list<string> interner,
-    sexp.Tree mtree
-) → EvmEmitter {
-    return EvmEmitter {
-        htree ← htree,
-        type_nodes ← type_nodes,
-        interner ← interner,
-        mtree ← mtree,
-        func_by_id ← {},
-        func_by_source ← {},
-        frames ← {},
-        trap ← -1,
-        expected_recv_sem ← -1,
-        expected_recv_lay ← -2,
-        err_issue ← "",
-        err_shape ← "",
-        err_msg ← ""
-    }
+fn new_emitter(sexp.Tree htree, list<signed> type_nodes, list<string> interner, sexp.Tree mtree) → EvmEmitter {
+    return EvmEmitter { htree ← htree, type_nodes ← type_nodes, interner ← interner, mtree ← mtree, func_by_id ← {}, func_by_source ← {}, frames ← {}, trap ← -1, expected_recv_sem ← -1, expected_recv_lay ← -2, err_issue ← "", err_shape ← "", err_msg ← "" }
 }

@@ -17,35 +17,13 @@ import from "./names"
 
 @ public
 const signed DEFAULT_LIMBS = 16
+
 @ public
 const signed MAX_EXACT_BITS = 1024
 
 @ public
 fn new_exact_runtime() → ExactRuntime {
-    return ExactRuntime {
-        used = false,
-        num_limbs = DEFAULT_LIMBS,
-        slot_count = 0,
-        slot_map = {},
-        arr_sign = "",
-        arr_limb = "",
-        var_a = "",
-        var_b = "",
-        var_c = "",
-        var_d = "",
-        var_v = "",
-        var_m = "",
-        var_i = "",
-        var_j = "",
-        var_k = "",
-        var_p = "",
-        var_q = "",
-        var_r = "",
-        var_u = "",
-        var_w = "",
-        var_h = "",
-        var_t = ""
-    }
+    return ExactRuntime { used = false, num_limbs = DEFAULT_LIMBS, slot_count = 0, slot_map = {}, arr_sign = "", arr_limb = "", var_a = "", var_b = "", var_c = "", var_d = "", var_v = "", var_m = "", var_i = "", var_j = "", var_k = "", var_p = "", var_q = "", var_r = "", var_u = "", var_w = "", var_h = "", var_t = "" }
 }
 
 @ public
@@ -94,6 +72,7 @@ class ExactRuntime {
         if self.used then return
 
         self.used ← true
+
         # Reserve fixed scratch slots 0..3 so helper subroutines never shift.
         self.slot_count ← 4
         self.arr_sign ← namer.reserve_array_name("EX_S", "E")
@@ -133,9 +112,9 @@ class ExactRuntime {
 
     # Emit array DIMs once all exact slots and limb width are known.
     fn finalize_dims(names.Namer namer) → void {
-        if ¬self.used then return
+        if ¬ self.used then return
 
-        let signed max_slot ← self.slot_count ≻ 4 ✓ self.slot_count - 1 ✗ 3
+        let signed max_slot ← when self.slot_count ≻ 4 then self.slot_count - 1 else 3
         let signed last_limb ← self.num_limbs - 1
         namer.add_dim(self.arr_sign, "§"(max_slot))
         namer.add_dim(self.arr_limb, "§,§"(max_slot, last_limb))
@@ -175,7 +154,7 @@ class ExactRuntime {
 
         if digits.length() ≡ 0 then return
 
-        let signed sign ← neg ✓ -1 ✗ 1
+        let signed sign ← when neg then -1 else 1
         lst.text("§(§)=§"(es, slot, sign))
         mut signed idx ← 0
 
@@ -274,7 +253,7 @@ class ExactRuntime {
     }
 
     fn emit_subroutines(listing.Listing lst) → void {
-        if ¬self.used then return
+        if ¬ self.used then return
 
         let string s ← self.arr_sign
         let string l ← self.arr_limb
@@ -478,6 +457,7 @@ class ExactRuntime {
         lst.text("IF §(§)=0 THEN X=1/0"(s, b))
         lst.text("§=§(§)"(p, s, a))
         lst.text("§=§(§)"(q, s, b))
+
         # Save a, b, c, d on the stack? No stack — copy |a| to d? Better: save |b| in s2,
         # and run division directly reading |a| into s0/s1 BEFORE writing c or d!
         # Since we only write c and d at the very end, `a` and `b` stay untouched until then!
@@ -493,6 +473,7 @@ class ExactRuntime {
         lst.text("§(§)=1"(s, s2))
         lst.text("§=§"(a, h))
         lst.text("§=§"(c, k))
+
         # Find highest non-zero limb of `a` into `h`.
         lst.text("§=-1"(h))
         lst.text("FOR §=§ TO 0 STEP -1"(i, last_limb))
@@ -500,6 +481,7 @@ class ExactRuntime {
         lst.text("IF §>=0 THEN §=0"(h, i))
         lst.text("NEXT §"(i))
         lst.jump("IF §<0 THEN "(h), listing.helper_label("EX_DIV_OUT"))
+
         # Binary long division over bytes h..0 and bits 7..0.
         # Save original `a` in `v` and `b` in `m`? Wait: `EX_CMP_MAG` and `EX_SUB_MAG`
         # clobber `m` and use `a, b, c`. So keep original `a` in `v` (not touched by CMP/SUB),
@@ -511,6 +493,7 @@ class ExactRuntime {
         lst.text("FOR §=7 TO 0 STEP -1"(j))
         lst.text("§=INT(§(§,§)/§)"(w, l, a, i, r))
         lst.text("§=§-INT(§/2)*2"(u, w, w))
+
         # Shift R (s1) left 1 bit with carry-in `u`.
         lst.text("FOR §=0 TO §"(k, last_limb))
         lst.text("§=§(§,§)*2+§"(w, l, s1, k, u))
@@ -518,6 +501,7 @@ class ExactRuntime {
         lst.text("IF §<256 THEN §=0"(w, u))
         lst.text("§(§,§)=§-§*256"(l, s1, k, w, u))
         lst.text("NEXT §"(k))
+
         # Compare R (s1) vs |b| (s2) -> m
         lst.text("§=0"(m))
         lst.text("FOR §=§ TO 0 STEP -1"(k, last_limb))
@@ -526,6 +510,7 @@ class ExactRuntime {
         lst.text("IF §<>0 THEN §=0"(m, k))
         lst.text("NEXT §"(k))
         lst.jump("IF §<0 THEN "(m), listing.helper_label("EX_DIV_NB"))
+
         # R = R - |b|, Q_bit = 1
         lst.text("§=0"(u))
         lst.text("FOR §=0 TO §"(k, last_limb))
@@ -539,14 +524,17 @@ class ExactRuntime {
         lst.text("§=§/2"(r, r))
         lst.text("NEXT §"(j))
         lst.text("NEXT §"(i))
+
         # Check if remainder s1 is non-zero -> m
         lst.text("§=0"(m))
         lst.text("FOR §=0 TO §"(k, last_limb))
         lst.text("IF §(§,§)<>0 THEN §=1"(l, s1, k, m))
         lst.text("NEXT §"(k))
+
         # Floor & divisor-sign correction when p*q < 0 and remainder != 0.
         lst.jump("IF §*§>=0 THEN "(p, q), listing.helper_label("EX_DIV_SGN"))
         lst.jump("IF §=0 THEN "(m), listing.helper_label("EX_DIV_SGN"))
+
         # Increment Q (s0) by 1
         lst.text("§=1"(u))
         lst.text("FOR §=0 TO §"(k, last_limb))
@@ -555,6 +543,7 @@ class ExactRuntime {
         lst.text("IF §<256 THEN §=0"(w, u))
         lst.text("§(§,§)=§-§*256"(l, s0, k, w, u))
         lst.text("NEXT §"(k))
+
         # R = |b| - R
         lst.text("§=0"(u))
         lst.text("FOR §=0 TO §"(k, last_limb))
@@ -564,6 +553,7 @@ class ExactRuntime {
         lst.text("§(§,§)=§+§*256"(l, s1, k, w, u))
         lst.text("NEXT §"(k))
         lst.label(listing.helper_label("EX_DIV_SGN"))
+
         # Normalize signs of Q (s0) and R (s1)
         lst.text("§=0"(u))
         lst.text("FOR §=0 TO §"(k, last_limb))
@@ -575,6 +565,7 @@ class ExactRuntime {
         lst.text("IF §(§,§)<>0 THEN §=1"(l, s1, k, u))
         lst.text("NEXT §"(k))
         lst.text("§(§)=§*§"(s, s1, q, u))
+
         # Copy s0 -> c, s1 -> d
         lst.label(listing.helper_label("EX_DIV_OUT"))
         lst.text("§=§"(h, a))
@@ -601,7 +592,7 @@ class ExactRuntime {
         lst.jump("GOSUB ", listing.helper_label("EX_COPY"))
         lst.text("§=§"(a, h))
         lst.text("§=§"(c, k))
-        lst.text("§=\"\""(ts))
+        lst.text(«§=""»(ts))
         lst.label(listing.helper_label("EX_PR_LP"))
         lst.text("§=0"(u))
         lst.text("§=0"(r))
@@ -614,7 +605,7 @@ class ExactRuntime {
         lst.text("NEXT §"(i))
         lst.text("§=CHR$(48+§)+§"(ts, u, ts))
         lst.jump("IF §<>0 THEN "(r), listing.helper_label("EX_PR_LP"))
-        lst.text("IF §<0 THEN §=\"-\"+§"(p, ts, ts))
+        lst.text(«IF §<0 THEN §="-"+§»(p, ts, ts))
         lst.text("PRINT §"(ts))
         lst.text("RETURN")
     }
