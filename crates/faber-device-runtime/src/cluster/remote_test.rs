@@ -2576,3 +2576,266 @@ fn tcp_cluster_fabric_autonomous_bruck_allgather_delivers_exact_slices_across_si
         guard.wait_success();
     }
 }
+
+#[test]
+fn tcp_cluster_fabric_autonomous_mesh_ring_allgather_delivers_exact_slices_across_thirty_six_workers()
+ {
+    use radix_device_core::runtime::{InlineWord, LaunchSpan, SpanSyncKind, UnitExtent, UnitWrite};
+
+    if std::env::var_os("FABER_TEST_WORKER_CONFIG").is_some() {
+        return;
+    }
+
+    const WORKERS: usize = 36;
+    const PARTS_PER_WORKER: u32 = 2;
+    const TOTAL_PARTS: usize = WORKERS * (PARTS_PER_WORKER as usize);
+    const LANES_PER_PART: u64 = 256;
+    const SLICE_BYTES: u64 = LANES_PER_PART * 4;
+    const WORKER_SLICE_BYTES: u64 = (PARTS_PER_WORKER as u64) * SLICE_BYTES;
+    const TOTAL_BYTES: u64 = (TOTAL_PARTS as u64) * SLICE_BYTES;
+
+    let axes = factor_worker_mesh(WORKERS).expect("36 workers must factor into a 2D mesh");
+    assert_eq!(axes, vec![6, 6]);
+    let expected_rounds_per_worker: u64 = axes.iter().map(|&d| (d - 1) as u64).sum();
+    let expected_total_broadcasts = expected_rounds_per_worker * (WORKERS as u64);
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let pki = wire::bootstrap::EphemeralPki::generate().expect("ephemeral pki");
+    let job = pki.job();
+    let session = pki.session();
+
+    let write_identity = |prefix: &str, creds: &wire::Credentials| -> IdentityFiles {
+        let cert = dir.path().join(format!("{prefix}.cert.der"));
+        let key = dir.path().join(format!("{prefix}.key.der"));
+        let ca = dir.path().join(format!("{prefix}.ca.der"));
+        std::fs::write(&cert, &creds.certificate_chain[0]).unwrap();
+        std::fs::write(&key, &creds.private_key_der).unwrap();
+        std::fs::write(&ca, &creds.trust_roots[0]).unwrap();
+        IdentityFiles {
+            certificate: cert,
+            key,
+            ca,
+            inline: None,
+        }
+    };
+
+    let coord_fp = pki.coordinator_digest();
+    let coord_id = write_identity("coord", pki.coordinator_credentials());
+
+    let mut members = vec![MemberConfig {
+        worker: wire::WorkerId(0),
+        incarnation: pki.coordinator_incarnation(),
+        endpoint: String::new(),
+        certificate_sha256: coord_fp,
+        server_name: None,
+    }];
+    let mut addrs = Vec::with_capacity(WORKERS);
+    let mut ids = Vec::with_capacity(WORKERS);
+    let mut incs = Vec::with_capacity(WORKERS);
+    let san = vec!["127.0.0.1".to_owned()];
+    for idx in 0..WORKERS {
+        let worker_num = (idx + 1) as u64;
+        let (creds, fp, inc) = pki
+            .issue_worker(wire::WorkerId(worker_num), &san)
+            .expect("worker creds");
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        drop(listener);
+        members.push(MemberConfig {
+            worker: wire::WorkerId(worker_num),
+            incarnation: inc,
+            endpoint: addr.clone(),
+            certificate_sha256: fp,
+            server_name: None,
+        });
+        addrs.push(addr);
+        ids.push(write_identity(&format!("w{worker_num}"), &creds));
+        incs.push(inc);
+    }
+
+    let exe = std::env::current_exe().unwrap();
+    let mut worker_cfgs = Vec::with_capacity(WORKERS);
+    let mut guards = Vec::with_capacity(WORKERS);
+    for idx in 0..WORKERS {
+        let worker_num = (idx + 1) as u64;
+        let base_part = (idx as u32) * PARTS_PER_WORKER;
+        let partitions = (0..PARTS_PER_WORKER)
+            .map(|local| PartitionConfig {
+                id: base_part + local,
+                threads: 0,
+                budget_bytes: 1 << 20,
+                device_ordinal: Some(local),
+            })
+            .collect();
+        let cfg = ClusterWorkerConfig {
+            job,
+            session,
+            worker: wire::WorkerId(worker_num),
+            incarnation: incs[idx],
+            device: WorkerDeviceKind::FakeCuda,
+            endpoint: addrs[idx].clone(),
+            allow_non_loopback: false,
+            timeout_ms: 30_000,
+            partitions,
+            identity: ids[idx].clone(),
+            members: members.clone(),
+        };
+        let cfg_path = dir.path().join(format!("w{worker_num}.json"));
+        std::fs::write(&cfg_path, serde_json::to_vec(&cfg).unwrap()).unwrap();
+        let child = std::process::Command::new(&exe)
+            .args([
+                "--exact",
+                "cluster::worker::tests::worker_subprocess_helper",
+                "--nocapture",
+            ])
+            .env("FABER_TEST_WORKER_CONFIG", &cfg_path)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("spawn mesh-ring fake-cuda worker");
+        guards.push(TestChildGuard(Some(child)));
+        worker_cfgs.push(cfg);
+    }
+
+    let config = ClusterConfig {
+        coordinator: coord_id,
+        workers: worker_cfgs,
+        spawn_local: false,
+        local: false,
+        colocated_worker: None,
+    };
+    let (mut opened, _receipt, nodes) = open_gpu_cluster(config).expect("open 36x2 FakeCuda");
+    let ptx =
+        b".version 8.0\n.target sm_80\n.visible .entry k_allgather(.param .u64 p0, .param .u64 p1) { ret; }\n";
+    let module = opened
+        .runtime
+        .compile(&ModuleSource::new(
+            ptx.to_vec(),
+            vec!["k_allgather".to_owned()],
+        ))
+        .expect("compile across 36 workers");
+
+    let buf = opened
+        .runtime
+        .alloc_zeroed(TOTAL_BYTES)
+        .expect("alloc replicated output");
+
+    // Seed each partition's own slice directly on its worker so the Split launch's
+    // OwnWriteGather must assemble all 72 distinct 1 KiB slices via Stage 1 local fan-out +
+    // Stage 2 autonomous 10-round [6, 6] 2D Mesh Ring AllGather (0 wrap-around splits).
+    let mut expected = vec![0u8; TOTAL_BYTES as usize];
+    for part in 0..TOTAL_PARTS {
+        let worker_id = wire::WorkerId((part / (PARTS_PER_WORKER as usize) + 1) as u64);
+        let offset = (part as u64) * SLICE_BYTES;
+        let slice_data: Vec<u8> = (0..(SLICE_BYTES as usize))
+            .map(|i| (((part + 1) * 37 + i * 13) % 251) as u8)
+            .collect();
+        expected[(offset as usize)..((offset + SLICE_BYTES) as usize)].copy_from_slice(&slice_data);
+        let mut node = nodes[&worker_id].lock().unwrap();
+        let (&(_, hid), _) = node
+            .allocations
+            .iter()
+            .find(|&(&(p, _), _)| p == part as u32)
+            .expect("partition allocation");
+        node.write_for_partition(part as u32, hid, offset, &slice_data, true)
+            .expect("seed partition slice");
+    }
+
+    let lane_range = [0u8; 8];
+    let total_lanes = (TOTAL_PARTS as u64) * LANES_PER_PART;
+    let span = LaunchSpan::Split {
+        lane_range_arg: InlineWord {
+            argument: 1,
+            offset_bytes: 0,
+        },
+        lanes: total_lanes,
+        own_writes: vec![UnitWrite {
+            argument: 0,
+            base_bytes: 0,
+            bytes_per_unit: 4,
+            extent: UnitExtent::Whole,
+        }],
+        min_nonzero_u32: Vec::new(),
+        fault_records: Vec::new(),
+        slab_bindings: Vec::new(),
+    };
+    let args = [
+        Arg::Buffer {
+            id: buf.id,
+            offset_bytes: 0,
+            span_bytes: TOTAL_BYTES,
+        },
+        Arg::Bytes(&lane_range),
+    ];
+    opened
+        .runtime
+        .launch_spanned(
+            module,
+            "k_allgather",
+            &args,
+            LaunchGeometry::new([(total_lanes / 64) as u32, 1, 1], [64, 1, 1]),
+            &span,
+        )
+        .expect("36-worker autonomous 2D Mesh Ring AllGather");
+
+    let expected_cluster_bytes = ((WORKERS - 1) as u64) * TOTAL_BYTES;
+    let expected_per_worker_bytes = ((WORKERS - 1) as u64) * WORKER_SLICE_BYTES;
+    let mut total_broadcasts = 0u64;
+    let mut total_sent_bytes = 0u64;
+    for (&worker_id, node_arc) in &nodes {
+        let node = node_arc.lock().unwrap();
+        let broadcasts = node.cross_node_broadcast_count();
+        let sent_bytes = node.cross_node_sent_bytes();
+        assert_eq!(
+            broadcasts, expected_rounds_per_worker,
+            "worker {} issued {broadcasts} broadcasts, expected {expected_rounds_per_worker}",
+            worker_id.0
+        );
+        assert_eq!(
+            sent_bytes, expected_per_worker_bytes,
+            "worker {} sent {sent_bytes} bytes, expected {expected_per_worker_bytes}",
+            worker_id.0
+        );
+        total_broadcasts += broadcasts;
+        total_sent_bytes += sent_bytes;
+    }
+    assert_eq!(total_broadcasts, expected_total_broadcasts);
+    assert_eq!(total_sent_bytes, expected_cluster_bytes);
+
+    // Every partition on every worker must hold the exact gathered 72 KiB buffer.
+    for part in 0..TOTAL_PARTS {
+        let worker_id = wire::WorkerId((part / (PARTS_PER_WORKER as usize) + 1) as u64);
+        let mut node = nodes[&worker_id].lock().unwrap();
+        let (&(_, hid), _) = node
+            .allocations
+            .iter()
+            .find(|&(&(p, _), _)| p == part as u32)
+            .expect("partition allocation");
+        let got = node
+            .read_for_partition(part as u32, hid, 0, TOTAL_BYTES)
+            .expect("read gathered buffer");
+        assert_eq!(
+            got, expected,
+            "Mesh Ring AllGather mismatch on worker {} part {part}",
+            worker_id.0
+        );
+    }
+
+    let stats = opened.runtime.stats();
+    let span_stats = stats.span.as_ref().expect("span stats");
+    let gather_sync = span_stats
+        .syncs
+        .iter()
+        .find(|sync| sync.kind == SpanSyncKind::OwnWriteGather)
+        .expect("OwnWriteGather sync row");
+    assert_eq!(gather_sync.cluster_peer_bytes, expected_cluster_bytes);
+    assert_eq!(gather_sync.peer_bytes, (WORKERS as u64) * TOTAL_BYTES);
+
+    opened.runtime.sync().expect("sync_all");
+    opened.runtime.release(buf).expect("release_batch");
+    drop(nodes);
+    drop(opened);
+    for guard in &mut guards {
+        guard.wait_success();
+    }
+}
