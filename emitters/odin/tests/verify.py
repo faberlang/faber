@@ -10,7 +10,7 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-REPO_ROOT = ROOT.parent.parent
+REPO_ROOT = ROOT.parents[1]
 LIBRARY_HOME = REPO_ROOT / "native"
 EMITTER = ROOT / "src" / "main.fab"
 FIXTURES = ROOT / "tests" / "fixtures"
