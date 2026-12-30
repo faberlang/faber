@@ -150,7 +150,7 @@ flags; `--width N` opts into wrapping):
 | Code | Trigger | Idiomatic Fix |
 | --- | --- | --- |
 | `W0039` | Indexing unbounded `string[i]` (walks UTF-8, traps on non-ASCII) | Use `ascii`/`ascii[N]` for O(1) indexing, or `for from s let ch` for Unicode scalars. |
-| `W0046` | Cognitive complexity exceeds budget (default **12**; `[check] complexity-budget` / `kernel-complexity-budget`) | Flatten nesting with **depth-0 early-exit guards** (cost **0**!) and inline `⊥`/coalesce (cost **0**), or extract helpers. Six buckets sum to the score: `branches_guards`, `nesting`, `loops_scans`, `logical` (Cap2 `and`/`or`), `handlers`, `closures`. |
+| `W0046` | Cognitive complexity exceeds budget (default **12**; `[check] complexity-budget` / `kernel-complexity-budget`, `0` disables) | Flatten nesting with **depth-0 early-exit guards** (cost **0**!) and inline `⊥`/coalesce (cost **0**), or extract helpers. Six buckets sum to the score: `branches_guards`, `nesting`, `loops_scans`, `logical` (Cap2 `and`/`or`), `handlers`, `closures`. |
 | `W0047` | `@ public` on a class member | Drop it — class members are public by default (use `@ private` to hide). |
 | `W0049` | Leading `_` on a function name (`fn _helper`) | Drop `_` — declarations are private by default without `@ public`. |
 | `W0055` | Escaped `\"` inside `"…"` | Use guillemets `«she said "hi"»`. |

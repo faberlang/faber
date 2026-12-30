@@ -124,12 +124,12 @@ fn write_warning_diamond_package(root: &Path, main_offset: i64, shared_has_warni
         root.join("faber.toml"),
         "[package]\nname = \"warn-check\"\nversion = \"0.1.0\"\nedition = \"balbus\"\n\n\
          [paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n\
-         [check]\ncomplexity-budget = 0\n\n\
+         [check]\ncomplexity-budget = 1\n\n\
          [locale]\nlocale = \"en\"\n",
     )
     .unwrap();
     let shared_body = if shared_has_warning {
-        "if n ≻ 0 { return n + 1 }\n  if n ≺ 0 { return n - 1 }\n  return 2"
+        "mut signed out ← 2\n  if n ≻ 0 { out ← n + 1 }\n  if n ≺ 0 { out ← n - 1 }\n  return out"
     } else {
         "return n + 2"
     };

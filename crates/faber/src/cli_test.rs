@@ -811,13 +811,43 @@ fn cli_complexity_budget_absent_defaults_to_none_on_check() {
 }
 
 #[test]
-fn cli_complexity_budget_rejects_zero_and_non_numeric() {
-    let zero = Cli::try_parse_from(["faber", "check", "--complexity-budget", "0", "main.fab"]);
-    assert!(zero.is_err(), "budget 0 must fail clap validation (>= 1)");
+fn cli_complexity_budget_accepts_zero_and_rejects_non_numeric() {
+    let check_zero =
+        Cli::try_parse_from(["faber", "check", "--complexity-budget", "0", "main.fab"])
+            .expect("budget 0 disables W0046 and must parse");
+    let Some(crate::cli::Command::Check(args)) = check_zero.command else {
+        panic!("expected check subcommand");
+    };
+    assert_eq!(args.complexity_budget, Some(0));
+
+    let kernel_zero = Cli::try_parse_from([
+        "faber",
+        "check",
+        "--kernel-complexity-budget",
+        "0",
+        "main.fab",
+    ])
+    .expect("kernel budget 0 disables W0046 for kernels and must parse");
+    let Some(crate::cli::Command::Check(args)) = kernel_zero.command else {
+        panic!("expected check subcommand");
+    };
+    assert_eq!(args.kernel_complexity_budget, Some(0));
+
     let text = Cli::try_parse_from(["faber", "check", "--complexity-budget", "abc", "main.fab"]);
     assert!(
         text.is_err(),
         "non-numeric budget must fail clap u32 parsing"
+    );
+    let kernel_text = Cli::try_parse_from([
+        "faber",
+        "check",
+        "--kernel-complexity-budget",
+        "abc",
+        "main.fab",
+    ]);
+    assert!(
+        kernel_text.is_err(),
+        "non-numeric kernel budget must fail clap u32 parsing"
     );
 }
 
