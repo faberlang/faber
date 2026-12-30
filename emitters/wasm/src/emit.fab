@@ -528,6 +528,13 @@ class WasmEmitter {
         mut es.FnState st ← es.new_fn_state(ec.collect_boxed_defs(self.trees[self.tree_idx], fd.body_node), fd.param_types.length(), fd.ret_wasm_type, fd.ret_ty_id, self.option_target_code(fd.unit_id, fd.ret_ty_id), fd.is_failable, pa)
         st.track_str_relocs ← track_relocs
 
+        if fd.is_arena {
+            st.is_arena ← true
+            st.ret_kind ← fd.ret_kind
+            st.arena_exit_err_imp ← self.mod.imp_arena_exit_err
+            st.call(self.mod.imp_arena_enter)
+        }
+
         eso.emit_fn_param_boxing(mut st, self.mod, fd.param_defs, fd.param_types, fd.param_ty_ids, 0)
 
         let signed body_id ← fd.body_node
@@ -537,6 +544,9 @@ class WasmEmitter {
 
         if fd.ret_wasm_type ≢ 0 {
             st.op(binary.OP_UNREACHABLE)
+        }
+        elif fd.is_arena {
+            st.call(self.mod.imp_arena_exit_void)
         }
 
         let signed ? ← self.mod.add_func(fd.type_idx, st.extra_locals, st.code)
@@ -773,6 +783,7 @@ class WasmEmitter {
             }
 
             self.emit_leave_catches_above(mut st, -1)
+            es.emit_arena_exit_for_return(mut st, self.mod)
             st.op(binary.OP_RETURN)
             return
         }
