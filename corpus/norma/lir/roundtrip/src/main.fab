@@ -269,7 +269,7 @@ main {
 
     # Unicode scalars, not UTF-8 bytes, determine canonical line wrapping.
     do {
-        let program.Program unicode ← lir.decode(«(lir (schema 1) (name "éééééééééééééééééééééééééééééééééééééééééééééééééé") (data (obj data0 "d" (align 1) (readonly #true) (section "漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢") (bytes 0))))»)
+        let program.Program unicode ← lir.decode(«(lir (schema 1) (name "éééééééééééééééééééééééééééééééééééééééééééééééééé") (data (obj data0 "d" (align 1) (readonly §) (section "漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢") (bytes 0))))»(ht))
         let string printed ← lir.encode(unicode)
         assert printed.contains(«(name "éééééééééééééééééééééééééééééééééééééééééééééééééé")»)
         assert printed.contains(«(section "漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢")»)
