@@ -11,6 +11,138 @@ pub(super) struct SpaceMapOutput {
     element: MirType,
 }
 
+/// Match the compiler-generated destructuring prelude (`let <axis> = <binding>.<field>`).
+/// Returns `(local_def, local_name, local_ty, axis_index, span)` when every prelude
+/// statement is a plain axis projection of `binding`.
+fn destructured_point_prelude(
+    body: &HirBlock,
+    guard_prelude_len: usize,
+    binding: DefId,
+    domain: &radix_types::SpaceDomainSpec,
+    require_exact_axis_ty: bool,
+) -> Option<Vec<(DefId, Symbol, TypeId, usize, Span)>> {
+    let prelude = body.statements.get(..guard_prelude_len)?;
+    let mut entries = Vec::with_capacity(prelude.len());
+    for statement in prelude {
+        let HirStatementKind::Local(local) = &statement.kind else {
+            return None;
+        };
+        let Some(HirExpression { kind: HirExpressionKind::Field(subject, field), .. }) = &local.init else {
+            return None;
+        };
+        if !matches!(subject.kind, HirExpressionKind::Path(id) if id == binding) {
+            return None;
+        }
+        let axis = domain.axes.iter().position(|axis| axis.name == *field)?;
+        let ty = local.ty?;
+        if require_exact_axis_ty && ty != domain.axes[axis].ty {
+            return None;
+        }
+        entries.push((local.def_id, local.name, ty, axis, statement.span));
+    }
+    Some(entries)
+}
+
+/// Check whether a space-loop body and its guards only read individual axes or
+/// zero-argument domain methods of `binding` without needing the whole `Point`.
+fn point_binder_is_scalar(
+    remainder: &HirBlock,
+    guard: Option<&radix_hir::HirLoopGuard>,
+    filter: Option<&HirExpression>,
+    binding: DefId,
+    domain: &radix_types::SpaceDomainSpec,
+) -> bool {
+    struct PointUse<'a> {
+        binding: DefId,
+        domain: &'a radix_types::SpaceDomainSpec,
+        in_closure: bool,
+        found: bool,
+    }
+    impl PointUse<'_> {
+        fn is_binding(&self, expr: &HirExpression) -> bool {
+            matches!(expr.kind, HirExpressionKind::Path(id) if id == self.binding)
+        }
+
+        fn is_axis_field(&self, expr: &HirExpression) -> bool {
+            !self.in_closure
+                && matches!(
+                    &expr.kind,
+                    HirExpressionKind::Field(subject, field)
+                        if self.is_binding(subject)
+                            && self.domain.axes.iter().any(|axis| axis.name == *field)
+                )
+        }
+    }
+    impl radix_hir::visit::HirVisitor for PointUse<'_> {
+        fn visit_expr(&mut self, expr: &HirExpression) {
+            if self.found {
+                return;
+            }
+            match &expr.kind {
+                HirExpressionKind::Closure(..) => {
+                    let previous = self.in_closure;
+                    self.in_closure = true;
+                    radix_hir::visit::walk_expr(self, expr);
+                    self.in_closure = previous;
+                    return;
+                }
+                HirExpressionKind::Assign(target, value) | HirExpressionKind::CopyInto { target, value } => {
+                    if self.is_axis_field(target) {
+                        self.found = true;
+                        return;
+                    }
+                    self.visit_expr(target);
+                    self.visit_expr(value);
+                    return;
+                }
+                HirExpressionKind::ConversionAssign { target, source, recovery, .. } => {
+                    if self.is_axis_field(target) {
+                        self.found = true;
+                        return;
+                    }
+                    self.visit_expr(target);
+                    self.visit_expr(source);
+                    if let Some(recovery) = recovery {
+                        self.visit_expr(recovery);
+                    }
+                    return;
+                }
+                HirExpressionKind::Ref(_, inner) if self.is_axis_field(inner) => {
+                    self.found = true;
+                    return;
+                }
+                HirExpressionKind::Field(_, _) if self.is_axis_field(expr) => {
+                    return;
+                }
+                HirExpressionKind::MethodCall(subject, method, _, args, _)
+                    if !self.in_closure
+                        && args.is_empty()
+                        && self.is_binding(subject)
+                        && self.domain.method(*method).is_some() =>
+                {
+                    return;
+                }
+                HirExpressionKind::Path(id) if *id == self.binding => {
+                    self.found = true;
+                    return;
+                }
+                _ => {}
+            }
+            radix_hir::visit::walk_expr(self, expr);
+        }
+    }
+    use radix_hir::visit::HirVisitor as _;
+    let mut point_use = PointUse { binding, domain, in_closure: false, found: false };
+    point_use.visit_block(remainder);
+    if let Some(guard) = guard {
+        point_use.visit_expr(&guard.cond);
+    }
+    if let Some(filter) = filter {
+        point_use.visit_expr(filter);
+    }
+    !point_use.found
+}
+
 impl FunctionBuilder<'_> {
     pub(in crate::lower) fn lower_space_cardinality(
         &mut self,
@@ -512,6 +644,32 @@ impl FunctionBuilder<'_> {
                 return None;
             }
         };
+        let (guard_prelude_len, guard, filter) = loop_guards(expr);
+        let prelude_entries = if guard_prelude_len == 0 {
+            Some(Vec::new())
+        } else {
+            destructured_point_prelude(body, guard_prelude_len, binding, &descriptor.spec, !device)
+        };
+        let mut remainder_owned = None;
+        let scalar_point = if prelude_entries.is_some() {
+            let remainder = if guard_prelude_len == 0 {
+                body
+            } else {
+                let mut cloned = body.clone();
+                cloned.statements.drain(..guard_prelude_len);
+                remainder_owned.insert(cloned)
+            };
+            point_binder_is_scalar(remainder, guard, filter, binding, &descriptor.spec)
+        } else {
+            false
+        };
+        // A device point is represented by scalar fields, not an aggregate.
+        // Reject uses which need the whole value, as for an outer space lane.
+        if device && !scalar_point {
+            self.errors
+                .push(MirError::not_yet(expr.span, "virtual space point binder"));
+            return None;
+        }
         let index_ty = MirType::semantic(self.types.primitive(Primitive::Int));
         let bool_ty = MirType::semantic(self.types.primitive(Primitive::Bool));
         let index = self.next_local_id();
@@ -524,7 +682,7 @@ impl FunctionBuilder<'_> {
             index_ty,
             expr.span,
         );
-        let point_local = if device {
+        let point_local = if scalar_point {
             None
         } else {
             let local = self.next_local_id();
@@ -620,50 +778,11 @@ impl FunctionBuilder<'_> {
             );
             self.switch_to(admitted);
         }
-        let (guard_prelude_len, guard, filter) = loop_guards(expr);
-        let mut remainder = body.clone();
         let mut previous_fields = Vec::new();
-        if device {
-            // A device point is represented by scalar fields, not an aggregate.
-            // Reject uses which need the whole value, as for an outer space lane.
-            struct PointUse {
-                binding: DefId,
-                found: bool,
-            }
-            impl radix_hir::visit::HirVisitor for PointUse {
-                fn visit_expr(&mut self, expr: &HirExpression) {
-                    if let HirExpressionKind::Field(subject, _) = &expr.kind
-                        && matches!(subject.kind, HirExpressionKind::Path(id) if id == self.binding)
-                    {
-                        return;
-                    }
-                    if let HirExpressionKind::MethodCall(subject, _, _, args, _) = &expr.kind
-                        && args.is_empty()
-                        && matches!(subject.kind, HirExpressionKind::Path(id) if id == self.binding)
-                    {
-                        return;
-                    }
-                    if matches!(expr.kind, HirExpressionKind::Path(id) if id == self.binding) {
-                        self.found = true;
-                    }
-                    radix_hir::visit::walk_expr(self, expr);
-                }
-            }
-            use radix_hir::visit::HirVisitor as _;
-            remainder.statements.drain(..guard_prelude_len);
-            let mut point_use = PointUse { binding, found: false };
-            point_use.visit_block(&remainder);
-            if let Some(guard) = guard {
-                point_use.visit_expr(&guard.cond);
-            }
-            if let Some(filter) = filter {
-                point_use.visit_expr(filter);
-            }
-            if point_use.found {
-                self.errors
-                    .push(MirError::not_yet(expr.span, "virtual space point binder"));
-                return None;
-            }
+        if scalar_point {
+            // WHY: reuse `lane_point_fields` for host scalar loops too so `lower_field`
+            // and zero-arg space method calls read decoded axis locals directly without
+            // materializing a `MirAggregateKind::Point` aggregate per admitted visit.
             for (axis, place) in descriptor.spec.axes.iter().zip(&axis_places) {
                 let MirPlaceBase::Local(local) = place.base else {
                     return None;
@@ -671,26 +790,12 @@ impl FunctionBuilder<'_> {
                 let key = (binding, axis.name);
                 previous_fields.push((key, self.device.lane_point_fields.insert(key, local)));
             }
-            for statement in body.statements.get(..guard_prelude_len)? {
-                let HirStatementKind::Local(local) = &statement.kind else {
-                    return None;
-                };
-                let Some(HirExpression { kind: HirExpressionKind::Field(subject, field), .. }) = &local.init else {
-                    return None;
-                };
-                if !matches!(subject.kind, HirExpressionKind::Path(id) if id == binding) {
-                    return None;
-                }
-                let axis = descriptor
-                    .spec
-                    .axes
-                    .iter()
-                    .position(|axis| axis.name == *field)?;
+            for (def_id, local_name, local_ty, axis, span) in prelude_entries.unwrap_or_default() {
                 self.bind_head_value(
-                    (local.def_id, local.name),
-                    MirType::semantic(local.ty?),
+                    (def_id, local_name),
+                    MirType::semantic(local_ty),
                     MirOperand::Place(axis_places[axis].clone()),
-                    statement.span,
+                    span,
                 );
             }
         } else {
@@ -794,8 +899,8 @@ impl FunctionBuilder<'_> {
                 expr.span,
             );
             Some(())
-        } else if device {
-            self.lower_guarded_loop_body(&remainder, 0, guard, filter)
+        } else if scalar_point {
+            self.lower_guarded_loop_body(remainder_owned.as_ref().unwrap_or(body), 0, guard, filter)
         } else {
             self.lower_guarded_loop_body(body, guard_prelude_len, guard, filter)
         };

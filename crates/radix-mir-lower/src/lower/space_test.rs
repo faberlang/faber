@@ -1610,6 +1610,11 @@ fn demo() {
     );
     let tensor = find_mir_function(&lowered, "write_tensor");
     assert!(format!("{tensor:?}").contains("TensorSet"));
+    assert_eq!(
+        count_point_constructs(tensor),
+        0,
+        "destructured host space loop must not construct a Point"
+    );
     if std::env::var_os("FABER_DUMP_SPACE_LOOP_MIR").is_some() {
         eprintln!("{}", radix_mir::dump_program(lowered.validated.program()));
     }
@@ -2092,4 +2097,221 @@ fn observe() → record<values: tensor<signed, [3, 3]>, valid: tensor<bool, [3, 
             .count(),
         2
     );
+}
+
+fn count_point_constructs(func: &crate::lower::MirFunction) -> usize {
+    func.blocks
+        .iter()
+        .flat_map(|block| block.statements.iter())
+        .filter(|stmt| {
+            matches!(
+                &stmt.kind,
+                MirStatementKind::Construct { aggregate, .. } if aggregate.kind == MirAggregateKind::Point
+            )
+        })
+        .count()
+}
+
+#[test]
+fn host_space_loop_unused_binder_skips_point_construct() {
+    let lowered = lower_source_to_mir(
+        r#"
+space Grid {
+    axis size x ∈ [1, 2, 3]
+    axis size y ∈ [10, 20]
+    without x ≡ 2 and y ≡ 10
+}
+
+fn count_visits() → unsigned {
+    mut unsigned visits ← 0
+    for from Grid let p {
+        visits ← visits + 1
+    }
+    return visits
+}
+
+fn demo() {
+    assert count_visits() ≡ 5
+}
+"#,
+    );
+    let count_visits = find_mir_function(&lowered, "count_visits");
+    assert_eq!(
+        count_point_constructs(count_visits),
+        0,
+        "unused host space-loop binder must not construct a Point"
+    );
+    let demo = find_mir_function(&lowered, "demo");
+    assert!(crate::clif_jit_test::run_clif_jit_function(&lowered.validated, &lowered.interner, demo.id).is_empty());
+}
+
+#[test]
+fn host_space_loop_fields_and_destructuring_skip_point_construct() {
+    let lowered = lower_source_to_mir(
+        r#"
+space Patch<size Side> {
+    axis u32 edge ∈ [2, 4, 8]
+    axis u32 channels ∈ [1, 3, 4]
+    with Side % edge ≡ 0
+    without edge ≡ 4 and channels ≡ 3
+    fn samples() → u32 ∴ edge * edge * channels
+}
+
+space Patches = Patch<size 16>
+
+fn write_tensor(mut tensor<u32, [3, 3]> out) {
+    for from Patches at [i, j] let [edge, channels] {
+        out[[i, j]] ← edge * edge * channels
+    }
+}
+
+fn sum_fields() → u32 {
+    mut u32 sum ← 0
+    for from Patches let p {
+        sum ← sum + p.edge * p.edge * p.channels
+    }
+    return sum
+}
+
+fn sum_method() → u32 {
+    mut u32 sum ← 0
+    for from Patches let p {
+        sum ← sum + p.samples()
+    }
+    return sum
+}
+
+fn sum_destructured() → u32 {
+    mut u32 sum ← 0
+    for from Patches at [i, j] let [edge, channels] {
+        sum ← sum + edge * edge * channels
+    }
+    return sum
+}
+
+fn demo() {
+    assert sum_fields() ≡ 624
+    assert sum_method() ≡ 624
+    assert sum_destructured() ≡ 624
+}
+"#,
+    );
+    for name in ["write_tensor", "sum_fields", "sum_method", "sum_destructured"] {
+        let func = find_mir_function(&lowered, name);
+        assert_eq!(
+            count_point_constructs(func),
+            0,
+            "{name} must not construct a Point when only reading axes or zero-arg domain methods"
+        );
+    }
+    let demo = find_mir_function(&lowered, "demo");
+    assert!(crate::clif_jit_test::run_clif_jit_function(&lowered.validated, &lowered.interner, demo.id).is_empty());
+}
+
+#[test]
+fn host_space_loop_whole_point_use_materializes_point() {
+    let lowered = lower_source_to_mir(
+        r#"
+space Grid {
+    axis size x ∈ [2, 4]
+    axis size y ∈ [1, 3]
+}
+
+fn eval_point(point<Grid> p) → unsigned {
+    return p.x * 10 + p.y
+}
+
+fn sum_via_call() → unsigned {
+    mut unsigned sum ← 0
+    for from Grid let p {
+        sum ← sum + eval_point(p)
+    }
+    return sum
+}
+
+fn sum_via_ordinal() → signed {
+    mut signed sum ← 0
+    for from Grid let p {
+        sum ← sum + Grid.ordinal(p)
+    }
+    return sum
+}
+
+fn sum_via_alias() → unsigned {
+    mut unsigned sum ← 0
+    for from Grid let p {
+        let _ q ← p
+        sum ← sum + q.x + q.y
+    }
+    return sum
+}
+
+fn demo() {
+    assert sum_via_call() ≡ 128
+    assert sum_via_ordinal() ≡ 6
+    assert sum_via_alias() ≡ 20
+}
+"#,
+    );
+    for name in ["sum_via_call", "sum_via_ordinal", "sum_via_alias"] {
+        let func = find_mir_function(&lowered, name);
+        assert!(
+            count_point_constructs(func) >= 1,
+            "{name} must still construct a Point when the whole binder is used"
+        );
+    }
+    let demo = find_mir_function(&lowered, "demo");
+    assert!(crate::clif_jit_test::run_clif_jit_function(&lowered.validated, &lowered.interner, demo.id).is_empty());
+}
+
+#[test]
+fn host_space_loop_constrained_fields_preserve_filtering_without_point_construct() {
+    let lowered = lower_source_to_mir(
+        r#"
+space Base {
+    axis u32 x ∈ [1, 2, 3, 4]
+    axis u32 y ∈ [1, 2, 3]
+    without x ≡ 2 and y ≡ 2
+}
+
+space Filtered = Base { with x * y ≼ 6 }
+
+fn filtered_sum() → u32 {
+    mut u32 sum ← 0
+    for from Filtered let p if p.y ≢ 3 {
+        if p.x ≡ 4 { break }
+        if p.x ≡ 1 { continue }
+        sum ← sum + p.x * 10 + p.y
+    }
+    return sum
+}
+
+fn nested_sum() → u32 {
+    mut u32 sum ← 0
+    for from Filtered let [x, y] {
+        for from Filtered let q {
+            if q.x ≡ x and q.y ≡ y {
+                sum ← sum + 1
+            }
+        }
+    }
+    return sum
+}
+
+fn demo() {
+    assert filtered_sum() ≡ 84
+    assert nested_sum() ≡ 8
+}
+"#,
+    );
+    for name in ["filtered_sum", "nested_sum"] {
+        let func = find_mir_function(&lowered, name);
+        assert_eq!(
+            count_point_constructs(func),
+            0,
+            "{name} must not construct a Point for constrained host space loops reading fields"
+        );
+    }
+    let demo = find_mir_function(&lowered, "demo");
+    assert!(crate::clif_jit_test::run_clif_jit_function(&lowered.validated, &lowered.interner, demo.id).is_empty());
 }
