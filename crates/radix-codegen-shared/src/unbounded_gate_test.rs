@@ -125,3 +125,421 @@ fn plugin_inf_admission_is_limited_to_rust_wasm_isa_and_python_routes() {
         assert!(reject_unbounded_integer_for_plugin(&TypeTable::new(), target, plugin).is_ok());
     }
 }
+
+#[test]
+fn device_only_plugin_inf_admission_is_scoped_to_kernel_unit() {
+    use super::reject_unbounded_integer_for_plugin_in_hir;
+    use radix_hir::{
+        DefId, HirBlock, HirCallArg, HirExpression, HirExpressionKind, HirField, HirFunction,
+        HirId, HirItem, HirItemKind, HirMethod, HirModule, HirParam, HirParamMode, HirReceiver,
+        HirStatement, HirStatementKind, HirStruct,
+    };
+    use radix_lexer::{Interner, Span, Symbol};
+
+    fn make_func(
+        name: Symbol,
+        is_kernel: bool,
+        ret_ty: Option<radix_types::TypeId>,
+        params: Vec<HirParam>,
+        stmts: Vec<HirStatement>,
+    ) -> HirFunction {
+        HirFunction {
+            name,
+            type_params: Vec::new(),
+            params,
+            cli_args: None,
+            ret_ty,
+            err_ty: None,
+            body: Some(HirBlock {
+                statements: stmts,
+                expr: None,
+                span: Span::default(),
+                discipline: Default::default(),
+                breakable: None,
+                end: None,
+            }),
+            posture: Default::default(),
+            is_async: false,
+            is_generator: false,
+            is_capturing: false,
+            is_pure: false,
+            is_readonly: false,
+            is_static: false,
+            is_arena: false,
+            is_kernel,
+            test: None,
+            field_walk_template: false,
+            field_walk_instance: false,
+        }
+    }
+
+    fn make_item(id: u32, kind: HirItemKind) -> HirItem {
+        HirItem {
+            id: HirId(id),
+            def_id: DefId(id),
+            annotations: Vec::new(),
+            kind,
+            span: Span::default(),
+        }
+    }
+
+    fn path_expr(id: u32, def: u32, ty: Option<radix_types::TypeId>) -> HirExpression {
+        HirExpression {
+            id: HirId(id),
+            kind: HirExpressionKind::Path(DefId(def)),
+            ty,
+            span: Span::default(),
+        }
+    }
+
+    fn call_stmt(id: u32, callee_def: u32) -> HirStatement {
+        HirStatement {
+            id: HirId(id),
+            kind: HirStatementKind::Expr(HirExpression {
+                id: HirId(id + 1),
+                kind: HirExpressionKind::Call(
+                    Box::new(path_expr(id + 2, callee_def, None)),
+                    Vec::new(),
+                    Vec::new(),
+                    None,
+                ),
+                ty: None,
+                span: Span::default(),
+            }),
+            span: Span::default(),
+        }
+    }
+
+    fn method_call_stmt(
+        id: u32,
+        receiver_def: u32,
+        receiver_ty: radix_types::TypeId,
+        method: Symbol,
+    ) -> HirStatement {
+        HirStatement {
+            id: HirId(id),
+            kind: HirStatementKind::Expr(HirExpression {
+                id: HirId(id + 1),
+                kind: HirExpressionKind::MethodCall(
+                    Box::new(path_expr(id + 2, receiver_def, Some(receiver_ty))),
+                    method,
+                    Vec::new(),
+                    Vec::<HirCallArg>::new(),
+                    None,
+                ),
+                ty: None,
+                span: Span::default(),
+            }),
+            span: Span::default(),
+        }
+    }
+
+    fn module(items: Vec<HirItem>) -> HirModule {
+        HirModule {
+            items,
+            entry: None,
+            entry_annotations: Vec::new(),
+            entry_args_name: None,
+            entry_is_async: false,
+        }
+    }
+
+    let mut interner = Interner::new();
+    let mut types = TypeTable::new();
+    let inf_ty = types.sized_numeric(Primitive::Int, NumericWidth::Inf);
+    let i32_ty = types.primitive(Primitive::Int);
+    let struct_ty = types.intern(radix_types::Type::Struct(DefId(30)));
+    let inf_struct_ty = types.intern(radix_types::Type::Struct(DefId(31)));
+    let k_name = interner.intern("kern");
+    let h_name = interner.intern("host");
+    let helper_name = interner.intern("helper");
+    let leaf_name = interner.intern("leaf");
+    let s_name = interner.intern("DeviceData");
+    let inf_s_name = interner.intern("BadData");
+    let x_name = interner.intern("x");
+    let dev_m = interner.intern("dev_m");
+    let host_m = interner.intern("host_m");
+
+    let device_routes = [
+        ("cuda", "faber-emit-cuda"),
+        ("wgsl", "faber-emit-wgsl"),
+        ("wgsl-text", "faber-emit-wgsl"),
+    ];
+    let host_routes = [
+        ("go", "faber-emit-go"),
+        ("c", "faber-emit-c"),
+        ("cuda", "other"),
+    ];
+
+    // 1. Kernel-free module with host `inf`: admitted by device-only routes, refused by host routes.
+    let kernel_free = module(vec![make_item(
+        1,
+        HirItemKind::Function(Box::new(make_func(
+            h_name,
+            false,
+            Some(inf_ty),
+            Vec::new(),
+            Vec::new(),
+        ))),
+    )]);
+    for (target, plugin) in device_routes {
+        assert!(
+            reject_unbounded_integer_for_plugin_in_hir(&kernel_free, &types, target, plugin)
+                .is_ok(),
+            "kernel-free should pass {target} {plugin}"
+        );
+    }
+    for (target, plugin) in host_routes {
+        assert!(
+            reject_unbounded_integer_for_plugin_in_hir(&kernel_free, &types, target, plugin)
+                .is_err(),
+            "kernel-free must refuse {target} {plugin}"
+        );
+    }
+
+    // 2. Host-only `inf` alongside a clean kernel calling a clean helper and an uncalled `inf` method.
+    let host_only = module(vec![
+        make_item(
+            1,
+            HirItemKind::Function(Box::new(make_func(
+                k_name,
+                true,
+                Some(i32_ty),
+                vec![HirParam {
+                    def_id: DefId(40),
+                    name: x_name,
+                    ty: struct_ty,
+                    mode: HirParamMode::Owned,
+                    optional: false,
+                    sponte: false,
+                    default: None,
+                    span: Span::default(),
+                }],
+                vec![call_stmt(50, 2)],
+            ))),
+        ),
+        make_item(
+            2,
+            HirItemKind::Function(Box::new(make_func(
+                helper_name,
+                false,
+                Some(i32_ty),
+                Vec::new(),
+                Vec::new(),
+            ))),
+        ),
+        make_item(
+            3,
+            HirItemKind::Function(Box::new(make_func(
+                h_name,
+                false,
+                Some(inf_ty),
+                Vec::new(),
+                Vec::new(),
+            ))),
+        ),
+        make_item(
+            30,
+            HirItemKind::Struct(HirStruct {
+                name: s_name,
+                type_params: Vec::new(),
+                fields: vec![HirField {
+                    def_id: DefId(32),
+                    name: x_name,
+                    ty: i32_ty,
+                    modifier: None,
+                    sponte: false,
+                    annotations: Vec::new(),
+                    init: None,
+                    span: Span::default(),
+                }],
+                methods: vec![HirMethod {
+                    def_id: DefId(33),
+                    func: make_func(host_m, false, Some(inf_ty), Vec::new(), Vec::new()),
+                    annotations: Vec::new(),
+                    receiver: HirReceiver::Ref,
+                    span: Span::default(),
+                }],
+                implements: Vec::new(),
+            }),
+        ),
+    ]);
+    for (target, plugin) in device_routes {
+        assert!(
+            reject_unbounded_integer_for_plugin_in_hir(&host_only, &types, target, plugin).is_ok(),
+            "host-only inf should pass {target} {plugin}"
+        );
+    }
+    for (target, plugin) in host_routes {
+        assert!(
+            reject_unbounded_integer_for_plugin_in_hir(&host_only, &types, target, plugin).is_err(),
+            "host-only inf must refuse {target} {plugin}"
+        );
+    }
+
+    // 3. Direct `inf` on kernel signature is refused.
+    let direct_kernel = module(vec![make_item(
+        1,
+        HirItemKind::Function(Box::new(make_func(
+            k_name,
+            true,
+            Some(inf_ty),
+            Vec::new(),
+            Vec::new(),
+        ))),
+    )]);
+    for (target, plugin) in device_routes {
+        let err =
+            reject_unbounded_integer_for_plugin_in_hir(&direct_kernel, &types, target, plugin)
+                .unwrap_err();
+        assert!(
+            err.args
+                .iter()
+                .any(|arg| arg.name == "target" && arg.value == target)
+        );
+        assert!(
+            err.args
+                .iter()
+                .any(|arg| arg.name == "plugin" && arg.value == plugin)
+        );
+    }
+
+    // 4. Transitive callee `inf` (kernel -> helper -> leaf) is refused.
+    let transitive = module(vec![
+        make_item(
+            1,
+            HirItemKind::Function(Box::new(make_func(
+                k_name,
+                true,
+                Some(i32_ty),
+                Vec::new(),
+                vec![call_stmt(50, 2)],
+            ))),
+        ),
+        make_item(
+            2,
+            HirItemKind::Function(Box::new(make_func(
+                helper_name,
+                false,
+                Some(i32_ty),
+                Vec::new(),
+                vec![call_stmt(60, 3)],
+            ))),
+        ),
+        make_item(
+            3,
+            HirItemKind::Function(Box::new(make_func(
+                leaf_name,
+                false,
+                Some(inf_ty),
+                Vec::new(),
+                Vec::new(),
+            ))),
+        ),
+    ]);
+    for (target, plugin) in device_routes {
+        assert!(
+            reject_unbounded_integer_for_plugin_in_hir(&transitive, &types, target, plugin)
+                .is_err(),
+            "transitive inf must refuse {target} {plugin}"
+        );
+    }
+
+    // 5. Kernel reaching a struct with an `inf` field is refused.
+    let field_inf = module(vec![
+        make_item(
+            1,
+            HirItemKind::Function(Box::new(make_func(
+                k_name,
+                true,
+                Some(i32_ty),
+                vec![HirParam {
+                    def_id: DefId(41),
+                    name: x_name,
+                    ty: inf_struct_ty,
+                    mode: HirParamMode::Owned,
+                    optional: false,
+                    sponte: false,
+                    default: None,
+                    span: Span::default(),
+                }],
+                Vec::new(),
+            ))),
+        ),
+        make_item(
+            31,
+            HirItemKind::Struct(HirStruct {
+                name: inf_s_name,
+                type_params: Vec::new(),
+                fields: vec![HirField {
+                    def_id: DefId(34),
+                    name: x_name,
+                    ty: inf_ty,
+                    modifier: None,
+                    sponte: false,
+                    annotations: Vec::new(),
+                    init: None,
+                    span: Span::default(),
+                }],
+                methods: Vec::new(),
+                implements: Vec::new(),
+            }),
+        ),
+    ]);
+    assert!(
+        reject_unbounded_integer_for_plugin_in_hir(&field_inf, &types, "cuda", "faber-emit-cuda")
+            .is_err()
+    );
+
+    // 6. Kernel calling a struct method that touches `inf` is refused.
+    let method_inf = module(vec![
+        make_item(
+            1,
+            HirItemKind::Function(Box::new(make_func(
+                k_name,
+                true,
+                Some(i32_ty),
+                vec![HirParam {
+                    def_id: DefId(42),
+                    name: x_name,
+                    ty: struct_ty,
+                    mode: HirParamMode::Owned,
+                    optional: false,
+                    sponte: false,
+                    default: None,
+                    span: Span::default(),
+                }],
+                vec![method_call_stmt(70, 42, struct_ty, dev_m)],
+            ))),
+        ),
+        make_item(
+            30,
+            HirItemKind::Struct(HirStruct {
+                name: s_name,
+                type_params: Vec::new(),
+                fields: vec![HirField {
+                    def_id: DefId(32),
+                    name: x_name,
+                    ty: i32_ty,
+                    modifier: None,
+                    sponte: false,
+                    annotations: Vec::new(),
+                    init: None,
+                    span: Span::default(),
+                }],
+                methods: vec![HirMethod {
+                    def_id: DefId(35),
+                    func: make_func(dev_m, false, Some(inf_ty), Vec::new(), Vec::new()),
+                    annotations: Vec::new(),
+                    receiver: HirReceiver::Ref,
+                    span: Span::default(),
+                }],
+                implements: Vec::new(),
+            }),
+        ),
+    ]);
+    assert!(
+        reject_unbounded_integer_for_plugin_in_hir(&method_inf, &types, "cuda", "faber-emit-cuda")
+            .is_err()
+    );
+}

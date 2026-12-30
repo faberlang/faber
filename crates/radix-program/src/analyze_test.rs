@@ -2007,5 +2007,146 @@ shared = "templates"
     );
 }
 
+#[test]
+fn preflight_external_emitter_isolates_host_inf_for_device_only_routes() {
+    let dir = temp_root("device-inf-preflight");
+    let entry = dir.join("main.fab");
+    let config = Config::default().with_locale_pack(radix_module::locale::latin_locale_pack());
+
+    let assert_both = |package: &AnalyzedProgram, target: &str, plugin: &str, expect_ok: bool| {
+        let pkg_res = preflight_external_emitter(package, target, plugin);
+        assert_eq!(
+            pkg_res.is_ok(),
+            expect_ok,
+            "package preflight {target}/{plugin}: {pkg_res:?}"
+        );
+        let node = package.entry_node().expect("entry node");
+        let node_res =
+            super::preflight_external_emitter_node(&node.path, &node.analysis, target, plugin);
+        assert_eq!(
+            node_res.is_ok(),
+            expect_ok,
+            "node preflight {target}/{plugin}: {node_res:?}"
+        );
+        if let Err(diag) = pkg_res {
+            for (key, value) in [
+                ("issue", "inf_target_unsupported_not_yet"),
+                ("type", "inf"),
+                ("target", target),
+                ("plugin", plugin),
+            ] {
+                assert!(
+                    diag.args
+                        .iter()
+                        .any(|arg| arg.name == key && arg.value == value),
+                    "{diag:?}"
+                );
+            }
+        }
+    };
+
+    // Host-only `inf` alongside a clean kernel and clean helper.
+    fs::write(
+        &entry,
+        r#"
+@ nucleum
+functio clean_helper(i32 x) → i32 { redde x }
+functio host_only(inf x) → inf { redde x }
+@ nucleum
+functio dev_kernel(i32 x) → i32 { redde clean_helper(x) }
+"#,
+    )
+    .unwrap();
+    let host_only = analyze_package(&config, &entry, &test_seams()).expect("analyze host-only");
+    assert_both(&host_only, "cuda", "faber-emit-cuda", true);
+    assert_both(&host_only, "wgsl", "faber-emit-wgsl", true);
+    assert_both(&host_only, "go", "faber-emit-go", false);
+    assert_both(&host_only, "c", "faber-emit-c", false);
+
+    // Kernel-free module with host `inf`.
+    fs::write(&entry, "functio host_only(inf x) → inf { redde x }\n").unwrap();
+    let kernel_free = analyze_package(&config, &entry, &test_seams()).expect("analyze kernel-free");
+    assert_both(&kernel_free, "cuda", "faber-emit-cuda", true);
+    assert_both(&kernel_free, "wgsl", "faber-emit-wgsl", true);
+    assert_both(&kernel_free, "go", "faber-emit-go", false);
+    assert_both(&kernel_free, "c", "faber-emit-c", false);
+
+    // Semantic analysis rejects `inf` authored directly inside `@ nucleum` (E0679), so exercise
+    // the preflight boundary directly by wiring the analyzed `dev_kernel` to call `host_only`
+    // (transitive callee) and separately marking `host_only` as a kernel (direct).
+    let mut transitive_inf = host_only;
+    let node = transitive_inf
+        .nodes
+        .values_mut()
+        .next()
+        .expect("entry node");
+    let host_def = node
+        .analysis
+        .hir
+        .items
+        .iter()
+        .find_map(|item| match &item.kind {
+            radix_module::hir::HirItemKind::Function(func)
+                if node.analysis.interner.resolve(func.name) == "host_only" =>
+            {
+                Some(item.def_id)
+            }
+            _ => None,
+        })
+        .expect("host_only def");
+    let kernel_item = node
+        .analysis
+        .hir
+        .items
+        .iter_mut()
+        .find(|item| match &item.kind {
+            radix_module::hir::HirItemKind::Function(func) => func.is_kernel,
+            _ => false,
+        })
+        .expect("kernel item");
+    if let radix_module::hir::HirItemKind::Function(func) = &mut kernel_item.kind
+        && let Some(body) = &mut func.body
+    {
+        body.statements.push(radix_module::hir::HirStatement {
+            id: radix_module::hir::HirId(9000),
+            kind: radix_module::hir::HirStatementKind::Expr(radix_module::hir::HirExpression {
+                id: radix_module::hir::HirId(9001),
+                kind: radix_module::hir::HirExpressionKind::Call(
+                    Box::new(radix_module::hir::HirExpression {
+                        id: radix_module::hir::HirId(9002),
+                        kind: radix_module::hir::HirExpressionKind::Path(host_def),
+                        ty: None,
+                        span: radix_module::lexer::Span::default(),
+                    }),
+                    Vec::new(),
+                    Vec::new(),
+                    None,
+                ),
+                ty: None,
+                span: radix_module::lexer::Span::default(),
+            }),
+            span: radix_module::lexer::Span::default(),
+        });
+    }
+    assert_both(&transitive_inf, "cuda", "faber-emit-cuda", false);
+    assert_both(&transitive_inf, "wgsl", "faber-emit-wgsl", false);
+    assert_both(&transitive_inf, "go", "faber-emit-go", false);
+    assert_both(&transitive_inf, "c", "faber-emit-c", false);
+
+    let mut direct_inf = kernel_free;
+    let node = direct_inf.nodes.values_mut().next().expect("entry node");
+    for item in &mut node.analysis.hir.items {
+        if let radix_module::hir::HirItemKind::Function(func) = &mut item.kind {
+            func.is_kernel = true;
+        }
+    }
+    assert_both(&direct_inf, "cuda", "faber-emit-cuda", false);
+    assert_both(&direct_inf, "wgsl", "faber-emit-wgsl", false);
+    assert_both(&direct_inf, "go", "faber-emit-go", false);
+    assert_both(&direct_inf, "c", "faber-emit-c", false);
+
+    let _ = fs::remove_dir_all(dir);
+}
+
 #[path = "read_observer_test.rs"]
 mod read_observer_test;

@@ -238,11 +238,14 @@ pub fn preflight_external_emitter_node(
                 .with_span(span));
         }
     }
-    if let Err(error) = radix_codegen_shared::unbounded_gate::reject_unbounded_integer_for_plugin(
-        &analysis.types,
-        target,
-        plugin,
-    ) {
+    if let Err(error) =
+        radix_codegen_shared::unbounded_gate::reject_unbounded_integer_for_plugin_in_hir(
+            &analysis.hir,
+            &analysis.types,
+            target,
+            plugin,
+        )
+    {
         return Err(Diagnostic::codegen_error(&error.message)
             .with_file(path.display().to_string())
             .with_args(error.args));
