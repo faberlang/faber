@@ -1,6 +1,39 @@
 use super::*;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+
+#[test]
+fn history_lifetime_budget() {
+    // A model of a branch-owned store: removing a branch discards its values,
+    // but never rolls back the process-wide allocator.
+    let counter = AtomicU32::new(1);
+    let mut store = HashMap::new();
+    let mut old = Vec::new();
+    for branch in 0..3 {
+        for kind in [HandleKind::Agent, HandleKind::Task, HandleKind::Event] {
+            let handle = allocate_with_limit(&counter, kind, 9).unwrap();
+            assert!(old.iter().all(|previous| *previous != handle));
+            assert_eq!(handle.to_string().parse::<AgentHandle>().unwrap(), handle);
+            store.insert(handle, branch);
+            old.push(handle);
+        }
+        for handle in &old[..old.len() - 3] {
+            assert!(!store.contains_key(handle));
+        }
+        store.clear();
+        assert!(old.iter().all(|handle| !store.contains_key(handle)));
+    }
+    assert_eq!(counter.load(Ordering::Relaxed), 10);
+    for kind in [HandleKind::Agent, HandleKind::Task, HandleKind::Event] {
+        assert!(allocate_with_limit(&counter, kind, 9).is_err());
+    }
+    assert_eq!(counter.load(Ordering::Relaxed), 10);
+    assert!(AgentHandle::try_from(0).is_err());
+    assert_eq!(std::mem::size_of::<Option<AgentHandle>>(), 4);
+    for text in ["a001", "t002", "r003", "w004", "e005"] {
+        assert_eq!(text.parse::<AgentHandle>().unwrap().to_string(), text);
+    }
+}
 
 #[test]
 fn codec_round_trips_and_formats_boundaries() {
