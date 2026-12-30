@@ -284,10 +284,11 @@ impl TypeChecker<'_> {
         named_space_axis_source_with(expr, self.resolver)
     }
 
-    /// Check a named ordinary space domain supplying coordinates for a point-valued axis
-    /// (Rulings 2, 3, and 5).
+    /// Check a named finite space or mapping domain supplying coordinates for a
+    /// point-valued axis (Rulings 2, 3, and 5).
     fn check_space_axis_named_domain(
         &mut self,
+        space_name: Symbol,
         axis: &mut HirSpaceAxis,
         source_def: DefId,
     ) -> Option<SpaceAxisSpec> {
@@ -296,14 +297,6 @@ impl TypeChecker<'_> {
         let domain_span = axis.domain.span;
         axis.domain.ty = Some(self.types.space(source_def));
 
-        if self.types.space_mapping(source_def).is_some() {
-            self.error_id(
-                SemanticErrorKind::TypeMismatch,
-                DiagnosticId::SpaceMappingNotImplemented,
-                domain_span,
-            );
-            return None;
-        }
         let dest_ref = match self.types.get(axis_ty).clone() {
             Type::Point(space_ref) => space_ref,
             Type::Error => return None,
@@ -316,19 +309,60 @@ impl TypeChecker<'_> {
                 return None;
             }
         };
-        let Some(source_spec) = self.types.space_domain(source_def) else {
-            return None;
-        };
-        if !source_spec.type_param_names.is_empty() {
-            self.emit_axis_error(
-                DiagnosticId::SpaceAxisDomainShapeUnsupported,
-                SemanticErrorKind::TypeMismatch,
-                axis_name,
-                domain_span,
-            );
-            return None;
-        }
         let source_ref = SpaceRef::Named(source_def);
+        if let Some(mapping_spec) = self.types.space_mapping(source_def) {
+            if !mapping_spec.type_param_names.is_empty() {
+                self.emit_axis_error(
+                    DiagnosticId::SpaceAxisDomainShapeUnsupported,
+                    SemanticErrorKind::TypeMismatch,
+                    axis_name,
+                    domain_span,
+                );
+                return None;
+            }
+            match radix_types::space_mapping::mapping_operands(&source_ref, self.types) {
+                Ok(Some(operands)) if operands.refinements.is_empty() => {}
+                Ok(Some(_)) => {
+                    self.error_id(
+                        SemanticErrorKind::TypeMismatch,
+                        DiagnosticId::SpaceMappingNotImplemented,
+                        domain_span,
+                    );
+                    return None;
+                }
+                Ok(None) => return None,
+                Err(radix_types::space_mapping::MappingCountError::Recursion) => {
+                    self.error_id_with_args(
+                        SemanticErrorKind::CircularDependency,
+                        DiagnosticId::SpaceDerivedCycle,
+                        domain_span,
+                        &[("name", self.member_display_name(space_name))],
+                    );
+                    return None;
+                }
+                Err(_) => {
+                    self.error_id(
+                        SemanticErrorKind::TypeMismatch,
+                        DiagnosticId::SpaceMappingNotImplemented,
+                        domain_span,
+                    );
+                    return None;
+                }
+            }
+        } else {
+            let Some(source_spec) = self.types.space_domain(source_def) else {
+                return None;
+            };
+            if !source_spec.type_param_names.is_empty() {
+                self.emit_axis_error(
+                    DiagnosticId::SpaceAxisDomainShapeUnsupported,
+                    SemanticErrorKind::TypeMismatch,
+                    axis_name,
+                    domain_span,
+                );
+                return None;
+            }
+        }
         // Ruling 5: every admitted member of the source domain must satisfy the axis's
         // declared coordinate type. Later outer constraints cannot repair an invalid axis.
         if self.types.space_ref_subset(&source_ref, &dest_ref) != Some(true) {
@@ -930,14 +964,14 @@ impl TypeChecker<'_> {
     /// Check one statically declared [`HirSpaceAxis`] domain against its declared type.
     fn check_space_axis(
         &mut self,
-        _space_name: Symbol,
+        space_name: Symbol,
         axis: &mut HirSpaceAxis,
     ) -> Option<SpaceAxisSpec> {
         let axis_ty = axis.ty;
         let axis_name = axis.name;
         let domain_span = axis.domain.span;
         if let Some(source_def) = self.named_space_axis_source(&axis.domain) {
-            return self.check_space_axis_named_domain(axis, source_def);
+            return self.check_space_axis_named_domain(space_name, axis, source_def);
         }
         let site = StoreSite::new(HirStoreKind::Element)
             .named(axis_name)
@@ -3709,17 +3743,24 @@ fn reconstruct_space_axis(
         }
         _ => {
             let source_def = named_space_axis_source_with(&axis.domain, resolver)?;
-            if types.space_mapping(source_def).is_some() {
-                return None;
-            }
             let Type::Point(dest_ref) = types.get(axis.ty).clone() else {
                 return None;
             };
-            let source_spec = types.space_domain(source_def)?;
-            if !source_spec.type_param_names.is_empty() {
-                return None;
-            }
             let source_ref = SpaceRef::Named(source_def);
+            if let Some(mapping_spec) = types.space_mapping(source_def) {
+                if !mapping_spec.type_param_names.is_empty() {
+                    return None;
+                }
+                match radix_types::space_mapping::mapping_operands(&source_ref, types) {
+                    Ok(Some(operands)) if operands.refinements.is_empty() => {}
+                    _ => return None,
+                }
+            } else {
+                let source_spec = types.space_domain(source_def)?;
+                if !source_spec.type_param_names.is_empty() {
+                    return None;
+                }
+            }
             if types.space_ref_subset(&source_ref, &dest_ref) != Some(true) {
                 return None;
             }

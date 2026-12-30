@@ -205,11 +205,14 @@ pub enum SpaceAxisDomain {
         /// Positive integer stride (defaults to `1`).
         step: u64,
     },
-    /// Named ordinary space domain supplying finite point coordinates (`axis point<D> a ∈ S`).
+    /// Admitted finite ordinary space or mapping domain supplying point coordinates
+    /// (`axis point<D> a ∈ S`).
     ///
-    /// Under Ruling 3, the outer axis extent is the admitted member count `S.length()`
-    /// rather than `S.capacity()`. Under Ruling 5, every admitted member of the source
-    /// must satisfy the axis's declared coordinate type.
+    /// Under Rulings 2 and 3, a named point- or function-valued axis contributes
+    /// exactly one logical dimension with extent equal to the inner domain's
+    /// admitted member count (`S.length()`) rather than expanding into one axis
+    /// per key or inner coordinate. Under Ruling 5, every admitted member of the
+    /// source must satisfy the axis's declared coordinate type.
     Space(SpaceRef),
 }
 
@@ -341,9 +344,38 @@ impl SpaceAxisDomain {
                 Ok(types.unspecified_shape())
             }
             Self::Space(source_ref) => {
-                // Ruling 3: a nested point axis has extent equal to the inner space's
-                // admitted member count (`Inner.length()`), computed without expanding
-                // any coordinate list.
+                // Ruling 3: a nested point or mapping axis has extent equal to the inner
+                // domain's admitted member count (`Inner.length()`), computed without
+                // expanding any coordinate list or key set.
+                if crate::space_mapping::is_mapping_ref(source_ref, types) {
+                    let mut arena = crate::space_expr::SpaceExprArena::default();
+                    return match crate::space_mapping::member_count(source_ref, types, &mut arena) {
+                        Ok(Some(crate::space_expr::SpaceMemberCount::Exact(id)))
+                            if arena.is_concrete(id) =>
+                        {
+                            let extent = arena
+                                .materialize(id, 64)
+                                .and_then(|count| count.to_u128())
+                                .and_then(|v| u64::try_from(v).ok());
+                            Ok(match extent {
+                                Some(extent) => types.intern_index(IndexExpr::Literal(extent)),
+                                None => types.unspecified_shape(),
+                            })
+                        }
+                        Ok(_)
+                        | Err(
+                            crate::space_mapping::MappingCountError::Specialize(_)
+                            | crate::space_mapping::MappingCountError::Recursion
+                            | crate::space_mapping::MappingCountError::ExpressionLimit,
+                        ) => Ok(types.unspecified_shape()),
+                        Err(
+                            crate::space_mapping::MappingCountError::Arithmetic(err)
+                            | crate::space_mapping::MappingCountError::Capacity(
+                                SpaceCapacityError::Arithmetic(err),
+                            ),
+                        ) => Err(err),
+                    };
+                }
                 let Some(inner) = types
                     .resolve_space_ref_domain_readonly(source_ref)
                     .ok()

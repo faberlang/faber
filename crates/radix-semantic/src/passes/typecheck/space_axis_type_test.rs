@@ -927,20 +927,29 @@ space Bad { axis point<Other> x ∈ Worker }
         unrelated_src.rfind("Worker").expect("Worker span") as u32
     );
 
-    // Mapping space as an axis domain is explicitly refused until #4412.
-    let mapping = analyze_source_with_config(
+    // Mapping space with compatible point type is now admitted (#4412) as 1 dimension.
+    let mapping = analyze_ok_en(
         r#"
 space Bit { axis bool b ∈ [false, true] }
 space Map = Bit → Bit
-space Bad { axis point<Map> m ∈ Map }
+space Config { axis point<Map> m ∈ Map }
 "#,
-        {
-            let mut config = PassConfig::for_checking();
-            config.locale_pack = Some(en_pack());
-            config
-        },
     );
-    expect_error_diag(&mapping, DiagnosticId::SpaceMappingNotImplemented);
+    let map_id = space_def_id(&mapping, "Map");
+    let config_spec = mapping
+        .result
+        .types
+        .space_domain(space_def_id(&mapping, "Config"))
+        .expect("Config domain");
+    assert_eq!(config_spec.rank(), 1);
+    assert_eq!(
+        config_spec.axes[0].domain,
+        SpaceAxisDomain::Space(SpaceRef::Named(map_id))
+    );
+    assert_eq!(
+        *mapping.result.types.get_index(config_spec.axes[0].extent),
+        IndexExpr::Literal(4)
+    );
 }
 
 #[test]
@@ -1097,5 +1106,320 @@ space OverEmpty {
     assert_eq!(
         *rebuilt.get_index(rebuilt_empty.axes[0].extent),
         IndexExpr::Literal(0)
+    );
+}
+
+#[test]
+fn mapping_axes_admit_placement_topology_and_nested_outputs_with_projection_calls() {
+    let fixture = analyze_ok_en(
+        r#"
+space Bit { axis bool value ∈ [false, true] }
+space Worker { axis unsigned id ∈ 0 ‥ 2 }
+space Slot { axis unsigned s ∈ 0 ‥ 3 }
+space Link {
+    axis point<Worker> sender ∈ Worker
+    axis point<Worker> receiver ∈ Worker
+}
+space Placement = Worker → Slot
+space Topology = Link → Bit
+space Nested = Worker → (Slot → Bit)
+space Inner = Slot → Bit
+space Outer = Worker → Inner
+space Config {
+    axis point<Placement> placement ∈ Placement
+    axis point<Topology> topology ∈ Topology
+    axis point<Nested> table ∈ Nested
+    axis point<Outer> curried ∈ Outer
+}
+
+fn direct_placement(point<Config> cfg, point<Worker> w) → point<Slot> {
+    return cfg.placement(w)
+}
+fn bound_placement(point<Config> cfg, point<Worker> w) → point<Slot> {
+    let point<Placement> p ← cfg.placement
+    return p(w)
+}
+fn direct_topology(point<Config> cfg, point<Link> l) → point<Bit> {
+    return cfg.topology(l)
+}
+fn bound_topology(point<Config> cfg, point<Link> l) → point<Bit> {
+    let point<Topology> t ← cfg.topology
+    return t(l)
+}
+fn nested_mid(point<Config> cfg, point<Worker> w) → point<Slot → Bit> {
+    return cfg.table(w)
+}
+fn nested_call(point<Config> cfg, point<Worker> w, point<Slot> s) → point<Bit> {
+    return cfg.table(w)(s)
+}
+fn curried_mid(point<Config> cfg, point<Worker> w) → point<Inner> {
+    return cfg.curried(w)
+}
+fn curried_call(point<Config> cfg, point<Worker> w, point<Slot> s) → point<Bit> {
+    return cfg.curried(w)(s)
+}
+"#,
+    );
+    let types = &fixture.result.types;
+    let placement_id = space_def_id(&fixture, "Placement");
+    let topology_id = space_def_id(&fixture, "Topology");
+    let nested_id = space_def_id(&fixture, "Nested");
+    let outer_id = space_def_id(&fixture, "Outer");
+    let config_id = space_def_id(&fixture, "Config");
+    let config_spec = types.space_domain(config_id).expect("Config domain");
+
+    // Ruling 2: each named mapping axis contributes exactly 1 logical dimension.
+    assert_eq!(config_spec.rank(), 4);
+    assert_eq!(
+        fixture.interner.resolve(config_spec.axes[0].name),
+        "placement"
+    );
+    assert_eq!(
+        fixture.interner.resolve(config_spec.axes[1].name),
+        "topology"
+    );
+    assert_eq!(fixture.interner.resolve(config_spec.axes[2].name), "table");
+    assert_eq!(
+        fixture.interner.resolve(config_spec.axes[3].name),
+        "curried"
+    );
+    assert_eq!(
+        config_spec.axes[0].domain,
+        SpaceAxisDomain::Space(SpaceRef::Named(placement_id))
+    );
+    assert_eq!(
+        config_spec.axes[1].domain,
+        SpaceAxisDomain::Space(SpaceRef::Named(topology_id))
+    );
+    assert_eq!(
+        config_spec.axes[2].domain,
+        SpaceAxisDomain::Space(SpaceRef::Named(nested_id))
+    );
+    assert_eq!(
+        config_spec.axes[3].domain,
+        SpaceAxisDomain::Space(SpaceRef::Named(outer_id))
+    );
+    // Slot^Worker = 3^2 = 9; Bit^Link = 2^(2*2) = 16; (Bit^Slot)^Worker = (2^3)^2 = 64.
+    let metrics = config_spec.metrics(types).expect("Config metrics");
+    assert_eq!(metrics.shape, vec![Some(9), Some(16), Some(64), Some(64)]);
+    assert_eq!(
+        metrics.capacity,
+        Some(radix_types::space_count::SpaceCount::from(
+            9_u128 * 16 * 64 * 64
+        ))
+    );
+    assert_eq!(
+        metrics.cardinality,
+        radix_types::SpaceCardinality::Exact(radix_types::space_count::SpaceCount::from(
+            9_u128 * 16 * 64 * 64
+        ))
+    );
+
+    // Rehydration from HIR preserves mapping axis domains and extents.
+    let hir = fixture.result.hir.as_ref().expect("HIR");
+    let mut rebuilt = types.clone();
+    rebuilt.remove_space_domain(config_id);
+    super::space::reconstruct_space_domains_from_hir(hir, &mut rebuilt, &fixture.result.resolver);
+    let rebuilt_cfg = rebuilt.space_domain(config_id).expect("rebuilt Config");
+    assert_eq!(rebuilt_cfg.rank(), 4);
+    assert_eq!(
+        rebuilt_cfg.axes[0].domain,
+        SpaceAxisDomain::Space(SpaceRef::Named(placement_id))
+    );
+    assert_eq!(
+        rebuilt_cfg.axes[1].domain,
+        SpaceAxisDomain::Space(SpaceRef::Named(topology_id))
+    );
+    assert_eq!(
+        *rebuilt.get_index(rebuilt_cfg.axes[0].extent),
+        IndexExpr::Literal(9)
+    );
+    assert_eq!(
+        *rebuilt.get_index(rebuilt_cfg.axes[1].extent),
+        IndexExpr::Literal(16)
+    );
+}
+
+#[test]
+fn mapping_axes_wide_topology_stays_one_dimension_without_expanding() {
+    let fixture = analyze_ok_en(
+        r#"
+space Bit { axis bool value ∈ [false, true] }
+space Worker {
+    axis unsigned team ∈ 0 ‥ 4
+    axis unsigned slot ∈ 0 ‥ 8
+}
+space Slot { axis unsigned s ∈ 0 ‥ 3 }
+space AllPairs {
+    axis point<Worker> sender ∈ Worker
+    axis point<Worker> receiver ∈ Worker
+}
+space Placement = Worker → Slot
+space Topology = AllPairs → Bit
+space Config {
+    axis point<Placement> placement ∈ Placement
+    axis point<Topology> topology ∈ Topology
+}
+fn read_bit(point<Config> cfg, point<AllPairs> link) → point<Bit> {
+    return cfg.topology(link)
+}
+fn read_slot(point<Config> cfg, point<Worker> w) → point<Slot> {
+    return cfg.placement(w)
+}
+"#,
+    );
+    let types = &fixture.result.types;
+    let config_spec = types
+        .space_domain(space_def_id(&fixture, "Config"))
+        .expect("Config domain");
+    assert_eq!(config_spec.rank(), 2);
+    // 3^32 fits in u64; 2^1024 exceeds u64 and remains Unspecified without expanding.
+    let expected_placement = 3_u64.pow(32);
+    let metrics = config_spec.metrics(types).expect("Config metrics");
+    assert_eq!(metrics.shape, vec![Some(expected_placement), None]);
+    assert_eq!(metrics.capacity, None);
+    assert_eq!(
+        metrics.cardinality,
+        radix_types::SpaceCardinality::Unknown {
+            reason: radix_types::SpaceCardinalityUnknownReason::Symbolic,
+        }
+    );
+}
+
+#[test]
+fn mapping_axes_reject_wrong_keys_codomains_cycles_and_preserve_flat_product() {
+    let en = || {
+        let mut config = PassConfig::for_checking();
+        config.locale_pack = Some(en_pack());
+        config
+    };
+    let prefix = r#"
+space Bit { axis bool value ∈ [false, true] }
+space Worker { axis unsigned id ∈ 0 ‥ 2 }
+space Slot { axis unsigned s ∈ 0 ‥ 3 }
+space Link {
+    axis point<Worker> sender ∈ Worker
+    axis point<Worker> receiver ∈ Worker
+}
+space Placement = Worker → Slot
+space Topology = Link → Bit
+space WrongCodomain = Worker → Bit
+space Nested = Worker → (Slot → Bit)
+space Config {
+    axis point<Placement> placement ∈ Placement
+    axis point<Topology> topology ∈ Topology
+    axis point<Nested> table ∈ Nested
+}
+"#;
+
+    // Wrong key types and arity on projected mapping calls.
+    for body in [
+        "fn bad(point<Config> cfg, point<Link> l) → point<Slot> { return cfg.placement(l) }",
+        "fn bad(point<Config> cfg, point<Worker> w) → point<Bit> { return cfg.topology(w) }",
+        "fn bad(point<Config> cfg) → point<Slot> { return cfg.placement() }",
+        "fn bad(point<Config> cfg, point<Worker> w) → point<Slot> { return cfg.placement(w, w) }",
+        "fn bad(point<Config> cfg, point<Slot> s) → point<Slot → Bit> { return cfg.table(s) }",
+        "fn bad(point<Config> cfg, point<Worker> w) → point<Bit> { return cfg.table(w)(w) }",
+        "fn bad(point<Config> cfg, point<Link> l) → point<Slot> { let point<Placement> p ← cfg.placement\n return p(l) }",
+    ] {
+        let unit = analyze_source_with_config(&format!("{prefix}\n{body}"), en());
+        assert!(!unit.success(), "must reject: {body}");
+    }
+
+    // Incompatible codomain / domain / scalar axis declarations (Ruling 5).
+    for decl in [
+        "space Bad { axis point<Worker → Bit> p ∈ Placement }",
+        "space Bad { axis point<WrongCodomain> p ∈ Placement }",
+        "space Bad { axis point<Placement> t ∈ Topology }",
+        "space Bad { axis point<Topology> p ∈ Placement }",
+        "space Bad { axis unsigned p ∈ Placement }",
+    ] {
+        let unit = analyze_source_with_config(&format!("{prefix}\n{decl}"), en());
+        expect_error_diag(&unit, DiagnosticId::SpaceAxisElementTypeMismatch);
+    }
+
+    // Generic unspecialized mapping space as axis domain is rejected.
+    let generic = analyze_source_with_config(
+        r#"
+space Bit { axis bool value ∈ [false, true] }
+space Axis<size N> { axis size x ∈ 0 ‥ N }
+space GenMap<size N> = Axis<size N> → Bit
+space Bad { axis point<GenMap<size 2>> m ∈ GenMap }
+"#,
+        en(),
+    );
+    expect_error_diag(&generic, DiagnosticId::SpaceAxisDomainShapeUnsupported);
+
+    // Specialized mapping refinement as axis domain fails closed with SpaceMappingNotImplemented.
+    let refined = analyze_source_with_config(
+        r#"
+space Axis<size N> { axis size x ∈ 0 ‥ 3 }
+space Bit { axis bool value ∈ [false, true] }
+space Map<size N> = (Axis<size N> { with x ≺ N }) → Bit
+space Bound = Map<size 2>
+space Bad { axis point<Bound> m ∈ Bound }
+"#,
+        en(),
+    );
+    expect_error_diag(&refined, DiagnosticId::SpaceMappingNotImplemented);
+
+    // Recursive / cyclic references through mapping axes report SpaceDerivedCycle (E1999).
+    let direct_cycle = analyze_source_with_config(
+        r#"
+space Bit { axis bool value ∈ [false, true] }
+space A = B → Bit
+space B { axis point<A> x ∈ A }
+"#,
+        en(),
+    );
+    expect_error_diag(&direct_cycle, DiagnosticId::SpaceDerivedCycle);
+
+    let nested_cycle = analyze_source_with_config(
+        r#"
+space Bit { axis bool value ∈ [false, true] }
+space M = Bit → A
+space A { axis point<M> x ∈ M }
+"#,
+        en(),
+    );
+    expect_error_diag(&nested_cycle, DiagnosticId::SpaceDerivedCycle);
+
+    let alias_cycle = analyze_source_with_config(
+        r#"
+space Bit { axis bool value ∈ [false, true] }
+space N = A → Bit
+space M = N
+space A { axis point<M> x ∈ M }
+"#,
+        en(),
+    );
+    expect_error_diag(&alias_cycle, DiagnosticId::SpaceDerivedCycle);
+
+    // Flat Cartesian product contract stays intact: duplicate axis names still emit E1997,
+    // while disjoint axis names compose cleanly preserving mapping axis descriptors.
+    let dup_product =
+        analyze_source_with_config(&format!("{prefix}\nspace Dup = Config × Config\n"), en());
+    expect_error_diag(&dup_product, DiagnosticId::SpaceDuplicateAxis);
+
+    let ok_product = analyze_ok_en(&format!(
+        "{prefix}\nspace Extra {{ axis bool flag ∈ [false, true] }}\nspace Combined = Config × Extra\n"
+    ));
+    let combined_spec = ok_product
+        .result
+        .types
+        .space_domain(space_def_id(&ok_product, "Combined"))
+        .expect("Combined domain");
+    assert_eq!(combined_spec.rank(), 4);
+    assert_eq!(
+        combined_spec.axes[0].domain,
+        SpaceAxisDomain::Space(SpaceRef::Named(space_def_id(&ok_product, "Placement")))
+    );
+    assert_eq!(
+        combined_spec.axes[1].domain,
+        SpaceAxisDomain::Space(SpaceRef::Named(space_def_id(&ok_product, "Topology")))
+    );
+    assert_eq!(
+        combined_spec.axes[2].domain,
+        SpaceAxisDomain::Space(SpaceRef::Named(space_def_id(&ok_product, "Nested")))
     );
 }

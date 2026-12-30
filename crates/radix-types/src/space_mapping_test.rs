@@ -367,3 +367,73 @@ fn refinement_reservations_are_monotonic_past_65536_and_seeded_after_restore() {
         Some((u32::MAX - 1, u32::MAX - 1))
     );
 }
+
+#[test]
+fn mapping_axis_extent_computes_exact_or_leaves_wide_unspecified() {
+    let mut types = TypeTable::new();
+    let worker = domain(&mut types, 51, 2);
+    let slot = domain(&mut types, 52, 3);
+    let bit = domain(&mut types, 53, 2);
+
+    // Small mapping: Slot^Worker = 3^2 = 9.
+    types.register_space_mapping(
+        DefId(54),
+        SpaceMappingSpec {
+            alias: None,
+            type_param_names: vec![],
+            domain: worker.clone(),
+            codomain: slot.clone(),
+        },
+    );
+    // Nested output mapping: (Bit^Slot)^Worker = (2^3)^2 = 64.
+    types.register_space_mapping(
+        DefId(55),
+        SpaceMappingSpec {
+            alias: None,
+            type_param_names: vec![],
+            domain: worker.clone(),
+            codomain: SpaceRef::Mapping {
+                domain: Box::new(slot.clone()),
+                codomain: Box::new(bit.clone()),
+            },
+        },
+    );
+    // Wide mapping: Bit^224 exceeds u64, stays unspecified without expanding or overflowing.
+    let link = domain(&mut types, 56, 224);
+    types.register_space_mapping(
+        DefId(57),
+        SpaceMappingSpec {
+            alias: None,
+            type_param_names: vec![],
+            domain: link,
+            codomain: bit.clone(),
+        },
+    );
+
+    assert!(!is_mapping_ref(&worker, &types));
+    assert!(is_mapping_ref(&SpaceRef::Named(DefId(54)), &types));
+    assert!(is_mapping_ref(&SpaceRef::Named(DefId(55)), &types));
+    assert!(is_mapping_ref(&SpaceRef::Named(DefId(57)), &types));
+    assert!(is_mapping_ref(
+        &SpaceRef::Mapping {
+            domain: Box::new(worker),
+            codomain: Box::new(slot),
+        },
+        &types
+    ));
+
+    let placement_extent = SpaceAxisDomain::Space(SpaceRef::Named(DefId(54)))
+        .compute_extent(&mut types)
+        .expect("placement extent");
+    assert_eq!(*types.get_index(placement_extent), IndexExpr::Literal(9));
+
+    let nested_extent = SpaceAxisDomain::Space(SpaceRef::Named(DefId(55)))
+        .compute_extent(&mut types)
+        .expect("nested extent");
+    assert_eq!(*types.get_index(nested_extent), IndexExpr::Literal(64));
+
+    let topology_extent = SpaceAxisDomain::Space(SpaceRef::Named(DefId(57)))
+        .compute_extent(&mut types)
+        .expect("topology extent");
+    assert_eq!(*types.get_index(topology_extent), IndexExpr::Unspecified);
+}
