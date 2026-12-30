@@ -42,4 +42,6 @@ mod compact_style_test;
 #[cfg(test)]
 mod imported_device_test;
 #[cfg(test)]
+mod imported_union_test;
+#[cfg(test)]
 mod map_fields_test;
