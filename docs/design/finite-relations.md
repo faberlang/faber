@@ -194,9 +194,11 @@ Ruling 8.
    holds(r^T, b, a)  ⟺  holds(r, a, b)
    ```
    Double converse recovers both the original membership **and** the original
-   canonical ordinal: `(r^T)^T = r` and `ord((r^T)^T) = ord(r)`. In general,
-   `ord(r^T) ≠ ord(r)` whenever `m ≥ 2` and `n ≥ 2` (or when `m ≠ n`), because
-   right-fastest pair ordering swaps from `A`-major to `B`-major.
+   canonical ordinal: `(r^T)^T = r` and `ord((r^T)^T) = ord(r)`. When `m ≥ 2`
+   and `n ≥ 2`, `ord(r^T)` may differ from `ord(r)` because right-fastest pair
+   ordering swaps from `A`-major to `B`-major (for example, in the `3 × 2`
+   table in Example 5, `38` maps to `42`), although equality can still hold for
+   specific relations such as `0`, `1`, `32`, and `63`.
 7. **Compatible pointwise Boolean / set algebra.** For two relations `r, s` over
    **compatible ordered endpoints** `(A, B)`, pointwise union (`∨`), intersection
    (`∧`), difference (`∖`), symmetric difference (`⊻`), complement (`¬r`), and
