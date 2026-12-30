@@ -765,6 +765,18 @@ pub(in crate::lane) fn lower_shaped_with_advisories(
     if matches!(shape, single::Shape::Cooperative { .. }) {
         nested::preflight(kernel, group_axes)?;
     }
+    let subgroup_schedule = match (shape, group_axes) {
+        (single::Shape::Cooperative { .. }, Some(axes)) if axes < kernel.rank => {
+            nested::subgroup_rows_per_group(target).and_then(|rows_per_group| {
+                nested::subgroup_eligible_group(kernel, axes).then_some((
+                    crate::row_stats::GROUP_LANES,
+                    target.subgroup_width,
+                    rows_per_group,
+                ))
+            })
+        }
+        _ => None,
+    };
     let (mut bindings, mut params) = project(kernel, matches!(shape, single::Shape::Single))?;
     // Only the caller can establish a binding guarantee; byte-aligned callers
     // continue to make no stronger claim. Normalize arbitrary divisibility facts.
@@ -858,7 +870,13 @@ pub(in crate::lane) fn lower_shaped_with_advisories(
     // 2026-11-21), so an `f32` `exp` or `ln` takes the target's own `f32` form
     // whichever target prints it. `float64` keeps its single meaning.
     bindings.policy.narrow_f32_transcendentals = true;
-    if let single::Shape::Cooperative { width } = shape {
+    if let Some((width, subgroup_width, rows_per_group)) = subgroup_schedule {
+        bindings.launch.mode = LaunchMode::SubgroupCooperative {
+            width,
+            subgroup_width,
+            rows_per_group,
+        };
+    } else if let single::Shape::Cooperative { width } = shape {
         bindings.launch.mode = LaunchMode::Cooperative { width };
     }
     // Every axis of a run-time shaped domain, and on a GPU of every tensor. A
@@ -901,21 +919,25 @@ pub(in crate::lane) fn lower_shaped_with_advisories(
             )
         }
         single::Shape::Cooperative { width } => {
-            // One workgroup per outer coordinate, so the group count is the outer-extent
-            // product: the lane total for a nested plan, the group coordinate count for a
-            // group region. The CPU
-            // device has one thread per group: `GroupId.x` alone is the coordinate and
-            // thread 0 is every thread.
+            // One workgroup per outer coordinate on the workgroup path, or
+            // `rows_per_group` outer coordinates per workgroup on the subgroup
+            // path for pure-reduce strict-prefix `thread group` bodies. The CPU
+            // device has one thread per group: `GroupId.x` alone is the
+            // coordinate and thread 0 is every thread.
             let total = if let Some(axes) = group_axes {
                 domain_total(kernel, &bindings, axes)?
             } else {
                 domain_total(kernel, &bindings, kernel.rank)?
             };
             bindings.launch.outer_count = Some(total.clone());
-            (
-                cooperative_launch(target, width, total.clone()),
-                Some(total),
-            )
+            let launch = match subgroup_schedule {
+                Some((wg_width, _, rows_per_group)) => Launch::linear(
+                    Size::lit(u64::from(wg_width)),
+                    total.clone().div_ceil(Size::lit(u64::from(rows_per_group))),
+                ),
+                None => cooperative_launch(target, width, total.clone()),
+            };
+            (launch, Some(total))
         }
         single::Shape::Single => (single::launch(), None),
     };
@@ -959,6 +981,7 @@ pub(in crate::lane) fn lower_shaped_with_advisories(
         scratch,
         mut facts,
         proven,
+        subgroup_live,
     } = body::lower_body(
         kernel,
         types,
@@ -976,7 +999,10 @@ pub(in crate::lane) fn lower_shaped_with_advisories(
         &assumptions,
     );
     let body = if matches!(shape, single::Shape::Cooperative { .. }) {
-        nested::guard_nested(body, group)?
+        let subgroup_guard = subgroup_schedule
+            .zip(subgroup_live)
+            .map(|((_, subgroup_width, _), live_var)| (subgroup_width, live_var));
+        nested::guard_nested_with_subgroup(body, group, subgroup_guard)?
     } else {
         body
     };

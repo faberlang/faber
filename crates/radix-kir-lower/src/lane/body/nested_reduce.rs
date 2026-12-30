@@ -423,7 +423,7 @@ fn inline_term_subst(
 /// Compiler-owned scratch offset arithmetic: exact on CPU so row-stripe
 /// analysis proves the disjoint partition, wrapping on GPU so the fold
 /// element stays free of checked-overflow preambles.
-fn stage_mul(a: Expr, b: Expr, cpu: bool) -> Expr {
+pub(super) fn stage_mul(a: Expr, b: Expr, cpu: bool) -> Expr {
     if cpu {
         expr::mul(a, b)
     } else {
@@ -431,11 +431,33 @@ fn stage_mul(a: Expr, b: Expr, cpu: bool) -> Expr {
     }
 }
 
-fn stage_add(a: Expr, b: Expr, cpu: bool) -> Expr {
+pub(super) fn stage_add(a: Expr, b: Expr, cpu: bool) -> Expr {
     if cpu {
         expr::add(a, b)
     } else {
         Expr::arith(ArithOp::WrapAdd, a, b)
+    }
+}
+
+pub(super) fn size_to_u64_expr(size: &Size, cpu: bool) -> Result<Expr, LowerError> {
+    match size {
+        Size::Literal(value) => Ok(expr::lit_u64(*value)),
+        Size::Extent { buffer, axis } => {
+            Ok(convert(expr::extent_of(buffer, *axis), ScalarType::U64))
+        }
+        Size::Mul(lhs, rhs) => Ok(stage_mul(
+            size_to_u64_expr(lhs, cpu)?,
+            size_to_u64_expr(rhs, cpu)?,
+            cpu,
+        )),
+        Size::Add(lhs, rhs) => Ok(stage_add(
+            size_to_u64_expr(lhs, cpu)?,
+            size_to_u64_expr(rhs, cpu)?,
+            cpu,
+        )),
+        _ => Err(internal(
+            "an outer group count shape that cannot be evaluated as u64",
+        )),
     }
 }
 
@@ -757,9 +779,40 @@ impl Body<'_> {
                 .extents
                 .contains(&(buffer.name.clone(), 0))
         {
+            let row_expr = if let Some((_, subgroup_width, rows_per_group)) =
+                self.bindings().launch.mode.subgroup_schedule()
+            {
+                let cpu = self.mode.is_cpu_lane();
+                let raw_row = stage_add(
+                    stage_mul(
+                        convert(expr::group_x(), ScalarType::U64),
+                        expr::lit_u64(u64::from(rows_per_group)),
+                        cpu,
+                    ),
+                    convert(
+                        expr::div(expr::thread_x(), expr::lit_u32(subgroup_width)),
+                        ScalarType::U64,
+                    ),
+                    cpu,
+                );
+                let bound = self
+                    .bindings()
+                    .launch
+                    .outer_count
+                    .as_ref()
+                    .and_then(|count| size_to_u64_expr(count, cpu).ok())
+                    .unwrap_or_else(|| convert(expr::extent_of(&buffer.name, 0), ScalarType::U64));
+                expr::select(
+                    Expr::compare(radix_kir::ir::CompareOp::Lt, raw_row.clone(), bound),
+                    raw_row,
+                    expr::lit_u64(0),
+                )
+            } else {
+                convert(expr::group_x(), ScalarType::U64)
+            };
             term_assumptions.push(Expr::compare(
                 radix_kir::ir::CompareOp::Lt,
-                convert(expr::group_x(), ScalarType::U64),
+                row_expr,
                 convert(expr::extent_of(&buffer.name, 0), ScalarType::U64),
             ));
         }
@@ -977,19 +1030,22 @@ impl Body<'_> {
 
         let fold_index = self.fresh();
         // A group fold reads its own row: the physical cell is the row base
-        // `group_x() * lane_total` plus the row-local fold index, which also
-        // supplies the term's row-local coordinates.
+        // `row * lane_total` plus the row-local fold index, which also
+        // supplies the term's row-local coordinates. For a subgroup-scheduled
+        // group body, `row` is the clamped subgroup outer coordinate.
         let local_index = convert(Expr::Var(fold_index), ScalarType::U64);
         let index = match group_suffix {
-            Some(_) => stage_add(
-                stage_mul(
-                    convert(expr::group_x(), ScalarType::U64),
-                    domain.total_expr.clone(),
+            Some(_) => {
+                let row_expr = self
+                    .subgroup_row
+                    .map(|(row_var, _)| Expr::Var(row_var))
+                    .unwrap_or_else(|| convert(expr::group_x(), ScalarType::U64));
+                stage_add(
+                    stage_mul(row_expr, domain.total_expr.clone(), cpu),
+                    local_index.clone(),
                     cpu,
-                ),
-                local_index.clone(),
-                cpu,
-            ),
+                )
+            }
             None => local_index.clone(),
         };
         let loaded_raw = Expr::load(
@@ -1049,6 +1105,14 @@ impl Body<'_> {
                 ScalarType::I64,
             );
         }
+        let (scope, order) = if cpu {
+            (FoldScope::Serial, FoldOrder::defined(width))
+        } else if let Some((_, subgroup_width, _)) = self.bindings().launch.mode.subgroup_schedule()
+        {
+            (FoldScope::Subgroup, FoldOrder::defined(subgroup_width))
+        } else {
+            (FoldScope::Workgroup, FoldOrder::defined(width))
+        };
         let fold_result = self.fresh();
         self.push(Stmt::Fold(radix_kir::Fold {
             op: nested_fold_op(reduction.op),
@@ -1058,12 +1122,8 @@ impl Body<'_> {
                 index: fold_index,
                 elem: Box::new(element),
             },
-            scope: if cpu {
-                FoldScope::Serial
-            } else {
-                FoldScope::Workgroup
-            },
-            order: FoldOrder::defined(width),
+            scope,
+            order,
             result: fold_result,
         }));
         let result = self.apply_nested_coalesce(
