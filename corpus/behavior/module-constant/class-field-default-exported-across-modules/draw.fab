@@ -1,0 +1,14 @@
++++ toml
+locale = "en"
+no_expected = "declaration-only"
+
+[case.expect]
+check_only = true
+
++++ faber
+import from "./types" let shapes
+
+@ public
+fn width() → signed {
+    return shapes.DEFAULT_WIDTH
+}

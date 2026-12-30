@@ -1,0 +1,22 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "faber:console"
+import from "./draw"
+import from "./types" let shapes
+
+const signed DEFAULT_WIDTH = 99
+
+main {
+    let shapes.Tile defaulted ← shapes.Tile {}
+    let shapes.Tile overridden ← shapes.Tile { width ← 42 }
+    assert draw.width() ≡ 16
+    assert defaulted.width ≡ 16
+    assert overridden.width ≡ 42
+    assert DEFAULT_WIDTH ≡ 99
+    console.out ⇇ "§ § §\n"(draw.width(), defaulted.width, overridden.width)
+}
+
++++ text stdout
+16 16 42
