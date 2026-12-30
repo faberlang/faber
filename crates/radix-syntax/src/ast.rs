@@ -941,6 +941,13 @@ pub enum SpaceExprKind {
         /// Right operand.
         right: Box<SpaceExpr>,
     },
+    /// Finite total functions from the domain to the codomain (`D → C`).
+    Mapping {
+        /// Input space.
+        domain: Box<SpaceExpr>,
+        /// Output space.
+        codomain: Box<SpaceExpr>,
+    },
 }
 
 /// One ordered typed coordinate axis in a `spatium` declaration.

@@ -285,7 +285,11 @@ impl DeprecationUseChecker<'_> {
                 }
             }
             radix_syntax::SpaceExprKind::Refine { base, .. } => self.walk_space_expr(base),
-            radix_syntax::SpaceExprKind::Binary { left, right, .. } => {
+            radix_syntax::SpaceExprKind::Mapping {
+                domain: left,
+                codomain: right,
+            }
+            | radix_syntax::SpaceExprKind::Binary { left, right, .. } => {
                 self.walk_space_expr(left);
                 self.walk_space_expr(right);
             }

@@ -472,6 +472,11 @@ pub(super) const RECORD_SCHEMAS: &[RecordSchema] = &[
         optional: &["constraints"],
     },
     RecordSchema {
+        tag: "space-mapping",
+        required: &["domain", "codomain"],
+        optional: &[],
+    },
+    RecordSchema {
         tag: "space-binary",
         required: &["left", "op", "right"],
         optional: &[],

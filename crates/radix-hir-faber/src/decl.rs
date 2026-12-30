@@ -1748,7 +1748,8 @@ impl super::FaberCodegen<'_> {
     }
 
     /// Append a `HirSpaceExpr` preserving explicit grouping and operator precedence:
-    /// postfix (`S<...>`, `S { ... }`) 4 > `×` 3 > `∩` 2 > (`∪`, `∖` left-assoc) 1.
+    /// postfix (`S<...>`, `S { ... }`) 4 > `×` 3 > `∩` 2 > (`∪`, `∖`) 1 > `→` 0.
+    /// The set operators associate left; `→` associates right.
     fn write_space_expr_prec(
         &self,
         expr: &HirSpaceExpr,
@@ -1758,6 +1759,18 @@ impl super::FaberCodegen<'_> {
         writer: &mut CodeWriter,
     ) {
         match &expr.kind {
+            HirSpaceExprKind::Mapping { domain, codomain } => {
+                let needs_parens = parent_prec > 0;
+                if needs_parens {
+                    writer.write("(");
+                }
+                self.write_space_expr_prec(domain, 1, names, surface, writer);
+                writer.write(" → ");
+                self.write_space_expr_prec(codomain, 0, names, surface, writer);
+                if needs_parens {
+                    writer.write(")");
+                }
+            }
             HirSpaceExprKind::Named { def_id, path } => {
                 if !path.is_empty() {
                     writer.write(&self.render_imported_type_path(*def_id, path, surface));

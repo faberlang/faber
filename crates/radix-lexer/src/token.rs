@@ -517,7 +517,7 @@ pub enum TokenKind {
     Semicolon, // ;
     /// Member-access dot `.`; ASCII repeated dots are not combined into range tokens.
     Dot, // .
-    /// Arrow `→` used by signature and arm syntax.
+    /// Arrow `→` used by signatures, arms, and finite function spaces.
     Arrow, // →
     /// Exit/recovery arrow `⇥`, distinct from conversion or assignment.
     ExitArrow, // ⇥

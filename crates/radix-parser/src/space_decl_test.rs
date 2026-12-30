@@ -682,6 +682,87 @@ fn derived_expr<'a>(result: &'a ParseResult) -> &'a radix_syntax::SpaceExpr {
 }
 
 #[test]
+fn space_mapping_operands_spans_and_locale_parity() {
+    use radix_syntax::SpaceExprKind;
+    for (source, result) in [
+        (
+            "space Logic = pkg.Frame<size 8>→Pixel→Color\n",
+            parse_en("space Logic = pkg.Frame<size 8>→Pixel→Color\n"),
+        ),
+        (
+            "spatium Logic = pkg.Frame<magnitudo 8>→Pixel→Color\n",
+            parse_la("spatium Logic = pkg.Frame<magnitudo 8>→Pixel→Color\n"),
+        ),
+    ] {
+        let expr = derived_expr(&result);
+        let SpaceExprKind::Mapping { domain, codomain } = &expr.kind else {
+            panic!("mapping")
+        };
+        assert!(slice_span(source, domain.span).starts_with("pkg.Frame<"));
+        assert_eq!(slice_span(source, codomain.span), "Pixel→Color");
+        assert!(matches!(domain.kind, SpaceExprKind::Specialize { .. }));
+        assert!(matches!(codomain.kind, SpaceExprKind::Mapping { .. }));
+    }
+    let point = parse_en("fn f(point<A→B> p) → point<A→B> { return p }\n");
+    assert!(point.success(), "{:?}", point.errors);
+    let outside = parse_en("let signed x ← A → B\n");
+    assert!(!outside.success());
+}
+
+#[test]
+fn space_mapping_multiline_continuations_and_point_grouping() {
+    use radix_syntax::{SpaceExprKind, TypeExprKind};
+
+    for result in [
+        parse_en("space S = A\n    → B\n    → C\n"),
+        parse_en("space S = A →\n    B →\n    C\n"),
+        parse_la("spatium S = A\n    → B\n    → C\n"),
+        parse_la("spatium S = A →\n    B →\n    C\n"),
+    ] {
+        let SpaceExprKind::Mapping { domain, codomain } = &derived_expr(&result).kind else {
+            panic!("expected outer mapping");
+        };
+        assert!(matches!(&domain.kind, SpaceExprKind::Named(path)
+            if result.interner.resolve(path[0].name) == "A"));
+        let SpaceExprKind::Mapping { domain, codomain } = &codomain.kind else {
+            panic!("expected right-associated mapping");
+        };
+        assert!(matches!(&domain.kind, SpaceExprKind::Named(path)
+            if result.interner.resolve(path[0].name) == "B"));
+        assert!(matches!(&codomain.kind, SpaceExprKind::Named(path)
+            if result.interner.resolve(path[0].name) == "C"));
+    }
+
+    for result in [
+        parse_en("fn f(point<(A → B) → C> left, point<A → (B → C)> right) {}\n"),
+        parse_la("functio f(punctum<(A → B) → C> left, punctum<A → (B → C)> right) {}\n"),
+    ] {
+        assert!(result.success(), "{:?}", result.errors);
+        let StmtKind::Func(func) = &result.program.as_ref().unwrap().statements[0].kind else {
+            panic!("expected function");
+        };
+        let TypeExprKind::Point(left) = &func.params[0].ty.kind else {
+            panic!("expected point type");
+        };
+        assert!(
+            matches!(&left.kind, SpaceExprKind::Mapping { domain, codomain }
+            if matches!(&domain.kind, SpaceExprKind::Paren(inner)
+                if matches!(&inner.kind, SpaceExprKind::Mapping { .. }))
+                && matches!(&codomain.kind, SpaceExprKind::Named(_)))
+        );
+        let TypeExprKind::Point(right) = &func.params[1].ty.kind else {
+            panic!("expected point type");
+        };
+        assert!(
+            matches!(&right.kind, SpaceExprKind::Mapping { domain, codomain }
+            if matches!(&domain.kind, SpaceExprKind::Named(_))
+                && matches!(&codomain.kind, SpaceExprKind::Paren(inner)
+                    if matches!(&inner.kind, SpaceExprKind::Mapping { .. })))
+        );
+    }
+}
+
+#[test]
 fn space_point_algebra_derived_specialization_and_refinement_en_la() {
     use radix_syntax::{GenericArgExpr, ShapeExpr, SpaceExprKind};
 
@@ -770,6 +851,13 @@ fn space_point_algebra_binary_precedence_and_associativity() {
             SpaceExprKind::Refine { base, .. } => {
                 format!("{}{{..}}", render(interner, base))
             }
+            SpaceExprKind::Mapping { domain, codomain } => {
+                format!(
+                    "({} → {})",
+                    render(interner, domain),
+                    render(interner, codomain)
+                )
+            }
             SpaceExprKind::Binary { left, op, right } => {
                 let sym = match op {
                     SpaceBinOp::Product => "×",
@@ -800,6 +888,18 @@ fn space_point_algebra_binary_precedence_and_associativity() {
         ("space S = A × B { with edge ≡ 2 }\n", "[A × B{..}]"),
         ("space S = (A × B) { with edge ≡ 2 }\n", "([A × B]){..}"),
         ("space S = (A ∪ B) × C\n", "[([A ∪ B]) × C]"),
+        ("space S = Frame→Pixel→Color\n", "(Frame → (Pixel → Color))"),
+        (
+            "space S = (Left × Right) → Bit\n",
+            "(([Left × Right]) → Bit)",
+        ),
+        ("space S = A ∪ B → C ∖ D\n", "([A ∪ B] → [C ∖ D])"),
+        ("space S = A → (B → C)\n", "(A → ((B → C)))"),
+        ("space S = (A → B) → C\n", "(((A → B)) → C)"),
+        (
+            "space S = A { with edge ≡ 2 } → B ∩ C × D\n",
+            "(A{..} → [B ∩ [C × D]])",
+        ),
     ];
 
     for (source, expected) in cases {
@@ -1057,6 +1157,16 @@ fn space_point_algebra_malformed_recovery_preserves_next_decl() {
             true,
         ),
         (
+            "space Broken = A →\nspace Next {\n    axis size n ∈ [1]\n}\n",
+            DiagnosticId::SpaceExprExpected,
+            true,
+        ),
+        (
+            "space Broken = → B\nspace Next {\n    axis size n ∈ [1]\n}\n",
+            DiagnosticId::SpaceExprExpected,
+            true,
+        ),
+        (
             "space Broken = A ∖\nfn after() → signed { return 1 }\n",
             DiagnosticId::SpaceExprExpected,
             false,
@@ -1093,6 +1203,11 @@ fn space_point_algebra_malformed_recovery_preserves_next_decl() {
         ),
         (
             "let _ p ← point<A ∖> { edge ← 4 }\nspace Next {\n    axis size n ∈ [1]\n}\n",
+            DiagnosticId::SpaceExprExpected,
+            true,
+        ),
+        (
+            "let _ p ← point<A →> { edge ← 4 }\nspace Next {\n    axis size n ∈ [1]\n}\n",
             DiagnosticId::SpaceExprExpected,
             true,
         ),

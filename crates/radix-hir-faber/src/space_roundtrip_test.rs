@@ -86,6 +86,11 @@ fn space_expr_shape(interner: &Interner, expr: &HirSpaceExpr) -> String {
             .collect::<Vec<_>>()
             .join("."),
         HirSpaceExprKind::Paren(inner) => format!("({})", space_expr_shape(interner, inner)),
+        HirSpaceExprKind::Mapping { domain, codomain } => format!(
+            "({} → {})",
+            space_expr_shape(interner, domain),
+            space_expr_shape(interner, codomain)
+        ),
         HirSpaceExprKind::Specialize { base, .. } => {
             format!("{}<..>", space_expr_shape(interner, base))
         }
@@ -115,6 +120,85 @@ fn space_expr_shape(interner: &Interner, expr: &HirSpaceExpr) -> String {
                 space_expr_shape(interner, left),
                 space_expr_shape(interner, right)
             )
+        }
+    }
+}
+
+#[test]
+fn space_mapping_hir_format_and_reparse_en_la() {
+    fn named(interner: &mut Interner, name: &str) -> HirSpaceExpr {
+        HirSpaceExpr {
+            id: HirId(0),
+            span: Span::default(),
+            kind: HirSpaceExprKind::Named {
+                def_id: None,
+                path: vec![interner.intern(name)],
+            },
+        }
+    }
+    fn mapping(domain: HirSpaceExpr, codomain: HirSpaceExpr) -> HirSpaceExpr {
+        HirSpaceExpr {
+            id: HirId(0),
+            span: Span::default(),
+            kind: HirSpaceExprKind::Mapping {
+                domain: Box::new(domain),
+                codomain: Box::new(codomain),
+            },
+        }
+    }
+    let mut interner = Interner::default();
+    let a = named(&mut interner, "A");
+    let b = named(&mut interner, "B");
+    let c = named(&mut interner, "C");
+    let cases = [
+        (
+            mapping(a.clone(), mapping(b.clone(), c.clone())),
+            "A → B → C",
+        ),
+        (
+            mapping(mapping(a.clone(), b.clone()), c.clone()),
+            "(A → B) → C",
+        ),
+        (
+            mapping(
+                HirSpaceExpr {
+                    id: HirId(0),
+                    span: Span::default(),
+                    kind: HirSpaceExprKind::Binary {
+                        left: Box::new(a),
+                        op: SpaceBinOp::Product,
+                        right: Box::new(b),
+                    },
+                },
+                c,
+            ),
+            "A × B → C",
+        ),
+    ];
+    let types = TypeTable::new();
+    let codegen = FaberCodegen::new(&types, &interner);
+    for locale in ["en", "la"] {
+        let pack = load_pack(locale);
+        let surface = Surface(PackSurface::locale(&pack));
+        for (expr, expected) in &cases {
+            let mut writer = radix_codegen_shared::CodeWriter::new();
+            codegen.write_space_expr(expr, &Default::default(), &surface, &mut writer);
+            let emitted = writer.finish();
+            assert_eq!(&emitted, expected);
+            let keyword = if locale == "en" { "space" } else { "spatium" };
+            let parsed = radix_parser::parse(lex_with_locale_pack(
+                &format!("{keyword} S = {emitted}\n"),
+                &pack,
+            ));
+            assert!(parsed.success(), "{:?}", parsed.errors);
+            let radix_syntax::StmtKind::Space(space) = &parsed.program.unwrap().statements[0].kind
+            else {
+                panic!("space")
+            };
+            assert!(matches!(
+                space.derived.as_ref().unwrap().kind,
+                radix_syntax::SpaceExprKind::Mapping { .. }
+            ));
         }
     }
 }

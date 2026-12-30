@@ -3258,6 +3258,7 @@ impl Lowerer<'_> {
             span: space.span,
         };
         match &space.kind {
+            radix_syntax::SpaceExprKind::Mapping { .. } => (None, None),
             radix_syntax::SpaceExprKind::Named(path) => {
                 let def_id = self.resolver.resolve_space_path_def_id(path);
                 let Some(def_id) = def_id else {

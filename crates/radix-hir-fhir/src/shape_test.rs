@@ -1,10 +1,57 @@
-//! Proofs that the wire-shape hash is derived from the types: changing a
-//! serialized type changes the hash with no constant edited anywhere.
+//! Tests of reflected wire shapes and hash sensitivity, including the current
+//! artifact-root nested-enum coverage limitation.
 
 use super::{shape_hash_of, trace_registry, wire_shape_hash};
 use crate::artifact::HirArtifact;
 use serde::{Deserialize, Serialize};
-use serde_reflection::{ContainerFormat, Format};
+use serde_reflection::{ContainerFormat, Format, VariantFormat};
+
+#[test]
+fn mapping_space_variant_is_directly_reflected() {
+    let registry = trace_registry::<radix_hir::HirSpaceExprKind>().expect("trace space expression");
+    let Some(ContainerFormat::Enum(variants)) = registry.get("HirSpaceExprKind") else {
+        panic!("HirSpaceExprKind must be an enum");
+    };
+    let names: Vec<&str> = variants
+        .values()
+        .map(|variant| variant.name.as_str())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "Named",
+            "Paren",
+            "Specialize",
+            "Refine",
+            "Binary",
+            "Mapping"
+        ]
+    );
+    let mapping = variants
+        .get(&5)
+        .expect("Mapping is appended at wire index 5");
+    let VariantFormat::Struct(fields) = &mapping.value else {
+        panic!("Mapping must have named fields");
+    };
+    assert_eq!(fields.len(), 2);
+    assert_eq!(fields[0].name, "domain");
+    assert_eq!(fields[0].value, Format::TypeName("HirSpaceExpr".into()));
+    assert_eq!(fields[1].name, "codomain");
+    assert_eq!(fields[1].value, Format::TypeName("HirSpaceExpr".into()));
+
+    // The current artifact-root tracer does not reach this enum: it leaves
+    // HirItemKind with only the provisional Function variant. Consequently
+    // the schema-174 artifact hash pin is unchanged; this direct trace proves
+    // Mapping's shape, but does not claim the artifact hash covers it. If the
+    // nested-enum tracer is fixed, its entry must agree with the direct trace.
+    let artifact = trace_registry::<HirArtifact>().expect("trace artifact");
+    if let Some(artifact_entry) = artifact.get("HirSpaceExprKind") {
+        let ContainerFormat::Enum(artifact_variants) = artifact_entry else {
+            panic!("artifact HirSpaceExprKind must be an enum");
+        };
+        assert_eq!(artifact_variants.get(&5), Some(mapping));
+    }
+}
 
 #[derive(Serialize, Deserialize)]
 struct Leaf {

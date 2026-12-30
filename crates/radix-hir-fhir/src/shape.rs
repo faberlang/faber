@@ -1,12 +1,15 @@
 //! Structural fingerprint of the unit artifact's serde representation.
 //!
 //! A reachable type can change without a schema-version bump. This module traces `HirArtifact::Deserialize` with `serde_reflection`, serializes the
-//! completed ordered registry, and takes a 64-bit prefix of its SHA-256 digest. Unit writers store
+//! ordered registry, and takes a 64-bit prefix of its SHA-256 digest. Unit writers store
 //! the result beside [`crate::SCHEMA_VERSION`]; the S-expression header gate compares it
 //! before typed payload decoding. Package DTO/envelope shapes are not traced here.
 //!
-//! The description includes reachable container/field names, field order, enum indices, and payload
-//! types. Renames can therefore change it even when postcard layout does not. This is a
+//! The description includes traced container/field names, field order, enum indices, and payload
+//! types. The current nested-enum traversal can leave provisional variants and omit reachable
+//! types even when tracing succeeds; in particular it omits `HirSpaceExprKind` from `HirArtifact`.
+//! The hash therefore does not establish complete coverage of the artifact's wire shape.
+//! Renames can change it even when postcard layout does not. This is a
 //! conservative compatibility check, not a content hash, semantic-analysis proof, authentication
 //! mechanism, or collision-free schema identity; custom serde behavior beyond reflection is not
 //! established by it. In particular, tracing runs `Deserialize`, not `Serialize`; a custom
@@ -30,19 +33,20 @@ use std::sync::OnceLock;
 /// reported.
 const MAX_ROUNDS: usize = 64;
 
-/// Structural description of `T`'s serde deserialization shape: every container reachable through
-/// reflection with its fields in order and every discovered enum variant. Sequence lengths,
+/// Structural description of `T`'s serde deserialization shape: the containers reached through
+/// reflection with their fields in order and the enum variants discovered. Sequence lengths,
 /// optional-value presence, actual IDs, and source strings are not schema facts and are not hashed.
 ///
 /// `serde_reflection` completes an enum's variant list only when the enum is itself the traced root
 /// (`Tracer::trace_type`); an enum met inside a struct is left incomplete and the tracer revisits
-/// only variant 0 until its mark is cleared. This function applies the same clearing to every
-/// nested enum without a hand-kept list of enum types: each round traces `T` again on a fresh
+/// only variant 0 until its mark is cleared. This function attempts the same clearing for nested
+/// enums without a hand-kept list of enum types: each round traces `T` again on a fresh
 /// tracer after replaying the earlier rounds, reads the names of the enums that are still
 /// incomplete from the registry check, and records them so the next round clears their marks after
 /// the pass that flagged them.
 ///
-/// A complete registry is returned only when the tracer reports no missing variants. Other
+/// The registry is returned when the tracer reports no missing variants, but the current replay
+/// can clear nested incomplete markers prematurely; a successful registry can be incomplete. Other
 /// reflection errors propagate immediately; exhausting `MAX_ROUNDS` becomes a custom tracing error.
 /// The algorithm assumes `T` has a reflection-compatible serde implementation; it reads no artifact
 /// values, but it does execute `T`'s deserializer against the tracer. It supplies no samples or
@@ -74,7 +78,7 @@ fn trace_registry<T: DeserializeOwned>() -> Result<Registry, ReflectionError> {
     )))
 }
 
-/// Hash the completed structural registry, interpreting the first eight digest bytes big-endian.
+/// Hash the structural registry, interpreting the first eight digest bytes big-endian.
 ///
 /// Does not cache, inspect a value of `T`, or include source content. Repeated calls with the same
 /// reflected definitions and registry encoding produce the same `u64`; truncation permits

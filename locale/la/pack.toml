@@ -8835,6 +8835,10 @@ help = "fac ut quaeque coordinata aut finis intervalli cum typo declarato axis c
 message = "specializatio invalida `{spatium}` in axe `{axis}`: {reason}"
 help = "praebe argumenta `{magnitudo}` quae omnem expressionem dominii axis validam servent"
 
+[diagnostics.E2039]
+message = "spatia functionum finitarum nondum sustinentur"
+help = "utere alio spatio donec semantica spatiorum functionum perficiatur"
+
 [diagnostics.E2008]
 message = "typus exitus invalidus `{ty}` pro methodo `{spatium}` `{method}`"
 help = "redde typum valoris concretum ut `{magnitudo}`, integrum, fractum, bivalens, aut textum"

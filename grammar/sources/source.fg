@@ -235,7 +235,7 @@ glyph = "→"
 codepoint = "U+2192"
 unicode_name = "RIGHTWARDS ARROW"
 role = "return_type"
-claiming_slots = ["function_type", "return_clause"]
+claiming_slots = ["function_type", "return_clause", "space_expr"]
 
 [[glyphs]]
 glyph = "↓"
@@ -1581,12 +1581,13 @@ space_constraint   := ('cum' | 'sine') expression
 #   2. Product (`×`)
 #   3. Intersection (`∩`)
 #   4. Union (`∪`) and Difference (`∖`, U+2216), same precedence, left-associative
-# Binary operators (`×`, `∩`, `∪`, `∖`) permit multiline continuations; a
+#   5. Function space (`→`), right-associative
+# Binary operators (`×`, `∩`, `∪`, `∖`, `→`) permit multiline continuations; a
 # postfix `space_refinement` opens on the same line (`NO_NEWLINE '{' ... '}'`).
 # Existing tensor `×` (`multiplicative_expr`) and type `∪`/`∩` (`type_annotation`)
 # keep their readings outside space-expression slots.
 @status planned
-space_expr         := space_union_expr
+space_expr         := space_union_expr ('→' space_expr)?
 @status planned
 space_union_expr   := space_inter_expr (('∪' | '∖') space_inter_expr)*
 @status planned

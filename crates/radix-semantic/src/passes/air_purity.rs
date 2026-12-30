@@ -424,7 +424,11 @@ impl AirPurityChecker<'_> {
                                 checker.check_expr(&constraint.predicate);
                             }
                         }
-                        radix_hir::HirSpaceExprKind::Binary { left, right, .. } => {
+                        radix_hir::HirSpaceExprKind::Mapping {
+                            domain: left,
+                            codomain: right,
+                        }
+                        | radix_hir::HirSpaceExprKind::Binary { left, right, .. } => {
                             check_space(checker, left);
                             check_space(checker, right);
                         }

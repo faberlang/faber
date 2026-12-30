@@ -61,6 +61,18 @@ fn expect_diagnostic<'a>(
     diag
 }
 
+#[test]
+fn function_space_is_refused_before_semantics_are_implemented() {
+    for source in [
+        "spatium A {}\nspatium B {}\nspatium F = A → B\n",
+        "spatium A {}\nspatium B {}\nfunctio f(punctum<A → B> x) {}\n",
+    ] {
+        let fixture = analyze_source_la(source);
+        expect_diagnostic(&fixture, DiagnosticId::SpaceMappingNotImplemented);
+        assert!(!fixture.result.success());
+    }
+}
+
 fn find_space<'a>(fixture: &'a AnalyzedFixture, name: &str) -> (DefId, &'a HirSpaceDecl) {
     let hir = fixture.result.hir.as_ref().expect("expected lowered HIR");
     for item in &hir.items {

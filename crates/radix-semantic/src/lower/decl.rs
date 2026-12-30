@@ -1800,6 +1800,12 @@ impl Lowerer<'_> {
     ) -> HirSpaceExpr {
         let id = self.next_hir_id();
         let kind = match &expr.kind {
+            radix_syntax::SpaceExprKind::Mapping { domain, codomain } => {
+                HirSpaceExprKind::Mapping {
+                    domain: Box::new(self.lower_space_expr_inner(domain, validate_args)),
+                    codomain: Box::new(self.lower_space_expr_inner(codomain, validate_args)),
+                }
+            }
             radix_syntax::SpaceExprKind::Named(path) => HirSpaceExprKind::Named {
                 def_id: self.resolver.resolve_space_path_def_id(path),
                 path: path.iter().map(|segment| segment.name).collect(),

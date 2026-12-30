@@ -231,7 +231,11 @@ impl OwnerTypeProjector {
                         preds.push(&constraint.predicate);
                     }
                 }
-                HirSpaceExprKind::Binary { left, right, .. } => {
+                HirSpaceExprKind::Mapping {
+                    domain: left,
+                    codomain: right,
+                }
+                | HirSpaceExprKind::Binary { left, right, .. } => {
                     stack.push(right);
                     stack.push(left);
                 }

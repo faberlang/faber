@@ -440,7 +440,11 @@ pub(super) fn validate_space_expr(
                 validate_expr(&constraint.predicate, checks)?;
             }
         }
-        radix_hir::HirSpaceExprKind::Binary { left, right, .. } => {
+        radix_hir::HirSpaceExprKind::Mapping {
+            domain: left,
+            codomain: right,
+        }
+        | radix_hir::HirSpaceExprKind::Binary { left, right, .. } => {
             validate_space_expr(left, checks)?;
             validate_space_expr(right, checks)?;
         }

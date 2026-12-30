@@ -666,6 +666,13 @@ pub(super) fn encode_space_expr(
     use radix_hir::HirSpaceExprKind as K;
 
     let kind = match &expr.kind {
+        K::Mapping { domain, codomain } => node(
+            "mapping",
+            [
+                encode_space_expr(domain, i)?,
+                encode_space_expr(codomain, i)?,
+            ],
+        ),
         K::Named { def_id, path } => node(
             "named",
             [
@@ -726,6 +733,10 @@ pub(super) fn decode_space_expr(
     let span = decode_span(&a[2])?;
     let (tag, args) = index_tag(&a[1])?;
     let kind = match (tag, args) {
+        ("mapping", [domain, codomain]) => K::Mapping {
+            domain: Box::new(decode_space_expr(domain, i, t)?),
+            codomain: Box::new(decode_space_expr(codomain, i, t)?),
+        },
         ("named", [def_opt, path_node]) => {
             let def_id = read_opt(def_opt, decode_def_id)?;
             let path = rows(path_node, "path")?

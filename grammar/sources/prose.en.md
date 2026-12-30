@@ -823,14 +823,15 @@ sit punctum<Small> cfg ← punctum<Small> { edge ← 4, channels ← 1 }
 
 A generic function call `point<T>(x)` is followed by `(`, not `{`, so it remains an ordinary call expression (`call_expr`), and `point(x)` remains an ordinary identifier call.
 
-**Derived domain expressions and set algebra (`space_expr`).** Space expressions combine spaces using specialization, refinement, Cartesian product (`×`), intersection (`∩`), union (`∪`), and set difference (`∖`, `U+2216` SET MINUS). Precedence from tightest to loosest is:
+**Derived domain expressions and set algebra (`space_expr`).** Space expressions combine spaces using specialization, refinement, Cartesian product (`×`), intersection (`∩`), union (`∪`), set difference (`∖`, `U+2216` SET MINUS), and finite function spaces (`→`). Precedence from tightest to loosest is:
 
 1. **Postfix specialization / refinement** (`S<...>`, `S { ... }`) — left-associative postfix chain (`space_postfix_expr`). A refinement block opens on the same line (`NO_NEWLINE '{' space_constraint+ '}'`) and accepts one or more `cum` / `sine` clauses across lines without commas (`S { with ... without ... }`).
 2. **Product (`×`)** — left-associative (`space_product_expr`).
 3. **Intersection (`∩`)** — left-associative (`space_inter_expr`).
 4. **Union (`∪`) and Difference (`∖`, `U+2216`)** — same precedence level, left-associative (`space_union_expr`).
+5. **Function space (`→`)** — right-associative. `D → C` denotes total functions from `D` to `C`; `A → B → C` groups as `A → (B → C)`.
 
-Binary operators (`×`, `∩`, `∪`, `∖`) permit multiline continuations (trailing operator, leading operator on a continuation line, or parenthesized grouping):
+Binary operators (`×`, `∩`, `∪`, `∖`, `→`) permit multiline continuations (trailing operator, leading operator on a continuation line, or parenthesized grouping):
 
 ```fab
 space Domain =
