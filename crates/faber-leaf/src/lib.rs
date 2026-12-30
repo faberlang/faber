@@ -50,6 +50,8 @@ pub mod machine;
 pub mod machine_capability;
 /// Autonomous OSPF-lite Link-State + zero-copy multi-hop routing mesh for `mesh:*`.
 pub mod mesh;
+/// Owner-thread multiplexer binding mixed leaf readiness sources onto one [`readiness::WaitSet`].
+pub mod mixed_wait;
 /// Child processes, environment reads, working directory, and program argv for `processus:*`.
 /// Process exit belongs to the host adapter rather than this module's route dispatcher.
 pub mod process;
