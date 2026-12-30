@@ -1493,10 +1493,22 @@ fn cached_import_target(
     let exports = program_export_surface(target_program, target_interner);
     let declarations = program_declaration_surface(target_program, target_interner);
     let module_identity = import_target_identity(import_path, None);
-    let mut interface = file_interface_for_program_with_access_markers(
+    let package_origin = if module_identity.is_none() {
+        package_origin_for_path(session, &target_path)
+    } else {
+        None
+    };
+    let effective_identity = module_identity
+        .as_ref()
+        .or_else(|| package_origin.as_ref().map(|(identity, _)| identity));
+    let relative_base_path = package_origin
+        .as_ref()
+        .map(|(_, parent_path)| parent_path.as_slice());
+    let mut interface = file_interface_for_program_with_origin(
         target_program,
         target_interner,
-        module_identity.as_ref(),
+        effective_identity,
+        relative_base_path,
         session.config.preserve_imported_param_access_markers,
         target_pack.as_ref(),
     );
@@ -2650,8 +2662,10 @@ fn collect_transitive_same_package_interfaces(
             _ => binding,
         };
         let mut interface = target.interface.clone();
-        if let Some(identity) = import_target_identity(import_path, from_identity) {
-            interface.identity = Some(identity);
+        if interface.identity.is_none() || from_identity.is_some_and(|identity| identity.provider != "package") {
+            if let Some(identity) = import_target_identity(import_path, from_identity) {
+                interface.identity = Some(identity);
+            }
         }
         let child_identity = interface.identity.clone();
         out.push((binding, interface));
@@ -3166,6 +3180,7 @@ impl SnapshotContext {
         program: &Program,
         interner: &crate::lexer::Interner,
         module_identity: Option<&InterfaceLibraryIdentity>,
+        relative_base_path: Option<&[String]>,
         preserve_param_access_markers: bool,
         locale_pack: Option<&crate::locale::LocalePack>,
     ) -> Self {
@@ -3217,7 +3232,20 @@ impl SnapshotContext {
                 continue;
             };
             let import_path = interner.resolve(decl.path);
-            if let Some(identity) = import_target_identity(import_path, ctx.module_identity.as_ref()) {
+            let identity = if import_path.starts_with("./")
+                && let Some(base) = relative_base_path
+                && let Some(module_identity) = ctx.module_identity.as_ref()
+            {
+                let base_identity = InterfaceLibraryIdentity {
+                    provider: module_identity.provider.clone(),
+                    package: module_identity.package.clone(),
+                    module_path: base.to_vec(),
+                };
+                import_target_identity(import_path, Some(&base_identity))
+            } else {
+                import_target_identity(import_path, ctx.module_identity.as_ref())
+            };
+            if let Some(identity) = identity {
                 ctx.bindings.insert(binding, identity);
             }
         }
@@ -3290,6 +3318,39 @@ fn import_target_identity(
     None
 }
 
+/// Derive a package module identity and its parent-directory module path for a file inside a
+/// `faber.toml`-rooted package so relative imports within a package project enum/union variants
+/// consistently with `radix-program` package analysis.
+///
+/// Files outside any package return `None`, preserving the legacy identity-less relative-import
+/// behavior.
+fn package_origin_for_path(
+    session: &crate::driver::Session,
+    target_path: &Path,
+) -> Option<(InterfaceLibraryIdentity, Vec<String>)> {
+    let package_root = crate::import_resolve::find_package_root_with_session(session, target_path)?;
+    let manifest_path = package_root.join("faber.toml");
+    let package = std::fs::read_to_string(manifest_path)
+        .ok()
+        .and_then(|manifest| toml::from_str::<toml::Value>(&manifest).ok())
+        .and_then(|parsed| {
+            parsed
+                .get("package")?
+                .get("name")?
+                .as_str()
+                .filter(|name| !name.is_empty())
+                .map(str::to_owned)
+        });
+    let module_path = module_segments_relative_to(&package_root, target_path);
+    let parent_path = target_path
+        .parent()
+        .map_or_else(Vec::new, |parent| module_segments_relative_to(&package_root, parent));
+    Some((
+        InterfaceLibraryIdentity { provider: "package".to_owned(), package, module_path },
+        parent_path,
+    ))
+}
+
 /// Build a syntax-level [`FileInterface`] preserving parameter type access markers.
 pub(crate) fn file_interface_for_program(
     program: &Program,
@@ -3328,13 +3389,37 @@ fn file_interface_for_program_with_access_markers(
     preserve_param_access_markers: bool,
     locale_pack: Option<&crate::locale::LocalePack>,
 ) -> FileInterface {
+    file_interface_for_program_with_origin(
+        program,
+        interner,
+        module_identity,
+        None,
+        preserve_param_access_markers,
+        locale_pack,
+    )
+}
+
+fn file_interface_for_program_with_origin(
+    program: &Program,
+    interner: &crate::lexer::Interner,
+    module_identity: Option<&InterfaceLibraryIdentity>,
+    relative_base_path: Option<&[String]>,
+    preserve_param_access_markers: bool,
+    locale_pack: Option<&crate::locale::LocalePack>,
+) -> FileInterface {
     let mut interface = FileInterface::new();
     if let Some(identity) = module_identity {
         interface = interface.with_identity(identity.clone());
     }
     let nominal_kinds = nominal_kinds_for_program(program, interner);
-    let ctx =
-        SnapshotContext::for_program(program, interner, module_identity, preserve_param_access_markers, locale_pack);
+    let ctx = SnapshotContext::for_program(
+        program,
+        interner,
+        module_identity,
+        relative_base_path,
+        preserve_param_access_markers,
+        locale_pack,
+    );
     for stmt in &program.statements {
         // The interface is wider than the importable-name surface: a public callable may refer
         // to an unmarked local nominal. Retain that nominal for remapping without making its name
