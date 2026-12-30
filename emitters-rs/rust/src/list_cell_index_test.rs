@@ -243,3 +243,51 @@ fn narrowed_optional_list_index_emits_unwrap_before_cast() {
         );
     }
 }
+
+#[test]
+fn narrowed_optional_window_bounds_unwrap_before_signed_cast() {
+    let ids = Ids::new();
+    let mut interner = Interner::new();
+    let mut types = TypeTable::new();
+    let int = types.primitive(Primitive::Int);
+    let list = types.intern(Type::Array(int));
+    let range = types.intervallum(int);
+    let xs = ids.def();
+    let bound = ids.def();
+    let input = param(xs, interner.intern("xs"), list, HirParamMode::Owned);
+    let mut limit = param(bound, interner.intern("limit"), int, HirParamMode::Owned);
+    limit.optional = true;
+    // The parameter retains Option storage but both use sites are narrowed.
+    let bound_read = || Box::new(path_expr(&ids, bound, int));
+    let window = expr(
+        &ids,
+        range,
+        HirExpressionKind::Range {
+            start: bound_read(),
+            end: bound_read(),
+            step: None,
+            implied_start: false,
+            descending: false,
+            kind: radix_hir::HirRangeKind::Exclusive,
+            step_fact: radix_hir::HirRangeStepFact::Absent,
+        },
+    );
+    let slice = index_expr(&ids, path_expr(&ids, xs, list), window, list);
+    let hir = module_with(vec![HirItem {
+        annotations: vec![],
+        id: ids.hir(),
+        def_id: ids.def(),
+        kind: HirItemKind::Function(Box::new(simple_func(
+            interner.intern("slice"),
+            vec![input, limit],
+            list,
+            vec![],
+            Some(slice),
+        ))),
+        span: span(),
+    }]);
+    let codegen = RustCodegen::new_with_types(&hir, &interner, &types);
+    let code = codegen.generate(&hir, &types, &interner).unwrap().code;
+    assert_eq!(code.matches(".unwrap() as i128").count(), 2, "{code}");
+    assert!(!code.contains("p_limit as i128"), "{code}");
+}
