@@ -1,0 +1,315 @@
+use super::compile::{canonical_type_shape, space_ref_shape};
+use super::meaning::{first_meaning_difference, meaning_fingerprint, space_ref_debug};
+use crate::driver::{AnalyzeRequest, AnalyzedModule, Config, ModuleImportContract, Session, analyze_source};
+use crate::hir::{DefId, HirItemKind};
+use crate::locale::LocalePack;
+use radix_types::{
+    IndexId, SpaceAxisValue, SpacePredicateBinOp, SpacePredicateExpr, SpacePredicateUnOp, SpaceRef, Type, TypeId,
+};
+use std::collections::BTreeSet;
+
+fn en_pack() -> LocalePack {
+    LocalePack::from_toml_str(include_str!("../../../../../locale/en/pack.toml")).expect("load en pack")
+}
+
+fn analyze(name: &str, source: &str) -> AnalyzedModule {
+    let pack = en_pack();
+    let session = Session::new(Config::default().with_resolved_locale_pack(pack));
+    analyze_source(
+        &session,
+        name,
+        source,
+        AnalyzeRequest { cli_program: None, contract: ModuleImportContract::default() },
+    )
+    .expect("analysis should succeed")
+}
+
+fn find_refined_point_type(analysis: &AnalyzedModule, fn_name: &str) -> (TypeId, SpaceRef) {
+    for item in &analysis.hir.items {
+        if let HirItemKind::Function(func) = &item.kind
+            && analysis.interner.resolve(func.name) == fn_name
+            && let Some(param_ty) = func.params.first().map(|param| param.ty)
+            && let Type::Point(space) = analysis.types.get(param_ty)
+        {
+            return (param_ty, space.clone());
+        }
+    }
+    panic!("expected refined point parameter on function `{fn_name}`");
+}
+
+fn source_with_refinement(padding: &str, clause: &str) -> String {
+    format!(
+        r#"space Patch<size Side> {{
+    axis size edge ∈ [2, 4, 8]
+    axis size channels ∈ [1, 3, 4]
+    with Side % edge ≡ 0
+    fn area() → size ∴ edge * channels
+}}
+
+{padding}fn read(point<Patch<size 8> {{ {clause} }}> p) → unsigned {{
+    return (p.edge ↦ unsigned)
+}}
+
+main {{}}
+"#
+    )
+}
+
+fn predicate_le(value: i128) -> SpacePredicateExpr {
+    SpacePredicateExpr::Binary {
+        op: SpacePredicateBinOp::LtEq,
+        lhs: Box::new(SpacePredicateExpr::Axis(0)),
+        rhs: Box::new(SpacePredicateExpr::Value(SpaceAxisValue::Int(value))),
+    }
+}
+
+#[test]
+fn refined_point_predicates_produce_distinct_semantic_fingerprints() {
+    let mut le_4 = analyze("le4.fab", &source_with_refinement("", "with edge ≼ 4"));
+    let mut le_2 = analyze("le2.fab", &source_with_refinement("", "with edge ≼ 2"));
+    let mut without_4 = analyze("without4.fab", &source_with_refinement("", "without edge ≼ 4"));
+
+    let (ty_le_4, space_le_4) = find_refined_point_type(&le_4, "read");
+    let (ty_le_2, space_le_2) = find_refined_point_type(&le_2, "read");
+    let (ty_without_4, space_without_4) = find_refined_point_type(&without_4, "read");
+
+    let (
+        SpaceRef::Refine { span: span_le_4, .. },
+        SpaceRef::Refine { span: span_le_2, .. },
+        SpaceRef::Refine { span: span_without_4, .. },
+    ) = (&space_le_4, &space_le_2, &space_without_4)
+    else {
+        panic!("expected SpaceRef::Refine on all three parameter types");
+    };
+
+    // NOTE: `radix-semantic` currently registers `space_refinement` only in
+    // `resolve_and_check_hir_space_expr_inner` (point construction and mapping
+    // operands) and `reconstruct_hir_space_expr`, not for bare parameter-type
+    // annotations. Register normalized predicates matching each authored clause
+    // so this test validates both semantic fingerprint renderers directly.
+    le_4.types
+        .register_space_refinement(*span_le_4, predicate_le(4));
+    le_2.types
+        .register_space_refinement(*span_le_2, predicate_le(2));
+    without_4
+        .types
+        .register_space_refinement(*span_without_4, SpacePredicateExpr::not(predicate_le(4)));
+
+    assert_ne!(
+        space_ref_debug(&space_le_4, &le_4.types),
+        space_ref_debug(&space_le_2, &le_2.types),
+        "meaning space_ref_debug must distinguish `edge ≼ 4` from `edge ≼ 2`"
+    );
+    assert_ne!(
+        space_ref_debug(&space_le_4, &le_4.types),
+        space_ref_debug(&space_without_4, &without_4.types),
+        "meaning space_ref_debug must distinguish `with` from `without`"
+    );
+    assert!(
+        first_meaning_difference(&meaning_fingerprint(&le_4), &meaning_fingerprint(&le_2)).is_some(),
+        "meaning_fingerprint must diverge when refinement predicate changes"
+    );
+    assert!(
+        first_meaning_difference(&meaning_fingerprint(&le_4), &meaning_fingerprint(&without_4)).is_some(),
+        "meaning_fingerprint must diverge when refinement polarity changes"
+    );
+
+    assert_ne!(
+        space_ref_shape(&le_4, &space_le_4, &mut BTreeSet::new()),
+        space_ref_shape(&le_2, &space_le_2, &mut BTreeSet::new()),
+        "compile space_ref_shape must distinguish `edge ≼ 4` from `edge ≼ 2`"
+    );
+    assert_ne!(
+        canonical_type_shape(&le_4, ty_le_4, &mut BTreeSet::new()),
+        canonical_type_shape(&le_2, ty_le_2, &mut BTreeSet::new()),
+        "compile canonical_type_shape must distinguish `edge ≼ 4` from `edge ≼ 2`"
+    );
+    assert_ne!(
+        canonical_type_shape(&le_4, ty_le_4, &mut BTreeSet::new()),
+        canonical_type_shape(&without_4, ty_without_4, &mut BTreeSet::new()),
+        "compile canonical_type_shape must distinguish `with` from `without`"
+    );
+}
+
+#[test]
+fn shifted_refine_span_with_same_predicate_keeps_identical_fingerprints() {
+    let mut base = analyze("base.fab", &source_with_refinement("", "with edge ≼ 4"));
+    let mut shifted = analyze("shifted.fab", &source_with_refinement("\n\n    \n", "with edge ≼ 4"));
+
+    let (ty_base, space_base) = find_refined_point_type(&base, "read");
+    let (ty_shifted, space_shifted) = find_refined_point_type(&shifted, "read");
+
+    let (SpaceRef::Refine { span: span_base, .. }, SpaceRef::Refine { span: span_shifted, .. }) =
+        (&space_base, &space_shifted)
+    else {
+        panic!("expected SpaceRef::Refine on both analyses");
+    };
+    assert_ne!(span_base, span_shifted, "test setup must shift refinement byte spans");
+
+    base.types
+        .register_space_refinement(*span_base, predicate_le(4));
+    shifted
+        .types
+        .register_space_refinement(*span_shifted, predicate_le(4));
+
+    assert!(
+        first_meaning_difference(&meaning_fingerprint(&base), &meaning_fingerprint(&shifted)).is_none(),
+        "meaning_fingerprint must ignore shifted spans when predicates match"
+    );
+    assert_eq!(
+        space_ref_shape(&base, &space_base, &mut BTreeSet::new()),
+        space_ref_shape(&shifted, &space_shifted, &mut BTreeSet::new())
+    );
+    assert_eq!(
+        canonical_type_shape(&base, ty_base, &mut BTreeSet::new()),
+        canonical_type_shape(&shifted, ty_shifted, &mut BTreeSet::new())
+    );
+}
+
+#[test]
+fn missing_refinement_predicate_uses_defined_fallback_and_diverges() {
+    let mut analysis = analyze("missing.fab", &source_with_refinement("", "with edge ≼ 4"));
+    let (point_ty, space_ref) = find_refined_point_type(&analysis, "read");
+
+    let SpaceRef::Refine { base, span } = space_ref.clone() else {
+        panic!("expected SpaceRef::Refine");
+    };
+    analysis
+        .types
+        .register_space_refinement(span, predicate_le(4));
+
+    let debug_present = space_ref_debug(&space_ref, &analysis.types);
+    let shape_present = space_ref_shape(&analysis, &space_ref, &mut BTreeSet::new());
+    let ty_shape_present = canonical_type_shape(&analysis, point_ty, &mut BTreeSet::new());
+
+    let unregistered = SpaceRef::Refine { base, span: (99_999, 100_000) };
+    let missing_ty = analysis.types.point(unregistered.clone());
+
+    let debug_missing = space_ref_debug(&unregistered, &analysis.types);
+    let shape_missing = space_ref_shape(&analysis, &unregistered, &mut BTreeSet::new());
+    let ty_shape_missing = canonical_type_shape(&analysis, missing_ty, &mut BTreeSet::new());
+
+    assert!(debug_missing.contains("predicate: <missing>"), "{debug_missing}");
+    assert!(shape_missing.contains(";<missing>>"), "{shape_missing}");
+    assert_ne!(debug_present, debug_missing);
+    assert_ne!(shape_present, shape_missing);
+    assert_ne!(ty_shape_present, ty_shape_missing);
+}
+
+#[test]
+fn predicate_renderers_handle_all_variants_and_resolve_handles() {
+    let mut analysis = analyze(
+        "variants.fab",
+        r#"enum Kind {
+    Alpha,
+    Beta
+}
+
+space Grid<size N> {
+    axis size x ∈ [1, 2, 4]
+    axis string tag ∈ ["a", "b"]
+    axis Kind kind ∈ [Kind.Alpha, Kind.Beta]
+    fn area() → size ∴ x * N
+}
+
+fn inspect(point<Grid<size 4> { with x ≼ 2 }> p) → unsigned {
+    return (p.x ↦ unsigned)
+}
+
+main {}
+"#,
+    );
+    let (_ty, space_ref) = find_refined_point_type(&analysis, "inspect");
+    let SpaceRef::Refine { base, .. } = space_ref else {
+        panic!("expected SpaceRef::Refine");
+    };
+
+    let param_sym = analysis.interner.intern("N");
+    let size_idx = analysis
+        .types
+        .intern_index(radix_types::IndexExpr::Param(param_sym));
+    let text_sym = analysis.interner.intern("alpha");
+    let alpha_def = analysis
+        .hir
+        .items
+        .iter()
+        .find_map(|item| {
+            if let HirItemKind::Enum(enum_decl) = &item.kind {
+                enum_decl.variants.first().map(|v| v.def_id)
+            } else {
+                None
+            }
+        })
+        .expect("enum variant def_id");
+
+    let complex_pred = |extra: SpacePredicateExpr| SpacePredicateExpr::Binary {
+        op: SpacePredicateBinOp::And,
+        lhs: Box::new(SpacePredicateExpr::Unary {
+            op: SpacePredicateUnOp::Not,
+            operand: Box::new(SpacePredicateExpr::InRange {
+                value: Box::new(SpacePredicateExpr::Axis(0)),
+                start: Box::new(SpacePredicateExpr::Value(SpaceAxisValue::Int(1))),
+                end: Box::new(SpacePredicateExpr::Value(SpaceAxisValue::SizeExpr(size_idx))),
+                inclusive: true,
+                step: 1,
+                negated: false,
+            }),
+        }),
+        rhs: Box::new(SpacePredicateExpr::InList {
+            value: Box::new(SpacePredicateExpr::Axis(1)),
+            elements: vec![
+                SpacePredicateExpr::Value(SpaceAxisValue::Text(text_sym)),
+                SpacePredicateExpr::Value(SpaceAxisValue::EnumVariant(alpha_def)),
+                SpacePredicateExpr::Value(SpaceAxisValue::FloatBits(SpaceAxisValue::canonical_f64_bits(1.5))),
+                SpacePredicateExpr::Value(SpaceAxisValue::Bool(true)),
+                SpacePredicateExpr::Value(SpaceAxisValue::Nil),
+                extra,
+            ],
+            negated: false,
+        }),
+    };
+
+    let span_a = (80_001, 80_002);
+    let span_b = (80_003, 80_004);
+    let span_bad = (80_005, 80_006);
+    analysis
+        .types
+        .register_space_refinement(span_a, complex_pred(SpacePredicateExpr::Value(SpaceAxisValue::Int(10))));
+    analysis
+        .types
+        .register_space_refinement(span_b, complex_pred(SpacePredicateExpr::Value(SpaceAxisValue::Int(20))));
+    analysis.types.register_space_refinement(
+        span_bad,
+        SpacePredicateExpr::InList {
+            value: Box::new(SpacePredicateExpr::Axis(2)),
+            elements: vec![
+                SpacePredicateExpr::Value(SpaceAxisValue::SizeExpr(IndexId(999_999))),
+                SpacePredicateExpr::Value(SpaceAxisValue::Text(radix_lexer::Symbol(999_999))),
+                SpacePredicateExpr::Value(SpaceAxisValue::EnumVariant(DefId(999_999))),
+            ],
+            negated: true,
+        },
+    );
+
+    let ref_a = SpaceRef::Refine { base: base.clone(), span: span_a };
+    let ref_b = SpaceRef::Refine { base: base.clone(), span: span_b };
+    let ref_bad = SpaceRef::Refine { base, span: span_bad };
+
+    let debug_a = space_ref_debug(&ref_a, &analysis.types);
+    let debug_b = space_ref_debug(&ref_b, &analysis.types);
+    let shape_a = space_ref_shape(&analysis, &ref_a, &mut BTreeSet::new());
+    let shape_b = space_ref_shape(&analysis, &ref_b, &mut BTreeSet::new());
+    let shape_bad = space_ref_shape(&analysis, &ref_bad, &mut BTreeSet::new());
+
+    assert_ne!(debug_a, debug_b);
+    assert_ne!(shape_a, shape_b);
+    assert!(shape_a.contains("size:N"), "expected resolved size param: {shape_a}");
+    assert!(shape_a.contains("text:\"alpha\""), "expected resolved text symbol: {shape_a}");
+    assert!(shape_a.contains("variant:Alpha"), "expected resolved enum variant: {shape_a}");
+    assert!(debug_a.contains(&format!("SizeExpr(IndexId({}))", size_idx.0)), "{debug_a}");
+    assert!(debug_a.contains(&format!("Text(Symbol({}))", text_sym.0)), "{debug_a}");
+    assert!(debug_a.contains(&format!("EnumVariant(DefId({}))", alpha_def.0)), "{debug_a}");
+    assert!(shape_bad.contains("size:<unknown>"), "{shape_bad}");
+    assert!(shape_bad.contains("text:<unresolved>"), "{shape_bad}");
+    assert!(shape_bad.contains("variant:<external>"), "{shape_bad}");
+}

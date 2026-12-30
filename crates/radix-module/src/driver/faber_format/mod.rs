@@ -52,6 +52,8 @@ mod map_fields_test;
 #[cfg(test)]
 mod provider_relative_import_test;
 #[cfg(test)]
+mod space_refine_fingerprint_test;
+#[cfg(test)]
 mod standalone_kernel_format_test;
 #[cfg(test)]
 mod text_bytes_view_test;

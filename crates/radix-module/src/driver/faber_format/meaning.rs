@@ -31,7 +31,9 @@ use radix_hir::{
     HirStatementKind,
 };
 use radix_lexer::Symbol;
-use radix_types::{AppliedArg, GenericPolicyArg, Primitive, SpaceRef, Type, TypeId, TypeTable};
+use radix_types::{
+    AppliedArg, GenericPolicyArg, Primitive, SpaceAxisValue, SpacePredicateExpr, SpaceRef, Type, TypeId, TypeTable,
+};
 use std::fmt::Write as _;
 
 /// Identity namespaces whose raw numbers differ between analyses.
@@ -229,11 +231,14 @@ fn sort_space_lookup_entries(text: &str) -> String {
 ///
 /// [`SpaceRef::Refine`] carries a byte-range span distinguishing distinct
 /// inline refinements in the source; those offsets shift under re-emission,
-/// so they must not participate in equality. Handles stay in the recognized
+/// so the span itself does not participate in equality. Instead, the
+/// normalized predicate recorded in `types` for that span is rendered
+/// structurally (falling back to `<missing>` when absent) so a changed or
+/// dropped refinement still diverges. Handles stay in the recognized
 /// `DefId(n)` / `TypeId(n)` / `IndexId(n)` / `Symbol(n)` forms so
 /// [`Canonicalizer::canonicalize_ids`] renumbers and expands them exactly as
 /// it does for directly Debug-rendered types.
-fn space_ref_debug(space: &SpaceRef) -> String {
+pub(super) fn space_ref_debug(space: &SpaceRef, types: &TypeTable) -> String {
     match space {
         SpaceRef::Named(def_id) => format!("Named(DefId({}))", def_id.0),
         SpaceRef::Specialize { base, args } => {
@@ -242,24 +247,78 @@ fn space_ref_debug(space: &SpaceRef) -> String {
                 .map(applied_arg_debug)
                 .collect::<Vec<_>>()
                 .join(", ");
-            format!("Specialize {{ base: {}, args: [{}] }}", space_ref_debug(base), args)
+            format!("Specialize {{ base: {}, args: [{}] }}", space_ref_debug(base, types), args)
         }
-        SpaceRef::Refine { base, .. } => format!("Refine {{ base: {} }}", space_ref_debug(base)),
+        SpaceRef::Refine { base, span } => {
+            let predicate = types
+                .space_refinement(*span)
+                .map_or_else(|| "<missing>".to_owned(), space_predicate_debug);
+            format!("Refine {{ base: {}, predicate: {predicate} }}", space_ref_debug(base, types))
+        }
         SpaceRef::Mapping { domain, codomain } => {
             format!(
                 "Mapping {{ domain: {}, codomain: {} }}",
-                space_ref_debug(domain),
-                space_ref_debug(codomain)
+                space_ref_debug(domain, types),
+                space_ref_debug(codomain, types)
             )
         }
         SpaceRef::Binary { left, op, right } => {
             format!(
                 "Binary {{ left: {}, op: {:?}, right: {} }}",
-                space_ref_debug(left),
+                space_ref_debug(left, types),
                 op,
-                space_ref_debug(right)
+                space_ref_debug(right, types)
             )
         }
+    }
+}
+
+/// Render a normalized space refinement predicate with raw handles preserved
+/// for [`Canonicalizer::canonicalize_ids`].
+fn space_predicate_debug(predicate: &SpacePredicateExpr) -> String {
+    match predicate {
+        SpacePredicateExpr::Value(value) => format!("Value({})", space_axis_value_debug(value)),
+        SpacePredicateExpr::Axis(order) => format!("Axis({order})"),
+        SpacePredicateExpr::Unary { op, operand } => {
+            format!("Unary {{ op: {op:?}, operand: {} }}", space_predicate_debug(operand))
+        }
+        SpacePredicateExpr::Binary { op, lhs, rhs } => {
+            format!(
+                "Binary {{ op: {op:?}, lhs: {}, rhs: {} }}",
+                space_predicate_debug(lhs),
+                space_predicate_debug(rhs)
+            )
+        }
+        SpacePredicateExpr::InRange { value, start, end, inclusive, step, negated } => format!(
+            "InRange {{ value: {}, start: {}, end: {}, inclusive: {inclusive}, step: {step}, negated: {negated} }}",
+            space_predicate_debug(value),
+            space_predicate_debug(start),
+            space_predicate_debug(end)
+        ),
+        SpacePredicateExpr::InList { value, elements, negated } => {
+            let elements = elements
+                .iter()
+                .map(space_predicate_debug)
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!(
+                "InList {{ value: {}, elements: [{elements}], negated: {negated} }}",
+                space_predicate_debug(value)
+            )
+        }
+    }
+}
+
+/// Render a static space axis value with raw handles preserved for canonicalization.
+fn space_axis_value_debug(value: &SpaceAxisValue) -> String {
+    match value {
+        SpaceAxisValue::Int(n) => format!("Int({n})"),
+        SpaceAxisValue::SizeExpr(index) => format!("SizeExpr(IndexId({}))", index.0),
+        SpaceAxisValue::FloatBits(bits) => format!("FloatBits({bits})"),
+        SpaceAxisValue::Bool(b) => format!("Bool({b})"),
+        SpaceAxisValue::Text(symbol) => format!("Text(Symbol({}))", symbol.0),
+        SpaceAxisValue::EnumVariant(def_id) => format!("EnumVariant(DefId({}))", def_id.0),
+        SpaceAxisValue::Nil => "Nil".to_owned(),
     }
 }
 
@@ -1156,9 +1215,9 @@ impl<'a> Canonicalizer<'a> {
                         .join(", ");
                     format!("Record {{{rendered}}}")
                 }
-                // Space references keep raw handles for canonicalization but
-                // erase refinement source spans (see `space_ref_debug`).
-                Type::Point(space) => format!("Point({})", space_ref_debug(space)),
+                // Space references keep raw handles for canonicalization and replace
+                // refinement source spans with their normalized predicates (see `space_ref_debug`).
+                Type::Point(space) => format!("Point({})", space_ref_debug(space, types)),
                 Type::Space(def_id) => format!("Space(DefId({}))", def_id.0),
                 ty => format!("{ty:?}"),
             }

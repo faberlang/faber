@@ -265,6 +265,11 @@ main {}
             "{} should keep the specialized derived space:\n{once}",
             style.as_str()
         );
+        assert!(
+            once.contains("point<Patch<size 8> { with edge ≼ 4 }>"),
+            "{} should keep the inline refined point constraint:\n{once}",
+            style.as_str()
+        );
     }
 }
 

@@ -46,7 +46,9 @@ use radix_lexer::{Interner, TokenKind, lex, lex_with_locale_pack};
 use radix_parser::parse;
 use radix_syntax::TypeFormLevel;
 use radix_syntax::{BlockStmt, CommentLine, ElseClause, IfBody, IfStmt, Stmt, StmtKind, Visitor, walk_stmt};
-use radix_types::{AppliedArg, BitsWidth, GenericPolicyArg, Primitive, SpaceRef, Type, TypeId};
+use radix_types::{
+    AppliedArg, BitsWidth, GenericPolicyArg, Primitive, SpaceAxisValue, SpacePredicateExpr, SpaceRef, Type, TypeId,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Owned output and diagnostics from one checked Faber re-emission invocation.
@@ -1836,10 +1838,12 @@ fn space_expr_shape(analysis: &AnalyzedModule, space: &HirSpaceExpr, active: &mu
 
 /// Render a semantic space reference without leaking analysis-local IDs or spans.
 ///
-/// [`SpaceRef::Refine`] carries only a source byte range beyond its base —
-/// the constraint text itself lives on the authored expression — and those
-/// offsets shift under re-emission, so the range is erased here.
-fn space_ref_shape(analysis: &AnalyzedModule, space: &SpaceRef, active: &mut BTreeSet<u32>) -> String {
+/// [`SpaceRef::Refine`] carries only a source byte range beyond its base;
+/// those offsets shift under re-emission, so the span itself is erased and
+/// replaced by the normalized predicate recorded in `analysis.types` (falling
+/// back to `<missing>` when absent) so a changed or dropped refinement
+/// diverges during revalidation.
+pub(super) fn space_ref_shape(analysis: &AnalyzedModule, space: &SpaceRef, active: &mut BTreeSet<u32>) -> String {
     match space {
         SpaceRef::Named(def_id) => declaration_name(analysis, *def_id),
         SpaceRef::Specialize { base, args } => {
@@ -1850,7 +1854,13 @@ fn space_ref_shape(analysis: &AnalyzedModule, space: &SpaceRef, active: &mut BTr
                 .join(",");
             format!("specialize<{};{}>", space_ref_shape(analysis, base, active), args)
         }
-        SpaceRef::Refine { base, .. } => format!("refine<{}>", space_ref_shape(analysis, base, active)),
+        SpaceRef::Refine { base, span } => {
+            let predicate = analysis.types.space_refinement(*span).map_or_else(
+                || "<missing>".to_owned(),
+                |predicate| space_predicate_shape(analysis, predicate),
+            );
+            format!("refine<{};{predicate}>", space_ref_shape(analysis, base, active))
+        }
         SpaceRef::Mapping { domain, codomain } => format!(
             "mapping<{};{}>",
             space_ref_shape(analysis, domain, active),
@@ -1862,6 +1872,67 @@ fn space_ref_shape(analysis: &AnalyzedModule, space: &SpaceRef, active: &mut BTr
             op,
             space_ref_shape(analysis, right, active)
         ),
+    }
+}
+
+/// Render a normalized space refinement predicate without leaking analysis-local IDs.
+fn space_predicate_shape(analysis: &AnalyzedModule, predicate: &SpacePredicateExpr) -> String {
+    match predicate {
+        SpacePredicateExpr::Value(value) => space_axis_value_shape(analysis, value),
+        SpacePredicateExpr::Axis(order) => format!("axis:{order}"),
+        SpacePredicateExpr::Unary { op, operand } => {
+            format!("unary<{op:?};{}>", space_predicate_shape(analysis, operand))
+        }
+        SpacePredicateExpr::Binary { op, lhs, rhs } => {
+            format!(
+                "binary<{op:?};{};{}>",
+                space_predicate_shape(analysis, lhs),
+                space_predicate_shape(analysis, rhs)
+            )
+        }
+        SpacePredicateExpr::InRange { value, start, end, inclusive, step, negated } => format!(
+            "in-range<{};{};{};{inclusive};{step};{negated}>",
+            space_predicate_shape(analysis, value),
+            space_predicate_shape(analysis, start),
+            space_predicate_shape(analysis, end)
+        ),
+        SpacePredicateExpr::InList { value, elements, negated } => {
+            let elements = elements
+                .iter()
+                .map(|element| space_predicate_shape(analysis, element))
+                .collect::<Vec<_>>()
+                .join(",");
+            format!("in-list<{};[{elements}];{negated}>", space_predicate_shape(analysis, value))
+        }
+    }
+}
+
+/// Render a static space axis value with symbols, indexes, and defs resolved.
+fn space_axis_value_shape(analysis: &AnalyzedModule, value: &SpaceAxisValue) -> String {
+    match value {
+        SpaceAxisValue::Int(n) => format!("int:{n}"),
+        SpaceAxisValue::SizeExpr(index) => {
+            if (index.0 as usize) < analysis.types.index_count() {
+                format!(
+                    "size:{}",
+                    crate::semantic::format_figura(*index, &analysis.types, &analysis.interner)
+                )
+            } else {
+                "size:<unknown>".to_owned()
+            }
+        }
+        SpaceAxisValue::FloatBits(bits) => format!("float-bits:{bits}"),
+        SpaceAxisValue::Bool(b) => format!("bool:{b}"),
+        SpaceAxisValue::Text(symbol) => {
+            let text = analysis
+                .interner
+                .strings()
+                .get(symbol.0 as usize)
+                .map_or("<unresolved>".to_owned(), |text| format!("{text:?}"));
+            format!("text:{text}")
+        }
+        SpaceAxisValue::EnumVariant(def_id) => format!("variant:{}", declaration_name(analysis, *def_id)),
+        SpaceAxisValue::Nil => "nil".to_owned(),
     }
 }
 
@@ -2025,7 +2096,7 @@ fn canonical_expr_rewrite(
 /// belong to `analysis`; this helper does not validate them or all layout facts. This shape
 /// omits inference-variable identities and the interval's second component. Function signatures
 /// use an empty error shape for no alternate exit.
-fn canonical_type_shape(analysis: &AnalyzedModule, type_id: TypeId, active: &mut BTreeSet<u32>) -> String {
+pub(super) fn canonical_type_shape(analysis: &AnalyzedModule, type_id: TypeId, active: &mut BTreeSet<u32>) -> String {
     if !active.insert(type_id.0) {
         return "<recursive>".to_owned();
     }
