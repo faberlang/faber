@@ -22,8 +22,8 @@ use radix_syntax::SpaceConstraintPolarity;
 use radix_types::{
     IndexArithmeticError, IndexExpr, IndexId, SpaceAxisDomain, SpaceAxisSpec, SpaceAxisValue,
     SpaceCapacityError, SpaceDomainSpec, SpaceMethodSpec, SpacePredicateBinOp, SpacePredicateExpr,
-    SpacePredicateUnOp, SpaceRef, SpaceSpecializeError, add_index_terms, divide_index_exact,
-    scale_index, subtract_index_terms,
+    SpacePredicateProjectionStep, SpacePredicateUnOp, SpaceRef, SpaceSpecializeError,
+    add_index_terms, divide_index_exact, scale_index, subtract_index_terms,
 };
 
 enum StaticValueError {
@@ -143,12 +143,14 @@ impl TypeChecker<'_> {
             tc.validate_numeric_type_param_defaults(&type_params);
             let mut axis_specs = Vec::with_capacity(space.axes.len());
             let mut axis_map = FxHashMap::default();
+            let mut axis_types = FxHashMap::default();
             let mut all_valid = true;
             for axis in &mut space.axes {
                 tc.reject_tensor_edge_policy_value_type(axis.ty, axis.span);
                 tc.validate_applied_policy_args(axis.ty, axis.span);
                 tc.validate_point_types_in_type(axis.ty, axis.span);
                 axis_map.insert(axis.def_id, axis.order);
+                axis_types.insert(axis.def_id, axis.ty);
                 if let Some(spec) = tc.check_space_axis(space_name, axis) {
                     axis_specs.push(spec);
                 } else {
@@ -163,8 +165,11 @@ impl TypeChecker<'_> {
                 tc.record_binding_name(axis.def_id, axis.name);
                 tc.insert_binding(axis.def_id, axis.ty);
             }
-            let normalized_predicate =
-                tc.check_and_normalize_space_constraints(&mut space.constraints, Some(&axis_map));
+            let normalized_predicate = tc.check_and_normalize_space_constraints(
+                &mut space.constraints,
+                Some(&axis_map),
+                Some(&axis_types),
+            );
             tc.pop_scope();
 
             let Some(predicate) = normalized_predicate else {
@@ -732,7 +737,7 @@ impl TypeChecker<'_> {
                 };
                 let base_spec =
                     self.resolve_and_check_hir_space_expr_inner(base, space_name, inner_ref);
-                let (axis_bindings, axis_map) = if let Some(spec) = &base_spec {
+                let (axis_bindings, axis_map, axis_types) = if let Some(spec) = &base_spec {
                     let bindings: Vec<(DefId, Symbol, TypeId)> = spec
                         .axes
                         .iter()
@@ -743,9 +748,19 @@ impl TypeChecker<'_> {
                         .iter()
                         .map(|axis| (axis.def_id, axis.order))
                         .collect();
-                    (bindings, Some(map))
+                    let types_map: FxHashMap<DefId, TypeId> = spec
+                        .axes
+                        .iter()
+                        .map(|axis| (axis.def_id, axis.ty))
+                        .collect();
+                    (bindings, Some(map), Some(types_map))
                 } else {
-                    (self.collect_hir_space_expr_axis_bindings(base), None)
+                    let bindings = self.collect_hir_space_expr_axis_bindings(base);
+                    let types_map: FxHashMap<DefId, TypeId> = bindings
+                        .iter()
+                        .map(|(def_id, _, ty)| (*def_id, *ty))
+                        .collect();
+                    (bindings, None, Some(types_map))
                 };
 
                 self.push_scope();
@@ -753,8 +768,11 @@ impl TypeChecker<'_> {
                     self.record_binding_name(def_id, name);
                     self.insert_binding(def_id, ty);
                 }
-                let refined_pred =
-                    self.check_and_normalize_space_constraints(constraints, axis_map.as_ref());
+                let refined_pred = self.check_and_normalize_space_constraints(
+                    constraints,
+                    axis_map.as_ref(),
+                    axis_types.as_ref(),
+                );
                 self.pop_scope();
 
                 if let (Some(ref_span), Some(pred)) = (refine_span, &refined_pred) {
@@ -2064,6 +2082,7 @@ impl TypeChecker<'_> {
         &mut self,
         constraints: &mut [HirSpaceConstraint],
         axis_map: Option<&FxHashMap<DefId, u32>>,
+        axis_types: Option<&FxHashMap<DefId, TypeId>>,
     ) -> Option<SpacePredicateExpr> {
         let mut clauses = Vec::with_capacity(constraints.len());
         let mut all_ok = true;
@@ -2071,7 +2090,8 @@ impl TypeChecker<'_> {
             let errors_before = self.errors.len();
             let pred_ty = self.check_expr(&mut constraint.predicate);
             let typecheck_ok = self.errors.len() == errors_before && pred_ty != self.error_type;
-            match self.validate_and_normalize_predicate(&constraint.predicate, axis_map) {
+            match self.validate_and_normalize_predicate(&constraint.predicate, axis_map, axis_types)
+            {
                 Ok(normalized) => {
                     if !typecheck_ok {
                         all_ok = false;
@@ -2111,6 +2131,7 @@ impl TypeChecker<'_> {
         &mut self,
         expr: &HirExpression,
         axis_map: Option<&FxHashMap<DefId, u32>>,
+        axis_types: Option<&FxHashMap<DefId, TypeId>>,
     ) -> Result<Option<SpacePredicateExpr>, ()> {
         let mut numeric_tys = FxHashSet::default();
         self.collect_predicate_cmp_numeric_tys_expr(expr, &mut numeric_tys);
@@ -2122,6 +2143,7 @@ impl TypeChecker<'_> {
             self.types,
             &SpacePredicateEnv {
                 size_param_for_def: &|def_id| self.fn_scope.size_params.name_for_def(def_id),
+                axis_type_for_def: &|def_id| axis_types.and_then(|m| m.get(&def_id).copied()),
                 const_int_values: &self.const_values.const_int_values,
                 is_static_const_int: &|def_id| {
                     (self.const_values.module_const_ints.contains(&def_id)
@@ -2280,6 +2302,7 @@ enum SpacePredicateFail {
 
 struct SpacePredicateEnv<'a> {
     size_param_for_def: &'a dyn Fn(DefId) -> Option<Symbol>,
+    axis_type_for_def: &'a dyn Fn(DefId) -> Option<TypeId>,
     const_int_values: &'a FxHashMap<DefId, i128>,
     is_static_const_int: &'a dyn Fn(DefId) -> bool,
     const_float_values: &'a FxHashMap<DefId, f64>,
@@ -2837,9 +2860,8 @@ fn normalize_space_predicate_with(
             report(SpacePredicateFail::CallForbidden, inner.span);
             Err(())
         }
-        HirExpressionKind::MethodCall(_, name, _, _, _) => {
-            report(SpacePredicateFail::MethodCall(inner.id, *name), inner.span);
-            Err(())
+        HirExpressionKind::Field(..) | HirExpressionKind::MethodCall(..) => {
+            normalize_space_projection_with(inner, axis_map, types, env, report)
         }
         HirExpressionKind::Assign(..)
         | HirExpressionKind::ConversionAssign { .. }
@@ -2850,7 +2872,6 @@ fn normalize_space_predicate_with(
             Err(())
         }
         HirExpressionKind::ReadLine
-        | HirExpressionKind::Field(..)
         | HirExpressionKind::Index(..)
         | HirExpressionKind::OptionalChain(..)
         | HirExpressionKind::NonNull(..)
@@ -2937,6 +2958,201 @@ fn normalize_space_predicate_with(
             Err(())
         }
     }
+}
+
+fn normalize_space_projection_with(
+    outer: &HirExpression,
+    axis_map: Option<&FxHashMap<DefId, u32>>,
+    types: &TypeTable,
+    env: &SpacePredicateEnv<'_>,
+    report: &mut dyn FnMut(SpacePredicateFail, Span),
+) -> Result<Option<SpacePredicateExpr>, ()> {
+    enum RawProjectionStep {
+        Field {
+            name: Symbol,
+            span: Span,
+            ty: Option<TypeId>,
+        },
+        Method {
+            name: Symbol,
+            hir_id: radix_hir::HirId,
+            span: Span,
+            ty: Option<TypeId>,
+            has_args_or_type_args: bool,
+        },
+    }
+
+    let report_outer = |report: &mut dyn FnMut(SpacePredicateFail, Span)| match &outer.kind {
+        HirExpressionKind::MethodCall(_, name, _, _, _) => {
+            report(SpacePredicateFail::MethodCall(outer.id, *name), outer.span);
+        }
+        _ => {
+            report(SpacePredicateFail::RuntimeInput, outer.span);
+        }
+    };
+
+    let mut raw_steps = Vec::new();
+    let mut cursor = outer;
+    loop {
+        match &cursor.kind {
+            HirExpressionKind::Field(object, name) => {
+                raw_steps.push(RawProjectionStep::Field {
+                    name: *name,
+                    span: cursor.span,
+                    ty: cursor.ty,
+                });
+                cursor = peel_implicit_store_wrappers(object);
+            }
+            HirExpressionKind::MethodCall(receiver, name, type_args, args, _) => {
+                raw_steps.push(RawProjectionStep::Method {
+                    name: *name,
+                    hir_id: cursor.id,
+                    span: cursor.span,
+                    ty: cursor.ty,
+                    has_args_or_type_args: !args.is_empty() || !type_args.is_empty(),
+                });
+                cursor = peel_implicit_store_wrappers(receiver);
+            }
+            _ => break,
+        }
+    }
+
+    let HirExpressionKind::Path(root_def) = &cursor.kind else {
+        report_outer(report);
+        return Err(());
+    };
+
+    let Some(root_order) = axis_map.and_then(|m| m.get(root_def).copied()) else {
+        if axis_map.is_none() && (env.is_space_axis)(*root_def) {
+            return Ok(None);
+        }
+        report_outer(report);
+        return Err(());
+    };
+
+    raw_steps.reverse();
+    let mut current_ty = (env.axis_type_for_def)(*root_def).or(cursor.ty);
+    let mut steps = Vec::with_capacity(raw_steps.len());
+    for raw_step in raw_steps {
+        let Some(ty) = current_ty else {
+            report_outer(report);
+            return Err(());
+        };
+        if ty == env.error_type {
+            return Err(());
+        }
+        let (_, payload) = types.peel_access_marker(ty);
+        let Type::Point(space_ref) = types.get(payload).clone() else {
+            match raw_step {
+                RawProjectionStep::Method {
+                    name,
+                    hir_id,
+                    span,
+                    ty: step_ty,
+                    ..
+                } => {
+                    if step_ty != Some(env.error_type) {
+                        report(SpacePredicateFail::MethodCall(hir_id, name), span);
+                    }
+                }
+                RawProjectionStep::Field {
+                    span, ty: step_ty, ..
+                } => {
+                    if step_ty != Some(env.error_type) {
+                        report(SpacePredicateFail::RuntimeInput, span);
+                    }
+                }
+            }
+            return Err(());
+        };
+        let Some(domain) = types
+            .resolve_space_ref_domain_readonly(&space_ref)
+            .ok()
+            .flatten()
+            .or_else(|| types.space_ref_base_domain(&space_ref).cloned())
+        else {
+            match raw_step {
+                RawProjectionStep::Method {
+                    name,
+                    hir_id,
+                    span,
+                    ty: step_ty,
+                    ..
+                } => {
+                    if step_ty != Some(env.error_type) {
+                        report(SpacePredicateFail::MethodCall(hir_id, name), span);
+                    }
+                }
+                RawProjectionStep::Field {
+                    span, ty: step_ty, ..
+                } => {
+                    if step_ty != Some(env.error_type) {
+                        report(SpacePredicateFail::RuntimeInput, span);
+                    }
+                }
+            }
+            return Err(());
+        };
+        match raw_step {
+            RawProjectionStep::Field {
+                name,
+                span,
+                ty: step_ty,
+            } => {
+                // Qualified fields resolve strictly through the coordinate's inner domain;
+                // never fall back to outer axes or bare scope bindings.
+                let Some(inner_axis) = domain.axis(name) else {
+                    if step_ty != Some(env.error_type) {
+                        let fail = if domain.method(name).is_some() {
+                            SpacePredicateFail::UnsupportedExpr
+                        } else {
+                            SpacePredicateFail::RuntimeInput
+                        };
+                        report(fail, span);
+                    }
+                    return Err(());
+                };
+                steps.push(SpacePredicateProjectionStep::Axis {
+                    order: inner_axis.order,
+                    name,
+                });
+                current_ty = Some(inner_axis.ty);
+            }
+            RawProjectionStep::Method {
+                name,
+                hir_id,
+                span,
+                ty: step_ty,
+                has_args_or_type_args,
+            } => {
+                if has_args_or_type_args {
+                    report(SpacePredicateFail::MethodCall(hir_id, name), span);
+                    return Err(());
+                }
+                let Some(method) = domain.method(name) else {
+                    if step_ty != Some(env.error_type) {
+                        report(SpacePredicateFail::MethodCall(hir_id, name), span);
+                    }
+                    return Err(());
+                };
+                steps.push(SpacePredicateProjectionStep::Method {
+                    order: method.order,
+                    name,
+                });
+                current_ty = Some(method.return_ty);
+            }
+        }
+    }
+
+    let Some(final_ty) = current_ty else {
+        report_outer(report);
+        return Err(());
+    };
+    Ok(Some(SpacePredicateExpr::Projection {
+        axis: root_order,
+        steps,
+        ty: final_ty,
+    }))
 }
 
 fn scan_block_for_predicate_errors_with(
@@ -3366,8 +3582,10 @@ fn reconstruct_base_space_domain(
 
     let mut axis_specs = Vec::with_capacity(space.axes.len());
     let mut axis_map = FxHashMap::default();
+    let mut axis_types = FxHashMap::default();
     for axis in &space.axes {
         axis_map.insert(axis.def_id, axis.order);
+        axis_types.insert(axis.def_id, axis.ty);
         let spec =
             reconstruct_space_axis(axis, &size_params, &numeric_params, env, types, resolver)?;
         axis_specs.push(spec);
@@ -3397,6 +3615,7 @@ fn reconstruct_base_space_domain(
     let predicate = reconstruct_space_constraints(
         &space.constraints,
         Some(&axis_map),
+        Some(&axis_types),
         &size_params,
         &numeric_params,
         env,
@@ -3526,6 +3745,7 @@ fn reconstruct_space_axis(
 fn reconstruct_space_constraints(
     constraints: &[HirSpaceConstraint],
     axis_map: Option<&FxHashMap<DefId, u32>>,
+    axis_types: Option<&FxHashMap<DefId, TypeId>>,
     size_params: &FxHashMap<DefId, Symbol>,
     numeric_params: &FxHashMap<Symbol, radix_syntax::NumericParamKind>,
     env: &HirStaticConstEnv,
@@ -3535,6 +3755,7 @@ fn reconstruct_space_constraints(
 ) -> Option<SpacePredicateExpr> {
     let pred_env = SpacePredicateEnv {
         size_param_for_def: &|def_id| size_params.get(&def_id).copied(),
+        axis_type_for_def: &|def_id| axis_types.and_then(|m| m.get(&def_id).copied()),
         const_int_values: &env.int_consts,
         is_static_const_int: &|def_id| env.int_consts.contains_key(&def_id),
         const_float_values: &env.float_consts,
@@ -3675,9 +3896,15 @@ fn reconstruct_hir_space_expr(
                 .iter()
                 .map(|axis| (axis.def_id, axis.order))
                 .collect();
+            let axis_types: FxHashMap<DefId, TypeId> = spec
+                .axes
+                .iter()
+                .map(|axis| (axis.def_id, axis.ty))
+                .collect();
             let pred = reconstruct_space_constraints(
                 constraints,
                 Some(&axis_map),
+                Some(&axis_types),
                 size_params,
                 numeric_params,
                 env,

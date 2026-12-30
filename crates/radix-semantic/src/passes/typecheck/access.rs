@@ -224,8 +224,13 @@ impl TypeChecker<'_> {
         if self.check_rational_member_assign(peeled, name, span) {
             return;
         }
-        if let Type::Point(space_ref) = self.types.get(peeled)
-            && let Some(domain) = self.types.space_ref_base_domain(space_ref)
+        if let Type::Point(space_ref) = self.types.get(peeled).clone()
+            && let Some(domain) = self
+                .types
+                .resolve_space_ref_domain(&space_ref)
+                .ok()
+                .flatten()
+                .or_else(|| self.types.space_ref_base_domain(&space_ref).cloned())
             && domain.axis(name).is_some()
         {
             self.immutable_assignment_with_args(
@@ -829,7 +834,12 @@ impl TypeChecker<'_> {
             return self.error_type;
         }
         if let Type::Point(space_ref) = self.types.get(payload).clone()
-            && let Some(domain) = self.types.space_ref_base_domain(&space_ref)
+            && let Some(domain) = self
+                .types
+                .resolve_space_ref_domain(&space_ref)
+                .ok()
+                .flatten()
+                .or_else(|| self.types.space_ref_base_domain(&space_ref).cloned())
         {
             if let Some(axis) = domain.axis(name) {
                 return self.project_ref_view(object_ty, axis.ty);

@@ -568,6 +568,28 @@ pub enum SpacePredicateBinOp {
     GtEq,
 }
 
+/// One resolved projection step from a nested point coordinate into its inner space domain.
+///
+/// Steps after the root outer axis order are inner-domain relative and are therefore
+/// never shifted by outer Cartesian product (`×`) axis offsets.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum SpacePredicateProjectionStep {
+    /// Inner coordinate axis selected by zero-based declaration order in the inner domain.
+    Axis {
+        /// Zero-based declaration order inside the current inner domain.
+        order: u32,
+        /// Inner axis coordinate name in the matching interner.
+        name: LexSymbol,
+    },
+    /// Zero-argument inner point method selected by zero-based declaration order.
+    Method {
+        /// Zero-based declaration order inside the current inner domain.
+        order: u32,
+        /// Inner method name in the matching interner.
+        name: LexSymbol,
+    },
+}
+
 /// Normalized static membership predicate expression over space axes, constants, and `size` params.
 ///
 /// A constrained space domain represents the conjunction of every `with` (`cum`) predicate
@@ -579,6 +601,18 @@ pub enum SpacePredicateExpr {
     Value(SpaceAxisValue),
     /// Reference to an axis coordinate by zero-based declaration order (`0..axes.len()`).
     Axis(u32),
+    /// Typed projection path starting from an outer coordinate axis (`0..axes.len()`).
+    ///
+    /// `axis` is shifted by [`Self::offset_axes`] when composed in a Cartesian product (`×`),
+    /// while `steps` remain relative to the inner domain of `axes[axis]`.
+    Projection {
+        /// Outer coordinate axis index (zero-based declaration order).
+        axis: u32,
+        /// Non-empty sequence of inner axis or zero-argument method steps.
+        steps: Vec<SpacePredicateProjectionStep>,
+        /// Resolved static result type of the full projection path.
+        ty: TypeId,
+    },
     /// Unary operator application.
     Unary {
         /// Unary operator.
@@ -626,7 +660,7 @@ impl SpacePredicateExpr {
     pub fn offset_axes(&mut self, offset: u32) {
         match self {
             Self::Value(_) => {}
-            Self::Axis(axis) => *axis += offset,
+            Self::Axis(axis) | Self::Projection { axis, .. } => *axis += offset,
             Self::Unary { operand, .. } => operand.offset_axes(offset),
             Self::Binary { lhs, rhs, .. } => {
                 lhs.offset_axes(offset);
@@ -720,6 +754,11 @@ impl SpacePredicateExpr {
         match self {
             Self::Value(val) => val.substitute(subst, types).map(Self::Value),
             Self::Axis(order) => Ok(Self::Axis(*order)),
+            Self::Projection { axis, steps, ty } => Ok(Self::Projection {
+                axis: *axis,
+                steps: steps.clone(),
+                ty: *ty,
+            }),
             Self::Unary { op, operand } => Ok(Self::Unary {
                 op: *op,
                 operand: Box::new(operand.substitute(subst, types)?),
@@ -775,6 +814,11 @@ impl SpacePredicateExpr {
         match self {
             Self::Value(val) => val.substitute_readonly(subst, types).map(Self::Value),
             Self::Axis(order) => Ok(Self::Axis(*order)),
+            Self::Projection { axis, steps, ty } => Ok(Self::Projection {
+                axis: *axis,
+                steps: steps.clone(),
+                ty: *ty,
+            }),
             Self::Unary { op, operand } => Ok(Self::Unary {
                 op: *op,
                 operand: Box::new(operand.substitute_readonly(subst, types)?),
@@ -840,7 +884,7 @@ impl SpacePredicateExpr {
     pub fn refs_in_bounds(&self, indices_len: usize) -> bool {
         match self {
             Self::Value(val) => val.refs_in_bounds(indices_len),
-            Self::Axis(_) => true,
+            Self::Axis(_) | Self::Projection { .. } => true,
             Self::Unary { operand, .. } => operand.refs_in_bounds(indices_len),
             Self::Binary { lhs, rhs, .. } => {
                 lhs.refs_in_bounds(indices_len) && rhs.refs_in_bounds(indices_len)
@@ -866,7 +910,7 @@ impl SpacePredicateExpr {
     pub fn mentions_axis(&self) -> bool {
         match self {
             Self::Value(_) => false,
-            Self::Axis(_) => true,
+            Self::Axis(_) | Self::Projection { .. } => true,
             Self::Unary { operand, .. } => operand.mentions_axis(),
             Self::Binary { lhs, rhs, .. } => lhs.mentions_axis() || rhs.mentions_axis(),
             Self::InRange {
@@ -885,7 +929,7 @@ impl SpacePredicateExpr {
             Self::Value(SpaceAxisValue::SizeExpr(index_id)) => types
                 .and_then(|t| evaluate_index_dimension(*index_id, t).ok().flatten())
                 .is_none(),
-            Self::Value(_) | Self::Axis(_) => false,
+            Self::Value(_) | Self::Axis(_) | Self::Projection { .. } => false,
             Self::Unary { operand, .. } => operand.has_unbound_size_param(types),
             Self::Binary { lhs, rhs, .. } => {
                 lhs.has_unbound_size_param(types) || rhs.has_unbound_size_param(types)
@@ -914,6 +958,7 @@ impl SpacePredicateExpr {
     fn may_trap_in_short_circuit(&self) -> bool {
         match self {
             Self::Value(_) | Self::Axis(_) => false,
+            Self::Projection { .. } => true,
             Self::Unary { operand, .. } => operand.may_trap_in_short_circuit(),
             Self::Binary { op, lhs, rhs } => {
                 matches!(
@@ -3162,6 +3207,11 @@ impl SpacePredicateExpr {
         match self {
             Self::Value(val) => resolve_concrete_axis_value(val, Some(types)).map(Self::Value),
             Self::Axis(order) => Ok(Self::Axis(*order)),
+            Self::Projection { axis, steps, ty } => Ok(Self::Projection {
+                axis: *axis,
+                steps: steps.clone(),
+                ty: *ty,
+            }),
             Self::Unary { op, operand } => Ok(Self::Unary {
                 op: *op,
                 operand: Box::new(operand.resolve_concrete(types)?),
@@ -3755,6 +3805,7 @@ fn eval_predicate_expr(
                 .ok_or(SpacePredicateEvalError::InvalidAxis(*order))?;
             resolve_predicate_value(coord, types)
         }
+        SpacePredicateExpr::Projection { .. } => Err(SpacePredicateEvalError::UnsupportedDomain),
         SpacePredicateExpr::Unary { op, operand } => {
             let val = eval_predicate_expr(operand, coords, types)?;
             match (op, val) {
@@ -3870,6 +3921,7 @@ fn eval_predicate_expr_partial(
             let coord = coords.get(*order as usize)?.as_ref()?;
             resolve_predicate_value(coord, types).ok()
         }
+        SpacePredicateExpr::Projection { .. } => None,
         SpacePredicateExpr::Unary { op, operand } => {
             let val = eval_predicate_expr_partial(operand, coords, types)?;
             match (op, val) {
@@ -4590,6 +4642,16 @@ impl TypeTable {
             match expr {
                 SpacePredicateExpr::Value(v) => value(v, remap),
                 SpacePredicateExpr::Axis(_) => {}
+                SpacePredicateExpr::Projection { steps, .. } => {
+                    for step in steps {
+                        match step {
+                            SpacePredicateProjectionStep::Axis { name, .. }
+                            | SpacePredicateProjectionStep::Method { name, .. } => {
+                                *name = remap(*name);
+                            }
+                        }
+                    }
+                }
                 SpacePredicateExpr::Unary { operand, .. } => predicate(operand, remap),
                 SpacePredicateExpr::Binary { lhs, rhs, .. } => {
                     predicate(lhs, remap);

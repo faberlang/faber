@@ -39,6 +39,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use super::declaration_summary::{
     SummarySpaceAxisDomain, SummarySpaceAxisValue, SummarySpaceDomain, SummarySpaceDomainAxis,
     SummarySpaceDomainMethod, SummarySpaceEnumVariant, SummarySpacePredicateExpr,
+    SummarySpacePredicateProjectionStep,
 };
 use super::{
     DeclarationId, DeclarationInventory, DeclarationSummary, DeclarationSummaryError,
@@ -1383,6 +1384,23 @@ fn write_space_predicate_expr<S: SemanticFrameSink>(
         SummarySpacePredicateExpr::Axis { order } => {
             write_u8(sink, 1)?;
             write_u32(sink, *order)
+        }
+        SummarySpacePredicateExpr::Projection { axis, steps, ty } => {
+            write_u8(sink, 6)?;
+            write_u32(sink, *axis)?;
+            write_slice(sink, steps, |sink, step| match step {
+                SummarySpacePredicateProjectionStep::Axis { order, name } => {
+                    write_u8(sink, 0)?;
+                    write_u32(sink, *order)?;
+                    write_str(sink, name)
+                }
+                SummarySpacePredicateProjectionStep::Method { order, name } => {
+                    write_u8(sink, 1)?;
+                    write_u32(sink, *order)?;
+                    write_str(sink, name)
+                }
+            })?;
+            write_type(sink, ty)
         }
         SummarySpacePredicateExpr::Unary { op, operand } => {
             write_u8(sink, 2)?;

@@ -991,6 +991,11 @@ impl FunctionBuilder<'_> {
                 let place = coord_places[*order as usize].clone();
                 Some((MirOperand::Place(place), axis.ty))
             }
+            SpacePredicateExpr::Projection { .. } => {
+                self.errors
+                    .push(MirError::not_yet(span, "nested point projection in space predicate"));
+                None
+            }
             SpacePredicateExpr::Unary { op, operand } => {
                 let (val, val_ty) = self.lower_space_predicate_expr(operand, hint_ty, domain, coord_places, span)?;
                 let (mir_op, res_ty) = match op {
@@ -1212,6 +1217,7 @@ impl FunctionBuilder<'_> {
     fn infer_predicate_expr_type(&self, expr: &SpacePredicateExpr, domain: &SpaceDomainSpec) -> Option<TypeId> {
         match expr {
             SpacePredicateExpr::Axis(order) => domain.axes.get(*order as usize).map(|a| a.ty),
+            SpacePredicateExpr::Projection { ty, .. } => Some(*ty),
             SpacePredicateExpr::Value(SpaceAxisValue::SizeExpr(_)) => Some(self.types.primitive(Primitive::Unsigned)),
             SpacePredicateExpr::Value(SpaceAxisValue::FloatBits(_)) => Some(self.types.primitive(Primitive::Float)),
             SpacePredicateExpr::Value(SpaceAxisValue::Bool(_)) => Some(self.types.primitive(Primitive::Bool)),

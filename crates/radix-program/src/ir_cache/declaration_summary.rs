@@ -33,9 +33,10 @@ use radix_semantic::file_interface::{
     InterfaceParam, InterfacePolicyArg, InterfaceQualifiedIdentity, InterfaceSpaceAxis,
     InterfaceSpaceAxisDomain, InterfaceSpaceAxisValue, InterfaceSpaceDomain,
     InterfaceSpaceDomainAxis, InterfaceSpaceDomainMethod, InterfaceSpaceEnumVariant,
-    InterfaceSpaceExport, InterfaceSpaceMethod, InterfaceSpacePredicateExpr, InterfaceStructExport,
-    InterfaceStructField, InterfaceTensorEdgePolicyRequirement, InterfaceTypeParamConstraint,
-    InterfaceTypeSnapshot, InterfaceUnavailable, RouteExport, RouteHandlerKind,
+    InterfaceSpaceExport, InterfaceSpaceMethod, InterfaceSpacePredicateExpr,
+    InterfaceSpacePredicateProjectionStep, InterfaceStructExport, InterfaceStructField,
+    InterfaceTensorEdgePolicyRequirement, InterfaceTypeParamConstraint, InterfaceTypeSnapshot,
+    InterfaceUnavailable, RouteExport, RouteHandlerKind,
 };
 use radix_semantic::scope::FileInterfaceSkippedExport;
 use radix_semantic::{Resolver, TypeTable};
@@ -1053,6 +1054,26 @@ pub enum SummarySpaceAxisDomain {
     },
 }
 
+/// Summarized projection step along a nested point path in a space predicate.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum SummarySpacePredicateProjectionStep {
+    /// Inner coordinate axis selected by zero-based declaration order.
+    Axis {
+        /// Zero-based declaration order inside the current inner domain.
+        order: u32,
+        /// Inner axis coordinate name.
+        name: String,
+    },
+    /// Zero-argument inner point method selected by zero-based declaration order.
+    Method {
+        /// Zero-based declaration order inside the current inner domain.
+        order: u32,
+        /// Inner method name.
+        name: String,
+    },
+}
+
 /// Summarized normalized space membership predicate expression.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -1066,6 +1087,15 @@ pub enum SummarySpacePredicateExpr {
     Axis {
         /// Axis ordinal.
         order: u32,
+    },
+    /// Typed projection path starting from an outer coordinate axis.
+    Projection {
+        /// Outer coordinate axis ordinal.
+        axis: u32,
+        /// Inner axis or zero-argument method steps.
+        steps: Vec<SummarySpacePredicateProjectionStep>,
+        /// Resolved result type of the full projection path.
+        ty: SummaryType,
     },
     /// Unary operator application.
     Unary {
@@ -2462,6 +2492,29 @@ impl BuildContext<'_> {
             },
             InterfaceSpacePredicateExpr::Axis(order) => {
                 SummarySpacePredicateExpr::Axis { order: *order }
+            }
+            InterfaceSpacePredicateExpr::Projection { axis, steps, ty } => {
+                SummarySpacePredicateExpr::Projection {
+                    axis: *axis,
+                    steps: steps
+                        .iter()
+                        .map(|step| match step {
+                            InterfaceSpacePredicateProjectionStep::Axis { order, name } => {
+                                SummarySpacePredicateProjectionStep::Axis {
+                                    order: *order,
+                                    name: name.clone(),
+                                }
+                            }
+                            InterfaceSpacePredicateProjectionStep::Method { order, name } => {
+                                SummarySpacePredicateProjectionStep::Method {
+                                    order: *order,
+                                    name: name.clone(),
+                                }
+                            }
+                        })
+                        .collect(),
+                    ty: self.build_type(owner_name, ty),
+                }
             }
             InterfaceSpacePredicateExpr::Unary { op, operand } => {
                 SummarySpacePredicateExpr::Unary {
@@ -4095,6 +4148,29 @@ fn rebuild_space_predicate_expr(expr: &SummarySpacePredicateExpr) -> InterfaceSp
             InterfaceSpacePredicateExpr::Value(rebuild_space_axis_value(value))
         }
         SummarySpacePredicateExpr::Axis { order } => InterfaceSpacePredicateExpr::Axis(*order),
+        SummarySpacePredicateExpr::Projection { axis, steps, ty } => {
+            InterfaceSpacePredicateExpr::Projection {
+                axis: *axis,
+                steps: steps
+                    .iter()
+                    .map(|step| match step {
+                        SummarySpacePredicateProjectionStep::Axis { order, name } => {
+                            InterfaceSpacePredicateProjectionStep::Axis {
+                                order: *order,
+                                name: name.clone(),
+                            }
+                        }
+                        SummarySpacePredicateProjectionStep::Method { order, name } => {
+                            InterfaceSpacePredicateProjectionStep::Method {
+                                order: *order,
+                                name: name.clone(),
+                            }
+                        }
+                    })
+                    .collect(),
+                ty: rebuild_type(ty),
+            }
+        }
         SummarySpacePredicateExpr::Unary { op, operand } => InterfaceSpacePredicateExpr::Unary {
             op: *op,
             operand: Box::new(rebuild_space_predicate_expr(operand)),

@@ -1741,7 +1741,9 @@ fn rehome_space_metadata(
     spans: &HashMap<(u32, u32), (u32, u32)>,
     next: &mut u32,
 ) -> Result<(), String> {
-    use radix_types::{SpaceAxisDomain, SpaceAxisValue, SpacePredicateExpr};
+    use radix_types::{
+        SpaceAxisDomain, SpaceAxisValue, SpacePredicateExpr, SpacePredicateProjectionStep,
+    };
 
     fn value(
         value: &mut SpaceAxisValue,
@@ -1783,6 +1785,7 @@ fn rehome_space_metadata(
         target: &mut TypeTable,
         source_interner: &Interner,
         target_interner: &mut Interner,
+        type_map: &[(TypeId, TypeId)],
         variants: &HashMap<DefId, DefId>,
         params: &HashMap<Symbol, Symbol>,
         fields: &HashMap<Symbol, Symbol>,
@@ -1799,12 +1802,28 @@ fn rehome_space_metadata(
                 fields,
             ),
             SpacePredicateExpr::Axis(_) => Ok(()),
+            SpacePredicateExpr::Projection { steps, ty, .. } => {
+                for step in steps {
+                    match step {
+                        SpacePredicateProjectionStep::Axis { name, .. }
+                        | SpacePredicateProjectionStep::Method { name, .. } => {
+                            *name = remap_symbol(*name, source_interner, target_interner);
+                        }
+                    }
+                }
+                *ty = type_map
+                    .iter()
+                    .find_map(|(from, to)| (*from == *ty).then_some(*to))
+                    .unwrap_or(*ty);
+                Ok(())
+            }
             SpacePredicateExpr::Unary { operand, .. } => predicate(
                 operand,
                 source,
                 target,
                 source_interner,
                 target_interner,
+                type_map,
                 variants,
                 params,
                 fields,
@@ -1816,6 +1835,7 @@ fn rehome_space_metadata(
                     target,
                     source_interner,
                     target_interner,
+                    type_map,
                     variants,
                     params,
                     fields,
@@ -1826,6 +1846,7 @@ fn rehome_space_metadata(
                     target,
                     source_interner,
                     target_interner,
+                    type_map,
                     variants,
                     params,
                     fields,
@@ -1840,6 +1861,7 @@ fn rehome_space_metadata(
                     target,
                     source_interner,
                     target_interner,
+                    type_map,
                     variants,
                     params,
                     fields,
@@ -1850,6 +1872,7 @@ fn rehome_space_metadata(
                     target,
                     source_interner,
                     target_interner,
+                    type_map,
                     variants,
                     params,
                     fields,
@@ -1860,6 +1883,7 @@ fn rehome_space_metadata(
                     target,
                     source_interner,
                     target_interner,
+                    type_map,
                     variants,
                     params,
                     fields,
@@ -1874,6 +1898,7 @@ fn rehome_space_metadata(
                     target,
                     source_interner,
                     target_interner,
+                    type_map,
                     variants,
                     params,
                     fields,
@@ -1885,6 +1910,7 @@ fn rehome_space_metadata(
                         target,
                         source_interner,
                         target_interner,
+                        type_map,
                         variants,
                         params,
                         fields,
@@ -2073,6 +2099,7 @@ fn rehome_space_metadata(
             target,
             source_interner,
             target_interner,
+            types,
             variants,
             params,
             fields,
@@ -2087,6 +2114,7 @@ fn rehome_space_metadata(
             target,
             source_interner,
             target_interner,
+            types,
             variants,
             params,
             fields,

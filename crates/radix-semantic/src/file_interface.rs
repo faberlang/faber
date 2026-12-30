@@ -38,7 +38,8 @@ use radix_lexer::Interner;
 use radix_syntax::GenericParamKind;
 use radix_types::{
     BuiltinTensorEdgePolicy, FloatPolicy, PolicyDomain, SpaceAxisDomain, SpaceAxisValue,
-    SpaceDomainSpec, SpacePredicateBinOp, SpacePredicateExpr, SpacePredicateUnOp,
+    SpaceDomainSpec, SpacePredicateBinOp, SpacePredicateExpr, SpacePredicateProjectionStep,
+    SpacePredicateUnOp,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -470,6 +471,25 @@ pub enum InterfaceSpaceAxisDomain {
     Space(InterfaceSpaceRef),
 }
 
+/// One portable projection step along a nested point path inside an exported predicate.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub enum InterfaceSpacePredicateProjectionStep {
+    /// Inner coordinate axis selected by zero-based declaration order.
+    Axis {
+        /// Zero-based declaration order inside the current inner domain.
+        order: u32,
+        /// Inner axis coordinate name in its home module.
+        name: String,
+    },
+    /// Zero-argument inner point method selected by zero-based declaration order.
+    Method {
+        /// Zero-based declaration order inside the current inner domain.
+        order: u32,
+        /// Inner method name in its home module.
+        name: String,
+    },
+}
+
 /// Portable normalized membership predicate expression for an exported `spatium`.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub enum InterfaceSpacePredicateExpr {
@@ -477,6 +497,15 @@ pub enum InterfaceSpacePredicateExpr {
     Value(InterfaceSpaceAxisValue),
     /// Axis coordinate reference by zero-based declaration order (`0..axes.len()`).
     Axis(u32),
+    /// Typed projection path starting from an outer coordinate axis (`0..axes.len()`).
+    Projection {
+        /// Outer coordinate axis index (zero-based declaration order).
+        axis: u32,
+        /// Non-empty sequence of inner axis or zero-argument method steps.
+        steps: Vec<InterfaceSpacePredicateProjectionStep>,
+        /// Resolved static result type of the full projection path.
+        ty: InterfaceTypeSnapshot,
+    },
     /// Unary operator application.
     Unary {
         /// Unary operator.
@@ -2840,7 +2869,9 @@ fn import_space_ref_inner(
 fn space_predicate_axes_in_range(expr: &SpacePredicateExpr, rank: usize) -> bool {
     match expr {
         SpacePredicateExpr::Value(_) => true,
-        SpacePredicateExpr::Axis(index) => (*index as usize) < rank,
+        SpacePredicateExpr::Axis(index) | SpacePredicateExpr::Projection { axis: index, .. } => {
+            (*index as usize) < rank
+        }
         SpacePredicateExpr::Unary { operand, .. } => space_predicate_axes_in_range(operand, rank),
         SpacePredicateExpr::Binary { lhs, rhs, .. } => {
             space_predicate_axes_in_range(lhs, rank) && space_predicate_axes_in_range(rhs, rank)
@@ -3413,6 +3444,37 @@ fn snapshot_space_predicate_expr(
                 .map(InterfaceSpacePredicateExpr::Value)
         }
         SpacePredicateExpr::Axis(order) => Ok(InterfaceSpacePredicateExpr::Axis(*order)),
+        SpacePredicateExpr::Projection { axis, steps, ty } => {
+            let steps = steps
+                .iter()
+                .map(|step| match step {
+                    SpacePredicateProjectionStep::Axis { order, name } => {
+                        InterfaceSpacePredicateProjectionStep::Axis {
+                            order: *order,
+                            name: interner.resolve(*name).to_owned(),
+                        }
+                    }
+                    SpacePredicateProjectionStep::Method { order, name } => {
+                        InterfaceSpacePredicateProjectionStep::Method {
+                            order: *order,
+                            name: interner.resolve(*name).to_owned(),
+                        }
+                    }
+                })
+                .collect();
+            let ty = snapshot_interface_type_inner(
+                *ty,
+                types,
+                interner,
+                Some(resolver),
+                module_identity,
+            )?;
+            Ok(InterfaceSpacePredicateExpr::Projection {
+                axis: *axis,
+                steps,
+                ty,
+            })
+        }
         SpacePredicateExpr::Unary { op, operand } => Ok(InterfaceSpacePredicateExpr::Unary {
             op: *op,
             operand: Box::new(snapshot_space_predicate_expr(
@@ -3654,6 +3716,31 @@ fn import_space_predicate_expr(
             import_space_axis_value(value, types, interner, resolver).map(SpacePredicateExpr::Value)
         }
         InterfaceSpacePredicateExpr::Axis(order) => Ok(SpacePredicateExpr::Axis(*order)),
+        InterfaceSpacePredicateExpr::Projection { axis, steps, ty } => {
+            let steps = steps
+                .iter()
+                .map(|step| match step {
+                    InterfaceSpacePredicateProjectionStep::Axis { order, name } => {
+                        SpacePredicateProjectionStep::Axis {
+                            order: *order,
+                            name: interner.intern(name),
+                        }
+                    }
+                    InterfaceSpacePredicateProjectionStep::Method { order, name } => {
+                        SpacePredicateProjectionStep::Method {
+                            order: *order,
+                            name: interner.intern(name),
+                        }
+                    }
+                })
+                .collect();
+            let ty = import_interface_type_with_resolver(ty, types, interner, resolver)?;
+            Ok(SpacePredicateExpr::Projection {
+                axis: *axis,
+                steps,
+                ty,
+            })
+        }
         InterfaceSpacePredicateExpr::Unary { op, operand } => Ok(SpacePredicateExpr::Unary {
             op: *op,
             operand: Box::new(import_space_predicate_expr(

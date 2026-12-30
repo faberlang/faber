@@ -82,6 +82,7 @@ fn block_predicate_leaf_diagnostics_and_fallback() {
     let texts = FxHashMap::default();
     let env = SpacePredicateEnv {
         size_param_for_def: &|_| None,
+        axis_type_for_def: &|_| None,
         const_int_values: &ints,
         is_static_const_int: &|_| false,
         const_float_values: &floats,
