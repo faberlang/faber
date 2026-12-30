@@ -127,6 +127,8 @@ fn find_flags_mut(v: &mut Sexp) -> Option<&mut Vec<Sexp>> {
 #[test]
 fn hir_function_is_arena_roundtrips_at_schema_174() {
     assert_eq!(SCHEMA_VERSION, 174);
+    // The artifact-root reflection currently omits HirSpaceExprKind; its
+    // Mapping variant is checked separately by the direct reflection test.
     assert_eq!(wire_shape_hash(), 12_096_131_061_528_053_179);
 
     for is_arena in [false, true] {
