@@ -1,0 +1,69 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+# Rank-5 contiguous zero-offset scalar tensor views in ordinary lane kernels.
+#
+# Both `fill` (write) and `transform` (read + write) traverse all 48 elements
+# of `tensor<i32, [2, 2, 2, 2, 3]>`, exercising all five logical coordinates
+# and a partial workgroup (48 is not a multiple of 32 or 64).
+@ public
+kernel fill(mut tensor<i32, [2, 2, 2, 2, 3]> out) → void {
+    for from out at [a, b, c, d, e] thread lane {
+        out[[a, b, c, d, e]] ← 24 * a + 12 * b + 6 * c + 3 * d + e
+    }
+}
+
+@ public
+kernel transform(tensor<i32, [2, 2, 2, 2, 3]> src, mut tensor<i32, [2, 2, 2, 2, 3]> dst) → void {
+    for from src at [a, b, c, d, e] thread lane {
+        dst[[a, b, c, d, e]] ← src[[a, b, c, d, e]] * 2 + 1
+    }
+}
+
+fn oracle_sum(tensor<i32, [2, 2, 2, 2, 3]> values, signed scale, signed bias) → signed {
+    mut signed total ← 0
+
+    for exclusive 48 let flat {
+        let signed a ← flat / 24
+        let signed b ← (flat / 12) % 2
+        let signed c ← (flat / 6) % 2
+        let signed d ← (flat / 3) % 2
+        let signed e ← flat % 3
+        let signed want ← (24 * a + 12 * b + 6 * c + 3 * d + e) * scale + bias
+        let signed got ↤ values[[a, b, c, d, e]]
+        assert got ≡ want
+        total ← total + got
+    }
+
+    return total
+}
+
+main {
+    mut tensor<i32, [2, 2, 2, 2, 3]> filled ← empty
+    mut tensor<i32, [2, 2, 2, 2, 3]> transformed ← empty
+    fill(mut filled)
+    transform(filled, mut transformed)
+    let signed fill_sum ← oracle_sum(filled, 1, 0)
+    let signed xform_sum ← oracle_sum(transformed, 2, 1)
+    assert filled[[0, 0, 0, 0, 0]] ≡ 0
+    assert filled[[1, 1, 1, 1, 2]] ≡ 47
+    assert transformed[[0, 0, 0, 0, 0]] ≡ 1
+    assert transformed[[1, 1, 1, 1, 2]] ≡ 95
+    console.out ⇇ "§\n"(filled[[0, 0, 0, 0, 0]])
+    console.out ⇇ "§\n"(filled[[1, 1, 1, 1, 2]])
+    console.out ⇇ "§\n"(fill_sum)
+    console.out ⇇ "§\n"(transformed[[0, 0, 0, 0, 0]])
+    console.out ⇇ "§\n"(transformed[[1, 1, 1, 1, 2]])
+    console.out ⇇ "§\n"(xform_sum)
+}
+
++++ text stdout
+0
+47
+1128
+1
+95
+2304

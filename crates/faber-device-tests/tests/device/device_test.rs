@@ -300,3 +300,14 @@ mod elementary_math_test;
 ))]
 #[path = "device_metal_case_test.rs"]
 mod device_metal_case_test;
+
+#[cfg(all(
+    test,
+    feature = "run",
+    feature = "device",
+    feature = "device-runtime",
+    feature = "mir-clif",
+    feature = "mir-metal"
+))]
+#[path = "rank5_lane_view_test.rs"]
+mod rank5_lane_view_test;
