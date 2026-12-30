@@ -83,11 +83,40 @@ fn flush_tls_output<S: rustls::SideData>(
     sock: &mut TcpStream,
 ) -> io::Result<()> {
     while conn.wants_write() {
-        if conn.write_tls(sock)? == 0 {
-            break;
+        match conn.write_tls(sock) {
+            Ok(0) => return Err(io::Error::from(io::ErrorKind::WriteZero)),
+            Ok(_) => {}
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
+            Err(err) => return Err(err),
         }
     }
-    sock.flush()
+    loop {
+        match sock.flush() {
+            Ok(()) => return Ok(()),
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
+            Err(err) => return Err(err),
+        }
+    }
+}
+
+/// Complete any pending TLS handshake and flush queued records before sending `close_notify`.
+fn shutdown_tls_write<C, S>(stream: &mut rustls::StreamOwned<C, TcpStream>) -> io::Result<()>
+where
+    C: std::ops::DerefMut + std::ops::Deref<Target = rustls::ConnectionCommon<S>>,
+    S: rustls::SideData,
+{
+    loop {
+        match stream.flush() {
+            Ok(()) => break,
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
+            Err(err) => return Err(err),
+        }
+    }
+    if stream.conn.is_handshaking() {
+        return Err(io::Error::from(io::ErrorKind::UnexpectedEof));
+    }
+    stream.conn.send_close_notify();
+    flush_tls_output(&mut stream.conn, &mut stream.sock)
 }
 
 /// Send write-side EOF on a blocking stream handle without closing the read side.
@@ -96,14 +125,8 @@ fn shutdown_write_handle(handle: &mut Handle) -> io::Result<()> {
         #[cfg(unix)]
         Handle::UnixStream(stream) => stream.shutdown(Shutdown::Write),
         Handle::Stream(stream) => stream.shutdown(Shutdown::Write),
-        Handle::TlsClient(stream) => {
-            stream.conn.send_close_notify();
-            flush_tls_output(&mut stream.conn, &mut stream.sock)
-        }
-        Handle::TlsServer(stream) => {
-            stream.conn.send_close_notify();
-            flush_tls_output(&mut stream.conn, &mut stream.sock)
-        }
+        Handle::TlsClient(stream) => shutdown_tls_write(stream),
+        Handle::TlsServer(stream) => shutdown_tls_write(stream),
         #[cfg(unix)]
         Handle::UnixListener(_) => Ok(()),
         Handle::Listener(_) | Handle::TlsListener { .. } | Handle::Udp(_) => Ok(()),

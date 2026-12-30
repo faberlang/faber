@@ -269,6 +269,238 @@ fn tls_half_close_sends_close_notify_without_dropping_read_side() {
     reset_handles();
 }
 
+struct TlsTestFixture {
+    _dir: tempfile::TempDir,
+    listener: i64,
+    port: i64,
+    roots: rustls::RootCertStore,
+}
+
+fn tls_test_fixture(server_name: &str) -> TlsTestFixture {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut ca_params = rcgen::CertificateParams::new(Vec::<String>::new()).expect("ca params");
+    ca_params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+    ca_params.key_usages = vec![rcgen::KeyUsagePurpose::KeyCertSign];
+    let ca_key = rcgen::KeyPair::generate().expect("ca key");
+    let ca = ca_params.self_signed(&ca_key).expect("ca cert");
+
+    let server_key = rcgen::KeyPair::generate().expect("server key");
+    let server_params =
+        rcgen::CertificateParams::new(vec![server_name.to_owned()]).expect("server params");
+    let server_cert = server_params
+        .signed_by(&server_key, &ca, &ca_key)
+        .expect("server cert");
+
+    let cert_path = dir.path().join("server.pem");
+    let key_path = dir.path().join("server.key");
+    std::fs::write(&cert_path, server_cert.pem()).expect("write cert");
+    std::fs::write(&key_path, server_key.serialize_pem()).expect("write key");
+
+    let mut roots = rustls::RootCertStore::empty();
+    roots.add(ca.der().clone()).expect("add ca root");
+
+    let Reply::Int(listener) = serve_ok(
+        "caelum:ausculta",
+        &[
+            Arg::Int(0),
+            Arg::Str(cert_path.to_str().expect("utf8 cert path").to_owned()),
+            Arg::Str(key_path.to_str().expect("utf8 key path").to_owned()),
+            Arg::Str("127.0.0.1".to_owned()),
+        ],
+    ) else {
+        panic!("expected tls listener");
+    };
+    let Reply::Int(port) = serve_ok("caelum:portus", &[Arg::Int(listener)]) else {
+        panic!("expected port");
+    };
+    TlsTestFixture {
+        _dir: dir,
+        listener,
+        port,
+        roots,
+    }
+}
+
+fn set_tls_timeout(id: i64, timeout: std::time::Duration) {
+    super::super::with_handles(|map| match map.get(&id) {
+        Some(super::super::Handle::TlsClient(stream)) => {
+            stream
+                .sock
+                .set_read_timeout(Some(timeout))
+                .expect("set read timeout");
+            stream
+                .sock
+                .set_write_timeout(Some(timeout))
+                .expect("set write timeout");
+        }
+        Some(super::super::Handle::TlsServer(stream)) => {
+            stream
+                .sock
+                .set_read_timeout(Some(timeout))
+                .expect("set read timeout");
+            stream
+                .sock
+                .set_write_timeout(Some(timeout))
+                .expect("set write timeout");
+        }
+        _ => panic!("expected TLS stream handle {id}"),
+    });
+}
+
+#[test]
+fn tls_client_first_shutdown_write_completes_handshake() {
+    let _guard = crate::test_support::handle_table_guard();
+    reset_handles();
+
+    let wait_limit = std::time::Duration::from_secs(5);
+    let fixture = tls_test_fixture("relay.example");
+    let listener = fixture.listener;
+    let (client_drained_tx, client_drained_rx) = std::sync::mpsc::channel();
+
+    let server = thread::spawn(move || {
+        let Reply::Int(peer) = serve_ok("caelum:accipe", &[Arg::Int(listener)]) else {
+            panic!("expected tls peer");
+        };
+        set_tls_timeout(peer, wait_limit);
+        assert_eq!(read_to_eof(peer), b"");
+        serve_ok(
+            "caelum:funde",
+            &[Arg::Int(peer), Arg::Bytes(b"client-first-res".to_vec())],
+        );
+        serve_ok("caelum:claude_scribe", &[Arg::Int(peer)]);
+        client_drained_rx
+            .recv_timeout(wait_limit)
+            .expect("client must drain reverse response before server closes");
+        serve_ok("caelum:claude", &[Arg::Int(peer)]);
+        serve_ok("caelum:claude", &[Arg::Int(listener)]);
+    });
+
+    let roots = fixture.roots.clone();
+    let Reply::Int(client) = connect_with_roots(
+        &[
+            Arg::Str("127.0.0.1".to_owned()),
+            Arg::Int(fixture.port),
+            Arg::Bool(true),
+            Arg::Str("relay.example".to_owned()),
+        ],
+        || roots,
+    )
+    .expect("tls connect") else {
+        panic!("expected tls client");
+    };
+    set_tls_timeout(client, wait_limit);
+    serve_ok("caelum:claude_scribe", &[Arg::Int(client)]);
+    // Repeat half-close is idempotent and must not disturb the read side.
+    serve_ok("caelum:claude_scribe", &[Arg::Int(client)]);
+    assert_eq!(read_to_eof(client), b"client-first-res");
+    client_drained_tx
+        .send(())
+        .expect("notify server that response drained");
+    serve_ok("caelum:claude", &[Arg::Int(client)]);
+    server.join().expect("server");
+    reset_handles();
+}
+
+#[test]
+fn tls_server_first_shutdown_write_completes_handshake() {
+    let _guard = crate::test_support::handle_table_guard();
+    reset_handles();
+
+    let wait_limit = std::time::Duration::from_secs(5);
+    let fixture = tls_test_fixture("relay.example");
+    let listener = fixture.listener;
+
+    let server = thread::spawn(move || {
+        let Reply::Int(peer) = serve_ok("caelum:accipe", &[Arg::Int(listener)]) else {
+            panic!("expected tls peer");
+        };
+        set_tls_timeout(peer, wait_limit);
+        serve_ok("caelum:claude_scribe", &[Arg::Int(peer)]);
+        // Repeat half-close is idempotent and must not disturb the read side.
+        serve_ok("caelum:claude_scribe", &[Arg::Int(peer)]);
+        assert_eq!(read_to_eof(peer), b"server-first-res");
+        serve_ok("caelum:claude", &[Arg::Int(peer)]);
+        serve_ok("caelum:claude", &[Arg::Int(listener)]);
+    });
+
+    let roots = fixture.roots.clone();
+    let Reply::Int(client) = connect_with_roots(
+        &[
+            Arg::Str("127.0.0.1".to_owned()),
+            Arg::Int(fixture.port),
+            Arg::Bool(true),
+            Arg::Str("relay.example".to_owned()),
+        ],
+        || roots,
+    )
+    .expect("tls connect") else {
+        panic!("expected tls client");
+    };
+    set_tls_timeout(client, wait_limit);
+    assert_eq!(read_to_eof(client), b"");
+    serve_ok(
+        "caelum:funde",
+        &[Arg::Int(client), Arg::Bytes(b"server-first-res".to_vec())],
+    );
+    serve_ok("caelum:claude_scribe", &[Arg::Int(client)]);
+    serve_ok("caelum:claude", &[Arg::Int(client)]);
+    server.join().expect("server");
+    reset_handles();
+}
+
+#[test]
+fn tls_shutdown_write_propagates_failed_handshake_without_marking_half_closed() {
+    let _guard = crate::test_support::handle_table_guard();
+    reset_handles();
+
+    let wait_limit = std::time::Duration::from_secs(5);
+    let fixture = tls_test_fixture("relay.example");
+    let listener = fixture.listener;
+
+    let server = thread::spawn(move || {
+        let Reply::Int(peer) = serve_ok("caelum:accipe", &[Arg::Int(listener)]) else {
+            panic!("expected tls peer");
+        };
+        set_tls_timeout(peer, wait_limit);
+        let _ = serve("caelum:hauri", &[Arg::Int(peer), Arg::Int(1024)]);
+        serve_ok("caelum:claude", &[Arg::Int(peer)]);
+        serve_ok("caelum:claude", &[Arg::Int(listener)]);
+    });
+
+    let roots = fixture.roots.clone();
+    let Reply::Int(client) = connect_with_roots(
+        &[
+            Arg::Str("127.0.0.1".to_owned()),
+            Arg::Int(fixture.port),
+            Arg::Bool(true),
+            Arg::Str("wrong.example".to_owned()),
+        ],
+        || roots,
+    )
+    .expect("tls connect") else {
+        panic!("expected tls client");
+    };
+    set_tls_timeout(client, wait_limit);
+
+    let first_err = serve("caelum:claude_scribe", &[Arg::Int(client)])
+        .expect("route")
+        .expect_err("failed TLS handshake must not report shutdown_write success");
+    assert_eq!(first_err.route(), "caelum:claude_scribe");
+    assert!(!super::is_write_closed(client));
+
+    // Repeating shutdown_write must still fail rather than becoming an idempotent no-op.
+    let second_err = serve("caelum:claude_scribe", &[Arg::Int(client)])
+        .expect("route")
+        .expect_err("repeat shutdown_write after failed handshake must still fail");
+    assert_eq!(second_err.route(), "caelum:claude_scribe");
+    assert!(!super::is_write_closed(client));
+
+    // Handle remains owned and closeable in the handle table after the error.
+    serve_ok("caelum:claude", &[Arg::Int(client)]);
+    server.join().expect("server");
+    reset_handles();
+}
+
 #[cfg(unix)]
 #[test]
 fn blocking_relay_moves_large_bidirectional_payloads_without_deadlock() {
