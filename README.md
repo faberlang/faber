@@ -282,6 +282,26 @@ main {
 euler=true · trig=true · hyp=5.0 · cube=3.0 · clamp=3.0 · ∑k²=55 · 5!=120 · ∀=true · ∃=true · lattice=true · range=true
 ```
 
+#### Computational spaces and typed points
+
+A `space` describes a finite set of possibilities. A `point` selects one
+member. Suppose a display has three pixels, each either off or on. Changing
+one operator takes you from choosing a color for one pixel to describing
+every possible image.
+
+| Space declaration | One point represents | Members |
+| --- | --- | ---: |
+| `space Pixel { axis unsigned x ∈ 0 ‥ 3 }` | A pixel position | 3 |
+| `space Bit { axis bool on ∈ [false, true] }` | A color | 2 |
+| `space Pair = Pixel × Bit` | One position and one color | 3 × 2 = 6 |
+| `space Image = Pixel → Bit` | A color for every position | 2³ = 8 |
+| `space Transition = Image → Image` | A rule assigning a next image to every image | 8⁸ = 16,777,216 |
+
+The compiler can [inspect these counts](docs/spaces/count-inspection.md)
+without generating the images or running the rules. For larger domains it
+can keep the exact answer in factored form. A 1,024-pixel binary display
+has 2¹⁰²⁴ possible images, yet one image takes just 1,024 bits to encode.
+
 <details>
 <summary><strong>Numeric policies, ranges, and infinity</strong> — exact ether math; width and range policy at the store</summary>
 

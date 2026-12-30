@@ -94,6 +94,47 @@ main {
 }
 ```
 
+## Computational spaces and typed points
+
+Use a `space` to describe a finite domain and a `point<S>` to name one
+member of `S`. Use a tensor when you need shaped storage. An axis takes an
+ordered list or a bounded integer range. `with` keeps matching points and
+`without` removes them.
+
+```fab run
+space Row {
+    axis unsigned x ∈ [10, 20, 30, 40]
+}
+
+space Pixel = Row { without x ≡ 20 }
+
+main {
+    let point<Pixel> p ← Pixel[1]
+    assert Pixel.capacity() ≡ 4
+    assert Pixel.length() ≡ 3
+    assert p.x ≡ 30
+    assert Pixel.ordinal(p) ≡ 1
+}
+```
+
+`Pixel[1]` selects the second admitted point. Its axis value is 30, its
+original position is 2 and its compact ordinal is 1. In
+`for from Pixel at [i] let p`, the positions `i` are 0, 2 and 3. Use
+`Pixel.indices(p)` to recover the original positions from a point.
+
+Combine spaces with product `×`, intersection `∩`, union `∪` and difference
+`∖`. For a finite function space `D → C`, each member assigns one output
+in `C` to every admitted input in `D`. With the three pixels above and
+`space Bit { axis bool on ∈ [false, true] }`, `Pixel × Bit` has six pairs
+and `Pixel → Bit` has eight complete images. The arrow groups to the right,
+so `Frame → Pixel → Bit` assigns an image to each frame.
+
+Use `faber debug spaces file.fab` to inspect counts without running the
+program. Add `--numeric` to expand exact counts within the compiler's bit
+budget. A symbolic count depends on unresolved sizes. A deferred predicate
+means the member count is still unknown. Check the intended target before
+using a mapping value or traversing the domain.
+
 ## Mainstream prior → Faber
 
 | Prior | Faber |
