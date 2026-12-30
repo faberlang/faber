@@ -3335,3 +3335,87 @@ fn call_colliding() {
         "expected duplicate coordinate trap for side = 4, got: {message}"
     );
 }
+
+#[test]
+fn runtime_uniqueness_check_resolves_hidden_and_source_scalar_parameters() {
+    use radix_mir::{MirParam, MirParamMode, MirPlaceBase};
+
+    let mut types = TypeTable::new();
+    let unsigned = types.primitive(Primitive::Unsigned);
+    let unsigned_mir = MirType::semantic(unsigned);
+    let hidden_idx = types.intern_index(IndexExpr::Runtime(radix_types::RuntimeExtentId::ScalarParameter {
+        parameter: 2,
+    }));
+    let source_idx = types.intern_index(IndexExpr::Runtime(radix_types::RuntimeExtentId::ScalarParameter {
+        parameter: 0,
+    }));
+    let extent = types.intern_index(IndexExpr::Literal(2));
+
+    let run_case = |param_idx: radix_types::IndexId| -> Option<MirLocalId> {
+        let mut builder = FunctionBuilder::new(&types);
+        let span = Span::default();
+        let entry = builder.fresh_block(span);
+        builder.switch_to(entry);
+        // Model a method: param 0 = receiver, param 1 = source arg 0, param 2 = hidden size carrier.
+        builder.signature.formal_parameter_offset = 1;
+        builder.signature.hidden_size_start = Some(2);
+        for local_idx in 0..3_u32 {
+            let local = builder.next_local_id();
+            assert_eq!(local.0, local_idx);
+            builder.storage.params.push(MirParam {
+                local,
+                name: None,
+                ty: unsigned_mir,
+                mode: MirParamMode::Owned,
+                span,
+            });
+            builder
+                .storage
+                .locals
+                .push(MirLocalDecl { id: local, name: None, ty: unsigned_mir, mutable: false, span });
+        }
+        let axis = SpaceAxisSpec {
+            def_id: DefId(1),
+            origin: None,
+            name: radix_lexer::Symbol(1),
+            order: 0,
+            ty: unsigned,
+            domain: SpaceAxisDomain::Values(vec![SpaceAxisValue::Int(4), SpaceAxisValue::SizeExpr(param_idx)]),
+            extent,
+            requires_runtime_uniqueness_check: true,
+        };
+        assert!(
+            builder
+                .emit_space_axis_uniqueness_checks(&[axis], span)
+                .is_some(),
+            "emission must succeed without out-of-range parameter indexing"
+        );
+        builder.terminate_open_current(MirTerminatorKind::Return(None), span);
+        let blocks = builder.finish_blocks();
+        blocks
+            .iter()
+            .flat_map(|b| b.statements.iter())
+            .find_map(|stmt| match &stmt.kind {
+                MirStatementKind::Assign { value, .. } => match &value.kind {
+                    MirValueKind::Binary { op: MirBinOp::NotEq, rhs: MirOperand::Place(place), .. } => match place.base
+                    {
+                        MirPlaceBase::Local(local) => Some(local),
+                        MirPlaceBase::Temp(_) => None,
+                    },
+                    _ => None,
+                },
+                _ => None,
+            })
+    };
+
+    assert_eq!(
+        run_case(hidden_idx),
+        Some(MirLocalId(2)),
+        "hidden size carrier already includes the receiver offset and must read MIR param 2"
+    );
+    assert_eq!(
+        run_case(source_idx),
+        Some(MirLocalId(1)),
+        "source scalar parameter must add formal_parameter_offset and read MIR param 1"
+    );
+}

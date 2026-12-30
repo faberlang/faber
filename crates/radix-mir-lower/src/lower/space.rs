@@ -1307,7 +1307,17 @@ impl FunctionBuilder<'_> {
                 self.convert_space_operand(op, from_ty, target_mir, span)
             }
             radix_types::IndexExpr::Runtime(radix_types::RuntimeExtentId::ScalarParameter { parameter }) => {
-                let ordinal = usize::try_from(parameter.checked_add(self.signature.formal_parameter_offset)?).ok()?;
+                // Hidden size carriers already include the receiver in their MIR ordinal.
+                let mir_ordinal = if self
+                    .signature
+                    .hidden_size_start
+                    .is_some_and(|start| parameter >= start)
+                {
+                    parameter
+                } else {
+                    parameter.checked_add(self.signature.formal_parameter_offset)?
+                };
+                let ordinal = usize::try_from(mir_ordinal).ok()?;
                 let param = self.storage.params.get(ordinal)?;
                 let op = MirOperand::Place(MirPlace::local(param.local));
                 self.convert_space_operand(op, param.ty.semantic_id(), target_mir, span)
