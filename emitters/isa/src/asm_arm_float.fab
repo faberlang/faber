@@ -7,8 +7,10 @@ the AArch64 encoder. Register width comes from the floating type bit independent
 of the integer width used by conversion instructions.
 
 +++ faber
+fn fp(signed n, bool wide) → string {
+    return when wide then "d§"(n) else "s§"(n)
+}
 
-fn fp(signed n, bool wide) → string ∴ when wide then "d§"(n) else "s§"(n)
 fn gp(signed n, bool wide) → string {
     if n ≡ 31 then return when wide then "xzr" else "wzr"
 
@@ -26,13 +28,21 @@ fn decode(signed w) → string {
     let signed two ← w ∧ 0xffa0fc00
     mut string op ← ""
 
-    if two ≡ 0x1e202800 then op ← "fadd"
+    if two ≡ 0x1e202800 {
+        op ← "fadd"
+    }
 
-    if two ≡ 0x1e203800 then op ← "fsub"
+    if two ≡ 0x1e203800 {
+        op ← "fsub"
+    }
 
-    if two ≡ 0x1e200800 then op ← "fmul"
+    if two ≡ 0x1e200800 {
+        op ← "fmul"
+    }
 
-    if two ≡ 0x1e201800 then op ← "fdiv"
+    if two ≡ 0x1e201800 {
+        op ← "fdiv"
+    }
 
     if op.length() ≻ 0 then return "§ §, §, §"(op, fp(rd, wide), fp(rn, wide), fp(rm, wide))
 
@@ -48,15 +58,25 @@ fn decode(signed w) → string {
 
     let signed unary ← w ∧ 0xffbffc00
 
-    if unary ≡ 0x1e214000 then op ← "fneg"
+    if unary ≡ 0x1e214000 {
+        op ← "fneg"
+    }
 
-    if unary ≡ 0x1e244000 then op ← "frintn"
+    if unary ≡ 0x1e244000 {
+        op ← "frintn"
+    }
 
-    if unary ≡ 0x1e24c000 then op ← "frintp"
+    if unary ≡ 0x1e24c000 {
+        op ← "frintp"
+    }
 
-    if unary ≡ 0x1e254000 then op ← "frintm"
+    if unary ≡ 0x1e254000 {
+        op ← "frintm"
+    }
 
-    if unary ≡ 0x1e25c000 then op ← "frintz"
+    if unary ≡ 0x1e25c000 {
+        op ← "frintz"
+    }
 
     if op.length() ≻ 0 then return "§ §, §"(op, fp(rd, wide), fp(rn, wide))
 

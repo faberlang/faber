@@ -16,10 +16,12 @@ fn reg(signed n, bool wide, bool stack) → string {
 
     return when wide then "x§"(n) else "w§"(n)
 }
+
 fn cond(signed n) → string {
     let list<string> names ← ["eq", "ne", "cs", "cc", "mi", "pl", "vs", "vc", "hi", "ls", "ge", "lt", "gt", "le", "al", "nv"]
     return names[n ∧ 15]
 }
+
 @ public
 fn decode(signed w) → string {
     let signed rd ← w ∧ 31
@@ -50,23 +52,41 @@ fn decode(signed w) → string {
     let signed base ← w ∧ 0x7fe0fc00
     mut string op ← ""
 
-    if base ≡ 0x1a000000 then op ← "adc"
+    if base ≡ 0x1a000000 {
+        op ← "adc"
+    }
 
-    if base ≡ 0x3a000000 then op ← "adcs"
+    if base ≡ 0x3a000000 {
+        op ← "adcs"
+    }
 
-    if base ≡ 0x5a000000 then op ← "sbc"
+    if base ≡ 0x5a000000 {
+        op ← "sbc"
+    }
 
-    if base ≡ 0x7a000000 then op ← "sbcs"
+    if base ≡ 0x7a000000 {
+        op ← "sbcs"
+    }
 
-    if base ≡ 0x1ac02000 then op ← "lslv"
+    if base ≡ 0x1ac02000 {
+        op ← "lslv"
+    }
 
-    if base ≡ 0x1ac02400 then op ← "lsrv"
+    if base ≡ 0x1ac02400 {
+        op ← "lsrv"
+    }
 
-    if base ≡ 0x1ac02800 then op ← "asrv"
+    if base ≡ 0x1ac02800 {
+        op ← "asrv"
+    }
 
-    if base ≡ 0x1b407c00 then op ← "smulh"
+    if base ≡ 0x1b407c00 {
+        op ← "smulh"
+    }
 
-    if base ≡ 0x1bc07c00 then op ← "umulh"
+    if base ≡ 0x1bc07c00 {
+        op ← "umulh"
+    }
 
     if op.length() ≻ 0 then return "§ §, §, §"(op, reg(rd, wide, false), reg(rn, wide, false), reg(rm, wide, false))
 
