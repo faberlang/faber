@@ -229,18 +229,17 @@ unsafe fn key_desc_eq_at(desc: *const u8, cursor: &mut usize, a: *const u8, b: *
 fn skip_key_desc(desc: *const u8, cursor: &mut usize) {
     match desc_read_u32(desc, cursor) {
         KEY_DESC_LEAF => {
-            let _ = desc_read_u32(desc, cursor);
+            *cursor += 4;
         }
         KEY_DESC_STRUCT => {
             let count = desc_read_u32(desc, cursor);
             for _ in 0..count {
-                let _ = desc_read_u32(desc, cursor);
+                *cursor += 4;
                 skip_key_desc(desc, cursor);
             }
         }
         KEY_DESC_OPTION => {
-            let _ = desc_read_u32(desc, cursor);
-            let _ = desc_read_u32(desc, cursor);
+            *cursor += 8;
             skip_key_desc(desc, cursor);
         }
         KEY_DESC_DEREF_PTR => skip_key_desc(desc, cursor),
