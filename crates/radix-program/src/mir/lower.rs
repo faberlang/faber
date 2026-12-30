@@ -1680,7 +1680,11 @@ fn rehome_space_refinement_spans(
                 spans.insert(*span);
                 collect_ref(base, spans);
             }
-            SpaceRef::Binary { left, right, .. } => {
+            SpaceRef::Mapping {
+                domain: left,
+                codomain: right,
+            }
+            | SpaceRef::Binary { left, right, .. } => {
                 collect_ref(left, spans);
                 collect_ref(right, spans);
             }

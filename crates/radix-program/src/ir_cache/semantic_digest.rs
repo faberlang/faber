@@ -2310,6 +2310,11 @@ fn write_space_ref<S: SemanticFrameSink>(
             write_u32(sink, span.0)?;
             write_u32(sink, span.1)
         }
+        super::declaration_summary::SummarySpaceRef::Mapping { domain, codomain } => {
+            write_u8(sink, 4)?;
+            write_space_ref(sink, domain)?;
+            write_space_ref(sink, codomain)
+        }
         super::declaration_summary::SummarySpaceRef::Binary { left, op, right } => {
             write_u8(sink, 3)?;
             write_space_ref(sink, left)?;

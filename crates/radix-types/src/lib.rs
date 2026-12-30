@@ -80,6 +80,8 @@ pub mod space;
 pub mod space_count;
 /// Bounded symbolic expressions for space cardinalities.
 pub mod space_expr;
+/// Finite mapping member-count resolution.
+pub mod space_mapping;
 /// Strongly connected components of declaration graphs keyed by definition identity.
 pub mod type_graph;
 mod types;

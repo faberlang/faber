@@ -1388,7 +1388,11 @@ pub(super) fn intern_param_symbols(
                 }
             }
             SpaceRef::Refine { base, .. } => space_policy_symbols(base, symbols),
-            SpaceRef::Binary { left, right, .. } => {
+            SpaceRef::Mapping {
+                domain: left,
+                codomain: right,
+            }
+            | SpaceRef::Binary { left, right, .. } => {
                 space_policy_symbols(left, symbols);
                 space_policy_symbols(right, symbols);
             }
@@ -1918,6 +1922,16 @@ pub(super) fn import_semantic_type_with_nominal(
                                 source, target, *base, imported, nominal,
                             )),
                             span: mapped.unwrap_or(span),
+                        }
+                    }
+                    radix_types::SpaceRef::Mapping { domain, codomain } => {
+                        radix_types::SpaceRef::Mapping {
+                            domain: Box::new(remap_space_ref(
+                                source, target, *domain, imported, nominal,
+                            )),
+                            codomain: Box::new(remap_space_ref(
+                                source, target, *codomain, imported, nominal,
+                            )),
                         }
                     }
                     radix_types::SpaceRef::Binary { left, op, right } => {

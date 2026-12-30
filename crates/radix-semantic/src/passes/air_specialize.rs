@@ -1664,7 +1664,11 @@ fn contains_unresolved_type(
                     radix_types::SpaceRef::Refine { base, .. } => {
                         space_unresolved(base, types, seen, require_concrete_sizes)
                     }
-                    radix_types::SpaceRef::Binary { left, right, .. } => {
+                    radix_types::SpaceRef::Mapping {
+                        domain: left,
+                        codomain: right,
+                    }
+                    | radix_types::SpaceRef::Binary { left, right, .. } => {
                         space_unresolved(left, types, seen, require_concrete_sizes)
                             || space_unresolved(right, types, seen, require_concrete_sizes)
                     }

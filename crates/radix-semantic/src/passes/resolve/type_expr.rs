@@ -1419,11 +1419,6 @@ pub(super) fn resolve_space_expr(
             domain: left,
             codomain: right,
         } => {
-            errors.push(SemanticError::from_id(
-                radix_diagnostics::DiagnosticId::SpaceMappingNotImplemented,
-                SemanticErrorKind::TypeMismatch,
-                space.span,
-            ));
             resolve_space_expr(resolver, interner, left, errors);
             resolve_space_expr(resolver, interner, right, errors);
         }

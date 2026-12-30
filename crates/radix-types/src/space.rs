@@ -960,6 +960,21 @@ pub struct SpaceDomainSpec {
     pub predicate: SpacePredicateExpr,
 }
 
+/// Checked finite mapping declaration, retaining the two operand identities.
+/// Unlike a rectangular domain this has no axes of its own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SpaceMappingSpec {
+    /// Declaration parameters in source order, for later specialization.
+    pub type_param_names: Vec<LexSymbol>,
+    /// Input space.
+    pub domain: SpaceRef,
+    /// Output space.
+    pub codomain: SpaceRef,
+    /// An alias retains its original reference and specialization scope.
+    /// When present it is authoritative over the operand snapshots.
+    pub alias: Option<SpaceRef>,
+}
+
 /// Failure while resolving or specializing a `spatium` domain.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SpaceSpecializeError {
@@ -4382,7 +4397,11 @@ impl TypeTable {
             SpaceRef::Refine { base, span } => {
                 self.space_refinement(*span).is_some() && self.space_ref_refinements_known(base)
             }
-            SpaceRef::Binary { left, right, .. } => {
+            SpaceRef::Mapping {
+                domain: left,
+                codomain: right,
+            }
+            | SpaceRef::Binary { left, right, .. } => {
                 self.space_ref_refinements_known(left) && self.space_ref_refinements_known(right)
             }
         }
@@ -4404,6 +4423,7 @@ impl TypeTable {
     /// Copy transient checked space facts from another type table sharing the same arena IDs.
     pub fn copy_space_metadata_from(&mut self, other: &Self) {
         self.space_domains.clone_from(&other.space_domains);
+        self.space_mappings.clone_from(&other.space_mappings);
         self.space_refinements.clone_from(&other.space_refinements);
         self.invalidate_assignability_memo();
     }
@@ -4471,6 +4491,11 @@ impl TypeTable {
             }
             predicate(&mut domain.predicate, &mut remap);
         }
+        for mapping in self.space_mappings.values_mut() {
+            for name in &mut mapping.type_param_names {
+                *name = remap(*name);
+            }
+        }
         for refinement in self.space_refinements.values_mut() {
             predicate(refinement, &mut remap);
         }
@@ -4480,7 +4505,21 @@ impl TypeTable {
     /// Whether the table carries checked space facts omitted from portable snapshots.
     #[must_use]
     pub fn has_space_metadata(&self) -> bool {
-        !self.space_domains.is_empty() || !self.space_refinements.is_empty()
+        !self.space_domains.is_empty()
+            || !self.space_mappings.is_empty()
+            || !self.space_refinements.is_empty()
+    }
+
+    /// Register checked finite mapping metadata without manufacturing axes.
+    pub fn register_space_mapping(&mut self, id: DefId, mapping: SpaceMappingSpec) {
+        self.space_mappings.insert(id, mapping);
+        self.invalidate_assignability_memo();
+    }
+
+    /// Look up checked mapping metadata.
+    #[must_use]
+    pub fn space_mapping(&self, id: DefId) -> Option<&SpaceMappingSpec> {
+        self.space_mappings.get(&id)
     }
 
     /// Iterate checked domains in this table's identity space.
@@ -4523,7 +4562,7 @@ impl TypeTable {
             SpaceRef::Specialize { base, .. } | SpaceRef::Refine { base, .. } => {
                 self.space_ref_base_domain(base)
             }
-            SpaceRef::Binary { .. } => None,
+            SpaceRef::Mapping { .. } | SpaceRef::Binary { .. } => None,
         }
     }
 
@@ -4537,6 +4576,7 @@ impl TypeTable {
     ) -> Result<Option<SpaceDomainSpec>, SpaceSpecializeError> {
         match space {
             SpaceRef::Named(def_id) => Ok(self.space_domains.get(def_id).cloned()),
+            SpaceRef::Mapping { .. } => Ok(None),
             SpaceRef::Specialize { base, args } => {
                 let Some(base_spec) = self.resolve_space_ref_domain_readonly(base)? else {
                     return Ok(None);
@@ -4583,6 +4623,7 @@ impl TypeTable {
     ) -> Result<Option<SpaceDomainSpec>, SpaceSpecializeError> {
         match space {
             SpaceRef::Named(def_id) => Ok(self.space_domains.get(def_id).cloned()),
+            SpaceRef::Mapping { .. } => Ok(None),
             SpaceRef::Specialize { base, args } => {
                 let Some(base_spec) = self.resolve_space_ref_domain(base)? else {
                     return Ok(None);

@@ -186,6 +186,15 @@ impl TypeChecker<'_> {
         let space_name = space.name;
         self.with_space_member_scope(&type_params, |tc| {
             tc.validate_numeric_type_param_defaults(&type_params);
+            if tc.hir_space_is_mapping(derived) {
+                if let Some(reference) = tc.check_mapping_expr(derived)
+                    && let Some(mut spec) = mapping_spec_from_ref(&reference, tc.types)
+                {
+                    spec.type_param_names = type_params.iter().map(|p| p.name).collect();
+                    tc.types.register_space_mapping(space_def_id, spec);
+                }
+                return;
+            }
             if let Some(mut spec) = tc.resolve_and_check_hir_space_expr(derived, Some(space_name)) {
                 spec.space_def_id = space_def_id;
                 spec.type_param_names = type_params.iter().map(|p| p.name).collect();
@@ -204,7 +213,9 @@ impl TypeChecker<'_> {
                 // Only wait on local spaces that are not yet registered; imported spaces
                 // without domain metadata are immediately ready.
                 !self.resolver.space_metadata(*def_id).is_some_and(|meta| {
-                    meta.is_derived && self.types.space_domain(*def_id).is_none()
+                    meta.is_derived
+                        && self.types.space_domain(*def_id).is_none()
+                        && self.types.space_mapping(*def_id).is_none()
                 })
             }
             HirSpaceExprKind::Named { def_id: None, .. } => true,
@@ -219,6 +230,75 @@ impl TypeChecker<'_> {
                 self.space_expr_bases_ready(left) && self.space_expr_bases_ready(right)
             }
         }
+    }
+
+    fn hir_space_is_mapping(&self, expr: &HirSpaceExpr) -> bool {
+        match &expr.kind {
+            HirSpaceExprKind::Mapping { .. } => true,
+            HirSpaceExprKind::Named {
+                def_id: Some(id), ..
+            } => self.types.space_mapping(*id).is_some(),
+            HirSpaceExprKind::Paren(inner) | HirSpaceExprKind::Specialize { base: inner, .. } => {
+                self.hir_space_is_mapping(inner)
+            }
+            _ => false,
+        }
+    }
+
+    fn check_mapping_expr(&mut self, expr: &mut HirSpaceExpr) -> Option<SpaceRef> {
+        match &mut expr.kind {
+            HirSpaceExprKind::Mapping { domain, codomain } => {
+                let domain = self.check_mapping_operand(domain)?;
+                let codomain = self.check_mapping_operand(codomain)?;
+                Some(SpaceRef::Mapping {
+                    domain: Box::new(domain),
+                    codomain: Box::new(codomain),
+                })
+            }
+            HirSpaceExprKind::Paren(inner) => self.check_mapping_expr(inner),
+            HirSpaceExprKind::Named {
+                def_id: Some(id), ..
+            } => {
+                self.types.space_mapping(*id)?;
+                Some(SpaceRef::Named(*id))
+            }
+            HirSpaceExprKind::Specialize { base, args } => {
+                let base = self.check_mapping_expr(base)?;
+                let reference = SpaceRef::Specialize {
+                    base: Box::new(base),
+                    args: args.clone(),
+                };
+                let mut arena = radix_types::space_expr::SpaceExprArena::default();
+                if let Err(radix_types::space_mapping::MappingCountError::Specialize(err)) =
+                    radix_types::space_mapping::member_count(&reference, self.types, &mut arena)
+                {
+                    self.emit_space_specialize_error(None, &err, expr.span);
+                    return None;
+                }
+                Some(reference)
+            }
+            _ => {
+                self.error_id(
+                    SemanticErrorKind::TypeMismatch,
+                    DiagnosticId::SpaceMappingNotImplemented,
+                    expr.span,
+                );
+                None
+            }
+        }
+    }
+
+    fn check_mapping_operand(&mut self, expr: &mut HirSpaceExpr) -> Option<SpaceRef> {
+        if matches!(&expr.kind, HirSpaceExprKind::Named { def_id: Some(id), .. } if self.types.space_mapping(*id).is_some())
+        {
+            return hir_space_reference(expr);
+        }
+        if self.hir_space_is_mapping(expr) {
+            return self.check_mapping_expr(expr);
+        }
+        let reference = hir_space_reference(expr)?;
+        self.resolve_and_check_hir_space_expr_inner(expr, None, Some(&reference))?;
+        Some(reference)
     }
 
     /// Validate any [`Type::Point`] references nested inside `ty`, including specialized
@@ -302,6 +382,44 @@ impl TypeChecker<'_> {
     /// Validate specialization and rectangular capacity metrics of a [`SpaceRef`] inside
     /// `Type::Point`.
     pub(crate) fn validate_space_ref(&mut self, space_ref: &SpaceRef, span: Span) {
+        fn contains_mapping(space: &SpaceRef, types: &TypeTable) -> bool {
+            match space {
+                SpaceRef::Mapping { .. } => true,
+                SpaceRef::Named(id) => types.space_mapping(*id).is_some(),
+                SpaceRef::Specialize { base, .. } | SpaceRef::Refine { base, .. } => {
+                    contains_mapping(base, types)
+                }
+                SpaceRef::Binary { left, right, .. } => {
+                    contains_mapping(left, types) || contains_mapping(right, types)
+                }
+            }
+        }
+        if matches!(space_ref, SpaceRef::Binary { .. } | SpaceRef::Refine { .. })
+            && contains_mapping(space_ref, self.types)
+        {
+            self.error_id(
+                SemanticErrorKind::TypeMismatch,
+                DiagnosticId::SpaceMappingNotImplemented,
+                span,
+            );
+            return;
+        }
+        if let SpaceRef::Mapping { domain, codomain } = space_ref {
+            self.validate_space_ref(domain, span);
+            self.validate_space_ref(codomain, span);
+            return;
+        }
+        if let SpaceRef::Specialize { base, .. } = space_ref
+            && matches!(base.as_ref(), SpaceRef::Named(id) if self.types.space_mapping(*id).is_some())
+        {
+            let mut arena = radix_types::space_expr::SpaceExprArena::default();
+            if let Err(radix_types::space_mapping::MappingCountError::Specialize(err)) =
+                radix_types::space_mapping::member_count(space_ref, self.types, &mut arena)
+            {
+                self.emit_space_specialize_error(None, &err, span);
+            }
+            return;
+        }
         match self.types.resolve_space_ref_domain(space_ref) {
             Ok(Some(spec)) => {
                 let _ = self.validate_space_domain_metrics(&spec, span);
@@ -362,6 +480,14 @@ impl TypeChecker<'_> {
                 None
             }
             HirSpaceExprKind::Named { def_id, .. } => {
+                if def_id.is_some_and(|id| self.types.space_mapping(id).is_some()) {
+                    self.error_id(
+                        SemanticErrorKind::TypeMismatch,
+                        DiagnosticId::SpaceMappingNotImplemented,
+                        span,
+                    );
+                    return None;
+                }
                 def_id.and_then(|id| self.types.space_domain(id).cloned())
             }
             HirSpaceExprKind::Paren(inner) => {
@@ -1646,6 +1772,73 @@ impl TypeChecker<'_> {
     }
 }
 
+fn hir_space_reference(expr: &HirSpaceExpr) -> Option<SpaceRef> {
+    match &expr.kind {
+        HirSpaceExprKind::Named {
+            def_id: Some(id), ..
+        } => Some(SpaceRef::Named(*id)),
+        HirSpaceExprKind::Named { def_id: None, .. } => None,
+        HirSpaceExprKind::Paren(inner) => hir_space_reference(inner),
+        HirSpaceExprKind::Specialize { base, args } => Some(SpaceRef::Specialize {
+            base: Box::new(hir_space_reference(base)?),
+            args: args.clone(),
+        }),
+        HirSpaceExprKind::Refine { base, .. } => Some(SpaceRef::Refine {
+            base: Box::new(hir_space_reference(base)?),
+            span: (expr.span.start, expr.span.end),
+        }),
+        HirSpaceExprKind::Binary { left, op, right } => Some(SpaceRef::Binary {
+            left: Box::new(hir_space_reference(left)?),
+            op: *op,
+            right: Box::new(hir_space_reference(right)?),
+        }),
+        HirSpaceExprKind::Mapping { domain, codomain } => Some(SpaceRef::Mapping {
+            domain: Box::new(hir_space_reference(domain)?),
+            codomain: Box::new(hir_space_reference(codomain)?),
+        }),
+    }
+}
+
+fn hir_mapping_reference(expr: &HirSpaceExpr, types: &TypeTable) -> Option<SpaceRef> {
+    match &expr.kind {
+        HirSpaceExprKind::Mapping { .. } => hir_space_reference(expr),
+        HirSpaceExprKind::Paren(inner) => hir_mapping_reference(inner, types),
+        HirSpaceExprKind::Named {
+            def_id: Some(id), ..
+        } => types.space_mapping(*id).map(|_| SpaceRef::Named(*id)),
+        HirSpaceExprKind::Specialize { base, args } => Some(SpaceRef::Specialize {
+            base: Box::new(hir_mapping_reference(base, types)?),
+            args: args.clone(),
+        }),
+        _ => None,
+    }
+}
+
+fn mapping_spec_from_ref(
+    reference: &SpaceRef,
+    types: &TypeTable,
+) -> Option<radix_types::space::SpaceMappingSpec> {
+    match reference {
+        SpaceRef::Mapping { domain, codomain } => Some(radix_types::space::SpaceMappingSpec {
+            type_param_names: Vec::new(),
+            domain: (**domain).clone(),
+            codomain: (**codomain).clone(),
+            alias: None,
+        }),
+        SpaceRef::Named(id) => {
+            let mut spec = types.space_mapping(*id)?.clone();
+            spec.alias = Some(reference.clone());
+            Some(spec)
+        }
+        SpaceRef::Specialize { base, .. } => {
+            let mut spec = mapping_spec_from_ref(base, types)?;
+            spec.alias = Some(reference.clone());
+            Some(spec)
+        }
+        _ => None,
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SpaceMethodVisitState {
     Unvisited,
@@ -2832,7 +3025,7 @@ pub fn reconstruct_space_domains_from_hir(
             let HirItemKind::Space(space) = &hir.items[idx].kind else {
                 continue;
             };
-            if types.space_domain(def_id).is_some() {
+            if types.space_domain(def_id).is_some() || types.space_mapping(def_id).is_some() {
                 continue;
             }
             let Some(derived) = &space.derived else {
@@ -2840,6 +3033,13 @@ pub fn reconstruct_space_domains_from_hir(
             };
             if !final_pass && !hir_space_expr_bases_ready(derived, resolver, types) {
                 remaining.push(idx);
+                continue;
+            }
+            if let Some(reference) = hir_mapping_reference(derived, types)
+                && let Some(mut spec) = mapping_spec_from_ref(&reference, types)
+            {
+                spec.type_param_names = space.type_params.iter().map(|p| p.name).collect();
+                types.register_space_mapping(def_id, spec);
                 continue;
             }
             let size_params: FxHashMap<DefId, Symbol> = space
@@ -2875,9 +3075,11 @@ fn hir_space_expr_bases_ready(expr: &HirSpaceExpr, resolver: &Resolver, types: &
         HirSpaceExprKind::Named {
             def_id: Some(def_id),
             ..
-        } => !resolver
-            .space_metadata(*def_id)
-            .is_some_and(|meta| meta.is_derived && types.space_domain(*def_id).is_none()),
+        } => !resolver.space_metadata(*def_id).is_some_and(|meta| {
+            meta.is_derived
+                && types.space_domain(*def_id).is_none()
+                && types.space_mapping(*def_id).is_none()
+        }),
         HirSpaceExprKind::Named { def_id: None, .. } => true,
         HirSpaceExprKind::Paren(inner)
         | HirSpaceExprKind::Specialize { base: inner, .. }

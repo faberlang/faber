@@ -925,7 +925,8 @@ fn type_contains_param(
                     radix_types::SpaceRef::Refine { base, .. } => {
                         space_contains(types, base, symbol, seen)
                     }
-                    radix_types::SpaceRef::Binary { left, right, .. } => {
+                    radix_types::SpaceRef::Mapping { domain: left, codomain: right }
+                    | radix_types::SpaceRef::Binary { left, right, .. } => {
                         space_contains(types, left, symbol, seen)
                             || space_contains(types, right, symbol, seen)
                     }

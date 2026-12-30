@@ -3258,7 +3258,32 @@ impl Lowerer<'_> {
             span: space.span,
         };
         match &space.kind {
-            radix_syntax::SpaceExprKind::Mapping { .. } => (None, None),
+            radix_syntax::SpaceExprKind::Mapping { domain, codomain } => {
+                let (domain_ref, domain_hir) =
+                    self.lower_space_expr_to_ref_and_hir(domain, capture_hir);
+                let (codomain_ref, codomain_hir) =
+                    self.lower_space_expr_to_ref_and_hir(codomain, capture_hir);
+                let (Some(domain_ref), Some(codomain_ref)) = (domain_ref, codomain_ref) else {
+                    return (None, None);
+                };
+                let hir = match (domain_hir, codomain_hir) {
+                    (Some(domain), Some(codomain)) => Some(wrap(
+                        self,
+                        radix_hir::HirSpaceExprKind::Mapping {
+                            domain: Box::new(domain),
+                            codomain: Box::new(codomain),
+                        },
+                    )),
+                    _ => None,
+                };
+                (
+                    Some(radix_types::SpaceRef::Mapping {
+                        domain: Box::new(domain_ref),
+                        codomain: Box::new(codomain_ref),
+                    }),
+                    hir,
+                )
+            }
             radix_syntax::SpaceExprKind::Named(path) => {
                 let def_id = self.resolver.resolve_space_path_def_id(path);
                 let Some(def_id) = def_id else {

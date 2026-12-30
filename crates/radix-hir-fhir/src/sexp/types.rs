@@ -349,6 +349,13 @@ fn encode_space_ref(
                 encode_u64(u64::from(span.1)),
             ],
         ),
+        SpaceRef::Mapping { domain, codomain } => node(
+            "mapping",
+            [
+                encode_space_ref(domain, interner)?,
+                encode_space_ref(codomain, interner)?,
+            ],
+        ),
         SpaceRef::Binary { left, op, right } => node(
             "binary",
             [
@@ -394,6 +401,10 @@ fn decode_space_ref(
                 span: (start, end),
             }
         }
+        ("mapping", [domain, codomain]) => SpaceRef::Mapping {
+            domain: Box::new(decode_space_ref(domain, interner)?),
+            codomain: Box::new(decode_space_ref(codomain, interner)?),
+        },
         ("binary", [left, op, right]) => SpaceRef::Binary {
             left: Box::new(decode_space_ref(left, interner)?),
             op: super::leaf::decode_space_bin_op(op)?,
