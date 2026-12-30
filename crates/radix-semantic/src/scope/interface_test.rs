@@ -1600,3 +1600,356 @@ fn refined_point_snapshot_import_reuses_witness_for_matching_known_predicate() {
     );
     assert!(consumer_types.space_refinement(unknown_span).is_none());
 }
+
+#[test]
+fn nested_domain_witnesses_deduplicate_and_dangling_projections_fail() {
+    use crate::file_interface::{
+        InterfaceIndexSnapshot, InterfaceSpaceAxisDomain, InterfaceSpaceAxisValue,
+        InterfaceSpaceDomain, InterfaceSpaceDomainAxis, InterfaceSpaceDomainMethod,
+        InterfaceSpacePredicateExpr, InterfaceSpacePredicateProjectionStep, InterfaceSpaceRef,
+        import_space_domain_parts_with_identity, import_space_ref_with_identity,
+    };
+    use radix_types::{SpaceAxisDomain, SpacePredicateExpr};
+
+    let worker_id = module_identity("worker");
+    let link_id = module_identity("link");
+    let other_id = module_identity("other");
+
+    let worker_nominal = InterfaceSpaceRef::Named(InterfaceNominalType {
+        kind: InterfaceNominalKind::Space,
+        kind_guessed: false,
+        name: "Worker".into(),
+        identity: Some(worker_id.clone()),
+    });
+    let worker_domain = InterfaceSpaceDomain {
+        type_param_names: vec![],
+        axes: vec![InterfaceSpaceDomainAxis {
+            name: "team".into(),
+            origin: None,
+            ty: InterfaceTypeSnapshot::Primitive(Primitive::Unsigned),
+            domain: InterfaceSpaceAxisDomain::IntRange {
+                start: InterfaceSpaceAxisValue::Int(0),
+                end: InterfaceSpaceAxisValue::Int(4),
+                inclusive: false,
+                step: 1,
+            },
+            extent: InterfaceIndexSnapshot::Literal(4),
+            requires_runtime_uniqueness_check: false,
+        }],
+        methods: vec![InterfaceSpaceDomainMethod {
+            name: "key".into(),
+            origin: None,
+            return_ty: InterfaceTypeSnapshot::Primitive(Primitive::Unsigned),
+            axis_deps: vec![0],
+            size_bindings: vec![],
+        }],
+        predicate: InterfaceSpacePredicateExpr::Value(InterfaceSpaceAxisValue::Bool(true)),
+    };
+
+    let filtered_worker_ref = InterfaceSpaceRef::Refine {
+        base: Box::new(worker_nominal.clone()),
+        span: (5, 19),
+        predicate: Some(Box::new(InterfaceSpacePredicateExpr::Value(
+            InterfaceSpaceAxisValue::Bool(true),
+        ))),
+    };
+    let link_domain = InterfaceSpaceDomain {
+        type_param_names: vec![],
+        axes: vec![InterfaceSpaceDomainAxis {
+            name: "sender".into(),
+            origin: None,
+            ty: InterfaceTypeSnapshot::Point(Box::new(filtered_worker_ref.clone())),
+            domain: InterfaceSpaceAxisDomain::Space(filtered_worker_ref.clone()),
+            extent: InterfaceIndexSnapshot::Literal(4),
+            requires_runtime_uniqueness_check: false,
+        }],
+        methods: vec![],
+        predicate: InterfaceSpacePredicateExpr::Projection {
+            axis: 0,
+            steps: vec![InterfaceSpacePredicateProjectionStep::Axis {
+                order: 0,
+                name: "team".into(),
+            }],
+            ty: InterfaceTypeSnapshot::Point(Box::new(filtered_worker_ref.clone())),
+        },
+    };
+
+    let mut worker_iface = FileInterface::new().with_identity(worker_id.clone());
+    worker_iface.insert(FileExport {
+        name: "Worker".into(),
+        kind: FileExportKind::Space(InterfaceSpaceExport {
+            name: "Worker".into(),
+            params: vec![],
+            axes: vec![],
+            methods: vec![],
+            is_derived: false,
+            domain: Some(worker_domain.clone()),
+            mapping: None,
+        }),
+    });
+
+    let mut resolver = Resolver::new();
+    let mut interner = Interner::new();
+    let mut types = TypeTable::new();
+    assert!(
+        resolver
+            .set_file_interfaces_from_snapshots(
+                &BTreeMap::from([("worker".into(), worker_iface)]),
+                &mut interner,
+                &mut types,
+            )
+            .expect("install worker")
+            .is_empty()
+    );
+
+    // 1. Nested SpaceAxisDomain::Space(Refine) and Projection { ty: Point(Refine) } propagate
+    //    interface_identity so repeated imports share one witness while distinct identities diverge.
+    let first = import_space_domain_parts_with_identity(
+        &link_domain,
+        &mut types,
+        &mut interner,
+        &resolver,
+        Some(&link_id),
+    )
+    .expect("first nested domain import");
+    let second = import_space_domain_parts_with_identity(
+        &link_domain,
+        &mut types,
+        &mut interner,
+        &resolver,
+        Some(&link_id),
+    )
+    .expect("second nested domain import");
+    let distinct = import_space_domain_parts_with_identity(
+        &link_domain,
+        &mut types,
+        &mut interner,
+        &resolver,
+        Some(&other_id),
+    )
+    .expect("distinct identity nested domain import");
+
+    let SpaceAxisDomain::Space(ref first_axis_ref) = first.axes[0].domain else {
+        panic!("expected nested Space axis domain");
+    };
+    let SpaceAxisDomain::Space(ref second_axis_ref) = second.axes[0].domain else {
+        panic!("expected nested Space axis domain");
+    };
+    let SpaceAxisDomain::Space(ref distinct_axis_ref) = distinct.axes[0].domain else {
+        panic!("expected nested Space axis domain");
+    };
+    assert!(types.space_refs_equal(first_axis_ref, second_axis_ref));
+    assert!(!types.space_refs_equal(first_axis_ref, distinct_axis_ref));
+
+    let SpacePredicateExpr::Projection { ty: first_ty, .. } = first.predicate else {
+        panic!("expected projection predicate");
+    };
+    let SpacePredicateExpr::Projection { ty: second_ty, .. } = second.predicate else {
+        panic!("expected projection predicate");
+    };
+    let SpacePredicateExpr::Projection {
+        ty: distinct_ty, ..
+    } = distinct.predicate
+    else {
+        panic!("expected projection predicate");
+    };
+    assert_eq!(first_ty, second_ty);
+    assert_ne!(first_ty, distinct_ty);
+
+    // 2. Reject dangling/invalid projections on both domain import and SpaceRef::Refine import.
+    let bad_cases = [
+        // Empty steps
+        InterfaceSpacePredicateExpr::Projection {
+            axis: 0,
+            steps: vec![],
+            ty: InterfaceTypeSnapshot::Primitive(Primitive::Unsigned),
+        },
+        // Out-of-range outer axis
+        InterfaceSpacePredicateExpr::Projection {
+            axis: 2,
+            steps: vec![InterfaceSpacePredicateProjectionStep::Axis {
+                order: 0,
+                name: "team".into(),
+            }],
+            ty: InterfaceTypeSnapshot::Primitive(Primitive::Unsigned),
+        },
+        // Wrong inner axis name
+        InterfaceSpacePredicateExpr::Projection {
+            axis: 0,
+            steps: vec![InterfaceSpacePredicateProjectionStep::Axis {
+                order: 0,
+                name: "missing".into(),
+            }],
+            ty: InterfaceTypeSnapshot::Primitive(Primitive::Unsigned),
+        },
+        // Out-of-range inner method order
+        InterfaceSpacePredicateExpr::Projection {
+            axis: 0,
+            steps: vec![InterfaceSpacePredicateProjectionStep::Method {
+                order: 4,
+                name: "key".into(),
+            }],
+            ty: InterfaceTypeSnapshot::Primitive(Primitive::Unsigned),
+        },
+        // Multi-step projection through non-point scalar axis
+        InterfaceSpacePredicateExpr::Projection {
+            axis: 0,
+            steps: vec![
+                InterfaceSpacePredicateProjectionStep::Axis {
+                    order: 0,
+                    name: "team".into(),
+                },
+                InterfaceSpacePredicateProjectionStep::Axis {
+                    order: 0,
+                    name: "sub".into(),
+                },
+            ],
+            ty: InterfaceTypeSnapshot::Primitive(Primitive::Unsigned),
+        },
+    ];
+    for bad_pred in bad_cases {
+        let mut bad_domain = link_domain.clone();
+        bad_domain.predicate = bad_pred.clone();
+        assert!(
+            import_space_domain_parts_with_identity(
+                &bad_domain,
+                &mut types,
+                &mut interner,
+                &resolver,
+                Some(&link_id),
+            )
+            .is_err(),
+            "expected dangling projection domain to be rejected: {bad_pred:?}"
+        );
+    }
+
+    // Projection on a scalar axis (Worker.team is IntRange) must fail on Refine import.
+    let bad_scalar_refine = InterfaceSpaceRef::Refine {
+        base: Box::new(worker_nominal.clone()),
+        span: (1, 2),
+        predicate: Some(Box::new(InterfaceSpacePredicateExpr::Projection {
+            axis: 0,
+            steps: vec![InterfaceSpacePredicateProjectionStep::Axis {
+                order: 0,
+                name: "team".into(),
+            }],
+            ty: InterfaceTypeSnapshot::Primitive(Primitive::Unsigned),
+        })),
+    };
+    assert!(
+        import_space_ref_with_identity(
+            &bad_scalar_refine,
+            &mut types,
+            &mut interner,
+            Some(&resolver),
+            Some(&worker_id),
+        )
+        .is_err()
+    );
+
+    // Dangling nested SpaceAxisDomain::Space nominal reference fails cleanly.
+    let mut dangling_domain = link_domain.clone();
+    dangling_domain.axes[0].domain =
+        InterfaceSpaceAxisDomain::Space(InterfaceSpaceRef::Named(InterfaceNominalType {
+            kind: InterfaceNominalKind::Space,
+            kind_guessed: false,
+            name: "NoSuchSpace".into(),
+            identity: Some(worker_id.clone()),
+        }));
+    assert!(
+        import_space_domain_parts_with_identity(
+            &dangling_domain,
+            &mut types,
+            &mut interner,
+            &resolver,
+            Some(&link_id),
+        )
+        .is_err()
+    );
+
+    // 3. Forward cross-namespace order (`alpha` < `zeta`): Phase 2c catches dangling projection
+    //    into `zeta.Worker` after `zeta` installs, removes `alpha.BadLink` domain, and records skip.
+    let alpha_id = module_identity("alpha");
+    let zeta_id = module_identity("zeta");
+    let zeta_worker_ref = InterfaceSpaceRef::Named(InterfaceNominalType {
+        kind: InterfaceNominalKind::Space,
+        kind_guessed: false,
+        name: "Worker".into(),
+        identity: Some(zeta_id.clone()),
+    });
+    let mut alpha_iface = FileInterface::new().with_identity(alpha_id);
+    alpha_iface.insert(FileExport {
+        name: "BadLink".into(),
+        kind: FileExportKind::Space(InterfaceSpaceExport {
+            name: "BadLink".into(),
+            params: vec![],
+            axes: vec![],
+            methods: vec![],
+            is_derived: false,
+            domain: Some(InterfaceSpaceDomain {
+                type_param_names: vec![],
+                axes: vec![InterfaceSpaceDomainAxis {
+                    name: "sender".into(),
+                    origin: None,
+                    ty: InterfaceTypeSnapshot::Point(Box::new(zeta_worker_ref.clone())),
+                    domain: InterfaceSpaceAxisDomain::Space(zeta_worker_ref),
+                    extent: InterfaceIndexSnapshot::Literal(4),
+                    requires_runtime_uniqueness_check: false,
+                }],
+                methods: vec![],
+                predicate: InterfaceSpacePredicateExpr::Projection {
+                    axis: 0,
+                    steps: vec![InterfaceSpacePredicateProjectionStep::Axis {
+                        order: 0,
+                        name: "bogus".into(),
+                    }],
+                    ty: InterfaceTypeSnapshot::Primitive(Primitive::Unsigned),
+                },
+            }),
+            mapping: None,
+        }),
+    });
+    let mut zeta_iface = FileInterface::new().with_identity(zeta_id);
+    zeta_iface.insert(FileExport {
+        name: "Worker".into(),
+        kind: FileExportKind::Space(InterfaceSpaceExport {
+            name: "Worker".into(),
+            params: vec![],
+            axes: vec![],
+            methods: vec![],
+            is_derived: false,
+            domain: Some(worker_domain),
+            mapping: None,
+        }),
+    });
+
+    let mut order_resolver = Resolver::new();
+    let mut order_interner = Interner::new();
+    let mut order_types = TypeTable::new();
+    let skipped = order_resolver
+        .set_file_interfaces_from_snapshots(
+            &BTreeMap::from([("alpha".into(), alpha_iface), ("zeta".into(), zeta_iface)]),
+            &mut order_interner,
+            &mut order_types,
+        )
+        .expect("install forward-ordered interfaces");
+    assert!(
+        skipped.iter().any(|s| s.export == "BadLink"),
+        "expected Phase 2c to skip alpha.BadLink for dangling zeta.Worker projection: {skipped:?}"
+    );
+    let alpha_ns = order_interner.intern("alpha");
+    let bad_link_sym = order_interner.intern("BadLink");
+    let bad_link_def = match order_resolver
+        .imported_interfaces
+        .file_interfaces
+        .get(&alpha_ns)
+        .and_then(|iface| iface.exports.get(&bad_link_sym))
+    {
+        Some(ImportedFileExport::Type(ty)) => ty.def_id.expect("BadLink def_id"),
+        other => panic!("expected BadLink space shell, got {other:?}"),
+    };
+    assert!(
+        order_types.space_domain(bad_link_def).is_none(),
+        "invalid alpha.BadLink domain must be removed after Phase 2c rejection"
+    );
+}

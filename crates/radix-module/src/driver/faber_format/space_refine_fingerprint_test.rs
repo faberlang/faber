@@ -313,3 +313,67 @@ main {}
     assert!(shape_bad.contains("text:<unresolved>"), "{shape_bad}");
     assert!(shape_bad.contains("variant:<external>"), "{shape_bad}");
 }
+
+#[test]
+fn projection_steps_and_types_distinguish_format_fingerprints() {
+    use radix_types::SpacePredicateProjectionStep;
+
+    let mut analysis = analyze("projection_fingerprint.fab", "space Worker { axis size team ∈ 0‥4 }\n");
+    let space_def = analysis
+        .hir
+        .items
+        .iter()
+        .find_map(|item| matches!(item.kind, HirItemKind::Space(_)).then_some(item.def_id))
+        .expect("Worker space def");
+    let base = Box::new(SpaceRef::Named(space_def));
+    let team_sym = analysis.interner.intern("team");
+    let key_sym = analysis.interner.intern("key");
+    let u_ty = analysis.types.primitive(radix_types::Primitive::Unsigned);
+    let b_ty = analysis.types.primitive(radix_types::Primitive::Bool);
+
+    let span_axis = (90_001, 90_002);
+    let span_method = (90_003, 90_004);
+    let span_ty = (90_005, 90_006);
+    analysis.types.register_space_refinement(
+        span_axis,
+        SpacePredicateExpr::Projection {
+            axis: 0,
+            steps: vec![SpacePredicateProjectionStep::Axis { order: 0, name: team_sym }],
+            ty: u_ty,
+        },
+    );
+    analysis.types.register_space_refinement(
+        span_method,
+        SpacePredicateExpr::Projection {
+            axis: 0,
+            steps: vec![SpacePredicateProjectionStep::Method { order: 0, name: key_sym }],
+            ty: u_ty,
+        },
+    );
+    analysis.types.register_space_refinement(
+        span_ty,
+        SpacePredicateExpr::Projection {
+            axis: 0,
+            steps: vec![SpacePredicateProjectionStep::Axis { order: 0, name: team_sym }],
+            ty: b_ty,
+        },
+    );
+
+    let ref_axis = SpaceRef::Refine { base: base.clone(), span: span_axis };
+    let ref_method = SpaceRef::Refine { base: base.clone(), span: span_method };
+    let ref_ty = SpaceRef::Refine { base, span: span_ty };
+
+    let shape_axis = space_ref_shape(&analysis, &ref_axis, &mut BTreeSet::new());
+    let shape_method = space_ref_shape(&analysis, &ref_method, &mut BTreeSet::new());
+    let shape_ty = space_ref_shape(&analysis, &ref_ty, &mut BTreeSet::new());
+    assert_ne!(shape_axis, shape_method);
+    assert_ne!(shape_axis, shape_ty);
+    assert!(shape_axis.contains("projection<0;[axis:0:team];"), "{shape_axis}");
+    assert!(shape_method.contains("projection<0;[method:0:key];"), "{shape_method}");
+
+    let debug_axis = space_ref_debug(&ref_axis, &analysis.types);
+    let debug_method = space_ref_debug(&ref_method, &analysis.types);
+    let debug_ty = space_ref_debug(&ref_ty, &analysis.types);
+    assert_ne!(debug_axis, debug_method);
+    assert_ne!(debug_axis, debug_ty);
+}

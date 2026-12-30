@@ -2826,12 +2826,18 @@ fn import_space_ref_inner(
                     let resolver = ctx
                         .resolver
                         .ok_or(FileInterfaceError::SpaceRefinementInvalid)?;
-                    import_space_predicate_expr(predicate, types, interner, resolver)
+                    import_space_predicate_expr(
+                        predicate,
+                        types,
+                        interner,
+                        resolver,
+                        refinement_identity,
+                    )
                 })
                 .transpose()?;
             if let Some(predicate) = &predicate
                 && let Ok(Some(domain)) = types.resolve_space_ref_domain_readonly(&base)
-                && !space_predicate_axes_in_range(predicate, domain.axes.len())
+                && !validate_space_predicate_for_domain(predicate, &domain, types)
             {
                 return Err(FileInterfaceError::SpaceRefinementInvalid);
             }
@@ -2873,32 +2879,113 @@ fn import_space_ref_inner(
     }
 }
 
-fn space_predicate_axes_in_range(expr: &SpacePredicateExpr, rank: usize) -> bool {
+pub(crate) fn validate_space_predicate_for_domain(
+    expr: &SpacePredicateExpr,
+    domain: &SpaceDomainSpec,
+    types: &TypeTable,
+) -> bool {
+    validate_space_predicate_against_axes(expr, domain.axes.len(), types, &|index| {
+        domain.axes.get(index).map(|axis| &axis.domain)
+    })
+}
+
+fn validate_space_predicate_against_axes<'a>(
+    expr: &SpacePredicateExpr,
+    rank: usize,
+    types: &TypeTable,
+    axis_domain_at: &impl Fn(usize) -> Option<&'a SpaceAxisDomain>,
+) -> bool {
     match expr {
         SpacePredicateExpr::Value(_) => true,
-        SpacePredicateExpr::Axis(index) | SpacePredicateExpr::Projection { axis: index, .. } => {
-            (*index as usize) < rank
+        SpacePredicateExpr::Axis(index) => (*index as usize) < rank,
+        SpacePredicateExpr::Projection { axis, steps, .. } => {
+            let Some(axis_domain) = axis_domain_at(*axis as usize) else {
+                return false;
+            };
+            validate_space_projection_steps(steps, axis_domain, types)
         }
-        SpacePredicateExpr::Unary { operand, .. } => space_predicate_axes_in_range(operand, rank),
+        SpacePredicateExpr::Unary { operand, .. } => {
+            validate_space_predicate_against_axes(operand, rank, types, axis_domain_at)
+        }
         SpacePredicateExpr::Binary { lhs, rhs, .. } => {
-            space_predicate_axes_in_range(lhs, rank) && space_predicate_axes_in_range(rhs, rank)
+            validate_space_predicate_against_axes(lhs, rank, types, axis_domain_at)
+                && validate_space_predicate_against_axes(rhs, rank, types, axis_domain_at)
         }
         SpacePredicateExpr::InRange {
             value, start, end, ..
         } => {
-            space_predicate_axes_in_range(value, rank)
-                && space_predicate_axes_in_range(start, rank)
-                && space_predicate_axes_in_range(end, rank)
+            validate_space_predicate_against_axes(value, rank, types, axis_domain_at)
+                && validate_space_predicate_against_axes(start, rank, types, axis_domain_at)
+                && validate_space_predicate_against_axes(end, rank, types, axis_domain_at)
         }
         SpacePredicateExpr::InList {
             value, elements, ..
         } => {
-            space_predicate_axes_in_range(value, rank)
-                && elements
-                    .iter()
-                    .all(|element| space_predicate_axes_in_range(element, rank))
+            validate_space_predicate_against_axes(value, rank, types, axis_domain_at)
+                && elements.iter().all(|element| {
+                    validate_space_predicate_against_axes(element, rank, types, axis_domain_at)
+                })
         }
     }
+}
+
+fn validate_space_projection_steps(
+    steps: &[SpacePredicateProjectionStep],
+    axis_domain: &SpaceAxisDomain,
+    types: &TypeTable,
+) -> bool {
+    if steps.is_empty() {
+        return false;
+    }
+    let SpaceAxisDomain::Space(source_ref) = axis_domain else {
+        return false;
+    };
+    let mut current_domain = match types.resolve_space_ref_domain_readonly(source_ref) {
+        Ok(Some(domain)) => domain,
+        // Forward cross-namespace import ordering may defer inner domain installation;
+        // `Resolver::set_file_interfaces_from_snapshots_with_locale` re-validates once installed.
+        Ok(None) => return true,
+        Err(_) => return false,
+    };
+    for (idx, step) in steps.iter().enumerate() {
+        let step_ty = match step {
+            SpacePredicateProjectionStep::Axis { order, name } => {
+                let Some(inner_axis) = current_domain.axes.iter().find(|axis| axis.order == *order)
+                else {
+                    return false;
+                };
+                if inner_axis.name != *name {
+                    return false;
+                }
+                inner_axis.ty
+            }
+            SpacePredicateProjectionStep::Method { order, name } => {
+                let Some(inner_method) = current_domain
+                    .methods
+                    .iter()
+                    .find(|method| method.order == *order)
+                else {
+                    return false;
+                };
+                if inner_method.name != *name {
+                    return false;
+                }
+                inner_method.return_ty
+            }
+        };
+        if idx + 1 < steps.len() {
+            let (_, payload) = types.peel_access_marker(step_ty);
+            let Type::Point(next_ref) = types.get(payload) else {
+                return false;
+            };
+            match types.resolve_space_ref_domain_readonly(next_ref) {
+                Ok(Some(next_domain)) => current_domain = next_domain,
+                Ok(None) => return true,
+                Err(_) => return false,
+            }
+        }
+    }
+    true
 }
 
 /// Resolve nominal identity before considering compatibility lookup by short name.
@@ -3469,6 +3556,9 @@ fn snapshot_space_predicate_expr(
         }
         SpacePredicateExpr::Axis(order) => Ok(InterfaceSpacePredicateExpr::Axis(*order)),
         SpacePredicateExpr::Projection { axis, steps, ty } => {
+            if steps.is_empty() {
+                return Err(FileInterfaceError::SpaceRefinementInvalid);
+            }
             let steps = steps
                 .iter()
                 .map(|step| match step {
@@ -3608,11 +3698,22 @@ pub(crate) struct ImportedSpaceDomainParts {
     pub(crate) predicate: SpacePredicateExpr,
 }
 
+#[cfg(test)]
 pub(crate) fn import_space_domain_parts(
     snapshot: &InterfaceSpaceDomain,
     types: &mut TypeTable,
     interner: &mut Interner,
     resolver: &Resolver,
+) -> FileInterfaceResult<ImportedSpaceDomainParts> {
+    import_space_domain_parts_with_identity(snapshot, types, interner, resolver, None)
+}
+
+pub(crate) fn import_space_domain_parts_with_identity(
+    snapshot: &InterfaceSpaceDomain,
+    types: &mut TypeTable,
+    interner: &mut Interner,
+    resolver: &Resolver,
+    interface_identity: Option<&InterfaceLibraryIdentity>,
 ) -> FileInterfaceResult<ImportedSpaceDomainParts> {
     let type_param_names = snapshot
         .type_param_names
@@ -3626,8 +3727,20 @@ pub(crate) fn import_space_domain_parts(
             name: interner.intern(&axis.name),
             origin: axis.origin.clone(),
             order,
-            ty: import_interface_type_with_resolver(&axis.ty, types, interner, resolver)?,
-            domain: import_space_axis_domain(&axis.domain, types, interner, resolver)?,
+            ty: import_interface_type_with_identity(
+                &axis.ty,
+                types,
+                interner,
+                resolver,
+                interface_identity,
+            )?,
+            domain: import_space_axis_domain(
+                &axis.domain,
+                types,
+                interner,
+                resolver,
+                interface_identity,
+            )?,
             extent: import_interface_index(&axis.extent, types, interner)?,
             requires_runtime_uniqueness_check: axis.requires_runtime_uniqueness_check,
         });
@@ -3639,11 +3752,12 @@ pub(crate) fn import_space_domain_parts(
             name: interner.intern(&method.name),
             origin: method.origin.clone(),
             order,
-            return_ty: import_interface_type_with_resolver(
+            return_ty: import_interface_type_with_identity(
                 &method.return_ty,
                 types,
                 interner,
                 resolver,
+                interface_identity,
             )?,
             axis_deps: method.axis_deps.clone(),
             size_bindings: method
@@ -3658,7 +3772,18 @@ pub(crate) fn import_space_domain_parts(
                 .collect::<FileInterfaceResult<Vec<_>>>()?,
         });
     }
-    let predicate = import_space_predicate_expr(&snapshot.predicate, types, interner, resolver)?;
+    let predicate = import_space_predicate_expr(
+        &snapshot.predicate,
+        types,
+        interner,
+        resolver,
+        interface_identity,
+    )?;
+    if !validate_space_predicate_against_axes(&predicate, axes.len(), types, &|index| {
+        axes.get(index).map(|axis| &axis.domain)
+    }) {
+        return Err(FileInterfaceError::SpaceRefinementInvalid);
+    }
     Ok(ImportedSpaceDomainParts {
         type_param_names,
         axes,
@@ -3716,6 +3841,7 @@ fn import_space_axis_domain(
     types: &mut TypeTable,
     interner: &mut Interner,
     resolver: &Resolver,
+    interface_identity: Option<&InterfaceLibraryIdentity>,
 ) -> FileInterfaceResult<SpaceAxisDomain> {
     match domain {
         InterfaceSpaceAxisDomain::Values(values) => values
@@ -3734,9 +3860,14 @@ fn import_space_axis_domain(
             inclusive: *inclusive,
             step: *step,
         }),
-        InterfaceSpaceAxisDomain::Space(source) => {
-            import_space_ref(source, types, interner, Some(resolver)).map(SpaceAxisDomain::Space)
-        }
+        InterfaceSpaceAxisDomain::Space(source) => import_space_ref_with_identity(
+            source,
+            types,
+            interner,
+            Some(resolver),
+            interface_identity,
+        )
+        .map(SpaceAxisDomain::Space),
     }
 }
 
@@ -3745,6 +3876,7 @@ fn import_space_predicate_expr(
     types: &mut TypeTable,
     interner: &mut Interner,
     resolver: &Resolver,
+    interface_identity: Option<&InterfaceLibraryIdentity>,
 ) -> FileInterfaceResult<SpacePredicateExpr> {
     match expr {
         InterfaceSpacePredicateExpr::Value(value) => {
@@ -3752,6 +3884,9 @@ fn import_space_predicate_expr(
         }
         InterfaceSpacePredicateExpr::Axis(order) => Ok(SpacePredicateExpr::Axis(*order)),
         InterfaceSpacePredicateExpr::Projection { axis, steps, ty } => {
+            if steps.is_empty() {
+                return Err(FileInterfaceError::SpaceRefinementInvalid);
+            }
             let steps = steps
                 .iter()
                 .map(|step| match step {
@@ -3769,7 +3904,13 @@ fn import_space_predicate_expr(
                     }
                 })
                 .collect();
-            let ty = import_interface_type_with_resolver(ty, types, interner, resolver)?;
+            let ty = import_interface_type_with_identity(
+                ty,
+                types,
+                interner,
+                resolver,
+                interface_identity,
+            )?;
             Ok(SpacePredicateExpr::Projection {
                 axis: *axis,
                 steps,
@@ -3779,13 +3920,29 @@ fn import_space_predicate_expr(
         InterfaceSpacePredicateExpr::Unary { op, operand } => Ok(SpacePredicateExpr::Unary {
             op: *op,
             operand: Box::new(import_space_predicate_expr(
-                operand, types, interner, resolver,
+                operand,
+                types,
+                interner,
+                resolver,
+                interface_identity,
             )?),
         }),
         InterfaceSpacePredicateExpr::Binary { op, lhs, rhs } => Ok(SpacePredicateExpr::Binary {
             op: *op,
-            lhs: Box::new(import_space_predicate_expr(lhs, types, interner, resolver)?),
-            rhs: Box::new(import_space_predicate_expr(rhs, types, interner, resolver)?),
+            lhs: Box::new(import_space_predicate_expr(
+                lhs,
+                types,
+                interner,
+                resolver,
+                interface_identity,
+            )?),
+            rhs: Box::new(import_space_predicate_expr(
+                rhs,
+                types,
+                interner,
+                resolver,
+                interface_identity,
+            )?),
         }),
         InterfaceSpacePredicateExpr::InRange {
             value,
@@ -3796,12 +3953,26 @@ fn import_space_predicate_expr(
             negated,
         } => Ok(SpacePredicateExpr::InRange {
             value: Box::new(import_space_predicate_expr(
-                value, types, interner, resolver,
+                value,
+                types,
+                interner,
+                resolver,
+                interface_identity,
             )?),
             start: Box::new(import_space_predicate_expr(
-                start, types, interner, resolver,
+                start,
+                types,
+                interner,
+                resolver,
+                interface_identity,
             )?),
-            end: Box::new(import_space_predicate_expr(end, types, interner, resolver)?),
+            end: Box::new(import_space_predicate_expr(
+                end,
+                types,
+                interner,
+                resolver,
+                interface_identity,
+            )?),
             inclusive: *inclusive,
             step: *step,
             negated: *negated,
@@ -3812,11 +3983,17 @@ fn import_space_predicate_expr(
             negated,
         } => Ok(SpacePredicateExpr::InList {
             value: Box::new(import_space_predicate_expr(
-                value, types, interner, resolver,
+                value,
+                types,
+                interner,
+                resolver,
+                interface_identity,
             )?),
             elements: elements
                 .iter()
-                .map(|elem| import_space_predicate_expr(elem, types, interner, resolver))
+                .map(|elem| {
+                    import_space_predicate_expr(elem, types, interner, resolver, interface_identity)
+                })
                 .collect::<FileInterfaceResult<Vec<_>>>()?,
             negated: *negated,
         }),

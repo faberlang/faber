@@ -1839,3 +1839,100 @@ fn mapping_import_roundtrip_and_provider_edit_invalidation() {
             .is_hit()
     );
 }
+
+#[test]
+fn nested_space_inner_predicate_or_method_edit_invalidates_consumer() {
+    let p = pkg("nested-space-invalidation", "0.1.0", "root");
+    let main_id = mod_id(&p, "src/main.fab");
+
+    let write_fixture = |base: &std::path::Path,
+                         inner_pred: &str,
+                         inner_method: &str,
+                         note: &str| {
+        let vendor_home = base.join("vendor");
+        let extlib_dir = vendor_home.join("extlib");
+        let consumer_dir = base.join("consumer");
+        write_file(
+            &extlib_dir.join("faber.toml"),
+            "[package]\nname = \"extlib\"\nversion = \"0.1.0\"\n\n[library]\nprovider = \"extlib\"\n\n[paths]\nsource = \"src\"\n\n[build]\nkind = \"lib\"\ntargets = [\"rust\"]\n",
+        );
+        write_file(
+            &extlib_dir.join("src/topology.fab"),
+            &format!(
+                "+++\nlocale = \"en\"\n+++\n\n{note}\n@ public\nspace Worker {{\n    axis size team ∈ 0‥4\n    axis size slot ∈ 0‥8\n    {inner_pred}\n    fn key() → size ∴ {inner_method}\n}}\n\n@ public\nspace Link {{\n    axis point<Worker> sender ∈ Worker\n    axis point<Worker> target ∈ Worker\n    with sender.team ≡ target.team\n    with sender.key() ≢ target.key()\n}}\n"
+            ),
+        );
+        write_file(
+            &consumer_dir.join("faber.toml"),
+            "[package]\nname = \"nested-space-invalidation\"\nversion = \"0.1.0\"\nedition = \"balbus\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[locale]\nlocale = \"en\"\n",
+        );
+        write_file(
+            &consumer_dir.join("src/main.fab"),
+            "+++ toml\nlocale = \"en\"\n\n+++ faber\nimport from \"extlib:topology\" let topo\n\nfn check(point<topo.Link> link) → unsigned {\n    return link.sender.team + link.sender.key()\n}\n",
+        );
+        (vendor_home, consumer_dir)
+    };
+
+    let tmp = TempDir::new().expect("tempdir");
+    let (vendor_dir, consumer_dir) =
+        write_fixture(tmp.path(), "with team ≢ 2", "team * 8 + slot", "# v1");
+    let (base_snap, base_gt) = analyze_and_capture_declaration_only(
+        &p,
+        &consumer_dir,
+        &vendor_dir,
+        ProviderCarriageMode::OmitCarried,
+        None,
+    );
+
+    // Comment-only edit keeps cache hit with zero false positives.
+    write_fixture(tmp.path(), "with team ≢ 2", "team * 8 + slot", "# v2");
+    let (noop_snap, noop_gt) = analyze_and_capture_declaration_only(
+        &p,
+        &consumer_dir,
+        &vendor_dir,
+        ProviderCarriageMode::OmitCarried,
+        None,
+    );
+    let noop_plan = plan_invalidation(Some(&base_snap), &noop_snap);
+    let noop_report = audit_plan_against_fresh_builds(&noop_plan, &base_gt, &noop_gt);
+    assert_eq!(noop_report.total_false_positives, 0);
+    assert!(
+        noop_plan.units[&main_id].frontend_analysis.is_hit(),
+        "comment-only edit on nested provider must keep consumer cache hit: {:?}",
+        noop_plan.units[&main_id].frontend_analysis
+    );
+
+    // Editing only the inner predicate invalidates the consumer.
+    write_fixture(tmp.path(), "with team ≢ 3", "team * 8 + slot", "# v1");
+    let (pred_snap, pred_gt) = analyze_and_capture_declaration_only(
+        &p,
+        &consumer_dir,
+        &vendor_dir,
+        ProviderCarriageMode::OmitCarried,
+        None,
+    );
+    let pred_plan = plan_invalidation(Some(&base_snap), &pred_snap);
+    let pred_report = audit_plan_against_fresh_builds(&pred_plan, &base_gt, &pred_gt);
+    assert_eq!(pred_report.total_false_positives, 0);
+    assert!(
+        !pred_plan.units[&main_id].frontend_analysis.is_hit(),
+        "inner space predicate edit must invalidate downstream consumer"
+    );
+
+    // Editing only the inner method body invalidates the consumer via space_bodies_digest (#3136).
+    write_fixture(tmp.path(), "with team ≢ 2", "team * 8 + slot + 1", "# v1");
+    let (meth_snap, meth_gt) = analyze_and_capture_declaration_only(
+        &p,
+        &consumer_dir,
+        &vendor_dir,
+        ProviderCarriageMode::OmitCarried,
+        None,
+    );
+    let meth_plan = plan_invalidation(Some(&base_snap), &meth_snap);
+    let meth_report = audit_plan_against_fresh_builds(&meth_plan, &base_gt, &meth_gt);
+    assert_eq!(meth_report.total_false_positives, 0);
+    assert!(
+        !meth_plan.units[&main_id].frontend_analysis.is_hit(),
+        "inner space method body edit must invalidate downstream consumer"
+    );
+}

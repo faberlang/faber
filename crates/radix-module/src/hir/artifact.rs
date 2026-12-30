@@ -1197,7 +1197,13 @@ pub fn reconstruct_unit_space_domains_with_providers(
             }
         }
         if let Some(domain) = domain {
-            resolver.install_space_domain_snapshot(surface.space_def_id, &domain, types, interner);
+            resolver.install_space_domain_snapshot_with_identity(
+                surface.space_def_id,
+                &domain,
+                types,
+                interner,
+                surface.identity.as_ref(),
+            );
         }
     }
 
