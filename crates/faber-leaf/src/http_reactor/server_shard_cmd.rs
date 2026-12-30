@@ -130,6 +130,7 @@ impl Shard {
                 index: 0,
                 generation: 0,
             },
+            ready_token: None,
             transport,
             state,
             parser,
@@ -149,6 +150,9 @@ impl Shard {
                 conn.transport.close();
             }
             return;
+        }
+        if let Some(conn) = self.conns.get_mut(key) {
+            conn.ready_token = self.ready_queue.register(key);
         }
         self.stats.active_conns.fetch_add(1, Ordering::Relaxed);
         self.stats.total_accepted.fetch_add(1, Ordering::Relaxed);
@@ -242,8 +246,10 @@ impl Shard {
             flush
         } else if keep_alive {
             enter_idle_keep_alive(conn, &mut env);
-            if !conn.read_buf.is_empty() {
-                self.fair_queue.push_back(key);
+            if !conn.read_buf.is_empty()
+                && let Some(ready_token) = conn.ready_token
+            {
+                self.ready_queue.mark_ready(ready_token);
             }
             flush
         } else {
@@ -453,8 +459,10 @@ impl Shard {
             flush
         } else if want_keep_alive && keep_alive {
             enter_idle_keep_alive(conn, &mut env);
-            if !conn.read_buf.is_empty() {
-                self.fair_queue.push_back(key);
+            if !conn.read_buf.is_empty()
+                && let Some(ready_token) = conn.ready_token
+            {
+                self.ready_queue.mark_ready(ready_token);
             }
             flush
         } else {

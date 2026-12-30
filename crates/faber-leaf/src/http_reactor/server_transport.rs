@@ -11,6 +11,8 @@ use super::sys::AsyncTlsStream;
 #[cfg(unix)]
 use super::ws_codec::WsDecoder;
 #[cfg(unix)]
+use crate::ready_queue::ReadyToken;
+#[cfg(unix)]
 use faber_channel_wire::reactor::Reactor;
 #[cfg(unix)]
 use faber_channel_wire::sys::close_fd;
@@ -255,6 +257,7 @@ impl ConnFlags {
 pub(crate) struct Conn {
     pub id: i64,
     pub key: SlabKey,
+    pub ready_token: Option<ReadyToken>,
     pub transport: ConnTransport,
     pub state: ConnState,
     pub parser: HttpHeadParser,

@@ -231,8 +231,10 @@ impl Shard {
                 ));
             }
         };
-        if rearm || !conn.read_buf.is_empty() {
-            self.fair_queue.push_back(key);
+        if (rearm || !conn.read_buf.is_empty())
+            && let Some(ready_token) = conn.ready_token
+        {
+            self.ready_queue.mark_ready(ready_token);
         }
         Ok(())
     }
@@ -257,6 +259,9 @@ impl Shard {
         let Some(conn) = self.conns.remove(key) else {
             return Err(LeafError::closed("websocket:accept", "request closed"));
         };
+        if let Some(ready_token) = conn.ready_token {
+            self.ready_queue.unregister(ready_token);
+        }
         let token = key.pack_token();
         cancel_conn_timers(token, &mut self.timers);
         let fd = conn.transport.fd();

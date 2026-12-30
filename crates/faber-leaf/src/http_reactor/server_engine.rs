@@ -18,13 +18,16 @@ use super::sys::{
 #[cfg(unix)]
 use crate::error::LeafError;
 #[cfg(unix)]
+#[cfg(unix)]
+use crate::reactor_wake::{CommandSender, WakeDrain, drain_wake_fd, signal_wake_fd, wake_channel};
+#[cfg(unix)]
 use crate::readiness::{
     RearmStatus, RegisterStatus, SubscriptionLease, SubscriptionMode, WakeTarget,
 };
 #[cfg(unix)]
 use faber_channel_wire::reactor::Reactor;
 #[cfg(unix)]
-use faber_channel_wire::sys::{close_fd, drain_wake, make_wake_pipe, trigger_wake};
+use faber_channel_wire::sys::{close_fd, make_wake_pipe};
 #[cfg(unix)]
 use std::collections::HashMap;
 #[cfg(unix)]
@@ -32,7 +35,7 @@ use std::os::unix::io::RawFd;
 #[cfg(unix)]
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 #[cfg(unix)]
-use std::sync::mpsc::{self, Sender};
+use std::sync::mpsc;
 #[cfg(unix)]
 use std::sync::{Arc, Condvar, Mutex};
 #[cfg(unix)]
@@ -53,22 +56,14 @@ const WAKE_TOKEN: u64 = 2;
 
 #[cfg(unix)]
 pub(super) struct ShardHandle {
-    pub tx: Sender<ShardCmd>,
-    pub wake_tx: RawFd,
-    pub wake_pending: Arc<AtomicBool>,
+    pub cmd: Arc<CommandSender<ShardCmd>>,
     pub join: Option<JoinHandle<()>>,
 }
 
 #[cfg(unix)]
 impl ShardHandle {
     pub(super) fn send(&self, cmd: ShardCmd) -> bool {
-        if self.tx.send(cmd).is_err() {
-            return false;
-        }
-        if !self.wake_pending.swap(true, Ordering::SeqCst) {
-            trigger_wake(self.wake_tx);
-        }
-        true
+        self.cmd.send(cmd).is_accepted()
     }
 }
 
@@ -151,7 +146,7 @@ pub(crate) fn bind_server(config: &ServerConfig) -> Result<i64, LeafError> {
     let mut shards = Vec::with_capacity(worker_count);
     let mut dispatch = Vec::with_capacity(worker_count);
     for shard_idx in 0..worker_count {
-        let (wake_rx, wake_tx) = match make_wake_pipe() {
+        let (cmd_sender, cmd_rx) = match wake_channel::<ShardCmd>() {
             Ok(pair) => pair,
             Err(err) => {
                 shutdown_shards(shards);
@@ -159,9 +154,8 @@ pub(crate) fn bind_server(config: &ServerConfig) -> Result<i64, LeafError> {
                 return Err(LeafError::from_io(ROUTE, "", &err));
             }
         };
-        let (cmd_tx, cmd_rx) = mpsc::channel();
+        let cmd_sender = Arc::new(cmd_sender);
         let (ready_tx, ready_rx) = mpsc::sync_channel::<std::io::Result<()>>(1);
-        let wake_pending = Arc::new(AtomicBool::new(false));
         let init = ShardInit {
             listener_id: handle_id,
             shard_idx,
@@ -171,26 +165,25 @@ pub(crate) fn bind_server(config: &ServerConfig) -> Result<i64, LeafError> {
             cleanup: Arc::clone(&cleanup),
             next_conn: Arc::clone(&next_conn),
             next_request: Arc::clone(&next_request),
-            wake_rx,
-            wake_pending: Arc::clone(&wake_pending),
-            cmd_rx,
         };
         let join = match thread::Builder::new()
             .name(format!("http-shard-{handle_id}-{shard_idx}"))
-            .spawn(move || match Shard::new(init) {
-                Ok(shard) => {
-                    drop(ready_tx.send(Ok(())));
-                    shard.run();
-                }
-                Err(err) => {
-                    close_fd(wake_rx);
-                    drop(ready_tx.send(Err(err)));
+            .spawn(move || {
+                let mut cmd_rx = cmd_rx;
+                match Shard::new(init, &cmd_rx) {
+                    Ok(shard) => {
+                        drop(ready_tx.send(Ok(())));
+                        shard.run(&mut cmd_rx);
+                    }
+                    Err(err) => {
+                        cmd_rx.close_read_fd();
+                        drop(ready_tx.send(Err(err)));
+                    }
                 }
             }) {
             Ok(h) => h,
             Err(err) => {
-                close_fd(wake_rx);
-                close_fd(wake_tx);
+                cmd_sender.close_write_fd();
                 shutdown_shards(shards);
                 close_fd(listener_fd);
                 return Err(LeafError::from_io(ROUTE, "", &err));
@@ -200,24 +193,22 @@ pub(crate) fn bind_server(config: &ServerConfig) -> Result<i64, LeafError> {
             Ok(Ok(())) => {}
             Ok(Err(err)) => {
                 drop(join.join());
-                close_fd(wake_tx);
+                cmd_sender.close_write_fd();
                 shutdown_shards(shards);
                 close_fd(listener_fd);
                 return Err(LeafError::from_io(ROUTE, "", &err));
             }
             Err(_) => {
                 drop(join.join());
-                close_fd(wake_tx);
+                cmd_sender.close_write_fd();
                 shutdown_shards(shards);
                 close_fd(listener_fd);
                 return Err(LeafError::unavailable(ROUTE, "shard failed to initialize"));
             }
         }
-        dispatch.push((cmd_tx.clone(), wake_tx, Arc::clone(&wake_pending)));
+        dispatch.push(Arc::clone(&cmd_sender));
         shards.push(ShardHandle {
-            tx: cmd_tx,
-            wake_tx,
-            wake_pending,
+            cmd: cmd_sender,
             join: Some(join),
         });
     }
@@ -278,7 +269,7 @@ fn run_acceptor(
     stop: &AtomicBool,
     stats: &ServerStats,
     max_connections: usize,
-    shards: &[(Sender<ShardCmd>, RawFd, Arc<AtomicBool>)],
+    shards: &[Arc<CommandSender<ShardCmd>>],
 ) {
     let Ok(mut reactor) = Reactor::new() else {
         close_fd(listener_fd);
@@ -292,6 +283,7 @@ fn run_acceptor(
         close_fd(wake_rx);
         return;
     }
+    let mut wake_registered = true;
     let mut events = Vec::with_capacity(16);
     let mut touched = vec![false; shards.len()];
     let mut next_shard = 0usize;
@@ -311,7 +303,10 @@ fn run_acceptor(
         let mut listener_ready = false;
         for ev in &events {
             if ev.token == WAKE_TOKEN {
-                drain_wake(wake_rx);
+                if drain_wake_fd(wake_rx) == WakeDrain::Closed && wake_registered {
+                    reactor.del_read(wake_rx);
+                    wake_registered = false;
+                }
             } else if ev.token == LISTENER_TOKEN {
                 listener_ready = true;
             }
@@ -345,7 +340,7 @@ fn run_acceptor(
                 Ok(Some((fd, _peer))) => {
                     let idx = next_shard % shards.len();
                     next_shard = next_shard.wrapping_add(1);
-                    if shards[idx].0.send(ShardCmd::Accept { fd }).is_ok() {
+                    if shards[idx].send_deferred_wake(ShardCmd::Accept { fd }) {
                         touched[idx] = true;
                         dispatched += 1;
                     } else {
@@ -369,12 +364,15 @@ fn run_acceptor(
             }
         }
         if dispatched > 0 {
-            for (&did_touch, (_, wake_tx, wake_pending)) in touched.iter().zip(shards) {
-                if did_touch && !wake_pending.swap(true, Ordering::SeqCst) {
-                    trigger_wake(*wake_tx);
+            for (&did_touch, sender) in touched.iter().zip(shards) {
+                if did_touch {
+                    sender.wake().notify();
                 }
             }
         }
+    }
+    if wake_registered {
+        reactor.del_read(wake_rx);
     }
     close_fd(listener_fd);
     close_fd(wake_rx);
@@ -383,20 +381,20 @@ fn run_acceptor(
 #[cfg(unix)]
 fn shutdown_shards(shards: Vec<ShardHandle>) {
     for shard in &shards {
-        let _sent = shard.send(ShardCmd::Shutdown);
+        shard.cmd.begin_shutdown(Some(ShardCmd::Shutdown));
     }
     for mut shard in shards {
         if let Some(join) = shard.join.take() {
             drop(join.join());
         }
-        close_fd(shard.wake_tx);
+        shard.cmd.close_write_fd();
     }
 }
 
 #[cfg(unix)]
 fn shutdown_entry(mut entry: ListenerEntry) {
     entry.acceptor_stop.store(true, Ordering::Release);
-    trigger_wake(entry.acceptor_wake_tx);
+    signal_wake_fd(entry.acceptor_wake_tx);
     if let Some(join) = entry.acceptor_join.take() {
         drop(join.join());
     }
@@ -411,9 +409,9 @@ fn stop_arc(arc: Arc<ListenerEntry>) {
         Ok(owned) => shutdown_entry(owned),
         Err(shared) => {
             shared.acceptor_stop.store(true, Ordering::Release);
-            trigger_wake(shared.acceptor_wake_tx);
+            signal_wake_fd(shared.acceptor_wake_tx);
             for shard in &shared.shards {
-                let _sent = shard.send(ShardCmd::Shutdown);
+                shard.cmd.begin_shutdown(Some(ShardCmd::Shutdown));
             }
             close_inbox(&shared.inbox);
         }
