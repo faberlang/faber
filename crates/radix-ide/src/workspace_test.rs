@@ -1886,3 +1886,129 @@ fn wrap(signed BoxB) → AliasBox {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn nested_space_point_members_navigate_across_qualified_and_selective_imports() {
+    let dir = fresh_temp_dir("space-nested-members");
+    let src = dir.join("src");
+    fs::create_dir_all(&src).unwrap();
+    fs::write(
+        dir.join("faber.toml"),
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n\n[paths]\nsource = \"src\"\n",
+    )
+    .unwrap();
+
+    let provider = src.join("topology.fab");
+    let provider_text = "\
+@ public
+space Worker {
+    axis size team ∈ 0‥4
+    axis size slot ∈ 0‥8
+    with team ≢ 2
+    fn key() → size ∴ team * 8 + slot
+}
+
+@ public
+space Link {
+    axis point<Worker> sender ∈ Worker
+    axis point<Worker> target ∈ Worker
+    with sender.team ≡ target.team
+    with sender.key() ≢ target.key()
+}
+";
+    fs::write(&provider, provider_text).unwrap();
+
+    let qualified_consumer = src.join("qualified.fab");
+    let qualified_text = "\
+import from \"./topology\" let topo
+
+fn check(point<topo.Link> link) → unsigned {
+    return link.sender.team + link.sender.key() + link.target.team
+}
+
+main {}
+";
+    fs::write(&qualified_consumer, qualified_text).unwrap();
+
+    let selective_consumer = src.join("selective.fab");
+    let selective_text = "\
+import from \"./topology\" let { Link }
+
+fn check(point<Link> link) → unsigned {
+    return link.sender.team + link.sender.key() + link.target.team
+}
+
+main {}
+";
+    fs::write(&selective_consumer, selective_text).unwrap();
+
+    let mut session = WorkspaceSession::new(Config::default(), None).with_roots([&dir]);
+    let (_, provider_analysis) = session.analyze_file(&provider).unwrap();
+    assert!(
+        !provider_analysis
+            .diagnostics
+            .iter()
+            .any(|d| d.severity == crate::diagnostics::DiagnosticSeverity::Error),
+        "provider diagnostics: {:?}",
+        provider_analysis.diagnostics
+    );
+
+    let provider_norm = normalize_workspace_path(&provider);
+    let worker_team_decl = provider_text.find("axis size team").unwrap() + "axis size ".len();
+    let worker_key_decl = provider_text.find("fn key()").unwrap() + "fn ".len();
+    let link_sender_decl =
+        provider_text.find("axis point<Worker> sender").unwrap() + "axis point<Worker> ".len();
+
+    for (label, path, text) in [
+        ("qualified", &qualified_consumer, qualified_text),
+        ("selective", &selective_consumer, selective_text),
+    ] {
+        let (_, analysis) = session.analyze_file(path).unwrap();
+        assert!(
+            !analysis
+                .diagnostics
+                .iter()
+                .any(|d| d.severity == crate::diagnostics::DiagnosticSeverity::Error),
+            "{label} diagnostics: {:?}",
+            analysis.diagnostics
+        );
+
+        let sender_off = text.find("link.sender.team").unwrap() + "link.".len();
+        let sender_loc = session
+            .definition(path, sender_off)
+            .unwrap_or_else(|| panic!("{label}: expected definition for link.sender"));
+        assert_eq!(sender_loc.path, provider_norm, "{label} link.sender path");
+        assert_eq!(
+            sender_loc.span.start, link_sender_decl,
+            "{label} link.sender span"
+        );
+
+        let team_off = text.find("link.sender.team").unwrap() + "link.sender.".len();
+        let team_loc = session
+            .definition(path, team_off)
+            .unwrap_or_else(|| panic!("{label}: expected definition for link.sender.team"));
+        assert_eq!(
+            team_loc.path, provider_norm,
+            "{label} link.sender.team path"
+        );
+        assert_eq!(
+            team_loc.span.start, worker_team_decl,
+            "{label} link.sender.team span"
+        );
+
+        let key_off = text.find("link.sender.key()").unwrap() + "link.sender.".len();
+        let key_loc = session
+            .definition(path, key_off)
+            .unwrap_or_else(|| panic!("{label}: expected definition for link.sender.key()"));
+        assert_eq!(
+            key_loc.path, provider_norm,
+            "{label} link.sender.key() path"
+        );
+        assert_eq!(
+            key_loc.span.start, worker_key_decl,
+            "{label} link.sender.key() span"
+        );
+    }
+
+    let _ = fs::remove_dir_all(&dir);
+}

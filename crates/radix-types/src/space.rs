@@ -5672,6 +5672,11 @@ impl TypeTable {
 
     /// Register checked declaration-ordered axis domains for `space_def_id`.
     pub fn register_space_domain(&mut self, space_def_id: DefId, spec: SpaceDomainSpec) {
+        for axis in &spec.axes {
+            if let SpaceAxisDomain::Space(source) = &axis.domain {
+                collect_space_refinement_spans(source, &mut self.reserved_space_refinements);
+            }
+        }
         self.space_domains.insert(space_def_id, spec);
         self.invalidate_assignability_memo();
     }

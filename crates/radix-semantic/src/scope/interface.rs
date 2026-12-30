@@ -394,8 +394,8 @@ impl Resolver {
             imported_interfaces.insert(namespace, imported);
         }
 
-        // Phase 2 & 3: remap aliases/constants, fill nominal members, then install functions
-        // now that every nominal shell exists across all namespaces.
+        // Phase 2: remap aliases/constants and fill nominal members now that every nominal
+        // shell exists across all namespaces.
         for &(namespace_name, interface) in &snapshots {
             let namespace = interner.intern(namespace_name);
             let Some(imported) = imported_interfaces.get_mut(&namespace) else {
@@ -415,6 +415,33 @@ impl Resolver {
             };
             self.install_namespace_type_aliases_and_consts(&mut ctx, imported, &mut skipped);
             self.install_namespace_nominal_members(&mut ctx, imported, same_package, &mut skipped);
+        }
+
+        // Phase 2c: re-validate installed space domain predicates once every namespace's
+        // nested domains are registered so forward cross-namespace order cannot mask a
+        // dangling projection step.
+        self.revalidate_installed_space_domains(
+            &snapshots,
+            &imported_interfaces,
+            types,
+            interner,
+            &reader_for,
+            &mut skipped,
+        );
+
+        // Phase 3: install functions now that every nominal member and space domain is ready.
+        for &(namespace_name, interface) in &snapshots {
+            let namespace = interner.intern(namespace_name);
+            let Some(imported) = imported_interfaces.get_mut(&namespace) else {
+                continue;
+            };
+            let mut ctx = InterfaceInstallContext {
+                namespace_name,
+                interface,
+                interner,
+                types,
+                locale_pack: reader_for(namespace_name),
+            };
             self.install_namespace_functions(&mut ctx, imported, &mut skipped);
         }
 
@@ -1047,8 +1074,90 @@ impl Resolver {
                 }
             }
         }
-        if let Some(domain) = &space.domain {
-            self.install_space_domain_snapshot(space_def_id, domain, ctx.types, ctx.interner);
+        if let Some(domain) = &space.domain
+            && let Err(err) = self.try_install_space_domain_snapshot_with_identity(
+                space_def_id,
+                domain,
+                ctx.types,
+                ctx.interner,
+                imported.identity.as_ref(),
+            )
+        {
+            skipped.push(FileInterfaceSkippedExport::from_error(
+                ctx.namespace_name,
+                projected.export_identity.as_ref(),
+                None,
+                projected.member_kind,
+                member,
+                projected.projected_members.clone(),
+                &err,
+            ));
+        }
+    }
+
+    fn revalidate_installed_space_domains<'a>(
+        &self,
+        snapshots: &[(&str, &FileInterface)],
+        imported_interfaces: &FxHashMap<LexSymbol, ImportedFileInterface>,
+        types: &mut TypeTable,
+        interner: &mut radix_lexer::Interner,
+        reader_for: &impl Fn(&str) -> Option<&'a LocalePack>,
+        skipped: &mut Vec<FileInterfaceSkippedExport>,
+    ) {
+        for &(namespace_name, interface) in snapshots {
+            let Some(namespace) = interner.lookup(namespace_name) else {
+                continue;
+            };
+            let Some(imported) = imported_interfaces.get(&namespace) else {
+                continue;
+            };
+            let locale_pack = reader_for(namespace_name);
+            for (member, export) in &interface.exports {
+                let FileExportKind::Space(space) = &export.kind else {
+                    continue;
+                };
+                if space.domain.is_none() {
+                    continue;
+                }
+                let Ok(projected) = project_top_level_member(
+                    namespace_name,
+                    imported.identity.as_ref(),
+                    member,
+                    exported_member_kind(&export.kind),
+                    locale_pack,
+                ) else {
+                    continue;
+                };
+                let Some(primary) = projected.projected_members.first() else {
+                    continue;
+                };
+                let primary_sym = interner.intern(primary);
+                let Some(ImportedFileExport::Type(ty)) = imported.exports.get(&primary_sym) else {
+                    continue;
+                };
+                let Some(space_def_id) = ty.def_id else {
+                    continue;
+                };
+                let Some(domain) = types.space_domain(space_def_id) else {
+                    continue;
+                };
+                if !crate::file_interface::validate_space_predicate_for_domain(
+                    &domain.predicate,
+                    domain,
+                    types,
+                ) {
+                    types.remove_space_domain(space_def_id);
+                    skipped.push(FileInterfaceSkippedExport::from_error(
+                        namespace_name,
+                        projected.export_identity.as_ref(),
+                        None,
+                        projected.member_kind,
+                        member,
+                        projected.projected_members.clone(),
+                        &crate::file_interface::FileInterfaceError::SpaceRefinementInvalid,
+                    ));
+                }
+            }
         }
     }
 
@@ -1061,14 +1170,52 @@ impl Resolver {
         types: &mut TypeTable,
         interner: &mut radix_lexer::Interner,
     ) {
+        let _ = self.try_install_space_domain_snapshot_with_identity(
+            space_def_id,
+            snapshot,
+            types,
+            interner,
+            None,
+        );
+    }
+
+    /// Reconstruct and register an imported [`radix_types::SpaceDomainSpec`] attributing imported
+    /// refinement witnesses to `interface_identity` when supplied.
+    pub fn install_space_domain_snapshot_with_identity(
+        &mut self,
+        space_def_id: DefId,
+        snapshot: &crate::file_interface::InterfaceSpaceDomain,
+        types: &mut TypeTable,
+        interner: &mut radix_lexer::Interner,
+        interface_identity: Option<&crate::file_interface::InterfaceLibraryIdentity>,
+    ) {
+        let _ = self.try_install_space_domain_snapshot_with_identity(
+            space_def_id,
+            snapshot,
+            types,
+            interner,
+            interface_identity,
+        );
+    }
+
+    fn try_install_space_domain_snapshot_with_identity(
+        &mut self,
+        space_def_id: DefId,
+        snapshot: &crate::file_interface::InterfaceSpaceDomain,
+        types: &mut TypeTable,
+        interner: &mut radix_lexer::Interner,
+        interface_identity: Option<&crate::file_interface::InterfaceLibraryIdentity>,
+    ) -> Result<(), crate::file_interface::FileInterfaceError> {
         if types.space_domain(space_def_id).is_some() {
-            return;
+            return Ok(());
         }
-        let Ok(parts) =
-            crate::file_interface::import_space_domain_parts(snapshot, types, interner, self)
-        else {
-            return;
-        };
+        let parts = crate::file_interface::import_space_domain_parts_with_identity(
+            snapshot,
+            types,
+            interner,
+            self,
+            interface_identity,
+        )?;
         let mut axes = Vec::with_capacity(parts.axes.len());
         let mut axis_defs_by_order = Vec::with_capacity(parts.axes.len());
         for axis in parts.axes {
@@ -1076,7 +1223,7 @@ impl Resolver {
                 .space_axis_def_id(space_def_id, axis.name)
                 .or_else(|| self.define_space_axis(space_def_id, axis.name, Span::default()));
             let Some(axis_def_id) = axis_def_id else {
-                return;
+                return Ok(());
             };
             if let Some(sym) = self.get_symbol_mut(axis_def_id)
                 && sym.ty.is_none()
@@ -1101,7 +1248,7 @@ impl Resolver {
                 .space_method_def_id(space_def_id, method.name)
                 .or_else(|| self.define_space_method(space_def_id, method.name, Span::default()));
             let Some(method_def_id) = method_def_id else {
-                return;
+                return Ok(());
             };
             if let Some(sym) = self.get_symbol_mut(method_def_id)
                 && sym.ty.is_none()
@@ -1133,6 +1280,7 @@ impl Resolver {
                 predicate: parts.predicate,
             },
         );
+        Ok(())
     }
 
     /// Enumerate every imported `spatium` surface recorded in this resolver's file interfaces.

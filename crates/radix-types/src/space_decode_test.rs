@@ -2126,3 +2126,50 @@ fn nested_branching_dag_memoizes_extents_and_depth_limit_declines() {
         Err(SpaceDecodeError::UnsupportedNestedDomain)
     );
 }
+
+#[test]
+fn register_space_domain_reserves_nested_axis_refinement_spans() {
+    use crate::{SpacePredicateProjectionStep, SpaceRef, USER_DEF_ID_BASE};
+
+    let mut types = TypeTable::new();
+    let inner_def = DefId(USER_DEF_ID_BASE + 700);
+    let outer_def = DefId(USER_DEF_ID_BASE + 701);
+    let inline_span = (u32::MAX, u32::MAX);
+    let nested_ref = SpaceRef::Refine {
+        base: Box::new(SpaceRef::Named(inner_def)),
+        span: inline_span,
+    };
+    let axis_ty = types.point(nested_ref.clone());
+    let u_ty = types.primitive(Primitive::Unsigned);
+    let outer_spec = SpaceDomainSpec {
+        space_def_id: outer_def,
+        type_param_names: Vec::new(),
+        axes: vec![SpaceAxisSpec {
+            def_id: DefId(USER_DEF_ID_BASE + 702),
+            origin: None,
+            name: Symbol(1),
+            order: 0,
+            ty: axis_ty,
+            domain: SpaceAxisDomain::Space(nested_ref),
+            extent: types.intern_index(IndexExpr::Literal(4)),
+            requires_runtime_uniqueness_check: false,
+        }],
+        methods: Vec::new(),
+        predicate: SpacePredicateExpr::Projection {
+            axis: 0,
+            steps: vec![SpacePredicateProjectionStep::Axis {
+                order: 0,
+                name: Symbol(2),
+            }],
+            ty: u_ty,
+        },
+    };
+    types.register_space_domain(outer_def, outer_spec);
+    let reserved = types
+        .reserve_imported_space_refinement()
+        .expect("imported refinement span");
+    assert_ne!(
+        reserved, inline_span,
+        "imported witness id must not collide with nested axis domain refinement span"
+    );
+}
