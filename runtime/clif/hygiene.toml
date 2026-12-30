@@ -12,7 +12,7 @@ unreachable = 2
 todo = 0
 unimplemented = 0
 # WHY: minted at prior work baseline; ratchet down only.
-let_underscore = 15
+let_underscore = 13
 # WHY: minted at prior work baseline; ratchet down only.
 inline_test_modules = 2
 # WHY: minted at prior work baseline; ratchet down only.
