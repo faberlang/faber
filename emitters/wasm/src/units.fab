@@ -109,7 +109,9 @@ fn set_graph_err(mut GraphError gerr, string issue, string shape, string msg) �
 }
 
 fn read_display_token(sexp.Tree htree, signed dt_node, signed idx, string fallback) → string {
-    if dt_node ≺ 0 or hir.kid_count(htree, dt_node) ≼ idx then return fallback
+    if dt_node ≺ 0 or hir.kid_count(htree, dt_node) ≼ idx {
+        return fallback
+    }
 
     let string tok ← hir.string_atom_text(htree, hir.kid_at(htree, dt_node, idx))
     return when tok.length() ≻ 0 then tok else fallback
@@ -214,7 +216,7 @@ fn index_import_payload(sexp.Tree htree, mut UnitInfo u, signed payload) → voi
         let signed def_id ← hir.decode_def_id(htree, hir.kid_at(htree, entry_node, 1))
         let string name ← hir.string_atom_text(htree, hir.kid_at(htree, entry_node, 2))
 
-        if path ≡ "norma:console" {
+        if path ≡ "norma:console" or path ≡ "faber:console" {
             if ¬ has_int(u.console_defs, def_id) {
                 u.console_defs.append(def_id)
             }
@@ -241,15 +243,15 @@ fn index_unit_decl(sexp.Tree htree, mut UnitInfo u, signed def_id, signed def_no
     let UnitItemRef item ← UnitItemRef { def_id ← def_id, name ← hir.string_atom_text(htree, hir.kid_at(htree, payload, 1)), annots_node ← annots, payload_node ← payload }
 
     switch kind {
-        case "function" { u.fn_items.append(item) }
-        case "constant" { u.const_items.append(item) }
+        case "function" then u.fn_items.append(item)
+        case "constant" then u.const_items.append(item)
         case "struct" {
-            if ¬hir.is_builtin_def(htree, def_node) {
+            if ¬ hir.is_builtin_def(htree, def_node) {
                 u.struct_items.append(item)
             }
         }
         case "enum" {
-            if ¬hir.is_builtin_def(htree, def_node) {
+            if ¬ hir.is_builtin_def(htree, def_node) {
                 u.enum_items.append(item)
             }
         }
@@ -282,7 +284,7 @@ fn index_library_bindings(sexp.Tree htree, mut UnitInfo u, signed bindings_node)
         let signed local_def ← hir.decode_def_id(htree, hir.kid_at(htree, row_node, 2))
         let string pkey ← hir.library_identity_key(htree, hir.kid_at(htree, row_node, 3))
 
-        if pkey ≡ "norma:console" {
+        if pkey ≡ "norma:console" or pkey ≡ "faber:console" {
             if ¬ has_int(u.console_defs, local_def) {
                 u.console_defs.append(local_def)
             }
@@ -305,7 +307,7 @@ fn index_library_items(sexp.Tree htree, mut UnitInfo u, signed items_node) → v
         let string pkey ← hir.library_identity_key(htree, hir.kid_at(htree, row_node, 3))
         let string ename ← hir.string_atom_text(htree, hir.kid_at(htree, row_node, 4))
 
-        if pkey.length() ≻ 0 and pkey ≢ "norma:console" and ¬ has_sel_def(u.sel_imports, item_def) {
+        if pkey.length() ≻ 0 and pkey ≢ "norma:console" and pkey ≢ "faber:console" and ¬ has_sel_def(u.sel_imports, item_def) {
             u.sel_imports.append(UnitImportSel { local_def_id ← item_def, exported_name ← ename, raw_path ← pkey, target_unit ← -1 })
         }
     }
@@ -333,7 +335,7 @@ fn unit_edges_satisfy_raw_key(list<UnitInfo> units, signed pkg_count, UnitInfo p
     for from pu.ns_imports let ns {
         if ns.raw_path ≢ raw_key then continue
 
-        if ¬has_valid_local_edge(units, pkg_count, pu, ns.binding_name) then return -1
+        if ¬ has_valid_local_edge(units, pkg_count, pu, ns.binding_name) then return -1
 
         ref_count ← ref_count + 1
     }
@@ -341,7 +343,7 @@ fn unit_edges_satisfy_raw_key(list<UnitInfo> units, signed pkg_count, UnitInfo p
     for from pu.sel_imports let sel {
         if sel.raw_path ≢ raw_key then continue
 
-        if ¬has_valid_local_edge(units, pkg_count, pu, sel.raw_path) then return -1
+        if ¬ has_valid_local_edge(units, pkg_count, pu, sel.raw_path) then return -1
 
         ref_count ← ref_count + 1
     }
@@ -354,7 +356,9 @@ fn unit_edges_satisfy_raw_key(list<UnitInfo> units, signed pkg_count, UnitInfo p
 # This avoids hydrating duplicate local bodies in full-transport packages while
 # preserving standalone single-file input and missing-edge provider fallbacks.
 fn is_satisfied_by_package_edges(list<UnitInfo> units, signed pkg_count, string raw_key) → bool {
-    if pkg_count ≡ 0 or raw_key.contains(":") then return false
+    if pkg_count ≡ 0 or raw_key.contains(":") {
+        return false
+    }
 
     mut signed total_refs ← 0
 
@@ -370,7 +374,9 @@ fn is_satisfied_by_package_edges(list<UnitInfo> units, signed pkg_count, string 
 }
 
 fn has_valid_local_edge(list<UnitInfo> units, signed pkg_count, UnitInfo u, string lookup_key) → bool {
-    if lookup_key.length() ≡ 0 or lookup_key.contains(":") then return false
+    if lookup_key.length() ≡ 0 or lookup_key.contains(":") {
+        return false
+    }
 
     mut signed matched ← 0
     mut signed resolved ← -1
@@ -382,9 +388,13 @@ fn has_valid_local_edge(list<UnitInfo> units, signed pkg_count, UnitInfo u, stri
         let string edge_key ← hir.normalize_unit_key("", edge.target_source)
         let signed hit ← find_unique_unit_by_key(units, edge_key)
 
-        if hit ≺ 0 or hit ≽ pkg_count then return false
+        if hit ≺ 0 or hit ≽ pkg_count {
+            return false
+        }
 
-        if resolved ≽ 0 and resolved ≢ hit then return false
+        if resolved ≽ 0 and resolved ≢ hit {
+            return false
+        }
 
         resolved ← hit
     }
@@ -407,9 +417,13 @@ fn discover_unit_providers(sexp.Tree htree, UnitInfo parent, signed pkg_count, m
         let string raw_key ← hir.string_atom_text(htree, hir.kid_at(htree, row_node, 1))
         let signed carriage ← hir.kid_at(htree, row_node, 2)
 
-        if raw_key ≡ "norma:console" or hir.head_sym(htree, carriage) ≢ "unit" then continue
+        if raw_key ≡ "norma:console" or raw_key ≡ "faber:console" or hir.head_sym(htree, carriage) ≢ "unit" {
+            continue
+        }
 
-        if parent.unit_id ≺ pkg_count and is_satisfied_by_package_edges(units, pkg_count, raw_key) then continue
+        if parent.unit_id ≺ pkg_count and is_satisfied_by_package_edges(units, pkg_count, raw_key) {
+            continue
+        }
 
         let string canon ← hir.normalize_unit_key(parent.canonical_key, raw_key)
 
@@ -425,7 +439,9 @@ fn discover_unit_providers(sexp.Tree htree, UnitInfo parent, signed pkg_count, m
 # Returns >= 0 on a unique local-edge hit, -1 when no edge matches `lookup_key`,
 # or -2 after recording a structured refusal (missing or ambiguous target).
 fn resolve_local_edge_target(list<UnitInfo> units, UnitInfo u, string lookup_key, string raw_path, mut GraphError gerr) → signed {
-    if lookup_key.length() ≡ 0 or lookup_key.contains(":") then return -1
+    if lookup_key.length() ≡ 0 or lookup_key.contains(":") {
+        return -1
+    }
 
     mut signed matched_count ← 0
     mut signed resolved_uid ← -1
@@ -438,17 +454,17 @@ fn resolve_local_edge_target(list<UnitInfo> units, UnitInfo u, string lookup_key
         let signed hit ← find_unique_unit_by_key(units, edge_key)
 
         if hit ≡ -2 {
-            set_graph_err(mut gerr, "wasm_ambiguous_import", lookup_key, «ambiguous target '§' for import '§' in '§'»(edge_key, raw_path, u.canonical_key))
+            set_graph_err(mut gerr, "wasm_ambiguous_import", lookup_key, "ambiguous target '§' for import '§' in '§'"(edge_key, raw_path, u.canonical_key))
             return -2
         }
 
         if hit ≺ 0 {
-            set_graph_err(mut gerr, "wasm_missing_import", lookup_key, «missing package document '§' for import '§' in '§'»(edge.target_source, raw_path, u.canonical_key))
+            set_graph_err(mut gerr, "wasm_missing_import", lookup_key, "missing package document '§' for import '§' in '§'"(edge.target_source, raw_path, u.canonical_key))
             return -2
         }
 
         if resolved_uid ≽ 0 and resolved_uid ≢ hit {
-            set_graph_err(mut gerr, "wasm_ambiguous_import", lookup_key, «ambiguous local edges for import '§' in '§': '§' vs '§'»(raw_path, u.canonical_key, units[resolved_uid].canonical_key, units[hit].canonical_key))
+            set_graph_err(mut gerr, "wasm_ambiguous_import", lookup_key, "ambiguous local edges for import '§' in '§': '§' vs '§'"(raw_path, u.canonical_key, units[resolved_uid].canonical_key, units[hit].canonical_key))
             return -2
         }
 
@@ -471,7 +487,7 @@ fn resolve_import_target(list<UnitInfo> units, UnitInfo u, string raw_path, stri
     let signed hit ← find_unique_unit_by_key(units, canon)
 
     if hit ≡ -2 {
-        set_graph_err(mut gerr, "wasm_ambiguous_import", raw_path, «ambiguous provider target '§' for import '§' in '§'»(canon, raw_path, u.canonical_key))
+        set_graph_err(mut gerr, "wasm_ambiguous_import", raw_path, "ambiguous provider target '§' for import '§' in '§'"(canon, raw_path, u.canonical_key))
         return -1
     }
 
@@ -491,7 +507,9 @@ fn resolve_unit_imports(list<UnitInfo> units, mut UnitInfo u, mut GraphError ger
 }
 
 fn match_package_module_path(sexp.Tree htree, list<UnitInfo> units, signed ident_node, mut GraphError gerr) → signed {
-    if hir.kid_count(htree, ident_node) ≺ 4 or hir.string_atom_text(htree, hir.kid_at(htree, ident_node, 1)) ≢ "package" then return -1
+    if hir.kid_count(htree, ident_node) ≺ 4 or hir.string_atom_text(htree, hir.kid_at(htree, ident_node, 1)) ≢ "package" {
+        return -1
+    }
 
     let signed m_list ← hir.kid_at(htree, ident_node, 3)
     let signed m_n ← hir.kid_count(htree, m_list)
@@ -511,7 +529,7 @@ fn match_package_module_path(sexp.Tree htree, list<UnitInfo> units, signed ident
 
         if ck ≡ suffix or ck.ends_with("/" + suffix) {
             if hit ≽ 0 {
-                set_graph_err(mut gerr, "wasm_ambiguous_import", suffix, «ambiguous package module suffix '§': '§' vs '§'»(suffix, units[hit].canonical_key, ck))
+                set_graph_err(mut gerr, "wasm_ambiguous_import", suffix, "ambiguous package module suffix '§': '§' vs '§'"(suffix, units[hit].canonical_key, ck))
                 return -2
             }
 
@@ -524,7 +542,7 @@ fn match_package_module_path(sexp.Tree htree, list<UnitInfo> units, signed ident
 
 fn merge_target_uid(signed current, signed candidate, string iface_key, string owner_key, mut GraphError gerr) → signed {
     if current ≽ 0 and current ≢ candidate {
-        set_graph_err(mut gerr, "wasm_ambiguous_import", iface_key, «ambiguous interface target for '§' in '§'»(iface_key, owner_key))
+        set_graph_err(mut gerr, "wasm_ambiguous_import", iface_key, "ambiguous interface target for '§' in '§'"(iface_key, owner_key))
         return -2
     }
 
@@ -537,7 +555,9 @@ fn match_import_target_for_interface(UnitInfo u, string iface_key, mut GraphErro
     for from u.ns_imports let ns {
         if ns.target_unit ≺ 0 then continue
 
-        if ns.binding_name ≢ iface_key and ns.raw_path ≢ iface_key then continue
+        if ns.binding_name ≢ iface_key and ns.raw_path ≢ iface_key {
+            continue
+        }
 
         matched ← merge_target_uid(matched, ns.target_unit, iface_key, u.canonical_key, mut gerr)
 
@@ -545,7 +565,9 @@ fn match_import_target_for_interface(UnitInfo u, string iface_key, mut GraphErro
     }
 
     for from u.sel_imports let sel {
-        if sel.target_unit ≺ 0 or sel.raw_path ≢ iface_key then continue
+        if sel.target_unit ≺ 0 or sel.raw_path ≢ iface_key {
+            continue
+        }
 
         matched ← merge_target_uid(matched, sel.target_unit, iface_key, u.canonical_key, mut gerr)
 
@@ -569,7 +591,7 @@ fn resolve_interface_target(sexp.Tree htree, list<UnitInfo> units, UnitInfo u, s
         let signed hit ← find_unique_unit_by_key(units, id_key)
 
         if hit ≡ -2 {
-            set_graph_err(mut gerr, "wasm_ambiguous_import", id_key, «ambiguous interface identity '§' in '§'»(id_key, u.canonical_key))
+            set_graph_err(mut gerr, "wasm_ambiguous_import", id_key, "ambiguous interface identity '§' in '§'"(id_key, u.canonical_key))
             return -1
         }
 
@@ -585,7 +607,7 @@ fn resolve_interface_target(sexp.Tree htree, list<UnitInfo> units, UnitInfo u, s
     let signed fallback_hit ← find_unique_unit_by_key(units, iface_key)
 
     if fallback_hit ≡ -2 {
-        set_graph_err(mut gerr, "wasm_ambiguous_import", iface_key, «ambiguous interface key '§' in '§'»(iface_key, u.canonical_key))
+        set_graph_err(mut gerr, "wasm_ambiguous_import", iface_key, "ambiguous interface key '§' in '§'"(iface_key, u.canonical_key))
         return -1
     }
 
@@ -606,7 +628,7 @@ fn index_interface_enum(sexp.Tree htree, mut UnitInfo u, signed target_unit, str
     let signed local_def ← hir.decode_def_id(htree, hir.kid_at(htree, payload, 1))
     let signed variants_node ← hir.find_child_by_tag(htree, payload, "variants")
 
-    if local_def ≽ 0 and ¬has_enum_alias_def(u.enum_aliases, local_def) {
+    if local_def ≽ 0 and ¬ has_enum_alias_def(u.enum_aliases, local_def) {
         u.enum_aliases.append(UnitEnumAlias { local_def_id ← local_def, target_unit ← target_unit, enum_name ← ename, variants_node ← variants_node })
     }
 
@@ -621,9 +643,9 @@ fn index_interface_enum(sexp.Tree htree, mut UnitInfo u, signed target_unit, str
 
         let signed vdef ← hir.decode_def_id(htree, hir.kid_at(htree, vnode, 1))
         let string vname ← hir.string_atom_text(htree, hir.kid_at(htree, vnode, 2))
-        let string full_name ← «§::§»(ename, vname)
+        let string full_name ← "§::§"(ename, vname)
 
-        if vdef ≽ 0 and ¬has_alias_def(u.struct_aliases, vdef) {
+        if vdef ≽ 0 and ¬ has_alias_def(u.struct_aliases, vdef) {
             u.struct_aliases.append(UnitStructAlias { local_def_id ← vdef, target_unit ← target_unit, struct_name ← full_name, fields_node ← hir.kid_at(htree, vnode, 3), canonical_sidx ← -1 })
         }
     }
@@ -648,7 +670,7 @@ fn index_interface_row(sexp.Tree htree, mut UnitInfo u, signed target_unit, sign
     let signed local_def ← hir.decode_def_id(htree, hir.kid_at(htree, payload, 1))
     let signed fields_node ← hir.find_child_by_tag(htree, payload, "fields")
 
-    if local_def ≽ 0 and ¬has_alias_def(u.struct_aliases, local_def) {
+    if local_def ≽ 0 and ¬ has_alias_def(u.struct_aliases, local_def) {
         u.struct_aliases.append(UnitStructAlias { local_def_id ← local_def, target_unit ← target_unit, struct_name ← sname, fields_node ← fields_node, canonical_sidx ← -1 })
     }
 }
@@ -703,7 +725,7 @@ fn build_unit_graph(pkg.LoadedPackage loaded, ref list<sexp.Tree> trees) → Uni
         let string ukey ← hir.normalize_unit_key("", pu.source)
 
         if find_unit_by_key(units, ukey) ≽ 0 {
-            set_graph_err(mut gerr, "wasm_ambiguous_unit", ukey, «duplicate package module key: §»(ukey))
+            set_graph_err(mut gerr, "wasm_ambiguous_unit", ukey, "duplicate package module key: §"(ukey))
             continue
         }
 

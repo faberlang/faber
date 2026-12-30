@@ -106,7 +106,9 @@ fn collect_import_facts(
     allow_local_imports: bool,
 ) -> Result<ImportFacts, CodegenError> {
     for (name, provider) in &unit.provider_units {
-        if name == "norma:console" || (allow_local_imports && is_local_specifier(name)) {
+        if matches!(name.as_str(), "norma:console" | "faber:console")
+            || (allow_local_imports && is_local_specifier(name))
+        {
             if let LoadedProviderEntry::Failed { message } = provider {
                 return Err(unsupported(&format!("provider `{name}` failed: {message}")));
             }
@@ -129,7 +131,7 @@ fn collect_import_facts(
                 continue;
             }
             let path = unit.interner.resolve(import.path);
-            if path == "norma:console" {
+            if matches!(path, "norma:console" | "faber:console") {
                 if import.selective {
                     let iface = unit
                         .artifact

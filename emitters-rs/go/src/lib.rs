@@ -3780,6 +3780,10 @@ pub(crate) fn go_string_literal(text: &str) -> String {
 }
 
 #[cfg(test)]
+#[path = "console_alias_test.rs"]
+mod console_alias_test;
+
+#[cfg(test)]
 #[path = "error_conversion_test.rs"]
 mod error_conversion_test;
 

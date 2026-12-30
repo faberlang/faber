@@ -21,6 +21,7 @@
 //! - [`verify`]: post-rewrite re-lex, re-parse, target-edition semantic verification (for both
 //!   program and `+++ faber test` sections), and fixed-point confirmation
 
+mod norma_to_faber;
 mod registry;
 mod splice;
 mod tier1;

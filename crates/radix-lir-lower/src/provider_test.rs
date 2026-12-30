@@ -1522,3 +1522,35 @@ fn async_fs_and_extended_norma_provider_routes_match_leaf_registry() {
         );
     }
 }
+
+#[test]
+fn stdlib_aliases_resolve_to_same_leaf_routes() {
+    for (module, operation) in [
+        ("console", "print"),
+        ("fs", "read_file"),
+        ("process", "argv"),
+        ("random", "random_int"),
+        ("time", "now"),
+        ("net", "connect"),
+        ("http", "get"),
+        ("http/client", "read"),
+        ("http/server", "listen"),
+        ("db", "execute"),
+    ] {
+        let mut interner = Interner::new();
+        let name = interner.intern(operation);
+        let norma = MirProvider {
+            kind: MirProviderKind::Package,
+            module: vec![interner.intern(&format!("norma:{module}"))],
+            name,
+        };
+        let faber = MirProvider {
+            kind: MirProviderKind::Package,
+            module: vec![interner.intern(&format!("faber:{module}"))],
+            name,
+        };
+        let a = super::resolve_leaf_route(&norma, &interner).unwrap();
+        let b = super::resolve_leaf_route(&faber, &interner).unwrap();
+        assert_eq!((a.route, a.append_newline), (b.route, b.append_newline));
+    }
+}

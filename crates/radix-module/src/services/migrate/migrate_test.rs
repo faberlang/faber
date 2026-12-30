@@ -262,3 +262,41 @@ fn tier2_normalize_kernel_heads_rewrites_program_and_test_sections_and_is_idempo
     assert_eq!(second.edits_applied, 0);
     assert_eq!(second.source, first.source);
 }
+
+#[test]
+fn norma_to_faber_is_opt_in_and_preserves_non_imports() {
+    let session = en_session(Edition::Hyginus);
+    let source = "import from \"norma:console\"\nimport from \"norma:http/client\" client\n# norma:comment\nlet string s ← \"norma:string\"\nlet string b ← «norma:block»\n";
+    let options = MigrateOptions {
+        selection: MigrationSelection::Single(radix_diagnostics::MIGRATION_NORMA_TO_FABER),
+        ..MigrateOptions::default()
+    };
+    let result = migrate_source(&session, "test.fab", source, options).unwrap();
+    assert_eq!(
+        result.source,
+        source
+            .replacen("norma:console", "faber:console", 1)
+            .replacen("norma:http/client", "faber:http/client", 1)
+    );
+    assert_eq!(result.edits_applied, 2);
+    assert_eq!(
+        migrate_source(&session, "test.fab", &result.source, options)
+            .unwrap()
+            .edits_applied,
+        0
+    );
+    assert!(
+        !migrations_for_edition(Edition::Hyginus)
+            .iter()
+            .any(|e| e.id == radix_diagnostics::MIGRATION_NORMA_TO_FABER)
+    );
+    assert_eq!(
+        migrate_source(&session, "test.fab", source, MigrateOptions::default())
+            .unwrap()
+            .source,
+        source
+    );
+    let latin = "importa ex \"norma:console\"\n";
+    let result = migrate_source(&la_session(Edition::Hyginus), "test.fab", latin, options).unwrap();
+    assert_eq!(result.source, "importa ex \"faber:console\"\n");
+}

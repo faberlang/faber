@@ -5,7 +5,7 @@ locale = "en"
 diagnostics = ["E1765"]
 
 +++ faber
-import from "norma:console"
+import from "faber:console"
 
 type Callback = (signed) → signed
 

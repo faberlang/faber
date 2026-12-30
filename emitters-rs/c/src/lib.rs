@@ -1739,6 +1739,8 @@ pub mod in_process;
 pub static PLUGIN: in_process::Emitter = in_process::Emitter;
 
 #[cfg(test)]
+mod console_alias_test;
+#[cfg(test)]
 mod conversio_recovery_test;
 #[cfg(test)]
 mod conversio_test;

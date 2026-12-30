@@ -168,6 +168,9 @@ pub const MIGRATION_RETIRED_GLYPHS: MigrationId = MigrationId("retired-glyphs");
 /// Rewrite retired `int`/`numerus` integer type spellings to `signed`/`signatus`.
 pub const MIGRATION_INT_TO_SIGNED: MigrationId = MigrationId("int-to-signed");
 
+/// Opt-in rewrite of stdlib import provider spelling.
+pub const MIGRATION_NORMA_TO_FABER: MigrationId = MigrationId("norma-to-faber");
+
 /// Tier-2 HIR normalizer rewriting legacy `@ kernel fn` heads to the `kernel` keyword head.
 pub const MIGRATION_NORMALIZE_KERNEL_HEADS: MigrationId = MigrationId("normalize-kernel-heads");
 
