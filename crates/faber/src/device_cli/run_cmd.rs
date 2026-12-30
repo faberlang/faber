@@ -48,6 +48,35 @@ use std::time::Instant;
 
 use crate::device_cli::run_stats::{self, RunStatsArtifact};
 
+fn validate_env_cluster_device(
+    choice: package::DeviceChoice,
+    cluster_device: Option<&str>,
+) -> Result<(), Box<Diagnostic>> {
+    let normalized_cluster_device = cluster_device
+        .map(|raw| raw.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty());
+    let incompatible_class = match (choice, normalized_cluster_device.as_deref()) {
+        (package::DeviceChoice::Interpreter | package::DeviceChoice::Amd, _) => Some("cuda/metal"),
+        (package::DeviceChoice::Cpu, Some("cuda" | "fake-cuda")) => Some("cuda"),
+        (package::DeviceChoice::Cpu, Some("metal")) => Some("metal"),
+        (package::DeviceChoice::Cpu, None | Some("cpu")) => Some("cuda/metal"),
+        (package::DeviceChoice::Metal, Some("cuda" | "fake-cuda")) => Some("cuda"),
+        (package::DeviceChoice::Cuda, Some("metal")) => Some("metal"),
+        _ => None,
+    };
+    if let Some(expected_device) = incompatible_class {
+        return Err(Box::new(
+            exit_status::usage_diagnostic_error(format!(
+                "`--device {}` does not match GPU cluster topology device class `{expected_device}`",
+                choice.selection().spelling()
+            ))
+            .with_arg("issue", "E_CLUSTER_DEVICE_MISMATCH")
+            .with_arg(exit_status::DEVICE_ARG, choice.selection().spelling()),
+        ));
+    }
+    Ok(())
+}
+
 /// Execute a source path after input-shape checks and engine/device-route selection.
 ///
 /// The caller supplies parsed `RunArgs` with positive worker/partition counts and has already
@@ -308,37 +337,17 @@ pub fn cmd_run(args: &RunArgs) {
                     );
                     exit_status::exit_for_run_diagnostic(&diagnostic);
                 }
-                if let Some(choice) = args.device {
-                    let normalized_cluster_device = args
-                        .cluster_device
-                        .as_deref()
-                        .map(|raw| raw.trim().to_ascii_lowercase())
-                        .filter(|s| !s.is_empty());
-                    let incompatible_class = match (choice, normalized_cluster_device.as_deref()) {
-                        (package::DeviceChoice::Interpreter | package::DeviceChoice::Amd, _) => {
-                            Some("cuda/metal")
-                        }
-                        (package::DeviceChoice::Cpu, Some("cuda" | "fake-cuda")) => Some("cuda"),
-                        (package::DeviceChoice::Cpu, Some("metal")) => Some("metal"),
-                        (package::DeviceChoice::Metal, Some("cuda" | "fake-cuda")) => Some("cuda"),
-                        (package::DeviceChoice::Cuda, Some("metal")) => Some("metal"),
-                        _ => None,
-                    };
-                    if let Some(expected_device) = incompatible_class {
-                        let diagnostic = exit_status::usage_diagnostic_error(format!(
-                            "`--device {}` does not match GPU cluster topology device class `{expected_device}`",
-                            choice.selection().spelling()
-                        ))
-                        .with_arg("issue", "E_CLUSTER_DEVICE_MISMATCH")
-                        .with_arg(exit_status::DEVICE_ARG, choice.selection().spelling());
-                        eprint_run_diagnostics(
-                            std::slice::from_ref(&diagnostic),
-                            diagnostic_mode,
-                            None,
-                            eprint_route_diagnostics,
-                        );
-                        exit_status::exit_for_run_diagnostic(&diagnostic);
-                    }
+                if let Some(choice) = args.device
+                    && let Err(diagnostic) =
+                        validate_env_cluster_device(choice, args.cluster_device.as_deref())
+                {
+                    eprint_run_diagnostics(
+                        std::slice::from_ref(diagnostic.as_ref()),
+                        diagnostic_mode,
+                        None,
+                        eprint_route_diagnostics,
+                    );
+                    exit_status::exit_for_run_diagnostic(diagnostic.as_ref());
                 }
                 let env_options = faber_device_runtime::cluster::EnvBootstrapOptions {
                     cli_device: args
@@ -1768,3 +1777,7 @@ fn run_default_engine_with_device(
         host_kernels.as_ref(),
     )
 }
+
+#[cfg(test)]
+#[path = "run_cmd_test.rs"]
+mod run_cmd_test;
