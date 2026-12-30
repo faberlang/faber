@@ -234,3 +234,70 @@ fn parse_single_source_for_test_list_skips_typecheck_and_rejects_syntax_error() 
     );
     assert!(err.is_err());
 }
+
+#[test]
+fn standalone_spec_parse_only_list_ignores_nearby_manifest_and_preserves_physical_line() {
+    let dir = test_temp_dir("standalone-no-manifest");
+    fs::write(dir.path().join("faber.toml"), "not valid toml = [[[\n").expect("broken manifest");
+    let smoke = dir.path().join("smoke.fab");
+    fs::write(
+        &smoke,
+        r#"+++ toml
+locale = "en"
+
++++ faber
+@ public
+fn twice(i32 n) → i32 {
+    return n + n
+}
+
++++ faber test
+test "doubled" {
+    assert twice(3) ≡ 6
+}
+"#,
+    )
+    .expect("smoke.fab");
+    let seams = crate::analyze::AnalysisSeams {
+        locale_loader: test_analysis_seams().locale_loader,
+        manifest_validator: |_| Ok(()),
+        resolver_for_package: test_analysis_seams().resolver_for_package,
+    };
+    let spec = crate::discovery::standalone_spec_for_file(&smoke);
+    assert!(!spec.manifest_backed);
+    assert!(spec.explicit_file_input);
+    let inventory = super::discover_package_tests_parse_only_for_spec(
+        &Config::default(),
+        spec,
+        None,
+        TestDiscoveryScope::SingleFile,
+        &seams,
+    )
+    .expect("standalone spec must not read nearby faber.toml");
+    assert!(
+        inventory
+            .units
+            .iter()
+            .any(|unit| unit.path.file_name().and_then(|n| n.to_str()) == Some("smoke.fab::test"))
+    );
+
+    let broken = dir.path().join("broken.fab");
+    fs::write(
+        &broken,
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn ok() → i32 { return 1 }\n\n+++ faber test\ntest \"bad\" {\n    let i32 x ←\n}\n",
+    )
+    .expect("broken.fab");
+    let err = super::discover_package_tests_parse_only_for_spec(
+        &Config::default(),
+        crate::discovery::standalone_spec_for_file(&broken),
+        None,
+        TestDiscoveryScope::SingleFile,
+        &seams,
+    )
+    .err()
+    .expect("syntax error in test section must fail closed");
+    assert!(
+        err.iter().any(|d| d.is_error() && d.line == Some(11)),
+        "expected physical line 11 in broken.fab: {err:?}"
+    );
+}

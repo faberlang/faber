@@ -23,7 +23,7 @@ use crate::analyze::{
     apply_remaining_diagnostic_policy, effective_package_config, explicit_proba_path_filter,
     path_has_test_section, test_section_module_segments,
 };
-use crate::discovery::discover_package;
+use crate::discovery::{PackageSpec, discover_package};
 use crate::frontmatter::{manifest_path_for_spec, validate_frontmatter_against_manifest};
 use crate::library::LocaleLoader;
 use crate::manifest::{FaberManifest, read_manifest};
@@ -74,21 +74,42 @@ pub fn discover_package_tests_parse_only(
     seams: &AnalysisSeams,
 ) -> Result<ParsedTestInventory, Vec<Diagnostic>> {
     let config = effective_package_config(config, input, seams.locale_loader)?;
-    let mut spec = discover_package(input).map_err(|diag| vec![*diag])?;
-    apply_import_base_override(&config, &mut spec);
-    if let Err(diag) = (seams.manifest_validator)(&spec) {
-        return Err(vec![*diag]);
-    }
-    let compiler_manifest = match manifest_path_for_spec(&spec) {
-        Some(manifest_path) => Some(read_manifest(&manifest_path).map_err(|diag| vec![*diag])?),
-        None => None,
-    };
+    let spec = discover_package(input).map_err(|diag| vec![*diag])?;
     let owned_filter = if test_scope == TestDiscoveryScope::PackageWide {
         explicit_proba_path_filter(&spec, input, proba_filter)
     } else {
         None
     };
     let proba_filter = owned_filter.as_ref().or(proba_filter);
+    discover_package_tests_parse_only_for_spec(&config, spec, proba_filter, test_scope, seams)
+}
+
+/// Discover and parse test-bearing units for an already-constructed [`PackageSpec`] without
+/// calling `discover_package`, `effective_package_config`, semantic analysis, or MIR lowering.
+///
+/// Respects `spec.manifest_backed`: when `false`, no `faber.toml` is probed or read.
+///
+/// # Errors
+/// Returns manifest, I/O, frontmatter, locale, or lex/parse diagnostics.
+pub fn discover_package_tests_parse_only_for_spec(
+    config: &Config,
+    mut spec: PackageSpec,
+    proba_filter: Option<&TestSourceFilter>,
+    test_scope: TestDiscoveryScope,
+    seams: &AnalysisSeams,
+) -> Result<ParsedTestInventory, Vec<Diagnostic>> {
+    apply_import_base_override(config, &mut spec);
+    if let Err(diag) = (seams.manifest_validator)(&spec) {
+        return Err(vec![*diag]);
+    }
+    let compiler_manifest = if spec.manifest_backed {
+        match manifest_path_for_spec(&spec) {
+            Some(manifest_path) => Some(read_manifest(&manifest_path).map_err(|diag| vec![*diag])?),
+            None => None,
+        }
+    } else {
+        None
+    };
     let source_root_for_filter = if spec.source_root.is_dir() {
         spec.source_root.clone()
     } else {
@@ -194,7 +215,7 @@ pub fn discover_package_tests_parse_only(
                 &canonical,
                 &raw_source,
                 compiler_manifest.as_ref(),
-                &config,
+                config,
                 seams.locale_loader,
                 &mut diagnostics,
             ) {
@@ -227,7 +248,7 @@ pub fn discover_package_tests_parse_only(
                     peeled.frontmatter.as_ref(),
                     &peeled.warnings,
                     compiler_manifest.as_ref(),
-                    &config,
+                    config,
                     seams.locale_loader,
                     &mut diagnostics,
                 ));
@@ -238,7 +259,7 @@ pub fn discover_package_tests_parse_only(
             &canonical,
             raw_source,
             compiler_manifest.as_ref(),
-            &config,
+            config,
             seams.locale_loader,
             &mut diagnostics,
         ) {
@@ -286,14 +307,26 @@ pub fn parse_single_source_for_test_list(
     locale_loader: LocaleLoader,
 ) -> Result<LoadedPackageSource, Vec<Diagnostic>> {
     let mut diagnostics = Vec::new();
-    let loaded = load_package_source_text(
-        Path::new(name),
-        source.to_owned(),
-        None,
-        config,
-        locale_loader,
-        &mut diagnostics,
-    );
+    let path = Path::new(name);
+    let loaded = match peel_raw_source(name, source) {
+        Ok(peeled) if !peeled.has_program && peeled.test.is_some() => load_package_test_section(
+            &test_section_unit_path(path),
+            path,
+            source,
+            None,
+            config,
+            locale_loader,
+            &mut diagnostics,
+        ),
+        _ => load_package_source_text(
+            path,
+            source.to_owned(),
+            None,
+            config,
+            locale_loader,
+            &mut diagnostics,
+        ),
+    };
     apply_remaining_diagnostic_policy(&mut diagnostics, &config.diagnostic_policy);
     if diagnostics.iter().any(Diagnostic::is_error) {
         return Err(diagnostics);
