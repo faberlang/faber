@@ -4204,13 +4204,12 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, signed base_byte_off, ma
         }
 
         fe.bind("L_" + blk.id)
-        mut opt.AllocPlan bb_plan ← plan
 
         if blk.id ∈ cold_frames {
-            let ColdBlockFrame cold ← cold_frames[blk.id]
-            fe.sub_sp(cold.delta, ADDR_SCRATCH0)
-            bb_plan ← make_cold_block_plan(plan, cold)
+            fe.sub_sp(cold_frames[blk.id].delta, ADDR_SCRATCH0)
         }
+
+        let opt.AllocPlan bb_plan ← when blk.id ∈ cold_frames then make_cold_block_plan(plan, cold_frames[blk.id]) else plan
 
         # Check fused branch on the last instruction.
         mut signed fused_kind ← 0
