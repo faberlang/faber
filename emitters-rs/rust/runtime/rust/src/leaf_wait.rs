@@ -695,7 +695,7 @@ fn complete_or_arm(
                     finish_cancelled(shared, entry);
                     return;
                 }
-                let wake_control = {
+                let (wake_control, renotify) = {
                     let mut state = shared.lock_state();
                     if state.shutdown {
                         drop(state);
@@ -707,18 +707,24 @@ fn complete_or_arm(
                     if let Some(deadline) = new_deadline {
                         state.deadlines.insert((deadline, entry_id), ());
                     }
-                    let cancelled_now = is_cancelled(&entry);
+                    // Recheck cancel, Ready, and Closed under the driver lock so a
+                    // wake emitted between subscribe and insert that run_driver
+                    // already popped and skipped cannot strand this entry.
+                    let needs_renotify = is_cancelled(&entry)
+                        || entry.flags.ready.load(Ordering::Acquire)
+                        || entry.flags.saw_closed.load(Ordering::Acquire);
                     let notifier = entry.notifier.clone();
                     state.entries.insert(entry_id, entry);
-                    if cancelled_now {
-                        notify_best_effort(&notifier);
-                    }
-                    matches!((prev_earliest, new_deadline), (None, Some(_)))
+                    let wake_control = matches!((prev_earliest, new_deadline), (None, Some(_)))
                         || matches!(
                             (prev_earliest, new_deadline),
                             (Some(prev), Some(next)) if next < prev
-                        )
+                        );
+                    (wake_control, needs_renotify.then_some(notifier))
                 };
+                if let Some(notifier) = renotify {
+                    notify_best_effort(&notifier);
+                }
                 if wake_control {
                     notify_best_effort(&shared.control_notifier);
                 }
