@@ -18,28 +18,55 @@ impl FunctionBuilder<'_> {
         span: Span,
     ) -> Option<Vec<MirOperand>> {
         self.begin_witness_call_frame();
-        let lowered = self.lower_direct_call_args_in_frame(callee, args, span);
+        let lowered = self.lower_direct_call_args_in_frame(callee, args, span, 0);
         self.end_witness_call_frame();
         lowered
     }
 
-    /// Lower a direct call's argument list inside the frame opened by [`Self::lower_direct_call_args`].
-    fn lower_direct_call_args_in_frame(
+    /// Build ABI-order non-receiver operands for a struct method call using local or imported
+    /// parameter default/optional metadata for `callee`.
+    ///
+    /// Both local `function_params` and imported `imported_function_params` reserve index 0 for
+    /// the receiver on struct methods, so method lowering skips that slot when `args` omits `self`.
+    pub(in crate::lower) fn lower_method_call_args(
         &mut self,
         callee: DefId,
         args: &[HirCallArg],
         span: Span,
     ) -> Option<Vec<MirOperand>> {
+        self.begin_witness_call_frame();
+        let lowered = self.lower_direct_call_args_in_frame(callee, args, span, 1);
+        self.end_witness_call_frame();
+        lowered
+    }
+
+    /// Lower a direct or method call's argument list inside the witness frame opened by the caller.
+    fn lower_direct_call_args_in_frame(
+        &mut self,
+        callee: DefId,
+        args: &[HirCallArg],
+        span: Span,
+        skip_receiver: usize,
+    ) -> Option<Vec<MirOperand>> {
         if args.len() == 1
             && args[0].spread
-            && let Some(params) = self.context.body_tables.function_params.get(&callee)
+            && let Some(params) = self
+                .context
+                .body_tables
+                .function_params
+                .get(&callee)
+                .and_then(|params| params.get(skip_receiver..))
             && params.len() > 1
             && params.iter().all(|param| !param.optional)
         {
             return self.lower_spread_call_args(&args[0].expr, params.len(), span);
         }
 
-        if let Some(params) = self.context.callable_param_lower_meta(callee) {
+        if let Some(params) = self
+            .context
+            .callable_param_lower_meta(callee)
+            .and_then(|params| (skip_receiver <= params.len()).then(|| params[skip_receiver..].to_vec()))
+        {
             return self.lower_callable_meta_args(&params, args, span);
         }
 
@@ -49,7 +76,8 @@ impl FunctionBuilder<'_> {
             .body_tables
             .imported_function_params
             .get(&callee)
-            .cloned()
+            .and_then(|params| params.get(skip_receiver..))
+            .map(<[_]>::to_vec)
             && params.len() >= args.len()
         {
             let meta: Vec<CallableParamLowerMeta<'_>> = params
