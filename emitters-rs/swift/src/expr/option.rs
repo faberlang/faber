@@ -67,7 +67,7 @@ fn array_receiver_kind(
     }
 }
 
-fn write_effectful_iife(body: &str, writer: &mut CodeWriter) {
+pub(super) fn write_effectful_iife(body: &str, writer: &mut CodeWriter) {
     write_effectful_iife_in(false, body, writer);
 }
 
