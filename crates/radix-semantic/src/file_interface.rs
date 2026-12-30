@@ -2672,27 +2672,25 @@ pub fn import_space_ref(
                 return Err(FileInterfaceError::SpaceRefinementInvalid);
             }
             let base = import_space_ref(base, types, interner, resolver)?;
-            let Some(predicate) = predicate else {
-                return Err(FileInterfaceError::SpaceRefinementInvalid);
-            };
-            let resolver = resolver.ok_or(FileInterfaceError::SpaceRefinementInvalid)?;
-            let predicate = import_space_predicate_expr(predicate, types, interner, resolver)?;
-            if let Ok(Some(domain)) = types.resolve_space_ref_domain_readonly(&base)
-                && !space_predicate_axes_in_range(&predicate, domain.axes.len())
+            let predicate = predicate
+                .as_ref()
+                .map(|predicate| {
+                    let resolver = resolver.ok_or(FileInterfaceError::SpaceRefinementInvalid)?;
+                    import_space_predicate_expr(predicate, types, interner, resolver)
+                })
+                .transpose()?;
+            if let Some(predicate) = &predicate
+                && let Ok(Some(domain)) = types.resolve_space_ref_domain_readonly(&base)
+                && !space_predicate_axes_in_range(predicate, domain.axes.len())
             {
                 return Err(FileInterfaceError::SpaceRefinementInvalid);
             }
-            let span = (0..65536_u32)
-                .find_map(|offset| {
-                    let id = u32::MAX - offset;
-                    let candidate = (id, id);
-                    types
-                        .space_refinement(candidate)
-                        .is_none()
-                        .then_some(candidate)
-                })
+            let span = types
+                .reserve_imported_space_refinement()
                 .ok_or(FileInterfaceError::SpaceRefinementInvalid)?;
-            types.register_space_refinement(span, predicate);
+            if let Some(predicate) = predicate {
+                types.register_space_refinement(span, predicate);
+            }
             Ok(radix_types::SpaceRef::Refine {
                 base: Box::new(base),
                 span,

@@ -14,8 +14,28 @@ use crate::index::{
 use crate::space_count::SpaceCount;
 use crate::{AppliedArg, DefId, Primitive, SpaceRef, Type, TypeId, TypeTable};
 use handroll::{FxHashMap, FxHashSet};
+
 use radix_lexer::{Interner, Symbol as LexSymbol};
 use serde::{Deserialize, Serialize};
+
+pub(crate) fn collect_space_refinement_spans(space: &SpaceRef, out: &mut FxHashSet<(u32, u32)>) {
+    match space {
+        SpaceRef::Named(_) => {}
+        SpaceRef::Specialize { base, .. } => collect_space_refinement_spans(base, out),
+        SpaceRef::Refine { base, span } => {
+            out.insert(*span);
+            collect_space_refinement_spans(base, out);
+        }
+        SpaceRef::Mapping { domain, codomain } => {
+            collect_space_refinement_spans(domain, out);
+            collect_space_refinement_spans(codomain, out);
+        }
+        SpaceRef::Binary { left, right, .. } => {
+            collect_space_refinement_spans(left, out);
+            collect_space_refinement_spans(right, out);
+        }
+    }
+}
 
 /// Static compile-time value of a coordinate or bound in a finite space axis domain.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -4425,6 +4445,12 @@ impl TypeTable {
         self.space_domains.clone_from(&other.space_domains);
         self.space_mappings.clone_from(&other.space_mappings);
         self.space_refinements.clone_from(&other.space_refinements);
+        self.reserved_space_refinements
+            .extend(other.reserved_space_refinements.iter().copied());
+        self.next_imported_space_refinement = self
+            .next_imported_space_refinement
+            .zip(other.next_imported_space_refinement)
+            .map(|(left, right)| left.min(right));
         self.invalidate_assignability_memo();
     }
 
@@ -4512,6 +4538,11 @@ impl TypeTable {
 
     /// Register checked finite mapping metadata without manufacturing axes.
     pub fn register_space_mapping(&mut self, id: DefId, mapping: SpaceMappingSpec) {
+        collect_space_refinement_spans(&mapping.domain, &mut self.reserved_space_refinements);
+        collect_space_refinement_spans(&mapping.codomain, &mut self.reserved_space_refinements);
+        if let Some(alias) = &mapping.alias {
+            collect_space_refinement_spans(alias, &mut self.reserved_space_refinements);
+        }
         self.space_mappings.insert(id, mapping);
         self.invalidate_assignability_memo();
     }
@@ -4540,8 +4571,22 @@ impl TypeTable {
         self.space_domains.get(&space_def_id)
     }
 
+    /// Reserve a distinct consumer-local refinement identity, including for unknown predicates.
+    /// Point references are indexed when interned and when a snapshot is restored.
+    pub fn reserve_imported_space_refinement(&mut self) -> Option<(u32, u32)> {
+        while let Some(id) = self.next_imported_space_refinement {
+            self.next_imported_space_refinement = id.checked_sub(1);
+            let candidate = (id, id);
+            if self.reserved_space_refinements.insert(candidate) {
+                return Some(candidate);
+            }
+        }
+        None
+    }
+
     /// Register a normalized static membership predicate for a [`SpaceRef::Refine`] span.
     pub fn register_space_refinement(&mut self, span: (u32, u32), predicate: SpacePredicateExpr) {
+        self.reserved_space_refinements.insert(span);
         self.space_refinements.insert(span, predicate);
         self.invalidate_assignability_memo();
     }
@@ -4587,10 +4632,10 @@ impl TypeTable {
                 let Some(mut base_spec) = self.resolve_space_ref_domain_readonly(base)? else {
                     return Ok(None);
                 };
-                if let Some(refine_pred) = self.space_refinements.get(span).cloned() {
-                    base_spec.predicate =
-                        SpacePredicateExpr::conjoin(base_spec.predicate, refine_pred);
-                }
+                let Some(refine_pred) = self.space_refinements.get(span).cloned() else {
+                    return Ok(None);
+                };
+                base_spec.predicate = SpacePredicateExpr::conjoin(base_spec.predicate, refine_pred);
                 Ok(Some(base_spec))
             }
             SpaceRef::Binary { left, op, right } => {
@@ -4634,10 +4679,10 @@ impl TypeTable {
                 let Some(mut base_spec) = self.resolve_space_ref_domain(base)? else {
                     return Ok(None);
                 };
-                if let Some(refine_pred) = self.space_refinements.get(span).cloned() {
-                    base_spec.predicate =
-                        SpacePredicateExpr::conjoin(base_spec.predicate, refine_pred);
-                }
+                let Some(refine_pred) = self.space_refinements.get(span).cloned() else {
+                    return Ok(None);
+                };
+                base_spec.predicate = SpacePredicateExpr::conjoin(base_spec.predicate, refine_pred);
                 Ok(Some(base_spec))
             }
             SpaceRef::Binary { left, op, right } => {

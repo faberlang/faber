@@ -51,6 +51,8 @@ impl TypeTable {
             space_domains: FxHashMap::default(),
             space_mappings: FxHashMap::default(),
             space_refinements: FxHashMap::default(),
+            reserved_space_refinements: FxHashSet::default(),
+            next_imported_space_refinement: Some(u32::MAX),
         };
 
         for prim in REQUIRED_PRIMITIVES {
@@ -185,6 +187,12 @@ impl TypeTable {
     #[allow(clippy::cast_possible_truncation)]
     pub(super) fn intern_unmarked(&mut self, ty: Type) -> TypeId {
         let ty = Self::canonicalize_for_intern(ty);
+        if let Type::Point(space) = &ty {
+            crate::space::collect_space_refinement_spans(
+                space,
+                &mut self.reserved_space_refinements,
+            );
+        }
         if let Some(&id) = self.intern_map.get(&ty) {
             return id;
         }
@@ -689,6 +697,15 @@ impl TypeTable {
             .iter()
             .position(|expr| matches!(expr, IndexExpr::Literal(1)))
             .map(|index| IndexId(index as u32));
+        let mut reserved_space_refinements = FxHashSet::default();
+        for ty in &snapshot.types {
+            if let Type::Point(space) = ty {
+                crate::space::collect_space_refinement_spans(
+                    space,
+                    &mut reserved_space_refinements,
+                );
+            }
+        }
         Ok(Self {
             types: snapshot.types,
             intern_map,
@@ -737,6 +754,8 @@ impl TypeTable {
             space_domains: FxHashMap::default(),
             space_mappings: FxHashMap::default(),
             space_refinements: FxHashMap::default(),
+            reserved_space_refinements,
+            next_imported_space_refinement: Some(u32::MAX),
         })
     }
 
