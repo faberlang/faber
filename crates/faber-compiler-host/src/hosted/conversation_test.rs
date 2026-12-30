@@ -204,8 +204,16 @@ fn mesh_conversation_provenance_correlation_and_cleanup() {
     assert!(service.unregister(owner));
 }
 
-#[test]
-fn reply_requires_the_owner_to_receive_the_request() {
+fn conversation_receive_fixture(
+    port: u16,
+    seed: u8,
+) -> (
+    HostedConversations,
+    AgentHandle,
+    AgentAddress,
+    AgentAddress,
+    RuntimeId,
+) {
     let runtime = RuntimeId::generate().unwrap();
     let owner = AgentHandle::allocate(HandleKind::Agent).unwrap();
     let peer_runtime = RuntimeId::generate().unwrap();
@@ -215,12 +223,10 @@ fn reply_requires_the_owner_to_receive_the_request() {
     )
     .unwrap();
     let local = AgentAddress::new(runtime.clone(), owner).unwrap();
-    let seed = [51_u8; 32];
-    let peer_seed = [52_u8; 32];
     let identity = MeshIdentity::new(
         runtime.clone(),
-        &seed,
-        vec![(peer_runtime, public(&peer_seed))],
+        &[seed; 32],
+        vec![(peer_runtime.clone(), public(&[seed.wrapping_add(1); 32]))],
     )
     .unwrap();
     let grant = PeerGrant {
@@ -230,7 +236,7 @@ fn reply_requires_the_owner_to_receive_the_request() {
     };
     let mesh = HostedMesh::start_authenticated(
         runtime,
-        448,
+        port,
         "tcp://127.0.0.1:0",
         faber_leaf::Arg::Nil,
         grant,
@@ -246,12 +252,104 @@ fn reply_requires_the_owner_to_receive_the_request() {
             .unwrap(),
         local
     );
+    (service, owner, local, peer, peer_runtime)
+}
+
+#[test]
+fn receive_before_delivery_parks_one_waiter_and_completes_once_on_delivery() {
+    let (service, owner, local, peer, peer_runtime) = conversation_receive_fixture(449, 53);
+    let peer_handle = peer.handle;
+    let (tx, rx) = mpsc::channel();
+    let mut state = service.state.lock().unwrap();
+    let mut done = Vec::new();
+    state.command(
+        Command {
+            owner,
+            action: Action::Receive,
+            call_id: "receive-1".into(),
+            args: json!({}),
+            call: Call {
+                done: Box::new(move |out| {
+                    tx.send(out).unwrap();
+                }),
+                cancelled: Arc::new(AtomicBool::new(false)),
+                expires: Instant::now() + Duration::from_secs(1),
+            },
+        },
+        &mut done,
+    );
+    assert!(done.is_empty(), "parked receive must not complete early");
+    assert!(matches!(rx.try_recv(), Err(mpsc::TryRecvError::Empty)));
+    assert_eq!(state.waiting_count, 1);
+    assert!(state.waiting_owners.contains(&owner));
+    assert!(state.sessions[&owner].waiting.is_some());
+    assert!(state.sessions[&owner].inbox.is_empty());
+    assert!(state.incoming.is_empty());
+
+    state.deliver(
+        AgentEnvelope {
+            origin: peer,
+            destination: local.clone(),
+            conversation: "parked-fixture".into(),
+            request: "request-parked".into(),
+            kind: MessageKind::Request,
+            tool_call_id: Some("provider-parked".into()),
+            payload: json!("parked-question"),
+        },
+        &mut done,
+    );
+    assert_eq!(done.len(), 1, "delivery completes the parked receive once");
+    assert_eq!(state.waiting_count, 0);
+    assert!(!state.waiting_owners.contains(&owner));
+    assert!(state.sessions[&owner].waiting.is_none());
+    assert!(
+        state.sessions[&owner].inbox.is_empty(),
+        "a woken waiter consumes the delivery directly, not via the inbox"
+    );
+    assert_eq!(state.incoming.len(), 1);
+    let token = *state.incoming.keys().next().unwrap();
+    assert_eq!(state.incoming[&token].envelope.destination, local);
+    assert_eq!(state.incoming[&token].envelope.origin.handle, peer_handle);
+    assert_eq!(
+        state.incoming[&token].envelope.tool_call_id.as_deref(),
+        Some("provider-parked")
+    );
+    let (call, result) = done.pop().unwrap();
+    drop(state);
+    finish(call, result);
+
+    let TaskOutcome::Completed(wire) = rx.recv().unwrap() else {
+        panic!("parked receive should complete on delivery");
+    };
+    let receipt: Value = serde_json::from_str(&wire).unwrap();
+    assert_eq!(receipt["token"], token);
+    assert_eq!(receipt["conversation"], "parked-fixture");
+    assert_eq!(receipt["message"], "parked-question");
+    assert_eq!(receipt["source"]["kind"], "peer");
+    assert_eq!(receipt["source"]["runtime"], peer_runtime.as_str());
+    assert_eq!(receipt["source"]["agent"], peer_handle.to_string());
+    assert!(
+        matches!(rx.try_recv(), Err(mpsc::TryRecvError::Disconnected)),
+        "parked receive must complete exactly once; its sender drops after that completion"
+    );
+    let state = service.state.lock().unwrap();
+    assert_eq!(state.waiting_count, 0);
+    assert!(state.sessions[&owner].waiting.is_none());
+    assert!(state.sessions[&owner].inbox.is_empty());
+    drop(state);
+    assert!(service.unregister(owner));
+}
+
+#[test]
+fn reply_requires_the_owner_to_receive_the_request() {
+    let (service, owner, local, peer, peer_runtime) = conversation_receive_fixture(448, 51);
+    let peer_handle = peer.handle;
     let mut state = service.state.lock().unwrap();
     let mut done = Vec::new();
     state.deliver(
         AgentEnvelope {
             origin: peer,
-            destination: local,
+            destination: local.clone(),
             conversation: "fixture".into(),
             request: "request-1".into(),
             kind: MessageKind::Request,
@@ -261,7 +359,14 @@ fn reply_requires_the_owner_to_receive_the_request() {
         &mut done,
     );
     assert!(done.is_empty());
+    assert_eq!(state.waiting_count, 0);
+    assert!(!state.waiting_owners.contains(&owner));
+    assert!(state.sessions[&owner].waiting.is_none());
+    assert_eq!(state.sessions[&owner].inbox.len(), 1);
+    assert_eq!(state.incoming.len(), 1);
     let token = *state.sessions[&owner].inbox.front().unwrap();
+    assert_eq!(state.incoming[&token].envelope.destination, local);
+    assert_eq!(state.incoming[&token].envelope.origin.handle, peer_handle);
     let mut command = |state: &mut State, action, args| {
         state.command(
             Command {
@@ -291,7 +396,23 @@ fn reply_requires_the_owner_to_receive_the_request() {
     )
     .unwrap();
     assert_eq!(receipt["token"], token);
+    assert_eq!(receipt["conversation"], "fixture");
     assert_eq!(receipt["message"], "question");
+    assert_eq!(receipt["source"]["kind"], "peer");
+    assert_eq!(receipt["source"]["runtime"], peer_runtime.as_str());
+    assert_eq!(receipt["source"]["agent"], peer_handle.to_string());
+    assert!(
+        state.sessions[&owner].inbox.is_empty(),
+        "receive drains the single queued inbox entry once"
+    );
+    assert!(state.sessions[&owner].waiting.is_none());
+    assert_eq!(state.waiting_count, 0);
+    assert!(!state.waiting_owners.contains(&owner));
+    assert_eq!(
+        state.incoming.len(),
+        1,
+        "incoming is retained until reply, so the token remains replyable"
+    );
     assert!(command(&mut state, Action::Reply, reply).is_none());
     let response = state.outbound.pop_front().unwrap().envelope;
     assert_eq!(response.kind, MessageKind::Reply);
@@ -299,6 +420,9 @@ fn reply_requires_the_owner_to_receive_the_request() {
     assert_eq!(response.tool_call_id.as_deref(), Some("provider-1"));
     assert_eq!(response.payload, "answer");
     assert!(state.incoming.is_empty());
+    assert_eq!(state.waiting_count, 0);
+    assert!(state.sessions[&owner].waiting.is_none());
+    assert!(state.sessions[&owner].inbox.is_empty());
 }
 
 #[test]
