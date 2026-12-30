@@ -1,4 +1,4 @@
-use super::{TestToolConfig, register_test_tool};
+use super::{MAX_TEST_PATHS, TestToolConfig, register_test_tool};
 use crate::CliDispatch;
 use radix_mcp::{Server, ServerConfig, WorkspaceRoots};
 use serde_json::{Value, json};
@@ -189,5 +189,119 @@ printf '{"passed":1,"failed":0,"blocked":0,"skipped":0,"success":true,"cases":[]
 
     let _ = fs::remove_dir_all(&ws);
     let _ = fs::remove_dir_all(&outside);
+    let _ = fs::remove_dir_all(&bin_dir);
+}
+
+#[test]
+fn faber_test_rejects_oversized_paths_list_and_declares_schema_cap() {
+    let ws = scratch_dir("ws-cap");
+    let roots = WorkspaceRoots::new([&ws]).expect("roots");
+    let host = CliDispatch::with_options(Server::new(ServerConfig::default()), false);
+    register_test_tool(
+        &host,
+        TestToolConfig::new(PathBuf::from("unused-faber"), roots),
+    );
+
+    let listed = host.tools_list();
+    let schema = listed["tools"]
+        .as_array()
+        .expect("tools")
+        .iter()
+        .find(|t| t["name"] == "faber_test")
+        .expect("faber_test tool");
+    assert_eq!(
+        schema["inputSchema"]["properties"]["paths"]["maxItems"],
+        MAX_TEST_PATHS
+    );
+
+    let oversized: Vec<&str> = vec!["missing.fab"; MAX_TEST_PATHS + 1];
+    let reply = host.call_tool("faber_test", &json!({ "paths": oversized }));
+    let expected = format!("at most {MAX_TEST_PATHS} entries");
+    assert!(reply.contains(&expected), "reply: {reply}");
+
+    let _ = fs::remove_dir_all(&ws);
+}
+
+#[cfg(unix)]
+#[test]
+fn multi_target_pool_runs_more_than_four_targets_in_input_order() {
+    let ws = scratch_dir("ws-pool");
+    let bin_dir = scratch_dir("bin-pool");
+    let names: Vec<String> = (0..6).map(|i| format!("t{i}.fab")).collect();
+    for name in &names {
+        fs::write(ws.join(name), "").expect("write target");
+    }
+
+    let fake = write_fake_faber(
+        &bin_dir,
+        r#"
+if [ "$1" != "test" ] || [ "$2" != "--json" ]; then
+    echo "bad invocation: $*" >&2
+    exit 64
+fi
+target=""
+for arg in "$@"; do target="$arg"; done
+base=$(basename "$target")
+case "$base" in
+    t0.fab) sleep 0.06; count=1 ;;
+    t1.fab) sleep 0.01; count=2 ;;
+    t2.fab) sleep 0.01; count=3 ;;
+    t3.fab) sleep 0.01; count=4 ;;
+    t4.fab) sleep 0.01; count=5 ;;
+    t5.fab) sleep 0.01; count=6 ;;
+    *) echo "unexpected target: $base" >&2; exit 65 ;;
+esac
+printf '{"passed":%s,"failed":0,"blocked":0,"skipped":0,"success":true,"cases":[]}\n' "$count"
+"#,
+    );
+
+    let roots = WorkspaceRoots::new([&ws]).expect("roots");
+    let host = CliDispatch::with_options(Server::new(ServerConfig::default()), false);
+    register_test_tool(&host, TestToolConfig::new(fake, roots));
+
+    let raw = host.call_tool("faber_test", &json!({ "paths": names }));
+    let report: Value = serde_json::from_str(&raw).expect("pool json");
+    assert_eq!(report["success"], true);
+    assert_eq!(report["passed"], 21);
+    assert_eq!(report["failed"], 0);
+    let targets = report["targets"].as_array().expect("targets array");
+    assert_eq!(targets.len(), names.len());
+    for (idx, (expected, entry)) in names.iter().zip(targets.iter()).enumerate() {
+        assert_eq!(entry["target"], expected.as_str());
+        assert_eq!(entry["passed"], idx + 1);
+        assert_eq!(entry["success"], true);
+    }
+
+    let _ = fs::remove_dir_all(&ws);
+    let _ = fs::remove_dir_all(&bin_dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn faber_test_non_json_stdout_falls_back_to_diagnostics() {
+    let ws = scratch_dir("ws-nonjson");
+    let bin_dir = scratch_dir("bin-nonjson");
+    fs::write(ws.join("a.fab"), "").expect("write target");
+
+    let fake = write_fake_faber(
+        &bin_dir,
+        r#"
+printf 'compiler panic: unexpected output\n'
+exit 7
+"#,
+    );
+
+    let roots = WorkspaceRoots::new([&ws]).expect("roots");
+    let host = CliDispatch::with_options(Server::new(ServerConfig::default()), false);
+    register_test_tool(&host, TestToolConfig::new(fake, roots));
+
+    let raw = host.call_tool("faber_test", &json!({ "path": "a.fab" }));
+    let report: Value = serde_json::from_str(&raw).expect("fallback json");
+    assert_eq!(report["target"], "a.fab");
+    assert_eq!(report["success"], false);
+    assert_eq!(report["exit_code"], 7);
+    assert_eq!(report["diagnostics"], "compiler panic: unexpected output");
+
+    let _ = fs::remove_dir_all(&ws);
     let _ = fs::remove_dir_all(&bin_dir);
 }

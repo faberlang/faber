@@ -25,6 +25,9 @@ mod test_tool_test;
 /// Maximum number of targets executed concurrently in one multi-path `faber_test` call.
 const MAX_PARALLEL_TARGETS: usize = 4;
 
+/// Maximum number of targets accepted in one multi-path `faber_test` call.
+const MAX_TEST_PATHS: usize = 64;
+
 /// Register the `faber_test` plugin on `dispatch`.
 pub fn register_test_tool(dispatch: &CliDispatch, config: TestToolConfig) {
     dispatch.register_tool(Arc::new(FaberTestTool {
@@ -112,6 +115,12 @@ fn parse_targets(
         };
         if items.is_empty() {
             return Err("argument 'paths' must not be empty".to_owned());
+        }
+        if items.len() > MAX_TEST_PATHS {
+            return Err(format!(
+                "argument 'paths' accepts at most {MAX_TEST_PATHS} entries (got {})",
+                items.len()
+            ));
         }
         let mut resolved = Vec::with_capacity(items.len());
         for item in items {
@@ -276,7 +285,7 @@ impl AgentTool for FaberTestTool {
                 "type": "object",
                 "properties": {
                     "path": { "type": "string" },
-                    "paths": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+                    "paths": { "type": "array", "items": { "type": "string" }, "minItems": 1, "maxItems": MAX_TEST_PATHS },
                     "name_filter": { "type": "string" },
                     "suite": { "type": "string" },
                     "test_name": { "type": "string" },
