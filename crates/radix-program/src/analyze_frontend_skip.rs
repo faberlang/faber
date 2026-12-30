@@ -578,10 +578,8 @@ fn analyze_package_with_frontend_skip_inner(
         let id_to_path: BTreeMap<&ModuleId, &PathBuf> =
             path_to_id.iter().map(|(path, id)| (id, path)).collect();
         imports
-            .local
-            .values()
-            .flatten()
-            .filter_map(|(_, target_id)| id_to_path.get(target_id).map(|path| (*path).clone()))
+            .local_targets()
+            .filter_map(|target_id| id_to_path.get(target_id).map(|path| (*path).clone()))
             .collect()
     };
     let linked_library_crates = crate::artifact_plan::linked_library_crate_map(&spec.package_root);

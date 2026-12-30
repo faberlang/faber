@@ -42,6 +42,9 @@ pub use analyze_carried::link_snapshot_entry;
 #[cfg(feature = "hir-fhir")]
 #[path = "analyze_carried_package.rs"]
 pub mod analyze_carried_package;
+#[path = "module_graph.rs"]
+mod module_graph;
+pub use module_graph::ModuleGraph;
 #[path = "analyze_frontend_skip.rs"]
 mod analyze_frontend_skip;
 /// Opt-in thread-local counters for package analysis phases.
@@ -164,98 +167,6 @@ pub fn apply_remaining_diagnostic_policy(
 /// Re-exported so analysis and artifact consumers use the same key type; HIR,
 /// definition, type, and symbol identities remain local to each analyzed module.
 pub use crate::artifact_plan::ModuleId;
-
-/// Resolved local and library import edges for an [`AnalyzedProgram`].
-///
-/// Package loading resolves import declarations and expands library bindings;
-/// this carrier stores the resulting edges without resolving them itself. Target
-/// assembly and MIR linking use these edges rather than infer dependencies from
-/// node order. The default graph is empty. Insertion preserves the first
-/// occurrence of each binding/target pair; it does not check node membership,
-/// reject competing targets for one binding, or detect cycles.
-#[derive(Clone, Default)]
-pub struct ModuleGraph {
-    /// Local source edges: importer → `(binding, imported module)`.
-    local: BTreeMap<ModuleId, Vec<(String, ModuleId)>>,
-    /// Library edges: importer → expanded library bindings.
-    library: BTreeMap<ModuleId, Vec<LibraryImportBinding>>,
-}
-
-impl ModuleGraph {
-    /// Record a local import binding from importer `from` to provider `to`.
-    ///
-    /// An identical binding/target pair is ignored; other edges append in call
-    /// order. Both IDs should use the enclosing program's identity namespace.
-    /// Neither endpoint has to be present in a node map for insertion to succeed.
-    pub fn insert_local(&mut self, from: ModuleId, binding: String, to: ModuleId) {
-        let edges = self.local.entry(from).or_default();
-        if !edges
-            .iter()
-            .any(|(existing, target)| existing == &binding && target == &to)
-        {
-            edges.push((binding, to));
-        }
-    }
-
-    /// Record a resolved library binding for importer `from`.
-    ///
-    /// A matching binding name and resolved module keeps the first record,
-    /// including its visibility and span; otherwise the record is appended.
-    /// Resolution and expansion must be performed by the caller. `from` should
-    /// use the enclosing program's identity namespace, but is not checked against
-    /// its nodes. Insertion neither reads nor analyzes the library interface.
-    pub fn insert_library(&mut self, from: ModuleId, binding: LibraryImportBinding) {
-        let edges = self.library.entry(from).or_default();
-        if !edges.iter().any(|existing| {
-            existing.binding == binding.binding && existing.module == binding.module
-        }) {
-            edges.push(binding);
-        }
-    }
-
-    /// Borrow the `(binding, target)` edges from `from` in insertion order.
-    ///
-    /// An unknown importer or one with no local imports returns an empty slice.
-    /// The graph does not guarantee that any target has an analyzed node.
-    pub fn local_edges(&self, from: &ModuleId) -> &[(String, ModuleId)] {
-        self.local.get(from).map_or(&[], Vec::as_slice)
-    }
-
-    /// Iterate local targets in edge order, excluding library imports.
-    ///
-    /// Different bindings to the same target produce repeated IDs. An unknown
-    /// importer or one with no local edges produces an empty iterator.
-    pub fn local_successors(&self, from: &ModuleId) -> impl Iterator<Item = &ModuleId> {
-        self.local_edges(from).iter().map(|(_, target)| target)
-    }
-
-    /// Collect roots and every transitively reachable local target.
-    ///
-    /// Roots are included even if they have no graph entry. The returned set is
-    /// sorted by `ModuleId`, not traversal order; empty roots yield an empty set.
-    /// A visited set makes repeated roots, shared dependencies, and cycles finite.
-    /// Library edges are deliberately outside this closure.
-    pub fn local_closure<'a, I>(&self, roots: I) -> BTreeSet<ModuleId>
-    where
-        I: IntoIterator<Item = &'a ModuleId>,
-    {
-        let mut seen = BTreeSet::new();
-        let mut pending = VecDeque::new();
-        for root in roots {
-            if seen.insert(root.clone()) {
-                pending.push_back(root.clone());
-            }
-        }
-        while let Some(id) = pending.pop_front() {
-            for successor in self.local_successors(&id) {
-                if seen.insert(successor.clone()) {
-                    pending.push_back(successor.clone());
-                }
-            }
-        }
-        seen
-    }
-}
 
 /// Package graph with coherent per-module analysis and cross-module contracts.
 ///
@@ -1328,10 +1239,8 @@ fn analyze_package_spec_with_captures(
     // Error-bearing graphs are still discarded at the package boundary.
     let mut imports = build_module_graph(&spec, &files, &path_to_id, library_resolver);
     let imported_local_paths: BTreeSet<PathBuf> = imports
-        .local
-        .values()
-        .flatten()
-        .filter_map(|(_, target_id)| real_nodes.get(target_id).cloned())
+        .local_targets()
+        .filter_map(|target_id| real_nodes.get(target_id).cloned())
         .collect();
     let mut carried_links: Option<BTreeMap<PathBuf, BTreeMap<String, PathBuf>>> = None;
 
