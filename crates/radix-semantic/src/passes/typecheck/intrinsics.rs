@@ -3555,7 +3555,48 @@ fn resolve_return_type(
                 _ => checker.error_type,
             }
         }
-        IntrinsicReturnKind::Int => checker.number_type(),
+        IntrinsicReturnKind::Int => {
+            if entry.receiver == IntrinsicReceiver::Space
+                && matches!(entry.faber_name, "capacitas" | "longitudo")
+                && let Some(Type::Space(def_id)) = ctx.receiver_ty.map(|ty| checker.types.get(ty))
+                && let Some(spec) = checker.types.space_domain(*def_id)
+            {
+                // A deferred membership count is bounded by capacity, never equal to it
+                // by assumption. Its result type must accommodate that bound.
+                let exact = if entry.faber_name == "longitudo" {
+                    spec.cardinality(checker.types)
+                        .ok()
+                        .and_then(|c| c.exact().cloned())
+                } else {
+                    spec.capacity(checker.types).ok().flatten()
+                };
+                let count = exact
+                    .clone()
+                    .or_else(|| spec.capacity(checker.types).ok().flatten());
+                if let Some(exact) = exact
+                    && let Some(width) = ctx.expected_ty.and_then(|ty| checker.plain_int_width(ty))
+                    && let Some((_, max)) = width.integer_bounds_magnus()
+                    && exact.to_magnus() > max
+                {
+                    checker.number_literal_out_of_range(span);
+                }
+                if let Some(count) = count {
+                    if count.to_u128().is_some_and(|n| n <= i64::MAX as u128) {
+                        return checker.number_type();
+                    }
+                    let width = match u16::try_from(count.bit_len()) {
+                        Ok(64) => NumericWidth::U64,
+                        Ok(bits) => NumericWidth::UnsignedBits(bits),
+                        Err(_) => NumericWidth::Inf,
+                    };
+                    return checker.types.sized_numeric(Primitive::Int, width);
+                }
+                return checker
+                    .types
+                    .sized_numeric(Primitive::Int, NumericWidth::Inf);
+            }
+            checker.number_type()
+        }
         IntrinsicReturnKind::IntFromFloat => {
             resolve_rounding_return_type(checker, ctx.receiver_ty, ctx.expected_ty)
         }

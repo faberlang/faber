@@ -456,6 +456,19 @@ impl FunctionBuilder<'_> {
         }
     }
 
+    fn lower_space_count_constant(
+        &mut self,
+        count: &radix_types::space_count::SpaceCount,
+        ty: MirType,
+        span: Span,
+    ) -> MirOperand {
+        if let Some(value) = count.to_u128().and_then(|n| i64::try_from(n).ok()) {
+            return MirOperand::Constant(MirConstant::Int(value));
+        }
+        let value = MirOperand::Constant(super::inf_literal_constant(&count.to_string()));
+        self.assign_temp(MirValueKind::Operand(value), ty, span)
+    }
+
     pub(super) fn lower_method_call(
         &mut self,
         receiver: &HirExpression,
@@ -492,28 +505,32 @@ impl FunctionBuilder<'_> {
                 .clone()
         {
             let name = self.resolve_method_name(method)?.to_owned();
-            let descriptor = match super::space::SpaceLoweringDescriptor::from_space_def(def_id, self.types) {
-                Some(Ok(descriptor)) => descriptor,
-                _ => {
-                    self.errors
-                        .push(MirError::not_yet(expr.span, "space introspection requires a concrete domain"));
-                    return None;
-                }
+            let Some(spec) = self.types.space_domain(def_id).cloned() else {
+                self.errors
+                    .push(MirError::not_yet(expr.span, "space introspection requires a concrete domain"));
+                return None;
             };
             let ty = self.expr_ty(expr)?;
             return match name.as_str() {
-                "rank" => Some(MirOperand::Constant(MirConstant::Int(i64::try_from(descriptor.rank()).ok()?))),
-                "capacitas" => match i64::try_from(descriptor.capacity()) {
-                    Ok(value) => Some(MirOperand::Constant(MirConstant::Int(value))),
-                    Err(_) => {
-                        self.errors
-                            .push(MirError::not_yet(expr.span, "space capacity exceeds host index range"));
-                        None
+                "rank" => Some(MirOperand::Constant(MirConstant::Int(i64::try_from(spec.axes.len()).ok()?))),
+                "capacitas" => {
+                    let count = spec.capacity(self.types).ok().flatten();
+                    match count {
+                        Some(count) => Some(self.lower_space_count_constant(&count, ty, expr.span)),
+                        None => {
+                            self.errors
+                                .push(MirError::not_yet(expr.span, "space capacity requires a concrete domain"));
+                            None
+                        }
                     }
-                },
+                }
                 "shape" => {
-                    let fields = descriptor
-                        .extents()
+                    let Some(extents) = spec.concrete_shape(self.types).ok().flatten() else {
+                        self.errors
+                            .push(MirError::not_yet(expr.span, "space shape requires a concrete domain"));
+                        return None;
+                    };
+                    let fields = extents
                         .iter()
                         .map(|extent| {
                             i64::try_from(*extent)
@@ -534,17 +551,26 @@ impl FunctionBuilder<'_> {
                     ))
                 }
                 "longitudo" => {
-                    let count = descriptor.spec.cardinality(self.types).ok()?;
+                    let Ok(count) = spec.cardinality(self.types) else {
+                        self.errors
+                            .push(MirError::not_yet(expr.span, "space cardinality could not be computed"));
+                        return None;
+                    };
                     match count.exact() {
-                        Some(count) => match count.to_u128().and_then(|n| i64::try_from(n).ok()) {
-                            Some(count) => Some(MirOperand::Constant(MirConstant::Int(count))),
-                            None => {
-                                self.errors
-                                    .push(MirError::not_yet(expr.span, "space cardinality exceeds host index range"));
-                                None
-                            }
-                        },
-                        None => self.lower_space_cardinality(&descriptor, expr),
+                        Some(count) => Some(self.lower_space_count_constant(count, ty, expr.span)),
+                        None => {
+                            let descriptor = match super::space::SpaceLoweringDescriptor::from_spec(&spec, self.types) {
+                                Ok(descriptor) => descriptor,
+                                Err(_) => {
+                                    self.errors.push(MirError::not_yet(
+                                        expr.span,
+                                        "deferred space cardinality exceeds host traversal limits",
+                                    ));
+                                    return None;
+                                }
+                            };
+                            self.lower_space_cardinality(&descriptor, expr)
+                        }
                     }
                 }
                 "ordinalis" | "indices" => {
@@ -552,6 +578,16 @@ impl FunctionBuilder<'_> {
                         self.errors
                             .push(MirError::validation(expr.span, "space point query arity mismatch"));
                         return None;
+                    };
+                    let descriptor = match super::space::SpaceLoweringDescriptor::from_spec(&spec, self.types) {
+                        Ok(descriptor) => descriptor,
+                        Err(_) => {
+                            self.errors.push(MirError::not_yet(
+                                expr.span,
+                                "space point query requires a concrete dense layout",
+                            ));
+                            return None;
+                        }
                     };
                     self.lower_space_point_query(&descriptor, &arg.expr, expr, name == "indices")
                 }
