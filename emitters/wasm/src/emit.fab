@@ -2663,7 +2663,9 @@ class WasmEmitter {
 
         let signed wide ← et.wide_width_signed(self.trees[self.tree_idx], self.type_nodes, mut self.resolved_types, res_ty_id)
 
-        if wide ≢ 0 or tk ≡ "wide" or (es.is_comparison_op(op) and rtk ≡ "wide") {
+        let bool mixed_i64_cmp ← tk ≡ "int" and rtk ≡ "int" and es.is_comparison_op(op) and (self.word_width(lty) ≡ 64) ≢ (self.word_width(rty) ≡ 64)
+
+        if wide ≢ 0 or tk ≡ "wide" or (es.is_comparison_op(op) and rtk ≡ "wide") or mixed_i64_cmp {
             let bool res_u64 ← wide ≡ 0 and self.is_unsigned_i64_result(res_ty_id)
             self.emit_wide_binary(mut st, op, lhs_node, rhs_node, wide, res_u64)
             return

@@ -411,6 +411,8 @@ fn word_width(
 
     let string head ← hir.head_sym(htree, nid)
 
+    if is_unsigned_primitive_node(htree, nid) then return 64
+
     if head ≡ "bits" then return bits_width(htree, type_nodes, mut resolved_types, ty_id)
 
     if head ≡ "saturating-word" {
@@ -773,6 +775,7 @@ fn is_plain_i64_int(
     return hir.atom_text(htree, hir.kid_at(htree, nid, 1)) ∈ ["int", "signed"]
 }
 
+@ public
 fn is_unsigned_primitive_node(sexp.Tree htree, signed nid) → bool {
     if hir.head_sym(htree, nid) ≢ "primitive" or hir.kid_count(htree, nid) ≺ 2 {
         return false
@@ -851,4 +854,46 @@ fn conv_round_mode(sexp.Tree htree, signed conv_node) → signed {
         case "half_even" { return 3 }
         default { return 0 }
     }
+}
+
++++ faber test
+import from "norma:sexp"
+
+import from "./hir"
+
+fn make_type_tree(string doc) → sexp.Tree {
+    return sexp.parse(doc) ⊥ sexp.Tree { nodes ← [], kids ← [], root ← -1, quoted_symbols ← empty }
+}
+
+test "word_width treats bare primitive unsigned as 64-bit unsigned" {
+    let sexp.Tree t ← make_type_tree(«((primitive unsigned) (primitive signed) (primitive int) (alias BigU 0) (ref mutable 0) (sized-numeric int u8) (sized-numeric int u16) (sized-numeric int u32) (sized-numeric int u64) (sized-numeric int i64) (sized-numeric int (unsigned-bits 128)))»)
+    let list<signed> tn ← hir.kids_or_empty(t, t.root)
+    mut list<signed> res ← []
+
+    for exclusive tn.length() let ? {
+        res.append(-2)
+    }
+
+    assert word_width(t, tn, mut res, 0) ≡ 64
+    assert word_width(t, tn, mut res, 1) ≡ 0
+    assert word_width(t, tn, mut res, 2) ≡ 0
+    assert word_width(t, tn, mut res, 3) ≡ 64
+    assert word_width(t, tn, mut res, 4) ≡ 64
+    assert word_width(t, tn, mut res, 5) ≡ 8
+    assert word_width(t, tn, mut res, 6) ≡ 16
+    assert word_width(t, tn, mut res, 7) ≡ 32
+    assert word_width(t, tn, mut res, 8) ≡ 64
+    assert word_width(t, tn, mut res, 9) ≡ 0
+    assert word_width(t, tn, mut res, 10) ≡ 0
+    assert is_unsigned_primitive_node(t, tn[0])
+    assert ¬is_unsigned_primitive_node(t, tn[1])
+    assert ¬is_unsigned_primitive_node(t, tn[8])
+    let list<signed> ws0 ← int_target_width_sign(t, tn, mut res, 0)
+    let list<signed> ws1 ← int_target_width_sign(t, tn, mut res, 1)
+    let list<signed> ws3 ← int_target_width_sign(t, tn, mut res, 3)
+    let list<signed> ws4 ← int_target_width_sign(t, tn, mut res, 4)
+    assert ws0[0] ≡ 64 and ws0[1] ≡ 1
+    assert ws1[0] ≡ 64 and ws1[1] ≡ 0
+    assert ws3[0] ≡ 64 and ws3[1] ≡ 1
+    assert ws4[0] ≡ 64 and ws4[1] ≡ 1
 }

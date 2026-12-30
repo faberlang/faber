@@ -1649,7 +1649,7 @@ fn emit_scalar_eq_tail_in(
 ) → void {
     let bool l_uns ← tk ≡ "int" and et.word_width(htree, type_nodes, mut resolved_types, lty) ≡ 64
     let bool r_uns ← rtk ≡ "int" and et.word_width(htree, type_nodes, mut resolved_types, rty) ≡ 64
-    eo.emit_exact_num_eq_tail(mut st, mod, tk, l_uns, rtk, r_uns, op ≡ "approx-not-eq" or op ≡ "strict-not-eq")
+    eo.emit_exact_num_eq_tail(mut st, mod, tk, l_uns, rtk, r_uns, op ∈ ["not-eq", "ne", "approx-not-eq", "strict-not-eq"])
 }
 
 @ public
