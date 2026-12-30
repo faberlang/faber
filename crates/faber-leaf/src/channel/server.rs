@@ -5,7 +5,9 @@ use super::conn::{INITIAL_STREAM_WINDOW, WINDOW_UPDATE_THRESHOLD, WireConn};
 use super::engine::ChannelEngine;
 use super::tls::TlsServerBundle;
 use super::transport::{ResolvedEndpoint, TransportListener};
-use super::types::{KIND_LISTENER, KIND_SERVER_CLIENT, ListenerEntry, ServerClient, make_token};
+use super::types::{
+    KIND_LISTENER, KIND_SERVER_CLIENT, ListenerEntry, ReadPeer, ServerClient, make_token,
+};
 use faber_channel_wire::protocol::{FLAG_END_STREAM, FrameKind, RawFrame, Value, encode_value_vec};
 use faber_channel_wire::sys::{
     DEFAULT_UDS_BUF_BYTES, peer_uid, set_nonblocking, tune_socket_buffers,
@@ -29,6 +31,7 @@ impl ChannelEngine {
         let Some(mut sc) = self.server_clients.remove(&scid) else {
             return;
         };
+        self.read_queue.unregister(sc.ready_token);
         let fd = sc.conn.stream.as_raw_fd();
         self.reactor.del_read(fd);
         drop(self.reactor.set_write(fd, sc.conn.token, false));
@@ -326,17 +329,26 @@ impl ChannelEngine {
                 }
                 tune_socket_buffers(fd, DEFAULT_UDS_BUF_BYTES);
             }
+            let has_buffered = stream.has_buffered_read();
             let scid = self.next_scid;
             self.next_scid = self.next_scid.saturating_add(1);
+            let Some(ready_token) = self.read_queue.register(ReadPeer::ServerClient(scid)) else {
+                continue;
+            };
             let token = make_token(KIND_SERVER_CLIENT, scid);
             if self.reactor.add_read(fd, token).is_err() {
+                self.read_queue.unregister(ready_token);
                 continue;
+            }
+            if has_buffered {
+                self.read_queue.mark_ready(ready_token);
             }
             self.server_clients.insert(
                 scid,
                 ServerClient {
                     listener_name,
                     conn: WireConn::new(token, stream),
+                    ready_token,
                     convs: HashMap::new(),
                 },
             );
