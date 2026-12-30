@@ -191,3 +191,148 @@ fn history_views_branch_snapshot_and_reclaim() -> Result<(), String> {
     }
     Ok(())
 }
+
+#[test]
+fn history_compaction_retains_originals_atomically() -> Result<(), String> {
+    let session = HistorySession::new(HistoryBudget {
+        max_payload_bytes: 4096,
+        max_references: 100,
+    });
+    let message = |role, body: &[u8]| Content::Message {
+        role,
+        origin: "source".into(),
+        body: body.to_vec(),
+    };
+    let summary = || message(Role::User, b"summary");
+    let mut parent = session.view();
+    let items = [
+        message(Role::System, b"instructions"),
+        message(Role::User, b"before"),
+        Content::AssistantCall {
+            origin: "p".into(),
+            call_id: "id".into(),
+            name: "tool".into(),
+            arguments: vec![0, 255],
+        },
+        Content::ToolResult {
+            origin: "t".into(),
+            call_id: "id".into(),
+            body: vec![255, 0],
+        },
+        message(Role::User, b"after"),
+    ];
+    for item in &items {
+        parent.append(item.clone())?;
+    }
+    let mut branch = parent.fork_prefix(parent.len())?;
+    let sibling = parent.snapshot();
+    let before = session.stats();
+    assert!(
+        branch
+            .replace_range(1..2, message(Role::Assistant, b"summary"))
+            .is_err()
+    );
+    assert_eq!(session.stats(), before);
+    for range in [0..2, 2..3, 3..4, 4..4, 4..6] {
+        assert!(branch.replace_range(range, summary()).is_err());
+        assert_eq!(session.stats(), before);
+        assert_eq!(
+            branch.iter().map(|(_, c)| c.clone()).collect::<Vec<_>>(),
+            items
+        );
+    }
+    let original_refs = branch.iter().map(|(r, _)| r).collect::<Vec<_>>();
+    let first = branch.replace_range(1..4, summary())?;
+    assert_eq!(
+        branch.iter().map(|(_, c)| c.clone()).collect::<Vec<_>>(),
+        [items[0].clone(), summary(), items[4].clone()]
+    );
+    assert_eq!(
+        parent.iter().map(|(_, c)| c.clone()).collect::<Vec<_>>(),
+        items
+    );
+    assert_eq!(
+        sibling.iter().map(|(_, c)| c.clone()).collect::<Vec<_>>(),
+        items
+    );
+    let originals = branch.originals(1).ok_or("missing originals")?;
+    let originals_again = branch.originals(1).ok_or("missing originals")?;
+    assert!(Arc::ptr_eq(&originals.entries, &originals_again.entries));
+    assert!(originals.originals(0).is_none());
+    drop(originals_again);
+    assert_eq!(
+        originals.iter().map(|(r, _)| r).collect::<Vec<_>>(),
+        original_refs[1..4]
+    );
+    assert_eq!(
+        originals.iter().map(|(_, c)| c.clone()).collect::<Vec<_>>(),
+        items[1..4]
+    );
+    branch.replace_range(1..2, summary())?;
+    let nested = branch.originals(1).ok_or("missing nested")?;
+    assert_eq!(nested.iter().next().map(|(r, _)| r), Some(first));
+    assert_eq!(
+        nested
+            .originals(0)
+            .ok_or("missing nested originals")?
+            .iter()
+            .map(|(r, _)| r)
+            .collect::<Vec<_>>(),
+        original_refs[1..4]
+    );
+    drop(parent);
+    drop(sibling);
+    drop(originals);
+    drop(nested);
+    for _ in 2..MAX_SUMMARY_DEPTH {
+        branch.replace_range(1..2, summary())?;
+    }
+    let at_limit = session.stats();
+    assert!(branch.replace_range(1..2, summary()).is_err());
+    assert_eq!(session.stats(), at_limit);
+    drop(branch);
+    assert_eq!(
+        session.stats(),
+        HistoryStats {
+            entries: 0,
+            payload_bytes: 0,
+            references: 0
+        }
+    );
+
+    let mut incomplete = session.view();
+    incomplete.append(items[2].clone())?;
+    let before = session.stats();
+    assert!(incomplete.replace_range(0..1, summary()).is_err());
+    assert_eq!(session.stats(), before);
+    drop(incomplete);
+    let mut reused = session.view();
+    for item in [&items[2], &items[3], &items[2], &items[3], &items[2]] {
+        reused.append(item.clone())?;
+    }
+    reused.replace_range(0..2, summary())?;
+    reused.replace_range(1..3, summary())?;
+    let before = session.stats();
+    assert!(reused.replace_range(2..3, summary()).is_err());
+    assert_eq!(session.stats(), before);
+    drop(reused);
+    let mut ambiguous = session.view();
+    ambiguous.append(items[2].clone())?;
+    ambiguous.append(items[2].clone())?;
+    ambiguous.append(items[3].clone())?;
+    let before = session.stats();
+    assert!(ambiguous.replace_range(0..3, summary()).is_err());
+    assert_eq!(session.stats(), before);
+    drop(ambiguous);
+    let limited = HistorySession::new(HistoryBudget {
+        max_payload_bytes: 100,
+        max_references: 1,
+    });
+    let mut view = limited.view();
+    let reference = view.append(message(Role::User, b"one"))?;
+    let before = limited.stats();
+    assert!(view.replace_range(0..1, summary()).is_err());
+    assert_eq!(limited.stats(), before);
+    assert_eq!(view.iter().next().map(|(r, _)| r), Some(reference));
+    Ok(())
+}

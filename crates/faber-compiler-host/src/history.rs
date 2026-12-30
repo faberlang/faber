@@ -222,6 +222,8 @@ struct OwnedEntry {
     store: Arc<std::sync::Mutex<HistoryStore>>,
     reference: HistoryRef,
     content: Arc<Content>,
+    originals: Option<Arc<Vec<Arc<OwnedEntry>>>>,
+    depth: usize,
 }
 
 impl Drop for OwnedEntry {
@@ -233,6 +235,60 @@ impl Drop for OwnedEntry {
         // Only this lease owns removal; shared views hold clones of the lease.
         let _ = store.remove(self.reference);
     }
+}
+
+/// Bound both provenance traversal depth and the recursive release of leases.
+pub const MAX_SUMMARY_DEPTH: usize = 64;
+
+fn validate_exchanges(
+    entries: &[Arc<OwnedEntry>],
+    range: &std::ops::Range<usize>,
+) -> Result<(), String> {
+    let mut calls: HashMap<&str, (std::collections::VecDeque<bool>, bool)> = HashMap::new();
+    for (index, entry) in entries.iter().enumerate() {
+        let selected = range.contains(&index);
+        match entry.content.as_ref() {
+            Content::Message {
+                role: Role::System, ..
+            } if selected => return Err("cannot replace system instruction".to_owned()),
+            Content::AssistantCall { call_id, .. } => {
+                if selected && call_id.is_empty() {
+                    return Err("invalid history call ID".to_owned());
+                }
+                let (pending, ambiguous) = calls.entry(call_id).or_default();
+                if !pending.is_empty() {
+                    if selected || pending.iter().any(|selected| *selected) {
+                        return Err("ambiguous history exchange".to_owned());
+                    }
+                    *ambiguous = true;
+                }
+                pending.push_back(selected);
+            }
+            Content::ToolResult { call_id, .. } => {
+                let (pending, ambiguous) = calls.entry(call_id).or_default();
+                let call_selected = pending.pop_front();
+                if selected && (call_id.is_empty() || *ambiguous) {
+                    return Err("ambiguous history result".to_owned());
+                }
+                if call_selected.is_some_and(|inside| inside != selected)
+                    || (selected && call_selected.is_none())
+                {
+                    return Err("missing or split history exchange".to_owned());
+                }
+                if pending.is_empty() {
+                    *ambiguous = false;
+                }
+            }
+            Content::Message { .. } => {}
+        }
+    }
+    if calls
+        .values()
+        .any(|(pending, _)| pending.iter().any(|selected| *selected))
+    {
+        return Err("incomplete history exchange".to_owned());
+    }
+    Ok(())
 }
 
 /// Ordered capability to read and extend the entries admitted to this view.
@@ -255,8 +311,74 @@ impl ConversationView {
             store: Arc::clone(&self.store),
             reference,
             content: payload,
+            originals: None,
+            depth: 0,
         }));
         Ok(reference)
+    }
+
+    /// Atomically replace a nonempty range with a user summary. Its ordered
+    /// originals remain owned by the summary, including any nested summaries.
+    /// Tool exchanges touching the range must be unambiguous and complete
+    /// within it. Unrelated incomplete exchanges may remain outside the range.
+    /// System messages cannot be replaced.
+    pub fn replace_range(
+        &mut self,
+        range: std::ops::Range<usize>,
+        summary: Content,
+    ) -> Result<HistoryRef, String> {
+        if range.start >= range.end || range.end > self.entries.len() {
+            return Err("invalid history range".to_owned());
+        }
+        if !matches!(
+            &summary,
+            Content::Message {
+                role: Role::User,
+                ..
+            }
+        ) {
+            return Err("history summary must be a user message".to_owned());
+        }
+        validate_exchanges(&self.entries, &range)?;
+        let originals = self.entries[range.clone()].to_vec();
+        let depth = originals.iter().map(|entry| entry.depth).max().unwrap_or(0) + 1;
+        if depth > MAX_SUMMARY_DEPTH {
+            return Err("history summary depth exceeded".to_owned());
+        }
+        let mut next = Vec::with_capacity(self.entries.len() - originals.len() + 1);
+        next.extend_from_slice(&self.entries[..range.start]);
+        next.extend_from_slice(&self.entries[range.end..]);
+        let mut store = self
+            .store
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let reference = store.append(summary)?;
+        let content = Arc::clone(&store.references[&reference]);
+        drop(store);
+        next.insert(
+            range.start,
+            Arc::new(OwnedEntry {
+                store: Arc::clone(&self.store),
+                reference,
+                content,
+                originals: Some(Arc::new(originals)),
+                depth,
+            }),
+        );
+        self.entries = Arc::new(next);
+        Ok(reference)
+    }
+
+    /// Read the immediate ordered originals of an entry owned by this view.
+    /// Use successive indices on the returned snapshot to traverse nested summaries.
+    pub fn originals(&self, index: usize) -> Option<HistorySnapshot> {
+        self.entries
+            .get(index)?
+            .originals
+            .as_ref()
+            .map(|entries| HistorySnapshot {
+                entries: Arc::clone(entries),
+            })
     }
 
     /// Fork exactly the first `len` entries already owned by this view.
@@ -305,6 +427,16 @@ pub struct HistorySnapshot {
 }
 
 impl HistorySnapshot {
+    /// Read the immediate ordered originals of an entry owned by this snapshot.
+    pub fn originals(&self, index: usize) -> Option<Self> {
+        self.entries
+            .get(index)?
+            .originals
+            .as_ref()
+            .map(|entries| Self {
+                entries: Arc::clone(entries),
+            })
+    }
     #[must_use]
     pub fn len(&self) -> usize {
         self.entries.len()
