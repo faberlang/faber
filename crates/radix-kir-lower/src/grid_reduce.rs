@@ -197,7 +197,7 @@ use std::collections::HashMap;
 mod ordered_group;
 #[path = "grid_virtual_grouped.rs"]
 mod virtual_grouped;
-use virtual_grouped::build_virtual_grouped_arg;
+use virtual_grouped::{build_virtual_grouped_arg, build_virtual_grouped_sum};
 #[path = "grid_virtual_reads.rs"]
 mod virtual_reads;
 
@@ -3225,7 +3225,7 @@ fn build_virtual_into(
     let refuse = |recipe| LowerError::NotYet { recipe };
     let arg = is_arg(spec.op);
     let grouped = spec.group.is_some();
-    if grouped && !arg {
+    if grouped && !arg && spec.op != FoldOp::Sum {
         return Err(refuse("virtual grouped non-arg grid reduction"));
     }
     if arg && !matches!(spec.arg_coords, ArgCoords::Flat) {
@@ -3341,7 +3341,11 @@ fn build_virtual_into(
     };
     program.determinism(spec.determinism);
     if count == 0 && grouped {
-        return build_virtual_grouped_arg(spec, program, None, None, compute, count);
+        return if spec.op == FoldOp::Sum {
+            build_virtual_grouped_sum(spec, program, None, None, None, compute, count)
+        } else {
+            build_virtual_grouped_arg(spec, program, None, None, compute, count)
+        };
     }
     if count == 0 {
         let mut kernel = KernelBuilder::new(&format!("{}.virtual_empty", spec.name));
@@ -3389,7 +3393,7 @@ fn build_virtual_into(
     normalized.count = Size::lit(count);
     let layout = grid_layout(&normalized, target)?;
     let (lanes, scope) = stage_shape(target);
-    let fused = if grouped {
+    let fused = if grouped && arg {
         None
     } else {
         virtual_fusable(domain, compute, spec.op)
@@ -3518,14 +3522,26 @@ fn build_virtual_into(
     }
 
     if grouped {
-        return build_virtual_grouped_arg(
-            spec,
-            program,
-            terms.as_ref(),
-            membership.as_ref(),
-            compute,
-            count,
-        );
+        return if spec.op == FoldOp::Sum {
+            build_virtual_grouped_sum(
+                spec,
+                program,
+                fused.as_ref(),
+                terms.as_ref(),
+                membership.as_ref(),
+                compute,
+                count,
+            )
+        } else {
+            build_virtual_grouped_arg(
+                spec,
+                program,
+                terms.as_ref(),
+                membership.as_ref(),
+                compute,
+                count,
+            )
+        };
     }
     let partials = program.scratch(
         "virtual_partials",
@@ -3968,7 +3984,7 @@ fn virtual_fold(
     (result, observed)
 }
 
-struct FusedVirtual {
+pub(super) struct FusedVirtual {
     coords: Vec<VarId>,
     extents: Vec<Expr>,
     value: Expr,
@@ -3979,7 +3995,7 @@ struct FusedVirtual {
 }
 
 impl FusedVirtual {
-    fn at(&self, ordinal: &Expr) -> (Expr, Expr) {
+    pub(super) fn at(&self, ordinal: &Expr) -> (Expr, Expr) {
         let replacements: HashMap<_, _> = self
             .coords
             .iter()

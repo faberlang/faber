@@ -2348,11 +2348,7 @@ pub fn grid_spec(
     // grouped recipe still requires its native identity as the fallback.
     if operands.group.is_some()
         && !(arg && operands.virtual_domain.is_some())
-        && output_elem
-            != operands
-                .term
-                .as_ref()
-                .map_or(source, |t| t.stage.value_scalar)
+        && output_elem != value
     {
         return Err(refuse("a grouped grid reduction that widens its buckets"));
     }
