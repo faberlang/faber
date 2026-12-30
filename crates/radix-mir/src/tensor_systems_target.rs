@@ -52,7 +52,7 @@ impl TensorSystemsTarget {
     #[must_use]
     pub fn label(self) -> &'static str {
         match self {
-            Self::MetalText => "metal-text",
+            Self::MetalText => "metal",
             Self::WgslText => "wgsl-text",
             Self::NativeSystemsRemainder => "native systems remainder",
             Self::RustReference => "rust-reference",
