@@ -25,6 +25,8 @@ import from "faber:value"
 
 import from "faber:fault"
 
+import from "faber:encoding"
+
 @ conversion
 fn io_fault_from(value raw) → fault.IoFault {
     return fault.io_fault_from(raw)
@@ -916,9 +918,118 @@ fn verify_ed25519(list<b8> public_key, list<b8> message, list<b8> signature) →
     return point_eq(lhs, r)
 }
 
+# =========================================================================
+# ED25519 PEM DECODING (RFC 8410)
+# =========================================================================
+@ private
+fn pem_marker(string kind, string label) → string {
+    return "-----§ §-----"(kind, label)
+}
+
+@ private
+fn strip_trailing_cr(string line) → string {
+    let signed n ← line.length()
+
+    if n ≻ 0 and line.ends_with("\r") {
+        return line.slice(0, n - 1) ⊥ ""
+    }
+
+    return line
+}
+
+@ private
+fn extract_pem_body(list<string> lines, signed last, string fn_name) → string ⇥ string {
+    mut list<string> body_lines ← []
+
+    for range 1 ‥ last let i {
+        let string line ← strip_trailing_cr(lines[i])
+
+        if line.find(":") ≢ null then throw "norma:crypto.§: unexpected PEM header line"(fn_name)
+
+        if line.trim().starts_with("-----") then throw "norma:crypto.§: unexpected PEM armor line inside body"(fn_name)
+
+        body_lines.append(line)
+    }
+
+    let string body ← body_lines.join("\n")
+
+    if body.trim().length() ≡ 0 then throw "norma:crypto.§: empty PEM body"(fn_name)
+
+    return body
+}
+
+@ private
+fn decode_ed25519_pem(string pem, string label, list<b8> prefix, string fn_name) → list<b8> ⇥ string {
+    let list<string> lines ← pem.trim().split("\n")
+
+    if lines.length() ≺ 2 then throw "norma:crypto.§: malformed PEM armor"(fn_name)
+
+    let string begin_marker ← pem_marker("BEGIN", label)
+    let string end_marker ← pem_marker("END", label)
+    let signed last ← lines.length() - 1
+
+    if strip_trailing_cr(lines[0]) ≢ begin_marker then throw "norma:crypto.§: expected § header line"(fn_name, begin_marker)
+
+    if strip_trailing_cr(lines[last]) ≢ end_marker then throw "norma:crypto.§: expected § footer line"(fn_name, end_marker)
+
+    let string body ← extract_pem_body(lines, last, fn_name)
+    let list<b8> der ← encoding.decode_base64(body)
+    let signed expected_len ← prefix.length() + 32
+
+    if der.length() ≢ expected_len then throw "norma:crypto.§: expected §-byte Ed25519 DER payload, got §"(fn_name, expected_len, der.length())
+
+    for exclusive prefix.length() let i {
+        if der[i] ≢ prefix[i] then throw "norma:crypto.§: invalid RFC 8410 Ed25519 DER prefix"(fn_name)
+    }
+
+    return der.slice(prefix.length(), der.length()) ⊥ []
+}
+
+# Decode a strict RFC 8410 Ed25519 PKCS#8 private-key PEM block into its
+# raw 32-byte seed.
+@ public
+fn decode_ed25519_private_key_pem(string pem) → list<b8> ⇥ string {
+    let list<b8> prefix ← |30 2e 02 01 00 30 05 06 03 2b 65 70 04 22 04 20|
+    return decode_ed25519_pem(pem, "PRIVATE KEY", prefix, "decode_ed25519_private_key_pem")
+}
+
+# Decode a strict RFC 8410 Ed25519 SubjectPublicKeyInfo public-key PEM block
+# into its raw 32-byte public key.
+@ public
+fn decode_ed25519_public_key_pem(string pem) → list<b8> ⇥ string {
+    let list<b8> prefix ← |30 2a 30 05 06 03 2b 65 70 03 21 00|
+    return decode_ed25519_pem(pem, "PUBLIC KEY", prefix, "decode_ed25519_public_key_pem")
+}
+
 +++ faber test
 # Private field carry-boundary assertions run in scripta/crypto-boundary-test.py.
 import from "./crypto" let crypto
+
+fn wrap_pem(string label, string body, string eol) → string {
+    let string begin_line ← "-----§ §-----"("BEGIN", label)
+    let string end_line ← "-----§ §-----"("END", label)
+    return "§§§§§"(begin_line, eol, body, eol, end_line)
+}
+
+fn priv_pem_err(string pem) → string {
+    do {
+        let list<b8> ? ← crypto.decode_ed25519_private_key_pem(pem)
+        return ""
+    }
+    catch err {
+        return err
+    }
+}
+
+fn pub_pem_err(string pem) → string {
+    do {
+        let list<b8> ? ← crypto.decode_ed25519_public_key_pem(pem)
+        return ""
+    }
+    catch err {
+        return err
+    }
+}
 
 describe "Ed25519 verification" {
     test "verifies RFC 8032 vectors and rejects tampered or non-canonical inputs" {
@@ -944,5 +1055,81 @@ describe "Ed25519 verification" {
         let list<b8> identity_pk ← |01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00|
         let list<b8> forged_sig ← |58 66 66 66 66 66 66 66 66 66 66 66 66 66 66 66 66 66 66 66 66 66 66 66 66 66 66 66 66 66 66 66 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00|
         assert ¬ crypto.verify_ed25519(identity_pk, empty_msg, forged_sig)
+    }
+}
+
+describe "Ed25519 PEM decoding" {
+    test "decodes RFC 8410 Ed25519 PEM keys with LF, CRLF, wrapping, and surrounding whitespace" {
+        let list<b8> seed1 ← |9d 61 b1 9d ef fd 5a 60 ba 84 4a f4 92 ec 2c c4 44 49 c5 69 7b 32 69 19 70 3b ac 03 1c ae 7f 60|
+        let list<b8> pk1 ← |d7 5a 98 01 82 b1 0a b7 d5 4b fe d3 c9 64 07 3a 0e e1 72 f3 da a6 23 25 af 02 1a 68 f7 07 51 1a|
+        let list<b8> sig1 ← |e5 56 43 00 c3 60 ac 72 90 86 e2 cc 80 6e 82 8a 84 87 7f 1e b8 e5 d9 74 d8 73 e0 65 22 49 01 55 5f b8 82 15 90 a3 3b ac c6 1e 39 70 1c f9 b4 6b d2 5b f5 f0 59 5b be 24 65 51 41 43 8e 7a 10 0b|
+        let list<b8> empty_msg ← []
+        let list<b8> msg2 ← |72|
+
+        let string priv_b64 ← "MC4CAQAwBQYDK2VwBCIEIJ1hsZ3v/VpguoRK9JLsLMREScVpezJpGXA7rAMcrn9g"
+        let string pub_b64 ← "MCowBQYDK2VwAyEA11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo="
+
+        let list<b8> decoded_seed ← crypto.decode_ed25519_private_key_pem(wrap_pem("PRIVATE KEY", priv_b64, "\n")) ⊥ empty_msg
+        assert decoded_seed ≡ seed1
+        assert (crypto.ed25519_public_key(decoded_seed) ⊥ empty_msg) ≡ pk1
+
+        let string priv_crlf ← "  \r\n§\r\n  "(wrap_pem("PRIVATE KEY", "MC4CAQAwBQYDK2Vw\r\nBCIEIJ1hsZ3v/VpguoRK\r\n9JLsLMREScVpezJpGXA7rAMcrn9g", "\r\n"))
+        assert (crypto.decode_ed25519_private_key_pem(priv_crlf) ⊥ empty_msg) ≡ seed1
+
+        let list<b8> decoded_pk ← crypto.decode_ed25519_public_key_pem(wrap_pem("PUBLIC KEY", pub_b64, "\n")) ⊥ empty_msg
+        assert decoded_pk ≡ pk1
+        assert crypto.verify_ed25519(decoded_pk, empty_msg, sig1)
+        assert ¬ crypto.verify_ed25519(decoded_pk, msg2, sig1)
+
+        let string pub_wrapped ← "\n  §\n\t "(wrap_pem("PUBLIC KEY", "MCowBQYDK2VwAyEA\r\n11qYAYKxCrfVS/7T\nyWQHOg7hcvPapiMlrwIaaPcHURo=", "\r\n"))
+        assert (crypto.decode_ed25519_public_key_pem(pub_wrapped) ⊥ empty_msg) ≡ pk1
+    }
+
+    test "rejects invalid armor, headers, trailing data, bad base64, wrong OID, params, and lengths" {
+        let string priv_b64 ← "MC4CAQAwBQYDK2VwBCIEIJ1hsZ3v/VpguoRK9JLsLMREScVpezJpGXA7rAMcrn9g"
+        let string pub_b64 ← "MCowBQYDK2VwAyEA11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo="
+        let string priv_prefix ← "norma:crypto.decode_ed25519_private_key_pem: "
+        let string pub_prefix ← "norma:crypto.decode_ed25519_public_key_pem: "
+
+        # Armor errors
+        assert priv_pem_err("").starts_with(priv_prefix)
+        assert priv_pem_err("not pem").starts_with(priv_prefix)
+        assert priv_pem_err(wrap_pem("PUBLIC KEY", pub_b64, "\n")).starts_with(priv_prefix)
+        assert pub_pem_err(wrap_pem("PRIVATE KEY", priv_b64, "\n")).starts_with(pub_prefix)
+        assert priv_pem_err(wrap_pem("PRIVATE KEY", "", "\n")).starts_with(priv_prefix)
+        assert priv_pem_err(wrap_pem("PRIVATE KEY", "   \n  ", "\n")).starts_with(priv_prefix)
+        assert priv_pem_err("junk\n" + wrap_pem("PRIVATE KEY", priv_b64, "\n")).starts_with(priv_prefix)
+        assert priv_pem_err(wrap_pem("PRIVATE KEY", priv_b64, "\n") + "\njunk").starts_with(priv_prefix)
+        let string two_blocks ← "§\n§"(wrap_pem("PRIVATE KEY", priv_b64, "\n"), wrap_pem("PRIVATE KEY", priv_b64, "\n"))
+        assert priv_pem_err(two_blocks).starts_with(priv_prefix)
+        assert priv_pem_err(wrap_pem("PRIVATE KEY", "Proc-Type: 4,ENCRYPTED\n\n" + priv_b64, "\n")).starts_with(priv_prefix)
+        let string mismatched ← "-----§ §-----\n§\n-----§ §-----"("BEGIN", "PRIVATE KEY", priv_b64, "END", "PUBLIC KEY")
+        assert priv_pem_err(mismatched).starts_with(priv_prefix)
+        let string no_end ← "-----§ §-----\n§"("BEGIN", "PRIVATE KEY", priv_b64)
+        assert priv_pem_err(no_end).starts_with(priv_prefix)
+        assert priv_pem_err(wrap_pem("ENCRYPTED PRIVATE KEY", priv_b64, "\n")).starts_with(priv_prefix)
+
+        # Base64 error surfaced as-is
+        assert priv_pem_err(wrap_pem("PRIVATE KEY", "MC4CAQAwB!", "\n")) ≡ "norma:encoding.decode_base64: invalid character"
+        assert pub_pem_err(wrap_pem("PUBLIC KEY", "MCowB", "\n")) ≡ "norma:encoding.decode_base64: truncated input"
+
+        # Wrong OID (X25519), non-empty params (NULL), wrong lengths, trailing byte
+        let string x25519_priv ← "MC4CAQAwBQYDK2VuBCIEIJ1hsZ3v/VpguoRK9JLsLMREScVpezJpGXA7rAMcrn9g"
+        let string x25519_pub ← "MCowBQYDK2VuAyEA11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo="
+        let string params_priv ← "MDACAQAwBwYDK2VwBQAEIgQgnWGxne/9WmC6hEr0kuwsxERJxWl7MmkZcDusAxyuf2A="
+        let string params_pub ← "MCwwBwYDK2VwBQADIQDXWpgBgrEKt9VL/tPJZAc6DuFy89qmIyWvAhpo9wdRGg=="
+        let string extra_priv ← "MC4CAQAwBQYDK2VwBCIEIJ1hsZ3v/VpguoRK9JLsLMREScVpezJpGXA7rAMcrn9gAA=="
+        let string extra_pub ← "MCowBQYDK2VwAyEA11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURoA"
+        let string short_priv ← "MC4CAQAwBQYDK2VwBCIEIJ1hsZ3v/VpguoRK9JLsLMREScVpezJpGXA7rAMcrn8="
+        let string short_pub ← "MCowBQYDK2VwAyEA11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHUQ=="
+
+        assert priv_pem_err(wrap_pem("PRIVATE KEY", x25519_priv, "\n")).starts_with(priv_prefix)
+        assert pub_pem_err(wrap_pem("PUBLIC KEY", x25519_pub, "\n")).starts_with(pub_prefix)
+        assert priv_pem_err(wrap_pem("PRIVATE KEY", params_priv, "\n")).starts_with(priv_prefix)
+        assert pub_pem_err(wrap_pem("PUBLIC KEY", params_pub, "\n")).starts_with(pub_prefix)
+        assert priv_pem_err(wrap_pem("PRIVATE KEY", extra_priv, "\n")).starts_with(priv_prefix)
+        assert pub_pem_err(wrap_pem("PUBLIC KEY", extra_pub, "\n")).starts_with(pub_prefix)
+        assert priv_pem_err(wrap_pem("PRIVATE KEY", short_priv, "\n")).starts_with(priv_prefix)
+        assert pub_pem_err(wrap_pem("PUBLIC KEY", short_pub, "\n")).starts_with(pub_prefix)
     }
 }
