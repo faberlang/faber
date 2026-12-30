@@ -6,10 +6,43 @@ locale = "en"
 # stdin collection, and structured JSON refusal reporting on stderr.
 
 import from "norma:console"
+import from "norma:hir/envelope"
+import from "norma:sexp"
 
 @ public
 fn capabilities_json() → string {
-    return «{"protocol_version":1,"target":"sexp","description":"Racket validation emitter","output_extension":"rkt","supports_package":true,"supports_build":true,"supports_run":false,"input_tiers":["hir","mir"],"schema_versions":{"hir":169,"mir":4}}»
+    return «{"protocol_version":1,"target":"sexp","description":"Racket validation emitter","output_extension":"rkt","supports_package":true,"supports_build":true,"supports_run":false,"input_tiers":["hir","mir"],"schema_versions":{"hir":§,"mir":4}}»(envelope.schema_version())
+}
+
+@ public
+fn hir_limits() → envelope.Limits {
+    let sexp.Limits wire ← sexp.Limits { bytes = 67108864, nodes = 2097152, children = 4194304, atom_bytes = 4194304, depth = 256 }
+    return envelope.Limits { wire = wire, sections = 16 }
+}
+
+@ public
+fn describe_hir_error(envelope.HirError err) → string {
+    match err {
+        case UnsupportedSchema let reason then return reason
+        case UnsupportedShape let reason then return reason
+        case UnsupportedFeature let reason then return reason
+        case UnsupportedConstruct let reason then return reason
+        case Malformed let reason, node then return reason
+        case LimitExceeded let reason then return reason
+        case InvalidReference let reason then return reason
+        case AliasCycle let reason then return reason
+        case WrongOwner let reason then return reason
+    }
+}
+
+@ public
+fn decode_hir(string doc) → envelope.Envelope ⇥ string {
+    do {
+        return envelope.decode(doc ↦ list<b8>, envelope.OwnerId { value = 1 }, hir_limits())
+    }
+    catch err {
+        throw describe_hir_error(err)
+    }
 }
 
 @ public
@@ -19,9 +52,7 @@ fn read_all_stdin() → string {
     for ∞ {
         let string ∪ none next ← console.read_line()
 
-        if next ⊨ none {
-            break
-        }
+        if next ⊨ none then break
 
         let string line ↤ next
         lines.append(line + "\n")
