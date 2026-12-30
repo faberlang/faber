@@ -4,7 +4,7 @@ use crate::LowerError;
 use crate::kernel_plan::{
     MatMulClass, MatMulDims, MatMulPlan, MatMulSharedMemory, OobPaddingPolicy, SharedMemoryLayout,
 };
-use crate::product::{BiasOrder, RightLayout};
+use crate::product::{BiasKind, BiasOrder, RightLayout};
 use crate::product_recipe::{NON_SAME_SHAPE_BIAS_REFUSAL, product_operands, product_spec};
 use radix_kir::{Determinism, ScalarType};
 use radix_mir::{
@@ -233,6 +233,10 @@ fn same_shape_bias_operands_and_spec_accept_both_orders_and_refuse_invalid_forms
     let mut table = TypeTable::new();
     let out_ty = tensor_ty(&mut table, NumericWidth::F32, &[m, n]);
     let row_bias_ty = tensor_ty(&mut table, NumericWidth::F32, &[n]);
+    let wrong_len_bias_ty = tensor_ty(&mut table, NumericWidth::F32, &[n - 1]);
+    let row_count_bias_ty = tensor_ty(&mut table, NumericWidth::F32, &[m]);
+    let unit_bias_ty = tensor_ty(&mut table, NumericWidth::F32, &[1]);
+    let f16_col_bias_ty = tensor_ty(&mut table, NumericWidth::F16, &[n]);
     let broadcast_bias_ty = tensor_ty(&mut table, NumericWidth::F32, &[1, n]);
     let transposed_bias_ty = tensor_ty(&mut table, NumericWidth::F32, &[n, m]);
     let f16_bias_ty = tensor_ty(&mut table, NumericWidth::F16, &[m, n]);
@@ -259,7 +263,10 @@ fn same_shape_bias_operands_and_spec_accept_both_orders_and_refuse_invalid_forms
         );
         let operands = product_operands(&emission, &plan).expect("same-shape bias lowers");
         assert_eq!((operands.left, operands.right, operands.output), (0, 1, 3));
-        assert_eq!(operands.bias.map(|b| (b.buffer, b.order)), Some((2, order)));
+        assert_eq!(
+            operands.bias.map(|b| (b.buffer, b.kind, b.order)),
+            Some((2, BiasKind::SameShape, order))
+        );
         let spec = product_spec(
             "linear",
             &plan,
@@ -270,8 +277,50 @@ fn same_shape_bias_operands_and_spec_accept_both_orders_and_refuse_invalid_forms
         )
         .expect("product spec carries same-shape bias");
         assert_eq!(
-            spec.bias.as_ref().map(|b| (b.buffer.clone(), b.order)),
-            Some((("b2".to_owned(), ScalarType::F32), order))
+            spec.bias
+                .as_ref()
+                .map(|b| (b.buffer.clone(), b.kind, b.order)),
+            Some((
+                ("b2".to_owned(), ScalarType::F32),
+                BiasKind::SameShape,
+                order
+            ))
+        );
+    }
+
+    // Rank-one column bias `[N]` is admitted in both operand orders.
+    for order in [BiasOrder::ProductFirst, BiasOrder::BiasFirst] {
+        let emission = bias_emission(
+            m,
+            k,
+            n,
+            n,
+            order,
+            MirCollectionOp::TensorAdd,
+            Some(snapshot.clone()),
+            row_bias_ty,
+            out_ty,
+        );
+        let operands = product_operands(&emission, &plan).expect("column bias lowers");
+        assert_eq!((operands.left, operands.right, operands.output), (0, 1, 3));
+        assert_eq!(
+            operands.bias.map(|b| (b.buffer, b.kind, b.order)),
+            Some((2, BiasKind::Column, order))
+        );
+        let spec = product_spec(
+            "linear_channel",
+            &plan,
+            operands,
+            None,
+            &elems,
+            Determinism::Bounded,
+        )
+        .expect("product spec carries column bias");
+        assert_eq!(
+            spec.bias
+                .as_ref()
+                .map(|b| (b.buffer.clone(), b.kind, b.order)),
+            Some((("b2".to_owned(), ScalarType::F32), BiasKind::Column, order))
         );
     }
 
@@ -398,10 +447,15 @@ fn same_shape_bias_operands_and_spec_accept_both_orders_and_refuse_invalid_forms
         Some((2, BiasOrder::ProductFirst))
     );
 
-    // Negative: mismatched shapes / element types.
+    // Negative: mismatched shapes / element types / wrong bias counts.
     for (bias_count, bias_ty) in [
-        (n, row_bias_ty),
         (n, broadcast_bias_ty),
+        (n - 1, wrong_len_bias_ty),
+        (m, row_count_bias_ty),
+        (1, unit_bias_ty),
+        (n, f16_col_bias_ty),
+        (n - 1, row_bias_ty),
+        (m * n, row_bias_ty),
         (m * n, transposed_bias_ty),
         (m * n, f16_bias_ty),
         (m * n - 1, out_ty),
@@ -552,4 +606,134 @@ fn same_shape_bias_operands_and_spec_accept_both_orders_and_refuse_invalid_forms
         product_operands(&mismatched_runtime, &runtime_plan),
         Err(LowerError::NotYet { recipe }) if recipe == NON_SAME_SHAPE_BIAS_REFUSAL
     ));
+
+    // Symbolic runtime `[B, M, N]` + `[N]` column bias is admitted when type
+    // metadata proves the trailing axis matches; `[M]` and `[1, N]` are refused.
+    let mut sym_table = TypeTable::new();
+    let f32_id = sym_table.intern(Type::SizedNumeric(Primitive::Float, NumericWidth::F32));
+    let sym_b = sym_table.intern_index(IndexExpr::Param(radix_lexer::Symbol(1)));
+    let sym_m = sym_table.intern_index(IndexExpr::Param(radix_lexer::Symbol(2)));
+    let sym_n = sym_table.intern_index(IndexExpr::Param(radix_lexer::Symbol(3)));
+    let sym_out_shape = sym_table.intern_index(IndexExpr::Tuple(vec![sym_b, sym_m, sym_n]));
+    let sym_out_ty = MirType::semantic(sym_table.intern(Type::Tensor(f32_id, sym_out_shape)));
+    let sym_col_ty = MirType::semantic(sym_table.intern(Type::Tensor(f32_id, sym_n)));
+    let sym_row_ty = MirType::semantic(sym_table.intern(Type::Tensor(f32_id, sym_m)));
+    let one = sym_table.intern_index(IndexExpr::Literal(1));
+    let sym_rank2_shape = sym_table.intern_index(IndexExpr::Tuple(vec![one, sym_n]));
+    let sym_rank2_ty = MirType::semantic(sym_table.intern(Type::Tensor(f32_id, sym_rank2_shape)));
+    let sym_snapshot = sym_table.snapshot();
+
+    let sym_col_emission = bias_emission(
+        m,
+        k,
+        n,
+        n,
+        BiasOrder::ProductFirst,
+        MirCollectionOp::TensorAdd,
+        Some(sym_snapshot.clone()),
+        sym_col_ty,
+        sym_out_ty,
+    );
+    let sym_operands =
+        product_operands(&sym_col_emission, &runtime_plan).expect("symbolic column bias lowers");
+    assert_eq!(
+        sym_operands.bias.map(|b| (b.buffer, b.kind, b.order)),
+        Some((2, BiasKind::Column, BiasOrder::ProductFirst))
+    );
+
+    for bad_ty in [sym_row_ty, sym_rank2_ty] {
+        let bad = bias_emission(
+            m,
+            k,
+            n,
+            n,
+            BiasOrder::ProductFirst,
+            MirCollectionOp::TensorAdd,
+            Some(sym_snapshot.clone()),
+            bad_ty,
+            sym_out_ty,
+        );
+        assert!(matches!(
+            product_operands(&bad, &runtime_plan),
+            Err(LowerError::NotYet { recipe }) if recipe == NON_SAME_SHAPE_BIAS_REFUSAL
+        ));
+    }
+
+    // Canonical `Tuple([N])` rank-one shapes from parser/semantic lowering.
+    let mut lc_table = TypeTable::new();
+    let lc_f32 = lc_table.intern(Type::SizedNumeric(Primitive::Float, NumericWidth::F32));
+    let lc_out_ty = tensor_ty(&mut lc_table, NumericWidth::F32, &[16, 128]);
+    let lc_128 = lc_table.intern_index(IndexExpr::Literal(128));
+    let lc_127 = lc_table.intern_index(IndexExpr::Literal(127));
+    let lc_tuple_128 = lc_table.intern_index(IndexExpr::Tuple(vec![lc_128]));
+    let lc_tuple_127 = lc_table.intern_index(IndexExpr::Tuple(vec![lc_127]));
+    let lc_tuple_nested = lc_table.intern_index(IndexExpr::Tuple(vec![lc_tuple_128]));
+    let lc_tuple_empty = lc_table.intern_index(IndexExpr::Tuple(vec![]));
+    let lc_bias_ty = MirType::semantic(lc_table.intern(Type::Tensor(lc_f32, lc_tuple_128)));
+    let lc_bad_len_ty = MirType::semantic(lc_table.intern(Type::Tensor(lc_f32, lc_tuple_127)));
+    let lc_nested_ty = MirType::semantic(lc_table.intern(Type::Tensor(lc_f32, lc_tuple_nested)));
+    let lc_empty_ty = MirType::semantic(lc_table.intern(Type::Tensor(lc_f32, lc_tuple_empty)));
+    let lc_snapshot = lc_table.snapshot();
+    let lc_plan = literal_plan(16, 128, 128, false);
+    let lc_emission = bias_emission(
+        16,
+        128,
+        128,
+        128,
+        BiasOrder::ProductFirst,
+        MirCollectionOp::TensorAdd,
+        Some(lc_snapshot.clone()),
+        lc_bias_ty,
+        lc_out_ty,
+    );
+    let lc_operands = product_operands(&lc_emission, &lc_plan)
+        .expect("linear_channel<16,128,128> Tuple([128]) bias lowers");
+    assert_eq!(
+        lc_operands.bias.map(|b| (b.buffer, b.kind, b.order)),
+        Some((2, BiasKind::Column, BiasOrder::ProductFirst))
+    );
+    for (bad_count, bad_ty) in [(127, lc_bad_len_ty), (128, lc_nested_ty), (0, lc_empty_ty)] {
+        let bad = bias_emission(
+            16,
+            128,
+            128,
+            bad_count,
+            BiasOrder::ProductFirst,
+            MirCollectionOp::TensorAdd,
+            Some(lc_snapshot.clone()),
+            bad_ty,
+            lc_out_ty,
+        );
+        assert!(matches!(
+            product_operands(&bad, &lc_plan),
+            Err(LowerError::NotYet { recipe }) if recipe == NON_SAME_SHAPE_BIAS_REFUSAL
+        ));
+    }
+
+    // Symbolic runtime `Tuple([N])` column bias is also admitted.
+    let mut sym_tuple_table = TypeTable::new();
+    let st_f32 = sym_tuple_table.intern(Type::SizedNumeric(Primitive::Float, NumericWidth::F32));
+    let st_m = sym_tuple_table.intern_index(IndexExpr::Param(radix_lexer::Symbol(2)));
+    let st_n = sym_tuple_table.intern_index(IndexExpr::Param(radix_lexer::Symbol(3)));
+    let st_out_shape = sym_tuple_table.intern_index(IndexExpr::Tuple(vec![st_m, st_n]));
+    let st_bias_shape = sym_tuple_table.intern_index(IndexExpr::Tuple(vec![st_n]));
+    let st_out_ty = MirType::semantic(sym_tuple_table.intern(Type::Tensor(st_f32, st_out_shape)));
+    let st_bias_ty = MirType::semantic(sym_tuple_table.intern(Type::Tensor(st_f32, st_bias_shape)));
+    let st_emission = bias_emission(
+        m,
+        k,
+        n,
+        n,
+        BiasOrder::ProductFirst,
+        MirCollectionOp::TensorAdd,
+        Some(sym_tuple_table.snapshot()),
+        st_bias_ty,
+        st_out_ty,
+    );
+    let st_operands =
+        product_operands(&st_emission, &runtime_plan).expect("symbolic Tuple([N]) bias lowers");
+    assert_eq!(
+        st_operands.bias.map(|b| (b.buffer, b.kind, b.order)),
+        Some((2, BiasKind::Column, BiasOrder::ProductFirst))
+    );
 }

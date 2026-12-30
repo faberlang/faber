@@ -299,8 +299,8 @@ pub struct ProductSpec {
     pub gemm_extents: Option<((String, u8), (String, u8), (String, u8))>,
     /// Optional block-scaled contraction parameters fused into tile/element loads.
     pub scaled: Option<ScaledProduct>,
-    /// Optional same-shape `[batch, M, N]` bias epilogue added to the product
-    /// result before storing to the output buffer.
+    /// Optional same-shape `[batch, M, N]` or column `[N]` bias epilogue added
+    /// to the product result before storing to the output buffer.
     pub bias: Option<ProductBias>,
 }
 
@@ -536,7 +536,7 @@ pub mod bias;
 pub mod matmul2d;
 mod scaled;
 
-pub use bias::{BiasOrder, ProductBias};
+pub use bias::{BiasKind, BiasOrder, ProductBias};
 use scaled::ScaledBuffers;
 
 /// Build classes for a backend that prints the target's narrow fragments.
@@ -1391,8 +1391,8 @@ pub fn build_cpu_element(
             kb.assign(total, fma(a, b, total.get()));
         });
     }
-    let addr = at(&o_base, index(add(index_product(row, n), col)));
-    let value = bias::apply(bias.as_ref(), addr.clone(), total.get());
+    let addr = at(&o_base, index(add(index_product(row, n), col.clone())));
+    let value = bias::apply(bias.as_ref(), addr.clone(), col, total.get());
     kernel.store(output.at(addr), value);
 
     let elements = Size::Mul(
@@ -1509,9 +1509,9 @@ fn build_outer_update(
             let b = right.load(at(&b_base, source));
             (a, b)
         };
-        let out_index = index(add(mul(row, n.clone()), col));
+        let out_index = index(add(mul(row, n.clone()), col.clone()));
         let addr = at(&o_base, out_index);
-        let value = bias::apply(bias.as_ref(), addr.clone(), fma(a, b, lit_f32(0.0)));
+        let value = bias::apply(bias.as_ref(), addr.clone(), col, fma(a, b, lit_f32(0.0)));
         kb.store(output.at(addr), value);
     });
     let groups = if lanes == 1 {
@@ -1670,8 +1670,9 @@ fn build_column(
                 let at = index(add(lit_u32(s * COLUMN_LANES), column_in_group.clone()));
                 kb.assign(sum, add(sum.get(), partial.load(at)));
             }
-            let addr = at(&o_base, index(column));
-            let value = bias::apply(bias.as_ref(), addr.clone(), sum.get());
+            let col = index(column);
+            let addr = at(&o_base, col.clone());
+            let value = bias::apply(bias.as_ref(), addr.clone(), col, sum.get());
             kb.store(output.at(addr), value);
         });
     }
@@ -2025,11 +2026,14 @@ impl Tile {
             lt(row.clone(), self.m.clone()),
             lt(col.clone(), self.n.clone()),
         );
-        let addr = at(&self.o_base, index(add(mul(row, self.n.clone()), col)));
+        let addr = at(
+            &self.o_base,
+            index(add(mul(row, self.n.clone()), col.clone())),
+        );
         let place = self.output.at(addr.clone());
         let bias = self.bias.clone();
         kernel.if_then(inside, |kb| {
-            let value = bias::apply(bias.as_ref(), addr, value);
+            let value = bias::apply(bias.as_ref(), addr, col, value);
             kb.store(place, value);
         });
     }
@@ -2336,7 +2340,11 @@ fn fragment_body(kernel: &mut KernelBuilder, ctx: &Tile, shape: FragShape, width
             );
         }
     };
-    if ctx.output_elem == ScalarType::F32 && ctx.bias.is_none() {
+    let direct_bias = ctx
+        .bias
+        .as_ref()
+        .is_some_and(bias::BoundBias::supports_frag_epilogue);
+    if ctx.output_elem == ScalarType::F32 && (ctx.bias.is_none() || direct_bias) {
         let direct = |kb: &mut KernelBuilder| {
             for i in 0..frags_m {
                 for j in 0..frags_n {
@@ -2345,10 +2353,16 @@ fn fragment_body(kernel: &mut KernelBuilder, ctx: &Tile, shape: FragShape, width
                         lit_u32(i * fm),
                     ));
                     let col = index(add(ctx.col0.clone(), lit_u32(j * fn_)));
-                    let place = ctx
-                        .output
-                        .at(at(&ctx.o_base, index(add(mul(row, ctx.n.clone()), col))));
-                    kb.frag_store(acc[(i * frags_n + j) as usize], place, ctx.n.clone());
+                    let place = ctx.output.at(at(
+                        &ctx.o_base,
+                        index(add(mul(row, ctx.n.clone()), col.clone())),
+                    ));
+                    let frag = acc[(i * frags_n + j) as usize];
+                    if let Some(bias) = &ctx.bias {
+                        kb.frag_store_epilogue(frag, place, ctx.n.clone(), bias.frag_epilogue(col));
+                    } else {
+                        kb.frag_store(frag, place, ctx.n.clone());
+                    }
                 }
             }
         };

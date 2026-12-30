@@ -1850,7 +1850,7 @@ fn strided_product_refuses_nonliteral_or_unrepresentable_addresses() {
 #[test]
 fn same_shape_bias_epilogue_matches_reference_and_preserves_order() {
     use radix_kir::ir::ArithOp;
-    use radix_kir_lower::product::{BiasOrder, ProductBias};
+    use radix_kir_lower::product::{BiasKind, BiasOrder, ProductBias};
 
     fn find_bias_add_orders(stmts: &[Stmt], bias_name: &str, out: &mut Vec<BiasOrder>) {
         fn check_expr(expr: &Expr, bias_name: &str, out: &mut Vec<BiasOrder>) {
@@ -1942,6 +1942,7 @@ fn same_shape_bias_epilogue_matches_reference_and_preserves_order() {
         let mut c = case(sh, layout, (F32, F32, F32), false);
         c.spec.bias = Some(ProductBias {
             buffer: (bias_name.into(), F32),
+            kind: BiasKind::SameShape,
             order,
         });
 
@@ -2041,6 +2042,269 @@ fn same_shape_bias_epilogue_matches_reference_and_preserves_order() {
     );
     alias_out.spec.bias = Some(ProductBias {
         buffer: ("y".into(), F32),
+        kind: BiasKind::SameShape,
+        order: BiasOrder::ProductFirst,
+    });
+    assert!(build_classes(&alias_out.spec, &Target::metal(), KernelTier::Default).is_err());
+}
+
+#[test]
+fn column_bias_epilogue_emits_frag_epilogue_and_matches_reference() {
+    use radix_kir::FragEpilogue;
+    use radix_kir::ir::ArithOp;
+    use radix_kir_lower::product::{BiasKind, BiasOrder, ProductBias};
+
+    fn collect_frag_epilogues(stmts: &[Stmt], bias_name: &str, found: &mut Vec<bool>) {
+        for stmt in stmts {
+            match stmt {
+                Stmt::FragStore {
+                    epilogue:
+                        Some(FragEpilogue::Bias {
+                            place: Place::Buffer { param, .. },
+                        }),
+                    ..
+                } => found.push(param == bias_name),
+                Stmt::If {
+                    then_block,
+                    else_block,
+                    ..
+                } => {
+                    collect_frag_epilogues(then_block, bias_name, found);
+                    collect_frag_epilogues(else_block, bias_name, found);
+                }
+                Stmt::For { body, .. } => collect_frag_epilogues(body, bias_name, found),
+                _ => {}
+            }
+        }
+    }
+
+    fn find_bias_add_orders(stmts: &[Stmt], bias_name: &str, out: &mut Vec<BiasOrder>) {
+        fn check_expr(expr: &Expr, bias_name: &str, out: &mut Vec<BiasOrder>) {
+            if let Expr::Arith(ArithOp::Add, lhs, rhs) = expr {
+                let is_bias = |e: &Expr| matches!(e, Expr::Load { from: Place::Buffer { param, .. }, .. } if param == bias_name);
+                if is_bias(rhs) && !is_bias(lhs) {
+                    out.push(BiasOrder::ProductFirst);
+                } else if is_bias(lhs) && !is_bias(rhs) {
+                    out.push(BiasOrder::BiasFirst);
+                }
+            }
+        }
+        for stmt in stmts {
+            match stmt {
+                Stmt::Store { value, .. } => check_expr(value, bias_name, out),
+                Stmt::If {
+                    then_block,
+                    else_block,
+                    ..
+                } => {
+                    find_bias_add_orders(then_block, bias_name, out);
+                    find_bias_add_orders(else_block, bias_name, out);
+                }
+                Stmt::For { body, .. } => find_bias_add_orders(body, bias_name, out),
+                _ => {}
+            }
+        }
+    }
+
+    // Validate GPU fragment epilogue emission on interior, mixed, and BiasFirst tiles.
+    for (m, k, n, order, expect_frag_epilogue) in [
+        (64, 16, 64, BiasOrder::ProductFirst, true),
+        (80, 16, 80, BiasOrder::ProductFirst, true),
+        (64, 16, 64, BiasOrder::BiasFirst, false),
+    ] {
+        let mut c = case(
+            shape(1, 1, m, k, n),
+            RightLayout::RowMajor,
+            (F32, F32, F32),
+            false,
+        );
+        c.spec.bias = Some(ProductBias {
+            buffer: ("b".into(), F32),
+            kind: BiasKind::Column,
+            order,
+        });
+        for target in [Target::metal(), Target::nvptx_sm80()] {
+            let tier = if target.kind == radix_kir::TargetKind::Nvptx {
+                KernelTier::Relaxed
+            } else {
+                KernelTier::Default
+            };
+            let programs =
+                build_classes(&c.spec, &target, tier).expect("column-biased product lowers");
+            for program in &programs {
+                validate(program, &target).expect("valid GPU KIR");
+                let mut frag_biases = Vec::new();
+                let mut store_orders = Vec::new();
+                for stage in &program.stages {
+                    if let Some(kernel) = stage.kernel() {
+                        collect_frag_epilogues(&kernel.body, "b", &mut frag_biases);
+                        find_bias_add_orders(&kernel.body, "b", &mut store_orders);
+                    }
+                }
+                if expect_frag_epilogue {
+                    assert!(
+                        !frag_biases.is_empty() && frag_biases.iter().all(|m| *m),
+                        "expected FragEpilogue::Bias bound to `b` for target={:?} {m}x{k}x{n}, got {frag_biases:?}",
+                        target.kind
+                    );
+                } else {
+                    assert!(
+                        frag_biases.is_empty(),
+                        "expected BiasFirst to avoid FragEpilogue::Bias for target={:?}, got {frag_biases:?}",
+                        target.kind
+                    );
+                }
+                assert!(
+                    !store_orders.is_empty() && store_orders.iter().all(|o| *o == order),
+                    "expected staged bias add order {order:?} for target={:?}, got {store_orders:?}",
+                    target.kind
+                );
+            }
+        }
+    }
+
+    // Oracle parity across non-tile-multiple shapes, transposed right, one-row,
+    // outer update, empty K, batched broadcast, and left alias.
+    let configs = [
+        (
+            shape(1, 1, 17, 13, 29),
+            RightLayout::RowMajor,
+            BiasOrder::ProductFirst,
+            "b",
+        ),
+        (
+            shape(1, 1, 17, 13, 29),
+            RightLayout::RowMajor,
+            BiasOrder::BiasFirst,
+            "b",
+        ),
+        (
+            shape(1, 1, 9, 13, 17),
+            RightLayout::OutIn,
+            BiasOrder::ProductFirst,
+            "b",
+        ),
+        (
+            shape(1, 1, 1, 19, 11),
+            RightLayout::RowMajor,
+            BiasOrder::ProductFirst,
+            "b",
+        ),
+        (
+            shape(1, 1, 7, 1, 11),
+            RightLayout::RowMajor,
+            BiasOrder::BiasFirst,
+            "b",
+        ),
+        (
+            shape(1, 1, 5, 0, 7),
+            RightLayout::RowMajor,
+            BiasOrder::ProductFirst,
+            "b",
+        ),
+        (
+            shape(2, 1, 5, 7, 9),
+            RightLayout::RowMajor,
+            BiasOrder::ProductFirst,
+            "b",
+        ),
+        (
+            shape(1, 1, 5, 5, 5),
+            RightLayout::RowMajor,
+            BiasOrder::ProductFirst,
+            "a",
+        ),
+    ];
+
+    for (sh, layout, order, bias_name) in configs {
+        let mut c = case(sh, layout, (F32, F32, F32), false);
+        c.spec.bias = Some(ProductBias {
+            buffer: (bias_name.into(), F32),
+            kind: BiasKind::Column,
+            order,
+        });
+
+        let a: Vec<f32> = (0..c.batch * c.m * c.k)
+            .map(|i| ((i % 13) as f32 - 6.0) * 0.25)
+            .collect();
+        let w: Vec<f32> = (0..c.right_batch * c.k * c.n)
+            .map(|i| ((i % 11) as f32 - 5.0) * 0.125)
+            .collect();
+        let bias: Vec<f32> = (0..c.n).map(|i| ((i % 17) as f32 - 8.0) * 0.5).collect();
+        let bias_vals = if bias_name == "a" { &a } else { &bias };
+
+        let share = c.batch / c.right_batch;
+        let mut expected = vec![0.0f32; c.batch * c.m * c.n];
+        for b in 0..c.batch {
+            let rb = b / share;
+            for i in 0..c.m {
+                for j in 0..c.n {
+                    let mut sum = 0.0f64;
+                    for kk in 0..c.k {
+                        let av = a[(b * c.m + i) * c.k + kk] as f64;
+                        let wv = match layout {
+                            RightLayout::RowMajor => w[(rb * c.k + kk) * c.n + j] as f64,
+                            RightLayout::OutIn => w[(rb * c.n + j) * c.k + kk] as f64,
+                            RightLayout::Strided { .. } => unreachable!(),
+                        };
+                        sum += av * wv;
+                    }
+                    expected[(b * c.m + i) * c.n + j] = (sum as f32) + bias_vals[j];
+                }
+            }
+        }
+
+        for target in [Target::metal(), Target::nvptx_sm80()] {
+            let tier = if target.kind == radix_kir::TargetKind::Nvptx {
+                KernelTier::Relaxed
+            } else {
+                KernelTier::Default
+            };
+            let programs = build_classes(&c.spec, &target, tier)
+                .expect("column-biased product lowers for GPU target");
+            for program in &programs {
+                validate(program, &target).expect("valid GPU KIR");
+            }
+        }
+
+        for target in [Target::nvptx_sm80(), Target::cranelift()] {
+            let programs = build_classes(&c.spec, &target, KernelTier::Default)
+                .expect("column-biased product lowers for oracle target");
+            let program = programs.last().unwrap();
+            validate(program, &target).expect("valid oracle KIR");
+            let mut mem = Memory::new()
+                .with_buffer("a", Buffer::from_f32(&a))
+                .with_buffer("w", Buffer::from_f32(&w))
+                .with_buffer("y", Buffer::from_f32(&vec![f32::NAN; expected.len()]));
+            if bias_name != "a" {
+                mem = mem.with_buffer("b", Buffer::from_f32(&bias));
+            }
+            run(program, &mut mem).expect("oracle run succeeds");
+            let got = mem.buffer("y").expect("y buffer").f32s();
+            assert_eq!(got.len(), expected.len());
+            for (idx, (&g, &e)) in got.iter().zip(&expected).enumerate() {
+                assert!(
+                    (g - e).abs() <= 1e-4,
+                    "mismatch at {idx} target={:?} m={} k={} n={} order={order:?}: got {g} expected {e}",
+                    target.kind,
+                    c.m,
+                    c.k,
+                    c.n
+                );
+            }
+        }
+    }
+
+    // Negative: column bias aliasing output buffer is refused.
+    let mut alias_out = case(
+        shape(1, 1, 5, 7, 9),
+        RightLayout::RowMajor,
+        (F32, F32, F32),
+        false,
+    );
+    alias_out.spec.bias = Some(ProductBias {
+        buffer: ("y".into(), F32),
+        kind: BiasKind::Column,
         order: BiasOrder::ProductFirst,
     });
     assert!(build_classes(&alias_out.spec, &Target::metal(), KernelTier::Default).is_err());
