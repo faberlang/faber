@@ -701,7 +701,7 @@ impl FnLowerer<'_> {
                     a.policy == b.policy && a.bit_width == b.bit_width && a.ty == b.ty
                 }
                 (ValueRepr::Physical(a), LoweredValue::Physical { layout: b, .. }) => a == b,
-                (ValueRepr::RuntimeArray(_), LoweredValue::RuntimeArray { .. }) => true,
+                (ValueRepr::RuntimeArray(a), LoweredValue::RuntimeArray { info: b, .. }) => a == b,
                 (ValueRepr::Handle(a), LoweredValue::Handle { kind: b, .. }) => a == b,
                 _ => false,
             };
