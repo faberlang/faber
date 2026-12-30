@@ -7469,8 +7469,8 @@ message = "la aplicación analizada está incompleta"
 help = "resuelve los errores anteriores de análisis del paquete antes de emitir artefactos"
 
 [diagnostics.E1754]
-message = "la exportación pública `{export}` tiene una firma que no es representable entre límites de módulo{?member| (miembro `|`)}{?parameter| (parámetro `|`)}{?type| (tipo `|`)}"
-help = "reemplaza los tipos de parámetro o retorno no representables por tipos exportados concretos"
+message = "la exportación pública `{export}` tiene una firma que no es representable entre límites de módulo{?member| (miembro `|`)}{?parameter| (parámetro `|`)}{?type| (tipo `|`)}{?field_default| (valor predeterminado de campo no admitido)|}"
+help = "reemplaza los tipos de parámetro o retorno no representables por tipos exportados concretos{?field_default|; para un valor predeterminado de campo, usa un literal, una expresión constante admitida o una constante entera con signo del mismo módulo|}"
 
 [diagnostics.E1755]
 message = "no se pudo resolver el directorio base de bibliotecas{?cache_dir|; no se pudo extraer la biblioteca integrada en `|`}{?error| (|)}"

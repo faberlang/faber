@@ -959,8 +959,9 @@ fn snapshot_struct(
                 .is_forwarded_assoc_size(def_id, field.name)
         })
         .map(|field| {
+            let field_name = analysis.interner.resolve(field.name).to_owned();
             Ok(InterfaceStructField {
-                name: analysis.interner.resolve(field.name).to_owned(),
+                name: field_name.clone(),
                 ty: snapshot_interface_type_with_identity(
                     field.ty,
                     &analysis.types,
@@ -976,7 +977,7 @@ fn snapshot_struct(
                     .as_ref()
                     .map(|init| {
                         snapshot_field_default(field.ty, init, analysis, export_identity)
-                            .map_err(|err| interface_error(file_label, name, &err, Some(field.span)))
+                            .map_err(|err| field_default_error(file_label, name, &field_name, &err, field.span))
                     })
                     .transpose()?,
                 modifier: field.modifier,
@@ -1588,6 +1589,29 @@ fn hir_item_name(item: &HirItemKind, analysis: &AnalyzedModule) -> Option<String
         HirItemKind::Constant(konst) => analysis.interner.resolve(konst.name),
     };
     Some(name.to_owned())
+}
+
+/// Build the E1754 diagnostic for one failed struct field-default snapshot.
+///
+/// Reuses `interface_error` for the diagnostic identity, file, span, `export`,
+/// and structured `reason`, adds the field spelling as `member` and the empty
+/// `field_default` presence marker (matching `W0036`'s `rename` marker) so
+/// locale packs append initializer-specific guidance without interpolating an
+/// internal identifier or raw `FileInterfaceError` `Debug` output into prose.
+fn field_default_error(
+    file_label: &str,
+    export_name: &str,
+    field_name: &str,
+    err: &FileInterfaceError,
+    span: radix_module::lexer::Span,
+) -> Diagnostic {
+    let mut diagnostic = interface_error(file_label, export_name, err, Some(span))
+        .with_arg("member", field_name.to_owned())
+        .with_arg("field_default", "");
+    diagnostic.message = format!(
+        "public export `{export_name}` member `{field_name}` in `{file_label}` has a default initializer that cannot be represented in a file interface"
+    );
+    diagnostic
 }
 
 /// Snapshot the declared constant type/// Describe a portable-schema failure with stable issue/export/reason arguments and file context.

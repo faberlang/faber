@@ -169,11 +169,20 @@ const SUPPLIED: &[(DiagnosticId, &[&str])] = &[
     (DiagnosticId::KernelIntNotAllowed, &["site"]),
     // radix-module program/interface_snapshot.rs: interface_error always names
     // the exported declaration and the structured failure; a failed callable
-    // signature adds the offending member, parameter, and type when identified.
-    // The argument is `parameter` (not `param`), which the packs bind as a keyword.
+    // signature adds the offending member, parameter, and type when identified,
+    // and a failed struct field default adds `member` and the `field_default`
+    // presence marker. The argument is `parameter` (not `param`), which the
+    // packs bind as a keyword.
     (
         DiagnosticId::InterfaceExportUnrepresentable,
-        &["export", "member", "parameter", "type", "reason"],
+        &[
+            "export",
+            "member",
+            "parameter",
+            "type",
+            "field_default",
+            "reason",
+        ],
     ),
     // faber-device-runtime/src/device/split_advice.rs: KIR loop-fault and vectorize advisories
     (
@@ -340,9 +349,11 @@ fn bare_numeric_kernel_family_renders_width_guidance_not_host_heap() {
 }
 
 /// E1754 names the exported declaration and, when the emission identified the
-/// offending signature piece, the member/parameter/type facts. Rendering must
-/// include those fragments in both contract packs and stay grammatical when a
-/// fact is absent (for example a return-type refusal has no `parameter`).
+/// offending signature piece, the member/parameter/type facts. Field-default
+/// refusals add `member` and the `field_default` presence marker so the message
+/// and help identify the initializer without rendering raw `reason`. Rendering
+/// must include those fragments in both contract packs and stay grammatical
+/// when a fact is absent (for example a return-type refusal has no `parameter`).
 #[test]
 fn interface_export_unrepresentable_renders_identified_facts_in_both_packs() {
     let cases = [
@@ -352,6 +363,9 @@ fn interface_export_unrepresentable_renders_identified_facts_in_both_packs() {
             "(parameter `box`)",
             "(type `mut Sandbox`)",
             "(type `string[8]`)",
+            "(member `width`)",
+            "unsupported field default",
+            "for a field default",
             "parameter",
             "member",
         ),
@@ -361,6 +375,9 @@ fn interface_export_unrepresentable_renders_identified_facts_in_both_packs() {
             "(parametrum `box`)",
             "(typus `mut Sandbox`)",
             "(typus `string[8]`)",
+            "(membrum `width`)",
+            "valor praedefinitus campi non sustinetur",
+            "pro valore praedefinito campi",
             "parametrum",
             "membrum",
         ),
@@ -371,6 +388,9 @@ fn interface_export_unrepresentable_renders_identified_facts_in_both_packs() {
         param_fragment,
         type_fragment,
         bare_type_fragment,
+        field_member_fragment,
+        default_msg_fragment,
+        default_help_fragment,
         parameter_word,
         member_word,
     ) in cases
@@ -401,6 +421,16 @@ fn interface_export_unrepresentable_renders_identified_facts_in_both_packs() {
             "{locale}: {}",
             identified.message
         );
+        assert!(
+            !identified.message.contains(default_msg_fragment),
+            "{locale}: {}",
+            identified.message
+        );
+        let identified_help = identified.help.as_deref().expect("E1754 help");
+        assert!(
+            !identified_help.contains(default_help_fragment),
+            "{locale}: {identified_help}"
+        );
 
         // A return-type refusal supplies the type but no parameter: the
         // parameter fragment must not render.
@@ -426,6 +456,11 @@ fn interface_export_unrepresentable_renders_identified_facts_in_both_packs() {
         );
         assert!(
             !return_only.message.contains(member_word),
+            "{locale}: {}",
+            return_only.message
+        );
+        assert!(
+            !return_only.message.contains(default_msg_fragment),
             "{locale}: {}",
             return_only.message
         );
@@ -455,6 +490,58 @@ fn interface_export_unrepresentable_renders_identified_facts_in_both_packs() {
             !bare.message.contains(parameter_word),
             "{locale}: {}",
             bare.message
+        );
+        assert!(
+            !bare.message.contains(default_msg_fragment),
+            "{locale}: {}",
+            bare.message
+        );
+
+        // A field-default refusal names the class and member, reports the
+        // default cause and initializer guidance, and never dumps raw `reason`.
+        let field_default = pack
+            .render_diagnostic_text(
+                &Diagnostic::from_id_bridged(DiagnosticId::InterfaceExportUnrepresentable)
+                    .with_arg("export", "Tile")
+                    .with_arg("member", "width")
+                    .with_arg("field_default", "")
+                    .with_arg("reason", "FieldDefaultUnsupported"),
+            )
+            .expect("E1754 renders")
+            .expect("E1754 row");
+        assert!(
+            field_default.message.contains("`Tile`"),
+            "{locale}: {}",
+            field_default.message
+        );
+        assert!(
+            field_default.message.contains(field_member_fragment),
+            "{locale}: {}",
+            field_default.message
+        );
+        assert!(
+            field_default.message.contains(default_msg_fragment),
+            "{locale}: {}",
+            field_default.message
+        );
+        assert!(
+            !field_default.message.contains(parameter_word),
+            "{locale}: {}",
+            field_default.message
+        );
+        assert!(
+            !field_default.message.contains("FieldDefaultUnsupported"),
+            "{locale}: {}",
+            field_default.message
+        );
+        let default_help = field_default.help.as_deref().expect("E1754 help");
+        assert!(
+            default_help.contains(default_help_fragment),
+            "{locale}: {default_help}"
+        );
+        assert!(
+            !default_help.contains("FieldDefaultUnsupported"),
+            "{locale}: {default_help}"
         );
     }
 }

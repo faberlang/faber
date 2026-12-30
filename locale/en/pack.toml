@@ -7637,8 +7637,8 @@ message = "analyzed application is incomplete"
 help = "resolve preceding package analysis errors before emitting artifacts"
 
 [diagnostics.E1754]
-message = "public export `{export}` has a signature that is not representable across module boundaries{?member| (member `|`)}{?parameter| (parameter `|`)}{?type| (type `|`)}"
-help = "replace unrepresentable parameter or return types with concrete exported types"
+message = "public export `{export}` has a signature that is not representable across module boundaries{?member| (member `|`)}{?parameter| (parameter `|`)}{?type| (type `|`)}{?field_default| (unsupported field default)|}"
+help = "replace unrepresentable parameter or return types with concrete exported types{?field_default|; for a field default, use a literal, a supported constant expression, or a same-module signed integer constant|}"
 
 [diagnostics.E1755]
 message = "library home directory could not be resolved{?cache_dir|; failed to extract embedded library into `|`}{?error| (|)}"

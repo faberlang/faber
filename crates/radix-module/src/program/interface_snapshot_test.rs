@@ -176,6 +176,7 @@ fn tag(string[8] label) → void {
     assert_eq!(fact(&diagnostic, "parameter"), "label");
     // The canonical display spelling of a bounded text type (capacity 8).
     assert_eq!(fact(&diagnostic, "type"), "textus<size 8>");
+    assert_eq!(parse_arg_value(&diagnostic.args, "field_default"), None);
     assert!(!fact(&diagnostic, "reason").is_empty(), "reason argument");
     span_covers(&diagnostic, source, "string[8] label");
 }
@@ -548,7 +549,7 @@ fn const_item_mut<'a>(
         .expect("const item present")
 }
 
-fn assert_tile_extraction_refused(analyzed: &crate::driver::AnalyzedModule, label: &str) {
+fn assert_tile_extraction_refused(analyzed: &crate::driver::AnalyzedModule, label: &str) -> Diagnostic {
     let error = match extract_file_interface_with_identity(analyzed, &["Tile".to_owned()], "types.fab", None) {
         Err(error) => error,
         Ok(_) => panic!("{label}: expected E1754 refusal"),
@@ -559,6 +560,65 @@ fn assert_tile_extraction_refused(analyzed: &crate::driver::AnalyzedModule, labe
         "{label}"
     );
     assert_eq!(error.code, Some("E1754"), "{label}");
+    assert_eq!(fact(&error, "export"), "Tile", "{label}");
+    assert_eq!(fact(&error, "member"), "width", "{label}");
+    assert_eq!(
+        parse_arg_value(&error.args, "field_default").as_deref(),
+        Some(""),
+        "{label}: expected field_default cause marker; args = {:?}",
+        error.args
+    );
+    assert_eq!(parse_arg_value(&error.args, "parameter"), None, "{label}");
+    assert!(
+        !error.message.contains("FieldDefaultUnsupported"),
+        "{label}: raw Debug reason leaked into message: {}",
+        error.message
+    );
+    error
+}
+
+/// An unsupported struct field default reports E1754 with the class export,
+/// field member name, `field_default` cause marker, and field span, without
+/// leaking raw `FileInterfaceError` `Debug` output into its message.
+#[test]
+fn unrepresentable_field_default_names_export_member_default_cause_and_span() {
+    let source = r#"+++ toml
+locale = "en"
+
++++ faber
+fn initializer() → signed { return 16 }
+
+@ public
+class Tile {
+    let signed width = initializer()
+}
+"#;
+    let analyzed = analyze_fhir(source, "types.fab");
+    let diagnostic = assert_tile_extraction_refused(&analyzed, "call field default");
+    assert_eq!(fact(&diagnostic, "reason"), "FieldDefaultUnsupported");
+    assert!(
+        diagnostic.message.contains("Tile")
+            && diagnostic.message.contains("width")
+            && diagnostic.message.contains("default"),
+        "expected class, member, and default cause in fallback message: {}",
+        diagnostic.message
+    );
+    span_covers(&diagnostic, source, "let signed width = initializer()");
+
+    // Verify callable-signature E1754 stays free of `field_default`.
+    let callable_source = r#"+++ toml
+locale = "en"
+
++++ faber
+@ public
+fn tag(string[8] label) → void {
+    return
+}
+"#;
+    let callable_diag = unrepresentable_export_error(callable_source);
+    assert_eq!(fact(&callable_diag, "export"), "tag");
+    assert_eq!(fact(&callable_diag, "parameter"), "label");
+    assert_eq!(parse_arg_value(&callable_diag.args, "field_default"), None);
 }
 
 #[test]

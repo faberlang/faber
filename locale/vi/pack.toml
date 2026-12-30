@@ -7269,8 +7269,8 @@ message = "ứng dụng đã phân tích chưa hoàn chỉnh"
 help = "hãy khắc phục các lỗi phân tích gói trước đó rồi mới phát ra tạo phẩm"
 
 [diagnostics.E1754]
-message = "xuất công khai `{export}` có chữ ký không thể biểu diễn qua ranh giới mô-đun{?member| (thành viên `|`)}{?parameter| (tham số `|`)}{?type| (kiểu `|`)}"
-help = "hãy thay thế các kiểu tham số hoặc giá trị trả về không biểu diễn được bằng các kiểu được xuất cụ thể"
+message = "xuất công khai `{export}` có chữ ký không thể biểu diễn qua ranh giới mô-đun{?member| (thành viên `|`)}{?parameter| (tham số `|`)}{?type| (kiểu `|`)}{?field_default| (giá trị mặc định của trường không được hỗ trợ)|}"
+help = "hãy thay thế các kiểu tham số hoặc giá trị trả về không biểu diễn được bằng các kiểu được xuất cụ thể{?field_default|; đối với giá trị mặc định của trường, hãy dùng hằng trực tiếp, biểu thức hằng được hỗ trợ hoặc hằng số nguyên có dấu trong cùng mô-đun|}"
 
 [diagnostics.E1755]
 message = "không thể phân giải thư mục gốc của thư viện{?cache_dir|; không thể giải nén thư viện nhúng vào `|`}{?error| (|)}"

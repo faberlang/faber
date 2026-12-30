@@ -7269,8 +7269,8 @@ message = "已分析的应用程序不完整"
 help = "请在输出产物前先解决前面的包分析错误"
 
 [diagnostics.E1754]
-message = "公开导出 `{export}` 的签名无法跨模块边界表示{?member|（成员 `|`）}{?parameter|（参数 `|`）}{?type|（类型 `|`）}"
-help = "请将无法表示的参数或返回类型替换为具体的导出类型"
+message = "公开导出 `{export}` 的签名无法跨模块边界表示{?member|（成员 `|`）}{?parameter|（参数 `|`）}{?type|（类型 `|`）}{?field_default|（不支持的字段默认值）|}"
+help = "请将无法表示的参数或返回类型替换为具体的导出类型{?field_default|；对于字段默认值，请使用字面量、受支持的常量表达式或同一模块中的有符号整数常量|}"
 
 [diagnostics.E1755]
 message = "无法解析库主目录{?cache_dir|；无法将内嵌库解压到 `|`}{?error| (|)}"
