@@ -4,6 +4,7 @@
 #[cfg(unix)]
 mod unix_state {
     use super::super::client_dns::DnsResolver;
+    use super::super::client_engine::WAKE_TOKEN;
     use super::super::client_io::is_idle_socket_alive;
     use super::super::client_pool::{SharedClientEvents, push_client_events};
     use super::super::client_types::{
@@ -20,6 +21,7 @@ mod unix_state {
     use rustls::ClientConfig;
     use std::collections::{HashMap, VecDeque};
     use std::io;
+    use std::net::SocketAddr;
     use std::os::unix::io::RawFd;
     use std::sync::atomic::Ordering;
     use std::sync::{Arc, Condvar, Mutex};
@@ -108,6 +110,7 @@ mod unix_state {
     /// One pooled or active non-blocking client TCP/TLS connection.
     pub(in crate::http_reactor) struct ClientConn {
         pub fd: Option<RawFd>,
+        pub fd_token: Option<u64>,
         pub tls: Option<AsyncTlsStream>,
         pub host_key: HostKey,
         pub phase: ConnPhase,
@@ -116,6 +119,7 @@ mod unix_state {
         pub write_buf: ByteQueue,
         pub head_parser: HttpHeadParser,
         pub req: Option<ActiveReq>,
+        pub connect_addrs: VecDeque<SocketAddr>,
     }
 
     impl ClientConn {
@@ -126,6 +130,7 @@ mod unix_state {
         ) -> Self {
             Self {
                 fd: None,
+                fd_token: None,
                 tls: None,
                 host_key,
                 phase: ConnPhase::ResolvingDns,
@@ -134,6 +139,7 @@ mod unix_state {
                 write_buf: ByteQueue::new(),
                 head_parser: HttpHeadParser::new(parser_cfg),
                 req: Some(req),
+                connect_addrs: VecDeque::new(),
             }
         }
 
@@ -159,6 +165,8 @@ mod unix_state {
         pub idle_pools: HashMap<HostKey, VecDeque<SlabKey>>,
         pub req_index: HashMap<i64, SlabKey>,
         pub ws_index: HashMap<i64, SlabKey>,
+        pub sock_tokens: HashMap<u64, SlabKey>,
+        pub next_sock_token: u64,
         pub dns: DnsResolver,
         pub tls_config: Option<Arc<ClientConfig>>,
         pub config: ClientPoolConfig,
@@ -209,6 +217,51 @@ mod unix_state {
             }
         }
 
+        pub(in crate::http_reactor) fn alloc_sock_token(&mut self) -> u64 {
+            loop {
+                let token = self.next_sock_token;
+                self.next_sock_token = self.next_sock_token.wrapping_add(1);
+                if token != 0 && token != WAKE_TOKEN && !self.sock_tokens.contains_key(&token) {
+                    return token;
+                }
+            }
+        }
+
+        fn retire_raw_socket(
+            &mut self,
+            fd: Option<RawFd>,
+            tls: Option<AsyncTlsStream>,
+            fd_token: Option<u64>,
+            write_interest: bool,
+        ) {
+            if let Some(mut tls) = tls {
+                tls.send_close_notify();
+            }
+            if let Some(fd_token) = fd_token {
+                self.sock_tokens.remove(&fd_token);
+                if write_interest && let Some(fd) = fd {
+                    drop(self.reactor.set_write(fd, fd_token, false));
+                }
+            }
+            if let Some(fd) = fd {
+                self.reactor.del_read(fd);
+                close_fd(fd);
+            }
+        }
+
+        /// Unregister and close the active socket attached to `key` without closing the request.
+        pub(in crate::http_reactor) fn retire_conn_socket(&mut self, key: SlabKey) {
+            let Some(conn) = self.conns.get_mut(key) else {
+                return;
+            };
+            let fd = conn.fd.take();
+            let tls = conn.tls.take();
+            let fd_token = conn.fd_token.take();
+            let write_interest = conn.write_interest;
+            conn.write_interest = false;
+            self.retire_raw_socket(fd, tls, fd_token, write_interest);
+        }
+
         pub(in crate::http_reactor) fn close_conn(&mut self, key: SlabKey) {
             let token = key.pack_token();
             self.cancel_conn_timers(token);
@@ -231,16 +284,10 @@ mod unix_state {
                     self.stats.in_flight_reqs.fetch_sub(1, Ordering::Relaxed);
                 }
             }
-            if let Some(fd) = conn.fd.take() {
-                if let Some(mut tls) = conn.tls.take() {
-                    tls.send_close_notify();
-                }
-                if conn.write_interest {
-                    drop(self.reactor.set_write(fd, token, false));
-                }
-                self.reactor.del_read(fd);
-                close_fd(fd);
-            }
+            let fd = conn.fd.take();
+            let tls = conn.tls.take();
+            let fd_token = conn.fd_token.take();
+            self.retire_raw_socket(fd, tls, fd_token, conn.write_interest);
         }
 
         pub(in crate::http_reactor) fn park_idle(&mut self, key: SlabKey) {
@@ -279,9 +326,9 @@ mod unix_state {
             conn.read_buf.shrink_to(target_cap);
             conn.write_buf.clear();
             if conn.write_interest
-                && let Some(fd) = conn.fd
+                && let (Some(fd), Some(fd_token)) = (conn.fd, conn.fd_token)
             {
-                drop(self.reactor.set_write(fd, token, false));
+                drop(self.reactor.set_write(fd, fd_token, false));
                 conn.write_interest = false;
             }
             conn.phase = ConnPhase::IdlePooled;
