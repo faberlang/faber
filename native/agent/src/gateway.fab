@@ -1,7 +1,37 @@
 +++ toml
 locale = "en"
 
++++ latex explain
+\subsection*{Provider Gateway Boundary}
+\texttt{gateway.fab} owns OpenAI-compatible chat-completion request encoding,
+response parsing (content, reasoning fallback from \texttt{reasoning\_content},
+tool calls, finish reason, and provider-reported token counts), and transport
+dispatch. It does not execute tools or own conversation history.
+
+\subsection*{Dispatch Modes}
+\begin{itemize}
+  \item \textbf{Ordinary mode (\texttt{hosted = false},
+        \texttt{reference\_hosted = false}):} \texttt{complete} posts JSON to
+        \texttt{<gateway>/chat/completions} with optional Bearer auth and
+        timeout from \texttt{LEGATUS\_HTTP\_TIMEOUT\_MS} (default 300\,s,
+        minimum 1000\,ms). It retries up to
+        \texttt{MAX\_PRE\_DISPATCH\_ATTEMPTS} (5) total attempts only on
+        explicit pre-dispatch \texttt{503 storage\_unavailable} or
+        \texttt{429 in\_flight\_budget} rejections.
+  \item \textbf{Hosted non-reference mode (\texttt{hosted = true},
+        \texttt{reference\_hosted = false}):} \texttt{complete} forwards the
+        request body over \texttt{faber:agent/complete}; credentials, transport,
+        and retries belong to the host.
+  \item \textbf{Hosted reference mode (\texttt{reference\_hosted = true}):}
+        \texttt{complete\_reference} sends only model,
+        \texttt{tools\_enabled}, and optional \texttt{max\_tokens} over
+        \texttt{faber:agent/reference\_complete} while history stays on the
+        host. \texttt{complete} routes auxiliary turns (such as compaction)
+        over \texttt{faber:agent/reference\_aux\_complete}.
+\end{itemize}
+
 +++ faber
+# gateway.fab - OpenAI-compatible completion encoding, parsing, and dispatch.
 import from "norma:console"
 import from "norma:http/client"
 import from "norma:http/headers"
@@ -49,6 +79,7 @@ fn usage_count(value usage, string key) → signed {
     return n
 }
 
+# Request encoding and response parsing.
 fn chat_completions_url(string base) → string {
     if base.ends_with("/") then return "§chat/completions"(base)
 
@@ -137,6 +168,7 @@ fn parse_turn(string wire) → TurnResult ⇥ string {
     return result
 }
 
+# Timeout and pre-dispatch retry policy (ordinary HTTP path only).
 @ public
 fn resolve_http_timeout_ms(string raw) → signed {
     let signed parsed ↤ (raw.trim()) ⊥ 0
@@ -221,6 +253,7 @@ fn in_flight_backoff_ms(signed retry_index, signed jitter_seed) → signed {
     return base + jitter
 }
 
+# Completion dispatch across hosted routes and direct HTTP.
 @ public
 fn complete(config.Config cfg, list<value> messages, list<value> tool_defs) async → TurnResult ⇥ string {
     let string url ← chat_completions_url(cfg.gateway)

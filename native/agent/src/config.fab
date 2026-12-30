@@ -1,7 +1,36 @@
 +++ toml
 locale = "en"
 
++++ latex explain
+\subsection*{Configuration Ownership}
+\texttt{config.fab} owns the \texttt{Config} record, command-line flag and
+environment parsing, help text, and shared file-IO helpers
+(\texttt{read\_text\_file}, \texttt{append\_event\_file}) used by the agent
+loop and seam compaction. The \texttt{legatus} name in CLI text and
+\texttt{LEGATUS\_*} environment variables preserves the external contract of
+the original harness port.
+
+\subsection*{Ordinary vs.\ Hosted Defaults}
+\begin{itemize}
+  \item \texttt{from\_argv} (ordinary mode) reads
+        \texttt{LEGATUS\_API\_KEY} falling back to \texttt{OPENAI\_API\_KEY}.
+  \item \texttt{from\_hosted\_argv} (hosted mode) leaves the default
+        \texttt{api\_key} empty so an embedding host retains credential
+        ownership. Both entry points share \texttt{parse\_argv}, so an
+        explicit \texttt{--api-key} flag is still parsed if supplied, and
+        neither sets \texttt{hosted} or \texttt{reference\_hosted}; those
+        opt-in flags are assigned by the caller (\texttt{main.fab} or an
+        embedding host).
+\end{itemize}
+
+\subsection*{Flag Semantics}
+\texttt{--system} and \texttt{--system-file} append to the built-in system
+prompt rather than replacing it. Positional arguments join with spaces into
+\texttt{prompt}. Pricing rates outside \((0, 10^{6})\) default to
+\texttt{0.0}.
+
 +++ faber
+# config.fab - agent Config model, CLI/env parsing, and shared file/event helpers.
 import from "norma:console"
 import from "norma:fs"
 import from "norma:json"
@@ -40,6 +69,7 @@ class Config {
     mut float completion_usd_per_1m = 0.0
 }
 
+# Environment parsing and shared file helpers.
 @ public
 fn parse_rate(string ∪ none raw) → float {
     if raw ≡ null then return 0.0
@@ -123,6 +153,7 @@ fn append_event_file(string path, map<string, value> ev) → void {
     }
 }
 
+# Command-line argument parsing.
 fn next_arg(list<string> args, signed i, string flag) → string ⇥ string {
     if i + 1 ≽ args.length() then throw "missing value for §"(flag)
 

@@ -1,7 +1,37 @@
 +++ toml
 locale = "en"
 
++++ latex explain
+\subsection*{Entry Point and Session Modes}
+\texttt{main.fab} is the executable and embedder entry point for
+\texttt{native/agent}. It maps command-line arguments and runtime errors to
+process exit codes and chooses between ordinary and hosted session wiring
+before handing control to \texttt{agent.run}:
+\begin{itemize}
+  \item \textbf{Ordinary session (\texttt{run\_from\_argv}, standalone
+        \texttt{main}):} parses arguments with \texttt{config.from\_argv}
+        (allowing environment API-key fallback) and leaves both
+        \texttt{cfg.hosted} and \texttt{cfg.reference\_hosted} false. Tool
+        batches and inbox polls use blocking receivers, conversation state
+        stays in memory, and completions go straight to the configured HTTP
+        gateway.
+  \item \textbf{Hosted session (\texttt{run\_hosted\_from\_argv}):} parses
+        arguments with \texttt{config.from\_hosted\_argv} (omitting
+        environment API-key fallback) and sets both \texttt{cfg.hosted} and
+        \texttt{cfg.reference\_hosted} true. An embedding host owns provider
+        credentials, transport, wake-aware Sermo receivers, and reference
+        history storage.
+\end{itemize}
+
+\subsection*{Exit Codes}
+Returns \texttt{0} for \texttt{--help}, \texttt{--version}, or a successful
+agent exit; \texttt{64} when neither a prompt nor \texttt{--messages-file} is
+supplied; and \texttt{1} when argument parsing or \texttt{agent.run} throws.
+The \texttt{+++ faber test} section below exercises \texttt{config},
+\texttt{gateway}, \texttt{tools}, \texttt{compaction}, and \texttt{agent}.
+
 +++ faber
+# main.fab - CLI and embedder entry point for ordinary and hosted agent sessions.
 import from "norma:console"
 import from "norma:process"
 import from "./agent"

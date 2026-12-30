@@ -1,7 +1,44 @@
 +++ toml
 locale = "en"
 
++++ latex explain
+\subsection*{Main Loop Boundary}
+\texttt{agent.fab} owns the one-shot ReAct execution loop: message seeding,
+event emission, local usage/cost accounting, length-truncation and empty-turn
+recovery, step-budget enforcement, and coordination across \texttt{./config},
+\texttt{./gateway}, \texttt{./tools}, \texttt{./compaction}, and
+\texttt{./reference}. Provider transport, CLI parsing, and tool hosting stay
+in their respective modules.
+
+\subsection*{Ordinary vs.\ Hosted Reference Sessions}
+\begin{itemize}
+  \item \textbf{Ordinary (and non-reference hosted) sessions:} load OpenAI tool
+        definitions locally via \texttt{tools.definitions(cfg.read\_only)},
+        keep messages in memory, compact in place via
+        \texttt{compaction.maybe\_compact}, and call \texttt{gateway.complete}.
+  \item \textbf{Hosted reference sessions (\texttt{reference\_hosted = true}):}
+        require \texttt{cfg.hosted = true} (enforced at entry to
+        \texttt{run}). Tool definitions are not loaded locally; newly appended
+        messages are flushed through \texttt{./reference} before checking
+        \texttt{reference.stats()} for tool availability and budget thresholds,
+        history is pulled via \texttt{reference.read()} only when compaction is
+        triggered, turns dispatch via \texttt{gateway.complete\_reference}, and
+        final turns are flushed back before returning.
+\end{itemize}
+
+\subsection*{Seeding, Recovery, and Exit Codes}
+\texttt{load\_seed\_messages} accepts either a bare JSON array or
+\texttt{\{"messages": [...]\}} (broader than the terse flag summary in
+\texttt{config.help\_text}). Length-truncated or empty turns receive up to
+\texttt{MAX\_LENGTH\_RETRIES} (2) recovery nudges beyond
+\texttt{cfg.max\_steps}, carrying a bounded reasoning tail excerpt when
+content is empty. Exit codes are \texttt{0} on normal finish, cancellation, or
+final-synthesis output; \texttt{3} when \texttt{max\_steps} is exhausted
+without \texttt{final\_synthesis}; and \texttt{4} when truncation or empty
+turns persist past recovery.
+
 +++ faber
+# agent.fab - ReAct loop, usage accounting, truncation recovery, and session flow.
 import from "norma:console"
 import from "norma:json"
 import from "norma:value"
@@ -11,6 +48,7 @@ import from "./gateway"
 import from "./reference"
 import from "./tools"
 
+# Message seeding and event logging.
 @ public
 fn make_message(string role, string content) → value {
     mut map<string, value> msg ← empty
@@ -68,6 +106,7 @@ fn write_event(string path, map<string, value> ev) → void {
     config.append_event_file(path, ev)
 }
 
+# Local usage and cost accounting.
 @ public
 class UsageTotals {
     mut signed prompt_tokens = 0
@@ -188,6 +227,7 @@ fn log_step_request(config.Config cfg, signed step, bool synthesize) → void {
     }
 }
 
+# Length-truncation and empty-turn recovery.
 const signed MAX_LENGTH_RETRIES = 2
 const signed MAX_REASONING_EXCERPT_CHARS = 6000
 
@@ -305,6 +345,7 @@ fn finish_past_budget_tools(config.Config cfg, signed step, gateway.TurnResult t
     return 3
 }
 
+# Ordinary vs. reference-history turn helpers and main loop.
 fn load_tool_defs(config.Config cfg) → list<value> ⇥ string {
     if ¬ cfg.enable_tools or cfg.reference_hosted {
         return empty
