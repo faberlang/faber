@@ -1,6 +1,6 @@
 # `faber-emit-wgsl`
 
-Pure-Faber external emitter plugin for [Faber](https://github.com/faberlang/faber) that consumes canonical `+++ sexp hir` (schema `169`) documents and emits standards-compliant WebGPU Shading Language (`.wgsl`) modules.
+Pure-Faber external emitter plugin for [Faber](https://github.com/faberlang/faber) that consumes canonical `+++ sexp hir` (schema `173`, via `norma:hir/envelope`) and emits standards-compliant WebGPU Shading Language (`.wgsl`) modules.
 
 ## Building
 
@@ -34,7 +34,7 @@ The host external-emitter dispatcher (`crates/faber/src/commands/emitter_plugin.
 
 Advertising `input_tiers: ["hir", "kir"]` would therefore force unnecessary KIR lowering on every `faber emit --target wgsl` / `--target wgsl-text` call and break helper-only or HIR-only shaders that have no kernel entry point. Consequently:
 
-- `faber-emit-wgsl capabilities` **remains unchanged**: `protocol_version: 1`, `target: "wgsl"`, `output_extension: "wgsl"`, `supports_package: false`, `supports_build: false`, `supports_run: false`, `input_tiers: ["hir"]`, `schema_versions: {"hir": 169}` (HIR schema sync is tracked separately in `#3323`). No `"kir"` entry and no `"kir_target"` field are added to the default descriptor.
+- `faber-emit-wgsl capabilities` **remains unchanged**: `protocol_version: 1`, `target: "wgsl"`, `output_extension: "wgsl"`, `supports_package: false`, `supports_build: false`, `supports_run: false`, `input_tiers: ["hir"]`, `schema_versions: {"hir": 173}` (derived from `norma:hir/envelope.schema_version()`). No `"kir"` entry and no `"kir_target"` field are added to the default descriptor.
 - Plugin discovery and alias normalization (`canonical_external_target("wgsl-text") == "wgsl"` in `crates/faber-emitter-protocol/src/discovery.rs`) remain unchanged.
 - No target renaming or release changes are introduced.
 
@@ -113,7 +113,7 @@ No guessing and no silent fallback:
 
 | Command | Selected tier | Input | Output (stdout) | Failure / status |
 | --- | --- | --- | --- | --- |
-| `faber-emit-wgsl capabilities` | — | none | HIR-only protocol v1 JSON (`input_tiers: ["hir"]`, `hir: 169`) | Exit `0` |
+| `faber-emit-wgsl capabilities` | — | none | HIR-only protocol v1 JSON (`input_tiers: ["hir"]`, `hir: 173`) | Exit `0` |
 | `faber emit --target wgsl shader.fab` | HIR (host) | file | Plain WGSL (no `main` for helper-only) | Unchanged host/plugin refusal |
 | `faber emit --target wgsl-text shader.fab` | HIR (host alias → `wgsl`) | file | Plain WGSL | Unchanged host/plugin refusal |
 | `faber emit --target wgsl - < shader.fab` | HIR (host) | stdin | Plain WGSL | Unchanged host/plugin refusal |
@@ -135,11 +135,11 @@ No guessing and no silent fallback:
 - `#965`: implements `--input-tier <hir|kir>` parsing and bounded canonical KIR decoding (with an unimplemented-printer refusal until printing lands).
 - `#966`–`#981`: target/launch checks, deterministic naming, lane codegen, and binding/dispatch reflection serialization.
 - `#982`: exposes complete WGSL and `--json` reflection output through the documented two-step route.
-- `#3323`: tracks syncing HIR schema `169` → `171+` across pure-Faber HIR emitters.
+- `#3323` / `#4181`: synced the HIR reader and capabilities with `norma:hir/envelope` schema `173` (rejecting stale `169`, bad shapes, and unsupported space/targeted-jump nodes).
 
 ## Testing
 
-Run the full verification suite (including HIR plugin checks when paired with a matching schema-169 compiler; HIR schema sync is tracked separately in `#3323`):
+Run the full verification suite (including HIR plugin checks paired with a schema-173 compiler):
 
 ```bash
 python3 emitters/wgsl/tests/verify.py
