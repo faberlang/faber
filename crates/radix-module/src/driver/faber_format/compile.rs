@@ -1770,6 +1770,7 @@ fn type_form_signature(analysis: &AnalyzedModule, form: &HirTypeForm) -> String 
                 }
                 radix_types::GenericPolicyArg::Infer(_) => "via-hole".to_owned(),
             },
+            HirTypeFormArg::Space(space) => format!("space({space:?})"),
         })
         .collect::<Vec<_>>()
         .join(",");

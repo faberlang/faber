@@ -430,6 +430,14 @@ fn encode_type_form_arg(
             "policy",
             [crate::sexp::encode_generic_policy_arg(policy, interner)],
         ),
+        HirTypeFormArg::Space(space) => crate::sexp::node(
+            "space",
+            [super::hir::encode_space_expr(
+                space,
+                interner,
+                &child(path, "space"),
+            )?],
+        ),
     })
 }
 

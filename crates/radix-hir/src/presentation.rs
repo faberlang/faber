@@ -19,7 +19,7 @@
 //! - [`HirPresentation::prune_removed_nodes`] drops owners before attachments and
 //!   prunes every `HirId`- and `DefId`-keyed witness sub-table in one transition.
 
-use crate::nodes::{HirExpression, HirExpressionKind, HirId, HirModule, HirTestHook};
+use crate::nodes::{HirExpression, HirExpressionKind, HirId, HirModule, HirSpaceExpr, HirTestHook};
 use crate::visit::{HirVisitor, walk_expr};
 use handroll::FxHashSet;
 use radix_lexer::{Span, Symbol};
@@ -1267,7 +1267,7 @@ pub struct HirRegion {
 /// `site` keys the occurrence by stable semantic owner plus closed type slot;
 /// `form` is the recursive authored tree whose witnesses resolve into the
 /// canonical type tables.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HirAuthoredTypeUse {
     /// Stable identity of the occurrence.
     pub site: HirTypeSite,
@@ -1354,7 +1354,7 @@ pub enum HirTypeSlot {
 /// layout, or alias expansion happens here. `ty` is the finalized semantic
 /// witness for this node in the canonical tables; `head` and `args` record
 /// how the author spelled that fact at this occurrence.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HirTypeForm {
     /// Finalized semantic type witnessed by this authored node.
     pub ty: TypeId,
@@ -1405,7 +1405,7 @@ pub enum HirTypeFormHead {
 }
 
 /// One authored child of a type-form node.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum HirTypeFormArg {
     Type(Box<HirTypeForm>),
     /// Tensor-family figura argument resolved to its canonical index.
@@ -1417,6 +1417,10 @@ pub enum HirTypeFormArg {
     Range(HirRangeArgument),
     /// Authored `via` policy argument (concrete member, forwarded parameter, or hole).
     Policy(radix_types::GenericPolicyArg),
+    /// Authored computational space expression for a `point<...>` type annotation.
+    /// Retains inline `with`/`without` refinements, parentheses, and authored paths
+    /// that semantic `SpaceRef` discards.
+    Space(Box<HirSpaceExpr>),
 }
 
 /// Source spelling of a range argument on a store-policy type.

@@ -267,7 +267,7 @@ pub fn validate_hir_references(
     module: &HirModule,
     references: impl IntoIterator<Item = HirId>,
 ) -> Result<(), HirArtifactError> {
-    let registry = crate::validate::collect_hir_registry_for_hir(module, std::iter::empty());
+    let registry = crate::validate::collect_hir_registry_for_hir(module, std::iter::empty(), &[]);
     for id in references {
         if !registry.contains(&id) {
             return Err(HirArtifactError::DanglingIndex {

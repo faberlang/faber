@@ -12,6 +12,7 @@ pub(super) fn collect_local_hir_defs(artifact: &HirArtifact) -> FxHashSet<radix_
     for hook in &artifact.presentation.test_hooks {
         collect_block_defs(&hook.body, &mut registry);
     }
+    collect_authored_type_space_defs(&artifact.presentation.authored_types, &mut registry);
     for entry in &artifact.radix_lanes {
         if let Some(backward) = &entry.backward {
             registry.insert(backward.companion_def_id);
@@ -22,6 +23,27 @@ pub(super) fn collect_local_hir_defs(artifact: &HirArtifact) -> FxHashSet<radix_
         }
     }
     registry
+}
+
+fn collect_authored_type_space_defs(
+    authored_types: &[radix_hir::HirAuthoredTypeUse],
+    registry: &mut FxHashSet<radix_types::DefId>,
+) {
+    fn walk_form(form: &radix_hir::HirTypeForm, registry: &mut FxHashSet<radix_types::DefId>) {
+        for arg in &form.args {
+            match arg {
+                radix_hir::HirTypeFormArg::Type(child) => walk_form(child, registry),
+                radix_hir::HirTypeFormArg::Space(space) => collect_space_expr_defs(space, registry),
+                radix_hir::HirTypeFormArg::Size(_)
+                | radix_hir::HirTypeFormArg::Name(_)
+                | radix_hir::HirTypeFormArg::Range(_)
+                | radix_hir::HirTypeFormArg::Policy(_) => {}
+            }
+        }
+    }
+    for authored in authored_types {
+        walk_form(&authored.form, registry);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -42,6 +64,7 @@ pub(super) fn collect_def_registry(artifact: &HirArtifact) -> FxHashSet<radix_ty
     for hook in &artifact.presentation.test_hooks {
         collect_block_defs(&hook.body, &mut registry);
     }
+    collect_authored_type_space_defs(&artifact.presentation.authored_types, &mut registry);
     for entry in &artifact.radix_lanes {
         if let Some(backward) = &entry.backward {
             registry.insert(backward.companion_def_id);
@@ -1049,5 +1072,6 @@ pub(super) fn collect_hir_registry(artifact: &HirArtifact) -> FxHashSet<radix_hi
             .test_hooks
             .iter()
             .map(|hook| &hook.body),
+        &artifact.presentation.authored_types,
     )
 }

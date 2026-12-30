@@ -9,6 +9,7 @@ use super::*;
 pub(crate) fn collect_hir_registry_for_hir<'a>(
     hir: &radix_hir::HirModule,
     additional_blocks: impl IntoIterator<Item = &'a radix_hir::HirBlock>,
+    authored_types: &[radix_hir::HirAuthoredTypeUse],
 ) -> FxHashSet<radix_hir::HirId> {
     use radix_hir::{HirExpressionKind, HirStatementKind};
 
@@ -590,8 +591,31 @@ pub(crate) fn collect_hir_registry_for_hir<'a>(
     for ann in &hir.entry_annotations {
         collect_annotation(ann, &mut registry);
     }
+    fn collect_type_form_space_ids(
+        form: &radix_hir::HirTypeForm,
+        registry: &mut FxHashSet<radix_hir::HirId>,
+    ) {
+        for arg in &form.args {
+            match arg {
+                radix_hir::HirTypeFormArg::Type(child) => {
+                    collect_type_form_space_ids(child, registry);
+                }
+                radix_hir::HirTypeFormArg::Space(space) => {
+                    collect_space_expr_ids(space, registry);
+                }
+                radix_hir::HirTypeFormArg::Size(_)
+                | radix_hir::HirTypeFormArg::Name(_)
+                | radix_hir::HirTypeFormArg::Range(_)
+                | radix_hir::HirTypeFormArg::Policy(_) => {}
+            }
+        }
+    }
+
     for block in additional_blocks {
         collect_block(block, &mut registry);
+    }
+    for authored in authored_types {
+        collect_type_form_space_ids(&authored.form, &mut registry);
     }
 
     registry

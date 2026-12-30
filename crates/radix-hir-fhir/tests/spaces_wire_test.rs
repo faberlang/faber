@@ -716,3 +716,168 @@ fn self_contained_space_rejects_old_corrupt_and_incomplete_records() {
         Err(HirArtifactError::MalformedSnapshot { .. })
     ));
 }
+
+#[test]
+fn authored_point_type_space_arg_roundtrips_and_rejects_mismatches() {
+    let provider_space_def = DefId(USER_DEF_ID_BASE + 900);
+    let (mut artifact, ext, _, _, _) = sample_space_fixture(provider_space_def);
+    let fn_def = artifact.hir.items[2].def_id;
+    let HirItemKind::Space(subgrid) = &artifact.hir.items[1].kind else {
+        panic!("expected subgrid space");
+    };
+    let mut derived = subgrid.derived.clone().expect("subgrid derived space expr");
+    // In `sample_space_fixture`, `point_ty` uses `provider_space_def` on both sides
+    // of the intersection while `subgrid.derived` mixes `provider_space_def` and `local_grid_def`.
+    if let HirSpaceExprKind::Refine { base, .. } = &mut derived.kind
+        && let HirSpaceExprKind::Specialize { base: paren, .. } = &mut base.kind
+        && let HirSpaceExprKind::Paren(bin) = &mut paren.kind
+        && let HirSpaceExprKind::Binary { right, .. } = &mut bin.kind
+        && let HirSpaceExprKind::Named { def_id, .. } = &mut right.kind
+    {
+        *def_id = Some(provider_space_def);
+    }
+    let HirItemKind::Function(sample_fn) = &artifact.hir.items[2].kind else {
+        panic!("expected sample fn");
+    };
+    let point_ty = sample_fn.ret_ty.expect("point return type");
+    let space_param_ty = sample_fn.params[0].ty;
+    let space_param_def = sample_fn.params[0].def_id;
+
+    let point_site = radix_hir::HirTypeSite {
+        owner: radix_hir::HirOwnerRef::Def(fn_def),
+        slot: radix_hir::HirTypeSlot::Return,
+    };
+    artifact.presentation.authored_types = vec![radix_hir::HirAuthoredTypeUse {
+        site: point_site.clone(),
+        form: radix_hir::HirTypeForm {
+            ty: point_ty,
+            head: radix_hir::HirTypeFormHead::Semantic(radix_syntax::TypeFormLevel::LONG),
+            args: vec![radix_hir::HirTypeFormArg::Space(Box::new(derived.clone()))],
+            label: None,
+        },
+    }];
+
+    // Valid authored point form validates and round-trips through sexp and format2.
+    validate_hir_artifact_with_external_defs(&artifact, &ext)
+        .expect("valid authored point form must pass");
+    let encoded = encode_sexp(&artifact).expect("encode sexp with space form arg");
+    let decoded =
+        decode_sexp_with_external_defs(&encoded, &ext).expect("decode sexp with space form arg");
+    assert_eq!(
+        decoded.presentation.authored_types,
+        artifact.presentation.authored_types
+    );
+    validate_hir_artifact_with_external_defs(&decoded, &ext)
+        .expect("decoded authored point form must pass");
+    let format2 = encode_format2_sexp(&artifact).expect("encode format2 with space form arg");
+    assert!(format2.contains("space"), "format2:\n{format2}");
+
+    // 1. Misplaced Space arg on a non-point type (Type::Space) fails closed.
+    let mut misplaced = artifact.clone();
+    misplaced.presentation.authored_types[0] = radix_hir::HirAuthoredTypeUse {
+        site: radix_hir::HirTypeSite {
+            owner: radix_hir::HirOwnerRef::Def(space_param_def),
+            slot: radix_hir::HirTypeSlot::Parameter(0),
+        },
+        form: radix_hir::HirTypeForm {
+            ty: space_param_ty,
+            head: radix_hir::HirTypeFormHead::Semantic(radix_syntax::TypeFormLevel::LONG),
+            args: vec![radix_hir::HirTypeFormArg::Space(Box::new(derived.clone()))],
+            label: None,
+        },
+    };
+    assert!(matches!(
+        validate_hir_artifact_with_external_defs(&misplaced, &ext),
+        Err(HirArtifactError::InvalidPresentation { .. })
+    ));
+
+    // 2. Missing Space arg on Type::Point fails closed.
+    let mut empty_args = artifact.clone();
+    empty_args.presentation.authored_types[0].form.args.clear();
+    assert!(matches!(
+        validate_hir_artifact_with_external_defs(&empty_args, &ext),
+        Err(HirArtifactError::InvalidPresentation {
+            issue: "point_argument_kind",
+            ..
+        })
+    ));
+
+    // 3. Space arg with wrong op mismatching SpaceRef fails closed.
+    let mut wrong_op = artifact.clone();
+    let radix_hir::HirTypeFormArg::Space(space_expr) =
+        &mut wrong_op.presentation.authored_types[0].form.args[0]
+    else {
+        panic!("expected space arg");
+    };
+    if let HirSpaceExprKind::Refine { base, .. } = &mut space_expr.kind
+        && let HirSpaceExprKind::Specialize { base: paren, .. } = &mut base.kind
+        && let HirSpaceExprKind::Paren(bin) = &mut paren.kind
+        && let HirSpaceExprKind::Binary { op, .. } = &mut bin.kind
+    {
+        *op = SpaceBinOp::Union;
+    } else {
+        panic!("unexpected derived space shape");
+    }
+    assert!(matches!(
+        validate_hir_artifact_with_external_defs(&wrong_op, &ext),
+        Err(HirArtifactError::InvalidPresentation {
+            issue: "space_witness_mismatch",
+            ..
+        })
+    ));
+
+    // 4. Space arg with Refine stripped when witness is Refine fails closed.
+    let mut missing_refine = artifact.clone();
+    let radix_hir::HirTypeFormArg::Space(space_expr) =
+        &mut missing_refine.presentation.authored_types[0].form.args[0]
+    else {
+        panic!("expected space arg");
+    };
+    if let HirSpaceExprKind::Refine { base, .. } = space_expr.kind.clone() {
+        **space_expr = *base;
+    }
+    assert!(matches!(
+        validate_hir_artifact_with_external_defs(&missing_refine, &ext),
+        Err(HirArtifactError::InvalidPresentation {
+            issue: "space_witness_mismatch",
+            ..
+        })
+    ));
+
+    // 5. Space arg containing a non-matching Named def_id fails closed.
+    let mut wrong_def = artifact.clone();
+    let radix_hir::HirTypeFormArg::Space(space_expr) =
+        &mut wrong_def.presentation.authored_types[0].form.args[0]
+    else {
+        panic!("expected space arg");
+    };
+    if let HirSpaceExprKind::Refine { base, .. } = &mut space_expr.kind
+        && let HirSpaceExprKind::Specialize { base: paren, .. } = &mut base.kind
+        && let HirSpaceExprKind::Paren(bin) = &mut paren.kind
+        && let HirSpaceExprKind::Binary { left, .. } = &mut bin.kind
+        && let HirSpaceExprKind::Named { def_id, .. } = &mut left.kind
+    {
+        *def_id = Some(DefId(USER_DEF_ID_BASE + 999));
+    }
+    assert!(matches!(
+        validate_hir_artifact_with_external_defs(&wrong_def, &ext),
+        Err(HirArtifactError::InvalidPresentation {
+            issue: "space_witness_mismatch",
+            ..
+        })
+    ));
+
+    // 6. Duplicate Space args on Type::Point fail closed.
+    let mut dup_args = artifact.clone();
+    dup_args.presentation.authored_types[0]
+        .form
+        .args
+        .push(radix_hir::HirTypeFormArg::Space(Box::new(derived)));
+    assert!(matches!(
+        validate_hir_artifact_with_external_defs(&dup_args, &ext),
+        Err(HirArtifactError::InvalidPresentation {
+            issue: "point_argument_kind",
+            ..
+        })
+    ));
+}

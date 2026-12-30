@@ -263,6 +263,22 @@ impl HirVisitor for TypeSiteRegistry {
                             param.ty,
                         );
                     }
+                    if let Some(ty) = method.ret_ty {
+                        register_site(
+                            &mut self.sites,
+                            radix_hir::HirOwnerRef::Def(method.def_id),
+                            radix_hir::HirTypeSlot::Return,
+                            ty,
+                        );
+                    }
+                    if let Some(ty) = method.err_ty {
+                        register_site(
+                            &mut self.sites,
+                            radix_hir::HirOwnerRef::Def(method.def_id),
+                            radix_hir::HirTypeSlot::Error,
+                            ty,
+                        );
+                    }
                 }
             }
             radix_hir::HirItemKind::TypeAlias(alias) => {

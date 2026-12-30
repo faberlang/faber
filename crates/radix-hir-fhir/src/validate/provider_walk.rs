@@ -79,7 +79,7 @@ pub(super) fn validate_nested_providers(
         );
         register_implicit_console(provider, &mut def_registry)?;
         register_assoc_size_paths(&provider.types, &mut def_registry, &provider.interner)?;
-        let hir_registry = collect_hir_registry_for_hir(&provider.hir, std::iter::empty());
+        let hir_registry = collect_hir_registry_for_hir(&provider.hir, std::iter::empty(), &[]);
         let variant_registry = collect_variant_registry(&provider.hir, &provider.resolver);
         let checks = IntegrityChecks {
             types: provider.types.types(),
