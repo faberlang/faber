@@ -2,7 +2,73 @@
 +++ toml
 locale = "en"
 
++++ latex explain
+\subsection*{Overview}
+\texttt{emitters/stablehlo/src/main.fab} is the CLI entry point for the
+external StableHLO MLIR emitter plugin (\texttt{faber-emit-stablehlo}). It
+decodes and validates \texttt{+++ sexp air} schema-1 input via
+\texttt{faber:air} and emits a single \texttt{module @"main"} MLIR text
+artifact, reporting failures through \texttt{./protocol}.
+
+\subsection*{Input Tiers and Schema Boundaries}
+\begin{itemize}
+  \item \texttt{capabilities} (also \texttt{--capabilities}) advertises
+        protocol version~1, \texttt{target = "stablehlo"},
+        \texttt{input\_tiers = ["air"]},
+        \texttt{schema\_versions = \{"air": 1\}}, and
+        \texttt{standalone\_air = true}. Package, build, and run modes are not
+        supported.
+  \item \texttt{air\_section} extracts exactly one \texttt{+++ sexp air} or
+        \texttt{+++ sexp air sha256:<64 hex>} section; missing or duplicate
+        sections and malformed digests are refused.
+  \item \texttt{parse\_and\_validate\_air} calls \texttt{air.decode} (mapping
+        \texttt{UnsupportedSchema} to \texttt{expected AIR schema 1}) and
+        \texttt{air.validate} (mapping \texttt{DanglingValue} to
+        \texttt{undefined AIR value}).
+\end{itemize}
+
+\subsection*{Pipeline Stages}
+\begin{itemize}
+  \item \textbf{CLI dispatch (\texttt{main}):} supports
+        \texttt{capabilities}/\texttt{--capabilities} and
+        \texttt{emit [path|-]}. Invalid invocations print usage to stderr and
+        exit with~64; unreadable input files emit an \texttt{io} refusal
+        (\texttt{stablehlo\_io\_error}) and exit with~66.
+  \item \textbf{Type and symbol lowering (\texttt{lower\_type},
+        \texttt{translate}):} maps AIR bool, width, tensor, tuple, and record
+        types to MLIR types (records become positional \texttt{tuple<...>} with
+        ordered field metadata retained in \texttt{records}), tracks
+        \texttt{exact} values outside MLIR types, rejects empty modules or
+        duplicate function names/sources, and escapes quoted MLIR symbols
+        byte-by-byte in UTF-8 (\texttt{symbol\_text}).
+  \item \textbf{Function and op lowering (\texttt{Writer}):} renders each AIR
+        function as \texttt{func.func public} with \texttt{Owned} parameters,
+        evaluates \texttt{exact} bindings in \texttt{f64} until
+        \texttt{Materialize} emits a constant, clones bindings for nested
+        \texttt{stablehlo.if} regions with a shared SSA serial counter, and
+        lowers scalar, tensor, indexing, normalization, loss, attention, scan,
+        and scatter ops into StableHLO MLIR.
+  \item \textbf{Emission:} writes the rendered MLIR module to stdout only after
+        translation succeeds.
+\end{itemize}
+
+\subsection*{Target Refusals}
+Extraction, validation, and translation errors are caught in \texttt{main},
+written to stderr as a structured JSON refusal envelope via
+\texttt{protocol.write\_refusal("refusal", "unsupported", "stablehlo\_air",
+"air", message)}, and exit with status~2 without writing stdout. Refusal
+boundaries include missing, duplicate, or malformed AIR sections/digests,
+unsupported AIR schema versions, validation errors, non-\texttt{Owned}
+parameter modes, unsupported types, literals, exact expressions, or element
+widths, structural ops \texttt{concat} and \texttt{slice-axis},
+\texttt{cross-entropy} with mismatched operand types, boolean reductions, and
+invalid tensor ranks, shapes, axes, or arities.
+
 +++ faber
+# External StableHLO MLIR emitter plugin (`faber-emit-stablehlo`).
+# Consumes validated `+++ sexp air` schema-1 documents via `faber:air` and
+# emits a single StableHLO MLIR module with structured JSON refusals on stderr.
+
 import from "norma:console"
 
 import from "norma:fs"
@@ -19,6 +85,7 @@ import from "faber:air/validate" let validator
 
 import from "./protocol"
 
+# --- AIR section extraction and validation ---
 # The plugin receives a section bundle on stdin or a saved AIR document.
 fn air_marker(string line) → bool ⇥ string {
     if line ≡ "+++ sexp air" then return true
@@ -86,6 +153,7 @@ fn parse_and_validate_air(string section) → ir.AirDocument ⇥ string {
     return doc
 }
 
+# --- Type lowering and module translation ---
 fn element_type(string name) → string ⇥ string {
     if name ≡ "bool" then return "i1"
 
@@ -216,6 +284,7 @@ fn translate(ir.AirDocument doc) → string ⇥ string {
     return lines.join("\n")
 }
 
+# --- Tensor and scalar helpers ---
 fn scatter_name(ir.ScatterPolicy policy) → string ⇥ string {
     match policy {
         case ir.ScatterPolicy.Sum then return "add"
@@ -274,6 +343,7 @@ fn decimal_u64_to_f64(string raw) → f64 ⇥ string {
     return value
 }
 
+# --- Function and op lowering (Writer) ---
 class Writer {
     let ir.AirFunction func
     let map<signed, string> symbols
@@ -400,6 +470,7 @@ class Writer {
         return self.put(«"stablehlo.if"(§) ({↵§↵  }, {↵§↵  }) : (tensor<i1>) -> §»(self.names[cond_id], yes, no, kind))
     }
 
+    # --- Exact expression evaluation and record projection ---
     fn exact_val(signed key) → f64 ⇥ string {
         if ¬ self.exacts.has(key) then throw "undefined exact AIR value"
 
@@ -511,6 +582,7 @@ class Writer {
         return self.put(«"stablehlo.get_tuple_element"(§) <{index = § : i32}> : (§) -> §»(self.names[obj_id], idx, self.kinds[obj_id], kind))
     }
 
+    # --- Expression and tensor op dispatch ---
     fn resolve_args(list<signed> ids) → list<string> ⇥ string {
         mut list<string> out ← []
 
@@ -806,6 +878,7 @@ class Writer {
         return self.put(«"stablehlo.concatenate"(§) <{dimension = 0 : i64}> : (§) -> §»(parts.join(", "), types.join(", "), kind))
     }
 
+    # --- Matrix, indexing, and rotary ops ---
     fn dot(string x, string ty, string y, string other, string kind) → string ⇥ string {
         let list<string> left ← shape(ty)
         let list<string> right ← shape(other)
@@ -941,6 +1014,7 @@ class Writer {
         return result
     }
 
+    # --- Normalization, loss, attention, scan, and scatter ---
     fn layer(string epsilon_bits, bool has_gamma, bool has_beta, list<string> a, list<string> t, list<string> dims, signed axis) → string ⇥ string {
         let string ty ← t[0]
         let string reduced ← tensor_type(except_axis(dims, axis), element(ty))
@@ -1171,6 +1245,7 @@ class Writer {
         return self.put(«"stablehlo.scatter"(§, §, §) ({↵    ^bb0(%lhs§: §, %rhs§: §):↵§↵    }) {scatter_dimension_numbers = #stablehlo.scatter<update_window_dims = [§], inserted_window_dims = [§], scatter_dims_to_operand_dims = [§], index_vector_dim = 1>, indices_are_sorted = false, unique_indices = false} : (§, §, §) -> §»(a[0], a[1], a[2], n, scalar, n, scalar, body, window, axis, axis, kind, t[1], t[2], kind))
     }
 
+    # --- Primitive StableHLO op emitters ---
     fn constant(string value, string ty) → string {
         return self.put("stablehlo.constant dense<§> : §"(value, ty))
     }
@@ -1352,6 +1427,7 @@ class Writer {
     }
 }
 
+# --- Shape, numeric literal, and op-name helpers ---
 fn volume(list<string> dims) → signed ⇥ string {
     mut signed count ← 1
 
@@ -1502,6 +1578,7 @@ fn hex_bytes<size N>(list<b8, [N]> octets) → string {
     return result
 }
 
+# --- Plugin CLI entry point ---
 main {
     let list<string> args ← process.argv()
 
