@@ -661,7 +661,39 @@ impl<'a> BodyProof<'a> {
         };
         coords
             .into_iter()
-            .map(|coord| substitute(frame, coord))
+            .map(|coord| substitute(frame, coord, &[], &[]))
+            .collect()
+    }
+
+    /// Map a read's coordinate components into the original loop's terms,
+    /// preserving a helper-local counted suffix: a term whose variable is
+    /// absent from the frame (so not a parameter) survives with its
+    /// coefficient iff it is a live serial binder in `preserved` and names
+    /// neither an enclosing lane coordinate nor a caller variable already
+    /// bound by an argument coordinate (`forbidden`). A parameter bound to
+    /// no coordinate, a non-serial absent variable, a colliding preserved
+    /// variable, or checked overflow still fails the whole vector closed.
+    /// Writes and argument-coordinate mapping keep [`Self::map_coords`].
+    pub(super) fn map_read_coords(
+        &self,
+        coords: Vec<Coordinate>,
+        preserved: &[DefId],
+        lane_vars: &[DefId],
+    ) -> Option<Vec<Coordinate>> {
+        let Some(frame) = self.scope.current() else {
+            return Some(coords);
+        };
+        let mut forbidden: Vec<DefId> = lane_vars.to_vec();
+        for argument in frame.coords.values().flatten() {
+            for (variable, _) in &argument.terms {
+                if !forbidden.contains(variable) {
+                    forbidden.push(*variable);
+                }
+            }
+        }
+        coords
+            .into_iter()
+            .map(|coord| substitute(frame, coord, preserved, &forbidden))
             .collect()
     }
 
@@ -958,13 +990,31 @@ impl<'a> BodyProof<'a> {
 
 /// Each coordinate with its frame parameters replaced by the argument's
 /// coordinate: `c · p + rest` becomes `c · (argument) + rest`, folding
-/// constants into the offset. Returns `None` for a missing coordinate binding
-/// or checked affine-arithmetic overflow; the enclosing proof decides the refusal.
-fn substitute(frame: &Frame<'_>, coord: Coordinate) -> Option<Coordinate> {
+/// constants into the offset. A term absent from the frame is kept as its
+/// own scaled variable only when `preserved` names it (a live serial
+/// binder, read path only) and `forbidden` does not; `map_coords` passes
+/// both empty, so every absent variable fails there. Returns `None` for a
+/// missing or unproved coordinate binding, a refused preserved variable,
+/// or checked affine-arithmetic overflow; the enclosing proof decides the
+/// refusal.
+fn substitute(
+    frame: &Frame<'_>,
+    coord: Coordinate,
+    preserved: &[DefId],
+    forbidden: &[DefId],
+) -> Option<Coordinate> {
     let mut result = Coordinate::constant(coord.offset);
     for (variable, coefficient) in coord.terms {
-        let argument = frame.coords.get(&variable)?.as_ref()?;
-        result = result.plus(&argument.clone().scaled(coefficient)?)?;
+        match frame.coords.get(&variable) {
+            Some(argument) => {
+                let argument = argument.as_ref()?;
+                result = result.plus(&argument.clone().scaled(coefficient)?)?;
+            }
+            None if preserved.contains(&variable) && !forbidden.contains(&variable) => {
+                result = result.plus(&Coordinate::variable(variable).scaled(coefficient)?)?;
+            }
+            None => return None,
+        }
     }
     Some(result)
 }
