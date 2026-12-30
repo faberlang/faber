@@ -15,11 +15,21 @@ use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
 use std::net::{Shutdown, TcpStream};
 use std::os::unix::io::AsRawFd;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
+
+// Process-global leaves (notably the singleton `channel:*` EventInbox and the
+// `processus:pool_*` table) are shared across tests in one binary. Serialize
+// test entry points so default `cargo test` parallelism cannot steal events or
+// reset sibling state; spawned worker threads never acquire this guard.
+static CONTROL_LOCK: Mutex<()> = Mutex::new(());
+
+fn lock_control() -> MutexGuard<'static, ()> {
+    CONTROL_LOCK.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 // ---------------------------------------------------------------------------
 // Telemetry helpers (Unix / macOS + Linux)
@@ -422,6 +432,7 @@ fn run_channel_unfiltered_backlog_drain(items: usize, max_batch: usize) {
 
 #[test]
 fn channel_unfiltered_backlog_drain_control() {
+    let _guard = lock_control();
     let items = env_usize("CONTROL_CHANNEL_ITEMS", 2048, 64, 32768);
     let batch = env_usize("CONTROL_CHANNEL_BATCH", 8, 1, 256);
     run_channel_unfiltered_backlog_drain(items, batch);
@@ -430,6 +441,7 @@ fn channel_unfiltered_backlog_drain_control() {
 #[test]
 #[ignore = "opt-in scale sweep for #3940 O(N^2) vs O(N) attribution"]
 fn channel_unfiltered_backlog_drain_8k_opt_in() {
+    let _guard = lock_control();
     run_channel_unfiltered_backlog_drain(8192, 8);
 }
 
@@ -439,6 +451,7 @@ fn channel_unfiltered_backlog_drain_8k_opt_in() {
 
 #[test]
 fn channel_sparse_read_and_backpressure_control() {
+    let _guard = lock_control();
     let before = snap();
     let dir = TempDir::new().expect("tempdir");
     let flood_sock = dir.path().join("flood.sock");
@@ -736,6 +749,7 @@ fn run_http_socket_wave(
 
 #[test]
 fn http_sockets_and_inflight_pool_control() {
+    let _guard = lock_control();
     let before = snap();
     let graceful_conns = env_usize("CONTROL_HTTP_GRACEFUL", 128, 8, 2048);
     let rst_conns = env_usize("CONTROL_HTTP_RST", 64, 8, 2048);
@@ -965,6 +979,7 @@ fn http_sockets_and_inflight_pool_control() {
 
 #[test]
 fn http_timer_deadline_control() {
+    let _guard = lock_control();
     let before = snap();
     let conns = env_usize("CONTROL_HTTP_TIMER_CONNS", 32, 4, 256);
     let header_timeout_ms = 120i64;
@@ -1092,6 +1107,7 @@ fn http_timer_deadline_control() {
 
 #[test]
 fn mesh_sparse_multihop_and_splice_control() {
+    let _guard = lock_control();
     let before = snap();
     let dir = TempDir::new().expect("tempdir");
     let node_count = 6usize;
@@ -1307,6 +1323,7 @@ fn mesh_sparse_multihop_and_splice_control() {
 
 #[test]
 fn supervised_children_timers_and_teardown_control() {
+    let _guard = lock_control();
     let before = snap();
     let _ = leaf("processus:pool_shutdown", &[Arg::Bool(true)]);
     let barrier_count = env_usize("CONTROL_CHILDREN", 12, 2, 64);
