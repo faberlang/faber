@@ -280,6 +280,119 @@ functio flip(matrix<f32, [2, 3]> grid) → matrix<f32, [3, 2]> {
 }
 
 #[test]
+fn glyph_dot_dense_mixed_narrow_f32_returns_f32_in_either_order() {
+    for narrow in ["f16", "bf16"] {
+        // vector ⋅ vector
+        accepts(&format!(
+            r"functio vv(vector<{narrow}, magnitudo 3> a, vector<f32, magnitudo 3> b) → f32 {{
+    redde a ⋅ b
+}}"
+        ));
+        accepts(&format!(
+            r"functio vv(vector<f32, magnitudo 3> a, vector<{narrow}, magnitudo 3> b) → f32 {{
+    redde a ⋅ b
+}}"
+        ));
+        accepts(&format!(
+            r"functio vv_same(vector<{narrow}, magnitudo 3> a, vector<{narrow}, magnitudo 3> b) → {narrow} {{
+    redde a ⋅ b
+}}"
+        ));
+        // matrix ⋅ matrix
+        accepts(&format!(
+            r"functio mm(matrix<{narrow}, [2, 3]> a, matrix<f32, [3, 2]> b) → matrix<f32, [2, 2]> {{
+    redde a ⋅ b
+}}"
+        ));
+        accepts(&format!(
+            r"functio mm(matrix<f32, [2, 3]> a, matrix<{narrow}, [3, 2]> b) → matrix<f32, [2, 2]> {{
+    redde a ⋅ b
+}}"
+        ));
+        accepts(&format!(
+            r"functio mm_same(matrix<{narrow}, [2, 3]> a, matrix<{narrow}, [3, 2]> b) → matrix<{narrow}, [2, 2]> {{
+    redde a ⋅ b
+}}"
+        ));
+        // matrix ⋅ vector
+        accepts(&format!(
+            r"functio mv(matrix<{narrow}, [2, 3]> m, vector<f32, magnitudo 3> v) → vector<f32, magnitudo 2> {{
+    redde m ⋅ v
+}}"
+        ));
+        accepts(&format!(
+            r"functio mv(matrix<f32, [2, 3]> m, vector<{narrow}, magnitudo 3> v) → vector<f32, magnitudo 2> {{
+    redde m ⋅ v
+}}"
+        ));
+        accepts(&format!(
+            r"functio mv_same(matrix<{narrow}, [2, 3]> m, vector<{narrow}, magnitudo 3> v) → vector<{narrow}, magnitudo 2> {{
+    redde m ⋅ v
+}}"
+        ));
+        // vector ⋅ matrix
+        accepts(&format!(
+            r"functio vm(vector<{narrow}, magnitudo 3> v, matrix<f32, [3, 2]> m) → vector<f32, magnitudo 2> {{
+    redde v ⋅ m
+}}"
+        ));
+        accepts(&format!(
+            r"functio vm(vector<f32, magnitudo 3> v, matrix<{narrow}, [3, 2]> m) → vector<f32, magnitudo 2> {{
+    redde v ⋅ m
+}}"
+        ));
+        accepts(&format!(
+            r"functio vm_same(vector<{narrow}, magnitudo 3> v, matrix<{narrow}, [3, 2]> m) → vector<{narrow}, magnitudo 2> {{
+    redde v ⋅ m
+}}"
+        ));
+    }
+}
+
+#[test]
+fn glyph_dot_dense_incompatible_mixed_pairs_and_cross_reject() {
+    for source in [
+        r"functio vv(vector<f16, magnitudo 3> a, vector<bf16, magnitudo 3> b) → f32 {
+    redde a ⋅ b
+}",
+        r"functio vv(vector<f16, magnitudo 3> a, vector<f64, magnitudo 3> b) → f64 {
+    redde a ⋅ b
+}",
+        r"functio mm(matrix<f16, [2, 3]> a, matrix<bf16, [3, 2]> b) → matrix<f32, [2, 2]> {
+    redde a ⋅ b
+}",
+        r"functio mm(matrix<f16, [2, 3]> a, matrix<f64, [3, 2]> b) → matrix<f64, [2, 2]> {
+    redde a ⋅ b
+}",
+        r"functio mv(matrix<f16, [2, 3]> m, vector<bf16, magnitudo 3> v) → vector<f32, magnitudo 2> {
+    redde m ⋅ v
+}",
+        r"functio mv(matrix<f16, [2, 3]> m, vector<f64, magnitudo 3> v) → vector<f64, magnitudo 2> {
+    redde m ⋅ v
+}",
+        r"functio vm(vector<f16, magnitudo 3> v, matrix<bf16, [3, 2]> m) → vector<f32, magnitudo 2> {
+    redde v ⋅ m
+}",
+        r"functio vm(vector<f16, magnitudo 3> v, matrix<f64, [3, 2]> m) → vector<f64, magnitudo 2> {
+    redde v ⋅ m
+}",
+    ] {
+        rejects_with_id(source, DiagnosticId::GlyphElementTypeMismatch, "⋅");
+    }
+    // `×` remains strict: mixed f16/f32 cross products stay rejected.
+    for source in [
+        r"functio cx(vector<f16, magnitudo 3> a, vector<f32, magnitudo 3> b) → vector<f32, magnitudo 3> {
+    redde a × b
+}",
+        r"functio cx(vector<f32, magnitudo 3> a, vector<bf16, magnitudo 3> b) → vector<f32, magnitudo 3> {
+    redde a × b
+}",
+    ] {
+        rejects_with_id(source, DiagnosticId::GlyphElementTypeMismatch, "×");
+    }
+}
+
+#[test]
 fn glyph_dot_tensor_mixed_narrow_f32_returns_f32_in_either_order() {
     // `f16` or `bf16` paired with `f32` contracts in `f32`, whichever side
     // the narrow operand is on, and through a transposed narrow weight.
