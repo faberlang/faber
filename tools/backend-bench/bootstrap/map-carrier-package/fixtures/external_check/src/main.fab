@@ -2,8 +2,9 @@
 locale = "en"
 
 +++ latex explain
-This program requires shared sibling maps while passing one to an external
-provider. The Rust emitter must refuse rather than silently change that ABI.
+This program requires shared sibling maps while passing one to a uniquely
+resolved carried provider. The Rust emitter propagates the shared carrier into
+the emitted provider so both sides share identity without cloning.
 
 +++ faber
 import from "./map-carriers" let cases
