@@ -366,21 +366,29 @@ fn peel_mut_marks(mut expr: &HirExpression) -> &HirExpression {
 
 /// Wrap a call expression in an IIFE that boxes any unboxed non-local places
 /// targeting `inout FaberRef<T>` parameters and writes them back via `defer`.
-pub(super) fn write_with_boxed_inout_temps<F>(
+///
+/// `emit_prefix` writes the receiver/callee before the argument temp map is
+/// installed, so nested calls inside a receiver or callee cannot steal this
+/// call's active temp bindings.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn write_with_boxed_inout_temps<P, A>(
     codegen: &SwiftCodegen<'_>,
     temp_args: &[(usize, &HirExpression)],
     needs_try: bool,
     is_async: bool,
     try_prefix: &str,
-    emit_call: F,
+    emit_prefix: P,
+    emit_args: A,
     writer: &mut CodeWriter,
 ) -> Result<(), CodegenError>
 where
-    F: FnOnce(&mut CodeWriter) -> Result<(), CodegenError>,
+    P: FnOnce(&mut CodeWriter) -> Result<(), CodegenError>,
+    A: FnOnce(&mut CodeWriter) -> Result<(), CodegenError>,
 {
     if temp_args.is_empty() {
         writer.write(try_prefix);
-        return emit_call(writer);
+        emit_prefix(writer)?;
+        return emit_args(writer);
     }
     if is_async {
         return Err(CodegenError::not_yet(
@@ -428,13 +436,18 @@ where
     } else {
         "return "
     });
-    let prev = codegen.active_boxed_inout_temp_args.replace(temp_map);
-    let result = if inner_throws {
-        codegen.within_throwing_closure(|| emit_call(writer))
-    } else {
-        emit_call(writer)
+    let emit = |writer: &mut CodeWriter| -> Result<(), CodegenError> {
+        emit_prefix(writer)?;
+        let prev = codegen.active_boxed_inout_temp_args.replace(temp_map);
+        let res = emit_args(writer);
+        codegen.active_boxed_inout_temp_args.replace(prev);
+        res
     };
-    codegen.active_boxed_inout_temp_args.replace(prev);
+    let result = if inner_throws {
+        codegen.within_throwing_closure(|| emit(writer))
+    } else {
+        emit(writer)
+    };
     result?;
     writer.write(" })()");
     Ok(())
