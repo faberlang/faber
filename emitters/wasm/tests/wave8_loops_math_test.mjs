@@ -333,6 +333,55 @@ main {
   assert.equal(res.stdout, "true\nfalse\nfalse\ntrue\nfalse\ntrue\nfalse\ntrue\nfalse\ntrue\n");
 }
 
+function testListContainsNoHandleIdCollision() {
+  const res = runFaberWasm(`+++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+class Item {
+    let signed number
+}
+
+main {
+    # Allocate none options (handles 1, 2) and equal structs (handles 3, 4)
+    # before checking bool/string contains so dense text/bool ids collide
+    # with handle-table ids.
+    let signed ∪ none opt_a ← null
+    let signed ∪ none opt_b ← null
+    let Item eq_a ← Item { number ← 7 }
+    let Item eq_b ← Item { number ← 7 }
+    let list<bool> false_only ← [false]
+    let bool false_has_true ← false_only.contains(true)
+    let bool false_has_false ← false_only.contains(false)
+    let list<bool> true_only ← [true]
+    let bool true_has_false ← true_only.contains(false)
+    let bool true_has_true ← true_only.contains(true)
+    let list<string> first_word ← ["alpha"]
+    let bool first_has_beta ← first_word.contains("beta")
+    let bool first_has_alpha ← first_word.contains("alpha")
+    let list<string> later_word ← ["gamma"]
+    let bool later_has_delta ← later_word.contains("delta")
+    let bool later_has_gamma ← later_word.contains("gamma")
+    console.out ⇇ "§\\n"(false_has_true)
+    console.out ⇇ "§\\n"(false_has_false)
+    console.out ⇇ "§\\n"(true_has_false)
+    console.out ⇇ "§\\n"(true_has_true)
+    console.out ⇇ "§\\n"(first_has_beta)
+    console.out ⇇ "§\\n"(first_has_alpha)
+    console.out ⇇ "§\\n"(later_has_delta)
+    console.out ⇇ "§\\n"(later_has_gamma)
+    console.out ⇇ "§\\n"(opt_a ≡ opt_b and eq_a ≡ eq_b)
+}
+`);
+  assert.equal(res.status, 0, `stderr=${res.stderr}`);
+  assert.equal(
+    res.stdout,
+    "false\ntrue\nfalse\ntrue\nfalse\ntrue\nfalse\ntrue\ntrue\n",
+  );
+}
+
 testF64ToF32StoreRounding();
 testIntToOptionalF32NoDoubleRounding();
 testFloatToWrappingAndSaturatingWords();
@@ -341,4 +390,5 @@ testStringToBoolLocaleExact();
 testValueToAsciiValidationAndRecovery();
 testComplexListPackedRoundtripAndOps();
 testStructListContainsValueEquality();
+testListContainsNoHandleIdCollision();
 console.log("ALL wave8_loops_math_test.mjs CHECKS PASSED!");
