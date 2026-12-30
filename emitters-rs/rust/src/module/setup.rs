@@ -753,6 +753,24 @@ impl<'a> RustCodegen<'a> {
         self.tensor_edge_policy_plan.provider_impls_to_emit()
     }
 
+    pub(crate) fn tensor_edge_call_policy(
+        &self,
+        call_id: radix_hir::HirId,
+    ) -> Option<radix_hir::ResolvedTensorEdgePolicy> {
+        self.tensor_edge_policy_plan.call_policy(call_id)
+    }
+
+    pub(crate) fn tensor_edge_custom_provider_type(
+        &self,
+        policy_def: DefId,
+        element_type: TypeId,
+        rank: usize,
+        types: &TypeTable,
+    ) -> Option<TypeId> {
+        self.tensor_edge_policy_plan
+            .custom_provider_type(policy_def, element_type, rank, types)
+    }
+
     pub(crate) fn has_tensor_edge_policy_provider(
         &self,
         policy_type: TypeId,

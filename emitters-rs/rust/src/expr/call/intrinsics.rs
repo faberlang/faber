@@ -306,7 +306,9 @@ pub(super) fn try_generate_intrinsic_method_call(
         Type::Tensor(elem_ty, shape)
             if matches!(entry.mir_kind, IntrinsicMirKind::TensorEdgePolicy) =>
         {
-            generate_tensor_limes(emitter, receiver, elem_ty, shape, type_args, result_ty)
+            generate_tensor_limes(
+                emitter, call_id, receiver, elem_ty, shape, type_args, result_ty,
+            )
         }
         Type::Tensor(elem_ty, _)
             if matches!(
