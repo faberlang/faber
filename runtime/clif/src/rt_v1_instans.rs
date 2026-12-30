@@ -476,6 +476,86 @@ pub unsafe extern "C" fn __faber_rt_v1_valor_get_genus(
     1
 }
 
+/// Box named fields into a nominal `TAG_STRUCT` [`Present`] (`Record` carrier),
+/// the boxing counterpart of [`__faber_rt_v1_valor_get_genus`].
+///
+/// `genus_name` is the nominal type name as a text handle, or null for the
+/// empty name. `names`, `kinds`, and `inputs` are parallel arrays in
+/// declaration order: field-name text handles, `VALUE_KIND_*` codes in `i32`
+/// slots (the representation `__faber_rt_v1_valor_get_genus` consumes), and one
+/// host word per field. Each field is stored verbatim as
+/// `(value_kind_to_tag(kind), inputs[i])` with no unwrapping: scalar kinds
+/// arrive already sign/zero-extended or bitcast into the runtime cell word,
+/// and pointer kinds carry the handle pointer in the word.
+///
+/// Returns null without allocating the record when `arena` is null, `count`
+/// is negative, a required array is null, a field name is null or duplicated,
+/// or a kind is outside the extractor's accepted set
+/// (`1..=12 | 14 | 15 | 17..=19`; `VALUE_KIND_F16` and `VALUE_KIND_OPTION_I64`
+/// have no extractable record cell). A zero `count` with null arrays boxes an
+/// empty record.
+///
+/// # Safety
+///
+/// `arena` is live, `genus_name` is null or a well-formed text handle, and
+/// when `count > 0` the three arrays address `count` entries whose names are
+/// well-formed text handles and whose input words are valid cell bits for
+/// their kinds.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_rt_v1_valor_genus(
+    arena: *const Arena,
+    genus_name: *const u8,
+    count: i64,
+    names: *const *const u8,
+    kinds: *const i32,
+    inputs: *const i64,
+) -> *mut Present {
+    if arena.is_null() {
+        return std::ptr::null_mut();
+    }
+    let Ok(count) = usize::try_from(count) else {
+        return std::ptr::null_mut();
+    };
+    if count > 0 && (names.is_null() || kinds.is_null() || inputs.is_null()) {
+        return std::ptr::null_mut();
+    }
+    for i in 0..count {
+        let (name, kind) = unsafe { (*names.add(i), *kinds.add(i)) };
+        if name.is_null() || !matches!(kind, 1..=12 | 14 | 15 | 17..=19) {
+            return std::ptr::null_mut();
+        }
+        for j in 0..i {
+            let prior = unsafe { *names.add(j) };
+            if unsafe { text_bytes(prior) == text_bytes(name) } {
+                return std::ptr::null_mut();
+            }
+        }
+    }
+    let name = if genus_name.is_null() {
+        empty_text_handle()
+    } else {
+        genus_name
+    };
+    let rec = unsafe { __faber_clif_v1_record_new(arena, name, 0) };
+    for i in 0..count {
+        let (field_name, kind, bits) = unsafe { (*names.add(i), *kinds.add(i), *inputs.add(i)) };
+        unsafe {
+            __faber_clif_v1_record_set(
+                arena,
+                rec,
+                i64::try_from(i).unwrap_or(0),
+                field_name,
+                crate::rt_v1::value_kind_to_tag(kind),
+                bits,
+            );
+        }
+    }
+    arena.put(Present {
+        tag: TAG_STRUCT,
+        bits: i64::try_from(rec.addr()).unwrap_or(0),
+    })
+}
+
 // ---------------------------------------------------------------------------
 // Nominal `valor` struct boxing, identity predicate, and field extraction
 // ---------------------------------------------------------------------------

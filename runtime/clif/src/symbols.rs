@@ -983,6 +983,7 @@ pub fn runtime_symbols() -> Vec<(&'static str, *const u8)> {
         sym!(rt_v1_instans, __faber_rt_v1_valor_get_ascii),
         sym!(rt_v1_instans, __faber_rt_v1_valor_get_octeti),
         sym!(rt_v1_instans, __faber_rt_v1_valor_get_array),
+        sym!(rt_v1_instans, __faber_rt_v1_valor_genus),
         sym!(rt_v1_instans, __faber_rt_v1_valor_get_genus),
         sym!(rt_v1_instans, __faber_rt_v1_valor_get_genus_or),
         sym!(rt_v1_instans, __faber_rt_v1_valor_get_ascii_or),

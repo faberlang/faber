@@ -1016,7 +1016,11 @@ pub const PROMOTE_KIND_INSTANS: i32 = 10;
 // mandatory key fails extraction; a missing defaultable key keeps the emitter's construction seed
 // (declared default or an implicit zero/nihil). Present but nonconvertible fields still fail, and
 // extra table keys are ignored. SYMBOL_VALOR_GENUS boxes fields using names, kinds, and input
-// slots; only extraction needs the policy flags and pre-seeded outputs.
+// slots; only extraction needs the policy flags and pre-seeded outputs. Boxing takes a genus-name
+// text handle (null for the empty name), a field count, and parallel names/kinds/inputs arrays in
+// declaration order, and returns a nominal struct carrier; it fails with a null return on a
+// negative count, a null array or field name, a duplicate field name, or a kind outside the
+// extractor's accepted set (VALUE_KIND_F16 and VALUE_KIND_OPTION_I64 are not extractable cells).
 abi_enum_family! {
     GENUS_FIELD_POLICY_ROWS: type FaberRtGenusFieldPolicyV1 = u8 {
         // Require the key; zero is a real policy, not an absent descriptor.
