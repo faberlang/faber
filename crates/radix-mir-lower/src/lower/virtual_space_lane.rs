@@ -612,36 +612,51 @@ impl FunctionBuilder<'_> {
         Some(slots)
     }
 
-    fn copy_virtual_axis_values(&mut self, dst: &VirtualAxisValue, src: &VirtualAxisValue, span: Span) {
+    fn copy_virtual_axis_values(&mut self, dst: &VirtualAxisValue, src: &VirtualAxisValue, span: Span) -> Option<()> {
         match (dst, src) {
             (VirtualAxisValue::Scalar { local: dst_local }, VirtualAxisValue::Scalar { local: src_local })
             | (
                 VirtualAxisValue::MappingOrdinal { local: dst_local, .. },
                 VirtualAxisValue::MappingOrdinal { local: src_local, .. },
             ) => {
-                let ty = self
+                let Some(ty) = self
                     .storage
                     .locals
                     .iter()
                     .find(|decl| decl.id == *dst_local)
                     .map(|decl| decl.ty)
-                    .expect("destination virtual axis local");
+                else {
+                    self.errors
+                        .push(MirError::not_yet(span, "missing destination virtual axis local"));
+                    return None;
+                };
                 self.assign(
                     MirPlace::local(*dst_local),
                     MirOperand::Place(MirPlace::local(*src_local)),
                     ty,
                     span,
                 );
+                Some(())
             }
             (
                 VirtualAxisValue::Nested { fields: dst_fields, .. },
                 VirtualAxisValue::Nested { fields: src_fields, .. },
             ) => {
-                for (d, s) in dst_fields.iter().zip(src_fields) {
-                    self.copy_virtual_axis_values(d, s, span);
+                if dst_fields.len() != src_fields.len() {
+                    self.errors
+                        .push(MirError::not_yet(span, "mismatched virtual axis shapes"));
+                    return None;
                 }
+                for (d, s) in dst_fields.iter().zip(src_fields) {
+                    self.copy_virtual_axis_values(d, s, span)?;
+                }
+                Some(())
             }
-            _ => unreachable!("mismatched virtual axis shapes"),
+            _ => {
+                self.errors
+                    .push(MirError::not_yet(span, "mismatched virtual axis shapes"));
+                None
+            }
         }
     }
 
@@ -780,7 +795,7 @@ impl FunctionBuilder<'_> {
                 );
                 self.switch_to(found);
                 for (dst, src) in result_fields.iter().zip(&candidate_fields) {
-                    self.copy_virtual_axis_values(dst, src, span);
+                    self.copy_virtual_axis_values(dst, src, span)?;
                 }
                 self.terminate_current(MirTerminatorKind::Goto(done), span);
                 self.switch_to(count_down);
