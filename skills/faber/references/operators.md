@@ -9,7 +9,7 @@ locale). When this file and the repo disagree, the repo wins:
 **Glyph law:** arrows mark runtime effects or typed boundaries. `←` stores,
 `↢` awaits then stores (declaration initializer only: `let T x ↢ future`; never
 an expression operator, and `↤` is refused on awaited bindings), `↤` converts
-then stores, `↦` converts, `→` appears only in a return clause or function type
+then stores, `↦` converts, `→` marks a return clause, function type, or finite function space
 (`"5" → signed` is a parse error), and `⇥` names the error channel type. `=`
 and `:` state compile-time facts or labels, never runtime stores. There is no
 `x += 1`, `x++`, or `x = 5` statement; the only runtime store is `←`, with

@@ -38,6 +38,61 @@ value obtained from a runtime point is a value, not a new specialization.
 The word \texttt{axis} also has existing tensor and kernel uses; \texttt{with}
 also joins ordinary lockstep sources.
 
+\subsection*{Finite functions}
+In a space expression, \texttt{D → C} names the total functions from admitted
+points of \texttt{D} to admitted points of \texttt{C}. It binds more loosely
+than space products and set operations, and associates right. The expression
+\texttt{A → B → C} means \texttt{A → (B → C)}. A three-pixel space times a binary color space
+contains six pairs. The function space from those pixels to binary colors
+contains eight images. A refinement restricts the admitted input points before
+the function count is computed.
+
+On the CLIF host, \texttt{Logic[i]} selects a function by compact ordinal and
+\texttt{f(x)} applies it to a point from its input domain. Output ordinals form
+base-\texttt{|C|} digits, with the last input changing fastest. The four
+\texttt{Bit → Bit} tables are 00, 01, 10, 11. Negation is ordinal 2. A closure
+can supply a mapping point when the compiler proves its body total and
+deterministic. Direct calls support capture-free identity, including a provable
+same-coordinate subset, and in-bounds constant lookups of the exact codomain.
+They also support one conditional on a Boolean input axis with proven branches.
+Calls, captures, unchecked lookups, and nested conditionals are not established
+by this proof. A closure-backed mapping point can also be a key to another
+mapping. Its key ordinal uses the bounded closure inverse described below.
+The executable English and Latin examples live in the function-space
+conformance cases.
+
+\begin{verbatim}
+space Bit { axis bool value ∈ [false, true] }
+space Logic = Bit → Bit
+
+main {
+    let point<Logic> by_index ← Logic[2]
+    let point<Logic> flip ← fn (point<Bit> x) ∴ when x.value then Bit[0] else Bit[1]
+    assert Logic.length() ≡ 4
+    assert flip(Bit[0]).value ≡ by_index(Bit[0]).value
+    assert flip(Bit[1]).value ≡ by_index(Bit[1]).value
+    assert Logic.ordinal(flip) ≡ 2
+}
+\end{verbatim}
+
+\subsection*{Counts and costs}
+Naming a domain, representing one member, and visiting all members have
+different costs. A 1024-input binary register has \(2^{1024}\) members. One
+ordinal needs up to 1024 bits, while its count needs 1025 bits. A count may
+remain factored even when its digits would be impractical to expand.
+\texttt{faber debug spaces} displays such expressions. \texttt{--numeric}
+materializes at most 131072 bits. Expression display is bounded separately
+to 4096 bytes. Closure-backed \texttt{ordinal} has a separate evaluation
+budget. It permits at most 256 admitted inputs and, for nonempty inputs, 256
+dense positions. The compiler's ordinal-width estimate may not exceed 4096 bits.
+The inverse also refuses unsupported input domains. Direct application can
+remain available outside this inverse budget. Ordinary rectangular key
+conversions have been verified at \(2^{96}\) and \(2^{128}\). For an oversized
+concrete mapping codomain whose cardinality is provably at least \(2^{64}\),
+the lookup and application shortcut supports mapping ordinals below \(2^{64}\).
+Ordinals at or above that boundary report a targeted runtime refusal.
+Unsupported target paths are refused.
+
 +++ faber
 space Patch<size Side> {
     axis size edge ∈ [2, 4, 8]

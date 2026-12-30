@@ -8,6 +8,7 @@ use crate::CodegenError;
 use radix_diagnostics::DiagnosticArg;
 use radix_hir::visit::{HirVisitor, walk_expr, walk_program};
 use radix_hir::{HirExpression, HirExpressionKind, HirModule};
+use radix_lexer::Span;
 use radix_target::Target;
 use radix_types::{SpaceRef, Type, TypeId, TypeTable};
 
@@ -38,6 +39,31 @@ fn mapping_value(types: &TypeTable, ty: TypeId) -> bool {
     false
 }
 
+/// Find a live finite function-space expression before target-specific lowering.
+/// Declarations alone and ordinary integer literals do not count as uses.
+#[must_use]
+pub fn function_space_use_in_hir(hir: &HirModule, types: &TypeTable) -> Option<Span> {
+    struct MappingUse<'a> {
+        types: &'a TypeTable,
+        found: Option<Span>,
+    }
+    impl HirVisitor for MappingUse<'_> {
+        fn visit_expr(&mut self, expr: &HirExpression) {
+            if self.found.is_some() {
+                return;
+            }
+            if expr.ty.is_some_and(|ty| mapping_value(self.types, ty)) {
+                self.found = Some(expr.span);
+                return;
+            }
+            walk_expr(self, expr);
+        }
+    }
+    let mut mapping = MappingUse { types, found: None };
+    walk_program(&mut mapping, hir);
+    mapping.found
+}
+
 /// Reject reachable space and point types on source emitters that do not implement them.
 ///
 /// # Errors
@@ -58,24 +84,7 @@ pub fn reject_space_loop(
     ) {
         return Ok(());
     }
-    struct MappingUse<'a> {
-        types: &'a TypeTable,
-        found: bool,
-    }
-    impl HirVisitor for MappingUse<'_> {
-        fn visit_expr(&mut self, expr: &HirExpression) {
-            if expr.ty.is_some_and(|ty| mapping_value(self.types, ty)) {
-                self.found = true;
-            }
-            walk_expr(self, expr);
-        }
-    }
-    let mut mapping = MappingUse {
-        types,
-        found: false,
-    };
-    walk_program(&mut mapping, hir);
-    if mapping.found {
+    if function_space_use_in_hir(hir, types).is_some() {
         return Err(CodegenError::not_yet(
             format!(
                 "finite function-space values and queries are not supported on the {target} target"

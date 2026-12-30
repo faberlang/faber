@@ -127,6 +127,14 @@ For space declarations and point members, `faber explain space` and
 navigation follows imported axis and method uses to their defining space;
 test selective and qualified imports when changing this path.
 
+For finite mappings, start with `corpus/reference/concept/function-space/`
+and `docs/verification/space-conformance.md`. `faber debug spaces <file>`
+reports exact, symbolic or deferred counts. `--numeric` requests expansion
+within the 131072-bit count budget, independently of the 4096-byte display
+limit. Verify CLIF-host execution separately from source-emitter or device
+admission. Closure-backed `.ordinal()` has its own bounded evaluation guard.
+Successful direct application does not establish that inversion is affordable.
+
 ```bash
 faber doctor                           # resolved library home and library availability
 faber targets                          # live per-target capabilities of this build

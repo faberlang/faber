@@ -1,0 +1,23 @@
++++ toml
+term = "function-space-closure"
+kind = "reject"
+category = "type"
+grammar = ["spatium_decl", "space_expr"]
+canonical = false
+summary = "A closure that calls an unproved function is not admitted as a finite mapping."
+no_expected = "rejects"
+diagnostic = "E2040"
+diagnostics = ["E2040", "E0877", "E0900"]
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+space Bit { axis bool value ∈ [false, true] }
+space Logic = Bit → Bit
+fn external(point<Bit> x) → point<Bit> ∴ x
+
+main {
+    let point<Logic> unproved ← fn (point<Bit> x) ∴ external(x)
+}

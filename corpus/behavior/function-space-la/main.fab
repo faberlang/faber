@@ -1,0 +1,39 @@
++++ toml
+locale = "la"
+
+[case.expect]
+exit = 0
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
+[case.targets.go]
+diagnostics = ["E1765"]
+
+[case.targets.python]
+diagnostics = ["E1765"]
+
+[case.targets.rust]
+diagnostics = ["E1765"]
+
+[case.targets.swift]
+diagnostics = ["E1765"]
+
+[case.targets.ts]
+diagnostics = ["E1765"]
+
++++ faber
+spatium Bit {
+    axis bivalens valor ∈ [falsum, verum]
+}
+
+spatium Logica = Bit → Bit
+
+incipit {
+    sit punctum<Logica> numero ← Logica[2]
+    sit punctum<Logica> inversa ← functio (punctum<Bit> x) ∴ ubi x.valor ergo Bit[0] secus Bit[1]
+    adfirma Logica.longitudo() ≡ 4
+    adfirma inversa(Bit[0]).valor ≡ numero(Bit[0]).valor
+    adfirma inversa(Bit[1]).valor ≡ numero(Bit[1]).valor
+    adfirma Logica.ordinalis(inversa) ≡ 2
+}

@@ -102,12 +102,18 @@ A concrete declared space name denotes a finite domain when used as an iteration
 
 For a concrete domain `Patches`, `Patches.rank()` returns the axis count, `Patches.shape()` the positional extents, `Patches.capacity()` the dense rectangular capacity, and `Patches.length()` the number of members. `Patches[i]` returns the member at compact ordinal `i`, trapping if it does not exist. `Patches.ordinal(p)` returns a member point's compact ordinal; `Patches.indices(p)` returns its positional axis indices. The argument must belong to that domain, or be a point whose domain is proven to be a subset. Holes change compact ordinals without changing the remaining positional indices.
 
+In a space expression, `D → C` is the finite space of total functions from admitted points of `D` to admitted points of `C`. It binds below space algebra and associates right. `Pixel × Bit` has six pairs when there are three pixels and two colors. `Pixel → Bit` has eight images. A `point<Pixel → Bit>` applies to a `point<Pixel>` with `image(pixel)`. Mapping ordinals encode output ordinals in input order, with the last input changing fastest. `Bit → Bit` has tables `00, 01, 10, 11`.
+
+CLIF host mapping points can come from an ordinal or a closure proved total and deterministic. The current proof admits capture-free identity, in-bounds constant codomain lookups, and a single conditional on a Boolean input axis with proven branches. It refuses arbitrary calls, captures, unchecked lookups and nested conditionals. Inverting a closure with `.ordinal()` evaluates its inputs and has a separate budget. It permits at most 256 admitted inputs and, for nonempty inputs, 256 dense positions. The input count times the codomain-count bit length may not exceed 4096. Exceeding the budget or using an unsupported input domain traps. Direct closure application can still work. Mapping values on other targets are subject to target admission.
+
+Naming a space, storing one member and traversing every member are distinct costs. `faber debug spaces <file>` displays exact factored counts and `--numeric` materializes at most 131072 bits. Expression display has a separate 4096-byte limit. A 1024-input binary mapping has count `2^1024` (1025 bits), while an individual member ordinal needs up to 1024 bits. Constrained member counts may remain deferred.
+
 ### Glyph Law
 
 - **Runtime effects (arrows):** `←` store, `↤` convert-then-store, `↦` explicit
   conversion, `↢` await-directed binding (`let T x ↢ fut`, declaration
   initializer only), `⇇` into (write into tensor storage or `Sink<T>`), `↠`/`↞`
-  elementwise shaped conversion, `→` return/function type, `⇥` error channel
+  elementwise shaped conversion, `→` return/function type or finite function space, `⇥` error channel
   type, `⊥` inline fault fallback.
 - **Compile-time facts:** `=` (module/local `const`, class `const` / field
   default, `type` alias, enum member, annotation metadata; out-of-domain

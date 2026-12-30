@@ -1,0 +1,8 @@
++++ faber
+@ public
+space Bit {
+    axis bool value ∈ [false, true]
+}
+
+@ public
+space Logic = Bit → Bit

@@ -214,6 +214,66 @@ fn reject_unsupported_views(
     reject_carried_provider_views(analysis, target)
 }
 
+fn function_space_refusal(
+    path: &str,
+    hir: &radix_module::hir::HirModule,
+    types: &radix_types::TypeTable,
+    target: &str,
+    plugin: &str,
+) -> Option<Diagnostic> {
+    let span = radix_codegen_shared::function_space_use_in_hir(hir, types)?;
+    Some(
+        Diagnostic::codegen_error(&format!(
+            "finite function-space values and queries are not supported on the {target} target"
+        ))
+        .with_bridged_id(radix_module::diagnostics::DiagnosticId::CodegenUnsupportedNotYet)
+        .with_arg("issue", "function_space_target_unsupported_not_yet")
+        .with_arg("target", target)
+        .with_arg("plugin", plugin)
+        .with_file(path.to_owned())
+        .with_span(span),
+    )
+}
+
+fn reject_provider_function_spaces(
+    providers: &radix_module::driver::ProviderUnitView,
+    target: &str,
+    plugin: &str,
+) -> Result<(), Diagnostic> {
+    for (path, carried) in providers.iter() {
+        if let Some(provider) = carried.lock_unit() {
+            if let Some(error) =
+                function_space_refusal(path, &provider.hir, &provider.types, target, plugin)
+            {
+                return Err(error);
+            }
+            reject_provider_function_spaces(&provider.nested, target, plugin)?;
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn reject_function_spaces(
+    path: &Path,
+    analysis: &AnalyzedModule,
+    target: &str,
+    plugin: &str,
+) -> Result<(), Diagnostic> {
+    if !matches!(target, "c" | "go" | "python" | "rust" | "swift" | "ts") {
+        return Ok(());
+    }
+    if let Some(error) = function_space_refusal(
+        &path.display().to_string(),
+        &analysis.hir,
+        &analysis.types,
+        target,
+        plugin,
+    ) {
+        return Err(error);
+    }
+    reject_provider_function_spaces(&analysis.provider_units, target, plugin)
+}
+
 /// Run external-emitter preflight checks on a single freshly analyzed module node.
 ///
 /// # Errors
@@ -226,6 +286,7 @@ pub fn preflight_external_emitter_node(
     plugin: &str,
 ) -> Result<(), Diagnostic> {
     reject_unsupported_views(path, analysis, target)?;
+    reject_function_spaces(path, analysis, target, plugin)?;
     if target == "rust" {
         use radix_module::hir::visit::HirVisitor;
         let mut scan = super::RustEmitterCapabilityScan { found: None };

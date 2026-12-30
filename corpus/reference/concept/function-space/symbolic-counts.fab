@@ -1,0 +1,34 @@
++++ toml
+term = "function-space-symbolic-counts"
+kind = "concept"
+category = "type"
+grammar = ["spatium_decl", "space_expr"]
+summary = "Inspect a finite function-space count without expanding its digits."
+locale = "en"
+no_expected = "prints-nothing"
+
+[case.expect]
+check_only = true
+
++++ faber
+space Bit {
+    axis bool value ∈ [false, true]
+}
+
+space A {
+    axis unsigned a ∈ 0 ‥ 3
+    axis unsigned b ∈ 0 ‥ 100000000000000
+    axis unsigned c ∈ 0 ‥ 100000000000000
+}
+
+space B {
+    axis unsigned d ∈ 0 ‥ 10000000000
+    axis unsigned e ∈ 0 ‥ 10000000000
+    axis unsigned f ∈ 0 ‥ 10000000000
+}
+
+space Huge = A × B
+
+space Factored = Huge → Bit
+
+main {}

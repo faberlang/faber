@@ -1,0 +1,79 @@
++++ toml
+term = "function-space"
+kind = "concept"
+category = "type"
+grammar = ["spatium_decl", "space_expr", "punctum_type"]
+summary = "Finite mappings, compact ordinals, and closure-backed points."
+locale = "en"
+no_expected = "prints-nothing"
+
+[case.expect]
+exit = 0
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
+[case.targets.go]
+diagnostics = ["E1765"]
+
+[case.targets.python]
+diagnostics = ["E1765"]
+
+[case.targets.rust]
+diagnostics = ["E1765"]
+
+[case.targets.swift]
+diagnostics = ["E1765"]
+
+[case.targets.ts]
+diagnostics = ["E1765"]
+
++++ faber
+space Bit {
+    axis bool value ∈ [false, true]
+}
+
+space Pixel {
+    axis unsigned index ∈ 0 ‥ 3
+}
+
+space Pair = Pixel × Bit
+
+space Image = Pixel → Bit
+
+space Frame = Bit → Image
+
+space Selected = Pixel { without index ≡ 1 }
+
+space SelectedImage = Selected → Bit
+
+space Logic = Bit → Bit
+
+main {
+    assert Pair.length() ≡ 6
+    assert Image.length() ≡ 8
+    assert Frame.length() ≡ 64
+    assert SelectedImage.length() ≡ 4
+
+    let point<Image> image ← Image[5]
+    assert image(Pixel[0]).value
+    assert ¬ image(Pixel[1]).value
+    assert image(Pixel[2]).value
+
+    let point<Frame> frame ← Frame[5]
+    let point<Image> first ← frame(Bit[0])
+    let point<Image> second ← frame(Bit[1])
+    assert ¬ first(Pixel[0]).value
+    assert second(Pixel[0]).value
+    assert second(Pixel[2]).value
+
+    let signed lit ← ∑ from Image let each ∴ when each(Pixel[0]).value then 1 else 0
+    assert lit ≡ 4
+
+    let point<Logic> by_index ← Logic[2]
+    let point<Logic> flip ← fn (point<Bit> x) ∴ when x.value then Bit[0] else Bit[1]
+    assert Logic.length() ≡ 4
+    assert flip(Bit[0]).value ≡ by_index(Bit[0]).value
+    assert flip(Bit[1]).value ≡ by_index(Bit[1]).value
+    assert Logic.ordinal(flip) ≡ 2
+}

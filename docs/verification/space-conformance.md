@@ -1,5 +1,75 @@
 # Space conformance evidence
 
+## Finite functions and wide counts (#4278)
+
+The following host validation used an integrated local `faber 1.46.0` debug
+build for #4278. The ordinary-space measurements below were
+obtained separately. Run these commands from the repository root with the
+matching compiler.
+
+```sh
+faber corpus corpus/reference/concept/function-space/function-space.fab --library-home native --target clif-jit
+faber corpus corpus/behavior/function-space-la --library-home native --target clif-jit
+faber corpus corpus/behavior/function-space-wide --library-home native --target clif-jit
+faber corpus corpus/behavior/function-space-direct-only --library-home native --target clif-jit
+faber corpus corpus/behavior/function-space-inverse-budget --library-home native --target clif-jit
+faber corpus corpus/product/function-space-import --library-home native --target clif-jit
+faber debug spaces corpus/reference/concept/function-space/symbolic-counts.fab
+faber debug spaces --numeric corpus/reference/concept/function-space/symbolic-counts.fab
+faber emit -t metal --library-home native corpus/behavior/function-space-device-reject/main.fab
+```
+
+| Case | Observed result | Scope |
+| --- | --- | --- |
+| [English reference](../../corpus/reference/concept/function-space/function-space.fab) | CLIF-JIT exit 0 | Six pixel/color pairs, eight binary images, nested frame/image calls, a refined two-pixel input, reduction, and both input values of closure vs ordinal-2 negation. |
+| [Latin example](../../corpus/behavior/function-space-la/main.fab) | CLIF-JIT exit 0 | Latin spelling of the Boolean mapping, both applications and closure inverse. |
+| [Wide counts](../../corpus/behavior/function-space-wide/main.fab) | CLIF-JIT exit 0 | A binary register over 1024 inputs, its 1025-bit count, and the all-set member's 1024-bit ordinal. An ordinary product of four 32-bit extents has a 129-bit count. |
+| [Direct application](../../corpus/behavior/function-space-direct-only/main.fab) | CLIF-JIT exit 0 | Directly applies a proved constant closure over 300 inputs. |
+| [Inverse budget](../../corpus/behavior/function-space-inverse-budget/main.fab) | Expected exit 70 and inverse-budget message | The same 300-input shape exceeds closure ordinal evaluation's bound. |
+| [Imported mapping](../../corpus/product/function-space-import/main.fab) | CLIF-JIT exit 0 | A product package imports the input and function spaces and applies an indexed mapping across the module boundary. |
+| [Symbolic counts](../../corpus/reference/concept/function-space/symbolic-counts.fab) | Inspection reports exact `2^(3 × 10^58)` in factored form. `--numeric` reports the 131072-bit budget. | The result records inspection only. |
+| [Device refusal](../../corpus/behavior/function-space-device-reject/main.fab) | Metal emission refused with E1741 at lookup and application | Compilation refusal. GPU execution remains unverified. |
+
+The executable reference and Latin, wide, direct-only and budget cases carry
+target-specific E1765 expectations for the C, Go, Python, Rust, Swift and TS
+source emitters. An integrated in-process development CLI for #4278
+with mapping preflight exercised all six emitters against the English
+reference, a count-only mapping without a closure, and an indexed and
+closure-backed comparison without inverse. Each source was tested with
+`--no-ir-cache` and twice with default cache settings. All 54 probes returned
+E1765 and named the selected target. The repeated default runs do not establish
+an IR cache hit. These probes did not execute emitted target programs.
+
+The Metal fixture carries an E1741 target
+expectation, verified by the explicit `emit` command above. GPU execution
+remains unverified. The CLI's normal checked formatter reached a stable result
+on the new non-reject examples. The existing parameterized `spatium.fab`
+reference still reports its previously recorded E0046 re-emission divergence.
+
+The reject cases under `corpus/reference/reject/function-space-*` pin E0972
+for the too-narrow count destination, E0877/E0825 for a key from another space,
+and E2040/E0877/E0900 for an unproved closure call. In this snapshot E0972's
+generic message refers to a signed literal. The fixture establishes rejection
+and records the current diagnostic. The numeric count budget is 131072 bits.
+The inspection display has an independent 4096-byte bound. The closure inverse
+guard requires at most 256 admitted inputs, at most 256 dense positions for a
+nonempty input, and `inputs × bit_length(codomain_count) ≤ 4096`. Naming the
+space, representing one member, counting and visiting all members are distinct
+operations. A factored count does not establish feasible enumeration.
+
+Additional CLIF host validation covered ordinary rectangular key conversions
+at `2^96` and `2^128`. A closure-backed mapping point can serve as a key through
+the bounded ordinal route. Direct closure calls admit an in-bounds constant
+lookup in the exact codomain, identity with a provable same-coordinate subset,
+or one conditional on a Boolean input axis with proven branches. Captures and
+nested conditionals are refused.
+
+For an oversized concrete mapping codomain with a provable cardinality lower
+bound of `2^64`, the lookup and application shortcut supports selected mapping
+ordinals below `2^64`. An ordinal at or above that boundary reports a targeted
+runtime refusal. This is a bound on that shortcut, and other mapping operations
+retain their own admission and resource limits.
+
 This page records end-to-end conformance and bounded-resource evidence for
 #3064 (Part of #3018 · Phase 7 #3025). Every table separates **actual
 execution** from **compilation / source inspection** and **cardinality

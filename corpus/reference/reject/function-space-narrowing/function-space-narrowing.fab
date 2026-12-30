@@ -1,0 +1,23 @@
++++ toml
+term = "function-space-narrowing"
+kind = "reject"
+category = "type"
+grammar = ["spatium_decl", "space_expr"]
+canonical = false
+summary = "A finite mapping count cannot narrow to a type too small for it."
+no_expected = "rejects"
+diagnostic = "E0972"
+diagnostics = ["E0972"]
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+space Address { axis size index ∈ 0 ‥ 1024 }
+space Bit { axis bool value ∈ [false, true] }
+space Register = Address → Bit
+
+main {
+    let unsigned[1024] count ← Register.length()
+}
