@@ -61,8 +61,9 @@ impl<'a> FnLowerer<'a> {
         else {
             return Err(refuse("aggregate-construct", &self.name));
         };
-        let LoweredValue::RuntimeArray { handle: src_handle } =
-            self.lower_typed_operand(op, cursor, completed, None)?
+        let LoweredValue::RuntimeArray {
+            handle: src_handle, ..
+        } = self.lower_typed_operand(op, cursor, completed, None)?
         else {
             return Err(refuse("aggregate-construct", &self.name));
         };

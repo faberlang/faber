@@ -450,7 +450,7 @@ impl FnLowerer<'_> {
         comp: &mut Vec<Block>,
     ) -> Result<ValId, LowerError> {
         match self.lower_typed_operand(arg, cur, comp, Some(src_r))? {
-            LoweredValue::RuntimeArray { handle } => Ok(handle),
+            LoweredValue::RuntimeArray { handle, .. } => Ok(handle),
             _ => Err(refuse("runtime-call-convert", &self.name)),
         }
     }
@@ -884,7 +884,8 @@ impl FnLowerer<'_> {
         if matches!(
             src_r,
             ValueRepr::Handle(HandleKind::Text | HandleKind::Ascii)
-        ) && let Some((w, kind)) = bits_elem(dst_r)
+        ) && let ValueRepr::RuntimeArray(info) = dst_r
+            && let Some((w, kind)) = bits_elem(dst_r)
         {
             if w == 8 {
                 if conv.recovery.is_none() && conv.recovery_block.is_none() {
@@ -893,12 +894,28 @@ impl FnLowerer<'_> {
                 let p = self.lower_text_arg(arg, cur, comp)?;
                 let imp = self.imports.text_bytes_list();
                 let out = self.call_rt_import_val(&mut cur.insts, imp, &[p], Ty::Ptr);
-                self.write_opt_dest(dest, LoweredValue::RuntimeArray { handle: out }, cur, comp)?;
+                self.write_opt_dest(
+                    dest,
+                    LoweredValue::RuntimeArray {
+                        handle: out,
+                        info: info.clone(),
+                    },
+                    cur,
+                    comp,
+                )?;
                 return Ok(true);
             }
             let tp = self.lower_text_arg(arg, cur, comp)?;
             let out = self.encode_utf8_list(tp, w, kind, cur, comp);
-            self.write_opt_dest(dest, LoweredValue::RuntimeArray { handle: out }, cur, comp)?;
+            self.write_opt_dest(
+                dest,
+                LoweredValue::RuntimeArray {
+                    handle: out,
+                    info: info.clone(),
+                },
+                cur,
+                comp,
+            )?;
             return Ok(true);
         }
         if matches!(dst_r, ValueRepr::Handle(HandleKind::Text))
@@ -1012,7 +1029,15 @@ impl FnLowerer<'_> {
                 Ok(())
             })?;
             let fh = self.emit_load_ptr(&mut cur.insts, ha, 0);
-            self.write_opt_dest(dest, LoweredValue::RuntimeArray { handle: fh }, cur, comp)?;
+            self.write_opt_dest(
+                dest,
+                LoweredValue::RuntimeArray {
+                    handle: fh,
+                    info: di.clone(),
+                },
+                cur,
+                comp,
+            )?;
             return Ok(true);
         }
         Ok(false)
@@ -1155,7 +1180,15 @@ impl FnLowerer<'_> {
                 Ok(())
             })?;
             let fh = self.emit_load_ptr(&mut cur.insts, ha, 0);
-            self.write_opt_dest(dest, LoweredValue::RuntimeArray { handle: fh }, cur, comp)?;
+            self.write_opt_dest(
+                dest,
+                LoweredValue::RuntimeArray {
+                    handle: fh,
+                    info: di.clone(),
+                },
+                cur,
+                comp,
+            )?;
             return Ok(true);
         }
         // `list<b8|u8> -> Bytes / BoundedBytes`
@@ -1250,7 +1283,7 @@ impl FnLowerer<'_> {
             (0, LoweredValue::Handle { ptr, .. }, _) => {
                 (self.load_i64(&mut cur.insts, ptr), ptr, 1u32, 8u32)
             }
-            (1, LoweredValue::RuntimeArray { handle }, _) => {
+            (1, LoweredValue::RuntimeArray { handle, .. }, _) => {
                 (self.emit_array_length(&mut cur.insts, handle), handle, 0, 0)
             }
             (
@@ -1427,7 +1460,10 @@ impl FnLowerer<'_> {
                 for bv in bytes {
                     arr = self.emit_array_push(&mut cur.insts, arr, bv);
                 }
-                LoweredValue::RuntimeArray { handle: arr }
+                LoweredValue::RuntimeArray {
+                    handle: arr,
+                    info: info.clone(),
+                }
             }
             ValueRepr::Physical(
                 l @ PhysicalLayout {

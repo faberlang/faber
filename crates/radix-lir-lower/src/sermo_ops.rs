@@ -308,7 +308,7 @@ impl FnLowerer<'_> {
                 let [cursor_op] = args else {
                     return Err(refuse("runtime-call-channel", &self.name));
                 };
-                let LoweredValue::RuntimeArray { handle } =
+                let LoweredValue::RuntimeArray { handle, info } =
                     self.lower_typed_operand(cursor_op, cursor, completed, None)?
                 else {
                     return Err(refuse("runtime-call-channel", &self.name));
@@ -328,7 +328,10 @@ impl FnLowerer<'_> {
                 );
                 self.write_opt_dest(
                     destination,
-                    LoweredValue::RuntimeArray { handle: copied },
+                    LoweredValue::RuntimeArray {
+                        handle: copied,
+                        info,
+                    },
                     cursor,
                     completed,
                 )
@@ -374,14 +377,19 @@ impl FnLowerer<'_> {
             MirSermoOp::Cursor { .. } => {
                 let channel_ptr = self.lower_channel_handle_arg(args, cursor, completed)?;
                 // Preserve the directional channel handle as the cursor carrier (CLIF parity).
-                self.write_opt_dest(
-                    destination,
-                    LoweredValue::RuntimeArray {
-                        handle: channel_ptr,
-                    },
-                    cursor,
-                    completed,
-                )
+                if destination.is_some() {
+                    let info = self.runtime_array_info_for_dest(destination, &cursor.block_vals)?;
+                    self.write_opt_dest(
+                        destination,
+                        LoweredValue::RuntimeArray {
+                            handle: channel_ptr,
+                            info,
+                        },
+                        cursor,
+                        completed,
+                    )?;
+                }
+                Ok(())
             }
             MirSermoOp::Send => {
                 let [recv_op, item_op] = args else {
@@ -744,13 +752,29 @@ impl FnLowerer<'_> {
                 )?;
                 true
             }
-            (RawReply::Strs(handle), ValueRepr::RuntimeArray(_)) => {
-                self.write_opt_dest(dest, LoweredValue::RuntimeArray { handle }, cur, comp)?;
+            (RawReply::Strs(handle), ValueRepr::RuntimeArray(info)) => {
+                self.write_opt_dest(
+                    dest,
+                    LoweredValue::RuntimeArray {
+                        handle,
+                        info: info.clone(),
+                    },
+                    cur,
+                    comp,
+                )?;
                 true
             }
             (RawReply::Bytes(bytes_ptr), ValueRepr::RuntimeArray(info)) => {
                 let handle = self.unpack_bytes_to_b8_array(bytes_ptr, info.value_kind, cur, comp);
-                self.write_opt_dest(dest, LoweredValue::RuntimeArray { handle }, cur, comp)?;
+                self.write_opt_dest(
+                    dest,
+                    LoweredValue::RuntimeArray {
+                        handle,
+                        info: info.clone(),
+                    },
+                    cur,
+                    comp,
+                )?;
                 true
             }
             (RawReply::Int(v64, info), ValueRepr::Scalar(_)) => {
@@ -1123,7 +1147,7 @@ impl FnLowerer<'_> {
             LoweredValue::Void | LoweredValue::Nil => {}
             LoweredValue::Scalar(v, _) => self.store_through(insts, addr, v),
             LoweredValue::Handle { ptr, .. } => self.store_through(insts, addr, ptr),
-            LoweredValue::RuntimeArray { handle } => self.store_through(insts, addr, handle),
+            LoweredValue::RuntimeArray { handle, .. } => self.store_through(insts, addr, handle),
             LoweredValue::Physical {
                 addr: src, layout, ..
             } => self.emit_mem_copy(insts, addr, src, layout.size),
@@ -1195,7 +1219,10 @@ impl FnLowerer<'_> {
                 let imp = self.imports.value_get_array_or();
                 let handle =
                     self.call_rt_import_val(&mut cursor.insts, imp, &[present_ptr, fb], Ty::Ptr);
-                Ok(LoweredValue::RuntimeArray { handle })
+                Ok(LoweredValue::RuntimeArray {
+                    handle,
+                    info: info.clone(),
+                })
             }
             ValueRepr::Scalar(info) => match info.policy {
                 ScalarPolicy::Bool => {

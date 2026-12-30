@@ -774,10 +774,11 @@ impl FnLowerer<'_> {
                 kind: HandleKind::Tensor,
             },
             LoweredValue::Handle { ptr, kind } => LoweredValue::Handle { ptr, kind },
-            LoweredValue::RuntimeArray { handle } => {
+            LoweredValue::RuntimeArray { handle, info } => {
                 let imp = self.imports.array_duplicate();
                 LoweredValue::RuntimeArray {
                     handle: self.call_rt_import_val(insts, imp, &[handle], Ty::Ptr),
+                    info,
                 }
             }
         })
@@ -844,7 +845,10 @@ impl FnLowerer<'_> {
             {
                 let memo_slot = self.emit_new_memo_slot(&mut cursor.insts);
                 let val = match repr {
-                    ValueRepr::RuntimeArray(_) => LoweredValue::RuntimeArray { handle: ptr },
+                    ValueRepr::RuntimeArray(info) => LoweredValue::RuntimeArray {
+                        handle: ptr,
+                        info: info.clone(),
+                    },
                     ValueRepr::Handle(k) => LoweredValue::Handle { ptr, kind: *k },
                     _ => unreachable!(),
                 };
@@ -857,7 +861,7 @@ impl FnLowerer<'_> {
                     cursor,
                     completed,
                 )? {
-                    LoweredValue::RuntimeArray { handle }
+                    LoweredValue::RuntimeArray { handle, .. }
                     | LoweredValue::Handle { ptr: handle, .. } => Ok(handle),
                     _ => Ok(ptr),
                 }
@@ -1401,10 +1405,13 @@ impl FnLowerer<'_> {
                     kind: *k,
                 })
             }
-            (_, ValueRepr::RuntimeArray(info), LoweredValue::RuntimeArray { handle }) => {
+            (_, ValueRepr::RuntimeArray(info), LoweredValue::RuntimeArray { handle, .. }) => {
                 let out = self
                     .emit_deep_copy_array(op, handle, info, opt_ty, memo_slot, cursor, completed)?;
-                Ok(LoweredValue::RuntimeArray { handle: out })
+                Ok(LoweredValue::RuntimeArray {
+                    handle: out,
+                    info: info.clone(),
+                })
             }
             (
                 _,
@@ -1775,7 +1782,7 @@ impl FnLowerer<'_> {
                 let res =
                     self.emit_graph_value(op, loaded, opt_ty, repr, memo_slot, cursor, completed)?;
                 if let LoweredValue::Handle { ptr, .. }
-                | LoweredValue::RuntimeArray { handle: ptr } = res
+                | LoweredValue::RuntimeArray { handle: ptr, .. } = res
                 {
                     self.store_ptr_raw(&mut cursor.insts, field_addr, ptr);
                 }

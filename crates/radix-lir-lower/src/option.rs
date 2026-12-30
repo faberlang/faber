@@ -410,8 +410,11 @@ impl FnLowerer<'_> {
                     self.narrow_wide_to_scalar(src_ptr, *dst_info, None, cursor, completed)?;
                 Ok(LoweredValue::Scalar(val, *dst_info))
             }
-            (ValueRepr::RuntimeArray(_), LoweredValue::RuntimeArray { handle }) => {
-                Ok(LoweredValue::RuntimeArray { handle })
+            (ValueRepr::RuntimeArray(dst_info), LoweredValue::RuntimeArray { handle, .. }) => {
+                Ok(LoweredValue::RuntimeArray {
+                    handle,
+                    info: dst_info.clone(),
+                })
             }
             (ValueRepr::Handle(dst_kind), LoweredValue::Handle { ptr, kind })
                 if *dst_kind == kind =>
@@ -660,7 +663,7 @@ impl FnLowerer<'_> {
                 });
                 Ok(LoweredValue::Scalar(val, *info))
             }
-            ValueRepr::RuntimeArray(_) => {
+            ValueRepr::RuntimeArray(info) => {
                 let (addr, off) = match i32::try_from(payload_offset) {
                     Ok(o) => (opt_addr, o),
                     Err(_) => (
@@ -678,7 +681,10 @@ impl FnLowerer<'_> {
                         flags: MemFlags::natural(),
                     },
                 });
-                Ok(LoweredValue::RuntimeArray { handle })
+                Ok(LoweredValue::RuntimeArray {
+                    handle,
+                    info: info.clone(),
+                })
             }
             ValueRepr::Handle(kind) => {
                 let (addr, off) = match i32::try_from(payload_offset) {
@@ -1036,10 +1042,13 @@ impl FnLowerer<'_> {
                         cursor.cur_bb_params = vec![(joined, info.ty)];
                         Ok(LoweredValue::Scalar(joined, *info))
                     }
-                    ValueRepr::RuntimeArray(_) => {
+                    ValueRepr::RuntimeArray(info) => {
                         let joined = self.alloc_val();
                         cursor.cur_bb_params = vec![(joined, Ty::Ptr)];
-                        Ok(LoweredValue::RuntimeArray { handle: joined })
+                        Ok(LoweredValue::RuntimeArray {
+                            handle: joined,
+                            info: info.clone(),
+                        })
                     }
                     ValueRepr::Handle(kind) => {
                         let joined = self.alloc_val();
@@ -1178,10 +1187,13 @@ impl FnLowerer<'_> {
                         cursor.cur_bb_params = vec![(joined, info.ty)];
                         Ok(LoweredValue::Scalar(joined, *info))
                     }
-                    ValueRepr::RuntimeArray(_) => {
+                    ValueRepr::RuntimeArray(info) => {
                         let joined = self.alloc_val();
                         cursor.cur_bb_params = vec![(joined, Ty::Ptr)];
-                        Ok(LoweredValue::RuntimeArray { handle: joined })
+                        Ok(LoweredValue::RuntimeArray {
+                            handle: joined,
+                            info: info.clone(),
+                        })
                     }
                     ValueRepr::Handle(kind) => {
                         let joined = self.alloc_val();
@@ -1255,7 +1267,7 @@ impl FnLowerer<'_> {
         match coerced {
             LoweredValue::Void | LoweredValue::Nil => Ok(vec![]),
             LoweredValue::Scalar(v, _)
-            | LoweredValue::RuntimeArray { handle: v }
+            | LoweredValue::RuntimeArray { handle: v, .. }
             | LoweredValue::Handle { ptr: v, .. } => Ok(vec![v]),
             LoweredValue::Physical { .. } => {
                 Err(refuse("option-coalesce-dest-mismatch", &self.name))
@@ -1412,9 +1424,12 @@ impl FnLowerer<'_> {
                 let v = self.emit_const(insts, zero_constant(info.ty));
                 Ok(LoweredValue::Scalar(v, *info))
             }
-            ValueRepr::RuntimeArray(_) => {
+            ValueRepr::RuntimeArray(info) => {
                 let v = self.emit_const(insts, Constant::NullPtr);
-                Ok(LoweredValue::RuntimeArray { handle: v })
+                Ok(LoweredValue::RuntimeArray {
+                    handle: v,
+                    info: info.clone(),
+                })
             }
             ValueRepr::Handle(kind) => {
                 let v = self.emit_const(insts, Constant::NullPtr);

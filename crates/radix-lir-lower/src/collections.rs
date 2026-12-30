@@ -119,7 +119,7 @@ impl FnLowerer<'_> {
                 let boxed = self.box_to_value_typed(other, None, cursor, completed, 0)?;
                 Ok(self.emit_convert(&mut cursor.insts, ConvertOp::Bitcast, boxed, Ty::I64))
             }
-            (ValueRepr::RuntimeArray(_), LoweredValue::RuntimeArray { handle }) => {
+            (ValueRepr::RuntimeArray(_), LoweredValue::RuntimeArray { handle, .. }) => {
                 Ok(self.emit_convert(&mut cursor.insts, ConvertOp::Bitcast, handle, Ty::I64))
             }
             (ValueRepr::Physical(dst_layout), other)
@@ -196,9 +196,12 @@ impl FnLowerer<'_> {
                 let ptr = self.emit_convert(insts, ConvertOp::Bitcast, raw_i64, Ty::Ptr);
                 LoweredValue::Handle { ptr, kind: *kind }
             }
-            ValueRepr::RuntimeArray(_) => {
+            ValueRepr::RuntimeArray(info) => {
                 let handle = self.emit_convert(insts, ConvertOp::Bitcast, raw_i64, Ty::Ptr);
-                LoweredValue::RuntimeArray { handle }
+                LoweredValue::RuntimeArray {
+                    handle,
+                    info: info.clone(),
+                }
             }
             ValueRepr::Physical(layout) => {
                 let addr = self.emit_convert(insts, ConvertOp::Bitcast, raw_i64, Ty::Ptr);
@@ -248,7 +251,7 @@ impl FnLowerer<'_> {
                 });
                 LoweredValue::Handle { ptr, kind: *kind }
             }
-            ValueRepr::RuntimeArray(_) => {
+            ValueRepr::RuntimeArray(info) => {
                 let handle = self.alloc_val();
                 insts.push(Inst {
                     results: vec![(handle, Ty::Ptr)],
@@ -259,7 +262,10 @@ impl FnLowerer<'_> {
                         flags: MemFlags::natural(),
                     },
                 });
-                LoweredValue::RuntimeArray { handle }
+                LoweredValue::RuntimeArray {
+                    handle,
+                    info: info.clone(),
+                }
             }
             ValueRepr::Physical(layout) => LoweredValue::Physical {
                 addr,
@@ -401,7 +407,9 @@ impl FnLowerer<'_> {
                                 },
                             )?;
                         }
-                        LoweredValue::RuntimeArray { handle: src_handle } => {
+                        LoweredValue::RuntimeArray {
+                            handle: src_handle, ..
+                        } => {
                             let src_len = self.emit_array_length(&mut cursor.insts, src_handle);
                             let idx_slot = self.alloc_layout_slot(8, 8);
                             let idx_addr = self.emit_stack_addr(&mut cursor.insts, idx_slot);
@@ -478,10 +486,11 @@ impl FnLowerer<'_> {
     ) -> Result<ValId, LowerError> {
         let spread = self.lower_typed_operand(op, cursor, completed, None)?;
         match spread {
-            LoweredValue::RuntimeArray { handle: src_handle } => self
-                .lower_runtime_array_spread_from_array(
-                    handle, src_handle, op, info, cursor, completed,
-                ),
+            LoweredValue::RuntimeArray {
+                handle: src_handle, ..
+            } => self.lower_runtime_array_spread_from_array(
+                handle, src_handle, op, info, cursor, completed,
+            ),
             LoweredValue::Physical {
                 addr: src_addr,
                 layout: src_layout,
@@ -784,11 +793,12 @@ impl FnLowerer<'_> {
             recv = inner;
         }
         match recv {
-            LoweredValue::RuntimeArray { handle } => self.lower_array_collection_op(
+            LoweredValue::RuntimeArray { handle, info } => self.lower_array_collection_op(
                 destination,
                 op,
                 recv_op,
                 handle,
+                info,
                 recv_repr,
                 args,
                 return_ty,
@@ -969,6 +979,7 @@ impl FnLowerer<'_> {
         op: &MirCollectionOp,
         recv_op: &MirOperand,
         handle: ValId,
+        array_info: RuntimeArrayInfo,
         recv_repr: Option<ValueRepr>,
         args: &[MirOperand],
         return_ty: MirType,
@@ -1023,7 +1034,10 @@ impl FnLowerer<'_> {
                 let out = self.call_rt_import_val(&mut cursor.insts, imp, &[handle, enc], Ty::Ptr);
                 self.write_opt_dest(
                     destination,
-                    LoweredValue::RuntimeArray { handle: out },
+                    LoweredValue::RuntimeArray {
+                        handle: out,
+                        info: array_info,
+                    },
                     cursor,
                     completed,
                 )
@@ -1050,7 +1064,10 @@ impl FnLowerer<'_> {
                 let out = self.call_rt_import_val(&mut cursor.insts, imp, &[handle], Ty::Ptr);
                 self.write_opt_dest(
                     destination,
-                    LoweredValue::RuntimeArray { handle: out },
+                    LoweredValue::RuntimeArray {
+                        handle: out,
+                        info: array_info,
+                    },
                     cursor,
                     completed,
                 )
@@ -1068,7 +1085,10 @@ impl FnLowerer<'_> {
                 let out = self.call_rt_import_val(&mut cursor.insts, imp, &[handle], Ty::Ptr);
                 self.write_opt_dest(
                     destination,
-                    LoweredValue::RuntimeArray { handle: out },
+                    LoweredValue::RuntimeArray {
+                        handle: out,
+                        info: array_info,
+                    },
                     cursor,
                     completed,
                 )
@@ -1083,7 +1103,7 @@ impl FnLowerer<'_> {
                 ) {
                     return Err(refuse("runtime-call-collection", &self.name));
                 }
-                let LoweredValue::RuntimeArray { handle: keys } =
+                let LoweredValue::RuntimeArray { handle: keys, .. } =
                     self.lower_typed_operand(keys_op, cursor, completed, None)?
                 else {
                     return Err(refuse("runtime-call-collection", &self.name));
@@ -1092,7 +1112,10 @@ impl FnLowerer<'_> {
                 let out = self.call_rt_import_val(&mut cursor.insts, imp, &[handle, keys], Ty::Ptr);
                 self.write_opt_dest(
                     destination,
-                    LoweredValue::RuntimeArray { handle: out },
+                    LoweredValue::RuntimeArray {
+                        handle: out,
+                        info: array_info,
+                    },
                     cursor,
                     completed,
                 )
@@ -1140,7 +1163,10 @@ impl FnLowerer<'_> {
                     self.call_rt_import_val(&mut cursor.insts, imp, &[handle, mode, s, e], Ty::Ptr);
                 self.write_opt_dest(
                     destination,
-                    LoweredValue::RuntimeArray { handle: out },
+                    LoweredValue::RuntimeArray {
+                        handle: out,
+                        info: array_info,
+                    },
                     cursor,
                     completed,
                 )
@@ -1166,7 +1192,10 @@ impl FnLowerer<'_> {
                 );
                 self.write_opt_dest(
                     destination,
-                    LoweredValue::RuntimeArray { handle: out },
+                    LoweredValue::RuntimeArray {
+                        handle: out,
+                        info: array_info,
+                    },
                     cursor,
                     completed,
                 )
@@ -1215,7 +1244,7 @@ impl FnLowerer<'_> {
                 ) {
                     return Err(refuse("runtime-call-collection", &self.name));
                 }
-                let LoweredValue::RuntimeArray { handle: rhs } =
+                let LoweredValue::RuntimeArray { handle: rhs, .. } =
                     self.lower_typed_operand(rhs_op, cursor, completed, None)?
                 else {
                     return Err(refuse("runtime-call-collection", &self.name));
@@ -1261,6 +1290,7 @@ impl FnLowerer<'_> {
                 self.lower_runtime_array_collection_index(
                     destination,
                     handle,
+                    array_info,
                     idx_op,
                     return_ty,
                     cursor,
@@ -1373,7 +1403,10 @@ impl FnLowerer<'_> {
                     self.lower_array_argsort_handle(handle, desc, el, cursor, completed)?;
                 self.write_opt_dest(
                     destination,
-                    LoweredValue::RuntimeArray { handle: idx_h },
+                    LoweredValue::RuntimeArray {
+                        handle: idx_h,
+                        info: RuntimeArrayInfo::from_elem(ValueRepr::Scalar(i64_info())),
+                    },
                     cursor,
                     completed,
                 )
@@ -1728,9 +1761,10 @@ impl FnLowerer<'_> {
             MirCollectionOp::Keys => {
                 let imp = self.imports.map_keys();
                 let out = self.call_rt_import_val(&mut cursor.insts, imp, &[map_ptr], Ty::Ptr);
+                let info = self.runtime_array_info_for_ty(return_ty)?;
                 self.write_opt_dest(
                     destination,
-                    LoweredValue::RuntimeArray { handle: out },
+                    LoweredValue::RuntimeArray { handle: out, info },
                     cursor,
                     completed,
                 )
@@ -1738,9 +1772,10 @@ impl FnLowerer<'_> {
             MirCollectionOp::Values => {
                 let imp = self.imports.map_values();
                 let out = self.call_rt_import_val(&mut cursor.insts, imp, &[map_ptr], Ty::Ptr);
+                let info = self.runtime_array_info_for_ty(return_ty)?;
                 self.write_opt_dest(
                     destination,
-                    LoweredValue::RuntimeArray { handle: out },
+                    LoweredValue::RuntimeArray { handle: out, info },
                     cursor,
                     completed,
                 )
@@ -1838,7 +1873,7 @@ impl FnLowerer<'_> {
         cursor: &mut BlockCursor,
         completed: &mut Vec<Block>,
     ) -> Result<(), LowerError> {
-        let LoweredValue::RuntimeArray { handle } = val else {
+        let LoweredValue::RuntimeArray { handle, .. } = val else {
             return Err(refuse("runtime-call-collection", &self.name));
         };
         let val_i64 = self.emit_convert(&mut cursor.insts, ConvertOp::Bitcast, handle, Ty::I64);
@@ -1956,7 +1991,10 @@ impl FnLowerer<'_> {
                     self.call_rt_import_val(&mut cursor.insts, imp, &[text_ptr, delim], Ty::Ptr);
                 self.write_opt_dest(
                     destination,
-                    LoweredValue::RuntimeArray { handle: out },
+                    LoweredValue::RuntimeArray {
+                        handle: out,
+                        info: RuntimeArrayInfo::from_elem(ValueRepr::Handle(HandleKind::Text)),
+                    },
                     cursor,
                     completed,
                 )
@@ -2061,9 +2099,10 @@ impl FnLowerer<'_> {
             MirCollectionOp::CordCursor => {
                 let imp = self.imports.text_chars();
                 let out = self.call_rt_import_val(&mut cursor.insts, imp, &[text_ptr], Ty::Ptr);
+                let info = self.runtime_array_info_for_ty(return_ty)?;
                 self.write_opt_dest(
                     destination,
-                    LoweredValue::RuntimeArray { handle: out },
+                    LoweredValue::RuntimeArray { handle: out, info },
                     cursor,
                     completed,
                 )
@@ -2167,6 +2206,30 @@ impl FnLowerer<'_> {
             self.write_resolved_place(dst, val, cursor, completed)?;
         }
         Ok(())
+    }
+
+    pub(crate) fn runtime_array_info_for_dest(
+        &self,
+        destination: &Option<MirPlace>,
+        block_vals: &std::collections::HashMap<radix_mir::MirValueId, LoweredValue>,
+    ) -> Result<RuntimeArrayInfo, LowerError> {
+        if let Some(place) = destination.as_ref()
+            && let Some(ValueRepr::RuntimeArray(info)) =
+                self.peek_operand_repr(&MirOperand::Place(place.clone()), block_vals)
+        {
+            return Ok(info);
+        }
+        Err(refuse("runtime-array-repr-mismatch", &self.name))
+    }
+
+    pub(crate) fn runtime_array_info_for_ty(
+        &self,
+        ty: MirType,
+    ) -> Result<RuntimeArrayInfo, LowerError> {
+        match classify_repr_with_channels(self.mir_ctx, ty, &self.name, self.channel_handles)? {
+            ValueRepr::RuntimeArray(info) => Ok(info),
+            _ => Err(refuse("runtime-array-repr-mismatch", &self.name)),
+        }
     }
 
     // -----------------------------------------------------------------------
@@ -2504,7 +2567,8 @@ impl FnLowerer<'_> {
         if matches!(
             src_repr,
             ValueRepr::Handle(HandleKind::Text | HandleKind::Ascii)
-        ) && matches!(dst_repr, ValueRepr::RuntimeArray(ref info) if matches!(info.elem.as_ref(), ValueRepr::Scalar(s) if s.bit_width == 8))
+        ) && let ValueRepr::RuntimeArray(ref info) = dst_repr
+            && matches!(info.elem.as_ref(), ValueRepr::Scalar(s) if s.bit_width == 8)
             && conv.recovery.is_none()
             && conv.recovery_block.is_none()
         {
@@ -2513,7 +2577,10 @@ impl FnLowerer<'_> {
             let out = self.call_rt_import_val(&mut cursor.insts, imp, &[p], Ty::Ptr);
             self.write_opt_dest(
                 destination,
-                LoweredValue::RuntimeArray { handle: out },
+                LoweredValue::RuntimeArray {
+                    handle: out,
+                    info: info.clone(),
+                },
                 cursor,
                 completed,
             )?;
@@ -3182,8 +3249,9 @@ impl FnLowerer<'_> {
         else {
             return Ok(false);
         };
-        let LoweredValue::RuntimeArray { handle: src_handle } =
-            self.lower_typed_operand(arg, cursor, completed, Some(src_repr))?
+        let LoweredValue::RuntimeArray {
+            handle: src_handle, ..
+        } = self.lower_typed_operand(arg, cursor, completed, Some(src_repr))?
         else {
             return Err(refuse("runtime-call-convert", &self.name));
         };
@@ -3251,7 +3319,10 @@ impl FnLowerer<'_> {
         });
         self.write_opt_dest(
             destination,
-            LoweredValue::RuntimeArray { handle: out_h },
+            LoweredValue::RuntimeArray {
+                handle: out_h,
+                info: dst_info.clone(),
+            },
             cursor,
             completed,
         )?;
@@ -3364,12 +3435,16 @@ impl FnLowerer<'_> {
         let text_ptr = self.lower_text_arg(arg, cursor, completed)?;
         let imp = self.imports.text_bytes_list();
         let list = self.call_rt_import_val(&mut cursor.insts, imp, &[text_ptr], Ty::Ptr);
-        self.write_opt_dest(
-            destination,
-            LoweredValue::RuntimeArray { handle: list },
-            cursor,
-            completed,
-        )
+        if destination.is_some() {
+            let info = self.runtime_array_info_for_dest(destination, &cursor.block_vals)?;
+            self.write_opt_dest(
+                destination,
+                LoweredValue::RuntimeArray { handle: list, info },
+                cursor,
+                completed,
+            )?;
+        }
+        Ok(())
     }
 
     pub(crate) fn lower_pow(

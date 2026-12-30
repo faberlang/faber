@@ -87,6 +87,7 @@ pub(crate) enum LoweredValue {
     },
     RuntimeArray {
         handle: ValId,
+        info: RuntimeArrayInfo,
     },
     Handle {
         ptr: ValId,
@@ -1059,7 +1060,7 @@ impl FnLowerer<'_> {
                 layout,
                 base_place: PhysicalOrigin::Place(base),
             },
-            ResolvedPlace::RuntimeArraySlot { addr, offset, .. } => {
+            ResolvedPlace::RuntimeArraySlot { addr, offset, info } => {
                 let handle = self.alloc_val();
                 cursor.insts.push(Inst {
                     results: vec![(handle, Ty::Ptr)],
@@ -1070,7 +1071,7 @@ impl FnLowerer<'_> {
                         flags: MemFlags::natural(),
                     },
                 });
-                LoweredValue::RuntimeArray { handle }
+                LoweredValue::RuntimeArray { handle, info }
             }
             ResolvedPlace::RuntimeArrayElem {
                 handle,
@@ -1933,7 +1934,7 @@ impl FnLowerer<'_> {
                 let dest = self.resolve_place_typed(destination, cursor, completed)?;
                 self.write_resolved_place(
                     dest,
-                    LoweredValue::RuntimeArray { handle },
+                    LoweredValue::RuntimeArray { handle, info },
                     cursor,
                     completed,
                 )

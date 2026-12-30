@@ -813,7 +813,7 @@ impl FnLowerer<'_> {
                 Ty::Ptr => Ok(self.emit_convert(insts, ConvertOp::Bitcast, *v, Ty::I64)),
                 Ty::V128(_) => Err(refuse("producer-v128-element", &self.name)),
             },
-            (LoweredValue::RuntimeArray { handle }, _) => {
+            (LoweredValue::RuntimeArray { handle, .. }, _) => {
                 Ok(self.emit_convert(insts, ConvertOp::Bitcast, *handle, Ty::I64))
             }
             (LoweredValue::Handle { ptr, .. }, _) => {
@@ -881,9 +881,12 @@ impl FnLowerer<'_> {
                 };
                 Ok(LoweredValue::Scalar(val, *info))
             }
-            ValueRepr::RuntimeArray(_) => {
+            ValueRepr::RuntimeArray(info) => {
                 let handle = self.emit_convert(insts, ConvertOp::Bitcast, bits, Ty::Ptr);
-                Ok(LoweredValue::RuntimeArray { handle })
+                Ok(LoweredValue::RuntimeArray {
+                    handle,
+                    info: info.clone(),
+                })
             }
             ValueRepr::Handle(kind) => {
                 let ptr = self.emit_convert(insts, ConvertOp::Bitcast, bits, Ty::Ptr);
@@ -1149,7 +1152,7 @@ impl FnLowerer<'_> {
             match coerced {
                 LoweredValue::Void | LoweredValue::Nil => {}
                 LoweredValue::Scalar(v, _) => lir_args.push(v),
-                LoweredValue::RuntimeArray { handle } => lir_args.push(handle),
+                LoweredValue::RuntimeArray { handle, .. } => lir_args.push(handle),
                 LoweredValue::Handle { ptr, .. } => lir_args.push(ptr),
                 LoweredValue::Physical { addr, .. } => lir_args.push(addr),
             }
@@ -1165,7 +1168,10 @@ impl FnLowerer<'_> {
         let dest = self.resolve_place_typed(dest_place, cursor, completed)?;
         self.write_resolved_place(
             dest,
-            LoweredValue::RuntimeArray { handle: list },
+            LoweredValue::RuntimeArray {
+                handle: list,
+                info: crate::layout::RuntimeArrayInfo::from_elem(gen_sig.ret_repr.clone()),
+            },
             cursor,
             completed,
         )
@@ -1212,7 +1218,7 @@ impl FnLowerer<'_> {
             let coerced = self.coerce_to_repr(val, param_repr, cursor, completed)?;
             let store_val = match coerced {
                 LoweredValue::Scalar(v, _) => v,
-                LoweredValue::RuntimeArray { handle } => handle,
+                LoweredValue::RuntimeArray { handle, .. } => handle,
                 LoweredValue::Handle { ptr, .. } => ptr,
                 LoweredValue::Physical { addr, .. } => addr,
                 LoweredValue::Void | LoweredValue::Nil => {
