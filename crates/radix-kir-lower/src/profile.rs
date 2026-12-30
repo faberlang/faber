@@ -316,6 +316,19 @@ pub fn lower_kernel(
                 })
             }
         }
+        CollectionKernelPlan::Rope(_) => {
+            recipes::rope_operands(emission, &unit.plan).and_then(|operands| {
+                recipes::lower_rope_kernel(
+                    &unit.entry,
+                    &unit.plan,
+                    &operands,
+                    &resource_elems(unit, types),
+                    target,
+                    tier,
+                    determinism,
+                )
+            })
+        }
         CollectionKernelPlan::QuantizedMatMul(_) => {
             quantized::quantized_operands(emission, &unit.plan).and_then(|operands| {
                 quantized::lower_quantized_kernel(
