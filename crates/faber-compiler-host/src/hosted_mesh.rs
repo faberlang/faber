@@ -1,0 +1,393 @@
+//! One host-owned Mesh endpoint multiplexing independently registered sessions.
+//!
+//! Mesh events currently do not identify an authenticated end-to-end peer.
+//! Receive therefore defaults to denial. Supplying a grant is only safe when
+//! the embedding host independently authenticates and authorizes *all* traffic
+//! reaching this endpoint against that grant. Payload addresses and Mesh node
+//! IDs are not evidence of identity. A future transport integration must bind
+//! grants to actual per-message peer provenance before sharing an endpoint
+//! across differently authorized peers.
+use crate::agent_address::{AgentAddress, AgentEnvelope, MAX_ENVELOPE_BYTES, PeerGrant, RuntimeId};
+use crate::{AgentHandle, HandleKind};
+use faber_leaf::{Arg, Reply};
+use std::collections::{HashMap, VecDeque};
+
+#[derive(Clone, Copy, Debug)]
+pub struct MeshLimits {
+    pub queued_per_session: usize,
+    pub queued_per_peer: usize,
+    pub queued_global: usize,
+    pub rpc_per_peer: usize,
+    pub rpc_global: usize,
+}
+
+impl Default for MeshLimits {
+    fn default() -> Self {
+        Self {
+            queued_per_session: 16,
+            queued_per_peer: 64,
+            queued_global: 256,
+            rpc_per_peer: 16,
+            rpc_global: 64,
+        }
+    }
+}
+
+pub struct MeshDelivery {
+    pub envelope: AgentEnvelope,
+    pub hops: i64,
+}
+
+pub struct MeshCompletion {
+    pub ok: bool,
+    pub hops: i64,
+    pub error: Option<String>,
+}
+
+struct Pending {
+    peer: RuntimeId,
+    owner: Option<AgentHandle>,
+    completion: Option<MeshCompletion>,
+}
+
+/// The owner must regularly call `poll`. Dropping it stops only its own node.
+pub struct HostedMesh {
+    runtime: RuntimeId,
+    node: i64,
+    endpoint: String,
+    grant: Option<PeerGrant>,
+    limits: MeshLimits,
+    sessions: HashMap<AgentHandle, VecDeque<MeshDelivery>>,
+    queued_global: usize,
+    queued_by_peer: HashMap<RuntimeId, usize>,
+    pending: HashMap<i64, Pending>,
+    next_request: i64,
+}
+
+fn leaf(route: &str, args: &[Arg]) -> Result<Reply, String> {
+    faber_leaf::serve(route, args)
+        .ok_or_else(|| format!("{route} unavailable"))?
+        .map_err(|e| e.to_string())
+}
+
+fn field<'a>(event: &'a Reply, key: &str) -> Option<&'a Reply> {
+    let Reply::Map(fields) = event else {
+        return None;
+    };
+    fields
+        .iter()
+        .find(|(name, _)| name == key)
+        .map(|(_, value)| value)
+}
+fn integer(event: &Reply, key: &str) -> Option<i64> {
+    match field(event, key)? {
+        Reply::Int(n) => Some(*n),
+        _ => None,
+    }
+}
+fn text<'a>(event: &'a Reply, key: &str) -> Option<&'a str> {
+    match field(event, key)? {
+        Reply::Str(s) => Some(s),
+        _ => None,
+    }
+}
+
+impl HostedMesh {
+    /// `grant` must come from the host's trusted transport context, never the message.
+    pub fn start(
+        runtime: RuntimeId,
+        node_id: u16,
+        bind: &str,
+        tls: Arg,
+        grant: Option<PeerGrant>,
+        limits: MeshLimits,
+    ) -> Result<Self, String> {
+        if [
+            limits.queued_per_session,
+            limits.queued_per_peer,
+            limits.queued_global,
+            limits.rpc_per_peer,
+            limits.rpc_global,
+        ]
+        .contains(&0)
+        {
+            return Err("mesh limits must be nonzero".into());
+        }
+        if grant.as_ref().is_some_and(|g| g.local_runtime != runtime) {
+            return Err("grant runtime mismatch".into());
+        }
+        let route = Self::route(&runtime);
+        let inbound = Arg::Map(vec![
+            (
+                "per_connection".into(),
+                Arg::Int(i64::try_from(limits.rpc_per_peer).map_err(|_| "invalid RPC limit")?),
+            ),
+            (
+                "global".into(),
+                Arg::Int(i64::try_from(limits.rpc_global).map_err(|_| "invalid RPC limit")?),
+            ),
+            (
+                "payload_bytes".into(),
+                Arg::Int(
+                    i64::try_from(MAX_ENVELOPE_BYTES + 64).map_err(|_| "invalid payload limit")?,
+                ),
+            ),
+        ]);
+        let node = match leaf(
+            "mesh:start_node",
+            &[
+                Arg::Int(i64::from(node_id)),
+                Arg::Str(bind.into()),
+                Arg::Strs(vec![route]),
+                tls,
+                Arg::Nil,
+                Arg::Bool(true),
+                inbound,
+            ],
+        )? {
+            Reply::Int(node) => node,
+            _ => return Err("invalid mesh start response".into()),
+        };
+        let endpoint = match leaf("mesh:addr", &[Arg::Int(node)]) {
+            Ok(Reply::Str(endpoint)) => endpoint,
+            other => {
+                drop(leaf("mesh:stop_node", &[Arg::Int(node)]));
+                return Err(format!("invalid mesh address: {other:?}"));
+            }
+        };
+        Ok(Self {
+            runtime,
+            node,
+            endpoint,
+            grant,
+            limits,
+            sessions: HashMap::new(),
+            queued_global: 0,
+            queued_by_peer: HashMap::new(),
+            pending: HashMap::new(),
+            next_request: 1,
+        })
+    }
+
+    pub fn route(runtime: &RuntimeId) -> String {
+        format!("@host/{}:agent", runtime.as_str())
+    }
+    pub fn endpoint(&self) -> &str {
+        &self.endpoint
+    }
+
+    /// Link this endpoint to a Mesh peer. TLS and WebSocket arguments are
+    /// passed to the existing reactor; they do not themselves establish the
+    /// end-to-end identity needed by `grant` across a relay.
+    pub fn link(&self, peer_id: u16, endpoint: &str, tls: Arg, headers: Arg) -> Result<(), String> {
+        match leaf(
+            "mesh:add_link",
+            &[
+                Arg::Int(self.node),
+                Arg::Int(i64::from(peer_id)),
+                Arg::Str(endpoint.into()),
+                tls,
+                headers,
+            ],
+        )? {
+            Reply::Bool(true) => Ok(()),
+            _ => Err("mesh link refused".into()),
+        }
+    }
+
+    pub fn register(&mut self, handle: AgentHandle) -> Result<AgentAddress, String> {
+        let address = AgentAddress::new(self.runtime.clone(), handle)?;
+        if self.sessions.contains_key(&handle) {
+            return Err("session already registered".into());
+        }
+        self.sessions.insert(handle, VecDeque::new());
+        Ok(address)
+    }
+
+    /// Remove this session and its deliveries and completed receipts. In-flight
+    /// RPCs retain capacity until the reactor reports their terminal outcome.
+    pub fn unregister(&mut self, handle: AgentHandle) -> bool {
+        let Some(queue) = self.sessions.remove(&handle) else {
+            return false;
+        };
+        for delivery in queue {
+            self.release_delivery(&delivery);
+        }
+        self.pending.retain(|_, pending| {
+            if pending.owner != Some(handle) {
+                return true;
+            }
+            pending.owner = None;
+            pending.completion.is_none()
+        });
+        true
+    }
+
+    /// Send a bounded RPC. Completion slots count against limits until taken.
+    pub fn send(&mut self, envelope: &AgentEnvelope) -> Result<i64, String> {
+        if envelope.origin.runtime != self.runtime
+            || !envelope.origin.handle.is_kind(HandleKind::Agent)
+            || !self.sessions.contains_key(&envelope.origin.handle)
+        {
+            return Err("origin is not a registered local session".into());
+        }
+        let peer = &envelope.destination.runtime;
+        if self.pending.len() >= self.limits.rpc_global
+            || self.pending.values().filter(|p| &p.peer == peer).count() >= self.limits.rpc_per_peer
+        {
+            return Err("mesh RPC limit reached".into());
+        }
+        let bytes = envelope.encode()?;
+        let request = self.next_request;
+        self.next_request = request.checked_add(1).ok_or("mesh request IDs exhausted")?;
+        self.pending.insert(
+            request,
+            Pending {
+                peer: peer.clone(),
+                owner: Some(envelope.origin.handle),
+                completion: None,
+            },
+        );
+        if let Err(e) = leaf(
+            "mesh:call_async",
+            &[
+                Arg::Int(self.node),
+                Arg::Int(request),
+                Arg::Str(Self::route(peer)),
+                Arg::Bytes(bytes),
+            ],
+        ) {
+            self.pending.remove(&request);
+            return Err(e);
+        }
+        Ok(request)
+    }
+
+    pub fn take_completion(&mut self, request: i64) -> Option<MeshCompletion> {
+        if self.pending.get(&request)?.completion.is_none() {
+            return None;
+        }
+        self.pending.remove(&request)?.completion
+    }
+
+    pub fn receive(&mut self, handle: AgentHandle) -> Option<MeshDelivery> {
+        let delivery = self.sessions.get_mut(&handle)?.pop_front()?;
+        self.release_delivery(&delivery);
+        Some(delivery)
+    }
+
+    fn release_delivery(&mut self, delivery: &MeshDelivery) {
+        self.queued_global -= 1;
+        let peer = &delivery.envelope.origin.runtime;
+        let count = self
+            .queued_by_peer
+            .get_mut(peer)
+            .expect("queued peer accounting");
+        *count -= 1;
+        if *count == 0 {
+            self.queued_by_peer.remove(peer);
+        }
+    }
+
+    /// Drain a bounded batch; never waits for a slow session to consume its queue.
+    pub fn poll(&mut self, timeout_ms: i64) -> Result<(), String> {
+        let events = match leaf(
+            "mesh:next_events",
+            &[
+                Arg::Int(self.node),
+                Arg::Int(timeout_ms.clamp(0, 100)),
+                Arg::Int(64),
+                Arg::Bool(false),
+            ],
+        )? {
+            Reply::List(events) => events,
+            _ => return Err("invalid mesh events".into()),
+        };
+        for event in events {
+            match text(&event, "kind") {
+                Some("request") => self.inbound(&event),
+                Some("reply") => self.complete(&event),
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    fn inbound(&mut self, event: &Reply) {
+        let Some(in_id) = integer(event, "in_id") else {
+            return;
+        };
+        let result = self.accept(event);
+        let (route, arg) = match result {
+            Ok(()) => ("mesh:reply", Arg::Bool(true)),
+            Err(err) => ("mesh:reply_error", Arg::Str(err)),
+        };
+        drop(leaf(route, &[Arg::Int(self.node), Arg::Int(in_id), arg]));
+    }
+
+    fn accept(&mut self, event: &Reply) -> Result<(), String> {
+        let grant = self.grant.as_ref().ok_or("no trusted peer context")?;
+        let bytes = match field(event, "payload") {
+            Some(Reply::Bytes(bytes)) => bytes,
+            _ => return Err("invalid mesh envelope".into()),
+        };
+        let envelope = AgentEnvelope::decode_for_delivery(bytes, grant)?;
+        let destination = envelope.destination.handle;
+        let queue = self.sessions.get(&destination).ok_or("unknown session")?;
+        let peer_queued = self
+            .queued_by_peer
+            .get(&envelope.origin.runtime)
+            .copied()
+            .unwrap_or(0);
+        if queue.len() >= self.limits.queued_per_session
+            || peer_queued >= self.limits.queued_per_peer
+            || self.queued_global >= self.limits.queued_global
+        {
+            return Err("mesh delivery queue full".into());
+        }
+        *self
+            .queued_by_peer
+            .entry(envelope.origin.runtime.clone())
+            .or_default() += 1;
+        self.queued_global += 1;
+        self.sessions
+            .get_mut(&destination)
+            .ok_or("unknown session")?
+            .push_back(MeshDelivery {
+                envelope,
+                hops: integer(event, "hops").unwrap_or(0),
+            });
+        Ok(())
+    }
+
+    fn complete(&mut self, event: &Reply) {
+        let Some(id) = integer(event, "req_id") else {
+            return;
+        };
+        let Some(pending) = self.pending.get_mut(&id) else {
+            return;
+        };
+        if pending.owner.is_none() {
+            self.pending.remove(&id);
+            return;
+        }
+        if pending.completion.is_some() {
+            return;
+        }
+        pending.completion = Some(MeshCompletion {
+            ok: matches!(field(event, "ok"), Some(Reply::Bool(true))),
+            hops: integer(event, "hops").unwrap_or(0),
+            error: text(event, "error").map(str::to_owned),
+        });
+    }
+}
+
+impl Drop for HostedMesh {
+    fn drop(&mut self) {
+        drop(leaf("mesh:stop_node", &[Arg::Int(self.node)]));
+    }
+}
+
+#[cfg(test)]
+#[path = "hosted_mesh_test.rs"]
+mod tests;

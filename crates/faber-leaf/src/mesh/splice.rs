@@ -136,6 +136,47 @@ impl NodeState {
 
         // 1. Local route delivery.
         if self.local_routes.contains_key(route) {
+            if let Some(limits) = self.inbound_limits {
+                if (packet.flags() & FLAG_END_STREAM) == 0
+                    || packet.payload().len() > limits.payload_bytes
+                {
+                    self.send_error_frame(
+                        in_cid,
+                        in_conv,
+                        hops,
+                        "hosted_payload_or_stream_refused",
+                    );
+                    return;
+                }
+                let (global, peer) = {
+                    let events = self
+                        .events
+                        .0
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    let mut global = self.inbound_reqs.len();
+                    let mut peer = self
+                        .inbound_reqs
+                        .values()
+                        .filter(|req| req.cid == in_cid)
+                        .count();
+                    for queued in events.iter() {
+                        let id = queued.value.get_i64("in_id");
+                        if id.is_some_and(|id| self.inbound_reqs.contains_key(&id)) {
+                            continue;
+                        }
+                        global += 1;
+                        if queued.value.get_i64("hosted_connection") == i64::try_from(in_cid).ok() {
+                            peer += 1;
+                        }
+                    }
+                    (global, peer)
+                };
+                if global >= limits.global || peer >= limits.per_connection {
+                    self.send_error_frame(in_cid, in_conv, hops, "hosted_inbound_limit");
+                    return;
+                }
+            }
             let Ok(payload) = decode_value(packet.payload()) else {
                 self.send_error_frame(in_cid, in_conv, hops, "bad_payload");
                 return;
@@ -158,17 +199,21 @@ impl NodeState {
             if let Some(conn) = self.conns.get_mut(&in_cid) {
                 conn.active_inbound.insert(in_conv, req_in_id);
             }
-            push_node_event(
-                &self.events,
-                Value::Map(vec![
-                    ("kind".to_owned(), Value::Str("request".to_owned())),
-                    ("in_id".to_owned(), Value::Int(req_in_id)),
-                    ("route".to_owned(), Value::Str(route_owned)),
-                    ("hops".to_owned(), Value::Int(i64::from(hops))),
-                    ("single_reply".to_owned(), Value::Bool(single_reply)),
-                    ("payload".to_owned(), payload),
-                ]),
-            );
+            let mut event = vec![
+                ("kind".to_owned(), Value::Str("request".to_owned())),
+                ("in_id".to_owned(), Value::Int(req_in_id)),
+                ("route".to_owned(), Value::Str(route_owned)),
+                ("hops".to_owned(), Value::Int(i64::from(hops))),
+                ("single_reply".to_owned(), Value::Bool(single_reply)),
+                ("payload".to_owned(), payload),
+            ];
+            if self.inbound_limits.is_some() {
+                event.push((
+                    "hosted_connection".to_owned(),
+                    Value::Int(i64::try_from(in_cid).unwrap_or(i64::MAX)),
+                ));
+            }
+            push_node_event(&self.events, Value::Map(event));
             return;
         }
 

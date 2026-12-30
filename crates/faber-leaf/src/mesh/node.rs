@@ -26,6 +26,14 @@ pub(super) enum PeerAdmission {
     Dynamic,
 }
 
+/// Opt-in admission for host-owned, single-reply message endpoints.
+#[derive(Clone, Copy)]
+pub(super) struct InboundLimits {
+    pub per_connection: usize,
+    pub global: usize,
+    pub payload_bytes: usize,
+}
+
 /// Reactor state owned exclusively by one mesh node background thread.
 pub(super) struct NodeState {
     pub(super) my_id: u16,
@@ -34,6 +42,7 @@ pub(super) struct NodeState {
     pub(super) listener: TransportListener,
     pub(super) tls_client: Option<TlsClientBundle>,
     pub(super) peer_admission: PeerAdmission,
+    pub(super) inbound_limits: Option<InboundLimits>,
     pub(super) next_conn_id: u64,
     pub(super) conns: HashMap<u64, NodeConn>,
     pub(super) peer_to_conn: HashMap<u16, u64>,
@@ -81,6 +90,7 @@ struct NodeBindOptions {
     tls_client: Option<TlsClientBundle>,
     ws_headers: Vec<(String, String)>,
     peer_admission: PeerAdmission,
+    inbound_limits: Option<InboundLimits>,
 }
 
 impl NodeState {
@@ -155,6 +165,7 @@ impl NodeState {
             listener,
             tls_client: opts.tls_client,
             peer_admission: opts.peer_admission,
+            inbound_limits: opts.inbound_limits,
             next_conn_id: FIRST_CONN_TOKEN,
             conns: HashMap::new(),
             peer_to_conn: HashMap::new(),
@@ -466,6 +477,7 @@ pub(super) fn spawn_node_instance(
         tls_client,
         Vec::new(),
         false,
+        None,
     )
 }
 
@@ -478,6 +490,7 @@ pub(super) fn spawn_node_instance_with_options(
     tls_client: Option<TlsClientBundle>,
     ws_headers: Vec<(String, String)>,
     accept_peers: bool,
+    inbound_limits: Option<InboundLimits>,
 ) -> io::Result<Arc<NodeHandle>> {
     ignore_sigpipe();
     let (wake_rx, wake_tx) = make_wake_pipe()?;
@@ -491,6 +504,7 @@ pub(super) fn spawn_node_instance_with_options(
         tls_server,
         tls_client,
         ws_headers,
+        inbound_limits,
         peer_admission: if accept_peers {
             PeerAdmission::Dynamic
         } else {
