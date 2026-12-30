@@ -1837,6 +1837,11 @@ fn emit_output_stmt(mut state.Emitter em, mut state.CodeWriter w, mut state.Rout
 }
 
 fn emit_for_stmt(mut state.Emitter em, mut state.CodeWriter w, mut state.Routine rt, list<signed> ks) → void {
+    if ¬hir.is_nil(em.tree, ks[3]) {
+        em.fail_not_yet("thread lane on a range loop")
+        return
+    }
+
     if hir.kids_or_empty(em.tree, ks[2]).length() ≻ 1 or hir.parse_bool_atom(em.tree, ks[12]) {
         em.fail_not_yet("range loop with coordinates or a var binder")
         return
@@ -1862,6 +1867,11 @@ fn emit_assert_stmt(mut state.Emitter em, mut state.CodeWriter w, mut state.Rout
 }
 
 fn emit_for_lockstep_stmt(mut state.Emitter em, mut state.CodeWriter w, mut state.Routine rt, list<signed> ks) → void {
+    if ¬hir.is_nil(em.tree, ks[9]) {
+        em.fail_not_yet("thread lane on a lockstep walk")
+        return
+    }
+
     if hir.kids_or_empty(em.tree, ks[2]).length() ≻ 2 or hir.parse_bool_atom(em.tree, ks[8]) {
         em.fail_not_yet("lockstep walk with coordinates or a var binder")
         return
@@ -1881,7 +1891,7 @@ fn emit_expr_stmt_tail(
 ) → void {
     switch tag {
         case "for-lockstep" {
-            if ks.length() ≽ 9 {
+            if ks.length() ≽ 10 {
                 emit_for_lockstep_stmt(mut em, mut w, mut rt, ks)
                 return
             }

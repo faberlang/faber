@@ -23,8 +23,8 @@
 //! It measures the HIR left by preceding rewrites, not the original AST.
 //! Input HIR and its interner are read-only; output is an ordered list of
 //! warning diagnostics, with no side table or HIR rewrite. Only a strictly
-//! exceeded budget warns, except that a zero budget warns for every
-//! considered body. Warning promotion belongs to the caller; these findings
+//! exceeded positive budget warns; a zero budget disables the check for its
+//! tier. Warning promotion belongs to the caller; these findings
 //! do not gate kernel admission. Direct queries need only structurally valid
 //! HIR, not completed typecheck. No files are read and no tools are run.
 
@@ -615,7 +615,7 @@ fn is_control_flow_expr(expr: &HirExpression) -> bool {
 /// Findings follow item order, then method order within each struct, and use declaration spans.
 ///
 /// `budget` applies to ordinary functions and `kernel_budget` to `is_kernel` functions. A zero
-/// budget warns for every considered body, including an empty one. Findings carry `function`,
+/// budget disables `W0046` for its tier. Findings carry `function`,
 /// `score`, the selected `budget`, and six category counts. The renderer ranks nonzero counts,
 /// retaining category order for ties; kernel findings additionally
 /// carry `kernel=true`. An empty vector means no considered body exceeded its budget, not that
@@ -642,7 +642,7 @@ pub fn complexity(
             } else {
                 budget
             };
-            if applicable == 0 || score > applicable {
+            if applicable > 0 && score > applicable {
                 let mut finding = SemanticError::from_id(
                     radix_diagnostics::DiagnosticId::ComplexityBudgetExceeded,
                     SemanticErrorKind::Warning(WarningKind::ComplexityBudgetExceeded),

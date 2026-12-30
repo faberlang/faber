@@ -435,23 +435,15 @@ pub struct CheckArgs {
     #[arg(long)]
     pub permissive: bool,
 
-    /// Per-function cognitive complexity budget for this check (>= 1);
-    /// overrides the baked-in default for this run
-    #[arg(
-        long = "complexity-budget",
-        value_name = "N",
-        value_parser = clap::value_parser!(u32).range(1..)
-    )]
+    /// Per-function cognitive complexity budget for this check (0 disables
+    /// W0046); overrides the baked-in default for this run
+    #[arg(long = "complexity-budget", value_name = "N")]
     pub complexity_budget: Option<u32>,
 
     /// Per-function cognitive complexity budget for `@ kernel` functions in
-    /// this check (>= 1); advisory-only (never gates kernel admission);
-    /// overrides the baked-in kernel default for this run
-    #[arg(
-        long = "kernel-complexity-budget",
-        value_name = "N",
-        value_parser = clap::value_parser!(u32).range(1..)
-    )]
+    /// this check (0 disables W0046 for kernels); advisory-only (never gates
+    /// kernel admission); overrides the baked-in kernel default for this run
+    #[arg(long = "kernel-complexity-budget", value_name = "N")]
     pub kernel_complexity_budget: Option<u32>,
 
     /// Print an advisory AIR-lane compatibility report (report-only); rows

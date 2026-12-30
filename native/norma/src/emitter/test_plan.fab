@@ -61,6 +61,13 @@ const wrapping<u64> FNV1A_OFFSET = 14695981039346656037
 const wrapping<u64> FNV1A_PRIME = 1099511628211
 const signed MAX_UNIT_STEM_LEN = 24
 const signed MAX_CASE_STEM_LEN = 32
+const u8 ASCII_UPPER_A = 65
+const u8 ASCII_UPPER_Z = 90
+const u8 ASCII_LOWER_A = 97
+const u8 ASCII_LOWER_Z = 122
+const u8 ASCII_DIGIT_ZERO = 48
+const u8 ASCII_DIGIT_NINE = 57
+const u8 ASCII_UNDERSCORE = 95
 
 # =============================================================================
 # INPUT & CONTRACT TYPES
@@ -256,54 +263,50 @@ fn fnv1a_64_hex(string text) → string {
     return hash ¶ "016x"
 }
 
-fn ascii_lower_byte(signed b) → signed {
-    if b ≽ 65 and b ≼ 90 then return b + 32
+fn ascii_lower_byte(u8 b) → u8 {
+    if b ≽ ASCII_UPPER_A and b ≼ ASCII_UPPER_Z {
+        return (b + 32) ↦ u8 ⊥ b
+    }
 
     return b
 }
 
-fn is_lower_alnum(signed b) → bool {
-    return (b ≽ 97 and b ≼ 122) or (b ≽ 48 and b ≼ 57)
+fn is_lower_alnum(u8 b) → bool {
+    return (b ≽ ASCII_LOWER_A and b ≼ ASCII_LOWER_Z) or (b ≽ ASCII_DIGIT_ZERO and b ≼ ASCII_DIGIT_NINE)
 }
 
 fn sanitize_stem(string raw, signed max_len, string fallback) → string {
+    if max_len ≼ 0 then return fallback
+
     let list<b8> bytes ↤ raw
-    mut list<string> parts ← []
+    let b8 underscore ↤ ASCII_UNDERSCORE
+    mut list<b8> out ← []
     mut bool prev_sep ← true
 
     for from bytes let raw_byte {
-        if parts.length() ≽ max_len then break
+        if out.length() ≽ max_len then break
 
-        let signed b ← ascii_lower_byte((raw_byte ↦ u8) ↦ signed)
+        let u8 b ← ascii_lower_byte(raw_byte ↦ u8)
 
         if is_lower_alnum(b) {
-            do {
-                let string[1] ch ↤ b via code
-                parts.append(ch)
-            }
-            catch err {
-                let _ ? ← err
-                parts.append("_")
-            }
-
+            out.append(b ↦ b8)
             prev_sep ← false
         }
         elif ¬ prev_sep {
-            parts.append("_")
+            out.append(underscore)
             prev_sep ← true
         }
     }
 
-    mut signed end ← parts.length()
+    if out.is_empty() then return fallback
 
-    for ∞ while end ≻ 0 and parts[end - 1] ≡ "_" {
-        end ↓
+    # `prev_sep` starts true, clears on every alnum byte, and sets on the single
+    # `_` appended per separator run, so it is true iff `out` ends with `_`.
+    if prev_sep {
+        let _ ? ← out.remove_last()
     }
 
-    if end ≡ 0 then return fallback
-
-    let list<string> trimmed ← parts.take(end) ⊥ parts
-    return trimmed.join("")
+    return out ↦ string ⊥ fallback
 }
 
 fn format_def_id(signed def_id) → string {
@@ -425,22 +428,32 @@ fn collect_tags(list<ResolvedModifier> modifiers) → list<string> {
 
 @ public
 fn only_in_matches(string requested, string host_os, string ∪ none alias) → bool {
-    if host_os ≢ "" and requested ≡ host_os then return true
+    if host_os ≢ "" and requested ≡ host_os {
+        return true
+    }
 
-    if alias ≢ null and requested ≡ alias then return true
+    if alias ≢ null and requested ≡ alias {
+        return true
+    }
 
     return false
 }
 
 @ public
 fn selection_skip_reason(CaseInput test_case, TestSelection selection, bool has_solum) → string ∪ none {
-    if has_solum and ¬ case_has_only(test_case) then return SOLUM_SKIP_REASON
+    if has_solum and ¬ case_has_only(test_case) {
+        return SOLUM_SKIP_REASON
+    }
 
     let string suite ← join_suite_segments(test_case.suite_path)
 
-    if selection.name ≢ null and test_case.name ≢ selection.name then return "faber: not selected by name §"(selection.name)
+    if selection.name ≢ null and test_case.name ≢ selection.name {
+        return "faber: not selected by name §"(selection.name)
+    }
 
-    if selection.suite ≢ null and suite ≢ selection.suite then return "faber: not selected by suite §"(selection.suite)
+    if selection.suite ≢ null and suite ≢ selection.suite {
+        return "faber: not selected by suite §"(selection.suite)
+    }
 
     if selection.tag ≢ null {
         let string wanted ← selection.tag
@@ -484,7 +497,9 @@ fn source_skip_kind(CaseInput test_case) → string {
 fn case_refusal(string target, string category, string code, string item, string message, string file, module.Span ∪ none span) → protocol.Refusal {
     mut string kind ← "refusal"
 
-    if target ≢ "" then kind ← "target_refusal"
+    if target ≢ "" {
+        kind ← "target_refusal"
+    }
 
     mut signed span_start ← -1
     mut signed span_end ← -1
@@ -548,7 +563,9 @@ fn plan_case(UnitTestInput unit, CaseInput test_case, PlanOptions opts, bool foc
     let list<string> tags ← collect_tags(test_case.modifiers)
     let TestBodyContract body ← TestBodyContract { body_node = test_case.body_node, is_async = test_case.func_is_async, authored_async = test_case.metadata_is_async, case_body = test_case.case_body, hook_bodies = test_case.hook_bodies, has_hooks = test_case.hook_bodies.length() ≻ 0 }
 
-    if focus_active and ¬ only then return PlannedTestCase { identity = identity, function_name = test_case.function_name, only = only, tags = tags, is_async = test_case.func_is_async, body = body, disposition = variant Skipped { reason = SOLUM_SKIP_REASON, source = "solum" } }
+    if focus_active and ¬ only {
+        return PlannedTestCase { identity = identity, function_name = test_case.function_name, only = only, tags = tags, is_async = test_case.func_is_async, body = body, disposition = variant Skipped { reason = SOLUM_SKIP_REASON, source = "solum" } }
+    }
 
     let string ∪ none skip_reason ← source_skip_reason(test_case)
 
@@ -594,7 +611,9 @@ fn collect_package_inventory(list<UnitTestInput> units) → PackageInventory ⇥
             }
         }
 
-        if unit_has_focus then focused_units.append(unit.unit_id)
+        if unit_has_focus {
+            focused_units.append(unit.unit_id)
+        }
     }
 
     return PackageInventory { total_cases = total_cases, focused_cases = focused_cases, focused_units = focused_units }
@@ -925,6 +944,23 @@ describe "deterministic collision-free naming" {
         assert a.native_name ≢ e.native_name
         assert a.canonical_key ≢ e.canonical_key
         assert a.hash_hex.length() ≡ 16
+    }
+
+    test "sanitize_stem handles fallbacks, separators, non-ASCII, and max_len truncation" {
+        let tp.TestIdentity empty_id ← tp.format_test_identity("", "", "", 1)
+        assert empty_id.native_name ≡ "test_unit_case_d1_§"(empty_id.hash_hex)
+
+        let tp.TestIdentity only_sep ← tp.format_test_identity("---///...", "αβγ", "!!!", 2)
+        assert only_sep.native_name ≡ "test_unit_case_d2_§"(only_sep.hash_hex)
+
+        let tp.TestIdentity mixed ← tp.format_test_identity("___Foo--Bar  Baz___", "Aα9", "X__Y...", 3)
+        assert mixed.native_name ≡ "test_foo_bar_baz_a_9_x_y_d3_§"(mixed.hash_hex)
+
+        let tp.TestIdentity trunc_sep ← tp.format_test_identity("abcdefghijklmnopqrstuvw-more", "", "1234567890123456789012345678901-more", 4)
+        assert trunc_sep.native_name ≡ "test_abcdefghijklmnopqrstuvw_1234567890123456789012345678901_d4_§"(trunc_sep.hash_hex)
+
+        let tp.TestIdentity trunc_exact ← tp.format_test_identity("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "", "0123456789012345678901234567890199", 5)
+        assert trunc_exact.native_name ≡ "test_abcdefghijklmnopqrstuvwx_01234567890123456789012345678901_d5_§"(trunc_exact.hash_hex)
     }
 
     test "selection_skip_reason checks focus, name, suite, and tag in order" {

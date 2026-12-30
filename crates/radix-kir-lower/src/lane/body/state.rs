@@ -14,7 +14,8 @@ use super::{Buffer, RecordParam, ReducedRead, ScalarParam, Slot, Val};
 use crate::LowerError;
 use crate::lane::types::{Carrier, internal};
 use crate::lane::vectorize::ReadFacts;
-use radix_kir::ir::Constant;
+use radix_kir::ir::{ArithOp, Constant, StorePolicy};
+use radix_kir::param::AlignFact;
 use radix_kir::program::PrivateArray;
 use radix_kir::{Block, Expr, ScalarType, Size, Stmt, VarId};
 use radix_lexer::Symbol;
@@ -219,6 +220,8 @@ pub(in crate::lane) struct BufferBindings {
     pub map: HashMap<(MirLocalId, Option<Symbol>), Buffer>,
     /// The `(buffer, axis)` extents the kernel declares.
     pub extents: HashSet<(String, u8)>,
+    /// Proven base byte alignment per buffer parameter, derived from launch alignment.
+    pub aligns: HashMap<String, AlignFact>,
 }
 
 /// What the parameter projection found for the body to name.
@@ -270,6 +273,7 @@ impl Bindings {
             buffers: BufferBindings {
                 map: buffers,
                 extents: HashSet::new(),
+                aligns: self.buffers.aligns.clone(),
             },
             params: ParamBindings {
                 scalars: HashMap::new(),
@@ -337,6 +341,52 @@ impl BlockStack {
     #[cfg(test)]
     pub(super) fn depth(&self) -> usize {
         self.nested.len()
+    }
+}
+
+fn preserves_small_pow2_mod(scalar: ScalarType) -> bool {
+    matches!(
+        scalar,
+        ScalarType::I8
+            | ScalarType::I16
+            | ScalarType::I32
+            | ScalarType::I64
+            | ScalarType::U8
+            | ScalarType::U16
+            | ScalarType::U32
+            | ScalarType::U64
+    )
+}
+
+fn expr_mod_residue(expr: &Expr, residues: &HashMap<VarId, i128>, modulus: i128) -> Option<i128> {
+    match expr {
+        Expr::Const(Constant::Int { value, .. }) => Some(value.rem_euclid(modulus)),
+        Expr::Var(var) => residues.get(var).copied(),
+        Expr::Convert {
+            value,
+            to,
+            policy: StorePolicy::Plain | StorePolicy::Wrapping | StorePolicy::Trapping,
+            ..
+        } if preserves_small_pow2_mod(*to) => expr_mod_residue(value, residues, modulus),
+        Expr::Arith(ArithOp::Add | ArithOp::WrapAdd, a, b) => {
+            let ra = expr_mod_residue(a, residues, modulus)?;
+            let rb = expr_mod_residue(b, residues, modulus)?;
+            Some((ra + rb).rem_euclid(modulus))
+        }
+        Expr::Arith(ArithOp::Sub | ArithOp::WrapSub, a, b) => {
+            let ra = expr_mod_residue(a, residues, modulus)?;
+            let rb = expr_mod_residue(b, residues, modulus)?;
+            Some((ra - rb).rem_euclid(modulus))
+        }
+        Expr::Arith(ArithOp::Mul | ArithOp::WrapMul, a, b) => {
+            let ra = expr_mod_residue(a, residues, modulus);
+            let rb = expr_mod_residue(b, residues, modulus);
+            if matches!(ra, Some(0)) || matches!(rb, Some(0)) {
+                return Some(0);
+            }
+            Some((ra? * rb?).rem_euclid(modulus))
+        }
+        _ => None,
     }
 }
 
@@ -439,6 +489,51 @@ impl KirEmitter {
 
     pub(super) fn exit_block(&mut self) -> Result<Block, LowerError> {
         self.blocks.exit()
+    }
+
+    /// Compute `expr mod modulus` (for power-of-two `modulus <= 16`) from
+    /// dominating immutable `Let` bindings in enclosing blocks and uninvalidated
+    /// assignments in the innermost active block.
+    pub(super) fn index_residue(&self, expr: &Expr, modulus: i128) -> Option<i128> {
+        if !matches!(modulus, 1 | 2 | 4 | 8 | 16) {
+            return None;
+        }
+        let mut let_vars: HashSet<VarId> = HashSet::new();
+        let mut residues: HashMap<VarId, i128> = HashMap::new();
+        let total = 1 + self.blocks.nested.len();
+        for (idx, block) in std::iter::once(&self.blocks.root)
+            .chain(self.blocks.nested.iter())
+            .enumerate()
+        {
+            let is_innermost = idx + 1 == total;
+            for stmt in block {
+                match stmt {
+                    Stmt::Let { var, value } => {
+                        let_vars.insert(*var);
+                        if let Some(r) = expr_mod_residue(value, &residues, modulus) {
+                            residues.insert(*var, r);
+                        }
+                    }
+                    Stmt::Assign { var, value } if is_innermost => {
+                        let r = expr_mod_residue(value, &residues, modulus);
+                        if let Some(r) = r {
+                            residues.insert(*var, r);
+                        } else {
+                            residues.remove(var);
+                        }
+                    }
+                    Stmt::Assign { .. } if !is_innermost => {}
+                    Stmt::Store { .. } | Stmt::Fault(_) | Stmt::Var { .. } | Stmt::Barrier => {}
+                    _ => {
+                        residues.retain(|var, _| let_vars.contains(var));
+                    }
+                }
+            }
+            if !is_innermost {
+                residues.retain(|var, _| let_vars.contains(var));
+            }
+        }
+        expr_mod_residue(expr, &residues, modulus)
     }
 
     pub(super) fn record_proven_var(&mut self, var: VarId) {

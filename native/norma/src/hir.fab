@@ -45,6 +45,11 @@ fn requires(envelope.Envelope artifact) → list<string> {
 }
 
 @ public
+fn supported_features() → list<string> {
+    return envelope.supported_features()
+}
+
+@ public
 fn valid_feature_tag(string tag) → bool {
     return envelope.valid_feature_tag(tag)
 }

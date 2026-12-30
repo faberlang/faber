@@ -186,6 +186,14 @@ impl Body<'_> {
                     destination.ok_or_else(|| internal("a reshape without a destination"))?;
                 self.tensor_reshape_view(destination, &call.args, call.return_ty)
             }
+            MirIntrinsic::Collection(MirCollectionOp::TensorSliceVectorLoad) => {
+                let destination = destination
+                    .ok_or_else(|| internal("a tensor slice vector load without a destination"))?;
+                self.tensor_slice_vector_load(destination, &call.args)
+            }
+            MirIntrinsic::Collection(MirCollectionOp::TensorSliceVectorStore) => {
+                self.tensor_slice_vector_store(&call.args)
+            }
             MirIntrinsic::TensorPermute(map) => {
                 let destination =
                     destination.ok_or_else(|| internal("a permute without a destination"))?;

@@ -196,10 +196,10 @@ impl HirVisitor for BorrowChecker<'_> {
                 target,
                 source,
                 recovery,
-                ..
+                params,
             } => {
                 self.body.aliases.records.field_elements.clear();
-                self.visit_conversio_assign(target, source, recovery.as_deref());
+                self.visit_conversio_assign(target, source, recovery.as_deref(), params.is_empty());
             }
             HirExpressionKind::Closure(params, ret_ty, _, body) => {
                 // A concise closure can obtain its ref return type from the
@@ -784,12 +784,34 @@ impl BorrowChecker<'_> {
         target: &HirExpression,
         source: &HirExpression,
         recovery: Option<&HirExpression>,
+        plain_assign: bool,
     ) {
         // `↤` writes the target place (declared ownership/access rules apply)
         // before visiting the conversion source and its `⇥` recovery.
         self.check_lvalue(target);
         self.check_bounded_view_store(source);
-        if self.stores_tensor_view(source) {
+        let admitted_kernel_vector_slice = self.body.control.body_kind.is_kernel()
+            && recovery.is_none()
+            && plain_assign
+            && target.ty.is_some_and(|ty| {
+                matches!(
+                    self.types.get(self.types.peel_access_marker(ty).1),
+                    Type::Vector(_, _)
+                )
+            })
+            && crate::view_qualification::is_admitted_kernel_vector_slice_expr(
+                source,
+                self.types,
+                self.interner,
+                &self
+                    .body
+                    .aliases
+                    .tensor_view_roots
+                    .keys()
+                    .copied()
+                    .collect(),
+            );
+        if self.stores_tensor_view(source) && !admitted_kernel_vector_slice {
             self.error(
                 SemanticErrorKind::ModeMismatch,
                 ISSUE_TENSOR_VIEW_ESCAPE,

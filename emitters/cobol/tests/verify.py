@@ -31,6 +31,18 @@ COBC = os.environ.get("COBC", "cobc")
 # Inline source refusal checks mirroring the COBOL target's refusal contract.
 INLINE_REFUSALS = [
     (
+        "range_lane",
+        '+++ toml\nlocale = "en"\n+++ faber\nmain {\n    for range 0 ‥ 4 thread lane let i { let signed z ← i }\n}\n',
+        "cobol_target_unsupported_not_yet",
+        "thread lane",
+    ),
+    (
+        "lockstep_lane",
+        '+++ toml\nlocale = "en"\n+++ faber\nmain {\n    for from [1, 2] with [3, 4] at [i] thread lane let x with y { let signed z ← x + y }\n}\n',
+        "cobol_target_unsupported",
+        "thread lane",
+    ),
+    (
         "float_local",
         "+++ toml\nlocale = \"en\"\n+++ faber\nmain {\n    let f64 x ← 1.5\n    print x\n}\n",
         "cobol_target_unsupported_not_yet",

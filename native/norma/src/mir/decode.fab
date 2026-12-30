@@ -2247,7 +2247,9 @@ fn decode_type_arena(sexp.Tree tree, signed id, types.MirLimits limits) → aren
         let map<string, signed> over_128 ← read_struct_map(tree, over_128_id, ["first"], "authored_over_128_int", limits)
         let signed first ← req_field(over_128, "first", "authored_over_128_int")
 
-        if ¬ is_nil(tree, first) then validate_numeric_width(tree, first, limits, "authored_over_128_int.first")
+        if ¬ is_nil(tree, first) {
+            validate_numeric_width(tree, first, limits, "authored_over_128_int.first")
+        }
     }
 
     mut list<signed> assoc_indices ← []

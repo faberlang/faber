@@ -109,7 +109,7 @@ impl FunctionBuilder<'_> {
         }
         let result_ty = if op.returns_vector() {
             vector_ty
-        } else if matches!(op, MirVectorOp::Count | MirVectorOp::IntDot { .. }) {
+        } else if matches!(op, MirVectorOp::Count | MirVectorOp::Dot | MirVectorOp::IntDot { .. }) {
             self.expr_ty(expr)?
         } else {
             MirType::semantic(element_ty)
@@ -247,7 +247,7 @@ impl FunctionBuilder<'_> {
                 ));
                 return None;
             };
-            let Type::Matrix(_, peer_shape) = self.normalized_type(peer_ty).clone() else {
+            let Type::Matrix(peer_element_ty, peer_shape) = self.normalized_type(peer_ty).clone() else {
                 self.errors.push(MirError::unsupported(
                     expr.span,
                     "matrix matmul peer must be a matrix before MIR lowering",
@@ -261,11 +261,20 @@ impl FunctionBuilder<'_> {
                 ));
                 return None;
             };
-            return Some(self.lower_matrix_matmul(&lhs, &rhs, rows, columns, rhs_rows, rhs_columns, elem_ty, expr));
+            return Some(self.lower_matrix_matmul(
+                &lhs,
+                &rhs,
+                rows,
+                columns,
+                rhs_rows,
+                rhs_columns,
+                (element_ty, peer_element_ty),
+                expr,
+            ));
         }
         if method_name == "applica" {
             let arg_ty = arg.expr.ty?;
-            let Type::Vector(_, width) = self.normalized_type(arg_ty).clone() else {
+            let Type::Vector(peer_element_ty, width) = self.normalized_type(arg_ty).clone() else {
                 self.errors.push(MirError::unsupported(
                     expr.span,
                     "matrix apply requires vector peer before MIR lowering",
@@ -291,7 +300,15 @@ impl FunctionBuilder<'_> {
                 return None;
             }
             let result_ty = self.expr_ty(expr)?;
-            return Some(self.lower_matrix_applica(&lhs, &rhs, rows, columns, elem_ty, result_ty, expr));
+            return Some(self.lower_matrix_applica(
+                &lhs,
+                &rhs,
+                rows,
+                columns,
+                (element_ty, peer_element_ty),
+                result_ty,
+                expr,
+            ));
         }
         let op = matrix_method_kind(method_name)?;
         Some(self.lower_matrix_elementwise_op(lhs, rhs, (rows, columns), op, (elem_ty, matrix_ty), expr))
@@ -455,6 +472,21 @@ impl FunctionBuilder<'_> {
         Some(self.construct_temp(MirAggregateKind::Matrix, MirAggregateFields::Ordered(fields), ty, expr.span))
     }
 
+    /// Lift one contraction operand lane/cell to `result_elem` iff its source element differs.
+    fn promote_contraction_operand(
+        &mut self,
+        operand: MirOperand,
+        src_elem: TypeId,
+        result_elem: TypeId,
+        span: Span,
+    ) -> MirOperand {
+        if self.types.equals(src_elem, result_elem) {
+            operand
+        } else {
+            self.convert_operand_to(operand, MirType::semantic(src_elem), result_elem, span)
+        }
+    }
+
     /// Expand row-vector times matrix: result lane `j` is the sum of `v[k] * m[k,j]`.
     ///
     /// Literal vector width must equal matrix rows, with matrix dimensions at most four; otherwise
@@ -466,12 +498,12 @@ impl FunctionBuilder<'_> {
         expr: &HirExpression,
     ) -> Option<MirOperand> {
         let (lhs_ty_id, rhs_ty_id) = (lhs.ty?, rhs.ty?);
-        let Type::Vector(_, width) = self.normalized_type(lhs_ty_id).clone() else {
+        let Type::Vector(vector_element_ty, width) = self.normalized_type(lhs_ty_id).clone() else {
             self.errors
                 .push(MirError::unsupported(expr.span, "vector⋅matrix requires a vector receiver"));
             return None;
         };
-        let Type::Matrix(element_ty, shape) = self.normalized_type(rhs_ty_id).clone() else {
+        let Type::Matrix(matrix_element_ty, shape) = self.normalized_type(rhs_ty_id).clone() else {
             self.errors
                 .push(MirError::unsupported(expr.span, "vector⋅matrix requires a matrix peer"));
             return None;
@@ -504,26 +536,46 @@ impl FunctionBuilder<'_> {
         let vector = self.value_base_place(vector, MirType::semantic(lhs_ty_id), lhs.span);
         let matrix = self.lower_expr_value(rhs)?;
         let matrix = self.value_base_place(matrix, MirType::semantic(rhs_ty_id), rhs.span);
-        let elem_ty = MirType::semantic(element_ty);
         let result_ty = self.expr_ty(expr)?;
+        let result_elem_id = match self.normalized_type(result_ty.semantic_id()) {
+            Type::Vector(elem, _) => *elem,
+            _ => matrix_element_ty,
+        };
+        let elem_ty = MirType::semantic(result_elem_id);
         let mut fields = Vec::with_capacity(usize::from(columns));
         for column in 0..columns {
+            let vec_lane = self.promote_contraction_operand(
+                vector_lane_operand(&vector, 0),
+                vector_element_ty,
+                result_elem_id,
+                expr.span,
+            );
+            let mat_cell = self.promote_contraction_operand(
+                matrix_cell_operand(&matrix, 0, column),
+                matrix_element_ty,
+                result_elem_id,
+                expr.span,
+            );
             let mut acc = self.assign_temp(
-                MirValueKind::Binary {
-                    op: MirBinOp::Mul,
-                    lhs: vector_lane_operand(&vector, 0),
-                    rhs: matrix_cell_operand(&matrix, 0, column),
-                },
+                MirValueKind::Binary { op: MirBinOp::Mul, lhs: vec_lane, rhs: mat_cell },
                 elem_ty,
                 expr.span,
             );
             for row in 1..rows {
+                let vec_lane = self.promote_contraction_operand(
+                    vector_lane_operand(&vector, row),
+                    vector_element_ty,
+                    result_elem_id,
+                    expr.span,
+                );
+                let mat_cell = self.promote_contraction_operand(
+                    matrix_cell_operand(&matrix, row, column),
+                    matrix_element_ty,
+                    result_elem_id,
+                    expr.span,
+                );
                 let product = self.assign_temp(
-                    MirValueKind::Binary {
-                        op: MirBinOp::Mul,
-                        lhs: vector_lane_operand(&vector, row),
-                        rhs: matrix_cell_operand(&matrix, row, column),
-                    },
+                    MirValueKind::Binary { op: MirBinOp::Mul, lhs: vec_lane, rhs: mat_cell },
                     elem_ty,
                     expr.span,
                 );
@@ -553,28 +605,49 @@ impl FunctionBuilder<'_> {
         vector: &MirPlace,
         rows: u8,
         columns: u8,
-        elem_ty: MirType,
+        (matrix_elem_id, vector_elem_id): (TypeId, TypeId),
         vector_ty: MirType,
         expr: &HirExpression,
     ) -> MirOperand {
+        let result_elem_id = match self.normalized_type(vector_ty.semantic_id()) {
+            Type::Vector(elem, _) => *elem,
+            _ => matrix_elem_id,
+        };
+        let elem_ty = MirType::semantic(result_elem_id);
         let mut fields = Vec::with_capacity(usize::from(rows));
         for row in 0..rows {
+            let mat_cell = self.promote_contraction_operand(
+                matrix_cell_operand(matrix, row, 0),
+                matrix_elem_id,
+                result_elem_id,
+                expr.span,
+            );
+            let vec_lane = self.promote_contraction_operand(
+                vector_lane_operand(vector, 0),
+                vector_elem_id,
+                result_elem_id,
+                expr.span,
+            );
             let mut acc = self.assign_temp(
-                MirValueKind::Binary {
-                    op: MirBinOp::Mul,
-                    lhs: matrix_cell_operand(matrix, row, 0),
-                    rhs: vector_lane_operand(vector, 0),
-                },
+                MirValueKind::Binary { op: MirBinOp::Mul, lhs: mat_cell, rhs: vec_lane },
                 elem_ty,
                 expr.span,
             );
             for column in 1..columns {
+                let mat_cell = self.promote_contraction_operand(
+                    matrix_cell_operand(matrix, row, column),
+                    matrix_elem_id,
+                    result_elem_id,
+                    expr.span,
+                );
+                let vec_lane = self.promote_contraction_operand(
+                    vector_lane_operand(vector, column),
+                    vector_elem_id,
+                    result_elem_id,
+                    expr.span,
+                );
                 let product = self.assign_temp(
-                    MirValueKind::Binary {
-                        op: MirBinOp::Mul,
-                        lhs: matrix_cell_operand(matrix, row, column),
-                        rhs: vector_lane_operand(vector, column),
-                    },
+                    MirValueKind::Binary { op: MirBinOp::Mul, lhs: mat_cell, rhs: vec_lane },
                     elem_ty,
                     expr.span,
                 );
@@ -1069,13 +1142,14 @@ impl FunctionBuilder<'_> {
         columns: u8,
         rhs_rows: u8,
         rhs_columns: u8,
-        elem_ty: MirType,
+        (lhs_elem_id, rhs_elem_id): (TypeId, TypeId),
         expr: &HirExpression,
     ) -> MirOperand {
+        let fallback_ty = MirType::semantic(lhs_elem_id);
         let Some(result_ty) = self.expr_ty(expr) else {
             return self.assign_temp(
                 MirValueKind::Operand(MirOperand::Constant(MirConstant::Float(0.0))),
-                elem_ty,
+                fallback_ty,
                 expr.span,
             );
         };
@@ -1086,23 +1160,25 @@ impl FunctionBuilder<'_> {
             ));
             return self.assign_temp(
                 MirValueKind::Operand(MirOperand::Constant(MirConstant::Float(0.0))),
-                elem_ty,
+                fallback_ty,
                 expr.span,
             );
         }
-        let declared = match self.normalized_type(result_ty.semantic_id()) {
-            Type::Matrix(_, shape) => radix_semantic::literal_matrix_shape(*shape, self.types),
-            _ => None,
+        let (result_elem_id, declared) = match self.normalized_type(result_ty.semantic_id()) {
+            Type::Matrix(elem, shape) => (Some(*elem), radix_semantic::literal_matrix_shape(*shape, self.types)),
+            _ => (None, None),
         };
         if !matches!(declared, Some((r, c)) if r == rows && c == rhs_columns) {
             self.errors
                 .push(MirError::not_yet(expr.span, "matrix matmul result shape before MIR lowering"));
             return self.assign_temp(
                 MirValueKind::Operand(MirOperand::Constant(MirConstant::Float(0.0))),
-                elem_ty,
+                fallback_ty,
                 expr.span,
             );
         }
+        let result_elem_id = result_elem_id.unwrap_or(lhs_elem_id);
+        let elem_ty = MirType::semantic(result_elem_id);
         if rows > 4 || rhs_columns > 4 {
             self.errors
                 .push(MirError::not_yet(expr.span, "matrix matmul result exceeds 4x4 CPU subset"));
@@ -1116,22 +1192,38 @@ impl FunctionBuilder<'_> {
         let mut fields = Vec::with_capacity(usize::from(rows) * usize::from(rhs_columns));
         for row in 0..rows {
             for column in 0..rhs_columns {
+                let lhs_cell = self.promote_contraction_operand(
+                    matrix_cell_operand(lhs, row, 0),
+                    lhs_elem_id,
+                    result_elem_id,
+                    expr.span,
+                );
+                let rhs_cell = self.promote_contraction_operand(
+                    matrix_cell_operand(rhs, 0, column),
+                    rhs_elem_id,
+                    result_elem_id,
+                    expr.span,
+                );
                 let mut acc = self.assign_temp(
-                    MirValueKind::Binary {
-                        op: MirBinOp::Mul,
-                        lhs: matrix_cell_operand(lhs, row, 0),
-                        rhs: matrix_cell_operand(rhs, 0, column),
-                    },
+                    MirValueKind::Binary { op: MirBinOp::Mul, lhs: lhs_cell, rhs: rhs_cell },
                     elem_ty,
                     expr.span,
                 );
                 for k in 1..columns {
+                    let lhs_cell = self.promote_contraction_operand(
+                        matrix_cell_operand(lhs, row, k),
+                        lhs_elem_id,
+                        result_elem_id,
+                        expr.span,
+                    );
+                    let rhs_cell = self.promote_contraction_operand(
+                        matrix_cell_operand(rhs, k, column),
+                        rhs_elem_id,
+                        result_elem_id,
+                        expr.span,
+                    );
                     let product = self.assign_temp(
-                        MirValueKind::Binary {
-                            op: MirBinOp::Mul,
-                            lhs: matrix_cell_operand(lhs, row, k),
-                            rhs: matrix_cell_operand(rhs, k, column),
-                        },
+                        MirValueKind::Binary { op: MirBinOp::Mul, lhs: lhs_cell, rhs: rhs_cell },
                         elem_ty,
                         expr.span,
                     );

@@ -125,39 +125,6 @@ impl PortableAirProfile {
     }
 }
 
-/// Ordered transform names applied by standalone AIR projection.
-///
-/// Strict standalone modules include `standalone_source_boundary_check`; library standalone
-/// projections omit the whole-module boundary check while keeping AIR-lane lowering and record
-/// projection identical.
-#[must_use]
-pub const fn standalone_air_transform_sequence(library: bool) -> &'static [&'static str] {
-    if library {
-        &[
-            "lower_air_with_origins",
-            "validate_primal_air",
-            "synthesize_backward_companions",
-            "validate_companion_air",
-            "standalone_record_to_tuple_projection",
-            "dense_type_id_remap",
-            "project_air_types",
-            "assemble_validate_sexp_document",
-        ]
-    } else {
-        &[
-            "standalone_source_boundary_check",
-            "lower_air_with_origins",
-            "validate_primal_air",
-            "synthesize_backward_companions",
-            "validate_companion_air",
-            "standalone_record_to_tuple_projection",
-            "dense_type_id_remap",
-            "project_air_types",
-            "assemble_validate_sexp_document",
-        ]
-    }
-}
-
 /// Encoded AIR payload plus the freshness facts retained from analysis.
 struct EncodedAirPayload {
     /// Canonical schema-1 document text.

@@ -4,17 +4,17 @@
 use super::{
     DoneSignalSlot, MAX_CONCURRENT_CONNS, MAX_RECORDED_EVENTS, NetworkManager, bytes_to_hex,
     encode_payload, lock_unpoisoned, network_annotations, optional_bool, optional_str,
-    optional_u64, require_str, truncate_utf8_preview, wait_done_signal, wait_timeout_unpoisoned,
+    optional_u64, require_str, truncate_utf8_preview, wait_done_signal,
 };
 use crate::tasks::{TaskControl, TaskSupervisor};
-use crate::{AgentTool, CliDispatch, ToolCtx};
+use crate::{AgentHandle, AgentTool, CliDispatch, TaskOutcome, ToolCtx};
 use radix_mcp::protocol::ToolDefinition;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, VecDeque};
 use std::io::{ErrorKind, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream, ToSocketAddrs};
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -69,8 +69,9 @@ impl RecordedTcpEvent {
 }
 
 struct TcpListenerEntry {
+    owner: AgentHandle,
     id: String,
-    task_id: Mutex<String>,
+    task_id: Mutex<Option<AgentHandle>>,
     addr: String,
     echo: bool,
     reply: Option<Vec<u8>>,
@@ -80,9 +81,7 @@ struct TcpListenerEntry {
     max_connections: Option<u64>,
     stop_flag: AtomicBool,
     running: AtomicBool,
-    exited: (Mutex<bool>, Condvar),
     done_signal: DoneSignalSlot,
-    active_conns: AtomicUsize,
     served_count: AtomicU64,
     events: Mutex<VecDeque<RecordedTcpEvent>>,
 }
@@ -90,9 +89,10 @@ struct TcpListenerEntry {
 impl TcpListenerEntry {
     fn summary(&self) -> Value {
         let events = lock_unpoisoned(&self.events);
-        let task_id = lock_unpoisoned(&self.task_id).clone();
+        let task_id = lock_unpoisoned(&self.task_id).map(|id| id.to_string());
         json!({
             "listener_id": self.id,
+            "owner_id": self.owner.to_string(),
             "task_id": task_id,
             "addr": self.addr,
             "running": self.running.load(Ordering::Acquire),
@@ -109,25 +109,6 @@ impl TcpListenerEntry {
             drop(guard.pop_front());
         }
         guard.push_back(event);
-    }
-
-    fn mark_exited(&self) {
-        self.running.store(false, Ordering::Release);
-        let mut done = lock_unpoisoned(&self.exited.0);
-        *done = true;
-        self.exited.1.notify_all();
-    }
-
-    fn wait_exited(&self, timeout: Duration) {
-        let deadline = Instant::now() + timeout;
-        let mut done = lock_unpoisoned(&self.exited.0);
-        while !*done {
-            let Some(rem) = deadline.checked_duration_since(Instant::now()) else {
-                break;
-            };
-            let (next, _) = wait_timeout_unpoisoned(&self.exited.1, done, rem);
-            done = next;
-        }
     }
 }
 
@@ -146,10 +127,9 @@ impl TcpListenerRegistry {
         }
     }
 
-    fn stop_entry(entry: &TcpListenerEntry) {
+    fn stop_entry(entry: &TcpListenerEntry) -> bool {
         entry.stop_flag.store(true, Ordering::Release);
-        entry.wait_exited(STOP_WAIT_TIMEOUT);
-        wait_done_signal(&entry.done_signal, STOP_WAIT_TIMEOUT);
+        wait_done_signal(&entry.done_signal, STOP_WAIT_TIMEOUT * 2)
     }
 
     pub(super) fn stop_all(&self) {
@@ -285,6 +265,7 @@ impl AgentTool for TcpListenTool {
     }
 
     fn call(&self, ctx: &ToolCtx, arguments: &Value) -> Result<String, String> {
+        let owner = ctx.tasks.agent_id()?;
         let host = optional_str(arguments, "bind_address")?
             .map(str::trim)
             .filter(|s| !s.is_empty())
@@ -329,8 +310,9 @@ impl AgentTool for TcpListenTool {
         let seq = self.manager.tcp.next_id.fetch_add(1, Ordering::Relaxed);
         let listener_id = format!("tcp-{seq}");
         let entry = Arc::new(TcpListenerEntry {
+            owner,
             id: listener_id.clone(),
-            task_id: Mutex::new(String::new()),
+            task_id: Mutex::new(None),
             addr: addr.clone(),
             echo,
             reply,
@@ -340,9 +322,7 @@ impl AgentTool for TcpListenTool {
             max_connections,
             stop_flag: AtomicBool::new(false),
             running: AtomicBool::new(true),
-            exited: (Mutex::new(false), Condvar::new()),
             done_signal: Mutex::new(None),
-            active_conns: AtomicUsize::new(0),
             served_count: AtomicU64::new(0),
             events: Mutex::new(VecDeque::new()),
         });
@@ -352,24 +332,22 @@ impl AgentTool for TcpListenTool {
         let manager = Arc::clone(&self.manager);
         let entry_for_loop = Arc::clone(&entry);
         let tasks = ctx.tasks.clone();
-        let (task_id, done_signal) =
-            ctx.tasks
-                .spawn_tracked_with_id("tcp_listen", notify, move |tid, control| {
-                    Ok(run_tcp_listener_loop(
-                        listener,
-                        &manager,
-                        &entry_for_loop,
-                        &tasks,
-                        &tid,
-                        &control,
-                    ))
-                });
-        lock_unpoisoned(&entry.task_id).clone_from(&task_id);
+        let (task_id, done_signal) = ctx
+            .tasks
+            .spawn_tracked_with_id("tcp_listen", notify, move |tid, control| {
+                run_tcp_listener_loop(listener, &manager, &entry_for_loop, &tasks, tid, &control)
+            })
+            .map_err(|err| {
+                lock_unpoisoned(&self.manager.tcp.listeners).remove(&listener_id);
+                err
+            })?;
+        *lock_unpoisoned(&entry.task_id) = Some(task_id);
         *lock_unpoisoned(&entry.done_signal) = Some(done_signal);
 
         let payload = json!({
             "listener_id": listener_id,
-            "task_id": task_id,
+            "owner_id": owner.to_string(),
+            "task_id": task_id.to_string(),
             "addr": addr,
             "echo": echo,
             "notify": notify,
@@ -400,13 +378,15 @@ impl AgentTool for TcpEventsTool {
         }
     }
 
-    fn call(&self, _ctx: &ToolCtx, arguments: &Value) -> Result<String, String> {
+    fn call(&self, ctx: &ToolCtx, arguments: &Value) -> Result<String, String> {
+        let owner = ctx.tasks.agent_id()?;
         let listener_id = optional_str(arguments, "listener_id")?
             .map(str::trim)
             .filter(|s| !s.is_empty());
         let Some(listener_id) = listener_id else {
             let listeners: Vec<Value> = lock_unpoisoned(&self.manager.tcp.listeners)
                 .values()
+                .filter(|entry| entry.owner == owner)
                 .map(|entry| entry.summary())
                 .collect();
             return serde_json::to_string_pretty(&json!({ "listeners": listeners }))
@@ -414,6 +394,7 @@ impl AgentTool for TcpEventsTool {
         };
         let entry = lock_unpoisoned(&self.manager.tcp.listeners)
             .get(listener_id)
+            .filter(|entry| entry.owner == owner)
             .cloned()
             .ok_or_else(|| format!("unknown TCP listener '{listener_id}'"))?;
         let since_seq = optional_u64(arguments, "since_seq", 0, 0, u64::MAX)?;
@@ -453,13 +434,17 @@ impl AgentTool for TcpStopTool {
         }
     }
 
-    fn call(&self, _ctx: &ToolCtx, arguments: &Value) -> Result<String, String> {
+    fn call(&self, ctx: &ToolCtx, arguments: &Value) -> Result<String, String> {
+        let owner = ctx.tasks.agent_id()?;
         let listener_id = require_str(arguments, "listener_id")?;
         let entry = lock_unpoisoned(&self.manager.tcp.listeners)
             .get(listener_id)
+            .filter(|entry| entry.owner == owner)
             .cloned()
             .ok_or_else(|| format!("unknown TCP listener '{listener_id}'"))?;
-        TcpListenerRegistry::stop_entry(&entry);
+        if !TcpListenerRegistry::stop_entry(&entry) {
+            return Err("shutdown unconfirmed".to_owned());
+        }
         let payload = json!({
             "listener_id": listener_id,
             "stopped": true,
@@ -519,15 +504,16 @@ fn run_tcp_listener_loop(
     manager: &Arc<NetworkManager>,
     entry: &Arc<TcpListenerEntry>,
     tasks: &TaskSupervisor,
-    task_id: &str,
+    task_id: AgentHandle,
     control: &TaskControl,
-) -> String {
+) -> TaskOutcome {
     let cancel_entry = Arc::clone(entry);
     control.on_cancel(move || {
         cancel_entry.stop_flag.store(true, Ordering::Release);
     });
 
     let mut accepted: u64 = 0;
+    let mut connections = super::Connections::default();
     loop {
         if entry.stop_flag.load(Ordering::Acquire) || control.is_cancelled() {
             break;
@@ -539,16 +525,18 @@ fn run_tcp_listener_loop(
         }
         match listener.accept() {
             Ok((stream, peer)) => {
-                if entry.active_conns.load(Ordering::Acquire) >= MAX_CONCURRENT_CONNS {
+                if connections.active() >= MAX_CONCURRENT_CONNS {
                     drop(stream);
                     continue;
                 }
+                let Ok(socket) = connections.track(&stream) else {
+                    continue;
+                };
                 accepted = accepted.saturating_add(1);
-                entry.active_conns.fetch_add(1, Ordering::AcqRel);
                 let conn_manager = Arc::clone(manager);
                 let conn_entry = Arc::clone(entry);
                 let conn_tasks = tasks.clone();
-                let conn_task_id = task_id.to_owned();
+                let conn_task_id = task_id;
                 drop(thread::spawn(move || {
                     handle_tcp_connection(
                         stream,
@@ -556,9 +544,9 @@ fn run_tcp_listener_loop(
                         &conn_manager,
                         &conn_entry,
                         &conn_tasks,
-                        &conn_task_id,
+                        conn_task_id,
                     );
-                    conn_entry.active_conns.fetch_sub(1, Ordering::AcqRel);
+                    drop(socket);
                 }));
             }
             Err(err) if err.kind() == ErrorKind::WouldBlock => {
@@ -576,7 +564,7 @@ fn run_tcp_listener_loop(
     drop(listener);
     if !entry.stop_flag.load(Ordering::Acquire) && !control.is_cancelled() {
         let drain_deadline = Instant::now() + entry.read_timeout + Duration::from_secs(1);
-        while entry.active_conns.load(Ordering::Acquire) > 0
+        while connections.active() > 0
             && !entry.stop_flag.load(Ordering::Acquire)
             && !control.is_cancelled()
             && Instant::now() < drain_deadline
@@ -584,12 +572,20 @@ fn run_tcp_listener_loop(
             thread::sleep(ACCEPT_POLL_INTERVAL);
         }
     }
-    entry.mark_exited();
-    format!(
-        "TCP listener {} stopped after {} connection(s)",
-        entry.id,
-        entry.served_count.load(Ordering::Acquire)
-    )
+    let drained = connections.interrupt_and_drain(STOP_WAIT_TIMEOUT);
+    entry.running.store(false, Ordering::Release);
+    if !drained {
+        return TaskOutcome::ShutdownUnconfirmed("connection shutdown unconfirmed".to_owned());
+    }
+    if control.is_cancelled() {
+        TaskOutcome::Cancelled
+    } else {
+        TaskOutcome::Completed(format!(
+            "TCP listener {} stopped after {} connection(s)",
+            entry.id,
+            entry.served_count.load(Ordering::Acquire)
+        ))
+    }
 }
 
 fn handle_tcp_connection(
@@ -598,7 +594,7 @@ fn handle_tcp_connection(
     manager: &NetworkManager,
     entry: &TcpListenerEntry,
     tasks: &TaskSupervisor,
-    task_id: &str,
+    task_id: AgentHandle,
 ) {
     drop(stream.set_nonblocking(false));
     drop(stream.set_read_timeout(Some(entry.read_timeout)));
@@ -661,6 +657,6 @@ fn handle_tcp_connection(
             bytes_sent,
             snippet
         );
-        tasks.push_event(task_id, note.trim_end());
+        drop(tasks.push_event(task_id, note.trim_end()));
     }
 }

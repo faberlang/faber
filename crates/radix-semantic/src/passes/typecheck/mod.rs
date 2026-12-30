@@ -2382,3 +2382,7 @@ mod rational_text_test;
 #[cfg(test)]
 #[path = "imported_float_store_test.rs"]
 mod imported_float_store_test;
+
+#[cfg(test)]
+#[path = "kernel_vector_slice_test.rs"]
+mod kernel_vector_slice_test;

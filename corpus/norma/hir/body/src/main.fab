@@ -411,8 +411,31 @@ fn test_live_fixtures() → void ⇥ envelope.HirError {
     }
 }
 
+fn test_json_int_boundaries() → void ⇥ envelope.HirError {
+    let list<string> json_ints ← ["+9223372036854775807", "-9223372036854775808", "+9223372036854775808", "-9223372036854775809", "18446744073709551616"]
+
+    for from json_ints at [i] let raw {
+        let string src ← wrap_artifact(«"k"», stmt_node(1, "(expr §)"(expr_node(2, "1", "(literal (json (int §)))"(raw)))), "#nil")
+        let module.Unit unit ← load_unit(src, false)
+        let body.Block blk ← hir.decode_block(unit.tables, unit.entry_body)
+        mut bool rejected ← false
+
+        do {
+            hir.decode_expression(unit.tables, blk.statements[0].expression)
+        }
+        catch err {
+            match err {
+                case Malformed let ?, ? { rejected ← true }
+                case _ { throw err }
+            }
+        }
+
+        assert rejected ≡ (i ≽ 2)
+    }
+}
+
 fn test_width_and_literal_boundaries() → void ⇥ envelope.HirError {
-    let list<string> widths ← ["(signed-bits 3)", "(unsigned-bits 3)", "(float-bits " + "#t 4 3)", "(decimal-bits 32 4)", "(signed-bits 8)", "(decimal-bits 65 0)", "(unknown-bits 3)", "(signed-bits 3 4)"]
+    let list<string> widths ← ["(signed-bits 3)", "(unsigned-bits 3)", "(float-bits " + "#true 4 3)", "(float-bits " + "#false 4 3)", "(decimal-bits 32 4)", "(float-bits " + "#t 4 3)", "(float-bits " + "#f 4 3)", "(signed-bits 8)", "(decimal-bits 65 0)", "(unknown-bits 3)", "(signed-bits 3 4)"]
 
     for range 0 ‥ widths.length() let i {
         let string scan ← "(scan (sum) inclusive " + int_expr(82, 1) + " (bindings (binding (def user 35) \"x\")) " + "#nil (group-domain (integer-range -5 +5) (integer-width " + widths[i] + ")) (ascending) ordered (binding (def user 36) \"x\") " + empty_block() + ")"
@@ -431,7 +454,7 @@ fn test_width_and_literal_boundaries() → void ⇥ envelope.HirError {
             }
         }
 
-        assert rejected ≡ (i ≽ 4)
+        assert rejected ≡ (i ≽ 5)
     }
 
     let string bad ← wrap_artifact("\"pi\"", stmt_node(1, "(expr " + expr_node(2, "1", "(literal (math-atom (f64-bits 1) \"pi\" (bad)))") + ")"), "#nil")
@@ -581,6 +604,7 @@ fn test_pattern_and_statement_boundaries() → void ⇥ envelope.HirError {
 main {
     do {
         test_width_and_literal_boundaries()
+        test_json_int_boundaries()
         test_all_statements()
         test_all_literals_and_ops()
         test_all_expressions_and_patterns()
@@ -597,6 +621,7 @@ main {
             case AliasCycle let reason { panic "cycle: " + reason }
             case WrongOwner let reason { panic "owner: " + reason }
             case UnsupportedConstruct let reason { panic "construct: " + reason }
+            case UnsupportedFeature let reason { panic "feature: " + reason }
         }
     }
 }

@@ -71,12 +71,8 @@ fn check_hir_inventory() → void ⇥ string {
             let test_plan.ResolvedModifier rm ← test_plan.resolve_modifier(u.tables, meta.modifiers[6])
 
             match rm {
-                case test_plan.ResolvedModifier.OnlyIn let target {
-                    assert target ≡ "linux"
-                }
-                case _ {
-                    panic "expected OnlyIn modifier"
-                }
+                case test_plan.ResolvedModifier.OnlyIn let target then assert target ≡ "linux"
+                case _ then panic "expected OnlyIn modifier"
             }
         }
 
@@ -134,20 +130,14 @@ fn assert_skipped(test_plan.TestDisposition disp, string expected_reason, string
             assert reason ≡ expected_reason
             assert source ≡ expected_source
         }
-        case _ {
-            panic "expected Skipped disposition"
-        }
+        case _ then panic "expected Skipped disposition"
     }
 }
 
 fn assert_run_plain(test_plan.TestDisposition disp) → void {
     match disp {
-        case Run let timeout_secs, repeats, expect_failure, only_in {
-            assert timeout_secs ≡ null and repeats ≡ 1 and ¬ expect_failure and only_in ≡ null
-        }
-        case _ {
-            panic "expected Run disposition"
-        }
+        case Run let timeout_secs, repeats, expect_failure, only_in then assert timeout_secs ≡ null and repeats ≡ 1 and ¬ expect_failure and only_in ≡ null
+        case _ then panic "expected Run disposition"
     }
 }
 
@@ -157,9 +147,7 @@ fn assert_refused(test_plan.TestDisposition disp, string expected_code, string e
             assert refusal.code ≡ expected_code
             assert refusal.message ≡ expected_message
         }
-        case _ {
-            panic "expected Refused disposition"
-        }
+        case _ then panic "expected Refused disposition"
     }
 }
 
@@ -175,9 +163,7 @@ fn check_forbid_and_errors(test_plan.UnitTestInput mod_unit, test_plan.UnitTestI
             assert refusal.target ≡ "rust"
             assert refusal.span_start ≡ 10 and refusal.span_end ≡ 25
         }
-        case _ {
-            panic "expected forbid_only refusal"
-        }
+        case _ then panic "expected forbid_only refusal"
     }
 
     assert_run_plain(forbid_plan.units[1].cases[0].disposition)
@@ -215,12 +201,8 @@ fn check_modifiers_and_refusals() → void {
     let test_plan.TestDisposition d0 ← p0.disposition
 
     match d0 {
-        case Run let timeout_secs, repeats, expect_failure, only_in {
-            assert timeout_secs ⁇ (-1) ≡ 30 and repeats ≡ 4 and expect_failure and only_in ⁇ "" ≡ "macos"
-        }
-        case _ {
-            panic "expected Run with last valid modifiers"
-        }
+        case Run let timeout_secs, repeats, expect_failure, only_in then assert timeout_secs ⁇ (-1) ≡ 30 and repeats ≡ 4 and expect_failure and only_in ⁇ "" ≡ "macos"
+        case _ then panic "expected Run with last valid modifiers"
     }
 
     assert_refused(test_plan.plan_case(u, u.cases[1], test_plan.PlanOptions {}, false).disposition, "invalid_timeout", test_plan.TIMEOUT_INVALID_PREFIX + "0")
@@ -237,9 +219,7 @@ fn check_modifiers_and_refusals() → void {
             let string wire ← protocol.refusal_json(refusal) ⊥ ""
             assert wire.contains(«"issue":"flaky_unsupported"»)
         }
-        case _ {
-            panic "expected flaky refusal not masked by OnlyIn or ExpectedFailure"
-        }
+        case _ then panic "expected flaky refusal not masked by OnlyIn or ExpectedFailure"
     }
 
     assert_refused(test_plan.plan_case(u, u.cases[4], env_opts, false).disposition, "measure_unsupported", test_plan.MEASURE_REFUSAL_REASON)
@@ -260,12 +240,8 @@ fn check_only_in() → void {
     let test_plan.TestDisposition preserved ← test_plan.plan_case(os_unit, os_unit.cases[0], test_plan.PlanOptions { evaluate_only_in = false, host_os = "macos" }, false).disposition
 
     match preserved {
-        case Run let ?, ?, ?, only_in {
-            assert only_in ⁇ "" ≡ "ci"
-        }
-        case _ {
-            panic "expected OnlyIn preserved when evaluate_only_in is false"
-        }
+        case Run let ?, ?, ?, only_in then assert only_in ⁇ "" ≡ "ci"
+        case _ then panic "expected OnlyIn preserved when evaluate_only_in is false"
     }
 
     assert_skipped(test_plan.plan_case(os_unit, os_unit.cases[0], test_plan.PlanOptions { evaluate_only_in = true, host_os = "macos" }, false).disposition, test_plan.ONLY_IN_SKIP_PREFIX + "ci", "only_in")
@@ -273,12 +249,8 @@ fn check_only_in() → void {
     let test_plan.TestDisposition matched ← test_plan.plan_case(os_unit, os_unit.cases[0], test_plan.PlanOptions { evaluate_only_in = true, host_os = "macos", only_in_alias = "ci" }, false).disposition
 
     match matched {
-        case Run let ?, ?, ?, only_in {
-            assert only_in ⁇ "" ≡ "ci"
-        }
-        case _ {
-            panic "expected OnlyIn alias match"
-        }
+        case Run let ?, ?, ?, only_in then assert only_in ⁇ "" ≡ "ci"
+        case _ then panic "expected OnlyIn alias match"
     }
 }
 
@@ -320,6 +292,17 @@ fn check_async_and_naming() → void {
     assert alpha.native_name ≢ beta.native_name
     assert test_plan.canonical_case_key("u", "s", "n", 7) ≡ "u1:u|s1:s|n1:n|d7"
     assert a.hash_hex.length() ≡ 16
+
+    let test_plan.TestIdentity empty_id ← test_plan.format_test_identity("", "", "", 1)
+    assert empty_id.native_name ≡ "test_unit_case_d1_§"(empty_id.hash_hex)
+    let test_plan.TestIdentity only_sep ← test_plan.format_test_identity("---///...", "αβγ", "!!!", 2)
+    assert only_sep.native_name ≡ "test_unit_case_d2_§"(only_sep.hash_hex)
+    let test_plan.TestIdentity mixed ← test_plan.format_test_identity("___Foo--Bar  Baz___", "Aα9", "X__Y...", 3)
+    assert mixed.native_name ≡ "test_foo_bar_baz_a_9_x_y_d3_§"(mixed.hash_hex)
+    let test_plan.TestIdentity trunc_sep ← test_plan.format_test_identity("abcdefghijklmnopqrstuvw-more", "", "1234567890123456789012345678901-more", 4)
+    assert trunc_sep.native_name ≡ "test_abcdefghijklmnopqrstuvw_1234567890123456789012345678901_d4_§"(trunc_sep.hash_hex)
+    let test_plan.TestIdentity trunc_exact ← test_plan.format_test_identity("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "", "0123456789012345678901234567890199", 5)
+    assert trunc_exact.native_name ≡ "test_abcdefghijklmnopqrstuvwx_01234567890123456789012345678901_d5_§"(trunc_exact.hash_hex)
 
     let test_plan.CaseInput sel_case ← make_case(1, "adds", ["math", "int"], [variant test_plan.ResolvedModifier.Tag { label = "smoke" }])
     assert test_plan.selection_skip_reason(sel_case, test_plan.TestSelection {}, false) ≡ null

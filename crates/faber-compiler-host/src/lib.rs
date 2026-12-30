@@ -29,6 +29,7 @@ use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
 
 mod cli_tool;
+mod handles;
 pub mod hosted;
 pub mod network;
 mod run_tool;
@@ -38,6 +39,7 @@ pub mod test_tool;
 pub mod workspace_tools;
 
 pub use cli_tool::CliToolConfig;
+pub use handles::{AgentHandle, HandleKind};
 pub use network::{
     DEFAULT_HTTP_TIMEOUT_MS, DEFAULT_MAX_BODY_BYTES, DEFAULT_MESH_TIMEOUT_MS,
     DEFAULT_TCP_TIMEOUT_MS, NetworkConfig, NetworkHandle, register_network_tools,
@@ -45,7 +47,8 @@ pub use network::{
 pub use run_tool::register_run_tool;
 pub use subagent::{AgentRunner, DEFAULT_MAX_DEPTH, SubagentConfig, register_subagent_tool};
 pub use tasks::{
-    InboxBatch, TaskControl, TaskNotification, TaskStatus, TaskSupervisor, register_task_tools,
+    InboxBatch, TaskControl, TaskNotification, TaskOutcome, TaskStatus, TaskSupervisor,
+    register_task_tools,
 };
 pub use test_tool::{DEFAULT_TEST_TIMEOUT, TestToolConfig, register_test_tool};
 pub use workspace_tools::{WorkspaceToolConfig, register_workspace_tools};
@@ -385,6 +388,25 @@ impl CliDispatch {
         stdout: Arc<Mutex<String>>,
         stderr: Arc<Mutex<String>>,
     ) -> Self {
+        self.fork_with_tasks(
+            child_read_only,
+            allowed_tools,
+            parent_control,
+            stdout,
+            stderr,
+            TaskSupervisor::new(),
+        )
+    }
+
+    fn fork_with_tasks(
+        &self,
+        child_read_only: bool,
+        allowed_tools: Option<&[String]>,
+        parent_control: TaskControl,
+        stdout: Arc<Mutex<String>>,
+        stderr: Arc<Mutex<String>>,
+        tasks: TaskSupervisor,
+    ) -> Self {
         let effective_read_only = self.inner.read_only || child_read_only;
         let child_registry = Arc::new(ToolRegistry::new());
         for tool in self.inner.registry.all() {
@@ -409,7 +431,7 @@ impl CliDispatch {
             inner: Arc::new(Inner {
                 requests: self.inner.requests.clone(),
                 registry: child_registry,
-                tasks: TaskSupervisor::new(),
+                tasks,
                 read_only: effective_read_only,
                 parent_control: Some(parent_control),
                 console_capture: Some(ConsoleCapture { stdout, stderr }),
@@ -455,8 +477,11 @@ impl CliDispatch {
     }
 
     /// Install this dispatch as the process-global sermo host.
-    /// Fails if a host dispatch is already installed.
+    /// Fails if handles are exhausted or a host dispatch is already installed.
     pub fn install(self) -> Result<(), DispatchError> {
+        self.tasks()
+            .agent_id()
+            .map_err(|error| DispatchError::new("ResourceExhausted", error))?;
         faber::frame::install_host_dispatch(Arc::new(self))
     }
 
@@ -594,11 +619,15 @@ impl CliDispatch {
             },
             Wait {
                 call_id: String,
-                task_id: String,
-                done: Arc<(Mutex<bool>, std::sync::Condvar)>,
+                task_id: AgentHandle,
+                done: tasks::DoneSignal,
             },
         }
 
+        let owner = self
+            .tasks()
+            .agent_id()
+            .map_err(|error| ("ResourceExhausted", error))?;
         let mut pending = Vec::with_capacity(calls.len());
         for entry in calls {
             let call_id = entry
@@ -677,32 +706,38 @@ impl CliDispatch {
 
             let dispatch = self.clone();
             let tool_name = name.clone();
-            if detach_now {
-                let task_id = self.inner.tasks.spawn_detached(name, notify, move |_| {
-                    Ok(dispatch.call_tool(&tool_name, &args))
+            let task = self
+                .tasks()
+                .spawn_tracked(name, detach_now && notify, move |control| {
+                    if control.is_cancelled() {
+                        return TaskOutcome::Cancelled;
+                    }
+                    // Once a synchronous tool starts, its actual result wins a race
+                    // with a cancellation request. Only its backend can confirm a stop.
+                    TaskOutcome::Completed(dispatch.call_tool(&tool_name, &args))
                 });
-                let receipt = json!({
-                    "task_id": task_id,
-                    "status": "running",
-                    "notify": notify,
-                })
-                .to_string();
-                pending.push(PendingEntry::Immediate {
+            pending.push(match task {
+                Ok((task_id, _)) if detach_now => PendingEntry::Immediate {
                     call_id,
-                    output: receipt,
-                });
-            } else {
-                let (task_id, done) = self.inner.tasks.spawn_tracked(name, true, move |_| {
-                    Ok(dispatch.call_tool(&tool_name, &args))
-                });
-                pending.push(PendingEntry::Wait {
+                    output: json!({
+                        "task_id": task_id.to_string(),
+                        "owner_id": owner.to_string(),
+                        "status": "running",
+                        "notify": notify,
+                    })
+                    .to_string(),
+                },
+                Ok((task_id, done)) => PendingEntry::Wait {
                     call_id,
                     task_id,
                     done,
-                });
-            }
+                },
+                Err(err) => PendingEntry::Immediate {
+                    call_id,
+                    output: format!("error: {err}"),
+                },
+            });
         }
-
         let mut results = Vec::with_capacity(pending.len());
         for entry in pending {
             let (call_id, output) = match entry {
@@ -711,7 +746,7 @@ impl CliDispatch {
                     call_id,
                     task_id,
                     done,
-                } => (call_id, self.inner.tasks.wait_task(&task_id, &done)),
+                } => (call_id, self.inner.tasks.wait_task(task_id, &done)),
             };
             results.push(json!({ "id": call_id, "output": output }));
         }
@@ -766,7 +801,7 @@ impl CliDispatch {
             .inner
             .parent_control
             .as_ref()
-            .is_some_and(TaskControl::is_cancelled);
+            .is_some_and(TaskControl::observe_cancellation);
         json!({
             "done": batch.done || cancelled,
             "cancelled": cancelled,

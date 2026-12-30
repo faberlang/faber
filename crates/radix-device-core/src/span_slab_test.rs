@@ -164,7 +164,7 @@ impl DeviceRuntime for SlabToy {
             return Ok(LaunchId::new(1));
         }
         match entry {
-            "copy" => {
+            "copy" | "copy_local" => {
                 let (Some(Arg::Buffer { id: dst_id, .. }), Some(Arg::Bytes(range))) =
                     (args.get(1), args.get(2))
                 else {
@@ -179,6 +179,16 @@ impl DeviceRuntime for SlabToy {
                 let first = u32::from_le_bytes([range[0], range[1], range[2], range[3]]);
                 let end = u32::from_le_bytes([range[4], range[5], range[6], range[7]]);
                 let threads = geometry.grid[0] * geometry.block[0];
+                let src_origin = if entry == "copy_local" {
+                    match args.get(4) {
+                        Some(Arg::Bytes(bytes)) if bytes.len() == 16 => {
+                            u64::from_le_bytes(bytes[..8].try_into().unwrap()) as usize
+                        }
+                        _ => 0,
+                    }
+                } else {
+                    0
+                };
                 let src = self.buffers.get(id).expect("gathered source").clone();
                 let dst = self.buffers.get_mut(dst_id).expect("copy destination");
                 for thread in 0..threads {
@@ -186,7 +196,7 @@ impl DeviceRuntime for SlabToy {
                     if lane >= end as usize {
                         continue;
                     }
-                    let src_at = lane * 4;
+                    let src_at = (lane - src_origin) * 4;
                     let dst_at = lane.checked_sub(dst_origin).expect("destination origin") * 4;
                     dst[dst_at..dst_at + 4].copy_from_slice(&src[src_at..src_at + 4]);
                 }
@@ -3051,4 +3061,233 @@ fn asymmetric_budgets_compare_replica_owned_and_shared_allocations() {
         stats.span.unwrap().capacity.is_none(),
         "shared owner reports its physical peak directly"
     );
+}
+
+/// Compare observed toy launches on a single replica and a split slab.
+#[test]
+fn span_slab_producer_two_read_patterns() {
+    fn run(count: u64) -> (Vec<u8>, Vec<u8>) {
+        let (mut runtime, module, log) = open_slab(count, BUDGET);
+        let layout = if count == 1 {
+            Layout::replica()
+        } else {
+            rows_of(4, 1, 0)
+        };
+        let source = runtime.alloc_laid_out(64, &layout).unwrap();
+        let output = runtime.alloc_laid_out(64, &layout).unwrap();
+        let unrelated = runtime.alloc(16).unwrap();
+        runtime.write(unrelated.clone(), 0, &[7; 16]).unwrap();
+        let origin = [0u8; 16];
+        let word = |argument| crate::runtime::InlineWord {
+            argument,
+            offset_bytes: 0,
+        };
+        let binding = |argument, origin_argument, read_window| SlabBinding {
+            argument,
+            origin_argument: word(origin_argument),
+            element_bytes: 4,
+            local_stride: 0,
+            read_window,
+        };
+        let producer = LaunchSpan::Split {
+            lane_range_arg: word(1),
+            lanes: 16,
+            own_writes: vec![UnitWrite {
+                argument: 0,
+                base_bytes: 0,
+                bytes_per_unit: 4,
+                extent: UnitExtent::Whole,
+            }],
+            min_nonzero_u32: vec![],
+            fault_records: vec![],
+            slab_bindings: vec![binding(0, 2, None)],
+        };
+        let geometry = LaunchGeometry::new([4, 1, 1], [4, 1, 1]);
+        let producer_before = runtime.stats();
+        log.lock().unwrap().clear();
+        runtime
+            .launch_spanned(
+                module,
+                "k",
+                &[
+                    bind(&source, 0, 64),
+                    Arg::Bytes(&WHOLE_RANGE),
+                    Arg::Bytes(&origin),
+                ],
+                geometry,
+                &producer,
+            )
+            .unwrap();
+        let producer_after = runtime.stats();
+        assert_eq!(
+            producer_before.host_to_device_bytes,
+            producer_after.host_to_device_bytes
+        );
+        assert_eq!(
+            producer_before.device_to_host_bytes,
+            producer_after.device_to_host_bytes
+        );
+        assert!(
+            calls(&log)
+                .iter()
+                .all(|c| !matches!(c, Call::Read { .. } | Call::Write { .. }))
+        );
+        if let (Some(a), Some(b)) = (&producer_before.span, &producer_after.span) {
+            assert_eq!(b.moved_bytes - a.moved_bytes, 0);
+            assert_eq!(b.peer_bytes - a.peer_bytes, 0);
+            assert_eq!(b.host_staged_bytes - a.host_staged_bytes, 0);
+            assert_eq!(b.replica_write_bytes - a.replica_write_bytes, 0);
+        }
+        if count == 1 {
+            assert_eq!(runtime.children.len(), 1);
+            let expected: Vec<u8> = (0u32..16).flat_map(|i| (3 * i + 1).to_le_bytes()).collect();
+            assert_eq!(
+                runtime.children[0].read(source.clone(), 0, 64).unwrap(),
+                expected
+            );
+        } else {
+            assert_eq!(
+                runtime.machine.buffers.entries[&source.id].owned,
+                [(0, 32), (32, 64)]
+            );
+        }
+        let reader = |local: bool| LaunchSpan::Split {
+            lane_range_arg: word(2),
+            lanes: 16,
+            own_writes: vec![UnitWrite {
+                argument: 1,
+                base_bytes: 0,
+                bytes_per_unit: 4,
+                extent: UnitExtent::Whole,
+            }],
+            min_nonzero_u32: vec![],
+            fault_records: vec![],
+            slab_bindings: if local {
+                vec![
+                    binding(1, 3, None),
+                    binding(
+                        0,
+                        4,
+                        Some(SlabReadWindow::LocalHalo {
+                            bytes_per_unit: 4,
+                            before_bytes: 0,
+                            after_bytes: 0,
+                            align_units: 1,
+                        }),
+                    ),
+                ]
+            } else {
+                vec![binding(1, 3, None)]
+            },
+        };
+        let launch = |runtime: &mut SpanningRuntime, local: bool| {
+            runtime
+                .launch_spanned(
+                    module,
+                    if local { "copy_local" } else { "copy" },
+                    &[
+                        bind(&source, 0, 64),
+                        bind(&output, 0, 64),
+                        Arg::Bytes(&WHOLE_RANGE),
+                        Arg::Bytes(&origin),
+                        Arg::Bytes(&origin),
+                    ],
+                    geometry,
+                    &reader(local),
+                )
+                .unwrap();
+        };
+        if count == 2 {
+            assert_eq!(valid(&runtime, &source), [vec![(0, 32)], vec![(32, 64)]]);
+            let stats = runtime.stats().span.unwrap();
+            let placement = stats
+                .placement
+                .iter()
+                .find(|p| p.buffer == source.id)
+                .unwrap();
+            assert_eq!(placement.shares, [32, 32]);
+        } else {
+            assert_eq!(allocated(&runtime), [144]);
+            assert!(runtime.stats().span.is_none());
+        }
+        let produced = runtime.stats();
+        launch(&mut runtime, true);
+        let first = runtime.stats();
+        assert_eq!(produced.host_to_device_bytes, first.host_to_device_bytes);
+        assert_eq!(produced.device_to_host_bytes, first.device_to_host_bytes);
+        if let (Some(a), Some(b)) = (&produced.span, &first.span) {
+            assert_eq!(a.moved_bytes, b.moved_bytes);
+            assert_eq!(a.replica_write_bytes, b.replica_write_bytes);
+        }
+        let before = runtime.stats();
+        log.lock().unwrap().clear();
+        launch(&mut runtime, true);
+        let after = runtime.stats();
+        assert_eq!(before.host_to_device_bytes, after.host_to_device_bytes);
+        assert_eq!(before.device_to_host_bytes, after.device_to_host_bytes);
+        assert!(
+            calls(&log)
+                .iter()
+                .all(|c| !matches!(c, Call::Read { .. } | Call::Write { .. }))
+        );
+        if let (Some(a), Some(b)) = (&before.span, &after.span) {
+            assert_eq!(a.moved_bytes, b.moved_bytes);
+            assert_eq!(a.replica_write_bytes, b.replica_write_bytes);
+        }
+        let local = runtime.read(output.clone(), 0, 64).unwrap();
+        let gather_before = runtime.stats();
+        log.lock().unwrap().clear();
+        launch(&mut runtime, false);
+        let gather_after = runtime.stats();
+        assert_eq!(
+            gather_before.host_to_device_bytes,
+            gather_after.host_to_device_bytes
+        );
+        assert_eq!(
+            gather_before.device_to_host_bytes,
+            gather_after.device_to_host_bytes
+        );
+        if let (Some(a), Some(b)) = (&gather_before.span, &gather_after.span) {
+            assert_eq!(b.moved_bytes - a.moved_bytes, 64);
+            assert_eq!(b.host_staged_bytes - a.host_staged_bytes, 64);
+            assert_eq!(b.peer_bytes - a.peer_bytes, 0);
+            assert_eq!(b.replica_write_bytes - a.replica_write_bytes, 0);
+            assert!(!b.syncs.iter().any(|s| s.kind == SpanSyncKind::Relayout));
+        } else {
+            assert!(
+                calls(&log)
+                    .iter()
+                    .all(|c| !matches!(c, Call::Read { .. } | Call::Write { .. }))
+            );
+        }
+        let whole = runtime.read(output.clone(), 0, 64).unwrap();
+        let repeat_before = runtime.stats();
+        launch(&mut runtime, false);
+        let repeat_after = runtime.stats();
+        assert_eq!(
+            repeat_before.host_to_device_bytes,
+            repeat_after.host_to_device_bytes
+        );
+        assert_eq!(
+            repeat_before.device_to_host_bytes,
+            repeat_after.device_to_host_bytes
+        );
+        if let (Some(a), Some(b)) = (&repeat_before.span, &repeat_after.span) {
+            assert_eq!(b.host_staged_bytes - a.host_staged_bytes, 64);
+            assert_eq!(b.peer_bytes - a.peer_bytes, 0);
+            assert_eq!(b.replica_write_bytes - a.replica_write_bytes, 0);
+        }
+        assert_eq!(runtime.read(output.clone(), 0, 64).unwrap(), whole);
+        runtime.release(source).unwrap();
+        runtime.release(output).unwrap();
+        assert_eq!(allocated(&runtime), vec![16; count as usize]);
+        assert_eq!(runtime.read(unrelated.clone(), 0, 16).unwrap(), [7; 16]);
+        runtime.release(unrelated).unwrap();
+        (local, whole)
+    }
+    let baseline = run(1);
+    let split = run(2);
+    let expected: Vec<u8> = (0u32..16).flat_map(|i| (3 * i + 1).to_le_bytes()).collect();
+    assert_eq!(baseline, (expected.clone(), expected.clone()));
+    assert_eq!(split, baseline);
 }

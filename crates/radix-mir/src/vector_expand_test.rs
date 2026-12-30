@@ -1095,5 +1095,93 @@ fn int_dot_widens_mixed_bytes_and_rejects_other_widths() {
     assert!(has_vector_op(&function));
 }
 
+#[test]
+fn dot_widens_mixed_narrow_and_keeps_homogeneous_unconverted() {
+    for narrow_width in [NumericWidth::F16, NumericWidth::BF16] {
+        for narrow_on_left in [true, false] {
+            let mut types = TypeTable::new();
+            let narrow_ty = types.sized_numeric(Primitive::Float, narrow_width);
+            let f32_ty = types.sized_numeric(Primitive::Float, NumericWidth::F32);
+            let width = types.intern_index(IndexExpr::Literal(3));
+            let narrow_vec = types.vector_with_width(narrow_ty, width);
+            let f32_vec = types.vector_with_width(f32_ty, width);
+            let (left, right) = if narrow_on_left {
+                (narrow_vec, f32_vec)
+            } else {
+                (f32_vec, narrow_vec)
+            };
+            let fixture = Fixture {
+                types,
+                vector: MirType::semantic(left),
+                scalar: MirType::semantic(f32_ty),
+            };
+            let mut function = function_for(&fixture, &MirVectorOp::Dot);
+            function.params[1].ty = MirType::semantic(right);
+            assert!(expand(&fixture, &mut function).is_empty());
+            assert!(!has_vector_op(&function));
+            assert_eq!(binaries(&function, MirBinOp::Mul), 3);
+            assert_eq!(binaries(&function, MirBinOp::Add), 2);
+            let conversions: Vec<_> = all_statements(&function)
+                .filter_map(|statement| match &statement.kind {
+                    MirStatementKind::RuntimeCall {
+                        call:
+                            MirRuntimeCall {
+                                intrinsic: MirIntrinsic::Convert(c),
+                                ..
+                            },
+                        ..
+                    } => Some(c),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(conversions.len(), 3);
+            for conversion in conversions {
+                assert_eq!(conversion.source_ty, MirType::semantic(narrow_ty));
+                assert_eq!(conversion.target_ty, MirType::semantic(f32_ty));
+            }
+            assert!(
+                ValidatedMir::new(program(function), MirValidationContext::new(&fixture.types))
+                    .is_ok()
+            );
+        }
+    }
+
+    // Homogeneous f32 and f16 dot emit zero conversions.
+    for elem_width in [NumericWidth::F32, NumericWidth::F16] {
+        let mut types = TypeTable::new();
+        let elem_ty = types.sized_numeric(Primitive::Float, elem_width);
+        let width = types.intern_index(IndexExpr::Literal(3));
+        let vec_ty = types.vector_with_width(elem_ty, width);
+        let fixture = Fixture {
+            types,
+            vector: MirType::semantic(vec_ty),
+            scalar: MirType::semantic(elem_ty),
+        };
+        let mut function = function_for(&fixture, &MirVectorOp::Dot);
+        assert!(expand(&fixture, &mut function).is_empty());
+        assert!(!has_vector_op(&function));
+        assert_eq!(binaries(&function, MirBinOp::Mul), 3);
+        assert_eq!(binaries(&function, MirBinOp::Add), 2);
+        let convert_count = all_statements(&function)
+            .filter(|statement| {
+                matches!(
+                    &statement.kind,
+                    MirStatementKind::RuntimeCall {
+                        call: MirRuntimeCall {
+                            intrinsic: MirIntrinsic::Convert(_),
+                            ..
+                        },
+                        ..
+                    }
+                )
+            })
+            .count();
+        assert_eq!(convert_count, 0);
+        assert!(
+            ValidatedMir::new(program(function), MirValidationContext::new(&fixture.types)).is_ok()
+        );
+    }
+}
+
 #[path = "vector_shader_dot_test.rs"]
 mod vector_shader_dot_test;

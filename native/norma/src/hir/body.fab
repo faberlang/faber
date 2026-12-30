@@ -199,23 +199,6 @@ fn expect_bool(sexp.Tree tree, signed node) → void ⇥ envelope.HirError {
     }
 }
 
-fn expect_short_bool(sexp.Tree tree, signed node) → bool ⇥ envelope.HirError {
-    let sexp.SexpNode current ← tree.nodes[node]
-
-    match current {
-        case Symbol let text {
-            if tree.quoted_symbols.has(node) then throw variant Malformed { reason = "expected boolean", node = node }
-
-            if text ∈ ["#true", "#t"] then return true
-
-            if text ∈ ["#false", "#f"] then return false
-        }
-        case _ {}
-    }
-
-    throw variant Malformed { reason = "expected boolean", node = node }
-}
-
 fn unsigned(sexp.Tree tree, signed node) → signed ⇥ envelope.HirError {
     mut string raw ← ""
 
@@ -272,6 +255,19 @@ fn signed_i128(sexp.Tree tree, signed node) → string ⇥ envelope.HirError {
         match err {
             case Invalid let reason, node then throw variant Malformed { reason = reason, node = node }
         }
+    }
+}
+
+fn signed_i64(sexp.Tree tree, signed node, string reason) → void ⇥ envelope.HirError {
+    let string raw ← signed_i128(tree, node)
+
+    # signed_i128 guarantees digits with an optional sign; the conversion
+    # faults exactly on values outside the inclusive i64 range.
+    do {
+        let i64 ? ← raw ↦ i64
+    }
+    catch err {
+        throw variant Malformed { reason = reason, node = node }
     }
 }
 
@@ -399,7 +395,9 @@ fn validate_unsigned_bits(sexp.Tree tree, signed node, string wtag) → void ⇥
 
 fn validate_float_bits(sexp.Tree tree, signed node, string wtag) → void ⇥ envelope.HirError {
     shape(tree, node, wtag, 4)
-    let bool signed ← expect_short_bool(tree, child(tree, node, 1))
+    let signed sign_node ← child(tree, node, 1)
+    expect_bool(tree, sign_node)
+    let bool signed ← tag(tree, sign_node) ≡ "#true"
     let signed exp ← parse_small_uint(tree, child(tree, node, 2), 255)
     let signed mant ← parse_small_uint(tree, child(tree, node, 3), 255)
     mut signed sign_bits ← 0
@@ -485,7 +483,7 @@ fn validate_json_value(types.Tables tables, signed node, signed depth) → void 
     }
     elif jtag ≡ "int" {
         shape(tree, node, jtag, 2)
-        signed_i128(tree, child(tree, node, 1))
+        signed_i64(tree, child(tree, node, 1), "json integer overflow")
     }
     elif jtag ≡ "float" {
         shape(tree, node, jtag, 2)
@@ -994,17 +992,7 @@ fn referenced_def(types.Tables tables, signed node) → envelope.DefId ⇥ envel
 }
 
 fn conversion_member_value(sexp.Tree tree, signed node) → void ⇥ envelope.HirError {
-    let string raw ← signed_i128(tree, node)
-
-    # signed_i128 guarantees digits with an optional sign; the conversion
-    # faults exactly on values outside the i64 range, which the old
-    # digit-count and magnitude comparison caught.
-    do {
-        let i64 ? ← raw ↦ i64
-    }
-    catch err {
-        throw variant Malformed { reason = "conversion member value out of range", node = node }
-    }
+    signed_i64(tree, node, "conversion member value out of range")
 }
 
 fn validate_conversion_route(types.Tables tables, signed node) → void ⇥ envelope.HirError {

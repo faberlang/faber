@@ -9,13 +9,13 @@ use super::{
     require_str, truncate_utf8_preview, wait_done_signal, wait_timeout_unpoisoned,
 };
 use crate::tasks::{TaskControl, TaskSupervisor};
-use crate::{AgentTool, CliDispatch, ToolCtx};
+use crate::{AgentHandle, AgentTool, CliDispatch, TaskOutcome, ToolCtx};
 use radix_mcp::protocol::ToolDefinition;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, VecDeque};
 use std::io::ErrorKind;
 use std::net::{TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -85,14 +85,16 @@ impl RecordedRequest {
 }
 
 struct PendingManualReply {
+    owner: AgentHandle,
     server_id: String,
     slot: Mutex<Option<CannedResponse>>,
     cvar: Condvar,
 }
 
 struct HttpServerEntry {
+    owner: AgentHandle,
     id: String,
-    task_id: Mutex<String>,
+    task_id: Mutex<Option<AgentHandle>>,
     addr: String,
     url: String,
     manual: bool,
@@ -104,9 +106,7 @@ struct HttpServerEntry {
     default_response: CannedResponse,
     stop_flag: AtomicBool,
     running: AtomicBool,
-    exited: (Mutex<bool>, Condvar),
     done_signal: DoneSignalSlot,
-    active_conns: AtomicUsize,
     served_count: AtomicU64,
     requests: Mutex<VecDeque<RecordedRequest>>,
 }
@@ -115,9 +115,10 @@ impl HttpServerEntry {
     fn summary(&self) -> Value {
         let requests = lock_unpoisoned(&self.requests);
         let pending = requests.iter().filter(|r| r.pending).count();
-        let task_id = lock_unpoisoned(&self.task_id).clone();
+        let task_id = lock_unpoisoned(&self.task_id).map(|id| id.to_string());
         json!({
             "server_id": self.id,
+            "owner_id": self.owner.to_string(),
             "task_id": task_id,
             "addr": self.addr,
             "url": self.url,
@@ -143,25 +144,6 @@ impl HttpServerEntry {
         if let Some(item) = guard.iter_mut().rev().find(|r| r.request_id == request_id) {
             item.response_status = Some(status);
             item.pending = false;
-        }
-    }
-
-    fn mark_exited(&self) {
-        self.running.store(false, Ordering::Release);
-        let mut done = lock_unpoisoned(&self.exited.0);
-        *done = true;
-        self.exited.1.notify_all();
-    }
-
-    fn wait_exited(&self, timeout: Duration) {
-        let deadline = Instant::now() + timeout;
-        let mut done = lock_unpoisoned(&self.exited.0);
-        while !*done {
-            let Some(rem) = deadline.checked_duration_since(Instant::now()) else {
-                break;
-            };
-            let (next, _) = wait_timeout_unpoisoned(&self.exited.1, done, rem);
-            done = next;
         }
     }
 
@@ -240,11 +222,10 @@ impl HttpServerRegistry {
         }
     }
 
-    fn stop_server_entry(&self, entry: &HttpServerEntry) {
+    fn stop_server_entry(&self, entry: &HttpServerEntry) -> bool {
         entry.stop_flag.store(true, Ordering::Release);
         self.abort_pending_for(&entry.id);
-        entry.wait_exited(STOP_WAIT_TIMEOUT);
-        wait_done_signal(&entry.done_signal, STOP_WAIT_TIMEOUT);
+        wait_done_signal(&entry.done_signal, STOP_WAIT_TIMEOUT * 2)
     }
 
     pub(super) fn stop_all(&self) {
@@ -290,6 +271,7 @@ impl AgentTool for HttpServerStartTool {
     }
 
     fn call(&self, ctx: &ToolCtx, arguments: &Value) -> Result<String, String> {
+        let owner = ctx.tasks.agent_id()?;
         let host = optional_str(arguments, "bind_address")?
             .map(str::trim)
             .filter(|s| !s.is_empty())
@@ -348,8 +330,9 @@ impl AgentTool for HttpServerStartTool {
         let server_id = format!("http-{seq}");
 
         let entry = Arc::new(HttpServerEntry {
+            owner,
             id: server_id.clone(),
-            task_id: Mutex::new(String::new()),
+            task_id: Mutex::new(None),
             addr: addr.clone(),
             url: url.clone(),
             manual,
@@ -365,9 +348,7 @@ impl AgentTool for HttpServerStartTool {
             },
             stop_flag: AtomicBool::new(false),
             running: AtomicBool::new(true),
-            exited: (Mutex::new(false), Condvar::new()),
             done_signal: Mutex::new(None),
-            active_conns: AtomicUsize::new(0),
             served_count: AtomicU64::new(0),
             requests: Mutex::new(VecDeque::new()),
         });
@@ -376,24 +357,22 @@ impl AgentTool for HttpServerStartTool {
         let manager = Arc::clone(&self.manager);
         let entry_for_loop = Arc::clone(&entry);
         let tasks = ctx.tasks.clone();
-        let (task_id, done_signal) =
-            ctx.tasks
-                .spawn_tracked_with_id("http_server_start", notify, move |tid, control| {
-                    Ok(run_http_server_loop(
-                        listener,
-                        &manager,
-                        &entry_for_loop,
-                        &tasks,
-                        &tid,
-                        &control,
-                    ))
-                });
-        lock_unpoisoned(&entry.task_id).clone_from(&task_id);
+        let (task_id, done_signal) = ctx
+            .tasks
+            .spawn_tracked_with_id("http_server_start", notify, move |tid, control| {
+                run_http_server_loop(listener, &manager, &entry_for_loop, &tasks, tid, &control)
+            })
+            .map_err(|err| {
+                lock_unpoisoned(&self.manager.http.servers).remove(&server_id);
+                err
+            })?;
+        *lock_unpoisoned(&entry.task_id) = Some(task_id);
         *lock_unpoisoned(&entry.done_signal) = Some(done_signal);
 
         let payload = json!({
             "server_id": server_id,
-            "task_id": task_id,
+            "owner_id": owner.to_string(),
+            "task_id": task_id.to_string(),
             "addr": addr,
             "url": url,
             "mode": if manual { "manual" } else { "auto" },
@@ -425,13 +404,15 @@ impl AgentTool for HttpServerRequestsTool {
         }
     }
 
-    fn call(&self, _ctx: &ToolCtx, arguments: &Value) -> Result<String, String> {
+    fn call(&self, ctx: &ToolCtx, arguments: &Value) -> Result<String, String> {
+        let owner = ctx.tasks.agent_id()?;
         let server_id = optional_str(arguments, "server_id")?
             .map(str::trim)
             .filter(|s| !s.is_empty());
         let Some(server_id) = server_id else {
             let servers: Vec<Value> = lock_unpoisoned(&self.manager.http.servers)
                 .values()
+                .filter(|entry| entry.owner == owner)
                 .map(|entry| entry.summary())
                 .collect();
             return serde_json::to_string_pretty(&json!({ "servers": servers }))
@@ -439,6 +420,7 @@ impl AgentTool for HttpServerRequestsTool {
         };
         let entry = lock_unpoisoned(&self.manager.http.servers)
             .get(server_id)
+            .filter(|entry| entry.owner == owner)
             .cloned()
             .ok_or_else(|| format!("unknown HTTP server '{server_id}'"))?;
         let since_seq = optional_u64(arguments, "since_seq", 0, 0, u64::MAX)?;
@@ -485,7 +467,8 @@ impl AgentTool for HttpServerRespondTool {
         }
     }
 
-    fn call(&self, _ctx: &ToolCtx, arguments: &Value) -> Result<String, String> {
+    fn call(&self, ctx: &ToolCtx, arguments: &Value) -> Result<String, String> {
+        let owner = ctx.tasks.agent_id()?;
         let request_id = require_str(arguments, "request_id")?;
         let status =
             u16::try_from(optional_u64(arguments, "status", 200, 100, 599)?).unwrap_or(200);
@@ -494,9 +477,18 @@ impl AgentTool for HttpServerRespondTool {
             .unwrap_or_default()
             .to_owned();
 
-        let waiter = lock_unpoisoned(&self.manager.http.pending)
-            .remove(request_id)
-            .ok_or_else(|| format!("no pending HTTP request '{request_id}'"))?;
+        let waiter = {
+            let mut pending = lock_unpoisoned(&self.manager.http.pending);
+            if !pending
+                .get(request_id)
+                .is_some_and(|waiter| waiter.owner == owner)
+            {
+                return Err(format!("no pending HTTP request '{request_id}'"));
+            }
+            pending
+                .remove(request_id)
+                .ok_or_else(|| format!("no pending HTTP request '{request_id}'"))?
+        };
         {
             let mut slot = lock_unpoisoned(&waiter.slot);
             *slot = Some(CannedResponse {
@@ -535,13 +527,17 @@ impl AgentTool for HttpServerStopTool {
         }
     }
 
-    fn call(&self, _ctx: &ToolCtx, arguments: &Value) -> Result<String, String> {
+    fn call(&self, ctx: &ToolCtx, arguments: &Value) -> Result<String, String> {
+        let owner = ctx.tasks.agent_id()?;
         let server_id = require_str(arguments, "server_id")?;
         let entry = lock_unpoisoned(&self.manager.http.servers)
             .get(server_id)
+            .filter(|entry| entry.owner == owner)
             .cloned()
             .ok_or_else(|| format!("unknown HTTP server '{server_id}'"))?;
-        self.manager.http.stop_server_entry(&entry);
+        if !self.manager.http.stop_server_entry(&entry) {
+            return Err("shutdown unconfirmed".to_owned());
+        }
         let payload = json!({
             "server_id": server_id,
             "stopped": true,
@@ -607,9 +603,9 @@ fn run_http_server_loop(
     manager: &Arc<NetworkManager>,
     entry: &Arc<HttpServerEntry>,
     tasks: &TaskSupervisor,
-    task_id: &str,
+    task_id: AgentHandle,
     control: &TaskControl,
-) -> String {
+) -> TaskOutcome {
     let cancel_manager = Arc::clone(manager);
     let cancel_entry = Arc::clone(entry);
     control.on_cancel(move || {
@@ -618,6 +614,7 @@ fn run_http_server_loop(
     });
 
     let mut accepted: u64 = 0;
+    let mut connections = super::Connections::default();
     loop {
         if entry.stop_flag.load(Ordering::Acquire) || control.is_cancelled() {
             break;
@@ -629,7 +626,7 @@ fn run_http_server_loop(
         }
         match listener.accept() {
             Ok((stream, peer)) => {
-                if entry.active_conns.load(Ordering::Acquire) >= MAX_CONCURRENT_CONNS {
+                if connections.active() >= MAX_CONCURRENT_CONNS {
                     drop(write_simple_response(
                         stream,
                         503,
@@ -638,12 +635,14 @@ fn run_http_server_loop(
                     ));
                     continue;
                 }
+                let Ok(socket) = connections.track(&stream) else {
+                    continue;
+                };
                 accepted = accepted.saturating_add(1);
-                entry.active_conns.fetch_add(1, Ordering::AcqRel);
                 let conn_manager = Arc::clone(manager);
                 let conn_entry = Arc::clone(entry);
                 let conn_tasks = tasks.clone();
-                let conn_task_id = task_id.to_owned();
+                let conn_task_id = task_id;
                 drop(thread::spawn(move || {
                     handle_http_connection(
                         stream,
@@ -651,9 +650,9 @@ fn run_http_server_loop(
                         &conn_manager,
                         &conn_entry,
                         &conn_tasks,
-                        &conn_task_id,
+                        conn_task_id,
                     );
-                    conn_entry.active_conns.fetch_sub(1, Ordering::AcqRel);
+                    drop(socket);
                 }));
             }
             Err(err) if err.kind() == ErrorKind::WouldBlock => {
@@ -671,7 +670,7 @@ fn run_http_server_loop(
     drop(listener);
     if !entry.stop_flag.load(Ordering::Acquire) && !control.is_cancelled() {
         let drain_deadline = Instant::now() + entry.response_timeout + Duration::from_secs(1);
-        while entry.active_conns.load(Ordering::Acquire) > 0
+        while connections.active() > 0
             && !entry.stop_flag.load(Ordering::Acquire)
             && !control.is_cancelled()
             && Instant::now() < drain_deadline
@@ -680,12 +679,20 @@ fn run_http_server_loop(
         }
     }
     manager.http.abort_pending_for(&entry.id);
-    entry.mark_exited();
-    format!(
-        "HTTP server {} stopped after {} request(s)",
-        entry.id,
-        entry.served_count.load(Ordering::Acquire)
-    )
+    let drained = connections.interrupt_and_drain(STOP_WAIT_TIMEOUT);
+    entry.running.store(false, Ordering::Release);
+    if !drained {
+        return TaskOutcome::ShutdownUnconfirmed("connection shutdown unconfirmed".to_owned());
+    }
+    if control.is_cancelled() {
+        TaskOutcome::Cancelled
+    } else {
+        TaskOutcome::Completed(format!(
+            "HTTP server {} stopped after {} request(s)",
+            entry.id,
+            entry.served_count.load(Ordering::Acquire)
+        ))
+    }
 }
 
 fn handle_http_connection(
@@ -694,7 +701,7 @@ fn handle_http_connection(
     manager: &NetworkManager,
     entry: &HttpServerEntry,
     tasks: &TaskSupervisor,
-    task_id: &str,
+    task_id: AgentHandle,
 ) {
     drop(stream.set_nonblocking(false));
     drop(stream.set_read_timeout(Some(SOCKET_IO_TIMEOUT)));
@@ -715,11 +722,16 @@ fn handle_http_connection(
 
     let waiter = if is_manual {
         let w = Arc::new(PendingManualReply {
+            owner: entry.owner,
             server_id: entry.id.clone(),
             slot: Mutex::new(None),
             cvar: Condvar::new(),
         });
         lock_unpoisoned(&manager.http.pending).insert(request_id.clone(), Arc::clone(&w));
+        // A request already being parsed can arrive after the stop hook ran.
+        if entry.stop_flag.load(Ordering::Acquire) {
+            manager.http.abort_pending_for(&entry.id);
+        }
         Some(w)
     } else {
         None
@@ -750,7 +762,7 @@ fn handle_http_connection(
                 entry.id, request_id, parsed.method, parsed.path, snippet
             )
         };
-        tasks.push_event(task_id, note.trim_end());
+        drop(tasks.push_event(task_id, note.trim_end()));
     }
 
     let response = if let Some(canned) = matched {

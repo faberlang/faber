@@ -440,7 +440,17 @@ fn expand_site(
             ],
             site.return_ty,
         ),
-        MirVectorOp::Dot => dot(&mut head, lhs, rhs, shape.width, shape.element),
+        MirVectorOp::Dot => dot(
+            &mut head,
+            lhs,
+            rhs,
+            shape.width,
+            [
+                lane_ty(types, operand_tys[0]),
+                lane_ty(types, operand_tys[1]),
+            ],
+            shape.element,
+        ),
         MirVectorOp::Cross => cross(&mut head, lhs, rhs, shape.element, site.return_ty),
         MirVectorOp::Norm => norm_lanes(&mut head, lhs, shape.width, shape.element),
         MirVectorOp::Count => MirOperand::Constant(MirConstant::Int(i64::from(shape.width))),
@@ -950,16 +960,29 @@ fn cross(
 }
 
 /// The inner product: emit all lane multiplications in increasing lane order, then a
-/// left-associated addition chain. No reassociation or widened accumulation is performed.
+/// left-associated addition chain. Mixed narrow/f32 operands convert only lanes whose
+/// element type differs from the result element. No reassociation or extra widening is performed.
 fn dot(
     b: &mut Lanes<'_>,
     lhs: &MirPlace,
     rhs: &MirPlace,
     width: u8,
+    source: [MirType; 2],
     element: MirType,
 ) -> MirOperand {
+    let widen = |b: &mut Lanes<'_>, operand, lane_ty: MirType| {
+        if b.types.equals(lane_ty.semantic_id(), element.semantic_id()) {
+            operand
+        } else {
+            b.lane_convert(operand, lane_ty, element, None)
+        }
+    };
     let mut products = (0..width)
-        .map(|i| b.product_binary(ProductOp::Mul, lane(lhs, i), lane(rhs, i), element))
+        .map(|i| {
+            let a = widen(b, lane(lhs, i), source[0]);
+            let c = widen(b, lane(rhs, i), source[1]);
+            b.product_binary(ProductOp::Mul, a, c, element)
+        })
         .collect::<Vec<_>>()
         .into_iter();
     // Width is at least 1, so the first product exists.
@@ -994,7 +1017,7 @@ fn int_dot(
 
 /// `||v|| = sqrt(dot(v, v))`.
 fn norm_lanes(b: &mut Lanes<'_>, vector: &MirPlace, width: u8, element: MirType) -> MirOperand {
-    let sum_squares = dot(b, vector, vector, width, element);
+    let sum_squares = dot(b, vector, vector, width, [element, element], element);
     b.assign_temp(
         MirValueKind::Unary {
             op: MirUnOp::Sqrt,

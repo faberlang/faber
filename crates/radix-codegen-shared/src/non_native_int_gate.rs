@@ -6,9 +6,10 @@
 //! (native-register scalar carriers plus bit-packed `tensor<uK|iK>` storage in
 //! the Rust runtime) and the executable MIR surface: `Target::MirStepper`
 //! (the interpreter, whose scalar carriers, packed tensor storage, and
-//! conversions that wave lowered) and the FMIR package images, which serialize
-//! the same MIR. Metal admits packed widths for device lowering.
-//! Every other target refuses by name
+//! conversions that wave lowered), `Target::MirClif` (whose Cranelift lowering
+//! carries packed scalars, packed tensors, and conversions), and the FMIR
+//! package images, which serialize the same MIR. Metal admits packed widths
+//! for device lowering. Every other target refuses by name
 //! (`non_native_int_width_target_unsupported`) until its own lowering lands.
 
 use crate::CodegenError;

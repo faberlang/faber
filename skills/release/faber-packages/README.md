@@ -37,7 +37,7 @@ kind = "bin"
 | `[routes]` | Package-level route prefix aliases mapping bare route prefixes to canonical `@owner/pkg` scopes |
 | `[diagnostics]` | Map groups (`deprecated`, `future-incompat`, `perf`, `style`, `all`) or codes to `"allow" | "warn" | "deny"` |
 | `[format]` | `style = "preserve" | "canonical" | "compact" | "common"`, `width = N` |
-| `[check]` | `complexity-budget`, `kernel-complexity-budget`, `header-comment-budget` (`0` disables `W0070`) |
+| `[check]` | `complexity-budget`, `kernel-complexity-budget` (`0` disables `W0046`), `header-comment-budget` (`0` disables `W0070`) |
 | `[workspace]` | `members = [...]` for multi-package workspaces |
 | `[emitter]` / `[lifter]` | Plugin metadata (`target`/`language`, `entry`) for emitter and lifter packages |
 | `[product]` | Browser-app packaging recipe (`kind`, `emit`, `out`, `templates`, `styles`, `public`, shaders/wasm) |

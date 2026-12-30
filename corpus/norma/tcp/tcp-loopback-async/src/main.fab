@@ -15,7 +15,6 @@ import from "norma:console"
 # (socket.write_bytes_async), and caelum:hauriet (socket.read_bytes_async).
 # Kept separate from the sync loopback package so a pinned async failure
 # cannot hide sync coverage.
-
 import from "norma:net"
 
 import from "norma:net/listener"
@@ -31,12 +30,21 @@ main async {
     let list<b8> payload ← |74 63 70 2d 61 73 79 6e 63|
     await client.write_bytes_async(payload)
     let list<b8> ∪ none maybe ↢ server.read_bytes_async(payload.length())
-    let list<b8> got ← maybe coalesce ||
+    let list<b8> got ← maybe ⁇ ||
     assert got ≡ payload
     client.close()
     server.close()
     server_listener.close()
-    console.out ⇇ "§\n"( "tcp-loopback-async-ok")
+    let listener.Listener local_listener ↢ net.listen_async(0, "127.0.0.1")
+    let signed local_port ← local_listener.port()
+    assert local_port ≻ 0
+    let connection.Socket local_client ↢ net.connect_async("127.0.0.1", local_port, false, "tunnel.example")
+    let connection.Socket local_server ↢ local_listener.accept_async()
+    assert local_server.local().host ≡ "127.0.0.1"
+    local_client.close()
+    local_server.close()
+    local_listener.close()
+    console.out ⇇ "§\n"("tcp-loopback-async-ok")
 }
 
 +++ text stdout

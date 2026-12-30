@@ -1240,6 +1240,7 @@ pub(super) fn check_intrinsic_method_call(
     if matches!(entry.mir_kind, IntrinsicMirKind::TensorSliceView) {
         return Some(check_tensor_slice_view(
             checker,
+            receiver,
             payload_ty,
             explicit_type_args,
             args,
@@ -1729,6 +1730,7 @@ fn collection_method_is_failable(receiver: &Type, method: Option<IntrinsicId>) -
 /// Check a sized leading-axis window, preserving the receiver’s tail extents.
 fn check_tensor_slice_view(
     checker: &mut TypeChecker<'_>,
+    receiver: &HirExpression,
     receiver_ty: TypeId,
     explicit_type_args: &[TypeId],
     args: &mut [HirCallArg],
@@ -1768,10 +1770,41 @@ fn check_tensor_slice_view(
     }
     if let Type::Tensor(elem, shape) = *checker.types.get(receiver_ty) {
         let shape = checker.resolve_index(shape);
+        let rank_one = match checker.types.get_index(shape) {
+            IndexExpr::Tuple(dims) => dims.len() == 1,
+            IndexExpr::Literal(_)
+            | IndexExpr::Param(_)
+            | IndexExpr::Runtime(_)
+            | IndexExpr::LengthRange { .. }
+            | IndexExpr::Affine { .. }
+            | IndexExpr::Divide { .. }
+            | IndexExpr::Add { .. }
+            | IndexExpr::Subtract { .. }
+            | IndexExpr::Scale { .. } => true,
+            IndexExpr::Infer(_) | IndexExpr::Unspecified => false,
+        };
         if let IndexExpr::Tuple(dims) = checker.types.get_index(shape)
             && !dims.is_empty()
         {
-            if checker.config.target != radix_target::Target::HirFhir
+            let size_val = match checker.types.get_index(size) {
+                IndexExpr::Literal(n) => Some(*n),
+                _ => None,
+            };
+            let direct_kernel_vector_bridge = checker.body.posture.is_nucleum_entry()
+                && checker
+                    .expr_handoff
+                    .admit_kernel_vector_slice_expr
+                    .is_some()
+                && checker.expr_handoff.admit_kernel_vector_slice_expr == checker.shape_site.call
+                && rank_one
+                && matches!(size_val, Some(2 | 3 | 4))
+                && matches!(
+                    &receiver.kind,
+                    HirExpressionKind::Path(def_id)
+                        if !checker.access_state.kernel_slice_bindings.contains(def_id)
+                );
+            if !direct_kernel_vector_bridge
+                && checker.config.target != radix_target::Target::HirFhir
                 && let Some(id) = View::Tensor.refusal(checker.config.target)
             {
                 checker.invalid_operand_types(id, span);

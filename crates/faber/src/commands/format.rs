@@ -30,8 +30,6 @@
 
 use faber_cli::exit_status;
 use radix::module::codegen::Target;
-#[cfg(feature = "hir-faber")]
-use radix::module::driver::FrontmatterError;
 use radix::module::driver::{Session, peel_raw_source, split_frontmatter};
 use std::fs;
 use std::io::Read;
@@ -953,75 +951,17 @@ pub(crate) fn format_single_doc_with_style(
             }
         }
     };
-    if let Err(error) = split_frontmatter(source) {
-        // Invalid IR must not take the layout-only recovery path.
-        let has_ir = source.lines().any(|line| {
-            let line = line.trim_end_matches('\r');
-            line == "+++ sexp" || line.starts_with("+++ sexp ")
-        });
-        if !has_ir
-            && matches!(
-                error,
-                FrontmatterError::UnknownFormat { .. }
-                    | FrontmatterError::UnknownName { .. }
-                    | FrontmatterError::EmptyTest { .. }
-                    | FrontmatterError::DuplicateSection { .. }
-            )
-        {
-            let (document, unknown) = super::format_sections::canonicalize_sections(source);
-            let mut warnings = Vec::new();
-            let primary_message = if let FrontmatterError::UnknownFormat { line, format } = &error {
-                format!(
-                    "{name}: unknown section format `{format}` on line {line}; opaque sections were retained"
-                )
-            } else if let FrontmatterError::UnknownName {
-                format,
-                name: section,
-                line,
-            } = &error
-            {
-                format!(
-                    "{name}: unknown section name `{section}` for format `{format}` on line {line}; opaque sections were retained"
-                )
-            } else if let FrontmatterError::EmptyTest { .. } = &error {
-                format!(
-                    "{name}: empty test marker prevents code formatting; section layout was normalized without changing payloads"
-                )
-            } else {
-                format!(
-                    "{name}: duplicate section prevents code formatting; section layout was normalized without changing payloads"
-                )
-            };
-            warnings.push(
-                radix::module::diagnostics::Diagnostic::from_id_bridged_with_message(
-                    radix::module::diagnostics::DiagnosticId::FormatterSectionWarning,
-                    primary_message,
-                )
-                .with_phase(radix::module::diagnostics::DiagnosticPhase::Parse)
-                .with_file(name.clone()),
-            );
-            for marker in unknown {
-                warnings.push(
-                    radix::module::diagnostics::Diagnostic::from_id_bridged_with_message(
-                        radix::module::diagnostics::DiagnosticId::FormatterSectionWarning,
-                        format!(
-                            "{name}: formatter does not know section kind `{marker}`; leaving it in place"
-                        ),
-                    )
-                    .with_phase(radix::module::diagnostics::DiagnosticPhase::Parse)
-                    .with_file(name.clone()),
-                );
-            }
-            radix::module::apply_diagnostic_policy(&mut warnings, &effective_policy);
-            faber_cli::postprocess::print_diagnostics(&warnings, diagnostic_mode, diagnostics_pack);
-            if warnings
-                .iter()
-                .any(radix::module::diagnostics::Diagnostic::is_error)
-            {
-                return Err(exit_status::status_for_diagnostics(&warnings));
-            }
-            return Ok(FormatDoc::Full(document));
-        }
+    if let Err(error) = split_frontmatter(source)
+        && let Some(recovered) = super::format_sections::recover_section_layout(
+            &name,
+            source,
+            &error,
+            &effective_policy,
+            diagnostic_mode,
+            diagnostics_pack,
+        )
+    {
+        return recovered.map(FormatDoc::Full);
     }
     if split_frontmatter(source).is_ok_and(|split| split.is_ir_only()) {
         return Ok(FormatDoc::HeaderOnly {
@@ -1039,16 +979,20 @@ pub(crate) fn format_single_doc_with_style(
                 diagnostic_mode,
                 None,
             );
-            match header_only_source_for_write(path, source) {
+            match header_only_source_for_write_checked(path, source) {
                 Ok(document) => {
                     return Ok(FormatDoc::HeaderOnly {
                         document,
                         reason: diagnostic.message.clone(),
                     });
                 }
-                Err(message) => {
-                    eprintln!("error: {message}");
-                    return Err(exit_status::status_for_diagnostic(&diagnostic));
+                Err(error) => {
+                    return Err(super::format_sections::report_write_error(
+                        error,
+                        diagnostic_mode,
+                        diagnostics_pack,
+                        exit_status::status_for_diagnostic(&diagnostic),
+                    ));
                 }
             }
         }
@@ -1124,7 +1068,13 @@ pub(crate) fn format_single_doc_with_style(
         if !had_error {
             eprintln!("error: {}: format failed", path.display());
         }
-        return header_only_outcome(path, source, &result.diagnostics);
+        return header_only_outcome(
+            path,
+            source,
+            &result.diagnostics,
+            diagnostic_mode,
+            diagnostics_pack,
+        );
     };
     if had_error {
         return Err(exit_status::status_for_diagnostics(&result.diagnostics));
@@ -1160,7 +1110,7 @@ pub(crate) fn format_single_doc_with_style(
         }
     };
 
-    match formatted_source_for_write_with_diagnostics(path, source, &body) {
+    match formatted_source_for_write_impl(path, source, &body, true) {
         Ok((formatted, mut warnings)) => {
             radix::module::apply_diagnostic_policy(&mut warnings, &effective_policy);
             faber_cli::postprocess::print_diagnostics(&warnings, diagnostic_mode, diagnostics_pack);
@@ -1172,10 +1122,12 @@ pub(crate) fn format_single_doc_with_style(
             }
             Ok(FormatDoc::Full(formatted))
         }
-        Err(message) => {
-            eprintln!("error: {message}");
-            Err(exit_status::DATA_ERROR)
-        }
+        Err(error) => Err(super::format_sections::report_write_error(
+            error,
+            diagnostic_mode,
+            diagnostics_pack,
+            exit_status::DATA_ERROR,
+        )),
     }
 }
 
@@ -1188,6 +1140,8 @@ fn header_only_outcome(
     path: &Path,
     source: &str,
     diagnostics: &[radix::module::diagnostics::Diagnostic],
+    diagnostic_mode: radix::services::DiagnosticMode,
+    diagnostics_pack: Option<&radix::module::locale::LocalePack>,
 ) -> Result<FormatDoc, i32> {
     let reason = diagnostics
         .iter()
@@ -1199,12 +1153,14 @@ fn header_only_outcome(
                 None => diagnostic.message.clone(),
             },
         );
-    match header_only_source_for_write(path, source) {
+    match header_only_source_for_write_checked(path, source) {
         Ok(document) => Ok(FormatDoc::HeaderOnly { document, reason }),
-        Err(message) => {
-            eprintln!("error: {message}");
-            Err(exit_status::DATA_ERROR)
-        }
+        Err(error) => Err(super::format_sections::report_write_error(
+            error,
+            diagnostic_mode,
+            diagnostics_pack,
+            exit_status::DATA_ERROR,
+        )),
     }
 }
 
@@ -1352,7 +1308,8 @@ pub(super) fn formatted_source_for_write(
     raw: &str,
     formatted_body: &str,
 ) -> Result<String, String> {
-    formatted_source_for_write_impl(path, raw, formatted_body, true).map(|(document, _)| document)
+    formatted_source_for_write_with_diagnostics(path, raw, formatted_body)
+        .map(|(document, _)| document)
 }
 
 /// [`formatted_source_for_write`] keeping the section diagnostics it raised.
@@ -1367,6 +1324,7 @@ pub(super) fn formatted_source_for_write_with_diagnostics(
     formatted_body: &str,
 ) -> Result<(String, Vec<radix::module::diagnostics::Diagnostic>), String> {
     formatted_source_for_write_impl(path, raw, formatted_body, true)
+        .map_err(super::format_sections::WriteAssembleError::into_message)
 }
 
 fn formatted_source_for_write_impl(
@@ -1374,9 +1332,14 @@ fn formatted_source_for_write_impl(
     raw: &str,
     formatted_body: &str,
     report: bool,
-) -> Result<(String, Vec<radix::module::diagnostics::Diagnostic>), String> {
+) -> Result<
+    (String, Vec<radix::module::diagnostics::Diagnostic>),
+    super::format_sections::WriteAssembleError,
+> {
+    use super::format_sections::{WriteAssembleError, check_signed_document_unchanged};
     let name = path.display().to_string();
-    let split = split_frontmatter(raw).map_err(|error| format!("{name}: {error}"))?;
+    let split = split_frontmatter(raw)
+        .map_err(|error| WriteAssembleError::Message(format!("{name}: {error}")))?;
     let body = normalize_trailing_newline(formatted_body);
 
     // The splitter supplies byte coordinates in this exact raw document. Taking the surrounding
@@ -1407,6 +1370,9 @@ fn formatted_source_for_write_impl(
         document
     };
     let (document, unknown) = super::format_sections::canonicalize_sections(&document);
+    if report {
+        check_signed_document_unchanged(&name, &split, raw, &document)?;
+    }
     for marker in unknown.into_iter().filter(|_| report) {
         eprintln!(
             "warning: {name}: formatter does not know section kind `{marker}`; leaving it in place"
@@ -1814,12 +1780,24 @@ fn canonical_header_blank_lines(toml: &str, kinds: &[HeaderLineKind]) -> String 
 ///
 /// Returns a path-prefixed message when the document cannot be split or the header is not valid
 /// TOML; prints nothing.
+#[cfg(test)]
 pub(super) fn header_only_source_for_write(path: &Path, raw: &str) -> Result<String, String> {
+    header_only_source_for_write_checked(path, raw)
+        .map_err(super::format_sections::WriteAssembleError::into_message)
+}
+
+fn header_only_source_for_write_checked(
+    path: &Path,
+    raw: &str,
+) -> Result<String, super::format_sections::WriteAssembleError> {
+    use super::format_sections::{WriteAssembleError, check_signed_document_unchanged};
     let name = path.display().to_string();
-    let split = split_frontmatter(raw).map_err(|error| format!("{name}: {error}"))?;
+    let split = split_frontmatter(raw)
+        .map_err(|error| WriteAssembleError::Message(format!("{name}: {error}")))?;
     let document = if let Some(toml) = split.frontmatter_text {
-        radix::module::driver::parse_file_frontmatter(toml)
-            .map_err(|error| format!("{name}: header is not valid TOML: {error}"))?;
+        radix::module::driver::parse_file_frontmatter(toml).map_err(|error| {
+            WriteAssembleError::Message(format!("{name}: header is not valid TOML: {error}"))
+        })?;
         let body_start = split.body_byte_offset as usize;
         let prefix = rewrite_header_prefix(&raw[..body_start], split.frontmatter_text);
         format!("{prefix}{}", &raw[body_start..])
@@ -1827,6 +1805,7 @@ pub(super) fn header_only_source_for_write(path: &Path, raw: &str) -> Result<Str
         raw.to_owned()
     };
     let (document, unknown) = super::format_sections::canonicalize_sections(&document);
+    check_signed_document_unchanged(&name, &split, raw, &document)?;
     for marker in unknown {
         eprintln!(
             "warning: {name}: formatter does not know section kind `{marker}`; leaving it in place"

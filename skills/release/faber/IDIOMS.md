@@ -193,7 +193,7 @@ When a string contains double quotes, write guillemets `«he said "hi"»` instea
 | Code | What it catches | Canonical fix |
 | --- | --- | --- |
 | `W0039` | Unbounded `string` scalar index walks UTF-8 and traps on non-ASCII | Walk with `for from`, use `string[N]`, or borrow bytes with `s.bytes()` |
-| `W0046` | Nesting-weighted cognitive complexity exceeds budget (default `12`) | Split helper functions (or tune `[check] complexity-budget`) |
+| `W0046` | Nesting-weighted cognitive complexity exceeds budget (default `12`) | Split helper functions (or tune `[check] complexity-budget`; `0` disables) |
 | `W0055` | String literal escapes `\"` unnecessarily | Use `«…»` guillemets |
 | `W0064` | Deprecated bare `print` / `read line` statement | Import `"norma:console"` and use `console.out ⇇` / `console.read_line()` |
 | `W0070` | Top-of-file header comment exceeds 10 lines | Keep header comments concise; move prose/math into `+++ latex explain` |

@@ -3296,3 +3296,7 @@ mod literal_register_construction_test;
 #[cfg(test)]
 #[path = "matrix_determinant_test.rs"]
 mod matrix_determinant_test;
+
+#[cfg(test)]
+#[path = "glyph_dot_dense_test.rs"]
+mod glyph_dot_dense_test;

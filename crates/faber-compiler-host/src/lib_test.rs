@@ -66,6 +66,39 @@ fn dispatch() -> CliDispatch {
 }
 
 #[test]
+fn child_finishing_without_observing_cancellation_preserves_its_result() {
+    let parent = dispatch();
+    let (start, ready) = std::sync::mpsc::channel();
+    let (release, finish) = std::sync::mpsc::channel();
+    let finish = std::sync::Mutex::new(finish);
+    let timeout = std::time::Duration::from_secs(2);
+    crate::register_subagent_tool(
+        &parent,
+        crate::SubagentConfig::new(Arc::new(move |_| {
+            start.send(()).unwrap();
+            finish.lock().unwrap().recv_timeout(timeout).unwrap();
+            0
+        })),
+    );
+    let receipt: Value = serde_json::from_str(
+        &parent.call_tool("spawn_agent", &json!({"task_instructions":"finish"})),
+    )
+    .unwrap();
+    let id = receipt["task_id"].as_str().unwrap();
+    ready.recv_timeout(timeout).unwrap();
+    assert_eq!(
+        parent.tasks().cancel_task(id).unwrap()["status"],
+        "cancelling"
+    );
+    release.send(()).unwrap();
+    assert!(parent.tasks().wait_for_idle(timeout));
+    assert_eq!(
+        parent.tasks().status_json(Some(id)).unwrap()["status"],
+        "completed"
+    );
+}
+
+#[test]
 fn routes_are_derived_from_tool_definitions() {
     let all = routes();
     assert!(all.contains(&"faber:compiler/check_source".to_owned()));
@@ -227,6 +260,18 @@ fn forked_child_refuses_filtered_compiler_tools_and_respects_task_allowlist() {
         Arc::new(std::sync::Mutex::new(String::new())),
     );
     crate::tasks::register_task_tools_filtered(&child, Some(&allow));
+
+    let owner = parent.tasks().agent_id().unwrap();
+    assert_ne!(owner, child.tasks().agent_id().unwrap());
+    let parent_job = parent
+        .tasks()
+        .spawn_detached("probe", false, |_| Ok("done".into()))
+        .unwrap();
+    let reply = child.call_tool("task_status", &json!({"task_id": parent_job.to_string()}));
+    assert!(
+        reply.contains("unknown task"),
+        "child read parent task: {reply}"
+    );
 
     // Only the exact allowlisted tools are visible in tools_list.
     let listed = child.tools_list();

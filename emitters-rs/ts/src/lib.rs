@@ -60,6 +60,8 @@ mod bounded_list_conversion_emit_test;
 #[path = "console_alias_test.rs"]
 mod console_alias_test;
 #[cfg(test)]
+mod conversion_assign_radix_test;
+#[cfg(test)]
 #[path = "enum_exports_test.rs"]
 mod enum_exports_test;
 #[cfg(test)]

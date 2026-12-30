@@ -1552,6 +1552,9 @@ pub(crate) struct ExprHandoffState {
     /// symbolic `<via V>` conversion; recovery expressions are already checked once by the
     /// caller and must not be re-typechecked per probe.
     pub(crate) probing_conversion_policy: bool,
+    /// When set to a `slice<size N>(off)` call's `HirId` inside a kernel entry, that
+    /// exact direct bridge source/target bypasses `TensorSliceViewTargetUnsupported`.
+    pub(crate) admit_kernel_vector_slice_expr: Option<HirId>,
 }
 
 impl ExprHandoffState {

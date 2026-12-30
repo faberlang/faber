@@ -393,7 +393,7 @@ fn test_ir_cache_warning_bypass_and_standalone_opt_out() {
         "[package]\nname = \"warn-test\"\nversion = \"0.1.0\"\nedition = \"balbus\"\n\n\
          [library]\nprovider = \"warn-test\"\n\n\
          [paths]\nsource = \"src\"\n\n\
-         [check]\ncomplexity-budget = 0\n\n\
+         [check]\ncomplexity-budget = 1\n\n\
          [build]\nkind = \"lib\"\ntargets = [\"fhir\"]\n\n\
          [locale]\nlocale = \"en\"\n",
     )
@@ -401,7 +401,7 @@ fn test_ir_cache_warning_bypass_and_standalone_opt_out() {
     fs::write(
         pkg.join("src/lib.fab"),
         "+++\nlocale = \"en\"\n+++\n\n@ public\nfn classify(signed n) → signed {\n\
-         if n ≻ 0 { return 1 }\n  if n ≺ 0 { return -1 }\n  return 0\n}\n",
+         mut signed out ← 0\n  if n ≻ 0 { out ← 1 }\n  if n ≺ 0 { out ← -1 }\n  return out\n}\n",
     )
     .expect("lib");
     fs::write(
@@ -787,14 +787,14 @@ fn run_ir_cache_warning_and_deny_warnings_match_clean() {
         pkg.join("faber.toml"),
         "[package]\nname = \"warn-run\"\nversion = \"0.1.0\"\nedition = \"balbus\"\n\n\
          [paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n\
-         [check]\ncomplexity-budget = 0\n\n\
+         [check]\ncomplexity-budget = 1\n\n\
          [locale]\nlocale = \"en\"\n",
     )
     .expect("manifest");
     fs::write(
         pkg.join("src/main.fab"),
         "+++\nlocale = \"en\"\n+++\n\nfn branch(signed n) → signed {\n\
-         if n ≻ 0 { return 1 }\n  if n ≺ 0 { return -1 }\n  return 0\n}\n\n\
+         mut signed out ← 0\n  if n ≻ 0 { out ← 1 }\n  if n ≺ 0 { out ← -1 }\n  return out\n}\n\n\
          main {\n  print branch(3)\n}\n",
     )
     .expect("main.fab");

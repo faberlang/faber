@@ -460,12 +460,12 @@ fn manifest_budget_warning_is_emitted_once_when_reusing_preflight() {
     std::fs::create_dir_all(&src).unwrap();
     std::fs::write(
         pkg.join("faber.toml"),
-        "[package]\nname = \"warnpkg\"\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n[check]\ncomplexity-budget = 0\n",
+        "[package]\nname = \"warnpkg\"\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n[check]\ncomplexity-budget = 1\n",
     )
     .unwrap();
     std::fs::write(
         src.join("main.fab"),
-        "+++\nlocale = \"en\"\n+++\n\nfn first_branchy(signed x) → signed {\n  if x ≻ 0 {\n    return 1\n  }\n  return 0\n}\nfn second_branchy(signed x) → signed {\n  if x ≺ 0 {\n    return -1\n  }\n  return 1\n}\nmain { let signed y ← first_branchy(1) + second_branchy(-1) }\n",
+        "+++\nlocale = \"en\"\n+++\n\nfn first_branchy(signed x) → signed {\n  mut signed r ← 0\n  if x ≻ 0 {\n    r ← 1\n  }\n  if x ≺ 0 {\n    r ← -1\n  }\n  return r\n}\nfn second_branchy(signed x) → signed {\n  mut signed r ← 1\n  if x ≺ 0 {\n    r ← -1\n  }\n  if x ≻ 0 {\n    r ← 2\n  }\n  return r\n}\nmain { let signed y ← first_branchy(1) + second_branchy(-1) }\n",
     )
     .unwrap();
     write_plugin(dir.path(), "warnpkg", "", None);

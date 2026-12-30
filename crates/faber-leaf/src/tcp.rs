@@ -12,7 +12,8 @@
 //! Accept clones a listener before blocking; reads and writes remove a stream and restore it after
 //! success or error. This keeps unrelated I/O off the table lock, but concurrent use of that id
 //! sees it as closed. Close/reset do not cancel in-flight I/O or prevent reinsertion, so callers
-//! must quiesce users at execution boundaries. TLS close still flushes while holding the lock.
+//! must quiesce users at execution boundaries. Close removes the handle before best-effort
+//! teardown so TLS flushing never holds the table lock.
 //!
 //! Connected streams have 60-second read/write timeouts, not an end-to-end deadline. DNS/connect
 //! and listener accept have no explicit deadline. TLS clients verify servers against bundled
@@ -143,12 +144,15 @@ pub fn is_route(route: &str) -> bool {
 
 /// Dispatch a TCP/TLS operation, or return `None` for an unknown route without effects.
 ///
-/// `ausculta(port, cert?, key?)` binds all IPv4 interfaces and returns a listener id; port zero
-/// requests an ephemeral port. Both optional text paths enable TLS, neither selects plaintext,
-/// and only one is invalid. Non-text optional slots count as absent. `necte(host, port, secure?)`
-/// opens a stream, requiring port 1 through 65535; boolean true or a nonzero integer enables TLS.
-/// Other secure-slot values select plaintext, so callers requiring TLS must supply a correctly
-/// typed true/nonzero value rather than rely on a malformed slot being rejected.
+/// `ausculta(port, host?)` binds a plaintext listener (defaulting `host` to `0.0.0.0`), while
+/// `ausculta(port, cert, key, host?)` enables TLS when both PEM text paths are present; port zero
+/// requests an ephemeral port. With three or more arguments, both optional text paths enable TLS,
+/// neither selects plaintext, and only one is invalid. Non-text or empty host slots count as
+/// absent. `necte(host, port, secure?, server_name?)` opens a stream, requiring port 1 through
+/// 65535; boolean true or a nonzero integer enables TLS. An absent, non-text, or empty
+/// `server_name` falls back to `host` for TLS SNI and certificate verification while TCP always
+/// dials `host`. Other secure-slot values select plaintext, so callers requiring TLS must supply
+/// a correctly typed true/nonzero value rather than rely on a malformed slot being rejected.
 /// `accipe(listener_id)` returns a new stream id, leaving the listener open. Plain streams carry
 /// bytes without message boundaries; a read may split one write or combine several writes.
 /// TLS does not change this byte-stream contract. A secure connect/accept result proves only
@@ -255,6 +259,11 @@ fn optional_str(args: &[Arg], index: usize) -> Option<&str> {
     }
 }
 
+/// Treat missing, non-text, and empty optional slots alike as absent; no type error is produced.
+fn optional_non_empty_str(args: &[Arg], index: usize) -> Option<&str> {
+    optional_str(args, index).filter(|value| !value.is_empty())
+}
+
 /// Accept booleans or integer truthiness; every other optional value defaults to false.
 fn optional_bool(args: &[Arg], index: usize) -> bool {
     match args.get(index) {
@@ -266,6 +275,8 @@ fn optional_bool(args: &[Arg], index: usize) -> bool {
 
 /// Bind first, then build optional TLS configuration; later errors drop the unregistered socket.
 /// Port zero is accepted here so callers can query an OS-selected port through `portus`.
+/// Two arguments select plaintext `ausculta(port, host?)`; three or more select
+/// `ausculta(port, cert, key, host?)`. Absent, non-text, or empty `host` defaults to `0.0.0.0`.
 /// A successful TLS listener retains parsed credentials, not file paths to be reread on accept;
 /// changing the PEM files afterward does not rotate that listener's configuration.
 fn listen(args: &[Arg]) -> Result<Reply, LeafError> {
@@ -273,14 +284,25 @@ fn listen(args: &[Arg]) -> Result<Reply, LeafError> {
     let port = expect_int(ROUTE, args, 0, "port")?;
     let bind_port =
         u16::try_from(port).map_err(|_| LeafError::invalid_argument(ROUTE, "port out of range"))?;
-    let addr = format!("0.0.0.0:{port}");
-    let listener = TcpListener::bind(("0.0.0.0", bind_port))
+    let (host, cert, key) = if args.len() == 2 {
+        (
+            optional_non_empty_str(args, 1).unwrap_or("0.0.0.0"),
+            None,
+            None,
+        )
+    } else {
+        (
+            optional_non_empty_str(args, 3).unwrap_or("0.0.0.0"),
+            optional_str(args, 1),
+            optional_str(args, 2),
+        )
+    };
+    let addr = format!("{host}:{port}");
+    let listener = TcpListener::bind((host, bind_port))
         .map_err(|err| LeafError::from_io(ROUTE, &addr, &err))?;
     listener
         .set_nonblocking(false)
         .map_err(|err| LeafError::from_io(ROUTE, &addr, &err))?;
-    let cert = optional_str(args, 1);
-    let key = optional_str(args, 2);
     let handle = match (cert, key) {
         (Some(cert), Some(key)) => Handle::TlsListener {
             listener,
@@ -298,10 +320,19 @@ fn listen(args: &[Arg]) -> Result<Reply, LeafError> {
 }
 
 /// Connect TCP and configure I/O timeouts before publishing plain or pending TLS state.
-/// TLS configuration uses the supplied host as the server name; no eager handshake is performed.
+/// TLS configuration uses optional `server_name` (slot 3) when present and non-empty, falling back
+/// to `host`; no eager handshake is performed.
 /// TCP connect happens before server-name validation, so even an invalid TLS name can contact a
 /// peer. The host text is interpolated into `host:port` for resolution, not parsed as a URL.
 fn connect(args: &[Arg]) -> Result<Reply, LeafError> {
+    connect_with_roots(args, crate::tls_roots::client_roots)
+}
+
+/// Open a plain or pending-TLS TCP stream using caller-supplied trust roots.
+fn connect_with_roots(
+    args: &[Arg],
+    load_roots: impl FnOnce() -> rustls::RootCertStore,
+) -> Result<Reply, LeafError> {
     const ROUTE: &str = "caelum:necte";
     let host = expect_str(ROUTE, args, 0, "host")?;
     let port = expect_int(ROUTE, args, 1, "port")?;
@@ -309,15 +340,16 @@ fn connect(args: &[Arg]) -> Result<Reply, LeafError> {
         return Err(LeafError::invalid_argument(ROUTE, "port out of range"));
     }
     let secure = optional_bool(args, 2);
+    let server_name = optional_non_empty_str(args, 3).unwrap_or(host);
     let addr = format!("{host}:{port}");
     let stream = TcpStream::connect(&addr).map_err(|err| LeafError::from_io(ROUTE, &addr, &err))?;
     configure_stream(&stream, &addr, ROUTE)?;
     if !secure {
         return Ok(Reply::Int(insert_handle(Handle::Stream(stream))));
     }
-    let config = client_config();
-    let name = ServerName::try_from(host.to_owned()).map_err(|_| {
-        LeafError::invalid_argument(ROUTE, format!("invalid TLS server name `{host}`"))
+    let config = client_config_with_roots(load_roots());
+    let name = ServerName::try_from(server_name.to_owned()).map_err(|_| {
+        LeafError::invalid_argument(ROUTE, format!("invalid TLS server name `{server_name}`"))
     })?;
     let conn = ClientConnection::new(config, name)
         .map_err(|err| LeafError::unavailable(ROUTE, format!("tls client handshake: {err}")))?;
@@ -561,13 +593,15 @@ fn write_bytes(args: &[Arg]) -> Result<Reply, LeafError> {
 }
 
 /// Idempotently remove a resource and perform best-effort teardown.
-/// Plain streams receive shutdown-both; TLS streams only flush before drop, not an explicit
-/// TLS close-notify. Those TLS flushes occur under the table lock and can block other lookups.
+/// Plain streams receive shutdown-both; TLS streams flush outside the table lock only after the
+/// handshake has completed (an aborted or pending handshake shuts down the underlying socket
+/// instead of driving TLS I/O during close). Neither path sends an explicit TLS close-notify.
 /// Removing a listener drops this table's ownership but cannot revoke a clone held by `accept`.
 fn close(args: &[Arg]) -> Result<Reply, LeafError> {
     const ROUTE: &str = "caelum:claude";
     let id = expect_int(ROUTE, args, 0, "id")?;
-    with_handles(|map| match map.remove(&id) {
+    let handle = with_handles(|map| map.remove(&id));
+    match handle {
         #[cfg(unix)]
         Some(Handle::UnixStream(stream)) => {
             drop(stream.shutdown(Shutdown::Both));
@@ -580,17 +614,27 @@ fn close(args: &[Arg]) -> Result<Reply, LeafError> {
             drop(stream.shutdown(Shutdown::Both));
         }
         Some(Handle::TlsClient(mut stream)) => {
-            // WHY: close is best-effort teardown; a failed final flush on a
-            // discarded TLS stream is not actionable.
-            drop(stream.flush());
+            // WHY: close is best-effort teardown; do not drive a pending or
+            // failed TLS handshake during close or block other handles on the
+            // table lock.
+            if stream.conn.is_handshaking() {
+                drop(stream.sock.shutdown(Shutdown::Both));
+            } else {
+                drop(stream.flush());
+            }
         }
         Some(Handle::TlsServer(mut stream)) => {
-            // WHY: close is best-effort teardown; a failed final flush on a
-            // discarded TLS stream is not actionable.
-            drop(stream.flush());
+            // WHY: close is best-effort teardown; do not drive a pending or
+            // failed TLS handshake during close or block other handles on the
+            // table lock.
+            if stream.conn.is_handshaking() {
+                drop(stream.sock.shutdown(Shutdown::Both));
+            } else {
+                drop(stream.flush());
+            }
         }
         Some(Handle::Listener(_) | Handle::TlsListener { .. } | Handle::Udp(_)) | None => {}
-    });
+    }
     Ok(Reply::Unit)
 }
 
@@ -684,10 +728,9 @@ fn install_ring() {
     drop(rustls::crypto::ring::default_provider().install_default());
 }
 
-/// Use bundled and platform trust roots and no client certificate.
-fn client_config() -> Arc<ClientConfig> {
+/// Build a TLS client config from the supplied trust roots and no client certificate.
+fn client_config_with_roots(roots: rustls::RootCertStore) -> Arc<ClientConfig> {
     install_ring();
-    let roots = crate::tls_roots::client_roots();
     Arc::new(
         ClientConfig::builder()
             .with_root_certificates(roots)

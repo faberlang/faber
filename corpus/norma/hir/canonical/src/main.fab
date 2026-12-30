@@ -49,6 +49,59 @@ fn decode_outcome(string source) → string {
             case AliasCycle let ? { return "cycle" }
             case WrongOwner let ? { return "owner" }
             case UnsupportedConstruct let ? { return "construct" }
+            case UnsupportedFeature let ? { return "feature" }
+        }
+    }
+}
+
+fn decode_feature_reason(string source) → string {
+    do {
+        let envelope.Envelope ? ← hir.decode(source ↦ list<b8>, envelope.OwnerId { value = 1 }, test_limits())
+        return "ok"
+    }
+    catch err {
+        match err {
+            case UnsupportedFeature let reason { return reason }
+            case _ { return "other" }
+        }
+    }
+}
+
+fn decode_feature_reason_all_paths(string source) → void {
+    let envelope.OwnerId owner ← envelope.OwnerId { value = 1 }
+    let envelope.Limits limits ← test_limits()
+    let list<b8> bytes ← source ↦ list<b8>
+
+    do {
+        let envelope.Envelope ? ← hir.decode_with_options(bytes, owner, limits, envelope.ParseOptions { fold_spans = false })
+        panic "decode_with_options accepted unsupported feature"
+    }
+    catch err {
+        match err {
+            case UnsupportedFeature let reason { assert reason ≡ "unsupported HIR feature(s): targeted-break-v1" }
+            case _ { panic "decode_with_options returned wrong error" }
+        }
+    }
+
+    do {
+        let envelope.Envelope ? ← hir.decode_folded(bytes, owner, limits)
+        panic "decode_folded accepted unsupported feature"
+    }
+    catch err {
+        match err {
+            case UnsupportedFeature let reason { assert reason ≡ "unsupported HIR feature(s): targeted-break-v1" }
+            case _ { panic "decode_folded returned wrong error" }
+        }
+    }
+
+    do {
+        let envelope.Envelope ? ← hir.decode_text_folded(source, owner, limits)
+        panic "decode_text_folded accepted unsupported feature"
+    }
+    catch err {
+        match err {
+            case UnsupportedFeature let reason { assert reason ≡ "unsupported HIR feature(s): targeted-break-v1" }
+            case _ { panic "decode_text_folded returned wrong error" }
         }
     }
 }
@@ -56,6 +109,12 @@ fn decode_outcome(string source) → string {
 fn test_accessors_and_tags() → void {
     assert hir.canonical_format_version() ≡ 1
     assert hir.schema_version() ≡ 169
+    let list<string> supported ← hir.supported_features()
+    assert supported.length() ≡ 1
+    assert supported[0] ≡ "rational-v1"
+    let list<string> env_supported ← envelope.supported_features()
+    assert env_supported.length() ≡ 1
+    assert env_supported[0] ≡ "rational-v1"
     assert hir.valid_feature_tag("rational-v1")
     assert hir.valid_feature_tag("targeted-break-v12")
     assert hir.valid_feature_tag("a-b-v2-v1")
@@ -124,11 +183,23 @@ fn test_requires_and_header_validation(string plain_src) → void ⇥ envelope.H
     assert rat_reqs[0] ≡ "rational-v1"
 
     let string multi_src ← plain_src.replace("(requires ())", "(requires (rational-v1 targeted-break-v1))")
-    let envelope.Envelope multi_env ← hir.decode(multi_src ↦ list<b8>, envelope.OwnerId { value = 3 }, test_limits())
-    let list<string> multi_reqs ← hir.requires(multi_env)
-    assert multi_reqs.length() ≡ 2
-    assert multi_reqs[0] ≡ "rational-v1"
-    assert multi_reqs[1] ≡ "targeted-break-v1"
+    assert decode_outcome(multi_src) ≡ "feature"
+    assert decode_feature_reason(multi_src) ≡ "unsupported HIR feature(s): targeted-break-v1"
+    decode_feature_reason_all_paths(multi_src)
+
+    let string single_unknown_src ← plain_src.replace("(requires ())", "(requires (partial-output-v1))")
+    assert decode_outcome(single_unknown_src) ≡ "feature"
+    assert decode_feature_reason(single_unknown_src) ≡ "unsupported HIR feature(s): partial-output-v1"
+
+    let string two_unknown_src ← plain_src.replace("(requires ())", "(requires (alpha-v1 rational-v1 targeted-break-v1))")
+    assert decode_outcome(two_unknown_src) ≡ "feature"
+    assert decode_feature_reason(two_unknown_src) ≡ "unsupported HIR feature(s): alpha-v1, targeted-break-v1"
+
+    # Unsupported feature must fail before body/section validation even when the body is malformed.
+    let string corrupt_body_src ← two_unknown_src.replace("(local-constant-facts)", "(not-a-valid-section)")
+    assert corrupt_body_src ≢ two_unknown_src
+    assert decode_outcome(corrupt_body_src) ≡ "feature"
+    assert decode_feature_reason(corrupt_body_src) ≡ "unsupported HIR feature(s): alpha-v1, targeted-break-v1"
 
     assert decode_outcome(plain_src.replace("(format 1)", "(format 2)")) ≡ "schema"
     assert decode_outcome(plain_src.replace("(format 1)", "(format 0)")) ≡ "malformed"
@@ -251,6 +322,7 @@ main {
             case AliasCycle let reason { panic "cycle: " + reason }
             case WrongOwner let reason { panic "owner: " + reason }
             case UnsupportedConstruct let reason { panic "construct: " + reason }
+            case UnsupportedFeature let reason { panic "feature: " + reason }
         }
     }
 }

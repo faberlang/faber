@@ -222,6 +222,16 @@ fn write_compact(Node node) → string {
     }
 }
 
+fn scalar_count(string text) → signed {
+    mut signed count ← 0
+
+    for from text let scalar {
+        count ↑
+    }
+
+    return count
+}
+
 fn write_pretty(Node node, signed depth) → string {
     match node {
         case List let items {
@@ -229,7 +239,7 @@ fn write_pretty(Node node, signed depth) → string {
 
             let string compact ← write_compact(node)
 
-            if depth * INDENT + compact.length() ≼ MAX_WIDTH then return compact
+            if depth * INDENT + scalar_count(compact) ≼ MAX_WIDTH then return compact
 
             mut string out ← "("
             let string inner_pad ← spaces((depth + 1) * INDENT)

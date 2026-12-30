@@ -8,11 +8,15 @@
 use crate::passes::borrow::is_byte_list;
 use crate::{IndexExpr, IndexId, SemanticError, SemanticErrorKind, Type, TypeId, TypeTable};
 use radix_diagnostics::DiagnosticId;
-use radix_hir::visit::{HirVisitor, walk_expr};
-use radix_hir::{HirExpression, HirExpressionKind, HirModule};
+use radix_hir::visit::{HirVisitor, walk_expr, walk_function, walk_stmt};
+use radix_hir::{
+    HirExpression, HirExpressionKind, HirFunction, HirId, HirModule, HirStatement, HirStatementKind,
+};
 use radix_intrinsics::{IntrinsicMirKind, lookup_method_for_type_id};
 use radix_lexer::{Interner, Span};
 use radix_target::Target;
+use radix_types::DefId;
+use std::collections::HashSet;
 
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
@@ -55,6 +59,9 @@ impl ViewRequirements {
             types,
             interner,
             entries: Vec::new(),
+            in_kernel: false,
+            kernel_slice_locals: HashSet::new(),
+            admitted_slice_exprs: HashSet::new(),
         };
         collector.visit_program(hir);
         Self {
@@ -186,15 +193,177 @@ fn view_kind_for_expr(
     }
 }
 
+pub(crate) fn is_admitted_kernel_vector_slice_expr(
+    expr: &HirExpression,
+    types: &TypeTable,
+    interner: &Interner,
+    kernel_slice_locals: &HashSet<DefId>,
+) -> bool {
+    let HirExpressionKind::MethodCall(receiver, method, generic_args, args, _) = &expr.kind else {
+        return false;
+    };
+    if args.len() != 1 || generic_args.len() != 1 {
+        return false;
+    }
+    let HirExpressionKind::Path(def_id) = &receiver.kind else {
+        return false;
+    };
+    if kernel_slice_locals.contains(def_id) {
+        return false;
+    }
+    let Some(receiver_ty) = receiver.ty else {
+        return false;
+    };
+    let receiver_ty = payload_type(types, receiver_ty);
+    let Some(name) = interner.strings().get(method.0 as usize) else {
+        return false;
+    };
+    let Some(entry) = lookup_method_for_type_id(receiver_ty, types, name, args.len()) else {
+        return false;
+    };
+    if !matches!(entry.mir_kind, IntrinsicMirKind::TensorSliceView) {
+        return false;
+    }
+    let Type::Tensor(_, recv_shape) = *types.get(receiver_ty) else {
+        return false;
+    };
+    let rank_one = match types.get_index(recv_shape) {
+        IndexExpr::Tuple(dims) => dims.len() == 1,
+        IndexExpr::Literal(_)
+        | IndexExpr::Param(_)
+        | IndexExpr::Runtime(_)
+        | IndexExpr::LengthRange { .. }
+        | IndexExpr::Affine { .. }
+        | IndexExpr::Divide { .. }
+        | IndexExpr::Add { .. }
+        | IndexExpr::Subtract { .. }
+        | IndexExpr::Scale { .. } => true,
+        IndexExpr::Infer(_) | IndexExpr::Unspecified => false,
+    };
+    if !rank_one {
+        return false;
+    }
+    let Some(result_ty) = expr.ty else {
+        return false;
+    };
+    let result_ty = payload_type(types, result_ty);
+    let Type::Tensor(_, res_shape) = *types.get(result_ty) else {
+        return false;
+    };
+    match types.get_index(res_shape) {
+        IndexExpr::Literal(n) => matches!(*n, 2 | 3 | 4),
+        IndexExpr::Tuple(dims) => {
+            dims.len() == 1 && matches!(types.get_index(dims[0]), IndexExpr::Literal(2 | 3 | 4))
+        }
+        _ => false,
+    }
+}
+
+fn is_vector_expr(expr: &HirExpression, types: &TypeTable) -> bool {
+    expr.ty
+        .is_some_and(|ty| matches!(types.get(payload_type(types, ty)), Type::Vector(_, _)))
+}
+
 struct Collector<'a> {
     types: &'a TypeTable,
     interner: &'a Interner,
     entries: Vec<(View, Span)>,
+    in_kernel: bool,
+    kernel_slice_locals: HashSet<DefId>,
+    admitted_slice_exprs: HashSet<HirId>,
+}
+
+impl Collector<'_> {
+    fn record_kernel_slice_local(&mut self, stmt: &HirStatement) {
+        if !self.in_kernel {
+            return;
+        }
+        let HirStatementKind::Local(local) = &stmt.kind else {
+            return;
+        };
+        let Some(init) = &local.init else {
+            return;
+        };
+        if let HirExpressionKind::Index(_, index) = &init.kind
+            && expr_contains_range(index)
+        {
+            self.kernel_slice_locals.insert(local.def_id);
+        }
+    }
+
+    fn note_admitted_vector_slice_bridge(&mut self, expr: &HirExpression) {
+        if !self.in_kernel {
+            return;
+        }
+        match &expr.kind {
+            HirExpressionKind::ConversionAssign {
+                target,
+                source,
+                recovery: None,
+                params,
+            } if params.is_empty()
+                && is_vector_expr(target, self.types)
+                && is_admitted_kernel_vector_slice_expr(
+                    source,
+                    self.types,
+                    self.interner,
+                    &self.kernel_slice_locals,
+                ) =>
+            {
+                self.admitted_slice_exprs.insert(source.id);
+            }
+            HirExpressionKind::CopyInto { target, value }
+                if is_vector_expr(value, self.types)
+                    && is_admitted_kernel_vector_slice_expr(
+                        target,
+                        self.types,
+                        self.interner,
+                        &self.kernel_slice_locals,
+                    ) =>
+            {
+                self.admitted_slice_exprs.insert(target.id);
+            }
+            _ => {}
+        }
+    }
+}
+
+fn expr_contains_range(expr: &HirExpression) -> bool {
+    match &expr.kind {
+        HirExpressionKind::Range { .. } => true,
+        HirExpressionKind::Tuple(items, _) => items.iter().any(expr_contains_range),
+        HirExpressionKind::Array(items) => items.iter().any(|item| match item {
+            radix_hir::HirArrayElement::Expr(expr) | radix_hir::HirArrayElement::Spread(expr) => {
+                expr_contains_range(expr)
+            }
+            radix_hir::HirArrayElement::Infer(_) => false,
+        }),
+        _ => false,
+    }
 }
 
 impl HirVisitor for Collector<'_> {
+    fn visit_function(&mut self, function: &HirFunction) {
+        let prev_kernel = self.in_kernel;
+        let prev_locals = std::mem::take(&mut self.kernel_slice_locals);
+        let prev_admitted = std::mem::take(&mut self.admitted_slice_exprs);
+        self.in_kernel = function.is_kernel;
+        walk_function(self, function);
+        self.in_kernel = prev_kernel;
+        self.kernel_slice_locals = prev_locals;
+        self.admitted_slice_exprs = prev_admitted;
+    }
+
+    fn visit_stmt(&mut self, stmt: &HirStatement) {
+        self.record_kernel_slice_local(stmt);
+        walk_stmt(self, stmt);
+    }
+
     fn visit_expr(&mut self, expr: &HirExpression) {
-        if let Some(kind) = view_kind_for_expr(expr, self.types, self.interner) {
+        self.note_admitted_vector_slice_bridge(expr);
+        if !self.admitted_slice_exprs.contains(&expr.id)
+            && let Some(kind) = view_kind_for_expr(expr, self.types, self.interner)
+        {
             // Match `check_intrinsic_method_call`'s diagnostic span (`receiver.span`)
             // so deferred refusals agree verbatim with eager target diagnostics.
             let span = match &expr.kind {

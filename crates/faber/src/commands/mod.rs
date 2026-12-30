@@ -86,6 +86,9 @@ mod format_legacy_header_test;
 #[path = "format_member_blank_lines_test.rs"]
 mod format_member_blank_lines_test;
 mod format_sections;
+#[cfg(all(test, feature = "hir-faber"))]
+#[path = "format_signing_test.rs"]
+mod format_signing_test;
 /// Shared formatting fixtures and assertions, compiled only for binary tests with HIR emission.
 #[cfg(all(test, feature = "hir-faber"))]
 #[path = "format_test.rs"]
