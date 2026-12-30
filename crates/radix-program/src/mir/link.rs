@@ -3371,6 +3371,7 @@ pub(super) fn rewrite_expr(
         | HirExpressionKind::Embed(_)
         | HirExpressionKind::Empty
         | HirExpressionKind::ReadLine
+        | HirExpressionKind::SpaceSpecialize { .. }
         | HirExpressionKind::Error => {}
     }
 }
