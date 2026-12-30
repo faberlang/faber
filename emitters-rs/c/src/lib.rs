@@ -1755,6 +1755,8 @@ mod conversio_recovery_test;
 #[cfg(test)]
 mod conversio_test;
 #[cfg(test)]
+mod display_and_regex_test;
+#[cfg(test)]
 mod lane_return_test;
 #[cfg(test)]
 mod tensor_conversion_count_test;
