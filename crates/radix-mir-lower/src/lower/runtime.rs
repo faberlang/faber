@@ -579,6 +579,10 @@ impl FunctionBuilder<'_> {
                             .push(MirError::validation(expr.span, "space point query arity mismatch"));
                         return None;
                     };
+                    let layout = radix_types::space::SpaceWideDenseLayout::from_spec(&spec, self.types).ok()?;
+                    if layout.capacity > radix_types::space_count::SpaceCount::from(i64::MAX as u128) {
+                        return self.lower_wide_space_point_query(&spec, &layout, &arg.expr, expr, name == "indices");
+                    }
                     let descriptor = match super::space::SpaceLoweringDescriptor::from_spec(&spec, self.types) {
                         Ok(descriptor) => descriptor,
                         Err(_) => {
