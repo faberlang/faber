@@ -121,16 +121,6 @@ fn parse_bool_atom(sexp.Tree tree, signed node_id) → bool {
     return raw ≡ "#t" or raw ≡ "#true" or raw ≡ "true"
 }
 
-@ public
-fn schema_version(sexp.Tree tree, signed artifact_id) → signed {
-    let signed header ← find_child_by_tag(tree, artifact_id, "header")
-    let list<signed> ks ← kids_or_empty(tree, header)
-
-    if ks.length() ≺ 2 then return -1
-
-    return parse_int_atom(tree, ks[1])
-}
-
 fn hex_nibble(signed code) → signed {
     if code ≽ 48 and code ≼ 57 then return code - 48
 

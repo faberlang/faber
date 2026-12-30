@@ -10,9 +10,9 @@ locale = "en"
 
 import from "norma:console"
 
-import from "norma:emitter"
-
 import from "norma:fs"
+
+import from "norma:hir/envelope"
 
 import from "norma:process"
 
@@ -67,29 +67,25 @@ main {
         document ← protocol.read_all_stdin()
     }
 
-    mut string hir_section ← ""
+    mut envelope.Envelope env ← envelope.Envelope { tree = sexp.Tree { nodes ← [], kids ← [], root ← 0 }, owner = envelope.OwnerId { value = 1 } }
 
     do {
-        hir_section ← emitter.select_section(document, "hir")
+        env ← envelope.decode(document ↦ list<b8>, envelope.OwnerId { value = 1 }, protocol.hir_limits())
     }
     catch err {
-        protocol.write_refusal("refusal", "section", "cobol_section_error", "hir-section", err)
-        process.exit_process(65)
+        let protocol.Refusal ref ← protocol.refusal_for_hir_error(err)
+        protocol.write_refusal("refusal", ref.category, ref.issue, ref.shape, ref.message)
+        process.exit_process(ref.exit_code)
     }
 
-    mut sexp.Tree htree ← sexp.Tree { nodes ← [], kids ← [], root ← 0 }
-
-    do {
-        htree ← sexp.parse(hir_section)
-    }
-    catch err {
-        protocol.write_refusal("refusal", "sexp", "cobol_sexp_error", "hir-sexp", sexp.describe(err))
-        process.exit_process(65)
+    if envelope.wire_family(env) ≢ "legacy" {
+        protocol.write_refusal("refusal", "schema", protocol.ISSUE_SCHEMA, "hir-wire-family", "unsupported HIR wire family §; expected legacy"(envelope.wire_family(env)))
+        process.exit_process(2)
     }
 
-    let lower.EmitOutput res ← lower.emit_hir_tree(htree)
+    let lower.EmitOutput res ← lower.emit_hir_tree(env.tree)
 
-    if ¬res.ok {
+    if ¬ res.ok {
         mut string cat ← "unsupported"
 
         if res.err_issue ≡ protocol.ISSUE_SCHEMA {

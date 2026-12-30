@@ -6,6 +6,10 @@ locale = "en"
 
 import from "norma:console"
 
+import from "norma:hir/envelope"
+
+import from "norma:sexp"
+
 @ public
 const string TARGET = "cobol"
 
@@ -13,10 +17,10 @@ const string TARGET = "cobol"
 const string OUTPUT_EXT = "cob"
 
 @ public
-const signed HIR_SCHEMA = 169
+const string ISSUE_SCHEMA = "cobol_schema_error"
 
 @ public
-const string ISSUE_SCHEMA = "cobol_schema_error"
+const string ISSUE_SEXP = "cobol_sexp_error"
 
 @ public
 const string ISSUE_UNSUPPORTED = "cobol_target_unsupported"
@@ -34,20 +38,87 @@ const string ISSUE_NON_NATIVE = "non_native_int_width_target_unsupported_not_yet
 const string ISSUE_WIDE_OP = "wide_int_operation_target_unsupported_not_yet"
 
 @ public
+class Refusal {
+    let string category
+    let string issue
+    let string shape
+    let string message
+    let signed exit_code
+}
+
+@ public
+fn hir_schema() → signed {
+    return envelope.schema_version()
+}
+
+@ public
+fn hir_shape_hash() → string {
+    return envelope.shape_hash()
+}
+
+@ public
+fn hir_limits() → envelope.Limits {
+    return envelope.Limits { wire = sexp.Limits { bytes = 67108864, nodes = 2000000, children = 2000000, atom_bytes = 1048576, depth = 512 }, sections = 32 }
+}
+
+@ public
+fn refusal_for_hir_error(envelope.HirError err) → Refusal {
+    match err {
+        case UnsupportedSchema let reason then return Refusal { category ← "schema", issue ← ISSUE_SCHEMA, shape ← "hir-schema", message ← "§; expected §"(reason, envelope.schema_version()), exit_code ← 2 }
+        case UnsupportedShape let reason then return Refusal { category ← "schema", issue ← ISSUE_SCHEMA, shape ← "hir-shape", message ← "§; expected §"(reason, envelope.shape_hash()), exit_code ← 2 }
+        case UnsupportedFeature let reason then return Refusal { category ← "unsupported", issue ← ISSUE_UNSUPPORTED, shape ← "hir-feature", message ← reason, exit_code ← 2 }
+        case UnsupportedConstruct let reason then return Refusal { category ← "unsupported", issue ← ISSUE_UNSUPPORTED, shape ← "hir-construct", message ← reason, exit_code ← 2 }
+        case LimitExceeded let reason then return Refusal { category ← "sexp", issue ← ISSUE_SEXP, shape ← "hir-limits", message ← reason, exit_code ← 65 }
+        case Malformed let reason, node then return Refusal { category ← "sexp", issue ← ISSUE_SEXP, shape ← "hir-envelope", message ← reason, exit_code ← 65 }
+        case InvalidReference let reason then return Refusal { category ← "schema", issue ← ISSUE_SCHEMA, shape ← "hir-envelope", message ← reason, exit_code ← 2 }
+        case AliasCycle let reason then return Refusal { category ← "schema", issue ← ISSUE_SCHEMA, shape ← "hir-envelope", message ← reason, exit_code ← 2 }
+        case WrongOwner let reason then return Refusal { category ← "schema", issue ← ISSUE_SCHEMA, shape ← "hir-envelope", message ← reason, exit_code ← 2 }
+    }
+}
+
+fn find_header_node(sexp.Tree tree, signed artifact_id) → signed {
+    mut bool first ← true
+
+    for from sexp.kids_of(tree, artifact_id) let kid {
+        if first {
+            first ← false
+            continue
+        }
+
+        if sexp.is_list(tree, kid) {
+            let list<signed> ks ← sexp.kids_of(tree, kid)
+
+            if ks.length() ≻ 0 and sexp.text(tree, ks[0]) ≡ "header" {
+                return kid
+            }
+        }
+    }
+
+    return -1
+}
+
+@ public
+fn verify_hir_header(sexp.Tree tree, signed artifact_id) → Refusal ∪ none {
+    if artifact_id ≺ 0 or ¬ sexp.is_list(tree, artifact_id) {
+        return Refusal { category ← "unsupported", issue ← ISSUE_UNSUPPORTED, shape ← "malformed HIR", message ← "expected (artifact ...) root", exit_code ← 2 }
+    }
+
+    let signed header_id ← find_header_node(tree, artifact_id)
+
+    if header_id ≺ 0 then return Refusal { category ← "schema", issue ← ISSUE_SCHEMA, shape ← "hir-schema", message ← "missing HIR header; expected schema §"(envelope.schema_version()), exit_code ← 2 }
+
+    do {
+        envelope.verify_header_version(tree, header_id)
+        return null
+    }
+    catch err {
+        return refusal_for_hir_error(err)
+    }
+}
+
+@ public
 fn capabilities_json() → string {
-    return «{
-  "protocol_version": 1,
-  "target": "cobol",
-  "description": "Pure-Faber GnuCOBOL free-format source emitter plugin consuming +++ sexp hir",
-  "output_extension": "cob",
-  "supports_package": false,
-  "supports_build": false,
-  "supports_run": false,
-  "input_tiers": ["hir"],
-  "schema_versions": {
-    "hir": 169
-  }
-}»
+    return «{↵  "protocol_version": 1,↵  "target": "cobol",↵  "description": "Pure-Faber GnuCOBOL free-format source emitter plugin consuming +++ sexp hir",↵  "output_extension": "cob",↵  "supports_package": false,↵  "supports_build": false,↵  "supports_run": false,↵  "input_tiers": ["hir"],↵  "schema_versions": {↵    "hir": §↵  }↵}»(envelope.schema_version())
 }
 
 @ public
@@ -68,13 +139,7 @@ fn read_all_stdin() → string {
 
 @ public
 fn write_refusal(string kind, string category, string issue, string shape, string message) → void {
-    let string line ← «{"kind":§,"category":§,"issue":§,"target":"cobol","shape":§,"message":§}»(
-        json_escape(kind),
-        json_escape(category),
-        json_escape(issue),
-        json_escape(shape),
-        json_escape(message)
-    )
+    let string line ← «{"kind":§,"category":§,"issue":§,"target":"cobol","shape":§,"message":§}»(json_escape(kind), json_escape(category), json_escape(issue), json_escape(shape), json_escape(message))
 
     do {
         console.warn_line(line)
@@ -87,4 +152,45 @@ fn write_refusal(string kind, string category, string issue, string shape, strin
 fn json_escape(string s) → string {
     let string escaped ← s.replace("\\", "\\\\").replace(«"», «\\"»).replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
     return «"§"»(escaped)
+}
+
++++ faber test
+import from "./protocol" let protocol
+
+import from "norma:hir/envelope" let envelope
+
+import from "norma:sexp" let sexp
+
+describe "cobol protocol HIR identity" {
+    test "capabilities derive schema version from shared envelope identity" {
+        let string caps ← protocol.capabilities_json()
+        assert caps.contains(«"hir": §»(envelope.schema_version()))
+        assert protocol.hir_schema() ≡ envelope.schema_version()
+        assert protocol.hir_shape_hash() ≡ envelope.shape_hash()
+    }
+
+    test "header admission accepts live identity and refuses stale 169 and bad shape" {
+        let string ok_src ← "(artifact (header § §))"(envelope.schema_version(), envelope.shape_hash())
+        let sexp.Tree ok_tree ← sexp.parse(ok_src) ⊥ sexp.Tree { nodes ← [], kids ← [], root ← 0 }
+        assert protocol.verify_hir_header(ok_tree, ok_tree.root) ⊨ none
+
+        let sexp.Tree stale_tree ← sexp.parse("(artifact (header 169 8636301201451487047))") ⊥ sexp.Tree { nodes ← [], kids ← [], root ← 0 }
+        let protocol.Refusal ∪ none stale_ref ← protocol.verify_hir_header(stale_tree, stale_tree.root)
+        assert stale_ref ⊭ none
+        let protocol.Refusal stale ↤ stale_ref
+        assert stale.category ≡ "schema"
+        assert stale.issue ≡ protocol.ISSUE_SCHEMA
+        assert stale.shape ≡ "hir-schema"
+        assert stale.exit_code ≡ 2
+
+        let string bad_shape_src ← "(artifact (header § 8636301201451487047))"(envelope.schema_version())
+        let sexp.Tree bad_shape_tree ← sexp.parse(bad_shape_src) ⊥ sexp.Tree { nodes ← [], kids ← [], root ← 0 }
+        let protocol.Refusal ∪ none shape_ref ← protocol.verify_hir_header(bad_shape_tree, bad_shape_tree.root)
+        assert shape_ref ⊭ none
+        let protocol.Refusal bad_shape ↤ shape_ref
+        assert bad_shape.category ≡ "schema"
+        assert bad_shape.issue ≡ protocol.ISSUE_SCHEMA
+        assert bad_shape.shape ≡ "hir-shape"
+        assert bad_shape.exit_code ≡ 2
+    }
 }
