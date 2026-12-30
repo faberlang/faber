@@ -4,7 +4,7 @@ locale = "en"
 +++ faber
 # Canonical S-expression writer for target-free LIR schema 1.
 #
-# Matches crates/radix-lir/src/sexp.rs and crates/handroll/src/sexp.rs
+# Matches crates/radix-lir/src/sexp.rs and crates/radix-sexp/src/sexp.rs
 # (INDENT = 2, MAX_WIDTH = 72, identical escaping and symbol quoting).
 import from "faber:lir/types"
 import from "faber:lir/ir"

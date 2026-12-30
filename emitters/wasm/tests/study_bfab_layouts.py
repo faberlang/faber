@@ -11,7 +11,7 @@ and optionally real public package inputs (e.g.
 `corpus/product/const-list-membership-across-modules`), strictly refusing full
 local provider carriage on m36/m80.
 
-Parses every S-expression payload using exact `crates/handroll/src/sexp.rs`
+Parses every S-expression payload using exact `crates/radix-sexp/src/sexp.rs`
 value-model semantics (lists, bare symbols, bar-quoted symbols, strings,
 exact signed `i128`, exact unsigned `u64`, IEEE-754 `f64`, `#true`/`#false`,
 `#t`/`#f`, `#nil`), computes exact byte breakdowns for all candidate layouts,
@@ -213,7 +213,7 @@ def decode_sleb128(buf: bytes | bytearray | memoryview, pos: int) -> tuple[int, 
 
 
 # =============================================================================
-# S-EXPRESSION VALUE MODEL (matching crates/handroll/src/sexp.rs)
+# S-EXPRESSION VALUE MODEL (matching crates/radix-sexp/src/sexp.rs)
 # =============================================================================
 
 
@@ -296,7 +296,7 @@ def split_hir_section(doc: bytes) -> tuple[bytes, bytes, bytes]:
 
 
 def _numeric_shape(text: bytes) -> int:
-    """0 = non-numeric, 1 = integer, 2 = float (exact match to handroll::sexp::numeric_shape)."""
+    """0 = non-numeric, 1 = integer, 2 = float (exact match to radix_sexp::sexp::numeric_shape)."""
     if text.startswith((b"+", b"-")):
         body = text[1:]
     else:
@@ -360,7 +360,7 @@ def _decode_quoted(data: bytes, start: int, quote: int) -> tuple[str, int]:
             raise ValueError(f"unterminated quoted atom at byte {start - 1}")
         i = m.start()
         seg = data[pos:i]
-        # Fast control-byte check matching handroll (< 0x20 or 0x7f).
+        # Fast control-byte check matching radix_sexp::sexp (< 0x20 or 0x7f).
         if b"\n" in seg or b"\r" in seg or b"\t" in seg or _BAD_CTRL_RE.search(seg) is not None:
             raise ValueError(f"control byte in quoted atom at byte {pos}")
         ch = data[i]
@@ -419,7 +419,7 @@ def _skip_ignorable(data: bytes, pos: int) -> int:
 
 
 def _classify_atom(text: bytes) -> tuple[str, Any]:
-    """Classify a bare atom matching `crates/handroll/src/sexp.rs`."""
+    """Classify a bare atom matching `crates/radix-sexp/src/sexp.rs`."""
     if text[0] == 35:  # '#'
         if text == b"#true":
             return "bool", True
