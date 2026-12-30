@@ -780,3 +780,122 @@ fn subgroup_parallel_topk_256_k8_validates_and_matches_reference() {
         );
     }
 }
+
+#[test]
+fn subgroup_parallel_topk_rank3_non_divisible_width_matches_reference() {
+    let outer = 2usize;
+    let width = 250usize;
+    let inner = 3usize;
+    let k = 8usize;
+    let out_len = outer * k * inner;
+
+    for descending in [true, false] {
+        let extreme_tie = if descending { 10.0f32 } else { -10.0f32 };
+        let sign = if descending { 1.0f32 } else { -1.0f32 };
+        let mut data = vec![0.0f32; outer * width * inner];
+        for o in 0..outer {
+            for i in 0..width {
+                for inn in 0..inner {
+                    let base = ((i as i32 * 37 + o as i32 * 19 + inn as i32 * 53) % 241 - 120)
+                        as f32
+                        * 0.05;
+                    let v = match (o, inn, i) {
+                        // Tail tie and tail NaN in the final partial iteration.
+                        (0, 0, 247 | 248) => extreme_tie,
+                        (0, 0, 249) => f32::NAN,
+                        // Cross-iteration tie between an early lane and the tail, plus tail NaN.
+                        (0, 1, 5 | 248) => extreme_tie,
+                        (0, 1, 247) => f32::NAN,
+                        // Infinities and NaN in the tail.
+                        (0, 2, 246) => f32::NAN,
+                        (0, 2, 248) => f32::INFINITY,
+                        (0, 2, 249) => f32::NEG_INFINITY,
+                        // Signed-zero tie in the tail; all other entries strictly worse than 0.0
+                        // so any leaked zero_val from inactive tail lanes also fails.
+                        (1, 0, 247) => -0.0f32,
+                        (1, 0, 248) => 0.0f32,
+                        (1, 0, 249) => f32::NAN,
+                        (1, 0, _) => -sign * (i as f32 + 1.0) * 0.01,
+                        // Winning tie straddling a tail NaN.
+                        (1, 1, 244 | 249) => extreme_tie,
+                        (1, 1, 245) => f32::NAN,
+                        // All-NaN slice: catches any leaked zero_val and verifies NaN tie order.
+                        (1, 2, _) => f32::NAN,
+                        _ => base,
+                    };
+                    data[(o * width + i) * inner + inn] = v;
+                }
+            }
+        }
+
+        let spec = TopkSpec {
+            name: "rank3_topk250".into(),
+            outer: Size::lit(outer as u64),
+            width: width as u64,
+            inner: Size::lit(inner as u64),
+            k: k as u64,
+            runtime_width: None,
+            descending,
+            elem: ScalarType::F32,
+            params: vec![
+                TopkParam::Input("b0".into(), ScalarType::F32),
+                TopkParam::ValuesOut("b1".into(), ScalarType::F32),
+                TopkParam::IndicesOut("b2".into()),
+            ],
+            determinism: Determinism::Bounded,
+        };
+        let layout =
+            compute_topk_layout(&[outer as i64, width as i64, inner as i64], k as i64, 1).unwrap();
+        let expected = select_topk_indices(&layout, descending, |off| TopkKey::F32(data[off]));
+        let expected_vals: Vec<u32> = expected
+            .iter()
+            .map(|&(off, _)| data[off].to_bits())
+            .collect();
+        let expected_indices: Vec<u32> = expected.iter().map(|&(_, idx)| idx).collect();
+
+        for target in [
+            Target::metal(),
+            Target::nvptx_sm80(),
+            Target::amdgcn_gfx942(),
+        ] {
+            assert_ne!(
+                width % target.subgroup_width as usize,
+                0,
+                "{}: width must not be divisible by subgroup_width",
+                target.id
+            );
+            let program = build(&spec, &target, KernelTier::Default).unwrap().unwrap();
+            validate(&program, &target).unwrap_or_else(|e| panic!("{}: {e:?}", target.id));
+            assert_eq!(
+                program.stages[0].launch.workgroup[0].literal().unwrap(),
+                Some(u64::from(target.subgroup_width)),
+                "{}: expected subgroup-parallel topk launch",
+                target.id
+            );
+            let mut memory = Memory::new()
+                .with_buffer("b0", Buffer::from_f32(&data))
+                .with_buffer("b1", Buffer::zeroed(ScalarType::F32, out_len))
+                .with_buffer("b2", Buffer::zeroed(ScalarType::U32, out_len));
+            run(&program, &mut memory)
+                .unwrap_or_else(|e| panic!("oracle {} descending={descending}: {e}", target.id));
+            assert_eq!(
+                memory.buffer("b2").unwrap().u32s(),
+                expected_indices.as_slice(),
+                "{} descending={descending}: subgroup topk indices mismatch",
+                target.id
+            );
+            let got_vals: Vec<u32> = memory
+                .buffer("b1")
+                .unwrap()
+                .f32s()
+                .iter()
+                .map(|v| v.to_bits())
+                .collect();
+            assert_eq!(
+                got_vals, expected_vals,
+                "{} descending={descending}: subgroup topk value bits mismatch",
+                target.id
+            );
+        }
+    }
+}
