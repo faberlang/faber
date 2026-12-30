@@ -1091,6 +1091,7 @@ pub fn reconstruct_unit_space_domains_with_providers(
     let mut flat_providers = Vec::new();
     collect_providers_flat(provider_units, &mut flat_providers);
 
+    let mut pending = Vec::new();
     for surface in resolver.imported_space_surfaces() {
         if types.space_domain(surface.space_def_id).is_some() || types.space_mapping(surface.space_def_id).is_some() {
             continue;
@@ -1120,10 +1121,19 @@ pub fn reconstruct_unit_space_domains_with_providers(
             domain = domain_from_file_interface(iface, &canonical_name);
             mapping = iface
                 .exports
-                .values()
-                .find_map(|export| match &export.kind {
-                    FileExportKind::Space(space) if space.name == canonical_name => space.mapping.clone(),
+                .get(&canonical_name)
+                .and_then(|export| match &export.kind {
+                    FileExportKind::Space(space) => space.mapping.clone(),
                     _ => None,
+                })
+                .or_else(|| {
+                    iface
+                        .exports
+                        .values()
+                        .find_map(|export| match &export.kind {
+                            FileExportKind::Space(space) if space.name == canonical_name => space.mapping.clone(),
+                            _ => None,
+                        })
                 });
         }
 
@@ -1152,58 +1162,110 @@ pub fn reconstruct_unit_space_domains_with_providers(
             }
         }
 
-        if let Some(mapping) = mapping {
-            let imported = (|| {
-                let domain = crate::file_interface::import_space_ref_with_identity(
-                    &mapping.domain,
-                    types,
-                    interner,
-                    Some(resolver),
-                    surface.identity.as_ref(),
-                )?;
-                let codomain = crate::file_interface::import_space_ref_with_identity(
-                    &mapping.codomain,
-                    types,
-                    interner,
-                    Some(resolver),
-                    surface.identity.as_ref(),
-                )?;
-                let alias = mapping
-                    .alias
-                    .as_ref()
-                    .map(|reference| {
-                        crate::file_interface::import_space_ref_with_identity(
-                            reference,
-                            types,
-                            interner,
-                            Some(resolver),
-                            surface.identity.as_ref(),
-                        )
-                    })
-                    .transpose()?;
-                Ok::<_, crate::file_interface::FileInterfaceError>(radix_types::space::SpaceMappingSpec {
-                    type_param_names: mapping
-                        .type_param_names
-                        .iter()
-                        .map(|name| interner.intern(name))
-                        .collect(),
-                    domain,
-                    codomain,
-                    alias,
-                })
-            })();
-            if let Ok(mapping) = imported {
-                types.register_space_mapping(surface.space_def_id, mapping);
-            }
-        }
-        if let Some(domain) = domain {
-            resolver.install_space_domain_snapshot_with_identity(
-                surface.space_def_id,
-                &domain,
+        pending.push((surface, mapping, domain));
+    }
+
+    // Install mappings before domains so hash-map order never hides a mapping-valued axis target.
+    let mut installed_mappings = Vec::new();
+    for (surface, mapping, _) in &pending {
+        let Some(mapping) = mapping else {
+            continue;
+        };
+        let imported = (|| {
+            let domain = crate::file_interface::import_space_ref_with_identity(
+                &mapping.domain,
                 types,
                 interner,
+                Some(resolver),
                 surface.identity.as_ref(),
-            );
+            )?;
+            let codomain = crate::file_interface::import_space_ref_with_identity(
+                &mapping.codomain,
+                types,
+                interner,
+                Some(resolver),
+                surface.identity.as_ref(),
+            )?;
+            let alias = mapping
+                .alias
+                .as_ref()
+                .map(|reference| {
+                    crate::file_interface::import_space_ref_with_identity(
+                        reference,
+                        types,
+                        interner,
+                        Some(resolver),
+                        surface.identity.as_ref(),
+                    )
+                })
+                .transpose()?;
+            Ok::<_, crate::file_interface::FileInterfaceError>(radix_types::space::SpaceMappingSpec {
+                type_param_names: mapping
+                    .type_param_names
+                    .iter()
+                    .map(|name| interner.intern(name))
+                    .collect(),
+                domain,
+                codomain,
+                alias,
+            })
+        })();
+        if let Ok(mapping) = imported {
+            types.register_space_mapping(surface.space_def_id, mapping);
+            installed_mappings.push(surface.space_def_id);
+        }
+    }
+
+    let mut installed_domains = Vec::new();
+    for (surface, _, domain) in &pending {
+        let Some(domain) = domain else {
+            continue;
+        };
+        resolver.install_space_domain_snapshot_with_identity(
+            surface.space_def_id,
+            domain,
+            types,
+            interner,
+            surface.identity.as_ref(),
+        );
+        if types.space_domain(surface.space_def_id).is_some() {
+            installed_domains.push(surface.space_def_id);
+        }
+    }
+
+    // Revalidate reconstructed mappings and domains to fixed point so corrupt, cyclic, or
+    // dangling operand references from stale provider metadata cannot persist after reload.
+    let mut removed_mapping = true;
+    while removed_mapping {
+        removed_mapping = false;
+        for &space_def_id in &installed_mappings {
+            if types.space_mapping(space_def_id).is_none() {
+                continue;
+            }
+            if !crate::file_interface::validate_space_mapping_ref(space_def_id, types, false) {
+                types.remove_space_mapping(space_def_id);
+                removed_mapping = true;
+            }
+        }
+    }
+
+    let mut removed_domain = true;
+    while removed_domain {
+        removed_domain = false;
+        for &space_def_id in &installed_domains {
+            let Some(domain_snapshot) = types.space_domain(space_def_id).cloned() else {
+                continue;
+            };
+            if !crate::file_interface::validate_space_domain_references(&domain_snapshot, types, false)
+                || !crate::file_interface::validate_space_predicate_for_domain(
+                    &domain_snapshot.predicate,
+                    &domain_snapshot,
+                    types,
+                )
+            {
+                types.remove_space_domain(space_def_id);
+                removed_domain = true;
+            }
         }
     }
 

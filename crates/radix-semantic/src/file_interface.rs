@@ -2733,7 +2733,12 @@ fn interface_space_ref_identity<'a>(
         InterfaceSpaceRef::Specialize { base, .. } | InterfaceSpaceRef::Refine { base, .. } => {
             interface_space_ref_identity(base)
         }
-        InterfaceSpaceRef::Mapping { .. } | InterfaceSpaceRef::Binary { .. } => None,
+        InterfaceSpaceRef::Mapping { domain, codomain } => {
+            let domain_id = interface_space_ref_identity(domain);
+            let codomain_id = interface_space_ref_identity(codomain);
+            domain_id.filter(|id| Some(*id) == codomain_id)
+        }
+        InterfaceSpaceRef::Binary { .. } => None,
     }
 }
 
@@ -2879,7 +2884,7 @@ fn import_space_ref_inner(
     }
 }
 
-pub(crate) fn validate_space_predicate_for_domain(
+pub fn validate_space_predicate_for_domain(
     expr: &SpacePredicateExpr,
     domain: &SpaceDomainSpec,
     types: &TypeTable,
@@ -2887,6 +2892,200 @@ pub(crate) fn validate_space_predicate_for_domain(
     validate_space_predicate_against_axes(expr, domain.axes.len(), types, &|index| {
         domain.axes.get(index).map(|axis| &axis.domain)
     })
+}
+
+/// Validate every nested space/mapping reference inside `domain`'s coordinate axes.
+///
+/// When `allow_deferred` is `true` (Phase 2, before every namespace's domains and mappings
+/// are installed), unresolved nominal targets are permitted until Phase 2c revalidation.
+pub fn validate_space_domain_references(
+    domain: &SpaceDomainSpec,
+    types: &mut TypeTable,
+    allow_deferred: bool,
+) -> bool {
+    let mut active = handroll::FxHashSet::default();
+    active.insert(domain.space_def_id);
+    domain.axes.iter().all(|axis| match &axis.domain {
+        SpaceAxisDomain::Values(_) | SpaceAxisDomain::IntRange { .. } => true,
+        SpaceAxisDomain::Space(source) => {
+            validate_space_ref_inner(source, types, allow_deferred, true, &mut active, 0)
+        }
+    })
+}
+
+/// Validate one installed mapping space's operands, alias chain, and nested references.
+///
+/// When `allow_deferred` is `true`, unresolved nominal targets are permitted until Phase 2c
+/// revalidation.
+pub fn validate_space_mapping_ref(
+    space_def_id: DefId,
+    types: &mut TypeTable,
+    allow_deferred: bool,
+) -> bool {
+    let mut active = handroll::FxHashSet::default();
+    validate_space_ref_inner(
+        &radix_types::SpaceRef::Named(space_def_id),
+        types,
+        allow_deferred,
+        false,
+        &mut active,
+        0,
+    )
+}
+
+fn validate_space_ref_inner(
+    source: &radix_types::SpaceRef,
+    types: &mut TypeTable,
+    allow_deferred: bool,
+    require_monomorphic_mapping: bool,
+    active: &mut handroll::FxHashSet<DefId>,
+    depth: usize,
+) -> bool {
+    if depth >= 128 {
+        return false;
+    }
+    match source {
+        radix_types::SpaceRef::Named(def_id) => {
+            if let Some(spec) = types.space_mapping(*def_id).cloned() {
+                if require_monomorphic_mapping && !spec.type_param_names.is_empty() {
+                    return false;
+                }
+                if !active.insert(*def_id) {
+                    return false;
+                }
+                let ok = if !spec.type_param_names.is_empty() {
+                    // Generic mapping declarations remain valid definitions when their own
+                    // operand references resolve without cycles; specialized uses are checked
+                    // separately via `SpaceRef::Specialize`.
+                    if let Some(alias) = &spec.alias {
+                        validate_space_ref_inner(
+                            alias,
+                            types,
+                            allow_deferred,
+                            false,
+                            active,
+                            depth + 1,
+                        )
+                    } else {
+                        validate_space_ref_inner(
+                            &spec.domain,
+                            types,
+                            allow_deferred,
+                            false,
+                            active,
+                            depth + 1,
+                        ) && validate_space_ref_inner(
+                            &spec.codomain,
+                            types,
+                            allow_deferred,
+                            false,
+                            active,
+                            depth + 1,
+                        )
+                    }
+                } else {
+                    match radix_types::space_mapping::mapping_operands(source, types) {
+                        Ok(Some(operands)) => {
+                            (!require_monomorphic_mapping || operands.refinements.is_empty())
+                                && validate_space_ref_inner(
+                                    &operands.domain,
+                                    types,
+                                    allow_deferred,
+                                    false,
+                                    active,
+                                    depth + 1,
+                                )
+                                && validate_space_ref_inner(
+                                    &operands.codomain,
+                                    types,
+                                    allow_deferred,
+                                    false,
+                                    active,
+                                    depth + 1,
+                                )
+                        }
+                        Ok(None) | Err(_) => false,
+                    }
+                };
+                active.remove(def_id);
+                ok
+            } else if let Some(spec) = types.space_domain(*def_id).cloned() {
+                if !active.insert(*def_id) {
+                    return false;
+                }
+                let ok = spec.axes.iter().all(|axis| match &axis.domain {
+                    SpaceAxisDomain::Values(_) | SpaceAxisDomain::IntRange { .. } => true,
+                    SpaceAxisDomain::Space(nested) => validate_space_ref_inner(
+                        nested,
+                        types,
+                        allow_deferred,
+                        true,
+                        active,
+                        depth + 1,
+                    ),
+                });
+                active.remove(def_id);
+                ok
+            } else {
+                allow_deferred
+            }
+        }
+        radix_types::SpaceRef::Mapping { domain, codomain } => {
+            validate_space_ref_inner(domain, types, allow_deferred, false, active, depth + 1)
+                && validate_space_ref_inner(
+                    codomain,
+                    types,
+                    allow_deferred,
+                    false,
+                    active,
+                    depth + 1,
+                )
+        }
+        radix_types::SpaceRef::Specialize { base, .. } => {
+            if radix_types::space_mapping::is_mapping_ref(base, types) {
+                match radix_types::space_mapping::mapping_operands(source, types) {
+                    Ok(Some(operands)) => {
+                        (!require_monomorphic_mapping || operands.refinements.is_empty())
+                            && validate_space_ref_inner(
+                                &operands.domain,
+                                types,
+                                allow_deferred,
+                                false,
+                                active,
+                                depth + 1,
+                            )
+                            && validate_space_ref_inner(
+                                &operands.codomain,
+                                types,
+                                allow_deferred,
+                                false,
+                                active,
+                                depth + 1,
+                            )
+                    }
+                    Ok(None) | Err(_) => false,
+                }
+            } else {
+                validate_space_ref_inner(base, types, allow_deferred, false, active, depth + 1)
+            }
+        }
+        radix_types::SpaceRef::Refine { base, span } => {
+            if !validate_space_ref_inner(base, types, allow_deferred, false, active, depth + 1) {
+                return false;
+            }
+            if let Some(predicate) = types.space_refinement(*span).cloned()
+                && let Ok(Some(domain)) = types.resolve_space_ref_domain_readonly(base)
+                && !validate_space_predicate_for_domain(&predicate, &domain, types)
+            {
+                return false;
+            }
+            true
+        }
+        radix_types::SpaceRef::Binary { left, right, .. } => {
+            validate_space_ref_inner(left, types, allow_deferred, false, active, depth + 1)
+                && validate_space_ref_inner(right, types, allow_deferred, false, active, depth + 1)
+        }
+    }
 }
 
 fn validate_space_predicate_against_axes<'a>(
@@ -2940,6 +3139,9 @@ fn validate_space_projection_steps(
     let SpaceAxisDomain::Space(source_ref) = axis_domain else {
         return false;
     };
+    if radix_types::space_mapping::is_mapping_ref(source_ref, types) {
+        return false;
+    }
     let mut current_domain = match types.resolve_space_ref_domain_readonly(source_ref) {
         Ok(Some(domain)) => domain,
         // Forward cross-namespace import ordering may defer inner domain installation;
@@ -2978,6 +3180,9 @@ fn validate_space_projection_steps(
             let Type::Point(next_ref) = types.get(payload) else {
                 return false;
             };
+            if radix_types::space_mapping::is_mapping_ref(next_ref, types) {
+                return false;
+            }
             match types.resolve_space_ref_domain_readonly(next_ref) {
                 Ok(Some(next_domain)) => current_domain = next_domain,
                 Ok(None) => return true,
@@ -3772,6 +3977,14 @@ pub(crate) fn import_space_domain_parts_with_identity(
                 .collect::<FileInterfaceResult<Vec<_>>>()?,
         });
     }
+    for axis in &axes {
+        if let SpaceAxisDomain::Space(source) = &axis.domain {
+            let mut active = handroll::FxHashSet::default();
+            if !validate_space_ref_inner(source, types, true, true, &mut active, 0) {
+                return Err(FileInterfaceError::SpaceRefinementInvalid);
+            }
+        }
+    }
     let predicate = import_space_predicate_expr(
         &snapshot.predicate,
         types,
@@ -3797,6 +4010,7 @@ fn import_space_axis_value(
     types: &mut TypeTable,
     interner: &mut Interner,
     resolver: &Resolver,
+    interface_identity: Option<&InterfaceLibraryIdentity>,
 ) -> FileInterfaceResult<SpaceAxisValue> {
     match value {
         InterfaceSpaceAxisValue::Int(v) => Ok(SpaceAxisValue::Int(*v)),
@@ -3823,10 +4037,18 @@ fn import_space_axis_value(
         }
         InterfaceSpaceAxisValue::Nil => Ok(SpaceAxisValue::Nil),
         InterfaceSpaceAxisValue::Point { space, coordinates } => {
-            let space = import_space_ref(space, types, interner, Some(resolver))?;
+            let space = import_space_ref_with_identity(
+                space,
+                types,
+                interner,
+                Some(resolver),
+                interface_identity,
+            )?;
             let coordinates = coordinates
                 .iter()
-                .map(|coord| import_space_axis_value(coord, types, interner, resolver))
+                .map(|coord| {
+                    import_space_axis_value(coord, types, interner, resolver, interface_identity)
+                })
                 .collect::<FileInterfaceResult<Vec<_>>>()?;
             Ok(SpaceAxisValue::Point(radix_types::SpacePointValue {
                 space,
@@ -3846,7 +4068,9 @@ fn import_space_axis_domain(
     match domain {
         InterfaceSpaceAxisDomain::Values(values) => values
             .iter()
-            .map(|value| import_space_axis_value(value, types, interner, resolver))
+            .map(|value| {
+                import_space_axis_value(value, types, interner, resolver, interface_identity)
+            })
             .collect::<FileInterfaceResult<Vec<_>>>()
             .map(SpaceAxisDomain::Values),
         InterfaceSpaceAxisDomain::IntRange {
@@ -3855,8 +4079,8 @@ fn import_space_axis_domain(
             inclusive,
             step,
         } => Ok(SpaceAxisDomain::IntRange {
-            start: import_space_axis_value(start, types, interner, resolver)?,
-            end: import_space_axis_value(end, types, interner, resolver)?,
+            start: import_space_axis_value(start, types, interner, resolver, interface_identity)?,
+            end: import_space_axis_value(end, types, interner, resolver, interface_identity)?,
             inclusive: *inclusive,
             step: *step,
         }),
@@ -3880,7 +4104,8 @@ fn import_space_predicate_expr(
 ) -> FileInterfaceResult<SpacePredicateExpr> {
     match expr {
         InterfaceSpacePredicateExpr::Value(value) => {
-            import_space_axis_value(value, types, interner, resolver).map(SpacePredicateExpr::Value)
+            import_space_axis_value(value, types, interner, resolver, interface_identity)
+                .map(SpacePredicateExpr::Value)
         }
         InterfaceSpacePredicateExpr::Axis(order) => Ok(SpacePredicateExpr::Axis(*order)),
         InterfaceSpacePredicateExpr::Projection { axis, steps, ty } => {

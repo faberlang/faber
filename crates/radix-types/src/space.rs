@@ -5975,6 +5975,13 @@ impl TypeTable {
         self.space_mappings.get(&id)
     }
 
+    /// Remove checked mapping metadata, invalidating cached directional type relations.
+    pub fn remove_space_mapping(&mut self, id: DefId) -> Option<SpaceMappingSpec> {
+        let removed = self.space_mappings.remove(&id);
+        self.invalidate_assignability_memo();
+        removed
+    }
+
     /// Iterate checked domains in this table's identity space.
     pub fn space_domains(&self) -> impl Iterator<Item = (DefId, &SpaceDomainSpec)> {
         self.space_domains.iter().map(|(&id, domain)| (id, domain))

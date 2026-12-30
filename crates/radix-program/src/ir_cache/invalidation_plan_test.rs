@@ -1936,3 +1936,183 @@ fn nested_space_inner_predicate_or_method_edit_invalidates_consumer() {
         "inner space method body edit must invalidate downstream consumer"
     );
 }
+
+#[test]
+fn mapping_axis_consumer_roundtrip_reload_and_codomain_invalidation() {
+    use radix_module::hir::HirItemKind;
+    use radix_types::{
+        SpaceRef,
+        space_count::SpaceCount,
+        space_expr::{SpaceExprArena, SpaceMemberCount},
+        space_mapping::member_count,
+    };
+
+    let p = pkg("mapping-axis-invalidation", "0.1.0", "root");
+    let main_id = mod_id(&p, "src/main.fab");
+
+    let write_fixture = |base: &std::path::Path, codomain: &str, note: &str, main_src: &str| {
+        let vendor_home = base.join("vendor");
+        let extlib_dir = vendor_home.join("extlib");
+        let consumer_dir = base.join("consumer");
+        write_file(
+            &extlib_dir.join("faber.toml"),
+            "[package]\nname = \"extlib\"\nversion = \"0.1.0\"\n\n[library]\nprovider = \"extlib\"\n\n[paths]\nsource = \"src\"\n\n[build]\nkind = \"lib\"\ntargets = [\"rust\"]\n",
+        );
+        write_file(
+            &extlib_dir.join("src/topology.fab"),
+            &format!(
+                "+++\nlocale = \"en\"\n+++\n\n{note}\n@ public\nspace Bit {{\n    axis bool b ∈ [false, true]\n}}\n\n@ public\nspace AltBit {{\n    axis bool b ∈ [false, true]\n}}\n\n@ public\nspace Rule = Bit → {codomain}\n\n@ public\nspace Config {{\n    axis point<Rule> r ∈ Rule\n}}\n"
+            ),
+        );
+        write_file(
+            &consumer_dir.join("faber.toml"),
+            "[package]\nname = \"mapping-axis-invalidation\"\nversion = \"0.1.0\"\nedition = \"balbus\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[locale]\nlocale = \"en\"\n",
+        );
+        write_file(&consumer_dir.join("src/main.fab"), main_src);
+        (vendor_home, consumer_dir)
+    };
+
+    let apply_twice_main = "+++ toml\nlocale = \"en\"\n\n+++ faber\nimport from \"extlib:topology\" let topo\n\n@ public\nspace LocalCfg = topo.Config\n\nfn apply_twice(point<topo.Config> cfg, point<topo.Bit> x) → point<topo.Bit> {\n    let point<topo.Rule> r1 ← cfg.r\n    let point<topo.Rule> r2 ← cfg.r\n    let point<topo.Bit> mid ← r1(x)\n    return r2(mid)\n}\n";
+    let project_rule_main = "+++ toml\nlocale = \"en\"\n\n+++ faber\nimport from \"extlib:topology\" let topo\n\n@ public\nspace LocalCfg = topo.Config\n\nfn project_rule(point<topo.Config> cfg) → point<topo.Rule> {\n    return cfg.r\n}\n";
+
+    let tmp = TempDir::new().expect("tempdir");
+    let (vendor_dir, consumer_dir) = write_fixture(tmp.path(), "Bit", "# v1", apply_twice_main);
+
+    // Cold analysis: consumer typechecks double use of imported mapping axis and call application.
+    let analyze = || {
+        let config = Config::default().with_target(Target::HirRust);
+        analyze_package_spec(
+            &config,
+            discover_package(&consumer_dir).expect("discover consumer"),
+            &LibraryResolver::with_optional_home(Some(vendor_dir.clone())),
+            false,
+            None,
+            &test_analysis_seams(),
+        )
+    };
+    let program = analyze().expect("analyze mapping-axis consumer");
+    let node = program
+        .nodes
+        .values()
+        .find(|node| {
+            node.analysis.hir.items.iter().any(|item| {
+                matches!(&item.kind, HirItemKind::Space(space) if node.analysis.interner.resolve(space.name) == "LocalCfg")
+            })
+        })
+        .expect("consumer node");
+    let local_cfg_id = node
+        .analysis
+        .hir
+        .items
+        .iter()
+        .find_map(|item| match &item.kind {
+            HirItemKind::Space(space)
+                if node.analysis.interner.resolve(space.name) == "LocalCfg" =>
+            {
+                Some(item.def_id)
+            }
+            _ => None,
+        })
+        .expect("LocalCfg def_id");
+    let mut cold_types = node.analysis.types.clone();
+    let mut cold_arena = SpaceExprArena::default();
+    let Some(SpaceMemberCount::Exact(cold_count)) = member_count(
+        &SpaceRef::Named(local_cfg_id),
+        &mut cold_types,
+        &mut cold_arena,
+    )
+    .expect("cold count") else {
+        panic!("expected exact cold count for mapping-axis LocalCfg");
+    };
+    assert_eq!(
+        cold_arena.materialize(cold_count, 128),
+        Some(SpaceCount::from(4_u128))
+    );
+
+    // FHIR S-exp reload preserves identical mapping-axis domain count.
+    let artifact =
+        radix_module::hir::serialize::from_analyzed(&node.analysis, "mapping-axis", "main.fab");
+    let encoded = radix_hir_fhir::encode_sexp(&artifact).expect("encode HIR");
+    let loaded = radix_module::hir::artifact::load_package_unit_sexp(&encoded).expect("load HIR");
+    let loaded_cfg_id = loaded
+        .hir
+        .items
+        .iter()
+        .find_map(|item| match &item.kind {
+            HirItemKind::Space(space) if loaded.interner.resolve(space.name) == "LocalCfg" => {
+                Some(item.def_id)
+            }
+            _ => None,
+        })
+        .expect("reloaded LocalCfg def_id");
+    let mut reloaded_types = loaded.types.clone();
+    let mut reloaded_arena = SpaceExprArena::default();
+    let Some(SpaceMemberCount::Exact(reloaded_count)) = member_count(
+        &SpaceRef::Named(loaded_cfg_id),
+        &mut reloaded_types,
+        &mut reloaded_arena,
+    )
+    .expect("reloaded count") else {
+        panic!("expected exact reloaded count for mapping-axis LocalCfg");
+    };
+    assert_eq!(
+        reloaded_arena.materialize(reloaded_count, 128),
+        Some(SpaceCount::from(4_u128))
+    );
+
+    // Editing ONLY the provider mapping's codomain rejects `apply_twice` because `r1(x)` now
+    // yields `point<topo.AltBit>` instead of `point<topo.Bit>`.
+    write_fixture(tmp.path(), "AltBit", "# v1", apply_twice_main);
+    let Err(diags) = analyze() else {
+        panic!("codomain edit must break point<topo.Bit> return");
+    };
+    assert!(
+        diags
+            .iter()
+            .any(|d| matches!(d.message.as_str(), "E0877" | "E0900" | "E1040")),
+        "expected type mismatch diagnostic after codomain edit, got {diags:?}"
+    );
+
+    // With a codomain-agnostic consumer, comment-only edits stay cache hits and codomain-only
+    // edits invalidate the consumer with zero false positives.
+    write_fixture(tmp.path(), "Bit", "# v1", project_rule_main);
+    let (base_snap, base_gt) = analyze_and_capture_declaration_only(
+        &p,
+        &consumer_dir,
+        &vendor_dir,
+        ProviderCarriageMode::OmitCarried,
+        None,
+    );
+    write_fixture(tmp.path(), "Bit", "# v2", project_rule_main);
+    let (noop_snap, noop_gt) = analyze_and_capture_declaration_only(
+        &p,
+        &consumer_dir,
+        &vendor_dir,
+        ProviderCarriageMode::OmitCarried,
+        None,
+    );
+    let noop_plan = plan_invalidation(Some(&base_snap), &noop_snap);
+    let noop_report = audit_plan_against_fresh_builds(&noop_plan, &base_gt, &noop_gt);
+    assert_eq!(noop_report.total_false_positives, 0);
+    assert!(
+        noop_plan.units[&main_id].frontend_analysis.is_hit(),
+        "comment-only edit on mapping-axis provider must keep consumer cache hit: {:?}",
+        noop_plan.units[&main_id].frontend_analysis
+    );
+
+    write_fixture(tmp.path(), "AltBit", "# v1", project_rule_main);
+    let (codomain_snap, codomain_gt) = analyze_and_capture_declaration_only(
+        &p,
+        &consumer_dir,
+        &vendor_dir,
+        ProviderCarriageMode::OmitCarried,
+        None,
+    );
+    let codomain_plan = plan_invalidation(Some(&base_snap), &codomain_snap);
+    let codomain_report = audit_plan_against_fresh_builds(&codomain_plan, &base_gt, &codomain_gt);
+    assert_eq!(codomain_report.total_false_positives, 0);
+    assert!(
+        !codomain_plan.units[&main_id].frontend_analysis.is_hit(),
+        "provider mapping codomain edit must invalidate downstream consumer"
+    );
+}

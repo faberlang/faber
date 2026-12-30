@@ -1953,3 +1953,381 @@ fn nested_domain_witnesses_deduplicate_and_dangling_projections_fail() {
         "invalid alpha.BadLink domain must be removed after Phase 2c rejection"
     );
 }
+
+#[test]
+fn mapping_axis_roundtrip_validation_and_corrupt_ref_refusals() {
+    use crate::file_interface::{
+        InterfaceAppliedArg, InterfaceIndexSnapshot, InterfaceSpaceAxisDomain,
+        InterfaceSpaceAxisValue, InterfaceSpaceDomain, InterfaceSpaceDomainAxis,
+        InterfaceSpaceMapping, InterfaceSpacePredicateExpr, InterfaceSpacePredicateProjectionStep,
+        InterfaceSpaceRef, import_space_domain_parts_with_identity, import_space_ref_with_identity,
+    };
+    use radix_types::{SpaceAxisDomain, SpaceRef};
+
+    let alpha_id = module_identity("alpha");
+    let zeta_id = module_identity("zeta");
+    let named_space = |identity: &InterfaceLibraryIdentity, name: &str| {
+        InterfaceSpaceRef::Named(InterfaceNominalType {
+            kind: InterfaceNominalKind::Space,
+            kind_guessed: false,
+            name: name.into(),
+            identity: Some(identity.clone()),
+        })
+    };
+    let space_export = |name: &str,
+                        params: Vec<InterfaceGenericParam>,
+                        is_derived: bool,
+                        domain: Option<InterfaceSpaceDomain>,
+                        mapping: Option<InterfaceSpaceMapping>| FileExport {
+        name: name.into(),
+        kind: FileExportKind::Space(InterfaceSpaceExport {
+            name: name.into(),
+            params,
+            axes: vec![],
+            methods: vec![],
+            is_derived,
+            domain,
+            mapping,
+        }),
+    };
+    let bit_domain = InterfaceSpaceDomain {
+        type_param_names: vec![],
+        axes: vec![InterfaceSpaceDomainAxis {
+            name: "b".into(),
+            origin: None,
+            ty: InterfaceTypeSnapshot::Primitive(Primitive::Bool),
+            domain: InterfaceSpaceAxisDomain::Values(vec![
+                InterfaceSpaceAxisValue::Bool(false),
+                InterfaceSpaceAxisValue::Bool(true),
+            ]),
+            extent: InterfaceIndexSnapshot::Literal(2),
+            requires_runtime_uniqueness_check: false,
+        }],
+        methods: vec![],
+        predicate: InterfaceSpacePredicateExpr::Value(InterfaceSpaceAxisValue::Bool(true)),
+    };
+    let axis_domain_for = |source: InterfaceSpaceRef| InterfaceSpaceDomain {
+        type_param_names: vec![],
+        axes: vec![InterfaceSpaceDomainAxis {
+            name: "r".into(),
+            origin: None,
+            ty: InterfaceTypeSnapshot::Point(Box::new(source.clone())),
+            domain: InterfaceSpaceAxisDomain::Space(source),
+            extent: InterfaceIndexSnapshot::Unspecified,
+            requires_runtime_uniqueness_check: false,
+        }],
+        methods: vec![],
+        predicate: InterfaceSpacePredicateExpr::Value(InterfaceSpaceAxisValue::Bool(true)),
+    };
+
+    let zeta_bit = named_space(&zeta_id, "Bit");
+    let zeta_missing = named_space(&zeta_id, "Missing");
+    let zeta_rule = named_space(&zeta_id, "Rule");
+    let zeta_m2 = named_space(&zeta_id, "M2");
+    let alpha_m1 = named_space(&alpha_id, "M1");
+    let alpha_bad_rule = named_space(&alpha_id, "BadRule");
+    let size_n = InterfaceGenericParam {
+        name: "N".into(),
+        kind: radix_syntax::GenericParamKind::Size,
+        default: None,
+        domain: None,
+        domain_named: false,
+    };
+
+    let mut zeta_iface = FileInterface::new().with_identity(zeta_id.clone());
+    zeta_iface.insert(space_export(
+        "Bit",
+        vec![],
+        false,
+        Some(bit_domain.clone()),
+        None,
+    ));
+    zeta_iface.insert(space_export("Missing", vec![], false, None, None));
+    zeta_iface.insert(space_export(
+        "Rule",
+        vec![],
+        true,
+        None,
+        Some(InterfaceSpaceMapping {
+            type_param_names: vec![],
+            domain: zeta_bit.clone(),
+            codomain: zeta_bit.clone(),
+            alias: None,
+        }),
+    ));
+    zeta_iface.insert(space_export(
+        "GenMap",
+        vec![size_n],
+        true,
+        None,
+        Some(InterfaceSpaceMapping {
+            type_param_names: vec!["N".into()],
+            domain: zeta_bit.clone(),
+            codomain: zeta_bit.clone(),
+            alias: None,
+        }),
+    ));
+    zeta_iface.insert(space_export(
+        "M2",
+        vec![],
+        true,
+        None,
+        Some(InterfaceSpaceMapping {
+            type_param_names: vec![],
+            domain: alpha_m1.clone(),
+            codomain: zeta_bit.clone(),
+            alias: None,
+        }),
+    ));
+
+    let mut alpha_iface = FileInterface::new().with_identity(alpha_id.clone());
+    // Valid forward-ordered mapping-valued axis (`alpha` < `zeta`).
+    alpha_iface.insert(space_export(
+        "Config",
+        vec![],
+        false,
+        Some(axis_domain_for(zeta_rule.clone())),
+        None,
+    ));
+    // Valid inline mapping-valued axis.
+    alpha_iface.insert(space_export(
+        "InlineConfig",
+        vec![],
+        false,
+        Some(axis_domain_for(InterfaceSpaceRef::Mapping {
+            domain: Box::new(zeta_bit.clone()),
+            codomain: Box::new(zeta_bit.clone()),
+        })),
+        None,
+    ));
+    // Invalid: inline mapping axis with dangling codomain operand.
+    alpha_iface.insert(space_export(
+        "BadInline",
+        vec![],
+        false,
+        Some(axis_domain_for(InterfaceSpaceRef::Mapping {
+            domain: Box::new(zeta_bit.clone()),
+            codomain: Box::new(zeta_missing.clone()),
+        })),
+        None,
+    ));
+    // Invalid: mapping whose codomain is dangling, plus a config axis referencing it.
+    alpha_iface.insert(space_export(
+        "BadRule",
+        vec![],
+        true,
+        None,
+        Some(InterfaceSpaceMapping {
+            type_param_names: vec![],
+            domain: zeta_bit.clone(),
+            codomain: zeta_missing.clone(),
+            alias: None,
+        }),
+    ));
+    alpha_iface.insert(space_export(
+        "BadConfig",
+        vec![],
+        false,
+        Some(axis_domain_for(alpha_bad_rule)),
+        None,
+    ));
+    // Invalid: cross-namespace cycle alpha.M1 <-> zeta.M2 plus config axis using alpha.M1.
+    alpha_iface.insert(space_export(
+        "M1",
+        vec![],
+        true,
+        None,
+        Some(InterfaceSpaceMapping {
+            type_param_names: vec![],
+            domain: zeta_m2,
+            codomain: zeta_bit.clone(),
+            alias: None,
+        }),
+    ));
+    alpha_iface.insert(space_export(
+        "CycleConfig",
+        vec![],
+        false,
+        Some(axis_domain_for(alpha_m1)),
+        None,
+    ));
+    // Invalid: bogus projection into a mapping-valued axis.
+    let mut bad_proj_domain = axis_domain_for(zeta_rule.clone());
+    bad_proj_domain.predicate = InterfaceSpacePredicateExpr::Projection {
+        axis: 0,
+        steps: vec![InterfaceSpacePredicateProjectionStep::Axis {
+            order: 0,
+            name: "bogus".into(),
+        }],
+        ty: InterfaceTypeSnapshot::Primitive(Primitive::Bool),
+    };
+    alpha_iface.insert(space_export(
+        "BadProjection",
+        vec![],
+        false,
+        Some(bad_proj_domain),
+        None,
+    ));
+    // Invalid: unspecialized generic mapping used directly as coordinate axis.
+    alpha_iface.insert(space_export(
+        "BadGeneric",
+        vec![],
+        false,
+        Some(axis_domain_for(named_space(&zeta_id, "GenMap"))),
+        None,
+    ));
+
+    let mut resolver = Resolver::new();
+    let mut interner = Interner::new();
+    let mut types = TypeTable::new();
+    let skipped = resolver
+        .set_file_interfaces_from_snapshots(
+            &BTreeMap::from([("alpha".into(), alpha_iface), ("zeta".into(), zeta_iface)]),
+            &mut interner,
+            &mut types,
+        )
+        .expect("install forward-ordered mapping interfaces");
+
+    let lookup_def = |ns: &str, name: &str, interner: &mut Interner| {
+        let ns_sym = interner.intern(ns);
+        let name_sym = interner.intern(name);
+        match resolver
+            .imported_interfaces
+            .file_interfaces
+            .get(&ns_sym)
+            .and_then(|iface| iface.exports.get(&name_sym))
+        {
+            Some(ImportedFileExport::Type(ty)) => ty.def_id.expect("def_id"),
+            other => panic!("expected {ns}.{name}, got {other:?}"),
+        }
+    };
+
+    // Valid forward-ordered Config and InlineConfig survive Phase 2c with mapping axes intact.
+    let cfg_def = lookup_def("alpha", "Config", &mut interner);
+    let rule_def = lookup_def("zeta", "Rule", &mut interner);
+    let bit_def = lookup_def("zeta", "Bit", &mut interner);
+    let cfg_domain = types.space_domain(cfg_def).expect("alpha.Config domain");
+    assert_eq!(
+        cfg_domain.axes[0].domain,
+        SpaceAxisDomain::Space(SpaceRef::Named(rule_def))
+    );
+    assert!(types.space_mapping(rule_def).is_some());
+    let inline_def = lookup_def("alpha", "InlineConfig", &mut interner);
+    let inline_domain = types
+        .space_domain(inline_def)
+        .expect("alpha.InlineConfig domain");
+    assert_eq!(
+        inline_domain.axes[0].domain,
+        SpaceAxisDomain::Space(SpaceRef::Mapping {
+            domain: Box::new(SpaceRef::Named(bit_def)),
+            codomain: Box::new(SpaceRef::Named(bit_def)),
+        })
+    );
+
+    // All corrupt, dangling, cyclic, generic, and bogus-projection exports are refused.
+    for rejected in [
+        "BadInline",
+        "BadRule",
+        "BadConfig",
+        "M1",
+        "M2",
+        "CycleConfig",
+        "BadProjection",
+        "BadGeneric",
+    ] {
+        assert!(
+            skipped.iter().any(|s| s.export == rejected),
+            "expected {rejected} to be skipped by Phase 2c, got {skipped:?}"
+        );
+    }
+    for bad_mapping in [("alpha", "BadRule"), ("alpha", "M1"), ("zeta", "M2")] {
+        let def = lookup_def(bad_mapping.0, bad_mapping.1, &mut interner);
+        assert!(
+            types.space_mapping(def).is_none(),
+            "{}.{} mapping must be removed",
+            bad_mapping.0,
+            bad_mapping.1
+        );
+    }
+    for bad_domain in [
+        "BadInline",
+        "BadConfig",
+        "CycleConfig",
+        "BadProjection",
+        "BadGeneric",
+    ] {
+        let def = lookup_def("alpha", bad_domain, &mut interner);
+        assert!(
+            types.space_domain(def).is_none(),
+            "alpha.{bad_domain} domain must be removed"
+        );
+    }
+
+    // Direct specialized mapping with wrong arity fails import validation immediately.
+    let bad_spec = axis_domain_for(InterfaceSpaceRef::Specialize {
+        base: Box::new(named_space(&zeta_id, "GenMap")),
+        args: vec![
+            InterfaceAppliedArg::Size(InterfaceIndexSnapshot::Literal(2)),
+            InterfaceAppliedArg::Size(InterfaceIndexSnapshot::Literal(3)),
+        ],
+    });
+    assert!(
+        import_space_domain_parts_with_identity(
+            &bad_spec,
+            &mut types,
+            &mut interner,
+            &resolver,
+            Some(&alpha_id),
+        )
+        .is_err()
+    );
+
+    // Equal operand identities propagate for Mapping; mismatched identities do not.
+    let same_id_refine = InterfaceSpaceRef::Refine {
+        base: Box::new(InterfaceSpaceRef::Mapping {
+            domain: Box::new(zeta_bit.clone()),
+            codomain: Box::new(zeta_bit.clone()),
+        }),
+        span: (1, 9),
+        predicate: Some(Box::new(InterfaceSpacePredicateExpr::Value(
+            InterfaceSpaceAxisValue::Bool(true),
+        ))),
+    };
+    let imported_same = import_space_ref_with_identity(
+        &same_id_refine,
+        &mut types,
+        &mut interner,
+        Some(&resolver),
+        None,
+    )
+    .expect("import same-identity mapping refine");
+    let SpaceRef::Refine {
+        span: same_span, ..
+    } = imported_same
+    else {
+        panic!("expected Refine");
+    };
+    let matched_key = radix_types::ImportedSpaceRefinementKey {
+        interface_identity: Some((
+            zeta_id.provider.clone(),
+            zeta_id.package.clone(),
+            zeta_id.module_path.clone(),
+        )),
+        base: SpaceRef::Mapping {
+            domain: Box::new(SpaceRef::Named(bit_def)),
+            codomain: Box::new(SpaceRef::Named(bit_def)),
+        },
+        source_span: (1, 9),
+        predicate: radix_types::SpacePredicateExpr::Value(radix_types::SpaceAxisValue::Bool(true)),
+    };
+    assert_eq!(
+        types.imported_space_refinement(&matched_key),
+        Some(same_span)
+    );
+
+    // Confirm valid Config domain reference check passes directly.
+    let cfg_clone = types.space_domain(cfg_def).expect("cfg").clone();
+    assert!(crate::file_interface::validate_space_domain_references(
+        &cfg_clone, &mut types, false,
+    ));
+}
