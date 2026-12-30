@@ -559,10 +559,29 @@ pub struct SwiftCodegen<'a> {
     /// store can apply the promoted shape above.
     promoted_assignment_target: Cell<Option<DefId>>,
 
-    /// Aliased `mut` (`HirParamMode::Mut` / `AccessMarker::Mut`) collection
-    /// parameters that are also rebound inside their function; refused by name
-    /// because `inout` exit writeback would overwrite caller aliases.
-    refused_inout_rebind_locals: FxHashSet<DefId>,
+    /// Non-escaped `mut` collection parameters that are rebound (or forwarded
+    /// `mut` to a callee that may rebind) and either participate in boxing or
+    /// receive a boxed argument at some call site. Emitted directly as
+    /// `inout FaberRef<T>` (`_fabbox_<name>: inout FaberRef<T>`) so pre-rebind
+    /// mutations stay on the old box while rebinding re-points the caller's box.
+    boxed_inout_rebind_params: FxHashSet<DefId>,
+
+    /// For each module-defined function or method, parameter indices whose
+    /// Swift parameter carries `inout FaberRef<T>` (`boxed_inout_rebind_params`).
+    boxed_inout_rebind_positions: FxHashMap<DefId, FxHashSet<usize>>,
+
+    /// Public free functions that keep an `inout T` public ABI wrapper and
+    /// forward to an internal `_fabboxfn_` twin carrying `inout FaberRef<T>`
+    /// for callers that pass boxed collections.
+    public_boxed_rebind_shims: FxHashSet<DefId>,
+
+    /// Active temporary `FaberRef<T>` variable names keyed by argument index
+    /// while emitting a call wrapped in an IIFE for unboxed non-local places.
+    active_boxed_inout_temp_args: RefCell<FxHashMap<usize, String>>,
+
+    /// Whether the call currently being emitted targets the internal
+    /// `_fabboxfn_` twin of a `public_boxed_rebind_shims` function.
+    in_boxed_rebind_shim_call: Cell<bool>,
 
     /// For each module-defined function or method, parameter indices whose
     /// `mut` collection parameter is reassigned inside the body.
@@ -835,7 +854,11 @@ impl<'a> SwiftCodegen<'a> {
             refused_place_rebind_locals: FxHashSet::default(),
             promoted_wrapping_u64_locals: RefCell::new(FxHashSet::default()),
             promoted_assignment_target: Cell::new(None),
-            refused_inout_rebind_locals: FxHashSet::default(),
+            boxed_inout_rebind_params: FxHashSet::default(),
+            boxed_inout_rebind_positions: FxHashMap::default(),
+            public_boxed_rebind_shims: FxHashSet::default(),
+            active_boxed_inout_temp_args: RefCell::new(FxHashMap::default()),
+            in_boxed_rebind_shim_call: Cell::new(false),
             reassigned_in_param_positions: FxHashMap::default(),
             known_local_callees: FxHashSet::default(),
             has_primitive_throws: Cell::new(false),
@@ -1260,6 +1283,8 @@ impl<'a> SwiftCodegen<'a> {
             callable_param_defs: FxHashMap<DefId, Vec<DefId>>,
             protocol_struct_methods: FxHashSet<DefId>,
             escaped_fn_values: FxHashSet<DefId>,
+            fn_value_escapes: FxHashSet<DefId>,
+            shim_eligible_public_fns: FxHashSet<DefId>,
             init_edges: Vec<(DefId, DefId)>,
             assign_edges: Vec<(DefId, DefId)>,
             flow_edges: Vec<(BoxNode, BoxNode)>,
@@ -1267,9 +1292,11 @@ impl<'a> SwiftCodegen<'a> {
             reassigned_locals: FxHashSet<DefId>,
             place_assigned_locals: FxHashMap<DefId, Option<(DefId, Symbol)>>,
             in_mode_params: FxHashSet<DefId>,
+            non_inout_boxable_params: FxHashSet<DefId>,
             known_local_callees: FxHashSet<DefId>,
             local_callables: Vec<(DefId, Vec<(usize, DefId)>)>,
             mut_call_edges: Vec<(DefId, DefId, usize)>,
+            mut_field_call_edges: Vec<((DefId, Symbol), DefId, usize)>,
             current_fn: Option<DefId>,
         }
 
@@ -1443,7 +1470,8 @@ impl<'a> SwiftCodegen<'a> {
                 param_modes: Option<&[radix_types::SemanticParamMode]>,
             ) {
                 for (arg_idx, arg) in args.iter().enumerate() {
-                    let mut has_mut_marker = false;
+                    let mut has_mut_marker =
+                        matches!(arg.marker, Some(radix_hir::HirArgMarker::Mut));
                     let mut inner = &arg.expr;
                     while let HirExpressionKind::Marked { marker, expr: next } = &inner.kind {
                         if matches!(marker, radix_hir::HirArgMarker::Mut) {
@@ -1451,9 +1479,6 @@ impl<'a> SwiftCodegen<'a> {
                         }
                         inner = next;
                     }
-                    let HirExpressionKind::Path(arg_def) = &inner.kind else {
-                        continue;
-                    };
                     let target_idx = match arg.name {
                         Some(label) => {
                             labels.and_then(|ls| ls.iter().position(|l| *l == Some(label)))
@@ -1476,10 +1501,28 @@ impl<'a> SwiftCodegen<'a> {
                     if !is_mutable {
                         continue;
                     }
-                    if let (Some(target_def), Some(idx)) = (callee_def, target_idx) {
-                        self.mut_call_edges.push((*arg_def, target_def, idx));
-                    } else {
-                        self.reassigned_locals.insert(*arg_def);
+                    match &inner.kind {
+                        HirExpressionKind::Path(arg_def) => {
+                            if let (Some(target_def), Some(idx)) = (callee_def, target_idx) {
+                                self.mut_call_edges.push((*arg_def, target_def, idx));
+                            } else {
+                                self.reassigned_locals.insert(*arg_def);
+                            }
+                        }
+                        HirExpressionKind::Field(object, field) => {
+                            if let (Some(struct_def), Some(target_def), Some(idx)) = (
+                                self.codegen.struct_def_of_expr(object),
+                                callee_def,
+                                target_idx,
+                            ) {
+                                self.mut_field_call_edges.push((
+                                    (struct_def, *field),
+                                    target_def,
+                                    idx,
+                                ));
+                            }
+                        }
+                        _ => {}
                     }
                 }
             }
@@ -1519,6 +1562,9 @@ impl<'a> SwiftCodegen<'a> {
                 if self.is_inout_collection_param(param) {
                     self.candidates.insert(param.def_id);
                     self.in_mode_params.insert(param.def_id);
+                    if param.sponte || param.default.is_some() {
+                        self.non_inout_boxable_params.insert(param.def_id);
+                    }
                 }
             }
 
@@ -1564,6 +1610,7 @@ impl<'a> SwiftCodegen<'a> {
                     HirExpressionKind::Path(def_id) => {
                         if self.known_local_callees.contains(def_id) {
                             self.escaped_fn_values.insert(*def_id);
+                            self.fn_value_escapes.insert(*def_id);
                         }
                     }
                     HirExpressionKind::Assign(lhs, rhs) => {
@@ -1708,6 +1755,8 @@ impl<'a> SwiftCodegen<'a> {
             callable_param_defs: FxHashMap::default(),
             protocol_struct_methods: FxHashSet::default(),
             escaped_fn_values: FxHashSet::default(),
+            fn_value_escapes: FxHashSet::default(),
+            shim_eligible_public_fns: FxHashSet::default(),
             init_edges: Vec::new(),
             assign_edges: Vec::new(),
             flow_edges: Vec::new(),
@@ -1715,9 +1764,11 @@ impl<'a> SwiftCodegen<'a> {
             reassigned_locals: FxHashSet::default(),
             place_assigned_locals: FxHashMap::default(),
             in_mode_params: FxHashSet::default(),
+            non_inout_boxable_params: FxHashSet::default(),
             known_local_callees: FxHashSet::default(),
             local_callables: Vec::new(),
             mut_call_edges: Vec::new(),
+            mut_field_call_edges: Vec::new(),
             current_fn: None,
         };
 
@@ -1748,6 +1799,13 @@ impl<'a> SwiftCodegen<'a> {
                         .any(|ann| matches!(self.resolve_symbol(ann.family), "publica" | "public"));
                     if is_public {
                         collector.escaped_fn_values.insert(item.def_id);
+                        if func.test.is_none()
+                            && !func.is_generator
+                            && func.cli_args.is_none()
+                            && self.return_only_size_params(item.def_id).is_empty()
+                        {
+                            collector.shim_eligible_public_fns.insert(item.def_id);
+                        }
                     }
                 }
                 _ => {}
@@ -2050,10 +2108,106 @@ impl<'a> SwiftCodegen<'a> {
                 break;
             }
         }
-        let mut refused_inout = FxHashSet::default();
-        for def_id in collector.in_mode_params {
-            if boxed.contains(&def_id) && collector.reassigned_locals.contains(&def_id) {
-                refused_inout.insert(def_id);
+        let mut boxed_inout_rebind_params: FxHashSet<DefId> = FxHashSet::default();
+        let mut boxed_inout_rebind_positions: FxHashMap<DefId, FxHashSet<usize>> =
+            FxHashMap::default();
+        let mut public_boxed_rebind_shims: FxHashSet<DefId> = FxHashSet::default();
+        let mut call_site_boxed_mut_positions: FxHashMap<DefId, FxHashSet<usize>> =
+            FxHashMap::default();
+        loop {
+            let mut changed = false;
+            // Collect call-site `(callee_def, idx)` slots that receive a boxed arg.
+            for &(arg_def, target_def, target_idx) in &collector.mut_call_edges {
+                if (boxed.contains(&arg_def) || boxed_value_params.contains(&arg_def))
+                    && reassigned_in_param_positions
+                        .get(&target_def)
+                        .is_some_and(|set| set.contains(&target_idx))
+                {
+                    changed |= call_site_boxed_mut_positions
+                        .entry(target_def)
+                        .or_default()
+                        .insert(target_idx);
+                }
+            }
+            for &((struct_def, field), target_def, target_idx) in &collector.mut_field_call_edges {
+                if boxed_fields.contains(&(struct_def, field))
+                    && reassigned_in_param_positions
+                        .get(&target_def)
+                        .is_some_and(|set| set.contains(&target_idx))
+                {
+                    changed |= call_site_boxed_mut_positions
+                        .entry(target_def)
+                        .or_default()
+                        .insert(target_idx);
+                }
+            }
+            // Promote eligible rebinding `mut` collection parameters to
+            // `inout FaberRef<T>`. Non-escaped, non-protocol callables convert
+            // directly when their param is boxed or receives a boxed arg;
+            // eligible `@ public` free functions emit an internal `_fabboxfn_`
+            // twin only when a local caller passes a boxed arg to a rebinding param.
+            for (callee_def, params) in &collector.local_callables {
+                let is_direct_eligible = !collector.escaped_fn_values.contains(callee_def)
+                    && !collector.protocol_struct_methods.contains(callee_def);
+                let is_public_shim_eligible = !collector.fn_value_escapes.contains(callee_def)
+                    && collector.shim_eligible_public_fns.contains(callee_def);
+                let has_public_boxed_call = is_public_shim_eligible
+                    && call_site_boxed_mut_positions
+                        .get(callee_def)
+                        .is_some_and(|set| !set.is_empty());
+                if has_public_boxed_call {
+                    let all_rebind_params_eligible = params
+                        .iter()
+                        .filter(|(_, param_def)| collector.reassigned_locals.contains(param_def))
+                        .all(|(_, param_def)| {
+                            !collector.non_inout_boxable_params.contains(param_def)
+                        });
+                    if all_rebind_params_eligible {
+                        changed |= public_boxed_rebind_shims.insert(*callee_def);
+                    }
+                }
+                let use_boxed_inout_abi =
+                    is_direct_eligible || public_boxed_rebind_shims.contains(callee_def);
+                if !use_boxed_inout_abi {
+                    continue;
+                }
+                for &(idx, param_def) in params {
+                    if collector.non_inout_boxable_params.contains(&param_def)
+                        || !collector.reassigned_locals.contains(&param_def)
+                    {
+                        continue;
+                    }
+                    let wants_boxed_inout = boxed.contains(&param_def)
+                        || call_site_boxed_mut_positions
+                            .get(callee_def)
+                            .is_some_and(|set| set.contains(&idx));
+                    if wants_boxed_inout {
+                        changed |= boxed_inout_rebind_params.insert(param_def);
+                        changed |= boxed.insert(param_def);
+                        boxed_value_params.remove(&param_def);
+                        changed |= boxed_inout_rebind_positions
+                            .entry(*callee_def)
+                            .or_default()
+                            .insert(idx);
+                    }
+                }
+            }
+            // Propagate boxing backwards to candidate local arguments passed to
+            // a `boxed_inout_rebind_positions` parameter so regular locals pass
+            // `&_fabbox_<name>` directly without a call-site wrapper.
+            for &(arg_def, target_def, target_idx) in &collector.mut_call_edges {
+                let target_is_boxed_inout = boxed_inout_rebind_positions
+                    .get(&target_def)
+                    .is_some_and(|set| set.contains(&target_idx));
+                if target_is_boxed_inout
+                    && collector.candidates.contains(&arg_def)
+                    && boxed.insert(arg_def)
+                {
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
             }
         }
         for def_id in place_rooted {
@@ -2083,7 +2237,9 @@ impl<'a> SwiftCodegen<'a> {
         self.boxed_param_positions = boxed_param_positions;
         self.boxed_return_fns = boxed_returns;
         self.refused_place_rebind_locals = refused;
-        self.refused_inout_rebind_locals = refused_inout;
+        self.boxed_inout_rebind_params = boxed_inout_rebind_params;
+        self.boxed_inout_rebind_positions = boxed_inout_rebind_positions;
+        self.public_boxed_rebind_shims = public_boxed_rebind_shims;
         self.reassigned_in_param_positions = reassigned_in_param_positions;
         self.known_local_callees = known_local_callees;
     }
@@ -2880,6 +3036,18 @@ impl<'a> SwiftCodegen<'a> {
                 .get(&def_id)
                 .is_some_and(|set| set.contains(&idx))
         })
+    }
+
+    pub(crate) fn is_boxed_inout_rebind_param_at(&self, callee: Option<DefId>, idx: usize) -> bool {
+        callee.is_some_and(|def_id| {
+            self.boxed_inout_rebind_positions
+                .get(&def_id)
+                .is_some_and(|set| set.contains(&idx))
+        })
+    }
+
+    pub(crate) fn boxed_inout_rebind_helper_name(&self, def_id: DefId) -> String {
+        format!("_fabboxfn_{}", self.resolve_def_raw(def_id))
     }
 
     pub(crate) fn call_returns_boxed_collection(&self, expr: &HirExpression) -> bool {
@@ -5005,6 +5173,8 @@ mod entry_args_emit_test;
 mod kernel_admission_test;
 #[cfg(test)]
 mod marked_copy_test;
+#[cfg(test)]
+mod mut_param_rebind_test;
 #[cfg(test)]
 mod no_entry_guard_test;
 #[cfg(test)]

@@ -20,7 +20,9 @@ use radix_hir::{HirExpression, HirExpressionKind};
 use radix_intrinsics::IntrinsicId;
 use radix_types::{DefId, Primitive, Type, TypeId};
 
-use super::call_args::write_typed_call_arguments;
+use super::call_args::{
+    collect_unboxed_inout_rebind_args, write_typed_call_arguments, write_with_boxed_inout_temps,
+};
 use super::generate_expr;
 use super::generate_narrowed_use_expr;
 
@@ -481,13 +483,22 @@ pub(super) fn generate_method_call_expr(
         return Ok(());
     }
 
+    let temp_args = collect_unboxed_inout_rebind_args(codegen, method_def, args, labels, false);
     if let HirExpressionKind::Path(def_id) = &receiver.kind
         && codegen.is_struct_def(*def_id)
     {
-        writer.write("self.");
-        writer.write(&crate::ident::swift_ident(method_name));
-        write_typed_call_arguments(codegen, method_def, args, labels, param_tys, writer)?;
-        return Ok(());
+        return write_with_boxed_inout_temps(
+            codegen,
+            &temp_args,
+            false,
+            "",
+            |writer| {
+                writer.write("self.");
+                writer.write(&crate::ident::swift_ident(method_name));
+                write_typed_call_arguments(codegen, method_def, args, labels, param_tys, writer)
+            },
+            writer,
+        );
     }
 
     // A catalog intrinsic on a builtin receiver is not a Swift member. User
@@ -502,11 +513,19 @@ pub(super) fn generate_method_call_expr(
         ));
     }
 
-    generate_narrowed_use_expr(codegen, receiver, writer)?;
-    writer.write(".");
-    writer.write(&crate::ident::swift_ident(method_name));
-    write_typed_call_arguments(codegen, method_def, args, labels, param_tys, writer)?;
-    Ok(())
+    write_with_boxed_inout_temps(
+        codegen,
+        &temp_args,
+        false,
+        "",
+        |writer| {
+            generate_narrowed_use_expr(codegen, receiver, writer)?;
+            writer.write(".");
+            writer.write(&crate::ident::swift_ident(method_name));
+            write_typed_call_arguments(codegen, method_def, args, labels, param_tys, writer)
+        },
+        writer,
+    )
 }
 
 #[cfg(test)]

@@ -175,6 +175,17 @@ fn write_function_parameter(
             writer.write(codegen.resolve_symbol(param.name));
             writer.write(" ");
         }
+        if codegen.boxed_inout_rebind_params.contains(&param.def_id) {
+            codegen.uses_ref_box.set(true);
+            writer.write(&super::stmt::shared_collection_box_name(
+                &codegen.resolve_def(param.def_id),
+            ));
+            writer.write(": inout FaberRef<");
+            let (_, payload) = codegen.types.peel_access_marker(param.ty);
+            writer.write(&type_to_swift(codegen, payload)?);
+            writer.write(">");
+            return Ok(());
+        }
         if codegen.boxed_value_params.contains(&param.def_id) {
             codegen.uses_ref_box.set(true);
             writer.write(&super::stmt::shared_collection_box_name(
@@ -544,7 +555,9 @@ fn boxed_param_prelude(
 ) -> Result<Vec<String>, CodegenError> {
     let mut lines = Vec::new();
     for param in &func.params {
-        if codegen.boxed_value_params.contains(&param.def_id) {
+        if codegen.boxed_inout_rebind_params.contains(&param.def_id)
+            || codegen.boxed_value_params.contains(&param.def_id)
+        {
             codegen.uses_ref_box.set(true);
             let name = codegen.resolve_def(param.def_id);
             let box_name = super::stmt::shared_collection_box_name(&name);
@@ -564,6 +577,11 @@ fn boxed_param_prelude(
         let param_name = format!("_fabparam_{name}");
         let (marker, payload) = codegen.types.peel_access_marker(param.ty);
         let swift_ty = type_to_swift(codegen, payload)?;
+        let box_kw = if codegen.reassigned_boxed_locals.contains(&param.def_id) {
+            "var"
+        } else {
+            "let"
+        };
         if matches!(marker, Some(AccessMarker::Copy))
             && crate::expr::collection::type_holds_class_instance(codegen, payload, 0)
         {
@@ -576,19 +594,17 @@ fn boxed_param_prelude(
             )?;
             let copied = copy_writer.finish();
             lines.push(format!(
-                "var {box_name}: FaberRef<{swift_ty}> = FaberRef({copied})"
+                "{box_kw} {box_name}: FaberRef<{swift_ty}> = FaberRef({copied})"
             ));
         } else {
             lines.push(format!(
-                "var {box_name}: FaberRef<{swift_ty}> = FaberRef({param_name})"
+                "{box_kw} {box_name}: FaberRef<{swift_ty}> = FaberRef({param_name})"
             ));
         }
         if matches!(param.mode, radix_hir::HirParamMode::Mut)
             || matches!(marker, Some(AccessMarker::Mut))
         {
-            let orig_name = format!("_faborig_{name}");
-            lines.push(format!("let {orig_name} = {box_name}"));
-            lines.push(format!("defer {{ {param_name} = {orig_name}.value }}"));
+            lines.push(format!("defer {{ {param_name} = {box_name}.value }}"));
         }
         lines.push(format!(
             "var {name}: {swift_ty} {{ get {{ {box_name}.value }} set {{ {box_name}.value = newValue }} }}"
@@ -769,6 +785,163 @@ fn nominal_parameter_checks(
     Ok(checks)
 }
 
+/// Emit the public `inout T` ABI wrapper for a `@ public` free function whose
+/// rebinding `mut` collection parameters are lowered in an internal
+/// `_fabboxfn_` twin carrying `inout FaberRef<T>`.
+fn write_public_boxed_rebind_shim(
+    codegen: &SwiftCodegen<'_>,
+    def_id: DefId,
+    func: &HirFunction,
+    writer: &mut CodeWriter,
+) -> Result<(), CodegenError> {
+    if codegen.is_library_mode() {
+        writer.write("public ");
+    }
+    if codegen.is_package_member_mode() {
+        writer.write("static ");
+    }
+    writer.write("func ");
+    writer.write(&codegen.resolve_ident(func.name));
+    let signature = signature_types(codegen, func)?;
+    write_type_params(codegen, &func.type_params, Some(&signature), writer);
+    writer.write("(");
+    let omit_labels = codegen.is_package_member_mode();
+    let labels = codegen.callable_labels(def_id);
+    for (idx, param) in func.params.iter().enumerate() {
+        if idx > 0 {
+            writer.write(", ");
+        }
+        let is_name_hole = codegen.resolve_symbol(param.name) == "?";
+        let unlabeled = omit_labels
+            || is_name_hole
+            || labels
+                .and_then(|ls| ls.get(idx))
+                .is_some_and(Option::is_none);
+        if is_name_hole
+            && crate::nominal_size::applied_fields(codegen, param.ty)
+                .next()
+                .is_none()
+        {
+            writer.write("_: ");
+        } else {
+            if unlabeled {
+                writer.write("_ ");
+            } else {
+                writer.write(codegen.resolve_symbol(param.name));
+                writer.write(" ");
+            }
+            if codegen.boxed_inout_rebind_params.contains(&param.def_id)
+                || codegen.boxed_collection_locals.contains(&param.def_id)
+            {
+                writer.write(&format!("_fabparam_{}", codegen.resolve_def(param.def_id)));
+            } else {
+                writer.write(&codegen.resolve_def(param.def_id));
+            }
+            writer.write(": ");
+        }
+        writer.write(&param_type_to_swift_mode(
+            codegen,
+            param.ty,
+            matches!(param.mode, radix_hir::HirParamMode::Mut),
+        )?);
+        if let Some(default) = &param.default {
+            writer.write(" = ");
+            crate::expr::bounded_string::write_typed_value(
+                codegen,
+                default,
+                Some(param.ty),
+                writer,
+            )?;
+        } else if param.sponte {
+            writer.write("? = nil");
+        }
+    }
+    writer.write(")");
+    if func.is_async {
+        writer.write(" async");
+    }
+    if codegen.is_failable_def(def_id) {
+        writer.write(" throws");
+    }
+    write_callable_result_type(codegen, def_id, func, writer)?;
+    writer.writeln(" {");
+    let mut body_result = Ok(());
+    writer.indented(|writer| {
+        for param in &func.params {
+            if !codegen.boxed_inout_rebind_params.contains(&param.def_id) {
+                continue;
+            }
+            codegen.uses_ref_box.set(true);
+            let name = codegen.resolve_def(param.def_id);
+            let box_name = super::stmt::shared_collection_box_name(&name);
+            let param_name = format!("_fabparam_{name}");
+            let (_, payload) = codegen.types.peel_access_marker(param.ty);
+            let swift_ty = match type_to_swift(codegen, payload) {
+                Ok(ty) => ty,
+                Err(err) => {
+                    body_result = Err(err);
+                    return;
+                }
+            };
+            writer.writeln(&format!(
+                "var {box_name}: FaberRef<{swift_ty}> = FaberRef({param_name})"
+            ));
+            writer.writeln(&format!("defer {{ {param_name} = {box_name}.value }}"));
+        }
+        let returns_value = func
+            .ret_ty
+            .is_some_and(|ret_ty| type_to_swift(codegen, ret_ty).is_ok_and(|s| s != "Void"));
+        if returns_value {
+            writer.write("return ");
+        }
+        if codegen.is_failable_def(def_id) {
+            writer.write("try ");
+        }
+        if func.is_async {
+            writer.write("await ");
+        }
+        writer.write(&codegen.boxed_inout_rebind_helper_name(def_id));
+        writer.write("(");
+        for (idx, param) in func.params.iter().enumerate() {
+            if idx > 0 {
+                writer.write(", ");
+            }
+            let is_name_hole = codegen.resolve_symbol(param.name) == "?";
+            let unlabeled = omit_labels
+                || is_name_hole
+                || labels
+                    .and_then(|ls| ls.get(idx))
+                    .is_some_and(Option::is_none);
+            if !unlabeled {
+                writer.write(codegen.resolve_symbol(param.name));
+                writer.write(": ");
+            }
+            let name = codegen.resolve_def(param.def_id);
+            if codegen.boxed_inout_rebind_params.contains(&param.def_id) {
+                writer.write("&");
+                writer.write(&super::stmt::shared_collection_box_name(&name));
+            } else {
+                let (marker, _) = codegen.types.peel_access_marker(param.ty);
+                let is_inout = (matches!(param.mode, radix_hir::HirParamMode::Mut)
+                    || matches!(marker, Some(AccessMarker::Mut)))
+                    && crate::types::payload_needs_inout(codegen, param.ty);
+                if is_inout {
+                    writer.write("&");
+                }
+                if codegen.boxed_collection_locals.contains(&param.def_id) {
+                    writer.write(&format!("_fabparam_{name}"));
+                } else {
+                    writer.write(&name);
+                }
+            }
+        }
+        writer.writeln(")");
+    });
+    body_result?;
+    writer.writeln("}");
+    Ok(())
+}
+
 /// Emit a Swift function declaration.
 ///
 /// # Errors
@@ -789,7 +962,11 @@ pub fn generate_function(
     if func.is_async && func.cli_args.is_some() {
         return Err(crate::expr::async_call::unsupported());
     }
-    if codegen.is_library_mode() {
+    if codegen.public_boxed_rebind_shims.contains(&def_id) {
+        write_public_boxed_rebind_shim(codegen, def_id, func, writer)?;
+    }
+    let is_boxed_shim_impl = codegen.public_boxed_rebind_shims.contains(&def_id);
+    if codegen.is_library_mode() && !is_boxed_shim_impl {
         writer.write("public ");
     }
     if codegen.is_package_member_mode() {
@@ -798,6 +975,8 @@ pub fn generate_function(
     writer.write("func ");
     if func.test.is_some() {
         writer.write(&format!("proba_{}", def_id.0));
+    } else if is_boxed_shim_impl {
+        writer.write(&codegen.boxed_inout_rebind_helper_name(def_id));
     } else {
         writer.write(&codegen.resolve_ident(func.name));
     }
