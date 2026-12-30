@@ -553,16 +553,82 @@ pub fn classify_function_mappings(
     classes
 }
 
+/// Whether a single local/temp type is a direct (non-nested) bounded ordinal-table
+/// or singleton mapping point that can be carried by one unsigned machine integer.
+fn is_admitted_device_mapping_local_ty(
+    ty: radix_types::TypeId,
+    types: &radix_types::TypeTable,
+) -> bool {
+    let mut id = ty;
+    let mut seen = std::collections::HashSet::new();
+    while seen.insert(id) && (id.0 as usize) < types.type_count() {
+        match types.get(id) {
+            radix_types::Type::Alias(_, inner) => id = *inner,
+            radix_types::Type::Point(space) if mapping_space(space, types) => {
+                let class = radix_types::space_mapping_device::classify_mapping(
+                    space,
+                    radix_types::space_mapping_device::MappingSource::OrdinalTable,
+                    types,
+                );
+                return class.is_admitted_device_ordinal_table();
+            }
+            _ => return false,
+        }
+    }
+    false
+}
+
+/// Reject any tagged/closure-backed point construction (`MirAggregateKind::Point`
+/// with two ordered `[tag, payload]` items) for a mapping point type.
+fn function_constructs_tagged_mapping_point(
+    function: &radix_mir::MirFunction,
+    types: &radix_types::TypeTable,
+) -> bool {
+    function
+        .blocks
+        .iter()
+        .flat_map(|block| &block.statements)
+        .any(|statement| {
+            matches!(
+                &statement.kind,
+                radix_mir::MirStatementKind::Construct { aggregate, .. }
+                    if matches!(aggregate.kind, radix_mir::MirAggregateKind::Point)
+                        && matches!(
+                            &aggregate.fields,
+                            radix_mir::MirAggregateFields::Ordered(items) if items.len() == 2
+                        )
+                        && mapping_point_type(aggregate.ty.semantic_id(), types)
+            )
+        })
+}
+
 fn function_has_mapping_value(
     function: &radix_mir::MirFunction,
     types: &radix_types::TypeTable,
 ) -> bool {
-    std::iter::once(function.return_ty)
+    // Device ABI boundaries (return, error, parameters) always refuse every mapping type.
+    if std::iter::once(function.return_ty)
         .chain(function.error_ty)
         .chain(function.params.iter().map(|param| param.ty))
-        .chain(function.locals.iter().map(|local| local.ty))
-        .chain(function.temps.iter().map(|temp| temp.ty))
         .any(|ty| mapping_point_type(ty.semantic_id(), types))
+    {
+        return true;
+    }
+    // Tagged or closure-backed mapping point constructions never qualify as ordinal tables.
+    if function_constructs_tagged_mapping_point(function, types) {
+        return true;
+    }
+    // In-kernel locals and temporaries are admitted only for direct (non-nested)
+    // bounded ordinal-table or singleton mapping points.
+    function
+        .locals
+        .iter()
+        .map(|local| local.ty)
+        .chain(function.temps.iter().map(|temp| temp.ty))
+        .any(|ty| {
+            let id = ty.semantic_id();
+            mapping_point_type(id, types) && !is_admitted_device_mapping_local_ty(id, types)
+        })
 }
 
 fn reject_mapping_values(
@@ -600,6 +666,10 @@ fn reject_source_and_emission_mapping_values(
 #[cfg(test)]
 #[path = "profile_mapping_test.rs"]
 mod mapping_tests;
+
+#[cfg(test)]
+#[path = "profile_mapping_device_test.rs"]
+mod mapping_device_tests;
 
 /// Drop unused compiler-owned hidden size carrier `i64` scalar parameters on
 /// targets without [`radix_kir::capability::Feature::Int64`].

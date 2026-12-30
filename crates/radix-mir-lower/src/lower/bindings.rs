@@ -180,6 +180,8 @@ impl FunctionBuilder<'_> {
             MirType::semantic(ty)
         } else if copy_bind || self.types.is_own_view(ty) || self.types.is_ref_view(ty) {
             MirType::semantic(self.types.peel_access_marker(ty).1)
+        } else if let Some(carrier_ty) = self.device_mapping_carrier_ty(ty) {
+            MirType::semantic(carrier_ty)
         } else {
             MirType::semantic(super::async_surface::carrier_storage_type(self.types, ty))
         };

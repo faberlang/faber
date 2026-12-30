@@ -358,6 +358,17 @@ impl FunctionBuilder<'_> {
         self.lower_space_point_query_operand(descriptor, value, point_ty, result_ty, expr.span, indices)
     }
 
+    pub(super) fn lower_device_mapping_key_point_ordinal(
+        &mut self,
+        descriptor: &SpaceLoweringDescriptor,
+        value: MirOperand,
+        point_ty: MirType,
+        result_ty: MirType,
+        span: Span,
+    ) -> Option<MirOperand> {
+        self.lower_space_point_query_operand_inner(descriptor, value, point_ty, result_ty, span, false, 0, true)
+    }
+
     fn lower_space_point_query_operand(
         &mut self,
         descriptor: &SpaceLoweringDescriptor,
@@ -380,7 +391,21 @@ impl FunctionBuilder<'_> {
         indices: bool,
         depth: usize,
     ) -> Option<MirOperand> {
-        if self.is_device_lowering() {
+        self.lower_space_point_query_operand_inner(descriptor, value, point_ty, result_ty, span, indices, depth, false)
+    }
+
+    fn lower_space_point_query_operand_inner(
+        &mut self,
+        descriptor: &SpaceLoweringDescriptor,
+        value: MirOperand,
+        point_ty: MirType,
+        result_ty: MirType,
+        span: Span,
+        indices: bool,
+        depth: usize,
+        allow_device_ordinal: bool,
+    ) -> Option<MirOperand> {
+        if self.is_device_lowering() && !allow_device_ordinal {
             self.errors
                 .push(MirError::not_yet(span, "device space point query"));
             return None;
