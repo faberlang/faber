@@ -37,11 +37,6 @@ pub(super) fn write_usize_cast(
     emitter: &mut ExprEmitter<'_, '_>,
     operand: &HirExpression,
 ) -> Result<(), CodegenError> {
-    if super::expr_requires_narrowed_option_unwrap(emitter.codegen, emitter.types, operand) {
-        emitter.generate_narrowed_use(operand)?;
-        emitter.writer.write(" as usize");
-        return Ok(());
-    }
     if matches!(operand.kind, HirExpressionKind::Literal(HirLiteral::Int(_))) {
         // Probe the real bytes: only a bare decimal literal becomes `Nusize`
         // (an inf-typed or u64-suffixed literal keeps the cast).
@@ -114,7 +109,11 @@ fn write_as_cast(
     operand: &HirExpression,
     ty: &str,
 ) -> Result<(), CodegenError> {
-    if super::ops::rust_as_operand_needs_parens(operand, emitter.types, emitter.codegen) {
+    // Both scalar indices and checked window bounds can have Option storage
+    // after flow analysis has narrowed the expression to an integer.
+    if super::expr_requires_narrowed_option_unwrap(emitter.codegen, emitter.types, operand) {
+        emitter.generate_narrowed_use(operand)?;
+    } else if super::ops::rust_as_operand_needs_parens(operand, emitter.types, emitter.codegen) {
         emitter.writer.write("(");
         emitter.expr_unwrapped(operand)?;
         emitter.writer.write(")");
