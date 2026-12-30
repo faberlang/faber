@@ -660,3 +660,93 @@ fn entry_importing_one_library_module_does_not_absorb_same_named_nominals_from_a
     )
     .expect("entry fallback must not unify nominals across distinct library module identities");
 }
+
+#[test]
+fn distinct_library_unions_with_same_variant_names_keep_distinct_type_checks() {
+    let dir = crate::test_support::test_temp_dir("same-variant-names-dual-lib-unions");
+    let src = dir.as_ref().join("src");
+    fs::create_dir_all(&src).expect("create package src");
+    fs::write(
+        dir.as_ref().join("faber.toml"),
+        "[package]\nname = \"repro2025\"\nversion = \"0.1.0\"\nedition = \"balbus\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[build]\nkind = \"bin\"\n",
+    )
+    .expect("write faber.toml");
+    fs::write(
+        src.join("lir_stub.fab"),
+        "+++ toml\nlocale = \"en\"\n+++ faber\nimport from \"norma:lir/program\"\nimport from \"norma:lir/types\"\n\nfn check_slot_ty(signed sid, types.Ty ty, mut map<signed, types.Ty> slot_tys, mut map<signed, bool> bad) → void {\n    let types.Ty ∪ none prev ← slot_tys.get(sid)\n    if prev ⊨ none {\n        slot_tys[sid] ← ty\n    }\n    elif prev ≢ ty {\n        bad[sid] ← true\n    }\n}\n\n@ public\nfn promote_program(program.Program prog) → program.Program {\n    mut map<signed, types.Ty> st ← empty\n    mut map<signed, bool> bad ← empty\n    check_slot_ty(0, variant types.Ty.I32, mut st, mut bad)\n    return prog\n}\n",
+    )
+    .expect("write lir_stub.fab");
+    fs::write(
+        src.join("sub.fab"),
+        "+++ toml\nlocale = \"en\"\n+++ faber\nimport from \"norma:isa/effects\"\nimport from \"norma:isa/ir\"\nimport from \"norma:isa/legalize\"\nimport from \"norma:isa/lower\"\nimport from \"norma:isa/profile\"\nimport from \"norma:isa/stack_plan\"\nimport from \"norma:isa/validate\"\nimport from \"norma:lir\"\nimport from \"norma:lir/program\"\nimport from \"norma:lir/validate\" let validator\nimport from \"./lir_stub\"\n\n@ public\nfn run_it(string sexp) → signed {\n    let profile.TargetProfile p ← profile.wasm32()\n    do {\n        let program.Program raw ← lir.decode(sexp)\n        let program.Program prom ← lir_stub.promote_program(raw)\n        let validator.ValidatedLir valid ← lir.validate_proof(prom)\n        let lower.LoweredModule lm ← lower.lower_for_profile(valid, p)\n        let validate.VerifiedFunc vf ← validate.verify_func_proof(lm.verified.module.functions[0])\n        let effects.SelectResult sr ← effects.if_convert_diamonds(vf, p, true)\n        let legalize.LegalizedFunc lf ← legalize.legalize_func(p, sr.verified)\n        let ir.Module updated ← ir.Module { revision ← lm.verified.module.revision + 1, functions ← [lf.func] } from lm.verified.module\n        let validate.VerifiedModule vm_final ← validate.verify_module_proof(updated)\n        let stack_plan.ModuleStackPlan mp ← stack_plan.plan_module(vm_final, p, 1)\n        return mp.functions.length()\n    }\n    catch err {\n        return -1\n    }\n}\n",
+    )
+    .expect("write sub.fab");
+    fs::write(
+        src.join("main.fab"),
+        "+++ toml\nlocale = \"en\"\n+++ faber\nimport from \"./sub\"\n\nmain {\n    let string sexp ← \"(lir (schema 1) (name \\\"add32\\\"))\"\n    let _ ? ← sub.run_it(sexp)\n}\n",
+    )
+    .expect("write main.fab");
+
+    let native = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../native");
+    let config = Config::default().with_library_home(native);
+    with_interpreted_lowered_package_mir(
+        &config,
+        &src.join("main.fab"),
+        &crate::test_support::test_mir_seams(),
+        |lowered| {
+            let validation = lowered.validated.validation();
+            let types = validation.types.as_table();
+            let mut ty_matchers = 0usize;
+            let mut scalar_matchers = 0usize;
+            for function in &lowered.validated.program().functions {
+                let mut check_names = Vec::new();
+                for block in &function.blocks {
+                    for stmt in &block.statements {
+                        if let radix_mir::MirStatementKind::RuntimeCall { call, .. } = &stmt.kind
+                            && let radix_mir::MirIntrinsic::TypeCheck(check) = &call.intrinsic
+                            && let Type::Struct(def) = types.get(check.ty.semantic_id())
+                            && let Some(name) = validation.display_names.get(def)
+                        {
+                            check_names.push(name.clone());
+                        }
+                    }
+                }
+                if check_names
+                    .iter()
+                    .any(|n| n.starts_with("Ty.") || n.starts_with("ScalarTy."))
+                {
+                    let param_enum = function.params.first().and_then(|p| {
+                        match types.get(p.ty.semantic_id()) {
+                            Type::Enum(def) => validation.display_names.get(def).map(String::as_str),
+                            _ => None,
+                        }
+                    });
+                    if let Some(expected) = param_enum
+                        && (expected == "Ty" || expected == "ScalarTy")
+                    {
+                        if expected == "Ty" {
+                            ty_matchers += 1;
+                        } else {
+                            scalar_matchers += 1;
+                        }
+                        for name in &check_names {
+                            if name.starts_with("Ty.") || name.starts_with("ScalarTy.") {
+                                assert!(
+                                    name.starts_with(&format!("{expected}.")),
+                                    "fn {:?} takes {expected} but tests foreign variant {name} (all={check_names:?})",
+                                    function.id
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+            assert!(ty_matchers > 0, "expected at least one Ty matcher function");
+            assert!(
+                scalar_matchers > 0,
+                "expected at least one ScalarTy matcher function"
+            );
+        },
+    )
+    .expect("repro2025 should lower cleanly");
+}

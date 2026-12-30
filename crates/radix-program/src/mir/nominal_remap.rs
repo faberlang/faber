@@ -261,6 +261,14 @@ pub(super) fn build_nominal_remap(
         let Some(symbol) = source_resolver.get_symbol(def_id) else {
             continue;
         };
+        // Enum variants are interned as `Type::Struct(variant_def)` for type checks,
+        // yet carry `SymbolKind::Variant` with no module-qualified nominal identity.
+        // Remapping them here collides distinct unions sharing a variant spelling
+        // (such as `Ty.I32` and `ScalarTy.I32`) under `(None, Struct, name)`; they
+        // must travel through `variant_remap`, which keys by parent enum identity.
+        if symbol.kind == SymbolKind::Variant {
+            continue;
+        }
         let name_text = source_interner.resolve(symbol.name);
         if source_declared.contains(&def_id) && !source_exports.contains(name_text) {
             continue;
@@ -543,6 +551,11 @@ pub(super) fn source_nominal_names(
         let Some(symbol) = source_resolver.get_symbol(def_id) else {
             continue;
         };
+        // Exclude enum variants so `record_shared_nominals` never records a variant
+        // under an unqualified `(None, Struct, name)` key that collides across unions.
+        if symbol.kind == SymbolKind::Variant {
+            continue;
+        }
         let name = source_interner.resolve(symbol.name);
         if source_declared.contains(&def_id) && !source_exports.contains(name) {
             continue;
