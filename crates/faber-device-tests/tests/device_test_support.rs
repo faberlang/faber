@@ -44,6 +44,10 @@ pub(crate) enum ClifTestTarget {
     FakeCuda,
     /// Fake AMD driver (`FakeAmdDriver`, gfx942) via CLIF JIT.
     FakeAmd,
+    /// One named test case over a fake Metal session via the one-case executor.
+    FakeMetalCase,
+    /// One named test case over a registry with no Metal runtime (explicit refusal).
+    MissingMetalCase,
     /// Private-copies spanning CUDA runtime over the lowest-ordinal physical GPU.
     CudaPrivateCopies { host_staged: bool },
     /// Spanning Metal runtime (`MetalSpan::Shared`) over physical Metal devices.
@@ -78,6 +82,7 @@ pub(crate) struct ClifTestRequest {
     pub(crate) no_fuse: bool,
     pub(crate) safe_kernels: bool,
     pub(crate) fold_override: Option<ClifFoldOverride>,
+    pub(crate) case_name: Option<String>,
     pub(crate) diagnostics_out: Option<PathBuf>,
 }
 
@@ -488,6 +493,7 @@ pub(crate) fn request(input: &Path, target: ClifTestTarget, args: &[&str]) -> Cl
         no_fuse: false,
         safe_kernels: false,
         fold_override: None,
+        case_name: None,
         diagnostics_out: None,
     }
 }
@@ -546,6 +552,57 @@ fn fake_amd_registry() -> DeviceRegistry {
         }],
     ))));
     registry
+}
+
+/// One fake Metal device with KIR's Metal target (Apple subgroup width 32).
+/// `radix_device_metal` is imported directly: the `faber_device_runtime`
+/// re-export is macOS-gated, while the fake driver runs on any host OS.
+fn fake_metal_registry() -> DeviceRegistry {
+    use radix_device_metal::{FakeMetalDriver, MetalDeviceInfo, MetalRuntime};
+    let mut registry = DeviceRegistry::new();
+    registry.register(Box::new(MetalRuntime::new(FakeMetalDriver::with_devices(
+        vec![MetalDeviceInfo {
+            name: "fake metal".into(),
+            registry_id: 77,
+            api_total_bytes: 96_000_000,
+            max_threads_per_workgroup: 768,
+            workgroup_shared_memory_min_bytes: 32_768,
+            workgroup_shared_memory_max_bytes: 32_768,
+            collective_width: 32,
+            unified_memory: false,
+            macos_major: 0,
+            apple_gpu_family: 0,
+        }],
+    ))));
+    registry
+}
+
+/// A registry with no Metal runtime at all.
+fn missing_metal_registry() -> DeviceRegistry {
+    DeviceRegistry::new()
+}
+
+fn run_single_metal_case(
+    config: &Config,
+    input: &Path,
+    request: &ClifTestRequest,
+    registry_factory: fn() -> DeviceRegistry,
+) -> DeviceJitTestOutcome {
+    let case_name = request
+        .case_name
+        .as_deref()
+        .expect("metal case targets require a case_name");
+    // Register the in-process Metal KIR emitter for this child, as the full
+    // distribution does: without a built printer the Metal dispatcher refuses
+    // lane kernels before any launch. Registration replaces any previous
+    // handler for the target and opens no device.
+    faber_cli::emitter_protocol::faber_emitter_api::register(&faber_emit_metal::PLUGIN);
+    device_test_hooks::run_single_test_case_on_metal_explicit(
+        config,
+        input,
+        case_name,
+        registry_factory,
+    )
 }
 
 fn run_fake_amd(config: &Config, input: &Path, args: &[String]) -> DeviceJitTestOutcome {
@@ -719,6 +776,12 @@ fn clif_jit_test_child_runner() {
         }
         ClifTestTarget::FakeCuda => run_fake_cuda(&config, &request.input, &request.args),
         ClifTestTarget::FakeAmd => run_fake_amd(&config, &request.input, &request.args),
+        ClifTestTarget::FakeMetalCase => {
+            run_single_metal_case(&config, &request.input, &request, fake_metal_registry)
+        }
+        ClifTestTarget::MissingMetalCase => {
+            run_single_metal_case(&config, &request.input, &request, missing_metal_registry)
+        }
         #[cfg(target_os = "macos")]
         ClifTestTarget::MetalSpan => run_metal_span(
             &config,
@@ -750,6 +813,9 @@ fn clif_jit_test_child_runner() {
                 | ClifTestTarget::FakeCuda
                 | ClifTestTarget::CudaPrivateCopies { .. } => DeviceSelection::Cuda,
                 ClifTestTarget::Amd | ClifTestTarget::FakeAmd => DeviceSelection::Amd,
+                ClifTestTarget::FakeMetalCase | ClifTestTarget::MissingMetalCase => {
+                    DeviceSelection::Metal
+                }
                 #[cfg(target_os = "macos")]
                 ClifTestTarget::MetalSpan | ClifTestTarget::MetalPrivateCopies => {
                     DeviceSelection::Metal

@@ -1028,7 +1028,26 @@ pub enum CaseDeviceSession<'a, 'mir> {
         /// Logical CPU partition count (default 1).
         partitions: std::num::NonZeroU32,
     },
+    /// An explicitly admitted Metal device session per case, opened only inside the
+    /// forked per-case child through `registry_factory`. The factory is invoked lazily
+    /// by [`open_case_metal_session`] in the child, never in the forking parent, and a
+    /// registry with no Metal runtime is an explicit refusal with no CPU fallback.
+    Metal {
+        /// Package path, used as diagnostic context for admission and image construction.
+        input: &'a Path,
+        /// The linked package lowering the session's device image is built from.
+        lowered: &'a radix::module::mir::LoweredMirUnit<'mir>,
+        /// Builds a fresh device registry for this case's Metal session.
+        registry_factory: CaseMetalRegistryFactory,
+        /// Enforce deterministic kernel lowering (`--deterministic` or manifest default).
+        deterministic_kernels: bool,
+        /// Disable native routine providers.
+        providers_none: bool,
+    },
 }
+
+/// Builds the device registry an explicit Metal case session is admitted from.
+pub type CaseMetalRegistryFactory = fn() -> faber_device_runtime::session::DeviceRegistry;
 
 /// Pre-compiled CPU device image plus its shared multi-entry host JIT bundle.
 struct PreparedCpuBundle {
@@ -1075,7 +1094,7 @@ type ClassifyCaseRoute = fn(
 fn classify_case_route(
     validated: &radix_mir::ValidatedMir<'_>,
     interner: &radix::module::lexer::Interner,
-    cpu_declares_kernels: bool,
+    session_declares_kernels: bool,
     function: MirFunctionId,
 ) -> Option<CaseRouteBucket> {
     let program = validated.program();
@@ -1097,7 +1116,10 @@ fn classify_case_route(
     let tensors = has_host_tensors_in(validated, Some(&reachable));
     Some(if !has_kernels && !tensors {
         CaseRouteBucket::Plain
-    } else if has_kernels && cpu_declares_kernels {
+    } else if has_kernels && session_declares_kernels {
+        // The device-session bucket: shared pre-fork bundling exists only for the CPU
+        // session, so a Metal case classified here declines the shared bundle and
+        // falls back to the per-child executor that opens Metal inside the child.
         CaseRouteBucket::Cpu
     } else {
         CaseRouteBucket::Tensors
@@ -1145,10 +1167,14 @@ impl UnitJitPlan {
         if cases_with_attempts.is_empty() {
             return plan;
         }
-        let cpu_declares_kernels = matches!(
-            session,
-            CaseDeviceSession::Cpu { lowered, .. } if crate::device_cli::mir_session::lowered_declares_kernels(lowered)
-        );
+        // Only metadata is read here: neither a CPU nor a Metal session is opened in
+        // the forking parent, and no GPU route enters the shared plan.
+        let session_declares_kernels = match session {
+            CaseDeviceSession::Cpu { lowered, .. } | CaseDeviceSession::Metal { lowered, .. } => {
+                crate::device_cli::mir_session::lowered_declares_kernels(lowered)
+            }
+            CaseDeviceSession::Absent => false,
+        };
         let mut plain_cases: Vec<(MirFunctionId, usize)> = Vec::new();
         let mut tensor_cases: Vec<(MirFunctionId, usize)> = Vec::new();
         let mut cpu_cases: Vec<(MirFunctionId, usize)> = Vec::new();
@@ -1158,15 +1184,19 @@ impl UnitJitPlan {
             // forked child ran the same analysis a panic was a per-case refusal, so a panic here
             // must exclude the case (per-child fallback) instead of aborting the whole run.
             let bucket = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                classify(validated, interner, cpu_declares_kernels, function)
+                classify(validated, interner, session_declares_kernels, function)
             }))
             .ok()
             .flatten();
             match bucket {
                 Some(CaseRouteBucket::Plain) => plain_cases.push((function, attempts)),
                 Some(CaseRouteBucket::Tensors) => tensor_cases.push((function, attempts)),
-                Some(CaseRouteBucket::Cpu) => cpu_cases.push((function, attempts)),
-                None => {}
+                // A Metal kernel case declines the shared bundle: it is opened only
+                // inside the per-case child, so the parent never initialises Metal.
+                Some(CaseRouteBucket::Cpu) if matches!(session, CaseDeviceSession::Cpu { .. }) => {
+                    cpu_cases.push((function, attempts));
+                }
+                Some(CaseRouteBucket::Cpu) | None => {}
             }
         }
 
@@ -1399,7 +1429,8 @@ fn try_emit_shared_bundle(
 ///
 /// Only what `function` reaches decides the route. A body with no kernels and no host tensors
 /// takes the plain host JIT. Host tensors run over the bridge with no session. Kernels dispatch
-/// through the CPU session when one is supplied, and are refused by name when it is not.
+/// through the supplied CPU or Metal session when one is supplied, and are refused by name
+/// when it is not.
 pub fn run_test_case(
     validated: &radix_mir::ValidatedMir<'_>,
     interner: &radix::module::lexer::Interner,
@@ -1450,6 +1481,8 @@ fn emit_test_case(
     };
     // A session is for authored kernels. Elementwise tensor operations also lower to compute
     // functions, but the bridge serves them on the host with no session, as `faber run` does.
+    // This runs inside the per-case child, so a Metal session opened here never
+    // initialises Metal in the forking parent.
     let session_kernels = match session {
         CaseDeviceSession::Cpu {
             input,
@@ -1462,17 +1495,36 @@ fn emit_test_case(
             Some((
                 input,
                 lowered,
-                workers,
-                *deterministic_kernels,
-                *providers_none,
-                *partitions,
+                open_case_cpu_session(
+                    input,
+                    *workers,
+                    *partitions,
+                    *deterministic_kernels,
+                    *providers_none,
+                )?,
+            ))
+        }
+        CaseDeviceSession::Metal {
+            input,
+            lowered,
+            registry_factory,
+            deterministic_kernels,
+            providers_none,
+        } if has_kernels && crate::device_cli::mir_session::lowered_declares_kernels(lowered) => {
+            Some((
+                input,
+                lowered,
+                open_case_metal_session(
+                    input,
+                    *registry_factory,
+                    *deterministic_kernels,
+                    *providers_none,
+                )?,
             ))
         }
         _ => None,
     };
-    let Some((input, lowered, workers, deterministic_kernels, providers_none, partitions)) =
-        session_kernels
-    else {
+    let Some((input, lowered, admitted)) = session_kernels else {
         // Host tensors over the bridge with no session; a kernel call stays a named refusal.
         symbols.extend(host_tensor_bridge_symbols());
         install_host_tensors_with_record_specs(
@@ -1500,13 +1552,6 @@ fn emit_test_case(
             .collect::<Vec<_>>()
             .join("; ")
     };
-    let admitted = open_case_cpu_session(
-        input,
-        *workers,
-        partitions,
-        deterministic_kernels,
-        providers_none,
-    )?;
     let dispatcher = crate::device_cli::mir_session::session_dispatcher_for_entries(
         input,
         admitted,
@@ -1588,6 +1633,38 @@ pub fn open_case_cpu_session(
         shape,
     )
     .map_err(diagnostics_text)?;
+    admitted.deterministic_kernels = deterministic_kernels;
+    admitted.providers_none = providers_none;
+    Ok(admitted)
+}
+
+/// Admit a fresh Metal device session for one `faber test` case from a caller-supplied
+/// registry factory, mirroring [`open_case_cpu_session`] and the ordinary selected
+/// Metal opener. Called only inside the per-case child. A registry with no Metal
+/// runtime is an explicit refusal: admission fails by name here and no CPU session
+/// is opened as a fallback.
+pub fn open_case_metal_session(
+    input: &Path,
+    registry_factory: CaseMetalRegistryFactory,
+    deterministic_kernels: bool,
+    providers_none: bool,
+) -> Result<crate::device_cli::mir_session::AdmittedDeviceSession, String> {
+    let diagnostics_text = |diagnostics: Vec<Diagnostic>| {
+        diagnostics
+            .iter()
+            .map(|diagnostic| diagnostic.message.clone())
+            .collect::<Vec<_>>()
+            .join("; ")
+    };
+    let mut registry = registry_factory();
+    let mut admitted = crate::device_cli::mir_session::open_device_session(
+        input,
+        DeviceSelection::Metal,
+        &mut registry,
+        CpuDeviceShape::default(),
+    )
+    .map_err(diagnostics_text)?;
+    eprintln!("{}", admitted.receipt);
     admitted.deterministic_kernels = deterministic_kernels;
     admitted.providers_none = providers_none;
     Ok(admitted)
@@ -1708,8 +1785,24 @@ impl BridgeHooks for DeviceBridgeHooksImpl {
     }
 }
 
+/// Snapshot the dispatcher receipt to the test receipt hook, when one is installed.
+///
+/// `device_finish` is not reached when a later assertion aborts the process
+/// directly (`__faber_clif_v1_abort_text` exits), so dispatch paths snapshot
+/// after each launch; a later snapshot simply overwrites the earlier one.
+fn snapshot_receipt_hook(dispatcher: &Rc<RefCell<SessionKernelDispatcher>>) {
+    if let Some(hook) = device_test_hooks::receipt_hook()
+        && let Ok(receipt) = dispatcher.try_borrow().map(|d| d.receipt())
+    {
+        hook(&receipt);
+    }
+}
+
 fn emit_and_drop_dispatcher(arena: &Arena, state: &mut BridgeState, exit: i32) {
     collect_step_counts(arena as *const Arena, &mut state.build_phases);
+    if let Some(dispatcher) = state.dispatcher.as_ref() {
+        snapshot_receipt_hook(dispatcher);
+    }
     if let Some(reporter) = state.stats_reporter.clone()
         && let Some(dispatcher) = state.dispatcher.as_ref()
         && let Ok(receipt) = dispatcher.try_borrow().map(|d| d.receipt())
@@ -1973,6 +2066,7 @@ unsafe extern "C" fn device_call(
             &values,
             result.as_ref(),
         );
+        snapshot_receipt_hook(dispatcher);
         if let (
             Some(profile),
             Some(start),
@@ -2057,6 +2151,7 @@ unsafe extern "C" fn device_try_call(
             drop(dispatcher);
             fail_run(arena, state, &error);
         }
+        snapshot_receipt_hook(&dispatcher);
         let fault = dispatcher
             .try_borrow_mut()
             .map_err(|_| {
@@ -2112,6 +2207,7 @@ unsafe extern "C" fn device_flush(arena: *const Arena) {
         if let Err(error) = flushed {
             fail_run(arena, state, &error);
         }
+        snapshot_receipt_hook(dispatcher);
     });
 }
 
@@ -2482,6 +2578,99 @@ pub mod device_test_hooks {
         match outcome {
             Ok(outcome) => outcome.into(),
             Err(diagnostics) => DeviceJitTestOutcome::Diagnostics(diagnostics),
+        }
+    }
+
+    /// Run one named test case from a standalone file through the one-case executor
+    /// over an explicitly admitted Metal session from `registry_factory`.
+    ///
+    /// This is the internal seam for a single already-lowered test function: the
+    /// file is analyzed with no package manifest, the named case's linked lowering
+    /// is built, and [`super::run_test_case`] executes it in this process (the
+    /// per-case child). Metal is opened only inside that execution, never before
+    /// it, and a registry with no Metal runtime refuses the case by name there
+    /// rather than falling back to CPU. Analysis, linkage, or a missing case
+    /// return diagnostics instead of running anything.
+    pub fn run_single_test_case_on_metal_explicit(
+        config: &Config,
+        input: &Path,
+        case_name: &str,
+        registry_factory: super::CaseMetalRegistryFactory,
+    ) -> DeviceJitTestOutcome {
+        let input_path = crate::package::absolutize_path(input);
+        let package = match crate::package::analyze_no_package_for_tests(config, &input_path) {
+            Ok(package) => package,
+            Err(diagnostics) => return DeviceJitTestOutcome::Diagnostics(diagnostics),
+        };
+        let mut selected = None;
+        for unit in package.nodes.values() {
+            if selected.is_some() {
+                break;
+            }
+            let cases = proba::inventory_cases(&unit.analysis.hir, &unit.analysis.interner);
+            if let Some(case) = cases.into_iter().find(|case| case.name == case_name) {
+                selected = Some((unit.path.clone(), case.def_id));
+            }
+        }
+        let Some((unit_path, def_id)) = selected else {
+            return DeviceJitTestOutcome::Diagnostics(vec![radix::program::mir::mir_diag(
+                &input_path,
+                format!(
+                    "test case `{case_name}` was not found in {}",
+                    input.display()
+                ),
+            )]);
+        };
+        // Link only the case unit's local closure, as the package test route does:
+        // the scoped package's entry/remap anchor is the case unit itself.
+        let Some((root_id, _)) = package.node_by_path(&unit_path) else {
+            return DeviceJitTestOutcome::Diagnostics(vec![radix::program::mir::mir_diag(
+                &input_path,
+                format!("test case `{case_name}` unit was not found in the analyzed file"),
+            )]);
+        };
+        let root_id = root_id.clone();
+        let package = package.scoped_to_closure(&root_id);
+        let functions = vec![(unit_path.clone(), def_id)];
+        let scope = radix::program::mir::TestPackageScope::for_program(&package, functions);
+        let outcome = crate::device_cli::cpu_proba::with_linked_test_package_lowered_mir(
+            package,
+            &scope,
+            config,
+            |lowered, function_ids| {
+                let missing = |message: String| {
+                    Err(vec![radix::program::mir::mir_diag(&input_path, message)])
+                };
+                let Some(function) = function_ids.get(&(unit_path.clone(), def_id)).copied() else {
+                    return missing(format!(
+                        "test case `{case_name}` has no lowered MIR function"
+                    ));
+                };
+                let Some(interner) = lowered.validated.validation().interner.as_interner() else {
+                    return missing(
+                        "single test case lowering produced no interner context".to_owned(),
+                    );
+                };
+                let session = super::CaseDeviceSession::Metal {
+                    input: &input_path,
+                    lowered,
+                    registry_factory,
+                    deterministic_kernels: config.deterministic_kernels,
+                    providers_none: config.providers_none,
+                };
+                Ok(super::run_test_case(
+                    &lowered.validated,
+                    interner,
+                    function,
+                    &session,
+                ))
+            },
+        );
+        match outcome {
+            Ok(Ok(never)) => DeviceJitTestOutcome::Ran(never),
+            Ok(Err(diagnostics)) | Err(diagnostics) => {
+                DeviceJitTestOutcome::Diagnostics(diagnostics)
+            }
         }
     }
 

@@ -812,6 +812,7 @@ version = "0.1.0"
 dependencies = [
  "faber",
  "faber-device-runtime",
+ "faber-emit-metal",
  "handroll",
  "radix",
  "radix-device-cluster",
