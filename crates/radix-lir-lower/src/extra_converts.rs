@@ -1544,7 +1544,7 @@ impl FnLowerer<'_> {
             let h = self.expect_array_handle(arg, src_r, cur, comp)?;
             let imp = self.imports.value_array();
             let vp = self.call_rt_import_val(&mut cur.insts, imp, &[h], Ty::Ptr);
-            return self.xconv_valor_array(vp, dest, conv, dst_ty, dst_r, cur, comp);
+            return self.xconv_valor_array(vp, dest, conv, src_ty, dst_ty, dst_r, cur, comp);
         }
         if let (
             ValueRepr::Handle(HandleKind::Map | HandleKind::Ledger),
@@ -1562,7 +1562,7 @@ impl FnLowerer<'_> {
             let mp = self.expect_handle_ptr(arg, src_r, cur, comp)?;
             let imp = self.imports.value_map();
             let vp = self.call_rt_import_val(&mut cur.insts, imp, &[mp], Ty::Ptr);
-            return self.xconv_valor_map(vp, *dk, dest, conv, dst_ty, dst_r, cur, comp);
+            return self.xconv_valor_map(vp, *dk, dest, conv, src_ty, dst_ty, dst_r, cur, comp);
         }
         if !matches!(src_r, ValueRepr::Handle(HandleKind::Value)) {
             return Ok(false);
@@ -1721,10 +1721,10 @@ impl FnLowerer<'_> {
                 Ok(true)
             }
             ValueRepr::Handle(kind @ (HandleKind::Map | HandleKind::Ledger)) => {
-                self.xconv_valor_map(vp, *kind, dest, conv, dst_ty, dst_r, cur, comp)
+                self.xconv_valor_map(vp, *kind, dest, conv, src_ty, dst_ty, dst_r, cur, comp)
             }
             ValueRepr::RuntimeArray(_) => {
-                self.xconv_valor_array(vp, dest, conv, dst_ty, dst_r, cur, comp)
+                self.xconv_valor_array(vp, dest, conv, src_ty, dst_ty, dst_r, cur, comp)
             }
             ValueRepr::Handle(HandleKind::BoxedStruct(_))
             | ValueRepr::Physical(PhysicalLayout {
