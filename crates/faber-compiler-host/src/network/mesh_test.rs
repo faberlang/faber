@@ -58,6 +58,22 @@ fn mesh_two_nodes_auto_reply_and_echo_rpc() {
     let server_node_id = server["node_id"].as_u64().unwrap();
     let server_addr = server["addr"].as_str().unwrap().to_owned();
 
+    let child = dispatch.fork_child(
+        false,
+        None,
+        crate::TaskControl::new(),
+        Default::default(),
+        Default::default(),
+    );
+    assert_eq!(
+        call_json(&child, "mesh_events", json!({}))["nodes"],
+        json!([])
+    );
+    for tool in ["mesh_events", "mesh_node_stop"] {
+        let error = child.call_tool(tool, &json!({"handle":server_handle}));
+        assert!(error.contains("unknown mesh node"), "{tool}: {error}");
+    }
+
     let client = call_json(&dispatch, "mesh_node_start", json!({}));
     let client_handle = client["handle"].as_i64().unwrap();
 
