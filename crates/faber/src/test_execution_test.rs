@@ -19,6 +19,17 @@ use std::fs;
 use std::num::NonZeroU32;
 use std::path::Path;
 use std::rc::Rc;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+// WHY: `run_attempts_parallel` reaps via `waitpid(-1, WNOHANG)`, which can steal child statuses
+// from sibling tests if multiple `jobs > 1` tests run concurrently in the same test binary.
+static FORK_TEST_SERIAL: Mutex<()> = Mutex::new(());
+
+fn lock_fork_tests() -> MutexGuard<'static, ()> {
+    FORK_TEST_SERIAL
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+}
 
 fn make_case(def_id: u32, name: &str, modifiers: Vec<ProbaModifierView>) -> TestCase {
     TestCase {
@@ -70,6 +81,7 @@ fn resolve_parallel_cpu_workers_scales_and_respects_override() {
 
 #[test]
 fn shared_jit_plans_only_runnable_cases_with_attempt_counts_and_frees_once() {
+    let _fork_guard = lock_fork_tests();
     let unit_path = Path::new("unit.proba");
     let cases = vec![
         make_case(1, "single", vec![]),
@@ -135,6 +147,7 @@ fn shared_jit_plans_only_runnable_cases_with_attempt_counts_and_frees_once() {
 
 #[test]
 fn execute_unit_cases_matches_serial_and_parallel_for_refusal_and_unmapped_cases() {
+    let _fork_guard = lock_fork_tests();
     let unit_path = Path::new("refusal.proba");
     let cases = vec![
         make_case(1, "refused", vec![]),
@@ -205,6 +218,7 @@ fn package_config(root: &Path) -> Config {
 
 #[test]
 fn host_only_serial_and_parallel_match_outcomes_retries_and_fail_fast() {
+    let _fork_guard = lock_fork_tests();
     let dir = tempfile::tempdir().expect("tempdir");
     let root = dir.path();
     write_manifest(root, "exec_parity");
@@ -330,6 +344,7 @@ test "zeta_after_fail" {
 fn host_adapter_refuses_kernel_while_device_adapter_runs_explicit_cpu_session() {
     use crate::device_cli::test_cmd::DeviceSessionOptions;
 
+    let _fork_guard = lock_fork_tests();
     let dir = tempfile::tempdir().expect("tempdir");
     let root = dir.path();
     write_manifest(root, "kernel_parity");
