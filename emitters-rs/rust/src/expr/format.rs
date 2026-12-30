@@ -189,6 +189,23 @@ fn rust_scribe_format_with(
         return "{}";
     }
 
+    if let Some(codegen) = codegen
+        && let Some(ty) =
+            display_type(expr, types, Some(codegen)).map(|ty| types.peel_access_marker(ty).1)
+    {
+        if crate::decl::is_builtin_fault_enum_type(codegen, ty, types) {
+            return "{}";
+        }
+        if let Type::Union(members) = type_from_id(ty, types)
+            && crate::heritage::union_is_nominal(&members, types)
+            && members
+                .iter()
+                .any(|member| crate::decl::is_builtin_fault_enum_type(codegen, *member, types))
+        {
+            return "{}";
+        }
+    }
+
     // A range prints its glyph form (`2‥5`, `0…9 per 3`) through
     // `Intervallum`'s Display, not its Debug struct dump. Only an integer
     // bound carries a Display `Intervallum`; any other bound keeps Debug.

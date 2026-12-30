@@ -4952,12 +4952,210 @@ pub fn generate_enum(
         write_enum_debug_impl(codegen, e, types, writer);
     }
 
+    if let Some(family) = builtin_fault_family_for_enum(codegen, e, types) {
+        write_enum_display_impl(codegen, e, family, writer);
+    }
+
     // CTR-06: named conversion functions lower as ordinary functions through
     // the standard item path; the coherence registry, not the destination
     // enum, owns the pair → function mapping. No `impl From` carrier is
     // generated for registry rows.
 
     Ok(())
+}
+
+fn resolve_underlying_type(types: &TypeTable, ty: TypeId) -> TypeId {
+    let peeled = types.peel_access_marker(ty).1;
+    match types.get(peeled) {
+        Type::Alias(_, underlying) => resolve_underlying_type(types, *underlying),
+        _ => peeled,
+    }
+}
+
+fn is_conversio_fault_variant_fields(
+    codegen: &RustCodegen<'_>,
+    fields: impl Iterator<Item = (Symbol, TypeId)>,
+    types: &TypeTable,
+) -> bool {
+    let mut has_from = false;
+    let mut has_to = false;
+    let mut count = 0usize;
+    for (name, ty) in fields {
+        count += 1;
+        if !matches!(
+            types.get(resolve_underlying_type(types, ty)),
+            Type::Primitive(Primitive::String)
+        ) {
+            return false;
+        }
+        match codegen.resolve_symbol(name) {
+            "from" => has_from = true,
+            "to" => has_to = true,
+            _ => return false,
+        }
+    }
+    count == 2 && has_from && has_to
+}
+
+fn matching_builtin_fault_family<'a>(
+    name: &str,
+    type_params_empty: bool,
+    commune_fields_empty: bool,
+    variants: impl Iterator<Item = (&'a str, bool)>,
+) -> Option<&'static str> {
+    if !type_params_empty || !commune_fields_empty {
+        return None;
+    }
+    let family = radix_runtime_contract::fault_codes::BUILTIN_FAMILIES
+        .iter()
+        .copied()
+        .find(|candidate| *candidate == name)?;
+    if family == "ConversioFault" {
+        let mut has_failed = false;
+        let mut has_out_of_range = false;
+        for (variant_name, fields_ok) in variants {
+            if !fields_ok {
+                return None;
+            }
+            match variant_name {
+                "Failed" => has_failed = true,
+                "OutOfRange" => has_out_of_range = true,
+                _ => return None,
+            }
+        }
+        return (has_failed && has_out_of_range).then_some(family);
+    }
+    let mut any = false;
+    for (variant_name, fields_ok) in variants {
+        any = true;
+        if !fields_ok
+            || radix_runtime_contract::fault_codes::fault_code(family, variant_name).is_none()
+        {
+            return None;
+        }
+    }
+    any.then_some(family)
+}
+
+fn builtin_fault_family_for_enum(
+    codegen: &RustCodegen<'_>,
+    e: &HirEnum,
+    types: &TypeTable,
+) -> Option<&'static str> {
+    let name = codegen.resolve_symbol(e.name);
+    matching_builtin_fault_family(
+        name,
+        e.type_params.is_empty(),
+        e.commune_fields.is_empty(),
+        e.variants.iter().map(|variant| {
+            let fields_ok = if name == "ConversioFault" {
+                is_conversio_fault_variant_fields(
+                    codegen,
+                    variant.fields.iter().map(|field| (field.name, field.ty)),
+                    types,
+                )
+            } else {
+                variant.fields.is_empty()
+            };
+            (codegen.resolve_symbol(variant.name), fields_ok)
+        }),
+    )
+}
+
+/// Whether `ty` names one of the five built-in fault unions from
+/// `runtime/faults.fab` with the registered variant and payload shape.
+pub(crate) fn is_builtin_fault_enum_type(
+    codegen: &RustCodegen<'_>,
+    ty: TypeId,
+    types: &TypeTable,
+) -> bool {
+    let resolved = resolve_underlying_type(types, ty);
+    let Type::Enum(def_id) = types.get(resolved) else {
+        return false;
+    };
+    if !codegen.can_resolve_def(*def_id) {
+        return false;
+    }
+    let name = codegen.resolve_def(*def_id);
+    if !radix_runtime_contract::fault_codes::is_builtin_family(name) {
+        return false;
+    }
+    let variants = codegen.enum_variant_infos(*def_id);
+    if variants.is_empty()
+        || !variants
+            .iter()
+            .all(|variant| codegen.can_resolve_def(variant.variant_def))
+    {
+        return false;
+    }
+    matching_builtin_fault_family(
+        name,
+        true,
+        true,
+        variants.iter().map(|variant| {
+            let vname = codegen.resolve_def(variant.variant_def);
+            let fields_ok = if name == "ConversioFault" {
+                variant.fields.len() == variant.field_types.len()
+                    && is_conversio_fault_variant_fields(
+                        codegen,
+                        variant
+                            .fields
+                            .iter()
+                            .copied()
+                            .zip(variant.field_types.iter().copied()),
+                        types,
+                    )
+            } else {
+                variant.fields.is_empty() && variant.field_types.is_empty()
+            };
+            (vname, fields_ok)
+        }),
+    )
+    .is_some()
+}
+
+/// `impl Display` for a built-in fault union (`runtime/faults.fab`): renders
+/// `[ERRnnn] <text>` through `faber::trap::fault_display`, matching CLIF.
+fn write_enum_display_impl(
+    codegen: &RustCodegen<'_>,
+    e: &HirEnum,
+    family: &str,
+    writer: &mut CodeWriter,
+) {
+    writer.newline();
+    writer.writeln(&format!(
+        "impl ::core::fmt::Display for {} {{",
+        codegen.rust_ident(e.name)
+    ));
+    writer.indented(|writer| {
+        writer.writeln(DEBUG_FMT_SIGNATURE);
+        writer.indented(|writer| {
+            writer.writeln("let __text = match self {");
+            writer.indented(|writer| {
+                for variant in &e.variants {
+                    let vname = codegen.resolve_symbol(variant.name);
+                    if family == "ConversioFault" {
+                        writer.writeln(&format!(
+                            "Self::{vname} {{ from: __from, to: __to }} => faber::trap::fault_display({family:?}, {vname:?}, __from, __to),"
+                        ));
+                    } else {
+                        writer.writeln(&format!(
+                            "Self::{vname} => faber::trap::fault_display({family:?}, {vname:?}, \"\", \"\"),"
+                        ));
+                    }
+                }
+            });
+            writer.writeln("};");
+            writer.writeln("match __text {");
+            writer.indented(|writer| {
+                writer.writeln("Some(__s) => f.write_str(&__s),");
+                writer.writeln("None => ::core::fmt::Debug::fmt(self, f),");
+            });
+            writer.writeln("}");
+        });
+        writer.writeln("}");
+    });
+    writer.writeln("}");
 }
 
 /// Emit the enum's typed zero by selecting a valid variant and recursively

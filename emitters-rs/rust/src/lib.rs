@@ -9,6 +9,9 @@ pub mod ad_serve;
 #[path = "ad_serve_test.rs"]
 mod ad_serve_test;
 #[cfg(test)]
+#[path = "builtin_fault_display_test.rs"]
+mod builtin_fault_display_test;
+#[cfg(test)]
 #[path = "byte_slice_view_emit_test.rs"]
 mod byte_slice_view_emit_test;
 #[cfg(test)]
