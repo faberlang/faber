@@ -2,7 +2,7 @@
 name = "faber-emit-c"
 version = "1.42.0"
 edition = "2024"
-description = "Standalone C HIR external emitter and builder plugin for Faber over +++ sexp hir"
+description = "In-process C HIR emitter and builder library for Faber over +++ sexp hir"
 license = "MIT OR Apache-2.0"
 publish = false
 

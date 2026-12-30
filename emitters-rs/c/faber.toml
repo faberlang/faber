@@ -5,4 +5,3 @@ edition = "balbus"
 
 [emitter]
 target = "c"
-binary = "faber-emit-c"

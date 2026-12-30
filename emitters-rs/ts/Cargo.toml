@@ -2,7 +2,7 @@
 name = "faber-emit-ts"
 version = "1.42.0"
 edition = "2024"
-description = "Standalone TypeScript HIR external emitter and Node builder plugin for Faber over +++ sexp hir"
+description = "In-process TypeScript HIR emitter and Node builder library for Faber over +++ sexp hir"
 license = "MIT OR Apache-2.0"
 publish = false
 

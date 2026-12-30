@@ -2,7 +2,7 @@
 name = "faber-emit-metal"
 version = "1.42.0"
 edition = "2024"
-description = "Faber KIR printer and standalone external emitter plugin for Apple Metal MSL"
+description = "Faber KIR printer and in-process emitter library for Apple Metal MSL"
 license = "MIT OR Apache-2.0"
 publish = false
 

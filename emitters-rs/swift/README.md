@@ -1,12 +1,16 @@
 # faber-emit-swift
 
-Standalone Swift HIR emitter and native binary builder plugin for [Faber](https://github.com/faberlang/faber), implementing version 1 of the external emitter plugin protocol over canonical `+++ sexp hir` documents (`radix-hir-fhir` schema 169, including `HirFunction.is_arena` as a verified cross-target scoping no-op).
+In-process Rust Swift HIR emitter and native binary builder library for [Faber](https://github.com/faberlang/faber), linked into `faber-full` via `faber_bundle::register()` and implementing emitter protocol v1 over canonical `+++ sexp hir` documents (`radix-hir-fhir` schema 169, including `HirFunction.is_arena` as a verified cross-target scoping no-op).
 
-## Commands
+## In-process plugin surface
 
-- `faber-emit-swift capabilities` — prints the JSON capabilities descriptor (`protocol_version = 1`, `target = "swift"`, `supports_package = true`, `supports_build = true`, `distinct_build_verb = true`, `supports_emit_library = true`, `host_float_widen = false`, `schema_versions = { "hir": 169 }`).
-- `faber-emit-swift emit [path|dir|-] [-o path] [--json] [--library]` — emits Swift source from a single `+++ sexp hir` document or a multi-module `EmitterPackage` v1 directory.
-- `faber-emit-swift build [path|dir|-] [-o path]` — compiles emitted Swift source against the bundled `FaberRuntime` using `swiftc` (targeting macOS 15+ on Apple hosts for `Int128` support) and writes the native binary artifact.
+`faber-emit-swift` is library-only (no standalone binary) and exports `pub static PLUGIN: in_process::Emitter` (`src/in_process.rs`):
+
+- `capabilities` — returns the capabilities descriptor (`protocol_version = 1`, `target = "swift"`, `supports_package = true`, `supports_build = true`, `distinct_build_verb = true`, `supports_emit_library = true`, `host_float_widen = false`, `schema_versions = { "hir": 169 }`).
+- `emit` — emits Swift source from a single `+++ sexp hir` document or a multi-module `EmitterPackage` v1 directory (including library mode).
+- `build` — compiles emitted Swift source against the bundled `FaberRuntime` using `swiftc` (targeting macOS 15+ on Apple hosts for `Int128` support) and writes the native binary artifact.
+
+Invoke it through a bundled `faber` executable (`faber emit --target swift ...`, `faber build --target swift ...`).
 
 ## Compatibility & Tested Pair
 
@@ -46,21 +50,6 @@ Single-unit `.hir` fixtures are generated from their matching `tests/fixtures/*.
 
 ```bash
 cargo check --locked -p faber-emit-swift --all-targets
-cargo test --locked -p faber-emit-swift --lib document::tests
-cargo test --locked -p faber-emit-swift --test plugin_cli
-cargo test --locked -p faber-emit-swift --test runtime_contract_crosscheck
+cargo test --locked -p faber-emit-swift <test_filter>
 cargo fmt --check
-python3 -m unittest discover -s scripts -p 'test_*.py' -v
-```
-
-### Verifying Published Release Artifacts
-
-Once a matching `faber-emit-swift-v<ver>` release is published to `faberlang/releases`:
-
-```bash
-# Verify archive checksum and identity metadata
-sha256sum -c faber-emit-swift-v<ver>-<target>.tar.gz.sha256
-# Confirm schema_versions.hir == 169 in identity JSON and catalog/faber-emit-swift.json
-tar -xzf faber-emit-swift-v<ver>-<target>.tar.gz
-./bin/faber-emit-swift capabilities
 ```

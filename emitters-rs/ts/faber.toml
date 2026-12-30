@@ -2,12 +2,11 @@
 name = "faber-emit-ts"
 version = "1.0.0"
 edition = "balbus"
-description = "TypeScript HIR external emitter and Node builder plugin for Faber"
+description = "In-process TypeScript HIR emitter and Node builder library for Faber"
 license = "MIT OR Apache-2.0"
 
 [emitter]
 target = "ts"
-binary = "faber-emit-ts"
 protocol_version = 1
 input_tiers = ["hir"]
 output_extension = "mjs"

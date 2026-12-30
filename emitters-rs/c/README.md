@@ -1,14 +1,16 @@
 # faber-emit-c
 
-Standalone Rust C HIR external emitter and builder plugin for Faber over canonical `+++ sexp hir`.
+In-process Rust C HIR emitter and builder library for Faber over canonical `+++ sexp hir`, linked into `faber-full` via `faber_bundle::register()`.
 
-## Plugin protocol
+## In-process plugin surface
 
-`faber-emit-c` speaks external emitter protocol v1:
+`faber-emit-c` is library-only (no standalone binary) and exports `pub static PLUGIN: in_process::Emitter` (`src/in_process.rs`) implementing emitter protocol v1:
 
-- `faber-emit-c capabilities` — emits the JSON capabilities descriptor (`target: "c"`, `input_tiers: ["hir"]`, `supports_package: true`, `supports_build: true`, `distinct_build_verb: true`, `host_float_widen: true`, exact `radix-hir-fhir` HIR schema version).
-- `faber-emit-c emit [path|dir|-] [-o path] [--json]` — emits C translation units from a single `+++ sexp hir` document or an `EmitterPackage` v1 transport directory.
-- `faber-emit-c build [path|dir|-] [-o path]` — emits C translation units, embeds the header-only C runtime (`runtime/c/faber.h` and companions), compiles each unit with the host C compiler (`cc`, `gcc`, or `clang`), and links a native executable (`-pthread -lm`).
+- `capabilities` — returns the capabilities descriptor (`target: "c"`, `input_tiers: ["hir"]`, `supports_package: true`, `supports_build: true`, `distinct_build_verb: true`, `host_float_widen: true`, exact `radix-hir-fhir` HIR schema version).
+- `emit` — emits C translation units from a single `+++ sexp hir` document or an `EmitterPackage` v1 transport directory.
+- `build` — emits C translation units, embeds the header-only C runtime (`runtime/c/faber.h` and companions), compiles each unit with the host C compiler (`cc`, `gcc`, or `clang`), and links a native executable (`-pthread -lm`).
+
+Invoke it through a bundled `faber` executable (`faber emit --target c ...`, `faber build --target c ...`).
 
 ## Architecture
 
