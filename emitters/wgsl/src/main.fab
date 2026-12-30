@@ -35,43 +35,21 @@ fn capabilities_json() → string {
 }
 
 fn emit_parsed(fast_sexp.LoadResult parsed) → DocumentResult {
-    if ¬parsed.ok {
-        if parsed.err_stage ≡ "section" {
-            return DocumentResult {
-                ok ← false,
-                status ← 65,
-                output ← "",
-                refusal_json ← protocol.format_refusal("refusal", "section", "wgsl_section_error", "hir-section", parsed.err_msg)
-            }
-        }
+    if ¬ parsed.ok {
+        if parsed.err_stage ≡ "section" then return DocumentResult { ok ← false, status ← 65, output ← "", refusal_json ← protocol.format_refusal("refusal", "section", "wgsl_section_error", "hir-section", parsed.err_msg) }
 
-        return DocumentResult {
-            ok ← false,
-            status ← 65,
-            output ← "",
-            refusal_json ← protocol.format_refusal("refusal", "sexp", "wgsl_sexp_error", "hir-sexp", parsed.err_msg)
-        }
+        return DocumentResult { ok ← false, status ← 65, output ← "", refusal_json ← protocol.format_refusal("refusal", "sexp", "wgsl_sexp_error", "hir-sexp", parsed.err_msg) }
     }
 
     let sexp.Tree tree ← parsed.tree
     let emit.EmitOutput res ← emit.emit_hir_tree(tree)
 
-    if ¬res.ok {
+    if ¬ res.ok {
         let string cat ← when res.err_issue.ends_with("_not_yet") then "not_yet" else "unsupported"
-        return DocumentResult {
-            ok ← false,
-            status ← 2,
-            output ← "",
-            refusal_json ← protocol.format_refusal("refusal", cat, res.err_issue, res.err_shape, res.err_msg)
-        }
+        return DocumentResult { ok ← false, status ← 2, output ← "", refusal_json ← protocol.format_refusal("refusal", cat, res.err_issue, res.err_shape, res.err_msg) }
     }
 
-    return DocumentResult {
-        ok ← true,
-        status ← 0,
-        output ← res.code,
-        refusal_json ← ""
-    }
+    return DocumentResult { ok ← true, status ← 0, output ← res.code, refusal_json ← "" }
 }
 
 @ public
@@ -128,7 +106,7 @@ main {
 
     let DocumentResult result ← emit_parsed(load_input(args))
 
-    if ¬result.ok {
+    if ¬ result.ok {
         do {
             console.warn_line(result.refusal_json)
         }
@@ -146,4 +124,80 @@ main {
         let _ ? ← err
         process.exit_process(1)
     }
+}
+
++++ faber test
+test "capabilities remain HIR-only without advertising kir or kir_target" {
+    let string json ← capabilities_json()
+    assert json.contains(«"protocol_version": 1»)
+    assert json.contains(«"target": "wgsl"»)
+    assert json.contains(«"output_extension": "wgsl"»)
+    assert json.contains(«"input_tiers": ["hir"]»)
+    assert json.contains(«"hir": 169»)
+    assert ¬json.contains(«"kir"»)
+    assert ¬json.contains("kir_target")
+}
+
+test "default HIR route refuses KIR document without guessing" {
+    let string kir_doc ← "+++ toml\n\n+++ sexp kir\n(kir-programs)\n"
+    let DocumentResult res ← emit_document(kir_doc)
+    assert ¬res.ok
+    assert res.status ≡ 65
+    assert res.output.length() ≡ 0
+    assert res.refusal_json.contains(«"issue":"wgsl_section_error"»)
+    assert res.refusal_json.contains(«"shape":"hir-section"»)
+    assert res.refusal_json.contains("missing IR section")
+}
+
+test "default HIR route refuses mismatched HIR schema" {
+    let string wrong_schema_doc ← "+++ toml\n\n+++ sexp hir\n(artifact (header 171 8886903966102475540) (module 0 (items) #nil (annotations) #nil #false))\n"
+    let DocumentResult res ← emit_document(wrong_schema_doc)
+    assert ¬res.ok
+    assert res.status ≡ 2
+    assert res.output.length() ≡ 0
+    assert res.refusal_json.contains(«"issue":"wgsl_schema_error"»)
+    assert res.refusal_json.contains(«"shape":"hir schema"»)
+}
+
+test "helper-only HIR module emits function without compute main entry" {
+    let string helper_doc ← «+++ toml
+locale = "en"
+
++++ sexp hir
+(artifact
+  (header 169 8636301201451487047)
+  (type-table
+    (types
+      (sized-numeric int i32)))
+  (module
+    (items
+      (item 0 (def user 0) #nil
+        (function double_i32 #nil
+          (params
+            (param (def hir-synthetic 0) x 0 #nil #nil))
+          #nil
+          0
+          #nil
+          (block
+            (stmts
+              (statement 0 (span 0 0)
+                (return
+                  (expression 0 (span 0 0) 0
+                    (binary add
+                      (expression 1 (span 0 0) 0 (path (def hir-synthetic 0)))
+                      (expression 2 (span 0 0) 0 (path (def hir-synthetic 0)))))))))
+          #nil
+          #nil)))
+    #nil
+    (annotations)
+    #nil
+    #false))
+»
+    let DocumentResult res ← emit_document(helper_doc)
+    assert res.ok
+    assert res.status ≡ 0
+    assert res.refusal_json.length() ≡ 0
+    assert res.output.contains("fn double_i32(x: i32) -> i32 {")
+    assert ¬res.output.contains("@compute")
+    assert ¬res.output.contains("fn main()")
 }

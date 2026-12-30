@@ -199,7 +199,21 @@ def check_hir_plugin():
     assert meta["output_extension"] == "wgsl"
     assert meta["input_tiers"] == ["hir"]
     assert meta["schema_versions"] == {"hir": 169}
+    assert "kir" not in meta["input_tiers"]
+    assert "kir_target" not in meta
     print("PASS capabilities handshake")
+
+    # 1a. Default HIR route refuses a KIR document without guessing
+    kir_sample = ROOT / "tests" / "fixtures" / "kir" / "flat_copy.kir"
+    rc, out, err = emit_wgsl(kir_sample.read_text())
+    assert rc == 65, f"expected section error rc=65 for KIR on default HIR route, got {rc}"
+    assert out == "", f"expected empty stdout on refusal, got {out!r}"
+    payload = json.loads(err.strip().splitlines()[-1])
+    assert payload["kind"] == "refusal"
+    assert payload["target"] == "wgsl"
+    assert payload["issue"] == "wgsl_section_error"
+    assert payload["shape"] == "hir-section"
+    print("PASS default HIR route refuses KIR document")
 
     # 1b. Host-to-plugin dispatch via `faber emit --target wgsl`
     sample = sorted((ROOT / "tests" / "fixtures" / "run").glob("*.fab"))[0]
@@ -226,6 +240,22 @@ def check_hir_plugin():
                 v = run([NAGA, str(wg_file)])
                 assert v.returncode == 0, f"naga validation failed on {fab.name}: {v.stderr}\n{wgsl_code}"
         print(f"PASS run fixture: {fab.name}")
+
+    # 2b. Helper-only WGSL shader fixtures (no main entry block)
+    for fab in sorted((ROOT / "tests" / "fixtures" / "helper").glob("*.fab")):
+        hir_text = emit_hir(fab)
+        rc, wgsl_code, err = emit_wgsl(hir_text)
+        assert rc == 0, f"{fab.name} failed rc={rc}: {err}"
+        assert "fn scale_bias(" in wgsl_code
+        assert "@compute @workgroup_size(1)" not in wgsl_code
+        assert "fn main()" not in wgsl_code
+        if NAGA:
+            with tempfile.TemporaryDirectory() as td:
+                wg_file = Path(td) / "shader.wgsl"
+                wg_file.write_text(wgsl_code)
+                v = run([NAGA, str(wg_file)])
+                assert v.returncode == 0, f"naga validation failed on {fab.name}: {v.stderr}\n{wgsl_code}"
+        print(f"PASS helper fixture: {fab.name}")
 
     # 3. Fail-closed refusal fixtures (including 64-bit int and 64-bit float)
     for fab in sorted((ROOT / "tests" / "fixtures" / "reject").glob("*.fab")):
