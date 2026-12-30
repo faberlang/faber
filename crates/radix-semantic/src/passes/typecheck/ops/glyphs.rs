@@ -29,8 +29,9 @@ impl TypeChecker<'_> {
     /// That delegated checker may report errors while this helper still returns the
     /// fresh tensor type. Other local admission failures diagnose the glyph and
     /// return `error_type`. Elements normally require numeric structural equality;
-    /// tensor matmul additionally accepts an `f16` or `bf16` operand paired
-    /// with `f32`, in either order.
+    /// dense `⋅` contractions (vector/vector, matrix/matrix, matrix/vector,
+    /// vector/matrix) and tensor matmul additionally accept an `f16` or `bf16`
+    /// operand paired with `f32`, in either order.
     pub(super) fn check_glyph_dot(
         &mut self,
         op: HirBinOp,
@@ -89,7 +90,7 @@ impl TypeChecker<'_> {
         rhs: (TypeId, IndexId),
         span: Span,
     ) -> TypeId {
-        let Some(elem) = self.glyph_numeric_element(op, lhs.0, rhs.0, span) else {
+        let Some(elem) = self.glyph_matmul_numeric_element(op, lhs.0, rhs.0, span) else {
             return self.error_type;
         };
         let Some((lhs_n, rhs_n)) = self.glyph_vector_widths(op, lhs.1, rhs.1, span) else {
@@ -132,7 +133,7 @@ impl TypeChecker<'_> {
         rhs: (TypeId, IndexId),
         span: Span,
     ) -> TypeId {
-        let Some(elem) = self.glyph_numeric_element(op, lhs.0, rhs.0, span) else {
+        let Some(elem) = self.glyph_matmul_numeric_element(op, lhs.0, rhs.0, span) else {
             return self.error_type;
         };
         let (Some((lhs_m, lhs_k)), Some((rhs_k, rhs_p))) = (
@@ -176,7 +177,7 @@ impl TypeChecker<'_> {
         rhs: (TypeId, IndexId),
         span: Span,
     ) -> TypeId {
-        let Some(elem) = self.glyph_numeric_element(op, lhs.0, rhs.0, span) else {
+        let Some(elem) = self.glyph_matmul_numeric_element(op, lhs.0, rhs.0, span) else {
             return self.error_type;
         };
         let Some((lhs_m, lhs_k)) = crate::literal_matrix_shape(lhs.1, self.types) else {
@@ -213,7 +214,7 @@ impl TypeChecker<'_> {
         rhs: (TypeId, IndexId),
         span: Span,
     ) -> TypeId {
-        let Some(elem) = self.glyph_numeric_element(op, lhs.0, rhs.0, span) else {
+        let Some(elem) = self.glyph_matmul_numeric_element(op, lhs.0, rhs.0, span) else {
             return self.error_type;
         };
         let Some(lhs_n) = crate::literal_vector_width(lhs.1, self.types) else {
@@ -751,7 +752,7 @@ impl TypeChecker<'_> {
         Some((lhs_resolved, rhs_resolved))
     }
 
-    /// Choose tensor matmul's numeric element, with a mixed-precision exception.
+    /// Choose a dense `⋅` contraction or tensor matmul numeric element, with a mixed-precision exception.
     ///
     /// Both elements must be tensor-numeric. For `Dot` only, effective `f16` or
     /// `bf16` paired with F32, in either operand order, return the F32 element
