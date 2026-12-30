@@ -401,3 +401,68 @@ fn http_completion_single_slot_order_and_cancel() {
     drop(wide);
     drop(call("http:stop", &[Arg::Int(server)]));
 }
+
+#[test]
+fn http_completion_close_waits_for_terminal_cancellation() {
+    let server = int(call(
+        "http:server_bind",
+        &[Arg::Map(vec![
+            ("host".into(), Arg::Str("127.0.0.1".into())),
+            ("port".into(), Arg::Int(0)),
+        ])],
+    )
+    .unwrap());
+    let port = int(call("http:port", &[Arg::Int(server)]).unwrap());
+    let mut adapter = HttpCompletionAdapter::open(HttpCompletionConfig {
+        url: format!("http://127.0.0.1:{port}/v1/chat/completions"),
+        headers: vec![],
+        slots: 1,
+        max_queued: 2,
+        max_request_bytes: 4096,
+        max_response_bytes: 4096,
+        timeout_ms: 2000,
+    })
+    .unwrap();
+    let history = HistorySession::new(HistoryBudget {
+        max_payload_bytes: 128,
+        max_references: 1,
+    });
+    let host = CliDispatch::new(Server::new(ServerConfig::default()));
+    let session =
+        CompletionSession::new(history.view(), host.tool_catalog(false), 3, |_| {}).unwrap();
+    let active = session.submit(settings()).unwrap();
+    let queued = session.submit(settings()).unwrap();
+    assert!(adapter.enqueue(session.admit_next().unwrap()).is_ok());
+    assert!(adapter.enqueue(session.admit_next().unwrap()).is_ok());
+    adapter.pump(0).unwrap();
+    assert_eq!(adapter.in_flight(), 1);
+    assert_eq!(adapter.queued(), 1);
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        if server_events(server)
+            .into_iter()
+            .any(|event| matches!(field(&event,"kind"),Reply::Str(kind) if kind == "request"))
+        {
+            break;
+        }
+        assert!(Instant::now() < deadline);
+    }
+    adapter.close();
+    assert_eq!(active.recv().unwrap(), Settlement::Cancelled);
+    assert_eq!(queued.recv().unwrap(), Settlement::Cancelled);
+    assert_eq!(adapter.queued(), 0);
+    assert_eq!(adapter.in_flight(), 1);
+    let rejected = session.submit(settings()).unwrap();
+    let request = session.admit_next().unwrap();
+    assert!(adapter.enqueue(request.clone()).is_err());
+    assert!(request.cancel());
+    assert_eq!(rejected.recv().unwrap(), Settlement::Cancelled);
+    while adapter.in_flight() > 0 {
+        adapter.pump(5).unwrap();
+        assert!(Instant::now() < deadline);
+    }
+    assert_eq!(adapter.in_flight_bytes(), 0);
+    assert!(adapter.take_cleanup_errors().is_empty());
+    adapter.close_pool().unwrap();
+    drop(call("http:stop", &[Arg::Int(server)]));
+}

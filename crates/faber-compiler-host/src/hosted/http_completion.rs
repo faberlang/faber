@@ -31,6 +31,9 @@ pub struct HttpCompletionAdapter {
     pending: VecDeque<AdmittedCompletion>,
     active: HashMap<i64, Flight>,
     last_session: Option<Correlation>,
+    closed: bool,
+    pool_closed: bool,
+    cleanup_errors: Vec<String>,
 }
 impl HttpCompletionAdapter {
     pub fn open(config: HttpCompletionConfig) -> Result<Self, String> {
@@ -61,11 +64,14 @@ impl HttpCompletionAdapter {
             pending: VecDeque::new(),
             active: HashMap::new(),
             last_session: None,
+            closed: false,
+            pool_closed: false,
+            cleanup_errors: Vec::new(),
         })
     }
     /// Reject without consuming the capability when the pending queue is full.
     pub fn enqueue(&mut self, request: AdmittedCompletion) -> Result<(), AdmittedCompletion> {
-        if self.pending.len() >= self.config.max_queued {
+        if self.closed || self.pending.len() >= self.config.max_queued {
             return Err(request);
         }
         self.pending.push_back(request);
@@ -93,10 +99,10 @@ impl HttpCompletionAdapter {
                     return false;
                 };
                 let cancelled = request.cancel();
-                drop(call(
-                    "http:client_cancel",
-                    &[Arg::Int(self.pool), Arg::Int(id)],
-                ));
+                if let Err(error) = call("http:client_cancel", &[Arg::Int(self.pool), Arg::Int(id)])
+                {
+                    self.cleanup_errors.push(error);
+                }
                 return cancelled;
             }
         }
@@ -115,6 +121,38 @@ impl HttpCompletionAdapter {
     pub fn in_flight_bytes(&self) -> usize {
         self.active.values().map(|f| f.bytes).sum()
     }
+    /// Close admission and cancel all work. In-flight slots remain reserved
+    /// until their actual reactor terminal events are observed by `pump`.
+    pub fn close(&mut self) {
+        self.closed = true;
+        for request in self.pending.drain(..) {
+            request.cancel();
+        }
+        for (&id, flight) in &mut self.active {
+            if let Some(request) = flight.request.take() {
+                request.cancel();
+                if let Err(error) = call("http:client_cancel", &[Arg::Int(self.pool), Arg::Int(id)])
+                {
+                    self.cleanup_errors.push(error);
+                }
+            }
+        }
+    }
+    /// Take failures encountered while asking the reactor to cancel work.
+    pub fn take_cleanup_errors(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.cleanup_errors)
+    }
+    /// Close the owned reactor pool explicitly, reporting close failures.
+    pub fn close_pool(&mut self) -> Result<(), String> {
+        if !self.closed {
+            self.close();
+        }
+        if !self.pool_closed {
+            call("http:client_close_pool", &[Arg::Int(self.pool)])?;
+            self.pool_closed = true;
+        }
+        Ok(())
+    }
     /// Drain terminal events and alternate sessions with queued work.
     /// `wait_ms` is bounded by the caller.
     pub fn pump(&mut self, wait_ms: i64) -> Result<(), String> {
@@ -125,10 +163,10 @@ impl HttpCompletionAdapter {
                 .is_some_and(|request| request.with_request(|_, _, _| ()).is_none())
             {
                 flight.request = None;
-                drop(call(
-                    "http:client_cancel",
-                    &[Arg::Int(self.pool), Arg::Int(id)],
-                ));
+                if let Err(error) = call("http:client_cancel", &[Arg::Int(self.pool), Arg::Int(id)])
+                {
+                    self.cleanup_errors.push(error);
+                }
             }
         }
         let wait_ms = if !self.pending.is_empty() && self.active.len() < self.config.slots {
@@ -279,7 +317,9 @@ impl Drop for HttpCompletionAdapter {
                 request.cancel();
             }
         }
-        drop(call("http:client_close_pool", &[Arg::Int(self.pool)]));
+        if !self.pool_closed {
+            drop(call("http:client_close_pool", &[Arg::Int(self.pool)]));
+        }
     }
 }
 fn call(route: &str, args: &[Arg]) -> Result<Reply, String> {

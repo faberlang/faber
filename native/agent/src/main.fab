@@ -9,8 +9,19 @@ import from "./config"
 
 @ public
 fn run_from_argv(list<string> argv) async → signed {
+    return await run_from_argv_mode(argv, false)
+}
+
+@ public
+fn run_hosted_from_argv(list<string> argv) async → signed {
+    return await run_from_argv_mode(argv, true)
+}
+
+fn run_from_argv_mode(list<string> argv, bool hosted) async → signed {
     do {
-        let config.Config cfg ← config.from_argv(argv)
+        mut config.Config cfg ← when hosted then config.from_hosted_argv(argv) else config.from_argv(argv)
+        cfg.hosted ← hosted
+        cfg.reference_hosted ← hosted
 
         if cfg.show_help {
             console.out ⇇ "§\n"(config.help_text())

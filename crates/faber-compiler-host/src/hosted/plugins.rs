@@ -8,7 +8,7 @@ use crate::{
 use faber::Valor;
 use faber::frame::{Cancellation, DispatchError, HostDispatch, ResponseSender, SermoRequest};
 use serde_json::{Value, json};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 
 type Job = Box<dyn FnOnce() + Send>;
@@ -25,6 +25,7 @@ pub struct HostedPluginPool {
     capacity: usize,
     max_batch_calls: usize,
     max_batch_bytes: usize,
+    closed: Arc<AtomicBool>,
 }
 impl HostedPluginPool {
     pub fn new(
@@ -57,7 +58,18 @@ impl HostedPluginPool {
             capacity,
             max_batch_calls,
             max_batch_bytes,
+            closed: Arc::new(AtomicBool::new(false)),
         }
+    }
+    /// Stop admission and return operations still queued, running or awaiting cleanup.
+    pub fn close(&self) -> usize {
+        self.closed.store(true, Ordering::SeqCst);
+        self.outstanding()
+    }
+    /// Work whose terminal cleanup has not been confirmed.
+    #[must_use]
+    pub fn outstanding(&self) -> usize {
+        self.admitted.load(Ordering::SeqCst)
     }
 }
 struct Permit(Arc<AtomicUsize>, bool);
@@ -96,15 +108,24 @@ impl HostedPlugins {
         provider_call_id: Option<String>,
         complete: OutcomeCompletion,
     ) {
+        if self.pool.closed.load(Ordering::SeqCst) {
+            complete(TaskOutcome::Failed("hosted tool pool is closed".into()));
+            return;
+        }
         if self
             .pool
             .admitted
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
                 (n < self.pool.capacity).then_some(n + 1)
             })
             .is_err()
         {
             complete(TaskOutcome::Failed("hosted tool capacity exceeded".into()));
+            return;
+        }
+        if self.pool.closed.load(Ordering::SeqCst) {
+            self.pool.admitted.fetch_sub(1, Ordering::AcqRel);
+            complete(TaskOutcome::Failed("hosted tool pool is closed".into()));
             return;
         }
         let control = TaskControl::new();

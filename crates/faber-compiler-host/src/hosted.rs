@@ -1,10 +1,16 @@
 //! A generated agent can share an executor thread with other sessions. Scope
 //! the dispatch and capture to one poll, including cleanup on cancellation.
-use faber::frame::HostDispatch;
+pub use faber::frame::HostDispatch;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
+
+/// Default leaf dispatch for hosted sessions.
+#[must_use]
+pub fn leaf_dispatch() -> Arc<dyn HostDispatch> {
+    Arc::new(faber::leaf::LeafDispatch)
+}
 
 /// Sermo route carrying an OpenAI-compatible request and returning the
 /// response JSON as text. The embedding host owns credentials and transport.

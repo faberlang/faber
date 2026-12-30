@@ -181,7 +181,17 @@ fn is_value_flag(string arg) → bool {
 
 @ public
 fn from_argv(list<string> args) → Config ⇥ string {
-    mut Config cfg ← Config { gateway ← env_or("LEGATUS_GATEWAY", "OPENAI_BASE_URL", "https://api.openai.com/v1"), model ← env_or("LEGATUS_MODEL", "OPENAI_MODEL", "gpt-4o-mini"), api_key ← env_or("LEGATUS_API_KEY", "OPENAI_API_KEY", ""), max_tokens ← max_tokens_env("LEGATUS_MAX_TOKENS", 8192), prompt_usd_per_1m ← rate_env("LEGATUS_PROMPT_USD_PER_1M_TOKENS"), completion_usd_per_1m ← rate_env("LEGATUS_COMPLETION_USD_PER_1M_TOKENS") }
+    return parse_argv(args, false)
+}
+
+@ public
+fn from_hosted_argv(list<string> args) → Config ⇥ string {
+    return parse_argv(args, true)
+}
+
+fn parse_argv(list<string> args, bool hosted) → Config ⇥ string {
+    let string api_key ← when hosted then "" else env_or("LEGATUS_API_KEY", "OPENAI_API_KEY", "")
+    mut Config cfg ← Config { gateway ← env_or("LEGATUS_GATEWAY", "OPENAI_BASE_URL", "https://api.openai.com/v1"), model ← env_or("LEGATUS_MODEL", "OPENAI_MODEL", "gpt-4o-mini"), api_key ← api_key, max_tokens ← max_tokens_env("LEGATUS_MAX_TOKENS", 8192), prompt_usd_per_1m ← rate_env("LEGATUS_PROMPT_USD_PER_1M_TOKENS"), completion_usd_per_1m ← rate_env("LEGATUS_COMPLETION_USD_PER_1M_TOKENS") }
 
     mut list<string> prompt_parts ← empty
     mut signed i ← 0
