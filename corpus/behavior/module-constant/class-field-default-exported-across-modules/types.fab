@@ -1,0 +1,15 @@
++++ toml
+locale = "en"
+no_expected = "declaration-only"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ public
+const signed DEFAULT_WIDTH = 16
+
+@ public
+class Tile {
+    let signed width = DEFAULT_WIDTH
+}

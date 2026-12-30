@@ -975,14 +975,8 @@ fn snapshot_struct(
                     .init
                     .as_ref()
                     .map(|init| {
-                        InterfaceFieldDefault::snapshot(
-                            init,
-                            &analysis.types,
-                            &analysis.interner,
-                            &analysis.resolver,
-                            export_identity.map(identity_for).as_ref(),
-                        )
-                        .map_err(|err| interface_error(file_label, name, &err, Some(field.span)))
+                        snapshot_field_default(field.ty, init, analysis, export_identity)
+                            .map_err(|err| interface_error(file_label, name, &err, Some(field.span)))
                     })
                     .transpose()?,
                 modifier: field.modifier,
@@ -1072,6 +1066,112 @@ fn snapshot_struct(
         methods,
         annotation_contract,
     })
+}
+
+/// Snapshot a struct field's default initializer into a portable `InterfaceFieldDefault`.
+///
+/// `InterfaceFieldDefault::snapshot` intentionally refuses `Path` expressions so raw unresolved
+/// `DefId`s never cross a module boundary. For source-preserving analyses (such as portable HIR
+/// or FHIR builds), a field default referencing an immutable, already checked, same-module
+/// signed-integer `HirConst` stays a `Path(def_id)` even though the constant's own initializer
+/// has been folded to a literal. Inline that folded integer literal here, retargeted to the field
+/// type while retaining the field initializer's node identity and span.
+fn snapshot_field_default(
+    field_ty: radix_module::semantic::TypeId,
+    init: &radix_module::hir::HirExpression,
+    analysis: &AnalyzedModule,
+    export_identity: Option<&ExportIdentityContext>,
+) -> Result<InterfaceFieldDefault, FileInterfaceError> {
+    let resolved = resolve_same_module_int_const_default(field_ty, init, analysis);
+    let expr = resolved.as_ref().unwrap_or(init);
+    InterfaceFieldDefault::snapshot(
+        expr,
+        &analysis.types,
+        &analysis.interner,
+        &analysis.resolver,
+        export_identity.map(identity_for).as_ref(),
+    )
+}
+
+/// Resolve `Path(def_id)` to a definition-free integer literal (or negated integer literal) when
+/// `def_id` denotes an immutable, already checked, same-module signed-integer `HirConst` whose
+/// type matches `field_ty` and whose value is already folded.
+fn resolve_same_module_int_const_default(
+    field_ty: radix_module::semantic::TypeId,
+    init: &radix_module::hir::HirExpression,
+    analysis: &AnalyzedModule,
+) -> Option<radix_module::hir::HirExpression> {
+    use radix_module::hir::{HirExpression, HirExpressionKind, HirLiteral, HirUnOp};
+
+    let HirExpressionKind::Path(def_id) = init.kind else {
+        return None;
+    };
+    let konst = analysis
+        .hir
+        .items
+        .iter()
+        .find_map(|item| match &item.kind {
+            HirItemKind::Constant(konst) if item.def_id == def_id => Some(konst),
+            _ => None,
+        })?;
+    if konst.mutable || konst.is_await || konst.statica.is_none() {
+        return None;
+    }
+    let const_ty = konst.ty?;
+    let init_ty = init.ty?;
+    let value_ty = konst.value.ty?;
+    if !is_signed_int_type(&analysis.types, const_ty)
+        || !analysis.types.equals(const_ty, field_ty)
+        || !analysis.types.equals(init_ty, field_ty)
+        || !analysis.types.equals(value_ty, const_ty)
+    {
+        return None;
+    }
+    let symbol = analysis.resolver.get_symbol(def_id)?;
+    if symbol.mutable || symbol.kind != radix_module::semantic::SymbolKind::Local {
+        return None;
+    }
+    if let Some(sym_ty) = symbol.ty
+        && !analysis.types.equals(sym_ty, const_ty)
+    {
+        return None;
+    }
+    let kind = match &konst.value.kind {
+        HirExpressionKind::Literal(lit @ (HirLiteral::Int(_) | HirLiteral::BigInt(_))) => {
+            HirExpressionKind::Literal(lit.clone())
+        }
+        HirExpressionKind::Unary(HirUnOp::Neg, inner) => match &inner.kind {
+            HirExpressionKind::Literal(lit @ (HirLiteral::Int(_) | HirLiteral::BigInt(_))) => HirExpressionKind::Unary(
+                HirUnOp::Neg,
+                Box::new(HirExpression {
+                    id: inner.id,
+                    kind: HirExpressionKind::Literal(lit.clone()),
+                    ty: Some(field_ty),
+                    span: init.span,
+                }),
+            ),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    Some(HirExpression { id: init.id, kind, ty: Some(field_ty), span: init.span })
+}
+
+/// Whether `ty` is a signed-integer type (bare `signed`/`int` or a fixed signed width),
+/// peeling acyclic type aliases.
+fn is_signed_int_type(types: &radix_module::semantic::TypeTable, mut ty: radix_module::semantic::TypeId) -> bool {
+    let mut seen = BTreeSet::new();
+    while seen.insert(ty.0) {
+        match types.get(ty) {
+            Type::Alias(_, inner) => ty = *inner,
+            Type::Primitive(radix_module::semantic::Primitive::Int | radix_module::semantic::Primitive::Signed) => {
+                return true;
+            }
+            Type::SizedNumeric(radix_module::semantic::Primitive::Int, width) => return width.is_signed_int(),
+            _ => return false,
+        }
+    }
+    false
 }
 
 /// Snapshot a method's explicit parameters, generics, exits, async/generator flags, and axis bits.

@@ -430,3 +430,459 @@ fn sorted_map_portable_hir_preserves_generic_defaults_and_policy_sites() {
     let decoded_interface = extract_file_interface_with_identity(&decoded, &names, "simple.fab", None).unwrap();
     assert_eq!(source_params, params(&decoded_interface));
 }
+
+// SAME-MODULE LITERAL INTEGER CONSTANT FIELD DEFAULTS (#4013)
+
+fn fhir_session() -> Session {
+    let config = Config::default()
+        .with_locale_pack(latin_locale_pack())
+        .with_target(crate::codegen::Target::HirFhir);
+    Session::new(config)
+}
+
+fn analyze_fhir(source: &str, name: &str) -> crate::driver::AnalyzedModule {
+    analyze_source(&fhir_session(), name, source, AnalyzeRequest::default())
+        .unwrap_or_else(|err| panic!("analyze {name} failed: {err:?}"))
+}
+
+fn analyze_consumer(
+    source: &str,
+    name: &str,
+    file_interfaces: std::collections::BTreeMap<String, crate::file_interface::FileInterface>,
+) -> crate::driver::AnalyzedModule {
+    let session = Session::new(Config::default().with_locale_pack(latin_locale_pack()));
+    analyze_source(
+        &session,
+        name,
+        source,
+        AnalyzeRequest {
+            cli_program: None,
+            contract: crate::driver::ModuleImportContract {
+                file_interfaces,
+                ..crate::driver::ModuleImportContract::default()
+            },
+        },
+    )
+    .unwrap_or_else(|err| panic!("analyze {name} failed: {err:?}"))
+}
+
+fn imported_field_default(
+    interface: &crate::file_interface::FileInterface,
+    class_name: &str,
+    field_name: &str,
+) -> (radix_hir::HirExpression, crate::semantic::TypeTable) {
+    let FileExportKind::Struct(export) = &interface.exports[class_name].kind else {
+        panic!("expected struct export `{class_name}`");
+    };
+    let field = export
+        .fields
+        .iter()
+        .find(|f| f.name == field_name)
+        .unwrap_or_else(|| panic!("expected field `{field_name}` on `{class_name}`"));
+    let default = field
+        .default
+        .as_ref()
+        .unwrap_or_else(|| panic!("expected default on `{class_name}.{field_name}`"));
+    let mut types = crate::semantic::TypeTable::new();
+    let mut interner = crate::lexer::Interner::new();
+    let expr = default
+        .import(&mut types, &mut interner, &crate::semantic::Resolver::new())
+        .expect("import definition-free field default");
+    (expr, types)
+}
+
+fn field_init_expr<'a>(
+    analyzed: &'a crate::driver::AnalyzedModule,
+    class_name: &str,
+    field_name: &str,
+) -> &'a radix_hir::HirExpression {
+    analyzed
+        .hir
+        .items
+        .iter()
+        .find_map(|item| match &item.kind {
+            radix_hir::HirItemKind::Struct(s) if analyzed.interner.resolve(s.name) == class_name => s
+                .fields
+                .iter()
+                .find(|f| analyzed.interner.resolve(f.name) == field_name)
+                .and_then(|f| f.init.as_ref()),
+            _ => None,
+        })
+        .expect("class field initializer present")
+}
+
+fn field_init_expr_mut<'a>(
+    analyzed: &'a mut crate::driver::AnalyzedModule,
+    class_name: &str,
+    field_name: &str,
+) -> &'a mut radix_hir::HirExpression {
+    let interner = &analyzed.interner;
+    analyzed
+        .hir
+        .items
+        .iter_mut()
+        .find_map(|item| match &mut item.kind {
+            radix_hir::HirItemKind::Struct(s) if interner.resolve(s.name) == class_name => s
+                .fields
+                .iter_mut()
+                .find(|f| interner.resolve(f.name) == field_name)
+                .and_then(|f| f.init.as_mut()),
+            _ => None,
+        })
+        .expect("class field initializer present")
+}
+
+fn const_item_mut<'a>(
+    analyzed: &'a mut crate::driver::AnalyzedModule,
+    const_name: &str,
+) -> (radix_hir::DefId, &'a mut radix_hir::HirConst) {
+    let interner = &analyzed.interner;
+    analyzed
+        .hir
+        .items
+        .iter_mut()
+        .find_map(|item| match &mut item.kind {
+            radix_hir::HirItemKind::Constant(c) if interner.resolve(c.name) == const_name => Some((item.def_id, c)),
+            _ => None,
+        })
+        .expect("const item present")
+}
+
+fn assert_tile_extraction_refused(analyzed: &crate::driver::AnalyzedModule, label: &str) {
+    let error = match extract_file_interface_with_identity(analyzed, &["Tile".to_owned()], "types.fab", None) {
+        Err(error) => error,
+        Ok(_) => panic!("{label}: expected E1754 refusal"),
+    };
+    assert_eq!(
+        error.diagnostic_id,
+        Some(DiagnosticId::InterfaceExportUnrepresentable),
+        "{label}"
+    );
+    assert_eq!(error.code, Some("E1754"), "{label}");
+}
+
+#[test]
+fn same_module_int_const_field_default_snapshots_for_direct_and_indirect_consumers() {
+    let producer_source = r#"+++ toml
+locale = "en"
+
++++ faber
+@ public
+const signed DEFAULT_WIDTH = 16
+
+@ public
+const signed NEG_OFFSET = -4
+
+@ public
+class Tile {
+    let signed width = DEFAULT_WIDTH
+    let signed offset = NEG_OFFSET
+}
+"#;
+    let analyzed = analyze_fhir(producer_source, "types.fab");
+    let width_init = field_init_expr(&analyzed, "Tile", "width");
+    let offset_init = field_init_expr(&analyzed, "Tile", "offset");
+    assert!(
+        matches!(width_init.kind, radix_hir::HirExpressionKind::Path(_)),
+        "source-preserving FHIR keeps DEFAULT_WIDTH as Path"
+    );
+    assert!(
+        matches!(offset_init.kind, radix_hir::HirExpressionKind::Path(_)),
+        "source-preserving FHIR keeps NEG_OFFSET as Path"
+    );
+    let expected_id = width_init.id;
+    let expected_span = width_init.span;
+    let expected_offset_id = offset_init.id;
+    let expected_offset_span = offset_init.span;
+
+    let interface = extract_file_interface_with_identity(
+        &analyzed,
+        &["DEFAULT_WIDTH".to_owned(), "NEG_OFFSET".to_owned(), "Tile".to_owned()],
+        "types.fab",
+        None,
+    )
+    .expect("snapshot same-module literal int const defaults");
+
+    let (width_expr, width_types) = imported_field_default(&interface, "Tile", "width");
+    assert_eq!(width_expr.id, expected_id);
+    assert_eq!(width_expr.span, expected_span);
+    assert_eq!(
+        width_expr.kind,
+        radix_hir::HirExpressionKind::Literal(radix_hir::HirLiteral::Int(16))
+    );
+    assert!(matches!(
+        width_expr.ty.map(|ty| width_types.get(ty)),
+        Some(crate::semantic::Type::Primitive(
+            crate::semantic::Primitive::Signed | crate::semantic::Primitive::Int
+        ))
+    ));
+
+    let (offset_expr, _) = imported_field_default(&interface, "Tile", "offset");
+    assert_eq!(offset_expr.id, expected_offset_id);
+    assert_eq!(offset_expr.span, expected_offset_span);
+    assert!(matches!(
+        &offset_expr.kind,
+        radix_hir::HirExpressionKind::Unary(radix_hir::HirUnOp::Neg, inner)
+            if inner.kind == radix_hir::HirExpressionKind::Literal(radix_hir::HirLiteral::Int(4))
+    ));
+
+    // Indirect consumer only reads the exported constant.
+    let draw = analyze_consumer(
+        r#"+++ toml
+locale = "en"
+
++++ faber
+import from "./types" let shapes
+
+@ public
+fn width() → signed {
+    return shapes.DEFAULT_WIDTH
+}
+"#,
+        "draw.fab",
+        std::collections::BTreeMap::from([("shapes".to_owned(), interface.clone())]),
+    );
+    let draw_dump = crate::mir::dump_analyzed_unit(draw.application_view()).expect("lower indirect consumer");
+    assert!(draw_dump.contains("16"), "expected 16 in draw MIR:\n{draw_dump}");
+
+    // Direct consumers construct defaulted and overridden Tiles while defining
+    // a same-spelled local constant `DEFAULT_WIDTH = 99` that must never shadow
+    // the producer's `16`.
+    let consumer_dump = |body: &str, name: &str| {
+        let unit = analyze_consumer(
+            body,
+            name,
+            std::collections::BTreeMap::from([("shapes".to_owned(), interface.clone())]),
+        );
+        crate::mir::dump_analyzed_unit(unit.application_view())
+            .unwrap_or_else(|err| panic!("lower {name} failed: {err:?}"))
+    };
+    let defaulted_dump = consumer_dump(
+        r#"+++ toml
+locale = "en"
+
++++ faber
+import from "./types" let shapes
+
+const signed DEFAULT_WIDTH = 99
+
+fn defaulted_width() → signed {
+    let shapes.Tile tile ← shapes.Tile {}
+    return tile.width
+}
+"#,
+        "defaulted_width.fab",
+    );
+    assert!(
+        defaulted_dump.contains("const signed 16") && !defaulted_dump.contains("const signed 99"),
+        "defaulted_width must use producer's 16, never consumer's 99:\n{defaulted_dump}"
+    );
+    let offset_dump = consumer_dump(
+        r#"+++ toml
+locale = "en"
+
++++ faber
+import from "./types" let shapes
+
+fn defaulted_offset() → signed {
+    let shapes.Tile tile ← shapes.Tile {}
+    return tile.offset
+}
+"#,
+        "defaulted_offset.fab",
+    );
+    assert!(
+        offset_dump.contains("const signed -4"),
+        "defaulted_offset must use producer's -4:\n{offset_dump}"
+    );
+    let overridden_dump = consumer_dump(
+        r#"+++ toml
+locale = "en"
+
++++ faber
+import from "./types" let shapes
+
+const signed DEFAULT_WIDTH = 99
+
+fn overridden_width() → signed {
+    let shapes.Tile tile ← shapes.Tile { width ← 42 }
+    return tile.width
+}
+"#,
+        "overridden_width.fab",
+    );
+    assert!(
+        overridden_dump.contains("const signed 42") && !overridden_dump.contains("const signed 99"),
+        "overridden_width must use explicit 42:\n{overridden_dump}"
+    );
+}
+
+#[test]
+fn same_module_int_const_field_default_keeps_refusals() {
+    let base = r#"+++ toml
+locale = "en"
+
++++ faber
+@ public
+const signed DEFAULT_WIDTH = 16
+
+@ public
+class Tile {
+    let signed width = DEFAULT_WIDTH
+}
+"#;
+
+    // 1. Call expression in field default.
+    let call_src = r#"+++ toml
+locale = "en"
+
++++ faber
+fn compute() → signed {
+    return 16
+}
+
+@ public
+class Tile {
+    let signed width = compute()
+}
+"#;
+    assert_tile_extraction_refused(&analyze_fhir(call_src, "types.fab"), "call field default");
+
+    // 2. Non-literal / unfolded constant initializer.
+    let mut non_literal = analyze_fhir(base, "types.fab");
+    {
+        let (_, konst) = const_item_mut(&mut non_literal, "DEFAULT_WIDTH");
+        konst.value.kind = radix_hir::HirExpressionKind::Binary(
+            radix_hir::HirBinOp::Add,
+            Box::new(konst.value.clone()),
+            Box::new(konst.value.clone()),
+        );
+    }
+    assert_tile_extraction_refused(&non_literal, "non-literal constant initializer");
+
+    // 3. Mutable constant.
+    let mut mutable = analyze_fhir(base, "types.fab");
+    let (_, konst) = const_item_mut(&mut mutable, "DEFAULT_WIDTH");
+    konst.mutable = true;
+    assert_tile_extraction_refused(&mutable, "mutable constant");
+
+    // 4. Unchecked constant (missing konst.ty, value.ty, statica, or init.ty).
+    let mut no_const_ty = analyze_fhir(base, "types.fab");
+    const_item_mut(&mut no_const_ty, "DEFAULT_WIDTH").1.ty = None;
+    assert_tile_extraction_refused(&no_const_ty, "missing constant type");
+
+    let mut no_value_ty = analyze_fhir(base, "types.fab");
+    const_item_mut(&mut no_value_ty, "DEFAULT_WIDTH").1.value.ty = None;
+    assert_tile_extraction_refused(&no_value_ty, "missing constant value type");
+
+    let mut no_statica = analyze_fhir(base, "types.fab");
+    const_item_mut(&mut no_statica, "DEFAULT_WIDTH").1.statica = None;
+    assert_tile_extraction_refused(&no_statica, "missing statica witness");
+
+    let mut no_init_ty = analyze_fhir(base, "types.fab");
+    field_init_expr_mut(&mut no_init_ty, "Tile", "width").ty = None;
+    assert_tile_extraction_refused(&no_init_ty, "missing field init type");
+
+    // 5. Mismatched / non-signed-integer constant types.
+    let unsigned_src = r#"+++ toml
+locale = "en"
+
++++ faber
+@ public
+const unsigned DEFAULT_WIDTH = 16
+
+@ public
+class Tile {
+    let unsigned width = DEFAULT_WIDTH
+}
+"#;
+    assert_tile_extraction_refused(&analyze_fhir(unsigned_src, "types.fab"), "unsigned constant");
+
+    let mut mismatched = analyze_fhir(base, "types.fab");
+    let i32_ty = mismatched
+        .types
+        .sized_numeric(crate::semantic::Primitive::Int, crate::semantic::NumericWidth::I32);
+    const_item_mut(&mut mismatched, "DEFAULT_WIDTH").1.ty = Some(i32_ty);
+    assert_tile_extraction_refused(&mismatched, "mismatched constant width");
+
+    // 6. Unmapped path / cross-module DefId.
+    let mut unmapped = analyze_fhir(base, "types.fab");
+    field_init_expr_mut(&mut unmapped, "Tile", "width").kind =
+        radix_hir::HirExpressionKind::Path(radix_hir::DefId(9999));
+    assert_tile_extraction_refused(&unmapped, "unmapped DefId path");
+}
+
+#[test]
+fn same_module_int_const_field_default_updates_on_producer_rebuild() {
+    let producer_template = |width: i64| {
+        format!(
+            r#"+++ toml
+locale = "en"
+
++++ faber
+@ public
+const signed DEFAULT_WIDTH = {width}
+
+@ public
+class Tile {{
+    let signed width = DEFAULT_WIDTH
+}}
+"#
+        )
+    };
+    let consumer_src = r#"+++ toml
+locale = "en"
+
++++ faber
+import from "./types" let shapes
+
+fn make_width() → signed {
+    let shapes.Tile tile ← shapes.Tile {}
+    return tile.width
+}
+"#;
+
+    let v1 = analyze_fhir(&producer_template(16), "types.fab");
+    let iface_v1 =
+        extract_file_interface_with_identity(&v1, &["DEFAULT_WIDTH".to_owned(), "Tile".to_owned()], "types.fab", None)
+            .expect("snapshot v1");
+    let digest_v1 = crate::driver::portable_hir_interface_digest("./types", &iface_v1);
+    let (expr_v1, _) = imported_field_default(&iface_v1, "Tile", "width");
+    assert_eq!(
+        expr_v1.kind,
+        radix_hir::HirExpressionKind::Literal(radix_hir::HirLiteral::Int(16))
+    );
+    let consumer_v1 = analyze_consumer(
+        consumer_src,
+        "main.fab",
+        std::collections::BTreeMap::from([("shapes".to_owned(), iface_v1)]),
+    );
+    let dump_v1 = crate::mir::dump_analyzed_unit(consumer_v1.application_view()).expect("lower consumer v1");
+    assert!(
+        dump_v1.contains("const signed 16"),
+        "expected const signed 16 in v1 consumer MIR:\n{dump_v1}"
+    );
+
+    let v2 = analyze_fhir(&producer_template(24), "types.fab");
+    let iface_v2 =
+        extract_file_interface_with_identity(&v2, &["DEFAULT_WIDTH".to_owned(), "Tile".to_owned()], "types.fab", None)
+            .expect("snapshot v2");
+    let digest_v2 = crate::driver::portable_hir_interface_digest("./types", &iface_v2);
+    let (expr_v2, _) = imported_field_default(&iface_v2, "Tile", "width");
+    assert_eq!(
+        expr_v2.kind,
+        radix_hir::HirExpressionKind::Literal(radix_hir::HirLiteral::Int(24))
+    );
+    assert_ne!(digest_v1, digest_v2, "interface digest must change from 16 to 24");
+
+    let consumer_v2 = analyze_consumer(
+        consumer_src,
+        "main.fab",
+        std::collections::BTreeMap::from([("shapes".to_owned(), iface_v2)]),
+    );
+    let dump_v2 = crate::mir::dump_analyzed_unit(consumer_v2.application_view()).expect("lower consumer v2");
+    assert!(
+        dump_v2.contains("const signed 24"),
+        "expected const signed 24 in v2 consumer MIR:\n{dump_v2}"
+    );
+}
