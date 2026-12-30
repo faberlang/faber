@@ -63,10 +63,15 @@ impl FunctionBuilder<'_> {
             return None;
         }
 
-        // Keep a wide countdown magnitude in its authored carrier until the
-        // remaining distance proves that narrowing it is safe.
+        // Keep a wide stride in its authored carrier until the remaining
+        // distance proves that narrowing it is safe. Ascending walks whose
+        // constant endpoints are strictly closer than `carrier_max` can clamp
+        // an oversized stride in `lower_wide_range_step_narrow` without trapping
+        // or admitting an extra visit.
         let countdown = range.descending;
-        let step_ty = if countdown && range.extras.is_empty() {
+        let step_ty = if range.extras.is_empty()
+            && (countdown || !self.ascending_wide_distance_fits_narrow(range.start, range.end, index_ty))
+        {
             range
                 .step
                 .and_then(|step| step.ty)
@@ -209,6 +214,7 @@ impl FunctionBuilder<'_> {
         let carried_frame = self.scopes.carried_reduces.last().filter(|frame| {
             range.extras.is_empty()
                 && !range.descending
+                && step_ty == index_ty
                 && range
                     .hir_id
                     .is_some_and(|hir_id| frame.innermost_loop_ids.as_slice() == [hir_id])
@@ -246,7 +252,7 @@ impl FunctionBuilder<'_> {
         // guard applies: the stride settling falls into a guard setup block
         // rather than the walk's condition block, and the guard on every
         // back edge only reads the hoisted parts.
-        let carrier_edges = if countdown || facts.needs_no_guard(range.kind) {
+        let carrier_edges = if countdown || step_ty != index_ty || facts.needs_no_guard(range.kind) {
             None
         } else {
             self.range_carrier_edges(index_ty)
@@ -535,6 +541,11 @@ impl FunctionBuilder<'_> {
                     after_id,
                     bivalens,
                     index_ty,
+                    range.span,
+                );
+            } else if step_ty != index_ty {
+                self.lower_ascending_wide_advance(
+                    end_local, index, step_local, step_ty, range.kind, body_id, after_id, bivalens, index_ty,
                     range.span,
                 );
             } else {
@@ -1827,63 +1838,6 @@ impl FunctionBuilder<'_> {
             self.assign(MirPlace::local(index), next, index_ty, span);
             self.terminate_current(MirTerminatorKind::Goto(body), span);
         }
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn lower_bias_signed_to_wide_unsigned(
-        &mut self,
-        value: MirLocalId,
-        index_ty: MirType,
-        step_ty: MirType,
-        carrier_max: MirConstant,
-        bias_wide: MirOperand,
-        bivalens: MirType,
-        span: Span,
-    ) -> MirOperand {
-        let out = self.next_local_id();
-        self.storage
-            .locals
-            .push(MirLocalDecl { id: out, name: None, ty: step_ty, mutable: true, span });
-        let is_neg = self.binary_temp(
-            MirBinOp::Lt,
-            MirOperand::Place(MirPlace::local(value)),
-            MirOperand::Constant(MirConstant::Int(0)),
-            bivalens,
-            span,
-        );
-        let neg_bb = self.fresh_block(span);
-        let pos_bb = self.fresh_block(span);
-        let join_bb = self.fresh_block(span);
-        self.terminate_current(
-            MirTerminatorKind::Branch { condition: is_neg, then_block: neg_bb, else_block: pos_bb },
-            span,
-        );
-        self.switch_to(neg_bb);
-        let plus_max = self.binary_temp(
-            MirBinOp::Add,
-            MirOperand::Place(MirPlace::local(value)),
-            MirOperand::Constant(carrier_max),
-            index_ty,
-            span,
-        );
-        let shifted = self.binary_temp(
-            MirBinOp::Add,
-            plus_max,
-            MirOperand::Constant(MirConstant::Int(1)),
-            index_ty,
-            span,
-        );
-        let converted = self.convert_operand_to(shifted, index_ty, step_ty.semantic_id(), span);
-        self.assign(MirPlace::local(out), converted, step_ty, span);
-        self.terminate_current(MirTerminatorKind::Goto(join_bb), span);
-        self.switch_to(pos_bb);
-        let wide =
-            self.convert_operand_to(MirOperand::Place(MirPlace::local(value)), index_ty, step_ty.semantic_id(), span);
-        let biased = self.binary_temp(MirBinOp::Add, wide, bias_wide, step_ty, span);
-        self.assign(MirPlace::local(out), biased, step_ty, span);
-        self.terminate_current(MirTerminatorKind::Goto(join_bb), span);
-        self.switch_to(join_bb);
-        MirOperand::Place(MirPlace::local(out))
     }
 
     /// An unconditional break or return leaves the increment without an incoming edge.
