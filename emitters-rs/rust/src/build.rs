@@ -341,7 +341,9 @@ fn finalize_plan(
     let needs_norma = source_references_crate(code, "faber_gen_norma");
     let code_tokio = source_references_crate(code, "tokio");
     let needs_tokio = hir_tokio || code_tokio;
-    let needs_regex = hir_regex || code.contains("faber::regex");
+    // Generated Norma uses `faber::Regex` / `faber::regex`, which are gated by
+    // the runtime `regex` feature, even when the user program itself uses no regex.
+    let needs_regex = needs_norma || hir_regex || code.contains("faber::regex");
     let needs_leaf = needs_norma || code.contains("faber::leaf") || hir_leaf;
     // Norma and the generated program must link the same runtime instance.
     let needs_faber = code_faber || needs_regex || needs_tokio || needs_norma;
@@ -650,7 +652,7 @@ fn compute_deps_cache_key_with_version(
     needs_tokio: bool,
 ) -> Result<String, BuildError> {
     let mut hasher = handroll::sha256::Sha256::new();
-    hasher.update(b"faber-emit-rust-deps-v2\0");
+    hasher.update(b"faber-emit-rust-deps-v3\0");
     hasher.update(version.as_bytes());
     hasher.update(b"\0");
     hasher.update([
@@ -987,7 +989,7 @@ fn stage_norma_crate(
     fs::copy(source.join("src/lib.rs"), dir.join("src/lib.rs"))
         .map_err(|err| BuildError::Io(format!("failed to copy Norma source: {err}")))?;
     let manifest = format!(
-        "[package]\nname = \"faber-gen-norma\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\nfaber = {{ package = \"faber\", path = {}, default-features = false, features = [\"leaf\"] }}\n",
+        "[package]\nname = \"faber-gen-norma\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\nfaber = {{ package = \"faber\", path = {}, default-features = false, features = [\"leaf\", \"regex\"] }}\n",
         toml_string(&runtime.display().to_string()),
     );
     fs::write(dir.join("Cargo.toml"), manifest)
