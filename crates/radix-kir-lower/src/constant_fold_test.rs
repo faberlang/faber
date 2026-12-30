@@ -46,7 +46,7 @@ fn folded(expr: Expr) -> Expr {
 /// One straight-line block through the whole pass order, like a kernel body.
 fn optimized(block: &mut Block, contract: bool) {
     for stmt in block.iter_mut() {
-        map_stmt(stmt, &mut fold_expr, Some(fold_size));
+        map_stmt(stmt, &mut fold_node, Some(fold_size));
     }
     if contract {
         let counts = count_var_reads(block);
@@ -1394,4 +1394,110 @@ fn widening_float_assign_does_not_contract_across_precisions() {
         kernel.body
     );
     radix_kir::validate(&program, &target).expect("optimized widening KIR must remain valid");
+}
+
+#[test]
+fn deep_expression_folds_in_linear_time() {
+    const DEPTH: i128 = 40;
+
+    // 1. A depth-40 foldable arithmetic chain (`(((0 + 1) + 1) ... + 1)`):
+    //    40 Add nodes + 41 leaf constants = 81 nodes. Under the old double
+    //    recursion (`map_stmt` calling `fold_expr` which called `map_children`
+    //    again), this triggered > 2^40 visits.
+    let mut foldable = int_const_expr(ScalarType::I64, 0);
+    for _ in 0..DEPTH {
+        foldable = add(foldable, int_const_expr(ScalarType::I64, 1));
+    }
+    let mut foldable_stmt = let_of(1, foldable.clone());
+    let mut foldable_visits = 0usize;
+    map_stmt(
+        &mut foldable_stmt,
+        &mut |expr| {
+            foldable_visits += 1;
+            fold_node(expr);
+        },
+        Some(fold_size),
+    );
+    assert_eq!(foldable_visits, (2 * DEPTH + 1) as usize);
+    assert_eq!(
+        foldable_stmt,
+        let_of(1, int_const_expr(ScalarType::I64, DEPTH))
+    );
+
+    // `fold_expr` itself must also visit each node once.
+    let mut direct = foldable.clone();
+    fold_expr(&mut direct);
+    assert_eq!(direct, int_const_expr(ScalarType::I64, DEPTH));
+
+    // End-to-end `optimize` over a program containing the deep chain.
+    let mut prog = program(
+        Determinism::Bounded,
+        vec![let_of(1, foldable), store_of(Expr::Var(VarId(1)))],
+    );
+    optimize(&mut prog);
+    let radix_kir::program::StageWork::Kernel(kernel) = &prog.stages[0].work else {
+        panic!("kernel stage");
+    };
+    assert_eq!(
+        kernel.body[0],
+        let_of(1, int_const_expr(ScalarType::I64, DEPTH))
+    );
+
+    // 2. A depth-40 non-foldable spine mixed with foldable inner subtrees
+    //    (`add(spine, add(1, 2))`): 40 outer Adds + 40 inner Adds + 80 inner
+    //    leaves + 1 Convert + 1 ThreadId = 162 nodes total. Every node must be
+    //    visited exactly once, and the inner `1 + 2` leaves must fold to `3`
+    //    while the dynamic spine stays.
+    let mut spine = convert_expr(thread_x(), ScalarType::I64);
+    for _ in 0..DEPTH {
+        let inner = add(
+            int_const_expr(ScalarType::I64, 1),
+            int_const_expr(ScalarType::I64, 2),
+        );
+        spine = add(spine, inner);
+    }
+    let mut expected = convert_expr(thread_x(), ScalarType::I64);
+    for _ in 0..DEPTH {
+        expected = add(expected, int_const_expr(ScalarType::I64, 3));
+    }
+    let mut spine_stmt = let_of(2, spine);
+    let mut spine_visits = 0usize;
+    map_stmt(
+        &mut spine_stmt,
+        &mut |expr| {
+            spine_visits += 1;
+            fold_node(expr);
+        },
+        Some(fold_size),
+    );
+    // 40 outer Adds + 40 inner Adds + 80 inner Int leaves + 1 Convert + 1 ThreadId = 162 nodes.
+    assert_eq!(spine_visits, (4 * DEPTH + 2) as usize);
+    assert_eq!(spine_stmt, let_of(2, expected));
+
+    // 3. Nested constant `Select` with a fault-free dropped arm reduces to
+    //    the already-folded kept arm in a single pass.
+    let mut select_chain = int_const_expr(ScalarType::I64, 0);
+    for _ in 0..DEPTH {
+        select_chain = Expr::Select {
+            cond: Box::new(Expr::Const(Constant::Bool(true))),
+            then: Box::new(select_chain),
+            otherwise: Box::new(Expr::Const(Constant::Int {
+                ty: ScalarType::I64,
+                value: 99,
+            })),
+        };
+    }
+    let mut select_stmt = let_of(3, select_chain);
+    let mut select_visits = 0usize;
+    map_stmt(
+        &mut select_stmt,
+        &mut |expr| {
+            select_visits += 1;
+            fold_node(expr);
+        },
+        Some(fold_size),
+    );
+    // 40 Selects + 40 cond Bools + 40 otherwise Ints + 1 leaf Int = 121 nodes.
+    assert_eq!(select_visits, (3 * DEPTH + 1) as usize);
+    assert_eq!(select_stmt, let_of(3, int_const_expr(ScalarType::I64, 0)));
 }

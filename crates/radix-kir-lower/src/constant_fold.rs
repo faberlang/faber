@@ -73,7 +73,7 @@ fn fold_kernel(kernel: &mut Kernel, scratch: &[Scratch], contract: bool) {
         fold_size(len);
     }
     for stmt in kernel.body.iter_mut() {
-        map_stmt(stmt, &mut fold_expr, Some(fold_size));
+        map_stmt(stmt, &mut fold_node, Some(fold_size));
     }
     if contract {
         let counts = count_var_reads(&mut kernel.body);
@@ -108,9 +108,9 @@ fn fold_size(size: &mut Size) {
 // ---------------------------------------------------------------------------
 
 /// Fold one expression bottom-up.
+#[cfg(test)]
 fn fold_expr(expr: &mut Expr) {
-    map_children(expr, &mut fold_expr);
-    fold_node(expr);
+    map_expr(expr, &mut fold_node);
 }
 
 fn fold_node(expr: &mut Expr) {
