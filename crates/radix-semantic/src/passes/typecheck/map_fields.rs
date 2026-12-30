@@ -94,6 +94,9 @@ pub(super) fn check_space_map_expr(
         super::tensor_index::PartialBind::Whole,
     );
     body.discipline.pure = true;
+    checker
+        .control_stack
+        .push(super::expr::ControlFrame::Boundary);
     let inferred = if let Some(element) = conversion {
         let previous = std::mem::replace(
             &mut checker.body.return_channel,
@@ -107,6 +110,7 @@ pub(super) fn check_space_map_expr(
             .with_inferred_return(|tc| tc.check_block(body, None))
             .1
     };
+    checker.control_stack.pop();
     super::reduction::check_map_body_laws(checker, &coordinates, (binder, binder_name), body);
     checker.release_range_binders(coordinates.iter().map(|(def, _)| *def));
     checker.pop_scope();

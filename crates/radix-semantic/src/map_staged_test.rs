@@ -723,3 +723,72 @@ fn observe() → signed {
         result.result.diagnostics
     );
 }
+
+#[test]
+fn space_map_rejects_outer_control_and_allows_inner_loop_continue() {
+    let en_config = || {
+        let mut config = crate::PassConfig::for_checking();
+        config.locale_pack = Some(
+            crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(
+                "en",
+            ))
+            .unwrap(),
+        );
+        config
+    };
+    let bare = crate::test_support::analyze_source_with_config(
+        r#"
+space Grid { axis size x ∈ [2, 4] }
+fn observe() → record<values: tensor<signed, [2]>, valid: tensor<bool, [2]>> {
+    return map from Grid at [i] let p → signed { continue return p.x }
+}
+"#,
+        en_config(),
+    );
+    assert!(
+        find_id(&bare, DiagnosticId::ContinueOutsideLoop),
+        "{:?}",
+        bare.result.diagnostics
+    );
+
+    for control in ["continue at [outer]", "break at [outer]"] {
+        let source = format!(
+            r#"
+space Grid {{ axis size x ∈ [2, 4] }}
+fn observe() → void {{
+    for range 0 ‥ 2 at [outer] {{
+        let record<values: tensor<signed, [2]>, valid: tensor<bool, [2]>> mapped ← map from Grid at [i] let p → signed {{
+            if outer ≡ 1 {{ {control} }}
+            return p.x
+        }}
+        assert mapped.valid[[0]]
+    }}
+}}
+"#
+        );
+        let targeted = crate::test_support::analyze_source_with_config(&source, en_config());
+        assert!(
+            find_id(&targeted, DiagnosticId::TargetedControlCrossesBoundary),
+            "{control}: {:?}",
+            targeted.result.diagnostics
+        );
+    }
+
+    let inner = crate::test_support::analyze_source_with_config(
+        r#"
+space Grid { axis size x ∈ [2, 4] }
+fn observe() → record<values: tensor<signed, [2]>, valid: tensor<bool, [2]>> {
+    return map from Grid at [i] let p → signed {
+        mut signed total ← 0
+        for exclusive p.x let k {
+            if k ≡ 1 { continue }
+            total ← total + k
+        }
+        return total
+    }
+}
+"#,
+        en_config(),
+    );
+    assert!(inner.is_ok(), "{:?}", inner.result.diagnostics);
+}

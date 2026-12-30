@@ -2484,6 +2484,9 @@ impl<H: Copy + Eq + std::hash::Hash> TermBodyMachine<H> {
     pub(super) fn permits_break(&self) -> bool {
         self.map_term && self.loop_depth > 0
     }
+    pub(super) fn permits_continue(&self) -> bool {
+        self.loop_depth > 0
+    }
     pub(super) fn visits_nested_heads(&self) -> bool {
         self.map_term
     }
@@ -2958,6 +2961,16 @@ impl ReductionBodyState {
                 stmt.span,
             ),
             HirStatementKind::Break(Some(_)) => {}
+            HirStatementKind::Continue(None) if !self.machine.permits_continue() => checker
+                .error_id_with_args(
+                    SemanticErrorKind::ContinueOutsideLoop,
+                    radix_diagnostics::DiagnosticId::ContinueOutsideLoop,
+                    stmt.span,
+                    &[
+                        ("keyword", "perge".to_owned()),
+                        ("context", "loop".to_owned()),
+                    ],
+                ),
             HirStatementKind::Continue(_) | HirStatementKind::Pass => {}
             HirStatementKind::IncDec(inc_dec) => self.walk_place(checker, &inc_dec.target),
             HirStatementKind::Guard(custodi) => {
