@@ -5,22 +5,24 @@
 //! application replies are separate, fully correlated envelopes. The host must
 //! call `poll` whenever its Mesh reactor can make progress. Peer provenance
 //! remains the independently trusted boundary documented by `HostedMesh`.
-use crate::agent_address::{AgentAddress, AgentEnvelope, MessageKind};
+use crate::agent_address::{AgentAddress, AgentEnvelope, MessageKind, RuntimeId};
 use crate::hosted_mesh::HostedMesh;
 use crate::{AgentHandle, AgentTool, CliDispatch, TaskOutcome, ToolCtx, ToolInvocation};
 use radix_mcp::protocol::{ToolAnnotations, ToolDefinition};
 use serde_json::{Value, json};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, Ordering},
 };
+use std::time::{Duration, Instant};
 
 type Finish = Box<dyn FnOnce(TaskOutcome) + Send>;
 type Notify = dyn Fn() + Send + Sync;
 struct Call {
     done: Finish,
     cancelled: Arc<AtomicBool>,
+    expires: Instant,
 }
 struct Command {
     owner: AgentHandle,
@@ -45,6 +47,7 @@ struct Session {
 struct Incoming {
     owner: AgentHandle,
     envelope: AgentEnvelope,
+    expires: Instant,
 }
 struct Request {
     envelope: AgentEnvelope,
@@ -53,17 +56,22 @@ struct Request {
 struct Outbound {
     envelope: AgentEnvelope,
     completion: Option<Call>,
+    expires: Instant,
 }
 struct Active {
     owner: AgentHandle,
+    peer: RuntimeId,
     request: Option<String>,
     completion: Option<Call>,
+    expires: Instant,
 }
 struct State {
     mesh: HostedMesh,
     capacity: usize,
+    timeout: Duration,
     sessions: HashMap<AgentHandle, Session>,
     waiting_count: usize,
+    waiting_owners: HashSet<AgentHandle>,
     commands: VecDeque<Command>,
     incoming: HashMap<u64, Incoming>,
     requests: HashMap<String, Request>,
@@ -83,15 +91,27 @@ impl HostedConversations {
         capacity: usize,
         notify: impl Fn() + Send + Sync + 'static,
     ) -> Result<Self, String> {
-        if capacity == 0 {
-            return Err("conversation capacity must be nonzero".into());
+        Self::with_timeout(mesh, capacity, Duration::from_secs(30), notify)
+    }
+
+    /// The owner must poll even when idle to enforce deadlines.
+    pub fn with_timeout(
+        mesh: HostedMesh,
+        capacity: usize,
+        timeout: Duration,
+        notify: impl Fn() + Send + Sync + 'static,
+    ) -> Result<Self, String> {
+        if capacity == 0 || timeout.is_zero() || timeout > Duration::from_secs(86_400) {
+            return Err("invalid conversation capacity or timeout".into());
         }
         Ok(Self {
             state: Arc::new(Mutex::new(State {
                 mesh,
                 capacity,
+                timeout,
                 sessions: HashMap::new(),
                 waiting_count: 0,
+                waiting_owners: HashSet::new(),
                 commands: VecDeque::new(),
                 incoming: HashMap::new(),
                 requests: HashMap::new(),
@@ -116,6 +136,13 @@ impl HostedConversations {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if s.sessions.contains_key(&local) {
             return Err("conversation session already registered".into());
+        }
+        let mut unique = std::collections::HashSet::new();
+        if peers
+            .iter()
+            .any(|peer| !s.mesh.permits_peer(local, peer) || !unique.insert(peer))
+        {
+            return Err("peer is not uniquely pinned and granted".into());
         }
         let generation = s.allocate()?;
         let address = s.mesh.register(local)?;
@@ -148,6 +175,7 @@ impl HostedConversations {
             .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.cancelled(&mut done);
         let State {
             mesh,
             capacity,
@@ -167,7 +195,7 @@ impl HostedConversations {
                 )
             })
             .collect();
-        mesh.poll_admitting(0, |envelope| match envelope.kind {
+        let polled = mesh.poll_admitting(0, |envelope| match envelope.kind {
             MessageKind::Request => {
                 if !sessions
                     .get(&envelope.destination.handle)
@@ -201,13 +229,15 @@ impl HostedConversations {
                 }
             }
             MessageKind::Cancel => Err("conversation cancellation unavailable".into()),
-        })?;
-        state.tick(&mut done);
+        });
+        if polled.is_ok() {
+            state.tick(&mut done);
+        }
         drop(state);
         for (call, result) in done {
             finish(call, result);
         }
-        Ok(())
+        polled
     }
 
     /// Number of retained application correlations and pending work.
@@ -237,6 +267,7 @@ impl HostedConversations {
         };
         if let Some(call) = session.waiting.take() {
             s.waiting_count -= 1;
+            s.waiting_owners.remove(&owner);
             done.push(call);
         }
         s.incoming.retain(|_, incoming| incoming.owner != owner);
@@ -247,6 +278,7 @@ impl HostedConversations {
                     Call {
                         done: Box::new(|_| {}),
                         cancelled: Arc::new(AtomicBool::new(true)),
+                        expires: Instant::now(),
                     },
                 );
                 done.push(call);
@@ -282,7 +314,11 @@ impl HostedConversations {
             .filter(|(_, active)| active.owner == owner)
             .map(|(id, _)| *id)
             .collect();
+        let mut cancel_available = true;
         for id in ids {
+            if cancel_available && s.mesh.cancel_call(id).is_err() {
+                cancel_available = false;
+            }
             if let Some(active) = s.active.remove(&id)
                 && let Some(call) = active.completion
             {
@@ -295,6 +331,115 @@ impl HostedConversations {
             (call.done)(TaskOutcome::Cancelled);
         }
         true
+    }
+
+    /// Revoke a host-observed disconnected peer. This is local cleanup, not
+    /// confirmation that the remote runtime stopped work or saw cancellation.
+    pub fn disconnect_peer(&self, peer: &RuntimeId) -> Result<(), String> {
+        let mut done = Vec::new();
+        let mut s = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        s.mesh.disconnect_peer(peer)?;
+        // Keep revoked slots in place: model-visible peer indices must never
+        // silently retarget a different peer after a disconnect.
+        let no_peers: Vec<AgentHandle> = s
+            .sessions
+            .iter()
+            .filter(|(owner, session)| {
+                !session
+                    .peers
+                    .iter()
+                    .any(|p| s.mesh.permits_peer(**owner, p))
+            })
+            .map(|(owner, _)| *owner)
+            .collect();
+        let mut no_wait = Vec::new();
+        for owner in no_peers {
+            if let Some(session) = s.sessions.get_mut(&owner)
+                && let Some(call) = session.waiting.take()
+            {
+                done.push(call);
+                no_wait.push(owner);
+            }
+        }
+        for owner in no_wait {
+            s.waiting_owners.remove(&owner);
+        }
+        s.waiting_count -= done.len();
+        let tokens: Vec<u64> = s
+            .incoming
+            .iter()
+            .filter(|(_, input)| &input.envelope.origin.runtime == peer)
+            .map(|(id, _)| *id)
+            .collect();
+        for token in tokens {
+            if let Some(input) = s.incoming.remove(&token)
+                && let Some(session) = s.sessions.get_mut(&input.owner)
+            {
+                session.inbox.retain(|id| *id != token);
+            }
+        }
+        let keys: Vec<String> = s
+            .requests
+            .iter()
+            .filter(|(_, request)| &request.envelope.destination.runtime == peer)
+            .map(|(key, _)| key.clone())
+            .collect();
+        for key in keys {
+            if let Some(request) = s.requests.remove(&key) {
+                done.push(request.call);
+            }
+        }
+        s.outbound.retain_mut(|outbound| {
+            if &outbound.envelope.destination.runtime == peer {
+                if let Some(call) = outbound.completion.take() {
+                    done.push(call);
+                }
+                false
+            } else {
+                true
+            }
+        });
+        let ids: Vec<i64> = s
+            .active
+            .iter()
+            .filter(|(_, active)| &active.peer == peer)
+            .map(|(id, _)| *id)
+            .collect();
+        for id in ids {
+            if let Some(active) = s.active.remove(&id)
+                && let Some(call) = active.completion
+            {
+                done.push(call);
+            }
+        }
+        drop(s);
+        for call in done {
+            finish(
+                call,
+                Err("peer disconnected locally; remote outcome unconfirmed".into()),
+            );
+        }
+        Ok(())
+    }
+
+    /// Add a preprovisioned peer to one session; available only to the host.
+    pub fn grant_peer(&self, owner: AgentHandle, peer: AgentAddress) -> Result<(), String> {
+        let mut s = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !s.mesh.permits_peer(owner, &peer) {
+            return Err("peer is not pinned and granted".into());
+        }
+        let session = s.sessions.get_mut(&owner).ok_or("session closed")?;
+        if session.peers.contains(&peer) {
+            return Err("peer already granted".into());
+        }
+        session.peers.push(peer);
+        Ok(())
     }
 }
 
@@ -317,6 +462,9 @@ fn reply_matches(request: &AgentEnvelope, reply: &AgentEnvelope) -> bool {
         && request.conversation == reply.conversation
         && request.request == reply.request
         && request.tool_call_id == reply.tool_call_id
+}
+fn peer_output(envelope: &AgentEnvelope) -> Value {
+    json!({"source":{"kind":"peer","runtime":envelope.origin.runtime.as_str(),"agent":envelope.origin.handle.to_string()},"message":envelope.payload})
 }
 
 struct ConversationTool {
@@ -389,12 +537,16 @@ impl AgentTool for ConversationTool {
                 notify();
             });
         }
-        let call = Call { done, cancelled };
         let mut state = self
             .service
             .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let call = Call {
+            done,
+            cancelled,
+            expires: Instant::now() + state.timeout,
+        };
         if !state
             .sessions
             .get(&self.owner)
@@ -434,7 +586,10 @@ impl State {
                     done.push((
                         call,
                         if result.ok {
-                            Ok("sent".into())
+                            Ok(
+                                json!({"status":"locally_submitted","remote_confirmation":false})
+                                    .to_string(),
+                            )
                         } else {
                             Err(result
                                 .error
@@ -469,8 +624,10 @@ impl State {
                         id,
                         Active {
                             owner: outbound.envelope.origin.handle,
+                            peer: outbound.envelope.destination.runtime.clone(),
                             request,
                             completion: outbound.completion,
+                            expires: outbound.expires,
                         },
                     );
                 }
@@ -493,8 +650,11 @@ impl State {
     }
 
     fn command(&mut self, cmd: Command, done: &mut Vec<(Call, Result<String, String>)>) {
-        if cmd.call.cancelled.load(Ordering::Acquire) {
-            done.push((cmd.call, Err("cancelled".into())));
+        if cmd.call.cancelled.load(Ordering::Acquire) || Instant::now() >= cmd.call.expires {
+            done.push((
+                cmd.call,
+                Err("local cancellation or deadline; remote outcome unconfirmed".into()),
+            ));
             return;
         }
         match cmd.action {
@@ -530,6 +690,9 @@ impl State {
                 .get(peer)
                 .ok_or("peer not authorized")?
                 .clone();
+            if !self.mesh.permits_peer(cmd.owner, &destination) {
+                return Err("peer not authorized".into());
+            }
             let request = self.allocate()?.to_string();
             Ok(AgentEnvelope {
                 origin,
@@ -543,6 +706,7 @@ impl State {
         })();
         match prepared {
             Ok(envelope) => {
+                let expires = cmd.call.expires;
                 self.requests.insert(
                     envelope.request.clone(),
                     Request {
@@ -553,6 +717,7 @@ impl State {
                 self.outbound.push_back(Outbound {
                     envelope,
                     completion: None,
+                    expires,
                 });
             }
             Err(e) => done.push((cmd.call, Err(e))),
@@ -573,18 +738,17 @@ impl State {
                 .get(&token)
                 .filter(|inbound| inbound.owner == cmd.owner)
                 .map(|incoming| {
-                    json!({
-                        "token": token,
-                        "conversation": incoming.envelope.conversation,
-                        "message": incoming.envelope.payload
-                    })
-                    .to_string()
+                    let mut output = peer_output(&incoming.envelope);
+                    output["token"] = json!(token);
+                    output["conversation"] = json!(incoming.envelope.conversation);
+                    output.to_string()
                 })
                 .ok_or_else(|| "queued conversation request no longer exists".to_owned());
             done.push((cmd.call, result));
         } else if self.waiting_count < self.capacity {
             session.waiting = Some(cmd.call);
             self.waiting_count += 1;
+            self.waiting_owners.insert(cmd.owner);
         } else {
             done.push((cmd.call, Err("conversation capacity exceeded".into())));
         }
@@ -630,6 +794,7 @@ impl State {
         };
         self.outbound.push_back(Outbound {
             envelope,
+            expires: cmd.call.expires,
             completion: Some(cmd.call),
         });
     }
@@ -643,7 +808,7 @@ impl State {
                         && r.envelope.tool_call_id == envelope.tool_call_id
                 });
                 if valid && let Some(request) = self.requests.remove(&envelope.request) {
-                    done.push((request.call, Ok(envelope.payload.to_string())));
+                    done.push((request.call, Ok(peer_output(&envelope).to_string())));
                 }
             }
             MessageKind::Request => {
@@ -670,10 +835,21 @@ impl State {
                     return;
                 };
                 let session = self.sessions.get_mut(&owner).expect("authorized session");
-                let output = json!({"token":token,"conversation":envelope.conversation,"message":envelope.payload}).to_string();
-                self.incoming.insert(token, Incoming { owner, envelope });
+                let mut output = peer_output(&envelope);
+                output["token"] = json!(token);
+                output["conversation"] = json!(envelope.conversation);
+                let output = output.to_string();
+                self.incoming.insert(
+                    token,
+                    Incoming {
+                        owner,
+                        envelope,
+                        expires: Instant::now() + self.timeout,
+                    },
+                );
                 if let Some(call) = session.waiting.take() {
                     self.waiting_count -= 1;
+                    self.waiting_owners.remove(&owner);
                     done.push((call, Ok(output)));
                 } else {
                     session.inbox.push_back(token);
@@ -683,23 +859,30 @@ impl State {
         }
     }
     fn cancelled(&mut self, done: &mut Vec<(Call, Result<String, String>)>) {
-        for session in self.sessions.values_mut() {
+        let now = Instant::now();
+        let mut cancel_available = true;
+        let waiting: Vec<AgentHandle> = self.waiting_owners.iter().copied().collect();
+        for owner in waiting {
+            let Some(session) = self.sessions.get_mut(&owner) else {
+                continue;
+            };
             if session
                 .waiting
                 .as_ref()
-                .is_some_and(|c| c.cancelled.load(Ordering::Acquire))
+                .is_some_and(|c| c.cancelled.load(Ordering::Acquire) || c.expires <= now)
             {
                 self.waiting_count -= 1;
+                self.waiting_owners.remove(&owner);
                 done.push((
                     session.waiting.take().expect("waiting"),
-                    Err("cancelled".into()),
+                    Err("local cancellation or deadline; remote outcome unconfirmed".into()),
                 ));
             }
         }
         let cancelled: Vec<String> = self
             .requests
             .iter()
-            .filter(|(_, r)| r.call.cancelled.load(Ordering::Acquire))
+            .filter(|(_, r)| r.call.cancelled.load(Ordering::Acquire) || r.call.expires <= now)
             .map(|(k, _)| k.clone())
             .collect();
         for key in cancelled {
@@ -707,93 +890,87 @@ impl State {
                 self.outbound.retain(|o| {
                     o.envelope.request != key || !matches!(o.envelope.kind, MessageKind::Request)
                 });
-                done.push((request.call, Err("cancelled".into())));
+                let ids: Vec<i64> = self
+                    .active
+                    .iter()
+                    .filter(|(_, active)| active.request.as_deref() == Some(key.as_str()))
+                    .map(|(id, _)| *id)
+                    .collect();
+                for id in ids {
+                    if cancel_available && self.mesh.cancel_call(id).is_ok() {
+                        self.active.remove(&id);
+                    } else {
+                        cancel_available = false;
+                    }
+                }
+                done.push((
+                    request.call,
+                    Err("local cancellation or deadline; remote outcome unconfirmed".into()),
+                ));
+            }
+        }
+        let expired: Vec<u64> = self
+            .incoming
+            .iter()
+            .filter(|(_, incoming)| incoming.expires <= now)
+            .map(|(id, _)| *id)
+            .collect();
+        for token in expired {
+            if let Some(incoming) = self.incoming.remove(&token)
+                && let Some(session) = self.sessions.get_mut(&incoming.owner)
+            {
+                session.inbox.retain(|id| *id != token);
+            }
+        }
+        self.outbound.retain_mut(|outbound| {
+            if outbound.expires <= now
+                || outbound
+                    .completion
+                    .as_ref()
+                    .is_some_and(|call| call.cancelled.load(Ordering::Acquire))
+            {
+                if let Some(call) = outbound.completion.take() {
+                    done.push((
+                        call,
+                        Err("local cancellation or deadline; remote outcome unconfirmed".into()),
+                    ));
+                }
+                false
+            } else {
+                true
+            }
+        });
+        let ids: Vec<i64> = self
+            .active
+            .iter()
+            .filter(|(_, active)| {
+                active.expires <= now
+                    || active
+                        .completion
+                        .as_ref()
+                        .is_some_and(|c| c.cancelled.load(Ordering::Acquire))
+            })
+            .map(|(id, _)| *id)
+            .collect();
+        for id in ids {
+            if !cancel_available {
+                break;
+            }
+            if self.mesh.cancel_call(id).is_ok()
+                && let Some(active) = self.active.remove(&id)
+                && let Some(call) = active.completion
+            {
+                done.push((
+                    call,
+                    Err("local cancellation or deadline; remote outcome unconfirmed".into()),
+                ));
+            } else if self.active.contains_key(&id) {
+                break;
             }
         }
     }
 }
 
 #[cfg(all(test, unix))]
-mod tests {
-    use super::*;
-    use crate::HandleKind;
-    use crate::agent_address::RuntimeId;
-    use crate::hosted_mesh::MeshLimits;
-    use faber_leaf::Arg;
-    use radix_mcp::{Server, ServerConfig};
-
-    #[test]
-    fn reply_requires_the_owner_to_receive_the_request() {
-        let runtime = RuntimeId::generate().unwrap();
-        let owner = AgentHandle::allocate(HandleKind::Agent).unwrap();
-        let peer = AgentAddress::new(
-            RuntimeId::generate().unwrap(),
-            AgentHandle::allocate(HandleKind::Agent).unwrap(),
-        )
-        .unwrap();
-        let mesh = HostedMesh::start(
-            runtime,
-            448,
-            "tcp://127.0.0.1:0",
-            Arg::Nil,
-            None,
-            MeshLimits::default(),
-        )
-        .unwrap();
-        let service = HostedConversations::new(mesh, 4, || {}).unwrap();
-        let dispatch = CliDispatch::new(Server::new(ServerConfig::default()));
-        let local = service
-            .register(&dispatch, owner, vec![peer.clone()])
-            .unwrap();
-        let mut state = service.state.lock().unwrap();
-        let mut done = Vec::new();
-        state.deliver(
-            AgentEnvelope {
-                origin: peer,
-                destination: local,
-                conversation: "fixture".into(),
-                request: "request-1".into(),
-                kind: MessageKind::Request,
-                tool_call_id: Some("provider-1".into()),
-                payload: json!("question"),
-            },
-            &mut done,
-        );
-        assert!(done.is_empty());
-        let token = *state.sessions[&owner].inbox.front().unwrap();
-        let mut command = |state: &mut State, action, args| {
-            state.command(
-                Command {
-                    owner,
-                    action,
-                    call_id: "local-1".into(),
-                    args,
-                    call: Call {
-                        done: Box::new(|_| {}),
-                        cancelled: Arc::new(AtomicBool::new(false)),
-                    },
-                },
-                &mut done,
-            );
-            done.pop().map(|(_, result)| result)
-        };
-        let reply = json!({"token": token, "message": "answer"});
-        assert_eq!(
-            command(&mut state, Action::Reply, reply.clone()),
-            Some(Err("unknown reply token".into()))
-        );
-        let receipt = command(&mut state, Action::Receive, json!({}))
-            .unwrap()
-            .unwrap();
-        let receipt: Value = serde_json::from_str(&receipt).unwrap();
-        assert_eq!(receipt["token"], token);
-        assert_eq!(receipt["message"], "question");
-        assert!(command(&mut state, Action::Reply, reply).is_none());
-        let response = state.outbound.pop_front().unwrap().envelope;
-        assert_eq!(response.kind, MessageKind::Reply);
-        assert_eq!(response.request, "request-1");
-        assert_eq!(response.tool_call_id.as_deref(), Some("provider-1"));
-        assert_eq!(response.payload, "answer");
-        assert!(state.incoming.is_empty());
-    }
-}
+#[path = "conversation_test.rs"]
+mod tests;

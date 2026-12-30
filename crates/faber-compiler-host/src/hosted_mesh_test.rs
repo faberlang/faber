@@ -1,9 +1,18 @@
 use super::*;
 use crate::agent_address::MessageKind;
+use ring::signature::{Ed25519KeyPair, KeyPair};
 use serde_json::json;
 use std::time::{Duration, Instant};
 
 struct Relay(i64);
+fn public_key(seed: &[u8; 32]) -> [u8; 32] {
+    Ed25519KeyPair::from_seed_unchecked(seed)
+        .unwrap()
+        .public_key()
+        .as_ref()
+        .try_into()
+        .unwrap()
+}
 impl Drop for Relay {
     fn drop(&mut self) {
         drop(leaf("mesh:stop_node", &[Arg::Int(self.0)]));
@@ -108,22 +117,43 @@ fn hosted_mesh_relay_multiplex_and_bounds() {
         origins: vec![a1.clone(), a2.clone(), c1.clone()],
         destinations: vec![b1.clone(), b2.clone()],
     };
-    let mut a = HostedMesh::start(
+    let (ak, bk, ck) = ([1; 32], [2; 32], [3; 32]);
+    let ai = MeshIdentity::new(a_id.clone(), &ak, vec![(b_id.clone(), public_key(&bk))]).unwrap();
+    let bi = MeshIdentity::new(
+        b_id.clone(),
+        &bk,
+        vec![
+            (a_id.clone(), public_key(&ak)),
+            (c_id.clone(), public_key(&ck)),
+        ],
+    )
+    .unwrap();
+    let ci = MeshIdentity::new(c_id.clone(), &ck, vec![(b_id.clone(), public_key(&bk))]).unwrap();
+    let mut a = HostedMesh::start_authenticated(
         a_id.clone(),
         301,
         "tcp://127.0.0.1:0",
         Arg::Nil,
-        Some(ga),
+        ga,
+        ai,
         limits,
     )
     .unwrap();
-    let mut c = HostedMesh::start(c_id, 304, "tcp://127.0.0.1:0", Arg::Nil, None, limits).unwrap();
-    let mut b = HostedMesh::start(
+    let cg = PeerGrant {
+        local_runtime: c_id.clone(),
+        origins: vec![],
+        destinations: vec![],
+    };
+    let mut c =
+        HostedMesh::start_authenticated(c_id, 304, "tcp://127.0.0.1:0", Arg::Nil, cg, ci, limits)
+            .unwrap();
+    let mut b = HostedMesh::start_authenticated(
         b_id.clone(),
         303,
         "tcp://127.0.0.1:0",
         Arg::Nil,
-        Some(gb),
+        gb,
+        bi,
         MeshLimits {
             rpc_global: 6,
             ..limits
@@ -183,6 +213,38 @@ fn hosted_mesh_relay_multiplex_and_bounds() {
     assert_eq!(b.queued_global, 0);
     assert!(b.queued_by_peer.is_empty());
     assert_eq!(a.receive(a2.handle).unwrap().envelope.request, "b-to-a");
+    // Synthetic payloads traverse the same signature, grant and replay checks.
+    let proof = a
+        .identity
+        .as_ref()
+        .unwrap()
+        .seal(&b_id, &envelope(&a1, &b1, "proof").encode().unwrap())
+        .unwrap();
+    let event = |bytes: Vec<u8>| Reply::Map(vec![("payload".into(), Reply::Bytes(bytes))]);
+    b.accept(&event(proof.clone()), &mut |_| Ok(())).unwrap();
+    assert!(b.accept(&event(proof.clone()), &mut |_| Ok(())).is_err());
+    assert_eq!(b.receive(b1.handle).unwrap().envelope.request, "proof");
+    let mut modified = proof;
+    let last = modified.len() - 1;
+    modified[last] ^= 1;
+    assert!(b.accept(&event(modified), &mut |_| Ok(())).is_err());
+    let forged = c
+        .identity
+        .as_ref()
+        .unwrap()
+        .seal(&b_id, &envelope(&a1, &b1, "foreign").encode().unwrap())
+        .unwrap();
+    assert!(b.accept(&event(forged), &mut |_| Ok(())).is_err());
+    let wrong = a
+        .identity
+        .as_ref()
+        .unwrap()
+        .seal(
+            &b_id,
+            &envelope(&a1, &a2, "wrong-recipient").encode().unwrap(),
+        )
+        .unwrap();
+    assert!(b.accept(&event(wrong), &mut |_| Ok(())).is_err());
     assert!(b.unregister(b1.handle));
     assert!(!b.unregister(b1.handle));
     b.register(b1.handle).unwrap();

@@ -84,6 +84,10 @@ impl NodeState {
                 route,
                 payload,
             } => self.cmd_call(OutboundReplySink::Event { req_id }, route, payload),
+            NodeCmd::CancelCall { req_id, tx } => {
+                let cancelled = self.cancel_call(req_id);
+                drop(tx.send(cancelled));
+            }
             NodeCmd::CallSync { route, payload, tx } => {
                 self.cmd_call(OutboundReplySink::Sync { tx }, route, payload);
             }
@@ -122,6 +126,53 @@ impl NodeState {
             }
             NodeCmd::Stop { tx } => self.cmd_stop(&tx),
         }
+    }
+
+    // A true result confirms only local removal and a cancellation request,
+    // not that the remote application observed or honored cancellation.
+    fn cancel_call(&mut self, req_id: i64) -> bool {
+        let local = self.local_loopback.iter().find_map(|(&id, sink)| {
+            matches!(sink, OutboundReplySink::Event { req_id: n } if *n == req_id).then_some(id)
+        });
+        if let Some(id) = local {
+            self.local_loopback.remove(&id);
+            let mut events = self
+                .events
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            events.retain(|event| {
+                !(event.value.get_str("kind") == Some("request")
+                    && event.value.get_i64("in_id") == Some(id))
+            });
+            return true;
+        }
+        let key = self.outbound_calls.iter().find_map(|(&key, call)| {
+            matches!(&call.sink, OutboundReplySink::Event { req_id: n } if *n == req_id)
+                .then_some(key)
+        });
+        let Some((cid, conv_id)) = key else {
+            return false;
+        };
+        self.outbound_calls.remove(&(cid, conv_id));
+        if let Some(conn) = self.conns.get_mut(&cid) {
+            conn.active_outbound.remove(&conv_id);
+        }
+        self.send_frame_to_cid(
+            cid,
+            &RawFrame {
+                kind: FrameKind::Cancel,
+                flags: 0,
+                ttl: CALL_TTL,
+                hops: 1,
+                conv_id,
+                seq: 0,
+                deadline_ms: 0,
+                route: String::new(),
+                payload: Vec::new(),
+            },
+        );
+        true
     }
 
     fn cmd_stop(&mut self, tx: &std::sync::mpsc::Sender<()>) {

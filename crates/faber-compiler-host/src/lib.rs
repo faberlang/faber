@@ -38,6 +38,7 @@ pub mod history_lookup;
 
 pub mod hosted;
 pub mod hosted_mesh;
+pub mod mesh_auth;
 
 pub mod network;
 mod run_tool;

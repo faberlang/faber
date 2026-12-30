@@ -15,7 +15,7 @@ pub const MAX_ENVELOPE_BYTES: usize = 1024 * 1024;
 const MAX_ID_BYTES: usize = 256;
 
 /// An OS-generated runtime incarnation. A restart must allocate a fresh ID.
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct RuntimeId(String);
 
 impl RuntimeId {
@@ -52,7 +52,7 @@ impl RuntimeId {
 }
 
 /// A local four-byte agent handle scoped to one runtime incarnation.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct AgentAddress {
     pub runtime: RuntimeId,
     pub handle: AgentHandle,
@@ -182,6 +182,17 @@ impl AgentEnvelope {
 
     /// Decode and authorize before delivering. Reject stale receiver incarnations.
     pub fn decode_for_delivery(bytes: &[u8], grant: &PeerGrant) -> Result<Self, String> {
+        Self::decode_authorized(bytes, |origin, destination| {
+            destination.runtime == grant.local_runtime
+                && grant.origins.contains(origin)
+                && grant.destinations.contains(destination)
+        })
+    }
+
+    pub(crate) fn decode_authorized(
+        bytes: &[u8],
+        authorized: impl FnOnce(&AgentAddress, &AgentAddress) -> bool,
+    ) -> Result<Self, String> {
         if bytes.len() > MAX_ENVELOPE_BYTES {
             return Err("envelope too large".into());
         }
@@ -223,10 +234,7 @@ impl AgentEnvelope {
             payload,
         };
         envelope.validate()?;
-        if envelope.destination.runtime != grant.local_runtime
-            || !grant.origins.contains(&envelope.origin)
-            || !grant.destinations.contains(&envelope.destination)
-        {
+        if !authorized(&envelope.origin, &envelope.destination) {
             return Err("unauthorized agent address".into());
         }
         Ok(envelope)
