@@ -211,4 +211,7 @@ mod loop_owned_arg_test;
 mod pascal_stage2_test;
 
 #[cfg(test)]
+mod rebound_alias_param_test;
+
+#[cfg(test)]
 mod size_param_index_test;

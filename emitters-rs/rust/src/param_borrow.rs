@@ -235,7 +235,9 @@ fn infer_borrowed_params_with_scope(
             continue;
         }
         for param in &func.params {
-            if kernel_param_is_borrowable(param, types) {
+            if !codegen.is_rebound_alias_cell(param.def_id)
+                && kernel_param_is_borrowable(param, types)
+            {
                 // Keep the type in the key because imported HIR parameters
                 // can reuse a local DefId number.
                 borrowed.insert((param.def_id, param.ty));
@@ -255,7 +257,10 @@ fn infer_borrowed_params_with_scope(
         let eligible_types: FxHashMap<DefId, TypeId> = func
             .params
             .iter()
-            .filter(|param| param_is_borrowable(param, types, !func.type_params.is_empty()))
+            .filter(|param| {
+                !codegen.is_rebound_alias_cell(param.def_id)
+                    && param_is_borrowable(param, types, !func.type_params.is_empty())
+            })
             .map(|param| (param.def_id, param.ty))
             .collect();
         let eligible: FxHashSet<DefId> = eligible_types.keys().copied().collect();
@@ -296,7 +301,9 @@ fn infer_borrowed_params_with_scope(
             .params
             .iter()
             .filter(|param| {
-                func.type_params.is_empty() && mutable_list_param_is_borrowable(param, types)
+                func.type_params.is_empty()
+                    && !codegen.is_rebound_alias_cell(param.def_id)
+                    && mutable_list_param_is_borrowable(param, types)
             })
             .map(|param| (param.def_id, param.ty))
             .collect();
