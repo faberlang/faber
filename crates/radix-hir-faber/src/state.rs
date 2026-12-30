@@ -11,7 +11,8 @@
 //! - [`ModuleDefIndex`] is built purely from one [`HirModule`] and installed import
 //!   spellings during `generate`.
 //! - [`RenderState`] holds the only render-time interior-mutable state: the enclosing
-//!   function's parameter-ordinal map and the first-error-wins deferred error latch.
+//!   function's parameter-ordinal map, the first-error-wins deferred error latch, and
+//!   the lane-body expression ids protected from `↤` collapse.
 //!
 //! Parallel `HirId` and `DefId` boolean witness sets collapse into compact bitflag
 //! maps ([`ExprWitnessFlags`], [`DefWitnessFlags`], [`ModuleDefFlags`]), and
@@ -549,6 +550,12 @@ pub(crate) struct RenderState {
     runtime_parameter_names: FxHashMap<u32, Symbol>,
     /// First type-rendering or slot-ordinal error; `None` means none recorded this call.
     type_emission_error: Option<CodegenError>,
+    /// Expression ids inside threaded (lane) bodies whose explicit
+    /// `← e ↦ T` form must not collapse to `↤`: lane-independence proof
+    /// declines conversion-assign stores it cannot bound, while the
+    /// explicit conversion it collapses from is admitted, so collapsing
+    /// inside a lane body would emit text that fails re-validation.
+    lane_protected_exprs: FxHashSet<HirId>,
 }
 
 impl RenderState {
@@ -588,6 +595,17 @@ impl RenderState {
     /// Take and clear the latched rendering error, if any.
     pub(crate) fn take_error(&mut self) -> Option<CodegenError> {
         self.type_emission_error.take()
+    }
+
+    /// Replace the set of lane-body expression ids protected from `↤` collapse.
+    pub(crate) fn set_lane_protected_exprs(&mut self, exprs: FxHashSet<HirId>) {
+        self.lane_protected_exprs = exprs;
+    }
+
+    /// Whether `expr_id` sits inside a threaded body and must keep its
+    /// explicit conversion spelling instead of collapsing to `↤`.
+    pub(crate) fn is_lane_protected(&self, expr_id: HirId) -> bool {
+        self.lane_protected_exprs.contains(&expr_id)
     }
 
     /// Inspect the latched rendering error without consuming it.

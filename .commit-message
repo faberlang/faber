@@ -1,7 +1,6 @@
-Preserve authored closure qualifiers in plain function slots
+fix(format): admit standalone public generic kernels
 
-Record a closure node's synthesized signature instead of the slot type
-when it lands in a plain function type, so collection callbacks keep
-their authored capture, pure, readonly, and static marks. The
-store-facing type is unchanged; pure/static promotion still stays on
-the node so downstream lowering sees the settled contract.
+Align format kernel-template admissions with the check route so a
+standalone @ public size-generic kernel is admitted without a package
+manifest, and keep explicit lane-body conversions from collapsing
+to conversion-assign so emitted text passes re-validation.

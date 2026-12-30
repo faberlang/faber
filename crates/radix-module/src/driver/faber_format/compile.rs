@@ -48,7 +48,6 @@ use radix_syntax::TypeFormLevel;
 use radix_syntax::{BlockStmt, CommentLine, ElseClause, IfBody, IfStmt, Stmt, StmtKind, Visitor, walk_stmt};
 use radix_types::{AppliedArg, BitsWidth, GenericPolicyArg, Primitive, SpaceRef, Type, TypeId};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
 
 /// Owned output and diagnostics from one checked Faber re-emission invocation.
 ///
@@ -162,7 +161,7 @@ fn reemit_faber_inner(
     {
         session.config.route_aliases.extend(file_routes);
     }
-    let admissions = package_kernel_template_admissions(&session, name, source);
+    let admissions = own_kernel_template_admissions(&session, name, source);
     let mut analysis = match analyze_source_with_kernel_template_admissions(
         &session,
         name,
@@ -818,19 +817,19 @@ impl Visitor for InlineCommentCollector<'_> {
     }
 }
 
-/// Carry a package module's own exported declarations into format analysis.
+/// Carry this module's own exported declarations into format analysis.
 ///
 /// Package analysis supplies this same export surface before its per-module
-/// orphan check. A path outside a manifest-backed package, or source that cannot
-/// yield a peeled and parsed program, keeps the empty fail-closed admission.
-/// A recovered program can contribute its surviving exports; this discovery
+/// orphan check, and the single-file check route computes it unconditionally;
+/// formatting aligns with that route instead of gating on a manifest-backed
+/// package, so a standalone `@ public` size-generic kernel template is
+/// admitted exactly as `faber check` admits it. Only public-tier exports
+/// admit (see [`PackageKernelTemplateAdmissions`]), so private, internal, and
+/// unmarked generic kernels stay fail-closed. Source that cannot yield a
+/// peeled and parsed program keeps the empty fail-closed admission. A
+/// recovered program can contribute its surviving exports; this discovery
 /// pass discards its diagnostics because the authoritative analysis follows.
-fn package_kernel_template_admissions(session: &Session, name: &str, source: &str) -> PackageKernelTemplateAdmissions {
-    let path = Path::new(name);
-    if !path.is_file() || crate::program::find_package_root_with_session(session, path).is_none() {
-        return PackageKernelTemplateAdmissions::default();
-    }
-
+fn own_kernel_template_admissions(session: &Session, name: &str, source: &str) -> PackageKernelTemplateAdmissions {
     let Ok(peeled) = peel_raw_source(name, source) else {
         return PackageKernelTemplateAdmissions::default();
     };
@@ -1093,7 +1092,7 @@ fn revalidate_emitted_output_with_extra_contract(
     if let Some(extra) = extra_contract {
         merge_extra_contract(&mut prepared.contract, extra);
     }
-    let admissions = package_kernel_template_admissions(&prepared.session, name, emitted);
+    let admissions = own_kernel_template_admissions(&prepared.session, name, emitted);
     let reanalysis = analyze_source_with_kernel_template_admissions(
         &prepared.session,
         name,
