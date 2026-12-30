@@ -122,10 +122,21 @@ pub(super) enum RowOwnership {
     },
 }
 
+/// Static two-axis geometry needed to prove an interleaved row write
+/// (`dst[[r, w * pitch + s]]` with `pitch >= lane_extent`).
+#[derive(Clone, Copy, Debug)]
+pub(super) struct InterleavedContext {
+    pub(super) src_rows: i128,
+    pub(super) lane_extent: i128,
+    pub(super) dst_rows: i128,
+    pub(super) dst_cols: i128,
+}
+
 /// Classification outcome for a single write access.
 pub(super) struct RowClassification {
     pub(super) axis_owned: bool,
     pub(super) flattened_lane_row: bool,
+    pub(super) interleaved_row: bool,
     pub(super) ownership: Option<RowOwnership>,
     pub(super) has_serial_channel: bool,
     pub(super) permuted_prefix: bool,
@@ -427,6 +438,81 @@ fn flattened_row_pitch(
         .then_some((pitch, offset))
 }
 
+/// Prove a narrow two-axis interleaved write: an unchanged leading row axis
+/// and a second coordinate `serial * pitch + lane` (in either term order) with
+/// `pitch >= lane_extent`, a proven bounded serial loop binder, and checked
+/// bounds inside `[0, dst_cols)`.
+///
+/// No `RowOwnership` certificate is produced: this admits the disjoint write
+/// site without widening read permissions or allowing differing second writes.
+fn match_interleaved_row(
+    access: &Access,
+    physical: &[Coordinate],
+    ctx: InterleavedContext,
+) -> bool {
+    if access.depth != 1 || !access.every_loop_has_coordinates || access.composed.len() != 2 {
+        return false;
+    }
+    if ctx.src_rows < 1 || ctx.lane_extent < 1 || ctx.dst_rows < ctx.src_rows || ctx.dst_cols < 1 {
+        return false;
+    }
+    let Some(row) = access.composed[0].plain_variable() else {
+        return false;
+    };
+    let Some(lane) = access.composed[1].plain_variable() else {
+        return false;
+    };
+    if row == lane {
+        return false;
+    }
+    let [row_coord, col_coord] = physical else {
+        return false;
+    };
+    if row_coord.plain_variable() != Some(row) {
+        return false;
+    }
+    if col_coord.names(row) || col_coord.coefficient(lane) != Some(1) {
+        return false;
+    }
+    let without_lane = col_coord.clone().without(lane);
+    if without_lane.offset != 0 {
+        return false;
+    }
+    let [(serial, pitch)] = without_lane.terms.as_slice() else {
+        return false;
+    };
+    if *serial == row || *serial == lane || *pitch < ctx.lane_extent {
+        return false;
+    }
+    if !access.serial_binders.contains(serial) {
+        return false;
+    }
+    let Some((lo, hi)) = access
+        .ranges
+        .iter()
+        .find(|(def, _)| def == serial)
+        .map(|(_, range)| *range)
+    else {
+        return false;
+    };
+    if lo > hi {
+        return false;
+    }
+    let Some(max_lane) = ctx.lane_extent.checked_sub(1) else {
+        return false;
+    };
+    let Some(min_col) = lo.checked_mul(*pitch) else {
+        return false;
+    };
+    let Some(max_col) = hi
+        .checked_mul(*pitch)
+        .and_then(|hi| hi.checked_add(max_lane))
+    else {
+        return false;
+    };
+    min_col >= 0 && max_col < ctx.dst_cols
+}
+
 /// Classify the lane-owned row or channel axes independently of diagnostics
 /// and ledger updates.
 pub(super) fn classify_row(
@@ -434,6 +520,7 @@ pub(super) fn classify_row(
     access: &Access,
     physical: Option<&[Coordinate]>,
     writes_source: bool,
+    interleaved_ctx: Option<InterleavedContext>,
 ) -> RowClassification {
     let lane_variable = access.composed.first().and_then(Coordinate::plain_variable);
     let leading_lane_offset = if access.depth == 1 && access.composed.len() == 1 {
@@ -538,9 +625,15 @@ pub(super) fn classify_row(
         None
     };
 
+    let interleaved_row = !writes_source
+        && interleaved_ctx
+            .zip(physical)
+            .is_some_and(|(ctx, coords)| match_interleaved_row(access, coords, ctx));
+
     RowClassification {
         axis_owned: leading_lane_coordinate || prefix_valid || channel_valid,
         flattened_lane_row,
+        interleaved_row,
         ownership,
         has_serial_channel,
         permuted_prefix,

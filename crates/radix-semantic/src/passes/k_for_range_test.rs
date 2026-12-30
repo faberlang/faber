@@ -889,3 +889,298 @@ fn conflicting_prefix_permutations<size N, size G>(
         "inconsistent_written_coordinate",
     );
 }
+
+#[test]
+fn interleaved_two_axis_writes_and_soundness_rejections() {
+    // Exact issue #3161 reproducer: inline `w * 3 + s` with `let w ↦ i32`.
+    accepted_en(
+        r"@ public
+kernel interleave_inline(tensor<i32, [2, 3]> src, mut tensor<i32, [2, 12]> dst) → void {
+    for from src at [r, s] thread lane {
+        for exclusive 4 let w ↦ i32 {
+            dst[[r, w * 3 + s]] ← w + 1
+        }
+    }
+}
+",
+    );
+
+    // Named immutable index local.
+    accepted_en(
+        r"@ public
+kernel interleave_named(tensor<i32, [2, 3]> src, mut tensor<i32, [2, 12]> dst) → void {
+    for from src at [r, s] thread lane {
+        for exclusive 4 let w ↦ i32 {
+            let i32 col ← w * 3 + s
+            dst[[r, col]] ← w + 1
+        }
+    }
+}
+",
+    );
+
+    // Commuted sum order: `s + w * 3`.
+    accepted_en(
+        r"@ public
+kernel interleave_commuted(tensor<i32, [2, 3]> src, mut tensor<i32, [2, 12]> dst) → void {
+    for from src at [r, s] thread lane {
+        for exclusive 4 let w ↦ i32 {
+            dst[[r, s + w * 3]] ← w + 1
+        }
+    }
+}
+",
+    );
+
+    // Stride strictly greater than lane extent (`4 > 3`).
+    accepted_en(
+        r"@ public
+kernel interleave_wider_pitch(tensor<i32, [2, 3]> src, mut tensor<i32, [2, 16]> dst) → void {
+    for from src at [r, s] thread lane {
+        for exclusive 4 let w ↦ i32 {
+            dst[[r, w * 4 + s]] ← w + 1
+        }
+    }
+}
+",
+    );
+
+    // Plain counted loop without conversion tail.
+    accepted_en(
+        r"@ public
+kernel interleave_range(tensor<i32, [2, 3]> src, mut tensor<i32, [2, 12]> dst) → void {
+    for from src at [r, s] thread lane {
+        for exclusive 4 let w {
+            dst[[r, w * 3 + s]] ← 1
+        }
+    }
+}
+",
+    );
+
+    // Rejection (E0884): pitch 2 with 3 lanes collides (`w=0,s=2` == `w=1,s=0`).
+    rejected_en(
+        r"@ public
+kernel interleave_pitch_too_small(tensor<i32, [2, 3]> src, mut tensor<i32, [2, 12]> dst) → void {
+    for from src at [r, s] thread lane {
+        for exclusive 4 let w ↦ i32 {
+            dst[[r, w * 2 + s]] ← w + 1
+        }
+    }
+}
+",
+        "write_not_own_coordinate",
+    );
+
+    // Rejection (E0884): omitted lane term.
+    rejected_en(
+        r"@ public
+kernel interleave_missing_lane(tensor<i32, [2, 3]> src, mut tensor<i32, [2, 12]> dst) → void {
+    for from src at [r, s] thread lane {
+        for exclusive 4 let w ↦ i32 {
+            dst[[r, w * 3]] ← w + 1
+        }
+    }
+}
+",
+        "write_not_own_coordinate",
+    );
+
+    // Rejection (E0884): non-unit lane coefficient.
+    rejected_en(
+        r"@ public
+kernel interleave_scaled_lane(tensor<i32, [2, 3]> src, mut tensor<i32, [2, 12]> dst) → void {
+    for from src at [r, s] thread lane {
+        for exclusive 4 let w ↦ i32 {
+            dst[[r, w * 3 + 2 * s]] ← w + 1
+        }
+    }
+}
+",
+        "write_not_own_coordinate",
+    );
+
+    // Rejection (E0884): shifted row coordinate.
+    rejected_en(
+        r"@ public
+kernel interleave_shifted_row(tensor<i32, [2, 3]> src, mut tensor<i32, [2, 12]> dst) → void {
+    for from src at [r, s] thread lane {
+        for exclusive 4 let w ↦ i32 {
+            dst[[r + 1, w * 3 + s]] ← w + 1
+        }
+    }
+}
+",
+        "write_not_own_coordinate",
+    );
+
+    // Rejection (E0884): constant offset on column coordinate.
+    rejected_en(
+        r"@ public
+kernel interleave_offset_col(tensor<i32, [2, 3]> src, mut tensor<i32, [2, 12]> dst) → void {
+    for from src at [r, s] thread lane {
+        for exclusive 4 let w ↦ i32 {
+            dst[[r, w * 3 + s + 1]] ← w + 1
+        }
+    }
+}
+",
+        "write_not_own_coordinate",
+    );
+
+    // Rejection (E0884): conflicting second store.
+    rejected_en(
+        r"@ public
+kernel interleave_conflicting_second_store(tensor<i32, [2, 3]> src, mut tensor<i32, [2, 12]> dst) → void {
+    for from src at [r, s] thread lane {
+        for exclusive 4 let w ↦ i32 {
+            dst[[r, w * 3 + s]] ← w + 1
+        }
+        dst[[r, 0]] ← 99
+    }
+}
+",
+        "inconsistent_written_coordinate",
+    );
+
+    // Rejection (E0884): conflicting second interleaved store with different pitch.
+    rejected_en(
+        r"@ public
+kernel interleave_conflicting_pitch(tensor<i32, [2, 3]> src, mut tensor<i32, [2, 16]> dst) → void {
+    for from src at [r, s] thread lane {
+        for exclusive 4 let w ↦ i32 {
+            dst[[r, w * 3 + s]] ← w + 1
+            dst[[r, w * 4 + s]] ← 0
+        }
+    }
+}
+",
+        "inconsistent_written_coordinate",
+    );
+
+    // Rejection (E0884): column upper bound exceeds destination extent (`4 * 3 - 1 = 11 >= 10`).
+    rejected_en(
+        r"@ public
+kernel interleave_oob_dst(tensor<i32, [2, 3]> src, mut tensor<i32, [2, 10]> dst) → void {
+    for from src at [r, s] thread lane {
+        for exclusive 4 let w ↦ i32 {
+            dst[[r, w * 3 + s]] ← w + 1
+        }
+    }
+}
+",
+        "write_not_own_coordinate",
+    );
+
+    // Rejection (E0884): writing into the iteration source (aliasing).
+    rejected_en(
+        r"@ public
+kernel interleave_writes_source(mut tensor<i32, [2, 3]> dst) → void {
+    for from dst at [r, s] thread lane {
+        for exclusive 1 let w ↦ i32 {
+            dst[[r, w * 3 + s]] ← w + 1
+        }
+    }
+}
+",
+        "write_not_own_coordinate",
+    );
+
+    // Rejection (E0884): view transform on source or destination.
+    rejected_en(
+        r"@ public
+kernel interleave_source_view(tensor<i32, [3, 2]> src, mut tensor<i32, [2, 12]> dst) → void {
+    let tensor<i32, [2, 3]> view ← src.transpose()
+    for from view at [r, s] thread lane {
+        for exclusive 4 let w ↦ i32 {
+            dst[[r, w * 3 + s]] ← w + 1
+        }
+    }
+}
+",
+        "write_not_own_coordinate",
+    );
+    let mut config = crate::PassConfig::for_target(Target::HirRust);
+    config.locale_pack = Some(
+        LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .expect("load English locale pack"),
+    );
+    let dst_view = analyze_source_with_config(
+        r"@ public
+kernel interleave_dst_view(tensor<i32, [2, 3]> src, mut tensor<i32, [12, 2]> dst) → void {
+    mut tensor<i32, [2, 12]> view ← dst.transpose()
+    for from src at [r, s] thread lane {
+        for exclusive 4 let w ↦ i32 {
+            view[[r, w * 3 + s]] ← w + 1
+        }
+    }
+}
+",
+        config,
+    );
+    assert!(
+        dst_view.diagnostics.iter().any(|e| e.diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::LaneIndependenceUnproven)
+            && e.args
+                .iter()
+                .any(|arg| arg.name == "reason" && arg.value == "write_not_own_coordinate")),
+        "{:?}",
+        dst_view.diagnostics
+    );
+
+    // Rejection (E0884): mutable serial loop binder has no proven constant bound.
+    rejected_en(
+        r"@ public
+kernel interleave_mutable_serial(tensor<i32, [2, 3]> src, mut tensor<i32, [2, 12]> dst) → void {
+    for from src at [r, s] thread lane {
+        for exclusive 4 mut w ↦ i32 {
+            dst[[r, w * 3 + s]] ← w + 1
+        }
+    }
+}
+",
+        "write_not_own_coordinate",
+    );
+
+    // Rejection (E0884): no widened read permissions on written destination.
+    rejected_en(
+        r"@ public
+kernel interleave_neighbor_read(tensor<i32, [2, 3]> src, mut tensor<i32, [2, 12]> dst) → void {
+    for from src at [r, s] thread lane {
+        for exclusive 4 let w ↦ i32 {
+            dst[[r, w * 3 + s]] ← dst[[r, 0]]
+        }
+    }
+}
+",
+        "written_storage_neighbor_read",
+    );
+
+    // Rejection (E0884): non-constant serial loop bound.
+    rejected_en(
+        r"@ public
+kernel interleave_dynamic_bound(tensor<i32, [2, 3]> src, mut tensor<i32, [2, 12]> dst, i32 count) → void {
+    for from src at [r, s] thread lane {
+        for exclusive count let w ↦ i32 {
+            dst[[r, w * 3 + s]] ← w + 1
+        }
+    }
+}
+",
+        "write_not_own_coordinate",
+    );
+
+    // Rejection (E0884): reversed two-axis lane grid (`at [s, r]`).
+    rejected_en(
+        r"@ public
+kernel interleave_reversed_axes(tensor<i32, [3, 2]> src, mut tensor<i32, [2, 12]> dst) → void {
+    for from src at [s, r] thread lane {
+        for exclusive 4 let w ↦ i32 {
+            dst[[r, w * 3 + s]] ← w + 1
+        }
+    }
+}
+",
+        "write_not_own_coordinate",
+    );
+}
