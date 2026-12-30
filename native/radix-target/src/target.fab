@@ -416,9 +416,8 @@ fn target_preserves_range_product_width(Target target) → bool {
 @ public
 fn target_int_width_admission(Target target) → IntWidthAdmission {
     match target {
-        case HirFaber or HirFhir or MirStepper { return IntWidthAdmission.All }
+        case HirFaber or HirFhir or MirStepper or MirClif { return IntWidthAdmission.All }
         case HirRust { return IntWidthAdmission.UpTo128AndInferredWide }
-        case MirClif { return IntWidthAdmission.NativeAndWide }
         case MirMetal { return IntWidthAdmission.PackedAndNative }
         case HirTypeScript or HirGo or HirSwift or HirPython or HirC { return IntWidthAdmission.NativeAndInferredWide }
         case MirWasm or MirAmd or MirScena { return IntWidthAdmission.NativeOnly }

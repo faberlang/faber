@@ -543,9 +543,10 @@ impl Target {
     #[must_use]
     pub const fn int_width_admission(self) -> IntWidthAdmission {
         match self {
-            Self::HirFaber | Self::HirFhir | Self::MirStepper => IntWidthAdmission::All,
+            Self::HirFaber | Self::HirFhir | Self::MirStepper | Self::MirClif => {
+                IntWidthAdmission::All
+            }
             Self::HirRust => IntWidthAdmission::UpTo128AndInferredWide,
-            Self::MirClif => IntWidthAdmission::NativeAndWide,
             Self::MirMetal => IntWidthAdmission::PackedAndNative,
             // Text emitters that lower host integer arithmetic in checked native
             // carriers admit inferred wide intermediates; authored wide slots refuse.
