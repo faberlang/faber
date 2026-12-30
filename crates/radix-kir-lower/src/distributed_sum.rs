@@ -326,6 +326,7 @@ fn declared_operands_from(
         value: ReduceValue::of(context.types.as_table(), reduce.term_ty),
         rank,
         arg_coords: ArgCoords::Flat,
+        preconditions: Vec::new(),
     })
 }
 
