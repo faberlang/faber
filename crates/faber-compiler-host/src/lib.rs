@@ -30,6 +30,8 @@ use std::sync::{Arc, Mutex};
 
 mod cli_tool;
 mod handles;
+pub mod history;
+
 pub mod hosted;
 pub mod network;
 mod run_tool;
