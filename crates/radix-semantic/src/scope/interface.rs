@@ -3664,7 +3664,7 @@ impl Resolver {
         &mut self,
         hir: &radix_hir::HirModule,
         types: &TypeTable,
-        interner: &radix_lexer::Interner,
+        interner: &mut radix_lexer::Interner,
     ) {
         use radix_hir::HirItemKind;
         for item in &hir.items {
@@ -3772,9 +3772,15 @@ impl Resolver {
                     .iter()
                     .find_map(|(&name, &projected)| (surface == projected).then_some(name))
                     .unwrap_or(surface);
+                // Re-exported facade entries carry dotted names (e.g. `program.DataObject`)
+                // under the facade's module identity; unwrap them to the child module identity
+                // and unqualified nominal name so reload matches live interface installation.
+                let (export_identity, canonical_member) =
+                    reexport_context(interface.identity.as_ref(), interner.resolve(name));
+                let name = interner.intern(&canonical_member);
                 self.imported_nominals.register(
                     nominal,
-                    interface.identity.as_ref(),
+                    export_identity.as_ref(),
                     name,
                     ty,
                     def_id,
