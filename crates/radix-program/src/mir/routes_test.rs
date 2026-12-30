@@ -14,6 +14,86 @@ fn package(label: &str, source: &str) -> (crate::test_support::TestDir, PathBuf)
 }
 
 #[test]
+fn wide_space_queries_execute_exact_counts() {
+    let axes = |n: usize| {
+        (0..n)
+            .map(|i| format!("    axis size a{i} ∈ 0 ‥ 4294967296\n"))
+            .collect::<String>()
+    };
+    let source = format!(
+        "space Four {{\n{four}}}\nspace ThirtyTwo {{\n{thirty_two}}}\n\
+         space Restricted {{\n axis size x ∈ 0 ‥ 4\n with x ≺ 2\n }}\n\
+         main {{\n let unsigned[129] a ← Four.capacity()\n let unsigned[129] b ← Four.length()\n\
+         let unsigned[1025] c ← ThirtyTwo.capacity()\n let unsigned[1025] d ← ThirtyTwo.length()\n\
+         print a\n print b\n print c\n print d\n print Four.rank()\n print Four.shape().length()\n print Restricted.length()\n }}\n",
+        four = axes(4),
+        thirty_two = axes(32),
+    );
+    let (_dir, entry) = package("wide-space-queries", &source);
+    let out = run_package_clif_jit(&ClifPackageRequest::entry(&entry));
+    let power = |n| {
+        (0..n)
+            .fold(handroll::Magnus::from_u128(1), |value, _| {
+                value * handroll::Magnus::from_u128(2)
+            })
+            .to_string()
+    };
+    let a = power(128);
+    let b = power(1024);
+    assert_eq!(
+        out.assert_ok(),
+        &[
+            a.as_str(),
+            a.as_str(),
+            b.as_str(),
+            b.as_str(),
+            "4",
+            "4",
+            "2"
+        ]
+    );
+}
+
+#[test]
+fn unbounded_space_query_executes_beyond_static_width_limit() {
+    let axes = (0..2048)
+        .map(|i| format!("    axis size a{i} ∈ 0 ‥ 4294967296\n"))
+        .collect::<String>();
+    let source = format!(
+        "space Huge {{\n{axes}}}\nmain {{\n let inf count ← Huge.capacity()\n print count\n print Huge.rank()\n}}\n"
+    );
+    let (_dir, entry) = package("unbounded-space-query", &source);
+    let out = run_package_clif_jit(&ClifPackageRequest::entry(&entry));
+    let expected = (0..2048)
+        .fold(handroll::Magnus::from_u128(1), |value, _| {
+            value * handroll::Magnus::from_u128(1_u128 << 32)
+        })
+        .to_string();
+    assert_eq!(out.assert_ok(), &[expected.as_str(), "2048"]);
+}
+
+#[test]
+fn deferred_wide_space_length_reports_traversal_limit() {
+    let axes = (0..4)
+        .map(|i| format!("    axis size a{i} ∈ 0 ‥ 4294967296\n"))
+        .collect::<String>();
+    let source = format!(
+        "space Constrained {{\n{axes} with a0 ≡ 1\n}}\nmain {{\n print Constrained.length()\n}}\n"
+    );
+    let (_dir, entry) = package("deferred-wide-space-length", &source);
+    let out = run_package_clif_jit(&ClifPackageRequest::entry(&entry));
+    assert!(
+        out.prepare_failed,
+        "deferred length must not produce a guessed value: {out:?}"
+    );
+    assert!(
+        out.stderr
+            .contains("deferred space cardinality exceeds host traversal limits"),
+        "{out:?}"
+    );
+}
+
+#[test]
 fn interpreted_bound_route_binds_host_arguments_before_calling_the_consumer() {
     let (_dir, entry) = package(
         "routes-interpreted-bound",

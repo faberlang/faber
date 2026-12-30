@@ -713,3 +713,29 @@ space Product = Left × Right
         format!("3{}", "0".repeat(58))
     );
 }
+
+#[test]
+fn wide_space_query_types_reject_narrow_destinations() {
+    let axes = (0..32)
+        .map(|i| format!("    axis size a{i} ∈ 0 ‥ 4294967296\n"))
+        .collect::<String>();
+    let prefix = format!("space Huge {{\n{axes}}}\n");
+    analyze_ok_en(&format!(
+        "{prefix} main {{\n let unsigned[1025] a ← Huge.capacity()\n let unsigned[1025] b ← Huge.length()\n }}"
+    ));
+    for method in ["capacity", "length"] {
+        let narrow = analyze_source_en(&format!(
+            "{prefix} main {{ let unsigned[1024] a ← Huge.{method}() }}"
+        ));
+        assert!(
+            narrow
+                .result
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::IntLiteralOutOfRange)),
+            "2^1024 must not fit unsigned[1024]: {:?}",
+            narrow.result.diagnostics
+        );
+    }
+}
