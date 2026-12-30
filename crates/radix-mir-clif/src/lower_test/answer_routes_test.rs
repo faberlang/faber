@@ -66,6 +66,7 @@ fn take_stackless(handle: i64) -> Option<(usize, StacklessProducer)> {
         .map(|entry| (index, entry))
 }
 static CONVERSATIONS: Mutex<Vec<Option<StubConversation>>> = Mutex::new(Vec::new());
+static MATERIALIZE_LIST_DEPTHS: Mutex<Vec<i32>> = Mutex::new(Vec::new());
 static STATIC_ROUTES: Mutex<Vec<(String, usize)>> = Mutex::new(Vec::new());
 
 unsafe extern "C" fn register_static_route(
@@ -708,7 +709,9 @@ unsafe extern "C" fn sermo_materialize_list(
     handle: i64,
     _: *mut c_void,
     expected_tag: i32,
+    target_depth: i32,
 ) -> *mut c_void {
+    MATERIALIZE_LIST_DEPTHS.lock().unwrap().push(target_depth);
     stub_drain_list(arena, handle, expected_tag)
 }
 unsafe extern "C" fn sermo_materialize_integer(
@@ -1156,6 +1159,147 @@ fn single_turn_list_int_and_list_f64_answer_routes_deliver_intact_lists() {
     };
     let output = run_jit(&program, &types, &structs, &interner);
     assert_eq!(output, ["1", "2", "1.5", "2.5"]);
+}
+
+#[test]
+fn nested_list_materialization_passes_target_depth_for_collect_and_direct() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    MATERIALIZE_LIST_DEPTHS.lock().unwrap().clear();
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let f64_ty = MirType::semantic(types.sized_numeric(Primitive::Float, NumericWidth::F64));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
+    let list_f64 = MirType::semantic(types.array(f64_ty.semantic_id()));
+    let list_list_f64 = MirType::semantic(types.array(list_f64.semantic_id()));
+    let list_triple_f64 = MirType::semantic(types.array(list_list_f64.semantic_id()));
+    let conv_ty = MirType::semantic(types.intern(Type::Struct(DefId(90))));
+
+    let route = interner.intern("bad:nested");
+
+    let mut structs = StructMeta::default();
+    structs.handler_routes.insert("bad:nested".to_owned());
+    structs
+        .handler_targets
+        .insert("bad:nested".to_owned(), MirFunctionId(1));
+
+    let handler = MirFunction {
+        id: MirFunctionId(1),
+        source: Some(DefId(1)),
+        name: None,
+        params: Vec::new(),
+        locals: vec![local(0, list_f64), local(1, list_list_f64)],
+        temps: Vec::new(),
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![
+                stmt(MirStatementKind::Construct {
+                    destination: MirPlace::local(MirLocalId(0)),
+                    aggregate: MirAggregate {
+                        kind: MirAggregateKind::Array,
+                        fields: MirAggregateFields::Ordered(vec![
+                            MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Float(
+                                1.5,
+                            ))),
+                            MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Float(
+                                2.5,
+                            ))),
+                        ]),
+                        ty: list_f64,
+                    },
+                }),
+                stmt(MirStatementKind::Construct {
+                    destination: MirPlace::local(MirLocalId(1)),
+                    aggregate: MirAggregate {
+                        kind: MirAggregateKind::Array,
+                        fields: MirAggregateFields::Ordered(vec![MirAggregateItem::Operand(
+                            MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                        )]),
+                        ty: list_list_f64,
+                    },
+                }),
+            ],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
+                    MirLocalId(1),
+                )))),
+                span: span(),
+            },
+            span: span(),
+        }],
+        return_ty: list_list_f64,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        is_arena: false,
+        shader_stage: None,
+        span: span(),
+    };
+
+    let entry = MirFunction {
+        id: MirFunctionId(0),
+        source: Some(DefId(0)),
+        name: None,
+        params: Vec::new(),
+        locals: vec![
+            local(0, conv_ty),
+            local(1, list_triple_f64),
+            local(2, conv_ty),
+            local(3, list_list_f64),
+        ],
+        temps: Vec::new(),
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![
+                rt(
+                    MirIntrinsic::ChannelOpen,
+                    vec![MirOperand::Constant(MirConstant::String(route))],
+                    Some(MirPlace::local(MirLocalId(0))),
+                    conv_ty,
+                ),
+                rt(
+                    convert(conv_ty, list_triple_f64),
+                    vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                    Some(MirPlace::local(MirLocalId(1))),
+                    list_triple_f64,
+                ),
+                rt(
+                    MirIntrinsic::ChannelOpen,
+                    vec![MirOperand::Constant(MirConstant::String(route))],
+                    Some(MirPlace::local(MirLocalId(2))),
+                    conv_ty,
+                ),
+                rt(
+                    convert(conv_ty, list_list_f64),
+                    vec![MirOperand::Place(MirPlace::local(MirLocalId(2)))],
+                    Some(MirPlace::local(MirLocalId(3))),
+                    list_list_f64,
+                ),
+            ],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(None),
+                span: span(),
+            },
+            span: span(),
+        }],
+        return_ty: vacuum,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        is_arena: false,
+        shader_stage: None,
+        span: span(),
+    };
+
+    let program = MirProgram {
+        functions: vec![entry, handler],
+    };
+    let output = run_jit(&program, &types, &structs, &interner);
+    assert!(output.is_empty(), "{output:?}");
+    // Collect to `list<list<list<f64>>>` passes depth 3; direct to
+    // `list<list<f64>>` passes depth 2, so the runtime can tell them apart.
+    assert_eq!(*MATERIALIZE_LIST_DEPTHS.lock().unwrap(), [3, 2]);
 }
 
 #[test]

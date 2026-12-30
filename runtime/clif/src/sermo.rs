@@ -1389,6 +1389,41 @@ fn list_elements(bits: i64) -> &'static [(i32, i64)] {
     unsafe { (bits as *const super::List).as_ref() }.map_or(&[], |list| list.items.as_slice())
 }
 
+/// List nesting depth of one tagged reply value: a list is 1 plus the deepest
+/// element depth (an empty list is 1), an optional-transparent box forwards its
+/// payload depth, and every other value is 0. Handler replies reach here as
+/// deep-copied trees, so the walk terminates on the value's own nesting.
+fn tagged_reply_depth(tag: i32, bits: i64) -> i32 {
+    match tag {
+        super::TAG_LIST => {
+            1 + list_elements(bits)
+                .iter()
+                .map(|&(item_tag, item_bits)| tagged_reply_depth(item_tag, item_bits))
+                .max()
+                .unwrap_or(0)
+        }
+        super::TAG_OPT => {
+            // SAFETY: a non-null optional payload is a live boxed present.
+            match unsafe { (bits as *const super::Present).as_ref() } {
+                Some(present) => tagged_reply_depth(present.tag, present.bits),
+                None => 0,
+            }
+        }
+        _ => 0,
+    }
+}
+
+/// List nesting depth of one leaf [`Reply`]: a list reply is 1 plus the deepest
+/// item depth, byte/text-list replies are flat lists of scalars, and every
+/// other reply is 0.
+fn reply_depth(reply: &Reply) -> i32 {
+    match reply {
+        Reply::List(items) => 1 + items.iter().map(reply_depth).max().unwrap_or(0),
+        Reply::Bytes(_) | Reply::Strs(_) => 1,
+        _ => 0,
+    }
+}
+
 fn matrix_elements(bits: i64) -> Vec<(i32, i64)> {
     // SAFETY: a matrix tag carries a live matrix handle or null.
     unsafe { (bits as *const super::values::Matrix).as_ref() }
@@ -2455,6 +2490,11 @@ pub extern "C" fn __faber_clif_v1_sermo_materialize_text(
 /// Materialize a Faber handler conversation (generator or single-turn) as a `list<T>`
 /// whose elements match `expected_tag`.
 ///
+/// `target_depth` is the target type's list nesting depth (0 when unknown, as for the
+/// scalar-element callers): a single-turn reply nested exactly one level shallower is
+/// the collect form `list<R>`, so it is wrapped in one element rather than unwrapped
+/// as `R`. Generator drains always collect their frames and ignore the depth.
+///
 /// Returns `None` if `handle` is a host-leaf conversation (no generator and no cached
 /// single-turn handler reply), `Some(Err(()))` on handler error or tag mismatch (with the
 /// fault recorded on the slot), or `Some(Ok(list))` on success.
@@ -2462,6 +2502,7 @@ fn materialize_handler_list(
     arena: *const super::Arena,
     handle: i64,
     expected_tag: i32,
+    target_depth: i32,
 ) -> Option<Result<*mut super::List, ()>> {
     if let Some(drained) = drain_generator(arena, handle) {
         let Ok(items) = drained else {
@@ -2509,6 +2550,19 @@ fn materialize_handler_list(
             return Some(Ok(super::list_new_from(arena, &[])));
         }
         let items = list_elements(bits);
+        if target_depth > 0
+            && !items.is_empty()
+            && tagged_reply_depth(tag, bits) == target_depth - 1
+        {
+            // Collect form (`target_depth` one more than the reply's nesting): the
+            // whole reply is the single element, never unwrapped as the target.
+            let Some(cell) = normalize_list_item(arena, tag, bits, expected_tag) else {
+                record_invalid_argument(handle);
+                return Some(Err(()));
+            };
+            clear_fault(handle);
+            return Some(Ok(super::list_new_from(arena, &[cell])));
+        }
         if expected_tag != super::TAG_LIST {
             let mut normalized = Vec::with_capacity(items.len());
             for &(item_tag, item_bits) in items {
@@ -2575,7 +2629,9 @@ pub(self) fn materialize_bytes_with(
     if let Some(drained) = drain_generator_bytes(arena, handle) {
         return drained.map_or(fallback, |bytes| byte_list(arena, &bytes));
     }
-    if !single_text && let Some(result) = materialize_handler_list(arena, handle, super::TAG_BITS) {
+    if !single_text
+        && let Some(result) = materialize_handler_list(arena, handle, super::TAG_BITS, 0)
+    {
         return result.unwrap_or(fallback);
     }
     let mut table = CONVERSATIONS
@@ -2675,7 +2731,7 @@ pub(self) fn materialize_strs_with(
     fallback: *mut super::List,
     binding: ServiceBinding,
 ) -> *mut super::List {
-    if let Some(result) = materialize_handler_list(arena, handle, super::TAG_TEXT) {
+    if let Some(result) = materialize_handler_list(arena, handle, super::TAG_TEXT, 0) {
         return result.unwrap_or(fallback);
     }
     let mut table = CONVERSATIONS
@@ -2720,7 +2776,7 @@ pub(self) fn materialize_ints_with(
     fallback: *mut super::List,
     binding: ServiceBinding,
 ) -> *mut super::List {
-    if let Some(result) = materialize_handler_list(arena, handle, super::TAG_INT) {
+    if let Some(result) = materialize_handler_list(arena, handle, super::TAG_INT, 0) {
         return result.unwrap_or(fallback);
     }
     let mut table = CONVERSATIONS
@@ -2753,14 +2809,19 @@ pub extern "C" fn __faber_clif_v1_sermo_materialize_ints(
 
 /// Materialize a conversation (single-turn list/value or generator stream) as a `list<T>`
 /// whose elements carry `expected_tag`, or return `fallback` on fault or tag mismatch.
+///
+/// `target_depth` is the target type's list nesting depth (0 when unknown): a
+/// single-turn reply nested exactly one level shallower is the collect form
+/// `list<R>`, so it is wrapped in one element rather than unwrapped as `R`.
 pub(self) fn materialize_list_with(
     arena: *const super::Arena,
     handle: i64,
     fallback: *mut super::List,
     expected_tag: i32,
+    target_depth: i32,
     binding: ServiceBinding,
 ) -> *mut super::List {
-    if let Some(result) = materialize_handler_list(arena, handle, expected_tag) {
+    if let Some(result) = materialize_handler_list(arena, handle, expected_tag, target_depth) {
         return result.unwrap_or(fallback);
     }
     let reply = {
@@ -2782,6 +2843,31 @@ pub(self) fn materialize_list_with(
             text_list(arena, &texts)
         }
         Reply::List(items) => {
+            let depth = 1 + items.iter().map(reply_depth).max().unwrap_or(0);
+            if target_depth > 0 && !items.is_empty() && depth == target_depth - 1 {
+                // Collect form (`target_depth` one more than the reply's nesting):
+                // build the reply as a list with each item's natural tag, then wrap
+                // that list as the single outer element.
+                let mut inner = Vec::with_capacity(items.len());
+                for item in &items {
+                    let Some((tag, bits)) = reply_element(arena, item) else {
+                        continue;
+                    };
+                    let Some(cell) = normalize_list_item(arena, tag, bits, tag) else {
+                        record_invalid_argument(handle);
+                        return fallback;
+                    };
+                    inner.push(cell);
+                }
+                let inner = super::list_new_from(arena, &inner);
+                let Some(cell) =
+                    normalize_list_item(arena, super::TAG_LIST, inner as i64, expected_tag)
+                else {
+                    record_invalid_argument(handle);
+                    return fallback;
+                };
+                return super::list_new_from(arena, &[cell]);
+            }
             let mut normalized = Vec::with_capacity(items.len());
             for item in &items {
                 let Some((tag, bits)) = reply_element(arena, item) else {
@@ -2814,12 +2900,14 @@ pub extern "C" fn __faber_clif_v1_conversation_materialize_list(
     handle: i64,
     fallback: *mut super::List,
     expected_tag: i32,
+    target_depth: i32,
 ) -> *mut super::List {
     materialize_list_with(
         arena,
         handle,
         fallback,
         expected_tag,
+        target_depth,
         full_or_active_binding(),
     )
 }

@@ -1,0 +1,42 @@
++++
+locale = "en"
+summary = "Materializing a channel reply as list<list<list<f64>>> collects the single list<list<f64>> reply without losing a nesting level, so iterating replies[0] yields rows instead of float cells."
+
+[case.targets.clif-jit]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
+[routes]
+demo = "@demo/repro"
+
++++ faber
+import from "norma:console"
+
+answer 'demo:echo' (list<list<f64>> payload) → list<list<f64>> {
+    return [payload[0]]
+}
+
+fn call_it(list<list<f64>> payload) → list<list<f64>> {
+    mut list<channel<list<list<f64>>, list<list<f64>>>> pending ← []
+    pending.append(open 'demo:echo' (payload))
+    mut list<list<f64>> output ← []
+    for from pending let ch {
+        let list<list<list<f64>>> replies ← ch ↦ list<list<list<f64>>>
+        for from replies[0] let row {
+            output.append(row)
+        }
+    }
+    return output
+}
+
+main {
+    let list<list<f64>> result ← call_it([[1.0, 2.0]])
+    assert result.length() ≡ 1
+    assert result[0][0] ≡ 1.0
+    assert result[0][1] ≡ 2.0
+    console.out ⇇ "§\n"(result)
+}
+
++++ text stdout
+[[1.0, 2.0]]
