@@ -538,6 +538,7 @@ fn ensure_instance_failed_specialization_leaves_zero_torn_state() {
         bounded_push_past_capacity: s,
         point_membership_failed: s,
         space_enumeration_budget: s,
+        space_axis_duplicate_coordinate: s,
         mapping_small_ordinal_budget: s,
         mapping_inverse_budget: s,
         rounding_hints: [s; 4],

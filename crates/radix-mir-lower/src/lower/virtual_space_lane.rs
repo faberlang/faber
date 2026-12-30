@@ -73,6 +73,7 @@ impl FunctionBuilder<'_> {
         }
         let entry = nested.fresh_block(span);
         nested.switch_to(entry);
+        nested.emit_space_axis_uniqueness_checks(&descriptor.spec.axes, span)?;
         let mut axes = Vec::with_capacity(descriptor.rank());
         for (index, (axis, extent)) in descriptor
             .spec
@@ -189,6 +190,7 @@ impl FunctionBuilder<'_> {
         self.emit_function_entry_shape_check(body.span);
         self.emit_copy_param_entries();
         self.materialize_referenced_top_level_consts(body);
+        self.emit_space_axis_uniqueness_checks(&descriptor.spec.axes, body.span)?;
         for ((axis, extent), coordinate) in descriptor
             .spec
             .axes
@@ -310,6 +312,7 @@ impl FunctionBuilder<'_> {
             self.bind_head_value((def, name), integer, positions[index].clone(), span);
         }
         self.device.lane.as_mut()?.coordinate_locals = Some((start, self.next_local_id()));
+        self.emit_space_axis_uniqueness_checks(&descriptor.spec.axes, span)?;
         let mut values = Vec::with_capacity(extents.len());
         for (index, (axis, position)) in descriptor.spec.axes.iter().zip(&positions).enumerate() {
             values.push(self.lower_virtual_axis_at(axis, position.clone(), extents[index], span)?);

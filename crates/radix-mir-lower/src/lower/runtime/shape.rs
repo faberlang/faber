@@ -676,7 +676,7 @@ impl FunctionBuilder<'_> {
     /// Read the captured place, otherwise the lexical local, named by a shape binding.
     ///
     /// `None` means this builder cannot provide the binding; no expression is re-evaluated.
-    pub(super) fn runtime_shape_binding_operand(&self, binding: DefId) -> Option<MirOperand> {
+    pub(in crate::lower) fn runtime_shape_binding_operand(&self, binding: DefId) -> Option<MirOperand> {
         if let Some(place) = self.closures.captured_bindings.get(&binding) {
             Some(MirOperand::Place(place.clone()))
         } else {

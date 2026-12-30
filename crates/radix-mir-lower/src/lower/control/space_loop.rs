@@ -330,6 +330,7 @@ impl FunctionBuilder<'_> {
         end: MirOperand,
         span: Span,
     ) -> Option<MirOperand> {
+        self.emit_space_axis_uniqueness_checks(&descriptor.spec.axes, span)?;
         let int_ty = MirType::semantic(self.types.primitive(Primitive::Int));
         let unsigned_dense = self.space_prefers_unsigned_index(descriptor);
         let index_ty = if unsigned_dense {
@@ -487,6 +488,7 @@ impl FunctionBuilder<'_> {
         if wide_layout.capacity > radix_types::space_count::SpaceCount::from(i64::MAX as u128) {
             return self.lower_wide_space_lookup(spec, &wide_layout, value, source_ty, point_ty, span);
         }
+        self.emit_space_axis_uniqueness_checks(&spec.axes, span)?;
         let descriptor = match SpaceLoweringDescriptor::from_spec(spec, self.types) {
             Ok(value) => value,
             _ => {
@@ -917,6 +919,7 @@ impl FunctionBuilder<'_> {
                 .push(MirLocalDecl { id: local, name: None, ty: point_ty, mutable: false, span });
             return Some(MirOperand::Place(MirPlace::local(local)));
         }
+        self.emit_space_axis_uniqueness_checks(&spec.axes, span)?;
         let inf_id = self
             .types
             .find_sized_numeric(Primitive::Int, radix_types::NumericWidth::Inf)?;
@@ -1316,6 +1319,7 @@ impl FunctionBuilder<'_> {
                 return None;
             }
         };
+        self.emit_space_axis_uniqueness_checks(&descriptor.spec.axes, expr.span)?;
         if descriptor.is_empty() || descriptor.is_constantly_false {
             return Some(());
         }

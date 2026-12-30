@@ -67,7 +67,11 @@ impl SpaceLoweringDescriptor {
     /// checked strides or capacity overflows `u128`.
     pub fn from_spec(spec: &SpaceDomainSpec, types: &TypeTable) -> Result<Self, SpaceDecodeError> {
         let layout = SpaceDenseLayout::from_spec(spec, types)?;
-        let resolved_spec = spec.resolve_concrete(types)?;
+        let mut resolved_spec = spec.resolve_concrete(types)?;
+        for (resolved_axis, original_axis) in resolved_spec.axes.iter_mut().zip(&spec.axes) {
+            // Preserve the runtime duplicate-coordinate requirement until MIR emits the check.
+            resolved_axis.requires_runtime_uniqueness_check = original_axis.requires_runtime_uniqueness_check;
+        }
         let const_pred = resolved_spec.predicate.constant_bool(None);
         Ok(Self {
             space_def_id: resolved_spec.space_def_id,
@@ -370,6 +374,7 @@ impl FunctionBuilder<'_> {
                 .push(MirError::not_yet(expr.span, "point membership missing space domain"));
             return None;
         };
+        self.emit_space_axis_uniqueness_checks(&domain.axes, expr.span)?;
         let point_ty = self.expr_ty(point)?;
         let value = self.lower_expr_value(point)?;
         let place = match value {
@@ -506,6 +511,8 @@ impl FunctionBuilder<'_> {
             .map(MirPlace::local)
             .collect();
 
+        self.emit_space_axis_uniqueness_checks(&domain.axes, expr.span)?;
+
         let mut trap_block: Option<MirBlockId> = None;
 
         for (idx, axis) in domain.axes.iter().enumerate() {
@@ -612,6 +619,87 @@ impl FunctionBuilder<'_> {
             span,
         );
         self.switch_to(pass_block);
+    }
+
+    /// Emit runtime pairwise duplicate-coordinate checks for every axis flagged with
+    /// [`SpaceAxisSpec::requires_runtime_uniqueness_check`].
+    ///
+    /// Fully concrete domains and integer ranges emit zero instructions.
+    pub(in crate::lower) fn emit_space_axis_uniqueness_checks(
+        &mut self,
+        axes: &[SpaceAxisSpec],
+        span: Span,
+    ) -> Option<()> {
+        for axis in axes {
+            self.emit_axis_uniqueness_check(axis, span)?;
+        }
+        Some(())
+    }
+
+    fn emit_axis_uniqueness_check(&mut self, axis: &SpaceAxisSpec, span: Span) -> Option<()> {
+        if !axis.requires_runtime_uniqueness_check {
+            return Some(());
+        }
+        let SpaceAxisDomain::Values(values) = &axis.domain else {
+            return Some(());
+        };
+        if values.len() < 2 {
+            return Some(());
+        }
+        let has_size_expr = values
+            .iter()
+            .any(|val| matches!(val, SpaceAxisValue::SizeExpr(_)));
+        let axis_mir_ty = MirType::semantic(axis.ty);
+        let mut elems = Vec::with_capacity(values.len());
+        for val in values {
+            let op = self.space_axis_value_operand(val, axis.ty, span)?;
+            let reusable = match op {
+                MirOperand::Constant(_) | MirOperand::Place(_) => op,
+                MirOperand::Temp(_) | MirOperand::Value(_) => {
+                    let local = self.alloc_point_coord_local(axis_mir_ty, op, span);
+                    MirOperand::Place(MirPlace::local(local))
+                }
+            };
+            elems.push(reusable);
+        }
+        let bool_ty = MirType::semantic(self.types.primitive(Primitive::Bool));
+        let mut trap_block: Option<MirBlockId> = None;
+        for i in 0..elems.len() {
+            for j in (i + 1)..elems.len() {
+                if has_size_expr {
+                    if !matches!(values[i], SpaceAxisValue::SizeExpr(_))
+                        && !matches!(values[j], SpaceAxisValue::SizeExpr(_))
+                    {
+                        continue;
+                    }
+                } else if matches!(values[i], SpaceAxisValue::EnumVariant(_))
+                    || matches!(values[j], SpaceAxisValue::EnumVariant(_))
+                {
+                    continue;
+                }
+                let neq = self.binary_temp(MirBinOp::NotEq, elems[i].clone(), elems[j].clone(), bool_ty, span);
+                self.emit_branch_or_trap(neq, &mut trap_block, span);
+            }
+        }
+        if let Some(trap) = trap_block {
+            let resume = self.storage.frontier.current();
+            self.switch_to(trap);
+            let message =
+                MirOperand::Constant(MirConstant::String(self.context.diagnostics.space_axis_duplicate_coordinate));
+            let never = MirType::semantic(self.types.primitive(Primitive::Never));
+            self.append_stmt(MirStatement {
+                kind: MirStatementKind::RuntimeCall {
+                    destination: None,
+                    call: MirRuntimeCall { intrinsic: MirIntrinsic::Panic, args: vec![message], return_ty: never },
+                },
+                span,
+            });
+            self.terminate_current(MirTerminatorKind::Unreachable, span);
+            if let Some(resume_block) = resume {
+                self.switch_to(resume_block);
+            }
+        }
+        Some(())
     }
 
     fn emit_axis_domain_check(
@@ -1167,6 +1255,10 @@ impl FunctionBuilder<'_> {
             SpaceAxisValue::SizeExpr(idx) => match evaluate_index_dimension(*idx, self.types) {
                 Ok(Some(concrete)) => self.space_axis_int_constant(i128::from(concrete), target_ty, span),
                 Ok(None) => {
+                    let mut seen = handroll::FxHashSet::default();
+                    if let Some(operand) = self.try_lower_runtime_index_operand(*idx, target_ty, span, &mut seen) {
+                        return Some(operand);
+                    }
                     self.errors
                         .push(MirError::not_yet(span, "symbolic size expression in point domain"));
                     None
@@ -1187,6 +1279,113 @@ impl FunctionBuilder<'_> {
                 span,
             )),
             SpaceAxisValue::Nil => Some(MirOperand::Constant(MirConstant::Nil)),
+        }
+    }
+
+    fn try_lower_runtime_index_operand(
+        &mut self,
+        idx: radix_types::IndexId,
+        target_ty: TypeId,
+        span: Span,
+        seen: &mut handroll::FxHashSet<radix_types::IndexId>,
+    ) -> Option<MirOperand> {
+        if let Ok(Some(concrete)) = evaluate_index_dimension(idx, self.types) {
+            return self.space_axis_int_constant(i128::from(concrete), target_ty, span);
+        }
+        if !seen.insert(idx) {
+            return None;
+        }
+        let target_mir = MirType::semantic(target_ty);
+        let result = match self.types.get_index(idx).clone() {
+            radix_types::IndexExpr::Literal(v) => self.space_axis_int_constant(i128::from(v), target_ty, span),
+            radix_types::IndexExpr::Param(sym) => {
+                let source = self.size_param_source(sym)?;
+                self.try_lower_runtime_index_operand(source, target_ty, span, seen)
+            }
+            radix_types::IndexExpr::Runtime(radix_types::RuntimeExtentId::ScalarBinding(def_id)) => {
+                let op = self.runtime_shape_binding_operand(def_id)?;
+                let from_ty = self
+                    .bindings
+                    .get(&def_id)
+                    .map(|binding| binding.ty.semantic_id())
+                    .or_else(|| self.operand_semantic_ty(&op))?;
+                self.convert_space_operand(op, from_ty, target_mir, span)
+            }
+            radix_types::IndexExpr::Runtime(radix_types::RuntimeExtentId::ScalarParameter { parameter }) => {
+                // Hidden size carriers already include the receiver in their MIR ordinal.
+                let mir_ordinal = if self
+                    .signature
+                    .hidden_size_start
+                    .is_some_and(|start| parameter >= start)
+                {
+                    parameter
+                } else {
+                    parameter.checked_add(self.signature.formal_parameter_offset)?
+                };
+                let ordinal = usize::try_from(mir_ordinal).ok()?;
+                let param = self.storage.params.get(ordinal)?;
+                let op = MirOperand::Place(MirPlace::local(param.local));
+                self.convert_space_operand(op, param.ty.semantic_id(), target_mir, span)
+            }
+            radix_types::IndexExpr::Affine { base, offset } => {
+                let base_op = self.try_lower_runtime_index_operand(base, target_ty, span, seen)?;
+                let abs_offset = i128::try_from(offset.unsigned_abs()).ok()?;
+                let delta = self.space_axis_int_constant(abs_offset, target_ty, span)?;
+                let bin_op = if offset >= 0 { MirBinOp::Add } else { MirBinOp::Sub };
+                Some(self.binary_temp(bin_op, base_op, delta, target_mir, span))
+            }
+            radix_types::IndexExpr::Divide { numerator, divisor } if divisor != 0 => {
+                let num_op = self.try_lower_runtime_index_operand(numerator, target_ty, span, seen)?;
+                let div_op = self.space_axis_int_constant(i128::from(divisor), target_ty, span)?;
+                Some(self.binary_temp(MirBinOp::Div, num_op, div_op, target_mir, span))
+            }
+            radix_types::IndexExpr::Scale { base, factor } => {
+                let base_op = self.try_lower_runtime_index_operand(base, target_ty, span, seen)?;
+                let mul_op = self.space_axis_int_constant(i128::from(factor), target_ty, span)?;
+                Some(self.binary_temp(MirBinOp::Mul, base_op, mul_op, target_mir, span))
+            }
+            radix_types::IndexExpr::Add { lhs, rhs } => {
+                let l = self.try_lower_runtime_index_operand(lhs, target_ty, span, seen)?;
+                let r = self.try_lower_runtime_index_operand(rhs, target_ty, span, seen)?;
+                Some(self.binary_temp(MirBinOp::Add, l, r, target_mir, span))
+            }
+            radix_types::IndexExpr::Subtract { lhs, rhs } => {
+                let l = self.try_lower_runtime_index_operand(lhs, target_ty, span, seen)?;
+                let r = self.try_lower_runtime_index_operand(rhs, target_ty, span, seen)?;
+                Some(self.binary_temp(MirBinOp::Sub, l, r, target_mir, span))
+            }
+            _ => None,
+        };
+        seen.remove(&idx);
+        result
+    }
+
+    fn operand_semantic_ty(&self, op: &MirOperand) -> Option<TypeId> {
+        match op {
+            MirOperand::Place(place) => {
+                let local_id = match place.base {
+                    super::MirPlaceBase::Local(id) => id,
+                    super::MirPlaceBase::Temp(id) => {
+                        return self
+                            .temps
+                            .get(usize::try_from(id.0).ok()?)
+                            .map(|t| t.ty.semantic_id());
+                    }
+                };
+                if !place.projections.is_empty() {
+                    return None;
+                }
+                self.storage
+                    .locals
+                    .iter()
+                    .find(|l| l.id == local_id)
+                    .map(|l| l.ty.semantic_id())
+            }
+            MirOperand::Temp(id) => self
+                .temps
+                .get(usize::try_from(id.0).ok()?)
+                .map(|t| t.ty.semantic_id()),
+            MirOperand::Constant(_) | MirOperand::Value(_) => None,
         }
     }
 

@@ -797,6 +797,7 @@ pub fn lower_analyzed_unit(
         point_membership_failed: interner.intern("point coordinate fails space membership"),
         space_enumeration_budget: interner
             .intern("space ordinal: exceeds the bounded enumeration budget for a filtered space"),
+        space_axis_duplicate_coordinate: interner.intern("space axis domain contains duplicate coordinate"),
         mapping_small_ordinal_budget: interner.intern("mapping ordinal: exceeds the 64-bit shortcut budget for an oversized output count"),
         mapping_inverse_budget: interner.intern("mapping ordinal: closure evaluation exceeds the 256 input/dense-position or 4096 result-bit budget, or uses an unsupported domain"),
         rounding_hints: [
@@ -2054,6 +2055,8 @@ struct DiagnosticSymbols {
     point_membership_failed: Symbol,
     /// A filtered wide-space ordinal lookup or count exceeded the bounded scan budget.
     space_enumeration_budget: Symbol,
+    /// An unresolved symbolic space axis list domain resolved to duplicate coordinates at runtime.
+    space_axis_duplicate_coordinate: Symbol,
     mapping_small_ordinal_budget: Symbol,
     mapping_inverse_budget: Symbol,
     /// Pre-interned rounding hints `[floor, ceil, half_even, trunc]` for failable float rounding.
@@ -2090,6 +2093,7 @@ impl DiagnosticSymbols {
             bounded_push_past_capacity: Symbol(0),
             point_membership_failed: Symbol(0),
             space_enumeration_budget: Symbol(0),
+            space_axis_duplicate_coordinate: Symbol(0),
             mapping_small_ordinal_budget: Symbol(0),
             mapping_inverse_budget: Symbol(0),
             rounding_hints: [Symbol(0); 4],

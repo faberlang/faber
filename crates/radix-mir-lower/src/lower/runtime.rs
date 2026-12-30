@@ -547,6 +547,7 @@ impl FunctionBuilder<'_> {
             return match name.as_str() {
                 "rank" => Some(MirOperand::Constant(MirConstant::Int(i64::try_from(spec.axes.len()).ok()?))),
                 "capacitas" => {
+                    self.emit_space_axis_uniqueness_checks(&spec.axes, expr.span)?;
                     let count = spec.capacity(self.types).ok().flatten();
                     match count {
                         Some(count) => Some(self.lower_space_count_constant(&count, ty, expr.span)),
@@ -558,6 +559,7 @@ impl FunctionBuilder<'_> {
                     }
                 }
                 "shape" => {
+                    self.emit_space_axis_uniqueness_checks(&spec.axes, expr.span)?;
                     let Some(extents) = spec.concrete_shape(self.types).ok().flatten() else {
                         self.errors
                             .push(MirError::not_yet(expr.span, "space shape requires a concrete domain"));
@@ -590,7 +592,10 @@ impl FunctionBuilder<'_> {
                         return None;
                     };
                     match count.exact() {
-                        Some(count) => Some(self.lower_space_count_constant(count, ty, expr.span)),
+                        Some(count) => {
+                            self.emit_space_axis_uniqueness_checks(&spec.axes, expr.span)?;
+                            Some(self.lower_space_count_constant(count, ty, expr.span))
+                        }
                         None => {
                             let descriptor = match super::space::SpaceLoweringDescriptor::from_spec(&spec, self.types) {
                                 Ok(descriptor) => descriptor,
