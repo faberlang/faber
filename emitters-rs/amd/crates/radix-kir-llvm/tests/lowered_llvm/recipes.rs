@@ -492,6 +492,7 @@ pub fn product_tile_spec() -> ProductSpec {
         determinism: Determinism::Bounded,
         gemm_extents: None,
         scaled: None,
+        bias: None,
     }
 }
 

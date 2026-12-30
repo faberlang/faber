@@ -74,6 +74,7 @@ fn case(
             determinism: Determinism::Deterministic,
             gemm_extents: None,
             scaled: None,
+            bias: None,
         },
         batch,
         right_batch,

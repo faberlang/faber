@@ -774,6 +774,7 @@ fn scaled_contraction_tiled_guarded_tails_and_weight_types_match_reference() {
                 groups: groups as u64,
                 group_width: Some((k / groups) as u64),
             }),
+            bias: None,
         };
         let programs = build_classes(&spec, &Target::metal(), KernelTier::Default)
             .expect("Metal tile lowers scaled contraction with guarded tails");

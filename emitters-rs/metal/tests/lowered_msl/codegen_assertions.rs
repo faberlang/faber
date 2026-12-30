@@ -935,6 +935,7 @@ fn narrow_product_spec(elem: ScalarType) -> ProductSpec {
         determinism: Determinism::Bounded,
         gemm_extents: None,
         scaled: None,
+        bias: None,
     }
 }
 
@@ -1031,6 +1032,7 @@ fn mixed_narrow_f32_gemv_and_gemm_emit_narrow_params_and_float_accumulation_on_m
                 left_widened: false,
                 right_widened: false,
                 scaled: None,
+                bias: None,
             };
             let gemv_programs = lower_product_kernel(
                 "gemv_mixed",
@@ -1070,6 +1072,7 @@ fn mixed_narrow_f32_gemv_and_gemm_emit_narrow_params_and_float_accumulation_on_m
                 left_widened: false,
                 right_widened: false,
                 scaled: None,
+                bias: None,
             };
             let gemm_programs = lower_product_kernel(
                 "gemm_mixed_t",

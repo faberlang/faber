@@ -69,6 +69,7 @@ fn narrow_product_f16_and_bf16_emit_mma_and_deterministic_fallback() {
         determinism,
         gemm_extents: None,
         scaled: None,
+        bias: None,
     };
 
     for (elem, instruction) in [

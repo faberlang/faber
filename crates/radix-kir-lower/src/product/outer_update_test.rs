@@ -16,6 +16,7 @@ fn outer_spec(m: u64, n: u64, layout: RightLayout) -> ProductSpec {
         determinism: Determinism::Bounded,
         gemm_extents: None,
         scaled: None,
+        bias: None,
     }
 }
 

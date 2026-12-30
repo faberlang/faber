@@ -243,6 +243,7 @@ fn product_case(
         determinism,
         gemm_extents: None,
         scaled: None,
+        bias: None,
     }
 }
 

@@ -112,6 +112,7 @@ fn is_eligible(spec: &ProductSpec, target: &Target) -> bool {
     if !target.supports(Feature::Matmul2d)
         || spec.determinism != Determinism::Bounded
         || spec.scaled.is_some()
+        || spec.bias.is_some()
         || spec.left.1 != ScalarType::F16
         || spec.right.1 != ScalarType::F16
         || !matches!(spec.output.1, ScalarType::F32 | ScalarType::F16)

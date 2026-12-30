@@ -29,6 +29,7 @@ fn product(layout: RightLayout, target: &Target) -> Program {
         determinism: Determinism::Bounded,
         gemm_extents: None,
         scaled: None,
+        bias: None,
     };
     radix_kir_lower::product::build_tile(&spec, target, KernelTier::Default).unwrap()
 }

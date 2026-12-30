@@ -386,6 +386,7 @@ fn bf16_product_recipe_prints_mma_without_widened_buffers() {
         determinism: Determinism::Bounded,
         gemm_extents: None,
         scaled: None,
+        bias: None,
     };
     for layout in [RightLayout::RowMajor, RightLayout::OutIn] {
         spec.layout = layout;

@@ -19,6 +19,7 @@ fn f16_spec(m: Size, k: Size, n: Size, layout: RightLayout, out_elem: ScalarType
         layout,
         determinism: Determinism::Bounded,
         scaled: None,
+        bias: None,
         gemm_extents: None,
     }
 }
