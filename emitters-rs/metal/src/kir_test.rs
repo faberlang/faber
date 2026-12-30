@@ -3298,3 +3298,106 @@ fn virtual_grouped_arg_prints_score_seen_and_original_winner() {
     assert!(msl.contains("virtual_group_seen"));
     assert!(msl.contains("virtual_group_winners"));
 }
+
+/// A valid `SplitLanes` stage mirroring `emit_window_guard` prints both words
+/// of its replay window into the MSL guard: word 0 (`.x`) offsets the lane and
+/// word 1 (`.y`) gates the early `return;`.
+#[test]
+fn a_split_lanes_window_guard_emits_both_first_and_end_words() {
+    use radix_kir::validate::validate;
+    use radix_kir::{OwnedWrite, StageSpan, WriteTarget};
+
+    let target = metal();
+    let mut k = KernelBuilder::new("windowed");
+    k.lane_domain();
+    let x = k.buffer("x", ScalarType::F32, Access::Read);
+    let out = k.buffer("out", ScalarType::F32, Access::Write);
+    let window = k.range("window");
+    let first = k.bind(convert(expr::extract(window.clone(), 0), ScalarType::U64));
+    let end = k.bind(convert(expr::extract(window, 1), ScalarType::U64));
+    let position = k.bind(add(
+        mul(
+            convert(group_x(), ScalarType::U64),
+            convert(group_size_x(), ScalarType::U64),
+        ),
+        convert(thread_x(), ScalarType::U64),
+    ));
+    let lane = k.bind(add(first, position));
+    k.if_then(expr::ge(lane.clone(), end), |k| {
+        k.return_();
+    });
+    k.store(out.at(lane.clone()), x.load(lane));
+
+    let mut p = ProgramBuilder::new("windowed", &target, KernelTier::Default);
+    p.stage(k.finish(), Launch::linear(Size::lit(8), Size::lit(4)));
+    p.span(StageSpan::SplitLanes {
+        range: "window".into(),
+        lanes: Size::lit(32),
+        owned: vec![OwnedWrite {
+            target: WriteTarget::Buffer("out".into()),
+            order: radix_kir::UnitOrder::Ascending,
+            bytes_per_unit: Size::lit(4),
+            total_bytes: Size::lit(128),
+        }],
+        reads: Vec::new(),
+    });
+    let program = p.build();
+    assert_eq!(program.stages[0].lane_window(), Some("window"));
+    validate(&program, &target).unwrap_or_else(|errors| panic!("{errors:#?}"));
+
+    let printed = print(&program).expect("windowed SplitLanes program prints");
+    let msl = text(&printed);
+
+    assert!(
+        msl.contains("constant uint2* k_stage [[buffer(2)]]"),
+        "{msl}"
+    );
+    let first_line = msl
+        .lines()
+        .map(str::trim)
+        .find(|line| line.contains("k_stage[0].x"))
+        .unwrap_or_else(|| panic!("no window first (.x) binding:\n{msl}"));
+    let end_line = msl
+        .lines()
+        .map(str::trim)
+        .find(|line| line.contains("k_stage[0].y"))
+        .unwrap_or_else(|| panic!("no window end (.y) binding:\n{msl}"));
+    let bind_name = |line: &str| {
+        let rhs = line.split('=').next().unwrap_or(line);
+        rhs.split_whitespace().last().unwrap_or("").to_owned()
+    };
+    let first_var = bind_name(first_line);
+    let end_var = bind_name(end_line);
+    assert!(!first_var.is_empty() && !end_var.is_empty(), "{msl}");
+    assert_ne!(first_var, end_var, "{msl}");
+
+    let first_u64 = format!("((ulong){first_var})");
+    let end_u64 = format!("((ulong){end_var})");
+    let lane_line = msl
+        .lines()
+        .map(str::trim)
+        .find(|line| line.contains(&format!("({first_u64} + ")))
+        .unwrap_or_else(|| panic!("window first `{first_var}` does not offset lane:\n{msl}"));
+    let lane_var = bind_name(lane_line);
+    assert!(!lane_var.is_empty(), "{msl}");
+
+    let lines: Vec<&str> = msl.lines().map(str::trim).collect();
+    let guard_index = lines
+        .iter()
+        .position(|line| {
+            line.starts_with("if (") && line.contains(&format!("{lane_var} >= {end_u64}"))
+        })
+        .unwrap_or_else(|| {
+            panic!("no lane >= end guard comparing `{lane_var}` and `{end_var}`:\n{msl}")
+        });
+    assert!(
+        lines
+            .get(guard_index + 1)
+            .is_some_and(|line| *line == "return;"),
+        "guard does not immediately return:\n{msl}"
+    );
+    assert!(
+        msl.contains(&format!("b_out[{lane_var}] =")),
+        "store does not use windowed lane `{lane_var}`:\n{msl}"
+    );
+}
