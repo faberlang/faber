@@ -3021,28 +3021,26 @@ fn scoped_ordinal(point<ScopedBound> f) → inf { return ScopedBound.ordinal(f) 
     for name in ["input_ordinal", "output_ordinal", "scoped_ordinal"] {
         let function = find_mir_function(&lowered, name);
         assert!(
-            function
-                .blocks
-                .iter()
-                .any(|block| matches!(block.terminator.kind, MirTerminatorKind::Branch { .. }))
-        );
-        assert!(function.blocks.iter().flat_map(|block| &block.statements).any(|statement| {
-            matches!(&statement.kind, MirStatementKind::Assign { value, .. }
-                if matches!(&value.kind, MirValueKind::Operand(MirOperand::Place(place))
-                    if matches!(place.projections.as_slice(), [MirProjection::Index(MirOperand::Constant(MirConstant::Int(1)))])))
-        }), "{name}: indexed payload must remain reachable");
-        assert!(
-            function
-                .blocks
-                .iter()
-                .flat_map(|block| &block.statements)
-                .any(|statement| {
+            function.blocks.iter().any(|block| {
+                let MirTerminatorKind::Branch { then_block, else_block, .. } = block.terminator.kind else {
+                    return false;
+                };
+                let indexed = function.blocks.iter().find(|block| block.id == then_block);
+                let closure = function.blocks.iter().find(|block| block.id == else_block);
+                let payload = indexed.is_some_and(|block| block.statements.iter().any(|statement| {
+                    matches!(&statement.kind, MirStatementKind::Assign { value, .. }
+                        if matches!(&value.kind, MirValueKind::Operand(MirOperand::Place(place))
+                            if matches!(place.projections.as_slice(), [MirProjection::Index(MirOperand::Constant(MirConstant::Int(1)))])))
+                }));
+                let refusal = closure.is_some_and(|block| block.statements.iter().any(|statement| {
                     matches!(&statement.kind, MirStatementKind::RuntimeCall { call, .. }
-                if call.intrinsic == MirIntrinsic::Panic && call.args.iter().any(|arg| matches!(arg,
-                    MirOperand::Constant(MirConstant::String(symbol))
-                        if lowered.interner.resolve(*symbol).contains("mapping ordinal: closure evaluation exceeds"))))
-                }),
-            "{name}: closure recovery must refuse"
+                        if call.intrinsic == MirIntrinsic::Panic && call.args.iter().any(|arg| matches!(arg,
+                            MirOperand::Constant(MirConstant::String(symbol))
+                                if lowered.interner.resolve(*symbol).contains("mapping ordinal: closure evaluation exceeds"))))
+                }));
+                payload && refusal
+            }),
+            "{name}: the indexed branch must extract the payload while the closure branch refuses"
         );
     }
 }

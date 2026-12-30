@@ -1,0 +1,24 @@
++++ toml
+term = "function-space-key"
+kind = "reject"
+category = "type"
+grammar = ["spatium_decl", "space_expr"]
+canonical = false
+summary = "A mapping requires a key from its declared input domain."
+no_expected = "rejects"
+diagnostic = "E0825"
+diagnostics = ["E0877", "E0825"]
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+space Bit { axis bool value ∈ [false, true] }
+space Other { axis bool value ∈ [false, true] }
+space Logic = Bit → Bit
+
+main {
+    let point<Logic> flip ← Logic[2]
+    let point<Bit> wrong ← flip(Other[0])
+}

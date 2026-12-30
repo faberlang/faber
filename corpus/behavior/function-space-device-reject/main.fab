@@ -1,0 +1,24 @@
++++ toml
+locale = "en"
+
+[case.expect]
+check_only = true
+
+[case.targets.metal]
+diagnostics = ["E1741"]
+
+[case.targets.clif-jit]
+diagnostics = ["E1741"]
+
++++ faber
+space Bit {
+    axis bool value ∈ [false, true]
+}
+
+space Logic = Bit → Bit
+
+@ public
+kernel lookup(i32 i) → bool {
+    let point<Logic> f ← Logic[i]
+    return f(Bit[0]).value
+}

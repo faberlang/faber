@@ -3860,6 +3860,10 @@ fn import_binding(interner: &Interner, decl: &ImportDecl) -> String {
 mod tests;
 
 #[cfg(test)]
+#[path = "function_space_preflight_test.rs"]
+mod function_space_preflight_test;
+
+#[cfg(test)]
 #[path = "local_module_library_collision_test.rs"]
 mod local_module_library_collision_test;
 
@@ -3911,10 +3915,10 @@ mod handled_result_e0308_reference_regressions_test;
 #[path = "view_qualification_test.rs"]
 mod view_qualification_test;
 
-/// Reject unbounded integer arenas before invoking an external emitter.
+/// Reject unsupported live mapping operations and unbounded integers before invoking an emitter.
 ///
 /// # Errors
-/// Returns a named codegen diagnostic for the first module naming `inf`.
+/// Returns a named codegen diagnostic at the first unsupported mapping use or integer.
 pub fn preflight_external_emitter(
     package: &AnalyzedProgram,
     target: &str,
@@ -3922,6 +3926,10 @@ pub fn preflight_external_emitter(
 ) -> Result<(), Diagnostic> {
     for node in package.nodes.values() {
         analyze_frontend_skip::reject_own_views(&node.path, &node.analysis, target)?;
+    }
+    // A later module's live mapping must win over an earlier module's synthetic `inf` type.
+    for node in package.nodes.values() {
+        analyze_frontend_skip::reject_function_spaces(&node.path, &node.analysis, target, plugin)?;
     }
     for node in package.nodes.values() {
         preflight_external_emitter_node(&node.path, &node.analysis, target, plugin)?;

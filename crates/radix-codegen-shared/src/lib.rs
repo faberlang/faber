@@ -565,4 +565,4 @@ mod not_yet_issue_test;
 mod writer_tests;
 
 mod space_loop_gate;
-pub use space_loop_gate::{reject_space_loop, space_loop_unsupported};
+pub use space_loop_gate::{function_space_use_in_hir, reject_space_loop, space_loop_unsupported};

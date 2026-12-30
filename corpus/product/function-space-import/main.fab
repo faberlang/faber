@@ -1,0 +1,34 @@
++++ toml
+[case]
+category = "package"
+
+[case.expect]
+exit = 0
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
+[case.targets.go]
+diagnostics = ["E1765"]
+
+[case.targets.python]
+diagnostics = ["E1765"]
+
+[case.targets.rust]
+diagnostics = ["E1765"]
+
+[case.targets.swift]
+diagnostics = ["E1765"]
+
+[case.targets.ts]
+diagnostics = ["E1765"]
+
++++ faber
+import from "./domain"
+
+main {
+    let point<domain.Logic> flip ← domain.Logic[2]
+    assert flip(domain.Bit[0]).value
+    assert ¬ flip(domain.Bit[1]).value
+    assert domain.Logic.ordinal(flip) ≡ 2
+}

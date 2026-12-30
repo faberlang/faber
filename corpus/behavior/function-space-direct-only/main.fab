@@ -1,0 +1,39 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit = 0
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
+[case.targets.go]
+diagnostics = ["E1765"]
+
+[case.targets.python]
+diagnostics = ["E1765"]
+
+[case.targets.rust]
+diagnostics = ["E1765"]
+
+[case.targets.swift]
+diagnostics = ["E1765"]
+
+[case.targets.ts]
+diagnostics = ["E1765"]
+
++++ faber
+space Bit {
+    axis bool value ∈ [false, true]
+}
+
+space Address {
+    axis unsigned index ∈ 0 ‥ 300
+}
+
+space Register = Address → Bit
+
+main {
+    let point<Register> all_set ← fn (point<Address> x) ∴ Bit[1]
+    assert all_set(Address[299]).value
+}
