@@ -150,11 +150,19 @@ fn completion_provider_catalog_and_section_boundaries() {
     for required in ["√", "≼", "←", "→", "≡", "⋅", "π", "⊺", "ⅈ"] {
         assert!(en_ops.contains(required), "missing glyph {required}");
     }
-    for expected in ["fn", "let", "const", "return"] {
+    for expected in ["fn", "let", "const", "return", "NaN"] {
         assert!(en_kws.contains(expected), "missing en keyword {expected:?}");
     }
     for forbidden in [
-        "functio", "sit", "fixum", "redde", "static", "generis", "test", "proba",
+        "functio",
+        "sit",
+        "fixum",
+        "redde",
+        "static",
+        "generis",
+        "test",
+        "proba",
+        "nonnumerus",
     ] {
         assert!(
             !en_kws.contains(forbidden),
@@ -203,10 +211,38 @@ fn completion_provider_catalog_and_section_boundaries() {
         .filter(|item| item.kind == Some(CompletionItemKind::Keyword))
         .map(|item| item.label.as_str())
         .collect();
-    for expected in ["functio", "sit", "fixum", "redde"] {
+    for expected in [
+        "functio",
+        "sit",
+        "fixum",
+        "redde",
+        "NaN",
+        "varia",
+        "penes",
+        "exemplum",
+        "total",
+        "inclusive",
+        "exclusive",
+        "order",
+    ] {
         assert!(la_kws.contains(expected), "missing la keyword {expected:?}");
     }
-    for forbidden in ["fn", "let", "const", "return", "generis", "proba"] {
+    for forbidden in [
+        "fn",
+        "let",
+        "const",
+        "return",
+        "generis",
+        "proba",
+        "nonnumerus",
+        "in",
+        "own",
+        "copy",
+        "scan_total",
+        "scan_inclusive",
+        "scan_exclusive",
+        "scan_order",
+    ] {
         assert!(
             !la_kws.contains(forbidden),
             "unexpected keyword {forbidden:?} in la completion"
