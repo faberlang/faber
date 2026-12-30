@@ -1196,3 +1196,297 @@ fn device_kir_prepare_projection_round_trips_and_defaults_absent_on_old_device_j
         serde_json::from_value(value).expect("deserialize older device metadata");
     assert_eq!(older.kir_prepare, None);
 }
+
+#[test]
+fn with_avoidable_preserves_first_entry_and_sync_semantics() {
+    use faber_device_runtime::radix_device_core::runtime::{
+        SpanEntryStats, SpanStats, SpanSyncKind, SpanSyncStats,
+    };
+
+    let sync = |kind, count, bytes, blocked_ns| SpanSyncStats {
+        kind,
+        count,
+        bytes,
+        peer_bytes: 0,
+        cluster_peer_bytes: 0,
+        blocked_ns,
+    };
+    let class =
+        |entry: &str, kind, avoidable, detail: Option<&str>| crate::package::mir::SpanAvoidable {
+            entry: entry.to_owned(),
+            kind,
+            avoidable,
+            detail: detail.map(str::to_owned),
+        };
+    let linear_join = |mut metadata: run_stats::DeviceSpanMetadata,
+                       classes: &[crate::package::mir::SpanAvoidable]| {
+        for item in classes {
+            let counters = metadata
+                .entries
+                .iter()
+                .find(|entry| entry.entry == item.entry)
+                .and_then(|entry| entry.syncs.iter().find(|row| row.kind == item.kind));
+            if let Some(row) = counters {
+                metadata
+                    .avoidable
+                    .push(run_stats::DeviceSpanAvoidableMetadata {
+                        entry: item.entry.clone(),
+                        kind: item.kind.to_owned(),
+                        avoidable: item.avoidable.to_owned(),
+                        detail: item.detail.clone(),
+                        count: row.count,
+                        bytes: row.bytes,
+                        blocked_ns: row.blocked_ns,
+                    });
+            }
+        }
+        metadata
+    };
+
+    let span = SpanStats {
+        partitions: 2,
+        entries: vec![
+            // First "dup" entry wins over both its own duplicate kind and the second "dup" entry.
+            SpanEntryStats {
+                entry: "dup".to_owned(),
+                split_launches: 1,
+                syncs: vec![
+                    sync(SpanSyncKind::OwnWriteGather, 2, 32, 700),
+                    sync(SpanSyncKind::OwnWriteGather, 99, 999, 9999),
+                ],
+                ..SpanEntryStats::default()
+            },
+            // Second "dup" entry adds a kind absent from the first entry; it must not bleed in.
+            SpanEntryStats {
+                entry: "dup".to_owned(),
+                split_launches: 1,
+                syncs: vec![
+                    sync(SpanSyncKind::OwnWriteGather, 88, 888, 8888),
+                    sync(SpanSyncKind::PartialsAllGather, 5, 50, 500),
+                ],
+                ..SpanEntryStats::default()
+            },
+            // First "empty-first" entry has no syncs; the duplicate must not satisfy lookups.
+            SpanEntryStats {
+                entry: "empty-first".to_owned(),
+                split_launches: 1,
+                ..SpanEntryStats::default()
+            },
+            SpanEntryStats {
+                entry: "empty-first".to_owned(),
+                split_launches: 1,
+                syncs: vec![sync(SpanSyncKind::HostWaitAll, 3, 0, 30)],
+                ..SpanEntryStats::default()
+            },
+            // Zero-counter sync rows are preserved when matched.
+            SpanEntryStats {
+                entry: "zero".to_owned(),
+                split_launches: 1,
+                syncs: vec![sync(SpanSyncKind::HostWaitAll, 0, 0, 0)],
+                ..SpanEntryStats::default()
+            },
+        ],
+        ..SpanStats::default()
+    };
+
+    let classes = vec![
+        class("zero", "host-wait-all", "first-fallback", None),
+        class("dup", "partials-all-gather", "fusable-with-previous", None),
+        class(
+            "dup",
+            "own-write-gather",
+            "unbounded-read",
+            Some("first row"),
+        ),
+        class("missing", "own-write-gather", "unbounded-read", None),
+        class("empty-first", "host-wait-all", "first-fallback", None),
+        class(
+            "dup",
+            "own-write-gather",
+            "unbounded-read",
+            Some("duplicate row"),
+        ),
+    ];
+
+    let mut base = run_stats::device_span_metadata_from_stats(&span);
+    base.avoidable.push(run_stats::DeviceSpanAvoidableMetadata {
+        entry: "preexisting".to_owned(),
+        kind: "host-wait-all".to_owned(),
+        avoidable: "first-fallback".to_owned(),
+        detail: Some("kept".to_owned()),
+        count: 1,
+        bytes: 0,
+        blocked_ns: 10,
+    });
+
+    let actual = base.clone().with_avoidable(&classes);
+    let expected = linear_join(base, &classes);
+    assert_eq!(actual, expected);
+    assert_eq!(
+        serde_json::to_value(&actual).expect("actual JSON"),
+        serde_json::json!({
+            "partitions": 2,
+            "moved_bytes": 0,
+            "transfers": 0,
+            "replica_write_bytes": 0,
+            "split_launches": 0,
+            "replicated_launches": 0,
+            "first_launches": 0,
+            "peer_bytes": 0,
+            "host_staged_bytes": 0,
+            "entries": [
+                {
+                    "entry": "dup",
+                    "split_launches": 1,
+                    "replicated_launches": 0,
+                    "first_launches": 0,
+                    "syncs": [
+                        { "kind": "own-write-gather", "count": 2, "bytes": 32, "blocked_ns": 700 },
+                        { "kind": "own-write-gather", "count": 99, "bytes": 999, "blocked_ns": 9999 }
+                    ]
+                },
+                {
+                    "entry": "dup",
+                    "split_launches": 1,
+                    "replicated_launches": 0,
+                    "first_launches": 0,
+                    "syncs": [
+                        { "kind": "own-write-gather", "count": 88, "bytes": 888, "blocked_ns": 8888 },
+                        { "kind": "partials-all-gather", "count": 5, "bytes": 50, "blocked_ns": 500 }
+                    ]
+                },
+                {
+                    "entry": "empty-first",
+                    "split_launches": 1,
+                    "replicated_launches": 0,
+                    "first_launches": 0
+                },
+                {
+                    "entry": "empty-first",
+                    "split_launches": 1,
+                    "replicated_launches": 0,
+                    "first_launches": 0,
+                    "syncs": [
+                        { "kind": "host-wait-all", "count": 3, "bytes": 0, "blocked_ns": 30 }
+                    ]
+                },
+                {
+                    "entry": "zero",
+                    "split_launches": 1,
+                    "replicated_launches": 0,
+                    "first_launches": 0,
+                    "syncs": [
+                        { "kind": "host-wait-all", "count": 0, "bytes": 0, "blocked_ns": 0 }
+                    ]
+                }
+            ],
+            "avoidable": [
+                {
+                    "entry": "preexisting",
+                    "kind": "host-wait-all",
+                    "avoidable": "first-fallback",
+                    "detail": "kept",
+                    "count": 1,
+                    "bytes": 0,
+                    "blocked_ns": 10
+                },
+                {
+                    "entry": "zero",
+                    "kind": "host-wait-all",
+                    "avoidable": "first-fallback",
+                    "count": 0,
+                    "bytes": 0,
+                    "blocked_ns": 0
+                },
+                {
+                    "entry": "dup",
+                    "kind": "own-write-gather",
+                    "avoidable": "unbounded-read",
+                    "detail": "first row",
+                    "count": 2,
+                    "bytes": 32,
+                    "blocked_ns": 700
+                },
+                {
+                    "entry": "dup",
+                    "kind": "own-write-gather",
+                    "avoidable": "unbounded-read",
+                    "detail": "duplicate row",
+                    "count": 2,
+                    "bytes": 32,
+                    "blocked_ns": 700
+                }
+            ]
+        })
+    );
+
+    // Repeated calls append without merging; empty calls preserve existing rows unchanged.
+    let repeated = actual.clone().with_avoidable(&classes[..1]);
+    assert_eq!(repeated.avoidable.len(), actual.avoidable.len() + 1);
+    assert_eq!(repeated.avoidable[4], repeated.avoidable[1]);
+    assert_eq!(repeated.clone().with_avoidable(&[]), repeated);
+    let empty_entries = run_stats::device_span_metadata_from_stats(&SpanStats {
+        partitions: 2,
+        ..SpanStats::default()
+    });
+    assert!(empty_entries.with_avoidable(&classes).avoidable.is_empty());
+
+    // Parity against the linear reference across N and 2N entries with duplicates and misses.
+    for count in [64usize, 128] {
+        let mut entries = Vec::with_capacity(count * 2);
+        let mut many_classes = Vec::with_capacity(count * 2);
+        for index in 0..count {
+            let name = format!("k{index}");
+            entries.push(SpanEntryStats {
+                entry: name.clone(),
+                split_launches: 1,
+                syncs: vec![
+                    sync(SpanSyncKind::OwnWriteGather, index as u64, 16, 10),
+                    sync(SpanSyncKind::OwnWriteGather, (index + 1000) as u64, 99, 99),
+                ],
+                ..SpanEntryStats::default()
+            });
+            entries.push(SpanEntryStats {
+                entry: name.clone(),
+                split_launches: 1,
+                syncs: vec![sync(SpanSyncKind::PartialsAllGather, 7, 7, 7)],
+                ..SpanEntryStats::default()
+            });
+            if index % 3 == 0 {
+                many_classes.push(class(
+                    &name,
+                    "partials-all-gather",
+                    "fusable-with-previous",
+                    None,
+                ));
+            }
+            many_classes.push(class(&name, "own-write-gather", "unbounded-read", None));
+            if index % 5 == 0 {
+                many_classes.push(class(
+                    &name,
+                    "own-write-gather",
+                    "unbounded-read",
+                    Some("again"),
+                ));
+            }
+            if index % 7 == 0 {
+                many_classes.push(class(
+                    &format!("missing-{index}"),
+                    "host-wait-all",
+                    "first-fallback",
+                    None,
+                ));
+            }
+        }
+        many_classes.reverse();
+        let meta = run_stats::device_span_metadata_from_stats(&SpanStats {
+            partitions: 2,
+            entries,
+            ..SpanStats::default()
+        });
+        assert_eq!(
+            serde_json::to_value(meta.clone().with_avoidable(&many_classes)).expect("indexed JSON"),
+            serde_json::to_value(linear_join(meta, &many_classes)).expect("linear JSON"),
+        );
+    }
+}

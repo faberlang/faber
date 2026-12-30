@@ -1324,14 +1324,27 @@ impl DeviceSpanMetadata {
     pub fn with_avoidable(mut self, classes: &[crate::package::mir::SpanAvoidable]) -> Self {
         // Classification alone is not runtime evidence. Join against per-entry counters rather
         // than attributing whole-session synchronization totals to every classified entry.
+        if classes.is_empty() || self.entries.is_empty() {
+            return self;
+        }
+        // Track seen entry names first so duplicate entries never contribute sync rows that were
+        // absent from the first entry with that name.
+        let mut seen_entries = std::collections::HashSet::with_capacity(self.entries.len());
+        let mut sync_index = std::collections::HashMap::new();
+        for entry in &self.entries {
+            let entry_name = entry.entry.as_str();
+            if !seen_entries.insert(entry_name) {
+                continue;
+            }
+            for sync in &entry.syncs {
+                sync_index
+                    .entry((entry_name, sync.kind.as_str()))
+                    .or_insert(sync);
+            }
+        }
         for class in classes {
             let kind = class.kind;
-            let counters = self
-                .entries
-                .iter()
-                .find(|entry| entry.entry == class.entry)
-                .and_then(|entry| entry.syncs.iter().find(|sync| sync.kind == kind));
-            if let Some(sync) = counters {
+            if let Some(sync) = sync_index.get(&(class.entry.as_str(), kind)) {
                 self.avoidable.push(DeviceSpanAvoidableMetadata {
                     entry: class.entry.clone(),
                     kind: kind.to_owned(),
