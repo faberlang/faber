@@ -2121,6 +2121,254 @@ fn runtime_array_spread_deep_copies_nested_bounded_arrays() {
 }
 
 #[test]
+fn runtime_array_spread_deep_copies_nested_runtime_arrays() {
+    use radix_abi::{
+        SYMBOL_ARRAY_DUPLICATE, SYMBOL_ARRAY_EXTEND, SYMBOL_ARRAY_GET, SYMBOL_ARRAY_LENGTH,
+        SYMBOL_ARRAY_NEW, SYMBOL_ARRAY_PUSH, SYMBOL_MAP_CONTAINS, SYMBOL_MAP_GET, SYMBOL_MAP_NEW,
+        SYMBOL_MAP_PUT,
+    };
+    use radix_lir::TrapKind;
+    use radix_lir::semantics::Scalar;
+    use radix_lir_oracle::{OracleMemory, Outcome, RuntimeHost, run};
+    use radix_mir::{
+        MirAggregate, MirAggregateFields, MirAggregateItem, MirAggregateKind, MirBlock, MirBlockId,
+        MirFunction, MirFunctionId, MirLocal, MirLocalId, MirOperand, MirParam, MirParamMode,
+        MirPlace, MirStatement, MirStatementKind, MirTerminator, MirTerminatorKind, MirType,
+    };
+    use radix_types::{Primitive, Type, TypeTable};
+    use std::collections::BTreeMap;
+
+    let mut types = TypeTable::new();
+    let int_id = types.intern(Type::Primitive(Primitive::Int));
+    let inner_ty = MirType::semantic(types.intern(Type::Array(int_id)));
+    let list_ty = MirType::semantic(types.intern(Type::Array(inner_ty.semantic_id())));
+    let span = Span::default();
+    let func = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: vec![MirParam {
+            local: MirLocalId(0),
+            name: None,
+            ty: list_ty,
+            mode: MirParamMode::Owned,
+            span,
+        }],
+        locals: vec![
+            MirLocal {
+                id: MirLocalId(0),
+                name: None,
+                ty: list_ty,
+                mutable: true,
+                span,
+            },
+            MirLocal {
+                id: MirLocalId(1),
+                name: None,
+                ty: list_ty,
+                mutable: false,
+                span,
+            },
+        ],
+        temps: vec![],
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![MirStatement {
+                kind: MirStatementKind::Construct {
+                    destination: MirPlace::local(MirLocalId(1)),
+                    aggregate: MirAggregate {
+                        kind: MirAggregateKind::Array,
+                        ty: list_ty,
+                        fields: MirAggregateFields::Ordered(vec![MirAggregateItem::Spread(
+                            MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                        )]),
+                    },
+                },
+                span,
+            }],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
+                    MirLocalId(1),
+                )))),
+                span,
+            },
+            span,
+        }],
+        return_ty: list_ty,
+        error_ty: None,
+        is_async: false,
+        is_arena: false,
+        shader_stage: None,
+        is_generator: false,
+        span,
+    };
+
+    let (lir, _) = make_program(types, Interner::new(), HashMap::new(), HashMap::new(), func);
+    assert!(
+        !lir.imports.iter().any(|i| i.name == SYMBOL_ARRAY_EXTEND),
+        "nested list<list<T>> spread must deep-copy inner lists, not shallow array_extend"
+    );
+    let decoded =
+        radix_lir::sexp::decode(&radix_lir::sexp::encode(&lir).to_string_pretty()).expect("decode");
+    let checked = validate(&decoded).expect("validate decoded");
+    let imports: Vec<&str> = checked
+        .program()
+        .imports
+        .iter()
+        .map(|i| i.name.as_str())
+        .collect();
+    for expected in [
+        SYMBOL_ARRAY_NEW,
+        SYMBOL_ARRAY_LENGTH,
+        SYMBOL_ARRAY_GET,
+        SYMBOL_ARRAY_PUSH,
+        SYMBOL_ARRAY_DUPLICATE,
+    ] {
+        assert!(
+            imports.contains(&expected),
+            "expected import {expected}, got {imports:?}"
+        );
+    }
+
+    struct SpreadHost {
+        next_array: u64,
+        next_map: u64,
+        arrays: HashMap<u64, Vec<i64>>,
+        maps: HashMap<u64, BTreeMap<i64, i64>>,
+        dup_calls: usize,
+    }
+    impl RuntimeHost for SpreadHost {
+        fn call_import(
+            &mut self,
+            import: &radix_lir::Import,
+            args: &[Scalar],
+            _mem: &mut OracleMemory,
+        ) -> Result<Option<Scalar>, TrapKind> {
+            let as_ptr = |s: Scalar| match s {
+                Scalar::Ptr(p) => p,
+                other => panic!("expected Ptr, got {other:?}"),
+            };
+            let as_i64 = |s: Scalar| match s {
+                Scalar::I64(v) => v,
+                other => panic!("expected I64, got {other:?}"),
+            };
+            match import.name.as_str() {
+                SYMBOL_ARRAY_NEW => {
+                    let id = self.next_array;
+                    self.next_array += 0x10;
+                    self.arrays.insert(id, Vec::new());
+                    Ok(Some(Scalar::Ptr(id)))
+                }
+                SYMBOL_ARRAY_LENGTH => {
+                    let len = self
+                        .arrays
+                        .get(&as_ptr(args[1]))
+                        .map_or(0, |v| v.len() as i64);
+                    Ok(Some(Scalar::I64(len)))
+                }
+                SYMBOL_ARRAY_GET => {
+                    let arr = self
+                        .arrays
+                        .get(&as_ptr(args[1]))
+                        .ok_or(TrapKind::ProgramLogic)?;
+                    let idx =
+                        usize::try_from(as_i64(args[2])).map_err(|_| TrapKind::IndexOutOfBounds)?;
+                    arr.get(idx)
+                        .copied()
+                        .map(|v| Some(Scalar::I64(v)))
+                        .ok_or(TrapKind::IndexOutOfBounds)
+                }
+                SYMBOL_ARRAY_PUSH => {
+                    let h = as_ptr(args[1]);
+                    self.arrays.entry(h).or_default().push(as_i64(args[2]));
+                    Ok(Some(Scalar::Ptr(h)))
+                }
+                SYMBOL_ARRAY_DUPLICATE => {
+                    self.dup_calls += 1;
+                    let src = self
+                        .arrays
+                        .get(&as_ptr(args[1]))
+                        .cloned()
+                        .ok_or(TrapKind::ProgramLogic)?;
+                    let id = self.next_array;
+                    self.next_array += 0x10;
+                    self.arrays.insert(id, src);
+                    Ok(Some(Scalar::Ptr(id)))
+                }
+                SYMBOL_MAP_NEW => {
+                    let id = self.next_map;
+                    self.next_map += 0x10;
+                    self.maps.insert(id, BTreeMap::new());
+                    Ok(Some(Scalar::Ptr(id)))
+                }
+                SYMBOL_MAP_CONTAINS => {
+                    let hit = self
+                        .maps
+                        .get(&as_ptr(args[1]))
+                        .is_some_and(|m| m.contains_key(&as_i64(args[2])));
+                    Ok(Some(Scalar::I8(i8::from(hit))))
+                }
+                SYMBOL_MAP_GET => self
+                    .maps
+                    .get(&as_ptr(args[1]))
+                    .and_then(|m| m.get(&as_i64(args[2])))
+                    .copied()
+                    .map(|v| Some(Scalar::I64(v)))
+                    .ok_or(TrapKind::ProgramLogic),
+                SYMBOL_MAP_PUT => {
+                    let h = as_ptr(args[1]);
+                    self.maps
+                        .entry(h)
+                        .or_default()
+                        .insert(as_i64(args[2]), as_i64(args[3]));
+                    Ok(Some(Scalar::Ptr(h)))
+                }
+                other => panic!("unexpected import {other}"),
+            }
+        }
+    }
+
+    let (src_a, src_b, src_outer) = (0x1000_u64, 0x1010_u64, 0x1020_u64);
+    let mut host = SpreadHost {
+        next_array: 0x2000,
+        next_map: 0x3000,
+        arrays: HashMap::from([
+            (src_a, vec![1, 2]),
+            (src_b, vec![3, 4]),
+            (src_outer, vec![src_a as i64, src_b as i64]),
+        ]),
+        maps: HashMap::new(),
+        dup_calls: 0,
+    };
+    let outcome = run(
+        &checked,
+        radix_lir::FuncId(0),
+        &[Scalar::Ptr(0), Scalar::Ptr(src_outer)],
+        &mut host,
+    )
+    .expect("run nested list spread");
+    let dst_outer = match outcome {
+        Outcome::Returned(vals) => match vals.as_slice() {
+            [Scalar::Ptr(p)] => *p,
+            other => panic!("unexpected return values: {other:?}"),
+        },
+        other => panic!("expected return, got {other:?}"),
+    };
+    assert_ne!(dst_outer, src_outer);
+    assert_eq!(host.dup_calls, 2);
+    let dst_elems = host.arrays[&dst_outer].clone();
+    assert_eq!(dst_elems.len(), 2);
+    let (dst_a, dst_b) = (dst_elems[0] as u64, dst_elems[1] as u64);
+    assert_ne!(dst_a, src_a);
+    assert_ne!(dst_b, src_b);
+    host.arrays.get_mut(&dst_a).unwrap().push(99);
+    assert_eq!(host.arrays[&src_a], vec![1, 2]);
+    assert_eq!(host.arrays[&src_b], vec![3, 4]);
+    assert_eq!(host.arrays[&dst_a], vec![1, 2, 99]);
+    assert_eq!(host.arrays[&dst_b], vec![3, 4]);
+}
+
+#[test]
 fn text_to_ranged_float_error_channel_returns_float_out_of_range() {
     use radix_abi::SYMBOL_TEXT_PARSE_F64_STATUS;
     use radix_lir::semantics::Scalar;

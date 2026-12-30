@@ -604,6 +604,80 @@ impl FnLowerer<'_> {
         self.write_opt_dest(destination, cloned, cursor, completed)
     }
 
+    /// Deep-copy handle-bearing elements when spreading a runtime array into another,
+    /// keeping `array_extend` only for reprs without inner handles or inline physical storage.
+    pub(crate) fn lower_runtime_array_spread_from_array(
+        &mut self,
+        handle: ValId,
+        src_handle: ValId,
+        op: &MirOperand,
+        info: &RuntimeArrayInfo,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> Result<ValId, LowerError> {
+        let (elem_ty, memo_slot) = self.begin_spread_deep_copy(op, &info.elem, &mut cursor.insts);
+        if memo_slot.is_none() && !matches!(*info.elem, ValueRepr::Physical(_)) {
+            let imp = self.imports.array_extend();
+            return Ok(self.call_rt_import_val(
+                &mut cursor.insts,
+                imp,
+                &[handle, src_handle],
+                Ty::Ptr,
+            ));
+        }
+        let src_len = self.emit_array_length(&mut cursor.insts, src_handle);
+        let handle_addr = self.emit_ptr_slot(&mut cursor.insts, handle);
+        let elem_clone = (*info.elem).clone();
+        self.emit_for_range_loop(src_len, cursor, completed, |this, idx, bc, bcomp| {
+            let raw = this.emit_array_get(&mut bc.insts, src_handle, idx);
+            let val = this.decode_array_elem_value(&mut bc.insts, raw, &elem_clone);
+            let encoded =
+                this.encode_spread_elem(val, elem_ty, &elem_clone, memo_slot, bc, bcomp)?;
+            let cur_h = this.load_ptr_raw(&mut bc.insts, handle_addr);
+            let next_h = this.emit_array_push(&mut bc.insts, cur_h, encoded);
+            this.store_ptr_raw(&mut bc.insts, handle_addr, next_h);
+            Ok(())
+        })?;
+        Ok(self.load_ptr_raw(&mut cursor.insts, handle_addr))
+    }
+
+    pub(crate) fn begin_spread_deep_copy(
+        &mut self,
+        op: &MirOperand,
+        elem_repr: &ValueRepr,
+        insts: &mut Vec<Inst>,
+    ) -> (Option<TypeId>, Option<ValId>) {
+        let elem_ty = self
+            .operand_type_id(op)
+            .and_then(|t| array_elem_ty(self.mir_ctx, self.types, Some(t)));
+        let mut visited = HashSet::new();
+        let needs_dc = repr_needs_deep_copy(
+            self.mir_ctx,
+            self.types,
+            elem_repr,
+            elem_ty,
+            self.channel_handles,
+            &mut visited,
+        );
+        (elem_ty, needs_dc.then(|| self.emit_new_memo_slot(insts)))
+    }
+
+    pub(crate) fn encode_spread_elem(
+        &mut self,
+        val: LoweredValue,
+        elem_ty: Option<TypeId>,
+        elem_repr: &ValueRepr,
+        memo_slot: Option<ValId>,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> Result<ValId, LowerError> {
+        let copied = match memo_slot {
+            Some(memo) => self.emit_deep_copy(val, elem_ty, elem_repr, memo, cursor, completed)?,
+            None => val,
+        };
+        self.encode_array_elem_value(copied, elem_repr, cursor, completed)
+    }
+
     fn emit_bytes_deep_copy(
         &mut self,
         ptr: ValId,
