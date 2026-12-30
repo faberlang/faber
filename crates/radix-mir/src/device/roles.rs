@@ -103,6 +103,12 @@ pub struct MirDeviceFunctionMetadata {
     /// skipped on encode because the postcard binary wire is positional.
     #[serde(default)]
     pub symbol_suffix: Option<Symbol>,
+    /// Lowest parameter ordinal where compiler-owned hidden size carrier formals
+    /// begin, or `None` when the function carries no hidden size carriers.
+    /// `serde(default)` keeps older text layouts decoding; the field is never
+    /// skipped on encode because the postcard binary wire is positional.
+    #[serde(default)]
+    pub hidden_size_start: Option<u32>,
 }
 
 /// A portable device backend that has a per-target kernel requirement row.

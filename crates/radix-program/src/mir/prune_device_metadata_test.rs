@@ -69,6 +69,7 @@ fn row(parent: u32, ordinal: u32) -> MirDeviceFunctionMetadata {
         tier: radix_mir::device::KernelTier::Default,
         prelaunch: None,
         symbol_suffix: None,
+        hidden_size_start: None,
     }
 }
 

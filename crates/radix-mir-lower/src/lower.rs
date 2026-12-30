@@ -2188,6 +2188,7 @@ struct CallableLoweringParts {
     lane_domain_field: Option<Symbol>,
     lane_region_mode: radix_mir::device::MirThreadRegionMode,
     group_outer_axes: Option<u8>,
+    hidden_size_start: Option<u32>,
     /// Whether the selected lane region is the whole-grid reduction this body returns.
     returned_grid_reduction: bool,
     carried_seeds: FxHashSet<MirValueId>,
@@ -2646,6 +2647,7 @@ impl<'a> MirLowerer<'a> {
             lane_domain_field,
             lane_region_mode,
             group_outer_axes,
+            hidden_size_start,
             returned_grid_reduction,
             carried_seeds,
             carried_ranges,
@@ -2664,6 +2666,7 @@ impl<'a> MirLowerer<'a> {
                 lane_domain_field: None,
                 lane_region_mode: radix_mir::device::MirThreadRegionMode::Lane,
                 group_outer_axes: None,
+                hidden_size_start: None,
                 returned_grid_reduction: false,
                 carried_seeds: Default::default(),
                 carried_ranges: Vec::new(),
@@ -2752,6 +2755,7 @@ impl<'a> MirLowerer<'a> {
                     // analysis, so this is the effective tier the emitters read.
                     tier: radix_hir::kernel_tier_of(annotations, self.interner),
                     symbol_suffix: radix_hir::kernel_symbol_suffix_of(annotations, self.interner),
+                    hidden_size_start,
                 },
             );
         }
@@ -3167,6 +3171,7 @@ impl<'a> MirLowerer<'a> {
         let lane_domain_field = builder.device.lane.and_then(|region| region.source_field);
         let lane_region_mode = thread_region_mode(builder.device.lane);
         let group_outer_axes = group_outer_axes(builder.device.lane);
+        let hidden_size_start = builder.signature.hidden_size_start;
         let returned_grid_reduction = builder
             .device
             .lane
@@ -3184,6 +3189,7 @@ impl<'a> MirLowerer<'a> {
             lane_domain_field,
             lane_region_mode,
             group_outer_axes,
+            hidden_size_start,
             returned_grid_reduction,
             carried_seeds: builder.carried_seeds,
             carried_ranges: builder.scopes.carried_ranges,

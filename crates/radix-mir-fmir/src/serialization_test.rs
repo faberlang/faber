@@ -26,7 +26,7 @@ fn primitive_discriminants_and_types_round_trip_through_serialization() {
 
     // These are the postcard tags used by FMIR schema v41, including the
     // appended Signed, Unsigned and Decimal variants.
-    assert_eq!(crate::schema::PACKAGE_MIR_ARTIFACT_VERSION, 41);
+    assert_eq!(crate::schema::PACKAGE_MIR_ARTIFACT_VERSION, 42);
     let variants = [
         (Primitive::Ascii, 0),
         (Primitive::String, 1),

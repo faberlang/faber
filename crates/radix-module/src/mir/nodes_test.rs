@@ -64,6 +64,7 @@ fn synthetic_device_metadata_attaches_to_source_less_functions() {
             tier: radix_mir::device::KernelTier::Default,
             prelaunch: None,
             symbol_suffix: None,
+            hidden_size_start: None,
         },
     )]
     .into_iter()

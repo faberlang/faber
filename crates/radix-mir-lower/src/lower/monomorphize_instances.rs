@@ -57,10 +57,14 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         let id = allocation.primary_id();
         let mut instance = template.clone();
         instance.id = id;
+        let first_appended_hidden = instance.params.len();
         let mut helpers = StagedHelpers::default();
         if !self.append_runtime_carrier_params(template, &mut instance, key, span) {
             return None;
         }
+        let appended_hidden_start = (instance.params.len() > first_appended_hidden)
+            .then(|| u32::try_from(first_appended_hidden).ok())
+            .flatten();
         if !self.substitute_function(&mut instance, &bindings, &policy_bindings, span) {
             return None;
         }
@@ -83,7 +87,7 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         if !self.resolve_deferred_tensor_policies(template.id, key, &mut instance, span) {
             return None;
         }
-        let (device_metadata, prelaunch) = self.stage_prelaunch_instance(
+        let (mut device_metadata, prelaunch) = self.stage_prelaunch_instance(
             template.id,
             id,
             &bindings,
@@ -92,6 +96,9 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
             &mut helpers,
             span,
         )?;
+        if let (Some(metadata), Some(start)) = (device_metadata.as_mut(), appended_hidden_start) {
+            metadata.hidden_size_start.get_or_insert(start);
+        }
 
         Some(StagedInstance { allocation, instance, helpers, device_metadata, prelaunch })
     }

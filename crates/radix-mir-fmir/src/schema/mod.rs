@@ -120,7 +120,8 @@ mod host_execution_project_test;
 // Version 39 adds `MirFunction::is_arena` for function-level arena allocation scope.
 // Version 40 carries the explicit virtual-space grid reduction domain and fallback.
 // Version 41 adds `MirDeviceFunctionMetadata::symbol_suffix` for `@ faber kernel { suffix = "..." }`.
-pub const PACKAGE_MIR_ARTIFACT_VERSION: u32 = 41;
+// Version 42 adds `MirDeviceFunctionMetadata::hidden_size_start` for compiler-owned hidden size carrier formals.
+pub const PACKAGE_MIR_ARTIFACT_VERSION: u32 = 42;
 
 /// The accepted artifact ABI/schema version of the `DeviceArtifact` packet:
 /// the exact-match admission set for an artifact's declared `abi_version`.
