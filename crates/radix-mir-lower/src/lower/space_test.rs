@@ -2374,3 +2374,214 @@ fn demo() {
     let demo = find_mir_function(&lowered, "demo");
     assert!(crate::clif_jit_test::run_clif_jit_function(&lowered.validated, &lowered.interner, demo.id).is_empty());
 }
+
+fn count_mir_converts(func: &crate::lower::MirFunction) -> usize {
+    func.blocks
+        .iter()
+        .flat_map(|b| b.statements.iter())
+        .filter(|stmt| {
+            matches!(
+                &stmt.kind,
+                MirStatementKind::RuntimeCall { call, .. }
+                    if matches!(call.intrinsic, MirIntrinsic::Convert(_))
+            )
+        })
+        .count()
+}
+
+fn count_int_to_unsigned_converts(func: &crate::lower::MirFunction, types: &radix_types::TypeTable) -> usize {
+    let int_id = types.primitive(radix_types::Primitive::Int);
+    let unsigned_id = types.primitive(radix_types::Primitive::Unsigned);
+    func.blocks
+        .iter()
+        .flat_map(|b| b.statements.iter())
+        .filter(|stmt| {
+            matches!(
+                &stmt.kind,
+                MirStatementKind::RuntimeCall { call, .. }
+                    if matches!(
+                        &call.intrinsic,
+                        MirIntrinsic::Convert(conv)
+                            if types.equals(conv.source_ty.semantic_id(), int_id)
+                                && types.equals(conv.target_ty.semantic_id(), unsigned_id)
+                    )
+            )
+        })
+        .count()
+}
+
+#[test]
+fn size_range_space_traversal_and_lookup_avoid_runtime_conversions() {
+    let lowered = lower_source_to_mir(
+        r#"
+space Large {
+    axis size x ∈ 0 ‥ 257
+    axis size y ∈ 0 ‥ 257
+    without x ≡ 0
+}
+
+space Stepped {
+    axis size x ∈ 10 ‥ 20 step 2
+    axis size y ∈ 1 ‥ 4
+    without x ≡ 12
+}
+
+space MixedMajorityUnsigned {
+    axis size x ∈ 0 ‥ 257
+    axis size y ∈ 0 ‥ 257
+    axis signed z ∈ -1 ‥ 2
+    without x ≡ 0
+}
+
+space High {
+    axis size x ∈ 9223372036854775808 ‥ 9223372036854775812 step 2
+}
+
+fn large_count() → signed {
+    return Large.length()
+}
+
+fn large_lookup(signed i) → point<Large> {
+    return Large[i]
+}
+
+fn large_sum() → unsigned {
+    mut unsigned total ← 0
+    for from Large let p {
+        total ← total + p.x + p.y
+    }
+    return total
+}
+
+fn stepped_count() → signed {
+    return Stepped.length()
+}
+
+fn stepped_lookup(signed i) → point<Stepped> {
+    return Stepped[i]
+}
+
+fn stepped_sum() → unsigned {
+    mut unsigned total ← 0
+    for from Stepped let p {
+        total ← total + p.x + p.y
+    }
+    return total
+}
+
+fn mixed_count() → signed {
+    return MixedMajorityUnsigned.length()
+}
+
+fn mixed_lookup(signed i) → point<MixedMajorityUnsigned> {
+    return MixedMajorityUnsigned[i]
+}
+
+fn high_offset_sum() → unsigned {
+    mut unsigned total ← 0
+    for from High let p {
+        total ← total + (p.x - 9223372036854775808)
+    }
+    return total
+}
+
+fn high_lookup(signed i) → point<High> {
+    return High[i]
+}
+
+fn demo() {
+    assert large_count() ≡ 65792
+    let _ first ← large_lookup(0)
+    assert first.x ≡ 1
+    assert first.y ≡ 0
+    let _ next_row ← large_lookup(257)
+    assert next_row.x ≡ 2
+    assert next_row.y ≡ 0
+    assert large_sum() ≡ 16875648
+    assert stepped_count() ≡ 12
+    let _ s ← stepped_lookup(3)
+    assert s.x ≡ 14
+    assert s.y ≡ 1
+    assert stepped_sum() ≡ 198
+    let _ m ← mixed_lookup(0)
+    assert m.x ≡ 1
+    assert m.y ≡ 0
+    assert m.z ≡ -1
+    let _ h0 ← high_lookup(0)
+    assert h0.x ≡ 9223372036854775808
+    let _ h1 ← high_lookup(1)
+    assert h1.x ≡ 9223372036854775810
+    assert high_offset_sum() ≡ 2
+}
+"#,
+    );
+
+    for name in ["large_count", "large_lookup", "stepped_count", "stepped_lookup"] {
+        let func = find_mir_function(&lowered, name);
+        assert_eq!(
+            count_mir_converts(func),
+            0,
+            "{name} must not emit MirIntrinsic::Convert for size range axes"
+        );
+    }
+
+    // Loop bodies keep their own checked store conversion on the accumulator
+    // (`i128 -> u64`), while axis decoding must emit zero `Int -> Unsigned` conversions.
+    for name in ["large_sum", "stepped_sum", "high_offset_sum"] {
+        let func = find_mir_function(&lowered, name);
+        assert_eq!(
+            count_int_to_unsigned_converts(func, lowered.validated.validation().types.as_table()),
+            0,
+            "{name} must not emit Int -> Unsigned MirIntrinsic::Convert for size range axes"
+        );
+    }
+
+    for name in ["mixed_count", "mixed_lookup"] {
+        let func = find_mir_function(&lowered, name);
+        assert_eq!(
+            count_mir_converts(func),
+            1,
+            "{name} should convert only the single signed axis instead of both size axes"
+        );
+    }
+
+    let checked = find_mir_function(&lowered, "large_lookup");
+    let trap = checked
+        .blocks
+        .iter()
+        .find(|block| {
+            matches!(block.terminator.kind, MirTerminatorKind::Unreachable)
+                && block.statements.iter().any(|statement| {
+                    matches!(
+                        &statement.kind,
+                        MirStatementKind::RuntimeCall { call, .. }
+                            if call.intrinsic == MirIntrinsic::Panic
+                    )
+                })
+                && !block.statements.iter().any(|statement| {
+                    matches!(
+                        &statement.kind,
+                        MirStatementKind::Construct { aggregate, .. }
+                            if aggregate.kind == MirAggregateKind::Point
+                    )
+                })
+        })
+        .expect("failed lookup traps without constructing a point");
+    assert!(
+        checked
+            .blocks
+            .iter()
+            .filter(|block| {
+                matches!(
+                    block.terminator.kind,
+                    MirTerminatorKind::Branch { else_block, .. } if else_block == trap.id
+                )
+            })
+            .count()
+            >= 2,
+        "negative and out-of-bounds paths must both reach the trap"
+    );
+
+    let demo = find_mir_function(&lowered, "demo");
+    assert!(crate::clif_jit_test::run_clif_jit_function(&lowered.validated, &lowered.interner, demo.id).is_empty());
+}
