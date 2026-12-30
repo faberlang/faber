@@ -28,6 +28,9 @@ func init() {
 	registerLeaf("http:request_open", leafHttpRequestOpen)
 	registerLeaf("http:read", leafHttpRead)
 	registerLeaf("http:request_send", leafHttpRequestSend)
+	registerLeaf("http:upload_open", leafHttpUploadOpen)
+	registerLeaf("http:upload_chunk", leafHttpUploadChunk)
+	registerLeaf("http:upload_finish", leafHttpUploadFinish)
 	registerLeaf("http:request_head", leafHttpRequestHead)
 }
 
@@ -343,6 +346,91 @@ func leafHttpRequestSend(args []interface{}) (interface{}, *LeafError) {
 		return nil, fault
 	}
 	return leafHttpInsert(&leafHttpPending{conn: conn}), nil
+}
+
+func leafHttpHasForbiddenUploadHeader(headers []leafHttpHeader) bool {
+	for _, header := range headers {
+		if strings.EqualFold(header.name, "content-length") ||
+			strings.EqualFold(header.name, "transfer-encoding") {
+			return true
+		}
+	}
+	return false
+}
+
+func leafHttpTakeUpload(id int64) (*leafHttpUpload, *LeafError) {
+	handle, ok := leafHttpTake(id)
+	if !ok {
+		return nil, leafHttpClosed()
+	}
+	upload, ok := handle.(*leafHttpUpload)
+	if !ok {
+		leafHttpRestore(id, handle)
+		return nil, leafHttpInvalid()
+	}
+	return upload, nil
+}
+
+// leafHttpUploadOpen answers `http:upload_open`: it opens a chunked client
+// request body and refuses caller-supplied framing headers or initial bodies.
+func leafHttpUploadOpen(args []interface{}) (interface{}, *LeafError) {
+	opener, fault := leafHttpOpenerOf(args)
+	if fault != nil {
+		return nil, fault
+	}
+	if len(opener.body) > 0 || leafHttpHasForbiddenUploadHeader(opener.headers) {
+		return nil, leafHttpInvalid()
+	}
+	opener.headers = append(opener.headers, leafHttpHeader{name: "Transfer-Encoding", value: "chunked"})
+	conn, fault := leafHttpSend(opener)
+	if fault != nil {
+		return nil, fault
+	}
+	return leafHttpInsert(&leafHttpUpload{conn: conn}), nil
+}
+
+// leafHttpUploadChunk answers `http:upload_chunk`: it frames and writes one
+// chunk up to 1 MiB, ignoring empty chunks and dropping the handle on write
+// failure.
+func leafHttpUploadChunk(args []interface{}) (interface{}, *LeafError) {
+	id, fault := leafArgInt("http:upload_chunk", args, 0)
+	if fault != nil {
+		return nil, fault
+	}
+	data := leafHttpBodyAt(args, 1)
+	if len(data) > leafHttpDefaultMaxBody {
+		return nil, leafHttpInvalid()
+	}
+	upload, fault := leafHttpTakeUpload(id)
+	if fault != nil {
+		return nil, fault
+	}
+	if len(data) > 0 {
+		if err := leafHttpWriteChunk(upload.conn, data); err != nil {
+			_ = upload.conn.Close()
+			return nil, leafHttpIoFault(err, "")
+		}
+	}
+	leafHttpRestore(id, upload)
+	return nil, nil
+}
+
+// leafHttpUploadFinish answers `http:upload_finish`: it writes the
+// terminating chunk and promotes the stream to a pending response handle.
+func leafHttpUploadFinish(args []interface{}) (interface{}, *LeafError) {
+	id, fault := leafArgInt("http:upload_finish", args, 0)
+	if fault != nil {
+		return nil, fault
+	}
+	upload, fault := leafHttpTakeUpload(id)
+	if fault != nil {
+		return nil, fault
+	}
+	if err := leafHttpWriteChunk(upload.conn, nil); err != nil {
+		_ = upload.conn.Close()
+		return nil, leafHttpIoFault(err, "")
+	}
+	return leafHttpInsert(&leafHttpPending{conn: upload.conn}), nil
 }
 
 // leafHttpRequestHead answers `http:request_head`: it reads the response head

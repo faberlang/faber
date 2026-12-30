@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { leafFault } from "./wire.ts";
-import { bodyOf, buildRequest, headersOf, readAll, readHead, splitUrl } from "./http_wire.ts";
+import { bodyOf, buildRequest, encodeChunk, headersOf, readAll, readHead, splitUrl } from "./http_wire.ts";
 
 function wireFrom(text: string, widths: number[] = []): (limit: number) => Uint8Array {
   const bytes = new TextEncoder().encode(text);
@@ -35,6 +35,8 @@ test("header maps are sorted, row lists retain order, and byte-list bodies stay 
 test("request construction preserves caller headers and exact body framing", () => {
   const bytes = buildRequest("POST", "http://example.test:8080/x", [{ name: "X-Test", value: "yes" }], new TextEncoder().encode("body"));
   assert.equal(new TextDecoder().decode(bytes), "POST /x HTTP/1.1\r\nHost: example.test:8080\r\nConnection: close\r\nContent-Length: 4\r\nX-Test: yes\r\n\r\nbody");
+  assert.equal(new TextDecoder().decode(encodeChunk(new TextEncoder().encode("hello"))), "5\r\nhello\r\n");
+  assert.equal(new TextDecoder().decode(encodeChunk(new Uint8Array())), "0\r\n\r\n");
 });
 
 test("response head parsing preserves headers and bytes over-read into the body", () => {

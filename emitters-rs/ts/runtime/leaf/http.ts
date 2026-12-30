@@ -8,10 +8,14 @@ import { leafInt, type LeafFamily } from "./index.ts";
 // @ts-ignore TS5097: Node requires the source extension.
 import { tcpBridge } from "./tcp.ts";
 // @ts-ignore TS5097: Node requires the source extension.
-import { bodyOf, buildRequest, headersOf, isHeadersArg, openReader, readAll, readHead, readSome, splitUrl, type HttpReader } from "./http_wire.ts";
+import { bodyOf, buildRequest, encodeChunk, headersOf, isHeadersArg, MAX_BODY, openReader, readAll, readHead, readSome, splitUrl, type HttpReader } from "./http_wire.ts";
 
 type Agent = { timeoutMs: number; caPath?: string };
-type Handle = { kind: "agent"; value: Agent } | { kind: "pending"; id: bigint; settings: Agent } | { kind: "reader"; id: bigint; value: HttpReader };
+type Handle =
+  | { kind: "agent"; value: Agent }
+  | { kind: "upload"; id: bigint; settings: Agent }
+  | { kind: "pending"; id: bigint; settings: Agent }
+  | { kind: "reader"; id: bigint; value: HttpReader };
 let nextHandle = 1n;
 const handles = new Map<bigint, Handle>();
 const DEFAULT_TIMEOUT = 60_000;
@@ -151,6 +155,69 @@ function requestSend(args: unknown[]): unknown {
     throw error;
   }
 }
+function hasForbiddenUploadHeader(headers: ReturnType<typeof headersOf>): boolean {
+  return headers.some((header) => {
+    const name = header.name.toLowerCase();
+    return name === "content-length" || name === "transfer-encoding";
+  });
+}
+function takeUpload(handleId: bigint): { id: bigint; settings: Agent } {
+  const handle = handles.get(handleId);
+  if (handle === undefined) throw leafFault("Closed");
+  if (handle.kind !== "upload") throw invalidArgument("id is not an upload");
+  handles.delete(handleId);
+  return { id: handle.id, settings: handle.settings };
+}
+function uploadOpen(args: unknown[]): unknown {
+  const opener = parseOpen(args);
+  if (opener.body.length > 0 || hasForbiddenUploadHeader(opener.headers)) {
+    throw invalidArgument("upload controls body framing");
+  }
+  const url = splitUrl(opener.url);
+  const settings = agentOptions(opener.agent);
+  const headers = [...opener.headers, { name: "Transfer-Encoding", value: "chunked" }];
+  const id = connect(url, settings);
+  try {
+    writeRequest(id, buildRequest(opener.method, opener.url, headers, new Uint8Array()), settings, `${url.host}:${url.port}`);
+    return normalize(insert({ kind: "upload", id, settings }));
+  } catch (error) {
+    tcpBridge.close(id);
+    throw error;
+  }
+}
+function uploadChunk(args: unknown[]): unknown {
+  const handleId = leafInt(args, 0);
+  const data = bodyOf(args[1]);
+  if (data.length > MAX_BODY) throw invalidArgument("chunk exceeds 1 MiB");
+  const upload = takeUpload(handleId);
+  try {
+    if (data.length > 0) tcpBridge.write(upload.id, encodeChunk(data), upload.settings.timeoutMs);
+  } catch (error) {
+    tcpBridge.close(upload.id);
+    throw error;
+  }
+  handles.set(handleId, { kind: "upload", id: upload.id, settings: upload.settings });
+  return undefined;
+}
+function uploadFinish(args: unknown[]): unknown {
+  const handleId = leafInt(args, 0);
+  const upload = takeUpload(handleId);
+  try {
+    tcpBridge.write(upload.id, encodeChunk(new Uint8Array()), upload.settings.timeoutMs);
+    return normalize(insert({ kind: "pending", id: upload.id, settings: upload.settings }));
+  } catch (error) {
+    tcpBridge.close(upload.id);
+    throw error;
+  }
+}
+/** Drop registered HTTP client handles, closing any owned sockets. */
+export function resetHttpHandles(): void {
+  const pending = [...handles.values()];
+  handles.clear();
+  for (const handle of pending) {
+    if (handle.kind !== "agent") tcpBridge.close(handle.id);
+  }
+}
 function requestHead(args: unknown[]): unknown {
   const handleId = leafInt(args, 0);
   const handle = handles.get(handleId);
@@ -195,5 +262,8 @@ export const httpClientRoutes: LeafFamily = {
   "http:request_open": { reply: true, run: (args) => generic(args, true) },
   "http:read": { reply: true, run: readRoute },
   "http:request_send": { reply: true, run: requestSend },
+  "http:upload_open": { reply: true, run: uploadOpen },
+  "http:upload_chunk": { reply: false, run: uploadChunk },
+  "http:upload_finish": { reply: true, run: uploadFinish },
   "http:request_head": { reply: true, run: requestHead },
 };

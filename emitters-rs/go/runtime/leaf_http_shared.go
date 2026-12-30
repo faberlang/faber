@@ -56,8 +56,11 @@ type leafHttpReader struct {
 // leafHttpWriter is one open chunked response (`http:respond_open`).
 type leafHttpWriter struct{ conn net.Conn }
 
+// leafHttpUpload is one open chunked client request (`http:upload_open`).
+type leafHttpUpload struct{ conn net.Conn }
+
 // leafHttpPending is one written request awaiting its response head
-// (`http:request_send`).
+// (`http:request_send` / `http:upload_finish`).
 type leafHttpPending struct{ conn net.Conn }
 
 // leafHttpRequest is one accepted request awaiting its response.
@@ -131,6 +134,8 @@ func leafHttpCloseHandle(handle interface{}) {
 	case *leafHttpReader:
 		_ = h.conn.Close()
 	case *leafHttpWriter:
+		_ = h.conn.Close()
+	case *leafHttpUpload:
 		_ = h.conn.Close()
 	case *leafHttpPending:
 		_ = h.conn.Close()

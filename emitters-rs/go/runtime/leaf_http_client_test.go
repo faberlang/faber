@@ -211,7 +211,8 @@ func (s *leafHttpTestServer) wait(t *testing.T) []map[string]interface{} {
 func TestLeafHttpClientRoutesRegistered(t *testing.T) {
 	for _, route := range []string{
 		"http:agent", "http:get", "http:delete", "http:post", "http:put", "http:patch",
-		"http:request", "http:request_open", "http:read", "http:request_send", "http:request_head",
+		"http:request", "http:request_open", "http:read", "http:request_send",
+		"http:upload_open", "http:upload_chunk", "http:upload_finish", "http:request_head",
 	} {
 		if leafRoutes[route] == nil {
 			t.Errorf("leaf route %q is not registered", route)
@@ -679,4 +680,206 @@ func TestLeafHttpStopClosesAReader(t *testing.T) {
 	leafHttpTestCall(t, "http:stop", reader)
 	leafHttpTestKind(t, leafHttpTestFault(t, "http:read", reader), LeafKindClosed, "")
 	<-done
+}
+
+func leafHttpTestReadChunkedBody(t *testing.T, conn net.Conn) (string, bool) {
+	t.Helper()
+	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	var raw []byte
+	buf := make([]byte, 1024)
+	for {
+		n, err := conn.Read(buf)
+		if n > 0 {
+			raw = append(raw, buf[:n]...)
+		}
+		if err != nil {
+			break
+		}
+	}
+	var body []byte
+	pos := 0
+	for pos < len(raw) {
+		rel := strings.Index(string(raw[pos:]), "\r\n")
+		if rel < 0 {
+			return string(body), false
+		}
+		var size int
+		if _, err := fmt.Sscanf(strings.TrimSpace(string(raw[pos:pos+rel])), "%x", &size); err != nil {
+			t.Fatalf("bad chunk size %q: %v", raw[pos:pos+rel], err)
+		}
+		pos += rel + 2
+		if size == 0 {
+			return string(body), true
+		}
+		if pos+size+2 > len(raw) {
+			return string(body), false
+		}
+		body = append(body, raw[pos:pos+size]...)
+		pos += size + 2
+	}
+	return string(body), false
+}
+
+func TestLeafHttpUploadStreamedAndAborted(t *testing.T) {
+	leafHttpTestReset()
+	defer leafHttpTestReset()
+	ln, base := leafHttpTestRawListener(t)
+	type seen struct {
+		head     string
+		body     string
+		complete bool
+	}
+	results := make(chan seen, 2)
+	go func() {
+		for i := 0; i < 2; i++ {
+			conn, err := ln.Accept()
+			if err != nil {
+				t.Errorf("accept %d: %v", i, err)
+				return
+			}
+			head := leafHttpTestReadHead(t, conn)
+			if i == 0 {
+				var body []byte
+				readLine := func() (string, bool) {
+					var line []byte
+					one := make([]byte, 1)
+					for {
+						n, err := conn.Read(one)
+						if n > 0 {
+							line = append(line, one[0])
+							if len(line) >= 2 && line[len(line)-2] == '\r' && line[len(line)-1] == '\n' {
+								return string(line[:len(line)-2]), true
+							}
+						}
+						if err != nil {
+							return "", false
+						}
+					}
+				}
+				complete := false
+				for {
+					sizeLine, ok := readLine()
+					if !ok {
+						break
+					}
+					var size int
+					if _, err := fmt.Sscanf(strings.TrimSpace(sizeLine), "%x", &size); err != nil {
+						t.Errorf("chunk size %q: %v", sizeLine, err)
+						break
+					}
+					if size == 0 {
+						_, _ = io.ReadFull(conn, make([]byte, 2))
+						complete = true
+						break
+					}
+					chunk := make([]byte, size+2)
+					if _, err := io.ReadFull(conn, chunk); err != nil {
+						break
+					}
+					body = append(body, chunk[:size]...)
+				}
+				_, _ = conn.Write([]byte("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"))
+				_ = conn.Close()
+				results <- seen{head: head, body: string(body), complete: complete}
+			} else {
+				body, complete := leafHttpTestReadChunkedBody(t, conn)
+				_ = conn.Close()
+				results <- seen{head: head, body: body, complete: complete}
+			}
+		}
+	}()
+
+	upload := leafHttpTestCall(t, "http:upload_open", "POST", base+"/up", leafHttpTestHeaders("X-Up", "yes")).(int64)
+	leafHttpTestCall(t, "http:upload_chunk", upload, []byte{})
+	leafHttpTestCall(t, "http:upload_chunk", upload, []byte("one"))
+	leafHttpTestCall(t, "http:upload_chunk", upload, "")
+	leafHttpTestCall(t, "http:upload_chunk", upload, []byte("two"))
+	leafHttpTestCall(t, "http:upload_chunk", upload, []byte("three"))
+	pending := leafHttpTestCall(t, "http:upload_finish", upload).(int64)
+	leafHttpTestKind(t, leafHttpTestFault(t, "http:upload_chunk", upload, []byte("late")), LeafKindClosed, "")
+	leafHttpTestKind(t, leafHttpTestFault(t, "http:upload_finish", upload), LeafKindClosed, "")
+	opened := leafHttpTestMap(t, leafHttpTestCall(t, "http:request_head", pending))
+	if got := string(leafHttpTestDrain(t, opened["reader"].(int64))); got != "ok" {
+		t.Fatalf("upload reply = %q, want ok", got)
+	}
+	first := <-results
+	if !strings.Contains(first.head, "Transfer-Encoding: chunked\r\n") ||
+		strings.Contains(strings.ToLower(first.head), "content-length:") ||
+		!strings.Contains(first.head, "X-Up: yes\r\n") {
+		t.Fatalf("upload head = %q", first.head)
+	}
+	if first.body != "onetwothree" || !first.complete {
+		t.Fatalf("streamed upload = %+v, want onetwothree complete", first)
+	}
+
+	aborted := leafHttpTestCall(t, "http:upload_open", "POST", base+"/abort").(int64)
+	for _, chunk := range [][]byte{[]byte("one"), []byte("two"), []byte("three")} {
+		leafHttpTestCall(t, "http:upload_chunk", aborted, chunk)
+	}
+	leafHttpTestCall(t, "http:stop", aborted)
+	leafHttpTestKind(t, leafHttpTestFault(t, "http:upload_chunk", aborted, []byte("late")), LeafKindClosed, "")
+	leafHttpTestKind(t, leafHttpTestFault(t, "http:upload_finish", aborted), LeafKindClosed, "")
+	second := <-results
+	if second.body != "onetwothree" || second.complete {
+		t.Fatalf("aborted upload = %+v, want onetwothree unterminated", second)
+	}
+}
+
+func TestLeafHttpUploadRejectsFramingWrongKindsAndOversizedChunk(t *testing.T) {
+	leafHttpTestReset()
+	defer leafHttpTestReset()
+	url := "http://127.0.0.1:1/"
+	for _, body := range []interface{}{"hello", []byte{1, 2, 3}} {
+		leafHttpTestKind(t, leafHttpTestFault(t, "http:upload_open", "POST", url, nil, body), LeafKindInvalidArgument, "")
+	}
+	for _, header := range []leafHttpHeader{
+		{"Content-Length", "0"},
+		{"content-length", "5"},
+		{"CoNtEnT-lEnGtH", "1"},
+		{"Transfer-Encoding", "chunked"},
+		{"transfer-encoding", "gzip"},
+		{"TRANSFER-ENCODING", "chunked"},
+	} {
+		leafHttpTestKind(t, leafHttpTestFault(t, "http:upload_open", "POST", url, map[string]string{header.name: header.value}), LeafKindInvalidArgument, "")
+		leafHttpTestKind(t, leafHttpTestFault(t, "http:upload_open", "POST", url, leafHttpTestHeaders(header.name, header.value)), LeafKindInvalidArgument, "")
+	}
+
+	agent := leafHttpTestCall(t, "http:agent").(int64)
+	leafHttpTestKind(t, leafHttpTestFault(t, "http:upload_chunk", agent, []byte("x")), LeafKindInvalidArgument, "")
+	leafHttpTestKind(t, leafHttpTestFault(t, "http:upload_finish", agent), LeafKindInvalidArgument, "")
+	if _, ok := leafHttpPeek(agent); !ok {
+		t.Fatal("upload rejected a foreign handle by removing it")
+	}
+	leafHttpTestKind(t, leafHttpTestFault(t, "http:upload_chunk", int64(987654), []byte("x")), LeafKindClosed, "")
+	leafHttpTestKind(t, leafHttpTestFault(t, "http:upload_finish", int64(987654)), LeafKindClosed, "")
+
+	ln, base := leafHttpTestRawListener(t)
+	result := make(chan struct {
+		body     string
+		complete bool
+	}, 1)
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		_ = leafHttpTestReadHead(t, conn)
+		body, complete := leafHttpTestReadChunkedBody(t, conn)
+		result <- struct {
+			body     string
+			complete bool
+		}{body: body, complete: complete}
+	}()
+	id := leafHttpTestCall(t, "http:upload_open", "POST", base+"/big").(int64)
+	leafHttpTestCall(t, "http:upload_chunk", id, []byte("before"))
+	oversized := make([]byte, leafHttpDefaultMaxBody+1)
+	leafHttpTestKind(t, leafHttpTestFault(t, "http:upload_chunk", id, oversized), LeafKindInvalidArgument, "")
+	leafHttpTestCall(t, "http:upload_chunk", id, []byte("-after"))
+	pending := leafHttpTestCall(t, "http:upload_finish", id).(int64)
+	leafHttpTestCall(t, "http:stop", pending)
+	got := <-result
+	if got.body != "before-after" || !got.complete {
+		t.Fatalf("oversized chunk broke upload: got %+v, want before-after complete", got)
+	}
 }
