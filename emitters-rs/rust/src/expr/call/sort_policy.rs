@@ -221,7 +221,7 @@ fn emit_stable_order_prefix(
     emitter.writer.write(".len()).collect(); ");
     emitter.writer.write(&order);
     emitter.writer.write(&format!(
-        ".sort_by(|&{first}, &{second}| {source}[{first}].{compare}(&{source}[{second}])); "
+        ".sort_by(|&a, &b| {source}[{first}].{compare}(&{source}[{second}])); "
     ));
     Ok((source, order))
 }
@@ -288,3 +288,7 @@ pub(super) fn generate_list_topk(
         .write("[i as usize].clone()).collect::<Vec<_>>(); (values, indices) }");
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "sort_policy_test.rs"]
+mod tests;
