@@ -379,3 +379,298 @@ fn vector_and_matrix_show_seal_text_headers_for_join_and_single_hole() {
         expected
     );
 }
+
+#[test]
+fn single_scalar_text_literal_in_template_avoids_char_cast() {
+    let mut names = radix_lexer::Interner::new();
+    let mut types = TypeTable::new();
+    let str_ty = types.primitive(Primitive::String);
+    let d1 = types.intern_index(IndexExpr::Literal(1));
+    let d3 = types.intern_index(IndexExpr::Literal(3));
+    let char_ty = types.intern(Type::BoundedString { capacity: d1 });
+    let text3_ty = types.intern(Type::BoundedString { capacity: d3 });
+    let span = Span::new(0, 1);
+
+    let tmpl_line = names.intern("§\n");
+    let tmpl_only = names.intern("§");
+    let tmpl_ok = names.intern("ok");
+    let escaped_a = names.intern(r"\u{41}");
+    let escaped_aeb = names.intern(r"a\u{e9}b");
+
+    let ret_format =
+        |id: u32, name: &str, tmpl, arg: HirExpression, names: &mut radix_lexer::Interner| {
+            let fn_name = names.intern(name);
+            let ret = HirStatement {
+                id: HirId(id + 200),
+                kind: HirStatementKind::Return(Some(expr(
+                    E::FormatCall(tmpl, vec![arg]),
+                    Some(str_ty),
+                ))),
+                span,
+            };
+            make_fn(
+                id,
+                fn_name,
+                vec![],
+                str_ty,
+                HirBlock::simple(vec![ret], None, span),
+            )
+        };
+
+    // Single-hole template holding a 1-scalar string literal must not request arena allocation.
+    let single_module = HirModule {
+        items: vec![ret_format(
+            1,
+            "single_scalar_only",
+            tmpl_only,
+            expr(E::Literal(HirLiteral::String(escaped_a)), Some(char_ty)),
+            &mut names,
+        )],
+        entry: None,
+        entry_annotations: vec![],
+        entry_args_name: None,
+        entry_is_async: false,
+    };
+    let single_unit = CCodegen::new(&single_module, &names)
+        .generate_package_unit(&single_module, &types, false)
+        .expect("emit single-hole C unit");
+    assert!(
+        !single_unit.allocates,
+        "single-hole Value::Text literal must not force arena allocation:\n{}",
+        single_unit.code
+    );
+    assert!(
+        !single_unit.code.contains("faber_char_text("),
+        "single-hole Value::Text literal must not call faber_char_text:\n{}",
+        single_unit.code
+    );
+    assert!(
+        !single_unit.code.contains("(uint32_t)(faber_"),
+        "single-hole Value::Text literal must not cast pointer to uint32_t:\n{}",
+        single_unit.code
+    );
+
+    let module = HirModule {
+        items: vec![
+            ret_format(
+                1,
+                "single_scalar_line",
+                tmpl_line,
+                expr(E::Literal(HirLiteral::String(escaped_a)), Some(char_ty)),
+                &mut names,
+            ),
+            ret_format(
+                2,
+                "single_scalar_only",
+                tmpl_only,
+                expr(E::Literal(HirLiteral::String(escaped_a)), Some(char_ty)),
+                &mut names,
+            ),
+            ret_format(
+                3,
+                "multi_scalar_line",
+                tmpl_line,
+                expr(E::Literal(HirLiteral::String(escaped_aeb)), Some(text3_ty)),
+                &mut names,
+            ),
+            ret_format(
+                4,
+                "unused_single_scalar",
+                tmpl_ok,
+                expr(E::Literal(HirLiteral::String(escaped_a)), Some(char_ty)),
+                &mut names,
+            ),
+        ],
+        entry: None,
+        entry_annotations: vec![],
+        entry_args_name: None,
+        entry_is_async: false,
+    };
+    let unit = CCodegen::new(&module, &names)
+        .generate_package_unit(&module, &types, true)
+        .expect("emit C unit");
+    let code = unit.code;
+    assert!(
+        !code.contains("faber_char_text("),
+        "Value::Text literals typed as Ty::Char must not call faber_char_text:\n{code}"
+    );
+    assert!(
+        !code.contains("(uint32_t)(faber_"),
+        "Value::Text literals typed as Ty::Char must not cast pointer to uint32_t:\n{code}"
+    );
+
+    let (code_no_main, _) = code
+        .split_once("int main(void) {")
+        .expect("strip generated empty main");
+    let dir = tempfile::tempdir().expect("tempdir");
+    let src_path = dir.path().join("driver.c");
+    let bin_path = dir.path().join("driver");
+    let driver = format!(
+        "{code_no_main}\n\
+         int main(void) {{\n\
+             faber_arena arena = {{0}};\n\
+             faber_text s = f_single_scalar_line(&arena);\n\
+             fwrite(s, 1, (size_t)faber_text_hdr(s)->bytes, stdout);\n\
+             s = f_single_scalar_only(&arena);\n\
+             if (faber_text_hdr(s)->bytes != 1 || faber_text_hdr(s)->cps != 1) return 1;\n\
+             fwrite(s, 1, (size_t)faber_text_hdr(s)->bytes, stdout); fputc('\\n', stdout);\n\
+             s = f_multi_scalar_line(&arena);\n\
+             fwrite(s, 1, (size_t)faber_text_hdr(s)->bytes, stdout);\n\
+             s = f_unused_single_scalar(&arena);\n\
+             fwrite(s, 1, (size_t)faber_text_hdr(s)->bytes, stdout); fputc('\\n', stdout);\n\
+             return 0;\n\
+         }}\n"
+    );
+    std::fs::write(&src_path, driver).expect("write driver.c");
+    let runtime_dir = format!("{}/runtime/c", env!("CARGO_MANIFEST_DIR"));
+    let cc = Command::new("clang")
+        .args([
+            "-O0",
+            "-g",
+            "-pthread",
+            "-Werror=pointer-to-int-cast",
+            "-I",
+            &runtime_dir,
+            src_path.to_str().expect("utf-8 src path"),
+            "-lm",
+            "-o",
+            bin_path.to_str().expect("utf-8 bin path"),
+        ])
+        .output()
+        .expect("compile driver.c");
+    assert!(
+        cc.status.success(),
+        "clang failed: {}\n--- code ---\n{code}",
+        String::from_utf8_lossy(&cc.stderr)
+    );
+    let run = Command::new(&bin_path).output().expect("run driver");
+    assert!(
+        run.status.success(),
+        "driver exited {:?}: {}",
+        run.status,
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(run.stdout).expect("utf-8 stdout"),
+        "A\nA\naéb\nok\n"
+    );
+}
+
+#[test]
+fn char_scalar_in_template_still_uses_faber_char_text() {
+    let mut names = radix_lexer::Interner::new();
+    let mut types = TypeTable::new();
+    let str_ty = types.primitive(Primitive::String);
+    let d1 = types.intern_index(IndexExpr::Literal(1));
+    let char_ty = types.intern(Type::BoundedString { capacity: d1 });
+    let span = Span::new(0, 1);
+
+    let tmpl_line = names.intern("§\n");
+    let tmpl_only = names.intern("§");
+    let p_name = names.intern("ch");
+    let f_line = names.intern("char_line");
+    let f_only = names.intern("char_only");
+    let f_ascii = names.intern("ascii_line");
+    let ascii_a = names.intern("A");
+
+    let ascii_fn = make_fn(
+        3,
+        f_ascii,
+        vec![],
+        str_ty,
+        HirBlock::simple(
+            vec![HirStatement {
+                id: HirId(203),
+                kind: HirStatementKind::Return(Some(expr(
+                    E::FormatCall(
+                        tmpl_line,
+                        vec![expr(E::Literal(HirLiteral::Ascii(ascii_a)), Some(char_ty))],
+                    ),
+                    Some(str_ty),
+                ))),
+                span,
+            }],
+            None,
+            span,
+        ),
+    );
+
+    let module = HirModule {
+        items: vec![
+            make_format_fn(1, f_line, p_name, char_ty, tmpl_line, str_ty),
+            make_format_fn(2, f_only, p_name, char_ty, tmpl_only, str_ty),
+            ascii_fn,
+        ],
+        entry: None,
+        entry_annotations: vec![],
+        entry_args_name: None,
+        entry_is_async: false,
+    };
+    let unit = CCodegen::new(&module, &names)
+        .generate_package_unit(&module, &types, true)
+        .expect("emit C unit");
+    let code = unit.code;
+    assert_eq!(
+        code.matches("faber_char_text(faber_a, (uint32_t)(").count(),
+        3,
+        "scalar Ty::Char operands must continue emitting faber_char_text:\n{code}"
+    );
+
+    let (code_no_main, _) = code
+        .split_once("int main(void) {")
+        .expect("strip generated empty main");
+    let dir = tempfile::tempdir().expect("tempdir");
+    let src_path = dir.path().join("driver.c");
+    let bin_path = dir.path().join("driver");
+    let driver = format!(
+        "{code_no_main}\n\
+         int main(void) {{\n\
+             faber_arena arena = {{0}};\n\
+             faber_text s = f_char_only(&arena, 0x41u);\n\
+             if (faber_text_hdr(s)->bytes != 1 || faber_text_hdr(s)->cps != 1) return 1;\n\
+             fwrite(s, 1, (size_t)faber_text_hdr(s)->bytes, stdout); fputc('\\n', stdout);\n\
+             s = f_char_line(&arena, 0xE9u);\n\
+             fwrite(s, 1, (size_t)faber_text_hdr(s)->bytes, stdout);\n\
+             s = f_char_line(&arena, 0x20ACu);\n\
+             fwrite(s, 1, (size_t)faber_text_hdr(s)->bytes, stdout);\n\
+             s = f_char_line(&arena, 0x1F600u);\n\
+             fwrite(s, 1, (size_t)faber_text_hdr(s)->bytes, stdout);\n\
+             s = f_ascii_line(&arena);\n\
+             fwrite(s, 1, (size_t)faber_text_hdr(s)->bytes, stdout);\n\
+             return 0;\n\
+         }}\n"
+    );
+    std::fs::write(&src_path, driver).expect("write driver.c");
+    let runtime_dir = format!("{}/runtime/c", env!("CARGO_MANIFEST_DIR"));
+    let cc = Command::new("clang")
+        .args([
+            "-O0",
+            "-g",
+            "-pthread",
+            "-Werror=pointer-to-int-cast",
+            "-I",
+            &runtime_dir,
+            src_path.to_str().expect("utf-8 src path"),
+            "-lm",
+            "-o",
+            bin_path.to_str().expect("utf-8 bin path"),
+        ])
+        .output()
+        .expect("compile driver.c");
+    assert!(
+        cc.status.success(),
+        "clang failed: {}\n--- code ---\n{code}",
+        String::from_utf8_lossy(&cc.stderr)
+    );
+    let run = Command::new(&bin_path).output().expect("run driver");
+    assert!(
+        run.status.success(),
+        "driver exited {:?}: {}",
+        run.status,
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(run.stdout).expect("utf-8 stdout"),
+        "A\né\n€\n😀\nA\n"
+    );
+}
