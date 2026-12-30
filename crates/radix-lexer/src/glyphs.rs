@@ -231,6 +231,18 @@ pub fn classify_deprecated_glyph(
     }
 }
 
+/// Active single-codepoint non-ASCII operator and constant glyphs recognized by the scanner.
+///
+/// Mirrors the non-ASCII arms of `Lexer::scan_operator` plus `'⊺'`, `'ⅈ'`, and `'π'` in
+/// `Lexer::scan_token`. Excludes deprecated/retired glyphs in [`DEPRECATED_GLYPHS`].
+pub const OPERATOR_GLYPHS: &[char] = &[
+    '‥', '…', '∧', '∨', '⊻', '∼', '¬', '⇐', '⇒', '⇇', '⇜', '↦', '↤', '↠', '↞', '↢', '↑', '⌊', '⌋',
+    '⌈', '⌉', '↓', '∷', '⋅', '×', '⊗', '⊙', '⊘', '÷', '√', '∛', '∜', '⊔', '⊓', '∞', '∇', '∑', '∏',
+    '∀', '∃', '∴', '∪', '∩', '∖', '∈', '∉', '⊂', '⊆', '⊃', '⊇', '≺', '≻', '←', '≡', '≢', '⊨', '⊭',
+    '≅', '≇', '≈', '≉', '≼', '≽', '⊏', '⊑', '⊐', '⊒', '→', '⇥', '⊥', '✓', '✗', '⁇', '¶', '⊺', 'ⅈ',
+    'π',
+];
+
 #[cfg(test)]
 #[path = "glyphs_test.rs"]
 mod tests;

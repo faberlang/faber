@@ -37,16 +37,17 @@ startup or transport errors only to `stderr`.
 | Hover | `textDocument/hover` | Inferred types, callable signatures, `#` doc comments (localized to file locale) |
 | Navigation | `textDocument/definition`, `textDocument/references` | Single-file, dual-section (`+++ faber test` → `+++ faber`), and cross-file via `faber.toml` |
 | Symbols | `textDocument/documentSymbol`, `workspace/symbol` | Hierarchical outline and fast workspace-wide symbol search |
+| Completions | `textDocument/completion` | Operator glyphs plus active reader-locale keyword spellings inside `+++ faber` (empty outside program sections) |
 | Syntax highlighting | `textDocument/semanticTokens/full` | Tree-sitter-free, multi-locale (`en`, `la`, …), `#!` shebangs, and multi-section (`+++ toml`, `+++ faber`, `+++ faber test`, `+++ sexp`) |
 | On-demand IR | `faber/viewIr` (custom request) | Strictly read-only S-expression IR (`hir`, `mir`, `kir`, `lir`) for the live buffer |
 
 - **Incremental caching (`WorkspaceSemanticCache`):** `faber lsp` maintains an
   in-memory workspace cache of per-module declaration summaries and semantic
   interface digests so edits only re-analyze affected modules fail-closed.
-- **Not yet implemented in LSP:** `textDocument/completion`,
-  `textDocument/formatting`, `textDocument/codeAction`, and
-  `textDocument/rename` are not yet served over LSP — run `faber format --write`
-  (or MCP `faber_format_source`) for formatting.
+- **Not yet implemented in LSP:** `textDocument/formatting`,
+  `textDocument/codeAction`, `textDocument/rename`, and type-directed
+  member/path/snippet/signature-help completions are not yet served over LSP —
+  run `faber format --write` (or MCP `faber_format_source`) for formatting.
 
 Semantic highlighting uses two layers:
 1. **Lexer layer (always available, never flickers mid-edit):** handles line-1
@@ -58,6 +59,10 @@ Semantic highlighting uses two layers:
    constants (`readonly`), locals, type parameters, and imported namespaces.
 
 ## Editor setup quick recipes
+
+Ready-to-use thin client wrappers live under `editors/nvim/`, `editors/vscode/`,
+and `editors/zed/` (each launches `faber lsp` over stdio for `*.fab` with no
+bundled binary or build step).
 
 **Neovim (0.11+ `vim.lsp.config`):**
 

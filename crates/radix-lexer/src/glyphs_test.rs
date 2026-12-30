@@ -91,3 +91,30 @@ fn purged_glyph_stops_emitting_tombstone_and_live_table_respects_purge_horizon()
         );
     }
 }
+
+#[test]
+fn operator_glyphs_are_unique_active_non_ascii_tokens() {
+    let mut seen = std::collections::BTreeSet::new();
+    for &ch in OPERATOR_GLYPHS {
+        assert!(!ch.is_ascii(), "expected non-ASCII glyph, got {ch:?}");
+        assert!(seen.insert(ch), "duplicate OPERATOR_GLYPHS entry {ch:?}");
+        assert!(
+            lookup_deprecated_glyph(ch).is_none(),
+            "deprecated glyph {ch:?} must not appear in OPERATOR_GLYPHS"
+        );
+        let lexed = crate::lex(&ch.to_string());
+        assert!(
+            lexed.errors.is_empty(),
+            "OPERATOR_GLYPHS entry {ch:?} produced lex errors: {:?}",
+            lexed.errors
+        );
+        let first = &lexed.tokens[0].kind;
+        assert!(
+            !matches!(
+                first,
+                TokenKind::Error | TokenKind::Ident(_) | TokenKind::Eof
+            ),
+            "OPERATOR_GLYPHS entry {ch:?} lexed as unexpected token {first:?}"
+        );
+    }
+}
