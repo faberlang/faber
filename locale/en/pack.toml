@@ -9258,3 +9258,7 @@ help = "keep targeted control transfers inside the enclosing boundary"
 [diagnostics.E2036]
 message = "space map result element has no supported initialized tensor representation"
 help = "return a type with supported tensor storage and an initialized default"
+
+[diagnostics.E2037]
+message = "space relation `{op}` cannot be proven statically"
+help = "use smaller spaces whose relation can be proven exactly"

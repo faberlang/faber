@@ -8942,3 +8942,7 @@ help = "contine translationem imperii destinatam intra limitem circumdantem"
 [diagnostics.E2036]
 message = "typus elementi mappae spatii repraesentationem tensoris initiatam sustentatam non habet"
 help = "redde typum qui repositorium tensoris et valorem initialem sustentatum habet"
+
+[diagnostics.E2037]
+message = "relatio spatii `{op}` statice probari non potest"
+help = "utere spatiis minoribus quorum relatio exacte probari potest"

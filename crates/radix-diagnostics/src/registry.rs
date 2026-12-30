@@ -2214,6 +2214,7 @@ define_diagnostic_registry! {
     (TargetedControlGroupMismatch, "E2034", Error),
     (TargetedControlCrossesBoundary, "E2035", Error),
     (SpaceMapElementUnsupported, "E2036", Error),
+    (SpaceRelationNotProvable, "E2037", Error),
     (KernelSerializedOnDevice, "I0001", Info),
     (AvoidableSync, "I0002", Info),
     (DeviceEligibility, "I0003", Info),
