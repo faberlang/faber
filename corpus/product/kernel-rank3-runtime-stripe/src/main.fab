@@ -1,0 +1,52 @@
++++ toml
+locale = "en"
+
+[case]
+category = "kernel"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "faber:console"
+import from "./kernels" let ks
+
+fn run_dynamic(i32 t_in, i32 b_in) → f32 {
+    if t_in ≻ 0 and b_in ≻ 0 {
+        let size tiles ← t_in
+        let size beam ← b_in
+        let tensor<u32, [size tiles]> dom ← tensor<u32, [size tiles]> {}
+        mut tensor<u32, [size tiles, size beam]> a ← tensor<u32, [size tiles, size beam]> {}
+        mut tensor<f32, [size tiles, 4, size beam]> b ← tensor<f32, [size tiles, 4, size beam]> {}
+        mut tensor<f32, [size tiles]> out ← tensor<f32, [size tiles]> {}
+        ks.shared_extent_rank3(dom, mut a, mut b, mut out)
+        return out[[0]] + out[[1]]
+    }
+
+    return 0.0 ∷ f32
+}
+
+main {
+    let tensor<u32, [4]> dom ← tensor<u32, [4]> {}
+    mut tensor<f32, [4, 2, 8]> buf ← tensor<f32, [4, 2, 8]> {}
+    mut tensor<f32, [4]> out ← tensor<f32, [4]> {}
+    ks.two_half_rank3(dom, mut buf, mut out)
+    console.out ⇇ "§\n"(out[[0]])
+    console.out ⇇ "§\n"(out[[3]])
+
+    mut tensor<u32, [4, 6]> a ← tensor<u32, [4, 6]> {}
+    mut tensor<f32, [4, 4, 6]> b ← tensor<f32, [4, 4, 6]> {}
+    out ← tensor<f32, [4]> {}
+    ks.shared_extent_rank3(dom, mut a, mut b, mut out)
+    console.out ⇇ "§\n"(out[[0]])
+    console.out ⇇ "§\n"(out[[2]])
+
+    console.out ⇇ "§\n"(run_dynamic(4, 5))
+}
+
++++ text stdout
+28.0
+28.0
+24.0
+36.0
+45.0

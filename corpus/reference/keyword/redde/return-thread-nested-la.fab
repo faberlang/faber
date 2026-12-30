@@ -1,0 +1,33 @@
++++ toml
+term = "redde"
+kind = "keyword"
+grammar = ["redde_stmt", "itera_stmt", "filum_clause"]
+category = "jump"
+canonical = false
+summary = "A thread return inside a nested loop ends only its lane."
+syntax = "redde filum"
+related = ["itera"]
+locale = "la"
+
++++ faber
+importa ex "norma:console"
+
+functio run_host_lane(tf32[4] grid, varia tf32[4] out) → vacuum {
+    itera ex grid apud [i] filum lane sit v {
+        itera ab 0 … 2 sit n {
+            si v ≻ 2.0 { redde filum }
+        }
+
+        out[i] ← v
+    }
+}
+
+incipit {
+    sit tf32[4] grid ← [1.0, 2.0, 3.0, 4.0] ↦ tf32[4]
+    varia tf32[4] out ← vacua
+    run_host_lane(grid, varia out)
+    console.out ⇇ "§ § § §\n"(out[0], out[1], out[2], out[3])
+}
+
++++ text stdout
+1.0 2.0 0.0 0.0

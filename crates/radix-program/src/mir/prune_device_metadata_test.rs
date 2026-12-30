@@ -68,6 +68,7 @@ fn row(parent: u32, ordinal: u32) -> MirDeviceFunctionMetadata {
         width_refusal: None,
         tier: radix_mir::device::KernelTier::Default,
         prelaunch: None,
+        symbol_suffix: None,
     }
 }
 

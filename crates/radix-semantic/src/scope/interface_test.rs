@@ -5,9 +5,9 @@ use crate::file_interface::{
     FileExport, FileExportKind, FileInterface, InterfaceAliasExport, InterfaceCallable,
     InterfaceCallableParam, InterfaceConstValue, InterfaceEnumVariant, InterfaceGenericParam,
     InterfaceLibraryIdentity, InterfaceMethodExport, InterfaceNominalExport, InterfaceNominalKind,
-    InterfaceNominalType, InterfaceParam, InterfaceStructExport, InterfaceStructField,
-    InterfaceTensorEdgePolicyRequirement, InterfaceTypeParamConstraint, InterfaceTypeSnapshot,
-    RouteExport, RouteHandlerKind,
+    InterfaceNominalType, InterfaceParam, InterfaceSpaceExport, InterfaceStructExport,
+    InterfaceStructField, InterfaceTensorEdgePolicyRequirement, InterfaceTypeParamConstraint,
+    InterfaceTypeSnapshot, RouteExport, RouteHandlerKind,
 };
 use crate::types::SemanticParamMode;
 use radix_syntax::{GenericParamKind, MemberVisibility};
@@ -664,6 +664,63 @@ fn imported_spellings_records_structs_enums_and_two_and_three_part_variants() {
     assert_eq!(
         spellings.by_def_pattern.get(&red_def).map(String::as_str),
         Some("geo.Color.Red")
+    );
+}
+
+#[test]
+fn imported_spellings_record_bare_name_for_selective_space_import() {
+    // A selective import of a sibling space (`import from "./space" let { Grid }`)
+    // is keyed by its import path, which the target-pack spelling loop skips as an
+    // unparseable qualified prefix. The nominal identity must still carry the bare
+    // binding spelling, or canonical type rendering falls back to `def_N`.
+    let mut resolver = Resolver::new();
+    let mut interner = Interner::new();
+    let mut types = TypeTable::new();
+
+    let mut iface = FileInterface::new();
+    iface.insert(FileExport {
+        name: "Grid".to_owned(),
+        kind: FileExportKind::Space(InterfaceSpaceExport {
+            name: "Grid".to_owned(),
+            params: Vec::new(),
+            axes: Vec::new(),
+            methods: Vec::new(),
+            is_derived: false,
+            domain: None,
+        }),
+    });
+    resolver
+        .set_file_interfaces_from_snapshots(
+            &BTreeMap::from([("./space".to_owned(), iface)]),
+            &mut interner,
+            &mut types,
+        )
+        .expect("install succeeds");
+
+    let ns = interner.intern("./space");
+    let grid_def = resolver
+        .namespace_file_type_def(ns, interner.intern("Grid"))
+        .expect("Grid installed");
+    let binding = resolver.fresh_def_id();
+    resolver.register_unbound_symbol(Symbol {
+        def_id: binding,
+        name: interner.intern("Grid"),
+        kind: SymbolKind::Local,
+        ty: None,
+        mutable: false,
+        span: Span::default(),
+    });
+    resolver.bind_selective_type_import(binding, ns, interner.intern("Grid"));
+
+    let spellings = resolver.imported_spellings(&interner);
+    assert_eq!(
+        spellings.by_def.get(&grid_def).map(String::as_str),
+        Some("Grid")
+    );
+    let space_ty = types.intern(Type::Space(grid_def));
+    assert_eq!(
+        spellings.by_type.get(&space_ty).map(String::as_str),
+        Some("Grid")
     );
 }
 

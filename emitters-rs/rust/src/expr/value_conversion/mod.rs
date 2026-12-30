@@ -274,8 +274,8 @@ pub(super) fn generate_from_value_extract(
     let mark = super::conversion_outcome::begin_handled_conversion_match(emitter, recovery);
     emitter.writer.write("<");
     emitter.writer.write(extract_ty);
-    emitter.writer.write(" as faber::FromValor>::from_valor(&");
-    emitter.expr(source)?;
+    emitter.writer.write(" as faber::FromValor>::from_valor(");
+    emitter.generate_narrowed_ref(source)?;
     emitter.writer.write(")");
     write_from_value_outcome(emitter, mark, recovery, expect_message)?;
     if let Some(cast) = cast_suffix {
@@ -323,6 +323,10 @@ pub(super) fn write_value_boxing_source(
 ) -> Result<(), CodegenError> {
     let planned = super::planned_clone_at(emitter.codegen, source.id)?;
     if write_bounded_text_for_value(emitter, source)? {
+        return Ok(());
+    }
+    if super::expr_requires_narrowed_option_unwrap(emitter.codegen, emitter.types, source) {
+        emitter.generate_narrowed_owned(source)?;
         return Ok(());
     }
     emitter.expr(source)?;

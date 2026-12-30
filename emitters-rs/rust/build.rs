@@ -2,7 +2,7 @@
 //! runtime-backed programs without a source checkout.
 //!
 //! The table holds `runtime/rust` from this repository and `crates/faber-leaf`
-//! from the `faberlang/faber` checkout that the emitter itself depends on.
+//! and its `faber-channel-wire` dependency from the same checkout.
 //! `src/embedded_runtime.rs` writes it out again at the same relative paths.
 
 use std::fmt::Write as _;
@@ -11,6 +11,8 @@ use std::{env, fs};
 
 #[path = "../../emitters-gen/norma_fingerprint.rs"]
 mod norma_fingerprint;
+#[path = "../../emitters-gen/stage1_build.rs"]
+mod stage1_build;
 #[path = "../../emitters-gen/validate_generated.rs"]
 mod validate_generated;
 
@@ -43,6 +45,22 @@ fn main() {
         leaf.join("Cargo.toml"),
     ));
 
+    let wire = root.join("../../crates/faber-channel-wire");
+    println!(
+        "cargo:rerun-if-changed={}",
+        wire.join("Cargo.toml").display()
+    );
+    println!("cargo:rerun-if-changed={}", wire.join("src").display());
+    collect(
+        &wire.join("src"),
+        "crates/faber-channel-wire/src",
+        &mut entries,
+    );
+    entries.push((
+        "crates/faber-channel-wire/Cargo.toml".to_owned(),
+        wire.join("Cargo.toml"),
+    ));
+
     let manifest = out_dir.join("runtime-Cargo.toml");
     write(&manifest, &path_dependency_manifest(&root));
     entries.push((RUNTIME_MANIFEST.to_owned(), manifest));
@@ -73,11 +91,13 @@ fn main() {
 /// Embed the Stage-1 Norma library when building the product. A standalone
 /// emitter can still be built before Stage 1 has generated the library.
 fn embed_norma(root: &Path, out_dir: &Path) {
-    let digest = norma_fingerprint::inputs(&root.join("../.."), true);
+    let workspace = root.join("../..");
+    let digest = norma_fingerprint::inputs(&workspace, true);
     println!("cargo:rustc-env=FABER_NORMA_INPUTS={digest}");
     println!("cargo:rerun-if-env-changed=FABER_GENERATED_EMITTERS_DIR");
     println!("cargo:rerun-if-env-changed=CARGO_TARGET_DIR");
     println!("cargo:rerun-if-changed=../../emitters-gen/validate_generated.rs");
+    println!("cargo:rerun-if-changed=../../emitters-gen/stage1_build.rs");
     let explicit = env::var_os("FABER_GENERATED_EMITTERS_DIR")
         .filter(|value| !value.is_empty())
         .map(PathBuf::from);
@@ -99,20 +119,47 @@ fn embed_norma(root: &Path, out_dir: &Path) {
         let _ = fs::create_dir_all(&generated_dir);
         println!("cargo:rerun-if-changed={}", generated_dir.display());
     }
-    if !source.is_file() {
-        assert!(
-            explicit.is_none(),
-            "missing generated Norma source {}",
-            source.display()
-        );
-        write(
-            &out_dir.join("norma_embedded.rs"),
-            "const EMBEDDED_NORMA: Option<&str> = None;\n",
-        );
-        return;
-    }
-    let raw = fs::read_to_string(&source)
-        .unwrap_or_else(|err| panic!("read {}: {err}", source.display()));
+    // Prefer a fresh Stage-1 emission through faber-thin (the
+    // build-time generation path shared with faber-gen-norma);
+    // fall back to the cache file only when no thin binary exists
+    // (pre-generated locked-release reuse), and to no embedded
+    // Norma for standalone emitter builds before Stage 1.
+    let thin = stage1_build::find_thin(&workspace)
+        .filter(|thin| stage1_build::thin_is_current(thin, &workspace));
+    let stamped = match thin {
+        Some(thin) => {
+            let pkg_dir = workspace.join("native/norma");
+            stage1_build::rerun_for_package(&pkg_dir, &thin);
+            let raw = stage1_build::emit_library(&thin, &workspace, &pkg_dir, false);
+            assert!(
+                validate_generated::valid_norma_library(&raw),
+                "invalid generated Norma source; regenerate with faber-thin"
+            );
+            let stamped = format!(
+                "// faber-norma-v1 {digest} {}\n{raw}",
+                handroll::sha256_hex(raw.as_bytes())
+            );
+            stage1_build::write_cached(&workspace, "norma", &stamped);
+            stamped
+        }
+        None => {
+            if !source.is_file() {
+                assert!(
+                    explicit.is_none(),
+                    "missing generated Norma source {} and no faber-thin binary found",
+                    source.display()
+                );
+                write(
+                    &out_dir.join("norma_embedded.rs"),
+                    "const EMBEDDED_NORMA: Option<&str> = None;\n",
+                );
+                return;
+            }
+            fs::read_to_string(&source)
+                .unwrap_or_else(|err| panic!("read {}: {err}", source.display()))
+        }
+    };
+    let raw = &stamped;
     let raw = match norma_fingerprint::verify(&raw, &digest) {
         Ok(payload) => payload,
         Err(reason) => {

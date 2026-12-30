@@ -119,12 +119,14 @@ mod partition_dispatch;
 #[path = "session_args.rs"]
 mod session_args;
 use super::{KirRowUnits, kir_target};
+pub(in crate::device) use session_args::LaunchSlot;
 pub use session_args::SCALAR_SLOT_STRIDE_BYTES;
 use session_args::{
-    DispatchScratch, KirRefusal, LaunchSlot, PlannedKirLaunch, ScalarArena, SlotBytes,
-    encode_scalar_slot, encode_vector_slot, fill_kir_extents, grown_buffer, pack_constants,
-    with_launch_args, with_stream_host_inputs,
+    DispatchScratch, KirRefusal, PlannedKirLaunch, ScalarArena, SlotBytes, encode_scalar_slot,
+    encode_vector_slot, fill_kir_extents, grown_buffer, pack_constants, with_launch_args,
+    with_stream_host_inputs,
 };
+pub(in crate::device) use session_residency::genus_below;
 use session_residency::*;
 use session_runtime_checks::*;
 #[cfg(test)]
@@ -134,6 +136,8 @@ mod partition_dispatch_test;
 pub mod runtime_rope;
 #[path = "runtime_shape_dispatch.rs"]
 mod runtime_shape_dispatch;
+#[path = "session_fusion.rs"]
+mod session_fusion;
 #[path = "session_lifecycle.rs"]
 mod session_lifecycle;
 #[path = "session_residency.rs"]
@@ -201,6 +205,15 @@ pub struct KirClass {
     pub class_id: usize,
     /// What every launch of this class binds, resolved once with the image.
     template: KirLaunchTemplate,
+}
+
+/// Per-class experimental schedule and its compiled device module. A shape
+/// change discards the selection; no failed proof changes ordinary dispatch.
+struct MetalPlanState {
+    shapes: Vec<Vec<u64>>,
+    plan: Option<Arc<super::metal_schedule::ProducerPlan>>,
+    module: Option<SessionHandle>,
+    failed: bool,
 }
 
 /// One KIR class's launch plan: the parts of a launch that never change for
@@ -275,7 +288,7 @@ struct KirScratchTemplate {
 ///
 /// A name resolves only when it round-trips through the recipe's spelling, so
 /// `"b2"` is binding 2 while `"b02"` is no binding at all.
-fn binding_slot(name: &str) -> Option<u32> {
+pub(in crate::device) fn binding_slot(name: &str) -> Option<u32> {
     let slot: u32 = name.strip_prefix('b')?.parse().ok()?;
     (radix_kir_lower::recipes::buffer_name(slot) == name).then_some(slot)
 }
@@ -287,6 +300,69 @@ fn param_name(binding: &radix_kir::Binding) -> &str {
         radix_kir::BindingSource::Param(param) => param.name(),
         _ => "",
     }
+}
+
+fn virtual_presence_bytes(plan: &CollectionKernelPlan) -> Option<u64> {
+    let cells = match plan {
+        CollectionKernelPlan::GridReduce {
+            virtual_extents: Some(_),
+            group_shape: Some(shape),
+            ..
+        } => shape
+            .iter()
+            .try_fold(1u64, |n, extent| n.checked_mul(*extent))?,
+        _ => 1,
+    };
+    cells.checked_mul(4)
+}
+
+fn is_presence_binding(binding: &radix_kir::Binding, expected: &str) -> bool {
+    use radix_kir::{Access, BindingSource, BoundParam, ElemType, ScalarType, Type};
+    matches!(
+        &binding.source,
+        BindingSource::Param(BoundParam::Buffer {
+            name,
+            elem: ElemType::Value(Type::Scalar(ScalarType::U32)),
+            access: Access::Write | Access::ReadWrite,
+            ..
+        }) if name == expected
+    )
+}
+
+fn decode_device_presence(bytes: &[u8], span: Span) -> Result<bool, RunnerError> {
+    let bytes: [u8; 4] = bytes.try_into().map_err(|_| {
+        missing_fact(
+            span,
+            E_INVALID_ARGS,
+            "device result presence is not a u32 cell",
+        )
+    })?;
+    match u32::from_le_bytes(bytes) {
+        0 => Ok(false),
+        1 => Ok(true),
+        _ => Err(missing_fact(
+            span,
+            E_INVALID_ARGS,
+            "invalid device result presence",
+        )),
+    }
+}
+
+fn grid_source_empty(plan: &CollectionKernelPlan, shapes: &[Vec<u64>]) -> bool {
+    let CollectionKernelPlan::GridReduce {
+        source_resource,
+        virtual_extents,
+        ..
+    } = plan
+    else {
+        return false;
+    };
+    if let Some(extents) = virtual_extents {
+        return extents.contains(&0);
+    }
+    source_resource
+        .and_then(|slot| shapes.get(slot))
+        .is_some_and(|shape| shape.contains(&0))
 }
 
 /// The scratch declaration a scratch binding names, or `""` for another
@@ -688,6 +764,10 @@ pub struct SessionKernelDispatcher {
     /// The printed module behind each KIR class program, compiled when a call
     /// first selects the class.
     pub kir_modules: Vec<KirModule>,
+    metal_candidates: BTreeMap<String, Arc<radix_kir::Program>>,
+    metal_plans: BTreeMap<usize, MetalPlanState>,
+    metal_fusion: Option<session_fusion::FusionState>,
+    metal_fused_cache: BTreeMap<(usize, usize), session_fusion::CachedCombine>,
     /// The CPU image a late class module compiles through, held until teardown.
     #[cfg(feature = "mir-clif")]
     cpu_image: Option<std::sync::Arc<super::cpu_engine::CpuImage>>,
@@ -711,6 +791,8 @@ pub struct SessionKernelDispatcher {
     /// Program scratch of KIR classes, grow-only, keyed by (class index,
     /// scratch index): the buffer and its length in bytes.
     pub kir_scratch: BTreeMap<(usize, usize), (SessionHandle, u64)>,
+    /// Presence cell for the KIR call currently being delivered.
+    kir_result_presence: Option<SessionHandle>,
     /// The scratch the KIR call in flight binds, by scratch index. One
     /// allocation serves every launch: it is cleared and refilled per call.
     kir_scratch_slots: Vec<(SessionHandle, u64)>,
@@ -760,6 +842,7 @@ pub struct SessionKernelDispatcher {
     /// result from `arity` host-current output cells; an absent or `Scalar`
     /// row keeps the scalar and tensor result paths.
     result_layouts: BTreeMap<String, MirKernelResultLayout>,
+    virtual_point_results: BTreeMap<String, super::VirtualPointResult>,
     /// Genus parameter layouts per kernel, in binding order.
     /// PERF: layouts are shared as immutable slices across launches.
     genus: BTreeMap<String, Arc<[GenusArg]>>,
@@ -886,6 +969,10 @@ pub struct SessionKernelDispatcher {
     /// The placement of every program buffer, from which a buffer is laid out
     /// at first upload. `None` lays every buffer out as a replica.
     placement: Option<span_plan::PlacementPlan>,
+    /// Validated compiler semantic sidecar and prepared regions installed from `DeviceImage`.
+    pub(in crate::device) semantics_state: super::handoff_trace::InstalledDeviceSemantics,
+    /// Optional runtime handoff trace for launch/byte/generation/observation/fault auditing.
+    pub(in crate::device) handoff_trace: Option<super::handoff_trace::HandoffTrace>,
     /// Buffers moved to a new handle by a relayout: old token to new token. A
     /// view that still carries the old token follows it.
     /// Tokens of the buffers whose host backing dropped, reported by the backing itself, so
@@ -1348,6 +1435,7 @@ impl SessionKernelDispatcher {
         use_resource_sources: bool,
         span: Span,
     ) -> Result<Option<Value>, RunnerError> {
+        self.kir_result_presence = None;
         let encode_started = std::time::Instant::now();
         let waited_before = self.session.blocking_wait_ns();
         let unit = &binding.unit;
@@ -2195,6 +2283,16 @@ impl SessionKernelDispatcher {
                 continue;
             }
             if let Some((arg_slot, Value::Tensor(tensor))) = resolved {
+                if self.metal_candidates.contains_key(&unit.entry)
+                    && resource.access == MirKernelResourceAccess::Read
+                    && matches!((slot, kind.width()), (1, 4) | (2, 1))
+                    && let Some(bytes) = u64::try_from(tensor.borrow().data.len())
+                        .ok()
+                        .and_then(|n| n.checked_mul(kind.width() as u64))
+                    && bytes > 0
+                {
+                    self.session.watch_first_upload_size(bytes);
+                }
                 if stream_plan
                     .as_ref()
                     .is_some_and(|plan| plan.covers_argument(bound.len()))
@@ -2398,7 +2496,33 @@ impl SessionKernelDispatcher {
         // A whole-grid reduction over an empty source folds nothing: its
         // result is its `coalesce` fallback, stored here from the run-time
         // extent without a launch.
-        if matches!(unit.plan, CollectionKernelPlan::GridReduce { .. })
+        let virtual_grouped = matches!(
+            unit.plan,
+            CollectionKernelPlan::GridReduce {
+                virtual_extents: Some(_),
+                group_shape: Some(_),
+                ..
+            }
+        );
+        if !virtual_grouped
+            && grid_source_empty(&unit.plan, &shapes)
+            && matches!(
+                &unit.plan,
+                CollectionKernelPlan::GridReduce {
+                    virtual_extents: Some(_),
+                    ..
+                }
+            )
+            && self.result_layouts.get(&unit.entry).is_some_and(|layout| {
+                layout.presence == Some(radix_mir::abi::ResultPresence::DeviceCell)
+            })
+        {
+            self.scratch.dispatch_bound = bound;
+            self.scratch.dispatch_written_bindings = written_bindings;
+            return Ok(Some(Value::Nil));
+        }
+        if !virtual_grouped
+            && matches!(unit.plan, CollectionKernelPlan::GridReduce { .. })
             && matches!(
                 launch_stages_for_call(unit, &shapes),
                 Ok(LaunchStages::Empty)
@@ -2546,15 +2670,9 @@ impl SessionKernelDispatcher {
         }
         // A grid reduction whose launch KIR owns declares its own partials
         // scratch; an empty source never reaches KIR and keeps the old path.
-        if let CollectionKernelPlan::GridReduce {
-            partial_layout,
-            source_resource,
-            ..
-        } = &unit.plan
+        if let CollectionKernelPlan::GridReduce { partial_layout, .. } = &unit.plan
             && !(self.kir.contains_key(&unit.entry)
-                && !shapes
-                    .get(*source_resource)
-                    .is_some_and(|shape| shape.contains(&0)))
+                && (!grid_source_empty(&unit.plan, &shapes) || virtual_grouped))
         {
             let bytes = unit
                 .plan
@@ -2816,18 +2934,21 @@ impl SessionKernelDispatcher {
         // launch, the extents and the split; no planner geometry is read.
         // An empty reduction source launches nothing: the existing path
         // answers it from the `coalesce` value.
-        let empty_grid_source = match &unit.plan {
+        let empty_grid_source = grid_source_empty(&unit.plan, &shapes);
+        if matches!(
+            &unit.plan,
             CollectionKernelPlan::GridReduce {
-                source_resource, ..
-            } => shapes
-                .get(*source_resource)
-                .is_some_and(|shape| shape.contains(&0)),
-            _ => false,
-        };
+                virtual_extents: Some(_),
+                ..
+            }
+        ) && !self.kir.contains_key(&unit.entry)
+        {
+            return Err(not_yet(span, "virtual grid reduction requires KIR"));
+        }
         if let Some(classes) = self
             .kir
             .get(&unit.entry)
-            .filter(|_| !empty_grid_source)
+            .filter(|_| !empty_grid_source || virtual_grouped)
             .cloned()
         {
             let streamed = self.launch_kir(
@@ -3055,10 +3176,10 @@ impl SessionKernelDispatcher {
             let reduces = match &unit.plan {
                 CollectionKernelPlan::GridReduce {
                     source_resource, ..
-                } => unit.resources.get(*source_resource).and_then(|resource| {
-                    buffer_at(
-                        source_resource + genus_below(&genus_bindings, resource.binding.binding),
-                    )
+                } => source_resource.and_then(|slot| {
+                    unit.resources.get(slot).and_then(|resource| {
+                        buffer_at(slot + genus_below(&genus_bindings, resource.binding.binding))
+                    })
                 }),
                 _ => None,
             };
@@ -3134,15 +3255,22 @@ impl SessionKernelDispatcher {
                 .saturating_add(submit_ns.saturating_sub(submit_wait_ns));
             let id = launch_result.map_err(|e| device_error(span, &e))?;
             self.remember_launch(id);
+            self.trace_unit_launch(
+                function,
+                entry,
+                id,
+                &unit.resources,
+                &bound,
+                &genus_bindings,
+            );
             launch_ids.push(id);
             self.call_launches += 1;
             #[cfg(feature = "test-device")]
             self.launch_log.push((entry.to_owned(), role));
         }
         if !launch_ids.is_empty() {
-            let empty_grid = matches!(&unit.plan, CollectionKernelPlan::GridReduce { source_resource, .. }
-                if self.kir.contains_key(&unit.entry)
-                    && shapes.get(*source_resource).is_some_and(|shape| shape.contains(&0)));
+            let empty_grid =
+                self.kir.contains_key(&unit.entry) && grid_source_empty(&unit.plan, &shapes);
             self.note_old_path(
                 unit,
                 u64::try_from(launch_ids.len()).unwrap_or(u64::MAX),
@@ -3448,6 +3576,131 @@ impl SessionKernelDispatcher {
                 mark_written_value_residency(value, token, &hook);
             }
         }
+        let optional_device_cell = self.result_layouts.get(&unit.entry).is_some_and(|layout| {
+            layout.presence == Some(radix_mir::abi::ResultPresence::DeviceCell)
+        });
+        let grouped_presence = match &unit.plan {
+            CollectionKernelPlan::GridReduce {
+                virtual_extents: Some(_),
+                group_shape: Some(shape),
+                result_presence: Some(_),
+                ..
+            } => Some(shape),
+            _ => None,
+        };
+        if let Some(shape) = grouped_presence {
+            if outputs.len() != 1 {
+                return Err(missing_fact(
+                    span,
+                    E_INVALID_ARGS,
+                    "grouped presence requires one result buffer",
+                ));
+            }
+            let shape: Vec<i64> = shape
+                .iter()
+                .map(|extent| i64::try_from(*extent))
+                .collect::<Result<_, _>>()
+                .map_err(|_| {
+                    missing_fact(
+                        span,
+                        E_INVALID_ARGS,
+                        "grouped result extent exceeds host range",
+                    )
+                })?;
+            let count = shape
+                .iter()
+                .try_fold(1usize, |n, extent| {
+                    n.checked_mul(usize::try_from(*extent).ok()?)
+                })
+                .ok_or_else(|| {
+                    missing_fact(span, E_INVALID_ARGS, "grouped result shape overflow")
+                })?;
+            let bytes_len = count.checked_mul(4).ok_or_else(|| {
+                missing_fact(span, E_INVALID_ARGS, "grouped presence size overflow")
+            })?;
+            let handle = self.kir_result_presence.take().ok_or_else(|| {
+                missing_fact(
+                    span,
+                    E_DEVICE_UNSUPPORTED,
+                    "grouped result presence is not bound",
+                )
+            })?;
+            let bytes = self
+                .session
+                .read(handle, 0, bytes_len as u64)
+                .map_err(|error| device_error(span, &error))?;
+            self.deliver_faults_as_error()?;
+            if bytes.len() != bytes_len {
+                return Err(missing_fact(
+                    span,
+                    E_INVALID_ARGS,
+                    "grouped presence length mismatch",
+                ));
+            }
+            let flags = bytes
+                .chunks_exact(4)
+                .map(|bytes| u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+                .collect::<Vec<_>>();
+            let (token, host) = outputs.remove(0);
+            if host.shape != shape || host.data.len() != count {
+                return Err(missing_fact(
+                    span,
+                    E_INVALID_ARGS,
+                    "grouped result shape mismatch",
+                ));
+            }
+            host.mark_device_resident(token, Rc::clone(&hook), false);
+            self.make_host_current(
+                token,
+                ElementRange {
+                    start: 0,
+                    end: count,
+                },
+            )?;
+            let cells = (0..count)
+                .map(|index| host.data.get(index))
+                .collect::<Option<Vec<_>>>()
+                .ok_or_else(|| {
+                    missing_fact(span, E_INVALID_ARGS, "grouped result payload is incomplete")
+                })?;
+            let tensor =
+                super::grouped_result::reconstruct_grouped_coordinates(&shape, &cells, &flags)
+                    .map_err(|error| {
+                        missing_fact(
+                            span,
+                            E_INVALID_ARGS,
+                            format!("invalid grouped result: {error:?}"),
+                        )
+                    })?;
+            return Ok(Some(Value::Tensor(Rc::new(RefCell::new(tensor)))));
+        }
+        if optional_device_cell || self.kir_result_presence.is_some() {
+            if optional_device_cell && outputs.len() != 1 {
+                return Err(missing_fact(
+                    span,
+                    E_INVALID_ARGS,
+                    "device presence requires one result buffer",
+                ));
+            }
+            let handle = self.kir_result_presence.take().ok_or_else(|| {
+                missing_fact(
+                    span,
+                    E_DEVICE_UNSUPPORTED,
+                    "device result presence is not bound",
+                )
+            })?;
+            let bytes = self
+                .session
+                .read(handle, 0, 4)
+                .map_err(|error| device_error(span, &error))?;
+            self.deliver_faults_as_error()?;
+            if !decode_device_presence(&bytes, span)? {
+                if optional_device_cell {
+                    return Ok(Some(Value::Nil));
+                }
+                return Err(not_yet(span, "an empty virtual extremum needs a fallback"));
+            }
+        }
         // No fresh output: the call is a statement. One: the forward return
         // (scalar value or device-resident tensor). Two or more: a gradient
         // tuple, one element per fresh output in resource order (the
@@ -3540,10 +3793,28 @@ impl SessionKernelDispatcher {
             if host.shape.is_empty() {
                 // A scalar result is itself an explicit host result.
                 self.make_host_current(token, ElementRange { start: 0, end: 1 })?;
-                let value = host.data.get(0);
-                return value.map(Some).ok_or_else(|| {
+                let value = host.data.get(0).ok_or_else(|| {
                     missing_fact(span, E_INVALID_ARGS, "kernel scalar result is empty")
-                });
+                })?;
+                if let Some(mapping) = self.virtual_point_results.get(&unit.entry) {
+                    let ordinal = match value {
+                        Value::Int(value) => u128::try_from(value).ok(),
+                        Value::UInt(value) => Some(u128::from(value)),
+                        _ => None,
+                    }
+                    .ok_or_else(|| {
+                        missing_fact(span, E_INVALID_ARGS, "invalid virtual point ordinal")
+                    })?;
+                    let point = mapping.reconstruct(ordinal).map_err(|error| {
+                        missing_fact(
+                            span,
+                            E_INVALID_ARGS,
+                            format!("invalid virtual point result: {error:?}"),
+                        )
+                    })?;
+                    return Ok(Some(point));
+                }
+                return Ok(Some(value));
             }
             return Ok(Some(Value::Tensor(Rc::new(RefCell::new(host)))));
         }
@@ -4262,6 +4533,52 @@ impl SessionKernelDispatcher {
         let index = select_kir_class_index(classes, unit, shapes, extents)
             .map_err(|error| refusals.impossible(format!("class selection: {error}")))?;
         let class = &classes[index];
+        let expects_cell = self.result_layouts.get(&unit.entry).is_some_and(|layout| {
+            layout.presence == Some(radix_mir::abi::ResultPresence::DeviceCell)
+        });
+        let has_cell = matches!(
+            &unit.plan,
+            CollectionKernelPlan::GridReduce {
+                result_presence: Some(_),
+                ..
+            }
+        );
+        if expects_cell && !has_cell {
+            return Err(refusals.impossible("result presence plan has no cell".to_owned()));
+        }
+        if let CollectionKernelPlan::GridReduce {
+            result_presence: Some(name),
+            ..
+        } = &unit.plan
+        {
+            let valid = class.record.stages.last().is_some_and(|stage| {
+                stage
+                    .bindings
+                    .iter()
+                    .filter(|binding| is_presence_binding(binding, name))
+                    .count()
+                    == 1
+            });
+            if !valid {
+                return Err(refusals.impossible(format!(
+                    "result presence `{name}` is not a writable u32 buffer in the final stage"
+                )));
+            }
+            let presence_bytes = virtual_presence_bytes(&unit.plan)
+                .ok_or_else(|| refusals.impossible("grouped presence size overflow".to_owned()))?;
+            let (handle, _) = grown_buffer(
+                &mut self.session,
+                &mut self.kir_scratch,
+                (class.class_id, usize::MAX),
+                presence_bytes,
+            )
+            .map_err(|error| device_error(span, &error))?;
+            self.settlement_proven = false;
+            self.session
+                .clear_range(handle, 0, presence_bytes)
+                .map_err(|error| device_error(span, &error))?;
+            self.kir_result_presence = Some(handle);
+        }
         if self.session.class().backend().is_some()
             && class.template.fault_stages > 0
             && self.faults.has_recoverable_sites(&unit.entry)
@@ -4305,6 +4622,17 @@ impl SessionKernelDispatcher {
             ));
         }
         self.plan_kir_launches(unit, class, bound, extents, scratch_slots, &refusals)?;
+        if self.kir_result_presence.is_some()
+            && !self
+                .scratch
+                .kir_planned
+                .iter()
+                .any(|launch| launch.stage_index + 1 == class.record.stages.len())
+        {
+            return Err(
+                refusals.impossible("result presence final stage was not launched".to_owned())
+            );
+        }
         let plan_ns = u64::try_from(plan_started.elapsed().as_nanos()).unwrap_or(u64::MAX);
         let plan_wait = self.session.blocking_wait_ns().saturating_sub(plan_waited);
         self.launch_plan_ns = self
@@ -4361,20 +4689,66 @@ impl SessionKernelDispatcher {
                     streamed = Some(outcome);
                     continue;
                 }
+                let alternative = if launch.stage_index == 0
+                    && classes.len() == 1
+                    && launch.span.is_none()
+                    && stream.is_none()
+                {
+                    self.metal_producer(
+                        unit,
+                        class,
+                        shapes,
+                        launch.geometry,
+                        stage_slots,
+                        launch.record.as_ref(),
+                    )
+                    .map_err(|error| device_error(span, &error))?
+                } else {
+                    None
+                };
+                if launch.stage_index == 0
+                    && classes.len() == 1
+                    && launch.span.is_none()
+                    && stream.is_none()
+                    && self
+                        .try_metal_fusion(
+                            unit,
+                            class,
+                            shapes,
+                            launch.geometry,
+                            stage_slots,
+                            launch.record.as_ref(),
+                            alternative.as_ref(),
+                        )
+                        .map_err(|error| device_error(span, &error))?
+                {
+                    continue;
+                }
+                let (selected_module, selected_entry, selected_geometry, readonly) =
+                    match &alternative {
+                        Some((module, geometry, readonly)) => (
+                            *module,
+                            "scheduled_producer",
+                            *geometry,
+                            Some(readonly.as_slice()),
+                        ),
+                        None => (module, stage.entry.as_str(), launch.geometry, None),
+                    };
                 self.submit_kir_launch_stage(
                     function,
-                    module,
+                    selected_module,
                     unit,
                     stage,
-                    &stage.entry,
-                    launch.geometry,
+                    selected_entry,
+                    selected_geometry,
                     stage_slots,
                     launch.span.as_ref(),
                     launch.record,
+                    readonly,
                     span,
                 )?;
                 #[cfg(feature = "test-device")]
-                self.launch_log.push((stage.entry.clone(), role));
+                self.launch_log.push((selected_entry.to_owned(), role));
             }
             Ok(())
         })();
@@ -4536,6 +4910,23 @@ impl SessionKernelDispatcher {
                     })?
                 }
                 KirBindingTemplate::Unbound => {
+                    if let CollectionKernelPlan::GridReduce {
+                        result_presence: Some(name),
+                        ..
+                    } = &unit.plan
+                        && is_presence_binding(binding, name)
+                        && let Some(handle) = self.kir_result_presence
+                    {
+                        let span_bytes = virtual_presence_bytes(&unit.plan).ok_or_else(|| {
+                            refusals.impossible("grouped presence size overflow".to_owned())
+                        })?;
+                        self.scratch.kir_slots.push(LaunchSlot::Buffer {
+                            id: handle.id(),
+                            offset: 0,
+                            span_bytes,
+                        });
+                        continue;
+                    }
                     return Err(
                         refusals.impossible(format!("no resource for `{}`", param_name(binding)))
                     );
@@ -4639,6 +5030,175 @@ impl SessionKernelDispatcher {
         Ok(outcome)
     }
 
+    /// Select only the fully admitted, explicitly registered single-stage producer.
+    /// Any missing fact, unsupported layout, or compilation failure retains the
+    /// original stage and its existing scratch and fault bindings.
+    fn metal_producer(
+        &mut self,
+        unit: &KernelUnit,
+        class: &KirClass,
+        shapes: &[Vec<u64>],
+        geometry: LaunchGeometry,
+        slots: &[LaunchSlot],
+        record: Option<&Reservation>,
+    ) -> HostResult<Option<(SessionHandle, LaunchGeometry, [SessionHandle; 2])>> {
+        let mut fatal = None;
+        let result = (|| {
+            if !self.metal_candidates.contains_key(&unit.entry) {
+                return None;
+            }
+            if self.session.class().backend() != Some(DeviceBackend::Metal)
+                || self.spanned
+                || self.private_facts_enabled
+                || self.faults.has_recoverable_sites(&unit.entry)
+                || class.record.stages.len() != 1
+                || geometry.grid[1..] != [1, 1]
+                || geometry.block[1..] != [1, 1]
+            {
+                return None;
+            }
+            let [
+                LaunchSlot::Bytes(scalar),
+                LaunchSlot::Buffer {
+                    id: table,
+                    offset: 0,
+                    span_bytes: table_bytes,
+                },
+                LaunchSlot::Buffer {
+                    id: prefix,
+                    offset: 0,
+                    span_bytes: prefix_bytes,
+                },
+                LaunchSlot::Buffer {
+                    id: output,
+                    offset: 0,
+                    span_bytes: output_bytes,
+                },
+                LaunchSlot::Record {
+                    id: fault,
+                    offset: fault_offset,
+                    span_bytes: fault_bytes,
+                },
+            ] = slots
+            else {
+                return None;
+            };
+            let scalar = scalar.as_slice();
+            let record = record?;
+            if scalar.len() != 8
+                || shapes.len() != 4
+                || shapes[0] != [1]
+                || !record.kir
+                || record.arena.id() != *fault
+                || record.offset != *fault_offset
+                || record.size != *fault_bytes
+                || *fault_bytes != radix_device_core::runtime::FAULT_RECORD_BYTES
+            {
+                return None;
+            }
+            let start = i32::from_le_bytes(scalar[..4].try_into().ok()?);
+            let start = u32::try_from(start).ok()?;
+            let physical = |id| match self.residency.get_resolved(id) {
+                Some((_, Residency::Resident(state))) => Some(state.handle),
+                _ => None,
+            };
+            let table_handle = physical(*table)?;
+            let prefix_handle = physical(*prefix)?;
+            let output_handle = physical(*output)?;
+            let program = self.metal_candidates.get(&unit.entry)?.clone();
+            if let Some(previous) = self.metal_plans.get(&class.class_id) {
+                if previous.shapes != shapes {
+                    return None;
+                }
+            } else {
+                let plan = super::metal_schedule::candidate(&program, shapes).map(Arc::new);
+                self.metal_plans.insert(
+                    class.class_id,
+                    MetalPlanState {
+                        shapes: shapes.to_vec(),
+                        plan,
+                        module: None,
+                        failed: false,
+                    },
+                );
+            }
+            let plan = self.metal_plans.get(&class.class_id)?.plan.clone()?;
+            let lanes = u64::from(geometry.grid[0]).checked_mul(u64::from(geometry.block[0]))?;
+            let shape_bytes = |slot: usize, width: u64| {
+                shapes
+                    .get(slot)?
+                    .iter()
+                    .try_fold(width, |a, n| a.checked_mul(*n))
+            };
+            if shape_bytes(1, 4)? != *table_bytes
+                || shape_bytes(2, 1)? != *prefix_bytes
+                || shape_bytes(3, 4)? != *output_bytes
+            {
+                return None;
+            }
+            if !super::metal_schedule::valid_resources(
+                [*table, *prefix, *output],
+                [table_handle.id(), prefix_handle.id(), output_handle.id()],
+                *fault,
+                *output_bytes,
+                lanes,
+            ) {
+                return None;
+            }
+            let table_facts = self.session.upload_facts(table_handle);
+            let prefix_facts = self.session.upload_facts(prefix_handle);
+            let table_facts = table_facts?;
+            let prefix_facts = prefix_facts?;
+            if table_facts.bytes != *table_bytes || prefix_facts.bytes != *prefix_bytes {
+                return None;
+            }
+            if !super::metal_schedule::admits(
+                &plan,
+                start,
+                lanes,
+                table_facts.i32_min?,
+                table_facts.i32_max?,
+                prefix_facts.u8_max,
+            ) {
+                return None;
+            }
+            let cached = self.metal_plans.get(&class.class_id)?;
+            if cached.failed {
+                return None;
+            }
+            let module = if let Some(module) = cached.module {
+                module
+            } else {
+                let source = ModuleSource::new(
+                    plan.source.as_bytes().to_vec(),
+                    vec!["scheduled_producer".to_owned()],
+                );
+                match self.session.compile(&source) {
+                    Ok(module) => {
+                        self.metal_plans.get_mut(&class.class_id)?.module = Some(module);
+                        module
+                    }
+                    Err(error) => {
+                        self.metal_plans.get_mut(&class.class_id)?.failed = true;
+                        if !error.is_recoverable() {
+                            fatal = Some(error);
+                        }
+                        return None;
+                    }
+                }
+            };
+            Some((
+                module,
+                LaunchGeometry::new([plan.rows, 1, 1], [128, 1, 1]),
+                [table_handle, prefix_handle],
+            ))
+        })();
+        match fatal {
+            Some(error) => Err(error),
+            None => Ok(result),
+        }
+    }
+
     /// Submit one launch on the ordinary path: the private-placement runtime's
     /// partition configure, the launch (spanned when planned) with its submit
     /// timing, and the stage's fault record queued once its launch is encoded:
@@ -4657,6 +5217,7 @@ impl SessionKernelDispatcher {
         slots: &[LaunchSlot],
         launch_span: Option<&LaunchSpan>,
         record: Option<Reservation>,
+        readonly: Option<&[SessionHandle]>,
         span: Span,
     ) -> Result<(), RunnerError> {
         if self.private_facts_enabled {
@@ -4703,12 +5264,22 @@ impl SessionKernelDispatcher {
         let submit_started = std::time::Instant::now();
         let submit_waited_before = self.session.blocking_wait_ns();
         self.settlement_proven = false;
-        let result = with_launch_args(slots, |args| match launch_span {
-            Some(launch_span) => {
+        let result = with_launch_args(slots, |args| match (launch_span, readonly) {
+            (None, Some(readonly)) => {
+                // SAFETY: the registered producer is admitted only for its
+                // validated read-only table and prefix bindings; all other
+                // bindings, including the fault record, are physically disjoint.
+                unsafe {
+                    self.session
+                        .launch_with_readonly(module, entry, args, geometry, readonly)
+                }
+            }
+            (Some(launch_span), None) => {
                 self.session
                     .launch_spanned(module, entry, args, geometry, launch_span)
             }
-            None => self.session.launch(module, entry, args, geometry),
+            (None, None) => self.session.launch(module, entry, args, geometry),
+            (Some(_), Some(_)) => unreachable!("scheduled producer cannot be spanned"),
         });
         let submit_ns = u64::try_from(submit_started.elapsed().as_nanos()).unwrap_or(u64::MAX);
         let submit_wait_ns = self
@@ -4732,6 +5303,7 @@ impl SessionKernelDispatcher {
             .launch_submit_ns
             .saturating_add(submit_ns.saturating_sub(submit_wait_ns));
         self.remember_launch(launch_id);
+        self.trace_kir_launch(function, entry, launch_id, unit, stage, slots);
         if let Some(record) = record {
             self.faults
                 .enqueue_one(function, &unit.entry, span, record, launch_id);
@@ -4764,6 +5336,7 @@ impl SessionKernelDispatcher {
             &launch.slots,
             launch.span.as_ref(),
             launch.record,
+            None,
             span,
         )
     }

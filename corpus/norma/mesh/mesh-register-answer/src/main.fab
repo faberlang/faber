@@ -1,0 +1,435 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:channel" let ch
+
+import from "norma:console"
+
+import from "norma:fs"
+
+import from "norma:mesh"
+
+import from "norma:time"
+
+class Pair {
+    let signed a = 0
+    let signed b = 0
+}
+
+answer '@acme/svc:double' (signed n) → signed {
+    return n * 2
+}
+
+answer '@acme/svc:sum_pair' (Pair p) → signed {
+    return p.a + p.b
+}
+
+answer '@acme/svc:make_pair' (signed n) → Pair {
+    return Pair { a ← n, b ← n * 2 }
+}
+
+answer '@acme/svc:checked_double' (signed n) → signed ⇥ string {
+    if n ≺ 0 then throw "negative"
+
+    return n * 2
+}
+
+answer '@acme/svc:seq' (signed n) generator → signed ⇥ string {
+    if n ≺ 0 then throw "negative"
+
+    for exclusive n let i {
+        yield i * 10
+    }
+}
+
+answer '@acme/svc:big_seq' (signed count) generator → string {
+    mut string pad ← "a"
+
+    for exclusive 16 {
+        pad ← pad + pad
+    }
+
+    for exclusive count let i {
+        yield "§:§"(i, pad)
+    }
+}
+
+answer '@acme/svc:oversized_seq' (signed ?) generator → string {
+    mut string big ← "b"
+
+    for exclusive 20 {
+        big ← big + big
+    }
+
+    mut string extra ← "b"
+
+    for exclusive 18 {
+        extra ← extra + extra
+    }
+
+    yield "small-head"
+    yield "big:§§"(big, extra)
+    yield "small-tail"
+}
+
+fn has_route(mesh.Node node, string target) → bool {
+    let list<mesh.RouteEntry> rows ← node.routes() ⊥ empty
+
+    for from rows let r {
+        if r.route ≡ target then return true
+    }
+
+    return false
+}
+
+fn wait_route_state(mesh.Node node, string target, bool want_present) → bool {
+    for exclusive 200 {
+        if has_route(node, target) ≡ want_present then return true
+
+        time.sleep(15)
+    }
+
+    return false
+}
+
+fn link_pair(mesh.Node a, signed a_id, string a_sock, mesh.Node b, signed b_id, string b_sock) → bool {
+    let bool ok_a ← a.add_link(b_id, b_sock) ⊥ false
+    let bool ok_b ← b.add_link(a_id, a_sock) ⊥ false
+    return ok_a and ok_b
+}
+
+fn roundtrip_serving(mesh.Node src, mesh.Node dst, signed req_id, string route, value payload) → mesh.Event {
+    let void ? ← src.call_async(req_id, route, payload) ⊥ pass
+
+    for exclusive 150 {
+        let bool ? ← dst.serve_once(20, 16) ⊥ false
+        let list<mesh.Event> evs ← src.next_events(20, 16) ⊥ empty
+
+        for from evs let ev {
+            if ev.kind ≡ "reply" and ev.req_id ≡ req_id {
+                return ev
+            }
+        }
+    }
+
+    return mesh.Event {}
+}
+
+fn check_explicit_opt_in(mesh.Node n0, mesh.Node n2) → bool {
+    time.sleep(40)
+
+    if has_route(n0, "@acme/svc:double") then return false
+
+    mut bool got_not_found ← false
+
+    do {
+        n2.register("@acme/svc:does_not_exist")
+    }
+    catch err {
+        match err {
+            case NotFound let ? then got_not_found ← true
+            default then got_not_found ← false
+        }
+    }
+
+    return got_not_found
+}
+
+fn check_mesh_answer_dispatch(mesh.Node n0, mesh.Node n1, mesh.Node n2) → bool {
+    let mesh.Event ev1 ← roundtrip_serving(n0, n2, 1, "@acme/svc:double", 21 ↦ value)
+    let signed dbl ↤ ev1.data ⊥ -1
+
+    if ¬ ev1.ok or ev1.hops ≢ 2 or dbl ≢ 42 {
+        return false
+    }
+
+    let mesh.Event bad ← roundtrip_serving(n0, n2, 2, "@acme/svc:double", "wrong" ↦ value)
+
+    if bad.ok or bad.error ≢ "invalid_argument" {
+        return false
+    }
+
+    let mesh.Event ev3 ← roundtrip_serving(n0, n2, 3, "@acme/svc:sum_pair", Pair { a ← 15, b ← 27 } ↦ value)
+    let signed sum_out ↤ ev3.data ⊥ -1
+
+    if ¬ ev3.ok or ev3.hops ≢ 2 or sum_out ≢ 42 {
+        return false
+    }
+
+    let mesh.Event ev4 ← roundtrip_serving(n0, n2, 4, "@acme/svc:make_pair", 14 ↦ value)
+    let Pair made ↤ ev4.data ⊥ Pair {}
+
+    if ¬ ev4.ok or made.a ≢ 14 or made.b ≢ 28 {
+        return false
+    }
+
+    let mesh.Event ev5 ← roundtrip_serving(n0, n2, 5, "@acme/svc:checked_double", 10 ↦ value)
+    let signed ok_chk ↤ ev5.data ⊥ -1
+
+    if ¬ ev5.ok or ok_chk ≢ 20 {
+        return false
+    }
+
+    let mesh.Event ev6 ← roundtrip_serving(n0, n2, 6, "@acme/svc:checked_double", -3 ↦ value)
+
+    if ev6.ok or ev6.error ≢ "negative" {
+        return false
+    }
+
+    let mesh.Event ev7 ← roundtrip_serving(n0, n2, 7, "@acme/svc:seq", 3 ↦ value)
+    let list<signed> seq_out ↤ ev7.data ⊥ empty
+
+    if ¬ ev7.ok or seq_out.length() ≢ 3 or seq_out[0] ≢ 0 or seq_out[1] ≢ 10 or seq_out[2] ≢ 20 {
+        return false
+    }
+
+    let mesh.Event ev8 ← roundtrip_serving(n0, n2, 8, "@acme/svc:seq", -1 ↦ value)
+
+    if ev8.ok or ev8.error ≢ "negative" {
+        return false
+    }
+
+    let mesh.NodeStats st1 ← n1.stats() ⊥ mesh.NodeStats {}
+    return st1.transit_forwarded ≽ 16 and st1.local_served ≡ 0
+}
+
+fn wait_channel_event(ch.Listener listener, signed sid) → ch.Event {
+    for exclusive 50 {
+        let bool ? ← listener.serve_once(20, 64)
+        let list<ch.Event> evs ← ch.next_events(20, 64)
+
+        for from evs let ev {
+            if (ev.kind ≡ "item" or ev.kind ≡ "error") and ev.stream_id ≡ sid {
+                return ev
+            }
+        }
+    }
+
+    return ch.Event {}
+}
+
+fn collect_channel_stream_ints(ch.Listener listener, signed sid) → list<signed> {
+    let bool ? ← listener.serve_once(200, 64)
+    mut list<signed> streamed ← empty
+    mut bool stream_done ← false
+
+    for exclusive 50 while ¬ stream_done {
+        let list<ch.Event> evs ← ch.next_events(25, 64)
+
+        for from evs let ev {
+            if ev.kind ≡ "item" and ev.stream_id ≡ sid {
+                let signed v ↤ ev.data ⊥ -1
+                streamed.append(v)
+            }
+            elif ev.kind ≡ "done" and ev.stream_id ≡ sid {
+                stream_done ← true
+            }
+        }
+    }
+
+    return streamed
+}
+
+fn drain_big_seq_step(signed sid, signed expected_start) → list<signed> {
+    mut signed got ← expected_start
+    mut signed done ← 0
+    mut signed bad ← 0
+    let list<ch.Event> evs ← ch.next_events(25, 64)
+
+    for from evs let ev {
+        if ev.stream_id ≢ sid then continue
+
+        if ev.kind ≡ "item" {
+            let string chunk ↤ ev.data ⊥ ""
+            let string prefix ← "§:"(got)
+
+            if chunk.length() ≼ 65536 or ¬ chunk.starts_with(prefix) {
+                bad ← 1
+            }
+
+            got ← got + 1
+        }
+        elif ev.kind ≡ "done" {
+            done ← 1
+        }
+        elif ev.kind ≡ "error" {
+            bad ← 1
+            done ← 1
+        }
+    }
+
+    return [got, done, bad]
+}
+
+fn check_channel_backpressure_stream(ch.Listener listener) → bool {
+    let signed total ← 24
+    let signed sid ← ch.open_stream("rpc", "@acme/svc:big_seq", total ↦ value) ⊥ 0
+
+    if sid ≡ 0 then return false
+
+    let bool ? ← listener.serve_once(200, 64)
+    mut signed got ← 0
+    mut signed done ← 0
+    mut signed bad ← 0
+
+    for exclusive 10 while done ≡ 0 {
+        let list<signed> step ← drain_big_seq_step(sid, got)
+        let signed prev ← got
+        got ← step[0]
+        done ← step[1]
+        bad ← bad + step[2]
+
+        if got ≡ prev then break
+    }
+
+    if got ≡ 0 or got ≽ total or done ≢ 0 or bad ≢ 0 {
+        ch.close_stream(sid)
+        return false
+    }
+
+    for exclusive 200 while done ≡ 0 {
+        let bool ? ← listener.serve_once(5, 64)
+        let list<signed> step ← drain_big_seq_step(sid, got)
+        got ← step[0]
+        done ← step[1]
+        bad ← bad + step[2]
+    }
+
+    ch.close_stream(sid)
+    return got ≡ total and done ≡ 1 and bad ≡ 0
+}
+
+fn collect_channel_stream_strings(ch.Listener listener, signed sid) → list<string> {
+    mut list<string> items ← empty
+    mut bool done ← false
+
+    for exclusive 200 while ¬ done {
+        let bool ? ← listener.serve_once(5, 64)
+        let list<ch.Event> evs ← ch.next_events(25, 64)
+
+        for from evs let ev {
+            if ev.stream_id ≢ sid then continue
+
+            if ev.kind ≡ "item" {
+                let string chunk ↤ ev.data ⊥ ""
+                items.append(chunk)
+            }
+            elif ev.kind ≡ "done" {
+                done ← true
+            }
+            elif ev.kind ≡ "error" {
+                return empty
+            }
+        }
+    }
+
+    if ¬ done then return empty
+
+    return items
+}
+
+fn check_channel_oversized_stream(ch.Listener listener) → bool {
+    let signed sid ← ch.open_stream("rpc", "@acme/svc:oversized_seq", 0 ↦ value) ⊥ 0
+
+    if sid ≡ 0 then return false
+
+    let list<string> items ← collect_channel_stream_strings(listener, sid)
+    ch.close_stream(sid)
+
+    if items.length() ≢ 3 then return false
+
+    return items[0] ≡ "small-head" and items[1].length() ≡ 1310724 and items[1].starts_with("big:") and items[2] ≡ "small-tail"
+}
+
+fn check_channel_listener_register(string dir) → bool {
+    let string sock ← fs.join([dir, "rpc.sock"])
+    let ch.Listener ∪ none maybe ← ch.open_listener("rpc", sock, true) ⊥ null
+
+    if maybe ⊨ none then return false
+
+    let ch.Listener listener ← maybe
+    mut bool missing_rejected ← false
+
+    do {
+        listener.register("@acme/svc:missing")
+    }
+    catch err {
+        match err {
+            case NotFound let ? then missing_rejected ← true
+            default then missing_rejected ← false
+        }
+    }
+
+    if ¬ missing_rejected then return false
+
+    let void ? ← listener.register("@acme/svc:double") ⊥ pass
+    let void ? ← listener.register("@acme/svc:checked_double") ⊥ pass
+    let void ? ← listener.register("@acme/svc:seq") ⊥ pass
+    let void ? ← listener.register("@acme/svc:big_seq") ⊥ pass
+    let void ? ← listener.register("@acme/svc:oversized_seq") ⊥ pass
+    let bool connected ← ch.connect("rpc", sock) ⊥ false
+
+    if ¬ connected then return false
+
+    let signed sid1 ← ch.open_stream("rpc", "@acme/svc:double", 21 ↦ value) ⊥ 0
+    let ch.Event r1 ← wait_channel_event(listener, sid1)
+    let signed v1 ↤ r1.data ⊥ -1
+    ch.close_stream(sid1)
+    let signed sid2 ← ch.open_stream("rpc", "@acme/svc:checked_double", -7 ↦ value) ⊥ 0
+    let ch.Event r2 ← wait_channel_event(listener, sid2)
+    ch.close_stream(sid2)
+    let signed sid3 ← ch.open_stream("rpc", "@acme/svc:seq", 3 ↦ value) ⊥ 0
+    let list<signed> streamed ← collect_channel_stream_ints(listener, sid3)
+    ch.close_stream(sid3)
+    let bool ok_bp ← check_channel_backpressure_stream(listener)
+    let bool ok_over ← check_channel_oversized_stream(listener)
+    let bool ? ← ch.disconnect("rpc")
+    let bool ? ← listener.stop()
+    let bool ok_rpc ← r1.kind ≡ "item" and v1 ≡ 42 and r2.kind ≡ "error" and r2.error ≡ "negative"
+    let bool ok_stream ← streamed.length() ≡ 3 and streamed[0] ≡ 0 and streamed[1] ≡ 10 and streamed[2] ≡ 20
+    return ok_rpc and ok_stream and ok_bp and ok_over
+}
+
+main {
+    let string dir ← fs.create_temp_dir("", "fmesh-ans-")
+    let string s0 ← fs.join([dir, "n-0.sock"])
+    let string s1 ← fs.join([dir, "n-1.sock"])
+    let string s2 ← fs.join([dir, "n-2.sock"])
+    let mesh.Node n0 ← mesh.start_node(0, s0)
+    let mesh.Node n1 ← mesh.start_node(1, s1)
+    let mesh.Node n2 ← mesh.start_node(2, s2)
+    assert link_pair(n0, 0, s0, n1, 1, s1)
+    assert link_pair(n1, 1, s1, n2, 2, s2)
+
+    assert check_explicit_opt_in(n0, n2)
+    n2.register("@acme/svc:double")
+    n2.register("@acme/svc:sum_pair")
+    n2.register("@acme/svc:make_pair")
+    n2.register("  @acme/svc:checked_double  ")
+    n2.register("@acme/svc:seq")
+    assert wait_route_state(n0, "@acme/svc:double", true)
+    assert wait_route_state(n0, "@acme/svc:sum_pair", true)
+    assert wait_route_state(n0, "@acme/svc:make_pair", true)
+    assert wait_route_state(n0, "@acme/svc:checked_double", true)
+    assert wait_route_state(n0, "@acme/svc:seq", true)
+    assert check_mesh_answer_dispatch(n0, n1, n2)
+
+    assert n2.unregister("@acme/svc:double")
+    assert wait_route_state(n0, "@acme/svc:double", false)
+    let mesh.Event gone ← roundtrip_serving(n0, n2, 9, "@acme/svc:double", 5 ↦ value)
+    assert ¬ gone.ok and gone.error ≡ "no_route"
+
+    assert check_channel_listener_register(dir)
+    assert n0.stop()
+    assert n1.stop()
+    assert n2.stop()
+    let void ? ← fs.remove_tree(dir) ⊥ pass
+    console.out ⇇ "§\n"("mesh-register-answer-ok")
+}
+
++++ text stdout
+mesh-register-answer-ok

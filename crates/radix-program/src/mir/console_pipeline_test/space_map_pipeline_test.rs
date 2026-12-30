@@ -3,8 +3,7 @@ use super::*;
 #[test]
 fn space_map_saves_values_and_membership_without_filling_holes() {
     let output = run_case_clif_jit(
-        r#"
-+++ toml
+        r#"+++ toml
 locale = "en"
 +++ faber
 space Grid {
@@ -28,9 +27,9 @@ main {
     let signed sum ← reduce via sum from Grid at [i, j] let p {
         return result.values[[i, j]]
     }
-    let signed minimum ← (reduce via min from Grid at [i, j] let p {
+    let signed minimum ← reduce via min from Grid at [i, j] let p {
         return result.values[[i, j]]
-    }) coalesce 0
+    }
     let signed direct ← reduce via sum from Grid let p {
         return p.x * p.x * p.y
     }

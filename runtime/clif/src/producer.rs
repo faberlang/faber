@@ -1,39 +1,40 @@
 //! Resumable producers: the runtime half of lazy generator streams.
 //!
-//! A CLIF frame is a native C-ABI frame: it cannot be parked and resumed the
-//! way the MIR interpreter parks a generator frame, so a producer body runs
-//! on its own OS thread and the consumer resumes it one value at a time
-//! through a rendezvous hand-off (`std::sync::mpsc` channels of capacity
-//! zero: every `send` blocks until the other side receives). Exactly one
-//! side runs at any moment — a producer acts only between the consumer's
-//! `producer_next` and the yield or terminal outcome it answers with — so
-//! the ordering of producer and consumer effects is the same as lazy
-//! evaluation, which is what a stepped cursor stream must keep observable.
+//! The registry supports two execution modes. A threaded producer registers
+//! dormant; its first pull allocates a worker and zero-capacity rendezvous
+//! channels. The body runs on that worker and yields one value at a time to
+//! the consumer. A worker spawn failure traps as an operating-system error.
+//! A stackless producer instead invokes a direct resume callback on the thread
+//! that registered it; it never starts a worker. Neither mode holds the
+//! registry lock while executing producer code, so callbacks may drive nested
+//! producers.
 //!
-//! WHY a thread: the alternatives were running the producer eagerly (reorders
-//! and duplicates effects, precisely what the CLIF capability check refuses)
-//! and stack switching (not available to this archive). A thread per producer
-//! is simple and correct.
+//! Finishing an unread producer runs no body or callback. For a threaded
+//! producer, finishing or resetting a registered parked entry drops its
+//! rendezvous channels; a body parked at yield receives `YIELD_CANCELLED` and
+//! must clean up without further user effects. The runtime joins that worker
+//! before returning. An in-flight pull handles its entry when it returns. For a stackless
+//! producer that has yielded, finishing or owner-thread reset invokes its
+//! callback with the cancellation flag set, so the frame can clean up without
+//! further user effects. On completion or failure the callback must perform
+//! terminal cleanup itself; it does not receive cancellation afterward. The
+//! caller owns the frame storage.
 //!
-//! Cancellation is disconnection, not unwinding: `producer_finish` (and
-//! `reset_producers`) drops the consumer's channel ends, waking any park the
-//! producer is in. A producer parked inside [`__faber_clif_v1_producer_yield`]
-//! receives [`YIELD_CANCELLED`] (`-1`) across the C-ABI boundary without
-//! unwinding an `extern "C"` frame; generated bodies immediately branch to
-//! their clean generator return path (leaving the frame and finishing any
-//! nested stepped cursors) without running further producer effects. A
-//! producer never yet resumed, or parked delivering its terminal outcome,
-//! likewise exits cleanly. `producer_finish` then joins the producer's OS
-//! thread before returning so no thread or stack leaks and at most one host
-//! thread touches the arena at any instant.
+//! Stackless callbacks and their frames are confined to the registering thread.
+//! Foreign `next` and `finish` calls fail closed without taking the entry, and
+//! a foreign reset preserves it for its owner. The caller must keep the frame
+//! and its arena alive through completion or owner-thread cancellation and
+//! destroy the arena on that thread after cleanup.
 //!
-//! A producer error is carried to the consumer's `next`: the body ends by
-//! returning, `0` for normal completion and any other return as the error
-//! payload, and `producer_next` reports the error and its payload instead of
-//! exhaustion.
+//! `producer_next` reports status separately from its output: `1` yields bits,
+//! `0` means completion or an inaccessible handle, and `-1` reports an error
+//! payload, including zero. A threaded body normally returns zero for completion
+//! or a nonzero error payload; `producer_fail` records an explicit payload,
+//! including zero. A stackless callback returns the status and writes the raw
+//! yielded value or error payload to its output cell.
 //!
-//! Handles are run-scoped like the conversation handles: a generation plus a
-//! one-based index, with 0 the fail-closed "no producer" value. The ABI table
+//! Handles are run-scoped like conversation handles: a generation plus a
+//! one-based index, with `0` the fail-closed "no producer" value. The ABI table
 //! in `crates/radix-mir-clif` owns the signatures and export identity, and its
 //! `tests/abi_symbols.rs` keeps table and export in agreement.
 
@@ -49,6 +50,8 @@ use std::thread::JoinHandle;
 /// ends by returning — `0` for normal completion, any other return as the
 /// error payload carried to the consumer's next.
 pub type ProducerFn = unsafe extern "C" fn(env: *mut c_void) -> i64;
+/// Direct callback with independent status and raw payload.
+pub type StacklessProducerFn = unsafe extern "C" fn(*mut u8, *mut i64, i8) -> i8;
 
 /// `producer_next` status: a value crossed into the out cell.
 const NEXT_VALUE: i8 = 1;
@@ -111,21 +114,55 @@ struct ProducerSide {
 
 thread_local! {
     static SIDE: RefCell<Option<ProducerSide>> = const { RefCell::new(None) };
+    static STACKLESS_DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    #[cfg(test)]
+    static FAIL_WORKER_START: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// One live producer from the consumer's side: the ends of the rendezvous
-/// pair the body holds the other halves of, and the body's thread. Dropping
-/// this is cancellation: the body's parks all resolve as disconnection.
+/// One producer, dormant until first demand.
 struct ProducerEntry {
-    /// The run generation the handle was issued in; a restore after a reset
+    /// The generation the handle was issued with; a restore after a reset
     /// drops the entry instead of aliasing a future handle.
     generation: u32,
-    /// Resume signal: one `()` per permitted run of the body.
-    resume: SyncSender<()>,
-    /// The next yield or terminal outcome.
-    outcome: Receiver<Outcome>,
-    /// The body's thread. Joined on both terminal outcomes and cancellation.
-    join: Option<JoinHandle<()>>,
+    order: u64,
+    owner: Option<std::thread::ThreadId>,
+    state: ProducerState,
+}
+
+struct StacklessGuard;
+impl StacklessGuard {
+    fn enter() -> Self {
+        STACKLESS_DEPTH.with(|depth| depth.set(depth.get() + 1));
+        Self
+    }
+}
+impl Drop for StacklessGuard {
+    fn drop(&mut self) {
+        STACKLESS_DEPTH.with(|depth| depth.set(depth.get() - 1));
+    }
+}
+impl ProducerEntry {
+    fn accessible(&self) -> bool {
+        self.owner
+            .is_none_or(|owner| owner == std::thread::current().id())
+    }
+}
+
+enum ProducerState {
+    Stackless {
+        body: StacklessProducerFn,
+        env: SendPtr,
+        yielded: bool,
+    },
+    Dormant {
+        body: ProducerFn,
+        env: SendPtr,
+    },
+    Running {
+        resume: SyncSender<()>,
+        outcome: Receiver<Outcome>,
+        join: JoinHandle<()>,
+    },
 }
 
 /// One table slot. A slot whose producer is mid-rendezvous stays reserved:
@@ -137,16 +174,19 @@ enum Slot {
     /// A resumable producer, parked between steps.
     Live(Box<ProducerEntry>),
     /// Taken out by a `producer_next` that is running its body now.
-    InFlight,
+    InFlight(u32, Option<std::thread::ThreadId>),
 }
 
-/// The process-global producer table. Handles combine a run generation with a
+/// The process-global producer table. Handles combine a per-slot generation with a
 /// one-based slot index, so a reset cannot make an old handle resolve to a
 /// producer installed by a later run, and an in-flight slot is never reissued,
 /// so a nested producer cannot alias the producer whose body started it.
 struct ProducerTable {
-    generation: u32,
     slots: Vec<Slot>,
+    /// Last issued generation for each slot, retained across resets.
+    generations: Vec<u32>,
+    free: Vec<usize>,
+    next_order: u64,
 }
 
 const HANDLE_INDEX_MASK: u64 = u32::MAX as u64;
@@ -155,29 +195,26 @@ const MAX_HANDLE_GENERATION: u32 = (i64::MAX as u64 >> 32) as u32;
 impl ProducerTable {
     const fn new() -> Self {
         Self {
-            generation: 1,
             slots: Vec::new(),
+            generations: Vec::new(),
+            free: Vec::new(),
+            next_order: 0,
         }
     }
 
-    /// Take every live producer out for cancellation and invalidate all
-    /// handles. Callers must close the returned entries after releasing the
-    /// table lock. Generation exhaustion permanently disables new handles
-    /// rather than allowing an old generation to be reused.
+    /// Take accessible registered entries for cancellation and invalidate their
+    /// handles. In-flight entries are invalidated and handled by their pull on
+    /// return; foreign-owned stackless entries and reservations stay intact.
+    /// Close returned entries after releasing the lock. Retain generation
+    /// high-water marks to prevent stale handle reuse.
+    #[cfg(test)]
     fn reset(&mut self) -> Vec<Box<ProducerEntry>> {
-        let entries = self
-            .slots
-            .drain(..)
-            .filter_map(|slot| match slot {
-                Slot::Live(entry) => Some(entry),
-                Slot::Free | Slot::InFlight => None,
-            })
-            .collect();
-        self.generation = if self.generation == 0 || self.generation == MAX_HANDLE_GENERATION {
-            0
-        } else {
-            self.generation + 1
-        };
+        let (handles, mut entries) = self.reset_handles();
+        for handle in handles {
+            if let Some(entry) = self.cancel(handle) {
+                entries.push(entry);
+            }
+        }
         entries
     }
 
@@ -185,43 +222,84 @@ impl ProducerTable {
     /// back when the generation or slot index cannot be represented by the ABI
     /// handle so the caller can cancel and join it outside the table lock.
     fn register(&mut self, mut entry: ProducerEntry) -> Result<i64, ProducerEntry> {
-        if self.generation == 0 {
+        let Some(order) = self.next_order.checked_add(1) else {
             return Err(entry);
-        }
-        let slot = self
-            .slots
-            .iter()
-            .position(|slot| matches!(slot, Slot::Free))
-            .unwrap_or(self.slots.len());
+        };
+        let slot = self.free.last().copied().unwrap_or(self.slots.len());
         let Some(index) = u32::try_from(slot)
             .ok()
             .and_then(|index| index.checked_add(1))
         else {
             return Err(entry);
         };
-        let encoded = (u64::from(self.generation) << 32) | u64::from(index);
+        let generation = self.generations.get(slot).copied().unwrap_or(0) + 1;
+        let encoded = (u64::from(generation) << 32) | u64::from(index);
         let Ok(handle) = i64::try_from(encoded) else {
             return Err(entry);
         };
-        entry.generation = self.generation;
+        entry.generation = generation;
+        entry.order = order;
+        self.next_order = order;
         if slot == self.slots.len() {
             self.slots.push(Slot::Live(Box::new(entry)));
+            self.generations.push(generation);
         } else {
+            self.free.pop();
             self.slots[slot] = Slot::Live(Box::new(entry));
+            self.generations[slot] = generation;
         }
         Ok(handle)
     }
 
-    /// The slot index a handle of the current generation names.
-    fn index(&self, handle: i64) -> Option<usize> {
+    /// Invalidate in-flight reservations, but leave parked entries reachable
+    /// until their turn. Parents register before children, so cancellation of a
+    /// parent can synchronously finish a child through its ordinary handle.
+    fn reset_handles(&mut self) -> (Vec<i64>, Vec<Box<ProducerEntry>>) {
+        let mut handles = Vec::new();
+        let mut threaded = Vec::new();
+        for (index, slot) in self.slots.iter_mut().enumerate() {
+            match slot {
+                Slot::Live(entry) if entry.owner.is_some() && entry.accessible() => {
+                    let encoded = (u64::from(entry.generation) << 32) | (index as u64 + 1);
+                    handles.push((entry.order, encoded as i64));
+                }
+                Slot::Live(entry) if entry.owner.is_none() => {
+                    if let Slot::Live(entry) = std::mem::replace(slot, Slot::Free) {
+                        threaded.push(entry);
+                        if self.generations[index] < MAX_HANDLE_GENERATION {
+                            self.free.push(index);
+                        }
+                    }
+                }
+                Slot::InFlight(_, owner)
+                    if owner.is_none_or(|owner| owner == std::thread::current().id()) =>
+                {
+                    *slot = Slot::Free;
+                    if self.generations[index] < MAX_HANDLE_GENERATION {
+                        self.free.push(index);
+                    }
+                }
+                _ => {}
+            }
+        }
+        handles.sort_unstable_by_key(|(order, _)| *order);
+        (
+            handles.into_iter().map(|(_, handle)| handle).collect(),
+            threaded,
+        )
+    }
+
+    /// Decode a handle's slot index; the slot validates its generation.
+    fn decode(handle: i64) -> Option<(usize, u32)> {
         let encoded = u64::try_from(handle).ok()?;
         let generation = u32::try_from(encoded >> 32).ok()?;
-        if generation == 0 || generation != self.generation {
+        if generation == 0 {
             return None;
         }
-        usize::try_from(encoded & HANDLE_INDEX_MASK)
+        let index = usize::try_from(encoded & HANDLE_INDEX_MASK)
             .ok()?
-            .checked_sub(1)
+            .checked_sub(1)?;
+        Some((index, generation))
     }
 
     /// Take a live entry out for one rendezvous, leaving its slot reserved
@@ -231,28 +309,39 @@ impl ProducerTable {
     /// `None` for handle 0, a negative handle, a handle from another
     /// generation, or a slot not live (a finished or in-flight handle).
     fn resume(&mut self, handle: i64) -> Option<(usize, Box<ProducerEntry>)> {
-        let index = self.index(handle)?;
+        let (index, generation) = Self::decode(handle)?;
         let slot = self.slots.get_mut(index)?;
-        if !matches!(slot, Slot::Live(_)) {
+        if !matches!(slot, Slot::Live(entry) if entry.generation == generation && entry.accessible())
+        {
             return None;
         }
-        match std::mem::replace(slot, Slot::InFlight) {
+        let owner = match slot {
+            Slot::Live(entry) => entry.owner,
+            _ => None,
+        };
+        match std::mem::replace(slot, Slot::InFlight(generation, owner)) {
             Slot::Live(entry) => Some((index, entry)),
-            Slot::Free | Slot::InFlight => None,
+            Slot::Free | Slot::InFlight(_, _) => None,
         }
     }
 
     /// Remove a live entry for good (a cancel), freeing its slot. An
     /// in-flight or free slot is left as it is.
     fn cancel(&mut self, handle: i64) -> Option<Box<ProducerEntry>> {
-        let index = self.index(handle)?;
+        let (index, generation) = Self::decode(handle)?;
         let slot = self.slots.get_mut(index)?;
-        if !matches!(slot, Slot::Live(_)) {
+        if !matches!(slot, Slot::Live(entry) if entry.generation == generation && entry.accessible())
+        {
             return None;
         }
         match std::mem::replace(slot, Slot::Free) {
-            Slot::Live(entry) => Some(entry),
-            Slot::Free | Slot::InFlight => None,
+            Slot::Live(entry) => {
+                if generation < MAX_HANDLE_GENERATION {
+                    self.free.push(index);
+                }
+                Some(entry)
+            }
+            Slot::Free | Slot::InFlight(_, _) => None,
         }
     }
 
@@ -261,9 +350,8 @@ impl ProducerTable {
     /// hands the entry back so the caller cancels and joins it outside the
     /// table lock rather than aliasing a live handle.
     fn restore(&mut self, index: usize, entry: Box<ProducerEntry>) -> Option<Box<ProducerEntry>> {
-        if entry.generation == self.generation
-            && let Some(slot) = self.slots.get_mut(index)
-            && matches!(slot, Slot::InFlight)
+        if let Some(slot) = self.slots.get_mut(index)
+            && matches!(slot, Slot::InFlight(generation, _) if *generation == entry.generation)
         {
             *slot = Slot::Live(entry);
             None
@@ -275,11 +363,13 @@ impl ProducerTable {
     /// Free an in-flight reservation whose producer reached its terminal
     /// outcome.
     fn release(&mut self, index: usize, generation: u32) {
-        if generation == self.generation
-            && let Some(slot) = self.slots.get_mut(index)
-            && matches!(slot, Slot::InFlight)
+        if let Some(slot) = self.slots.get_mut(index)
+            && matches!(slot, Slot::InFlight(slot_generation, _) if *slot_generation == generation)
         {
             *slot = Slot::Free;
+            if generation < MAX_HANDLE_GENERATION {
+                self.free.push(index);
+            }
         }
     }
 }
@@ -292,11 +382,19 @@ fn table() -> std::sync::MutexGuard<'static, ProducerTable> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// Cancel and join every live producer and invalidate all handles, before the
-/// arena a run's producers may reference is freed. Called at each run boundary.
+/// Cancel accessible registered entries and join their parked workers outside
+/// the registry lock. In-flight entries are handled when their pull returns;
+/// foreign-owned stackless entries remain registered for their owner. Call at
+/// run boundaries before freeing arenas referenced by the entries being reset.
 pub(crate) fn reset_producers() {
-    let entries = table().reset();
-    for entry in entries {
+    let (handles, threaded) = table().reset_handles();
+    for handle in handles {
+        let entry = table().cancel(handle);
+        if let Some(entry) = entry {
+            close_entry(*entry);
+        }
+    }
+    for entry in threaded {
         close_entry(*entry);
     }
 }
@@ -353,9 +451,9 @@ struct SendPtr(*mut c_void);
 // own, inside the body the consumer supplied for exactly that thread.
 unsafe impl Send for SendPtr {}
 
-/// Start a producer: spawn its thread parked, install it in the table, and
-/// return its run-scoped handle. 0 is the fail-closed "no producer" value: a
-/// null body or a thread the host cannot spawn.
+/// Start a dormant producer. A null body or unavailable handle returns 0.
+/// Thread allocation is deferred until the first pull; failure traps as an
+/// operating-system spawn failure rather than returning a user error.
 ///
 /// # Safety
 ///
@@ -370,28 +468,51 @@ pub unsafe extern "C" fn __faber_clif_v1_producer_start(
     let Some(body) = body else {
         return 0;
     };
-    let (resume_to_body, resume_of_body) = sync_channel::<()>(0);
-    let (deliver_of_body, deliver_to_consumer) = sync_channel::<Outcome>(0);
-    let env = SendPtr(env);
-    ACTIVE_PRODUCER_THREADS.fetch_add(1, Ordering::AcqRel);
-    let Ok(join) = std::thread::Builder::new()
-        .name("faber-producer".to_owned())
-        .spawn(move || {
-            let _guard = ActiveThreadGuard;
-            run_body(body, env, resume_of_body, deliver_of_body);
-        })
-    else {
-        ACTIVE_PRODUCER_THREADS.fetch_sub(1, Ordering::AcqRel);
+    let entry = ProducerEntry {
+        generation: 0,
+        order: 0,
+        owner: STACKLESS_DEPTH
+            .with(|depth| (depth.get() != 0).then(|| std::thread::current().id())),
+        state: ProducerState::Dormant {
+            body,
+            env: SendPtr(env),
+        },
+    };
+    let registered = table().register(entry);
+    match registered {
+        Ok(handle) => handle,
+        Err(entry) => {
+            close_entry(entry);
+            0
+        }
+    }
+}
+
+/// Start a stackless producer without running it or starting a thread.
+///
+/// # Safety
+/// The callback and caller-owned environment must remain valid until completion or finish,
+/// and their arena must be destroyed on the creating thread only after cleanup.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_producer_start_stackless(
+    _arena: *const super::Arena,
+    body: Option<StacklessProducerFn>,
+    env: *mut u8,
+) -> i64 {
+    let Some(body) = body else {
         return 0;
     };
     let entry = ProducerEntry {
         generation: 0,
-        resume: resume_to_body,
-        outcome: deliver_to_consumer,
-        join: Some(join),
+        order: 0,
+        owner: Some(std::thread::current().id()),
+        state: ProducerState::Stackless {
+            body,
+            env: SendPtr(env.cast()),
+            yielded: false,
+        },
     };
-    let registered = table().register(entry);
-    match registered {
+    match table().register(entry) {
         Ok(handle) => handle,
         Err(entry) => {
             close_entry(entry);
@@ -411,15 +532,89 @@ fn write_value(cell: *mut i64, bits: i64) {
 /// Release a producer: drop the consumer's channel ends (waking any parked
 /// receive/yield as disconnection) and join the producer's OS thread.
 fn close_entry(entry: ProducerEntry) {
-    let ProducerEntry {
-        resume,
-        outcome,
-        join,
-        ..
-    } = entry;
-    drop((resume, outcome));
-    if let Some(join) = join {
-        let _ = join.join();
+    match entry.state {
+        ProducerState::Running {
+            resume,
+            outcome,
+            join,
+        } => {
+            drop((resume, outcome));
+            let _ = join.join();
+        }
+        ProducerState::Stackless {
+            body,
+            env,
+            yielded: true,
+            ..
+        } => {
+            let mut ignored = 0;
+            let _guard = StacklessGuard::enter();
+            // SAFETY: a yielded frame is live until cancellation returns.
+            unsafe { body(env.0.cast(), &mut ignored, 1) };
+        }
+        ProducerState::Stackless { yielded: false, .. } | ProducerState::Dormant { .. } => {}
+    }
+}
+
+/// Allocate the rendezvous and worker only on first demand.
+fn start_worker(body: ProducerFn, env: SendPtr, owned: bool) -> std::io::Result<ProducerState> {
+    #[cfg(test)]
+    if FAIL_WORKER_START.with(|fail| fail.replace(false)) {
+        return Err(std::io::Error::other("injected worker start failure"));
+    }
+    let (resume, resume_of_body) = sync_channel(0);
+    let (deliver_of_body, outcome) = sync_channel(0);
+    ACTIVE_PRODUCER_THREADS.fetch_add(1, Ordering::AcqRel);
+    let result = std::thread::Builder::new()
+        .name("faber-producer".to_owned())
+        .spawn(move || {
+            let _guard = ActiveThreadGuard;
+            let _owner_scope = owned.then(StacklessGuard::enter);
+            run_body(body, env, resume_of_body, deliver_of_body);
+        });
+    match result {
+        Ok(join) => Ok(ProducerState::Running {
+            resume,
+            outcome,
+            join,
+        }),
+        Err(error) => {
+            ACTIVE_PRODUCER_THREADS.fetch_sub(1, Ordering::AcqRel);
+            Err(error)
+        }
+    }
+}
+
+impl ProducerState {
+    fn step(&mut self, owned: bool) -> Option<Outcome> {
+        match self {
+            Self::Stackless {
+                body, env, yielded, ..
+            } => {
+                let mut bits = 0;
+                let _guard = StacklessGuard::enter();
+                // SAFETY: the callback and frame remain valid for this producer's lifetime.
+                let status = unsafe { body(env.0.cast(), &mut bits, 0) };
+                *yielded = status == NEXT_VALUE;
+                Some(match status {
+                    NEXT_VALUE => Outcome::Yield(bits),
+                    NEXT_ERROR => Outcome::Error(bits),
+                    _ => Outcome::Done,
+                })
+            }
+            Self::Dormant { body, env } => {
+                *self = start_worker(*body, *env, owned).unwrap_or_else(|error| {
+                    super::exit_trap(
+                        &format!("could not start producer worker: {error}"),
+                        super::TrapKind::OsSpawn,
+                    )
+                });
+                self.step(owned)
+            }
+            Self::Running {
+                resume, outcome, ..
+            } => resume.send(()).ok().and_then(|()| outcome.recv().ok()),
+        }
     }
 }
 
@@ -441,15 +636,11 @@ pub unsafe extern "C" fn __faber_clif_v1_producer_next(
     // The entry is taken out for the whole rendezvous: no lock is held while
     // the body runs, so a producer body may itself start and drive nested
     // producers through these same entries.
-    let Some((index, entry)) = table().resume(handle) else {
+    let Some((index, mut entry)) = table().resume(handle) else {
         write_value(value, 0);
         return NEXT_DONE;
     };
-    let outcome = entry
-        .resume
-        .send(())
-        .ok()
-        .and_then(|()| entry.outcome.recv().ok());
+    let outcome = entry.state.step(entry.owner.is_some());
     match outcome {
         Some(Outcome::Yield(bits)) => {
             let orphaned = table().restore(index, entry);

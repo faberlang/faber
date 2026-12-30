@@ -199,12 +199,22 @@ impl BodyFacts<'_> {
                 iter,
                 coordinates,
                 binding,
+                mutable,
+                mode,
                 filum,
                 body,
                 ..
             } => {
                 self.evaluate(iter);
-                self.visit_tensor_loop(iter, coordinates, *binding, body, None, filum.is_some());
+                self.visit_tensor_loop(
+                    iter,
+                    coordinates,
+                    *binding,
+                    body,
+                    None,
+                    filum.is_some(),
+                    !mutable && matches!(mode, radix_hir::HirForMode::From),
+                );
                 self.declared_range(expr.ty)
             }
             HirExpressionKind::ForLockstep {
@@ -602,6 +612,7 @@ impl BodyFacts<'_> {
                     body,
                     spec.group,
                     false,
+                    true,
                 );
             } else {
                 // `group` is intentionally not evaluated: typecheck refuses
@@ -659,6 +670,7 @@ impl BodyFacts<'_> {
             spec.binding.0,
             spec.body,
             spec.group,
+            false,
             false,
         );
         let declared = self.declared_range(expr.ty);
@@ -935,6 +947,25 @@ impl BodyFacts<'_> {
         if let Some(value) = imported_int_const(self.env.resolver, object, member) {
             self.evaluate(object);
             return AbstractRange::exact(value);
+        }
+        // A point's field is a coordinate value, whose finite axis domain is
+        // distinct from the zero-based position used to index the output.
+        if let HirExpressionKind::Path(def) = object.kind
+            && self.coords.space_point_binders.contains(&def)
+            && let Some(ty) = object.ty
+            && let Type::Point(space) = self.env.types.get(self.env.types.peel_access_marker(ty).1)
+            && let Ok(Some(domain)) = self.env.types.resolve_space_ref_domain_readonly(space)
+            && let Some(axis) = domain.axis(member)
+        {
+            if let Some((lo, hi)) =
+                super::super::space_axis_bounds::integer_bounds(&axis.domain, self.env.types)
+            {
+                self.evaluate(object);
+                return AbstractRange(Some(KernelValueRange {
+                    minimum: KernelRangeExpr::Constant(lo),
+                    maximum: KernelRangeExpr::Constant(hi),
+                }));
+            }
         }
         walk_expr(self, expr);
         self.declared_range(expr.ty)

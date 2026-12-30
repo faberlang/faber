@@ -18,10 +18,22 @@
 
 extern crate self as faber_cli;
 
+/// Prepare and run an agent with a caller-composed host.
+#[cfg(feature = "agent")]
+pub mod agent;
+
 mod cli;
+mod cli_reentry;
+pub use cli_reentry::{CliReentry, configure_cli_reentry};
+use cli_reentry::{cli_command_for, cli_reentry_command, cli_reentry_configured};
+
+mod cli_invocation;
 mod commands;
+pub use cli_invocation::CliInvocation;
 mod explain_locale;
 mod explain_render;
+/// Construct the product-configured compiler tools for in-process hosts.
+pub mod mcp_service;
 // Shared with `build.rs` (which includes the same file); in the lib the code
 // is live only for the contract tests.
 #[cfg_attr(not(test), allow(dead_code))]
@@ -40,6 +52,9 @@ pub mod library;
 pub mod lift;
 
 mod reference_parse;
+
+#[doc(hidden)]
+pub mod runtime_cache;
 
 /// Shared CLI argument records used by `faber` and external device-runtime plugins.
 #[doc(hidden)]
@@ -141,12 +156,72 @@ pub fn package_not_yet(message: impl Into<String>) -> radix::module::diagnostics
 /// No error value is translated here: the dispatcher owns parse failures and unavailable commands,
 /// and each handler reports failure or terminates explicitly rather than returning it to the caller.
 pub fn run_cli() {
+    run_cli_with_args(std::env::args_os());
+}
+
+/// Run the process-owning CLI with an explicit OS argument vector.
+///
+/// The first element is the invoked program name, as in `args_os()`. Its file stem
+/// selects the `fsh` multicall interface; the next element selects a command (or
+/// an internal worker). An empty vector has no program name or command. Arguments
+/// are retained as OS strings, including paths that are not UTF-8.
+///
+/// This has the same process-wide effects, standard streams, and terminating error
+/// paths as [`run_cli`]. Register linked emitters first; callers needing reusable,
+/// non-terminating results should use the compiler or package service APIs instead.
+pub fn run_cli_with_args<I, T>(args: I)
+where
+    I: IntoIterator<Item = T>,
+    T: Into<std::ffi::OsString>,
+{
+    run_cli_with_args_filtered(args, |_| true);
+}
+
+/// Parse and dispatch an invocation only if `allow` accepts its classification.
+///
+/// Returns `false` when declined and `true` when a handler returns normally.
+/// As with [`run_cli_with_args`], handlers and clap may terminate the process.
+/// The callback is not called for clap help or malformed arguments. Internal workers
+/// and the `fsh` multicall entry are classified before their handlers execute.
+pub fn run_cli_with_args_filtered<I, T, F>(args: I, allow: F) -> bool
+where
+    I: IntoIterator<Item = T>,
+    T: Into<std::ffi::OsString>,
+    F: FnOnce(CliInvocation) -> bool,
+{
+    let args: Vec<std::ffi::OsString> = args.into_iter().map(Into::into).collect();
+    let _invocation = commands::InvocationGuard::new(args);
+    let args = commands::invocation_args();
+    if args.get(1).map(std::ffi::OsString::as_os_str)
+        == Some(std::ffi::OsStr::new("--internal-metal-worker"))
+    {
+        if !allow(CliInvocation::InternalMetalWorker) {
+            return false;
+        }
+        if let Err(error) = commands::corpus::metal_worker::run() {
+            eprintln!("metal worker: {error}");
+            std::process::exit(1);
+        }
+        return true;
+    }
+    if args.get(1).map(std::ffi::OsString::as_os_str)
+        == Some(std::ffi::OsStr::new("--internal-corpus-worker"))
+    {
+        if !allow(CliInvocation::InternalCorpusWorker) {
+            return false;
+        }
+        if let Err(error) = commands::corpus::unified_worker::run() {
+            eprintln!("corpus worker: {error}");
+            std::process::exit(1);
+        }
+        return true;
+    }
     restore_default_sigpipe();
     // The CLIF runtime is linked into this binary; hand its entry points to the compiler so
     // build-time `praefixum` evaluation runs on the Cranelift JIT with the linked runtime.
     #[cfg(feature = "mir-clif")]
     package::register_clif_runtime();
-    commands::run();
+    commands::run_with_args_filtered(allow)
 }
 
 /// Restore the default `SIGPIPE` disposition for the rest of the process.

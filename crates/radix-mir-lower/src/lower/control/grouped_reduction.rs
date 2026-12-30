@@ -298,6 +298,8 @@ impl FunctionBuilder<'_> {
             }
             if let Some(body) = body {
                 return self.lower_filum_term_function(FilumTermFunction {
+                    virtual_domain: None,
+                    virtual_filter: None,
                     op: reduce_op,
                     form,
                     coordinates,
@@ -408,6 +410,7 @@ impl FunctionBuilder<'_> {
         }
 
         let declaration = MirFilumReduceOp {
+            virtual_domain: None,
             op: reduce_op,
             form,
             ordered,
@@ -635,6 +638,7 @@ impl FunctionBuilder<'_> {
                 width_refusal: None,
                 tier: radix_mir::device::KernelTier::Default,
                 prelaunch: None,
+                symbol_suffix: None,
             },
         );
         Some(id)
@@ -645,6 +649,8 @@ impl FunctionBuilder<'_> {
     /// Register private device metadata, not an inferred source-less entry role.
     pub(super) fn lower_filum_term_function(&mut self, request: FilumTermFunction<'_>) -> Option<MirOperand> {
         let FilumTermFunction {
+            virtual_domain,
+            virtual_filter,
             op,
             form,
             coordinates,
@@ -660,6 +666,7 @@ impl FunctionBuilder<'_> {
             expr,
         } = request;
         let span = expr.span;
+        let has_fallback = virtual_domain.is_some() && !args.is_empty();
         let term_ty = filum_term_type(body)?;
         let mut excluded = FxHashSet::default();
         excluded.extend(coordinates.iter().map(|(def_id, _)| *def_id));
@@ -723,20 +730,35 @@ impl FunctionBuilder<'_> {
             let ty = reduction_coordinate_type(Some(term_body), None, *def_id).unwrap_or(numerus);
             nested.add_param(*def_id, *name, ty, HirParamMode::Owned, span);
         }
-        let coordinate_facts: Vec<MirFilumCoordinate> = coordinates
-            .iter()
-            .enumerate()
-            .map(|(axis, (_, name))| MirFilumCoordinate {
+        let rank = virtual_domain.map_or(coordinates.len(), |domain| domain.rank());
+        for _ in coordinates.len()..rank {
+            let local = nested.next_local_id();
+            let ty = MirType::semantic(numerus);
+            nested
+                .storage
+                .params
+                .push(MirParam { local, name: None, ty, mode: MirParamMode::Owned, span });
+            nested
+                .storage
+                .locals
+                .push(MirLocalDecl { id: local, name: None, ty, mutable: false, span });
+        }
+        let coordinate_facts: Vec<MirFilumCoordinate> = (0..rank)
+            .map(|axis| MirFilumCoordinate {
                 local: nested.storage.params[coordinate_start + axis].local,
-                name: Some(*name),
+                name: coordinates.get(axis).map(|(_, name)| *name),
             })
             .collect();
         // With a binder conversion the element parameter carries the raw binder; the
         // prelude statement prepended to the helper body declares the authored binder
         // as its own local, so the term statements read the converted value.
-        let element_param = conversion
-            .and_then(|(_, raw)| raw.copied())
-            .or(binding.copied());
+        let element_param = if virtual_domain.is_some() {
+            None
+        } else {
+            conversion
+                .and_then(|(_, raw)| raw.copied())
+                .or(binding.copied())
+        };
         let binder_name = match conversion {
             Some((_, Some(raw))) => Some(raw.1),
             // Extras-only or no conversion: the primary binder names the element.
@@ -757,7 +779,16 @@ impl FunctionBuilder<'_> {
                 .push(MirLocalDecl { id: local, name: None, ty, mutable: false, span });
         }
         let binder_local = nested.storage.params.last()?.local;
-        let blocks = nested.lower_body(term_body);
+        let blocks = if let Some(domain) = virtual_domain {
+            let binding = binding?.0;
+            let coordinate_locals: Vec<_> = coordinate_facts
+                .iter()
+                .map(|coordinate| coordinate.local)
+                .collect();
+            nested.lower_virtual_reduction_term(term_body, domain, binding, &coordinate_locals)?
+        } else {
+            nested.lower_body(term_body)
+        };
         let nested_synthetics = nested.take_synthetic_functions();
         let nested_environments = nested.take_closure_environments();
         let nested_metadata = nested.take_device_function_metadata();
@@ -811,9 +842,31 @@ impl FunctionBuilder<'_> {
                 width_refusal: None,
                 tier: radix_mir::device::KernelTier::Default,
                 prelaunch: None,
+                symbol_suffix: None,
             },
         );
+        let virtual_metadata = if let Some(domain) = virtual_domain {
+            let (predicate, predicate_args) = self.virtual_reduction_predicate_helper(
+                domain,
+                virtual_filter,
+                binding?.0,
+                coordinates,
+                conversion.map(|(prelude, _)| prelude),
+                span,
+            )?;
+            let predicate_captures = u32::try_from(predicate_args.len()).ok()?;
+            args.extend(predicate_args);
+            args.push(MirOperand::Constant(MirConstant::Function(predicate)));
+            Some(radix_mir::MirVirtualReduceDomain {
+                extents: domain.extents().to_vec(),
+                has_fallback,
+                predicate_captures,
+            })
+        } else {
+            None
+        };
         let declaration = MirFilumReduceOp {
+            virtual_domain: virtual_metadata,
             op,
             form,
             ordered: filum == Some(radix_hir::HirFilumDirective::Ordered),

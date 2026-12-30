@@ -863,6 +863,7 @@ fn closure_metadata(id: MirFunctionId, parent: MirFunctionId, tier: KernelTier) 
         width_refusal: None,
         tier,
         prelaunch: None,
+        symbol_suffix: None,
     }
 }
 

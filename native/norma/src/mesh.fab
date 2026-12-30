@@ -1,0 +1,511 @@
++++ toml
+locale = "en"
+
++++ faber
+# mesh.fab — Autonomous OSPF-lite Link-State + zero-copy multi-hop routing mesh
+# over Unix domain sockets, TCP, TLS 1.3 / mTLS, and WebSocket (`ws://`, `wss://`).
+
+import from "faber:fault"
+
+@ conversion
+fn io_fault(value raw) → fault.IoFault {
+    return fault.io_fault_from(raw)
+}
+
+# TLS 1.3 / mTLS credentials for `tls://` and `wss://` mesh nodes and peer links.
+# `cert`, `key`, and `ca` accept either a filesystem path or inline PEM text.
+@ public
+class TlsConfig {
+    mut string cert = ""
+    mut string key = ""
+    mut string ca = ""
+    mut string server_name = ""
+    mut list<string> pinned_peers = empty
+}
+
+# One event drained from `next_events`.
+# Server kinds: `"request"`, `"inbound_send"`, `"inbound_done"`, `"inbound_cancel"`, `"shutdown"`.
+# Client kinds: `"reply"`, `"item"`, `"done"`, `"error"`.
+@ public
+class Event {
+    mut string kind = ""
+    mut signed in_id = 0
+    mut signed req_id = 0
+    mut signed stream_id = 0
+    mut signed seq = 0
+    mut string route = ""
+    mut signed hops = 0
+    mut bool single_reply = false
+    mut bool ok = false
+    mut string error = ""
+    mut value payload = null
+    mut value data = null
+}
+
+# One routing-table entry returned by `routes`.
+@ public
+class RouteEntry {
+    mut string route = ""
+    mut signed hops = 0
+    mut signed next_hop = -1
+    mut signed origin = 0
+}
+
+# One advertised endpoint for a reachable remote node.
+@ public
+class EndpointEntry {
+    mut signed node_id = 0
+    mut string endpoint = ""
+    mut signed hops = 0
+    mut signed next_hop = -1
+}
+
+# Snapshot of live counters returned by `stats`.
+@ public
+class NodeStats {
+    mut signed node_id = 0
+    mut signed link_count = 0
+    mut signed routes_count = 0
+    mut signed gossip_tx = 0
+    mut signed gossip_rx = 0
+    mut signed transit_forwarded = 0
+    mut signed ttl_exceeded = 0
+    mut signed local_served = 0
+    mut signed active_splices = 0
+}
+
+# Handle to a running local mesh node reactor.
+@ public
+class Node {
+    mut signed handle = 0
+    @ private
+    mut map<string, (value) capture → value ⇥ string> handlers = empty
+    @ private
+    mut bool stopped = false
+
+    fn addr() → string {
+        return addr(self.handle)
+    }
+
+    fn add_link(signed peer_id, string endpoint) → bool ⇥ fault.IoFault {
+        return add_link(self.handle, peer_id, endpoint)
+    }
+
+    fn add_link_tls(signed peer_id, string endpoint, TlsConfig tls) → bool ⇥ fault.IoFault {
+        return add_link(self.handle, peer_id, endpoint, tls)
+    }
+
+    fn add_link_ws(signed peer_id, string endpoint, map<string, string> headers) → bool ⇥ fault.IoFault {
+        return add_link(self.handle, peer_id, endpoint, null, headers)
+    }
+
+    fn add_link_wss(signed peer_id, string endpoint, TlsConfig tls, map<string, string> headers) → bool ⇥ fault.IoFault {
+        return add_link(self.handle, peer_id, endpoint, tls, headers)
+    }
+
+    fn drop_link(signed peer_id) → bool {
+        return call 'faber:mesh/drop_link' ([self.handle ↦ value, peer_id ↦ value]) ↦ bool ⊥ false
+    }
+
+    fn add_route(string route) → bool ⇥ fault.IoFault {
+        let string clean ← route.trim()
+        return call 'faber:mesh/add_route' ([self.handle ↦ value, clean ↦ value]) ↦ bool
+    }
+
+    fn remove_route(string route) → bool {
+        let string clean ← route.trim()
+        return call 'faber:mesh/remove_route' ([self.handle ↦ value, clean ↦ value]) ↦ bool ⊥ false
+    }
+
+    fn register(string route) → void ⇥ fault.IoFault {
+        let string clean ← route.trim()
+        let bool exists ↤ (call 'runtime:has_static_route' (clean)) ⊥ false
+
+        if ¬ exists then throw variant NotFound { path ← clean }
+
+        let bool ? ← self.add_route(clean)
+        self.handlers[clean] ← fn (value raw) capture → value ⇥ string ∴ invoke_static_route(clean, raw)
+    }
+
+    fn register_fn<T, R>(string route, (T) capture → R handler) → void ⇥ fault.IoFault {
+        let string clean ← route.trim()
+        let bool ? ← self.add_route(clean)
+        let (value) capture → value ⇥ string wrapped ← fn (value raw) capture → value ⇥ string {
+            do {
+                let T input ↤ raw
+                let R out ← handler(input)
+                return out ↦ value
+            }
+            catch err {
+                let _ ? ← err
+                throw "invalid_argument"
+            }
+        }
+        self.handlers[clean] ← wrapped
+    }
+
+    fn unregister(string route) → bool {
+        let string clean ← route.trim()
+        let _ prev ← self.handlers.get(clean)
+        let bool had_handler ← prev ⊭ none
+
+        if had_handler {
+            self.handlers.delete(clean)
+        }
+
+        let bool removed_route ← self.remove_route(clean)
+        return had_handler or removed_route
+    }
+
+    @ private
+    fn dispatch_request(Event ev) → void {
+        let _ h ← self.handlers.get(ev.route)
+
+        if h ⊨ none {
+            let void ? ← self.reply_error(ev.in_id, "no_route") ⊥ pass
+            return
+        }
+
+        do {
+            let value out ← h(ev.payload)
+            let void ? ← self.reply(ev.in_id, out) ⊥ pass
+        }
+        catch err {
+            let string msg ← err
+            let void ? ← self.reply_error(ev.in_id, msg) ⊥ pass
+        }
+    }
+
+    fn serve_once(signed timeout_ms coalesce 50, signed max_batch coalesce 128) → bool ⇥ fault.IoFault {
+        if self.stopped then return false
+
+        let value raw ↤ call 'faber:mesh/next_events' ([self.handle ↦ value, timeout_ms ↦ value, max_batch ↦ value, true ↦ value])
+        let list<value> rows ↤ raw ⊥ empty
+
+        for from rows let row {
+            let Event ev ← parse_event(row)
+
+            if ev.kind ≡ "shutdown" then return false
+
+            if ev.kind ≡ "request" {
+                self.dispatch_request(ev)
+            }
+        }
+
+        return ¬ self.stopped
+    }
+
+    fn serve(signed poll_ms coalesce 50) → void ⇥ fault.IoFault {
+        for ∞ {
+            let bool keep_going ← self.serve_once(poll_ms, 128)
+
+            if ¬ keep_going then return
+        }
+    }
+
+    fn call_async(signed req_id, string route, value payload coalesce null) → void ⇥ fault.IoFault {
+        return call_async(self.handle, req_id, route, payload)
+    }
+
+    fn open_stream(string route, value payload coalesce null) → signed ⇥ fault.IoFault {
+        return open_stream(self.handle, route, payload)
+    }
+
+    fn send_frame(signed stream_id, value payload) → void ⇥ fault.IoFault {
+        return send_frame(self.handle, stream_id, payload)
+    }
+
+    fn finish_send(signed stream_id) → void ⇥ fault.IoFault {
+        return finish_send(self.handle, stream_id)
+    }
+
+    fn close_stream(signed stream_id) → void {
+        close_stream(self.handle, stream_id)
+    }
+
+    fn reply(signed in_id, value payload) → void ⇥ fault.IoFault {
+        return reply(self.handle, in_id, payload)
+    }
+
+    fn reply_error(signed in_id, string message) → void ⇥ fault.IoFault {
+        return reply_error(self.handle, in_id, message)
+    }
+
+    fn push_item(signed in_id, value payload) → bool ⇥ fault.IoFault {
+        return push_item(self.handle, in_id, payload)
+    }
+
+    fn finish(signed in_id) → void ⇥ fault.IoFault {
+        return finish(self.handle, in_id)
+    }
+
+    fn next_events(signed timeout_ms coalesce 50, signed max_batch coalesce 128) → list<Event> ⇥ fault.IoFault {
+        return next_events(self.handle, timeout_ms, max_batch)
+    }
+
+    fn routes() → list<RouteEntry> ⇥ fault.IoFault {
+        return routes(self.handle)
+    }
+
+    fn set_endpoints(list<string> endpoints) → bool ⇥ fault.IoFault {
+        return set_endpoints(self.handle, endpoints)
+    }
+
+    fn endpoints() → list<EndpointEntry> ⇥ fault.IoFault {
+        return endpoints(self.handle)
+    }
+
+    fn stats() → NodeStats ⇥ fault.IoFault {
+        return stats(self.handle)
+    }
+
+    fn set_default() → void ⇥ fault.IoFault {
+        return call 'faber:mesh/set_default_node' (self.handle) ↦ void
+    }
+
+    # Request `serve()` / `serve_once()` to exit cleanly after the current dispatch completes.
+    fn stop_serving() → void {
+        self.stopped ← true
+    }
+
+    fn stop() → bool {
+        self.stopped ← true
+        return call 'faber:mesh/stop_node' (self.handle) ↦ bool ⊥ false
+    }
+}
+
+fn invoke_static_route(string route, value raw) → value ⇥ string {
+    let value res ↤ (call 'runtime:invoke_static_route' ([route ↦ value, raw])) ⊥ null
+    let map<string, value> doc ↤ res ⊥ empty
+
+    if ¬ map_bool(doc, "ok", false) {
+        let string msg ← map_str(doc, "error")
+
+        if msg.is_empty() then throw "handler_error"
+
+        throw msg
+    }
+
+    return map_val(doc, "data")
+}
+
+fn map_str(map<string, value> fields, string key) → string {
+    let value ∪ none raw ← fields.get(key)
+
+    if raw ⊨ none then return ""
+
+    let string out ↤ raw ⊥ ""
+    return out
+}
+
+fn map_int(map<string, value> fields, string key, signed fallback) → signed {
+    let value ∪ none raw ← fields.get(key)
+
+    if raw ⊨ none then return fallback
+
+    let signed out ↤ raw ⊥ fallback
+    return out
+}
+
+fn map_bool(map<string, value> fields, string key, bool fallback) → bool {
+    let value ∪ none raw ← fields.get(key)
+
+    if raw ⊨ none then return fallback
+
+    let bool out ↤ raw ⊥ fallback
+    return out
+}
+
+fn map_val(map<string, value> fields, string key) → value {
+    let value ∪ none raw ← fields.get(key)
+
+    if raw ⊨ none then return null
+
+    return raw ⁇ null
+}
+
+fn parse_event(value raw) → Event {
+    let map<string, value> f ↤ raw ⊥ empty
+    return Event { kind ← map_str(f, "kind"), in_id ← map_int(f, "in_id", 0), req_id ← map_int(f, "req_id", 0), stream_id ← map_int(f, "stream_id", 0), seq ← map_int(f, "seq", 0), route ← map_str(f, "route"), hops ← map_int(f, "hops", 0), single_reply ← map_bool(f, "single_reply", false), ok ← map_bool(f, "ok", false), error ← map_str(f, "error"), payload ← map_val(f, "payload"), data ← map_val(f, "data") }
+}
+
+fn parse_route_entry(value raw) → RouteEntry {
+    let map<string, value> f ↤ raw ⊥ empty
+    return RouteEntry { route ← map_str(f, "route"), hops ← map_int(f, "hops", 0), next_hop ← map_int(f, "next_hop", -1), origin ← map_int(f, "origin", 0) }
+}
+
+fn parse_endpoint_entry(value raw) → EndpointEntry {
+    let map<string, value> f ↤ raw ⊥ empty
+    return EndpointEntry { node_id ← map_int(f, "node_id", 0), endpoint ← map_str(f, "endpoint"), hops ← map_int(f, "hops", 0), next_hop ← map_int(f, "next_hop", -1) }
+}
+
+fn tls_to_value(TlsConfig ∪ none tls) → value {
+    if tls ⊨ none then return null ↦ value
+
+    let TlsConfig cfg ← tls
+    mut map<string, value> doc ← empty
+    doc["cert"] ↤ cfg.cert
+    doc["key"] ↤ cfg.key
+    doc["ca"] ↤ cfg.ca
+    doc["server_name"] ↤ cfg.server_name
+    doc["pinned_peers"] ↤ cfg.pinned_peers
+    return doc ↦ value
+}
+
+fn headers_to_value(map<string, string> headers) → value {
+    if headers.is_empty() then return null ↦ value
+
+    mut map<string, value> doc ← empty
+    let list<string> ks ← headers.keys()
+
+    for from ks let k {
+        let string ∪ none v ← headers.get(k)
+
+        if v ⊭ none {
+            doc[k] ↤ v
+        }
+    }
+
+    return doc ↦ value
+}
+
+# Start a mesh node reactor bound at `endpoint` (`ws://`, `wss://`, `tcp://`, `tls://`, `unix://`, or bare path),
+# advertising `local_routes`. For `tls://` and `wss://` nodes, `tls` configures both inbound and outbound links.
+# `headers` enforces required Upgrade headers on `ws://`/`wss://` listeners; `accept_peers` admits dynamic inbound peers.
+@ public
+fn start_node(signed node_id, string endpoint, list<string> local_routes coalesce empty, TlsConfig ∪ none tls coalesce null, map<string, string> headers coalesce empty, bool accept_peers coalesce false) → Node ⇥ fault.IoFault {
+    let signed h ↤ call 'faber:mesh/start_node' ([node_id ↦ value, endpoint ↦ value, local_routes ↦ value, tls_to_value(tls), headers_to_value(headers), accept_peers ↦ value])
+    return Node { handle ← h }
+}
+
+# Return the canonical bound address for node `handle` (resolving `:0` ephemeral TCP/TLS/WS ports), safe inside `arena`.
+@ public
+fn addr(signed handle) → string {
+    return call 'faber:mesh/addr' (handle) ↦ string ⊥ ""
+}
+
+# Register an outbound mesh link from node `handle` to `peer_id` at `endpoint` (safe inside `arena`).
+# `tls` configures TLS 1.3 / mTLS for `tls://` and `wss://`; `headers` sets HTTP Upgrade headers for `ws://` and `wss://`.
+@ public
+fn add_link(signed handle, signed peer_id, string endpoint, TlsConfig ∪ none tls coalesce null, map<string, string> headers coalesce empty) → bool ⇥ fault.IoFault {
+    return call 'faber:mesh/add_link' ([handle ↦ value, peer_id ↦ value, endpoint ↦ value, tls_to_value(tls), headers_to_value(headers)]) ↦ bool
+}
+
+# Send an asynchronous single-turn mesh RPC from node `handle` (safe inside scoped `arena` functions).
+@ public
+fn call_async(signed handle, signed req_id, string route, value payload coalesce null) → void ⇥ fault.IoFault {
+    return call 'faber:mesh/call_async' ([handle ↦ value, req_id ↦ value, route ↦ value, payload]) ↦ void
+}
+
+# Open a bidirectional multiplexed stream across the mesh from node `handle`, returning `stream_id` (safe inside `arena`).
+@ public
+fn open_stream(signed handle, string route, value payload coalesce null) → signed ⇥ fault.IoFault {
+    return call 'faber:mesh/open' ([handle ↦ value, route ↦ value, payload]) ↦ signed
+}
+
+# Send a client-to-server payload frame on an open mesh `stream_id` (safe inside `arena`).
+@ public
+fn send_frame(signed handle, signed stream_id, value payload) → void ⇥ fault.IoFault {
+    return call 'faber:mesh/send' ([handle ↦ value, stream_id ↦ value, payload]) ↦ void
+}
+
+# Half-close the outbound send side of an open mesh `stream_id` while continuing to receive items (safe inside `arena`).
+@ public
+fn finish_send(signed handle, signed stream_id) → void ⇥ fault.IoFault {
+    return call 'faber:mesh/finish_send' ([handle ↦ value, stream_id ↦ value]) ↦ void
+}
+
+# Cancel and close an open client mesh `stream_id` (safe inside `arena`).
+@ public
+fn close_stream(signed handle, signed stream_id) → void {
+    let void ? ← call 'faber:mesh/close' ([handle ↦ value, stream_id ↦ value]) ↦ void ⊥ pass
+}
+
+# Send a successful reply to inbound request `in_id` on node `handle` (safe inside `arena`).
+@ public
+fn reply(signed handle, signed in_id, value payload) → void ⇥ fault.IoFault {
+    return call 'faber:mesh/reply' ([handle ↦ value, in_id ↦ value, payload]) ↦ void
+}
+
+# Send a fault reply to inbound request `in_id` on node `handle` (safe inside `arena`).
+@ public
+fn reply_error(signed handle, signed in_id, string message) → void ⇥ fault.IoFault {
+    return call 'faber:mesh/reply_error' ([handle ↦ value, in_id ↦ value, message ↦ value]) ↦ void
+}
+
+# Push one streaming item frame on inbound conversation `in_id` on node `handle` (safe inside `arena`).
+# Returns `false` without dropping the peer link when backpressured by credit or outbound queue high-water.
+@ public
+fn push_item(signed handle, signed in_id, value payload) → bool ⇥ fault.IoFault {
+    return call 'faber:mesh/push_item' ([handle ↦ value, in_id ↦ value, payload]) ↦ bool
+}
+
+# Complete inbound streaming conversation `in_id` normally on node `handle` (safe inside `arena`).
+@ public
+fn finish(signed handle, signed in_id) → void ⇥ fault.IoFault {
+    return call 'faber:mesh/finish' ([handle ↦ value, in_id ↦ value]) ↦ void
+}
+
+# Drain up to `max_batch` request/reply/shutdown events for node `handle` (safe inside `arena`).
+@ public
+fn next_events(signed handle, signed timeout_ms coalesce 50, signed max_batch coalesce 128) → list<Event> ⇥ fault.IoFault {
+    let value raw ↤ call 'faber:mesh/next_events' ([handle ↦ value, timeout_ms ↦ value, max_batch ↦ value])
+    let list<value> rows ↤ raw ⊥ empty
+    mut list<Event> out ← empty
+
+    for from rows let row {
+        out.append(parse_event(row))
+    }
+
+    return out
+}
+
+# Read the current routing table snapshot for node `handle` (safe inside `arena`).
+@ public
+fn routes(signed handle) → list<RouteEntry> ⇥ fault.IoFault {
+    let value raw ↤ call 'faber:mesh/routes' (handle)
+    let map<string, value> doc ↤ raw ⊥ empty
+    let value raw_rows ← map_val(doc, "routes")
+    let list<value> rows ↤ raw_rows ⊥ empty
+    mut list<RouteEntry> out ← empty
+
+    for from rows let row {
+        out.append(parse_route_entry(row))
+    }
+
+    return out
+}
+
+# Replace this node's opt-in advertisements; an empty list withdraws them (safe inside `arena`).
+@ public
+fn set_endpoints(signed handle, list<string> endpoints) → bool ⇥ fault.IoFault {
+    return call 'faber:mesh/set_endpoints' ([handle ↦ value, endpoints ↦ value]) ↦ bool
+}
+
+# Read advertised endpoints of reachable remote origins (safe inside `arena`).
+@ public
+fn endpoints(signed handle) → list<EndpointEntry> ⇥ fault.IoFault {
+    let value raw ↤ call 'faber:mesh/endpoints' ([handle ↦ value])
+    let list<value> rows ↤ raw ⊥ empty
+    mut list<EndpointEntry> out ← empty
+
+    for from rows let row {
+        out.append(parse_endpoint_entry(row))
+    }
+
+    return out
+}
+
+# Read live routing and zero-copy splice counters for node `handle` (safe inside `arena`).
+@ public
+fn stats(signed handle) → NodeStats ⇥ fault.IoFault {
+    let value raw ↤ call 'faber:mesh/stats' (handle)
+    let map<string, value> f ↤ raw ⊥ empty
+    return NodeStats { node_id ← map_int(f, "node_id", 0), link_count ← map_int(f, "link_count", 0), routes_count ← map_int(f, "routes_count", 0), gossip_tx ← map_int(f, "gossip_tx", 0), gossip_rx ← map_int(f, "gossip_rx", 0), transit_forwarded ← map_int(f, "transit_forwarded", 0), ttl_exceeded ← map_int(f, "ttl_exceeded", 0), local_served ← map_int(f, "local_served", 0), active_splices ← map_int(f, "active_splices", 0) }
+}
+
+# Clear any pinned default mesh node for external `@owner/pkg:*` route fallback.
+@ public
+fn clear_default_node() → void ⇥ fault.IoFault {
+    return call 'faber:mesh/set_default_node' (0) ↦ void
+}

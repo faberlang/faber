@@ -1,0 +1,19 @@
++++ toml
+[case]
+category = "package"
+
++++ faber
+import from "./space" let sp
+import from "faber:console"
+
+main {
+    let unsigned cap ← sp.ChipSweep.capacity()
+    let unsigned len ← sp.ChipSweep.length()
+    let unsigned rank ← sp.ChipSweep.rank()
+    let point<sp.ChipSweep> second ← sp.ChipSweep[1]
+    let unsigned ord ← sp.ChipSweep.ordinal(second)
+    console.out ⇇ "§ § § §\n"(cap, len, rank, ord)
+}
+
++++ text stdout
+4 3 2 1

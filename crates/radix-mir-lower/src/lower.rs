@@ -93,6 +93,7 @@ mod kernel_call_body;
 mod kernel_eligibility;
 /// Device launch-grid lowering for pre-scanned lane loops and whole-grid reductions.
 pub mod lane_form;
+mod point_method_range;
 mod virtual_space_lane;
 
 /// Local generic instantiation and concrete shape finalization.
@@ -141,8 +142,8 @@ use item::ItemLoweringPass;
 /// Package-instantiation APIs and route metadata; implemented in `package_instantiate`.
 pub use package_instantiate::{
     ImportedDeviceIndex, ImportedDeviceRegistration, ImportedDeviceRoute, PackageStructMetadata,
-    instantiate_merged_generic_calls, instantiate_merged_generic_calls_with_devices,
-    instantiate_merged_generic_calls_with_devices_and_metadata,
+    instantiate_merged_generic_calls, instantiate_merged_generic_calls_with_closure_environments,
+    instantiate_merged_generic_calls_with_devices, instantiate_merged_generic_calls_with_devices_and_metadata,
     instantiate_merged_generic_calls_with_existing_monomorphizations,
     instantiate_merged_generic_calls_with_tensor_edge_policy,
 };
@@ -487,6 +488,17 @@ pub struct ImportedCallableParam {
     pub default: Option<HirExpression>,
 }
 
+/// Imported space method body and enclosing space type parameters transplanted
+/// into the caller's HIR, type, and interner namespaces for package MIR lowering.
+#[derive(Debug, Clone)]
+pub struct ImportedSpaceMethod {
+    /// Transplanted zero-argument expression method keyed by caller-local `method.def_id`.
+    pub method: radix_hir::HirSpaceMethod,
+    /// Transplanted enclosing space type parameters whose `def_id`s match any size-parameter
+    /// `Path` references inside `method.body`.
+    pub type_params: Vec<radix_hir::HirTypeParam>,
+}
+
 /// Caller-supplied lowering policy and CLI/import facts for the analyzed module.
 ///
 /// `Default` selects device-form kernels, empty maps, and no CLI adapter. Map keys and payload IDs
@@ -521,6 +533,9 @@ pub struct MirLoweringOptions {
     /// Parameter-order omission/default metadata keyed by package-linked synthetic callee
     /// definition.
     pub imported_function_params: Arc<FxHashMap<DefId, Vec<ImportedCallableParam>>>,
+    /// Imported space method bodies and enclosing space type parameters keyed by caller-local
+    /// `SpaceMethodSpec::def_id`.
+    pub imported_space_methods: Arc<FxHashMap<DefId, ImportedSpaceMethod>>,
     /// Successfully bridged AIR bodies keyed by their concrete source definition.
     pub air_forward_bodies: Arc<FxHashMap<DefId, MirFunction>>,
     /// Lower AIR-lane kernel declarations as host-callable functions.
@@ -837,7 +852,7 @@ pub fn lower_analyzed_unit(
             .flatten()
             .collect();
         let functions = std::mem::take(&mut lowerer.functions);
-        let closure_environments = std::mem::take(&mut lowerer.closure_environments);
+        let mut closure_environments = std::mem::take(&mut lowerer.closure_environments);
         let mut device_function_metadata = std::mem::take(&mut lowerer.device_function_metadata);
         let mut kernel_eligibility_rejections = std::mem::take(&mut lowerer.kernel_eligibility_rejections);
         let carried_ranges = std::mem::take(&mut lowerer.carried_ranges);
@@ -854,6 +869,7 @@ pub fn lower_analyzed_unit(
             &mut program,
             &monomorphizations,
             &device_function_metadata,
+            &mut closure_environments,
         )?;
         empty_channel::canonicalize_specialized_errors(&types, &mut program.functions);
         if kernel_lowering == KernelLowering::Device {
@@ -1124,6 +1140,7 @@ fn finalize_lowered_shapes(
     program: &mut MirProgram,
     monomorphizations: &[MirMonomorphization],
     device_function_metadata: &MirDeviceFunctionMetadataMap,
+    closure_environments: &mut [MirClosureEnvironment],
 ) -> Result<(), Vec<MirError>> {
     let errors = monomorphize::finalize_monomorphized_shapes_with_device_metadata(
         unit.hir,
@@ -1132,6 +1149,7 @@ fn finalize_lowered_shapes(
         monomorphizations,
         Some(device_function_metadata),
         Some((unit.resolver, interner)),
+        Some(closure_environments),
     );
     if errors.is_empty() {
         return Ok(());
@@ -2320,7 +2338,10 @@ impl<'a> MirLowerer<'a> {
     /// Collect maps before bodies so later declarations resolve; lower items, then optional entry,
     /// then resolve concrete callback placeholders once source function IDs exist.
     fn lower(&mut self) {
-        let mut context_maps = LoweringContextMaps::collect(self.unit);
+        let mut context_maps = LoweringContextMaps::collect_with_imported_space_methods(
+            self.unit,
+            Arc::clone(&self.options.imported_space_methods),
+        );
         async_surface::normalize_struct_field_carriers(&mut context_maps.validation.struct_fields, self.types);
         let struct_fields = struct_field_map(self.unit);
         let struct_field_types = context_maps.validation.struct_fields.clone();
@@ -2730,6 +2751,7 @@ impl<'a> MirLowerer<'a> {
                     // The declared tier of the source kernel. The safe switch already lowered it in
                     // analysis, so this is the effective tier the emitters read.
                     tier: radix_hir::kernel_tier_of(annotations, self.interner),
+                    symbol_suffix: radix_hir::kernel_symbol_suffix_of(annotations, self.interner),
                 },
             );
         }
@@ -3514,6 +3536,7 @@ pub struct OpenBlock {
 /// Nearest loop/breakable targets and cleanup depth; absent continue target means a non-loop scope.
 #[derive(Debug, Clone, Copy)]
 struct BreakableContext {
+    lane_exit: Option<MirBlockId>,
     perge_target: Option<MirBlockId>,
     /// Exit edge for `rumpe` (and breakable `fac` fall-through).
     rumpe_target: MirBlockId,
@@ -4523,6 +4546,10 @@ mod never_call_test;
 mod failable_copy_test;
 
 #[cfg(test)]
+#[path = "lower/intrinsic_copy_arg_test.rs"]
+mod intrinsic_copy_arg_test;
+
+#[cfg(test)]
 #[path = "lower/byte_slice_view_jit_test.rs"]
 mod byte_slice_view_jit_test;
 #[cfg(test)]
@@ -4700,3 +4727,7 @@ mod arena_test;
 #[cfg(test)]
 #[path = "lower/targeted_control_test.rs"]
 mod targeted_control_test;
+
+#[cfg(test)]
+#[path = "lower/kernel_literal_conversion_test.rs"]
+mod kernel_literal_conversion_test;

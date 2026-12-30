@@ -617,6 +617,72 @@ pub struct SemanticTokensResult {
     pub data: Vec<u32>,
 }
 
+/// Server completion provider options advertised in `initialize`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompletionOptions {
+    /// Whether `completionItem/resolve` is supported.
+    pub resolve_provider: bool,
+}
+
+/// LSP `CompletionItemKind` numeric codes used in completion responses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompletionItemKind {
+    /// Language keyword (`14`).
+    Keyword = 14,
+    /// Operator glyph (`25`).
+    Operator = 25,
+}
+
+impl Serialize for CompletionItemKind {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_u8(*self as u8)
+    }
+}
+
+impl<'de> Deserialize<'de> for CompletionItemKind {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        match u8::deserialize(deserializer)? {
+            14 => Ok(Self::Keyword),
+            25 => Ok(Self::Operator),
+            other => Err(serde::de::Error::custom(format!(
+                "unsupported LSP CompletionItemKind: {other}"
+            ))),
+        }
+    }
+}
+
+/// Single completion item returned by `textDocument/completion`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompletionItem {
+    /// Bare operator glyph or active reader-locale keyword spelling.
+    pub label: String,
+    /// LSP item category (`Keyword` or `Operator`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kind: Option<CompletionItemKind>,
+}
+
+/// Result payload returned by `textDocument/completion`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompletionList {
+    /// Whether further typing should re-query the server.
+    pub is_incomplete: bool,
+    /// Ordered completion items.
+    pub items: Vec<CompletionItem>,
+}
+
+/// Parameters for `textDocument/completion`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompletionParams {
+    /// Target document URI.
+    pub text_document: TextDocumentIdentifier,
+    /// Cursor position inside the document.
+    pub position: Position,
+}
+
 /// Server capabilities returned from `initialize`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -635,6 +701,8 @@ pub struct ServerCapabilities {
     pub document_symbol_provider: bool,
     /// Whether `workspace/symbol` is supported.
     pub workspace_symbol_provider: bool,
+    /// Catalog completion provider (`textDocument/completion`).
+    pub completion_provider: CompletionOptions,
     /// Semantic syntax highlighting capability (`textDocument/semanticTokens/full`).
     pub semantic_tokens_provider: SemanticTokensOptions,
     /// Experimental Faber-specific capabilities (including `faber/viewIr`).

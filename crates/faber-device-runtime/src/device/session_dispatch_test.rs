@@ -3349,7 +3349,9 @@ fn optional_grid_unit_with_result(
         entry: "ka".to_owned(),
         library_operation: LibraryOperation::Generated,
         plan: CollectionKernelPlan::GridReduce {
-            source_resource: 0,
+            source_resource: Some(0),
+            virtual_extents: None,
+            result_presence: None,
             rank: 1,
             group_shape: None,
             workgroup: GRID_REDUCE_WORKGROUP,
@@ -4167,4 +4169,235 @@ fn bool_scalar_dispatch_binds_both_values() {
             ]]
         );
     }
+}
+
+#[test]
+fn virtual_result_presence_decodes_only_canonical_u32_values() {
+    let span = Span::default();
+    assert!(!decode_device_presence(&0_u32.to_le_bytes(), span).expect("absent"));
+    assert!(decode_device_presence(&1_u32.to_le_bytes(), span).expect("present"));
+    assert!(decode_device_presence(&2_u32.to_le_bytes(), span).is_err());
+    assert!(decode_device_presence(&[1, 0], span).is_err());
+}
+
+#[test]
+fn virtual_result_presence_binding_requires_named_writable_u32() {
+    use radix_kir::{Access, Binding, BindingSource, BoundParam, ScalarType};
+    let binding = |name, scalar, access| Binding {
+        slot: 0,
+        source: BindingSource::Param(BoundParam::buffer(name, scalar, access)),
+    };
+    let name = "virtual_result_presence";
+    assert!(is_presence_binding(
+        &binding(name, ScalarType::U32, Access::Write),
+        name
+    ));
+    assert!(is_presence_binding(
+        &binding(name, ScalarType::U32, Access::ReadWrite),
+        name
+    ));
+    assert!(!is_presence_binding(
+        &binding(name, ScalarType::U32, Access::Read),
+        name
+    ));
+    assert!(!is_presence_binding(
+        &binding(name, ScalarType::I32, Access::Write),
+        name
+    ));
+    assert!(!is_presence_binding(
+        &binding("other", ScalarType::U32, Access::Write),
+        name
+    ));
+}
+
+#[test]
+fn grid_empty_domain_uses_virtual_extents_or_tensor_shape() {
+    let mut types = TypeTable::new();
+    let mut unit = optional_grid_unit(3, &mut types);
+    assert!(!grid_source_empty(&unit.plan, &[vec![3]]));
+    assert!(grid_source_empty(&unit.plan, &[vec![0]]));
+    let CollectionKernelPlan::GridReduce {
+        source_resource,
+        virtual_extents,
+        ..
+    } = &mut unit.plan
+    else {
+        panic!("grid reduction fixture");
+    };
+    *source_resource = None;
+    *virtual_extents = Some(vec![2, 0]);
+    assert!(grid_source_empty(&unit.plan, &[vec![3]]));
+    let CollectionKernelPlan::GridReduce {
+        virtual_extents, ..
+    } = &mut unit.plan
+    else {
+        panic!("grid reduction fixture");
+    };
+    *virtual_extents = Some(vec![2, 3]);
+    assert!(!grid_source_empty(&unit.plan, &[vec![0]]));
+}
+
+#[test]
+fn absent_virtual_result_does_not_read_the_payload() {
+    use radix_mir::abi::{MirKernelResultLayout, ResultPresence};
+
+    let mut types = TypeTable::new();
+    let unit = optional_grid_unit(3, &mut types);
+    let result_ty = unit.resources[1].version.element_ty;
+    let dispatcher = SessionKernelDispatcher::new(
+        session(),
+        b"kernel void ka() {}\nkernel void ka_combine() {}".to_vec(),
+        vec![unit.clone()],
+        &types,
+    )
+    .expect("dispatcher");
+    let mut d = dispatcher.borrow_mut();
+    d.set_result_layouts(
+        [(
+            "ka".to_owned(),
+            MirKernelResultLayout::optional(result_ty, ResultPresence::DeviceCell),
+        )]
+        .into_iter()
+        .collect(),
+    );
+    let presence = d.session.alloc(4).expect("presence cell");
+    d.session
+        .write(presence, 0, &0_u32.to_le_bytes())
+        .expect("write absence");
+    d.kir_result_presence = Some(presence);
+    let hook = d.hook(Span::default()).expect("residency hook");
+    let payload =
+        TensorValue::try_contiguous(vec![Value::Int(123)], vec![]).expect("scalar payload");
+    // No residency entry exists for this token: reading the payload would fail.
+    let result = d
+        .finish_dispatch(
+            &unit,
+            &[],
+            Vec::new(),
+            vec![(DeviceToken(u64::MAX), payload)],
+            hook,
+            Span::default(),
+        )
+        .expect("absent result");
+    assert_eq!(result, Some(Value::Nil));
+}
+
+#[test]
+fn absent_nonoptional_virtual_extremum_fails_closed() {
+    use radix_mir::abi::MirKernelResultLayout;
+
+    let mut types = TypeTable::new();
+    let unit = optional_grid_unit(3, &mut types);
+    let result_ty = unit.resources[1].version.element_ty;
+    let dispatcher = SessionKernelDispatcher::new(
+        session(),
+        b"kernel void ka() {}\nkernel void ka_combine() {}".to_vec(),
+        vec![unit.clone()],
+        &types,
+    )
+    .expect("dispatcher");
+    let mut d = dispatcher.borrow_mut();
+    d.set_result_layouts(
+        [("ka".to_owned(), MirKernelResultLayout::scalar(result_ty))]
+            .into_iter()
+            .collect(),
+    );
+    let presence = d.session.alloc(4).expect("presence cell");
+    d.session
+        .write(presence, 0, &0_u32.to_le_bytes())
+        .expect("write absence");
+    d.kir_result_presence = Some(presence);
+    let hook = d.hook(Span::default()).expect("residency hook");
+    let payload =
+        TensorValue::try_contiguous(vec![Value::Int(123)], vec![]).expect("scalar payload");
+    let error = d
+        .finish_dispatch(
+            &unit,
+            &[],
+            Vec::new(),
+            vec![(DeviceToken(u64::MAX), payload)],
+            hook,
+            Span::default(),
+        )
+        .expect_err("no fabricated extremum");
+    assert_eq!(error.issue, E_DEVICE_UNSUPPORTED_NOT_YET);
+}
+
+#[test]
+fn empty_virtual_grid_reductions_return_existing_identities_without_launch() {
+    use crate::device::image::empty_reduction::{EmptyFallback, EmptyReduction};
+
+    for (fallback, expected, boolean) in [
+        (EmptyFallback::Int(0), Value::Int(0), false),
+        (EmptyFallback::Int(1), Value::Int(1), false),
+        (EmptyFallback::Bool(true), Value::Bool(true), true),
+        (EmptyFallback::Bool(false), Value::Bool(false), true),
+    ] {
+        let mut types = TypeTable::new();
+        let mut unit = optional_grid_unit(3, &mut types);
+        unit.resources.remove(0);
+        if boolean {
+            unit.resources[0].version.element_ty =
+                MirType::semantic(types.primitive(Primitive::Bool));
+        }
+        let CollectionKernelPlan::GridReduce {
+            source_resource,
+            virtual_extents,
+            ..
+        } = &mut unit.plan
+        else {
+            panic!("grid reduction fixture");
+        };
+        *source_resource = None;
+        *virtual_extents = Some(vec![0]);
+        let dispatcher = SessionKernelDispatcher::new(
+            session(),
+            b"kernel void ka() {}\nkernel void ka_combine() {}".to_vec(),
+            vec![unit],
+            &types,
+        )
+        .expect("dispatcher");
+        dispatcher.borrow_mut().set_empty_reductions(
+            [(
+                "ka".to_owned(),
+                EmptyReduction {
+                    output_resource: 0,
+                    element: 0,
+                    fallback,
+                },
+            )]
+            .into_iter()
+            .collect(),
+        );
+        let result = dispatcher
+            .borrow_mut()
+            .dispatch(KA, &mut [], Span::default())
+            .expect("empty virtual reduction");
+        assert_eq!(result, Some(expected));
+        assert_eq!(dispatcher.borrow().receipt().runtime.launch_count, 0);
+    }
+}
+
+#[test]
+fn present_nonoptional_virtual_result_allows_no_fresh_output() {
+    let mut types = TypeTable::new();
+    let unit = optional_grid_unit(3, &mut types);
+    let dispatcher = SessionKernelDispatcher::new(
+        session(),
+        b"kernel void ka() {}\nkernel void ka_combine() {}".to_vec(),
+        vec![unit.clone()],
+        &types,
+    )
+    .expect("dispatcher");
+    let mut d = dispatcher.borrow_mut();
+    let presence = d.session.alloc(4).expect("presence cell");
+    d.session
+        .write(presence, 0, &1_u32.to_le_bytes())
+        .expect("write presence");
+    d.kir_result_presence = Some(presence);
+    let hook = d.hook(Span::default()).expect("residency hook");
+    let result = d
+        .finish_dispatch(&unit, &[], Vec::new(), Vec::new(), hook, Span::default())
+        .expect("present statement result");
+    assert_eq!(result, None);
 }

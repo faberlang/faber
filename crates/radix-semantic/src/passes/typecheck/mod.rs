@@ -175,6 +175,8 @@ mod generic_policy_test;
 #[cfg(test)]
 #[path = "group_prefix_test.rs"]
 mod group_prefix_test;
+/// Normalization and validation of call-site markers on compiler-owned intrinsic calls.
+mod intrinsic_arg_markers;
 #[cfg(test)]
 #[path = "list_element_witness_test.rs"]
 mod list_element_witness_test;
@@ -202,6 +204,9 @@ mod sincos_scope_test;
 #[cfg(test)]
 #[path = "slot_lift_test.rs"]
 mod slot_lift_test;
+#[cfg(test)]
+#[path = "space_coordinate_range_test.rs"]
+mod space_coordinate_range_test;
 #[cfg(test)]
 #[path = "target_import_condition_test.rs"]
 mod target_import_condition_test;
@@ -807,12 +812,6 @@ pub(crate) fn typecheck_with_config(
 ) -> Result<(), Vec<SemanticError>> {
     let mut checker = TypeChecker::new(resolver, types, interner, config.target);
     checker.config.check_backend = !config.defer_backend_checks;
-    if config.target == radix_target::Target::HirFhir {
-        checker
-            .config
-            .view_requirements
-            .clone_from(&config.view_requirements);
-    }
     checker.config.erase_coordinate_ranges = config.erase_coordinate_ranges;
     checker.config.edition = config.edition;
     checker.config.locale_pack = config.locale_pack.as_ref();
@@ -1132,6 +1131,7 @@ impl<'a> TypeChecker<'a> {
                 field_facts: FxHashMap::default(),
                 persistent_field_facts: FxHashMap::default(),
                 range_flow: flow_range::RangeFlow::default(),
+                space_point_binders: FxHashSet::default(),
                 assert_stack: CheckerAssertStack::default(),
             },
             index_infer,

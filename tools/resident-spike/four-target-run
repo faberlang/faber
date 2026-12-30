@@ -1,0 +1,102 @@
+#!/bin/bash
+# Run from the repository root with a pre-existing binary and a new output directory.
+set -euo pipefail
+if [[ -z ${FOUR_TARGET_RUN_TMP:-} ]]; then
+  exec perl -MFile::Temp -e '
+    my $dir = File::Temp->newdir;
+    $ENV{FOUR_TARGET_RUN_TMP} = "$dir";
+    system { $ARGV[0] } @ARGV;
+    my $status = $?;
+    exit($status == -1 ? 127 : $status & 127 ? 128 + ($status & 127) : $status >> 8);
+  ' "$0" "$@"
+fi
+if [[ $# -lt 5 ]]; then
+  echo 'usage: four-target-run BINARY OUTPUT 1|4 forward|reverse FILTER [--dry-run] [--static-preflight] [--cache-dir DIR]' >&2
+  exit 2
+fi
+binary=$1 out=$2 workers=$3 order=$4 filter=$5
+shift 5
+dry=0 static=0 cache=
+while [[ $# -gt 0 ]]; do
+  case $1 in
+    --dry-run) dry=1; shift ;;
+    --static-preflight) static=1; shift ;;
+    --cache-dir) [[ $# -ge 2 && $2 == /* ]] || { echo 'cache directory must be absolute' >&2; exit 2; }; cache=$2; shift 2 ;;
+    *) echo "unknown option: $1" >&2; exit 2 ;;
+  esac
+done
+[[ $binary = /* && -x $binary && ( $workers = 1 || $workers = 4 ) && ( $order = forward || $order = reverse ) ]] || exit 2
+[[ -f corpus/reference/corpus.toml ]] || { echo 'run from repository root' >&2; exit 2; }
+mkdir "$out"
+out=$(cd "$out" && pwd -P)
+"$binary" --version >"$out/version.txt"
+"$binary" targets >"$out/targets.txt"
+shasum -a 256 "$binary" >"$out/binary.sha256"
+if (( static )) && ! "$binary" corpus --help | grep -q -- '--static-preflight'; then
+  echo 'binary does not support --static-preflight' >&2; exit 2
+fi
+if find corpus/reference \( -name case.toml -o -name faber.toml \) -print -quit | grep -q .; then
+  echo 'reference suite includes package manifests; independent discovery needs updating' >&2; exit 2
+fi
+# Rust Path ordering compares path components, not whole path strings.
+find corpus/reference -type f -name '*.fab' -print | sed 's|^corpus/reference/||' | perl -e '
+  use bytes; chomp(my @paths = <STDIN>);
+  sub pathcmp { my @a=split m{/}, $_[0]; my @b=split m{/}, $_[1];
+    for my $i (0 .. ($#a < $#b ? $#a : $#b)) { my $c=$a[$i] cmp $b[$i]; return $c if $c }
+    return @a <=> @b; }
+  print "$_\n" for sort { pathcmp($a,$b) } @paths;
+' >"$out/all-cases"
+if [[ -z $filter || $filter == '*' ]]; then cp "$out/all-cases" "$out/selected"; else grep -F -- "$filter" "$out/all-cases" >"$out/selected" || true; fi
+[[ -s $out/selected ]] || { echo 'no matching cases' >&2; exit 2; }
+if [[ $order == reverse ]]; then awk '{line[NR]=$0} END {for(i=NR;i>0;i--) print line[i]}' "$out/selected" >"$out/order"; else cp "$out/selected" "$out/order"; fi
+printf 'suite=corpus/reference\norder=%s\nworkers_requested=%s\nfilter=%s\nstatic_preflight=%s\nworker_loss=unavailable unless reported in JSONL\n' "$order" "$workers" "$filter" "$static" >"$out/metadata.txt"
+if (( dry )); then echo 'dry run complete; no execution' >>"$out/metadata.txt"; exit 0; fi
+[[ -z $cache ]] || mkdir -p "$cache"
+for target in isa clif-jit c go unified; do
+  args=(corpus corpus/reference)
+  [[ -z $filter || $filter == '*' ]] || args+=(--filter "$filter")
+  if [[ $target = unified ]]; then
+    args+=(--unified)
+    [[ -z $cache ]] || args+=(--cache-dir "$cache")
+    (( ! static )) || args+=(--static-preflight)
+  else args+=(--target "$target"); fi
+  fifo="$FOUR_TARGET_RUN_TMP/$target.fifo"
+  mkfifo "$fifo"
+  start=$(perl -MTime::HiRes=clock_gettime,CLOCK_MONOTONIC -e 'print clock_gettime(CLOCK_MONOTONIC)')
+  START_TIME=$start LATENCY_FILE="$out/$target.latency.txt" perl -MTime::HiRes=clock_gettime,CLOCK_MONOTONIC -MJSON::PP -ne '
+    print; my $row=eval { decode_json($_) }; next unless ref($row) eq "HASH" && ($row->{type} // "") ne "summary" && defined $row->{case};
+    my $elapsed=clock_gettime(CLOCK_MONOTONIC)-$ENV{START_TIME}; $first //= $elapsed; $last=$elapsed;
+    END { open my $f, ">", $ENV{LATENCY_FILE} or die $!; if (defined $first) { printf $f "first_row_seconds=%.6f\nlast_row_seconds=%.6f\n", $first, $last } else { print $f "first_row_seconds=unavailable\nlast_row_seconds=unavailable\n" } }
+  ' <"$fifo" >"$out/$target.jsonl" &
+  reader=$!
+  reverse=0
+  [[ $order == reverse ]] && reverse=1
+  /usr/bin/time -p -o "$out/$target.time.txt" env FABER_CORPUS_WORKERS="$workers" FABER_CORPUS_REVERSE="$reverse" "$binary" "${args[@]}" >"$fifo" 2>"$out/$target.stderr" &
+  pid=$!
+  : >"$out/$target.rss.tsv"
+  (
+    while kill -0 "$pid" 2>/dev/null; do
+      # Sum a simultaneous snapshot of the root and all descendants, in KiB.
+      ps -axo pid=,ppid=,rss= | awk -v root="$pid" '
+        {pid[NR]=$1; parent[NR]=$2; rss[NR]=$3}
+        END {live[root]=1; do {changed=0; for(i=1;i<=NR;i++) if(live[parent[i]] && !live[pid[i]]) {live[pid[i]]=1; changed=1}} while(changed)
+          for(i=1;i<=NR;i++) if(live[pid[i]]) {sum+=rss[i]; count++} if(count) print sum, count}
+      ' >>"$out/$target.rss.tsv" || true
+      sleep 0.2
+    done
+  ) &
+  sampler=$!
+  set +e
+  wait "$pid"; status=$?
+  wait "$reader"; reader_status=$?
+  wait "$sampler"
+  set -e
+  printf '%s exit=%s reader_exit=%s\n' "$target" "$status" "$reader_status" >>"$out/metadata.txt"
+  [[ $reader_status == 0 ]] || exit 1
+  awk 'NR==1 || $1>max {max=$1} END {if (NR) printf "max_simultaneous_rss_kib=%s samples=%d\n", max, NR; else print "max_simultaneous_rss_kib=unavailable samples=0"}' "$out/$target.rss.tsv" >"$out/$target.rss-summary.txt"
+  jq -r 'select(.type != "summary") | .case' "$out/$target.jsonl" | awk '!seen[$0]++' >"$out/$target.cases"
+  cmp -s "$out/$target.cases" "$out/order" || { echo "case selection or order mismatch: $target" >&2; exit 1; }
+  jq -s '{first: (map(select(.type != "summary")) | first | {case,target}), last: (map(select(.type != "summary")) | last | {case,target}), phases: (map(select(.type != "summary")) | group_by(.phase) | map({phase: .[0].phase, count: length})), cache: (map(select(.cache_status != null)) | group_by(.cache_status) | map({status: .[0].cache_status, count: length}))}' "$out/$target.jsonl" >"$out/$target-evidence.json"
+  jq -e -s '[.. | objects | to_entries[] | select((.key == "worker_loss" or .key == "worker_losses" or .key == "lost_workers") and (.value | type == "number") and .value > 0)] | length == 0' "$out/$target.jsonl" >/dev/null || { echo "reported worker loss: $target" >&2; exit 1; }
+done
+"$(dirname "$0")/four-target-compare" "$out/isa.jsonl" "$out/clif-jit.jsonl" "$out/c.jsonl" "$out/go.jsonl" "$out/unified.jsonl" >"$out/comparison.json"

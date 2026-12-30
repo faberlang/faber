@@ -1051,6 +1051,16 @@ impl FunctionBuilder<'_> {
         };
         let source_payload = self.types.peel_access_marker(source_ty.semantic_id()).1;
         let result_payload = self.types.peel_access_marker(call_ty.semantic_id()).1;
+        // Integer constants lose their contextual width in MIR. Materialize the
+        // already checked literal in the extremum's width before the intrinsic
+        // validates its receiver and result as the same type.
+        if matches!(operand, MirOperand::Constant(MirConstant::Int(_) | MirConstant::UInt(_)))
+            && matches!(self.normalized_type(result_payload), Type::SizedNumeric(Primitive::Int, _))
+            && (self.types.equals(source_payload, result_payload)
+                || self.types.is_assignable(source_payload, result_payload))
+        {
+            return self.convert_operand_to(operand, source_ty, result_payload, source.span);
+        }
         if !matches!(
             self.normalized_type(source_payload),
             Type::Primitive(Primitive::Int | Primitive::Signed | Primitive::Float)
@@ -1201,6 +1211,13 @@ impl FunctionBuilder<'_> {
             )
         ) {
             return MirType::semantic(target);
+        }
+        // Sized integer literals still lower as plain integer constants, unlike
+        // typed bindings whose operands retain their storage type.
+        if matches!(self.normalized_type(source_type_id), Type::SizedNumeric(Primitive::Int, _))
+            && matches!(source_operand, MirOperand::Constant(MirConstant::Int(_)))
+        {
+            return MirType::semantic(self.types.primitive(Primitive::Int));
         }
         // Integer literals typed as a numeric-family parameter (`signed I`, `unsigned U`) lower
         // to untyped `MirConstant::Int` (or `MirConstant::UInt` above `i64::MAX` for `unsigned U`)

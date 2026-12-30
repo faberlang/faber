@@ -1164,7 +1164,10 @@ impl GoImportWalker<'_> {
                     self.needs.require_import("math");
                 }
             }
-            Type::Primitive(Primitive::Int | Primitive::Float) | Type::SizedNumeric(_, _) => {
+            Type::Primitive(
+                Primitive::Int | Primitive::Signed | Primitive::Unsigned | Primitive::Float,
+            )
+            | Type::SizedNumeric(_, _) => {
                 // Parse-backed sources route through strconv IIFEs
                 // (bytes/regex/instans/value/display-form); numeric→numeric is
                 // a Go cast (no import) and bivalens→numeric is an inline
@@ -1180,8 +1183,13 @@ impl GoImportWalker<'_> {
                 let source_casts_or_decodes = matches!(
                     source_ty,
                     Some(
-                        Type::Primitive(Primitive::Int | Primitive::Float | Primitive::Bool)
-                            | Type::SizedNumeric(Primitive::Int | Primitive::Float, _)
+                        Type::Primitive(
+                            Primitive::Int
+                                | Primitive::Signed
+                                | Primitive::Unsigned
+                                | Primitive::Float
+                                | Primitive::Bool
+                        ) | Type::SizedNumeric(Primitive::Int | Primitive::Float, _)
                     )
                 );
                 if parse_backed_source() || !source_casts_or_decodes {
@@ -1201,9 +1209,9 @@ impl GoImportWalker<'_> {
                     // wording); an unused record is trimmed.
                     if matches!(
                         target_ty,
-                        Type::SizedNumeric(Primitive::Int, width)
-                            if matches!(
-                                width,
+                        Type::Primitive(Primitive::Unsigned)
+                            | Type::SizedNumeric(
+                                Primitive::Int,
                                 radix_types::NumericWidth::U8
                                     | radix_types::NumericWidth::U16
                                     | radix_types::NumericWidth::U32

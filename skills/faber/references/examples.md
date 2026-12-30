@@ -21,7 +21,7 @@ list; count or search the live tree when needed.
 
 `faber explain` looks up terms by the active reader locale's spelling
 (`--locale <id>`, else package `faber.toml` `[locale]`, else `en`): `fn`,
-`match`, `norma:console` in `en`; `functio`, `discerne` in `la`. Corpus
+`match`, `faber:console` in `en`; `functio`, `discerne` in `la`. Corpus
 frontmatter `explains` keys remain stable Latin identities mapped through the
 active pack. Two entries sharing one spelling list as `spelling` and
 `spelling (category)`.
@@ -63,7 +63,7 @@ Paths are under `corpus/reference/` unless a full repo path is shown.
 | Need | Start here |
 | --- | --- |
 | First program | `keyword/incipit/salve-munde.fab` |
-| Console output (`console.out ⇇`, `norma:console`) | `operator/transfer/transfer.fab`, `keyword/importa/selective-import-console-print.fab`, `native/norma/src/console.fab` |
+| Console output (`console.out ⇇`, `faber:console`) | `operator/transfer/transfer.fab`, `keyword/importa/selective-import-console-print.fab`, `native/norma/src/console.fab` |
 | `arena` scoped child-arena modifier | `modifier/arena/arena.fab`, `modifier/arena/arena-promoted-returns.fab` |
 | Route declarations (`answer` / `external`), `call`, and `open` channels | `keyword/responsum/answer-decl.fab`, `corpus/behavior/ad-routes/direct-call-and-open/` |
 | `pass` no-op & `void` unit literal (`tacet`) | `keyword/tacet/tacet.fab` |

@@ -458,8 +458,8 @@ pub fn lower_expr(lowerer: &mut Lowerer, expr: &Expr) -> HirExpression {
                 .is_some_and(|source| match &source.kind {
                     ExprKind::Ident(ident) => lowerer
                         .lookup_name(ident.name)
-                        .and_then(|id| lowerer.resolver.get_symbol(id))
-                        .is_some_and(|symbol| symbol.kind == crate::SymbolKind::Space),
+                        .and_then(|id| lowerer.resolver.bare_space_def_id(id))
+                        .is_some(),
                     ExprKind::Member(member) => {
                         let ExprKind::Ident(namespace) = &member.object.kind else {
                             return false;
@@ -3396,18 +3396,9 @@ impl Lowerer<'_> {
                 true,
             )
         });
-        let err = closure.err.as_ref().map(|err| {
-            self.lower_authored_type(
-                radix_hir::HirTypeSite {
-                    owner: radix_hir::HirOwnerRef::Hir(owner),
-                    slot: radix_hir::HirTypeSlot::Error,
-                },
-                err,
-                false,
-                true,
-            )
+        let err = closure.err.as_ref().and_then(|err| {
+            self.lower_authored_error_type(radix_hir::HirOwnerRef::Hir(owner), err)
         });
-        let err = self.types.inhabited_error_channel(err);
         self.resolver.record_clausura_qualifiers(
             owner,
             crate::scope::CallableQualifiers {

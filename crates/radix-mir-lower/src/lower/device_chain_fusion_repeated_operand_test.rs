@@ -79,6 +79,7 @@ fn kernel_row(id: u32) -> MirDeviceFunctionMetadata {
         width_refusal: None,
         tier: KernelTier::Default,
         prelaunch: None,
+        symbol_suffix: None,
     }
 }
 

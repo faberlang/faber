@@ -1828,6 +1828,8 @@ fn direct_entry_outcome(
         temps: 0,
         grid_reduction_seq: 0,
         lane_kernel_seq: 0,
+        lane_exit: None,
+        lane_exit_seq: 0,
         lane_store_log: None,
         lane_slice_views: FxHashMap::default(),
         lane_fault_class: None,

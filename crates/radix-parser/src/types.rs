@@ -1099,21 +1099,7 @@ impl Parser {
         };
         let form = format!("{authored_word}<…>");
         let replacement = format!("{authored_word}[{rendered_extent}]");
-        let already_reported = self.errors.iter().any(|err| {
-            err.span == span
-                && err.diagnostic_id == Some(DiagnosticId::WordsPagesAngleSyntaxRetired)
-        });
-        if !already_reported {
-            self.errors.push(
-                ParseError::from_id(
-                    DiagnosticId::WordsPagesAngleSyntaxRetired,
-                    ParseErrorKind::TypeInvalid,
-                    span,
-                )
-                .with_arg("form", form)
-                .with_arg("replacement", replacement),
-            );
-        }
+        self.record_words_pages_retired(span, form, replacement);
         if let Some(shape) = recovered_shape {
             let kind = if is_words {
                 TypeExprKind::ParamWords {
@@ -1403,13 +1389,7 @@ impl Parser {
             _ => None,
         };
         let bare = marker.clone().unwrap_or_else(|| authored_word.to_owned());
-        let already_reported = self.errors.iter().any(|err| {
-            err.span == span
-                && err
-                    .args
-                    .iter()
-                    .any(|a| a.value == "numeric_wrapper_retired")
-        });
+        let already_reported = self.has_error(span, DiagnosticId::NumericWrapperRetired);
         if !already_reported {
             self.errors.push(
                 ParseError::from_id(

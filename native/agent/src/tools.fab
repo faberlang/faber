@@ -1,0 +1,281 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:json"
+import from "norma:value"
+import from "./compiler"
+import from "./gateway"
+
+@ public
+class BatchResult {
+    let string id
+    let string output
+}
+
+@ public
+class InboxEvent {
+    let bool done
+    let bool cancelled
+    let signed pending_notify
+    let list<string> messages
+}
+
+fn default_schema() → value {
+    let map<string, value> props ← empty
+    mut map<string, value> obj ← empty
+    obj["type"] ↤ "object"
+    obj["properties"] ↤ props
+    return obj ↦ value
+}
+
+fn is_read_only_entry(value entry) → bool {
+    let value annotations ← value.get(entry, "annotations")
+
+    if annotations ⊭ map<string, value> then return false
+
+    let value hint ← value.get(annotations, "readOnlyHint")
+
+    if hint ⊭ bool then return false
+
+    let bool fallback ← false
+    let bool flag ↤ hint ⊥ fallback
+    return flag
+}
+
+fn project_openai_tool(value entry) → value {
+    if entry ⊭ map<string, value> then return null
+
+    let value raw_name ← value.get(entry, "name")
+
+    if raw_name ⊭ string then return null
+
+    let string empty_str ← ""
+    let string name ↤ raw_name ⊥ empty_str
+
+    if name.trim() ≡ "" then return null
+
+    let value raw_desc ← value.get(entry, "description")
+    let string desc ↤ raw_desc ⊥ empty_str
+    let value raw_schema ← value.get(entry, "inputSchema")
+    let value params ← when raw_schema ⊨ map<string, value> then raw_schema else default_schema()
+
+    mut map<string, value> func ← empty
+    func["name"] ↤ name
+    func["description"] ↤ desc
+    func["parameters"] ↤ params
+
+    mut map<string, value> tool ← empty
+    tool["type"] ↤ "function"
+    tool["function"] ↤ func
+    return tool ↦ value
+}
+
+@ public
+fn parse_catalog(string wire, bool read_only) → list<value> ⇥ string {
+    let json doc ← json.parse(wire)
+    let value root ↤ doc
+    let value entries ← value.get(root, "tools")
+
+    if entries ⊨ none or entries ⊭ list<value> {
+        throw "host tools_list response missing 'tools' array"
+    }
+
+    let list<value> items ↤ entries ⊥ empty
+    mut list<value> out ← empty
+
+    for from items let entry {
+        if read_only and ¬ is_read_only_entry(entry) {
+            continue
+        }
+
+        let value projected ← project_openai_tool(entry)
+
+        if projected ⊭ none {
+            out.append(projected)
+        }
+    }
+
+    return out
+}
+
+@ public
+fn definitions(bool read_only) → list<value> ⇥ string {
+    let string wire ← compiler.tools_list()
+    return parse_catalog(wire, read_only)
+}
+
+fn parse_args_map(string raw_args) → map<string, value> ⇥ string {
+    if raw_args.trim() ≡ "" {
+        let map<string, value> empty_map ← empty
+        return empty_map
+    }
+
+    let json doc ← json.parse(raw_args)
+    let value tree ↤ doc
+
+    if tree ⊭ map<string, value> then throw "tool arguments must be a JSON object"
+
+    let map<string, value> args ↤ tree ⊥ empty
+    return args
+}
+
+@ public
+fn build_call_wire(string name, string raw_args) → string ⇥ string {
+    if name.trim() ≡ "" then throw "tool name must not be empty"
+
+    let map<string, value> args ← parse_args_map(raw_args)
+    mut map<string, value> payload ← empty
+    payload["name"] ↤ name
+    payload["arguments"] ↤ args
+    let value tree ↤ payload
+    let json doc ↤ tree
+    return json.stringify(doc)
+}
+
+@ public
+fn build_batch_wire(list<gateway.ToolCall> calls) → string ⇥ string {
+    mut list<value> entries ← empty
+
+    for from calls let tc {
+        mut map<string, value> item ← empty
+        item["id"] ↤ tc.id
+        item["name"] ↤ tc.name
+        item["arguments"] ↤ tc.arguments
+        entries.append(item ↦ value)
+    }
+
+    mut map<string, value> payload ← empty
+    payload["calls"] ↤ entries
+    let value tree ↤ payload
+    let json doc ↤ tree
+    return json.stringify(doc)
+}
+
+@ public
+fn parse_batch_results(string wire, signed max_output) → list<BatchResult> ⇥ string {
+    let json doc ← json.parse(wire)
+    let value root ↤ doc
+    let value entries ← value.get(root, "results")
+
+    if entries ⊨ none or entries ⊭ list<value> {
+        throw "host tasks_submit response missing 'results' array"
+    }
+
+    let list<value> items ↤ entries ⊥ empty
+    let string empty_str ← ""
+    mut list<BatchResult> out ← empty
+
+    for from items let entry {
+        let string id ↤ (value.get(entry, "id")) ⊥ empty_str
+        let string raw_out ↤ (value.get(entry, "output")) ⊥ empty_str
+        out.append(BatchResult { id ← id, output ← truncate_output(raw_out, max_output) })
+    }
+
+    return out
+}
+
+@ public
+fn truncate_output(string text, signed max_chars) → string {
+    if max_chars ≼ 0 or text.length() ≼ max_chars {
+        return text
+    }
+
+    let string head ← text[0 ‥ max_chars]
+    return "§\n... [truncated at § chars; total § chars]"(head, max_chars, text.length())
+}
+
+@ public
+fn execute(string name, string raw_args, signed max_output) → string {
+    do {
+        let string wire ← build_call_wire(name, raw_args)
+        let string reply ← compiler.tools_call(wire)
+        return truncate_output(reply, max_output)
+    }
+    catch err {
+        return "error: §"(err)
+    }
+}
+
+@ public
+fn execute_batch(list<gateway.ToolCall> calls, signed max_output, bool hosted) async → list<BatchResult> {
+    do {
+        let string wire ← build_batch_wire(calls)
+        let string reply ↢ compiler.submit(wire, hosted)
+        return parse_batch_results(reply, max_output)
+    }
+    catch err {
+        mut list<BatchResult> fallback ← empty
+        let string msg ← "error: §"(err)
+
+        for from calls let tc {
+            fallback.append(BatchResult { id ← tc.id, output ← msg })
+        }
+
+        return fallback
+    }
+}
+
+fn empty_inbox(bool done) → InboxEvent {
+    let list<string> none_msgs ← empty
+    return InboxEvent { done ← done, cancelled ← false, pending_notify ← 0, messages ← none_msgs }
+}
+
+@ public
+fn parse_inbox(string wire, bool default_done) → InboxEvent {
+    mut value root ← null
+
+    do {
+        let json doc ← json.parse(wire)
+        root ↤ doc
+    }
+    catch err {
+        let string ? ← err
+        return empty_inbox(default_done)
+    }
+
+    let bool done ↤ (value.get(root, "done")) ⊥ default_done
+    let bool cancelled ↤ (value.get(root, "cancelled")) ⊥ false
+    let signed pending_notify ↤ (value.get(root, "pending_notify")) ⊥ 0
+    let value raw_msgs ← value.get(root, "messages")
+    mut list<string> msgs ← empty
+
+    if raw_msgs ⊨ list<value> {
+        let list<value> items ↤ raw_msgs ⊥ empty
+        let string empty_str ← ""
+
+        for from items let item {
+            let string text ↤ item ⊥ empty_str
+
+            if text.trim() ≢ "" {
+                msgs.append(text)
+            }
+        }
+    }
+
+    return InboxEvent { done ← done, cancelled ← cancelled, pending_notify ← pending_notify, messages ← msgs }
+}
+
+@ public
+fn drain_inbox() → InboxEvent {
+    do {
+        let string wire ← compiler.inbox_drain()
+        return parse_inbox(wire, false)
+    }
+    catch err {
+        let string ? ← err
+        return empty_inbox(false)
+    }
+}
+
+@ public
+fn wait_inbox(bool hosted) async → InboxEvent {
+    do {
+        let string wire ↢ compiler.wait_for_inbox(hosted)
+        return parse_inbox(wire, true)
+    }
+    catch err {
+        let string ? ← err
+        return empty_inbox(true)
+    }
+}

@@ -159,6 +159,7 @@ fn boolean_grid_identities_and_type_checks() {
     );
     for op in [FoldOp::All, FoldOp::Any, FoldOp::Sum] {
         let spec = GridReduceSpec {
+            virtual_domain: None,
             ordered: false,
             name: "bool_grid".into(),
             op,

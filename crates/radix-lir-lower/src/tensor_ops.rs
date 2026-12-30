@@ -6,9 +6,9 @@ use crate::aggregate::LoweredValue;
 use crate::layout::{HandleKind, ValueRepr};
 use crate::tensor::{
     DENSE_KIND_F32, DENSE_KIND_F64, TENSOR_KIND_CF32, TENSOR_KIND_CF64, TENSOR_KIND_WIDE_I128,
-    complex_sum_kind_code, element_is_decimal, is_unsigned_int_type, is_wide_tensor_element,
-    optional_tensor_kind_code, packed_tensor_kind_code, resolve_type, tensor_elem_tag,
-    tensor_element_type, tensor_kind_code, tensor_store_kind_code,
+    TensorZeroHandleFailure, complex_sum_kind_code, element_is_decimal, is_unsigned_int_type,
+    is_wide_tensor_element, optional_tensor_kind_code, packed_tensor_kind_code, resolve_type,
+    tensor_elem_tag, tensor_element_type, tensor_kind_code, tensor_store_kind_code,
 };
 use crate::{Block, BlockCursor, FnLowerer, LowerError, refuse};
 use radix_lir::{BitOp, BlockHint, CmpOp, Constant, ConvertOp, Inst, MemFlags, Op, Term, Ty};
@@ -814,7 +814,13 @@ impl FnLowerer<'_> {
             Ty::I64,
         );
         if flags == 0 {
-            self.trap_on_tensor_zero_handle(cursor, completed, h, false)?;
+            self.route_tensor_zero_handle(
+                cursor,
+                completed,
+                h,
+                TensorZeroHandleFailure::FlatList,
+                true,
+            )?;
         }
         let val = self.emit_tensor_handle_value(&mut cursor.insts, h);
         self.write_opt_dest(destination, val, cursor, completed)

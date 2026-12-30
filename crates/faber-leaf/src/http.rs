@@ -17,25 +17,21 @@
 //! a process-wide TLS provider. HTTP status failures remain successful responses; only [`fetch`]
 //! follows redirects. Framing checks are partial, not a strict HTTP conformance or security gate.
 //! [`crate::serve`] owns registration; [`crate::websocket`] consumes accepted upgrade requests.
-
-#[cfg(test)]
-#[path = "http_persistence_test.rs"]
-mod persistence_tests;
-
+#[path = "http_chunk_extensions.rs"]
+mod chunk_extensions;
+#[path = "http_intake.rs"]
+mod intake;
 #[cfg(test)]
 #[path = "http_intake_test.rs"]
 mod intake_tests;
-
+#[cfg(test)]
+#[path = "http_persistence_test.rs"]
+mod persistence_tests;
 #[cfg(test)]
 #[path = "http_test.rs"]
 mod tests;
-
-#[path = "http_chunk_extensions.rs"]
-mod chunk_extensions;
-
-#[path = "http_intake.rs"]
-mod intake;
-
+#[path = "http_upload.rs"]
+mod upload;
 use crate::error::LeafError;
 use crate::value::{Arg, Reply};
 use chunk_extensions::valid_chunk_extensions;
@@ -47,7 +43,6 @@ use std::net::{Shutdown, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-
 /// Default buffered-body ceiling, also used for declared lengths when opening a reader (1 MiB).
 const DEFAULT_MAX_BODY: usize = 1_048_576;
 /// Default socket read/write timeout; not a connection or whole-operation deadline.
@@ -56,7 +51,6 @@ const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_CHUNK_LINE: usize = 64;
 /// Maximum completed transports retained by a listener for subsequent requests.
 const MAX_IDLE_CONNECTIONS: usize = 64;
-
 // Allocation counters survive reset; ids are process-local, not persistent resource identities.
 static NEXT_ID: AtomicI64 = AtomicI64::new(1);
 static NEXT_CONN: AtomicI64 = AtomicI64::new(1);
@@ -64,7 +58,6 @@ static NEXT_REQUEST: AtomicI64 = AtomicI64::new(1);
 // None means the table has not been allocated yet, not that the transport is unavailable.
 static HANDLES: Mutex<Option<HashMap<i64, Handle>>> = Mutex::new(None);
 static REQUESTS: Mutex<Option<HashMap<String, RequestSlot>>> = Mutex::new(None);
-
 /// Resources sharing the integer-id namespace; variant checks prevent using the wrong kind.
 /// Active streams are temporarily removed during I/O, so another call can observe them as closed.
 enum Handle {
@@ -112,13 +105,14 @@ enum Handle {
         /// Stream whose response head has already announced chunked transfer encoding.
         connection: ServerStream,
     },
+    /// Client upload in progress.
+    ClientUpload { stream: IoStream },
     /// Client request already sent; no response head has been consumed yet.
     ClientPending {
         /// Stream retained between `request_send` and the consuming `request_head` call.
         stream: IoStream,
     },
 }
-
 /// Accepted request awaiting exactly one response or upgrade; headers accompany the upgrade.
 struct RequestSlot {
     /// One accepted request and its reusable transport.
@@ -202,10 +196,15 @@ fn with_requests<T>(f: impl FnOnce(&mut HashMap<String, RequestSlot>) -> T) -> T
     f(guard.get_or_insert_with(HashMap::new))
 }
 
+/// Allocate a process-local integer handle id shared across legacy and reactor HTTP listeners.
+pub(crate) fn alloc_handle_id() -> i64 {
+    NEXT_ID.fetch_add(1, Ordering::Relaxed)
+}
+
 /// Allocate a process-local integer id; relaxed ordering is enough because the mutex publishes
 /// the resource itself. This counter is not restarted by reset.
 fn insert_handle(handle: Handle) -> i64 {
-    let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+    let id = alloc_handle_id();
     with_handles(|map| {
         map.insert(id, handle);
     });
@@ -218,6 +217,8 @@ fn insert_handle(handle: Handle) -> i64 {
 /// finish but cannot rejoin a removed listener. Allocation counters and the installed TLS
 /// provider are unchanged. Streams already transferred to WebSocket belong to that leaf.
 pub fn reset_handles() {
+    crate::http_reactor::reset_server_handles();
+    crate::http_reactor::client_routes::reset_client_pools();
     // Socket shutdown during Drop must happen after releasing the registry locks.
     let handles = with_handles(std::mem::take);
     drop(handles);
@@ -231,10 +232,13 @@ pub fn reset_handles() {
 pub(crate) fn take_upgrade(
     request_id: &str,
 ) -> Result<(IoStream, Vec<(String, String)>), LeafError> {
-    with_requests(|map| match map.remove(request_id) {
-        Some(slot) => Ok((slot.connection.stream, slot.headers)),
-        None => Err(LeafError::closed("websocket:accept", "request closed")),
-    })
+    if let Some(slot) = with_requests(|map| map.remove(request_id)) {
+        return Ok((slot.connection.stream, slot.headers));
+    }
+    if let Some(res) = crate::http_reactor::take_server_upgrade(request_id) {
+        return res;
+    }
+    Err(LeafError::closed("websocket:accept", "request closed"))
 }
 
 /// Route names this leaf serves. Must match the `serve` match arms below.
@@ -249,6 +253,9 @@ pub(crate) const ROUTES: &[&str] = &[
     "http:request_open",
     "http:read",
     "http:request_send",
+    "http:upload_open",
+    "http:upload_chunk",
+    "http:upload_finish",
     "http:request_head",
     "http:listen",
     "http:listen_tls",
@@ -259,6 +266,29 @@ pub(crate) const ROUTES: &[&str] = &[
     "http:respond_finish",
     "http:stop",
     "http:port",
+    "http:server_bind",
+    "http:server_next_events",
+    "http:server_reply",
+    "http:server_open_stream",
+    "http:server_push_chunk",
+    "http:server_finish_writer",
+    "http:server_upgrade_ws",
+    "http:server_ws_send",
+    "http:server_ws_close",
+    "http:server_body_credit",
+    "http:server_stats",
+    "http:client_open_pool",
+    "http:client_close_pool",
+    "http:client_start",
+    "http:client_start_stream",
+    "http:client_send_body",
+    "http:client_finish_body",
+    "http:client_cancel",
+    "http:client_ws_connect",
+    "http:client_ws_send",
+    "http:client_ws_close",
+    "http:client_next_events",
+    "http:client_stats",
 ];
 
 /// Test exact registered route membership without opening sockets or validating arguments.
@@ -358,6 +388,9 @@ pub fn serve(route: &str, args: &[Arg]) -> Option<Result<Reply, LeafError>> {
         "http:request_open" => generic(args, true),
         "http:read" => read_chunk(args),
         "http:request_send" => request_send(args),
+        "http:upload_open" => upload::open(args),
+        "http:upload_chunk" => upload::chunk(args),
+        "http:upload_finish" => upload::finish(args),
         "http:request_head" => request_head(args),
         "http:listen" => listen(args, false),
         "http:listen_tls" => listen(args, true),
@@ -368,7 +401,19 @@ pub fn serve(route: &str, args: &[Arg]) -> Option<Result<Reply, LeafError>> {
         "http:respond_finish" => respond_finish(args),
         "http:stop" => stop(args),
         "http:port" => port(args),
-        _ => return None,
+        "http:client_open_pool" => crate::http_reactor::client_routes::open_pool(args),
+        "http:client_close_pool" => crate::http_reactor::client_routes::close_pool(args),
+        "http:client_start" => crate::http_reactor::client_routes::start(args),
+        "http:client_start_stream" => crate::http_reactor::client_routes::start_stream(args),
+        "http:client_send_body" => crate::http_reactor::client_routes::send_body(args),
+        "http:client_finish_body" => crate::http_reactor::client_routes::finish_body(args),
+        "http:client_cancel" => crate::http_reactor::client_routes::cancel(args),
+        "http:client_ws_connect" => crate::http_reactor::client_routes::ws_connect(args),
+        "http:client_ws_send" => crate::http_reactor::client_routes::ws_send(args),
+        "http:client_ws_close" => crate::http_reactor::client_routes::ws_close(args),
+        "http:client_next_events" => crate::http_reactor::client_routes::next_events(args),
+        "http:client_stats" => crate::http_reactor::client_routes::stats(args),
+        _ => return crate::http_reactor::server_routes::serve(route, args),
     };
     Some(result)
 }
@@ -425,21 +470,19 @@ fn headers_from_arg(arg: &Arg) -> Result<Vec<(String, String)>, LeafError> {
                 let Arg::Map(fields) = item else {
                     continue;
                 };
-                let name = fields
-                    .iter()
-                    .find(|(key, _)| key == "name")
-                    .map(|(_, value)| value.clone());
-                let value = fields
-                    .iter()
-                    .find(|(key, _)| key == "value")
-                    .map(|(_, value)| value.clone());
-                if let (Some(name), Some(value)) = (name, value) {
+                let field_str = |target: &str| match fields.iter().find(|(key, _)| key == target) {
+                    Some((_, Arg::Str(text))) => Some(text.clone()),
+                    _ => None,
+                };
+                if let (Some(name), Some(value)) = (field_str("name"), field_str("value")) {
                     headers.push((name, value));
                 }
             }
             Ok(headers)
         }
-        Arg::Map(fields) => Ok(fields.clone()),
+        Arg::Map(_) => arg.as_string_map().ok_or_else(|| {
+            LeafError::invalid_argument("http:request", "header values must be textus")
+        }),
         _ => Err(LeafError::invalid_argument(
             "http:request",
             "headers must be a list of maps",
@@ -448,7 +491,10 @@ fn headers_from_arg(arg: &Arg) -> Result<Vec<(String, String)>, LeafError> {
 }
 
 /// Headers argument or none at `index`; absent means no headers.
-fn optional_headers(args: &[Arg], index: usize) -> Result<Vec<(String, String)>, LeafError> {
+pub(crate) fn optional_headers(
+    args: &[Arg],
+    index: usize,
+) -> Result<Vec<(String, String)>, LeafError> {
     match args.get(index) {
         Some(arg) => headers_from_arg(arg),
         None => Ok(Vec::new()),
@@ -465,7 +511,7 @@ fn body_from_arg(arg: &Arg) -> Vec<u8> {
 }
 
 /// Preserve header order and duplicates as nested `name`/`value` reply maps.
-fn headers_reply(headers: &[(String, String)]) -> Reply {
+pub(crate) fn headers_reply(headers: &[(String, String)]) -> Reply {
     Reply::List(
         headers
             .iter()
@@ -757,6 +803,13 @@ pub struct Fetched {
 /// A redirect received on the last permitted request exhausts the chain and returns an error.
 pub const MAX_REDIRECTS: usize = 5;
 
+/// Static route recorded on a [`LeafError`] when a declared-length HTTP response body ends
+/// before all announced bytes arrive.
+///
+/// Distinguishes a truncated download body from pre-head failures (which report `http:request`)
+/// while preserving `LeafErrorKind::Io` and an empty `path()` on the Faber-visible `facts()` wire.
+pub const TRUNCATED_BODY_ROUTE: &str = "http:request_body";
+
 /// Perform a blocking GET and return an owned binary response, following limited redirects.
 ///
 /// `url` must use lowercase `http://` or `https://`. Headers are appended verbatim to each request;
@@ -784,8 +837,10 @@ pub const MAX_REDIRECTS: usize = 5;
 ///
 /// Returns [`LeafError`] on URL/port rejection, connect, TLS, parse, checked body-limit, or I/O
 /// failure; an unusable/missing redirect `Location`; or exhaustion of [`MAX_REDIRECTS`]. Helpers
-/// can identify `http:request` rather than `http:fetch`. Earlier network requests are not undone.
-/// A declared-length short read or EOF before the next chunk-size line is an error.
+/// can identify `http:request` (or [`TRUNCATED_BODY_ROUTE`] on a declared-length response short
+/// read) rather than `http:fetch`. Earlier network requests are not undone.
+/// A declared-length short read reports the received and declared byte counts while keeping
+/// `LeafErrorKind::Io` and an empty `path()`; EOF before the next chunk-size line is an error.
 ///
 /// # Panics
 ///
@@ -1614,8 +1669,11 @@ fn write_response(
 fn stop(args: &[Arg]) -> Result<Reply, LeafError> {
     const ROUTE: &str = "http:stop";
     let id = expect_int(ROUTE, args, 0, "handle")?;
-    let handle = with_handles(|map| map.remove(&id));
-    drop(handle);
+    let stopped_server = crate::http_reactor::server_stop(id);
+    if !stopped_server {
+        let handle = with_handles(|map| map.remove(&id));
+        drop(handle);
+    }
     Ok(Reply::Unit)
 }
 
@@ -1623,6 +1681,9 @@ fn stop(args: &[Arg]) -> Result<Reply, LeafError> {
 fn port(args: &[Arg]) -> Result<Reply, LeafError> {
     const ROUTE: &str = "http:port";
     let id = expect_int(ROUTE, args, 0, "handle")?;
+    if let Some(p) = crate::http_reactor::server_port(id) {
+        return Ok(Reply::Int(i64::from(p)));
+    }
     with_handles(|map| match map.get(&id) {
         Some(Handle::Listener { listener, .. }) => listener
             .local_addr()
@@ -1926,13 +1987,16 @@ fn read_length_body_with_progress(
                 Err(err) => return Err(LeafError::from_io(route, "", &err)),
             };
             if n == 0 {
+                let err_route = if route == "http:request" {
+                    TRUNCATED_BODY_ROUTE
+                } else {
+                    route
+                };
+                let message = format!("connection closed after {} of {length} bytes", body.len());
                 return Err(LeafError::from_io(
-                    route,
+                    err_route,
                     "",
-                    &std::io::Error::new(
-                        std::io::ErrorKind::UnexpectedEof,
-                        "failed to fill whole buffer",
-                    ),
+                    &std::io::Error::new(std::io::ErrorKind::UnexpectedEof, message),
                 ));
             }
             body.extend_from_slice(&scratch[..n]);

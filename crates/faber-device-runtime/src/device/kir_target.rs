@@ -267,6 +267,8 @@ pub struct KirGatherSite {
 
 #[derive(Default, Clone)]
 pub struct KirRowUnits {
+    /// Opt-in, successfully printed single-class Metal lane programs by unit entry.
+    pub metal_candidates: std::collections::BTreeMap<String, std::sync::Arc<radix_kir::Program>>,
     /// Printed class programs by entry.
     pub units: std::collections::BTreeMap<String, KirPrinted>,
     /// The modules the class programs print: one Metal library holds every
@@ -369,6 +371,10 @@ struct CpuStages {
 }
 
 impl ModuleSink {
+    pub(super) const fn is_dry(&self) -> bool {
+        self.dry
+    }
+
     /// A sink that checks each class program prints and records, and keeps
     /// nothing: no module is compiled (an AMD code object is not built) and
     /// every class is paired with module index zero. It answers which

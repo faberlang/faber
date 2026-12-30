@@ -1,0 +1,382 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+import from "norma:json"
+import from "norma:value"
+import from "./compaction"
+import from "./config"
+import from "./gateway"
+import from "./tools"
+
+@ public
+fn make_message(string role, string content) → value {
+    mut map<string, value> msg ← empty
+    msg["role"] ↤ role
+    msg["content"] ↤ content
+    return msg ↦ value
+}
+
+fn make_tool_message(string tool_call_id, string content) → value {
+    mut map<string, value> msg ← empty
+    msg["role"] ↤ "tool"
+    msg["tool_call_id"] ↤ tool_call_id
+    msg["content"] ↤ content
+    return msg ↦ value
+}
+
+@ public
+fn load_seed_messages(string path) → list<value> ⇥ string {
+    let string raw ← config.read_text_file(path).trim()
+    let string wrapped ← when raw.starts_with("[") then «{"messages":§}»(raw) else raw
+    let json doc ← json.parse(wrapped)
+    let value root ↤ doc
+    let value arr ← value.get(root, "messages")
+
+    if arr ⊨ none or arr ⊭ list<value> {
+        throw «messages file '§' must contain a JSON array or {"messages": [...]}»(path)
+    }
+
+    let list<value> msgs ↤ arr ⊥ empty
+    return msgs
+}
+
+fn init_messages(config.Config cfg) → list<value> ⇥ string {
+    if cfg.messages_file ≢ "" {
+        mut list<value> seeded ← load_seed_messages(cfg.messages_file)
+
+        if cfg.prompt ≢ "" {
+            seeded.append(make_message("user", cfg.prompt))
+        }
+
+        return seeded
+    }
+
+    mut list<value> messages ← empty
+
+    if cfg.system_prompt ≢ "" {
+        messages.append(make_message("system", cfg.system_prompt))
+    }
+
+    messages.append(make_message("user", cfg.prompt))
+    return messages
+}
+
+fn write_event(string path, map<string, value> ev) → void {
+    config.append_event_file(path, ev)
+}
+
+@ public
+class UsageTotals {
+    mut signed prompt_tokens = 0
+    mut signed completion_tokens = 0
+    mut float cost_usd = 0.0
+}
+
+# One local formula is the only source of cost: provider-reported usage.cost is ignored.
+@ public
+fn turn_cost_usd(signed prompt_tokens, signed completion_tokens, float prompt_rate, float completion_rate) → float {
+    let float p ↤ prompt_tokens ⊥ 0.0
+    let float c ↤ completion_tokens ⊥ 0.0
+    let float raw ← (p * prompt_rate + c * completion_rate) / 1000000.0
+    let signed units ↤ raw * 100000000.0 via half_even ⊥ 0
+    let float rounded ↤ units ⊥ 0.0
+    return rounded / 100000000.0
+}
+
+@ public
+fn turn_usage_event(mut UsageTotals totals, config.Config cfg, signed step, gateway.TurnResult turn) → map<string, value> {
+    let float cost ← turn_cost_usd(turn.prompt_tokens, turn.completion_tokens, cfg.prompt_usd_per_1m, cfg.completion_usd_per_1m)
+    totals.prompt_tokens ← totals.prompt_tokens + turn.prompt_tokens
+    totals.completion_tokens ← totals.completion_tokens + turn.completion_tokens
+    let signed units ↤ (totals.cost_usd + cost) * 100000000.0 via half_even ⊥ 0
+    let float cum_units ↤ units ⊥ 0.0
+    let float cum_cost ← cum_units / 100000000.0
+    totals.cost_usd ← cum_cost
+
+    mut map<string, value> ev ← empty
+    ev["type"] ↤ "turn_usage"
+    ev["step"] ↤ step
+    ev["prompt_tokens"] ↤ turn.prompt_tokens
+    ev["completion_tokens"] ↤ turn.completion_tokens
+    ev["total_tokens"] ↤ turn.prompt_tokens + turn.completion_tokens
+    ev["cost_usd"] ↤ cost
+    ev["cumulative_prompt_tokens"] ↤ totals.prompt_tokens
+    ev["cumulative_completion_tokens"] ↤ totals.completion_tokens
+    ev["cumulative_total_tokens"] ↤ totals.prompt_tokens + totals.completion_tokens
+    ev["cumulative_cost_usd"] ↤ cum_cost
+    return ev
+}
+
+@ public
+fn log_turn_usage(config.Config cfg, signed step, mut UsageTotals totals, gateway.TurnResult turn) → void {
+    let map<string, value> ev ← turn_usage_event(mut totals, cfg, step, turn)
+
+    if cfg.events_file ≢ "" {
+        write_event(cfg.events_file, ev)
+    }
+}
+
+fn log_tool_event(config.Config cfg, signed step, gateway.ToolCall tc) → void {
+    if cfg.verbose {
+        console.err ⇇ "[step §/§] tool §(§)\n"(step + 1, cfg.max_steps, tc.name, tc.arguments)
+    }
+
+    if cfg.events_file ≢ "" {
+        mut map<string, value> ev ← empty
+        ev["type"] ↤ "tool_use"
+        ev["step"] ↤ step + 1
+        ev["name"] ↤ tc.name
+        ev["arguments"] ↤ tc.arguments
+        write_event(cfg.events_file, ev)
+    }
+}
+
+fn log_text_event(config.Config cfg, signed step, string text) → void {
+    if cfg.events_file ≢ "" {
+        mut map<string, value> ev ← empty
+        ev["type"] ↤ "text"
+        ev["step"] ↤ step + 1
+        ev["text"] ↤ text
+        write_event(cfg.events_file, ev)
+    }
+}
+
+fn log_max_steps_event(config.Config cfg, signed step, bool synthesized, signed pending_tools) → void {
+    if cfg.verbose {
+        console.err ⇇ "[step §/§] max_steps reached (synthesized=§, pending_tools=§)\n"(step + 1, cfg.max_steps, synthesized, pending_tools)
+    }
+
+    if cfg.events_file ≢ "" {
+        mut map<string, value> ev ← empty
+        ev["type"] ↤ "max_steps_reached"
+        ev["step"] ↤ step + 1
+        ev["final_synthesis"] ↤ synthesized
+        ev["pending_tool_calls"] ↤ pending_tools
+        write_event(cfg.events_file, ev)
+    }
+}
+
+fn run_tool_calls(config.Config cfg, signed step, list<gateway.ToolCall> calls, mut list<value> messages) async → void {
+    for from calls let tc {
+        log_tool_event(cfg, step, tc)
+    }
+
+    let list<tools.BatchResult> results ↢ tools.execute_batch(calls, cfg.max_tool_output, cfg.hosted)
+
+    for from results let res {
+        messages.append(make_tool_message(res.id, res.output))
+    }
+}
+
+fn append_inbox(list<string> notes, mut list<value> messages) → void {
+    for from notes let note {
+        messages.append(make_message("user", note))
+    }
+}
+
+fn log_step_request(config.Config cfg, signed step, bool synthesize) → void {
+    if ¬ cfg.verbose then return
+
+    if synthesize {
+        console.err ⇇ "[step §/§] final synthesis step (tools disabled)\n"(step + 1, cfg.max_steps)
+    }
+    else {
+        console.err ⇇ "[step §/§] requesting §...\n"(step + 1, cfg.max_steps, cfg.model)
+    }
+}
+
+const signed MAX_LENGTH_RETRIES = 2
+const signed MAX_REASONING_EXCERPT_CHARS = 6000
+
+@ public
+fn should_retry_length_truncation(gateway.TurnResult turn, bool has_next_step, signed retries_used) → bool {
+    if ¬ has_next_step or retries_used ≽ MAX_LENGTH_RETRIES {
+        return false
+    }
+
+    if turn.tool_calls.length() ≻ 0 then return false
+
+    return turn.finish_reason ≡ "length" or turn.content.trim().length() ≡ 0
+}
+
+@ public
+fn tail_excerpt(string text, signed max_chars) → string {
+    let string trimmed ← text.trim()
+
+    if max_chars ≼ 0 or trimmed.length() ≼ max_chars {
+        return trimmed
+    }
+
+    let signed start ← trimmed.length() - max_chars
+    let string tail ← trimmed.slice(start, trimmed.length()) ⊥ trimmed
+    return "... [earlier reasoning omitted]\n§"(tail)
+}
+
+fn length_warning_prefix(signed max_tokens, signed attempt, signed max_attempts) → string {
+    let string budget ← when max_tokens ≻ 0 then "§-token per-turn max_tokens limit (which includes both reasoning and output)"(max_tokens) else "per-turn max_tokens limit (which includes both reasoning and output)"
+
+    if attempt ≽ max_attempts then return "Hit the § (warning §/§ — FINAL warning: hitting this limit again will terminate this session immediately)."(budget, attempt, max_attempts)
+
+    return "Hit the § (warning §/§ — repeated hits will terminate this session)."(budget, attempt, max_attempts)
+}
+
+fn empty_stop_warning_prefix(string finish_reason, signed attempt, signed max_attempts) → string {
+    let string fr ← when finish_reason.length() ≻ 0 then finish_reason else "unknown"
+
+    if attempt ≽ max_attempts then return "Received an empty turn (finish_reason=§, no content or tool calls; warning §/§ — FINAL warning: another empty turn will terminate this session immediately)."(fr, attempt, max_attempts)
+
+    return "Received an empty turn (finish_reason=§, no content or tool calls; warning §/§ — repeated empty turns will terminate this session)."(fr, attempt, max_attempts)
+}
+
+@ public
+fn build_length_nudge(gateway.TurnResult turn, signed max_tokens, signed attempt, signed max_attempts) → string {
+    let bool is_len ← turn.finish_reason ≡ "length"
+    let string notice ← when is_len then length_warning_prefix(max_tokens, attempt, max_attempts) else empty_stop_warning_prefix(turn.finish_reason, attempt, max_attempts)
+    let bool empty_content ← turn.content.trim().length() ≡ 0
+
+    if ¬ empty_content then return "§ Your previous response was truncated mid-output. Keep reasoning minimal and emit the complete final response/JSON concisely in one turn without repeating earlier reasoning."(notice)
+
+    let string excerpt ← tail_excerpt(turn.reasoning, MAX_REASONING_EXCERPT_CHARS)
+
+    if excerpt.length() ≻ 0 then return "§ Your turn ended before emitting output. Working notes right before it stopped:\n---\n§\n---\nPick up from these conclusions without re-analyzing from scratch, stay well under the turn token budget, and immediately emit your concise final response/JSON or next tool call."(notice, excerpt)
+
+    return "§ Your previous turn produced no output or tool calls. Stay well under the turn token budget and immediately emit your concise final response/JSON or next tool call."(notice)
+}
+
+fn log_length_terminated_event(config.Config cfg, signed step, signed attempts) → void {
+    console.err ⇇ "[step §/§] session terminated: response truncated at max_tokens after § recovery attempts\n"(step + 1, cfg.max_steps, attempts)
+
+    if cfg.events_file ≢ "" {
+        mut map<string, value> ev ← empty
+        ev["type"] ↤ "length_truncation_terminated"
+        ev["step"] ↤ step + 1
+        ev["attempts"] ↤ attempts
+        write_event(cfg.events_file, ev)
+    }
+}
+
+fn nudge_length_truncation(config.Config cfg, signed step, signed attempt, gateway.TurnResult turn, mut list<value> messages) → void {
+    let bool empty_content ← turn.content.trim().length() ≡ 0
+    let bool has_reasoning ← turn.reasoning.trim().length() ≻ 0
+
+    if cfg.verbose {
+        console.err ⇇ "[step §/§] length-truncated turn (empty=§, reasoning=§); starting recovery round (attempt §/§)\n"(step + 1, cfg.max_steps, empty_content, has_reasoning, attempt, MAX_LENGTH_RETRIES)
+    }
+
+    if cfg.events_file ≢ "" {
+        mut map<string, value> ev ← empty
+        ev["type"] ↤ "length_truncation_retry"
+        ev["step"] ↤ step + 1
+        ev["attempt"] ↤ attempt
+        ev["empty_content"] ↤ empty_content
+        ev["reasoning_carried"] ↤ empty_content and has_reasoning
+        write_event(cfg.events_file, ev)
+    }
+
+    if ¬ empty_content {
+        messages.append(turn.raw_message)
+    }
+
+    messages.append(make_message("user", build_length_nudge(turn, cfg.max_tokens, attempt, MAX_LENGTH_RETRIES)))
+}
+
+fn finish_text_turn(config.Config cfg, signed step, gateway.TurnResult turn, signed length_retries) → signed {
+    if turn.finish_reason ≡ "length" or turn.content.trim().length() ≡ 0 {
+        log_length_terminated_event(cfg, step, length_retries)
+        return 4
+    }
+
+    log_text_event(cfg, step, turn.content)
+    console.out ⇇ "§\n"(turn.content)
+    return 0
+}
+
+fn finish_past_budget_tools(config.Config cfg, signed step, gateway.TurnResult turn) → signed {
+    if cfg.final_synthesis {
+        log_text_event(cfg, step, turn.content)
+        console.out ⇇ "§\n"(turn.content)
+        return 0
+    }
+
+    log_max_steps_event(cfg, step, false, turn.tool_calls.length())
+    return 3
+}
+
+fn load_tool_defs(config.Config cfg) → list<value> ⇥ string {
+    if ¬ cfg.enable_tools then return empty
+
+    return tools.definitions(cfg.read_only)
+}
+
+fn maybe_prompt_synthesis(config.Config cfg, signed step, bool synthesize, mut list<value> messages) → void {
+    if ¬ synthesize then return
+
+    log_max_steps_event(cfg, step, true, 0)
+    messages.append(make_message("user", "Maximum tool steps reached. Do not call any more tools. Emit your final response or JSON report now based on the evidence gathered."))
+}
+
+fn handle_no_tool_turn(config.Config cfg, signed step, gateway.TurnResult turn, signed length_retries, mut list<value> messages) async → signed {
+    let tools.InboxEvent waited ↢ tools.wait_inbox(cfg.hosted)
+
+    if waited.cancelled then return 0
+
+    if ¬ waited.done {
+        append_inbox(waited.messages, mut messages)
+        return -1
+    }
+
+    return finish_text_turn(cfg, step, turn, length_retries)
+}
+
+@ public
+fn run(config.Config cfg) async → signed ⇥ string {
+    mut list<value> messages ← init_messages(cfg)
+    let list<value> tool_defs ← load_tool_defs(cfg)
+    mut UsageTotals usage ← UsageTotals {}
+    mut signed length_retries ← 0
+    let signed total_budget ← cfg.max_steps + MAX_LENGTH_RETRIES
+
+    for exclusive total_budget let step {
+        let tools.InboxEvent drained ← tools.drain_inbox()
+
+        if drained.cancelled then return 0
+
+        append_inbox(drained.messages, mut messages)
+        let bool past_tool_budget ← step ≽ cfg.max_steps - 1
+        let bool synthesize ← step ≡ cfg.max_steps - 1 and cfg.final_synthesis and tool_defs.length() ≻ 0
+        let list<value> step_tools ← when past_tool_budget and cfg.final_synthesis then empty else tool_defs
+
+        maybe_prompt_synthesis(cfg, step, synthesize, mut messages)
+        log_step_request(cfg, step, synthesize)
+        let void ? ← await compaction.maybe_compact(cfg, mut messages)
+
+        let gateway.TurnResult turn ← await gateway.complete(cfg, messages, step_tools)
+        log_turn_usage(cfg, step + 1, mut usage, turn)
+
+        if drained.pending_notify ≡ 0 and should_retry_length_truncation(turn, step + 1 ≺ total_budget, length_retries) {
+            length_retries ↑
+            nudge_length_truncation(cfg, step, length_retries, turn, mut messages)
+            continue
+        }
+
+        messages.append(turn.raw_message)
+
+        if turn.tool_calls.length() ≡ 0 {
+            let signed outcome ↢ handle_no_tool_turn(cfg, step, turn, length_retries, mut messages)
+
+            if outcome ≺ 0 then continue
+
+            return outcome
+        }
+
+        if ¬ cfg.enable_tools then throw "gateway returned tool calls while tools are disabled"
+
+        if past_tool_budget then return finish_past_budget_tools(cfg, step, turn)
+
+        let void ? ← await run_tool_calls(cfg, step, turn.tool_calls, mut messages)
+    }
+
+    return 3
+}

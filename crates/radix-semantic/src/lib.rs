@@ -40,6 +40,8 @@ pub mod access_facts;
 pub mod analyzed_application;
 /// Annotation schema collection and application validation before HIR lowering.
 pub mod annotation_contract;
+/// Validated recovery and checking of expression-keyed artifact facts.
+pub mod artifact_expr_facts;
 /// Internal axis-concatenation validation and result-shape computation.
 pub mod axis_concat;
 /// Checked pre-specialization tensor axis correspondence.
@@ -54,6 +56,8 @@ pub use radix_types::companion_abi;
 pub use radix_types::{AirForwardOriginFacts, AirUnrollOrigin};
 /// Checks that resolved references belong to a consumer's definition table.
 pub mod def_id_closure;
+/// Read-only, owner-indexed direct dependency facts for analyzed snapshots.
+pub mod dependency_facts;
 /// Concrete operand classification for integer dot products.
 pub mod dot4;
 /// Driver-supplied embed contents/rejections and literal payload encoding.
@@ -283,6 +287,19 @@ pub use def_id_closure::{
     DEF_ID_CLOSURE_CODE, DEF_ID_CLOSURE_ISSUE, check_def_id_closure, def_id_closure_gaps,
     emit_def_table_name, missing_emit_def_diagnostic, resolved_reference_defs,
 };
+/// Owner-indexed direct dependency facts owned by [`dependency_facts`].
+pub use dependency_facts::{
+    DependencyAnalysisInput, DependencyEdge, DependencyEdgeKind, DependencyEdgeProvenance,
+    DependencyEvidenceOrigin, DependencyFactInvalidation, DependencyFactProvenance,
+    DependencyFactTable, DependencyModuleKey, DependencyOwner, DependencyPhase, DependencyTarget,
+    EvidenceStatus, HostContractFact, HostContractOrigin, ImportBindingKind, ImportDeclarationFact,
+    IncompleteEvidenceReason, IntrinsicCallFact, LocalHandlerDeclaration, LocalHandlerRegistration,
+    NestedCallableMetadata, OpenCallableKind, OpenCallableSet, OwnerDependencyRow, RouteEvidence,
+    RouteEvidenceKind, RouteIdentity, RouteOperandEvidence, RouteOperandRole, RouteOperandValue,
+    StaticHandlerOp, TypeDemandRole, TypeDependencyFact, ValidatedDependencyFacts,
+    analyze_dependency_facts, analyze_dependency_facts_with_presentation, compute_module_revision,
+    compute_type_arena_revision, hash_provider_revisions, remap_dependency_facts,
+};
 /// Diagnostic taxonomy owned by [`error`]; warnings share the error carrier.
 pub use error::{SemanticError, SemanticErrorKind, WarningKind};
 /// Canonical and locale-projected semantic type renderers owned by [`format_type`].
@@ -505,9 +522,6 @@ pub struct PassConfig {
     /// Common checking sets this without selecting an execution backend; `target`
     /// still controls HIR rewrite policy. Declared access/mode checks always run.
     pub defer_backend_checks: bool,
-    /// Optional evidence sink for the portable multi-target probe only.
-    #[doc(hidden)]
-    pub view_requirements: Option<view_qualification::ViewRequirements>,
     /// Select the legacy combined mode/borrow path instead of mode-only checks.
     /// Both consume the same region facts; mode checks are never disabled.
     pub borrow_analysis: bool,
@@ -655,7 +669,6 @@ impl PassConfig {
             edition: radix_diagnostics::Edition::DEFAULT,
             target: Target::HirFaber,
             defer_backend_checks: false,
-            view_requirements: None,
             borrow_analysis: false,
             exhaustiveness: true,
             lint: true,

@@ -3319,6 +3319,27 @@ impl Resolver {
                 );
             }
         }
+        // Selective type imports have no namespace prefix to record under the loop
+        // above (their interface is keyed by import path, which the target-pack
+        // guard skips as unparseable when qualified). Record the bare binding
+        // spelling against the nominal identity instead, so canonical type
+        // rendering (`point<Grid>`, a bare `Grid` type) resolves the imported
+        // nominal instead of falling back to a synthetic `def_N` spelling.
+        // Like aliased exports above, two bindings of one nominal overwrite in
+        // unspecified traversal order.
+        for (binding, (path, member)) in &self.selective_imports.types {
+            let Some(nominal) = self.selective_import_nominal(*binding) else {
+                continue;
+            };
+            let Some(symbol) = self.get_symbol(*binding) else {
+                continue;
+            };
+            let spelling = interner.resolve(symbol.name).to_owned();
+            spellings.by_def.insert(nominal, spelling.clone());
+            if let Some(ty) = self.namespace_file_type(*path, *member) {
+                spellings.by_type.insert(ty, spelling);
+            }
+        }
         spellings
     }
 

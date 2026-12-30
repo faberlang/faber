@@ -1,0 +1,10 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+import from "./shared"
+
+main exit shared.pure_value() + shared.service_value() {
+    console.out ⇇ "console-entry\n"
+}

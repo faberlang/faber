@@ -673,6 +673,7 @@ impl FunctionBuilder<'_> {
         self.terminate_current(MirTerminatorKind::Goto(body_id), range.span);
 
         self.scopes.breakables.push(BreakableContext {
+            lane_exit: None,
             perge_target: Some(increment_id),
             rumpe_target: after_id,
             rumpe_used: false,
@@ -1528,6 +1529,7 @@ impl FunctionBuilder<'_> {
             radix_hir::ControlTargetId::Sequential(ids[level], 0)
         }));
         self.scopes.breakables.push(BreakableContext {
+            lane_exit: None,
             perge_target: Some(increment_id),
             rumpe_target: loop_after_id,
             rumpe_used: false,

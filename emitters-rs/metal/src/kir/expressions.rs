@@ -3,6 +3,29 @@
 use super::numbers::Typed;
 use super::*;
 use radix_kir::ir::{StorePolicyKind, WordOp};
+
+// Only already-evaluated variables can be shared by the two comparisons.
+fn i32_range_fault(expr: &Expr) -> Option<VarId> {
+    let Expr::Arith(ArithOp::Or, low, high) = expr else {
+        return None;
+    };
+    let Expr::Compare(CompareOp::Lt, value, min) = low.as_ref() else {
+        return None;
+    };
+    let Expr::Compare(CompareOp::Gt, same, max) = high.as_ref() else {
+        return None;
+    };
+    let Expr::Var(var) = value.as_ref() else {
+        return None;
+    };
+    if same.as_ref() != value.as_ref()
+        || !matches!(min.as_ref(), Expr::Const(Constant::Int { ty: ScalarType::I64, value }) if *value == i128::from(i32::MIN))
+        || !matches!(max.as_ref(), Expr::Const(Constant::Int { ty: ScalarType::I64, value }) if *value == i128::from(i32::MAX))
+    {
+        return None;
+    }
+    Some(*var)
+}
 // A literal count, optionally widened by lane lowering.
 pub(super) fn immediate_count(expr: &Expr) -> Option<i128> {
     match expr {
@@ -300,6 +323,15 @@ impl KernelPrinter<'_> {
         if let Some((value, count)) = masked_word_shift(expr) {
             let word = self.masked_shift_word(value, count)?;
             return Ok((format!("((ulong){word})"), Ty::U64));
+        }
+        if let Some(var) = i32_range_fault(expr)
+            && self.var_ty(var)? == Ty::I64
+        {
+            let (value, _) = self.expr(&Expr::Var(var))?;
+            return Ok((
+                format!("((((ulong)({value}) + 0x80000000ul) >> 32u) != 0ul)"),
+                Ty::Bool,
+            ));
         }
         match expr {
             Expr::Const(constant) => Self::constant(constant),
@@ -612,6 +644,27 @@ impl KernelPrinter<'_> {
                 then,
                 otherwise,
             } => {
+                let minmax_op = match cond.as_ref() {
+                    Expr::Compare(
+                        op @ (CompareOp::Lt | CompareOp::Le | CompareOp::Gt | CompareOp::Ge),
+                        a,
+                        b,
+                    ) if (a == then && b == otherwise) || (a == otherwise && b == then) => {
+                        Some((*op, a == then))
+                    }
+                    _ => None,
+                };
+                let narrow_words = self.word_induction
+                    && matches!(
+                        (then.as_ref(), otherwise.as_ref()),
+                        (Expr::Var(_), Expr::Var(_))
+                    )
+                    && self
+                        .facts
+                        .proven_in(then, i128::from(i32::MIN), i128::from(i32::MAX))
+                    && self
+                        .facts
+                        .proven_in(otherwise, i128::from(i32::MIN), i128::from(i32::MAX));
                 // Only speculate the total saturating floor conversion and a
                 // literal or already-evaluated fallback.
                 let narrow_floor = |value: &Expr| {
@@ -650,7 +703,18 @@ impl KernelPrinter<'_> {
                 if cond_ty != Ty::Bool {
                     return Err(internal("a select with a non-bool condition"));
                 }
-                if (recovered_i32 && ty == Ty::I32) || (recovered_wide && ty == Ty::I64) {
+                if let Some((op, forward)) = minmax_op.filter(|_| narrow_words && ty == Ty::I64) {
+                    let (a, b) = if forward {
+                        (&then, &otherwise)
+                    } else {
+                        (&otherwise, &then)
+                    };
+                    let cond = format!("((int)({a}) {} (int)({b}))", op.symbol());
+                    Ok((
+                        format!("((long)({cond} ? (int)({then}) : (int)({otherwise})))"),
+                        ty,
+                    ))
+                } else if (recovered_i32 && ty == Ty::I32) || (recovered_wide && ty == Ty::I64) {
                     Ok((format!("select({otherwise}, {then}, {cond})"), ty))
                 } else {
                     Ok((format!("({cond} ? {then} : {otherwise})"), ty))

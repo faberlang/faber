@@ -5,6 +5,13 @@ and so do the suites that run it: `reference/`, `product/`, `behavior/`,
 `device/`, and `norma/` each carry their own `corpus.toml` beside their cases.
 Run one as `faber corpus corpus/<suite> --target <t>`.
 
+For an experimental unified ISA run on macOS arm64, set
+`FABER_CORPUS_RESIDENT_ISA=1` with `--unified --targets isa`. Each private
+worker keeps at most one 8 MiB prepared image and runs each invocation in a
+fresh isolated child. Objects or execution contexts the loader cannot support
+use ordinary linking instead. The option applies only to trusted, locally
+emitted ISA objects.
+
 Real-world workloads, simulations, inference/training throughput ladders,
 stencils, and CPU/GPU benchmarks live in the public [`faberlang/proof`](https://github.com/faberlang/proof)
 repository.

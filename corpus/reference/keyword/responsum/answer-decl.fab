@@ -1,14 +1,15 @@
 +++ toml
 embed = true
-term = "answer"
-canonical_term = "responsum"
+term = "responsum"
+explains = ["responsum"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "answer_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "block_stmt", "redde_stmt", "incipit_stmt", "sit_decl", "ad_expr", "ad_opener", "conversio_expr", "expression", "literal"]
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "answer_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "block_stmt", "redde_stmt", "incipit_stmt", "sit_decl", "ad_expr", "ad_opener", "expression", "literal"]
+productions = ["answer_decl"]
 category = "endpoint"
 canonical = true
-summary = "answer '<route>' (...) declares a top-level route handler or, with postfix external, a bodiless host-answered route contract."
-syntax = "answer 'prefix:name' (O o) → R { … } | answer 'prefix:name' (O o) external → R"
-related = ["ad", "sermo", "conversio"]
+summary = "`responsum` declares a top-level route handler or, with postfix `externa`, a bodiless host-answered route contract."
+syntax = "responsum 'prefix:name' (O o) → R { … } | responsum 'prefix:name' (O o) externa → R"
+related = ["ad", "conversio"]
 locale = "en"
 
 [routes]
@@ -18,21 +19,49 @@ host = "@demo/host"
 [case.targets.c]
 diagnostics = ["E1765"]
 
++++ latex explain
+\subsection*{Model}
+\texttt{answer '<route>' (...) → R \{ ... \}} (Latin \texttt{responsum}) is
+the serving half of \texttt{call}. It binds a top-level Faber handler directly
+to a static ASCII route \texttt{prefix:name} without introducing a function
+name, exposing the opener parameter, reply type, optional posture, and optional
+error channel \texttt{⇥ E} as a typed endpoint contract.
+
+Adding postfix \texttt{external} (Latin \texttt{externa}) omits the body and
+declares a host-answered route contract,
+\texttt{answer '<route>' (...) external → R}. A Faber handler for the same
+route can override that contract only when it matches the declared opener,
+reply, error channel, and posture.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Declare a Faber-served handler directly with its route literal:
+        \texttt{answer 'salutatio:saluta' (string name) → string \{ return "salve, " + name \}}.
+  \item Declare a host-provided capability without a body using postfix
+        \texttt{external}: \texttt{answer 'host:time' () external → string}.
+  \item Alias route prefixes under \texttt{[routes]} in \texttt{faber.toml} or
+        file frontmatter (or write a scoped \texttt{@owner/pkg:name} literal) so
+        callers and handlers share a checked namespace.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Giving a body to an \texttt{external} declaration
+        (\texttt{E1958}):} remove the block for a host-answered route, or drop
+        \texttt{external} to define a Faber handler.
+  \item \textbf{Using an undeclared route prefix (\texttt{E1959}):} declare
+        the prefix under \texttt{[routes]}, use a scoped
+        \texttt{@owner/pkg:name} route, or call a built-in prefix.
+  \item \textbf{Overriding an \texttt{external} route with a mismatched
+        signature (\texttt{E1960}):} match the opener parameter type, reply
+        type, error channel, and sync/async/generator/stream posture.
+  \item \textbf{Adding \texttt{arena} to an \texttt{answer} declaration
+        (\texttt{E1966}):} \texttt{arena} is not permitted on route
+        declarations.
+\end{itemize}
+
 +++ faber
 import from "faber:console"
-
-# =============================================================================
-# answer — `answer '<route>' (...)` declares a route handler or external route.
-# =============================================================================
-#
-# What this teaches:
-#   • Serving a route — `answer 'salutatio:saluta' (string name) → string { … }`
-#     declares a top-level Faber handler for that route without naming a function
-#   • External route contract — `answer 'host:time' () external → string`
-#     declares a bodiless route fulfilled by the embedding host
-#
-# See also: call, channel, conversion
-# =============================================================================
 
 answer 'salutatio:saluta' (string name) → string {
     return "salve, " + name
@@ -41,7 +70,7 @@ answer 'salutatio:saluta' (string name) → string {
 answer 'host:time' () external → string
 
 main {
-    let string reply ← call 'salutatio:saluta' ("munde") ↦ string
+    let string reply ↤ call 'salutatio:saluta' ("munde")
     console.out ⇇ "§\n"(reply)
 }
 

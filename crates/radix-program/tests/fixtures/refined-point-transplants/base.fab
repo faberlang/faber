@@ -1,0 +1,4 @@
+@ public
+space Grid {
+    axis signed x ∈ [1, 2]
+}

@@ -5579,6 +5579,29 @@ fn local_sibling_namespace_and_selective_class_import_unifies_without_w0027() {
         hir.err()
     );
 }
+
+#[test]
+fn deprecated_io_single_file_hir_accepts_faber_alias_in_norma_console() {
+    let (_td, dir) = temp_dir("deprecated-io-faber-alias");
+    let main = dir.join("main.fab");
+    let main_src = "print \"Salve, munde!\"\n";
+    fs::write(&main, main_src).expect("write main");
+
+    let config = crate::driver::Config::default()
+        .with_dev_locale_root()
+        .with_locale_pack(en_locale_pack());
+    let prepared =
+        crate::services::try_prepare_executable_hir_artifact(&config, &main.display().to_string(), main_src, true);
+    assert!(
+        prepared.is_ok(),
+        "deprecated print must prepare executable HIR with faber:* imports in Norma console: {:?}",
+        prepared.err()
+    );
+
+    let canonical = super::import_target_identity("faber:sink", None).expect("faber:sink identity");
+    assert_eq!(canonical.provider, "norma");
+    assert_eq!(canonical.module_path, vec!["sink".to_owned()]);
+}
 #[path = "borrow_imported_fields_test.rs"]
 mod borrow_imported_fields_test;
 

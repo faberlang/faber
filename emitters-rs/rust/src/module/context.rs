@@ -859,6 +859,14 @@ impl<'a> RustCodegen<'a> {
         self.current_self_receiver.replace(form)
     }
 
+    pub(crate) fn current_self_return_borrowed(&self) -> bool {
+        self.current_self_return_borrowed.get()
+    }
+
+    pub(crate) fn replace_current_self_return_borrowed(&self, borrowed: bool) -> bool {
+        self.current_self_return_borrowed.replace(borrowed)
+    }
+
     /// Open a null-check rebinding region for `def_id`.
     pub(crate) fn begin_narrow_shadow(&self, def_id: DefId) {
         self.narrow_shadows.borrow_mut().push(NarrowShadow {

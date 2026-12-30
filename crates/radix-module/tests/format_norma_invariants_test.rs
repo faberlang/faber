@@ -183,3 +183,27 @@ fn issue_96_norma_modules_format_cleanly_across_all_styles() {
         }
     }
 }
+
+#[test]
+fn mixed_imported_variant_spellings_format_idempotently() {
+    let path = "native/norma/src/lir/validate.fab";
+    let full_path = repo_root().join(path);
+    let source = std::fs::read_to_string(&full_path).expect("read source");
+    let source = source.replacen("variant Ptr", "variant types.Ty.Ptr", 1);
+    assert!(source.contains("variant Ptr"));
+    let pack = LocalePack::from_toml_path(workspace_locale_pack_path("en")).unwrap();
+    let session = Session::new(
+        Config::default()
+            .with_resolved_locale_pack(pack.clone())
+            .with_format_style(FormatStyle::Common),
+    );
+    let name = full_path.to_string_lossy();
+    let format = |text: &str| {
+        let result = reemit_faber(&session, &pack, &name, text);
+        assert!(result.success(), "{:?}", result.diagnostics);
+        result.output.unwrap().code
+    };
+    let once = format(&source);
+    assert_eq!(once, format(&once));
+    assert!(!format_file_with_style(path, FormatStyle::Common).is_empty());
+}

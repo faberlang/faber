@@ -287,6 +287,20 @@ fn binary_emission_shape(
         {
             ExprEmissionShape::Block
         }
+        NotEq | StrictNotEq | IsNot if binary_has_instant_operand(lhs, rhs, types) => {
+            ExprEmissionShape::Operator(RANK_COMPARISON)
+        }
+        Eq | NotEq | StrictEq | StrictNotEq | Is | IsNot
+            if binary_has_nil_equality_operand_types(lhs, rhs, types)
+                && [lhs, rhs].iter().any(|expr| {
+                    matches!(
+                        null_operand_shape(expr, types, codegen),
+                        NullOperandShape::Dynamic
+                    )
+                }) =>
+        {
+            ExprEmissionShape::Operator(RANK_COMPARISON)
+        }
         Eq | NotEq | StrictEq | StrictNotEq | Lt | Gt | LtEq | GtEq | Is | IsNot
             if binary_has_instant_operand(lhs, rhs, types)
                 || binary_has_nil_equality_operand_types(lhs, rhs, types) =>
@@ -2072,7 +2086,7 @@ fn generate_coalesce_expr_with_emitter(
                 Type::Primitive(Primitive::Value)
             ) && matches!(rhs_ty, Some(Type::Primitive(Primitive::None)))
             {
-                emitter.writer.write(".unwrap_or(faber::Valor::Nihil)");
+                emitter.writer.write(".unwrap_or(faber::Valor::Nihil");
             } else {
                 emitter.writer.write(".unwrap_or(");
                 if coalesce_recovery_needs_payload_type(inner, emitter.types) {
@@ -5818,3 +5832,7 @@ mod inf_interval_membership_test;
 #[cfg(test)]
 #[path = "ops_membership_test.rs"]
 mod ops_membership_test;
+
+#[cfg(test)]
+#[path = "ops_coalesce_test.rs"]
+mod ops_coalesce_test;

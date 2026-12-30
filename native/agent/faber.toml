@@ -1,0 +1,17 @@
+[package]
+name = "agent"
+version = "0.1.0"
+edition = "balbus"
+
+[paths]
+source = "src"
+entry = "main.fab"
+
+[build]
+kind = "bin"
+
+# Spike: ported legatus functions gateway.complete (16), config.from_argv (13),
+# and agent.run (13) exceed the default budget of 12. Split them before any
+# non-spike promotion; do not raise further.
+[check]
+complexity-budget = 16

@@ -854,6 +854,8 @@ impl CCodegen<'_> {
             temps: 0,
             grid_reduction_seq: 0,
             lane_kernel_seq: 0,
+            lane_exit: None,
+            lane_exit_seq: 0,
             lane_store_log: None,
             lane_slice_views: FxHashMap::default(),
             lane_fault_class: None,
@@ -901,6 +903,8 @@ impl CCodegen<'_> {
             captured_values: radix_hir::capture::CaptureFacts::for_module(hir).captured,
             text_literals: Vec::new(),
             text_literal_index: FxHashMap::default(),
+            conversio_fault_statics: Vec::new(),
+            conversio_fault_static_index: FxHashMap::default(),
             modular_mode: crate::expr::ModularMode::Plain,
             closure_seq: 0,
             channels: Vec::new(),
@@ -1032,6 +1036,9 @@ pub(crate) struct Emitter<'a> {
     lane_fault_class: Option<Ty>,
     /// Translation-unit-unique names for synthesized lane-kernel callbacks.
     lane_kernel_seq: u32,
+    /// Active lane body, its unique exit label, and whether that label is used.
+    lane_exit: Option<(*const radix_hir::HirBlock, u32, bool)>,
+    lane_exit_seq: u32,
     /// The concrete fixed-lane vector struct families reached by signatures and expressions.
     pub(crate) vectors: std::collections::BTreeSet<(crate::ty::TensorElem, u8)>,
     /// Vector carrier families whose runner-style display helpers are needed.
@@ -1117,6 +1124,12 @@ pub(crate) struct Emitter<'a> {
     /// First index of each distinct literal source in `text_literals`, so a
     /// repeated literal reuses one static instead of adding another.
     text_literal_index: FxHashMap<String, usize>,
+    /// Static `ConversioFault` payloads interned for conversion error channels,
+    /// emitted right after genus struct definitions so pointers outlive any frame.
+    conversio_fault_statics: Vec<String>,
+    /// Deduplication index for `conversio_fault_statics`, keyed by
+    /// `(enum_def, out_of_range, from_label, to_label)`.
+    conversio_fault_static_index: FxHashMap<(DefId, bool, &'static str, &'static str), String>,
     modular_mode: crate::expr::ModularMode,
     /// How many synthesized closure names have been claimed.
     closure_seq: u32,
@@ -1409,6 +1422,10 @@ impl Emitter<'_> {
             .ok();
         }
         out.push_str(&items.genera);
+        for decl in &self.conversio_fault_statics {
+            out.push_str(decl);
+            out.push('\n');
+        }
         out.push_str(&sret_declarations);
         if !items.constants.is_empty() {
             out.push_str(&items.constants);
@@ -1720,3 +1737,10 @@ mod names_test;
 pub mod in_process;
 /// Static in-process emitter plugin handle for registration in Faber binaries.
 pub static PLUGIN: in_process::Emitter = in_process::Emitter;
+
+#[cfg(test)]
+mod conversio_recovery_test;
+#[cfg(test)]
+mod conversio_test;
+#[cfg(test)]
+mod lane_return_test;

@@ -624,3 +624,150 @@ fn local_byte_window_in_loop_borrows_but_effectful_bound_snapshots() {
     assert_eq!(rust.matches("l_bytes.clone()").count(), 1, "{rust}");
     assert!(rust.contains(".to_vec()"), "{rust}");
 }
+
+#[test]
+fn mutable_local_byte_window_snapshots_receiver() {
+    use radix_hir::{HirLiteral, HirRangeKind, HirRangeStepFact};
+    let ids = Ids::new();
+    let mut interner = Interner::new();
+    let mut types = TypeTable::new();
+    let b8 = types.bits(BitsWidth::B8);
+    let bytes = types.array(b8);
+    let int = types.primitive(Primitive::Int);
+    let void = types.primitive(Primitive::Void);
+    let name = interner.intern("mutable_window");
+    let def = ids.def();
+    let buffer = ids.def();
+    let buffer_name = interner.intern("bytes");
+    let literal = |n| expr(&ids, HirExpressionKind::Literal(HirLiteral::Int(n)), int);
+    let range = expr(
+        &ids,
+        HirExpressionKind::Range {
+            start: Box::new(literal(0)),
+            end: Box::new(literal(1)),
+            step: None,
+            implied_start: false,
+            descending: false,
+            kind: HirRangeKind::Exclusive,
+            step_fact: HirRangeStepFact::Absent,
+        },
+        int,
+    );
+    let window = expr(
+        &ids,
+        HirExpressionKind::Index(
+            Box::new(expr(&ids, HirExpressionKind::Path(buffer), bytes)),
+            Box::new(range),
+        ),
+        bytes,
+    );
+    let item = func_item(
+        &ids,
+        def,
+        name,
+        vec![],
+        bytes,
+        block(
+            vec![
+                HirStatement {
+                    id: ids.hir(),
+                    kind: HirStatementKind::Local(HirLocal {
+                        def_id: buffer,
+                        name: buffer_name,
+                        ty: Some(bytes),
+                        init: Some(expr(&ids, HirExpressionKind::Array(vec![]), bytes)),
+                        mutable: true,
+                        is_await: false,
+                        runtime_provided: false,
+                        await_store: None,
+                        size: HirLocalSize::None,
+                    }),
+                    span: span(),
+                },
+                HirStatement {
+                    id: ids.hir(),
+                    kind: HirStatementKind::Expr(expr(
+                        &ids,
+                        HirExpressionKind::Assign(
+                            Box::new(expr(&ids, HirExpressionKind::Path(buffer), bytes)),
+                            Box::new(expr(&ids, HirExpressionKind::Array(vec![]), bytes)),
+                        ),
+                        void,
+                    )),
+                    span: span(),
+                },
+            ],
+            Some(window),
+        ),
+    );
+    let module = HirModule {
+        items: vec![item],
+        entry: None,
+        entry_annotations: vec![],
+        entry_args_name: None,
+        entry_is_async: false,
+    };
+    let rust = emit_module(&module, &types, &interner);
+    let function = rust
+        .split("fn mutable_window(")
+        .nth(1)
+        .expect("function emitted");
+    assert!(function.contains("= l_bytes.clone();"), "{function}");
+    assert!(!function.contains("= &("), "{function}");
+    assert!(function.contains(".to_vec()"), "{function}");
+}
+
+#[test]
+fn borrowed_byte_window_with_range_value_collects_owned_result() {
+    let ids = Ids::new();
+    let mut interner = Interner::new();
+    let mut types = TypeTable::new();
+    let b8 = types.bits(BitsWidth::B8);
+    let bytes = types.array(b8);
+    let ref_bytes = types.reference(SemanticMutability::Immutable, bytes);
+    let int = types.primitive(Primitive::Int);
+    let range = types.intervallum(int);
+    let name = interner.intern("range_window");
+    let def = ids.def();
+    let buffer = ids.def();
+    let buffer_name = interner.intern("bytes");
+    let index = ids.def();
+    let index_name = interner.intern("r");
+    let window = expr(
+        &ids,
+        HirExpressionKind::Index(
+            Box::new(expr(&ids, HirExpressionKind::Path(buffer), ref_bytes)),
+            Box::new(expr(&ids, HirExpressionKind::Path(index), range)),
+        ),
+        bytes,
+    );
+    let item = func_item(
+        &ids,
+        def,
+        name,
+        vec![
+            param(buffer, buffer_name, ref_bytes, HirParamMode::Ref),
+            param(index, index_name, range, HirParamMode::Owned),
+        ],
+        bytes,
+        block(vec![], Some(window)),
+    );
+    let module = HirModule {
+        items: vec![item],
+        entry: None,
+        entry_annotations: vec![],
+        entry_args_name: None,
+        entry_is_async: false,
+    };
+    let rust = emit_module(&module, &types, &interner);
+    let function = rust
+        .split("fn range_window(")
+        .nth(1)
+        .expect("function emitted");
+    assert!(function.contains("= &((*p_bytes));"), "{function}");
+    assert!(function.contains(".iter().step_by("), "{function}");
+    assert!(
+        function.contains(").cloned().collect::<Vec<_>>()"),
+        "{function}"
+    );
+}

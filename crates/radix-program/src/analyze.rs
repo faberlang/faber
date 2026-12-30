@@ -39,6 +39,9 @@
 pub(crate) mod analyze_carried;
 #[doc(hidden)]
 pub use analyze_carried::link_snapshot_entry;
+#[cfg(feature = "hir-fhir")]
+#[path = "analyze_carried_package.rs"]
+pub mod analyze_carried_package;
 #[path = "analyze_frontend_skip.rs"]
 mod analyze_frontend_skip;
 /// Opt-in thread-local counters for package analysis phases.
@@ -1982,6 +1985,7 @@ fn analyze_package_spec_with_captures(
             visited.insert(file.path.clone());
             let mut expand_ctx = analyze_carried::CarriedExpandCtx {
                 spec: &spec,
+                provider_path: None,
                 package_name: package_name.as_ref(),
                 locale_pack: file.locale_pack.as_ref(),
                 nodes: &mut nodes,
@@ -2650,6 +2654,10 @@ fn load_package_with_session_and_scope(
         }
         files
     };
+    #[cfg(test)]
+    for path in &initial_files {
+        crate::read_observer::record(crate::read_observer::Kind::Root, path);
+    }
     let mut queue = VecDeque::from(initial_files);
     let mut seen = BTreeSet::new();
     let mut files = Vec::new();
@@ -2923,6 +2931,8 @@ fn load_package_with_session_and_scope(
 /// A seeding probe for test discovery, not a validation: read and split failures
 /// count as `false` so loading owns their diagnostics. This reads the whole file.
 pub(crate) fn path_has_test_section(path: &Path) -> bool {
+    #[cfg(test)]
+    crate::read_observer::record(crate::read_observer::Kind::Discovery, path);
     std::fs::read_to_string(path).is_ok_and(|raw| {
         radix_module::driver::split_frontmatter(&raw)
             .map(|split| split.test.is_some())
@@ -3921,6 +3931,10 @@ mod modifier_rust_tier_regressions_test;
 #[path = "handled_result_e0308_reference_regressions_test.rs"]
 mod handled_result_e0308_reference_regressions_test;
 
+#[cfg(all(test, feature = "hir-fhir"))]
+#[path = "view_qualification_test.rs"]
+mod view_qualification_test;
+
 /// Reject unbounded integer arenas before invoking an external emitter.
 ///
 /// # Errors
@@ -3931,31 +3945,10 @@ pub fn preflight_external_emitter(
     plugin: &str,
 ) -> Result<(), Diagnostic> {
     for node in package.nodes.values() {
-        if target == "rust" {
-            use radix_module::hir::visit::HirVisitor;
-            let mut scan = RustEmitterCapabilityScan { found: None };
-            scan.visit_program(&node.analysis.hir);
-            if let Some((issue, span)) = scan.found {
-                return Err(Diagnostic::codegen_error(issue)
-                    .with_bridged_id(
-                        radix_module::diagnostics::DiagnosticId::CodegenUnsupportedNotYet,
-                    )
-                    .with_arg("issue", issue)
-                    .with_file(node.path.display().to_string())
-                    .with_span(span));
-            }
-        }
-        if let Err(error) =
-            radix_codegen_shared::unbounded_gate::reject_unbounded_integer_for_plugin(
-                &node.analysis.types,
-                target,
-                plugin,
-            )
-        {
-            return Err(Diagnostic::codegen_error(&error.message)
-                .with_file(node.path.display().to_string())
-                .with_args(error.args));
-        }
+        analyze_frontend_skip::reject_own_views(&node.path, &node.analysis, target)?;
+    }
+    for node in package.nodes.values() {
+        preflight_external_emitter_node(&node.path, &node.analysis, target, plugin)?;
     }
     Ok(())
 }

@@ -455,6 +455,7 @@ fn identity_sum_fixture(
     let term = MirLocalId(1);
     let helper_id = MirFunctionId(1);
     let thread = MirFilumReduceOp {
+        virtual_domain: None,
         ordered: false,
         op: MirReduceOp::Sum,
         form: MirFilumForm::Grid,

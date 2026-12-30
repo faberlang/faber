@@ -434,18 +434,31 @@ impl ReadRefreshWalk<'_> {
     }
 }
 
+pub(super) use advice::DeclinedVectorization;
+pub use advice::VectorizeDeclineReason;
+
 /// `body` with every proven unit-stride walk read through vector loads.
 #[cfg(test)]
 pub(super) fn vectorize(body: Block, facts: &ReadFacts, params: &[Param]) -> Block {
     vectorize_with_zero_slab_origins(body, facts, params, &HashSet::new())
 }
 
+#[cfg(test)]
 pub(super) fn vectorize_with_zero_slab_origins(
     body: Block,
     facts: &ReadFacts,
     params: &[Param],
     zero_slab_origins: &HashSet<String>,
 ) -> Block {
+    vectorize_with_advisories(body, facts, params, zero_slab_origins).0
+}
+
+pub(super) fn vectorize_with_advisories(
+    body: Block,
+    facts: &ReadFacts,
+    params: &[Param],
+    zero_slab_origins: &HashSet<String>,
+) -> (Block, Vec<DeclinedVectorization>) {
     let elems = params
         .iter()
         .filter_map(|param| match param {
@@ -487,11 +500,14 @@ pub(super) fn vectorize_with_zero_slab_origins(
         aligns,
         var_types: HashMap::new(),
         next: 0,
+        declined: Vec::new(),
     };
     cx.scan(&body);
     cx.next += 1;
     let body = cx.block(body);
-    slp::coalesce(body, facts, params, zero_slab_origins, &mut cx.next)
+    let declined = cx.declined;
+    let body = slp::coalesce(body, facts, params, zero_slab_origins, &mut cx.next);
+    (body, declined)
 }
 
 struct Cx<'a> {
@@ -504,6 +520,8 @@ struct Cx<'a> {
     var_types: HashMap<VarId, Type>,
     /// The next unused variable id.
     next: u32,
+    /// Counted-loop scalar-buffer walks that declined load widening.
+    declined: Vec<DeclinedVectorization>,
 }
 
 /// The values the straight-line statements of one loop iteration give the
@@ -633,6 +651,17 @@ impl Cx<'_> {
                     let pair = splittable
                         .then(|| self.vector_loop(&out, &body, 2))
                         .flatten();
+                    advice::diagnose_loop_declines(
+                        &out,
+                        &body,
+                        splittable,
+                        wide.as_ref(),
+                        pair.as_ref(),
+                        self.facts,
+                        &self.elems,
+                        &self.var_types,
+                        &mut self.declined,
+                    );
                     if let Some(vector) = wide {
                         out.push(vector);
                     }
@@ -1553,6 +1582,9 @@ fn map_stmt(
         _ => return None,
     })
 }
+
+#[path = "vectorize_advice.rs"]
+mod advice;
 
 #[cfg(test)]
 #[path = "vectorize_test.rs"]

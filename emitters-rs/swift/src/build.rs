@@ -291,7 +291,7 @@ fn ensure_cached_swift_runtime() -> Result<(PathBuf, std::fs::File), BuildError>
     Ok((runtime_dir, lease))
 }
 
-fn build(code: String) -> Result<Artifact, BuildError> {
+pub(crate) fn build(code: String) -> Result<Artifact, BuildError> {
     let (runtime_dir, _lease) = ensure_cached_swift_runtime()?;
     let dir = tempfile::tempdir().map_err(|e| BuildError::Io(e.to_string()))?;
     let root = dir.path();

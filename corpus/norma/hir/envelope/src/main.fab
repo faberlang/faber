@@ -663,6 +663,19 @@ fn generated_provider_test() → void ⇥ envelope.HirError {
     }
 }
 
+fn expression_boundary_test(types.Tables tables) → void {
+    do {
+        hir.decode_expression(tables, tables.artifact.tree.nodes.length())
+        panic "out-of-range expression accepted"
+    }
+    catch err {
+        match err {
+            case InvalidReference let reason { }
+            case _ { panic "wrong out-of-range expression error" }
+        }
+    }
+}
+
 fn module_tests(string fixture, envelope.Limits budget) → void ⇥ envelope.HirError {
     # Match the Rust loader's pinned-161 fixture assertions before applying mutations.
     let envelope.Envelope original_artifact ← hir.decode(fixture ↦ list<b8>, envelope.OwnerId { value = 9 }, budget)
@@ -783,6 +796,8 @@ fn module_tests(string fixture, envelope.Limits budget) → void ⇥ envelope.Hi
             case _ { panic "wrong dangling expression error" }
         }
     }
+
+    expression_boundary_test(original_unit.tables)
 
     let string empty_source ← fixture.replace("(literal (string \"Salve, Munde!\"))", "(empty)")
     let envelope.Envelope empty_artifact ← hir.decode(empty_source ↦ list<b8>, envelope.OwnerId { value = 9 }, budget)

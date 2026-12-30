@@ -19,6 +19,7 @@
 //! in `format`/`convert`, and execution in the feature-gated `run` module.
 
 mod abi;
+pub(crate) mod agent;
 pub(super) mod cache;
 mod cache_doctor;
 mod check_air;
@@ -38,7 +39,7 @@ mod check_perf_lints_test;
 #[path = "check_test.rs"]
 mod check_test;
 mod convert;
-mod corpus;
+pub(super) mod corpus;
 mod cost;
 #[cfg(test)]
 #[path = "cost_test.rs"]
@@ -387,25 +388,52 @@ pub(super) fn eprint_write_error(path: &std::path::Path, err: &std::io::Error) -
     exit_status::exit_for_diagnostic(&diagnostic);
 }
 
-/// Parse process arguments and run the requested command with process-wide CLI policy.
-///
-/// With the `runner` feature, `-c`/`--command` takes precedence over subcommand dispatch. Without
-/// that feature, evaluation and runner-dependent commands report `UNAVAILABLE`. Clap help/version
-/// keep success status; malformed arguments or a missing subcommand exit with `USAGE`.
-///
-/// Normal completion returns `()`. A handler may instead exit, read or write files and standard
-/// streams, launch tools, or execute user code. No caller-supplied session or reusable result is
-/// returned; embedders should use the compiler or package services rather than this entry point.
-pub fn run() {
-    if shell::invoked_as_fsh() {
-        let raw: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
-        shell::cmd_shell_from_raw("fsh", &raw);
-        return;
+thread_local! {
+    static INVOCATION_ARGS: std::cell::RefCell<Option<Vec<std::ffi::OsString>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The current dispatch's OS arguments, including argv[0]. Falls back to process arguments
+/// outside an explicit dispatch. Kept thread-local so nested dispatch restores its caller.
+pub(crate) fn invocation_args() -> Vec<std::ffi::OsString> {
+    INVOCATION_ARGS
+        .with(|current| current.borrow().clone())
+        .unwrap_or_else(|| std::env::args_os().collect())
+}
+
+pub(crate) struct InvocationGuard(Option<Vec<std::ffi::OsString>>);
+
+impl InvocationGuard {
+    pub(crate) fn new(args: Vec<std::ffi::OsString>) -> Self {
+        Self(INVOCATION_ARGS.with(|current| current.replace(Some(args))))
     }
-    let cli = exit_status::parse_cli::<crate::cli::Cli>();
+}
+
+impl Drop for InvocationGuard {
+    fn drop(&mut self) {
+        INVOCATION_ARGS.with(|current| *current.borrow_mut() = self.0.take());
+    }
+}
+
+pub(crate) fn run_with_args_filtered(allow: impl FnOnce(crate::CliInvocation) -> bool) -> bool {
+    let args = invocation_args();
+    if shell::invoked_as_fsh() {
+        if !allow(crate::CliInvocation::Shell) {
+            return false;
+        }
+        shell::cmd_shell_from_raw("fsh", &args[1..]);
+        return true;
+    }
+    let cli = exit_status::parse_cli_from::<crate::cli::Cli, _, _>(args);
+    let Some(invocation) = crate::cli_invocation::classify(&cli) else {
+        eprintln!("error: no subcommand provided; use `faber --help` for usage");
+        exit_status::exit_usage();
+    };
+    if !allow(invocation) {
+        return false;
+    }
     if cli.version {
         version::cmd_version(cli.verify);
-        return;
+        return true;
     }
     if cli.eval_source.is_some() {
         exit_interpreter_feature_unavailable("-c/--command");
@@ -415,6 +443,7 @@ pub fn run() {
         exit_status::exit_usage();
     };
     dispatch(command);
+    true
 }
 
 /// Reject mixing explicit stdin (`-`) with filesystem paths in either order.
@@ -1379,6 +1408,7 @@ fn dispatch(command: Command) {
         Command::Model(args) => cmd_model(args.command),
         Command::Lsp(args) => lsp::cmd_lsp(&args),
         Command::Mcp(args) => mcp::cmd_mcp(&args),
+        Command::Agent(args) => agent::cmd_agent(&args),
         Command::Update(args) => cmd_update(&args),
         Command::Uninstall(args) => cmd_uninstall(&args),
         Command::Versions(args) => cmd_versions(&args),

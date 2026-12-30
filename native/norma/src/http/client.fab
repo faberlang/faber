@@ -124,6 +124,59 @@ class ByteChunk {
     mut bool done = false
 }
 
+# Configuration for the pooled, multiplexed HTTP/1.1 and WebSocket client reactor.
+# Only concrete arena-promotable fields are stored so callers can pass and return
+# ClientPoolConfig across `arena` boundaries.
+@ public
+class ClientPoolConfig {
+    mut signed max_idle_per_host = 64
+    mut signed max_total_conns = 4096
+    mut signed idle_timeout_ms = 60000
+    mut signed connect_timeout_ms = 10000
+    mut signed header_timeout_ms = 30000
+    mut signed response_timeout_ms = 60000
+    mut signed max_header_bytes = 65536
+    mut signed max_body_bytes = 16777216
+    mut signed max_ws_message_bytes = 16777216
+    mut signed write_high_water = 262144
+    mut string ca = ""
+}
+
+# One event drained from `pool_next_events`.
+# Kinds: "response", "response_head", "response_chunk", "response_end",
+# "writable", "ws_open", "ws_text", "ws_bytes", "ws_close", "error".
+@ public
+class ClientEvent {
+    mut string kind = ""
+    mut signed req_id = 0
+    mut signed ws_id = 0
+    mut signed status = 0
+    mut headers.Headers headers = headers.Headers {}
+    mut list<b8> data = empty
+    mut string text = ""
+    mut signed code = 0
+    mut string reason = ""
+    mut string error_kind = ""
+    mut string message = ""
+}
+
+# Snapshot of atomic counters returned by `pool_stats`.
+@ public
+class ClientStats {
+    mut signed active_conns = 0
+    mut signed idle_conns = 0
+    mut signed in_flight_reqs = 0
+    mut signed ws_conns = 0
+    mut signed pool_hits = 0
+    mut signed pool_misses = 0
+    mut signed total_requests = 0
+    mut signed total_ws_messages = 0
+    mut signed timeouts = 0
+    mut signed errors = 0
+    mut signed bytes_in = 0
+    mut signed bytes_out = 0
+}
+
 @ public
 fn empty() → Client {
     return Client {}
@@ -333,6 +386,25 @@ fn finish_pending(Request request) → Receive ⇥ fault.IoFault {
     return receive_of(raw)
 }
 
+# Upload handles are closed with Request.close; finishing returns a pending request.
+@ public
+fn upload_open(string method, string url, headers.Headers headers) → Request ⇥ fault.IoFault {
+    require_url(url)
+    let signed id ↤ call 'http:upload_open' ([method ↦ value, url ↦ value, headers_carrier(headers) ↦ value]) ↦ signed
+    return Request { id ← id }
+}
+
+@ public
+fn upload_chunk(Request upload, list<b8> bytes) → void ⇥ fault.IoFault {
+    return call 'http:upload_chunk' ([upload.id ↦ value, bytes ↦ value]) ↦ void
+}
+
+@ public
+fn upload_finish(Request upload) → Request ⇥ fault.IoFault {
+    let signed id ↤ call 'http:upload_finish' ([upload.id ↦ value]) ↦ signed
+    return Request { id ← id }
+}
+
 # A clean end of body is the leaf's `done` flag, not a failure; subsequent
 # reads return empty terminal chunks. `⇥ IoFault` carries a crossing failure.
 @ public
@@ -359,6 +431,114 @@ fn receive_bytes(mut Receive stream) → ByteChunk ⇥ fault.IoFault {
 fn receive_bytes_n(mut Receive stream, signed max_bytes) → ByteChunk ⇥ fault.IoFault {
     let list<value> args ↤ [stream.reader ↦ value, max_bytes ↦ value]
     return byte_chunk_of(call 'faber:http/read' (args) ↦ value)
+}
+
+# Construct a default ClientPoolConfig.
+@ public
+fn default_pool_config() → ClientPoolConfig {
+    return ClientPoolConfig {}
+}
+
+# Open a pooled, multiplexed non-blocking HTTP/1.1 and WebSocket client reactor.
+# Packs an explicit config map so `ClientPoolConfig` stays concrete and arena-safe.
+@ public
+fn open_pool(ClientPoolConfig cfg) → signed ⇥ fault.IoFault {
+    let map<string, value> doc ← pool_config_to_map(cfg)
+    return call 'faber:http/client_open_pool' (doc ↦ value) ↦ signed
+}
+
+# Close a client reactor pool and release all active and idle sockets.
+@ public
+fn close_pool(signed pool) → void ⇥ fault.IoFault {
+    return call 'faber:http/client_close_pool' (pool) ↦ void
+}
+
+# Start a non-blocking HTTP request on `pool` with a complete request body.
+# Set `stream_response` to true to receive `response_head`/`response_chunk`/`response_end`.
+# Values of `timeout_ms <= 0` use the pool default deadline.
+@ public
+fn start_request(signed pool, string method, string url, headers.Headers headers, list<b8> body, bool stream_response coalesce false, signed timeout_ms coalesce 0) → signed ⇥ fault.IoFault {
+    let list<value> args ← [pool ↦ value, method ↦ value, url ↦ value, headers_carrier(headers) ↦ value, body ↦ value, stream_response ↦ value, timeout_arg(timeout_ms)]
+    return call 'faber:http/client_start' (args) ↦ signed
+}
+
+# Start a chunked streaming HTTP request on `pool`. Send chunks with
+# `send_body_chunk` and finalize with `finish_body`.
+@ public
+fn start_stream_request(signed pool, string method, string url, headers.Headers headers, bool stream_response coalesce false, signed timeout_ms coalesce 0) → signed ⇥ fault.IoFault {
+    let list<value> args ← [pool ↦ value, method ↦ value, url ↦ value, headers_carrier(headers) ↦ value, stream_response ↦ value, timeout_arg(timeout_ms)]
+    return call 'faber:http/client_start_stream' (args) ↦ signed
+}
+
+# Append one chunk to an in-flight streaming request body.
+# Returns false when the request is no longer accepting writes.
+@ public
+fn send_body_chunk(signed pool, signed req_id, list<b8> data) → bool ⇥ fault.IoFault {
+    let list<value> args ← [pool ↦ value, req_id ↦ value, data ↦ value]
+    return call 'faber:http/client_send_body' (args) ↦ bool
+}
+
+# Finish sending the request body for streaming request `req_id`.
+@ public
+fn finish_body(signed pool, signed req_id) → void ⇥ fault.IoFault {
+    let list<value> args ← [pool ↦ value, req_id ↦ value]
+    return call 'faber:http/client_finish_body' (args) ↦ void
+}
+
+# Cancel an in-flight HTTP request on `pool`.
+@ public
+fn cancel_request(signed pool, signed req_id) → void ⇥ fault.IoFault {
+    let list<value> args ← [pool ↦ value, req_id ↦ value]
+    return call 'faber:http/client_cancel' (args) ↦ void
+}
+
+# Initiate a non-blocking WebSocket connection on `pool`, returning `ws_id`.
+@ public
+fn connect_ws(signed pool, string url, headers.Headers headers, signed timeout_ms coalesce 0) → signed ⇥ fault.IoFault {
+    let list<value> args ← [pool ↦ value, url ↦ value, headers_carrier(headers) ↦ value, timeout_arg(timeout_ms)]
+    return call 'faber:http/client_ws_connect' (args) ↦ signed
+}
+
+# Send a UTF-8 text frame on pooled WebSocket `ws_id`.
+@ public
+fn ws_send_text(signed pool, signed ws_id, string text, bool shed_on_backpressure coalesce false) → bool ⇥ fault.IoFault {
+    let list<value> args ← [pool ↦ value, ws_id ↦ value, false ↦ value, text ↦ value, shed_on_backpressure ↦ value]
+    return call 'faber:http/client_ws_send' (args) ↦ bool
+}
+
+# Send a binary frame on pooled WebSocket `ws_id`.
+@ public
+fn ws_send_bytes(signed pool, signed ws_id, list<b8> data, bool shed_on_backpressure coalesce false) → bool ⇥ fault.IoFault {
+    let list<value> args ← [pool ↦ value, ws_id ↦ value, true ↦ value, data ↦ value, shed_on_backpressure ↦ value]
+    return call 'faber:http/client_ws_send' (args) ↦ bool
+}
+
+# Initiate a close handshake on pooled WebSocket `ws_id`.
+@ public
+fn ws_close(signed pool, signed ws_id, signed code coalesce 1000, string reason coalesce "") → void ⇥ fault.IoFault {
+    let list<value> args ← [pool ↦ value, ws_id ↦ value, code ↦ value, reason ↦ value]
+    return call 'faber:http/client_ws_close' (args) ↦ void
+}
+
+# Wait up to `timeout_ms` and drain up to `max_events` reactor events for `pool`.
+@ public
+fn pool_next_events(signed pool, signed timeout_ms coalesce 50, signed max_events coalesce 256) → list<ClientEvent> ⇥ fault.IoFault {
+    let value raw ↤ call 'faber:http/client_next_events' ([pool ↦ value, timeout_ms ↦ value, max_events ↦ value])
+    let list<value> rows ↤ raw ⊥ empty
+    mut list<ClientEvent> out ← empty
+
+    for from rows let row {
+        out.append(parse_client_event(row))
+    }
+
+    return out
+}
+
+# Snapshot all atomic telemetry counters for client reactor `pool`.
+@ public
+fn pool_stats(signed pool) → ClientStats ⇥ fault.IoFault {
+    let value raw ↤ call 'faber:http/client_stats' (pool)
+    return parse_client_stats(raw)
 }
 
 fn byte_chunk_of(value raw) → ByteChunk {
@@ -389,11 +569,15 @@ fn no_body(string route, signed agent, string url, headers.Headers headers) → 
     require_url(url)
     mut list<value> args ← []
 
-    if agent ≻ 0 then args.append(agent ↦ value)
+    if agent ≻ 0 {
+        args.append(agent ↦ value)
+    }
 
     args.append(url ↦ value)
 
-    if headers.length() ≻ 0 then args.append(headers_carrier(headers) ↦ value)
+    if headers.length() ≻ 0 {
+        args.append(headers_carrier(headers) ↦ value)
+    }
 
     if route ≡ "http:get" then return response_of(call 'faber:http/get' (args) ↦ value)
 
@@ -404,11 +588,15 @@ fn with_body(string route, signed agent, string url, headers.Headers headers, st
     require_url(url)
     mut list<value> args ← []
 
-    if agent ≻ 0 then args.append(agent ↦ value)
+    if agent ≻ 0 {
+        args.append(agent ↦ value)
+    }
 
     args.append(url ↦ value)
 
-    if headers.length() ≻ 0 then args.append(headers_carrier(headers) ↦ value)
+    if headers.length() ≻ 0 {
+        args.append(headers_carrier(headers) ↦ value)
+    }
 
     args.append(body ↦ value)
 
@@ -447,7 +635,9 @@ fn receive_of(value raw) → Receive {
 fn dispatch_generic(string route, signed agent, string method, string url, headers.Headers headers, string body) → value ⇥ fault.IoFault {
     mut list<value> args ← []
 
-    if agent ≻ 0 then args.append(agent ↦ value)
+    if agent ≻ 0 {
+        args.append(agent ↦ value)
+    }
 
     args.append(method ↦ value)
     args.append(url ↦ value)
@@ -642,7 +832,9 @@ fn find_scheme_sep(list<b8> bytes) → signed {
     if n ≺ 3 then return -1
 
     for exclusive n - 2 let i {
-        if byte_at(bytes, i) ≡ 58 and byte_at(bytes, i + 1) ≡ 47 and byte_at(bytes, i + 2) ≡ 47 then return i
+        if byte_at(bytes, i) ≡ 58 and byte_at(bytes, i + 1) ≡ 47 and byte_at(bytes, i + 2) ≡ 47 {
+            return i
+        }
     }
 
     return -1
@@ -653,7 +845,7 @@ fn is_scheme_bytes(list<b8> scheme) → bool {
 
     if ¬ is_alpha_byte(byte_at(scheme, 0)) then return false
 
-    return scheme.all(fn (b8 b) ∴ is_alpha_byte((b ↦ u8) ↦ signed) or is_digit_byte((b ↦ u8) ↦ signed) or (b ↦ u8) ↦ signed ∈ [43, 45, 46])
+    return scheme.all(fn (b8 b) capture ∴ is_alpha_byte((b ↦ u8) ↦ signed) or is_digit_byte((b ↦ u8) ↦ signed) or (b ↦ u8) ↦ signed ∈ [43, 45, 46])
 }
 
 fn authority_end(list<b8> rest) → signed {
@@ -711,7 +903,9 @@ fn host_of(list<b8> hostport) → list<b8> {
 
     if byte_at(hostport, 0) ≡ 91 {
         for exclusive n let i {
-            if i ≻ 0 and byte_at(hostport, i) ≡ 93 then return hostport[1 ‥ i]
+            if i ≻ 0 and byte_at(hostport, i) ≡ 93 {
+                return hostport[1 ‥ i]
+            }
         }
 
         return []
@@ -813,7 +1007,7 @@ fn is_default_port(string scheme, signed port) → bool {
 fn is_host_bytes(list<b8> host) → bool {
     if host.length() ≡ 0 then return false
 
-    return host.all(fn (b8 b) ∴ ¬ ((b ↦ u8) ↦ signed ∈ [32, 47, 63, 35, 64, 91, 93]))
+    return host.all(fn (b8 b) capture ∴ ¬ ((b ↦ u8) ↦ signed ∈ [32, 47, 63, 35, 64, 91, 93]))
 }
 
 fn host_literal(string host) → string {
@@ -829,7 +1023,9 @@ fn remainder_path(list<b8> remainder) → string {
 
     let signed first ← byte_at(remainder, 0)
 
-    if first ≡ 63 or first ≡ 35 then return "/"
+    if first ≡ 63 or first ≡ 35 {
+        return "/"
+    }
 
     for exclusive n let i {
         let signed b ← byte_at(remainder, i)
@@ -898,7 +1094,86 @@ fn is_digit_byte(signed b) → bool {
 }
 
 fn is_digits_range(list<b8> bytes, signed start, signed end) → bool {
-    return (bytes.slice(start, end) ⊥ empty).all(fn (b8 b) ∴ is_digit_byte((b ↦ u8) ↦ signed))
+    return (bytes.slice(start, end) ⊥ empty).all(fn (b8 b) capture ∴ is_digit_byte((b ↦ u8) ↦ signed))
+}
+
+fn timeout_arg(signed timeout_ms) → value {
+    if timeout_ms ≻ 0 then return timeout_ms ↦ value
+
+    return null ↦ value
+}
+
+fn pool_config_to_map(ClientPoolConfig cfg) → map<string, value> {
+    mut map<string, value> doc ← empty
+    doc.put("max_idle_per_host", cfg.max_idle_per_host ↦ value)
+    doc.put("max_total_conns", cfg.max_total_conns ↦ value)
+    doc.put("idle_timeout_ms", cfg.idle_timeout_ms ↦ value)
+    doc.put("connect_timeout_ms", cfg.connect_timeout_ms ↦ value)
+    doc.put("header_timeout_ms", cfg.header_timeout_ms ↦ value)
+    doc.put("response_timeout_ms", cfg.response_timeout_ms ↦ value)
+    doc.put("max_header_bytes", cfg.max_header_bytes ↦ value)
+    doc.put("max_body_bytes", cfg.max_body_bytes ↦ value)
+    doc.put("max_ws_message_bytes", cfg.max_ws_message_bytes ↦ value)
+    doc.put("write_high_water", cfg.write_high_water ↦ value)
+
+    if ¬ cfg.ca.is_empty() {
+        doc.put("ca", cfg.ca ↦ value)
+    }
+
+    return doc
+}
+
+fn pool_map_str(map<string, value> fields, string key) → string {
+    let value ∪ none raw ← fields.get(key)
+
+    if raw ⊨ none then return ""
+
+    let string out ↤ raw ⊥ ""
+    return out
+}
+
+fn pool_map_int(map<string, value> fields, string key) → signed {
+    let value ∪ none raw ← fields.get(key)
+
+    if raw ⊨ none then return 0
+
+    let signed out ↤ raw ⊥ 0
+    return out
+}
+
+fn pool_map_bytes(map<string, value> fields, string key) → list<b8> {
+    let value ∪ none raw ← fields.get(key)
+
+    if raw ⊨ none then return empty
+
+    let list<b8> out ↤ raw ⊥ empty
+    return out
+}
+
+fn pool_map_headers(map<string, value> fields, string key) → headers.Headers {
+    let value ∪ none raw ← fields.get(key)
+
+    if raw ⊨ none then return headers.empty()
+
+    let value val ← raw ⁇ (null ↦ value)
+    return headers_from_carrier(val)
+}
+
+fn client_event_data(map<string, value> fields, string kind) → list<b8> {
+    if kind ≡ "response" then return pool_map_bytes(fields, "body")
+
+    return pool_map_bytes(fields, "data")
+}
+
+fn parse_client_event(value raw) → ClientEvent {
+    let map<string, value> f ↤ raw ⊥ empty
+    let string kind ← pool_map_str(f, "kind")
+    return ClientEvent { kind ← kind, req_id ← pool_map_int(f, "req_id"), ws_id ← pool_map_int(f, "ws_id"), status ← pool_map_int(f, "status"), headers ← pool_map_headers(f, "headers"), data ← client_event_data(f, kind), text ← pool_map_str(f, "text"), code ← pool_map_int(f, "code"), reason ← pool_map_str(f, "reason"), error_kind ← pool_map_str(f, "error_kind"), message ← pool_map_str(f, "message") }
+}
+
+fn parse_client_stats(value raw) → ClientStats {
+    let map<string, value> f ↤ raw ⊥ empty
+    return ClientStats { active_conns ← pool_map_int(f, "active_conns"), idle_conns ← pool_map_int(f, "idle_conns"), in_flight_reqs ← pool_map_int(f, "in_flight_reqs"), ws_conns ← pool_map_int(f, "ws_conns"), pool_hits ← pool_map_int(f, "pool_hits"), pool_misses ← pool_map_int(f, "pool_misses"), total_requests ← pool_map_int(f, "total_requests"), total_ws_messages ← pool_map_int(f, "total_ws_messages"), timeouts ← pool_map_int(f, "timeouts"), errors ← pool_map_int(f, "errors"), bytes_in ← pool_map_int(f, "bytes_in"), bytes_out ← pool_map_int(f, "bytes_out") }
 }
 
 +++ faber test

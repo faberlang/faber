@@ -913,7 +913,7 @@ fn as_conversion_assign<'e>(
         target,
         source,
         recovery,
-        ..
+        params,
     } = &expr.kind
     else {
         return None;
@@ -922,7 +922,13 @@ fn as_conversion_assign<'e>(
     Some((
         target,
         source,
-        plan(codegen, source, ty, None, false)?,
+        plan(
+            codegen,
+            source,
+            ty,
+            radix_param(codegen, params),
+            code_hint(codegen, params),
+        )?,
         recovery.as_deref(),
     ))
 }

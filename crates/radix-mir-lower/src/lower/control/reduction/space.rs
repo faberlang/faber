@@ -1,6 +1,7 @@
 //! Sequential folds over the valid members of a virtual space.
 
 use super::*;
+use crate::lower::control::{FilumTermFunction, mir_reduce_op};
 use crate::lower::space::SpaceLoweringDescriptor;
 use handroll::FxHashMap;
 
@@ -76,7 +77,7 @@ fn projection_candidates(
     binding: DefId,
     descriptor: &SpaceLoweringDescriptor,
     types: &radix_types::TypeTable,
-    methods: &FxHashMap<DefId, &radix_hir::HirSpaceMethod>,
+    frozen: &crate::lower::context::FrozenDeclarationMaps<'_>,
 ) -> Vec<(radix_hir::HirId, i64, TypeId)> {
     let [HirStatement { kind: HirStatementKind::Return(Some(term)), .. }] = body.statements.as_slice() else {
         return Vec::new();
@@ -85,7 +86,7 @@ fn projection_candidates(
         binding: DefId,
         descriptor: &'a SpaceLoweringDescriptor,
         types: &'a radix_types::TypeTable,
-        methods: &'a FxHashMap<DefId, &'a radix_hir::HirSpaceMethod>,
+        frozen: &'a crate::lower::context::FrozenDeclarationMaps<'a>,
         repeats: FxHashMap<u128, bool>,
         found: Vec<(radix_hir::HirId, i64, TypeId)>,
     }
@@ -114,8 +115,8 @@ fn projection_candidates(
                 && args.is_empty()
                 && let Some(spec) = self.descriptor.spec.method(*name)
                 && self
-                    .methods
-                    .get(&spec.def_id)
+                    .frozen
+                    .space_method(spec.def_id)
                     .is_some_and(|method| has_reusable_work(&method.body))
                 && let Some(ty) = expr.ty
                 && matches!(
@@ -157,9 +158,26 @@ fn projection_candidates(
             radix_hir::visit::walk_expr(self, expr);
         }
     }
-    let mut visitor = Find { binding, descriptor, types, methods, repeats: FxHashMap::default(), found: Vec::new() };
+    let mut visitor = Find { binding, descriptor, types, frozen, repeats: FxHashMap::default(), found: Vec::new() };
     visitor.visit_expr(term);
     visitor.found
+}
+
+/// Coalesce literals have no effects and can be carried without eager evaluation.
+fn virtual_coalesce_literal(expr: &HirExpression) -> Option<MirConstant> {
+    use radix_hir::{HirExpressionKind as E, HirLiteral as L, HirUnOp};
+    match &expr.kind {
+        E::Literal(L::Int(value) | L::IntText { value, .. }) => Some(MirConstant::UInt(*value)),
+        E::Literal(L::Float(value) | L::FloatText { value, .. }) => Some(MirConstant::Float(*value)),
+        E::Literal(L::Infinity) => Some(MirConstant::Float(f64::INFINITY)),
+        E::Literal(L::NaN) => Some(MirConstant::Float(f64::NAN)),
+        E::Unary(HirUnOp::Neg, inner) => match virtual_coalesce_literal(inner)? {
+            MirConstant::UInt(value) => i64::try_from(-i128::from(value)).ok().map(MirConstant::Int),
+            MirConstant::Float(value) => Some(MirConstant::Float(-value)),
+            _ => None,
+        },
+        _ => None,
+    }
 }
 
 /// A point pattern's generated prelude only reads the hidden point's named fields.
@@ -197,6 +215,90 @@ fn uses_binding(body: &HirBlock, filter: Option<&HirExpression>, binding: DefId)
 }
 
 impl FunctionBuilder<'_> {
+    pub(in crate::lower) fn lower_virtual_space_reduction(
+        &mut self,
+        reduction: ReductionExpr<'_>,
+        selected_grid: bool,
+    ) -> Option<MirOperand> {
+        let ReductionExpr { op, source, coordinates, binding, filter, body, identity, conversion, expr, .. } =
+            reduction;
+        if (!selected_grid && !self.is_lane_region(expr))
+            || (reduction.group.is_some()
+                && !matches!(op, radix_hir::HirReductionOp::ArgMax | radix_hir::HirReductionOp::ArgMin))
+            || !reduction.lockstep.is_empty()
+        {
+            self.errors
+                .push(MirError::not_yet(expr.span, "virtual grid reduction form"));
+            return None;
+        }
+        let Type::Space(space) = self.normalized_type(source.ty?).clone() else {
+            return None;
+        };
+        let descriptor = match SpaceLoweringDescriptor::from_space_def(space, self.types) {
+            Some(Ok(domain)) => domain,
+            _ => {
+                self.errors.push(MirError::not_yet(
+                    source.span,
+                    "virtual grid reduction requires a concrete domain",
+                ));
+                return None;
+            }
+        };
+        if !coordinates.is_empty() && coordinates.len() != descriptor.rank() {
+            self.errors
+                .push(MirError::not_yet(expr.span, "virtual grid reduction coordinate rank"));
+            return None;
+        }
+        let result = expr.ty?;
+        let payload = self.types.nullable_inner(result).unwrap_or(result);
+        let fallback = match identity {
+            Some(value) if matches!(op, radix_hir::HirReductionOp::Max | radix_hir::HirReductionOp::Min) => {
+                match virtual_coalesce_literal(value) {
+                    Some(constant) => Some(MirOperand::Constant(constant)),
+                    None => {
+                        self.errors
+                            .push(MirError::not_yet(value.span, "nonliteral virtual reduction coalesce"));
+                        return None;
+                    }
+                }
+            }
+            Some(value) => {
+                self.errors
+                    .push(MirError::not_yet(value.span, "virtual reduction identity"));
+                return None;
+            }
+            None => None,
+        };
+        let Some(op) = mir_reduce_op(op) else {
+            self.errors
+                .push(MirError::not_yet(expr.span, "virtual grid reduction operator"));
+            return None;
+        };
+        let (group, group_args) = if let Some(group) = reduction.group {
+            let (group, args) = self.lower_filum_group_keys(group, source, coordinates, result, expr.span)?;
+            (Some(group), args)
+        } else {
+            (None, Vec::new())
+        };
+        self.lower_filum_term_function(FilumTermFunction {
+            virtual_domain: Some(&descriptor),
+            virtual_filter: filter,
+            op,
+            form: MirFilumForm::Grid,
+            coordinates,
+            filum: reduction.filum,
+            binding,
+            conversion,
+            body: body?,
+            element_ty: self.types.primitive(Primitive::Int),
+            args: fallback.into_iter().collect(),
+            group,
+            group_args,
+            result_mir_ty: MirType::semantic(payload),
+            expr,
+        })
+    }
+
     pub(super) fn lower_space_reduction(&mut self, reduction: ReductionExpr<'_>) -> Option<MirOperand> {
         use radix_hir::HirReductionOp as Op;
         let ReductionExpr { op, source, coordinates, binding, filter, body, identity, conversion, expr, .. } =
@@ -204,13 +306,10 @@ impl FunctionBuilder<'_> {
         if !reduction.lockstep.is_empty()
             || reduction.filum.is_some()
             || self.is_device_lowering()
-            || (reduction.group.is_some() && matches!(op, Op::ArgMax | Op::ArgMin))
             || matches!(op, Op::Param(_))
         {
-            self.errors.push(MirError::not_yet(
-                expr.span,
-                "grouped arg-extremum, device, or custom space reduction",
-            ));
+            self.errors
+                .push(MirError::not_yet(expr.span, "device or custom space reduction"));
             return None;
         }
         let Type::Space(space) = self.normalized_type(source.ty?).clone() else {
@@ -256,6 +355,21 @@ impl FunctionBuilder<'_> {
         let term_ty = MirType::semantic(term_id);
         let boolean = MirType::semantic(self.types.primitive(Primitive::Bool));
         let integer = MirType::semantic(self.types.primitive(Primitive::Int));
+        let grouped_arg_axis = if reduction.group.is_some() && matches!(op, Op::ArgMax | Op::ArgMin) {
+            let axis = reduction
+                .group
+                .and_then(|group| super::grouped_arg_axis(group, coordinates));
+            if coordinates.len() != descriptor.rank() || axis.is_none() || descriptor.rank() < 2 {
+                self.errors.push(MirError::unsupported(
+                    expr.span,
+                    "grouped_arg_extremum_requires_one_reduced_axis",
+                ));
+                return None;
+            }
+            axis
+        } else {
+            None
+        };
         let group_dims = if reduction.group.is_some() {
             let Type::Tensor(_, shape) = self.normalized_type(expr.ty?) else {
                 return None;
@@ -275,6 +389,7 @@ impl FunctionBuilder<'_> {
         };
         let accumulator_ty = match op {
             Op::All | Op::Any => boolean,
+            Op::ArgMax | Op::ArgMin if grouped_arg_axis.is_some() => integer,
             Op::Max | Op::Min | Op::ArgMax | Op::ArgMin => term_ty,
             Op::Sum | Op::Product if reduction.group.is_some() => {
                 let Type::Tensor(element, _) = self.normalized_type(expr.ty?) else {
@@ -312,7 +427,7 @@ impl FunctionBuilder<'_> {
             accumulator_ty,
             boolean,
             integer,
-            grouped_arg: false,
+            grouped_arg: grouped_arg_axis.is_some(),
             rank: descriptor.rank(),
             span: expr.span,
         });
@@ -321,7 +436,7 @@ impl FunctionBuilder<'_> {
             None => None,
         };
         if descriptor.is_empty() || descriptor.is_constantly_false {
-            if matches!(op, Op::ArgMax | Op::ArgMin) {
+            if matches!(op, Op::ArgMax | Op::ArgMin) && reduction.group.is_none() {
                 return Some(identity.unwrap_or(MirOperand::Constant(MirConstant::Nil)));
             }
             if op == Op::First {
@@ -343,7 +458,13 @@ impl FunctionBuilder<'_> {
             });
         }
         let error_tensor = if reduction.group.is_some() {
-            Some(self.reduction_tensor(&buckets, result_ty, accumulator_ty, &group_dims, expr.span)?)
+            if grouped_arg_axis.is_some() && identity.is_none() {
+                // The bounds sentinel uses the result's optional cell type;
+                // a flat list of bare integers would fail before the walk.
+                Some(self.reduction_optional_buckets(&buckets, result_ty, accumulator_ty, &group_dims, expr.span)?)
+            } else {
+                Some(self.reduction_tensor(&buckets, result_ty, accumulator_ty, &group_dims, expr.span)?)
+            }
         } else {
             None
         };
@@ -357,7 +478,7 @@ impl FunctionBuilder<'_> {
             && filter.is_none()
             && conversion.is_none_or(|(prelude, raw)| prelude.is_empty() && raw.is_none())
         {
-            projection_candidates(body, binding.0, &descriptor, self.types, &self.context.frozen.space_methods)
+            projection_candidates(body, binding.0, &descriptor, self.types, &self.context.frozen)
         } else {
             Vec::new()
         };
@@ -566,7 +687,9 @@ impl FunctionBuilder<'_> {
                 term_ty,
                 accumulator_ty,
                 buckets: buckets.clone(),
-                coordinates: positions,
+                coordinates: grouped_arg_axis
+                    .and_then(|axis| positions.get(axis).copied())
+                    .map_or_else(|| positions.clone(), |position| vec![position]),
                 coordinate_ty: integer,
                 group: reduction.group.cloned(),
                 group_dims: group_dims.clone(),
@@ -597,7 +720,7 @@ impl FunctionBuilder<'_> {
         self.space_projection_caches = previous_caches;
         lowered?;
         self.switch_to(after);
-        if matches!(op, Op::ArgMax | Op::ArgMin) {
+        if matches!(op, Op::ArgMax | Op::ArgMin) && reduction.group.is_none() {
             return self.finish_space_arg_extremum(
                 &descriptor,
                 &buckets[0],

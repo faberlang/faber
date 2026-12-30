@@ -146,9 +146,12 @@ pub(crate) fn lower_package_units<'a>(
 
 #[path = "external_package.rs"]
 mod external;
+#[path = "space_method_imports.rs"]
+mod space_method_imports;
 pub use external::{
     ExternalMirLink, ExternalMirNominal, ExternalMirPackage, ExternalMirProvider, ExternalMirUnit,
 };
+use space_method_imports::{ImportedSpaceMethods, imported_space_methods_for_caller};
 
 pub(in crate::mir) enum PackageUnitOutput<'a> {
     Merged(LoweredMirUnit<'a>),
@@ -265,6 +268,7 @@ pub(in crate::mir) fn lower_package_units_with_host_mir_cache<'a>(
             "internal invariant: entry id selected from program nodes",
         )]);
     };
+    let mut next_synthetic = links.next_synthetic;
     // Transplant defaults into the entry and sibling callers before data-member
     // injection so consts referenced only inside transplanted default expressions
     // are also discovered when computing each unit's needed data members.
@@ -275,6 +279,15 @@ pub(in crate::mir) fn lower_package_units_with_host_mir_cache<'a>(
         links,
         library_resolver,
         library_cache,
+    )?;
+    let entry_imported_space_methods = imported_space_methods_for_caller(
+        &entry.path,
+        &mut entry.analysis,
+        others.values(),
+        links,
+        library_resolver,
+        library_cache,
+        &mut next_synthetic,
     )?;
     let mut entry_extra_const_refs = HashSet::new();
     collect_default_param_paths(&entry_imported_function_params, &mut entry_extra_const_refs);
@@ -299,6 +312,7 @@ pub(in crate::mir) fn lower_package_units_with_host_mir_cache<'a>(
     // remove/inspect/reinsert pass.
     let sibling_ids: Vec<ModuleId> = others.keys().cloned().collect();
     let mut sibling_imported_function_params = HashMap::new();
+    let mut sibling_imported_space_methods = HashMap::new();
     for id in &sibling_ids {
         let Some((_, mut unit)) = others.remove_entry(id) else {
             continue;
@@ -312,8 +326,18 @@ pub(in crate::mir) fn lower_package_units_with_host_mir_cache<'a>(
             library_resolver,
             library_cache,
         )?;
+        let imported_space_methods = imported_space_methods_for_caller(
+            &unit_path,
+            &mut unit.analysis,
+            std::iter::once(&*entry).chain(others.values()),
+            links,
+            library_resolver,
+            library_cache,
+            &mut next_synthetic,
+        )?;
         others.insert(id.clone(), unit);
-        sibling_imported_function_params.insert(unit_path, imported_function_params);
+        sibling_imported_function_params.insert(unit_path.clone(), imported_function_params);
+        sibling_imported_space_methods.insert(unit_path, imported_space_methods);
     }
     // The same const rewrite also fires inside SIBLING units: a reader unit's
     // function body referencing another unit's exported const
@@ -366,7 +390,6 @@ pub(in crate::mir) fn lower_package_units_with_host_mir_cache<'a>(
     // Mutable copy of the link sources: the library-lowering pass extends it
     // with synthetic ids for auto-generated sub-companion sources.
     let mut source_rewrites = links.sources.clone();
-    let mut next_synthetic = links.next_synthetic;
 
     let mut rewritten_libraries: HashSet<PathBuf> = HashSet::new();
     let mut library_referenced_synthetics = HashSet::new();
@@ -430,12 +453,14 @@ pub(in crate::mir) fn lower_package_units_with_host_mir_cache<'a>(
         PathBuf,
         std::sync::Arc<HashMap<DefId, Vec<radix_mir_lower::lower::ImportedCallableParam>>>,
     > = HashMap::new();
+    let mut library_imported_space_methods: HashMap<PathBuf, ImportedSpaceMethods> = HashMap::new();
     for library in &links.libraries {
         if library_imported_function_params.contains_key(&library.path) {
             continue;
         }
         let mut diagnostics = Vec::new();
         let mut collected_params = None;
+        let mut collected_space_methods = None;
         with_library_cached_analysis_mut(
             &library.import,
             library_resolver,
@@ -450,6 +475,21 @@ pub(in crate::mir) fn lower_package_units_with_host_mir_cache<'a>(
                     cache,
                 ) {
                     Ok(parameters) => parameters,
+                    Err(errors) => {
+                        diagnostics.extend(errors);
+                        return Ok(());
+                    }
+                };
+                let imported_space_methods = match imported_space_methods_for_caller(
+                    &library.path,
+                    analysis,
+                    std::iter::empty::<&AnalyzedProgramNode>(),
+                    links,
+                    library_resolver,
+                    cache,
+                    &mut next_synthetic,
+                ) {
+                    Ok(methods) => methods,
                     Err(errors) => {
                         diagnostics.extend(errors);
                         return Ok(());
@@ -471,6 +511,7 @@ pub(in crate::mir) fn lower_package_units_with_host_mir_cache<'a>(
                     }
                 }
                 collected_params = Some(imported_params);
+                collected_space_methods = Some(imported_space_methods);
                 Ok(())
             },
         )
@@ -480,6 +521,9 @@ pub(in crate::mir) fn lower_package_units_with_host_mir_cache<'a>(
         }
         if let Some(imported_params) = collected_params {
             library_imported_function_params.insert(library.path.clone(), imported_params);
+        }
+        if let Some(imported_space_methods) = collected_space_methods {
+            library_imported_space_methods.insert(library.path.clone(), imported_space_methods);
         }
     }
     let air_import_plan = if super::air_backward::any_unit_has_backward(
@@ -520,6 +564,9 @@ pub(in crate::mir) fn lower_package_units_with_host_mir_cache<'a>(
             &entry_imported_function_params,
             &sibling_imported_function_params,
             &library_imported_function_params,
+            &entry_imported_space_methods,
+            &sibling_imported_space_methods,
+            &library_imported_space_methods,
             &library_referenced_synthetics,
         )
         .map(PackageUnitOutput::Portable);
@@ -544,6 +591,10 @@ pub(in crate::mir) fn lower_package_units_with_host_mir_cache<'a>(
             .get(&unit_path)
             .cloned()
             .unwrap_or_else(|| std::sync::Arc::new(HashMap::new()));
+        let imported_space_methods = sibling_imported_space_methods
+            .get(&unit_path)
+            .cloned()
+            .unwrap_or_default();
         let source_exports = exported_nominal_names(&unit.file_interface);
         let source_declared = declared_nominal_defs(&unit.analysis.hir);
         let declared_interfaces = interface_definitions(&unit.analysis.hir);
@@ -631,7 +682,8 @@ pub(in crate::mir) fn lower_package_units_with_host_mir_cache<'a>(
             &mut unit.analysis,
             &air_import_plan,
             &source_rewrites,
-        );
+        )
+        .map_err(|message| vec![mir_lowering_diag(&unit_path, message)])?;
         let assoc_resolver = unit.analysis.resolver.clone();
         let binding_names = size_binding_names(&unit.analysis.hir, &unit.analysis.interner);
         let forward_roots = super::air_backward::forward_roots(&unit_path, &air_import_plan);
@@ -644,6 +696,7 @@ pub(in crate::mir) fn lower_package_units_with_host_mir_cache<'a>(
                 kernel_lowering,
                 infer_kernel_helpers,
                 &imported_function_params,
+                &imported_space_methods,
                 &sibling_imported_air,
                 &forward_roots,
                 &source_rewrites,
@@ -659,6 +712,7 @@ pub(in crate::mir) fn lower_package_units_with_host_mir_cache<'a>(
                 kernel_lowering,
                 infer_kernel_helpers,
                 &imported_function_params,
+                &imported_space_methods,
                 &sibling_imported_air,
                 &forward_roots,
                 None,
@@ -730,6 +784,7 @@ pub(in crate::mir) fn lower_package_units_with_host_mir_cache<'a>(
             lowered.validated.validation().types.as_table(),
             &entry.analysis.types,
         );
+        let unmapped_space_refinement = std::cell::Cell::new(false);
         let source_to_entry_types = {
             let nominal = NominalImportContext {
                 nominal_map: &nominal_map,
@@ -739,6 +794,7 @@ pub(in crate::mir) fn lower_package_units_with_host_mir_cache<'a>(
                 param_symbols: &param_symbols,
                 record_field_symbols: &record_field_symbols,
                 space_refinement_spans: Some(&space_refinement_spans),
+                unmapped_space_refinement: &unmapped_space_refinement,
             };
             import_lowered_semantic_types(
                 lowered.validated.validation().types.as_table(),
@@ -746,6 +802,12 @@ pub(in crate::mir) fn lower_package_units_with_host_mir_cache<'a>(
                 Some(&nominal),
             )
         };
+        if unmapped_space_refinement.get() {
+            return Err(vec![mir_lowering_diag(
+                &unit_path,
+                "space refinement has no checked destination key",
+            )]);
+        }
         rehome_space_metadata(
             lowered.validated.validation().types.as_table(),
             &mut entry.analysis.types,
@@ -996,12 +1058,18 @@ pub(in crate::mir) fn lower_package_units_with_host_mir_cache<'a>(
                     &declared_nominal_defs(&analysis.hir),
                     &source_exports,
                 );
-                let library_imported_air = super::air_backward::materialize_for_caller(
+                let library_imported_air = match super::air_backward::materialize_for_caller(
                     &library.path,
                     analysis,
                     &air_import_plan,
                     &source_rewrites,
-                );
+                ) {
+                    Ok(air) => air,
+                    Err(message) => {
+                        diagnostics.push(mir_lowering_diag(&library.path, message));
+                        return Ok(());
+                    }
+                };
                 let bundle = match super::air_backward::prepare_with_roots(
                     analysis,
                     &library_imported_air,
@@ -1017,6 +1085,10 @@ pub(in crate::mir) fn lower_package_units_with_host_mir_cache<'a>(
                     .get(&library.path)
                     .cloned()
                     .unwrap_or_else(|| std::sync::Arc::new(HashMap::new()));
+                let imported_space_methods = library_imported_space_methods
+                    .get(&library.path)
+                    .cloned()
+                    .unwrap_or_default();
                 let removed_templates =
                     crate::mir::air_specialize::take_unused_numeric_host_templates_in_analysis(
                         &library.path,
@@ -1027,6 +1099,7 @@ pub(in crate::mir) fn lower_package_units_with_host_mir_cache<'a>(
                 let cached_mir = if is_cacheable_plain_host_library_mir(analysis)
                     && bundle.is_none()
                     && imported_function_params.is_empty()
+                    && imported_space_methods.is_empty()
                     && removed_templates.is_empty()
                 {
                     #[cfg(feature = "hir-fhir")]
@@ -1071,6 +1144,7 @@ pub(in crate::mir) fn lower_package_units_with_host_mir_cache<'a>(
                             kernel_lowering,
                             infer_kernel_helpers,
                             &imported_function_params,
+                            &imported_space_methods,
                             bundle.as_ref(),
                         ) {
                             Ok(lowered) => lowered,
@@ -1137,6 +1211,7 @@ pub(in crate::mir) fn lower_package_units_with_host_mir_cache<'a>(
                         lowered.validated.validation().types.as_table(),
                         &entry.analysis.types,
                     );
+                    let unmapped_space_refinement = std::cell::Cell::new(false);
                     let source_to_entry_types = {
                         let nominal = NominalImportContext {
                             nominal_map: &nominal_map,
@@ -1146,6 +1221,7 @@ pub(in crate::mir) fn lower_package_units_with_host_mir_cache<'a>(
                             param_symbols: &param_symbols,
                             record_field_symbols: &record_field_symbols,
                             space_refinement_spans: Some(&space_refinement_spans),
+                            unmapped_space_refinement: &unmapped_space_refinement,
                         };
                         import_lowered_semantic_types(
                             lowered.validated.validation().types.as_table(),
@@ -1153,6 +1229,13 @@ pub(in crate::mir) fn lower_package_units_with_host_mir_cache<'a>(
                             Some(&nominal),
                         )
                     };
+                    if unmapped_space_refinement.get() {
+                        diagnostics.push(mir_lowering_diag(
+                            &library.path,
+                            "space refinement has no checked destination key",
+                        ));
+                        return;
+                    }
                     if let Err(message) = rehome_space_metadata(
                         lowered.validated.validation().types.as_table(),
                         &mut entry.analysis.types,
@@ -1374,7 +1457,8 @@ pub(in crate::mir) fn lower_package_units_with_host_mir_cache<'a>(
         &mut entry.analysis,
         &air_import_plan,
         &source_rewrites,
-    );
+    )
+    .map_err(|message| vec![mir_lowering_diag(&entry_path, message)])?;
     let entry_assoc_resolver = entry.analysis.resolver.clone();
     let entry_binding_names = size_binding_names(&entry.analysis.hir, &entry.analysis.interner);
     let mut merged = lower_unit_with_air_imports(
@@ -1384,6 +1468,7 @@ pub(in crate::mir) fn lower_package_units_with_host_mir_cache<'a>(
         kernel_lowering,
         infer_kernel_helpers,
         &entry_imported_function_params,
+        &entry_imported_space_methods,
         &entry_imported_air,
         &super::air_backward::forward_roots(&entry_path, &air_import_plan),
         cli_plan.native_cli_record,
@@ -1515,17 +1600,17 @@ pub(in crate::mir) fn lower_package_units_with_host_mir_cache<'a>(
         )?);
         let mut templates = library.templates.clone();
         shift_templates(&mut templates, offset);
-        // A template body that names a function of its own library (a
-        // synthetic failure-conversion helper behind `⇥`) cannot be
+        // A template body that names a function or closure environment of its
+        // own library (for example, a synthetic failure-conversion helper
+        // behind `⇥` or a capture closure inside a generic method) cannot be
         // instantiated before that library is appended: the instance would
-        // call a function id the merged program does not hold yet, and the
-        // merge validation rejects it. Such templates instantiate when their
-        // library is appended, which sees the whole merged program including
-        // the entry and sibling call sites.
+        // reference a function or environment id the merged program does not
+        // hold yet, and merge validation rejects it. Such templates
+        // instantiate when their library is appended, which sees the whole
+        // merged program including the entry and sibling call sites.
         templates.retain(|template| {
-            scan_mir_function_body_references(template)
-                .functions
-                .is_empty()
+            let scan = scan_mir_function_body_references(template);
+            scan.functions.is_empty() && scan.environments.is_empty()
         });
         future_library_templates.extend(templates);
         future_library_generic_params.extend(library.generic_params.clone());
@@ -1966,6 +2051,7 @@ fn lower_local_unit_with_host_mir_cache<'a>(
     kernel_lowering: KernelLowering,
     infer_kernel_helpers: bool,
     imported_function_params: &ImportedParams,
+    imported_space_methods: &ImportedSpaceMethods,
     imported_air: &[super::air_backward::ImportedAirFunction],
     air_forward_roots: &handroll::FxHashSet<DefId>,
     source_rewrites: &SourceRewrites,
@@ -1998,19 +2084,21 @@ fn lower_local_unit_with_host_mir_cache<'a>(
         false,
     );
 
-    let imported_function_params_digest = if eligibility.is_eligible() {
-        match local_imported_params_digest(&unit.analysis.types, imported_function_params) {
-            Ok(digest) => Some(digest),
-            Err(reason) => {
-                eligibility = crate::ir_cache::HostMirEligibility::Ineligible(reason);
-                None
+    let imported_function_params_digest =
+        if eligibility.is_eligible() && imported_space_methods.is_empty() {
+            match local_imported_params_digest(&unit.analysis.types, imported_function_params) {
+                Ok(digest) => Some(digest),
+                Err(reason) => {
+                    eligibility = crate::ir_cache::HostMirEligibility::Ineligible(reason);
+                    None
+                }
             }
-        }
-    } else {
-        None
-    };
+        } else {
+            None
+        };
 
     let key_inputs = if eligibility.is_eligible()
+        && imported_space_methods.is_empty()
         && let Some(params_digest) = imported_function_params_digest
     {
         build_local_unit_host_mir_key_inputs(
@@ -2050,6 +2138,7 @@ fn lower_local_unit_with_host_mir_cache<'a>(
         kernel_lowering,
         infer_kernel_helpers,
         imported_function_params,
+        imported_space_methods,
         bundle,
         None,
         &HashMap::new(),
@@ -2282,6 +2371,7 @@ fn lower_library_unit<'a>(
     kernel_lowering: KernelLowering,
     infer_kernel_helpers: bool,
     imported_function_params: &ImportedParams,
+    imported_space_methods: &ImportedSpaceMethods,
     bundle: Option<&super::air_backward::AirBundle>,
 ) -> Result<LoweredMirUnit<'a>, Vec<Diagnostic>> {
     lower_analyzed_unit(
@@ -2294,6 +2384,12 @@ fn lower_library_unit<'a>(
                 imported_function_params
                     .iter()
                     .map(|(def, params)| (*def, params.clone()))
+                    .collect(),
+            ),
+            imported_space_methods: std::sync::Arc::new(
+                imported_space_methods
+                    .iter()
+                    .map(|(def, method)| (*def, method.clone()))
                     .collect(),
             ),
             ..Default::default()
@@ -2514,6 +2610,51 @@ fn inject_package_data_members<'a>(
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct CallableUse {
+    minimum_args: Option<usize>,
+    indirect: bool,
+}
+
+#[derive(Default)]
+struct CallableUseCollector {
+    uses: HashMap<DefId, CallableUse>,
+}
+
+impl radix_module::hir::visit::HirVisitor for CallableUseCollector {
+    fn visit_expr(&mut self, expr: &HirExpression) {
+        use radix_module::hir::visit::walk_expr;
+        if let HirExpressionKind::Call(callee, _, args, _) = &expr.kind
+            && let HirExpressionKind::Path(def) = callee.kind
+        {
+            let usage = self.uses.entry(def).or_default();
+            if args.iter().any(|arg| arg.spread) {
+                usage.indirect = true;
+            } else {
+                usage.minimum_args = Some(
+                    usage
+                        .minimum_args
+                        .map_or(args.len(), |old| old.min(args.len())),
+                );
+            }
+            for arg in args {
+                self.visit_expr(&arg.expr);
+            }
+            return;
+        }
+        if let HirExpressionKind::Path(def) = expr.kind {
+            self.uses.entry(def).or_default().indirect = true;
+        }
+        walk_expr(self, expr);
+    }
+}
+
+#[derive(Default)]
+struct UnsafeCallableRefinements {
+    parameter_type: bool,
+    defaults: HashSet<usize>,
+}
+
 /// Build synthetic-callee parameter metadata with defaults transplanted into the caller.
 ///
 /// Only namespace-call targets for `caller_path` participate. The shared map is empty when there
@@ -2557,6 +2698,7 @@ fn imported_function_params_for_caller<'a>(
     let no_rewrites = HashMap::new();
     let mut parameters = HashMap::new();
     let mut diagnostics = Vec::new();
+    let mut unsafe_refinements: HashMap<DefId, UnsafeCallableRefinements> = HashMap::new();
     for (_, synthetic) in targets {
         let Some(imported) = links.imported_function_params.get(synthetic) else {
             continue;
@@ -2637,6 +2779,7 @@ fn imported_function_params_for_caller<'a>(
             &source_interner,
             &mut caller.interner,
         );
+        let unmapped_space_refinement = std::cell::Cell::new(false);
         let nominal = NominalImportContext {
             nominal_map: &nominal_map,
             def_remap: &empty_def_remap,
@@ -2645,6 +2788,7 @@ fn imported_function_params_for_caller<'a>(
             param_symbols: &param_symbols,
             record_field_symbols: &record_field_symbols,
             space_refinement_spans: None,
+            unmapped_space_refinement: &unmapped_space_refinement,
         };
         let mut imported_types = HashMap::new();
         let needs_param_types = imported.params.iter().any(|param| {
@@ -2653,7 +2797,9 @@ fn imported_function_params_for_caller<'a>(
         });
         let mut params = Vec::with_capacity(imported.params.len());
         let mut failed = false;
-        for param in &imported.params {
+        let mut unsafe_callable = UnsafeCallableRefinements::default();
+        for (index, param) in imported.params.iter().enumerate() {
+            imported_types.clear();
             let ty = needs_param_types.then(|| {
                 import_semantic_type_with_nominal(
                     source_types,
@@ -2663,6 +2809,13 @@ fn imported_function_params_for_caller<'a>(
                     Some(&nominal),
                 )
             });
+            let ty = if unmapped_space_refinement.replace(false) {
+                unsafe_callable.parameter_type = true;
+                None
+            } else {
+                ty
+            };
+            imported_types.clear();
             let default = match &param.default {
                 Some(default) => match transplant_expr(
                     default,
@@ -2689,15 +2842,75 @@ fn imported_function_params_for_caller<'a>(
                 },
                 None => None,
             };
+            let default = if unmapped_space_refinement.replace(false) {
+                unsafe_callable.defaults.insert(index);
+                None
+            } else {
+                default
+            };
             params.push(radix_mir_lower::lower::ImportedCallableParam {
                 ty,
                 optional: param.optional,
                 default,
             });
         }
+        if unsafe_callable.parameter_type || !unsafe_callable.defaults.is_empty() {
+            unsafe_refinements.insert(*synthetic, unsafe_callable);
+        }
         if !failed {
             parameters.insert(*synthetic, params);
         }
+    }
+    // Namespace metadata can include unused exports. Refuse an unsafe default only if the
+    // caller or one of its reachable defaults references it; unrelated exports must not block.
+    use radix_module::hir::visit::HirVisitor;
+    let mut collector = CallableUseCollector::default();
+    collector.visit_program(&caller.hir);
+    loop {
+        let before = collector.uses.clone();
+        for ((path, _, _, template), instance) in &links.air_calls {
+            if path == caller_path
+                && let Some(usage) = collector.uses.get(&instance.target).copied()
+            {
+                let existing = collector.uses.entry(*template).or_default();
+                existing.indirect |= usage.indirect;
+                if let Some(count) = usage.minimum_args {
+                    existing.minimum_args =
+                        Some(existing.minimum_args.map_or(count, |old| old.min(count)));
+                }
+            }
+        }
+        for (target, usage) in collector.uses.clone() {
+            if let Some(params) = parameters.get(&target) {
+                for (index, param) in params.iter().enumerate() {
+                    if (usage.indirect || usage.minimum_args.is_some_and(|count| count <= index))
+                        && let Some(default) = &param.default
+                    {
+                        collector.visit_expr(default);
+                    }
+                }
+            }
+        }
+        if collector.uses == before {
+            break;
+        }
+    }
+    if unsafe_refinements.iter().any(|(target, unsafe_params)| {
+        collector.uses.get(target).is_some_and(|usage| {
+            unsafe_params.parameter_type
+                || usage.indirect
+                || unsafe_params
+                    .defaults
+                    .iter()
+                    .any(|index| usage.minimum_args.is_some_and(|count| count <= *index))
+        })
+    }) {
+        diagnostics.push(mir_issue_diag(
+            caller_path,
+            "package_mir_imported_default_unsupported",
+            "imported callable metadata contains a refined point without a checked refinement mapping"
+                .to_owned(),
+        ));
     }
     if diagnostics.is_empty() {
         Ok(std::sync::Arc::new(parameters))
@@ -2747,6 +2960,7 @@ fn transplant_data_member(
         super::intern_param_symbols(source_types, source_interner, &mut target.interner);
     let record_field_symbols =
         super::intern_record_field_symbols(source_types, source_interner, &mut target.interner);
+    let unmapped_space_refinement = std::cell::Cell::new(false);
     let nominal = NominalImportContext {
         nominal_map: &nominal_map,
         def_remap: &empty_def_remap,
@@ -2755,6 +2969,7 @@ fn transplant_data_member(
         param_symbols: &param_symbols,
         record_field_symbols: &record_field_symbols,
         space_refinement_spans: None,
+        unmapped_space_refinement: &unmapped_space_refinement,
     };
     let konst = HirConst {
         name: remap_symbol(member.konst.name, source_interner, &mut target.interner),
@@ -2789,6 +3004,12 @@ fn transplant_data_member(
                 size_decl: statica.size_decl,
             }),
     };
+    if unmapped_space_refinement.get() {
+        return Err(
+            "imported constant contains a refined point without a checked refinement mapping"
+                .to_owned(),
+        );
+    }
     Ok(HirItem {
         annotations: Vec::new(),
         // Only the synthesized item's identity is new. Nested initializer expression IDs remain

@@ -34,9 +34,9 @@ default cognitive-complexity budget of 12) and `faber format --common --write
 <path>` after writing `.fab` code. Read the default expanded diagnostic message
 and help (or `faber explain <CODE>`) instead of guessing fixes.
 
-**3. Standard console output (`norma:console` + `console.out ⇇`).**
+**3. Standard console output (`faber:console` + `console.out ⇇`).**
 
-Use bare `import from "norma:console"` (which binds `console` implicitly) and
+Use bare `import from "faber:console"` (which binds `console` implicitly) and
 sink formatted lines with `console.out ⇇ "§\n"(x)` (or `console.err ⇇ "§\n"(x)`
 for stderr):
 
@@ -49,7 +49,7 @@ for stderr):
 - Bare `print x` (la `nota x`) is deprecated (`W0064`).
 
 ```fab
-import from "norma:console"
+import from "faber:console"
 
 fn greet(string name) → void {
     console.out ⇇ "hello, §\n"(name)
@@ -75,7 +75,7 @@ All examples use `en` (the product default).
 | `name: T` params / fields | Type-first: `fn greet(string name) → string`. Class fields require `let`/`mut`/`const` (`E0295` bare). |
 | `T?`, `a ?? b`, `c ? a : b` | Optional type is `T ∪ none` (`E0428` on `T?`), null value is `null`, coalesce is `a ⁇ b` or `a coalesce b` (`E1851` on `??`), value conditional is `when c then a else b` (`E0383` on `?:`, single-level). |
 | `==`, `!=`, `!x`, `~x`, `&&`, `\|\|`, `->`, `<-` | Glyphs and words: `≡` / `≢`, `¬` (bool NOT), `∼` (int/bits NOT), `and` / `or`, return `→`, store `←`. ASCII `<`/`>` are generic delimiters only (`E0381` in comparisons; use `≺ ≻ ≼ ≽`). |
-| `print(x)` / `println(x)` | Use `import from "norma:console"` + `console.out ⇇ "§\n"(x)` (or `console.print("…")` with `⇥ fault.IoFault`). `println` does not exist; bare `print x` warns `W0064`. |
+| `print(x)` / `println(x)` | Use `import from "faber:console"` + `console.out ⇇ "§\n"(x)` (or `console.print("…")` with `⇥ fault.IoFault`). `println` does not exist; bare `print x` warns `W0064`. |
 | `"${x}"`, `"a" + 1`, `"\"hi\""` | No interpolation: use `"n=§"(3)`. `+` joins strings only (`E1260`). Length is a method (`xs.length()`). Put quotes in raw guillemets `«"hi"»` (escaping `\"` in `"…"` warns `W0055`). |
 | `fn main()` | Entry point is the block `main { … }` (or `main async { … }`, `main args argv { … }`). |
 | `try { } catch (e) { }` | `do { … } catch err { … }` (union-collecting catch slot). Unhandled `⇥` calls outside `main` fail (`E1137`); handle with `⊥ fallback`, `do/catch`, or caller `⇥ E`. |
@@ -245,7 +245,7 @@ For a concrete domain `Patches`, `Patches.rank()` returns the axis count, `Patch
     (min ≥ 1 makes `.first()`/`.last()` non-optional), `map<K, V>`, `set<T>`,
     `queue<T>`, `stack<T>`, `heap<T[, size N][, via asc|desc]>` (`.push()`,
     `.pop()`, `.peek()`, `h ⇇ v`), `SortedMap<K, V, via asc|desc>`
-    (`norma:sorted_map`).
+    (`faber:sorted_map`).
   - Three reads: `xs[i]` traps; `xs.get(i) → T ∪ none`; `xs.at(i)` fails on `⇥`
     (discharged when `flow_range` proves bounds; yields exact `IndexFault` /
     `MapFault` variants when declared). `.slice(a, b)` is failable (also
@@ -292,7 +292,7 @@ For a concrete domain `Patches`, `Patches.rank()` returns the axis count, `Patch
   in `references/operators.md#error-conversion-seam-law`).
 
 ```fab
-import from "norma:console"
+import from "faber:console"
 
 fn parse_pos(string raw) → signed ⇥ ConversionFault {
     return raw ↦ signed
@@ -368,9 +368,9 @@ main {
     `argmax`/`argmin`/`max`/`min` with `per` fill empty buckets via
     `⁇ each v` / `coalesce each v`. Bodies are pure fold terms (`E0991`/`E0992`).
     Space sources also accept `let p` for a point or `let [x, y]` for
-    axis values in declaration order; `at [i, j]` binds positions. Space
-    Host MIR executes ungrouped space sum, product, min, max, count, all,
-    any and first; grouped, arg-extremum and device space reductions remain pending.
+    axis values in declaration order; `at [i, j]` binds positions. Host MIR
+    and device KIR support ungrouped and grouped space reductions, including
+    `argmax`/`argmin` winning points and grouped bucket positions.
   - **Carried-state reduction:** `reduce <head> carry <init> as <c> [let …] { … }`
     folds over immutable `<c>`, ending every path in `return <next>` or `stop`
     (la `siste`; immediate exit returning last accepted state).
@@ -420,7 +420,7 @@ main {
     (`E1975`), and `do device` blocks (`E1976`).
 
 ```fab
-import from "norma:console"
+import from "faber:console"
 
 fn scratch_sum(signed seed) pure arena → signed {
     mut list<signed> tmp ← []
@@ -458,15 +458,16 @@ main {
   - `call '<route>' [(arg)]` invokes a non-generator route directly for reply
     `R` (supports `⊥ fallback`, including `⊥ pass` for `void`; refused on
     `generator` routes with `E1963`; undeclared raw host routes materialize via
-    `call 'mod:op' (args) ↦ T`).
+    `call 'mod:op' (args) ↦ T`). Built-in kernel routes use
+    `faber:<family>/<op>` (for example `faber:http/listen`).
   - `open '<route>' [(arg)]` (la `aperi`) opens a `channel<O, R>` handle for
     streaming `generator` routes or bidirectional views.
-- **Imports & Norma:** bare `import from "norma:console"` binds `console`;
-  selective `import from "norma:fs" let { read_file }`; re-export
+- **Imports & Norma:** bare `import from "faber:console"` binds `console`;
+  selective `import from "faber:fs" let { read_file }`; re-export
   `import from "./types" public User`; target-native
   `import python "math" py_math`. Norma module names are always English
-  (`norma:fs`, `norma:console`; Latin paths are `E1739`); `faber:<mod>` aliases
-  `norma:<mod>` (`norma:math` / `faber:math` retired `E1873`).
+  (`faber:fs`, `faber:console`; Latin paths are `E1739`); `norma:<mod>` remains an accepted alias
+  (`norma:math` / `faber:math` retired `E1873`).
 - **File sections & `@ faber` directives:**
   - Sections: `+++ toml` (line 1), `+++ license <id>`, `+++ latex explain`,
     `+++ faber`, `+++ faber test` (co-located tests seeing file `@ public`
@@ -475,8 +476,9 @@ main {
     terminal `+++ signature <alg> <digest>:<hex>` (`E1977` no non-signature
     section after it; `E1978` immutable under mutation).
   - Compiler directives use `@ faber allow|warn|deny(...)`, `@ faber lane "air"`,
-    `@ faber deprecated`, `@ faber backward`, `@ faber contract` (legacy
-    `@ radix` emits `I0010`). `@ unstable ["reason"]` permits bodiless stub
+    `@ faber deprecated`, `@ faber kernel { suffix = "<ascii>" }` (unlocalized,
+    kernels only; appends `_{suffix}` to emitted device entry symbols),
+    `@ faber backward`, `@ faber contract` (legacy `@ radix` emits `I0010`). `@ unstable ["reason"]` permits bodiless stub
     signatures (`E1439` on use).
 
 ```fab
@@ -616,7 +618,7 @@ suppress intentionally with `@ faber allow(W####)`.
 | `W0053`, `W0061`, `W0062` | Device-intent performance lints (active inside `kernel`, `do device`, `do batch`; silent in plain host code) |
 | `W0055` | Escaped `\"` inside `"…"` — rewrite with raw guillemets `«…»` |
 | `W0059` | Retired import binding form (use bare `import from "…"` or `let name` / `let { … }`) |
-| `W0064` | Deprecated I/O keyword (`print`/`write`/`warn`/`debug`/`read line`) — use `norma:console` (`console.out ⇇ "§\n"(x)`, `console.read_line()`) |
+| `W0064` | Deprecated I/O keyword (`print`/`write`/`warn`/`debug`/`read line`) — use `faber:console` (`console.out ⇇ "§\n"(x)`, `console.read_line()`) |
 | `W0065` | Redundant `≅` when both operand types already match — prefer `≡` |
 | `W0066` | Discarded expression statement with no effect |
 | `W0067` | Identifier visually confusable with another identifier in the same scope |
@@ -644,7 +646,7 @@ faber emit [path] -t lir|llvm|isa|rust   # emit target/IR text to stdout (`--asm
 faber format [path] --common --write     # idiomatic middle-ground format (`--preserve` default, `--canonical`, `--compact`, `--width N`; `--check` report-only)
 faber convert [path] --to la --write     # translate reader locale surface (`--from`, `--stdout`, `--check` report-only)
 faber migrate [path] --list              # list/apply edition/deprecation migrations (`--id`, `--to-edition`, `--write`)
-faber doc norma                          # list stdlib modules (`faber doc norma:<module>` for APIs)
+faber doc norma                          # list stdlib modules (`faber doc faber:<module>` for APIs)
 faber explain <term|glyph|code>          # reference & diagnostics (`--list`, `--codes`, `--grammar <id>`, `--path <p>`, `--export`)
 faber corpus list|search|show|run        # embedded or on-disk corpus (`--diagnostic E####`, `--domain`, `--category`, `--case`, `--filter`)
 faber corpus emit <id> -t <target>       # built-in emit targets: `faber`, `metal`, `ptx-text`, `clif`, `hir`, `air`, `mir`, `kir`, `lir`, `fhir`
@@ -662,15 +664,15 @@ faber init [dir] / faber doctor          # scaffold package / inspect library ho
 `fsh` (symlink to `faber shell`) executes `.fab` or extensionless scripts and
 one-liners directly on the Cranelift JIT with clean stderr and Python-style
 argument passing (everything after the script, `-c`, `-e`, or `-` goes verbatim
-to `norma:process.argv()`):
+to `faber:process.argv()`):
 
 ```bash
 fsh script.fab --flag value              # run script; trailing flags go to process.argv()
-fsh -c 'import from "norma:console"
+fsh -c 'import from "faber:console"
 console.out ⇇ "§\n"(1 + 2)'              # wrap statements in active locale entry block (imports stay top-level)
-fsh -l la -c 'importa ex "norma:console"
+fsh -l la -c 'importa ex "faber:console"
 console.out ⇇ "salve\n"'                 # explicit reader locale (`-l` / `--locale`)
-fsh -e 'import from "norma:console"
+fsh -e 'import from "faber:console"
 main { console.out ⇇ "42\n" }'           # run complete program verbatim (`-` or piped stdin reads raw program)
 ```
 
@@ -685,8 +687,8 @@ runnable via `faber test <script>`:
 locale = "en"
 
 +++ faber
-import from "norma:process"
-import from "norma:console"
+import from "faber:process"
+import from "faber:console"
 
 main {
     let list<string> argv ← process.argv()

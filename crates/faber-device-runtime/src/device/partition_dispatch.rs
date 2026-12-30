@@ -170,7 +170,7 @@ impl SessionKernelDispatcher {
                     .iter()
                     .position(|r| r.binding.binding == binding)
                     .ok_or_else(refuse)?;
-                if source != *source_resource {
+                if Some(source) != *source_resource {
                     return Err(refuse());
                 }
                 let written: Vec<_> = unit

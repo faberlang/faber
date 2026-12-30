@@ -1,6 +1,69 @@
 use super::{CliPlanningMode, MirConstant, MirOperand, MirRuntimeRecordValue};
 
 #[test]
+fn refined_point_import_requires_a_checked_span_mapping() {
+    use radix_types::{SpaceAxisValue, SpacePredicateExpr, SpaceRef, Type, TypeTable};
+    use std::collections::HashMap;
+    let mut source = TypeTable::new();
+    let point = source.point(SpaceRef::Refine {
+        base: Box::new(SpaceRef::Named(radix_types::DefId(4100))),
+        span: (7, 9),
+    });
+    let mut target = TypeTable::new();
+    let foreign = SpacePredicateExpr::Value(SpaceAxisValue::Int(99));
+    target.register_space_refinement((7, 9), foreign.clone());
+    let nominal_map = HashMap::new();
+    let def_remap = HashMap::new();
+    let param_symbols = HashMap::new();
+    let record_field_symbols = HashMap::new();
+    let names = HashMap::new();
+    let shared = HashMap::new();
+    let flag = std::cell::Cell::new(false);
+    let nominal = super::NominalImportContext {
+        nominal_map: &nominal_map,
+        def_remap: &def_remap,
+        source_names: &names,
+        shared_nominals: &shared,
+        param_symbols: &param_symbols,
+        record_field_symbols: &record_field_symbols,
+        space_refinement_spans: None,
+        unmapped_space_refinement: &flag,
+    };
+    let refused = super::import_semantic_type_with_nominal(
+        &source,
+        &mut target,
+        point,
+        &mut HashMap::new(),
+        Some(&nominal),
+    );
+    assert!(
+        flag.get(),
+        "an unmapped source span must be refused by the caller"
+    );
+    assert!(matches!(target.get(refused), Type::Error));
+    assert_eq!(target.space_refinement((7, 9)), Some(&foreign));
+
+    flag.set(false);
+    let spans = HashMap::from([((7, 9), (10, 12))]);
+    let nominal = super::NominalImportContext {
+        space_refinement_spans: Some(&spans),
+        ..nominal
+    };
+    let imported = super::import_semantic_type_with_nominal(
+        &source,
+        &mut target,
+        point,
+        &mut HashMap::new(),
+        Some(&nominal),
+    );
+    assert!(!flag.get());
+    assert!(matches!(
+        target.get(imported),
+        Type::Point(SpaceRef::Refine { span: (10, 12), .. })
+    ));
+}
+
+#[test]
 fn generic_applied_arg_preserves_index_kind() {
     let mut types = radix_types::TypeTable::new();
     let base = types.intern(radix_types::Type::Param(radix_module::lexer::Symbol(10)));

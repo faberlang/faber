@@ -515,7 +515,19 @@ pub fn derive_kernel_target_report(
         });
     }
     for requirement in &facts.widths {
-        if requirement.policy == KernelNumericPolicy::Saturating {
+        // KIR lowers native narrow policy words at stores; wide and packed
+        // policy words still have no corresponding saturating lowering.
+        if requirement.policy == KernelNumericPolicy::Saturating
+            && !matches!(
+                requirement.width,
+                NumericWidth::I8
+                    | NumericWidth::I16
+                    | NumericWidth::I32
+                    | NumericWidth::U8
+                    | NumericWidth::U16
+                    | NumericWidth::U32
+            )
+        {
             target_failures.push(KernelRequirementFailure::SaturatingLoweringDeferred {
                 span: requirement.span,
                 width: requirement.width,

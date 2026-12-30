@@ -1,0 +1,55 @@
+{
+  "name": "faber-lsp",
+  "displayName": "Faber",
+  "description": "Thin VS Code client wrapper launching `faber lsp` over stdio for *.fab files.",
+  "version": "0.1.0",
+  "license": "MIT OR Apache-2.0",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "activationEvents": [
+    "onLanguage:faber"
+  ],
+  "main": "./extension.js",
+  "contributes": {
+    "languages": [
+      {
+        "id": "faber",
+        "aliases": [
+          "Faber",
+          "faber"
+        ],
+        "extensions": [
+          ".fab"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "configuration": {
+      "title": "Faber",
+      "properties": {
+        "faber.lsp.path": {
+          "type": "string",
+          "default": "faber",
+          "description": "Path to the installed `faber` binary."
+        },
+        "faber.lsp.args": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "lsp"
+          ],
+          "description": "Arguments passed to the `faber` binary to start the LSP server over stdio."
+        }
+      }
+    }
+  },
+  "dependencies": {
+    "vscode-languageclient": "^9.0.0"
+  }
+}

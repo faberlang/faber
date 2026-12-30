@@ -1,13 +1,17 @@
 //! Conversations over the shared native leaves (`faber-leaf`).
 //!
 //! A CLIF program is single-threaded and synchronous, so a route is a value:
-//! [`Conversation::open`] records the route and the opener args, and
-//! `faber_leaf::serve` runs on the first materialization only. The reply, or
-//! the fault, is therefore the one the leaf produced once.
+//! [`Conversation::open`] records the route and the opener args, and the active
+//! [`crate::services::ServiceBinding`] serves on the first materialization only.
+//! The reply, or the fault, is therefore the one the leaf produced once.
 //!
-//! The C surface is the `__faber_clif_v1_sermo_*` family. A handle is a
-//! run-scoped value containing a generation and a one-based table index; 0 is
-//! the fail-closed "no conversation" value. The ABI table in
+//! The C surface is the `__faber_clif_v1_sermo_*` family (which falls back to
+//! [`crate::services::full_binding`] only when no [`crate::services::ServiceRunGuard`]
+//! is active). Restricted callers use [`restricted`] or `Conversation::*_active` /
+//! `*_with`, which never reference `full_binding` or `faber_leaf::channel`.
+//!
+//! A handle is a run-scoped value containing a generation and a one-based table
+//! index; 0 is the fail-closed "no conversation" value. The ABI table in
 //! `crates/radix-mir-clif` owns the signatures and export identity, and its
 //! `tests/abi_symbols.rs` keeps table and export in agreement.
 //!
@@ -16,35 +20,49 @@
 //! never crosses.
 
 use crate::arena::ArenaPointer;
+use crate::services::{ServiceBinding, is_echo_route, is_exit_route};
 use std::collections::VecDeque;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
-use faber_leaf::{self as leaf, Arg, LeafError, LeafErrorKind, Reply};
+#[path = "sermo_restricted.rs"]
+pub mod restricted;
+
+#[path = "sermo_wire.rs"]
+mod sermo_wire;
+
+use faber_leaf::registry::ServiceFamily;
+use faber_leaf::{Arg, LeafError, LeafErrorKind, Reply};
 use radix_runtime_contract::clif_shapes::{
     FaberClifRawSlice, FaberClifReplyAggregate, FaberClifReplyField, FaberClifReplyRecord,
     FaberClifReplyValue, FaberClifTextHandle,
 };
 
-/// Whether `route` is the process-ending exit builtin (`faber:exit` or legacy `processus:exi`).
-fn is_exit_route(route: &str) -> bool {
-    matches!(route, "faber:exit" | "processus:exi")
+/// Active per-run binding, failing closed to [`ServiceBinding::empty`] when unset.
+///
+/// Never references [`crate::services::full_binding`].
+#[inline]
+pub(super) fn active_or_empty_binding() -> ServiceBinding {
+    crate::services::active().unwrap_or_else(ServiceBinding::empty)
 }
 
-/// Whether `route` is the echo builtin (`faber:echo` or legacy `runtime:echo`).
-fn is_echo_route(route: &str) -> bool {
-    matches!(route, "faber:echo" | "runtime:echo")
+/// Active per-run binding, falling back to [`crate::services::full_binding`] only
+/// on the isolated full-service legacy entrypoints.
+fn full_or_active_binding() -> ServiceBinding {
+    crate::services::active().unwrap_or_else(crate::services::full_binding)
 }
 
-/// Whether the conversation itself serves `route` in-process, without a leaf.
-fn is_builtin_route(route: &str) -> bool {
-    is_exit_route(route) || is_echo_route(route)
+/// Channel wire-stream hooks for the isolated full-service legacy entrypoints.
+fn full_or_active_wire_hooks(binding: ServiceBinding) -> Option<sermo_wire::WireStreamHooks> {
+    binding
+        .wire_stream_enabled()
+        .then(sermo_wire::channel_wire_hooks)
 }
 
 /// The reply one echo opener value crosses as.
 ///
 /// The runner's builtin answers the opener itself as the one item, so the
-/// reply keeps the argument's shape; a map's string rows cross as string
-/// replies. A conversation opened and never given an opener has no item.
+/// reply keeps the argument's shape; map rows cross recursively as reply
+/// values. A conversation opened and never given an opener has no item.
 fn echo_reply(arg: &Arg) -> Reply {
     match arg {
         Arg::Nil => Reply::Nil,
@@ -56,7 +74,7 @@ fn echo_reply(arg: &Arg) -> Reply {
         Arg::Strs(value) => Reply::Strs(value.clone()),
         Arg::Map(rows) => Reply::Map(
             rows.iter()
-                .map(|(name, value)| (name.clone(), Reply::Str(value.clone())))
+                .map(|(name, value)| (name.clone(), echo_reply(value)))
                 .collect(),
         ),
         Arg::List(items) => Reply::List(items.iter().map(echo_reply).collect()),
@@ -220,18 +238,20 @@ impl Conversation {
         self
     }
 
-    /// The reply, serving the leaf on the first call.
+    /// The reply, serving through `binding` on the first call only.
+    ///
+    /// Never references [`crate::services::full_binding`].
     ///
     /// # Errors
     ///
     /// Returns the leaf fault, or a fail-closed fault naming the route when no
-    /// leaf owns it.
-    pub fn materialize(&mut self) -> Result<&Reply, Fault> {
+    /// selected leaf or fallback owns it.
+    pub fn materialize_with(&mut self, binding: ServiceBinding) -> Result<&Reply, Fault> {
         if self.served.is_none() {
-            let opened = self.open_reply();
+            let opened = self.open_reply_with(binding);
             // The write has consumed its chunk; keep the cached outcome, not the
             // potentially large input, for the remainder of the run.
-            if leaf::normalize_route(&self.route) == "solum:apponet"
+            if binding.normalize_route(&self.route) == "solum:apponet"
                 && !matches!(self.opener.get(1), Some(Arg::Str(_)))
             {
                 self.opener = Vec::new();
@@ -243,6 +263,45 @@ impl Conversation {
             Some(Err(fault)) => Err(fault.clone()),
             None => Err(Fault::closed(LeafErrorKind::Unavailable, &self.route)),
         }
+    }
+
+    /// The reply, serving through the active [`ServiceBinding`] (failing closed to
+    /// [`ServiceBinding::empty`] when no guard is active).
+    ///
+    /// # Errors
+    ///
+    /// Returns the leaf fault, or a fail-closed fault naming the route.
+    pub fn materialize_active(&mut self) -> Result<&Reply, Fault> {
+        self.materialize_with(active_or_empty_binding())
+    }
+
+    /// The reply, serving the leaf on the first call (full-service fallback when
+    /// no [`crate::services::ServiceRunGuard`] is active).
+    ///
+    /// # Errors
+    ///
+    /// Returns the leaf fault, or a fail-closed fault naming the route when no
+    /// leaf owns it.
+    pub fn materialize(&mut self) -> Result<&Reply, Fault> {
+        self.materialize_with(full_or_active_binding())
+    }
+
+    /// A unit reply served through `binding`, consumed for effects only.
+    ///
+    /// # Errors
+    ///
+    /// Returns the leaf fault, or a fail-closed fault naming the route.
+    pub fn unit_with(&mut self, binding: ServiceBinding) -> Result<(), Fault> {
+        self.materialize_with(binding).map(|_| ())
+    }
+
+    /// A unit reply served through the active binding (failing closed when unset).
+    ///
+    /// # Errors
+    ///
+    /// Returns the leaf fault, or a fail-closed fault naming the route.
+    pub fn unit_active(&mut self) -> Result<(), Fault> {
+        self.unit_with(active_or_empty_binding())
     }
 
     /// A unit reply, consumed for effects only.
@@ -257,7 +316,28 @@ impl Conversation {
     /// Returns the leaf fault, or a fail-closed fault naming the route when
     /// no leaf owns it.
     pub fn unit(&mut self) -> Result<(), Fault> {
-        self.materialize().map(|_| ())
+        self.unit_with(full_or_active_binding())
+    }
+
+    /// A `bivalens` reply served through `binding`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the leaf fault, or a fail-closed fault when the reply is not `bivalens`.
+    pub fn bool_with(&mut self, binding: ServiceBinding) -> Result<bool, Fault> {
+        match self.materialize_with(binding)? {
+            Reply::Bool(value) => Ok(*value),
+            _ => Err(Fault::closed(LeafErrorKind::InvalidArgument, &self.route)),
+        }
+    }
+
+    /// A `bivalens` reply served through the active binding (failing closed when unset).
+    ///
+    /// # Errors
+    ///
+    /// Returns the leaf fault, or a fail-closed fault when the reply is not `bivalens`.
+    pub fn bool_active(&mut self) -> Result<bool, Fault> {
+        self.bool_with(active_or_empty_binding())
     }
 
     /// A `bivalens` reply.
@@ -267,10 +347,28 @@ impl Conversation {
     /// Returns the leaf fault, or a fail-closed fault naming the route when
     /// the reply is not `bivalens`.
     pub fn bool(&mut self) -> Result<bool, Fault> {
-        match self.materialize()? {
-            Reply::Bool(value) => Ok(*value),
+        self.bool_with(full_or_active_binding())
+    }
+
+    /// A `numerus` reply served through `binding`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the leaf fault, or a fail-closed fault when the reply is not `numerus`.
+    pub fn int_with(&mut self, binding: ServiceBinding) -> Result<i64, Fault> {
+        match self.materialize_with(binding)? {
+            Reply::Int(value) => Ok(*value),
             _ => Err(Fault::closed(LeafErrorKind::InvalidArgument, &self.route)),
         }
+    }
+
+    /// A `numerus` reply served through the active binding (failing closed when unset).
+    ///
+    /// # Errors
+    ///
+    /// Returns the leaf fault, or a fail-closed fault when the reply is not `numerus`.
+    pub fn int_active(&mut self) -> Result<i64, Fault> {
+        self.int_with(active_or_empty_binding())
     }
 
     /// A `numerus` reply.
@@ -280,10 +378,28 @@ impl Conversation {
     /// Returns the leaf fault, or a fail-closed fault naming the route when
     /// the reply is not `numerus`.
     pub fn int(&mut self) -> Result<i64, Fault> {
-        match self.materialize()? {
-            Reply::Int(value) => Ok(*value),
+        self.int_with(full_or_active_binding())
+    }
+
+    /// A `fractus` reply served through `binding`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the leaf fault, or a fail-closed fault when the reply is not `fractus`.
+    pub fn float_with(&mut self, binding: ServiceBinding) -> Result<f64, Fault> {
+        match self.materialize_with(binding)? {
+            Reply::Float(value) => Ok(*value),
             _ => Err(Fault::closed(LeafErrorKind::InvalidArgument, &self.route)),
         }
+    }
+
+    /// A `fractus` reply served through the active binding (failing closed when unset).
+    ///
+    /// # Errors
+    ///
+    /// Returns the leaf fault, or a fail-closed fault when the reply is not `fractus`.
+    pub fn float_active(&mut self) -> Result<f64, Fault> {
+        self.float_with(active_or_empty_binding())
     }
 
     /// A `fractus` reply.
@@ -293,10 +409,30 @@ impl Conversation {
     /// Returns the leaf fault, or a fail-closed fault naming the route when
     /// the reply is not `fractus`.
     pub fn float(&mut self) -> Result<f64, Fault> {
-        match self.materialize()? {
-            Reply::Float(value) => Ok(*value),
+        self.float_with(full_or_active_binding())
+    }
+
+    /// A `lista<b8>` reply served through `binding`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the leaf fault, or a fail-closed fault when the reply is not a byte list.
+    pub fn bytes_with(&mut self, binding: ServiceBinding) -> Result<Vec<u8>, Fault> {
+        match self.materialize_with(binding)? {
+            Reply::Bytes(value) => Ok(value.clone()),
+            Reply::Str(value) => Ok(value.as_bytes().to_vec()),
+            Reply::Strs(values) => Ok(values.concat().into_bytes()),
             _ => Err(Fault::closed(LeafErrorKind::InvalidArgument, &self.route)),
         }
+    }
+
+    /// A `lista<b8>` reply served through the active binding (failing closed when unset).
+    ///
+    /// # Errors
+    ///
+    /// Returns the leaf fault, or a fail-closed fault when the reply is not a byte list.
+    pub fn bytes_active(&mut self) -> Result<Vec<u8>, Fault> {
+        self.bytes_with(active_or_empty_binding())
     }
 
     /// A `lista<b8>` reply.
@@ -306,23 +442,18 @@ impl Conversation {
     /// Returns the leaf fault, or a fail-closed fault naming the route when
     /// the reply is not a byte list.
     pub fn bytes(&mut self) -> Result<Vec<u8>, Fault> {
-        match self.materialize()? {
-            Reply::Bytes(value) => Ok(value.clone()),
-            Reply::Str(value) => Ok(value.as_bytes().to_vec()),
-            Reply::Strs(values) => Ok(values.concat().into_bytes()),
-            _ => Err(Fault::closed(LeafErrorKind::InvalidArgument, &self.route)),
-        }
+        self.bytes_with(full_or_active_binding())
     }
 
-    /// A list of integer replies, used to materialize a generator as `lista<numerus>`.
+    /// A list of integer replies served through `binding`.
     ///
     /// # Errors
     ///
-    /// Returns the leaf fault, or a fail-closed fault naming the route for a non-integer item.
-    pub fn ints(&mut self) -> Result<Vec<i64>, Fault> {
+    /// Returns the leaf fault, or a fail-closed fault for a non-integer item.
+    pub fn ints_with(&mut self, binding: ServiceBinding) -> Result<Vec<i64>, Fault> {
         let route = self.route.clone();
         let invalid = || Fault::closed(LeafErrorKind::InvalidArgument, &route);
-        match self.materialize()? {
+        match self.materialize_with(binding)? {
             Reply::List(values) => values
                 .iter()
                 .map(|value| match value {
@@ -334,6 +465,46 @@ impl Conversation {
         }
     }
 
+    /// A list of integer replies served through the active binding (failing closed when unset).
+    ///
+    /// # Errors
+    ///
+    /// Returns the leaf fault, or a fail-closed fault for a non-integer item.
+    pub fn ints_active(&mut self) -> Result<Vec<i64>, Fault> {
+        self.ints_with(active_or_empty_binding())
+    }
+
+    /// A list of integer replies, used to materialize a generator as `lista<numerus>`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the leaf fault, or a fail-closed fault naming the route for a non-integer item.
+    pub fn ints(&mut self) -> Result<Vec<i64>, Fault> {
+        self.ints_with(full_or_active_binding())
+    }
+
+    /// A list-of-strings reply served through `binding`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the leaf fault, or a fail-closed fault when the reply is not a list of strings.
+    pub fn strs_with(&mut self, binding: ServiceBinding) -> Result<Vec<String>, Fault> {
+        match self.materialize_with(binding)? {
+            Reply::Strs(value) => Ok(value.clone()),
+            Reply::Str(value) => Ok(vec![value.clone()]),
+            _ => Err(Fault::closed(LeafErrorKind::InvalidArgument, &self.route)),
+        }
+    }
+
+    /// A list-of-strings reply served through the active binding (failing closed when unset).
+    ///
+    /// # Errors
+    ///
+    /// Returns the leaf fault, or a fail-closed fault when the reply is not a list of strings.
+    pub fn strs_active(&mut self) -> Result<Vec<String>, Fault> {
+        self.strs_with(active_or_empty_binding())
+    }
+
     /// A list-of-strings reply.
     ///
     /// # Errors
@@ -341,11 +512,25 @@ impl Conversation {
     /// Returns the leaf fault, or a fail-closed fault naming the route when
     /// the reply is not a list of strings.
     pub fn strs(&mut self) -> Result<Vec<String>, Fault> {
-        match self.materialize()? {
-            Reply::Strs(value) => Ok(value.clone()),
-            Reply::Str(value) => Ok(vec![value.clone()]),
-            _ => Err(Fault::closed(LeafErrorKind::InvalidArgument, &self.route)),
-        }
+        self.strs_with(full_or_active_binding())
+    }
+
+    /// The served reply itself through `binding`, for open-data materialization.
+    ///
+    /// # Errors
+    ///
+    /// Returns the leaf fault, or a fail-closed fault naming the route.
+    pub fn reply_with(&mut self, binding: ServiceBinding) -> Result<Reply, Fault> {
+        self.materialize_with(binding).cloned()
+    }
+
+    /// The served reply itself through the active binding (failing closed when unset).
+    ///
+    /// # Errors
+    ///
+    /// Returns the leaf fault, or a fail-closed fault naming the route.
+    pub fn reply_active(&mut self) -> Result<Reply, Fault> {
+        self.reply_with(active_or_empty_binding())
     }
 
     /// The served reply itself, for open-data materialization.
@@ -355,7 +540,31 @@ impl Conversation {
     /// Returns the leaf fault, or a fail-closed fault naming the route when
     /// no leaf owns it.
     pub fn reply(&mut self) -> Result<Reply, Fault> {
-        self.materialize().cloned()
+        self.reply_with(full_or_active_binding())
+    }
+
+    /// A `textus` reply served through `binding`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the leaf fault, or a fail-closed fault when the reply is not `textus`.
+    pub fn text_with(&mut self, binding: ServiceBinding) -> Result<String, Fault> {
+        match self.materialize_with(binding)? {
+            Reply::Str(value) => Ok(value.clone()),
+            // The runner expands `Strs` to successive text frames, and text
+            // materialization concatenates those frames without separators.
+            Reply::Strs(values) => Ok(values.concat()),
+            _ => Err(Fault::closed(LeafErrorKind::InvalidArgument, &self.route)),
+        }
+    }
+
+    /// A `textus` reply served through the active binding (failing closed when unset).
+    ///
+    /// # Errors
+    ///
+    /// Returns the leaf fault, or a fail-closed fault when the reply is not `textus`.
+    pub fn text_active(&mut self) -> Result<String, Fault> {
+        self.text_with(active_or_empty_binding())
     }
 
     /// A `textus` reply.
@@ -365,23 +574,20 @@ impl Conversation {
     /// Returns the leaf fault, or a fail-closed fault naming the route when
     /// the reply is not `textus`.
     pub fn text(&mut self) -> Result<String, Fault> {
-        match self.materialize()? {
-            Reply::Str(value) => Ok(value.clone()),
-            // The runner expands `Strs` to successive text frames, and text
-            // materialization concatenates those frames without separators.
-            Reply::Strs(values) => Ok(values.concat()),
-            _ => Err(Fault::closed(LeafErrorKind::InvalidArgument, &self.route)),
-        }
+        self.text_with(full_or_active_binding())
     }
 
-    /// Serve the route once.
+    /// Serve the route once using `binding`.
     ///
     /// The terminal exit route is the process-ending builtin: the Rust runtime's
     /// builtin dispatch and the runner's `Host::exit` end the process there,
     /// so the conversation does too — flush the buffered output first, then
     /// exit under the opener's code. A non-`numerus` opener fails closed. The
     /// echo route is the other builtin: it answers in-process as well.
-    fn open_reply(&self) -> Result<Reply, Fault> {
+    ///
+    /// A recognized leaf error (`Some(Err(..))`) returns immediately and never
+    /// retries another descriptor or falls back to an external transport.
+    fn open_reply_with(&self, binding: ServiceBinding) -> Result<Reply, Fault> {
         if is_exit_route(&self.route) {
             return match self.opener.as_slice() {
                 [Arg::Int(code)] => {
@@ -395,7 +601,10 @@ impl Conversation {
         if let Some(reply) = self.open_builtin() {
             return Ok(reply);
         }
-        match leaf::serve(&self.route, &self.opener) {
+        match binding
+            .serve_leaf(&self.route, &self.opener)
+            .or_else(|| binding.serve_external_fallback(&self.route, &self.opener))
+        {
             Some(Ok(reply)) => Ok(reply),
             Some(Err(error)) => Err(Fault::from_leaf(&error)),
             None => Err(Fault::closed(LeafErrorKind::Unavailable, &self.route)),
@@ -408,6 +617,13 @@ impl Conversation {
     /// the MIR runner's tier-2 builtin and the Rust runtime's builtin dispatch
     /// do.
     fn open_builtin(&self) -> Option<Reply> {
+        if self.route == "runtime:has_static_route" {
+            let present = match self.opener.first() {
+                Some(Arg::Str(route)) => super::sermo_static::has_static_route(route),
+                _ => false,
+            };
+            return Some(Reply::Bool(present));
+        }
         if is_echo_route(&self.route) {
             if self.echo_list {
                 return Some(Reply::List(self.opener.iter().map(echo_reply).collect()));
@@ -436,7 +652,7 @@ struct Slot {
     /// losslessly across the handler-to-caller boundary.
     handler_reply: Option<(i32, i64)>,
     /// A parked generator and its arena-owned trampoline environment.
-    producer: Option<(i64, usize, i64)>,
+    producer: Option<(i64, usize, i64, bool)>,
     /// CLIF runtime cell tag of items yielded by this route's generator handler.
     generator_tag: i32,
     /// This route uses a generator, even after its producer is retired.
@@ -463,6 +679,8 @@ struct Slot {
     /// Outbound `(tag, bits)` frames queued via `meus.sink(...)` / `out ⇇ ...`.
     /// Builtin `runtime:echo` drains these in FIFO order after the opener frame.
     outgoing: VecDeque<(i32, i64)>,
+    /// Live bidirectional wire stream attached when streaming over a default peer.
+    wire_stream: Option<Arc<dyn sermo_wire::WireStreamHandle>>,
     /// Global table coordinates `(generation, slot_index)` recorded on registration
     /// so `Drop` can tombstone the matching entry before its arena resets or frees.
     registered: Option<(u32, usize)>,
@@ -487,6 +705,7 @@ impl Slot {
             inbound_terminal: None,
             meus_closed: false,
             outgoing: VecDeque::new(),
+            wire_stream: None,
             registered: None,
         }
     }
@@ -505,7 +724,7 @@ impl Slot {
         }
     }
     /// Drop all heap-owned payloads and clear registration so a later arena drop is a no-op.
-    fn release_payload(&mut self) -> Option<i64> {
+    fn release_payload(&mut self) -> (Option<i64>, Option<Arc<dyn sermo_wire::WireStreamHandle>>) {
         self.closed = true;
         self.conversation.served = None;
         self.conversation.opener = Vec::new();
@@ -516,7 +735,10 @@ impl Slot {
         self.generator_result = None;
         self.close_error = None;
         self.outgoing = VecDeque::new();
-        self.producer.take().map(|(id, _, _)| id)
+        (
+            self.producer.take().map(|(id, _, _, _)| id),
+            self.wire_stream.take(),
+        )
     }
 }
 
@@ -530,7 +752,10 @@ impl Drop for Slot {
             table.tombstone(generation, index, slot_addr);
         }
         self.closed = true;
-        if let Some((producer, _, _)) = self.producer.take() {
+        if let Some(stream) = self.wire_stream.take() {
+            stream.close();
+        }
+        if let Some((producer, _, _, _)) = self.producer.take() {
             // SAFETY: `producer_finish` ignores `_arena`, cancels outside the
             // `CONVERSATIONS` lock, and joins the worker thread before the
             // arena's chunks (including the copied producer env) are reset or freed.
@@ -548,6 +773,7 @@ struct TableEntry {
     generation: u32,
     /// Address of the live arena-owned [`Slot`], or `0` when tombstoned/free.
     slot: usize,
+    owner: Option<std::thread::ThreadId>,
 }
 
 /// The process-global conversation table. Handles combine a generation with a
@@ -571,12 +797,19 @@ impl ConversationTable {
         }
     }
 
-    /// Invalidate all handles before the arena their slots reference is freed.
-    /// Generation exhaustion permanently disables new handles rather than
-    /// allowing an old generation to be reused.
+    /// Invalidate this thread's handles while preserving foreign-owned stackless handlers.
+    /// Retain slot generations so a later registration cannot revive a stale handle.
     fn reset(&mut self) {
-        self.slots.clear();
         self.free.clear();
+        let current = std::thread::current().id();
+        for (index, entry) in self.slots.iter_mut().enumerate() {
+            if entry.slot != 0 && entry.owner.is_some_and(|owner| owner != current) {
+                continue;
+            }
+            entry.slot = 0;
+            entry.owner = None;
+            self.free.push(index);
+        }
         self.generation = if self.generation == 0 || self.generation == MAX_HANDLE_GENERATION {
             0
         } else {
@@ -620,12 +853,14 @@ impl ConversationTable {
             self.slots.push(TableEntry {
                 generation: slot_gen,
                 slot: slot as usize,
+                owner: None,
             });
         } else {
             self.free.pop();
             self.slots[slot_idx] = TableEntry {
                 generation: slot_gen,
                 slot: slot as usize,
+                owner: None,
             };
         }
         // SAFETY: `slot` is freshly allocated and exclusively referenced here.
@@ -657,6 +892,7 @@ pub(crate) fn reset_conversations() {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .reset();
+    super::sermo_static::reset_static_routes();
 }
 
 /// The slot a run-scoped handle names.
@@ -674,7 +910,12 @@ fn slot(table: &mut ConversationTable, handle: i64) -> Option<&mut Slot> {
         .ok()?
         .checked_sub(1)?;
     let entry = table.slots.get(index)?;
-    if entry.slot == 0 || entry.generation != generation {
+    if entry.slot == 0
+        || entry.generation != generation
+        || entry
+            .owner
+            .is_some_and(|owner| owner != std::thread::current().id())
+    {
         return None;
     }
     let slot = entry.slot as *mut Slot;
@@ -931,7 +1172,7 @@ fn element_arg(tag: i32, bits: i64) -> Option<Arg> {
             Some(Arg::Float(f64::from_bits(bits.cast_unsigned())))
         }
         super::TAG_BOOL => Some(Arg::Bool(bits != 0)),
-        super::TAG_TEXT => Some(Arg::Str(unsafe {
+        super::TAG_TEXT | super::TAG_CHAR => Some(Arg::Str(unsafe {
             super::text_str(super::text_bytes(bits as *const u8)).into_owned()
         })),
         super::TAG_OPT => {
@@ -952,7 +1193,8 @@ fn element_arg(tag: i32, bits: i64) -> Option<Arg> {
         )),
         super::TAG_LIST => list_arg(list_elements(bits)),
         super::values::TAG_MATRIX => list_arg(&matrix_elements(bits)),
-        super::TAG_MAP => Some(map_arg(bits)),
+        super::TAG_MAP | super::TAG_LEDGER => Some(map_arg(bits)),
+        super::TAG_STRUCT => struct_arg(bits),
         _ => None,
     }
 }
@@ -992,36 +1234,149 @@ fn list_arg(items: &[(i32, i64)]) -> Option<Arg> {
     Some(Arg::List(inner))
 }
 
-/// A text-keyed map as one `Arg::Map` (an HTTP header row `{name, value}`).
+/// A text-keyed map or ledger as one recursive `Arg::Map`.
 ///
-/// Mirrors `runtime/rust`'s `valor_to_arg`: entries keep their insertion order, and only text
-/// values cross, read through any open-data box; a non-text entry is dropped.
+/// Entries keep their insertion order and each value crosses recursively via [`element_arg`]
+/// (unboxing `TAG_OPT` so `null` crosses as `Arg::Nil`, while scalars, bytes, lists, and nested
+/// maps cross losslessly); non-text keys and unsupported value tags are skipped.
 fn map_arg(bits: i64) -> Arg {
-    // SAFETY: a TAG_MAP payload is null or a live runtime map the valor boxing built.
+    // SAFETY: a TAG_MAP / TAG_LEDGER payload is null or a live runtime map.
     let entries = unsafe { (bits as *const super::Map).as_ref() }
         .map_or(&[][..], |map| map.entries.as_slice());
     Arg::Map(
         entries
             .iter()
             .filter_map(|&(key_tag, key, value_tag, value)| {
-                if key_tag != super::TAG_TEXT {
+                let (key_tag, key) = unbox_open_element(key_tag, key)?;
+                if key_tag != super::TAG_TEXT && key_tag != super::TAG_CHAR {
                     return None;
                 }
-                let (value_tag, value) = unbox_open_element(value_tag, value)?;
-                if value_tag != super::TAG_TEXT {
-                    return None;
-                }
-                // SAFETY: both cells are TAG_TEXT, so each is a live runtime text handle.
-                let (key, value) = unsafe {
-                    (
-                        super::text_str(super::text_bytes(key as *const u8)).into_owned(),
-                        super::text_str(super::text_bytes(value as *const u8)).into_owned(),
-                    )
-                };
+                // SAFETY: `key_tag` is TAG_TEXT or TAG_CHAR, so `key` is a live runtime text handle.
+                let key =
+                    unsafe { super::text_str(super::text_bytes(key as *const u8)).into_owned() };
+                let value = element_arg(value_tag, value)?;
                 Some((key, value))
             })
             .collect(),
     )
+}
+
+/// A named runtime record (`class`) as one recursive `Arg::Map` of its initialized fields.
+fn struct_arg(bits: i64) -> Option<Arg> {
+    // SAFETY: a TAG_STRUCT payload is null or a live runtime Record.
+    let record = unsafe { (bits as *const super::Record).as_ref() }?;
+    if record.variant {
+        return None;
+    }
+    Some(Arg::Map(
+        record
+            .fields
+            .as_slice()
+            .iter()
+            .filter(|field| field.initialized != 0 && !field.name.is_null())
+            .filter_map(|field| {
+                // SAFETY: initialized record fields carry live CLIF text handles as names.
+                let name = unsafe { super::text_str(super::text_bytes(field.name)).into_owned() };
+                let value = element_arg(field.tag, field.bits)?;
+                Some((name, value))
+            })
+            .collect(),
+    ))
+}
+
+/// Losslessly convert a boxed CLIF opener for an external `@owner/pkg:*` route.
+///
+/// Unlike generic native-leaf openers, integer lists such as `[4, 8]` stay
+/// `Arg::List` (never coerced to `Arg::Bytes`), `TAG_PACKED_BYTES` stays
+/// `Arg::Bytes`, and non-text map keys or unsupported value tags return `Err`
+/// instead of being silently dropped.
+fn external_opener_arguments(present: &super::Present) -> Result<Vec<Arg>, &'static str> {
+    if present.tag == super::TAG_LIST {
+        return list_elements(present.bits)
+            .iter()
+            .map(|&(tag, bits)| external_element_arg(tag, bits))
+            .collect();
+    }
+    if present.tag == super::TAG_OPT && present.bits == 0 {
+        return Ok(Vec::new());
+    }
+    Ok(vec![external_element_arg(present.tag, present.bits)?])
+}
+
+fn external_element_arg(tag: i32, bits: i64) -> Result<Arg, &'static str> {
+    match tag {
+        super::TAG_INT => Ok(Arg::Int(bits)),
+        super::TAG_FLOAT | super::TAG_FLOAT32 => {
+            Ok(Arg::Float(f64::from_bits(bits.cast_unsigned())))
+        }
+        super::TAG_BOOL => Ok(Arg::Bool(bits != 0)),
+        super::TAG_TEXT | super::TAG_CHAR => Ok(Arg::Str(unsafe {
+            super::text_str(super::text_bytes(bits as *const u8)).into_owned()
+        })),
+        super::TAG_OPT => {
+            // SAFETY: a TAG_OPT element is null (nihil) or a live Present box.
+            let Some(present) = (unsafe { (bits as *const super::Present).as_ref() }) else {
+                return Ok(Arg::Nil);
+            };
+            external_element_arg(present.tag, present.bits)
+        }
+        super::TAG_PACKED_BYTES => Ok(Arg::Bytes(
+            unsafe {
+                super::packed_byte_list::packed_bytes(
+                    bits as *const super::packed_byte_list::PackedByteList,
+                )
+            }
+            .to_vec(),
+        )),
+        super::TAG_LIST => list_elements(bits)
+            .iter()
+            .map(|&(el_tag, el_bits)| external_element_arg(el_tag, el_bits))
+            .collect::<Result<Vec<Arg>, _>>()
+            .map(Arg::List),
+        super::TAG_MAP | super::TAG_LEDGER => external_map_arg(bits),
+        super::TAG_STRUCT => external_struct_arg(bits),
+        _ => Err("unsupported external route argument tag"),
+    }
+}
+
+fn external_map_arg(bits: i64) -> Result<Arg, &'static str> {
+    // SAFETY: a TAG_MAP / TAG_LEDGER payload is null or a live runtime map.
+    let entries = unsafe { (bits as *const super::Map).as_ref() }
+        .map_or(&[][..], |map| map.entries.as_slice());
+    let mut fields = Vec::with_capacity(entries.len());
+    for &(key_tag, key, value_tag, value) in entries {
+        let Some((key_tag, key)) = unbox_open_element(key_tag, key) else {
+            return Err("external route map key cannot be null");
+        };
+        if key_tag != super::TAG_TEXT && key_tag != super::TAG_CHAR {
+            return Err("external route map keys must be text");
+        }
+        // SAFETY: `key_tag` is TAG_TEXT or TAG_CHAR, so `key` is a live runtime text handle.
+        let name = unsafe { super::text_str(super::text_bytes(key as *const u8)).into_owned() };
+        fields.push((name, external_element_arg(value_tag, value)?));
+    }
+    Ok(Arg::Map(fields))
+}
+
+fn external_struct_arg(bits: i64) -> Result<Arg, &'static str> {
+    // SAFETY: a TAG_STRUCT payload is null or a live runtime Record.
+    let Some(record) = (unsafe { (bits as *const super::Record).as_ref() }) else {
+        return Err("external route struct payload cannot be null");
+    };
+    if record.variant {
+        return Err("external route union variant payload is not supported");
+    }
+    let fields = record.fields.as_slice();
+    let mut out = Vec::with_capacity(fields.len());
+    for field in fields {
+        if field.initialized == 0 || field.name.is_null() {
+            continue;
+        }
+        // SAFETY: initialized record fields carry live CLIF text handles as names.
+        let name = unsafe { super::text_str(super::text_bytes(field.name)).into_owned() };
+        out.push((name, external_element_arg(field.tag, field.bits)?));
+    }
+    Ok(Arg::Map(out))
 }
 
 /// The tagged elements of a runtime list payload.
@@ -1064,11 +1419,11 @@ fn matrix_elements(bits: i64) -> Vec<(i32, i64)> {
 /// # Safety
 ///
 /// When it is not null, `route` must point at `route_len` readable bytes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn __faber_clif_v1_sermo_open(
+pub(self) unsafe fn open_with(
     arena: *const super::Arena,
     route: *const u8,
     route_len: i64,
+    binding: ServiceBinding,
 ) -> i64 {
     let Ok(length) = usize::try_from(route_len) else {
         return 0;
@@ -1080,7 +1435,7 @@ pub unsafe extern "C" fn __faber_clif_v1_sermo_open(
     let Ok(route) = std::str::from_utf8(bytes) else {
         return 0;
     };
-    if !leaf::is_route(route) && !is_builtin_route(route) && !route.starts_with('@') {
+    if !binding.recognizes_route(route) {
         return 0;
     }
     let slot = arena.put_drop(Slot::new(Conversation::open(route)));
@@ -1088,6 +1443,15 @@ pub unsafe extern "C" fn __faber_clif_v1_sermo_open(
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     table.register(slot)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_sermo_open(
+    arena: *const super::Arena,
+    route: *const u8,
+    route_len: i64,
+) -> i64 {
+    unsafe { open_with(arena, route, route_len, full_or_active_binding()) }
 }
 
 /// Open a conversation owned by a statically dispatched Faber handler.
@@ -1249,10 +1613,67 @@ pub unsafe extern "C" fn __faber_clif_v1_conversation_set_handler_producer(
     error_offset: i64,
     reply_tag: i32,
 ) -> i64 {
+    unsafe {
+        install_handler_producer(
+            arena,
+            handle,
+            HandlerBody::Threaded(body),
+            env,
+            size,
+            error_offset,
+            reply_tag,
+        )
+    }
+}
+
+/// Attach a stackless callback using an arena-owned copy of its frame.
+///
+/// # Safety
+/// The callback and initialized frame must obey the stackless producer ABI. Its arena
+/// must remain live through completion or owner-thread cancellation and be destroyed on
+/// the installing thread. On failure with `error_offset >= 0`, the callback must return
+/// a valid text handle (or zero for an empty message) as its raw payload.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_conversation_set_handler_stackless(
+    arena: *const super::Arena,
+    handle: i64,
+    body: Option<unsafe extern "C" fn(*mut u8, *mut i64, i8) -> i8>,
+    env: *const u128,
+    size: i64,
+    error_offset: i64,
+    reply_tag: i32,
+) -> i64 {
+    unsafe {
+        install_handler_producer(
+            arena,
+            handle,
+            HandlerBody::Stackless(body),
+            env,
+            size,
+            error_offset,
+            reply_tag,
+        )
+    }
+}
+
+enum HandlerBody {
+    Threaded(Option<unsafe extern "C" fn(*mut std::ffi::c_void) -> i64>),
+    Stackless(Option<unsafe extern "C" fn(*mut u8, *mut i64, i8) -> i8>),
+}
+
+unsafe fn install_handler_producer(
+    arena: *const super::Arena,
+    handle: i64,
+    body: HandlerBody,
+    env: *const u128,
+    size: i64,
+    error_offset: i64,
+    reply_tag: i32,
+) -> i64 {
     let Ok(size) = usize::try_from(size) else {
         return 0;
     };
-    if env.is_null() || size == 0 || size % 16 != 0 {
+    if env.is_null() || (env as usize) % 16 != 0 || size == 0 || size % 16 != 0 {
         return 0;
     }
     if error_offset != -1
@@ -1262,12 +1683,25 @@ pub unsafe extern "C" fn __faber_clif_v1_conversation_set_handler_producer(
     {
         return 0;
     }
-    // SAFETY: the caller supplies the initialized, aligned environment words.
+    // SAFETY: the caller supplies initialized, aligned environment words.
     let words = unsafe { std::slice::from_raw_parts(env, size / 16) };
     let copied = arena.put_slice(words) as *mut u128;
-    // SAFETY: the arena copy and body remain valid for the run.
-    let producer =
-        unsafe { super::producer::__faber_clif_v1_producer_start(arena, body, copied.cast()) };
+    let (producer, stackless) = match body {
+        HandlerBody::Threaded(body) => (
+            unsafe { super::producer::__faber_clif_v1_producer_start(arena, body, copied.cast()) },
+            false,
+        ),
+        HandlerBody::Stackless(body) => (
+            unsafe {
+                super::producer::__faber_clif_v1_producer_start_stackless(
+                    arena,
+                    body,
+                    copied.cast(),
+                )
+            },
+            true,
+        ),
+    };
     if producer == 0 {
         return 0;
     }
@@ -1275,13 +1709,13 @@ pub unsafe extern "C" fn __faber_clif_v1_conversation_set_handler_producer(
         let mut table = CONVERSATIONS
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        match slot(&mut table, handle) {
+        let result = match slot(&mut table, handle) {
             None => (false, Some(producer)),
             Some(open) => {
                 let replaced = open
                     .producer
-                    .replace((producer, copied as usize, error_offset))
-                    .map(|(old, _, _)| old);
+                    .replace((producer, copied as usize, error_offset, stackless))
+                    .map(|(old, _, _, _)| old);
                 open.generator_tag = reply_tag;
                 open.generator = true;
                 open.generator_result = None;
@@ -1291,10 +1725,29 @@ pub unsafe extern "C" fn __faber_clif_v1_conversation_set_handler_producer(
                 open.received = false;
                 (true, replaced)
             }
+        };
+        if result.0 && stackless {
+            let encoded = handle.unsigned_abs();
+            let index = ((encoded & HANDLE_INDEX_MASK) - 1) as usize;
+            table.slots[index].owner = Some(std::thread::current().id());
         }
+        result
     };
     if let Some(old) = finish_producer {
         unsafe { super::producer::__faber_clif_v1_producer_finish(arena, old) };
+    }
+    if installed && !stackless {
+        let mut table = CONVERSATIONS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let encoded = handle.unsigned_abs();
+        let index = ((encoded & HANDLE_INDEX_MASK) - 1) as usize;
+        let still_installed = slot(&mut table, handle)
+            .and_then(|open| open.producer.as_ref())
+            .is_some_and(|(id, _, _, _)| *id == producer);
+        if still_installed {
+            table.slots[index].owner = None;
+        }
     }
     i64::from(installed)
 }
@@ -1314,7 +1767,7 @@ fn generator_next(arena: *const super::Arena, handle: i64) -> Option<Option<(i32
         }
         (open.producer.take(), open.generator_tag)
     };
-    let Some((id, env, error_offset)) = producer else {
+    let Some((id, env, error_offset, stackless)) = producer else {
         return Some(None);
     };
     let mut value = 0;
@@ -1327,18 +1780,28 @@ fn generator_next(arena: *const super::Arena, handle: i64) -> Option<Option<(i32
         match slot(&mut table, handle) {
             None => ((status == 1).then_some(id), Some(None)),
             Some(open) if status == 1 && !open.closed && open.inbound_terminal.is_none() => {
-                open.producer = Some((id, env, error_offset));
+                open.producer = Some((id, env, error_offset, stackless));
                 (None, Some(Some(value)))
             }
             Some(open) => {
                 let finish_id = (status == 1).then_some(id);
                 if status == -1 && error_offset >= 0 {
+                    if stackless {
+                        // The callback returns its raw payload separately from the status.
+                        unsafe {
+                            *((env as *mut u8).add(error_offset as usize) as *mut i64) = value
+                        };
+                    }
                     // SAFETY: the trampoline stores its text error into this environment word
                     // before the terminal rendezvous, which synchronizes with this read.
                     let message = unsafe {
                         *((env as *const u8).add(error_offset as usize) as *const *const u8)
                     };
-                    let text = unsafe { super::text_str(super::text_bytes(message)).into_owned() };
+                    let text = if message.is_null() {
+                        String::new()
+                    } else {
+                        unsafe { super::text_str(super::text_bytes(message)).into_owned() }
+                    };
                     open.fault = Some(Fault::closed(LeafErrorKind::Unavailable, &text));
                     open.handler_error = Some(text);
                 }
@@ -1400,7 +1863,9 @@ fn drain_generator(arena: *const super::Arena, handle: i64) -> Option<Result<Vec
             let mut values = open.generator_result.take().unwrap_or_default();
             if !open.received {
                 open.received = true;
-                match record(open, Conversation::reply) {
+                match record(open, |conversation| {
+                    conversation.reply_with(ServiceBinding::empty())
+                }) {
                     Ok(reply) => {
                         if let Some(item) = reply_element(arena, &reply) {
                             values.push(item);
@@ -1534,31 +1999,77 @@ pub extern "C" fn __faber_clif_v1_sermo_set_opener_i64(
 ///
 /// `boxed` is null or points to a live `Present`; a tagged payload must
 /// point to a well-formed runtime value of its tag.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn __faber_clif_v1_sermo_set_opener_valor(
-    _arena: *const super::Arena,
+pub(self) unsafe fn set_opener_valor_with(
+    arena: *const super::Arena,
     handle: i64,
     boxed: *const super::Present,
+    binding: ServiceBinding,
 ) {
+    let invoke_args = {
+        let mut table = CONVERSATIONS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(open) = slot(&mut table, handle) else {
+            return;
+        };
+        if open.conversation.route() == "runtime:invoke_static_route" {
+            super::sermo_static::unpack_invoke_args(arena, boxed)
+        } else {
+            let route = open.conversation.route().to_owned();
+            let family = binding.family_of(&route);
+            let is_db = family == Some(ServiceFamily::Db);
+            let is_transport =
+                (family.is_none() && binding.allows_scoped_external() && route.starts_with('@'))
+                    || matches!(family, Some(ServiceFamily::Channel | ServiceFamily::Mesh));
+            let (arguments, echo_list) = match unsafe { boxed.as_ref() } {
+                Some(present) if is_db => (db_opener_arguments(present), false),
+                Some(present) if is_transport => match external_opener_arguments(present) {
+                    Ok(args) => (args, false),
+                    Err(_) => {
+                        reopen_arguments(open, Vec::new(), false);
+                        open.conversation.served =
+                            Some(Err(Fault::closed(LeafErrorKind::InvalidArgument, &route)));
+                        return;
+                    }
+                },
+                Some(present) => (
+                    opener_arguments(present),
+                    matches!(
+                        present.tag,
+                        super::TAG_LIST | super::TAG_PACKED_BYTES | super::values::TAG_MATRIX
+                    ),
+                ),
+                None => (vec![Arg::Nil], false),
+            };
+            reopen_arguments(open, arguments, echo_list);
+            return;
+        }
+    };
+    let map = match invoke_args {
+        Some((route, payload)) => {
+            super::sermo_static::invoke_static_route_map(arena, &route, payload)
+        }
+        None => super::sermo_static::invoke_static_route_map(arena, "", std::ptr::null()),
+    };
     let mut table = CONVERSATIONS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let Some(open) = slot(&mut table, handle) else {
-        return;
-    };
-    let is_db = leaf::db::is_route(&leaf::normalize_route(open.conversation.route()));
-    let (arguments, echo_list) = match unsafe { boxed.as_ref() } {
-        Some(present) if is_db => (db_opener_arguments(present), false),
-        Some(present) => (
-            opener_arguments(present),
-            matches!(
-                present.tag,
-                super::TAG_LIST | super::TAG_PACKED_BYTES | super::values::TAG_MATRIX
-            ),
-        ),
-        None => (vec![Arg::Nil], false),
-    };
-    reopen_arguments(open, arguments, echo_list);
+    if let Some(open) = slot(&mut table, handle) {
+        open.handler_reply = Some((super::TAG_MAP, map as i64));
+        open.conversation.served = None;
+        open.fault = None;
+        open.handler_error = None;
+        open.received = false;
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_sermo_set_opener_valor(
+    arena: *const super::Arena,
+    handle: i64,
+    boxed: *const super::Present,
+) {
+    unsafe { set_opener_valor_with(arena, handle, boxed, full_or_active_binding()) }
 }
 
 /// Reopen conversation `handle` with a `valor` payload the lowering proved is
@@ -1571,11 +2082,10 @@ pub unsafe extern "C" fn __faber_clif_v1_sermo_set_opener_valor(
 ///
 /// `boxed` is null or points to a live `Present`; a tagged payload must
 /// point to a well-formed runtime value of its tag.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn __faber_clif_v1_sermo_set_opener_bytes(
-    _arena: *const super::Arena,
+pub(self) unsafe fn set_opener_bytes_with(
     handle: i64,
     boxed: *const super::Present,
+    binding: ServiceBinding,
 ) {
     let mut table = CONVERSATIONS
         .lock()
@@ -1583,7 +2093,7 @@ pub unsafe extern "C" fn __faber_clif_v1_sermo_set_opener_bytes(
     let Some(open) = slot(&mut table, handle) else {
         return;
     };
-    let is_db = leaf::db::is_route(&leaf::normalize_route(open.conversation.route()));
+    let is_db = binding.family_of(open.conversation.route()) == Some(ServiceFamily::Db);
     let (arguments, echo_list) = match unsafe { boxed.as_ref() } {
         Some(present) if is_db => (db_opener_arguments(present), false),
         // The whole value is the byte list, so the echo builtin returns it as
@@ -1603,17 +2113,26 @@ pub unsafe extern "C" fn __faber_clif_v1_sermo_set_opener_bytes(
     reopen_arguments(open, arguments, echo_list);
 }
 
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_sermo_set_opener_bytes(
+    _arena: *const super::Arena,
+    handle: i64,
+    boxed: *const super::Present,
+) {
+    unsafe { set_opener_bytes_with(handle, boxed, full_or_active_binding()) }
+}
+
 /// Materialize conversation `handle` as a `numerus`, or reply `fallback`.
 ///
 /// `fallback` is the bottom-recovery value a caller wants when the leaf
 /// cannot produce a number. A successful call clears any recorded fault; a
 /// leaf fault is recorded on the slot so the `failed` export reports it. An
 /// unknown handle returns `fallback` and records nothing.
-#[unsafe(no_mangle)]
-pub extern "C" fn __faber_clif_v1_sermo_materialize_i64(
+pub(self) fn materialize_i64_with(
     arena: *const super::Arena,
     handle: i64,
     fallback: i64,
+    binding: ServiceBinding,
 ) -> i64 {
     if let Some(drained) = drain_generator(arena, handle) {
         let Ok(items) = drained else {
@@ -1634,7 +2153,16 @@ pub extern "C" fn __faber_clif_v1_sermo_materialize_i64(
     let Some(open) = slot(&mut table, handle) else {
         return fallback;
     };
-    record(open, Conversation::int).unwrap_or(fallback)
+    record(open, |conversation| conversation.int_with(binding)).unwrap_or(fallback)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_sermo_materialize_i64(
+    arena: *const super::Arena,
+    handle: i64,
+    fallback: i64,
+) -> i64 {
+    materialize_i64_with(arena, handle, fallback, full_or_active_binding())
 }
 
 /// Convert one `faber_leaf::Reply` into a checked signed integer interval.
@@ -1674,13 +2202,13 @@ fn reply_into_integer(reply: &Reply, low: i64, high: i64) -> Option<Result<i64, 
 
 /// Materialize a scalar reply into a checked integer interval. Conversion status
 /// uses the numeric conversion status table; leaf faults remain in the fault mailbox.
-#[unsafe(no_mangle)]
-pub extern "C" fn __faber_clif_v1_sermo_materialize_integer(
+pub(self) fn materialize_integer_with(
     arena: *const super::Arena,
     handle: i64,
     fallback: i64,
     low: i64,
     high: i64,
+    binding: ServiceBinding,
 ) -> i64 {
     if let Some(drained) = drain_generator(arena, handle) {
         {
@@ -1730,7 +2258,7 @@ pub extern "C" fn __faber_clif_v1_sermo_materialize_integer(
     let served = record(open, |conversation| {
         let route = conversation.route.clone();
         let invalid = || Fault::closed(LeafErrorKind::InvalidArgument, &route);
-        let reply = conversation.materialize()?;
+        let reply = conversation.materialize_with(binding)?;
         reply_into_integer(reply, low, high).ok_or_else(invalid)
     });
     match served {
@@ -1741,6 +2269,17 @@ pub extern "C" fn __faber_clif_v1_sermo_materialize_integer(
         }
         Err(_) => fallback,
     }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_sermo_materialize_integer(
+    arena: *const super::Arena,
+    handle: i64,
+    fallback: i64,
+    low: i64,
+    high: i64,
+) -> i64 {
+    materialize_integer_with(arena, handle, fallback, low, high, full_or_active_binding())
 }
 
 /// The last scalar integer conversion outcome on this conversation.
@@ -1779,11 +2318,11 @@ fn record<T>(
 ///
 /// A successful call clears any recorded fault; a leaf fault is recorded on
 /// the slot. An unknown handle returns `fallback` and records nothing.
-#[unsafe(no_mangle)]
-pub extern "C" fn __faber_clif_v1_sermo_materialize_i8(
+pub(self) fn materialize_i8_with(
     arena: *const super::Arena,
     handle: i64,
     fallback: i8,
+    binding: ServiceBinding,
 ) -> i8 {
     if let Some(drained) = drain_generator(arena, handle) {
         let Ok(items) = drained else {
@@ -1804,21 +2343,30 @@ pub extern "C" fn __faber_clif_v1_sermo_materialize_i8(
     let Some(open) = slot(&mut table, handle) else {
         return fallback;
     };
-    match record(open, Conversation::bool) {
+    match record(open, |conversation| conversation.bool_with(binding)) {
         Ok(value) => i8::from(value),
         Err(_) => fallback,
     }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_sermo_materialize_i8(
+    arena: *const super::Arena,
+    handle: i64,
+    fallback: i8,
+) -> i8 {
+    materialize_i8_with(arena, handle, fallback, full_or_active_binding())
 }
 
 /// Materialize conversation `handle` as a `fractus`, or reply `fallback`.
 ///
 /// A successful call clears any recorded fault; a leaf fault is recorded on
 /// the slot. An unknown handle returns `fallback` and records nothing.
-#[unsafe(no_mangle)]
-pub extern "C" fn __faber_clif_v1_sermo_materialize_f64(
+pub(self) fn materialize_f64_with(
     arena: *const super::Arena,
     handle: i64,
     fallback: f64,
+    binding: ServiceBinding,
 ) -> f64 {
     if let Some(drained) = drain_generator(arena, handle) {
         let Ok(items) = drained else {
@@ -1839,10 +2387,19 @@ pub extern "C" fn __faber_clif_v1_sermo_materialize_f64(
     let Some(open) = slot(&mut table, handle) else {
         return fallback;
     };
-    match record(open, Conversation::float) {
+    match record(open, |conversation| conversation.float_with(binding)) {
         Ok(value) => value,
         Err(_) => fallback,
     }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_sermo_materialize_f64(
+    arena: *const super::Arena,
+    handle: i64,
+    fallback: f64,
+) -> f64 {
+    materialize_f64_with(arena, handle, fallback, full_or_active_binding())
 }
 
 /// Materialize conversation `handle` as a `textus`, or reply `fallback`.
@@ -1852,11 +2409,11 @@ pub extern "C" fn __faber_clif_v1_sermo_materialize_f64(
 /// answers `fallback` (null is the empty text, the shape a fault-reporting
 /// crossing discards); an unknown handle answers `fallback` and records
 /// nothing.
-#[unsafe(no_mangle)]
-pub extern "C" fn __faber_clif_v1_sermo_materialize_text(
+pub(self) fn materialize_text_with(
     arena: *const super::Arena,
     handle: i64,
     fallback: *const u8,
+    binding: ServiceBinding,
 ) -> *const u8 {
     if let Some(drained) = drain_generator(arena, handle) {
         let Ok(items) = drained else {
@@ -1877,13 +2434,22 @@ pub extern "C" fn __faber_clif_v1_sermo_materialize_text(
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let text = match slot(&mut table, handle) {
-        Some(open) => record(open, Conversation::text).ok(),
+        Some(open) => record(open, |conversation| conversation.text_with(binding)).ok(),
         None => None,
     };
     match text {
         Some(text) => super::text_new(arena, text.as_bytes()),
         None => fallback,
     }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_sermo_materialize_text(
+    arena: *const super::Arena,
+    handle: i64,
+    fallback: *const u8,
+) -> *const u8 {
+    materialize_text_with(arena, handle, fallback, full_or_active_binding())
 }
 
 /// Materialize a Faber handler conversation (generator or single-turn) as a `list<T>`
@@ -1995,11 +2561,11 @@ use sermo_bytes::{drain_generator_bytes, materialize_handler_packed_bytes, singl
 /// literals. A leaf fault is recorded on the slot and answers `fallback`
 /// (null is the empty list); an unknown handle answers `fallback` and
 /// records nothing.
-#[unsafe(no_mangle)]
-pub extern "C" fn __faber_clif_v1_sermo_materialize_bytes(
+pub(self) fn materialize_bytes_with(
     arena: *const super::Arena,
     handle: i64,
     fallback: *mut super::List,
+    binding: ServiceBinding,
 ) -> *mut super::List {
     // Allow string-returning single-turn handlers to keep `Conversation::bytes` UTF-8 conversion.
     let single_text = single_text_handler(handle);
@@ -2013,7 +2579,7 @@ pub extern "C" fn __faber_clif_v1_sermo_materialize_bytes(
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let bytes = match slot(&mut table, handle) {
-        Some(open) => record(open, Conversation::bytes).ok(),
+        Some(open) => record(open, |conversation| conversation.bytes_with(binding)).ok(),
         None => None,
     };
     let Some(bytes) = bytes else {
@@ -2022,16 +2588,25 @@ pub extern "C" fn __faber_clif_v1_sermo_materialize_bytes(
     byte_list(arena, &bytes)
 }
 
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_sermo_materialize_bytes(
+    arena: *const super::Arena,
+    handle: i64,
+    fallback: *mut super::List,
+) -> *mut super::List {
+    materialize_bytes_with(arena, handle, fallback, full_or_active_binding())
+}
+
 /// Materialize conversation `handle` directly into a 1 B/byte [`PackedByteList`],
 /// avoiding the 16 B/cell polymorphic list expansion.
 ///
 /// A leaf fault is recorded on the slot and answers `fallback`; an unknown handle
 /// answers `fallback` and records nothing.
-#[unsafe(no_mangle)]
-pub extern "C" fn __faber_clif_v1_sermo_materialize_packed_bytes(
+pub(self) fn materialize_packed_bytes_with(
     arena: *const super::Arena,
     handle: i64,
     fallback: *mut super::packed_byte_list::PackedByteList,
+    binding: ServiceBinding,
 ) -> *mut super::packed_byte_list::PackedByteList {
     let single_text = single_text_handler(handle);
     if let Some(drained) = drain_generator_bytes(arena, handle) {
@@ -2053,7 +2628,7 @@ pub extern "C" fn __faber_clif_v1_sermo_materialize_packed_bytes(
         return fallback;
     }
     // Borrow cached Reply::Bytes/Str directly into the arena (no transient Vec<u8> clone).
-    match open.conversation.materialize() {
+    match open.conversation.materialize_with(binding) {
         Ok(Reply::Bytes(bytes)) => {
             open.fault = None;
             super::packed_byte_list::packed_new_from(arena, bytes)
@@ -2085,15 +2660,24 @@ pub extern "C" fn __faber_clif_v1_sermo_materialize_packed_bytes(
     }
 }
 
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_sermo_materialize_packed_bytes(
+    arena: *const super::Arena,
+    handle: i64,
+    fallback: *mut super::packed_byte_list::PackedByteList,
+) -> *mut super::packed_byte_list::PackedByteList {
+    materialize_packed_bytes_with(arena, handle, fallback, full_or_active_binding())
+}
+
 /// Materialize conversation `handle` as a `lista<textus>`.
 ///
 /// A leaf fault is recorded on the slot and answers `fallback` (null is the
 /// empty list); an unknown handle answers `fallback` and records nothing.
-#[unsafe(no_mangle)]
-pub extern "C" fn __faber_clif_v1_sermo_materialize_strs(
+pub(self) fn materialize_strs_with(
     arena: *const super::Arena,
     handle: i64,
     fallback: *mut super::List,
+    binding: ServiceBinding,
 ) -> *mut super::List {
     if let Some(result) = materialize_handler_list(arena, handle, super::TAG_TEXT) {
         return result.unwrap_or(fallback);
@@ -2102,7 +2686,7 @@ pub extern "C" fn __faber_clif_v1_sermo_materialize_strs(
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let texts = match slot(&mut table, handle) {
-        Some(open) => record(open, Conversation::strs).ok(),
+        Some(open) => record(open, |conversation| conversation.strs_with(binding)).ok(),
         None => None,
     };
     let Some(texts) = texts else {
@@ -2122,14 +2706,23 @@ pub extern "C" fn __faber_clif_v1_sermo_materialize_strs(
     )
 }
 
-/// Materialize a generator or single-turn conversation as a `lista<numerus>`, or use `fallback`.
-///
-/// A leaf fault is recorded on the slot; a reply with a non-integer item fails closed.
 #[unsafe(no_mangle)]
-pub extern "C" fn __faber_clif_v1_sermo_materialize_ints(
+pub extern "C" fn __faber_clif_v1_sermo_materialize_strs(
     arena: *const super::Arena,
     handle: i64,
     fallback: *mut super::List,
+) -> *mut super::List {
+    materialize_strs_with(arena, handle, fallback, full_or_active_binding())
+}
+
+/// Materialize a generator or single-turn conversation as a `lista<numerus>`, or use `fallback`.
+///
+/// A leaf fault is recorded on the slot; a reply with a non-integer item fails closed.
+pub(self) fn materialize_ints_with(
+    arena: *const super::Arena,
+    handle: i64,
+    fallback: *mut super::List,
+    binding: ServiceBinding,
 ) -> *mut super::List {
     if let Some(result) = materialize_handler_list(arena, handle, super::TAG_INT) {
         return result.unwrap_or(fallback);
@@ -2138,7 +2731,7 @@ pub extern "C" fn __faber_clif_v1_sermo_materialize_ints(
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let values = match slot(&mut table, handle) {
-        Some(open) => record(open, Conversation::ints).ok(),
+        Some(open) => record(open, |conversation| conversation.ints_with(binding)).ok(),
         None => None,
     };
     let Some(values) = values else {
@@ -2153,14 +2746,23 @@ pub extern "C" fn __faber_clif_v1_sermo_materialize_ints(
     )
 }
 
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_sermo_materialize_ints(
+    arena: *const super::Arena,
+    handle: i64,
+    fallback: *mut super::List,
+) -> *mut super::List {
+    materialize_ints_with(arena, handle, fallback, full_or_active_binding())
+}
+
 /// Materialize a conversation (single-turn list/value or generator stream) as a `list<T>`
 /// whose elements carry `expected_tag`, or return `fallback` on fault or tag mismatch.
-#[unsafe(no_mangle)]
-pub extern "C" fn __faber_clif_v1_conversation_materialize_list(
+pub(self) fn materialize_list_with(
     arena: *const super::Arena,
     handle: i64,
     fallback: *mut super::List,
     expected_tag: i32,
+    binding: ServiceBinding,
 ) -> *mut super::List {
     if let Some(result) = materialize_handler_list(arena, handle, expected_tag) {
         return result.unwrap_or(fallback);
@@ -2170,7 +2772,7 @@ pub extern "C" fn __faber_clif_v1_conversation_materialize_list(
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         match slot(&mut table, handle) {
-            Some(open) => record(open, Conversation::reply).ok(),
+            Some(open) => record(open, |conversation| conversation.reply_with(binding)).ok(),
             None => None,
         }
     };
@@ -2208,6 +2810,22 @@ pub extern "C" fn __faber_clif_v1_conversation_materialize_list(
             super::list_new_from(arena, &[cell])
         }
     }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_conversation_materialize_list(
+    arena: *const super::Arena,
+    handle: i64,
+    fallback: *mut super::List,
+    expected_tag: i32,
+) -> *mut super::List {
+    materialize_list_with(
+        arena,
+        handle,
+        fallback,
+        expected_tag,
+        full_or_active_binding(),
+    )
 }
 
 /// The tagged element one reply crosses as inside open data.
@@ -2364,11 +2982,11 @@ fn reply_record_fields(shape: &FaberClifReplyRecord) -> &[FaberClifReplyField] {
 /// handle answers `fallback` and records nothing. A `Nil` reply (SQL NULL)
 /// crosses as the none valor regardless of the fallback — NULL is a value,
 /// not a fault.
-#[unsafe(no_mangle)]
-pub extern "C" fn __faber_clif_v1_sermo_materialize_valor(
+pub(self) fn materialize_valor_with(
     arena: *const super::Arena,
     handle: i64,
     fallback: *mut super::Present,
+    binding: ServiceBinding,
 ) -> *mut super::Present {
     if let Some(drained) = drain_generator(arena, handle) {
         let Ok(items) = drained else {
@@ -2422,7 +3040,7 @@ pub extern "C" fn __faber_clif_v1_sermo_materialize_valor(
     let Some(open) = slot(&mut table, handle) else {
         return fallback;
     };
-    match record(open, Conversation::reply) {
+    match record(open, |conversation| conversation.reply_with(binding)) {
         Ok(reply) => match reply_element(arena, &reply) {
             // The nihil element (SQL NULL) reads back as the none valor —
             // the null box, the value the runner's single-value
@@ -2433,6 +3051,15 @@ pub extern "C" fn __faber_clif_v1_sermo_materialize_valor(
         },
         Err(_) => fallback,
     }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_sermo_materialize_valor(
+    arena: *const super::Arena,
+    handle: i64,
+    fallback: *mut super::Present,
+) -> *mut super::Present {
+    materialize_valor_with(arena, handle, fallback, full_or_active_binding())
 }
 
 /// A runtime map of `text -> text` entries, the fault record's carrier.
@@ -2502,8 +3129,7 @@ pub extern "C" fn __faber_clif_v1_sermo_fault_message(
 /// Drain conversation `handle` as a raw unit reply. A successful call clears
 /// any recorded fault; a leaf fault is recorded on the slot. An unknown handle
 /// is a no-op and records nothing.
-#[unsafe(no_mangle)]
-pub extern "C" fn __faber_clif_v1_sermo_drain(arena: *const super::Arena, handle: i64) {
+pub(self) fn drain_with(arena: *const super::Arena, handle: i64, binding: ServiceBinding) {
     if drain_generator(arena, handle).is_some() {
         return;
     }
@@ -2521,10 +3147,58 @@ pub extern "C" fn __faber_clif_v1_sermo_drain(arena: *const super::Arena, handle
         open.fault = None;
         return;
     }
-    match open.conversation.unit() {
+    match open.conversation.unit_with(binding) {
         Ok(()) => open.fault = None,
         Err(fault) => open.fault = Some(fault),
     }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_sermo_drain(arena: *const super::Arena, handle: i64) {
+    drain_with(arena, handle, full_or_active_binding());
+}
+
+/// Timer drain for explicitly admitted, abandonable async jobs. The host must
+/// use the standard clock service and drop the root arena after cancellation.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_async_timer_drain(arena: *const super::Arena, handle: i64) {
+    let binding = full_or_active_binding();
+    if super::async_timer::is_abandonable(arena) {
+        let delay = {
+            let mut table = CONVERSATIONS
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            slot(&mut table, handle).and_then(|open| {
+                if open.generator
+                    || open.handler_reply.is_some()
+                    || open.handler_error.is_some()
+                    || open.conversation.served.is_some()
+                {
+                    return None;
+                }
+                match (
+                    binding.normalize_route(open.conversation.route()).as_ref(),
+                    open.conversation.opener_arguments(),
+                ) {
+                    ("tempus:dormiet", [Arg::Int(ms)]) if *ms >= 0 => Some(*ms),
+                    _ => None,
+                }
+            })
+        };
+        if let Some(ms) = delay
+            && super::async_timer::__faber_clif_v1_async_timer_suspend(arena, ms) == 1
+        {
+            let mut table = CONVERSATIONS
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(open) = slot(&mut table, handle) {
+                open.conversation.served = Some(Ok(Reply::Unit));
+                open.fault = None;
+            }
+            return;
+        }
+    }
+    drain_with(arena, handle, binding);
 }
 
 /// Whether conversation `handle` is in a failed state: 1 when its slot has a
@@ -2554,7 +3228,7 @@ pub extern "C" fn __faber_clif_v1_sermo_failed(_arena: *const super::Arena, hand
 /// handler instead of running it to completion.
 #[unsafe(no_mangle)]
 pub extern "C" fn __faber_clif_v1_sermo_close(_arena: *const super::Arena, handle: i64) -> i8 {
-    let producer = {
+    let (producer, wire_stream) = {
         let mut table = CONVERSATIONS
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -2566,12 +3240,16 @@ pub extern "C" fn __faber_clif_v1_sermo_close(_arena: *const super::Arena, handl
             return 0;
         }
         open.closed = true;
-        let producer = open.producer.take().map(|(id, _, _)| id);
+        let producer = open.producer.take().map(|(id, _, _, _)| id);
+        let wire_stream = open.wire_stream.take();
         if let Some(message) = open.ending_error() {
             open.close_error = Some(message);
         }
-        producer
+        (producer, wire_stream)
     };
+    if let Some(stream) = wire_stream {
+        stream.close();
+    }
     if let Some(producer) = producer {
         unsafe { super::producer::__faber_clif_v1_producer_finish(_arena, producer) };
     }
@@ -2581,7 +3259,7 @@ pub extern "C" fn __faber_clif_v1_sermo_close(_arena: *const super::Arena, handl
 /// Tombstone a one-shot conversation slot and immediately drop its cached reply and opener.
 #[unsafe(no_mangle)]
 pub extern "C" fn __faber_clif_v1_sermo_release(_arena: *const super::Arena, handle: i64) {
-    let producer = {
+    let (producer, wire_stream) = {
         let mut table = CONVERSATIONS
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -2590,12 +3268,15 @@ pub extern "C" fn __faber_clif_v1_sermo_release(_arena: *const super::Arena, han
         };
         let registered = open.registered.take();
         let slot_addr = std::ptr::from_mut(open) as usize;
-        let producer = open.release_payload();
+        let released = open.release_payload();
         if let Some((generation, index)) = registered {
             table.tombstone(generation, index, slot_addr);
         }
-        producer
+        released
     };
+    if let Some(stream) = wire_stream {
+        stream.close();
+    }
     if let Some(producer) = producer {
         unsafe { super::producer::__faber_clif_v1_producer_finish(_arena, producer) };
     }
@@ -2636,13 +3317,29 @@ pub extern "C" fn __faber_clif_v1_sermo_close_error(
 /// Enqueue one outbound frame on conversation `handle`: (handle, tag, bits) -> 1 while the
 /// send half is open, 0 once a finish closed it or the handle is unknown (fail closed).
 /// Duplicates the payload into the run arena so later mutations cannot alias the queued frame.
-#[unsafe(no_mangle)]
-pub extern "C" fn __faber_clif_v1_sermo_send(
+pub(self) fn send_with(
     arena: *const super::Arena,
     handle: i64,
     tag: i32,
     bits: i64,
+    binding: ServiceBinding,
+    hooks: Option<sermo_wire::WireStreamHooks>,
 ) -> i8 {
+    let closed_or_missing = {
+        let mut table = CONVERSATIONS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match slot(&mut table, handle) {
+            Some(open) => open.meus_closed,
+            None => true,
+        }
+    };
+    if closed_or_missing {
+        return 0;
+    }
+    if let Some(status) = sermo_wire::wire_send(handle, tag, bits, binding, hooks) {
+        return status;
+    }
     let copied_bits = duplicate_reply_value(arena, tag, bits);
     let mut table = CONVERSATIONS
         .lock()
@@ -2655,6 +3352,18 @@ pub extern "C" fn __faber_clif_v1_sermo_send(
     }
     open.outgoing.push_back((tag, copied_bits));
     1
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_sermo_send(
+    arena: *const super::Arena,
+    handle: i64,
+    tag: i32,
+    bits: i64,
+) -> i8 {
+    let binding = full_or_active_binding();
+    let hooks = full_or_active_wire_hooks(binding);
+    send_with(arena, handle, tag, bits, binding, hooks)
 }
 
 /// Flush pending outbound frames of conversation `handle`, keeping it open:
@@ -2674,10 +3383,11 @@ pub extern "C" fn __faber_clif_v1_sermo_flush(_arena: *const super::Arena, handl
 /// no further inbound frames remain. For `runtime:echo`, queued outbound frames follow the
 /// opener reply in FIFO order. Faults are recorded on the slot and answer null, matching the
 /// runtime's fail-closed conversation boundary.
-#[unsafe(no_mangle)]
-pub extern "C" fn __faber_clif_v1_sermo_receive(
+pub(self) fn receive_with(
     arena: *const super::Arena,
     handle: i64,
+    binding: ServiceBinding,
+    hooks: Option<sermo_wire::WireStreamHooks>,
 ) -> *mut super::Present {
     let mut table = CONVERSATIONS
         .lock()
@@ -2686,6 +3396,9 @@ pub extern "C" fn __faber_clif_v1_sermo_receive(
         return std::ptr::null_mut();
     }
     drop(table);
+    if let Some(frame) = sermo_wire::wire_receive(arena, handle, binding, hooks) {
+        return frame;
+    }
     if let Some(frame) = generator_next(arena, handle) {
         return frame.map_or(std::ptr::null_mut(), |(tag, bits)| {
             present_for_receive(arena, tag, bits)
@@ -2714,7 +3427,7 @@ pub extern "C" fn __faber_clif_v1_sermo_receive(
                 open.fault = None;
                 Some((tag, bits))
             } else {
-                match record(open, Conversation::reply) {
+                match record(open, |conversation| conversation.reply_with(binding)) {
                     Ok(reply) => {
                         if let Some((tag, bits)) = reply_element(arena, &reply) {
                             return arena.put(super::Present { tag, bits });
@@ -2733,6 +3446,16 @@ pub extern "C" fn __faber_clif_v1_sermo_receive(
     receive_item.map_or(std::ptr::null_mut(), |(tag, bits)| {
         present_for_receive(arena, tag, bits)
     })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_sermo_receive(
+    arena: *const super::Arena,
+    handle: i64,
+) -> *mut super::Present {
+    let binding = full_or_active_binding();
+    let hooks = full_or_active_wire_hooks(binding);
+    receive_with(arena, handle, binding, hooks)
 }
 
 /// The raw route of conversation `handle` as a text handle; an unknown handle answers empty text.
@@ -2764,32 +3487,47 @@ pub extern "C" fn __faber_clif_v1_sermo_id(arena: *const super::Arena, handle: i
 
 /// Finish a directional view. Positive handles close the outbound half; negative handles
 /// cancel the inbound producer and discard unread frames. The terminal is shared by aliases.
-#[unsafe(no_mangle)]
-pub extern "C" fn __faber_clif_v1_sermo_finish(_arena: *const super::Arena, handle: i64) -> i32 {
+pub(self) fn finish_with(
+    arena: *const super::Arena,
+    handle: i64,
+    binding: ServiceBinding,
+    hooks: Option<sermo_wire::WireStreamHooks>,
+) -> i32 {
+    if handle < 0
+        && let Some(terminal) = sermo_wire::wire_cancel_inbound(handle, binding, hooks)
+    {
+        return terminal;
+    }
     let mut table = CONVERSATIONS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some(open) = slot(&mut table, handle) {
         if handle >= 0 {
             open.meus_closed = true;
+            drop(table);
+            sermo_wire::wire_finish_send(handle, binding, hooks);
             return 0;
         }
         if let Some(terminal) = open.inbound_terminal {
             return terminal;
         }
-        let producer = open.producer.take().map(|(id, _, _)| id);
+        let producer = open.producer.take().map(|(id, _, _, _)| id);
+        let wire_stream = open.wire_stream.take();
         // The runner starts a not-yet-consumed leaf on inbound finish. Generator
         // handlers are already installed but remain parked until consumption.
         if producer.is_none()
+            && wire_stream.is_none()
             && !open.generator
             && open.handler_reply.is_none()
             && open.handler_error.is_none()
             && !open.closed
             && !open.received
         {
-            let _ = record(open, Conversation::reply);
+            drop(record(open, |conversation| {
+                conversation.reply_with(binding)
+            }));
         }
-        let terminal = if producer.is_some() {
+        let terminal = if producer.is_some() || wire_stream.is_some() {
             2
         } else if open.ending_error().is_some() {
             1
@@ -2801,12 +3539,22 @@ pub extern "C" fn __faber_clif_v1_sermo_finish(_arena: *const super::Arena, hand
         open.generator_result = None;
         open.handler_reply = None;
         drop(table);
+        if let Some(stream) = wire_stream {
+            stream.close();
+        }
         if let Some(producer) = producer {
-            unsafe { super::producer::__faber_clif_v1_producer_finish(_arena, producer) };
+            unsafe { super::producer::__faber_clif_v1_producer_finish(arena, producer) };
         }
         return terminal;
     }
     0
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_sermo_finish(_arena: *const super::Arena, handle: i64) -> i32 {
+    let binding = full_or_active_binding();
+    let hooks = full_or_active_wire_hooks(binding);
+    finish_with(_arena, handle, binding, hooks)
 }
 
 /// Fault bytes as a raw (pointer, length) pair.
@@ -2899,3 +3647,15 @@ mod handler_test;
 #[cfg(test)]
 #[path = "sermo_child_test.rs"]
 mod sermo_child_test;
+
+#[cfg(test)]
+#[path = "sermo_fallback_test.rs"]
+mod sermo_fallback_test;
+
+#[cfg(test)]
+#[path = "sermo_stream_test.rs"]
+mod sermo_stream_test;
+
+#[cfg(test)]
+#[path = "sermo_restricted_test.rs"]
+mod sermo_restricted_test;

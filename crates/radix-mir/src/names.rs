@@ -561,3 +561,23 @@ pub fn unique_kernel_entry_name(
 ) -> String {
     format!("k{}", function.id.0)
 }
+
+/// Return the compiler entry spelling `k{id}` or `k{id}_{suffix}` when `metadata`
+/// carries a `@ faber kernel { suffix = "..." }` symbol suffix for `function`.
+///
+/// # Panics
+///
+/// Panics if a present `symbol_suffix` symbol is out of bounds in `interner`.
+#[must_use]
+pub fn unique_kernel_entry_name_with_metadata(
+    program: &MirProgram,
+    function: &MirFunction,
+    metadata: &crate::device::MirDeviceFunctionMetadataMap,
+    interner: &Interner,
+) -> String {
+    let base = unique_kernel_entry_name(program, function, interner);
+    match metadata.get(&function.id).and_then(|row| row.symbol_suffix) {
+        Some(suffix) => format!("{base}_{}", interner.resolve(suffix)),
+        None => base,
+    }
+}

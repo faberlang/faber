@@ -1,6 +1,6 @@
 //! Local snapshot experiment. Requires the same binary, target configuration
 //! and trusted standalone fixture cohort. No fallback to source on replay.
-use super::{analyze, diag, fs, Instant, Path, PathBuf, Result, ViewRequirements};
+use super::{Instant, Path, PathBuf, Result, analyze, diag, fs};
 use radix::module::locale::LocalePack;
 use radix::program::discovery::PackageSpec;
 use radix_hir_fhir as hir;
@@ -38,8 +38,8 @@ fn load_reader(dir: &Path, key: &str) -> Result<LocalePack> {
     })
 }
 // Identical out-of-band context for the two codecs. Scaled contraction proofs
-// and axis maps are keyed by the original expression IDs. Only accept the exact
-// snapshot paired with them, never a reanalyzed tree.
+// and tensor axis maps are reconstructed from the validated HIR artifact on
+// reload rather than saved in this metadata record.
 type Metadata = (
     u8,
     String,
@@ -49,16 +49,8 @@ type Metadata = (
     Vec<u8>,
     String,
     String,
-    Vec<u8>,
-    Vec<u8>,
 );
-pub fn save(
-    dir: &Path,
-    path: &str,
-    source: &str,
-    graph: &analyze::AnalyzedProgram,
-    views: &ViewRequirements,
-) -> Result<()> {
+pub fn save(dir: &Path, path: &str, source: &str, graph: &analyze::AnalyzedProgram) -> Result<()> {
     let started = Instant::now();
     let entry = &graph.nodes[graph.entry.as_ref().ok_or("no entry")?];
     let pack = entry
@@ -88,32 +80,14 @@ pub fn save(
     let text_key = store(&dir.join("compact"), compact.as_bytes())?;
     let bin_key = store(&dir.join("bfab"), &binary)?;
     let metadata: Metadata = (
-        1,
+        2,
         path.to_owned(),
         entry.module_segments.clone(),
         hash,
         reader_key,
-        views.snapshot().map_err(msg)?,
+        Vec::new(),
         text_key,
         bin_key,
-        postcard::to_allocvec(
-            &entry
-                .analysis
-                .types
-                .scaled_contractions
-                .iter()
-                .collect::<BTreeMap<_, _>>(),
-        )
-        .map_err(msg)?,
-        postcard::to_allocvec(
-            &entry
-                .analysis
-                .types
-                .tensor_permutations
-                .iter()
-                .collect::<BTreeMap<_, _>>(),
-        )
-        .map_err(msg)?,
     );
     let bytes = postcard::to_allocvec(&metadata).map_err(msg)?;
     let key = store(&dir.join("context"), &bytes)?;
@@ -139,24 +113,14 @@ pub fn load(
     input: PathBuf,
     mode: &str,
     report: &Path,
-) -> Result<(analyze::AnalyzedProgram, ViewRequirements)> {
+) -> Result<analyze::AnalyzedProgram> {
     let t = Instant::now();
     let key =
         fs::read_to_string(dir.join("key")).map_err(|e| format!("snapshot not published: {e}"))?;
     let raw = checked(&dir.join("context"), &key)?;
-    let (
-        version,
-        name,
-        segments,
-        hash,
-        reader_key,
-        evidence,
-        text_key,
-        bin_key,
-        scaled,
-        permutations,
-    ): Metadata = postcard::from_bytes(&raw).map_err(msg)?;
-    if version != 1 || name != path {
+    let (version, name, segments, hash, reader_key, _evidence, text_key, bin_key): Metadata =
+        postcard::from_bytes(&raw).map_err(msg)?;
+    if version != 2 || name != path {
         return Err("snapshot identity mismatch".into());
     }
     // Optional source-keyed invalidation control. Snapshot-only replay uses no source.
@@ -167,7 +131,6 @@ pub fn load(
         }
     }
     let reader = load_reader(dir, &reader_key)?;
-    let views = ViewRequirements::restore(&evidence).map_err(msg)?;
     let bytes = checked(
         &dir.join(mode),
         if mode == "compact" {
@@ -191,11 +154,7 @@ pub fn load(
     {
         return Err("source identity mismatch".into());
     }
-    let mut unit = radix::module::hir::artifact::load_canonical_snapshot(doc).map_err(msg)?;
-    if std::env::var_os("FOUR_OMIT_PROOFS").is_none() {
-        unit.types.scaled_contractions = postcard::from_bytes(&scaled).map_err(msg)?;
-        unit.types.tensor_permutations = postcard::from_bytes(&permutations).map_err(msg)?;
-    }
+    let unit = radix::module::hir::artifact::load_canonical_snapshot(doc).map_err(msg)?;
     let mut graph = standalone(input, segments, reader, unit);
     let reconstruct = now.elapsed();
     let now = Instant::now();
@@ -212,7 +171,7 @@ pub fn load(
         ),
     )
     .map_err(msg)?;
-    Ok((graph, views))
+    Ok(graph)
 }
 
 // The carried control rebuilds the provider graph from a live module without

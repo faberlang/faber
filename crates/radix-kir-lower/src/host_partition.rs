@@ -27,7 +27,7 @@
 //! source-to-record adapter.
 
 use crate::boundary_abi::{
-    BoundaryAbiError, BoundaryCall, derive_boundary_calls, validate_boundary_abi,
+    BoundaryAbiError, BoundaryCall, derive_boundary_calls_with_program, validate_boundary_abi,
 };
 use crate::device_program::LaunchId;
 use crate::device_program::{
@@ -37,7 +37,7 @@ use crate::device_program::{
 use crate::device_semantics::{DeviceEffectBoundaryKind, DeviceLegalityFacts};
 use radix_lexer::Interner;
 use radix_mir::device::MirDeviceFunctionMetadataMap;
-use radix_mir::names::unique_kernel_entry_name;
+use radix_mir::names::unique_kernel_entry_name_with_metadata;
 use radix_mir::{
     MirBlockId, MirCallee, MirConstant, MirFunctionId, MirOperand, MirProgram, MirStatementKind,
     ValidatedMir,
@@ -300,7 +300,7 @@ pub fn derive_host_partition_with_metadata(
         .filter(|function| !device_kernels.contains(&function.id))
         .map(|function| function.id)
         .collect();
-    let boundary_calls = derive_boundary_calls(program, &device_kernels);
+    let boundary_calls = derive_boundary_calls_with_program(program, &device_program);
 
     // Structural MIR validity does not establish boundary-specific shape, aliasing, lifetime,
     // or observation rules. Check those against the original MIR before exposing the view.
@@ -506,9 +506,14 @@ pub fn derive_partition_record_with_metadata(
             entry: None,
         })
         .chain(partition.device_kernels.iter().map(|function| {
-            let entry = validated
-                .function_by_id(*function)
-                .map(|function| unique_kernel_entry_name(program, function, interner));
+            let entry = validated.function_by_id(*function).map(|function| {
+                unique_kernel_entry_name_with_metadata(
+                    program,
+                    function,
+                    device_function_metadata,
+                    interner,
+                )
+            });
             PartitionMember {
                 function: *function,
                 role: PartitionRole::Device,
@@ -529,7 +534,14 @@ pub fn derive_partition_record_with_metadata(
             .map(|kernel| {
                 validated.function_by_id(*kernel).map_or_else(
                     || format!("kernel{}", kernel.0),
-                    |function| unique_kernel_entry_name(program, function, interner),
+                    |function| {
+                        unique_kernel_entry_name_with_metadata(
+                            program,
+                            function,
+                            device_function_metadata,
+                            interner,
+                        )
+                    },
                 )
             })
             .collect();

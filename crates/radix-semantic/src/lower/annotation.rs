@@ -206,6 +206,9 @@ impl Lowerer<'_> {
             AnnotationKind::FaberDiagnostic(diag) => {
                 self.lower_faber_diagnostic_annotation(diag, annotation.span)
             }
+            AnnotationKind::FaberKernel(kernel) => {
+                self.lower_faber_kernel_annotation(kernel, annotation.span)
+            }
             AnnotationKind::Kernel(nucleum) => {
                 self.lower_nucleum_annotation(nucleum, annotation.span)
             }
@@ -1090,6 +1093,37 @@ impl Lowerer<'_> {
             raw_args,
             has_unpromoted_args: false,
             brace_authored: false,
+            contract_id: None,
+            span,
+        }
+    }
+
+    /// Lower `@ faber kernel { suffix = "..." }` into a normalized `HirAnnotation`
+    /// carrying `fields = [suffix = String(...)]` (persisted by FHIR) and
+    /// `raw_args = [Ident("kernel")]`.
+    fn lower_faber_kernel_annotation(
+        &mut self,
+        kernel: &radix_syntax::FaberKernelAnnotation,
+        span: Span,
+    ) -> HirAnnotation {
+        let mut fields = Vec::new();
+        if let Some(suffix) = kernel.suffix {
+            fields.push(HirAnnotationField {
+                name: self.interner.intern("suffix"),
+                value: HirAnnotationValue::String(suffix),
+                span: kernel.suffix_span.unwrap_or(span),
+            });
+        }
+        let directive_sym = self.interner.intern("kernel");
+        HirAnnotation {
+            family: self.intern_annotation_family(AnnotationFamily::Faber),
+            fields,
+            raw_args: vec![radix_lexer::Token::new(
+                radix_lexer::TokenKind::Ident(directive_sym),
+                span,
+            )],
+            has_unpromoted_args: false,
+            brace_authored: true,
             contract_id: None,
             span,
         }

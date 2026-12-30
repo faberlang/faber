@@ -37,16 +37,17 @@ startup or transport errors only to `stderr`.
 | Hover | `textDocument/hover` | Inferred types, callable signatures, `#` doc comments (localized to file locale) |
 | Navigation | `textDocument/definition`, `textDocument/references` | Single-file, dual-section (`+++ faber test` → `+++ faber`), and cross-file via `faber.toml` |
 | Symbols | `textDocument/documentSymbol`, `workspace/symbol` | Hierarchical outline and fast workspace-wide symbol search |
+| Completions | `textDocument/completion` | Operator glyphs plus active reader-locale keyword spellings inside `+++ faber` (empty outside program sections) |
 | Syntax highlighting | `textDocument/semanticTokens/full` | Tree-sitter-free, multi-locale (`en`, `la`, …), `#!` shebangs, and multi-section (`+++ toml`, `+++ faber`, `+++ faber test`, `+++ sexp`) |
 | On-demand IR | `faber/viewIr` (custom request) | Strictly read-only S-expression IR (`hir`, `mir`, `kir`, `lir`) for the live buffer |
 
 - **Incremental caching (`WorkspaceSemanticCache`):** `faber lsp` maintains an
   in-memory workspace cache of per-module declaration summaries and semantic
   interface digests so edits only re-analyze affected modules fail-closed.
-- **Not yet implemented in LSP:** `textDocument/completion`,
-  `textDocument/formatting`, `textDocument/codeAction`, and
-  `textDocument/rename` are not yet served over LSP — run `faber format --write`
-  (or MCP `faber_format_source`) for formatting.
+- **Not yet implemented in LSP:** `textDocument/formatting`,
+  `textDocument/codeAction`, `textDocument/rename`, and type-directed
+  member/path/snippet/signature-help completions are not yet served over LSP —
+  run `faber format --write` (or MCP `faber_format_source`) for formatting.
 
 Semantic highlighting uses two layers:
 1. **Lexer layer (always available, never flickers mid-edit):** handles line-1
@@ -58,6 +59,10 @@ Semantic highlighting uses two layers:
    constants (`readonly`), locals, type parameters, and imported namespaces.
 
 ## Editor setup quick recipes
+
+Ready-to-use thin client wrappers live under `editors/nvim/`, `editors/vscode/`,
+and `editors/zed/` (each launches `faber lsp` over stdio for `*.fab` with no
+bundled binary or build step).
 
 **Neovim (0.11+ `vim.lsp.config`):**
 
@@ -108,15 +113,15 @@ feedback without shell execution or filesystem writes.
 
 | Tool | Inputs | Purpose |
 | --- | --- | --- |
-| `faber_check_source` | `source`, opt. `name` | Typecheck and lint an in-memory `.fab` snippet |
+| `faber_check_source` | `source`, opt. `virtual_filename` | Typecheck and lint an in-memory `.fab` snippet |
 | `faber_check_file` | `path` | Typecheck and lint a confined workspace `.fab` file |
-| `faber_document_symbols` | `path` or `source` (opt. `name` with `source`) | Hierarchical outline of declarations and members |
+| `faber_document_symbols` | `path` or `source` (opt. `virtual_filename` with `source`) | Hierarchical outline of declarations and members |
 | `faber_workspace_symbols` | opt. `query` | Substring symbol search across workspace `.fab` files |
-| `faber_hover` | `path` or `source` (opt. `name`), plus `symbol` or `line`+`column` | Inferred type, signature, and `#` doc comment |
-| `faber_definition` | `path` or `source` (opt. `name`), plus `symbol` or `line`+`column` | Declaration location(s), including cross-file targets |
-| `faber_references` | `path` or `source` (opt. `name`), plus `symbol` or `line`+`column`, opt. `include_declaration` (default `true`) | All reference sites with 1-based line/column snippets |
-| `faber_format_source` | `source`, opt. `name` | Return canonical formatted `.fab` text in memory |
-| `faber_emit_ir` | `path` or `source`, `stage` (`hir`/`mir`/`kir`/`lir`), opt. `profile` (`kir` requires `path`) | Emit canonical S-expression IR in memory |
+| `faber_hover` | `path` or `source` (opt. `virtual_filename`), plus `symbol` or `line`+`column` | Inferred type, signature, and `#` doc comment |
+| `faber_definition` | `path` or `source` (opt. `virtual_filename`), plus `symbol` or `line`+`column` | Declaration location(s), including cross-file targets |
+| `faber_references` | `path` or `source` (opt. `virtual_filename`), plus `symbol` or `line`+`column`, opt. `include_declaration` (default `true`) | All reference sites with 1-based line/column snippets |
+| `faber_format_source` | `source`, opt. `virtual_filename` | Return canonical formatted `.fab` text in memory |
+| `faber_emit_ir` | `path` or `source`, `stage` (`hir`/`mir`/`kir`/`lir`), opt. `kir_profile` (`kir` requires `path`) | Emit canonical S-expression IR in memory |
 | `faber_explain` | `query`, opt. `locale` | Look up `E####`/`W####` diagnostics, keywords, glyphs, or built-in types |
 | `faber_corpus_search` | `query`, opt. `locale` | Search embedded verified corpus programs |
 | `faber_doc` | `target` | Read `norma`, `norma:<module>`, or a confined `.fab` file's docs |

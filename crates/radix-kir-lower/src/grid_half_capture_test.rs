@@ -96,6 +96,7 @@ fn half_capture_program(format: NumericWidth, literal: &Literal, specialized: bo
                     destination: Some(MirPlace::temp(MirTempId(0))),
                     call: MirRuntimeCall {
                         intrinsic: MirIntrinsic::ThreadReduce(MirFilumReduceOp {
+                            virtual_domain: None,
                             ordered: false,
                             op: MirReduceOp::Sum,
                             form: MirFilumForm::Grid,
@@ -247,7 +248,9 @@ fn half_capture_program(format: NumericWidth, literal: &Literal, specialized: bo
         types: None,
     };
     let plan = CollectionKernelPlan::GridReduce {
-        source_resource: 0,
+        source_resource: Some(0),
+        virtual_extents: None,
+        result_presence: None,
         rank: 1,
         group_shape: None,
         workgroup: 256,

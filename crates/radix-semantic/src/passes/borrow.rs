@@ -57,6 +57,7 @@ mod record;
 pub(super) mod state;
 #[path = "borrow/views.rs"]
 mod views;
+pub(crate) use views::is_byte_list;
 
 /// Whether a method call retains its receiver's storage as a borrowed view.
 pub(super) fn method_retains_receiver_storage(

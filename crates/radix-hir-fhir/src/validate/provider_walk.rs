@@ -90,6 +90,7 @@ pub(super) fn validate_nested_providers(
             interner_len: provider.interner.len(),
             index_count: provider.types.indices().len(),
             external_defs: None,
+            allow_unresolved_family_patterns: std::cell::Cell::new(false),
         };
         validate_interner(&provider.interner)?;
         validate_type_chains(&provider.types)?;

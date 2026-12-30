@@ -213,3 +213,101 @@ fn test_override() → string {
     })
     .unwrap_or_else(|errors| panic!("external route clif-jit test failed: {errors:?}"));
 }
+
+// Count callback registration at the JIT's runtime boundary while still using the real runtime.
+static NESTED_STACKLESS_CALLS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+static NESTED_STACKLESS_ORIGINAL: std::sync::atomic::AtomicPtr<u8> =
+    std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+
+type NestedResume = unsafe extern "C" fn(*mut u8, *mut i64, i8) -> i8;
+type NestedRegister = unsafe extern "C" fn(
+    *const std::ffi::c_void,
+    i64,
+    Option<NestedResume>,
+    *const u128,
+    i64,
+    i64,
+    i32,
+) -> i64;
+
+unsafe extern "C" fn count_nested_stackless(
+    arena: *const std::ffi::c_void,
+    handle: i64,
+    body: Option<NestedResume>,
+    env: *const u128,
+    size: i64,
+    error_offset: i64,
+    reply_tag: i32,
+) -> i64 {
+    NESTED_STACKLESS_CALLS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let original: NestedRegister = unsafe {
+        std::mem::transmute(NESTED_STACKLESS_ORIGINAL.load(std::sync::atomic::Ordering::SeqCst))
+    };
+    unsafe { original(arena, handle, body, env, size, error_offset, reply_tag) }
+}
+
+#[test]
+fn nested_generator_handlers_register_stackless_callbacks() {
+    let source = format!(
+        r##"{}
+fn test_nested_callbacks() → signed {{
+    let channel<signed, signed> parent ← open '@bench/streams:parent' (10)
+    let receive<signed> rx ← parent.receive<signed>()
+    let frame<signed> ∪ none first ← rx.get()
+    let frame<signed> ∪ none second ← rx.get()
+    assert rx.get() ⊨ none
+    assert rx.finish() ≡ status.done
+    return (first?data ⁇ (-1)) + (second?data ⁇ (-1))
+}}
+"##,
+        include_str!("../../../tools/sermo-spike/nested.fab")
+    );
+    let dir = tempfile::tempdir().expect("tempdir");
+    let entry_path = dir.path().join("main.fab");
+    std::fs::write(&entry_path, source).expect("write nested source");
+    let config = Config::default()
+        .with_dev_locale_root()
+        .with_target(Target::MirClif);
+    faber_cli::package::with_interpreted_lowered_package_mir(&config, &entry_path, |lowered| {
+        let program = lowered.validated.program();
+        let names = radix_mir::MirNames::new(
+            program,
+            lowered.validated.validation().types.as_table(),
+            &lowered.interner,
+        );
+        let function = program
+            .functions
+            .iter()
+            .find(|f| names.function(f) == "test_nested_callbacks")
+            .expect("nested entry");
+        let mut symbols = faber_rt_clif::runtime_symbols();
+        let symbol = symbols
+            .iter_mut()
+            .find(|(name, _)| *name == radix_mir_clif::abi::SERMO_SET_HANDLER_STACKLESS.name)
+            .expect("stackless runtime symbol");
+        NESTED_STACKLESS_ORIGINAL.store(symbol.1.cast_mut(), std::sync::atomic::Ordering::SeqCst);
+        symbol.1 = count_nested_stackless as *const u8;
+        NESTED_STACKLESS_CALLS.store(0, std::sync::atomic::Ordering::SeqCst);
+        let image = radix_mir_clif::emit_jit_value(
+            &lowered.validated,
+            &lowered.interner,
+            &symbols,
+            function.id,
+        )
+        .expect("CLIF JIT");
+        unsafe {
+            faber_rt_clif::with_run_arena(Vec::new(), |arena| {
+                let mut cell = [0_i64; 2];
+                assert_eq!((image.value_entry())(arena, cell.as_mut_ptr()), 0);
+                assert_eq!(cell, [radix_mir_clif::abi::TAG_INT, 23]);
+            });
+        }
+        assert_eq!(
+            NESTED_STACKLESS_CALLS.load(std::sync::atomic::Ordering::SeqCst),
+            2,
+            "parent and child must each register a stackless callback"
+        );
+    })
+    .unwrap_or_else(|errors| panic!("nested JIT validation failed: {errors:?}"));
+}

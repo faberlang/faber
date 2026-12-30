@@ -35,6 +35,8 @@ use radix_types::{BitsWidth, Primitive, Type, TypeId, TypeTable};
 
 pub(crate) mod access;
 #[cfg(test)]
+mod bits_display_test;
+#[cfg(test)]
 mod bytes_endian_emit_test;
 #[cfg(test)]
 mod bytes_tensor_emit_test;
@@ -185,6 +187,7 @@ use literal::*;
 #[allow(clippy::wildcard_imports)]
 use ops::*;
 #[allow(clippy::wildcard_imports)]
+pub(crate) use option::generate_list_ref_expr;
 use option::*;
 #[allow(clippy::wildcard_imports)]
 use variants::*;
@@ -438,12 +441,14 @@ fn generate_closure_body(
         // statement sequence, not a `return` operand.
         writer.writeln(" {");
         let saved = codegen.replace_current_return_ty(closure_ret);
+        let saved_shared = codegen.replace_current_shared_list_return(false);
         let was_main = codegen.replace_in_main_frame(false);
         let mut result = Ok(());
         writer.indented(|writer| {
             result = crate::stmt::write_expr_stmt(codegen, body, writer, closure_ret);
         });
         codegen.replace_in_main_frame(was_main);
+        codegen.replace_current_shared_list_return(saved_shared);
         codegen.replace_current_return_ty(saved);
         result?;
         writer.write("}");
@@ -452,9 +457,11 @@ fn generate_closure_body(
         writer.write(&ret);
         writer.write(" { return ");
         if let Some(ret_ty) = closure_ret {
+            let saved_shared = codegen.replace_current_shared_list_return(false);
             let was_main = codegen.replace_in_main_frame(false);
             let result = generate_expr_for_go_type(codegen, body, ret_ty, writer);
             codegen.replace_in_main_frame(was_main);
+            codegen.replace_current_shared_list_return(saved_shared);
             result?;
         }
         writer.write(" }");
@@ -861,6 +868,15 @@ fn generate_call_kind(
             }
             if let Some(yield_ty) = failable_generator_call(codegen, expr) {
                 if codegen.take_raw_generator_call() {
+                    if matches!(
+                        &callee.kind,
+                        HirExpressionKind::Path(def_id) if codegen.is_shared_list_return_fn(*def_id)
+                    ) {
+                        writer.write("(*");
+                        generate_call_expr(codegen, callee, type_args, args, expr.id, writer)?;
+                        writer.write(")");
+                        return Ok(());
+                    }
                     generate_call_expr(codegen, callee, type_args, args, expr.id, writer)?;
                     return Ok(());
                 }
@@ -929,6 +945,15 @@ fn generate_call_kind(
                     codegen, object, *member, args, writer,
                 )?
             {
+                return Ok(());
+            }
+            if matches!(
+                &callee.kind,
+                HirExpressionKind::Path(def_id) if codegen.is_shared_list_return_fn(*def_id)
+            ) {
+                writer.write("(*");
+                generate_call_expr(codegen, callee, type_args, args, expr.id, writer)?;
+                writer.write(")");
                 return Ok(());
             }
             generate_call_expr(codegen, callee, type_args, args, expr.id, writer)?;
@@ -2935,6 +2960,20 @@ fn generate_option_target_expr(
         return generate_expr(codegen, expr, writer);
     }
     match &expr.kind {
+        // A shared list carrier or promoted forwarding call already carries
+        // `*[]T`; keep the pointer instead of copying its slice header.
+        HirExpressionKind::Path(def_id) if codegen.is_shared_list(*def_id) => {
+            writer.write(codegen.resolve_def(*def_id));
+            Ok(())
+        }
+        HirExpressionKind::Call(callee, type_args, args, None)
+            if matches!(
+                &callee.kind,
+                HirExpressionKind::Path(def_id) if codegen.is_shared_list_return_fn(*def_id)
+            ) =>
+        {
+            generate_call_expr(codegen, callee, type_args, args, expr.id, writer)
+        }
         // An optional genus is the genus pointer itself: no extra layer, so the
         // generic wrapper below passes the value through.
         HirExpressionKind::Path(def_id)

@@ -1,0 +1,465 @@
++++ toml
+locale = "en"
+
++++ faber
+# channel.fab — Non-blocking Unix, TCP, TLS 1.3 / mTLS, and WebSocket (ws://, wss://) multiplexed channels.
+
+import from "faber:fault"
+
+@ conversion
+fn io_fault(value raw) → fault.IoFault {
+    return fault.io_fault_from(raw)
+}
+
+# TLS 1.3 / mTLS credentials for `tls://` endpoints.
+# `cert`, `key`, and `ca` accept either a filesystem path or inline PEM text.
+@ public
+class TlsConfig {
+    mut string cert = ""
+    mut string key = ""
+    mut string ca = ""
+    mut string server_name = ""
+    mut list<string> pinned_peers = empty
+}
+
+# One discovered peer socket in a directory scanned by `discover`.
+@ public
+class PeerRef {
+    mut string peer = ""
+    mut string sock = ""
+}
+
+# One event drained from `next_events`.
+# Client kinds: `"item"`, `"done"`, `"error"`, `"peer_disconnected"`.
+# Server kinds: `"inbound_open"`, `"inbound_send"`, `"inbound_cancel"`.
+@ public
+class Event {
+    mut string kind = ""
+    mut string peer = ""
+    mut string listener = ""
+    mut signed stream_id = 0
+    mut signed in_id = 0
+    mut signed conv_id = 0
+    mut signed seq = 0
+    mut string route = ""
+    mut bool single_reply = false
+    mut string error = ""
+    mut value data = null
+}
+
+fn map_str(map<string, value> fields, string key) → string {
+    let value ∪ none raw ← fields.get(key)
+
+    if raw ⊨ none then return ""
+
+    let string out ↤ raw ⊥ ""
+    return out
+}
+
+fn map_int(map<string, value> fields, string key, signed fallback) → signed {
+    let value ∪ none raw ← fields.get(key)
+
+    if raw ⊨ none then return fallback
+
+    let signed out ↤ raw ⊥ fallback
+    return out
+}
+
+fn map_bool(map<string, value> fields, string key, bool fallback) → bool {
+    let value ∪ none raw ← fields.get(key)
+
+    if raw ⊨ none then return fallback
+
+    let bool out ↤ raw ⊥ fallback
+    return out
+}
+
+fn map_val(map<string, value> fields, string key) → value {
+    let value ∪ none raw ← fields.get(key)
+
+    if raw ⊨ none then return null ↦ value
+
+    return raw ⁇ (null ↦ value)
+}
+
+fn parse_event(value raw) → Event {
+    let map<string, value> fields ↤ raw ⊥ empty
+    return Event { kind ← map_str(fields, "kind"), peer ← map_str(fields, "peer"), listener ← map_str(fields, "listener"), stream_id ← map_int(fields, "stream_id", 0), in_id ← map_int(fields, "in_id", 0), conv_id ← map_int(fields, "conv_id", 0), seq ← map_int(fields, "seq", 0), route ← map_str(fields, "route"), single_reply ← map_bool(fields, "single_reply", false), error ← map_str(fields, "error"), data ← map_val(fields, "data") }
+}
+
+fn tls_to_value(TlsConfig ∪ none tls) → value {
+    if tls ⊨ none then return null ↦ value
+
+    let TlsConfig cfg ← tls
+    mut map<string, value> doc ← empty
+    doc["cert"] ↤ cfg.cert
+    doc["key"] ↤ cfg.key
+    doc["ca"] ↤ cfg.ca
+    doc["server_name"] ↤ cfg.server_name
+    doc["pinned_peers"] ↤ cfg.pinned_peers
+    return doc ↦ value
+}
+
+fn headers_to_value(map<string, string> headers) → value {
+    if headers.is_empty() then return null ↦ value
+
+    mut map<string, value> doc ← empty
+    let list<string> ks ← headers.keys()
+
+    for from ks let k {
+        let string ∪ none v ← headers.get(k)
+
+        if v ⊭ none {
+            doc[k] ↤ v
+        }
+    }
+
+    return doc ↦ value
+}
+
+# Connect to a peer at `endpoint` (`ws://`, `wss://`, `tcp://`, `tls://`, `unix://`, or bare path) under logical name `peer`.
+# `headers` applies to `ws://` and `wss://` HTTP Upgrade requests (for example `Authorization`).
+@ public
+fn connect(string peer, string endpoint, TlsConfig ∪ none tls coalesce null, map<string, string> headers coalesce empty) → bool ⇥ fault.IoFault {
+    return call 'faber:channel/connect' ([peer ↦ value, endpoint ↦ value, tls_to_value(tls), headers_to_value(headers)]) ↦ bool
+}
+
+# Disconnect logical peer `peer` if currently connected.
+@ public
+fn disconnect(string peer) → bool {
+    return call 'faber:channel/disconnect' (peer) ↦ bool ⊥ false
+}
+
+# Scan `dir` for `*.sock` files, connecting live peers and unlinking dead sockets.
+@ public
+fn discover(string dir) → list<PeerRef> ⇥ fault.IoFault {
+    let value raw ↤ call 'faber:channel/discover' (dir)
+    let list<value> rows ↤ raw ⊥ empty
+    mut list<PeerRef> out ← empty
+
+    for from rows let row {
+        let map<string, value> fields ↤ row ⊥ empty
+        out.append(PeerRef { peer ← map_str(fields, "peer"), sock ← map_str(fields, "sock") })
+    }
+
+    return out
+}
+
+# Execute a single-reply RPC against connected `peer` on `route`.
+@ public
+fn invoke(string peer, string route, value payload coalesce null) → value ⇥ fault.IoFault {
+    return call 'faber:channel/call' ([peer ↦ value, route ↦ value, payload]) ↦ value
+}
+
+# Open a bidirectional multiplexed stream on `peer` and `route`, returning `stream_id`.
+@ public
+fn open_stream(string peer, string route, value payload coalesce null) → signed ⇥ fault.IoFault {
+    return call 'faber:channel/open' ([peer ↦ value, route ↦ value, payload]) ↦ signed
+}
+
+# Send a payload frame on an open client `stream_id`.
+@ public
+fn send_frame(signed stream_id, value payload) → void ⇥ fault.IoFault {
+    return call 'faber:channel/send' ([stream_id ↦ value, payload]) ↦ void
+}
+
+# Cancel and close an open client `stream_id`.
+@ public
+fn close_stream(signed stream_id) → void {
+    let void ? ← call 'faber:channel/close' (stream_id) ↦ void ⊥ pass
+}
+
+# Wait up to `timeout_ms` and drain up to `max_batch` client/server channel events.
+@ public
+fn next_events(signed timeout_ms coalesce 100, signed max_batch coalesce 64) → list<Event> {
+    let value raw ↤ (call 'faber:channel/next_events' ([timeout_ms ↦ value, max_batch ↦ value])) ⊥ (null ↦ value)
+    let list<value> rows ↤ raw ⊥ empty
+    mut list<Event> out ← empty
+
+    for from rows let row {
+        out.append(parse_event(row))
+    }
+
+    return out
+}
+
+# Bind a non-blocking channel listener named `name` at `endpoint` (`ws://`, `wss://`, `tcp://`, `tls://`, `unix://`, or bare path).
+# `same_uid_only` applies to Unix domain sockets; `tls` is required for `tls://` and `wss://` listeners;
+# `headers` enforces constant-time required HTTP Upgrade headers on `ws://` and `wss://` listeners.
+@ public
+fn listen(string name, string endpoint, bool same_uid_only coalesce true, TlsConfig ∪ none tls coalesce null, map<string, string> headers coalesce empty) → bool ⇥ fault.IoFault {
+    return call 'faber:channel/listen' ([name ↦ value, endpoint ↦ value, same_uid_only ↦ value, false ↦ value, tls_to_value(tls), headers_to_value(headers)]) ↦ bool
+}
+
+# Return the canonical bound address for active listener `name` (resolving `:0` ephemeral TCP/TLS ports), or `""` if unbound.
+@ public
+fn listener_addr(string name) → string {
+    return call 'faber:channel/listener_addr' (name) ↦ string ⊥ ""
+}
+
+# Stop and unlink listener `name`.
+@ public
+fn stop_listen(string name) → bool {
+    return call 'faber:channel/stop_listen' (name) ↦ bool ⊥ false
+}
+
+# Send a single-turn reply and complete inbound conversation `in_id`.
+@ public
+fn reply(signed in_id, value payload) → void ⇥ fault.IoFault {
+    return call 'faber:channel/reply' ([in_id ↦ value, payload]) ↦ void
+}
+
+# Send a fault reply and terminate inbound conversation `in_id`.
+@ public
+fn reply_error(signed in_id, string message) → void ⇥ fault.IoFault {
+    return call 'faber:channel/reply_error' ([in_id ↦ value, message ↦ value]) ↦ void
+}
+
+# Push one streaming item frame on inbound conversation `in_id`.
+# When `shed_on_backpressure` is true (default), items rejected under credit or
+# buffer backpressure are accounted as `lagged`; when false, returns false
+# without shedding or recording lag so the caller can retain and retry losslessly.
+@ public
+fn push_item(signed in_id, value payload, bool shed_on_backpressure coalesce true) → bool ⇥ fault.IoFault {
+    return call 'faber:channel/push_item' ([in_id ↦ value, payload, shed_on_backpressure ↦ value]) ↦ bool
+}
+
+# Complete inbound streaming conversation `in_id` normally.
+@ public
+fn finish(signed in_id) → void ⇥ fault.IoFault {
+    return call 'faber:channel/finish' (in_id) ↦ void
+}
+
+# Register (or clear when empty) the default peer for unmatched external routes.
+@ public
+fn set_default_peer(string peer coalesce "") → void ⇥ fault.IoFault {
+    return call 'faber:channel/set_default_peer' (peer) ↦ void
+}
+
+# Handle to a bound channel listener with typed route registration.
+@ public
+class Listener {
+    mut string name = ""
+    @ private
+    mut map<string, (value) capture → value ⇥ string> handlers = empty
+    @ private
+    mut map<string, bool> static_routes = empty
+    @ private
+    mut map<signed, list<value>> pending_streams = empty
+    @ private
+    mut map<signed, signed> pending_offsets = empty
+    @ private
+    mut bool stopped = false
+
+    fn addr() → string {
+        return listener_addr(self.name)
+    }
+
+    fn register(string route) → void ⇥ fault.IoFault {
+        let string clean ← route.trim()
+        let bool exists ↤ (call 'runtime:has_static_route' (clean)) ⊥ false
+
+        if ¬ exists then throw variant NotFound { path ← clean }
+
+        let _ prev ← self.handlers.get(clean)
+
+        if prev ⊭ none {
+            self.handlers.delete(clean)
+        }
+
+        self.static_routes[clean] ← true
+    }
+
+    fn register_fn<T, R>(string route, (T) capture → R handler) → void {
+        let string clean ← route.trim()
+        let _ prev_static ← self.static_routes.get(clean)
+
+        if prev_static ⊭ none {
+            self.static_routes.delete(clean)
+        }
+
+        let (value) capture → value ⇥ string wrapped ← fn (value raw) capture → value ⇥ string {
+            do {
+                let T input ↤ raw
+                let R out ← handler(input)
+                return out ↦ value
+            }
+            catch err {
+                let _ ? ← err
+                throw "invalid_argument"
+            }
+        }
+        self.handlers[clean] ← wrapped
+    }
+
+    fn unregister(string route) → bool {
+        let string clean ← route.trim()
+        let _ prev_h ← self.handlers.get(clean)
+        let bool had_h ← prev_h ⊭ none
+
+        if had_h {
+            self.handlers.delete(clean)
+        }
+
+        let _ prev_s ← self.static_routes.get(clean)
+        let bool had_s ← prev_s ⊭ none
+
+        if had_s {
+            self.static_routes.delete(clean)
+        }
+
+        return had_h or had_s
+    }
+
+    @ private
+    fn drop_pending_stream(signed in_id) → void {
+        let _ prev_s ← self.pending_streams.get(in_id)
+
+        if prev_s ⊭ none {
+            self.pending_streams.delete(in_id)
+        }
+
+        let _ prev_o ← self.pending_offsets.get(in_id)
+
+        if prev_o ⊭ none {
+            self.pending_offsets.delete(in_id)
+        }
+    }
+
+    @ private
+    fn flush_stream(signed in_id) → bool {
+        let _ maybe_items ← self.pending_streams.get(in_id)
+
+        if maybe_items ⊨ none then return true
+
+        let list<value> items ← maybe_items
+        let _ maybe_off ← self.pending_offsets.get(in_id)
+        mut signed idx ← maybe_off ⁇ 0
+        let signed total ← items.length()
+
+        for ∞ while idx ≺ total {
+            do {
+                let bool sent ← push_item(in_id, items[idx], false)
+
+                if ¬ sent {
+                    self.pending_offsets[in_id] ← idx
+                    return false
+                }
+
+                idx ← idx + 1
+            }
+            catch err {
+                let _ ? ← err
+                self.drop_pending_stream(in_id)
+                return true
+            }
+        }
+
+        self.drop_pending_stream(in_id)
+        let void ? ← finish(in_id) ⊥ pass
+        return true
+    }
+
+    @ private
+    fn flush_pending_streams() → void {
+        if self.pending_streams.is_empty() then return
+
+        let list<signed> ids ← self.pending_streams.keys()
+
+        for from ids let in_id {
+            let bool ? ← self.flush_stream(in_id)
+        }
+    }
+
+    @ private
+    fn dispatch_static(Event ev) → void {
+        let value res ↤ (call 'runtime:invoke_static_route' ([ev.route ↦ value, ev.data])) ⊥ (null ↦ value)
+        let map<string, value> doc ↤ res ⊥ empty
+
+        if ¬ map_bool(doc, "ok", false) {
+            let string msg ← map_str(doc, "error")
+            let string final_msg ← when msg.is_empty() then "handler_error" else msg
+            let void ? ← reply_error(ev.in_id, final_msg) ⊥ pass
+            return
+        }
+
+        if map_bool(doc, "stream", false) and ¬ ev.single_reply {
+            let value raw_items ← map_val(doc, "data")
+            let list<value> items ↤ raw_items ⊥ empty
+            self.pending_streams[ev.in_id] ← items
+            self.pending_offsets[ev.in_id] ← 0
+            let bool ? ← self.flush_stream(ev.in_id)
+            return
+        }
+
+        let void ? ← reply(ev.in_id, map_val(doc, "data")) ⊥ pass
+    }
+
+    @ private
+    fn dispatch_open(Event ev) → void {
+        let _ is_static ← self.static_routes.get(ev.route)
+
+        if is_static ⊭ none {
+            self.dispatch_static(ev)
+            return
+        }
+
+        let _ h ← self.handlers.get(ev.route)
+
+        if h ⊨ none {
+            let void ? ← reply_error(ev.in_id, "no_route") ⊥ pass
+            return
+        }
+
+        do {
+            let value out ← h(ev.data)
+            let void ? ← reply(ev.in_id, out) ⊥ pass
+        }
+        catch err {
+            let string msg ← err
+            let void ? ← reply_error(ev.in_id, msg) ⊥ pass
+        }
+    }
+
+    fn serve_once(signed timeout_ms coalesce 50, signed max_batch coalesce 64) → bool {
+        if self.stopped then return false
+
+        self.flush_pending_streams()
+        let signed poll_ms ← when ¬ self.pending_streams.is_empty() and (timeout_ms ≺ 0 or timeout_ms ≻ 5) then 5 else timeout_ms
+        let value raw ↤ (call 'faber:channel/next_events' ([poll_ms ↦ value, max_batch ↦ value, self.name ↦ value])) ⊥ (null ↦ value)
+        let list<value> rows ↤ raw ⊥ empty
+
+        for from rows let row {
+            let Event ev ← parse_event(row)
+
+            if ev.kind ≡ "inbound_open" and ev.listener ≡ self.name {
+                self.dispatch_open(ev)
+            }
+        }
+
+        self.flush_pending_streams()
+        return ¬ self.stopped
+    }
+
+    fn serve(signed poll_ms coalesce 50) → void {
+        for ∞ {
+            let bool keep_going ← self.serve_once(poll_ms, 64)
+
+            if ¬ keep_going then return
+        }
+    }
+
+    fn stop() → bool {
+        self.stopped ← true
+        self.pending_streams ← empty
+        self.pending_offsets ← empty
+        return stop_listen(self.name)
+    }
+}
+
+# Bind a channel listener at `endpoint` (`ws://`, `wss://`, `tcp://`, `tls://`, `unix://`, or bare path) and return a typed `Listener` handle.
+@ public
+fn open_listener(string name, string endpoint, bool same_uid_only coalesce true, TlsConfig ∪ none tls coalesce null, map<string, string> headers coalesce empty) → Listener ⇥ fault.IoFault {
+    let bool ? ← call 'faber:channel/listen' ([name ↦ value, endpoint ↦ value, same_uid_only ↦ value, true ↦ value, tls_to_value(tls), headers_to_value(headers)]) ↦ bool
+    return Listener { name ← name }
+}

@@ -790,6 +790,8 @@ impl Target {
                 Leaf::Http,
                 Leaf::Websocket,
                 Leaf::Machine,
+                Leaf::Channel,
+                Leaf::Mesh,
             ],
             // The Swift runtime ships `FaberClock` behind the two Norma timer
             // wrappers; any other clock use still refuses as an unsupported

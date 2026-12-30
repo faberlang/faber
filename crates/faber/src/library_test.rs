@@ -498,3 +498,135 @@ fn managed_library_home_prefers_running_toolchain_then_current_then_legacy() {
         Some(faber_home.join("libraries"))
     );
 }
+
+// The host default is one-shot process state, so exercise both registered and unregistered
+// cases in fresh test processes instead of resetting it or racing other tests.
+#[test]
+fn host_library_home_process_isolation() {
+    for mode in ["registered", "unregistered"] {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "library::tests::host_library_home_child",
+                "--nocapture",
+            ])
+            .env("FABER_HOST_LIBRARY_TEST_MODE", mode)
+            .output()
+            .expect("start isolated host-home test");
+        assert!(
+            output.status.success(),
+            "{mode}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
+#[test]
+fn host_library_home_child() {
+    let Some(mode) = std::env::var_os("FABER_HOST_LIBRARY_TEST_MODE") else {
+        return;
+    };
+    let _guard = env_guard();
+    let _configured = ConfiguredHomeReset::clear();
+    let temp = tempfile::tempdir().unwrap();
+    let host = temp.path().join("host");
+    let first = temp.path().join("first");
+    let second = temp.path().join("second");
+    let nested = first.join("nested");
+    let plain = temp.path().join("plain");
+    let flag = temp.path().join("flag");
+    for dir in [&host, &first, &second, &nested, &plain, &flag] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    std::fs::write(temp.path().join("faber.toml"), "[package]\nname = 'root'\n").unwrap();
+    std::fs::write(
+        first.join("faber.toml"),
+        "[paths]\nlibrary_home = 'libs-a'\n",
+    )
+    .unwrap();
+    std::fs::write(
+        second.join("faber.toml"),
+        "[paths]\nlibrary_home = 'libs-b'\n",
+    )
+    .unwrap();
+    // A nearer manifest with no home must stop the upward walk.
+    std::fs::write(nested.join("faber.toml"), "[package]\nname = 'nested'\n").unwrap();
+
+    if mode == "unregistered" {
+        configure_library_home(None, Some(&plain));
+        assert_eq!(radix::program::configured_library_home_setting(), None);
+        reconfigure_library_home_for_input(&plain.join("main.fab"), false);
+        assert_eq!(radix::program::configured_library_home_setting(), None);
+        return;
+    }
+
+    assert!(set_host_library_home(temp.path().join("missing")).is_err());
+    let file = temp.path().join("file");
+    std::fs::write(&file, "not a directory").unwrap();
+    assert!(set_host_library_home(file).is_err());
+    {
+        let _cwd = RestoreCwd::enter(temp.path());
+        set_host_library_home(PathBuf::from("host")).unwrap();
+    }
+    assert!(set_host_library_home(flag.clone()).is_err());
+
+    // The host is visible even before command setup, including to package resolvers.
+    assert_eq!(configured_or_managed_library_home(), Some(host.clone()));
+    let resolver = default_library_resolver();
+    assert_eq!(
+        resolver
+            .resolve("norma:fs")
+            .unwrap()
+            .unwrap()
+            .interface_path,
+        embedded_library_home().unwrap().join("norma/src/fs.fab")
+    );
+
+    configure_library_home(None, Some(&first));
+    assert_eq!(
+        radix::program::configured_library_home_setting(),
+        Some(first.join("libs-a"))
+    );
+    configure_library_home(None, Some(&plain));
+    assert_eq!(
+        radix::program::configured_library_home_setting(),
+        Some(host.clone())
+    );
+    configure_embedded_library_home_if_unset();
+    assert_eq!(
+        radix::program::configured_library_home_setting(),
+        Some(host.clone())
+    );
+    assert_eq!(
+        radix::program::norma_fallback_library_home_setting(),
+        embedded_library_home()
+    );
+
+    for (dir, expected) in [
+        (&first, first.join("libs-a")),
+        (&second, second.join("libs-b")),
+        (&nested, host.clone()),
+        (&plain, host.clone()),
+    ] {
+        reconfigure_library_home_for_input(&dir.join("main.fab"), true);
+        assert_eq!(
+            radix::program::configured_library_home_setting(),
+            Some(expected)
+        );
+    }
+    reconfigure_library_home_for_input(&plain.join("main.fab"), false);
+    assert_eq!(
+        radix::program::configured_library_home_setting(),
+        Some(host.clone())
+    );
+    reconfigure_library_home_for_input_with_override(Some(&flag), &first.join("main.fab"), true);
+    assert_eq!(
+        radix::program::configured_library_home_setting(),
+        Some(flag.clone())
+    );
+    configure_library_home(Some(&flag), Some(&second));
+    assert_eq!(
+        radix::program::configured_library_home_setting(),
+        Some(flag)
+    );
+}

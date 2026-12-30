@@ -1,0 +1,70 @@
++++ toml
+locale = "en"
+no_expected = "declaration-only"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ public
+class Pair {
+    let signed a = 0
+    let signed b = 0
+}
+
+@ public
+class Router {
+    @ private
+    mut map<string, (value) capture → value ⇥ string> handlers = empty
+
+    fn register_fn<T, R>(string route, (T) capture → R handler) → void {
+        let (value) capture → value ⇥ string wrapped ← fn (value raw) capture → value ⇥ string {
+            do {
+                let T input ↤ raw
+                let R out ← handler(input)
+                return out ↦ value
+            }
+            catch err {
+                let _ ? ← err
+                throw "bad_input"
+            }
+        }
+        self.handlers[route] ← wrapped
+    }
+
+    fn dispatch(string route, value payload) → value ⇥ string {
+        let _ h ← self.handlers.get(route)
+
+        if h ⊨ none then throw "no_route"
+
+        return h(payload)
+    }
+}
+
+@ public
+fn new_router() → Router {
+    return Router {}
+}
+
+@ public
+fn wrap_typed<T, R>((T) capture → R handler) → (value) capture → value ⇥ string {
+    return fn (value raw) capture → value ⇥ string {
+        do {
+            let T input ↤ raw
+            let R out ← handler(input)
+            return out ↦ value
+        }
+        catch err {
+            let _ ? ← err
+            throw "bad_input"
+        }
+    }
+}
+
+@ public
+fn make_nested_adder<T>(T tag, signed base) → () capture → () capture → signed {
+    return fn () capture → () capture → signed {
+        let T ? ← tag
+        return fn () capture → signed ∴ base + 1
+    }
+}

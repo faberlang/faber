@@ -30,7 +30,7 @@ use crate::driver::AnalyzedModule;
 use crate::driver::GraphicsSourceFacts;
 use crate::semantic::{
     AnnotationContractMetadata, CaptureFact, CaptureMode, FunctionFact, FunctionFactTable, FunctionProvenanceTable,
-    QualifiedIdentityTable, ResolvedUse, ResolvedUseIndex, ResolvedUseKey, ResolvedUseKind, Resolver,
+    ResolvedUse, ResolvedUseIndex, ResolvedUseKey, ResolvedUseKind, Resolver,
 };
 use handroll::{FxHashMap, FxHashSet};
 use radix_hir_fhir::{
@@ -454,6 +454,12 @@ pub(crate) fn reconstruct_unit_with_kernel_facts(
             issue: "invalid_associated_size_supply",
             anchor: id.0,
         })?;
+    crate::semantic::artifact_expr_facts::restore_artifact_expr_facts(&artifact.hir, &mut types, &interner).map_err(
+        |err| HirArtifactError::MalformedSnapshot {
+            kind: "expr_facts",
+            detail: format!("{} (anchor {})", err.issue, err.anchor),
+        },
+    )?;
     if let Some(def_id) = artifact.conversation_constructor {
         resolver.restore_artifact_conversation_constructor(def_id);
     }
@@ -487,7 +493,7 @@ pub(crate) fn reconstruct_unit_with_kernel_facts(
     // posture, not a fresh device-eligibility or numeric-requirement analysis.
     let kernel_tiers = crate::semantic::passes::kernel_requirements::declared_kernel_tiers(&artifact.hir, &interner);
 
-    let provider_units = provider_units_live(provider_units);
+    let provider_units = provider_units_live(provider_units)?;
     reconstruct_unit_space_domains_with_providers(
         &artifact.hir,
         &mut types,
@@ -496,6 +502,8 @@ pub(crate) fn reconstruct_unit_with_kernel_facts(
         &provider_units,
         &BTreeMap::new(),
     );
+
+    let qualified_identities = crate::semantic::build_qualified_identities(&artifact.libraries, &interner);
 
     let mut unit = AnalyzedModule::from_loaded_with_presentation(
         analysis_stamp,
@@ -509,7 +517,7 @@ pub(crate) fn reconstruct_unit_with_kernel_facts(
         AnnotationContractMetadata::default(),
         function_facts,
         resolved_uses,
-        QualifiedIdentityTable::default(),
+        qualified_identities,
         provenance,
         radix_lanes,
         gpu_builtins,
@@ -518,6 +526,7 @@ pub(crate) fn reconstruct_unit_with_kernel_facts(
         GraphicsSourceFacts::default(),
         Vec::new(), // diagnostics
     );
+    unit.dependency_facts_origin = crate::semantic::DependencyEvidenceOrigin::ReloadedSnapshot;
     // Provider imports must use the carried analyses, not fresh disk reads that could silently
     // bind a different provider version than the one checked for this unit.
     unit.provider_units = provider_units;
@@ -844,62 +853,65 @@ fn local_constant_facts_live(
 /// carried snapshots rather than interning shared provider analyses across equal import paths.
 fn provider_units_live(
     wire: BTreeMap<String, radix_hir_fhir::loaded::LoadedProviderEntry>,
-) -> crate::driver::ProviderUnitView {
+) -> Result<crate::driver::ProviderUnitView, HirArtifactError> {
     use crate::driver::{CarriedProviderUnit, ProviderUnit};
     use radix_hir_fhir::loaded::LoadedProviderEntry;
 
-    let units = wire
-        .into_iter()
-        .map(|(import_path, entry)| {
-            let carried = match entry {
-                LoadedProviderEntry::Failed { message } => CarriedProviderUnit::Failed { message },
-                LoadedProviderEntry::Unit(unit) => {
-                    let radix_hir_fhir::loaded::LoadedProvider {
-                        artifact,
-                        mut types,
-                        mut interner,
-                        tensor_edge_policies,
-                        shape_obligations,
-                        radix_lanes,
-                        kernel_eligibility,
-                        nested,
-                        local_constant_facts,
-                    } = *unit;
-                    let mut resolver = Resolver::from_snapshot(artifact.resolver);
-                    resolver.restore_artifact_nominals(&artifact.hir, &types, &interner);
-                    if let Some(def_id) = artifact.conversation_constructor {
-                        resolver.restore_artifact_conversation_constructor(def_id);
-                    }
-                    let nested = provider_units_live(nested);
-                    reconstruct_unit_space_domains_with_providers(
-                        &artifact.hir,
-                        &mut types,
-                        &mut resolver,
-                        &mut interner,
-                        &nested,
-                        &BTreeMap::new(),
-                    );
-                    CarriedProviderUnit::Unit(std::sync::Arc::new(std::sync::Mutex::new(ProviderUnit {
-                        hir: artifact.hir,
-                        types,
-                        interner,
-                        resolver,
-                        tensor_edge_policies,
-                        shape_obligations,
-                        radix_lanes: map_radix_lanes(radix_lanes),
-                        kernel_eligibility: map_kernel_eligibility(kernel_eligibility),
-                        diagnostics: Vec::new(),
-                        nested,
-                        // The wire carries no presentation, so the admission facts
-                        // recorded by the provider's own analysis travel with it.
-                        local_constant_facts: local_constant_facts_live(local_constant_facts),
-                    })))
+    let mut units = BTreeMap::new();
+    for (import_path, entry) in wire {
+        let carried = match entry {
+            LoadedProviderEntry::Failed { message } => CarriedProviderUnit::Failed { message },
+            LoadedProviderEntry::Unit(unit) => {
+                let radix_hir_fhir::loaded::LoadedProvider {
+                    artifact,
+                    mut types,
+                    mut interner,
+                    tensor_edge_policies,
+                    shape_obligations,
+                    radix_lanes,
+                    kernel_eligibility,
+                    nested,
+                    local_constant_facts,
+                } = *unit;
+                let mut resolver = Resolver::from_snapshot(artifact.resolver);
+                resolver.restore_artifact_nominals(&artifact.hir, &types, &interner);
+                if let Some(def_id) = artifact.conversation_constructor {
+                    resolver.restore_artifact_conversation_constructor(def_id);
                 }
-            };
-            (import_path, carried)
-        })
-        .collect();
-    crate::driver::ProviderUnitView { units }
+                crate::semantic::artifact_expr_facts::restore_artifact_expr_facts(&artifact.hir, &mut types, &interner)
+                    .map_err(|err| HirArtifactError::MalformedSnapshot {
+                        kind: "expr_facts",
+                        detail: format!("{} (anchor {})", err.issue, err.anchor),
+                    })?;
+                let nested = provider_units_live(nested)?;
+                reconstruct_unit_space_domains_with_providers(
+                    &artifact.hir,
+                    &mut types,
+                    &mut resolver,
+                    &mut interner,
+                    &nested,
+                    &BTreeMap::new(),
+                );
+                CarriedProviderUnit::Unit(std::sync::Arc::new(std::sync::Mutex::new(ProviderUnit {
+                    hir: artifact.hir,
+                    types,
+                    interner,
+                    resolver,
+                    tensor_edge_policies,
+                    shape_obligations,
+                    radix_lanes: map_radix_lanes(radix_lanes),
+                    kernel_eligibility: map_kernel_eligibility(kernel_eligibility),
+                    diagnostics: Vec::new(),
+                    nested,
+                    // The wire carries no presentation, so the admission facts
+                    // recorded by the provider's own analysis travel with it.
+                    local_constant_facts: local_constant_facts_live(local_constant_facts),
+                })))
+            }
+        };
+        units.insert(import_path, carried);
+    }
+    Ok(crate::driver::ProviderUnitView { units })
 }
 
 /// Reconstruct [`radix_types::SpaceDomainSpec`] entries for imported and local `spatium`
@@ -1162,3 +1174,7 @@ mod discard_tests;
 #[cfg(test)]
 #[path = "receiver_provenance_test.rs"]
 mod receiver_provenance_tests;
+
+#[cfg(test)]
+#[path = "artifact_expr_facts_test.rs"]
+mod artifact_expr_facts_tests;

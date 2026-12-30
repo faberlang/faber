@@ -852,13 +852,10 @@ pub(crate) fn register_norma_sink_types_with_bridge(
     types: &mut TypeTable,
     info: &mut ImportedNamespaceInfo<'_>,
 ) {
-    let provider =
-        ["norma:sink", "faber:sink"]
-            .iter()
-            .find_map(|path| match provider_units.get(*path) {
-                Some(LoadedProviderEntry::Unit(provider)) => Some(provider),
-                _ => None,
-            });
+    let provider = crate::package::find_carried_provider_by_keys(
+        provider_units,
+        &["norma:sink".to_owned(), "faber:sink".to_owned()],
+    );
     let explicit_bindings = hir
         .items
         .iter()
@@ -1311,12 +1308,22 @@ fn emit_provider_module_code(
         &provider_hir,
     );
 
+    let libraries = LibraryRegistry::default();
+    let borrow_codegen = RustCodegen::new_with_library_registry_test_selection_and_types(
+        &provider_hir,
+        &provider.interner,
+        &libraries,
+        None,
+        Some(&types),
+    );
+    let borrow_plan = borrow_codegen.infer_inlined_library_borrow_plan(&types);
+
     let module_out =
         generate_with_library_registry_test_selection_and_imports(ModuleGenerationRequest {
             hir: &provider_hir,
             types: &types,
             interner: &provider.interner,
-            libraries: &LibraryRegistry::default(),
+            libraries: &libraries,
             test_selection: None,
             host_worker_count,
             function_facts: None,
@@ -1326,7 +1333,7 @@ fn emit_provider_module_code(
             tensor_edge_policy_provider_impls_to_emit: Some(&provider_emit_rows),
             tensor_edge_policy_callback_identities: &callback_identities,
             module_mode: true,
-            package_borrow_plan: None,
+            package_borrow_plan: Some(&borrow_plan),
             cli_program: None,
             imported_function_params: None,
             imported_namespace_info: Some(namespace_info),

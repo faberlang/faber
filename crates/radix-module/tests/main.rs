@@ -34,6 +34,8 @@ mod math_word_locale002;
 mod matrix_tensor_trap_test;
 
 #[cfg(feature = "hir-fhir")]
+mod artifact_expr_facts_test;
+#[cfg(feature = "hir-fhir")]
 mod format2_hir_test;
 #[cfg(feature = "hir-fhir")]
 mod portable_hir_compact_test;
@@ -41,6 +43,8 @@ mod readme_examples_test;
 mod release_skill_examples_test;
 #[cfg(feature = "mir-clif")]
 mod source_math_refusal;
+#[cfg(all(feature = "mir-clif", feature = "hir-fhir"))]
+mod stored_failable_async_replay_jit_test;
 mod types_test;
 #[cfg(feature = "mir-clif")]
 mod wide_signed_promotion_test;

@@ -125,6 +125,7 @@ use radix_mir::{
 use radix_types::Type;
 use std::collections::HashMap;
 
+mod advice;
 mod assumptions;
 mod body;
 mod exact_f32;
@@ -134,21 +135,35 @@ mod proven_index;
 mod simplify;
 mod single;
 mod tensor;
+mod term_entry;
 mod types;
 mod vectorize;
 
+pub use advice::{
+    LaneAdvisory, LoopFaultKind, LoweredLaneKernel,
+    lower_group_prefix_kernel_with_prelaunch_and_buffer_alignment_and_advisories,
+    lower_lane_head_kernel_with_advisories,
+    lower_lane_kernel_with_prelaunch_and_buffer_alignment_and_advisories,
+    lower_spanned_lane_head_kernel_with_advisories,
+    lower_spanned_lane_kernel_with_prelaunch_and_buffer_alignment_and_advisories,
+};
 pub(crate) use extents::{tensor_field_rank, tensor_rank, tensor_static_extents};
 pub(crate) use proven_index::{
-    replace_expr_children, term_int_range, term_value_expr, term_value_over, term_word_result,
+    TERM_PROOF_BUDGET, replace_expr_children, term_int_range, term_value_expr,
+    term_value_expr_budget, term_value_over, term_word_result,
 };
 pub use single::{
     lower_single_lane_kernel, lower_single_lane_kernel_with_prelaunch,
     lower_single_lane_kernel_with_prelaunch_and_buffer_alignment,
+    lower_single_lane_kernel_with_prelaunch_and_buffer_alignment_and_advisories,
 };
 pub use tensor::{
     LoweredTensorKernel, lower_spanned_tensor_kernel_with_provenance, lower_tensor_kernel,
     lower_tensor_kernel_with_prelaunch, lower_tensor_kernel_with_provenance,
 };
+pub(crate) use term_entry::{LoweredTerm, lower_term};
+use term_entry::{TermConfig, lower_term_with_config};
+pub use vectorize::VectorizeDeclineReason;
 
 pub(crate) use body::RecordParam;
 pub(crate) use body::ReducedRead;
@@ -168,7 +183,7 @@ impl ReduceValue {
 }
 use body::{
     Bindings, Buffer, IndexBounds, LaunchMode, LoweredBody, RecordField, RecordFieldKind,
-    ScalarParam, Term, TermArg, TermLowering, packed_tensor, record_tensor,
+    ScalarParam, packed_tensor, record_tensor,
 };
 use types::{
     Carrier, Cell, carrier, cell, impossible, internal, non_native_width, not_yet, tensor_element,
@@ -334,7 +349,7 @@ pub fn refuse_recoverable_cooperative_gpu(
     Ok(())
 }
 
-fn recoverable_writing_gpu(kernel: &LaneKernel<'_>, target: &Target) -> bool {
+pub(super) fn recoverable_writing_gpu(kernel: &LaneKernel<'_>, target: &Target) -> bool {
     matches!(
         target.kind,
         TargetKind::Metal | TargetKind::Nvptx | TargetKind::Amdgcn(_)
@@ -397,40 +412,18 @@ pub fn lower_lane_kernel_with_prelaunch_and_buffer_alignment(
     determinism: Determinism,
     buffer_alignment: u32,
 ) -> Result<Program, LowerError> {
-    let shape = match kernel.nested_workgroup {
-        None => single::Shape::Grid,
-        Some(width) if width.is_power_of_two() => single::Shape::Cooperative { width },
-        Some(_) => {
-            return Err(LowerError::Unsupported {
-                form: "a nested workgroup width that is not a power of two".into(),
-                class: RefusalClass::Internal,
-            });
-        }
-    };
-    let transactional = matches!(shape, single::Shape::Grid)
-        && recoverable_writing_gpu(kernel, target)
-        && !kernel.recoverable.is_empty();
-    let program = lower_shaped(
+    lower_lane_kernel_with_prelaunch_and_buffer_alignment_and_advisories(
         kernel,
         prelaunch,
         target,
         tier,
         determinism,
-        shape,
-        transactional,
-        None,
-        None,
-        &[],
         buffer_alignment,
-    )?;
-    // A speculative fault record is only authoritative if writes cannot
-    // influence any lane's reads. Aliases between different parameters are
-    // checked by the dispatcher once the buffers are bound.
-    refuse_unsafe_speculative_prefix(&program, transactional)?;
-    Ok(program)
+    )
+    .map(|lowered| lowered.program)
 }
 
-fn refuse_unsafe_speculative_prefix(
+pub(super) fn refuse_unsafe_speculative_prefix(
     program: &Program,
     transactional: bool,
 ) -> Result<(), LowerError> {
@@ -460,24 +453,16 @@ pub fn lower_lane_head_kernel(
     buffer_alignment: u32,
     axes: &[crate::kernel_plan::LaneGridAxis],
 ) -> Result<Program, LowerError> {
-    if axes.is_empty() || kernel.nested_workgroup.is_some() {
-        return Err(not_yet(
-            "a whole-head lane launch without explicit axes or with a cooperative reduction",
-        ));
-    }
-    lower_shaped(
+    lower_lane_head_kernel_with_advisories(
         kernel,
         prelaunch,
         target,
         tier,
         determinism,
-        single::Shape::Grid,
-        false,
-        None,
-        None,
-        axes,
         buffer_alignment,
+        axes,
     )
+    .map(|lowered| lowered.program)
 }
 
 /// Lower a whole-head grid with a partition lane window.
@@ -494,8 +479,7 @@ pub fn lower_spanned_lane_head_kernel(
     buffer_alignment: u32,
     axes: &[crate::kernel_plan::LaneGridAxis],
 ) -> Result<Program, LowerError> {
-    refuse_recoverable_spanned_gpu(kernel, target)?;
-    let unspanned = lower_lane_head_kernel(
+    lower_spanned_lane_head_kernel_with_advisories(
         kernel,
         prelaunch,
         target,
@@ -503,26 +487,8 @@ pub fn lower_spanned_lane_head_kernel(
         determinism,
         buffer_alignment,
         axes,
-    )?;
-    if let Err(errors) = radix_kir::validate(&unspanned, target) {
-        return Err(LowerError::Unsupported {
-            form: format!("unspanned lane launch is not valid for target: {errors:?}"),
-            class: RefusalClass::Internal,
-        });
-    }
-    lower_shaped(
-        kernel,
-        prelaunch,
-        target,
-        tier,
-        determinism,
-        single::Shape::Grid,
-        true,
-        None,
-        None,
-        axes,
-        buffer_alignment,
     )
+    .map(|lowered| lowered.program)
 }
 
 /// Lower an authored `thread group` kernel: one workgroup per outer coordinate of
@@ -601,47 +567,16 @@ pub fn lower_group_prefix_kernel_with_prelaunch_and_buffer_alignment(
     buffer_alignment: u32,
     group_axes: u8,
 ) -> Result<Program, LowerError> {
-    refuse_recoverable_cooperative_gpu(kernel, target)?;
-    if group_axes == 0 || group_axes > kernel.rank {
-        return Err(LowerError::Unsupported {
-            form: "an invalid thread group axis count".into(),
-            class: RefusalClass::Internal,
-        });
-    }
-    if group_axes != kernel.rank
-        && !matches!(
-            target.kind,
-            TargetKind::Cranelift | TargetKind::Metal | TargetKind::Nvptx
-        )
-    {
-        return Err(LowerError::Unsupported {
-            form: "a prefix thread group on a GPU".into(),
-            class: RefusalClass::NotYet,
-        });
-    }
-    if kernel.nested_workgroup.is_some() {
-        return Err(LowerError::Unsupported {
-            form: "a thread group region containing a nested lane reduction".into(),
-            class: RefusalClass::NotYet,
-        });
-    }
-    // One workgroup per group coordinate, the grid reduce width: the body is
-    // uniform over the workgroup and stores are guarded to thread 0.
-    lower_shaped(
+    lower_group_prefix_kernel_with_prelaunch_and_buffer_alignment_and_advisories(
         kernel,
         prelaunch,
         target,
         tier,
         determinism,
-        single::Shape::Cooperative {
-            width: crate::kernel_plan::GRID_REDUCE_WORKGROUP,
-        },
-        false,
-        None,
-        Some(group_axes),
-        &[],
         buffer_alignment,
+        group_axes,
     )
+    .map(|lowered| lowered.program)
 }
 
 /// One workgroup per outer coordinate; Cranelift executes its workgroup serially.
@@ -724,49 +659,15 @@ pub fn lower_spanned_lane_kernel_with_prelaunch_and_buffer_alignment(
     determinism: Determinism,
     buffer_alignment: u32,
 ) -> Result<Program, LowerError> {
-    refuse_recoverable_spanned_gpu(kernel, target)?;
-    if kernel.nested_workgroup.is_some() {
-        // Nested workgroups stay fail-closed until their cooperative body is
-        // emitted (see `nested`), so spanning one is a designed gap too.
-        return Err(LowerError::Unsupported {
-            form: "a spanned nested-workgroup lane launch".into(),
-            class: RefusalClass::NotYet,
-        });
-    }
-    let unspanned = lower_shaped(
+    lower_spanned_lane_kernel_with_prelaunch_and_buffer_alignment_and_advisories(
         kernel,
         prelaunch,
         target,
         tier,
         determinism,
-        single::Shape::Grid,
-        false,
-        None,
-        None,
-        &[],
-        buffer_alignment,
-    )?;
-    if let Err(errors) = radix_kir::validate(&unspanned, target) {
-        // The unspanned lowering emitted a program its own target rejects: an
-        // internal consistency error, refused fail-closed.
-        return Err(LowerError::Unsupported {
-            form: format!("unspanned lane launch is not valid for target: {errors:?}"),
-            class: RefusalClass::Internal,
-        });
-    }
-    lower_shaped(
-        kernel,
-        prelaunch,
-        target,
-        tier,
-        determinism,
-        single::Shape::Grid,
-        true,
-        None,
-        None,
-        &[],
         buffer_alignment,
     )
+    .map(|lowered| lowered.program)
 }
 
 /// Lower a reduction-tail body as one cooperative lane.
@@ -806,7 +707,7 @@ pub(crate) fn single_lane_stage(
     clippy::too_many_arguments,
     reason = "shape, prelaunch, window and reduction options"
 )]
-fn lower_shaped(
+pub(in crate::lane) fn lower_shaped(
     kernel: &LaneKernel<'_>,
     prelaunch: Option<&MirFunction>,
     target: &Target,
@@ -819,6 +720,39 @@ fn lower_shaped(
     head_axes: &[crate::kernel_plan::LaneGridAxis],
     buffer_alignment: u32,
 ) -> Result<Program, LowerError> {
+    lower_shaped_with_advisories(
+        kernel,
+        prelaunch,
+        target,
+        tier,
+        determinism,
+        shape,
+        windowed,
+        reduced_read,
+        group_axes,
+        head_axes,
+        buffer_alignment,
+    )
+    .map(|lowered| lowered.program)
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "shape, prelaunch, window and reduction options"
+)]
+pub(in crate::lane) fn lower_shaped_with_advisories(
+    kernel: &LaneKernel<'_>,
+    prelaunch: Option<&MirFunction>,
+    target: &Target,
+    tier: KernelTier,
+    determinism: Determinism,
+    shape: single::Shape,
+    windowed: bool,
+    reduced_read: Option<ReducedRead>,
+    group_axes: Option<u8>,
+    head_axes: &[crate::kernel_plan::LaneGridAxis],
+    buffer_alignment: u32,
+) -> Result<LoweredLaneKernel, LowerError> {
     let group = group_axes.is_some();
     if matches!(shape, single::Shape::Cooperative { .. }) {
         refuse_recoverable_cooperative_gpu(kernel, target)?;
@@ -1166,12 +1100,12 @@ fn lower_shaped(
     };
     // A proven unit-stride walk is read through vector loads on every target
     // whose printer takes them (see `vectorize`).
-    let body = if target.kind == TargetKind::Wgsl {
+    let (body, declined_vectorizations) = if target.kind == TargetKind::Wgsl {
         simplify::narrow_wgsl_place_indices(&mut body);
-        body
+        (body, Vec::new())
     } else {
         facts.refresh_reads(&body, &params, &launch, &assumptions, &bindings);
-        vectorize::vectorize_with_zero_slab_origins(body, &facts.reads, &params, &zero_slab_origins)
+        vectorize::vectorize_with_advisories(body, &facts.reads, &params, &zero_slab_origins)
     };
     // The unroller's copies keep the address computations of the scalar loads
     // they replaced with lane extracts, and nothing reads them again; drop
@@ -1182,14 +1116,15 @@ fn lower_shaped(
     if !bindings.policy.float64 {
         exact_f32::exact_int_to_f32_with_assumptions(&mut body, &params, &assumptions);
     }
+    let advisories =
+        advice::collect_lane_advisories(&body, &declined_vectorizations, kernel, &bindings);
     // The one lane of a single-lane kernel owns every cell it stores, and a
     // spanned launch runs it whole on every partition.
     if matches!(shape, single::Shape::Single) {
-        return Ok(build(
-            KernelDomain::Cooperative,
-            body,
-            Some(StageSpan::Replicate),
-        ));
+        return Ok(LoweredLaneKernel {
+            program: build(KernelDomain::Cooperative, body, Some(StageSpan::Replicate)),
+            advisories,
+        });
     }
     if matches!(shape, single::Shape::Cooperative { .. }) {
         let domain = if target.kind == TargetKind::Nvptx {
@@ -1203,11 +1138,17 @@ fn lower_shaped(
         {
             return Err(refusal);
         }
-        return Ok(program);
+        return Ok(LoweredLaneKernel {
+            program,
+            advisories,
+        });
     }
     if let (Some(lanes), true) = (lanes, windowed) {
         let dense = || dense_lane_writes(kernel, &bindings);
-        return Ok(spanned_grid(&build, body, lanes, target, &dense));
+        return Ok(LoweredLaneKernel {
+            program: spanned_grid(&build, body, lanes, target, &dense),
+            advisories,
+        });
     }
     let program = build(KernelDomain::Lane, body.clone(), None);
     // A body the stripe proof does not cover is cooperative, whatever else the
@@ -1218,11 +1159,15 @@ fn lower_shaped(
             .iter()
             .any(|error| matches!(error, radix_kir::ValidationError::StoreOwnership { .. }))
     });
-    if unproven {
-        Ok(build(KernelDomain::Cooperative, body, None))
+    let program = if unproven {
+        build(KernelDomain::Cooperative, body, None)
     } else {
-        Ok(program)
-    }
+        program
+    };
+    Ok(LoweredLaneKernel {
+        program,
+        advisories,
+    })
 }
 
 /// The program of a lane grid lowered for a spanned launch: its stores decide
@@ -2340,7 +2285,12 @@ pub(crate) fn tensor_cell_policy(
             let returned = radix_mir::MirKernelResultLayout::for_grid_reduce(function, context)
                 .map_err(|refusal| not_yet(refusal.issue))?
                 .map_or(function.return_ty, |layout| layout.value_ty);
-            tensor_element(context, returned).unwrap_or(returned)
+            match tensor_element(context, returned) {
+                Some(element) => types
+                    .nullable_inner(element.semantic_id())
+                    .map_or(element, radix_mir::MirType::semantic),
+                None => returned,
+            }
         }
     };
     if vector_shape(types, element).is_some() {
@@ -2379,176 +2329,6 @@ pub(crate) fn captured_kind(
         }
         None => Ok(CapturedKind::Scalar(cell(types, ty)?.scalar)),
     }
-}
-
-/// A term helper lowered inline: statements to run first (variable
-/// declarations among them) and the expression holding its value.
-pub(crate) struct LoweredTerm {
-    pub block: radix_kir::Block,
-    pub value: radix_kir::Expr,
-    pub scalar: radix_kir::ScalarType,
-    /// The scalar type each parameter is held in: the type an expression given
-    /// as `scalar: None` must have. None for a record, read by field.
-    pub params: Vec<Option<radix_kir::ScalarType>>,
-    /// How many variables the block declares past the `first_var` it was
-    /// given.
-    pub vars: u32,
-}
-
-/// Lower the helper `function` (a reduction or scan term, or a group key) as
-/// statements over `args`, one per parameter. Calls to other functions of
-/// `functions` are inlined. The helper may branch and return a value; it may
-/// not loop. A term may not fault (a zero divisor or an index the checker did
-/// not prove has no fault record in the stage a term runs in) unless the stage
-/// has the fault record, which `faults_ok` states. Variables are numbered from
-/// `first_var`.
-///
-/// # Errors
-/// [`LowerError::Unsupported`] naming the first form the lowering does not take.
-/// Options for [`lower_term_with_config`].
-pub(super) struct TermConfig {
-    pub(super) float64: bool,
-    pub(super) faults_ok: bool,
-    pub(super) first_var: u32,
-}
-
-/// Lower a reduction or scan term helper to a KIR block and result expression.
-///
-/// `first_var` is the starting variable id for the lowered block.
-///
-/// # Errors
-/// [`LowerError::Unsupported`] naming the first form the lowering does not take.
-pub(crate) fn lower_term(
-    function: &MirFunction,
-    functions: &[MirFunction],
-    signature: &MirKernelSignature,
-    context: &MirValidationContext<'_>,
-    args: Vec<TermParam>,
-    faults_ok: bool,
-    first_var: u32,
-) -> Result<LoweredTerm, LowerError> {
-    lower_term_with_config(
-        function,
-        functions,
-        signature,
-        context,
-        args,
-        TermConfig {
-            float64: true,
-            faults_ok,
-            first_var,
-        },
-    )
-}
-
-/// Lower a term helper with an explicit target-policy `float64` flag.
-pub(super) fn lower_term_with_config(
-    function: &MirFunction,
-    functions: &[MirFunction],
-    signature: &MirKernelSignature,
-    context: &MirValidationContext<'_>,
-    args: Vec<TermParam>,
-    config: TermConfig,
-) -> Result<LoweredTerm, LowerError> {
-    let types = context.types.as_table();
-    let interner = context.interner.as_interner();
-    let kernel = LaneKernel {
-        name: "term",
-        function,
-        signature,
-        context,
-        domain: Some(0),
-        rank: 0,
-        nested_workgroup: None,
-        functions: &[],
-        recoverable: &[],
-        checked_slots: &[],
-    };
-    if args.len() != function.params.len() {
-        return Err(internal("a term helper called with another argument count"));
-    }
-    let mut counts = HashMap::new();
-    let mut lowered = Vec::with_capacity(args.len());
-    for (arg, param) in args.into_iter().zip(&function.params) {
-        lowered.push(match arg {
-            TermParam::Scalar { expr, scalar } => TermArg::Scalar { expr, scalar },
-            TermParam::Record(record) => TermArg::Record(record),
-            TermParam::Vector(lanes) => TermArg::Vector(lanes),
-            TermParam::TensorFields(record, fields) => {
-                let mut buffers = Vec::with_capacity(fields.len());
-                for (field, name, ty, count, axes) in fields {
-                    let element = tensor_element(context, ty)
-                        .ok_or_else(|| internal("a field resource that is not a tensor"))?;
-                    if vector_shape(types, element).is_some()
-                        || non_native_width(types, element).is_some()
-                        || record_tensor(context, element)?.is_some()
-                    {
-                        return Err(not_yet("a non-scalar tensor field captured by a term"));
-                    }
-                    counts.insert(name.clone(), count);
-                    buffers.push((
-                        field,
-                        Buffer {
-                            name,
-                            cell: cell(types, element)?,
-                            lanes: None,
-                            packed: None,
-                            record: None,
-                        },
-                        axes,
-                    ));
-                }
-                TermArg::TensorFields(record, buffers)
-            }
-            TermParam::Tensor { name, count, axes } => {
-                let element = tensor_element(context, param.ty)
-                    .ok_or_else(|| internal("a tensor argument for a parameter that is not one"))?;
-                if vector_shape(types, element).is_some() {
-                    return Err(not_yet("a vector tensor captured by a term"));
-                }
-                if non_native_width(types, element).is_some() {
-                    return Err(not_yet(
-                        "a bit-packed tensor<uK|iK> captured by a term helper",
-                    ));
-                }
-                if record_tensor(context, element)?.is_some() {
-                    return Err(not_yet("a record-element tensor captured by a term helper"));
-                }
-                counts.insert(name.clone(), count);
-                TermArg::Buffer(
-                    Buffer {
-                        name,
-                        cell: cell(types, element)?,
-                        lanes: None,
-                        packed: None,
-                        record: None,
-                    },
-                    axes,
-                )
-            }
-        });
-    }
-    // Every unproven index is a fault. A stage with no fault record refuses
-    // it: the empty count table makes the body refuse an index the checker did
-    // not prove. A stage with one checks it against the tensor's count.
-    let term: Term = body::lower_term(TermLowering {
-        kernel: &kernel,
-        functions,
-        types,
-        interner,
-        args: lowered,
-        counts: Some(counts),
-        float64: config.float64,
-        faults_ok: config.faults_ok,
-        first_var: config.first_var,
-    })?;
-    Ok(LoweredTerm {
-        block: term.block,
-        value: term.value,
-        scalar: term.scalar,
-        params: term.params,
-        vars: term.vars,
-    })
 }
 
 #[cfg(test)]

@@ -373,14 +373,7 @@ impl crate::FaberCodegen<'_> {
         writer: &mut CodeWriter,
     ) {
         self.write_expr_prec_env(object, 13, env, writer);
-        self.write_postfix_chain_tail(
-            OPTIONAL_CHAIN,
-            chain.into(),
-            object,
-            self.receiver_projects_intrinsic(object),
-            env,
-            writer,
-        );
+        self.write_postfix_chain_tail(OPTIONAL_CHAIN, chain.into(), object, env, writer);
     }
 
     /// Emit a non-null assertion chain (`object!member`, `object![idx]`, `object!(args)`).
@@ -393,14 +386,7 @@ impl crate::FaberCodegen<'_> {
     ) {
         self.write_expr_prec_env(object, 13, env, writer);
         if let Some(tail) = PostfixChainTail::after_assertion(chain) {
-            self.write_postfix_chain_tail(
-                NON_NULL_CHAIN,
-                tail,
-                object,
-                self.receiver_projects_intrinsic(object),
-                env,
-                writer,
-            );
+            self.write_postfix_chain_tail(NON_NULL_CHAIN, tail, object, env, writer);
         }
     }
 
@@ -410,7 +396,6 @@ impl crate::FaberCodegen<'_> {
         prefixes: PostfixChainPrefixes,
         tail: PostfixChainTail<'_>,
         object: &HirExpression,
-        receiver_projects_intrinsic: bool,
         env: &EmitEnv<'_, S>,
         writer: &mut CodeWriter,
     ) {
@@ -421,7 +406,7 @@ impl crate::FaberCodegen<'_> {
                     self.project_nominal_method(object, name, env.surface)
                 {
                     projected
-                } else if receiver_projects_intrinsic {
+                } else if self.receiver_projects_intrinsic(object, name) {
                     self.method_name_to_surface(name, env.surface)
                 } else {
                     self.symbol_to_string(name)
@@ -1212,7 +1197,7 @@ impl crate::FaberCodegen<'_> {
             projected
         } else if let Some(projected) = self.project_nominal_method(receiver, name, surface) {
             projected
-        } else if self.receiver_projects_intrinsic(receiver)
+        } else if self.receiver_projects_intrinsic(receiver, name)
             || self.directional_view_projects_method(receiver, name, names)
         {
             self.method_name_to_surface(name, surface)
@@ -1282,51 +1267,48 @@ impl crate::FaberCodegen<'_> {
         }
     }
 
-    /// Whether a method-call receiver expression denotes an intrinsic-capable receiver.
-    fn receiver_projects_intrinsic(&self, receiver: &HirExpression) -> bool {
+    /// Whether a method-call receiver and method name project through the
+    /// intrinsic catalog's locale table rather than keeping their raw symbol.
+    ///
+    /// Delegates receiver-family membership to `radix_intrinsics::receivers_for_type`
+    /// so new intrinsic receivers (`Heap`, `PolicyFloat`, `RangedFloat`, `Bits`, …)
+    /// cannot drift out of sync with Faber re-emission. `Type::Space` admits both
+    /// catalog intrinsics and user-defined methods, so only cataloged space
+    /// intrinsics project there. Internal `__faber_glyph_round:` markers always
+    /// project so float-constrained type parameters strip the sentinel too.
+    fn receiver_projects_intrinsic(&self, receiver: &HirExpression, name: Symbol) -> bool {
+        let raw = self.interner.resolve(name);
+        if raw.starts_with("__faber_glyph_round:") {
+            return true;
+        }
         let Some(mut ty) = receiver.ty else {
             return false;
         };
         loop {
             match self.types.get(ty) {
                 Type::Ref(_, inner) | Type::Option(inner) | Type::Alias(_, inner) => ty = *inner,
-                Type::Applied(base, _) => ty = *base,
-                ty => {
-                    return matches!(
-                        ty,
-                        Type::Array(_)
-                            | Type::BoundedArray { .. }
-                            | Type::RangedArray { .. }
-                            | Type::Queue(_)
-                            | Type::BoundedQueue { .. }
-                            | Type::Stack(_)
-                            | Type::BoundedStack { .. }
-                            | Type::BoundedString { .. }
-                            | Type::BoundedAscii { .. }
-                            | Type::BoundedBytes { .. }
-                            | Type::Map(_, _)
-                            | Type::Ledger(_, _)
-                            | Type::Set(_)
-                            | Type::Tensor(_, _)
-                            | Type::Matrix(_, _)
-                            | Type::Vector(_, _)
-                            | Type::Sparse(_, _)
-                            | Type::Range(..)
-                            | Type::Atomic(_)
-                            | Type::Complex(_)
-                            | Type::SizedNumeric(_, _)
-                            | Type::ModularWord(_)
-                            | Type::Primitive(
-                                Primitive::Bytes
-                                    | Primitive::Ascii
-                                    | Primitive::String
-                                    | Primitive::Regex
-                                    | Primitive::Match
-                                    | Primitive::Int
-                                    | Primitive::Float
-                            )
-                    );
+                Type::Union(members) if members.len() == 2 => {
+                    let has_none = members.iter().any(|member| {
+                        matches!(self.types.get(*member), Type::Primitive(Primitive::None))
+                    });
+                    let payload = members.iter().find(|member| {
+                        !matches!(self.types.get(**member), Type::Primitive(Primitive::None))
+                    });
+                    if has_none && let Some(inner) = payload {
+                        ty = *inner;
+                    } else {
+                        return false;
+                    }
                 }
+                Type::Applied(base, _) => ty = *base,
+                Type::Space(_) => {
+                    return radix_intrinsics::lookup_method_named(
+                        radix_intrinsics::IntrinsicReceiver::Space,
+                        raw,
+                    )
+                    .is_some();
+                }
+                other => return !radix_intrinsics::receivers_for_type(other).is_empty(),
             }
         }
     }

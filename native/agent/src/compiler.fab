@@ -1,0 +1,65 @@
++++ toml
+locale = "en"
+
++++ faber
+# compiler.fab - in-process agent tool host bridge over sermo routes.
+# Queries `faber:compiler/tools_list`, dispatches via `tools_call` /
+# `tasks_submit`, and drives the detached task inbox (`inbox_drain`/`inbox_wait`).
+# Standalone runs trap on unregistered builtin `faber:*` routes by design.
+
+@ conversion
+fn fault_text(value raw) → string {
+    let string fallback ← "compiler route fault"
+    let string text ↤ raw ⊥ fallback
+    return text
+}
+
+@ public
+fn tools_list() → string ⇥ string {
+    let string req ← ""
+    return call 'faber:compiler/tools_list' (req) ↦ string
+}
+
+@ public
+fn tools_call(string wire) → string ⇥ string {
+    return call 'faber:compiler/tools_call' (wire) ↦ string
+}
+
+@ public
+fn tasks_submit(string wire) → string ⇥ string {
+    return call 'faber:compiler/tasks_submit' (wire) ↦ string
+}
+
+@ public
+fn inbox_drain() → string ⇥ string {
+    let string req ← ""
+    return call 'faber:compiler/inbox_drain' (req) ↦ string
+}
+
+@ public
+fn inbox_wait() → string ⇥ string {
+    let string req ← ""
+    return call 'faber:compiler/inbox_wait' (req) ↦ string
+}
+
+# Embedding hosts can retain the Sermo response sender and wake the caller later.
+# Keep the synchronous CLI path on its blocking receiver.
+@ public
+fn submit(string wire, bool hosted) async → string ⇥ string {
+    if ¬ hosted then return tasks_submit(wire)
+
+    return call 'faber:compiler/tasks_submit' (wire) ↦ string
+}
+
+@ public
+fn wait_for_inbox(bool hosted) async → string ⇥ string {
+    if ¬ hosted then return inbox_wait()
+
+    let string req ← ""
+    return call 'faber:compiler/inbox_wait' (req) ↦ string
+}
+
+@ public
+fn complete(string body) async → string ⇥ string {
+    return call 'faber:agent/complete' (body) ↦ string
+}

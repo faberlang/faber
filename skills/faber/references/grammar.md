@@ -84,7 +84,7 @@ Whole-line markers `+++ <format> [<name>] [hash]` (single spaces) partition a
 locale = "en"
 
 +++ faber
-import from "norma:console"
+import from "faber:console"
 
 main {
     console.out ⇇ "§\n"(2 + 2)
@@ -117,7 +117,7 @@ main {
 ### Imports & Target-Native Imports
 
 ```fab
-import from "norma:console"
+import from "faber:console"
 
 main {
     console.out ⇇ "hello\n"
@@ -127,17 +127,17 @@ main {
 Import forms (requiring resolved packages or sibling modules):
 
 ```text
-import from "norma:text"                              # binds `text`
-import from "norma:console" let c                     # binds `c`
-import from "norma:console" let { print, write_partial as out }
+import from "faber:text"                              # binds `text`
+import from "faber:console" let c                     # binds `c`
+import from "faber:console" let { print, write_partial as out }
 import from "./types" public User                     # re-exports `User`
-import { from = "norma:json/solve", as = solve_mod }  # record form (locale-sealed keys)
+import { from = "faber:json/solve", as = solve_mod }  # record form (locale-sealed keys)
 import python "math" py_math                          # target-native import (contextual target)
 ```
 
-- **Norma & `faber:` alias:** Norma modules always use English source names
-  (`norma:fs`, `norma:text`, `norma:console`, `norma:json`, …; Latin module
-  paths are `E1739`). `faber:<module>` aliases `norma:<module>` (e.g.
+- **Norma imports:** Norma modules always use English source names
+  (`faber:fs`, `faber:text`, `faber:console`, `faber:json`, …; Latin module
+  paths are `E1739`). `norma:<module>` remains an accepted alias (e.g.
   `faber:console` = `norma:console`; `norma:math` and `faber:math` are retired
   with `E1873`; `faber:*` glob is residual/empty). Under `native/norma/src/`,
   user-facing modules span top-level files and subdirectories (`fs/`, `http/`,
@@ -159,7 +159,7 @@ import python "math" py_math                          # target-native import (co
 ### Variables & Functions
 
 ```fab
-import from "norma:console"
+import from "faber:console"
 
 main {
     let string name ← "Mark"
@@ -175,7 +175,7 @@ main {
 ```
 
 ```fab
-import from "norma:console"
+import from "faber:console"
 
 @ public
 fn greet() → void {
@@ -295,7 +295,7 @@ functio utere<M implet Mensuratum>(Locus<magnitudo M.D> ?, tensor<f32, [M.D]> ?)
   requires matching family/shape; `via` and `⊥` apply per element).
 
 ```fab
-import from "norma:console"
+import from "faber:console"
 
 main {
     mut signed count ← 0
@@ -413,7 +413,7 @@ main {
    an intermediate list.
 
 ```fab
-import from "norma:console"
+import from "faber:console"
 
 fn fill(mut tf32[2, 2] target, tf32[2, 2] source) → void {
     target ⇇ source.transpose()
@@ -503,7 +503,7 @@ union Event {
   `tf32[2, 3]`, `sf32`, `vf32[4]`, `mf32[4, 4]`, `cf32`, `cf64`.
 - **Invariance & contracts:** container, tuple, reference, and function type
   arguments are invariant. Contract bounds use `implements` in full
-  (`T implements Orderable<T>` from `norma:order`). Nominal intersection `A ∩ B`
+  (`T implements Orderable<T>` from `faber:order`). Nominal intersection `A ∩ B`
   binds tighter than `∪`. `empty` (la `vacua`) is the typed default empty
   collection or all-zero tensor/vector/matrix (`E1302` on unresolved `_` extent).
 - **Model A UTF-8 text (`string[N]` / `ascii[N]`), `s.bytes()` & classification:**
@@ -523,7 +523,7 @@ union Event {
     `E0825` on non-`string` elements or separator).
 
 ```fab
-import from "norma:console"
+import from "faber:console"
 
 main {
     let string[4] word ← "héll"
@@ -587,7 +587,7 @@ main {
     promised).
 
 ```fab
-import from "norma:console"
+import from "faber:console"
 
 main {
     mut list<signed> down ← []
@@ -656,7 +656,7 @@ fn total(tensor<signed, [4]> a, tensor<signed, [4]> b) → signed {
     [`references/operators.md#error-conversion-seam-law`](operators.md#error-conversion-seam-law).
 
 ```fab
-import from "norma:console"
+import from "faber:console"
 
 fn check_read(list<signed> xs, signed i) → signed ⇥ IndexFault {
     return xs.at(i)
@@ -698,7 +698,8 @@ main {
     declared non-generator route directly for its reply `R` (supports `⊥`
     fallback including `⊥ pass` for `void`, and statement position); refuses
     `generator` routes (`E1963`). Undeclared raw host routes materialize via
-    `call 'mod:op' (args) ↦ T`.
+    `call 'mod:op' (args) ↦ T`. Built-in kernel routes use
+    `faber:<family>/<op>`, for example `faber:http/listen`.
   - **Streaming channels (`open`, la `aperi`):** `open '<route>' [(arg)]`
     (contextual before `'…'`) returns a `channel<O, R>` (la `sermo`; bare
     `channel` = `channel<value, value>`) handle for `generator` routes or
@@ -706,7 +707,7 @@ main {
     `.drain()`, `.iterator()`, `frame`, `status`).
 
 ```fab
-import from "norma:console"
+import from "faber:console"
 
 answer '@demo/math:double' (signed n) → signed {
     return n * 2
@@ -865,6 +866,7 @@ if j ≺ 2 {
   - `@ faber lane "air" | "mir" | "hir-direct"`
   - `@ faber allow|warn|deny(<code-or-group>, …)`
   - `@ faber deprecated ["since" ["note"]]` / `{ since = "…", note = "…" }`
+  - `@ faber kernel { suffix = "<ascii>" }` (unlocalized, valid only on `kernel` declarations; appends `_{suffix}` to emitted device entry symbols)
   - `@ faber backward "…"`, `@ faber contract "…"`, `@ faber type T in …`
 - **Other annotations:** visibility (`@ public`, `@ private`, `@ internal`),
   contracts (`@ annotation { target = fn | field }`, `@ Contract { … }`,

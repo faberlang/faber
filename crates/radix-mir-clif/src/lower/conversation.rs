@@ -1,9 +1,9 @@
 use super::{
     BitsWidth, Block, Decline, FunctionLower, FxHashMap, FxHashSet, InstBuilder, IntCC, Lowered,
-    MirBlockId, MirConversion, MirFunction, MirIntrinsic, MirOperand, MirPlace, MirPlaceBase,
-    MirProgram, MirStatement, MirStatementKind, MirTerminator, MirTerminatorKind, MirType,
-    ModuleState, Primitive, Rep, Slot, Type, TypeId, Value, abi, convert, resolve, trap_text,
-    types,
+    MemFlagsData, MirBlockId, MirConversion, MirFunction, MirIntrinsic, MirOperand, MirPlace,
+    MirPlaceBase, MirProgram, MirStatement, MirStatementKind, MirTerminator, MirTerminatorKind,
+    MirType, ModuleState, Primitive, Rep, Slot, Type, TypeId, Value, abi, convert, resolve,
+    trap_text, types,
 };
 use crate::lower::conversion_payload::label;
 use radix_mir::visit::{
@@ -26,6 +26,7 @@ enum AllowedSermoUse {
     None,
     SetOpener(Slot),
     Convert(Slot),
+    ReleaseStorage(Slot),
 }
 
 struct OneShotSermoScanner {
@@ -82,6 +83,7 @@ impl OneShotSermoScanner {
                     entry.convert = Some((self.block, self.stmt_idx));
                 }
             }
+            AllowedSermoUse::ReleaseStorage(expected) if expected == slot => {}
             _ => entry.bad = true,
         }
     }
@@ -137,6 +139,19 @@ impl MirVisitor for OneShotSermoScanner {
                     self.visit_with_allowed(AllowedSermoUse::None, |me| walk_place(me, dest));
                 }
                 match &call.intrinsic {
+                    MirIntrinsic::Channel(radix_mir::MirSermoOp::ReleaseStorage)
+                        if destination.is_none() && call.args.len() == 1 =>
+                    {
+                        if let Some(slot) = Self::whole_slot(&call.args[0]) {
+                            self.visit_with_allowed(AllowedSermoUse::ReleaseStorage(slot), |me| {
+                                me.visit_operand(&call.args[0]);
+                            });
+                        } else {
+                            self.visit_with_allowed(AllowedSermoUse::None, |me| {
+                                me.visit_operand(&call.args[0]);
+                            });
+                        }
+                    }
                     MirIntrinsic::ChannelSetOpener
                         if destination.is_none() && call.args.len() == 2 =>
                     {
@@ -327,6 +342,49 @@ pub(super) fn one_shot_sermo_handles(function: &MirFunction) -> FxHashSet<Slot> 
         .collect()
 }
 
+/// Only async bodies carry the timer marker; sync wrappers retain ordinary drain.
+/// The runtime additionally requires an explicitly admitted host job.
+pub(super) fn async_timer_handles(
+    function: &MirFunction,
+    interner: &radix_lexer::Interner,
+    one_shot: &FxHashSet<Slot>,
+) -> FxHashSet<Slot> {
+    if !function.is_async {
+        return FxHashSet::default();
+    }
+    function
+        .blocks
+        .iter()
+        .flat_map(|block| &block.statements)
+        .filter_map(|stmt| {
+            let MirStatementKind::RuntimeCall {
+                destination: Some(dest),
+                call,
+            } = &stmt.kind
+            else {
+                return None;
+            };
+            if !matches!(call.intrinsic, MirIntrinsic::ChannelOpen) || !dest.projections.is_empty()
+            {
+                return None;
+            }
+            let [MirOperand::Constant(radix_mir::MirConstant::String(route))] =
+                call.args.as_slice()
+            else {
+                return None;
+            };
+            if !matches!(
+                interner.resolve(*route),
+                "tempus:dormiet" | "faber:clock/dormiet"
+            ) {
+                return None;
+            }
+            let slot = place_slot(dest);
+            one_shot.contains(&slot).then_some(slot)
+        })
+        .collect()
+}
+
 /// Use `SermoOpen` result types as conversation identities.
 pub(super) fn sermo_handle_types(program: &MirProgram) -> FxHashSet<TypeId> {
     let mut handles = FxHashSet::default();
@@ -463,6 +521,14 @@ impl FunctionLower<'_, '_> {
                 .contains(&Self::base_slot(place)),
             _ => false,
         };
+        let async_timer = match argument {
+            MirOperand::Temp(temp) => self.protocol.async_timer_sermo.contains(&Slot::Temp(*temp)),
+            MirOperand::Place(place) if place.projections.is_empty() => self
+                .protocol
+                .async_timer_sermo
+                .contains(&Self::base_slot(place)),
+            _ => false,
+        };
         let region = self.recovery_region(conversion);
         let crossing = conversion.recovery.is_none();
         if crossing && !self.abi.error_exit().accepts_sermo_crossing() {
@@ -477,7 +543,14 @@ impl FunctionLower<'_, '_> {
             if !matches!(reply, Reply::Drain) {
                 return Err(Decline::new("conversion without destination"));
             }
-            self.call_runtime(&abi::SERMO_DRAIN, &[handle])?;
+            self.call_runtime(
+                if async_timer {
+                    &abi::ASYNC_TIMER_DRAIN
+                } else {
+                    &abi::SERMO_DRAIN
+                },
+                &[handle],
+            )?;
             self.sermo_recovery_branch(handle, conversion, one_shot)?;
             if crossing {
                 self.sermo_fault_crossing(handle, one_shot)?;
@@ -490,7 +563,14 @@ impl FunctionLower<'_, '_> {
         let mut integer_status = None;
         let (value, rep) = match reply {
             Reply::Drain => {
-                self.call_runtime(&abi::SERMO_DRAIN, &[handle])?;
+                self.call_runtime(
+                    if async_timer {
+                        &abi::ASYNC_TIMER_DRAIN
+                    } else {
+                        &abi::SERMO_DRAIN
+                    },
+                    &[handle],
+                )?;
                 self.sermo_recovery_branch(handle, conversion, one_shot)?;
                 if crossing {
                     self.sermo_fault_crossing(handle, one_shot)?;
@@ -867,6 +947,7 @@ impl FunctionLower<'_, '_> {
             }
         }
         results.push(payload);
+        self.finish_resume_children()?;
         self.finish_stepped_cursors()?;
         self.leave_tensor_roots()?;
         self.write_back_pointer_params()?;
@@ -874,6 +955,20 @@ impl FunctionLower<'_, '_> {
             self.release_arena_child(child)?;
         }
         self.leave_call_depth()?;
+        if let Some(resume) = &self.resume {
+            // The stepped consumer still reads the frame word used by threaded producers,
+            // while the stackless runtime delivers the raw payload through its out cell.
+            let (env, offset) = resume.error_frame();
+            self.builder
+                .ins()
+                .store(MemFlagsData::new(), payload, env, offset);
+            self.builder
+                .ins()
+                .store(MemFlagsData::new(), payload, resume.out(), 0);
+            let failed = self.builder.ins().iconst(types::I8, -1);
+            self.builder.ins().return_(&[failed]);
+            return Ok(());
+        }
         self.builder.ins().return_(&results);
         Ok(())
     }

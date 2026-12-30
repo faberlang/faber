@@ -1421,6 +1421,192 @@ mod multi_read_issue_19 {
         }
     }
 
+    #[test]
+    fn package_forwards_policy_specialized_namespace_call() {
+        use radix_hir::{HirTypeParam, HirTypeParamConstraint, HirTypeParamDomain};
+        use radix_types::{
+            GenericBindingSource, GenericPolicyArg, GenericWitness, ResolvedGenericBinding,
+            ResolvedGenericCall,
+        };
+        let ids = Ids::new(radix_types::USER_DEF_ID_BASE + 100);
+        let mut pi = Interner::new();
+        let name = pi.intern("saluta");
+        let p = pi.intern("P");
+        let fast = pi.intern("fast");
+        let def = ids.def();
+        let mut provider_fn = func_item(&ids, &mut pi, def, name, vec![], None, vec![], None, true);
+        if let HirItemKind::Function(f) = &mut provider_fn.kind {
+            f.type_params.push(HirTypeParam {
+                def_id: ids.def(),
+                kind: radix_syntax::GenericParamKind::Policy,
+                name: p,
+                span: span(),
+                constraint: HirTypeParamConstraint::Any,
+                default: None,
+                domain: Some(HirTypeParamDomain::Members(vec![fast])),
+            });
+        }
+        let provider = make_unit(
+            "src/provider.fab",
+            HirModule {
+                items: vec![provider_fn],
+                entry: None,
+                entry_annotations: vec![],
+                entry_args_name: None,
+                entry_is_async: false,
+            },
+            TypeTable::new(),
+            pi,
+            empty_resolver(),
+        );
+        let ids = Ids::new(radix_types::USER_DEF_ID_BASE + 500);
+        let mut ci = Interner::new();
+        let ns = ids.def();
+        let ns_name = ci.intern("p");
+        let path = ci.intern("pkg:provider");
+        let method = ci.intern("saluta");
+        let cp = ci.intern("P");
+        let cf = ci.intern("fast");
+        let import = HirItem {
+            annotations: vec![],
+            id: ids.hir(),
+            def_id: ids.def(),
+            kind: HirItemKind::Import(HirImport {
+                path,
+                visibility: Visibility::Private,
+                items: vec![HirImportItem {
+                    def_id: ns,
+                    name: ns_name,
+                    alias: None,
+                }],
+                selective: false,
+                target: None,
+            }),
+            span: span(),
+        };
+        let receiver = expr(&ids, None, HirExpressionKind::Path(ns));
+        let call = expr(
+            &ids,
+            None,
+            HirExpressionKind::MethodCall(Box::new(receiver), method, vec![], vec![], None),
+        );
+        let mut types = TypeTable::new();
+        types.resolved_generic_calls.push(ResolvedGenericCall {
+            call_span: span(),
+            call_id: Some(call.id),
+            callee: None,
+            bindings: vec![ResolvedGenericBinding {
+                name: cp,
+                source: GenericBindingSource::Explicit,
+                witness: GenericWitness::Policy(GenericPolicyArg::Policy(cf)),
+            }],
+        });
+        let consumer_name = ci.intern("consumer");
+        let consumer_def = ids.def();
+        let consumer_fn = func_item(
+            &ids,
+            &mut ci,
+            consumer_def,
+            consumer_name,
+            vec![],
+            None,
+            vec![],
+            Some(call),
+            true,
+        );
+        let mut resolver = empty_resolver();
+        resolver.module_bindings.push((ns, ns_name));
+        resolver.used_namespaces.push(ns_name);
+        resolver.namespace_exports.push((ns_name, vec![method]));
+        let consumer = make_unit(
+            "src/consumer.fab",
+            HirModule {
+                items: vec![import, consumer_fn],
+                entry: None,
+                entry_annotations: vec![],
+                entry_args_name: None,
+                entry_is_async: false,
+            },
+            types,
+            ci,
+            resolver,
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let pkg = serde_json::json!({"version": 1, "manifest": "[package]\nname = \"pkg\"\nversion = \"0.1.0\"\n\n[build]\nkind = \"lib\"\n", "entry": null, "modules": [
+            {"source":"src/provider.fab", "segments":["provider"], "document":"provider.fab", "imports":[], "providers":[]},
+            {"source":"src/consumer.fab", "segments":["consumer"], "document":"consumer.fab", "imports":[{"binding":"p", "source":"src/provider.fab"}], "providers":[]}
+        ], "device": null});
+        std::fs::write(
+            dir.path().join("package.json"),
+            serde_json::to_string(&pkg).unwrap(),
+        )
+        .unwrap();
+        for (unit, document) in [(provider, "provider.fab"), (consumer, "consumer.fab")] {
+            let metadata = unit.artifact;
+            let functions = metadata
+                .hir
+                .items
+                .iter()
+                .filter_map(|item| match &item.kind {
+                    HirItemKind::Function(_) => Some((
+                        item.def_id,
+                        radix_hir_fhir::FunctionEligibilityWire {
+                            status: radix_hir_fhir::EligibilityStatusWire::Unproven,
+                            reasons: vec![radix_hir_fhir::EligibilityReasonWire::MissingAnalysis],
+                            dependencies: vec![],
+                        },
+                    )),
+                    _ => None,
+                })
+                .collect();
+            let artifact = radix_hir_fhir::HirArtifact {
+                schema_version: radix_hir_fhir::SCHEMA_VERSION,
+                shape_hash: radix_hir_fhir::wire_shape_hash(),
+                source_identity: metadata.source_identity,
+                portable_policy: String::new(),
+                hir: metadata.hir,
+                presentation: metadata.presentation,
+                cli_program: None,
+                types: unit.types.snapshot(),
+                authored_wide_int: None,
+                resolved_generic_calls: unit.types.resolved_generic_calls.clone(),
+                conversion_policy_verdicts: vec![],
+                radix_lanes: vec![],
+                interner: unit.interner.to_string_table(),
+                resolver: metadata.resolver,
+                libraries: metadata.libraries,
+                function_facts: metadata.function_facts,
+                callable_discipline: vec![],
+                resolved_uses: vec![],
+                analysis_stamp: 0,
+                gpu_builtins: vec![],
+                capability_provenance: Default::default(),
+                provider_units: BTreeMap::new(),
+                local_constant_facts: vec![],
+                shape_obligations: Default::default(),
+                contract_roles: Default::default(),
+                kernel_requirements: Default::default(),
+                kernel_eligibility: KernelEligibilityWire { functions },
+                tensor_edge_policies: Default::default(),
+                display_tokens: metadata.display_tokens,
+                conversation_constructor: None,
+                discard_binding_exprs: vec![],
+                deprecations: Default::default(),
+            };
+            let text = radix_hir_fhir::encode_sexp(&artifact).expect("encode current-schema unit");
+            std::fs::write(dir.path().join(document), format!("+++ sexp hir\n{text}")).unwrap();
+        }
+        let out = faber_emit_rust::emit_rust_package_dir(dir.path())
+            .expect("load and emit package transport");
+        assert!(
+            out.code
+                .contains("crate::provider::saluta__faber_policy_66617374()"),
+            "{}",
+            out.code
+        );
+        assert!(!out.code.contains("compile_error!"), "{}", out.code);
+    }
+
     fn compile_and_run_rust(code: &str, name: &str) -> String {
         let runtime_path = resolve_faber_runtime_path().expect("resolve embedded faber runtime");
         let dir = tempfile::tempdir().expect("tempdir for compiled test crate");
@@ -2058,6 +2244,343 @@ mod multi_read_issue_19 {
         );
         let stdout = compile_and_run_rust(&harness, "fer19_single");
         assert_eq!(stdout.trim(), "42 42 1 141");
+    }
+
+    #[test]
+    fn loaded_provider_infers_private_borrows_but_keeps_public_owned() {
+        use radix_hir_fhir::loaded::{LoadedProvider, LoadedProviderEntry, ProviderMetadata};
+
+        let ids = Ids::new(radix_types::USER_DEF_ID_BASE + 1000);
+        let mut interner = Interner::new();
+        let mut types = TypeTable::new();
+        let byte = types.intern(Type::SizedNumeric(Primitive::Int, NumericWidth::U8));
+        let bytes = types.intern(Type::Array(byte));
+        let private_def = ids.def();
+        let private_name = interner.intern("inspect_bytes");
+        let public_name = interner.intern("public_bytes");
+        let caller_name = interner.intern("call_inspect");
+        let arg_name = interner.intern("data");
+        let private_arg = ids.def();
+        let public_arg = ids.def();
+        let caller_arg = ids.def();
+        let private = func_item(
+            &ids,
+            &mut interner,
+            private_def,
+            private_name,
+            vec![param(private_arg, arg_name, bytes)],
+            None,
+            vec![],
+            None,
+            false,
+        );
+        let public = func_item(
+            &ids,
+            &mut interner,
+            ids.def(),
+            public_name,
+            vec![param(public_arg, arg_name, bytes)],
+            None,
+            vec![],
+            None,
+            true,
+        );
+        let int_ty = types.primitive(Primitive::Int);
+        let sig = fn_sig_ty(&mut types, vec![bytes], int_ty);
+        let call = call_expr(
+            &ids,
+            path_expr(&ids, private_def, sig),
+            vec![path_expr(&ids, caller_arg, bytes)],
+            types.primitive(Primitive::Int),
+        );
+        let statement = HirStatement {
+            id: ids.hir(),
+            kind: HirStatementKind::Expr(call),
+            span: span(),
+        };
+        let caller = func_item(
+            &ids,
+            &mut interner,
+            ids.def(),
+            caller_name,
+            vec![param(caller_arg, arg_name, bytes)],
+            None,
+            vec![statement],
+            None,
+            true,
+        );
+        let module = |items| HirModule {
+            items,
+            entry: None,
+            entry_annotations: vec![],
+            entry_args_name: None,
+            entry_is_async: false,
+        };
+        let provider = LoadedProvider {
+            artifact: ProviderMetadata {
+                conversation_constructor: None,
+                hir: module(vec![private, public, caller]),
+                resolver: empty_resolver(),
+            },
+            types,
+            interner,
+            tensor_edge_policies: Default::default(),
+            shape_obligations: Default::default(),
+            radix_lanes: vec![],
+            kernel_eligibility: Default::default(),
+            nested: BTreeMap::new(),
+            local_constant_facts: vec![],
+        };
+        let mut interner = Interner::new();
+        let path = interner.intern("pkg:provider");
+        let name = interner.intern("provider");
+        let ns = ids.def();
+        let import = HirItem {
+            annotations: vec![],
+            id: ids.hir(),
+            def_id: ids.def(),
+            span: span(),
+            kind: HirItemKind::Import(HirImport {
+                path,
+                visibility: Visibility::Private,
+                items: vec![HirImportItem {
+                    def_id: ns,
+                    name,
+                    alias: None,
+                }],
+                selective: false,
+                target: None,
+            }),
+        };
+        let mut resolver = empty_resolver();
+        resolver.module_bindings.push((ns, name));
+        resolver.used_namespaces.push(name);
+        resolver.namespace_exports.push((name, vec![]));
+        resolver.file_interfaces.push((
+            name,
+            FileInterfaceSnapshot {
+                eligibility_contracts: vec![],
+                device_contracts: vec![],
+                exports: vec![],
+                unavailable: vec![],
+                const_values: vec![],
+                const_members: vec![],
+                canonical_exports: vec![],
+                tensor_edge_policy_requirements: vec![],
+                field_walk_templates: vec![],
+                air_callables: vec![],
+                identity: None,
+                shader_contract_roles: vec![],
+                module_deprecation: None,
+                deprecated: vec![],
+                deprecated_members: vec![],
+            },
+        ));
+        let mut unit = make_unit(
+            "src/main.fab",
+            module(vec![import]),
+            TypeTable::new(),
+            interner,
+            resolver,
+        );
+        unit.provider_units.insert(
+            "pkg:provider".into(),
+            LoadedProviderEntry::Unit(Box::new(provider)),
+        );
+        let code = emit_loaded_unit(&unit, &EmitOptions::default())
+            .expect("emit loaded provider")
+            .code;
+        assert!(
+            code.contains("fn inspect_bytes(p_data: &[u8])")
+                || code.contains("fn inspect_bytes(p_data: &Vec<u8>)"),
+            "{code}"
+        );
+        assert!(code.contains("fn public_bytes(p_data: Vec<u8>)"), "{code}");
+        assert!(code.contains("inspect_bytes(&p_data)"), "{code}");
+        assert!(!code.contains("p_data.clone()"), "{code}");
+    }
+
+    #[test]
+    fn package_emits_nested_carried_providers_once_and_rewrites_imports() {
+        use radix_hir_fhir::emitter_package::EmitterProvider;
+        use radix_hir_fhir::loaded::{LoadedProvider, LoadedProviderEntry, ProviderMetadata};
+
+        fn module(items: Vec<HirItem>) -> HirModule {
+            HirModule {
+                items,
+                entry: None,
+                entry_annotations: Vec::new(),
+                entry_args_name: None,
+                entry_is_async: false,
+            }
+        }
+        fn provider(
+            hir: HirModule,
+            interner: Interner,
+            types: TypeTable,
+            resolver: ResolverSnapshot,
+        ) -> LoadedProvider {
+            LoadedProvider {
+                artifact: ProviderMetadata {
+                    conversation_constructor: None,
+                    hir,
+                    resolver,
+                },
+                types,
+                interner,
+                tensor_edge_policies: Default::default(),
+                shape_obligations: Default::default(),
+                radix_lanes: Vec::new(),
+                kernel_eligibility: Default::default(),
+                nested: BTreeMap::new(),
+                local_constant_facts: Vec::new(),
+            }
+        }
+        fn leaf(name: &str) -> LoadedProvider {
+            let ids = Ids::new(100);
+            let mut interner = Interner::new();
+            let symbol = interner.intern(name);
+            let item = func_item(
+                &ids,
+                &mut interner,
+                ids.def(),
+                symbol,
+                vec![],
+                None,
+                vec![],
+                None,
+                true,
+            );
+            provider(
+                module(vec![item]),
+                interner,
+                TypeTable::new(),
+                empty_resolver(),
+            )
+        }
+
+        let ids = Ids::new(1);
+        let mut interner = Interner::new();
+        let path = interner.intern("norma:json/solve");
+        let alias = interner.intern("parser");
+        let target = interner.intern("nested_marker");
+        let ns_def = ids.def();
+        let import = HirItem {
+            annotations: vec![],
+            id: ids.hir(),
+            def_id: ids.def(),
+            span: span(),
+            kind: HirItemKind::Import(HirImport {
+                path,
+                visibility: Visibility::Private,
+                items: vec![HirImportItem {
+                    def_id: ns_def,
+                    name: alias,
+                    alias: None,
+                }],
+                selective: false,
+                target: None,
+            }),
+        };
+        let types = TypeTable::new();
+        let unit_ty = types.primitive(Primitive::Int);
+        let call = call_expr(
+            &ids,
+            field_expr(&ids, path_expr(&ids, ns_def, unit_ty), target, unit_ty),
+            vec![],
+            unit_ty,
+        );
+        let name = interner.intern("invoke_nested");
+        let item = func_item(
+            &ids,
+            &mut interner,
+            ids.def(),
+            name,
+            vec![],
+            None,
+            vec![],
+            Some(call),
+            true,
+        );
+        let mut resolver = empty_resolver();
+        resolver.module_bindings.push((ns_def, alias));
+        resolver.used_namespaces.push(alias);
+        resolver.namespace_exports.push((alias, vec![target]));
+        let mut root = provider(module(vec![import, item]), interner, types, resolver);
+        root.nested.insert(
+            "norma:json/solve".into(),
+            LoadedProviderEntry::Unit(Box::new(leaf("nested_marker"))),
+        );
+        root.nested.insert(
+            "other:json/solve".into(),
+            LoadedProviderEntry::Unit(Box::new(leaf("duplicate_marker"))),
+        );
+        root.nested.insert(
+            "norma:json/pretty-print".into(),
+            LoadedProviderEntry::Unit(Box::new(leaf("hyphen_marker"))),
+        );
+        let mut unit = make_unit(
+            "src/lib.fab",
+            module(vec![]),
+            TypeTable::new(),
+            Interner::new(),
+            empty_resolver(),
+        );
+        unit.provider_units.insert(
+            "norma:root".into(),
+            LoadedProviderEntry::Unit(Box::new(root)),
+        );
+        let pkg = EmitterPackage {
+            version: 1,
+            manifest: Some(
+                "[package]\nname = \"pkg\"\nversion = \"0.1.0\"\n\n[build]\nkind = \"lib\"\n"
+                    .into(),
+            ),
+            entry: None,
+            modules: vec![EmitterModule {
+                source: "src/lib.fab".into(),
+                segments: vec!["app".into()],
+                document: "lib.fab".into(),
+                imports: vec![],
+                providers: vec![EmitterProvider {
+                    binding: "root".into(),
+                    selective: false,
+                    provider: "norma".into(),
+                    module: vec!["root".into()],
+                    visibility: "private".into(),
+                }],
+                module_digest: None,
+                kind: "module".into(),
+                owner: None,
+                unit_id: None,
+            }],
+            device: None,
+            test_focus: None,
+        };
+        let out =
+            emit_emitter_package(&pkg, vec![unit], &EmitOptions::default()).expect("emit package");
+        assert_eq!(
+            out.code.matches("pub mod json {").count(),
+            1,
+            "{}",
+            out.code
+        );
+        assert_eq!(
+            out.code.matches("pub mod solve {").count(),
+            1,
+            "{}",
+            out.code
+        );
+        assert!(out.code.contains("pub mod pretty_print {"), "{}", out.code);
+        assert!(out.code.contains("fn nested_marker"), "{}", out.code);
+        assert!(out.code.contains("fn hyphen_marker"), "{}", out.code);
+        assert!(!out.code.contains("duplicate_marker"), "{}", out.code);
+        assert!(
+            out.code.contains("crate::json::solve::nested_marker"),
+            "{}",
+            out.code
+        );
+        assert!(!out.code.contains("crate::parser::"), "{}", out.code);
     }
 
     #[test]

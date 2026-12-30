@@ -60,6 +60,12 @@ class Sample {
     let list<Proc> procs
 }
 
+# Current process resident set size in bytes (0 when unsupported on host).
+@ public
+fn rss_bytes() → signed {
+    return call 'faber:machine/rss_bytes' ↦ signed ⊥ 0
+}
+
 # Read one host snapshot. deadline_ms bounds the read inside the host
 # call: 0 returns the previous snapshot immediately (stale = true; a
 # first-ever call has no previous snapshot and reports empty lists).

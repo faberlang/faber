@@ -9,7 +9,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use radix_module::diagnostics::Diagnostic;
+use radix_module::diagnostics::{Diagnostic, DiagnosticConvert};
 use radix_module::driver::{AnalyzedModule, Session};
 use radix_module::file_interface::{DeviceSourceBodies, FileInterface};
 use radix_module::hir::visit::{HirVisitor, walk_object_field};
@@ -146,17 +146,86 @@ pub struct CapturedFrontendSkipPackage {
     pub library_facts: FrontendSkipLibraryFacts,
 }
 
+fn reject_provider_views(
+    providers: &radix_module::driver::ProviderUnitView,
+    target: radix_module::codegen::Target,
+) -> Result<(), Diagnostic> {
+    for (import_path, carried) in providers.iter() {
+        if let Some(provider) = carried.lock_unit() {
+            if let Some(error) = provider
+                .view_requirements()
+                .refusal_errors(target)
+                .into_iter()
+                .next()
+            {
+                return Err(Diagnostic::from_semantic_error(import_path, "", &error));
+            }
+            reject_provider_views(&provider.nested, target)?;
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn reject_own_views(
+    path: &Path,
+    analysis: &AnalyzedModule,
+    target: &str,
+) -> Result<(), Diagnostic> {
+    let Some(consumer_target) = radix_module::codegen::Target::from_spelling(target) else {
+        return Ok(());
+    };
+    if radix_module::driver::keeps_authored_form(consumer_target) {
+        return Ok(());
+    }
+    if let Some(error) = analysis
+        .view_requirements()
+        .refusal_errors(consumer_target)
+        .into_iter()
+        .next()
+    {
+        return Err(Diagnostic::from_semantic_error(
+            &path.display().to_string(),
+            "",
+            &error,
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn reject_carried_provider_views(
+    analysis: &AnalyzedModule,
+    target: &str,
+) -> Result<(), Diagnostic> {
+    let Some(consumer_target) = radix_module::codegen::Target::from_spelling(target) else {
+        return Ok(());
+    };
+    if radix_module::driver::keeps_authored_form(consumer_target) {
+        return Ok(());
+    }
+    reject_provider_views(&analysis.provider_units, consumer_target)
+}
+
+fn reject_unsupported_views(
+    path: &Path,
+    analysis: &AnalyzedModule,
+    target: &str,
+) -> Result<(), Diagnostic> {
+    reject_own_views(path, analysis, target)?;
+    reject_carried_provider_views(analysis, target)
+}
+
 /// Run external-emitter preflight checks on a single freshly analyzed module node.
 ///
 /// # Errors
 ///
-/// Returns a named codegen diagnostic when the target rejects a construct or unbounded integer.
+/// Returns a named codegen diagnostic when the target rejects a construct, slice view, or unbounded integer.
 pub fn preflight_external_emitter_node(
     path: &Path,
     analysis: &AnalyzedModule,
     target: &str,
     plugin: &str,
 ) -> Result<(), Diagnostic> {
+    reject_unsupported_views(path, analysis, target)?;
     if target == "rust" {
         use radix_module::hir::visit::HirVisitor;
         let mut scan = super::RustEmitterCapabilityScan { found: None };
@@ -366,6 +435,11 @@ fn analyze_package_with_frontend_skip_inner(
     norma_identity: NormaIdentity,
     #[cfg(feature = "hir-fhir")] lazy_reload: Option<&crate::ir_cache::LazyReloadContext<'_>>,
 ) -> Result<FrontendSkipAttempt, Vec<Diagnostic>> {
+    if baseline.carriage_mode != crate::ir_cache::ProviderCarriageMode::OmitCarried {
+        return Ok(FrontendSkipAttempt::Fallback {
+            reason: FrontendSkipMissReason::PolicyMismatch,
+        });
+    }
     let config = effective_package_config(config, input, seams.locale_loader)?;
     let mut spec = crate::discovery::discover_package(input).map_err(|diag| vec![*diag])?;
     apply_import_base_override(&config, &mut spec);

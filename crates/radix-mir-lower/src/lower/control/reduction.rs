@@ -393,6 +393,9 @@ impl<'a> FunctionBuilder<'a> {
             .ty
             .is_some_and(|ty| matches!(self.normalized_type(ty), Type::Space(_)))
         {
+            if self.is_device_lowering() {
+                return self.lower_virtual_space_reduction(reduction, false);
+            }
             return self.lower_space_reduction(reduction);
         }
         let ReductionExpr {
@@ -2360,6 +2363,7 @@ impl<'a> FunctionBuilder<'a> {
                 self.switch_to(body_eval);
             }
             self.scopes.breakables.push(BreakableContext {
+                lane_exit: None,
                 perge_target: Some(increment),
                 rumpe_target: after,
                 rumpe_used: false,

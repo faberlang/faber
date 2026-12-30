@@ -665,7 +665,7 @@ fn missing_array_row_is_a_named_lowering_error_not_a_dropped_statement() {
 }
 
 #[test]
-fn thread_return_is_refused_by_semantic_analysis_until_lane_lowering_lands() {
+fn thread_return_is_accepted_by_semantic_analysis() {
     let source = r"
 @ nucleum
 @ publica
@@ -676,14 +676,8 @@ functio k(in tensor<f32, [4]> out, de tensor<f32, [4]> src) → vacuum {
 }
 ";
     let session = Session::new(la_config().with_target(Target::HirTypeScript));
-    let diagnostics = match crate::driver::analyze_source(&session, "test.fab", source, AnalyzeRequest::default()) {
-        Err(diagnostics) => diagnostics,
-        Ok(_) => panic!("`redde filum` must be refused before MIR lowering"),
-    };
-    assert!(
-        diagnostics.iter().any(|diagnostic| diagnostic.diagnostic_id
-            == Some(crate::diagnostics::DiagnosticId::ReturnThreadLoweringPending))
-    );
+    crate::driver::analyze_source(&session, "test.fab", source, AnalyzeRequest::default())
+        .expect("lane return analyzes");
 }
 
 #[test]

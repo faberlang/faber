@@ -118,7 +118,9 @@ mod host_execution_project_test;
 // Version 37 adds the typed receiver-bound text byte view.
 // Version 38 adds `MirIntrinsic::WordBit` for single-word bit operations.
 // Version 39 adds `MirFunction::is_arena` for function-level arena allocation scope.
-pub const PACKAGE_MIR_ARTIFACT_VERSION: u32 = 39;
+// Version 40 carries the explicit virtual-space grid reduction domain and fallback.
+// Version 41 adds `MirDeviceFunctionMetadata::symbol_suffix` for `@ faber kernel { suffix = "..." }`.
+pub const PACKAGE_MIR_ARTIFACT_VERSION: u32 = 41;
 
 /// The accepted artifact ABI/schema version of the `DeviceArtifact` packet:
 /// the exact-match admission set for an artifact's declared `abi_version`.
@@ -220,7 +222,8 @@ pub const ARTIFACT_ABI_VERSION: u32 = 8;
 /// Version `22 → 23` adds static permutation materialization facts.
 /// Version `23 → 24` widens KIR slab origins and fault records, and carries wide buffer facts.
 /// Version `24 → 25` carries explicit whole-head lane-grid axes.
-pub const WIRE_DEVICE_PROGRAM_VERSION: u32 = 25;
+/// Version `25 → 26` carries source-free grid reductions and device result presence.
+pub const WIRE_DEVICE_PROGRAM_VERSION: u32 = 26;
 
 /// The version ratchet of the optional distributed execution section. The
 /// section carries its own nested version, admitted fail-closed before any

@@ -1,0 +1,21 @@
++++ toml
+term = "faber"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "faber_annotation", "faber_directive", "faber_kernel_directive", "annotation_field_list", "annotation_field", "kernel_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "redde_stmt", "expression", "literal"]
+category = "annotation"
+summary = "@ faber kernel { suffix = \"...\" } refuses non-ASCII characters in the symbol suffix."
+syntax = "@ faber kernel { suffix = \"café\" }"
+related = ["faber", "nucleum"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "E1792"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ public
+@ faber kernel { suffix = "café" }
+kernel bad_suffix(f32 x) → f32 {
+    return x + 1.0
+}

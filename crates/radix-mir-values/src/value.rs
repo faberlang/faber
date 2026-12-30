@@ -700,6 +700,9 @@ pub struct TensorValue {
     pub edge_ops: Vec<TensorEdgeOp>,
     /// Device residency of the shared backing; absent unless a dispatcher set it.
     residency: ResidencySlot,
+    /// Whether this tensor holds optional (`T ∪ none`) elements represented flatly as `Value::Nil`
+    /// or a bare inner `Value`, so host bridges re-box present cells into `Rep::Opt` on read.
+    pub optional_elements: bool,
 }
 
 /// Original affine layout retained while later tensor operations remain lazy.
@@ -777,6 +780,7 @@ impl TensorValue {
             edge_base: None,
             edge_ops: Vec::new(),
             residency: ResidencySlot::default(),
+            optional_elements: false,
         }
     }
 
@@ -805,6 +809,7 @@ impl TensorValue {
             edge_base: None,
             edge_ops: Vec::new(),
             residency: ResidencySlot::default(),
+            optional_elements: false,
         })
     }
 
@@ -825,6 +830,7 @@ impl TensorValue {
             edge_base: None,
             edge_ops: Vec::new(),
             residency: ResidencySlot::default(),
+            optional_elements: false,
         })
     }
 
@@ -894,6 +900,7 @@ impl TensorValue {
             edge_base: self.edge_base.clone(),
             edge_ops: self.edge_ops.clone(),
             residency: self.residency.clone(),
+            optional_elements: self.optional_elements,
         })
     }
 
@@ -923,6 +930,7 @@ impl TensorValue {
             edge_base: self.edge_base.clone(),
             edge_ops: self.edge_ops.clone(),
             residency: self.residency.clone(),
+            optional_elements: self.optional_elements,
         })
     }
 
@@ -3337,9 +3345,10 @@ fn ordered_field_rows<'a>(
         .iter()
         .filter_map(|symbol| fields.get_key_value(symbol))
         .collect();
+    let declared_set: FxHashSet<Symbol> = declared.iter().copied().collect();
     let mut rest: Vec<(&Symbol, &Value)> = fields
         .iter()
-        .filter(|(symbol, _)| !declared.contains(symbol))
+        .filter(|(symbol, _)| !declared_set.contains(symbol))
         .collect();
     rest.sort_by(|a, b| interner.resolve(*a.0).cmp(interner.resolve(*b.0)));
     rows.extend(rest);
@@ -5440,22 +5449,18 @@ fn dims_shape(dims: &[u64]) -> Option<Vec<i64>> {
 #[cfg(test)]
 #[path = "bytes_value_test.rs"]
 mod bytes_value_test;
-
-#[cfg(test)]
-#[path = "value_index_fault_test.rs"]
-mod value_index_fault_test;
-
-#[cfg(test)]
-#[path = "sort_values_test.rs"]
-mod sort_values_test;
-
-#[cfg(test)]
-#[path = "tensor_permute_view_test.rs"]
-mod tensor_permute_view_test;
-
 #[cfg(test)]
 #[path = "packed_view_test.rs"]
 mod packed_view_test;
+#[cfg(test)]
+#[path = "sort_values_test.rs"]
+mod sort_values_test;
+#[cfg(test)]
+#[path = "tensor_permute_view_test.rs"]
+mod tensor_permute_view_test;
+#[cfg(test)]
+#[path = "value_index_fault_test.rs"]
+mod value_index_fault_test;
 
 #[cfg(test)]
 #[path = "f16_bf16_slot_round_test.rs"]
@@ -5514,6 +5519,9 @@ impl TensorValue {
     }
 }
 
+#[cfg(test)]
+#[path = "ordered_field_rows_test.rs"]
+mod ordered_field_rows_test;
 #[cfg(test)]
 #[path = "tensor_display_test.rs"]
 mod tensor_display_test;

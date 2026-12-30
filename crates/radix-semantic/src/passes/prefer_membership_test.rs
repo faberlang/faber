@@ -512,6 +512,39 @@ fn prefer_membership_respects_target_restrictions_and_kernel_bodies() {
 }
 
 #[test]
+fn prefer_membership_respects_import_target_aliases() {
+    for (word, target, suppressed) in [
+        ("rs", Target::HirRust, false),
+        ("typescript", Target::HirTypeScript, false),
+        ("c", Target::HirC, true),
+    ] {
+        let source = format!(
+            "import {word} \"example\" example\nfn flag(string s) → bool {{\n    return s ≡ \"true\" or s ≡ \"1\"\n}}\n"
+        );
+        let fixture = analyze_en(&source);
+        assert_eq!(Target::from_import_word(word), Some(target));
+        let hir = fixture.hir.as_ref().expect("import should lower to HIR");
+        assert!(
+            hir.items.iter().any(|item| matches!(
+                &item.kind,
+                radix_hir::HirItemKind::Import(import)
+                    if import.target.is_some_and(|sym| fixture.interner.resolve(sym) == word)
+            )),
+            "authored import target {word} must be retained"
+        );
+        assert_eq!(
+            membership_warnings(&fixture).len(),
+            usize::from(!suppressed)
+        );
+        assert_eq!(
+            super::module_imports_unsupported_target(hir, &fixture.interner),
+            suppressed,
+            "import target {word}"
+        );
+    }
+}
+
+#[test]
 fn prefer_membership_is_independent_of_complexity_budget_w0046() {
     let source = r#"fn small(string s) → bool {
     if s ≡ "true" or s ≡ "1" {

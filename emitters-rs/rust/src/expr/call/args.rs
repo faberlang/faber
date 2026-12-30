@@ -270,7 +270,7 @@ fn write_ref_field_place_arg(
         return Ok(false);
     }
     if shared_collection_carrier {
-        // A same-module shared collection parameter lends the Rc carrier, not
+        // A shared collection parameter lends the Rc carrier, not
         // the HashMap/HashSet behind a temporary RefCell borrow.
         super::super::generate_postfix_receiver(emitter, arg)?;
     } else {
@@ -696,8 +696,7 @@ pub(in crate::expr) fn generate_direct_call_args_with_optional_params(
             } else {
                 write_access_prefix(emitter, marker);
                 let call_arg_ty = call_arg_payload_type(emitter.types, param_ty);
-                let shared_collection_carrier = param.inferred_borrow.is_none()
-                    && emitter.codegen.uses_shared_collection_handles()
+                let shared_collection_carrier = emitter.codegen.uses_shared_collection_handles()
                     && crate::type_shape::type_id_is_shared_collection(call_arg_ty, emitter.types);
                 if let Some(store) =
                     super::super::exact_int::witness_argument_store(emitter, &arg.expr)

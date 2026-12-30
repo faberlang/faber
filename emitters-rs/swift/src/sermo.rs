@@ -170,11 +170,11 @@ pub fn generate_sermo_conversion(
 
     if let Some(rec) = recovery {
         if is_void {
-            writer.write("{ do { try (");
+            writer.write("({ do { try (");
             generate_expr(codegen, source, writer)?;
             writer.write(").readVoid() } catch { _ = ");
             generate_expr(codegen, rec, writer)?;
-            writer.write(" } }()");
+            writer.write(" } }())");
             return Ok(());
         }
         writer.write("((try? ");

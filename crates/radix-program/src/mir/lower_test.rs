@@ -82,6 +82,14 @@ fn sibling_space_metadata_rehomes_distinct_definitions_and_refinements() {
         target.space_refinement(first_spans[&(7, 9)]),
         target.space_refinement(second_spans[&(7, 9)])
     );
+    let mut type_only = TypeTable::new();
+    type_only.point(radix_types::SpaceRef::Refine {
+        base: Box::new(radix_types::SpaceRef::Named(DefId(4100))),
+        span: (7, 9),
+    });
+    let type_only_spans = rehome_space_refinement_spans(&type_only, &target);
+    assert_ne!(type_only_spans[&(7, 9)], first_spans[&(7, 9)]);
+    assert_ne!(type_only_spans[&(7, 9)], second_spans[&(7, 9)]);
 }
 
 #[test]
@@ -187,6 +195,78 @@ fn remapped_validation_keeps_colliding_struct_and_variant_consumers() {
     );
     assert!(remapped.variant_fields.contains_key(&variant_dest));
     assert!(!remapped.variant_fields.contains_key(&struct_dest));
+}
+
+#[test]
+fn struct_metadata_follows_its_owner_through_overlapping_package_ids() {
+    // A fieldless imported struct lands on the old local ID of a populated
+    // struct. Its empty order is a subsequence of every declaration order.
+    let types = TypeTable::new();
+    let mut context = radix_mir::MirValidationContext::new(&types);
+    let empty = DefId(4100);
+    let populated = DefId(4110);
+    let destination = DefId(4120);
+    let required = Symbol(10);
+    let optional = Symbol(11);
+    let ty = MirType::semantic(types.primitive(Primitive::String));
+    context.struct_fields.entry(empty).or_default();
+    context.struct_field_order.insert(empty, vec![]);
+    context
+        .struct_fields
+        .entry(populated)
+        .or_default()
+        .extend([(required, ty), (optional, ty)]);
+    context
+        .struct_field_order
+        .insert(populated, vec![required, optional]);
+    context
+        .optional_struct_fields
+        .entry(populated)
+        .or_default()
+        .insert(optional);
+    context
+        .nullable_struct_fields
+        .entry(populated)
+        .or_default()
+        .insert(optional);
+    context
+        .mutable_struct_fields
+        .entry(populated)
+        .or_default()
+        .insert(required);
+    context
+        .json_struct_field_keys
+        .entry(populated)
+        .or_default()
+        .insert(required, "key".into());
+    let remap = HashMap::from([(empty, populated), (populated, destination)]);
+    rewrite_validation_def_ids(&mut context, &HashMap::new(), &remap);
+    let mut supplement = RemappedValidation::default();
+    supplement.struct_fields.entry(populated).or_default();
+    supplement.struct_field_order.insert(populated, vec![]);
+    supplement.apply(&mut context);
+
+    assert!(context.struct_fields[&populated].is_empty());
+    assert!(context.struct_field_order[&populated].is_empty());
+    assert!(!context.struct_fields.contains_key(&empty));
+    assert_eq!(
+        context.struct_field_order[&destination],
+        [required, optional]
+    );
+    assert_eq!(context.struct_fields[&destination][&required], ty);
+    for (rows, field) in [
+        (&context.optional_struct_fields, optional),
+        (&context.nullable_struct_fields, optional),
+        (&context.mutable_struct_fields, required),
+    ] {
+        assert!(!rows.contains_key(&populated));
+        assert!(rows[&destination].contains(&field));
+    }
+    assert!(!context.json_struct_field_keys.contains_key(&populated));
+    assert_eq!(
+        context.json_struct_field_keys[&destination][&required],
+        "key"
+    );
 }
 
 #[test]

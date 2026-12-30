@@ -28,8 +28,8 @@ fn is_space_name(resolver: &Resolver, expr: &Expr) -> bool {
     };
     resolver
         .lookup(name.name)
-        .and_then(|id| resolver.get_symbol(id))
-        .is_some_and(|symbol| symbol.kind == SymbolKind::Space)
+        .and_then(|id| resolver.bare_space_def_id(id))
+        .is_some()
 }
 
 /// Collect the identifier segments of a nested member chain
@@ -94,7 +94,7 @@ fn space_operand_namespace(
         }
         _ => return None,
     };
-    (resolver.get_symbol(def_id)?.kind == SymbolKind::Space).then_some(namespace)
+    resolver.bare_space_def_id(def_id).map(|_| namespace)
 }
 
 fn mark_space_operand(resolver: &mut Resolver, namespace: Option<radix_lexer::Symbol>) {
@@ -627,8 +627,7 @@ fn resolve_reducta_expr(
     errors: &mut Vec<SemanticError>,
 ) {
     let space_source = matches!(&reducta.source.kind, ExprKind::Ident(ident)
-        if resolver.lookup(ident.name).and_then(|id| resolver.get_symbol(id))
-            .is_some_and(|symbol| symbol.kind == SymbolKind::Space));
+        if resolver.lookup(ident.name).and_then(|id| resolver.bare_space_def_id(id)).is_some());
     if !space_source {
         resolve_expr(resolver, interner, &reducta.source, errors);
     }
@@ -699,8 +698,7 @@ fn resolve_map_expr(
 ) {
     for source in &map.sources {
         let space_source = matches!(&source.kind, ExprKind::Ident(ident)
-            if resolver.lookup(ident.name).and_then(|id| resolver.get_symbol(id))
-                .is_some_and(|symbol| symbol.kind == SymbolKind::Space));
+            if resolver.lookup(ident.name).and_then(|id| resolver.bare_space_def_id(id)).is_some());
         if !space_source {
             resolve_expr(resolver, interner, source, errors);
         }

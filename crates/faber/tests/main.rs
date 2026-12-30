@@ -6,10 +6,13 @@
 //! target for CI's crate-level hygiene check. Feature gates stay on each
 //! module as its own `#![cfg(...)]`.
 
+mod agent_run_test;
 mod bare_discovery_test;
 mod check_annotation_stage_lints_test;
 #[cfg(feature = "mir-clif")]
 mod clif_alloc_probe_test;
+#[cfg(feature = "mir-clif")]
+mod clif_async_timer_pipeline_test;
 #[cfg(feature = "mir-clif")]
 mod clif_byte_list_probe_test;
 #[cfg(feature = "mir-clif")]
@@ -56,6 +59,7 @@ mod emitter_route_integration_test;
 #[cfg(unix)]
 mod emitter_test_emission_test;
 mod exit_status_test;
+mod explicit_argv_test;
 mod external_inf_preflight_test;
 mod fhir_integration_test;
 #[cfg(feature = "hir-fhir")]
@@ -116,6 +120,7 @@ mod tensor_lift_jit_test;
 #[cfg(all(feature = "run", feature = "mir-clif"))]
 mod test_jobs_cli_test;
 mod typescript_package_plugin_test;
+mod unified_kernel_order_test;
 mod verify_library_cli_test;
 mod wide_integer_lir_cli_test;
 

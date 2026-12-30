@@ -1084,11 +1084,30 @@ impl CollectionKernelPlan {
             | CollectionKernelPlan::LaneGrid { .. }
             | CollectionKernelPlan::SingleLane => Ok(()),
             CollectionKernelPlan::GridReduce {
+                source_resource,
+                virtual_extents,
+                rank,
+                result_presence,
                 workgroup,
                 partials_cap,
                 group_shape,
                 ..
             } => {
+                let source_valid = match (source_resource, virtual_extents) {
+                    (Some(_), None) => result_presence.is_none(),
+                    (None, Some(extents)) => {
+                        extents.len() == usize::from(*rank)
+                            && !extents.is_empty()
+                            && extents
+                                .iter()
+                                .try_fold(1u64, |n, extent| n.checked_mul(*extent))
+                                .is_some()
+                    }
+                    _ => false,
+                };
+                if !source_valid {
+                    return Err(PlanValidationError::GridReduceInvalidSource);
+                }
                 if *workgroup == 0 || !workgroup.is_power_of_two() {
                     return Err(PlanValidationError::NonPowerOfTwoWorkgroup {
                         workgroup_x: *workgroup,

@@ -94,6 +94,16 @@ pub fn serve_route<H: Host + ?Sized>(
             None => return None,
         });
     }
+    if leaf::has_external_fallback(route) {
+        let Ok(args) = external_opener_args(opener) else {
+            return Some(Err(fault_record_value("InvalidArgument", route)));
+        };
+        return Some(match leaf::serve_external_fallback(route, &args) {
+            Some(Ok(reply)) => Ok(reply_to_values(reply)),
+            Some(Err(error)) => Err(leaf_error_value(&error)),
+            None => return None,
+        });
+    }
     None
 }
 
@@ -170,8 +180,9 @@ fn unsigned_byte_list(opener: &Value) -> Option<Vec<u8>> {
 /// empty nested array is `Arg::Strs([])`, and one unsupported child rejects a recursive list as
 /// a whole. Top-level omission happens in `opener_leaf_args`, so that rejected list can itself
 /// disappear from the positional arguments rather than failing the request here. Maps and ledgers
-/// keep only string-key/string-value pairs; ledger iteration retains insertion order, while
-/// hash-map iteration has no ordering promise. No input cell is mutated.
+/// keep string-keyed entries whose values convert recursively via `value_to_arg`; ledger iteration
+/// retains insertion order, while hash-map iteration has no ordering promise. No input cell is
+/// mutated.
 fn value_to_arg(value: &Value) -> Option<Arg> {
     match value {
         Value::Nil | Value::Unit => Some(Arg::Nil),
@@ -210,10 +221,10 @@ fn value_to_arg(value: &Value) -> Option<Arg> {
                 let MapKey::Str(name) = key else {
                     continue;
                 };
-                let Value::Str(text) = value else {
+                let Some(arg) = value_to_arg(value) else {
                     continue;
                 };
-                fields.push((name.clone(), text.to_string()));
+                fields.push((name.clone(), arg));
             }
             Some(Arg::Map(fields))
         }
@@ -223,10 +234,10 @@ fn value_to_arg(value: &Value) -> Option<Arg> {
                 let MapKey::Str(name) = key else {
                     continue;
                 };
-                let Value::Str(text) = value else {
+                let Some(arg) = value_to_arg(value) else {
                     continue;
                 };
-                fields.push((name.clone(), text.to_string()));
+                fields.push((name.clone(), arg));
             }
             Some(Arg::Map(fields))
         }
@@ -415,9 +426,64 @@ pub fn fault_record_value(kind: &str, path: &str) -> Value {
     Value::Map(Rc::new(RefCell::new(map)))
 }
 
+/// Losslessly convert a runner opener for an external `@owner/pkg:*` route.
+///
+/// Arrays remain `Arg::List` even when every element fits in `u8` (never coerced to
+/// `Arg::Bytes`), explicit `Value::Bytes` stay `Arg::Bytes`, and unsupported values
+/// or non-string map keys return an error instead of being silently dropped.
+fn external_opener_args(opener: &Value) -> Result<Vec<Arg>, &'static str> {
+    match opener {
+        Value::Array(items) => items.borrow().iter().map(external_value_to_arg).collect(),
+        Value::Unit | Value::Nil => Ok(Vec::new()),
+        other => Ok(vec![external_value_to_arg(other)?]),
+    }
+}
+
+fn external_value_to_arg(value: &Value) -> Result<Arg, &'static str> {
+    match value {
+        Value::Nil => Ok(Arg::Nil),
+        Value::Bool(value) => Ok(Arg::Bool(*value)),
+        Value::Int(value) => Ok(Arg::Int(*value)),
+        Value::Float(value) => Ok(Arg::Float(*value)),
+        Value::Str(text) => Ok(Arg::Str(text.to_string())),
+        Value::Bytes(bytes) => Ok(Arg::Bytes(bytes.to_vec())),
+        Value::Array(items) => items
+            .borrow()
+            .iter()
+            .map(external_value_to_arg)
+            .collect::<Result<Vec<Arg>, _>>()
+            .map(Arg::List),
+        Value::Map(map) => {
+            let mut fields = Vec::new();
+            for (key, val) in map.borrow().iter() {
+                let MapKey::Str(name) = key else {
+                    return Err("external route map keys must be strings");
+                };
+                fields.push((name.clone(), external_value_to_arg(val)?));
+            }
+            Ok(Arg::Map(fields))
+        }
+        Value::Ledger(ledger) => {
+            let mut fields = Vec::new();
+            for (key, val) in ledger.borrow().iter() {
+                let MapKey::Str(name) = key else {
+                    return Err("external route ledger keys must be strings");
+                };
+                fields.push((name.clone(), external_value_to_arg(val)?));
+            }
+            Ok(Arg::Map(fields))
+        }
+        _ => Err("unsupported external route argument value"),
+    }
+}
+
 #[cfg(test)]
 #[path = "routes_test.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "routes_fallback_test.rs"]
+mod fallback_tests;
 
 #[cfg(test)]
 #[path = "db_routes_test.rs"]

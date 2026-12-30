@@ -14,16 +14,21 @@ Each `<target>/` directory builds a standalone `faber-emit-<target>` plugin over
 | `go/` | `faber-emit-go` | `+++ sexp hir` |
 | `metal/` | `faber-emit-metal` | `+++ sexp kir` (Apple Metal MSL) |
 | `python/` | `faber-emit-python` | `+++ sexp hir` |
-| `rust/` | `faber-emit-rust` | `+++ sexp hir` (+ embedded `runtime/rust`) |
+| `rust/` | in-process only (no standalone binary) | `+++ sexp hir` (+ embedded `runtime/rust`) |
 | `swift/` | `faber-emit-swift` | `+++ sexp hir` |
 | `ts/` | `faber-emit-ts` | `+++ sexp hir` |
 
 ## Building and staging locally
 
+The full bundle (`faber-full`) links these emitters in-process; that is the
+supported distribution form. For isolated testing of the standalone plugin
+binaries with a bare CLI, build and stage them yourself:
+
 ```sh
-./scripta/build-emitters              # builds debug emitters into target/emitters/
-./scripta/build-emitters --release    # builds release emitters into target/emitters/
-./scripta/build-emitters rust metal   # builds a subset
+cargo build -p faber-emit-c -p faber-emit-metal   # subset as needed
+mkdir -p target/emitters
+cp target/debug/faber-emit-c target/debug/faber-emit-metal target/emitters/
+FABER_BARE_PLUGIN_DIR="$PWD/target/emitters" target/debug/faber-bare targets
 ```
 
-The full bundle links these emitters in-process. For isolated testing with staged binaries, run `FABER_BARE_PLUGIN_DIR="$PWD/target/emitters" target/debug/faber-bare targets`. Bare ignores installed first-party plugins unless a directory is explicitly selected.
+Bare ignores installed first-party plugins unless a directory is explicitly selected.

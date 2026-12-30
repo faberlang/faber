@@ -16,7 +16,7 @@ pub struct EmitOptions {
     pub allow_local_imports: bool,
 }
 
-fn unsupported(message: &str) -> CodegenError {
+pub(crate) fn unsupported(message: &str) -> CodegenError {
     CodegenError {
         message: message.into(),
         args: vec![radix_diagnostics::DiagnosticArg::new(

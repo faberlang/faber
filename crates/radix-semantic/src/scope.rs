@@ -3207,6 +3207,28 @@ impl Resolver {
         }
     }
 
+    /// Resolve a bare binding definition to the space it denotes, if any.
+    ///
+    /// A same-file space declaration binds directly (`SymbolKind::Space`). A selective
+    /// import (`import … let { Grid }`) or a co-located test section's view of an
+    /// `@ public` space binds through an import binding whose nominal space definition
+    /// is recorded in the selective-import index; resolving through it makes the bare
+    /// name denote the same domain in iteration, query, index, and relation positions
+    /// as in `point<…>` type positions.
+    #[must_use]
+    pub fn bare_space_def_id(&self, def_id: DefId) -> Option<DefId> {
+        if self
+            .get_symbol(def_id)
+            .is_some_and(|sym| sym.kind == SymbolKind::Space)
+        {
+            return Some(def_id);
+        }
+        self.selective_import_nominal(def_id).filter(|&nominal| {
+            self.get_symbol(nominal)
+                .is_some_and(|sym| sym.kind == SymbolKind::Space)
+        })
+    }
+
     /// Collect all axes reachable from a syntactic [`radix_syntax::SpaceExpr`].
     #[must_use]
     pub fn space_expr_axes(&self, expr: &radix_syntax::SpaceExpr) -> Vec<(DefId, LexSymbol)> {

@@ -279,6 +279,17 @@ int main(int argc, char **argv) {
     /* Text. */
     check_text("concat", faber_concat(&arena, faber_LTA.s, faber_LBC.s), "abc");
     check_text("join", faber_join(&arena, 3, faber_LXE.s, faber_int_text(&arena, -12), faber_LBANG.s), "x=-12!");
+    {
+        char scratch[] = "[0.0, 0.0]";
+        faber_text sealed = faber_text_from_cstr(&arena, scratch);
+        check_text("from_cstr ascii", sealed, "[0.0, 0.0]");
+        check_int("from_cstr ascii bytes", faber_text_hdr(sealed)->bytes, 10);
+        check_int("from_cstr ascii cps", faber_text_hdr(sealed)->cps, 10);
+        check_text("from_cstr join", faber_join(&arena, 2, sealed, faber_LBANG.s), "[0.0, 0.0]!");
+        faber_text utf8 = faber_text_from_cstr(&arena, "é!");
+        check_int("from_cstr utf8 bytes", faber_text_hdr(utf8)->bytes, 3);
+        check_int("from_cstr utf8 cps", faber_text_hdr(utf8)->cps, 2);
+    }
     check_text("quoted", faber_quoted(&arena, faber_LQE.s), "\"q\\\"\\\\\\n\\t\\r\\u{1b}e\"");
     check_text("text uppercase latin-1", faber_text_case(&arena, faber_LUNICODE.s, true), " HÉLLO ");
     check_text("text lowercase latin-1", faber_text_case(&arena, faber_LUNICODE_UPPER.s, false), " héllo ");

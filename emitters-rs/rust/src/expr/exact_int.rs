@@ -3634,22 +3634,26 @@ fn proven_fitting_store(
     (proof.interval.lo >= lo.max(min) && proof.interval.hi <= hi.min(max)).then_some(proof)
 }
 
-/// The bare narrowed store for a proven-fitting value. When the cell holds
-/// the value envelope, the whole tree computes natively in the cell's own
-/// width — always so when the intermediate fact holds (the envelope is then
-/// the interval the store check proved the cell holds), and over a strictly
-/// positive-divisor `/` `%` even when the intermediates escape the interval.
-/// Otherwise a proof with an envelope carrier computes the tree in the
-/// carrier (64 bits or less, inside the ruling-17a cap) and narrows once; a
-/// proof with neither keeps the exact computation and its cap traps, and
-/// only the provably-never-taken store check disappears.
+/// The bare narrowed store for a proven-fitting value. When the proof has a
+/// native envelope carrier (64 bits or less, inside the ruling-17a cap) and
+/// the cell holds the value envelope, the whole tree computes natively in the
+/// cell's own width — always so when the intermediate fact holds (the envelope
+/// is then the interval the store check proved the cell holds), and over a
+/// strictly positive-divisor `/` `%` even when the intermediates escape the
+/// interval. Otherwise a proof with an envelope carrier computes the tree in
+/// the carrier and narrows once; a proof without a native carrier (such as an
+/// `i128` envelope wider than every ≤64-bit carrier, matching
+/// [`native_envelope_fits`]) keeps the exact computation and its cap rules,
+/// and only the provably-never-taken store check disappears.
 fn write_proven_fitting_store(
     emitter: &mut ExprEmitter<'_, '_>,
     source: &HirExpression,
     proof: &exact_int_range::RangeProof,
     width: NumericWidth,
 ) -> Result<(), CodegenError> {
-    if !emitter.policy.in_const_item {
+    if !emitter.policy.in_const_item
+        && let Some(carrier) = exact_int_range::native_carrier(proof)
+    {
         if let Some(envelope) = proof.envelope
             && let Some((lo, hi)) = width.integer_range()
             && envelope.lo >= lo
@@ -3657,20 +3661,18 @@ fn write_proven_fitting_store(
         {
             return write_native_tree(emitter, source, width, 0, false);
         }
-        if let Some(carrier) = exact_int_range::native_carrier(proof) {
-            emitter.writer.write("(");
-            // A parent rank above every operator rank makes the tree
-            // parenthesize its own top level, so the narrowing cast reads the
-            // whole tree and not just its rightmost leaf (`a + b - 150` at a
-            // `u16` carrier must store as `(a + b - 150_u16) as u8`, since a
-            // bare `150_u16 as u8` would fold the cast into the leaf).
-            write_native_tree(emitter, source, carrier, u8::MAX, false)?;
-            emitter.writer.write(&format!(
-                " as {})",
-                crate::types::numeric_carrier_rust_type(width)
-            ));
-            return Ok(());
-        }
+        emitter.writer.write("(");
+        // A parent rank above every operator rank makes the tree
+        // parenthesize its own top level, so the narrowing cast reads the
+        // whole tree and not just its rightmost leaf (`a + b - 150` at a
+        // `u16` carrier must store as `(a + b - 150_u16) as u8`, since a
+        // bare `150_u16 as u8` would fold the cast into the leaf).
+        write_native_tree(emitter, source, carrier, u8::MAX, false)?;
+        emitter.writer.write(&format!(
+            " as {})",
+            crate::types::numeric_carrier_rust_type(width)
+        ));
+        return Ok(());
     }
     emitter.writer.write("(");
     write_exact(emitter, source, true)?;
@@ -4575,3 +4577,7 @@ fn mirror(op: HirBinOp) -> HirBinOp {
         other => other,
     }
 }
+
+#[cfg(test)]
+#[path = "exact_int_test.rs"]
+mod exact_int_test;

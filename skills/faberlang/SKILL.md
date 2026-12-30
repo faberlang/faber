@@ -1,6 +1,6 @@
 ---
 name: "faberlang"
-description: "Build, test and change the code in the Faber repository: the 80-member Rust workspace (Five-IR + norma:isa pipeline, Cranelift/device/cluster runtimes, in-tree emitters-rs/ and Stage-2 emitters-gen/), pure-Faber emitters/ and tools/, Stage-0/1/2 bootstrap, the faber CLI and v2 IR cache, Norma, locale packs, grammar sources, and the corpus. Use when changing this repository itself. For writing, checking or reviewing .fab source, use the faber skill instead."
+description: "Build, test and change the code in the Faber repository: the 80-member Rust workspace (Five-IR + faber:isa pipeline, Cranelift/device/cluster runtimes, in-tree emitters-rs/ and Stage-2 emitters-gen/), pure-Faber emitters/ and tools/, Stage-0/1/2 bootstrap, the faber CLI and v2 IR cache, Norma, locale packs, grammar sources, and the corpus. Use when changing this repository itself. For writing, checking or reviewing .fab source, use the faber skill instead."
 ---
 
 # Faberlang (maintainer)
@@ -320,9 +320,9 @@ Source (.fab) ──► radix-lexer ──► radix-parser ──► radix-synta
                                                         JIT / AOT)       proven_range)     │
                                                                              │        ┌────┴────┐
                                                                              ▼        ▼         ▼
-                                                                        norma:isa   CPU KIR   GPU KIR
+                                                                        faber:isa   CPU KIR   GPU KIR
                                                                       (30 modules)  (radix-  (metal/cuda/
-                                                                      + norma:object kir-clif) amd/wgsl)
+                                                                      + faber:object kir-clif) amd/wgsl)
                                                                              │
                                                                   isa / llvm / wasm32 /
                                                                   aarch64 / x86_64
@@ -360,7 +360,7 @@ Source (.fab) ──► radix-lexer ──► radix-parser ──► radix-synta
      device-kernel IR (schema `1`) with interval, alignment, and uniformity
      lattices; executes on CPU via `radix-kir-clif` and lowers to Metal, CUDA
      PTX, and AMD LLVM IR / direct gfx942 HSACO.
-   - **`norma:isa` + `norma:object`:** 30 pure-Faber virtual ISA modules
+   - **`faber:isa` + `faber:object`:** 30 pure-Faber virtual ISA modules
      (`native/norma/src/isa.fab` + 29 submodules under `native/norma/src/isa/`)
      paired with zero-dependency Mach-O, ELF, and COFF object writers
      (`native/norma/src/object/{macho,elf,coff}.fab`).
@@ -372,16 +372,16 @@ Source (.fab) ──► radix-lexer ──► radix-parser ──► radix-synta
      `isa`, `llvm`, `wasm`, `wasm32`, `metal`, `cuda`, `wgsl`, `stablehlo`,
      `aarch64`, `x86_64`, `python`, `blood`, `odin`, `basic`, `evm`, `cobol`,
      `pascal`, `fortran`, `haskell`, `sexp`. Standalone pure-Faber plugins
-     consuming canonical S-exp IR via `norma:sexp` / `norma:{hir,air,mir,lir,kir}`,
+     consuming canonical S-exp IR via `faber:sexp` / `faber:{hir,air,mir,lir,kir}`,
      verified by `python3 scripta/check-public-emitters`.
    - **`emitters-rs/` (9 Rust plugins + AMD subcrates + `faber-rt-rust`):**
      `amd`, `c`, `cuda`, `go`, `metal`, `python`, `rust`, `swift`, `ts`. Keep a
      strict IR-only dependency boundary (no parser, semantic frontend, or device
      runtime; `crates/radix-hygiene/tests/emitter_isolation.rs` guards compiler
-     ↔ emitter isolation). Build and stage into `target/emitters/` with
-     `./scripta/build-emitters [--release] [<target> ...]`, or link in-process
-     via `faber-emitter-api` / `faber-bundle` (supporting zero-serialization
-     `EmitterInput::SealedIr`).
+     ↔ emitter isolation). Link in-process via `faber-emitter-api` /
+     `faber-bundle` (supporting zero-serialization `EmitterInput::SealedIr`);
+     standalone binaries are built per-crate with cargo for bare-CLI
+     isolated testing (`FABER_BARE_PLUGIN_DIR`), not distributed.
    - **`emitters-gen/` (5 Stage-2 generated Rust emitter crates):**
      `fortran`, `haskell`, `isa`, `wasm`, `wgsl`, generated from `emitters/*`
      and linked into `faber-bundle` (`faber-full`). `emitters-gen/isa`
@@ -408,16 +408,26 @@ emitters (`emitters-gen/`) build through a deterministic three-stage bootstrap:
    `./scripta/check-target-fab-generated`.
 2. **Stage-1 (`faber-thin` → `faber-gen-norma` + `emitters-gen/*`):**
    Build `cargo build --locked -p faber-bundle --bin faber-thin --no-default-features --features emit-rust`
-   (links `faber_cli` + in-process `faber-emit-rust`). Run
-   `./scripta/generate-fab-emitters --faber target/debug/faber-thin [TARGET ...]`
-   to emit `faber-gen-norma` and selected `emitters-gen/{fortran,haskell,isa,wasm,wgsl}`
-   sources into `target/generated-emitters/` (write-if-changed preserves Cargo
-   mtimes).
+   (links `faber_cli` + in-process `faber-emit-rust`). Wrapper build
+   scripts (`emitters-gen/stage1_build.rs`, shared) invoke that
+   `faber-thin` binary at build time to emit their package
+   (`native/norma` fingerprinted into `faber-gen-norma`;
+   `emitters/{fortran,haskell,pascal,isa,wasm,wgsl}` and
+   `native/agent` with external Norma), failing closed when no thin
+   binary (`FABER_THIN_BIN` or `target/{release,debug}/faber-thin`)
+   and no pre-generated cache (`FABER_GENERATED_EMITTERS_DIR`) exist.
+   Registration is the wrapper crate itself — there is no script
+   target list. `./scripta/generate-fab-emitters [--faber PATH]
+   [--out DIR] [TARGET ...]` is the orchestrator: it locates or
+   builds `faber-thin`, then cargo-builds the selected gen crates
+   with `FABER_THIN_BIN` set, refreshing the `--out` cache
+   (write-if-changed) for locked-release reuse.
 3. **Stage-2 (`faber-full`):**
-   Generate all five emitters by omitting the optional target list. Build
-   `cargo build --locked -p faber-bundle --bin faber-full`. The default
-   `all-emitters` feature is required. Missing generated providers fail
-   the full build. The managed `faber` command selects this variant by default.
+   Build `cargo build --locked -p faber-bundle --bin faber-full` after
+   Stage-1's thin exists. The default `all-emitters` feature is
+   required (it also enables `agent`). Generation failures in
+   wrapper build scripts fail the build directly. The managed
+   `faber` command selects this variant by default.
 
 ## Default-on v2 IR Cache & Out-of-Place IR Docs
 
@@ -460,7 +470,7 @@ and `--library-home native`):
     with the unified JS host runtime in
     `emitters/wasm/runtime/{core,browser,host,tensor,vector}.mjs`
     (`instantiateFaber`).
-  - **`emitters/wasm32/` (`faber-emit-wasm32`):** Greenfield LIR + `norma:isa`
+  - **`emitters/wasm32/` (`faber-emit-wasm32`):** Greenfield LIR + `faber:isa`
     stack-planned Wasm 1.0 binary emitter with 64 KiB linear memory and Sermo
     `__faber_answer` host dispatch (`emitters/wasm32/README.md`).
 - **Scope & execution:** GPU/device kernel launch is out of scope for Wasm
@@ -516,8 +526,8 @@ positional). Diagnostics and runtime messages retain original Faber names. See
   compiler/IR/emitter namespaces (`air`, `emitter`, `hir`, `ir`, `isa`, `kir`,
   `lir`, `mir`, `object`), and **1** retired `math.fab` (rejected with `E1873`
   on public import and excluded from `faber doc norma`). Imports accept both
-  `norma:*` and the `faber:*` alias, using English module names in every locale;
-  use `faber doc norma` / `faber doc norma:<module>` to inspect live APIs.
+  `faber:<module>` and the `norma:<module>` alias, using English module names in every locale;
+  use `faber doc norma` / `faber doc faber:<module>` to inspect live APIs.
   Native I/O leaves live in `crates/faber-leaf`; proof packages live in
   `corpus/norma/`. Compiler-owned receiver intrinsics live in
   `crates/radix-intrinsics/src/`.

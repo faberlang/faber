@@ -65,6 +65,9 @@ pub mod wrap;
 mod fault_family_roundtrip_test;
 
 #[cfg(test)]
+mod intrinsic_projection_roundtrip_test;
+
+#[cfg(test)]
 mod implied_range_emit_test;
 
 #[cfg(test)]

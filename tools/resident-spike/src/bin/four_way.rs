@@ -8,8 +8,8 @@ use faber_cli::package;
 use faber_emitter_api::{EmitterRequest, InProcessEmitter};
 use radix::module::semantic::view_qualification::ViewRequirements;
 use radix::module::{
-    codegen::{input::CodegenAnalysis, Target},
-    driver::normalize_section_text,
+    codegen::{Target, input::CodegenAnalysis},
+    driver::{SectionFormat, SectionStream, normalize_section_text, split_frontmatter},
 };
 use radix::program::{analyze, qualify};
 use std::{
@@ -125,6 +125,7 @@ impl Case {
                 }
             };
             let _ = std::io::stdout().flush();
+            let _ = std::io::stderr().flush();
             unsafe { libc::_exit(status) }
         }
         self.jobs.push(Job {
@@ -283,15 +284,12 @@ fn one(case: &mut Case, path: &str, mode: &str, saved: &Path, source: &str) -> R
     };
     let cfg = package::product_locale_base().with_target(target);
     let mut cfg = package::KernelPolicy::default().apply(cfg, Some(&p));
-    let (mut graph, cache, views) = if replay {
-        let (graph, views) =
-            snapshot::load(saved, path, p.clone(), mode, &case.dir.join("read.tsv"))?;
-        (graph, None, views)
+    let (mut graph, cache) = if replay {
+        (
+            snapshot::load(saved, path, p.clone(), mode, &case.dir.join("read.tsv"))?,
+            None,
+        )
     } else {
-        let views = ViewRequirements::default();
-        if target == Target::HirFhir {
-            cfg.entry_views = Some((p.clone(), views.clone()));
-        }
         let (graph, cache) = analyze::analyze_package_retaining_library_cache(
             &cfg,
             &p,
@@ -301,9 +299,8 @@ fn one(case: &mut Case, path: &str, mode: &str, saved: &Path, source: &str) -> R
         if graph.nodes.len() != 1 || graph.spec.manifest_backed {
             return Err("requires one standalone source".into());
         }
-        cfg.entry_views = None;
         if mode == "save" {
-            snapshot::save(saved, path, source, &graph, &views)?;
+            snapshot::save(saved, path, source, &graph)?;
             return Ok(());
         }
         if matches!(mode, "carried" | "artifact") {
@@ -321,8 +318,6 @@ fn one(case: &mut Case, path: &str, mode: &str, saved: &Path, source: &str) -> R
                 let mut rebuilt =
                     radix::module::hir::artifact::load_package_unit_artifact(artifact)
                         .map_err(|e| format!("{e:?}"))?;
-                rebuilt.types.scaled_contractions = node.analysis.types.scaled_contractions;
-                rebuilt.types.tensor_permutations = node.analysis.types.tensor_permutations;
                 if std::env::var_os("FOUR_RESTORE_RANGES").is_some() {
                     rebuilt.shape_obligations.exact_host_exprs =
                         node.analysis.shape_obligations.exact_host_exprs;
@@ -336,14 +331,15 @@ fn one(case: &mut Case, path: &str, mode: &str, saved: &Path, source: &str) -> R
             let mut linked =
                 snapshot::standalone(p.clone(), node.module_segments, reader, node.analysis);
             analyze::link_snapshot_entry(&mut linked).map_err(diag)?;
-            (linked, None, views)
+            (linked, None)
         } else {
-            (graph, Some(cache), views)
+            (graph, Some(cache))
         }
     };
     qualify::evaluate_emitter_initializers(&mut graph, &cfg).map_err(diag)?;
     let entry = graph.entry.as_ref().ok_or("missing entry")?;
     let unit = &graph.nodes[entry].analysis;
+    let views = unit.view_requirements();
     if std::env::var_os("FOUR_TRACE").is_some() {
         eprintln!(
             "expression ranges={} local ranges={}",
@@ -390,14 +386,7 @@ fn one(case: &mut Case, path: &str, mode: &str, saved: &Path, source: &str) -> R
         });
     }
     qualify_views(&views, Target::MirClif)?;
-    let mut native = cfg.with_target(Target::MirClif);
-    if let Some(reader) = graph.nodes[entry]
-        .locale_pack
-        .clone()
-        .or_else(|| graph.locale_pack.clone())
-    {
-        native = native.with_resolved_locale_pack(reader);
-    }
+    let native = cfg.with_target(Target::MirClif);
     qualify::qualify_program(&mut graph, &native).map_err(diag)?;
     if std::env::var_os("FOUR_TRACE").is_some() {
         let unit = &graph.nodes[graph.entry.as_ref().unwrap()].analysis;
@@ -529,7 +518,11 @@ fn main() {
     let worker = root.join(format!("worker-{}", std::process::id()));
     fs::create_dir(&worker).unwrap();
     package::register_clif_runtime();
-    for line in fs::read_to_string(&args[2]).unwrap().lines() {
+    for line in fs::read_to_string(&args[2])
+        .unwrap()
+        .lines()
+        .filter(|l| !l.is_empty())
+    {
         let (id, path) = line.split_once('\t').unwrap();
         let t = Instant::now();
         let dir = root.join(id);
@@ -547,7 +540,14 @@ fn main() {
         let want = if replay {
             fs::read_to_string(saved.join("oracle")).unwrap()
         } else {
-            normalize_section_text(src.split_once("+++ text stdout\n").unwrap().1)
+            let split = split_frontmatter(&src).unwrap();
+            let text = split
+                .stream_sections()
+                .into_iter()
+                .find(|s| s.stream == SectionStream::Stdout && s.format == SectionFormat::Text)
+                .map(|s| s.content)
+                .expect("missing +++ text stdout section");
+            normalize_section_text(text)
         };
         if mode == "save" {
             fs::write(saved.join("oracle"), &want).unwrap();

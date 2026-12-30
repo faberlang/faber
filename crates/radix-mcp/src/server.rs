@@ -28,7 +28,11 @@ use std::path::Path;
 /// Keeping these behind a trait keeps `radix-mcp` decoupled from CLI/packaging
 /// crates while allowing `faber mcp serve` to expose embedded `explain`,
 /// `doc` (`norma:*`), and in-memory `format` tools over the same MCP session.
-pub trait HostServices {
+///
+/// Implementations must be `Send + Sync`: in-process hosts
+/// (`faber-compiler-host`) move the whole server onto a worker
+/// thread, so a non-`Send` service would make `Server` unmovable.
+pub trait HostServices: Send + Sync {
     /// Look up a Faber diagnostic code, language term, or built-in type.
     ///
     /// # Errors
@@ -143,12 +147,12 @@ impl Server {
         vec![
             ToolDefinition {
                 name: "faber_check_source".to_owned(),
-                description: "Typecheck and lint an in-memory Faber (.fab) source snippet without writing files or executing code. Returns structured diagnostics with codes, severities, and 1-based line/column spans.".to_owned(),
+                description: "Typecheck and lint inline Faber source.".to_owned(),
                 input_schema: json!({
                     "type": "object",
                     "properties": {
-                        "source": { "type": "string", "description": "Raw .fab document text (including optional +++ frontmatter)." },
-                        "name": { "type": "string", "description": "Optional virtual file label for diagnostics (default: '<memory>.fab')." }
+                        "source": { "type": "string" },
+                        "virtual_filename": { "type": "string", "default": "<memory>.fab" }
                     },
                     "required": ["source"],
                     "additionalProperties": false
@@ -157,11 +161,11 @@ impl Server {
             },
             ToolDefinition {
                 name: "faber_check_file".to_owned(),
-                description: "Typecheck and lint a .fab file inside the configured workspace roots without executing code. Returns structured diagnostics with codes, severities, and 1-based line/column spans.".to_owned(),
+                description: "Typecheck and lint a workspace file.".to_owned(),
                 input_schema: json!({
                     "type": "object",
                     "properties": {
-                        "path": { "type": "string", "description": "Path to a .fab file inside the allowed workspace roots." }
+                        "path": { "type": "string" }
                     },
                     "required": ["path"],
                     "additionalProperties": false
@@ -170,17 +174,17 @@ impl Server {
             },
             ToolDefinition {
                 name: "faber_document_symbols".to_owned(),
-                description: "Return the hierarchical symbol outline (classes, functions, enums, interfaces, fields, methods, variants, constants) for a workspace .fab file or inline source.".to_owned(),
-                input_schema: source_or_path_schema(&[]),
+                description: "Outline declarations in a file or inline source.".to_owned(),
+                input_schema: source_or_path_schema(),
                 annotations: ToolAnnotations::read_only("List Faber Document Symbols"),
             },
             ToolDefinition {
                 name: "faber_workspace_symbols".to_owned(),
-                description: "Search for symbols (classes, functions, methods, fields, enums, variants, constants) across all .fab files inside the configured workspace roots.".to_owned(),
+                description: "Find workspace symbols by case-insensitive substring.".to_owned(),
                 input_schema: json!({
                     "type": "object",
                     "properties": {
-                        "query": { "type": "string", "description": "Case-insensitive substring query (empty string lists all indexed workspace symbols)." }
+                        "query": { "type": "string", "default": "" }
                     },
                     "additionalProperties": false
                 }),
@@ -188,43 +192,32 @@ impl Server {
             },
             ToolDefinition {
                 name: "faber_hover".to_owned(),
-                description: "Inspect inferred types, callable signatures, and # doc comments for a symbol in a .fab file or inline source. Address by symbol name (e.g. 'Point.sum', 'Color.Red', 'add') OR 1-based line and column.".to_owned(),
-                input_schema: source_or_path_schema(&[
-                    ("symbol", json!({ "type": "string", "description": "Exact symbol name or qualified Container.member name (e.g. 'Point.sum')." })),
-                    ("line", json!({ "type": "integer", "minimum": 1, "description": "1-based line number (used with 'column')." })),
-                    ("column", json!({ "type": "integer", "minimum": 1, "description": "1-based Unicode character column (used with 'line')." })),
-                ]),
+                description:
+                    "Inspect type, signature and docs in a file or source by symbol or line and Unicode column."
+                        .to_owned(),
+                input_schema: navigation_schema(false),
                 annotations: ToolAnnotations::read_only("Inspect Faber Symbol Hover"),
             },
             ToolDefinition {
                 name: "faber_definition".to_owned(),
-                description: "Find declaration location(s) in a .fab file or inline source by symbol name (e.g. 'Point.sum') OR 1-based line and column.".to_owned(),
-                input_schema: source_or_path_schema(&[
-                    ("symbol", json!({ "type": "string", "description": "Exact symbol name or qualified Container.member name." })),
-                    ("line", json!({ "type": "integer", "minimum": 1, "description": "1-based line number (used with 'column')." })),
-                    ("column", json!({ "type": "integer", "minimum": 1, "description": "1-based Unicode character column (used with 'line')." })),
-                ]),
+                description: "Locate declarations in a file or source by symbol or line and Unicode column.".to_owned(),
+                input_schema: navigation_schema(false),
                 annotations: ToolAnnotations::read_only("Find Faber Definition"),
             },
             ToolDefinition {
                 name: "faber_references".to_owned(),
-                description: "Find all references in a .fab file or inline source by symbol name OR 1-based line and column, returning 1-based locations and source line snippets.".to_owned(),
-                input_schema: source_or_path_schema(&[
-                    ("symbol", json!({ "type": "string", "description": "Exact symbol name or qualified Container.member name." })),
-                    ("line", json!({ "type": "integer", "minimum": 1, "description": "1-based line number (used with 'column')." })),
-                    ("column", json!({ "type": "integer", "minimum": 1, "description": "1-based Unicode character column (used with 'line')." })),
-                    ("include_declaration", json!({ "type": "boolean", "description": "Whether to include the declaration site (default: true)." })),
-                ]),
+                description: "Find references in a file or source by symbol or line and Unicode column.".to_owned(),
+                input_schema: navigation_schema(true),
                 annotations: ToolAnnotations::read_only("Find Faber References"),
             },
             ToolDefinition {
                 name: "faber_format_source".to_owned(),
-                description: "Format an in-memory Faber (.fab) document into canonical source text without modifying disk.".to_owned(),
+                description: "Format inline Faber source without writing a file.".to_owned(),
                 input_schema: json!({
                     "type": "object",
                     "properties": {
-                        "source": { "type": "string", "description": "Raw .fab document text to format." },
-                        "name": { "type": "string", "description": "Optional virtual file label (default: '<memory>.fab')." }
+                        "source": { "type": "string" },
+                        "virtual_filename": { "type": "string", "default": "<memory>.fab" }
                     },
                     "required": ["source"],
                     "additionalProperties": false
@@ -233,28 +226,20 @@ impl Server {
             },
             ToolDefinition {
                 name: "faber_emit_ir".to_owned(),
-                description: "Emit canonical S-expression IR ('hir', 'mir', 'kir', or 'lir') on demand in memory without modifying disk or executing code.".to_owned(),
-                input_schema: source_or_path_schema(&[
-                    ("stage", json!({
-                        "type": "string",
-                        "enum": ["hir", "mir", "kir", "lir"],
-                        "description": "Target IR lowering stage ('hir', 'mir', 'kir', or 'lir')."
-                    })),
-                    ("profile", json!({
-                        "type": "string",
-                        "description": "Optional KIR target profile ('cranelift', 'metal', 'nvptx-sm80', 'amdgcn-gfx942', 'wgsl'; default: 'cranelift')."
-                    })),
-                ]),
+                description:
+                    "Emit S-expression IR from source or a file. KIR requires a file path."
+                        .to_owned(),
+                input_schema: ir_schema(),
                 annotations: ToolAnnotations::read_only("Emit Faber S-Expression IR"),
             },
             ToolDefinition {
                 name: "faber_explain".to_owned(),
-                description: "Look up an embedded Faber diagnostic code (e.g. 'E0308', 'W0064'), language keyword/operator ('fn', 'match', '←'), or built-in type ('list', 'string', 'map').".to_owned(),
+                description: "Explain a diagnostic, keyword, operator or built-in type.".to_owned(),
                 input_schema: json!({
                     "type": "object",
                     "properties": {
-                        "query": { "type": "string", "description": "Diagnostic code, keyword, operator, concept, or built-in type name." },
-                        "locale": { "type": "string", "description": "Optional code/reader locale (e.g. 'en', 'la')." }
+                        "query": { "type": "string" },
+                        "locale": { "type": "string" }
                     },
                     "required": ["query"],
                     "additionalProperties": false
@@ -263,12 +248,12 @@ impl Server {
             },
             ToolDefinition {
                 name: "faber_corpus_search".to_owned(),
-                description: "Search embedded corpus examples by query, including source text and metadata.".to_owned(),
+                description: "Find examples in the embedded Faber corpus.".to_owned(),
                 input_schema: json!({
                     "type": "object",
                     "properties": {
-                        "query": { "type": "string", "description": "Non-empty search terms." },
-                        "locale": { "type": "string", "description": "Optional reader locale (e.g. en or la)." }
+                        "query": { "type": "string" },
+                        "locale": { "type": "string" }
                     },
                     "required": ["query"],
                     "additionalProperties": false
@@ -277,11 +262,12 @@ impl Server {
             },
             ToolDefinition {
                 name: "faber_doc".to_owned(),
-                description: "Read embedded Norma standard library documentation ('norma' to list modules, or 'norma:fs', 'norma:json', etc.) or document a confined workspace .fab file.".to_owned(),
+                description: "Read documentation for norma, norma:<module> or a workspace file."
+                    .to_owned(),
                 input_schema: json!({
                     "type": "object",
                     "properties": {
-                        "target": { "type": "string", "description": "'norma', 'norma:<module>', or a workspace-confined .fab file path." }
+                        "target": { "type": "string" }
                     },
                     "required": ["target"],
                     "additionalProperties": false
@@ -414,6 +400,28 @@ impl Server {
         }
     }
 
+    /// Dispatch one tool call directly, without stdio JSON-RPC framing or the
+    /// `initialize` handshake. Shared by `tools/call` handling and in-process
+    /// hosts (e.g. `faber-compiler-host` answering `faber:compiler/*` routes);
+    /// unknown tools return an error-text result rather than a protocol error.
+    pub fn call_tool(&mut self, name: &str, arguments: &Value) -> CallToolResult {
+        match name {
+            "faber_check_source" => self.tool_check_source(arguments),
+            "faber_check_file" => self.tool_check_file(arguments),
+            "faber_document_symbols" => self.tool_document_symbols(arguments),
+            "faber_workspace_symbols" => self.tool_workspace_symbols(arguments),
+            "faber_hover" => self.tool_hover(arguments),
+            "faber_definition" => self.tool_definition(arguments),
+            "faber_references" => self.tool_references(arguments),
+            "faber_format_source" => self.tool_format_source(arguments),
+            "faber_emit_ir" => self.tool_emit_ir(arguments),
+            "faber_explain" => self.tool_explain(arguments),
+            "faber_doc" => self.tool_doc(arguments),
+            "faber_corpus_search" => self.tool_corpus_search(arguments),
+            other => CallToolResult::err_text(format!("unknown MCP tool '{other}'")),
+        }
+    }
+
     fn handle_call_tool(&mut self, id: RequestId, params: Option<Value>) -> OutgoingResponse {
         if !self.initialized {
             return OutgoingResponse::err(
@@ -431,27 +439,7 @@ impl Server {
             );
         };
 
-        let tool_result = match call.name.as_str() {
-            "faber_check_source" => self.tool_check_source(&call.arguments),
-            "faber_check_file" => self.tool_check_file(&call.arguments),
-            "faber_document_symbols" => self.tool_document_symbols(&call.arguments),
-            "faber_workspace_symbols" => self.tool_workspace_symbols(&call.arguments),
-            "faber_hover" => self.tool_hover(&call.arguments),
-            "faber_definition" => self.tool_definition(&call.arguments),
-            "faber_references" => self.tool_references(&call.arguments),
-            "faber_format_source" => self.tool_format_source(&call.arguments),
-            "faber_emit_ir" => self.tool_emit_ir(&call.arguments),
-            "faber_explain" => self.tool_explain(&call.arguments),
-            "faber_doc" => self.tool_doc(&call.arguments),
-            "faber_corpus_search" => self.tool_corpus_search(&call.arguments),
-            other => {
-                return OutgoingResponse::err(
-                    Some(id),
-                    ERR_INVALID_PARAMS,
-                    format!("unknown MCP tool '{other}'"),
-                );
-            }
-        };
+        let tool_result = self.call_tool(&call.name, &call.arguments);
 
         match serde_json::to_value(tool_result) {
             Ok(value) => OutgoingResponse::ok(id, value),
@@ -466,10 +454,12 @@ impl Server {
     fn tool_check_source(&self, arguments: &Value) -> CallToolResult {
         let Ok(args) = serde_json::from_value::<CheckSourceArgs>(arguments.clone()) else {
             return CallToolResult::err_text(
-                "invalid arguments for faber_check_source: expected { source: string, name?: string }",
+                "invalid arguments for faber_check_source: expected { source: string, virtual_filename?: string }",
             );
         };
-        let label = args.name.unwrap_or_else(|| "<memory>.fab".to_owned());
+        let label = args
+            .virtual_filename
+            .unwrap_or_else(|| "<memory>.fab".to_owned());
         let analysis = self
             .workspace
             .inspect_ephemeral_source(&label, &args.source);
@@ -731,10 +721,12 @@ impl Server {
     fn tool_format_source(&self, arguments: &Value) -> CallToolResult {
         let Ok(args) = serde_json::from_value::<CheckSourceArgs>(arguments.clone()) else {
             return CallToolResult::err_text(
-                "invalid arguments for faber_format_source: expected { source: string, name?: string }",
+                "invalid arguments for faber_format_source: expected { source: string, virtual_filename?: string }",
             );
         };
-        let label = args.name.unwrap_or_else(|| "<memory>.fab".to_owned());
+        let label = args
+            .virtual_filename
+            .unwrap_or_else(|| "<memory>.fab".to_owned());
         match self.config.host.format_source(&label, &args.source) {
             Ok(formatted) => CallToolResult::ok_json(json!({
                 "document": label,
@@ -779,7 +771,7 @@ impl Server {
             (None, Some(source)) => {
                 let label = args
                     .input
-                    .name
+                    .virtual_filename
                     .clone()
                     .unwrap_or_else(|| "<memory>.fab".to_owned());
                 (label, source.clone(), None)
@@ -791,7 +783,7 @@ impl Server {
             source: &source,
             path: canonical_path.as_deref(),
             stage,
-            profile: args.profile.as_deref(),
+            profile: args.kir_profile.as_deref(),
             overlays: Some(self.workspace.overlays()),
         };
         match self.config.host.emit_ir(&request) {
@@ -889,7 +881,7 @@ impl Server {
             }
             (None, Some(source)) => {
                 let label = input
-                    .name
+                    .virtual_filename
                     .clone()
                     .unwrap_or_else(|| "<memory>.fab".to_owned());
                 let analysis = self.workspace.inspect_ephemeral_source(&label, source);
@@ -922,7 +914,7 @@ struct WorkspaceSymbolsArgs {
 struct CheckSourceArgs {
     source: String,
     #[serde(default)]
-    name: Option<String>,
+    virtual_filename: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -937,7 +929,7 @@ struct DocumentInputArgs {
     #[serde(default)]
     source: Option<String>,
     #[serde(default)]
-    name: Option<String>,
+    virtual_filename: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -946,7 +938,7 @@ struct EmitIrArgs {
     input: DocumentInputArgs,
     stage: String,
     #[serde(default)]
-    profile: Option<String>,
+    kir_profile: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -988,28 +980,37 @@ struct DocArgs {
     target: String,
 }
 
-fn source_or_path_schema(extra: &[(&str, Value)]) -> Value {
-    let mut properties = serde_json::Map::new();
-    properties.insert(
-        "path".to_owned(),
-        json!({ "type": "string", "description": "Workspace-confined path to a .fab file (mutually exclusive with 'source')." }),
-    );
-    properties.insert(
-        "source".to_owned(),
-        json!({ "type": "string", "description": "Inline .fab document text (mutually exclusive with 'path')." }),
-    );
-    properties.insert(
-        "name".to_owned(),
-        json!({ "type": "string", "description": "Optional virtual file label when passing 'source'." }),
-    );
-    for (key, value) in extra {
-        properties.insert((*key).to_owned(), value.clone());
-    }
+fn source_or_path_schema() -> Value {
     json!({
         "type": "object",
-        "properties": Value::Object(properties),
+        "properties": {
+            "path": { "type": "string" },
+            "source": { "type": "string" },
+            "virtual_filename": { "type": "string" }
+        },
         "additionalProperties": false
     })
+}
+
+fn navigation_schema(references: bool) -> Value {
+    let mut schema = source_or_path_schema();
+    let fields = &mut schema["properties"];
+    fields["symbol"] = json!({"type":"string"});
+    fields["line"] = json!({"type":"integer","minimum":1});
+    fields["column"] = json!({"type":"integer","minimum":1});
+    if references {
+        fields["include_declaration"] = json!({"type":"boolean","default":true});
+    }
+    schema
+}
+
+fn ir_schema() -> Value {
+    let mut schema = source_or_path_schema();
+    schema["properties"]["stage"] =
+        json!({"type":"string","enum":IrStage::ALL.map(IrStage::as_str)});
+    schema["properties"]["kir_profile"] = json!({"type":"string"});
+    schema["required"] = json!(["stage"]);
+    schema
 }
 
 fn resolve_line_col_byte(

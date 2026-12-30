@@ -199,9 +199,17 @@ impl KernelPrinter<'_> {
                 ..
             } => {
                 let (from, from_ty) = self.expr(from)?;
+                let invariants = if self.word_induction {
+                    self.loop_word_invariants(body)
+                } else {
+                    Vec::new()
+                };
                 // The bound is reevaluated on every iteration, after body mutations.
                 let snapshot = self.facts.snapshot_flow();
                 self.facts.invalidate_assigned_in(body);
+                for invariant in &invariants {
+                    self.facts.push_flow_guard(invariant, true);
+                }
                 let (to, to_ty) = self.expr(to)?;
                 if from_ty != to_ty || !matches!(from_ty, Ty::I32 | Ty::U32 | Ty::I64 | Ty::U64) {
                     return Err(not_yet(
@@ -226,8 +234,16 @@ impl KernelPrinter<'_> {
             }
             Stmt::Loop { body } => {
                 self.line("while (true) {");
+                let invariants = if self.word_induction {
+                    self.loop_word_invariants(body)
+                } else {
+                    Vec::new()
+                };
                 let snapshot = self.facts.snapshot_flow();
                 self.facts.invalidate_assigned_in(body);
+                for invariant in &invariants {
+                    self.facts.push_flow_guard(invariant, true);
+                }
                 self.block(body)?;
                 self.facts.restore_flow(snapshot);
                 self.line("}");

@@ -19,7 +19,7 @@ use crate::paths::normalize_path;
 use radix_module::semantic::passes::visibility_annotation::VisibilityTier;
 
 /// Derive a deterministic virtual filesystem path for a carried provider unit.
-fn carried_provider_virtual_path(
+pub(crate) fn carried_provider_virtual_path(
     parent_path: &Path,
     import_path: &str,
     source_root: &Path,
@@ -81,6 +81,7 @@ fn carried_provider_export_surface(
 /// package graph nodes and explicit link edges.
 pub(crate) struct CarriedExpandCtx<'a> {
     pub(crate) spec: &'a PackageSpec,
+    pub(crate) provider_path: Option<fn(&Path, &str, &Path) -> PathBuf>,
     pub(crate) package_name: Option<&'a String>,
     pub(crate) locale_pack: Option<&'a radix_module::locale::LocalePack>,
     pub(crate) nodes: &'a mut BTreeMap<ModuleId, AnalyzedProgramNode>,
@@ -158,14 +159,21 @@ pub(crate) fn expand_carried_provider_nodes(
                 ]);
             }
         };
-        let provider_path =
-            carried_provider_virtual_path(parent_path, import_path, &ctx.spec.source_root);
-        let mut provider_segments = module_segments_for_file(
+        let provider_path = ctx.provider_path.unwrap_or(carried_provider_virtual_path)(
+            parent_path,
+            import_path,
             &ctx.spec.source_root,
-            &provider_path,
-            None,
-            &ctx.spec.templates,
         );
+        let mut provider_segments = if ctx.provider_path.is_some() {
+            crate::modules::module_segments_for_virtual_file(&ctx.spec.source_root, &provider_path)
+        } else {
+            module_segments_for_file(
+                &ctx.spec.source_root,
+                &provider_path,
+                None,
+                &ctx.spec.templates,
+            )
+        };
         if provider_segments.is_empty() {
             provider_segments = vec![
                 import_path
@@ -174,7 +182,14 @@ pub(crate) fn expand_carried_provider_nodes(
                     .collect(),
             ];
         }
-        let provider_id = ModuleId::for_spec(ctx.spec, provider_segments.clone());
+        let provider_id = if ctx.provider_path.is_some() {
+            ModuleId {
+                package: parent_id.package.clone(),
+                segments: provider_segments.clone(),
+            }
+        } else {
+            ModuleId::for_spec(ctx.spec, provider_segments.clone())
+        };
         if let Some(real_path) = ctx.real_nodes.get(&provider_id) {
             return Err(vec![
                 crate::package_diagnostic_error(format!(
@@ -187,14 +202,17 @@ pub(crate) fn expand_carried_provider_nodes(
         }
         let provider_export_surface =
             carried_provider_export_surface(&provider_analysis.hir, &provider_analysis.interner);
-        for binding in bindings {
-            unit_links.insert(binding.to_owned(), provider_path.clone());
+        for binding in &bindings {
+            unit_links.insert((*binding).to_owned(), provider_path.clone());
             if authored {
                 parent_namespace_exports
-                    .insert(binding.to_owned(), provider_export_surface.clone());
+                    .insert((*binding).to_owned(), provider_export_surface.clone());
             }
-            ctx.imports
-                .insert_local(parent_id.clone(), binding.to_owned(), provider_id.clone());
+            ctx.imports.insert_local(
+                parent_id.clone(),
+                (*binding).to_owned(),
+                provider_id.clone(),
+            );
         }
         if ctx.visited.insert(provider_path.clone()) {
             let nested_exports = expand_carried_provider_nodes(
@@ -207,24 +225,41 @@ pub(crate) fn expand_carried_provider_nodes(
                 provider_export_surface.keys().cloned().collect();
             // Virtual paths are graph addresses, not nominal identities. Provider-form edges
             // already carry the actual module identity in the consumer's file interface.
-            let identity = parent_analysis
-                .interner
-                .lookup(if authored {
-                    import_path
-                } else {
-                    radix_module::semantic::deprecated_io::CONSOLE_NAMESPACE
-                })
-                .and_then(|binding| parent_analysis.resolver.namespace_file_identity(binding))
-                .cloned()
-                .or_else(|| {
-                    import_path.split_once(':').map(|(provider, module)| {
-                        radix_module::file_interface::InterfaceLibraryIdentity {
-                            provider: provider.to_owned(),
-                            package: None,
-                            module_path: module.split('/').map(str::to_owned).collect(),
-                        }
+            let identity = if authored {
+                bindings
+                    .iter()
+                    .copied()
+                    .chain(std::iter::once(import_path))
+                    .find_map(|name| {
+                        parent_analysis
+                            .interner
+                            .lookup(name)
+                            .and_then(|binding| {
+                                parent_analysis.resolver.namespace_file_identity(binding)
+                            })
+                            .cloned()
                     })
-                });
+            } else {
+                parent_analysis
+                    .interner
+                    .lookup(radix_module::semantic::deprecated_io::CONSOLE_NAMESPACE)
+                    .and_then(|binding| parent_analysis.resolver.namespace_file_identity(binding))
+                    .cloned()
+            }
+            .or_else(|| {
+                import_path.split_once(':').map(|(provider, module)| {
+                    let canonical_provider = if provider == "faber" {
+                        "norma"
+                    } else {
+                        provider
+                    };
+                    radix_module::file_interface::InterfaceLibraryIdentity {
+                        provider: canonical_provider.to_owned(),
+                        package: None,
+                        module_path: module.split('/').map(str::to_owned).collect(),
+                    }
+                })
+            });
             let export_identity = if let Some(identity) = identity {
                 provider_analysis.module_identity = Some(identity.clone());
                 crate::file_interface::ExportIdentityContext {
@@ -289,6 +324,7 @@ pub fn link_snapshot_entry(graph: &mut super::AnalyzedProgram) -> Result<(), Vec
     node.namespace_exports = expand_carried_provider_nodes(
         &mut CarriedExpandCtx {
             spec: &graph.spec,
+            provider_path: None,
             package_name: None,
             locale_pack: node.locale_pack.as_ref(),
             nodes: &mut graph.nodes,
@@ -312,3 +348,7 @@ pub fn link_snapshot_entry(graph: &mut super::AnalyzedProgram) -> Result<(), Vec
     )?;
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "analyze_carried_test.rs"]
+mod analyze_carried_test;

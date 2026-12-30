@@ -28,6 +28,7 @@ use radix_mir::device::{
     MirDeviceFunctionMetadata, MirDeviceFunctionMetadataMap, MirRefusedBackends,
 };
 use radix_mir::layout::MirTensorStorageLayout;
+use radix_mir::names::unique_kernel_entry_name;
 use radix_mir::{
     MirBlock, MirBlockId, MirCallee, MirFunction, MirFunctionId, MirFunctionOrigin,
     MirFunctionVisibility, MirKernelShaderStage, MirLocal, MirLocalId, MirOperand, MirParam,
@@ -127,6 +128,7 @@ fn fixture_metadata(program: &MirProgram) -> MirDeviceFunctionMetadataMap {
                     width_refusal: None,
                     tier: radix_mir::device::KernelTier::Default,
                     prelaunch: None,
+                    symbol_suffix: None,
                 },
             )
         })
@@ -918,6 +920,7 @@ fn synthetic_row(function_id: u32) -> (MirFunctionId, MirDeviceFunctionMetadata)
             width_refusal: None,
             tier: radix_mir::device::KernelTier::Default,
             prelaunch: None,
+            symbol_suffix: None,
         },
     )
 }

@@ -1,5 +1,6 @@
 // Regression coverage for size parameter indexing.
 use crate::module::RustCodegen;
+use radix_codegen_shared::Codegen;
 use radix_hir::{
     DefId, HirBlock, HirExpression, HirFunction, HirId, HirItem, HirItemKind, HirModule, HirParam,
     HirStatement,
@@ -151,4 +152,108 @@ fn membership_includes_methods_and_only_size_parameters() {
     assert!(codegen.def_is_size_param(method_size));
     assert!(!codegen.def_is_size_param(type_id));
     assert!(!codegen.def_is_size_param(ordinary));
+}
+
+#[test]
+fn emitted_size_store_matches_linear_lookup() {
+    use radix_hir::{
+        HirExpressionKind, HirLocal, HirLocalSize, HirParamMode, HirStatementKind, HirTypeParam,
+        HirTypeParamConstraint,
+    };
+    use radix_syntax::GenericParamKind;
+    use radix_types::{IndexExpr, NumericWidth};
+
+    for count in [32, 64] {
+        let ids = Ids::new();
+        let mut interner = Interner::new();
+        let mut types = TypeTable::new();
+        let void = types.primitive(Primitive::Void);
+        let u64_ty = types.sized_numeric(Primitive::Int, NumericWidth::U64);
+        let size_name = interner.intern("N");
+        let size_def = ids.def();
+        let extent = types.intern_index(IndexExpr::Param(size_name));
+        let shape = types.intern_index(IndexExpr::Tuple(vec![extent]));
+        let tensor = types.tensor_with_shape(u64_ty, shape);
+        let mut items = Vec::new();
+        for i in 0..count {
+            let name = interner.intern(&format!("function_{i}"));
+            let mut function = func(name, vec![], void, block(vec![], None));
+            if i == count - 1 {
+                function.type_params.push(HirTypeParam {
+                    def_id: size_def,
+                    kind: GenericParamKind::Size,
+                    name: size_name,
+                    span: span(),
+                    constraint: HirTypeParamConstraint::Any,
+                    default: None,
+                    domain: None,
+                });
+                function.params.push(HirParam {
+                    def_id: ids.def(),
+                    name: interner.intern("tensor"),
+                    ty: tensor,
+                    mode: HirParamMode::Owned,
+                    optional: false,
+                    sponte: false,
+                    default: None,
+                    span: span(),
+                });
+                function.body = Some(block(
+                    vec![HirStatement {
+                        id: ids.hir(),
+                        kind: HirStatementKind::Local(HirLocal {
+                            def_id: ids.def(),
+                            name: interner.intern("value"),
+                            ty: Some(u64_ty),
+                            init: Some(HirExpression {
+                                id: ids.hir(),
+                                kind: HirExpressionKind::Path(size_def),
+                                ty: Some(u64_ty),
+                                span: span(),
+                            }),
+                            mutable: false,
+                            is_await: false,
+                            runtime_provided: false,
+                            await_store: None,
+                            size: HirLocalSize::None,
+                        }),
+                        span: span(),
+                    }],
+                    None,
+                ));
+            }
+            items.push(HirItem {
+                annotations: vec![],
+                id: ids.hir(),
+                def_id: ids.def(),
+                kind: HirItemKind::Function(Box::new(function)),
+                span: span(),
+            });
+        }
+        let hir = module(items);
+        let indexed = RustCodegen::new_with_types(&hir, &interner, &types);
+        let linear = RustCodegen::new_with_types(&hir, &interner, &types);
+        linear.linear_size_param_lookup.set(true);
+        let a = indexed
+            .generate(&hir, &types, &interner)
+            .expect("indexed emission")
+            .code;
+        let b = linear
+            .generate(&hir, &types, &interner)
+            .expect("linear emission")
+            .code;
+        assert_eq!(a, b);
+        assert!(a.contains("faber::exact::store::<u64>("), "{a}");
+        let store = a
+            .split("faber::exact::store::<u64>((")
+            .nth(1)
+            .expect("narrowing store");
+        assert!(
+            store.starts_with("N) as i128, \"size parameter\")"),
+            "{store}"
+        );
+        assert!(a.contains(".magnitudines()[0]"), "{a}");
+        assert_eq!(indexed.size_param_item_visits.get(), 0);
+        assert!(linear.size_param_item_visits.get() > 0);
+    }
 }

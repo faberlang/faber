@@ -26,9 +26,15 @@ main {
 
         if args.length() ≡ 2 and args[1] ≢ "-" {
             if fs.is_directory(args[1]) {
-                if args[0] ≡ "build-files" then console.write_partial(api.build_files(args[1]))
-                else if args[0] ≡ "build" then console.write_partial(api.build_package(args[1]))
-                else console.write_partial(api.emit_package(args[1]))
+                if args[0] ≡ "build-files" {
+                    console.write_partial(api.build_files(args[1]))
+                }
+                elif args[0] ≡ "build" {
+                    console.write_partial(api.build_package(args[1]))
+                }
+                else {
+                    console.write_partial(api.emit_package(args[1]))
+                }
 
                 process.exit_process(0)
             }
@@ -39,8 +45,12 @@ main {
             doc ← protocol.read_all_stdin()
         }
 
-        if args[0] ≡ "emit" then console.write_partial(api.emit_document(doc))
-        else console.write_partial(api.build_document(doc))
+        if args[0] ≡ "emit" {
+            console.write_partial(api.emit_document(doc))
+        }
+        else {
+            console.write_partial(api.build_document(doc))
+        }
     }
     catch err {
         protocol.write_refusal("refusal", "unsupported", "python_unsupported", "hir", "§"(err))

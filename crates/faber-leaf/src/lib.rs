@@ -27,6 +27,8 @@ mod sha256;
 mod tls_roots;
 mod value;
 
+/// Non-blocking cross-process Unix-domain multiplexed channels for `channel:*`.
+pub mod channel;
 /// Wall/process clocks and blocking sleep for `tempus:*`; civil datetime logic lives in Norma.
 pub mod clock;
 /// SQLite sessions, prepared statements, transactions, and structured database faults for `db:*`.
@@ -38,13 +40,19 @@ pub mod fs;
 mod fs_lock;
 /// HTTP/1.1 client/server resources for `http:*` and the Rust-only binary download API.
 pub mod http;
+/// Non-blocking HTTP/1.1 codec, WebSocket framer, slab/timer, and Unix socket/TLS primitives.
+pub(crate) mod http_reactor;
 /// Host snapshots for `machina:specimen`: cached replay or wait-bounded macOS collection.
 pub mod machine;
 /// Host-installed device capability provider and neutral carrier.
 pub mod machine_capability;
+/// Autonomous OSPF-lite Link-State + zero-copy multi-hop routing mesh for `mesh:*`.
+pub mod mesh;
 /// Child processes, environment reads, working directory, and program argv for `processus:*`.
 /// Process exit belongs to the host adapter rather than this module's route dispatcher.
 pub mod process;
+/// Non-blocking `kqueue`/`epoll` supervised child-process pool backing `faber:process/pool_*`.
+pub(crate) mod process_pool;
 /// Console byte/text I/O, terminal size/raw/key controls, and terminal/EOF probes for
 /// `consolum:*`, not the `print` statement.
 pub mod stdio;
@@ -53,6 +61,9 @@ pub mod tcp;
 /// WebSocket connection/framing routes, including upgrades of accepted HTTP request streams.
 pub mod websocket;
 
+/// Composable, independently referenceable per-family service descriptors and registry.
+pub mod registry;
+
 /// Error identities and structured failure records, defined in the internal `error` module.
 /// `FsError` and `FsErrorKind` are compatibility aliases for the shared leaf error types.
 pub use error::{FsError, FsErrorKind, LeafError, LeafErrorKind};
@@ -60,62 +71,11 @@ pub use error::{FsError, FsErrorKind, LeafError, LeafErrorKind};
 /// Runtime adapters translate these carriers; the crate does not borrow their runtime containers.
 pub use value::{Arg, Reply};
 
-/// Name test a leaf exposes; a pure lookup that runs no effect.
-type LeafIsRoute = fn(&str) -> bool;
-
-/// Synchronous dispatcher: None declines ownership; Some includes either success or failure.
-/// A recognized failure must not be mistaken for a reason to try a different provider.
-type LeafServe = fn(&str, &[Arg]) -> Option<Result<Reply, LeafError>>;
-
-/// Common dispatch order. Each pair must agree on exact route ownership; the two entry points
-/// traverse different members of the pair, so registration alone cannot enforce that agreement.
-/// First-match semantics make overlapping route names order-sensitive.
-const LEAVES: &[(LeafIsRoute, LeafServe)] = &[
-    (db::is_route, db::serve),
-    (fs::is_route, fs::serve),
-    (stdio::is_route, stdio::serve),
-    (process::is_route, process::serve),
-    (clock::is_route, clock::serve),
-    (entropy::is_route, entropy::serve),
-    (tcp::is_route, tcp::serve),
-    (http::is_route, http::serve),
-    (machine::is_route, machine::serve),
-    (websocket::is_route, websocket::serve),
-];
-
 /// Map a canonical `faber:<family>/<op>` built-in leaf route onto its internal leaf spelling,
 /// leaving legacy `<prefix>:<op>` and unrecognized routes unchanged.
 #[must_use]
 pub fn normalize_route(route: &str) -> std::borrow::Cow<'_, str> {
-    let Some(rest) = route.strip_prefix("faber:") else {
-        return std::borrow::Cow::Borrowed(route);
-    };
-    let Some((family, op)) = rest.split_once('/') else {
-        return std::borrow::Cow::Borrowed(route);
-    };
-    if op.is_empty() {
-        return std::borrow::Cow::Borrowed(route);
-    }
-    if family == "fs" {
-        return std::borrow::Cow::Borrowed(fs::legacy_route_for_op(op).unwrap_or(route));
-    }
-    if family == "machine" {
-        return std::borrow::Cow::Borrowed(machine::legacy_route_for_op(op).unwrap_or(route));
-    }
-    let legacy_prefix = match family {
-        "lock" => "seratura:",
-        "package_fs" => "package_fs:",
-        "console" | "stdio" => "consolum:",
-        "process" => "processus:",
-        "clock" => "tempus:",
-        "entropy" => "aleator:",
-        "tcp" => "caelum:",
-        "http" => "http:",
-        "websocket" => "websocket:",
-        "db" => "db:",
-        _ => return std::borrow::Cow::Borrowed(route),
-    };
-    std::borrow::Cow::Owned(format!("{legacy_prefix}{op}"))
+    registry::full_registry().normalize_route(route)
 }
 
 /// Test whether a registered leaf claims this exact route name, without executing its effects.
@@ -127,8 +87,7 @@ pub fn normalize_route(route: &str) -> std::borrow::Cow<'_, str> {
 /// is claimed even on hosts where executing it returns an unavailable-capability error.
 #[must_use]
 pub fn is_route(route: &str) -> bool {
-    let normalized = normalize_route(route);
-    LEAVES.iter().any(|(is_route, _)| is_route(&normalized))
+    registry::full_registry().is_route(route)
 }
 
 /// Dispatch a positional opener to the first leaf that recognizes `route`.
@@ -154,10 +113,25 @@ pub fn is_route(route: &str) -> bool {
 /// thread-creation failures into [`LeafError`]. Consult the selected module's `serve` contract
 /// for route-specific panic conditions.
 pub fn serve(route: &str, args: &[Arg]) -> Option<Result<Reply, LeafError>> {
-    let normalized = normalize_route(route);
-    LEAVES
-        .iter()
-        .find_map(|(_, serve)| serve(&normalized, args))
+    registry::full_registry().serve(route, args)
+}
+
+/// Whether an unmatched scoped route (`@owner/pkg:...`) currently has an active external
+/// transport fallback (either a registered `faber:channel` default peer or an active
+/// `faber:mesh` fallback node).
+#[must_use]
+pub fn has_external_fallback(route: &str) -> bool {
+    registry::full_registry().has_external_fallback(route)
+}
+
+/// Forward an unmatched scoped route (`@owner/pkg:...`) over an active external transport
+/// fallback, returning `None` when no fallback transport is registered.
+///
+/// Precedence: an explicit `faber:channel` default peer is checked first; when none is
+/// registered, the active `faber:mesh` node (explicitly pinned via `mesh:set_default_node`,
+/// or the sole running mesh node) forwards the call synchronously across the mesh.
+pub fn serve_external_fallback(route: &str, args: &[Arg]) -> Option<Result<Reply, LeafError>> {
+    registry::full_registry().serve_external_fallback(route, args)
 }
 
 #[cfg(test)]
@@ -186,15 +160,5 @@ pub(crate) static TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// session owners, so invoke this from an external coordinator, not a database callback. No
 /// failures are returned; teardown does not restart the leaves' resource-id counters.
 pub fn reset_execution_state() {
-    entropy::reset_seed();
-    process::reset_argv();
-    process::reset_script_path();
-    tcp::reset_handles();
-    fs_lock::reset();
-    fs::reset_readers();
-    http::reset_handles();
-    machine::reset_previous();
-    machine_capability::reset();
-    websocket::reset_handles();
-    db::reset_handles();
+    registry::full_registry().reset_execution_state();
 }

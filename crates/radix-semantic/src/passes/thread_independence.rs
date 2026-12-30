@@ -75,9 +75,6 @@ use radix_diagnostics::DiagnosticId;
 
 /// Default diagnostic ID for a lane whose independence cannot be established.
 const ISSUE: DiagnosticId = DiagnosticId::LaneIndependenceUnproven;
-/// A correctly placed lane return remains unavailable until lowering supports it.
-const ISSUE_RETURN_THREAD_LOWERING_PENDING: DiagnosticId =
-    DiagnosticId::ReturnThreadLoweringPending;
 
 /// One view operation, retained in construction order and undone by `mapped` at an access.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -971,6 +968,7 @@ fn is_pure_value_method(
                 && matches!(
                     entry.receiver,
                     IntrinsicReceiver::Numeric
+                        | IntrinsicReceiver::WordBits
                         | IntrinsicReceiver::Float
                         | IntrinsicReceiver::Decimal
                         | IntrinsicReceiver::Vector
@@ -1562,6 +1560,19 @@ fn tensor_shape_dims(ty: TypeId, types: &TypeTable) -> Option<Vec<radix_types::I
     }
 }
 
+/// The physical grid for a space uses axis positions, not the coordinate values.
+fn lane_domain_dims(ty: TypeId, types: &TypeTable) -> Option<Vec<radix_types::IndexId>> {
+    let mut ty = types.peel_access_marker(ty).1;
+    loop {
+        match types.get(ty) {
+            Type::Alias(_, target) => ty = *target,
+            Type::Space(space) => return Some(types.space_domain(*space)?.extents()),
+            Type::Tensor(..) => return tensor_shape_dims(ty, types),
+            _ => return None,
+        }
+    }
+}
+
 /// The binder at each physical axis when the address is exactly a permutation of the lane's bare
 /// coordinates. This shape-only fact is also recorded for legacy-accepted identity stores, so a
 /// second write cannot silently use a different permutation just because that write used the
@@ -1607,7 +1618,7 @@ fn permuted_lane_store(
     let Some(source_ty) = source.ty else {
         return false;
     };
-    let Some(domain) = tensor_shape_dims(source_ty, types) else {
+    let Some(domain) = lane_domain_dims(source_ty, types) else {
         return false;
     };
     let Some(root_ty) = aliases.root_types.get(&root).copied() else {
@@ -2348,6 +2359,24 @@ impl HirVisitor for BodyProof<'_> {
                 for arg in args {
                     self.visit_expr(&arg.expr);
                 }
+            }
+            // Space methods are statically checked expressions over point
+            // coordinates, not arbitrary user methods with unknown effects.
+            HirExpressionKind::MethodCall(receiver, name, _, args, _)
+                if args.is_empty()
+                    && receiver.ty.is_some_and(|ty| {
+                        let ty = self.types.peel_access_marker(ty).1;
+                        let Type::Point(space) = self.types.get(ty) else {
+                            return false;
+                        };
+                        self.types
+                            .resolve_space_ref_domain_readonly(space)
+                            .ok()
+                            .flatten()
+                            .is_some_and(|domain| domain.method(*name).is_some())
+                    }) =>
+            {
+                self.receiver(receiver);
             }
             HirExpressionKind::MethodCall(receiver, name, _, args, _) => {
                 if is_access_intrinsic(
@@ -3105,8 +3134,6 @@ impl HirVisitor for Scopes<'_> {
 /// such a body is itself a valid target.
 #[derive(Default)]
 struct ThreadReturns {
-    /// Whether this target requires the lowering-pending refusal for a correctly placed return.
-    refuse_lowering_pending: bool,
     /// Nested-body depths captured at active lane entries; last is the nearest candidate target.
     lane_nested_depths: Vec<u32>,
     /// Closure, reduction, scan, and sort body nesting, independent of sequential-loop nesting.
@@ -3234,11 +3261,7 @@ impl HirVisitor for ThreadReturns {
                 self.refuse(DiagnosticId::ReturnThreadWithValue, stmt);
             } else {
                 match self.lane_nested_depths.last() {
-                    Some(depth) if *depth == self.nested_body_depth => {
-                        if self.refuse_lowering_pending {
-                            self.refuse(ISSUE_RETURN_THREAD_LOWERING_PENDING, stmt);
-                        }
-                    }
+                    Some(depth) if *depth == self.nested_body_depth => {}
                     Some(_) => self.refuse(DiagnosticId::ReturnThreadInNestedBody, stmt),
                     None => self.refuse(DiagnosticId::ReturnThreadOutsideLane, stmt),
                 }
@@ -3259,10 +3282,8 @@ impl HirVisitor for ThreadReturns {
 /// Returns all structured findings, not a short-circuiting `Result`. An empty vector admits the
 /// checked forms under this pass's rules. Unknown facts and bounded-analysis failure cannot
 /// authorize an access that needs their evidence; unproved effects are refused. Kernel legality
-/// and borrow checks remain separate. `Target::HirFaber` preserves source HIR without lowering,
-/// so it skips only the lowering-pending refusal for correctly placed lane returns; placement
-/// refusals remain active. Thread-return placement is traversed even when there are no lane proofs
-/// to build. Findings are grouped by traversal: body independence and helper effects first, then
+/// and borrow checks remain separate. Thread-return placement is traversed even when there are
+/// no lane proofs to build. Findings are grouped by traversal: body independence and helper effects first, then
 /// module-wide thread-return placement. This is not a globally span-sorted
 /// list, and one source construct may violate more than one rule.
 ///
@@ -3318,7 +3339,7 @@ pub(crate) fn check_with_resolver(
     hir: &HirModule,
     types: &TypeTable,
     interner: &Interner,
-    target: Target,
+    _target: Target,
     resolver: Option<&crate::scope::Resolver>,
     lanes: Option<&crate::RadixLaneMetadata>,
     edge_policies: Option<&radix_hir::TensorEdgePolicyTable>,
@@ -3348,12 +3369,7 @@ pub(crate) fn check_with_resolver(
     if let Some(entry) = &hir.entry {
         scopes.check_body(&[], &FxHashMap::default(), entry, false);
     }
-    let mut thread_returns = ThreadReturns {
-        // Faber re-emission preserves analyzed HIR and has no MIR lowering step. Keep all
-        // placement refusals active there; only the lowering-specific refusal is inapplicable.
-        refuse_lowering_pending: target != Target::HirFaber,
-        ..ThreadReturns::default()
-    };
+    let mut thread_returns = ThreadReturns::default();
     thread_returns.visit_program(hir);
     scopes.errors.extend(thread_returns.errors);
     scopes.errors

@@ -176,6 +176,17 @@ impl super::FaberCodegen<'_> {
             return;
         }
 
+        // `@ faber kernel { suffix = "..." }` is unlocalized compiler syntax and
+        // reads `fields` directly so it round-trips identically after FHIR decode.
+        if let Some(suffix) = annotation.kernel_symbol_suffix(self.interner) {
+            writer.write("@ ");
+            writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Faber));
+            writer.write(" kernel { suffix = ");
+            self.write_quoted_symbol(suffix, writer);
+            writer.write(" }");
+            return;
+        }
+
         // `@ faber deprecated ...` and `@ faber allow/warn/deny(...)` carry their
         // directive head in `raw_args[0]` and render with their canonical syntax.
         if radix_syntax::AnnotationFamily::from_symbol(annotation.family, self.interner)

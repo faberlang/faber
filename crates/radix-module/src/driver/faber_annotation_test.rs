@@ -596,3 +596,164 @@ fn old_fn() → signed {
     let loaded = crate::hir::artifact::load_hir_sexp(&bytes).expect("load FHIR text");
     assert_eq!(loaded.deprecations, unit.deprecations);
 }
+
+#[test]
+fn faber_kernel_suffix_accepts_kernels_roundtrips_and_works_unlocalized_in_latin() {
+    let en_source = r#"
+@ public
+@ faber kernel { suffix = "cutlass" }
+kernel scale(tensor<f32, [4]> src, mut tensor<f32, [4]> dst) → void {
+    for from src at [i] thread lane let v {
+        dst[i] ← v * 2.0
+    }
+}
+"#;
+    let en_session = Session::new(en_config(Edition::Balbus, DiagnosticPolicy::default()));
+    let en_result = compile(&en_session, "kernel_suffix_en.fab", en_source, ModuleCompileRequest::default());
+    assert!(en_result.success(), "expected clean compile in en: {:?}", en_result.diagnostics);
+    let Some(crate::Output::Faber(en_out)) = en_result.output else {
+        panic!("expected emitted faber source");
+    };
+    let en_code = &en_out.code;
+    assert!(
+        en_code.contains("@ faber kernel { suffix = \"cutlass\" }"),
+        "expected formatter roundtrip of @ faber kernel directive, got:\n{en_code}"
+    );
+
+    let la_source = r#"
+@ publica
+@ faber kernel { suffix = "cutlass" }
+nucleum scala(tensor<f32, [4]> src, varia tensor<f32, [4]> dst) → vacuum {
+    itera ex src apud [i] filum lane sit v {
+        dst[i] ← v * 2.0
+    }
+}
+"#;
+    let la_session = Session::new(la_config(Edition::Balbus, DiagnosticPolicy::default()));
+    let la_result = compile(&la_session, "kernel_suffix_la.fab", la_source, ModuleCompileRequest::default());
+    assert!(la_result.success(), "expected clean compile in la: {:?}", la_result.diagnostics);
+    let Some(crate::Output::Faber(la_out)) = la_result.output else {
+        panic!("expected emitted latin faber source");
+    };
+    let la_code = &la_out.code;
+    assert!(
+        la_code.contains("@ faber kernel { suffix = \"cutlass\" }"),
+        "expected unlocalized @ faber kernel roundtrip in la, got:\n{la_code}"
+    );
+}
+
+#[test]
+fn faber_kernel_suffix_rejects_non_kernels_duplicates_and_invalid_payloads() {
+    let cases = [
+        (
+            "non_kernel_fn.fab",
+            r#"
+@ public
+@ faber kernel { suffix = "cutlass" }
+fn regular(signed x) → signed {
+    return x + 1
+}
+"#,
+        ),
+        (
+            "duplicate_directive.fab",
+            r#"
+@ public
+@ faber kernel { suffix = "a" }
+@ faber kernel { suffix = "b" }
+kernel dup(f32 x) → f32 {
+    return x + 1.0
+}
+"#,
+        ),
+        (
+            "empty_suffix.fab",
+            r#"
+@ public
+@ faber kernel { suffix = "" }
+kernel empty(f32 x) → f32 {
+    return x + 1.0
+}
+"#,
+        ),
+        (
+            "non_ascii_suffix.fab",
+            r#"
+@ public
+@ faber kernel { suffix = "café" }
+kernel unicode(f32 x) → f32 {
+    return x + 1.0
+}
+"#,
+        ),
+        (
+            "punctuation_suffix.fab",
+            r#"
+@ public
+@ faber kernel { suffix = "bad-name" }
+kernel punct(f32 x) → f32 {
+    return x + 1.0
+}
+"#,
+        ),
+        (
+            "unknown_field.fab",
+            r#"
+@ public
+@ faber kernel { prefix = "cutlass" }
+kernel unknown_field(f32 x) → f32 {
+    return x + 1.0
+}
+"#,
+        ),
+        (
+            "empty_braces.fab",
+            r#"
+@ public
+@ faber kernel {}
+kernel empty_braces(f32 x) → f32 {
+    return x + 1.0
+}
+"#,
+        ),
+    ];
+
+    let session = Session::new(en_config(Edition::Balbus, DiagnosticPolicy::default()));
+    for (path, source) in cases {
+        let result = compile(&session, path, source, ModuleCompileRequest::default());
+        assert!(!result.success(), "expected {path} to fail");
+        assert!(
+            result
+                .diagnostics
+                .iter()
+                .any(|d| d.diagnostic_id() == Some(DiagnosticId::FaberDirectiveInvalid)),
+            "expected E1792 FaberDirectiveInvalid for {path}, got: {:?}",
+            result.diagnostics
+        );
+    }
+}
+
+#[cfg(feature = "hir-fhir")]
+#[test]
+fn fhir_artifact_roundtrips_faber_kernel_symbol_suffix() {
+    let source = r#"
+@ public
+@ faber kernel { suffix = "cutlass" }
+kernel scale(f32 x) → f32 {
+    return x * 2.0
+}
+"#;
+    let session = Session::new(en_config(Edition::Balbus, DiagnosticPolicy::default()));
+    let unit = analyze_source(&session, "fhir_kernel_suffix.fab", source, AnalyzeRequest::default())
+        .expect("analyze succeeds");
+    let artifact = crate::hir::serialize::from_analyzed(&unit, "hash", "fhir_kernel_suffix.fab");
+    let bytes = radix_hir_fhir::encode_sexp(&artifact).expect("encode fhir");
+    let loaded = crate::hir::artifact::load_hir_sexp(&bytes).expect("load FHIR text");
+    let suffix = loaded
+        .hir
+        .items
+        .iter()
+        .find_map(|item| radix_hir::kernel_symbol_suffix_of(&item.annotations, &loaded.interner))
+        .map(|sym| loaded.interner.resolve(sym).to_owned());
+    assert_eq!(suffix.as_deref(), Some("cutlass"));
+}

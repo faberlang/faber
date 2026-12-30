@@ -1,11 +1,17 @@
 // Local macOS/arm64 experiment. Only run trusted fixtures from prepare.
 mod image;
+use radix::module::driver::{
+    normalize_section_text, split_frontmatter, SectionFormat, SectionStream,
+};
 use std::{
     fs,
     io::{ErrorKind, Read, Write},
     os::{fd::AsRawFd, unix::net::UnixStream},
     time::Instant,
 };
+
+const MAX_STREAM_BYTES: usize = 4 * 1024 * 1024;
+
 struct Case {
     path: String,
     entry: faber_rt_clif::Incipit,
@@ -14,32 +20,43 @@ struct Case {
     diagnostics: String,
     exit: Option<i32>,
 }
+
 impl Case {
     fn load(path: &str, imports: &image::Symbols, bytes: &[u8]) -> Result<Self, String> {
         let entry = image::load(bytes, imports)?;
-        let src = fs::read_to_string(path).unwrap();
-        let (meta, body) = src
-            .strip_prefix("+++ toml\n")
-            .unwrap()
-            .split_once("+++ faber\n")
-            .unwrap();
-        let doc = toml::from_str::<toml::Table>(meta).unwrap();
+        let src = fs::read_to_string(path).map_err(|e| e.to_string())?;
+        let split = split_frontmatter(&src).map_err(|e| e.to_string())?;
+        let meta = split
+            .frontmatter_text
+            .ok_or_else(|| "missing toml frontmatter".to_owned())?;
+        let doc = toml::from_str::<toml::Table>(meta).map_err(|e| e.to_string())?;
         let expect = doc.get("case").and_then(|c| c.get("expect"));
         let get = |key: &str| expect.and_then(|e| e.get(key));
         let exit = if get("exit_nonzero").and_then(|e| e.as_bool()) == Some(true) {
             None
         } else {
-            Some(get("exit").and_then(|e| e.as_integer()).unwrap_or(0) as i32)
+            let code = get("exit").and_then(|e| e.as_integer()).unwrap_or(0);
+            Some(i32::try_from(code).map_err(|_| "exit code out of range")?)
         };
         let err = match get("stderr_contains") {
             None => vec![],
             Some(toml::Value::String(s)) => vec![s.clone()],
-            Some(toml::Value::Array(a)) => {
-                a.iter().map(|s| s.as_str().unwrap().to_owned()).collect()
-            }
+            Some(toml::Value::Array(a)) => a
+                .iter()
+                .map(|s| {
+                    s.as_str()
+                        .map(str::to_owned)
+                        .ok_or_else(|| "non-string stderr_contains item".to_owned())
+                })
+                .collect::<Result<Vec<_>, _>>()?,
             _ => return Err("unsupported stderr predicate".into()),
         };
-        let out = body.split_once("+++ text stdout\n").unwrap().1.to_owned();
+        let out = split
+            .stream_sections()
+            .into_iter()
+            .find(|s| s.stream == SectionStream::Stdout && s.format == SectionFormat::Text)
+            .map(|s| s.content.to_owned())
+            .ok_or_else(|| "missing +++ text stdout section".to_owned())?;
         Ok(Self {
             path: path.into(),
             entry,
@@ -49,11 +66,11 @@ impl Case {
             exit,
         })
     }
+
     fn matches(&self, status: i32, out: &str, err: &str) -> bool {
         status >= 0
             && self.exit.map_or(status != 0, |x| x == status)
-            && radix::module::driver::normalize_section_text(&self.out)
-                == radix::module::driver::normalize_section_text(out)
+            && normalize_section_text(&self.out) == normalize_section_text(out)
             && self.err.iter().all(|s| {
                 if radix::module::diagnostics::is_flat_diagnostic_code(s) {
                     self.diagnostics
@@ -65,21 +82,36 @@ impl Case {
             })
     }
 }
+
 struct Worker {
     pid: i32,
     control: UnixStream,
     out: UnixStream,
     err: UnixStream,
+    out_buf: Vec<u8>,
+    err_buf: Vec<u8>,
     task: usize,
     start: Instant,
 }
-fn drain(stream: &mut UnixStream) -> String {
-    let mut bytes = vec![];
-    if let Err(e) = stream.read_to_end(&mut bytes) {
-        assert_eq!(e.kind(), ErrorKind::WouldBlock);
+
+fn drain_into(stream: &mut UnixStream, buf: &mut Vec<u8>) {
+    let mut chunk = [0_u8; 8192];
+    loop {
+        match stream.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => {
+                let room = MAX_STREAM_BYTES.saturating_sub(buf.len());
+                if room > 0 {
+                    buf.extend_from_slice(&chunk[..n.min(room)]);
+                }
+            }
+            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+            Err(e) if e.kind() == ErrorKind::WouldBlock => break,
+            Err(_) => break,
+        }
     }
-    String::from_utf8(bytes).unwrap()
 }
+
 impl Worker {
     fn spawn(cases: &[Case]) -> Self {
         let (control, mut child) = UnixStream::pair().unwrap();
@@ -91,8 +123,12 @@ impl Worker {
         if pid == 0 {
             drop(control);
             unsafe {
-                assert_eq!(libc::dup2(o.as_raw_fd(), 1), 1);
-                assert_eq!(libc::dup2(e.as_raw_fd(), 2), 2);
+                if libc::setpgid(0, 0) != 0
+                    || libc::dup2(o.as_raw_fd(), 1) < 0
+                    || libc::dup2(e.as_raw_fd(), 2) < 0
+                {
+                    libc::_exit(125);
+                }
             }
             let mut req = [0; 4];
             while child.read_exact(&mut req).is_ok() {
@@ -101,7 +137,11 @@ impl Worker {
                     break;
                 }
                 let code = unsafe { faber_rt_clif::run_program(vec![], cases[id as usize].entry) };
-                child.write_all(&code.to_ne_bytes()).unwrap();
+                let _ = std::io::stdout().flush();
+                let _ = std::io::stderr().flush();
+                if child.write_all(&code.to_ne_bytes()).is_err() {
+                    break;
+                }
             }
             unsafe { libc::_exit(0) }
         }
@@ -112,20 +152,35 @@ impl Worker {
             control,
             out,
             err,
+            out_buf: Vec::new(),
+            err_buf: Vec::new(),
             task: 0,
             start: Instant::now(),
         }
     }
+
     fn submit(&mut self, i: usize, n: usize) {
+        self.out_buf.clear();
+        self.err_buf.clear();
         self.task = i;
         self.start = Instant::now();
         self.control
             .write_all(&((i % n) as u32).to_ne_bytes())
             .unwrap();
     }
+
     fn wait(&self) -> i32 {
         let mut s = 0;
-        assert_eq!(unsafe { libc::waitpid(self.pid, &mut s, 0) }, self.pid);
+        loop {
+            let r = unsafe { libc::waitpid(self.pid, &mut s, 0) };
+            if r == self.pid {
+                break;
+            }
+            assert!(
+                r < 0 && std::io::Error::last_os_error().kind() == ErrorKind::Interrupted,
+                "waitpid failed"
+            );
+        }
         if libc::WIFEXITED(s) {
             libc::WEXITSTATUS(s)
         } else {
@@ -133,6 +188,7 @@ impl Worker {
         }
     }
 }
+
 fn main() {
     let start = Instant::now();
     let args: Vec<_> = std::env::args().collect();
@@ -144,7 +200,11 @@ fn main() {
     let mut missing = 0;
     let resident = args.iter().any(|v| v == "--pipe");
     let mut ingest = std::time::Duration::ZERO;
-    for path in fs::read_to_string(&args[3]).unwrap().lines() {
+    for path in fs::read_to_string(&args[3])
+        .unwrap()
+        .lines()
+        .filter(|l| !l.is_empty())
+    {
         let mut diagnostics = Vec::new();
         let bytes = if resident {
             let mut size = [0; 8];
@@ -174,8 +234,8 @@ fn main() {
             .unwrap_or_else(|_| Err("loader panic".into()))
         {
             Ok(mut c) => {
-                c.diagnostics = String::from_utf8(diagnostics).unwrap();
-                cases.push(c)
+                c.diagnostics = String::from_utf8_lossy(&diagnostics).into_owned();
+                cases.push(c);
             }
             Err(e) => {
                 eprintln!("UNAVAILABLE {path}: {e}");
@@ -213,14 +273,16 @@ fn main() {
     let mut lost = 0;
     let mut seen = vec![false; total];
     while !pool.is_empty() {
-        let mut fds: Vec<_> = pool
-            .iter()
-            .map(|w| libc::pollfd {
-                fd: w.control.as_raw_fd(),
-                events: libc::POLLIN,
-                revents: 0,
-            })
-            .collect();
+        let mut fds = Vec::with_capacity(pool.len() * 3);
+        for w in &pool {
+            for fd in [w.control.as_raw_fd(), w.out.as_raw_fd(), w.err.as_raw_fd()] {
+                fds.push(libc::pollfd {
+                    fd,
+                    events: libc::POLLIN,
+                    revents: 0,
+                });
+            }
+        }
         let r = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as _, 100) };
         if r < 0 {
             assert_eq!(
@@ -231,11 +293,19 @@ fn main() {
         }
         for i in (0..pool.len()).rev() {
             let w = &mut pool[i];
-            if fds[i].revents == 0 {
+            let base = i * 3;
+            if fds[base + 1].revents & (libc::POLLIN | libc::POLLHUP) != 0 {
+                drain_into(&mut w.out, &mut w.out_buf);
+            }
+            if fds[base + 2].revents & (libc::POLLIN | libc::POLLHUP) != 0 {
+                drain_into(&mut w.err, &mut w.err_buf);
+            }
+            if fds[base].revents == 0 {
                 if w.start.elapsed().as_secs() < 2 {
                     continue;
                 }
                 unsafe {
+                    libc::kill(-w.pid, libc::SIGKILL);
                     libc::kill(w.pid, libc::SIGKILL);
                 }
             }
@@ -247,8 +317,10 @@ fn main() {
             } else {
                 i32::from_ne_bytes(reply)
             };
-            let out = drain(&mut w.out);
-            let err = drain(&mut w.err);
+            drain_into(&mut w.out, &mut w.out_buf);
+            drain_into(&mut w.err, &mut w.err_buf);
+            let out = String::from_utf8_lossy(&w.out_buf);
+            let err = String::from_utf8_lossy(&w.err_buf);
             let c = &cases[w.task % n];
             assert!(!seen[w.task]);
             seen[w.task] = true;
@@ -277,7 +349,10 @@ fn main() {
         }
     }
     assert!(seen.iter().all(|x| *x));
-    println!("images={n} unavailable={missing} workers={jobs} cases={total} failed={failed} worker_exits={lost} load={loaded:?} execute={:?}",start.elapsed()-loaded);
+    println!(
+        "images={n} unavailable={missing} workers={jobs} cases={total} failed={failed} worker_exits={lost} load={loaded:?} execute={:?}",
+        start.elapsed() - loaded
+    );
     if failed + missing > 0 {
         std::process::exit(1)
     }

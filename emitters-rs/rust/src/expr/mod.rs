@@ -560,6 +560,40 @@ impl<'a, 'cg> ExprEmitter<'a, 'cg> {
         }
         self.expr(expr)
     }
+
+    /// Emit a borrowed (`&T`) expression for a value extraction site without
+    /// cloning narrowed `Option<T>` storage. Guard/narrow-shadowed bindings
+    /// are already `&T` and emit directly; non-shadowed narrowed options
+    /// borrow their payload in place (`.as_deref().unwrap()` for
+    /// `Option<&T>` / `Option<&mut T>` storage, `.as_ref().unwrap()` for
+    /// `Option<T>` / `&Option<T>` / `&mut Option<T>`). Non-narrowed
+    /// expressions emit `&<expr>` unchanged.
+    pub(super) fn generate_narrowed_ref(
+        &mut self,
+        expr: &HirExpression,
+    ) -> Result<(), CodegenError> {
+        if let Some((_, replacement)) = self.expr_overrides.iter().find(|(id, _)| *id == expr.id) {
+            self.writer.write("&");
+            self.writer.write(replacement);
+            return Ok(());
+        }
+        if expr_requires_narrowed_option_unwrap(self.codegen, self.types, expr) {
+            if narrow_shadow::write_shadowed_ref(self.codegen, self.types, expr, self.writer) {
+                return Ok(());
+            }
+            generate_expr_unwrapped(self, expr)?;
+            if let HirExpressionKind::Path(def_id) = &expr.kind
+                && stores_optional_reference(self.codegen, self.types, *def_id)
+            {
+                self.writer.write(".as_deref().unwrap()");
+            } else {
+                self.writer.write(".as_ref().unwrap()");
+            }
+            return Ok(());
+        }
+        self.writer.write("&");
+        self.expr(expr)
+    }
 }
 
 fn expression_is_shared_map_or_set(expr: &HirExpression, types: &TypeTable) -> bool {
@@ -788,6 +822,32 @@ pub(super) fn narrowed_option_storage_for(
     // storage (SCR-09M-d member 188: loop binders unwrapped as `String.unwrap`).
     (codegen.binding_is_parameter(def_id) && codegen.binding_stores_option(def_id))
         || binding_declared_option(codegen, types, def_id)
+}
+
+/// True when `def_id` stores `Option<&T>` / `Option<&mut T>` rather than
+/// `Option<T>` / `&Option<T>` / `&mut Option<T>`.
+pub(super) fn stores_optional_reference(
+    codegen: &RustCodegen<'_>,
+    types: &TypeTable,
+    def_id: DefId,
+) -> bool {
+    if ref_cursor::is_optional_ref_local(codegen, types, def_id) {
+        return true;
+    }
+    let Some(ty) = codegen.binding_type(def_id) else {
+        return false;
+    };
+    let (marker, payload) = types.peel_access_marker(ty);
+    if codegen.binding_stores_option(def_id)
+        && !binding_declared_option(codegen, types, def_id)
+        && matches!(
+            marker,
+            Some(radix_types::AccessMarker::Ref | radix_types::AccessMarker::Mut)
+        )
+    {
+        return true;
+    }
+    codegen.param_is_inferred_borrow(def_id, ty) && optional_value_type(payload, types).is_some()
 }
 
 /// True when a narrowed `Path` reads a member from a primitive-union binding
@@ -4277,6 +4337,12 @@ fn ascription_emit_target(expr: &HirExpression, target: TypeId, types: &TypeTabl
         {
             target
         }
+        // A value constructor (Verte) flowing into an `Option<T>` slot (e.g.
+        // an `if`/`when` branch or struct field) has `expr.ty` painted as
+        // `Option<T>`, while its own `target` is the non-option construction
+        // type. Passing `Option<T>` to `generate_ascription_expr` drops
+        // `entries` and falls through to `()`.
+        Some(ty) if type_id_is_option(ty, types) && !type_id_is_option(target, types) => target,
         Some(ty) if !matches!(type_from_id(ty, types), Type::Union(_)) => ty,
         _ => target,
     }

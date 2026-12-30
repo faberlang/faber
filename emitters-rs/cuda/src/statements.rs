@@ -581,12 +581,7 @@ impl KernelPrinter<'_> {
                 to,
                 pitch,
                 epilogue,
-            } => {
-                if epilogue.is_some() {
-                    return Err(not_yet("a fragment store epilogue"));
-                }
-                self.frag_store(*frag, to, pitch)?
-            }
+            } => self.frag_store(*frag, to, pitch, epilogue.as_ref())?,
             Stmt::TileMma { spec, a, b, acc } => self.tile_mma(*spec, *a, *b, *acc)?,
             Stmt::Matmul2d { .. } => return Err(not_yet("matmul2d")),
             Stmt::Fault(record) => self.fault(record)?,

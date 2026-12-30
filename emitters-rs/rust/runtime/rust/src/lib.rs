@@ -48,6 +48,8 @@ mod tensor_loop_access;
 pub mod tensor_packed;
 pub mod textus;
 pub mod textus_bounded;
+#[cfg(feature = "leaf")]
+mod timer;
 pub mod trap;
 pub mod valor;
 pub mod zero;
@@ -62,6 +64,7 @@ pub use frame::{
     AnsweringTier, Cancellation, DispatchError, FrameStatus, HostDispatch, IntoFrameStatus,
     IntoScrinium, Meus, ResponseSender, Scrinium, Sermo, SermoRequest, StaticRoute, Tuus,
     install_host_dispatch, install_static_routes, sermo_open_with_dispatch,
+    with_thread_host_dispatch,
 };
 pub use r#gen::{AsyncCursor, AsyncCursorNext, AsyncCursorShared, Gen, Yield};
 pub use heap::{Heap, HeapN};

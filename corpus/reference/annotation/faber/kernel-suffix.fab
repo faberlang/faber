@@ -1,0 +1,35 @@
++++ toml
+term = "faber"
+kind = "annotation"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "importa_decl", "annotation", "faber_annotation", "faber_directive", "faber_kernel_directive", "annotation_field_list", "annotation_field", "kernel_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "redde_stmt", "incipit_stmt", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "transfer", "scriptum_expr", "template_argument", "expression", "literal"]
+productions = ["faber_kernel_directive"]
+category = "annotation"
+canonical = false
+summary = "Appends an unlocalized ASCII suffix to a kernel's emitted device entry symbol via @ faber kernel { suffix = \"...\" }."
+syntax = "@ faber kernel { suffix = \"<ascii>\" }"
+related = ["faber", "nucleum"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "faber:console"
+
+@ public
+@ faber kernel { suffix = "cutlass" }
+kernel scale(tensor<f32, [4]> src, mut tensor<f32, [4]> dst) → void {
+    for from src at [i] thread lane let v {
+        dst[i] ← v * 2.0
+    }
+}
+
+main {
+    let tensor<f32, [4]> src ↤ [1.0, 2.0, 3.0, 4.0]
+    mut tensor<f32, [4]> dst ↤ [0.0, 0.0, 0.0, 0.0]
+    scale(src, mut dst)
+    console.out ⇇ "§\n"(dst[3])
+}
+
++++ text stdout
+8.0

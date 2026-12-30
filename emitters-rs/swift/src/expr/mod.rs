@@ -981,6 +981,7 @@ fn generate_slot_expr_assign(
             target,
             source,
             recovery,
+            params,
             ..
         } => {
             if let HirExpressionKind::Index(object, index) = &target.kind
@@ -997,7 +998,7 @@ fn generate_slot_expr_assign(
                             codegen,
                             source,
                             &radix_hir::HirConversionTarget::Type(element),
-                            &[],
+                            params,
                             recovery.as_deref(),
                             writer,
                         )
@@ -1054,7 +1055,7 @@ fn generate_slot_expr_assign(
                     codegen,
                     source,
                     &radix_hir::HirConversionTarget::Type(target_ty),
-                    &[],
+                    params,
                     recovery.as_deref(),
                     writer,
                 )?;
@@ -1114,7 +1115,7 @@ fn generate_slot_expr_assign(
                 codegen,
                 source,
                 &radix_hir::HirConversionTarget::Type(target_ty),
-                &[],
+                params,
                 recovery.as_deref(),
                 writer,
             )?;
@@ -1197,7 +1198,28 @@ pub(crate) fn write_collection_box_expr(
             radix_hir::HirArgMarker::Copy | radix_hir::HirArgMarker::Own
         ) {
             writer.write("FaberRef(");
-            crate::stmt::write_local_init(codegen, next, expected_ty, writer)?;
+            if *marker == radix_hir::HirArgMarker::Copy
+                && expected_ty
+                    .or(next.ty)
+                    .is_some_and(|ty| collection::type_holds_class_instance(codegen, ty, 0))
+            {
+                let mut inner_expr = (**next).clone();
+                if inner_expr.ty.is_none() {
+                    inner_expr.ty = expected_ty.or(inner.ty);
+                }
+                let copy_expr = HirExpression {
+                    id: inner.id,
+                    kind: HirExpressionKind::Marked {
+                        marker: radix_hir::HirArgMarker::Copy,
+                        expr: Box::new(inner_expr),
+                    },
+                    ty: inner.ty.or(next.ty).or(expected_ty),
+                    span: inner.span,
+                };
+                crate::stmt::write_local_init(codegen, &copy_expr, expected_ty, writer)?;
+            } else {
+                crate::stmt::write_local_init(codegen, next, expected_ty, writer)?;
+            }
             writer.write(")");
             return Ok(());
         }
@@ -1687,6 +1709,14 @@ fn generate_slot_expr_control(
                 expr.ty,
             );
             let prev_carried = codegen.enter_carried_loop(expr.id);
+            let previous_lane = if filum.is_some() && codegen.current_kernel().is_none() {
+                codegen.lane_body.replace(Some((
+                    materialized.as_ref() as *const _,
+                    format!("_fab_lane_exit{}", expr.id.0),
+                )))
+            } else {
+                None
+            };
             let result = control::generate_for_expr(
                 codegen,
                 *mode,
@@ -1700,6 +1730,9 @@ fn generate_slot_expr_control(
                 materialized.as_ref(),
                 writer,
             );
+            if filum.is_some() && codegen.current_kernel().is_none() {
+                codegen.lane_body.replace(previous_lane);
+            }
             codegen.leave_carried_loop(prev_carried);
             result?;
         }
@@ -2065,10 +2098,8 @@ fn generate_slot_expr_last(
                         generate_expr(codegen, inner, writer)?;
                     }
                 }
-                Some((id, Type::Option(_) | Type::Union(_)))
-                    if crate::stmt::is_genus_carrier(codegen, id) =>
-                {
-                    collection::write_optional_duplicate(codegen, id, inner, writer)?;
+                Some((id, _)) if collection::type_holds_class_instance(codegen, id, 0) => {
+                    collection::write_value_duplicate(codegen, id, inner, writer)?;
                 }
                 _ => generate_expr(codegen, inner, writer)?,
             }

@@ -1,6 +1,6 @@
 [package]
 name = "faber"
-version = "1.44.0"
+version = "1.45.0"
 edition = "2024"
 description = "Faber project and package tool"
 license = "MIT OR Apache-2.0"
@@ -89,6 +89,9 @@ radix-runtime-contract = { path = "../radix-runtime-contract" }
 faber-leaf = { path = "../faber-leaf" }
 faber-emitter-protocol = { path = "../faber-emitter-protocol" }
 faber-device-runtime = { path = "../faber-device-runtime", default-features = false, optional = true }
+# `faber agent` (spike): in-process compiler-route host + generated agent library.
+faber-compiler-host = { path = "../faber-compiler-host", optional = true }
+faber-gen-agent = { path = "../../emitters-gen/agent", optional = true }
 # `faber run --target clif-jit` runs the program in this process: the CLIF
 # runtime is linked as an rlib and its entry points are registered with the JIT
 # from an explicit table. `faber build --target clif` uses only its embedded archive.
@@ -97,6 +100,12 @@ faber-host-clif = { path = "../../runtime/clif", optional = true }
 # libc: process control and load average (`clif_cases`, `perf`).
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc = "0.2"
+
+[target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
+object = { version = "0.39", default-features = false, features = ["read", "std"] }
 
 [build-dependencies]
 zstd = { version = "0.13", default-features = false }
@@ -126,6 +135,9 @@ radix-target = { path = "../radix-target" }
 
 [features]
 private-tests = ["faber-device-runtime?/private-tests"]
+# `faber agent`: run the generated native/agent loop with compiler
+# services answered in-process by faber-compiler-host (spike).
+agent = ["dep:faber-compiler-host", "dep:faber-gen-agent"]
 # Enables test-only arena allocation counters in `faber-host-clif` for CLIF allocation probes.
 clif-test-counters = ["faber-host-clif?/test-counters"]
 default = ["run", "prebuilt-clif-runtime", "hir-faber", "hir-fhir"]
@@ -184,3 +196,12 @@ radix-mir-lower = { path = "../radix-mir-lower" }
 radix-parser = { path = "../radix-parser" }
 radix-semantic = { path = "../radix-semantic" }
 radix-target = { path = "../radix-target" }
+
+[[example]]
+name = "agent_host"
+required-features = ["agent"]
+
+[[test]]
+name = "reentry_host"
+path = "tests/reentry_host.rs"
+harness = false

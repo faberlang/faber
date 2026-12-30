@@ -348,3 +348,75 @@ fn bf16_product_recipe_prints_mma_without_widened_buffers() {
         assert!(!text.contains(".bf16.bf16."), "{text}");
     }
 }
+
+#[test]
+fn bias_epilogue_uses_output_columns() {
+    let target = Target::nvptx_sm80();
+    let mut k = KernelBuilder::new("bias_frag");
+    let bias = k.buffer("bias", ScalarType::F32, Access::Read);
+    let out = k.buffer("out", ScalarType::F32, Access::Write);
+    let acc = k.frag_fill(SPEC, lit_f32(1.0));
+    let a = k.frag_load(SPEC, bias.at(lit_u32(0)), lit_u32(8), false);
+    let b = k.frag_load(SPEC, bias.at(lit_u32(0)), lit_u32(8), false);
+    k.tile_mma(SPEC, a, b, acc);
+    k.frag_store_epilogue(
+        acc,
+        out.at(lit_u32(0)),
+        lit_u32(8),
+        FragEpilogue::Bias {
+            place: bias.at(lit_u32(3)),
+        },
+    );
+    let mut p = ProgramBuilder::new("t", &target, KernelTier::Relaxed);
+    p.stage(k.finish(), Launch::linear(Size::lit(32), Size::lit(32)));
+    let artifact = PtxPrinter::nvptx()
+        .print(&p.build(), &target)
+        .unwrap()
+        .artifact;
+    let text = artifact.text().unwrap();
+    let lines: Vec<_> = text.lines().map(str::trim).collect();
+    let even = lines
+        .iter()
+        .rfind(|l| l.starts_with("shl.b32 "))
+        .unwrap()
+        .split_whitespace()
+        .nth(1)
+        .unwrap()
+        .trim_end_matches(',');
+    let odd = lines
+        .iter()
+        .find(|l| l.starts_with("add.u32 ") && l.contains(&format!(", {even}, 1;")))
+        .unwrap()
+        .split_whitespace()
+        .nth(1)
+        .unwrap()
+        .trim_end_matches(',');
+    let loads: Vec<_> = lines
+        .iter()
+        .enumerate()
+        .filter(|(pos, l)| {
+            *pos > lines
+                .iter()
+                .rposition(|line| line.starts_with("shl.b32 "))
+                .unwrap()
+                && l.starts_with("ld.global.f32 ")
+        })
+        .collect();
+    assert_eq!(loads.len(), 4, "{text}");
+    for (i, (pos, load)) in loads.iter().enumerate() {
+        let address = load
+            .split('[')
+            .nth(1)
+            .unwrap()
+            .trim_end_matches("]; ")
+            .trim_end_matches("];");
+        let addr_line = lines[..*pos]
+            .iter()
+            .rev()
+            .find(|l| l.starts_with(&format!("mad.wide.u32 {address},")))
+            .unwrap();
+        let col = if i % 2 == 0 { even } else { odd };
+        assert!(addr_line.contains(&format!(", {col}, 4,")), "{text}");
+        assert!(lines[*pos + 1].starts_with("add.f32 "), "{text}");
+    }
+}

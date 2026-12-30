@@ -68,6 +68,16 @@ pub fn module_segments_for_file(
     segments_from_relative(file.file_name().map_or(Path::new(""), Path::new))
 }
 
+/// Derive segments for a synthetic path without filesystem access.
+pub(crate) fn module_segments_for_virtual_file(source_root: &Path, file: &Path) -> Vec<String> {
+    let root = crate::paths::normalize_path(source_root);
+    let path = crate::paths::normalize_path(file);
+    let relative = path
+        .strip_prefix(&root)
+        .unwrap_or_else(|_| file.file_name().map_or(Path::new(""), Path::new));
+    segments_from_relative(relative)
+}
+
 /// Select the most-specific canonical template base containing `file`. Ties are resolved by the
 /// manifest map's alias order, making overlapping declarations deterministic.
 fn matching_template_base(

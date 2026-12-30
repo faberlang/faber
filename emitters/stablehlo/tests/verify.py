@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 
@@ -88,6 +89,90 @@ def verify(directory):
     refuse(plugin, air.replace(b"(schema 1)", b"(schema 2)"), "schema 1")
     refuse(plugin, air.replace(b"matmul", b"unknown-op"), "unknown-op")
     refuse(plugin, air.replace(b"matmul v0", b"matmul v999"), "undefined AIR value")
+    verify_scatter_add(plugin)
+    verify_float_widths(plugin)
+
+
+def function_block(mlir, name):
+    marker = f'func.func public @"{name}"'
+    start = mlir.index(marker)
+    end = mlir.find("\n  func.func ", start + len(marker))
+    return mlir[start:] if end == -1 else mlir[start:end]
+
+
+def verify_scatter_add(plugin):
+    source = ROOT / "tests/scatter_add.air"
+    text = run(plugin, "emit", source).decode()
+    assert run(plugin, "emit", "-", input=source.read_bytes()).decode() == text
+    for name, zero, elem, ty in (
+        ("scatter_add_f32", "0.000000e+00", "f32", "tensor<3x4xf32>"),
+        ("scatter_add_i32", "0", "i32", "tensor<3x4xi32>"),
+    ):
+        body = function_block(text, name)
+        init_match = re.search(
+            rf"(%scatter_init\d+) = stablehlo\.constant dense<{re.escape(zero)}> : {re.escape(ty)}",
+            body,
+        )
+        assert init_match, body
+        init = init_match.group(1)
+        assert f'"stablehlo.scatter"({init}, %v0, %v1)' in body, body
+        assert re.search(rf"stablehlo\.add %lhs\d+, %rhs\d+ : tensor<{elem}>", body), body
+        assert (
+            "update_window_dims = [1], inserted_window_dims = [0], "
+            "scatter_dims_to_operand_dims = [0], index_vector_dim = 1"
+        ) in body, body
+        assert f"({ty}, tensor<2x1xi32>, tensor<2x4x{elem}>) -> {ty}" in body, body
+    print("scatter_add matches operand order, axis 0 and Sum")
+
+
+def verify_float_widths(plugin):
+    source = ROOT / "tests/float_widths.air"
+    air = source.read_bytes()
+    text = run(plugin, "emit", source).decode()
+    assert run(plugin, "emit", "-", input=air).decode() == text
+    for name, elem, literal in (
+        ("half_literal", "f16", "0x3800"),
+        ("bfloat_literal", "bf16", "0x3F00"),
+        ("double_literal", "f64", "0x3FE0000000000000"),
+    ):
+        body = function_block(text, name)
+        assert f"stablehlo.constant dense<{literal}> : tensor<{elem}>" in body, body
+    for name, elem, neg_inf in (
+        ("attention_f16_scale_f32", "f16", "0xFC00"),
+        ("attention_bf16_scale_f32", "bf16", "0xFF80"),
+        ("attention_f64_scale_f32", "f64", "0xFFF0000000000000"),
+    ):
+        body = function_block(text, name)
+        conv = re.search(
+            rf"(%v\d+) = stablehlo\.convert %v3 : \(tensor<f32>\) -> tensor<{elem}>",
+            body,
+        )
+        assert conv, body
+        scaled = conv.group(1)
+        assert (
+            f'"stablehlo.broadcast_in_dim"({scaled}) '
+            f'<{{broadcast_dimensions = array<i64>}}> : (tensor<{elem}>) -> tensor<2x2x3x3x{elem}>'
+        ) in body, body
+        assert f"stablehlo.constant dense<{neg_inf}> : tensor<{elem}>" in body, body
+    matching_scale = air.replace(
+        b'(param v3 (source (def 1000011)) (name "scale") (ty t2)',
+        b'(param v3 (source (def 1000011)) (name "scale") (ty t3)',
+    )
+    assert matching_scale != air
+    matching_text = run(plugin, "emit", "-", input=matching_scale).decode()
+    matching_body = function_block(matching_text, "attention_f64_scale_f32")
+    assert "stablehlo.convert" not in matching_body, matching_body
+    assert (
+        '"stablehlo.broadcast_in_dim"(%v3) <{broadcast_dimensions = array<i64>}> '
+        ': (tensor<f64>) -> tensor<2x2x3x3xf64>'
+    ) in matching_body, matching_body
+    bad_scale = air.replace(
+        b'(param v3 (source (def 1000003)) (name "scale") (ty t2)',
+        b'(param v3 (source (def 1000003)) (name "scale") (ty t5)',
+    )
+    assert bad_scale != air
+    refuse(plugin, bad_scale, "expected scalar attention scale")
+    print("float_widths matches f16/bf16/f64 literals, -inf and attention scale convert")
 
 
 if __name__ == "__main__":

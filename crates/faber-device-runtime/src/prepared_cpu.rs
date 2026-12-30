@@ -51,6 +51,7 @@ pub struct PreparedCpuDeviceImage {
     extents: BTreeMap<String, Vec<ExtentArg>>,
     empty_reductions: BTreeMap<String, EmptyReduction>,
     result_layouts: BTreeMap<String, radix_mir::MirKernelResultLayout>,
+    virtual_point_results: BTreeMap<String, crate::device::VirtualPointResult>,
     return_shapes: BTreeMap<MirFunctionId, FunctionReturnShape>,
     write_maps: BTreeMap<MirFunctionId, Vec<radix_mir::abi::LaneWriteMap>>,
     group_full_writes: BTreeMap<MirFunctionId, std::collections::BTreeSet<u32>>,
@@ -62,6 +63,9 @@ pub struct PreparedCpuDeviceImage {
     fault_sites: BTreeMap<String, Vec<FaultSite>>,
     genus_layouts: BTreeMap<String, Vec<GenusArg>>,
     resource_sources: BTreeMap<String, Vec<Option<ResourceSource>>>,
+    semantics: radix_kir_lower::device_semantics::DeviceSemantics,
+    prepared_regions: Vec<radix_kir_lower::device_program::PreparedRegion>,
+    caller_regions: BTreeMap<MirFunctionId, Vec<radix_kir_lower::device_program::PreparedRegion>>,
     interner: Interner,
     device_route: DeviceRoute,
 }
@@ -126,6 +130,9 @@ impl PreparedCpuDeviceImage {
             .set_result_layouts(self.result_layouts.clone());
         dispatcher
             .borrow_mut()
+            .set_virtual_point_results(self.virtual_point_results.clone());
+        dispatcher
+            .borrow_mut()
             .set_return_shapes(self.return_shapes.clone());
         dispatcher
             .borrow_mut()
@@ -154,6 +161,11 @@ impl PreparedCpuDeviceImage {
         dispatcher
             .borrow_mut()
             .set_resource_sources(self.resource_sources.clone());
+        dispatcher.borrow_mut().install_device_semantics(
+            self.semantics.clone(),
+            self.prepared_regions.clone(),
+            self.caller_regions.clone(),
+        );
         Ok(dispatcher)
     }
 }
@@ -434,6 +446,7 @@ pub fn prepare_cpu_device_image(
         extents: image.extents,
         empty_reductions: image.empty_reductions,
         result_layouts: image.result_layouts,
+        virtual_point_results: image.virtual_point_results,
         return_shapes: image.return_shapes,
         write_maps: image.write_maps,
         group_full_writes: image.group_full_writes,
@@ -445,6 +458,9 @@ pub fn prepare_cpu_device_image(
         fault_sites: image.fault_sites,
         genus_layouts: image.genus_layouts,
         resource_sources: image.resource_sources,
+        semantics: image.semantics,
+        prepared_regions: image.prepared_regions,
+        caller_regions: image.caller_regions,
         interner: interner.clone(),
         device_route,
     })

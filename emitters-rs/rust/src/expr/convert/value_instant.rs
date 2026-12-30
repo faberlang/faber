@@ -167,8 +167,8 @@ fn generate_value_to_instant(
 ) -> Result<(), CodegenError> {
     super::super::conversion_outcome::refuse_unsupported_handled_conversion(emitter, recovery)?;
     let mark = begin_handled_conversion_match(emitter, recovery);
-    emitter.writer.write("faber::Instans::try_from_valor(&");
-    emitter.expr(source)?;
+    emitter.writer.write("faber::Instans::try_from_valor(");
+    emitter.generate_narrowed_ref(source)?;
     emitter.writer.write(", ");
     emitter.writer.write(precision);
     emitter.writer.write(")");
@@ -259,8 +259,8 @@ fn generate_value_to_bytes(
 ) -> Result<(), CodegenError> {
     super::super::conversion_outcome::refuse_unsupported_handled_conversion(emitter, recovery)?;
     let mark = begin_handled_conversion_match(emitter, recovery);
-    emitter.writer.write("(match &");
-    emitter.expr(source)?;
+    emitter.writer.write("(match ");
+    emitter.generate_narrowed_ref(source)?;
     emitter
         .writer
         .write(" { faber::Valor::Octeti(__bytes) => Some(__bytes.clone()), __value => <Vec<u8> as faber::FromValor>::from_valor(__value) })");
@@ -282,8 +282,8 @@ fn generate_checked_sized_number_from_value(
     let mark = begin_handled_conversion_match(emitter, recovery);
     emitter
         .writer
-        .write("<i64 as faber::FromValor>::from_valor(&");
-    emitter.expr(source)?;
+        .write("<i64 as faber::FromValor>::from_valor(");
+    emitter.generate_narrowed_ref(source)?;
     emitter.writer.write(").and_then(|__v| ");
     emitter.writer.write(target_rust);
     emitter.writer.write("::try_from(__v).ok())");

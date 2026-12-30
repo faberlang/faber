@@ -1,0 +1,7 @@
+import from "./owner"
+
+@ public
+fn read() → signed {
+    let point<owner.Grid> p ← owner.first()
+    return p.score()
+}

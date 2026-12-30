@@ -2949,7 +2949,8 @@ fn lower_function(
                 continue;
             }
             let stmt = &mir_block.statements[stmt_idx];
-            lowerer.cur_channel_site = Some((mir_block.id, stmt_idx));
+            let cur_stmt_idx = stmt_idx;
+            lowerer.cur_channel_site = Some((mir_block.id, cur_stmt_idx));
             stmt_idx += 1;
             match &stmt.kind {
                 MirStatementKind::Assign { place, value } => {
@@ -3199,8 +3200,22 @@ fn lower_function(
                     let previous = stmt_idx
                         .checked_sub(2)
                         .and_then(|previous_idx| mir_block.statements.get(previous_idx));
+                    // MIR inserts result temps even for fill statements. Match the
+                    // shared result-use query used by CLIF and the interpreter before
+                    // choosing in-place mutation versus a fresh filled copy.
+                    let effective_destination =
+                        if radix_mir::result_use::tensor_fill_result_is_dropped(
+                            stmt,
+                            func,
+                            mir_block.id,
+                            cur_stmt_idx,
+                        ) {
+                            &None
+                        } else {
+                            destination
+                        };
                     if let Some(term) = lowerer.lower_runtime(
-                        destination,
+                        effective_destination,
                         call,
                         previous,
                         &mut cursor,
@@ -3209,7 +3224,7 @@ fn lower_function(
                         early_term = Some(term);
                         break;
                     }
-                    if let Some(dst) = destination {
+                    if let Some(dst) = effective_destination {
                         lowerer.invalidate_variant_base(&dst.base);
                     }
                 }

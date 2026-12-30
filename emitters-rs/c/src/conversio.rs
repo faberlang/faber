@@ -607,11 +607,20 @@ impl Emitter<'_> {
                 if class != Ty::Sized(IntWidth::U32) {
                     return Err(not_yet("character code-point conversion to a non-u32 type"));
                 }
-                let mut operand = value;
+                let mut operand = self.decode_char_text(&value);
                 operand.stored = Some(class);
                 return Ok(operand);
             }
-            return self.character_to_int(&value, class, recovery);
+            // Single-character string literals remain `Value::Text` pointers for
+            // string operations; decode the scalar before `character_to_int`, or let
+            // radix-hinted parses take the text-to-integer path.
+            let has_radix_hint = params
+                .iter()
+                .any(|param| matches!(self.names.resolve_symbol(*param), "hex" | "bin" | "oct"));
+            if !(value.value == Value::Text && has_radix_hint) {
+                let decoded = self.decode_char_text(&value);
+                return self.character_to_int(&decoded, class, recovery);
+            }
         }
         if let Some(construct) = bits_conversion_width_mismatch(source_class, class) {
             // language: bN conversions are explicit and exact-width, with no mixing
@@ -619,16 +628,18 @@ impl Emitter<'_> {
         }
         let source_effect = value.effect;
         // A character is already a validated Unicode scalar. Its text conversion encodes
-        // exactly that scalar rather than formatting its numeric code point.
-        let operand = if source_class == Some(Ty::Char) && class == Ty::Text {
-            self.support.need(Helper::TextAlloc);
-            Operand::new(
-                format!("faber_char_text(faber_a, (uint32_t)({}))", value.text),
-                Value::Text,
-            )
-        } else {
-            self.bits_scalar_conversion(value, class, source_class, params, recovery)?
-        };
+        // exactly that scalar rather than formatting its numeric code point. Single-character
+        // string literals already carry counted `Value::Text` bytes.
+        let operand =
+            if source_class == Some(Ty::Char) && value.value != Value::Text && class == Ty::Text {
+                self.support.need(Helper::TextAlloc);
+                Operand::new(
+                    format!("faber_char_text(faber_a, (uint32_t)({}))", value.text),
+                    Value::Text,
+                )
+            } else {
+                self.bits_scalar_conversion(value, class, source_class, params, recovery)?
+            };
         let mut effect = source_effect || operand.effect;
         // `textus ↦ string<N>`: the capacity check is a runtime store. An authored recovery must
         // receive the overflow branch, so bind the source once and select the fallback lazily.
@@ -962,6 +973,7 @@ impl Emitter<'_> {
     fn decimal_store(
         &mut self,
         value: Operand,
+        from: &'static str,
         recovery: Option<&HirExpression>,
     ) -> Result<Operand, CodegenError> {
         self.support.need(Helper::Decimal);
@@ -985,7 +997,7 @@ impl Emitter<'_> {
             );
             Operand::new(text, Value::Decimal)
         } else {
-            let failure = self.decimal_store_failure()?;
+            let failure = self.decimal_store_failure(from)?;
             let text = format!(
                 "(__extension__ ({{ int64_t {carrier} = 0; if \
                  (!faber_dec_try_store({}, &{carrier})) {{ {failure} }} {stored}; }}))",
@@ -1039,21 +1051,36 @@ impl Emitter<'_> {
     /// control flow, not an emission error. The active statement/function emitter must provide the
     /// channel variable and target label. A closure has `current == None`, so it cannot inherit a
     /// named function's alternate exit merely because its expression was declared inside it.
-    fn decimal_store_failure(&mut self) -> Result<String, CodegenError> {
+    fn decimal_store_failure(&mut self, from: &'static str) -> Result<String, CodegenError> {
         if let Some(channel) = self.channels.last().cloned() {
             self.channel_handlers.insert(channel.clone());
-            let payload = self.text_literal(DECIMAL_STORE_OUT_OF_RANGE)?;
+            let channel_ty = self.channel_types.get(&channel).copied().flatten();
+            let payload = if let Some(Ty::Class(def_id)) = channel_ty
+                && self.conversio_fault_info(def_id).is_some()
+            {
+                let name = self.intern_conversio_fault(def_id, true, from, "decimal")?;
+                format!("&{name}")
+            } else {
+                self.text_literal(DECIMAL_STORE_OUT_OF_RANGE)?
+            };
             return Ok(format!(
                 "{channel} = (faber_chan){{true, (const void *)({payload})}}; \
                  goto {channel}_handler;"
             ));
         }
-        let caller_has_channel = self
+        let caller_err = self
             .current
             .and_then(|current| self.functions.get(&current))
-            .is_some_and(|current| current.err.is_some());
-        if caller_has_channel {
-            let payload = self.text_literal(DECIMAL_STORE_OUT_OF_RANGE)?;
+            .and_then(|current| current.err);
+        if let Some(err_ty) = caller_err {
+            let payload = if let Ty::Class(def_id) = err_ty
+                && self.conversio_fault_info(def_id).is_some()
+            {
+                let name = self.intern_conversio_fault(def_id, true, from, "decimal")?;
+                format!("&{name}")
+            } else {
+                self.text_literal(DECIMAL_STORE_OUT_OF_RANGE)?
+            };
             return Ok(format!(
                 "*faber_e = (faber_chan){{true, (const void *)({payload})}}; goto faber_fail;"
             ));
@@ -1103,11 +1130,11 @@ impl Emitter<'_> {
                     format!("faber_dec_int((faber_i128){})", value.text),
                     Value::Decimal,
                 );
-                self.decimal_store(pair, recovery)?
+                self.decimal_store(pair, "numerus", recovery)?
             }
             // An explicit decimal-to-decimal conversion is a storage boundary, not identity:
             // the exact intermediate must be rounded and range-checked here.
-            (Value::Decimal, Ty::Decimal) => self.decimal_store(value, recovery)?,
+            (Value::Decimal, Ty::Decimal) => self.decimal_store(value, "decimal", recovery)?,
             (Value::Float, Ty::Decimal) => {
                 self.support.need(Helper::Decimal);
                 let parsed = Operand::new(
@@ -1117,7 +1144,7 @@ impl Emitter<'_> {
                     ),
                     Value::Decimal,
                 );
-                self.decimal_store(parsed, recovery)?
+                self.decimal_store(parsed, "fractus", recovery)?
             }
             // Without recovery the parse traps itself; with one, a failed parse or a carrier
             // outside the store takes the fallback.
@@ -1352,6 +1379,19 @@ impl Emitter<'_> {
         Ok(operand)
     }
 
+    /// Decode a `Value::Text` operand typed as `Ty::Char` (e.g. a 1-scalar string literal)
+    /// into its Unicode scalar code point so character conversions never cast a `const char *`.
+    fn decode_char_text(&mut self, value: &Operand) -> Operand {
+        if value.value == Value::Text {
+            self.support.need(Helper::Types);
+            self.support.need(Helper::TextRead);
+            Operand::new(format!("faber_text_char({}, 0)", value.text), Value::Int)
+                .with_effect(value.effect)
+        } else {
+            value.clone()
+        }
+    }
+
     /// Parse a character's ASCII decimal digit into an integer carrier.
     ///
     /// The character is evaluated once, then checked against `'0'..='9'`. A supplied recovery
@@ -1390,7 +1430,7 @@ impl Emitter<'_> {
             };
             format!("{status} == FABER_CONV_OK ? {converted} : {fallback_text};")
         } else {
-            let failure = self.conversion_failure(Kind::CharInt, &status);
+            let failure = self.conversion_failure(Kind::CharInt, &status)?;
             format!("if ({status} != FABER_CONV_OK) {{ {failure} }} {converted};")
         };
         let text = format!(
@@ -2153,7 +2193,7 @@ impl Emitter<'_> {
             }
             format!("{status} == FABER_CONV_OK ? {parsed} : {}", fallback.text)
         } else {
-            let failure = self.conversion_failure(Kind::TextInt, &status);
+            let failure = self.conversion_failure(Kind::TextInt, &status)?;
             format!("if ({status} != FABER_CONV_OK) {{ {failure} }} {parsed}")
         };
         let text = format!(
@@ -2190,7 +2230,7 @@ impl Emitter<'_> {
             }
             format!("{status} == FABER_CONV_OK ? {parsed} : {}", fallback.text)
         } else {
-            let failure = self.conversion_failure(Kind::FloatInt, &status);
+            let failure = self.conversion_failure(Kind::FloatInt, &status)?;
             format!("if ({status} != FABER_CONV_OK) {{ {failure} }} {parsed}")
         };
         let text = format!(
@@ -2232,7 +2272,7 @@ impl Emitter<'_> {
                 fallback.text
             )
         } else {
-            let failure = self.decimal_store_failure()?;
+            let failure = self.decimal_store_failure("numerus")?;
             format!("if ({status} != FABER_CONV_OK) {{ {failure} }} faber_dec_of({cell})")
         };
         let text = format!(
@@ -2403,28 +2443,78 @@ impl Emitter<'_> {
         Ok(radix)
     }
 
+    /// Build the channel payload for a conversion failure matching the destination type.
+    ///
+    /// When the destination channel is the built-in `ConversioFault` enum, constructs/selects
+    /// a static `g_ConversioFault` record matching its struct layout. Otherwise returns a
+    /// counted `faber_text` literal from `faber_conv_reason_text` so text-channel consumers
+    /// never read before a bare C string.
+    fn conversion_failure_payload(
+        &mut self,
+        kind: Kind,
+        status: &str,
+        channel_ty: Option<Ty>,
+    ) -> Result<String, CodegenError> {
+        if let Some(Ty::Class(def_id)) = channel_ty
+            && self.conversio_fault_info(def_id).is_some()
+        {
+            return match kind {
+                Kind::TextInt => {
+                    let failed = self.intern_conversio_fault(def_id, false, "textus", "numerus")?;
+                    let range = self.intern_conversio_fault(def_id, true, "textus", "numerus")?;
+                    Ok(format!(
+                        "{status} == FABER_CONV_SYNTAX ? &{failed} : &{range}"
+                    ))
+                }
+                Kind::TextFloat => {
+                    let failed = self.intern_conversio_fault(def_id, false, "textus", "fractus")?;
+                    Ok(format!("&{failed}"))
+                }
+                Kind::CharInt => {
+                    let failed =
+                        self.intern_conversio_fault(def_id, false, "littera", "numerus")?;
+                    Ok(format!("&{failed}"))
+                }
+                Kind::IntInt | Kind::MagnusInt => {
+                    let range = self.intern_conversio_fault(def_id, true, "numerus", "numerus")?;
+                    Ok(format!("&{range}"))
+                }
+                Kind::FloatInt => {
+                    let range = self.intern_conversio_fault(def_id, true, "fractus", "numerus")?;
+                    Ok(format!("&{range}"))
+                }
+            };
+        }
+        Ok(format!(
+            "faber_conv_reason_text({}, {status})",
+            kind.constant()
+        ))
+    }
+
     /// Select a recoverable conversion failure's destination, mirroring decimal-store failures.
     ///
     /// An active local handler takes precedence over the function's alternate error channel;
     /// with neither, the conversion keeps the runtime's terminal trap behavior.
-    fn conversion_failure(&mut self, kind: Kind, status: &str) -> String {
-        let payload = format!("faber_conv_reason({}, {status})", kind.constant());
+    fn conversion_failure(&mut self, kind: Kind, status: &str) -> Result<String, CodegenError> {
         if let Some(channel) = self.channels.last().cloned() {
             self.channel_handlers.insert(channel.clone());
-            return format!(
-                "{channel} = (faber_chan){{true, (const void *)({payload})}}; \\\n                 goto {channel}_handler;"
-            );
+            let channel_ty = self.channel_types.get(&channel).copied().flatten();
+            let payload = self.conversion_failure_payload(kind, status, channel_ty)?;
+            return Ok(format!(
+                "{channel} = (faber_chan){{true, (const void *)({payload})}}; goto {channel}_handler;"
+            ));
         }
-        let caller_has_channel = self
+        let caller_err = self
             .current
             .and_then(|current| self.functions.get(&current))
-            .is_some_and(|current| current.err.is_some());
-        if caller_has_channel {
-            return format!(
+            .and_then(|current| current.err);
+        if let Some(err_ty) = caller_err {
+            let payload = self.conversion_failure_payload(kind, status, Some(err_ty))?;
+            return Ok(format!(
                 "*faber_e = (faber_chan){{true, (const void *)({payload})}}; goto faber_fail;"
-            );
+            ));
         }
-        format!("faber_conv_fail({}, {status});", kind.constant())
+        Ok(format!("faber_conv_fail({}, {status});", kind.constant()))
     }
 
     /// Emit a checked integer result using a status temporary and target-specific range bounds.
@@ -2508,7 +2598,7 @@ impl Emitter<'_> {
                 format!("{s} == 0 ? {converted} : {fallback_text};")
             }
             None => {
-                let failure = self.conversion_failure(kind, &s);
+                let failure = self.conversion_failure(kind, &s)?;
                 format!("if ({s} != 0) {{ {failure} }} {converted};")
             }
         };

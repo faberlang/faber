@@ -75,8 +75,9 @@ mod library_prune;
 #[path = "lower_package.rs"]
 mod package;
 
+pub(crate) use library_prune::collect_package_synthetic_references;
 use library_prune::{
-    LibraryMirParts, collect_package_synthetic_references, collect_sink_method_references,
+    LibraryMirParts, collect_sink_method_references,
     collect_tensor_edge_policy_callback_references, prune_unreachable_library_functions,
     scan_mir_function_body_references,
 };
@@ -1386,85 +1387,9 @@ fn rewrite_validation_type_ids(
         .collect();
 }
 
-/// Re-key variant payload/order/parent metadata and nominal enum owners before applying extras.
-///
-/// Source-local and destination definition numbers can overlap. Moving existing keys first
-/// prevents an unrelated source payload from contaminating a remapped variant during gap filling.
-/// Display-name keys prefer variant mappings, and variant positions are rebuilt after the move.
-/// This does not re-key every struct table; remapped struct facts are installed separately.
-fn rewrite_validation_def_ids(
-    context: &mut radix_mir::MirValidationContext<'_>,
-    variant_remap: &HashMap<DefId, DefId>,
-    struct_remap: &HashMap<DefId, DefId>,
-) {
-    let remap_variant = |id: DefId| variant_remap.get(&id).copied().unwrap_or(id);
-    let remap_nominal = |id: DefId| struct_remap.get(&id).copied().unwrap_or(id);
-
-    // Parameter rows still carry source-local keys at this transition. A source
-    // key can equal another nominal's destination, so leaving them in place
-    // lets apply() retain the wrong arity at that destination.
-    context.struct_type_params = std::mem::take(&mut context.struct_type_params)
-        .into_iter()
-        .map(|(def, params)| (remap_nominal(def), params))
-        .collect();
-    context.enum_type_params = std::mem::take(&mut context.enum_type_params)
-        .into_iter()
-        .map(|(def, params)| (remap_nominal(def), params))
-        .collect();
-
-    for (def, fields) in std::mem::take(&mut context.variant_fields) {
-        let slot = context
-            .variant_fields
-            .entry(remap_variant(def))
-            .or_default();
-        for (name, ty) in fields {
-            slot.entry(name).or_insert(ty);
-        }
-    }
-
-    for (def, order) in std::mem::take(&mut context.variant_field_order) {
-        context
-            .variant_field_order
-            .entry(remap_variant(def))
-            .or_insert(order);
-    }
-
-    for (def, name) in std::mem::take(&mut context.display_names) {
-        let dest = variant_remap
-            .get(&def)
-            .or_else(|| struct_remap.get(&def))
-            .copied()
-            .unwrap_or(def);
-        context.display_names.entry(dest).or_insert(name);
-    }
-
-    for (variant, parent) in std::mem::take(&mut context.variant_parents) {
-        context
-            .variant_parents
-            .entry(remap_variant(variant))
-            .or_insert(remap_nominal(parent));
-    }
-
-    context.conversion_faults = context
-        .conversion_faults
-        .iter()
-        .copied()
-        .map(remap_nominal)
-        .collect();
-    for (enum_def, variants) in std::mem::take(&mut context.enum_variants) {
-        context
-            .enum_variants
-            .entry(remap_nominal(enum_def))
-            .or_insert_with(|| variants.into_iter().map(remap_variant).collect());
-    }
-    // The conversation-owner identities are validation metadata too. They must
-    // follow their struct types into the package's canonical nominal namespace,
-    // or linked MIR has canonical receiver DefIds but source-local expected IDs.
-    context.sermo_def = context.sermo_def.map(remap_nominal);
-    context.meus_def = context.meus_def.map(remap_nominal);
-    context.tuus_def = context.tuus_def.map(remap_nominal);
-    context.rebuild_variant_positions();
-}
+#[path = "validation_remap.rs"]
+mod validation_remap;
+use validation_remap::rewrite_validation_def_ids;
 
 /// Re-key the validation context's closure-environment registry onto the
 /// unit's current environment vec. Every rewrite pass rebuilds `ValidatedMir`
@@ -1746,8 +1671,33 @@ fn rehome_space_refinement_spans(
     source: &TypeTable,
     target: &TypeTable,
 ) -> HashMap<(u32, u32), (u32, u32)> {
-    let mut used: HashSet<_> = target.space_refinements().map(|(span, _)| span).collect();
-    let mut source_spans: Vec<_> = source.space_refinements().map(|(span, _)| span).collect();
+    fn collect_ref(space: &radix_types::SpaceRef, spans: &mut HashSet<(u32, u32)>) {
+        use radix_types::SpaceRef;
+        match space {
+            SpaceRef::Named(_) => {}
+            SpaceRef::Specialize { base, .. } => collect_ref(base, spans),
+            SpaceRef::Refine { base, span } => {
+                spans.insert(*span);
+                collect_ref(base, spans);
+            }
+            SpaceRef::Binary { left, right, .. } => {
+                collect_ref(left, spans);
+                collect_ref(right, spans);
+            }
+        }
+    }
+    fn collect(table: &TypeTable) -> HashSet<(u32, u32)> {
+        let mut spans: HashSet<_> = table.space_refinements().map(|(span, _)| span).collect();
+        for index in 0..table.type_count() {
+            if let Type::Point(space) = table.get(TypeId(u32::try_from(index).unwrap_or(u32::MAX)))
+            {
+                collect_ref(space, &mut spans);
+            }
+        }
+        spans
+    }
+    let mut used = collect(target);
+    let mut source_spans: Vec<_> = collect(source).into_iter().collect();
     source_spans.sort_unstable();
     let mut next = u32::MAX;
     let mut map = HashMap::new();
@@ -1946,7 +1896,14 @@ fn rehome_space_metadata(
         .map(|(_, domain)| domain.clone())
         .collect();
     domains.sort_by_key(|domain| domain.space_def_id.0);
-    let mut members = HashMap::new();
+    // WHY per-destination keys: a derived domain (`space Patches = Patch<size 16>`)
+    // shares its base domain's axis/method `DefId`s in the source arena, while a
+    // canonical destination domain reconstructed from an imported interface may
+    // carry distinct per-domain member identities (equal `origin`, different
+    // `DefId`). Keying by source member alone would reject that legitimate pair
+    // as conflicting identities; keying by (destination domain, source member)
+    // keeps each domain's remap consistent with its own canonical axes.
+    let mut members: HashMap<(DefId, DefId), DefId> = HashMap::new();
     for domain in &domains {
         let destination = definitions
             .get(&domain.space_def_id)
@@ -1970,7 +1927,7 @@ fn rehome_space_metadata(
                     return Err("canonical space axis origin mismatch".to_owned());
                 }
                 if members
-                    .insert(axis.def_id, target_axis.def_id)
+                    .insert((destination, axis.def_id), target_axis.def_id)
                     .is_some_and(|old| old != target_axis.def_id)
                 {
                     return Err("space axis has conflicting destination identities".to_owned());
@@ -1993,7 +1950,7 @@ fn rehome_space_metadata(
                     return Err("canonical space method origin mismatch".to_owned());
                 }
                 if members
-                    .insert(method.def_id, target_method.def_id)
+                    .insert((destination, method.def_id), target_method.def_id)
                     .is_some_and(|old| old != target_method.def_id)
                 {
                     return Err("space method has conflicting destination identities".to_owned());
@@ -2002,13 +1959,16 @@ fn rehome_space_metadata(
         }
     }
     for domain in &domains {
+        let destination = definitions[&domain.space_def_id];
         for member in domain
             .axes
             .iter()
             .map(|axis| axis.def_id)
             .chain(domain.methods.iter().map(|method| method.def_id))
         {
-            if let std::collections::hash_map::Entry::Vacant(slot) = members.entry(member) {
+            if let std::collections::hash_map::Entry::Vacant(slot) =
+                members.entry((destination, member))
+            {
                 let id = DefId(*next);
                 *next = next
                     .checked_add(1)
@@ -2027,7 +1987,7 @@ fn rehome_space_metadata(
             *name = remap_symbol(*name, source_interner, target_interner);
         }
         for axis in &mut domain.axes {
-            axis.def_id = members[&axis.def_id];
+            axis.def_id = members[&(destination, axis.def_id)];
             axis.name = remap_symbol(axis.name, source_interner, target_interner);
             axis.ty = types
                 .iter()
@@ -2074,7 +2034,7 @@ fn rehome_space_metadata(
             }
         }
         for method in &mut domain.methods {
-            method.def_id = members[&method.def_id];
+            method.def_id = members[&(destination, method.def_id)];
             method.name = remap_symbol(method.name, source_interner, target_interner);
             method.return_ty = types
                 .iter()
@@ -2082,7 +2042,7 @@ fn rehome_space_metadata(
                 .unwrap_or(method.return_ty);
             for dependency in &mut method.axis_deps {
                 *dependency = *members
-                    .get(dependency)
+                    .get(&(destination, *dependency))
                     .ok_or_else(|| "space method axis has no destination identity".to_owned())?;
             }
             for (name, index) in &mut method.size_bindings {
@@ -2234,6 +2194,9 @@ fn remap_lowered_program_text_symbols<'a>(
     for row in lowered.device_function_metadata.values_mut() {
         if let Some(field) = row.lane_domain_field.as_mut() {
             *field = remap_metadata_symbol(*field, source, target);
+        }
+        if let Some(suffix) = row.symbol_suffix.as_mut() {
+            *suffix = remap_metadata_symbol(*suffix, source, target);
         }
     }
     context.interner = radix_mir::MirInterner::Owned(std::sync::Arc::new(target.clone()));
@@ -2690,7 +2653,7 @@ fn instantiate_package_generics<'a>(
     let joined_validation =
         extra_validation.map(|validation| validation.joined_with_context(&prior_context));
     let (extra, registrations) =
-        radix_mir_lower::lower::instantiate_merged_generic_calls_with_existing_monomorphizations(
+        radix_mir_lower::lower::instantiate_merged_generic_calls_with_closure_environments(
             &mut program,
             &templates,
             &generic_params,
@@ -2707,6 +2670,7 @@ fn instantiate_package_generics<'a>(
             &merged.tensor_edge_policy_metadata,
             true,
             &merged.monomorphizations,
+            &mut merged.closure_environments,
         )
         .map_err(|errors| {
             errors
@@ -3435,6 +3399,7 @@ pub(super) fn lower_unit<'a>(
         kernel_lowering,
         infer_kernel_helpers,
         imported_function_params,
+        &std::sync::Arc::default(),
         &[],
         &Default::default(),
         None,
@@ -3443,6 +3408,7 @@ pub(super) fn lower_unit<'a>(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn lower_unit_with_air_imports<'a>(
     unit: &'a mut AnalyzedProgramNode,
     cli_entry_records: &CliEntryRecords,
@@ -3451,6 +3417,9 @@ pub(super) fn lower_unit_with_air_imports<'a>(
     infer_kernel_helpers: bool,
     imported_function_params: &std::sync::Arc<
         HashMap<DefId, Vec<radix_mir_lower::lower::ImportedCallableParam>>,
+    >,
+    imported_space_methods: &std::sync::Arc<
+        HashMap<DefId, radix_mir_lower::lower::ImportedSpaceMethod>,
     >,
     imported_air: &[super::air_backward::ImportedAirFunction],
     air_forward_roots: &handroll::FxHashSet<DefId>,
@@ -3471,6 +3440,7 @@ pub(super) fn lower_unit_with_air_imports<'a>(
         kernel_lowering,
         infer_kernel_helpers,
         imported_function_params,
+        imported_space_methods,
         bundle,
         native_cli_record,
         native_cli_records,
@@ -3487,6 +3457,9 @@ pub(super) fn lower_unit_with_prepared_bundle<'a>(
     infer_kernel_helpers: bool,
     imported_function_params: &std::sync::Arc<
         HashMap<DefId, Vec<radix_mir_lower::lower::ImportedCallableParam>>,
+    >,
+    imported_space_methods: &std::sync::Arc<
+        HashMap<DefId, radix_mir_lower::lower::ImportedSpaceMethod>,
     >,
     bundle: Option<super::air_backward::AirBundle>,
     native_cli_record: Option<(TypeId, Symbol, Symbol)>,
@@ -3508,6 +3481,12 @@ pub(super) fn lower_unit_with_prepared_bundle<'a>(
             imported_function_params
                 .iter()
                 .map(|(def, params)| (*def, params.clone()))
+                .collect(),
+        ),
+        imported_space_methods: std::sync::Arc::new(
+            imported_space_methods
+                .iter()
+                .map(|(def, method)| (*def, method.clone()))
                 .collect(),
         ),
         ..Default::default()
@@ -3712,7 +3691,7 @@ fn append_shifted_library_parts<'a>(
             .map_err(|message| vec![mir_lowering_diag(diagnostic_path, message)])?;
         types.copy_space_metadata_from(&context.types);
         let (monomorphizations, registrations) =
-            radix_mir_lower::lower::instantiate_merged_generic_calls_with_existing_monomorphizations(
+            radix_mir_lower::lower::instantiate_merged_generic_calls_with_closure_environments(
                 &mut merged_program,
                 &templates,
                 &generic_params,
@@ -3726,6 +3705,7 @@ fn append_shifted_library_parts<'a>(
                 &merged.tensor_edge_policy_metadata,
                 false,
                 &merged.monomorphizations,
+                &mut merged.closure_environments,
             )
             .map_err(|errors| {
                 errors

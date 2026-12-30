@@ -314,3 +314,26 @@ fn dense_tensor_to_bytes_signature_matches_runtime() {
     let exports = runtime_exports();
     assert!(exports.contains(symbol.name));
 }
+
+#[test]
+fn stackless_producer_signatures_match_runtime() {
+    use AbiTy::{I32, I64, Ptr};
+    for (symbol, params) in [
+        (
+            &radix_mir_clif::abi::PRODUCER_START_STACKLESS,
+            &[Ptr, Ptr][..],
+        ),
+        (
+            &radix_mir_clif::abi::SERMO_SET_HANDLER_STACKLESS,
+            &[I64, Ptr, Ptr, I64, I64, I32][..],
+        ),
+    ] {
+        assert_eq!(symbol.params, params);
+        assert_eq!(symbol.ret, Some(I64));
+        assert!(
+            RUNTIME_SYMBOLS
+                .iter()
+                .any(|entry| entry.name == symbol.name)
+        );
+    }
+}

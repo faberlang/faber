@@ -425,6 +425,10 @@ pub struct RustCodegen<'a> {
     /// definition, so the local facts decide it.
     local_function_defs: FxHashSet<DefId>,
     size_param_defs: FxHashSet<DefId>,
+    #[cfg(test)]
+    pub(crate) linear_size_param_lookup: Cell<bool>,
+    #[cfg(test)]
+    pub(crate) size_param_item_visits: Cell<usize>,
     /// Top-level function payloads, retaining the first item for each definition.
     hir_functions: FxHashMap<DefId, &'a HirFunction>,
     #[cfg(test)]
@@ -560,6 +564,10 @@ pub struct RustCodegen<'a> {
     /// borrowing `ego` (an alias-bind of the receiver) reborrows the receiver
     /// instead of naming the struct type.
     current_self_receiver: Cell<SelfReceiverForm>,
+
+    /// True when the current method's emitted return signature is the fluent
+    /// `&mut Self` override rather than an owned `Self` value.
+    current_self_return_borrowed: Cell<bool>,
 
     /// Ruling R3 routing for `perge` that passes through a `fac` body.
     perge_routes: radix_codegen_shared::breakable::PergeRoutes,

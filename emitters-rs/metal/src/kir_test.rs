@@ -3144,6 +3144,7 @@ fn metal_65536_grid_float_sum_emits_parallel_simd_fold_without_serial_lane_zero_
     let extents = NamedExtents::new().with("x", 0, 65_536);
     let elem = VarId(TERM_VAR_BASE + 1);
     let mut spec = GridReduceSpec {
+        virtual_domain: None,
         ordered: false,
         name: "observer_sum_sq".to_owned(),
         op: FoldOp::Sum,
@@ -3224,4 +3225,76 @@ fn metal_65536_grid_float_sum_emits_parallel_simd_fold_without_serial_lane_zero_
             );
         }
     }
+}
+
+#[test]
+fn virtual_grouped_arg_prints_score_seen_and_original_winner() {
+    use radix_kir::{Expr, VarId};
+    use radix_kir_lower::grid_reduce::{
+        ArgCoords, GridCombine, GridReduceSpec, OutIndex, TERM_VAR_BASE, TermStage, VirtualDomain,
+        VirtualPredicate, build,
+    };
+    use radix_kir_lower::scan::{KEY_VAR_BASE, KeyAxis, ScanGroup};
+
+    let i = VarId(TERM_VAR_BASE);
+    let j = VarId(TERM_VAR_BASE + 1);
+    let coords = vec![VarId(KEY_VAR_BASE), VarId(KEY_VAR_BASE + 1)];
+    let spec = GridReduceSpec {
+        name: "virtual_grouped_arg".into(),
+        ordered: true,
+        op: FoldOp::ArgMax,
+        elem: ScalarType::F32,
+        value: radix_kir_lower::lane::ReduceValue::Number,
+        term: None,
+        virtual_domain: Some(VirtualDomain {
+            extents: vec![3, 3],
+            term: TermStage {
+                coords: vec![i, j],
+                element: VarId(TERM_VAR_BASE + 2),
+                element_scalar: ScalarType::F32,
+                element_lanes: 1,
+                block: vec![],
+                value: add(
+                    mul(convert(Expr::Var(i), ScalarType::F32), lit_f32(10.0)),
+                    convert(Expr::Var(j), ScalarType::F32),
+                ),
+                value_scalar: ScalarType::F32,
+                captures: vec![],
+            },
+            membership: Some(VirtualPredicate {
+                block: vec![],
+                value: lt(Expr::Var(i), lit_u64(2)),
+                captures: vec![],
+            }),
+            result_presence: Some("present".into()),
+            fallback: None,
+        }),
+        group: Some(ScanGroup {
+            axes: vec![KeyAxis {
+                min: 0,
+                extent: 3,
+                coords: coords.clone(),
+                block: vec![],
+                value: convert(Expr::Var(coords[0]), ScalarType::I64),
+            }],
+        }),
+        group_captures: vec![],
+        group_empty: None,
+        input: "unused".into(),
+        output: "out".into(),
+        output_elem: ScalarType::U32,
+        output_policy: StorePolicy::Plain,
+        out_index: OutIndex::Const(0),
+        arg_coords: ArgCoords::Flat,
+        count: Size::lit(9),
+        determinism: Determinism::Deterministic,
+        combine: GridCombine::TwoStage,
+    };
+    let program = build(&spec, &metal(), KernelTier::Default).expect("grouped virtual arg KIR");
+    let printed = print(&program).expect("Metal output");
+    let msl = text(&printed);
+    println!("{msl}");
+    assert!(msl.contains("virtual_group_scores"));
+    assert!(msl.contains("virtual_group_seen"));
+    assert!(msl.contains("virtual_group_winners"));
 }

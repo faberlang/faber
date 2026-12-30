@@ -1,0 +1,37 @@
+#!/bin/bash
+set -euo pipefail
+if [[ -z ${FOUR_TARGET_TEST_TMP:-} ]]; then
+  exec perl -MFile::Temp -e '
+    my $dir = File::Temp->newdir;
+    $ENV{FOUR_TARGET_TEST_TMP} = "$dir";
+    system { $ARGV[0] } @ARGV;
+    my $status = $?;
+    exit($status == -1 ? 127 : $status & 127 ? 128 + ($status & 127) : $status >> 8);
+  ' "$0" "$@"
+fi
+base=$FOUR_TARGET_TEST_TMP
+script=$(dirname "$0")/four-target-compare
+for target in isa clif-jit c go; do
+  jq -nc --arg t "$target" '{type:"case",case:"a",target:$t,status:"pass"},{type:"summary",cases:1,workers:1}' >"$base/$target"
+done
+jq -nc '(["isa","clif-jit","c","go"][] | {case:"a",target:.,status:"pass"}), {type:"summary",cases:1,target_runs:4}' >"$base/u"
+run() { "$script" "$base/isa" "$base/clif-jit" "$base/c" "$base/go" "$base/u" >/dev/null 2>&1; }
+run
+cp "$base/u" "$base/good"
+sed '$d; 1d' "$base/good" >"$base/u"
+if run; then echo 'missing row accepted' >&2; exit 1; fi
+jq -c 'select(.type != "summary")' "$base/isa" >"$base/u"
+cat "$base/good" >>"$base/u"
+if run; then echo 'duplicate row accepted' >&2; exit 1; fi
+jq -c 'if .target == "isa" then .status="refused" | .refusal="never" else . end' "$base/good" >"$base/u"
+if run; then echo 'changed refusal accepted' >&2; exit 1; fi
+jq -c 'if .type == "case" then .status="refused" | .refusal="not-yet" else . end' "$base/isa" >"$base/isa.new"
+mv "$base/isa.new" "$base/isa"
+if run; then echo 'changed refusal class accepted' >&2; exit 1; fi
+jq -c 'if .type == "case" then .status="pass" | del(.refusal) else . end' "$base/isa" >"$base/isa.new"
+mv "$base/isa.new" "$base/isa"
+jq -c 'if .type == "summary" then .target_runs=3 else . end' "$base/good" >"$base/u"
+if run; then echo 'summary count loss accepted' >&2; exit 1; fi
+jq -c 'if .type == "summary" then .worker_loss=1 else . end' "$base/good" >"$base/u"
+if run; then echo 'reported worker loss accepted' >&2; exit 1; fi
+echo 'four-target comparator tests passed'

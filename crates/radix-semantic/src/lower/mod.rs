@@ -258,11 +258,10 @@ pub struct Lowerer<'a> {
     /// Source spans of authored member/method identifiers keyed by HIR expression ID.
     member_name_spans: FxHashMap<radix_hir::HirId, Span>,
 
-    /// Indices into `presentation.variant_paths` of local parent-qualified
-    /// spellings (`Color.rubrum`). Pruned per variant at the end of lowering
+    /// Indices of qualified variant spellings. Pruned per variant at the end of lowering
     /// when the same variant is also referenced bare by
-    /// `prune_mixed_local_variant_paths`. Indices stay valid until that final prune.
-    local_variant_path_indices: Vec<usize>,
+    /// `prune_mixed_variant_paths`. Indices stay valid until that final prune.
+    variant_path_indices: Vec<usize>,
 
     /// Owner context for authored-type capture inside annotation lowering.
     /// Set while lowering a carrying item's annotations; `None` leaves
@@ -474,7 +473,7 @@ impl<'a> Lowerer<'a> {
             presentation: HirPresentation::empty(),
             comma_head_coords: FxHashMap::default(),
             member_name_spans: FxHashMap::default(),
-            local_variant_path_indices: Vec::new(),
+            variant_path_indices: Vec::new(),
             form_frames: Vec::new(),
             annotation_capture: None,
             annotation_ordinal: None,
@@ -555,7 +554,7 @@ impl<'a> Lowerer<'a> {
     /// (`Color.rubrum`). The formatter must re-emit the spelling that was
     /// written, so the authored form survives a lower/re-emit round trip.
     /// Paths shorter than two segments, unknown prefixes, and prefixes that are
-    /// neither modules nor two-segment enum parents are ignored. Local enum
+    /// neither modules nor two-segment enum parents are ignored. Qualified
     /// records are marked for final pruning because the sidecar is per variant,
     /// not per use site. No variant membership check is performed here.
     pub(super) fn record_variant_path(&mut self, def_id: radix_hir::DefId, path: &[Symbol]) {
@@ -571,12 +570,11 @@ impl<'a> Lowerer<'a> {
             .map(|symbol| symbol.kind);
         match namespace_kind {
             Some(crate::SymbolKind::Module) => {}
-            Some(crate::SymbolKind::Enum) if path.len() == 2 => {
-                self.local_variant_path_indices
-                    .push(self.presentation.decls.variant_paths.len());
-            }
+            Some(crate::SymbolKind::Enum) if path.len() == 2 => {}
             _ => return,
         }
+        self.variant_path_indices
+            .push(self.presentation.decls.variant_paths.len());
         self.presentation.decls.variant_paths.push(HirVariantPath {
             def_id,
             path: path.to_vec(),
@@ -1806,10 +1804,10 @@ pub fn lower_with_route_aliases(
     let mut presentation = lowerer.presentation;
     let comma_head_coords = lowerer.comma_head_coords;
     let member_name_spans = lowerer.member_name_spans;
-    prune_mixed_local_variant_paths(
+    prune_mixed_variant_paths(
         &hir,
         &mut presentation,
-        &lowerer.local_variant_path_indices,
+        &lowerer.variant_path_indices,
         lowerer.types,
     );
     (
@@ -1823,20 +1821,20 @@ pub fn lower_with_route_aliases(
     )
 }
 
-/// Keep a local parent-qualified variant spelling only when every HIR
+/// Keep a qualified variant spelling only when every HIR
 /// reference to that variant was authored qualified.
 ///
 /// The spelling sidecar is keyed by variant `DefId`, not by site, so the
 /// re-emitter writes one spelling for all of a variant's references. When a
 /// source mixes `Color.rubrum` and bare `rubrum`, dropping the qualified
 /// records re-emits every site bare — the same variant, so the same program
-/// — instead of qualifying sites that were written bare. `local_indices` must
+/// — instead of qualifying sites that were written bare. `indices` must
 /// name records inserted by `record_variant_path` in this presentation, before
-/// any removal or reordering. Module-qualified records are not pruned here.
-fn prune_mixed_local_variant_paths(
+/// any removal or reordering.
+fn prune_mixed_variant_paths(
     hir: &radix_hir::HirModule,
     presentation: &mut HirPresentation,
-    local_indices: &[usize],
+    indices: &[usize],
     types: &radix_types::TypeTable,
 ) {
     use radix_hir::visit::{HirVisitor, walk_expr, walk_pattern};
@@ -1851,7 +1849,7 @@ fn prune_mixed_local_variant_paths(
     }
 
     impl VariantReferenceCounter<'_> {
-        /// Restrict counts to variants with local qualified-spelling records.
+        /// Restrict counts to variants with qualified-spelling records.
         fn count(&mut self, def_id: radix_hir::DefId) {
             if self.tracked.contains(&def_id) {
                 *self.counts.entry(def_id).or_default() += 1;
@@ -1886,14 +1884,14 @@ fn prune_mixed_local_variant_paths(
         }
     }
 
-    if local_indices.is_empty() {
+    if indices.is_empty() {
         return;
     }
     // A per-definition spelling is safe only when its qualified-record count
     // matches every HIR use. Counting also covers type-test candidates because
     // those can become variant references after scrutinee-dependent typing.
     let mut qualified: FxHashMap<radix_hir::DefId, usize> = FxHashMap::default();
-    for &index in local_indices {
+    for &index in indices {
         *qualified
             .entry(presentation.decls.variant_paths[index].def_id)
             .or_default() += 1;
@@ -1905,10 +1903,10 @@ fn prune_mixed_local_variant_paths(
         counts: FxHashMap::default(),
     };
     counter.visit_program(hir);
-    let local: FxHashSet<usize> = local_indices.iter().copied().collect();
+    let recorded: FxHashSet<usize> = indices.iter().copied().collect();
     let mut index = 0;
     presentation.decls.variant_paths.retain(|path| {
-        let keep = !local.contains(&index)
+        let keep = !recorded.contains(&index)
             || counter.counts.get(&path.def_id).copied().unwrap_or(0) == qualified[&path.def_id];
         index += 1;
         keep

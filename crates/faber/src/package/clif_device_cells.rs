@@ -528,6 +528,22 @@ fn aggregate_tensor_roots(
     }
 }
 
+fn tensor_read_bits(
+    arena: &Arena,
+    state: &mut BridgeState,
+    value: &Value,
+    optional_elements: bool,
+) -> i64 {
+    if optional_elements {
+        if matches!(value, Value::Nil) {
+            return 0;
+        }
+        let (tag, bits) = tensor_value_cell(arena, state, value);
+        return faber_rt_clif::__faber_clif_v1_opt_some(arena as *const Arena, tag, bits) as i64;
+    }
+    tensor_value_cell(arena, state, value).1
+}
+
 /// Encode a tensor cell. Complex tensor reads are admitted only for binary64: runner
 /// complex values carry no component width, which the runtime needs for narrow display.
 fn tensor_value_cell(arena: &Arena, state: &mut BridgeState, value: &Value) -> (i32, i64) {
@@ -762,10 +778,16 @@ pub(super) unsafe extern "C" fn tensor_create(
                 .unwrap_or_else(|| trap(arena, "tensor shape has unrepresentable strides"));
             return tensor_handle(state, &Rc::new(RefCell::new(tensor)));
         }
+        let optional_elements = kind == device::TENSOR_KIND_OPT;
         let kind = tensor_kind_from_code(arena, kind);
         let fill = dense_storage_value(kind, fill);
         match tensor_value_filled(fill, kind, count, shape, Span::default()) {
-            Ok(Value::Tensor(tensor)) => tensor_handle(state, &tensor),
+            Ok(Value::Tensor(tensor)) => {
+                if optional_elements {
+                    tensor.borrow_mut().optional_elements = true;
+                }
+                tensor_handle(state, &tensor)
+            }
             Ok(_) => trap(arena, "tensor create result carrier"),
             Err(error) => trap(arena, &error.message),
         }
@@ -950,6 +972,7 @@ pub(super) unsafe extern "C" fn tensor_from_flat(
 ) -> i64 {
     // SAFETY: the run's root arena pointer, live for the whole call.
     let arena = unsafe { &*arena };
+    let optional_elements = kind == device::TENSOR_KIND_OPT;
     let packed = device::packed_kind_of(kind);
     let packed_float = device::packed_float_kind_of(kind);
     let kind = if packed.is_some() || packed_float.is_some() {
@@ -1021,7 +1044,12 @@ pub(super) unsafe extern "C" fn tensor_from_flat(
             return tensor_handle(state, &Rc::new(RefCell::new(tensor)));
         }
         match tensor_value_kind(data, kind, shape, Span::default()) {
-            Ok(Value::Tensor(tensor)) => tensor_handle(state, &tensor),
+            Ok(Value::Tensor(tensor)) => {
+                if optional_elements {
+                    tensor.borrow_mut().optional_elements = true;
+                }
+                tensor_handle(state, &tensor)
+            }
             Ok(_) => trap(arena, "tensor from flat result carrier"),
             Err(error) => trap(arena, &error.message),
         }
@@ -1244,7 +1272,7 @@ pub(super) unsafe extern "C" fn tensor_flatten(
                 unsafe { push_cell(arena, list, tag, handle as i64) };
                 continue;
             }
-            let (_, bits) = tensor_value_cell(arena, state, value);
+            let bits = tensor_read_bits(arena, state, value, snapshot.optional_elements);
             // SAFETY: fresh live list handle.
             unsafe { push_cell(arena, list, tag, bits) };
         }
@@ -1252,7 +1280,7 @@ pub(super) unsafe extern "C" fn tensor_flatten(
     })
 }
 
-/// Encode a dense `u32` or `f32` tensor's logical cells directly into an exact-sized
+/// Encode a dense `i32`, `u32` or `f32` tensor's logical cells directly into an exact-sized
 /// `list<b8>`, avoiding intermediate logical value vectors, typed lists, and temporary
 /// tagged byte vectors when a contiguous row-major read is valid.
 ///
@@ -1303,6 +1331,21 @@ pub(super) unsafe extern "C" fn tensor_to_bytes(
                         })
                     })
                     .flatten()
+                    .or_else(|| {
+                        snapshot
+                            .data
+                            .with_slice::<i32, _>(|items| {
+                                items.get(..count).map(|slice| {
+                                    faber_rt_clif::list_from_four_byte_words(
+                                        arena,
+                                        slice.len(),
+                                        big_endian,
+                                        slice.iter().map(|value| value.cast_unsigned()),
+                                    )
+                                })
+                            })
+                            .flatten()
+                    })
             };
             if let Some(result) = encoded {
                 return result.unwrap_or_else(|| trap(arena, "tensor byte list size overflow"));
@@ -1542,9 +1585,10 @@ fn tensor_get_at(arena: &Arena, handle: i64, index: impl TensorCoordinates) -> i
     let fast = with_bridge(arena, |state| {
         let tensor = state.tensors.get(handle)?;
         let tensor = tensor.borrow();
+        let optional_elements = tensor.optional_elements;
         let (_, offset) = index.dense_cell(arena, &tensor)?;
         let value = tensor.data.get(offset)?;
-        Some(tensor_value_cell(arena, state, &value).1)
+        Some(tensor_read_bits(arena, state, &value, optional_elements))
     });
     if let Some(bits) = fast {
         return bits;
@@ -1557,7 +1601,7 @@ fn tensor_get_at(arena: &Arena, handle: i64, index: impl TensorCoordinates) -> i
     };
     let value = bridge_read(arena, &snapshot, offset);
     with_bridge(arena, |state| match value {
-        Some(value) => tensor_value_cell(arena, state, &value).1,
+        Some(value) => tensor_read_bits(arena, state, &value, snapshot.optional_elements),
         None => match snapshot.take_residency_error() {
             Some(error) => fail_run(arena, state, &error),
             None => trap(arena, ERR_ACCIPE_INVALID_INDEX),
@@ -1587,7 +1631,7 @@ pub(super) unsafe extern "C" fn tensor_get_rank1(
     let index = usize::try_from(index).unwrap_or_else(|_| trap(arena, ERR_ACCIPE_INVALID_INDEX));
     let value = bridge_read(arena, &snapshot, index);
     with_bridge(arena, |state| match value {
-        Some(value) => tensor_value_cell(arena, state, &value).1,
+        Some(value) => tensor_read_bits(arena, state, &value, snapshot.optional_elements),
         None => match snapshot.take_residency_error() {
             Some(error) => fail_run(arena, state, &error),
             None => trap(arena, ERR_ACCIPE_INVALID_INDEX),
@@ -1645,7 +1689,7 @@ pub(super) unsafe extern "C" fn tensor_index(arena: *const Arena, handle: i64, i
     let snapshot = tensor.borrow().clone();
     let value = bridge_read(arena, &snapshot, index);
     with_bridge(arena, |state| match value {
-        Some(value) => tensor_value_cell(arena, state, &value).1,
+        Some(value) => tensor_read_bits(arena, state, &value, snapshot.optional_elements),
         None => match snapshot.take_residency_error() {
             Some(error) => fail_run(arena, state, &error),
             None => trap(arena, ERR_INDEX_OUT_OF_BOUNDS),
@@ -1674,7 +1718,7 @@ pub(super) unsafe extern "C" fn tensor_index_unchecked(
     let snapshot = tensor.borrow().clone();
     let value = bridge_read_proven(arena, &snapshot, index);
     with_bridge(arena, |state| match value {
-        Some(value) => tensor_value_cell(arena, state, &value).1,
+        Some(value) => tensor_read_bits(arena, state, &value, snapshot.optional_elements),
         None => match snapshot.take_residency_error() {
             Some(error) => fail_run(arena, state, &error),
             None => trap(arena, ERR_INDEX_OUT_OF_BOUNDS),
@@ -1710,6 +1754,9 @@ pub(super) unsafe extern "C" fn tensor_get_opt(
             }
             return 0;
         };
+        if snapshot.optional_elements && matches!(value, Value::Nil) {
+            return 0;
+        }
         let (tag, bits) = tensor_value_cell(arena, state, &value);
         faber_rt_clif::__faber_clif_v1_opt_some(arena as *const Arena, tag, bits) as i64
     })

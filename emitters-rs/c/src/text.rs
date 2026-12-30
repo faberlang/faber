@@ -22,10 +22,11 @@ use crate::Emitter;
 use crate::error::{not_yet, unsupported};
 use crate::expr::{Operand, Value};
 use crate::helpers::Helper;
-use crate::ty::{Ty, classify};
+use crate::ty::{IntWidth, Ty, classify};
 use radix_codegen_shared::CodegenError;
-use radix_hir::HirExpression;
+use radix_hir::{HirExpression, HirExpressionKind};
 use radix_lexer::Symbol;
+use radix_types::{BitsWidth, Primitive, Type};
 
 /// A decoded literal fragment or argument reference in template order.
 ///
@@ -107,6 +108,13 @@ fn is_name(text: &str) -> bool {
         && chars.all(|ch| ch == '_' || ch.is_ascii_alphanumeric())
 }
 
+fn peel_marked(mut expr: &HirExpression) -> &HirExpression {
+    while let HirExpressionKind::Marked { expr: inner, .. } = &expr.kind {
+        expr = inner.as_ref();
+    }
+    expr
+}
+
 impl Emitter<'_> {
     /// Emit an arena-backed concatenation of two operands already known to be text.
     ///
@@ -167,23 +175,28 @@ impl Emitter<'_> {
             }
         }
         // Construct display source for every argument before selecting holes:
-        // subset acceptance must not depend on whether an argument is used. A character
-        // shares the integer C carrier, but its semantic type selects Unicode text display.
+        // subset acceptance must not depend on whether an argument is used. Characters
+        // and raw bits share integer C carriers, but their semantic types select Unicode
+        // text or width-padded hex display. Direct indexing of `list<b8, [N]>` / `bytes`
+        // types as `u8` in HIR while displaying as `b8` hex on the reference runner.
         let shown = args
             .iter()
             .zip(&operands)
             .map(|(arg, operand)| {
-                if arg
+                let class = arg
                     .ty
                     .map(|ty| classify(self.type_view(), ty))
-                    .transpose()?
-                    == Some(Ty::Char)
-                {
+                    .transpose()?;
+                if class == Some(Ty::Char) {
                     self.support.need(Helper::TextAlloc);
                     Ok(format!(
                         "faber_char_text(faber_a, (uint32_t)({}))",
                         operand.text
                     ))
+                } else if let Some(Ty::Bits(width)) = class {
+                    self.bits_show(width, &operand.text)
+                } else if self.is_byte_buffer_element(arg) {
+                    self.bits_show(BitsWidth::B8, &operand.text)
                 } else {
                     self.show(operand)
                 }
@@ -212,6 +225,53 @@ impl Emitter<'_> {
             }
         };
         Ok(Operand::new(text, Value::Text).with_effect(effect))
+    }
+
+    /// Build a C expression rendering a raw-bits value as width-padded lowercase hex.
+    fn bits_show(&mut self, width: BitsWidth, text: &str) -> Result<String, CodegenError> {
+        let digits = match width {
+            BitsWidth::B8 => 2,
+            BitsWidth::B16 => 4,
+            BitsWidth::B32 => 8,
+            BitsWidth::B64 => 16,
+            BitsWidth::Width(_) => return Err(not_yet("showing wide raw bits value")),
+        };
+        self.support.need(Helper::IntText);
+        Ok(format!(
+            "faber_bits_text(faber_a, (uint64_t)({text}), {digits})"
+        ))
+    }
+
+    /// Whether `expr` directly indexes a single byte from `list<b8, [N]>` or `bytes`.
+    ///
+    /// Type checking assigns `u8` to `BoundedBytes[i]` / `Bytes[i]`, whereas the
+    /// reference runner displays direct indexed byte elements as two-digit lowercase
+    /// hex inside `§` templates. Range slices return a byte buffer rather than `u8`,
+    /// and ordinary `u8` locals or `list<u8>` elements keep decimal formatting.
+    fn is_byte_buffer_element(&self, expr: &HirExpression) -> bool {
+        let inner = peel_marked(expr);
+        let HirExpressionKind::Index(object, _) = &inner.kind else {
+            return false;
+        };
+        let Some(elem_ty) = inner.ty.or(expr.ty) else {
+            return false;
+        };
+        if !matches!(
+            classify(self.type_view(), elem_ty),
+            Ok(Ty::Sized(IntWidth::U8))
+        ) {
+            return false;
+        }
+        let object = peel_marked(object);
+        object.ty.is_some_and(|mut ty| {
+            loop {
+                match self.types.get(ty) {
+                    Type::Ref(_, inner) | Type::Alias(_, inner) => ty = *inner,
+                    Type::BoundedBytes { .. } | Type::Primitive(Primitive::Bytes) => return true,
+                    _ => return false,
+                }
+            }
+        })
     }
 
     /// Build a C expression rendering one operand as text, without evaluating it here.
@@ -260,9 +320,19 @@ impl Emitter<'_> {
             Value::Match => Err(not_yet("showing a regex match value")),
             Value::Map(..) => Err(not_yet("showing a map")),
             Value::Tensor(_) => Err(not_yet("showing a tensor")),
-            Value::Vector(element, width) => self.vector_show(operand, element, width),
+            Value::Vector(element, width) => {
+                // WHY: `vector_show` formats into a bare stack buffer with no `faber_text_header`.
+                // Arena-copying seals the header before `faber_join` / `faber_text_hdr` or escapes.
+                self.support.need(Helper::TextAlloc);
+                let shown = self.vector_show(operand, element, width)?;
+                Ok(format!("faber_text_from_cstr(faber_a, {shown})"))
+            }
             Value::Matrix(element, rows, columns) => {
-                Ok(self.matrix_show(operand, element, rows, columns))
+                // WHY: `matrix_show` formats into a bare stack buffer with no `faber_text_header`.
+                // Arena-copying seals the header before `faber_join` / `faber_text_hdr` or escapes.
+                self.support.need(Helper::TextAlloc);
+                let shown = self.matrix_show(operand, element, rows, columns);
+                Ok(format!("faber_text_from_cstr(faber_a, {shown})"))
             }
             Value::Class(def_id) => self.show_genus(&operand.text, def_id),
             Value::Record(_) => Err(not_yet("showing a structural record as text")),
@@ -283,3 +353,10 @@ impl Emitter<'_> {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "bits_display_test.rs"]
+mod bits_display_test;
+#[cfg(test)]
+#[path = "text_test.rs"]
+mod text_test;

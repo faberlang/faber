@@ -53,6 +53,8 @@ pub mod analyze;
 pub mod artifact_plan;
 /// Opt-in browser compute asset generation.
 pub mod browser_compute;
+/// Read-only, non-mutating package dependency closure queries over direct dependency facts.
+pub mod dependency_closure;
 /// Resolve source package entrypoints and derive output build layouts from explicit paths.
 pub mod discovery;
 /// Package compilation dispatch, output carriers, and product-supplied emission seams.
@@ -93,6 +95,8 @@ pub mod paths;
 pub mod praefixum_imports;
 /// Target-dependent qualification and deferred compile-time evaluation over analyzed graphs.
 pub mod qualify;
+#[cfg(test)]
+pub(crate) mod read_observer;
 /// Package-wide route-provider collection and duplicate-provider diagnostics.
 pub mod route_table;
 /// Bounded source discovery, frontmatter peeling, reader selection, and parsing.
@@ -257,6 +261,9 @@ mod bounded_param_pkg001_test;
 mod deprecated_io_native_route_test;
 #[cfg(test)]
 mod deprecated_io_rewrite_test;
+
+#[cfg(all(test, feature = "mir-clif"))]
+mod clif_baseline_test;
 
 #[cfg(all(test, feature = "mir-clif"))]
 mod native_cli_dispatch_test;

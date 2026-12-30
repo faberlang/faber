@@ -29,30 +29,45 @@
 //!    Package pruning seeds cross-library fixpoints by `DefId` across unmerged
 //!    libraries, scans extracted generic `templates`, and follows sidecar
 //!    `MirCarriedRange::step` and `MirDeviceFunctionMetadataMap::prelaunch`
-//!    edges. Conversely, its custom statement scanner omits
-//!    `MirIntrinsic::CursorStream` and `MirConversion` recovery/struct-default
-//!    operands. On a single resolved `MirProgram`, [`program_reachability`] uses
-//!    [`crate::visit::MirVisitor`] so it conservatively retains both
-//!    `CursorStream` producers and conversion recovery/default targets, while
-//!    omitting out-of-program template/sidecar metadata.
+//!    edges. It also follows `Switch` case constants. Conversely, its custom
+//!    statement and terminator scanner omits `MirIntrinsic::CursorStream`,
+//!    `MirConversion` recovery/struct-default operands,
+//!    `MirIntrinsic::ThreadReduce::term_body` statements, and statement/try-call
+//!    destination-place (and `error_place`) index projections. On a single
+//!    resolved `MirProgram`, [`program_reachability`] uses
+//!    [`crate::visit::MirVisitor`] plus `ThreadReduce::term_body`, so it
+//!    conservatively retains `CursorStream` producers, conversion
+//!    recovery/default targets, `ThreadReduce::term_body` edges, and
+//!    destination/error-place index projections, while omitting out-of-program
+//!    template and sidecar metadata.
 //! 2. **CLIF entry traversal (`crates/radix-mir-clif/src/capability.rs`)**:
 //!    `reachable_from_entries_with_device` retains only the **last**
 //!    `MirFunctionId` per `DefId` in `sources`, skips `MirCallee::Closure` and
 //!    `MirValueKind::Closure` body IDs (discovered lazily during CLIF lowering),
-//!    omits `MirEdgePolicy::Custom` and `Switch` case constants, and uses an
-//!    optional `DeviceRoute` to add `prelaunch_checks` while skipping body walks
-//!    of `dispatch_targets`. [`program_reachability`] conservatively retains
-//!    **all** functions sharing a `DefId`, follows closure bodies and custom
-//!    edge-policy callbacks, and walks all reached bodies without device-route
-//!    skipping.
+//!    omits `MirEdgePolicy::Custom`, `Switch` case constants, and
+//!    `MirIntrinsic::ThreadReduce::term_body` statements, and uses an optional
+//!    `DeviceRoute` to add `prelaunch_checks` while skipping body walks of
+//!    `dispatch_targets`. It does use [`crate::visit::MirVisitor`], so it
+//!    visits `MirConversion` recovery/struct-default operands and
+//!    destination-place index projections. [`program_reachability`]
+//!    conservatively retains **all** functions sharing a `DefId`, follows
+//!    closure bodies, custom edge-policy callbacks, `Switch` case constants,
+//!    and `ThreadReduce::term_body` statements, and walks all reached bodies
+//!    without device-route skipping or `prelaunch_checks`.
 //! 3. **LIR pruning (`crates/radix-lir-lower/src/lib.rs`)**:
 //!    `compute_reachable_functions` seeds only from an explicit `main` entry
 //!    (plus `wasm32` `ad_routes` handler targets) and resolves `ChannelOpen`
-//!    literal route strings against `ad_routes` using an `Interner`. On a
-//!    resolved `MirProgram` without `ChannelOpen` route dispatch,
+//!    literal route strings against `ad_routes` using an `Interner`. It uses
+//!    [`crate::visit::MirVisitor`], so it visits `MirConversion`
+//!    recovery/struct-default operands and destination-place index projections,
+//!    but omits `MirEdgePolicy::Custom` callbacks, `Switch` case constants, and
+//!    `MirIntrinsic::ThreadReduce::term_body` statements. On a resolved
+//!    `MirProgram` without `ChannelOpen` route dispatch,
 //!    [`program_reachability`] matches LIR's `def_index` multi-specialization
-//!    resolution and additionally supports `SelectedTests` and `LibraryExports`
-//!    roots, `MirEdgePolicy::Custom` callbacks, and `Switch` case constants.
+//!    resolution (in deterministic `BTreeMap`/`BTreeSet` order) and
+//!    additionally supports `SelectedTests` and `LibraryExports` roots,
+//!    `MirEdgePolicy::Custom` callbacks, `Switch` case constants, and
+//!    `ThreadReduce::term_body` statements.
 
 use crate::visit::{MirVisitor, walk_callee, walk_runtime_call, walk_terminator, walk_value};
 use crate::{

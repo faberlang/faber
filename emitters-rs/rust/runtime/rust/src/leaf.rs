@@ -20,7 +20,7 @@ impl HostDispatch for LeafDispatch {
         responses: ResponseSender,
         cancellation: Cancellation,
     ) -> Result<(), DispatchError> {
-        if !leaf::is_route(&request.route) {
+        if !leaf::is_route(&request.route) && !leaf::has_external_fallback(&request.route) {
             return Err(DispatchError::new(
                 "host_unsupported_route",
                 format!("unsupported leaf route `{}`", request.route),
@@ -32,19 +32,20 @@ impl HostDispatch for LeafDispatch {
             normalized_request.route = normalized_route;
             return start_database(&normalized_request, responses, cancellation);
         }
+        if normalized_route == "tempus:dormiet" {
+            return crate::timer::start(&opener_args(&request.opener), responses, cancellation);
+        }
         // Runtime dispatch starts after releasing the conversation lock, so
         // responses may safely lock it. Keep ordinary leaf work on a worker:
-        // several routes can block on I/O or sleep, and startup should remain
+        // several routes can block on I/O, and startup should remain
         // non-blocking. Pure clock reads use `frame.rs`'s inline path instead.
         thread::spawn(move || {
             if cancellation.is_cancelled() {
                 let _ = responses.cancel();
                 return;
             }
-            let args = opener_args(&request.opener);
-            let reply = if normalized_route == "tempus:dormiet" {
-                leaf::clock::sleep_interruptible(&args, &|| cancellation.is_cancelled())
-            } else {
+            let reply = if leaf::is_route(&normalized_route) {
+                let args = opener_args(&request.opener);
                 match leaf::serve(&normalized_route, &args) {
                     Some(result) => result,
                     None => {
@@ -53,6 +54,24 @@ impl HostDispatch for LeafDispatch {
                         return;
                     }
                 }
+            } else if request.route.starts_with('@') {
+                let args = match external_opener_args(&request.opener) {
+                    Ok(args) => args,
+                    Err(_) => {
+                        let _ = responses.error_with_facts("InvalidArgument", &request.route);
+                        return;
+                    }
+                };
+                match leaf::serve_external_fallback(&request.route, &args) {
+                    Some(result) => result,
+                    None => {
+                        let _ = responses.error_with_facts("Unavailable", &request.route);
+                        return;
+                    }
+                }
+            } else {
+                let _ = responses.error(format!("unsupported leaf route `{}`", request.route));
+                return;
             };
             match reply {
                 Ok(reply) => {
@@ -157,8 +176,8 @@ fn deliver_reply(reply: Reply, mut send: impl FnMut(FrameStatus, Valor)) {
 /// encoding is the shared [`deliver_reply`] and the error terminal is the
 /// shared fault-facts payload, so this path is behavior-identical to the
 /// spawned thread in [`LeafDispatch::start`], which keeps every other leaf
-/// route (blocking, side-effecting, or cancellable — `tempus:dormiet`
-/// included).
+/// route that needs blocking or side-effecting work. Sleep uses the shared
+/// timer owner instead.
 pub(crate) fn serve_pure_read_inline(
     request: &SermoRequest,
     cancellation: &Cancellation,
@@ -509,6 +528,41 @@ fn db_tagged_blob(fields: &crate::Tabula) -> Result<Arg, String> {
     Ok(Arg::Bytes(bytes))
 }
 
+/// Losslessly convert a dynamic `Valor` opener for an external `@owner/pkg:*` route.
+///
+/// Unlike generic native-leaf openers, integer lists such as `[4, 8]` stay
+/// `Arg::List` (never coerced to `Arg::Bytes`) and unsupported variants fail
+/// instead of being silently dropped.
+fn external_opener_args(opener: &Valor) -> Result<Vec<Arg>, &'static str> {
+    match opener {
+        Valor::Lista(items) => items.iter().map(external_valor_to_arg).collect(),
+        Valor::Nihil => Ok(Vec::new()),
+        other => Ok(vec![external_valor_to_arg(other)?]),
+    }
+}
+
+fn external_valor_to_arg(value: &Valor) -> Result<Arg, &'static str> {
+    match value {
+        Valor::Nihil => Ok(Arg::Nil),
+        Valor::Textus(text) => Ok(Arg::Str(text.clone())),
+        Valor::Numerus(n) => Ok(Arg::Int(*n)),
+        Valor::Fractus(value) => Ok(Arg::Float(*value)),
+        Valor::Bivalens(value) => Ok(Arg::Bool(*value)),
+        Valor::Octeti(bytes) => Ok(Arg::Bytes(bytes.clone())),
+        Valor::Lista(items) => items
+            .iter()
+            .map(external_valor_to_arg)
+            .collect::<Result<Vec<Arg>, _>>()
+            .map(Arg::List),
+        Valor::Tabula(map) => map
+            .ordered_iter()
+            .map(|(key, value)| external_valor_to_arg(value).map(|arg| (key.clone(), arg)))
+            .collect::<Result<Vec<(String, Arg)>, _>>()
+            .map(Arg::Map),
+        _ => Err("unsupported external route argument value"),
+    }
+}
+
 fn opener_args(opener: &Valor) -> Vec<Arg> {
     match opener {
         Valor::Lista(items) => items.iter().filter_map(valor_to_arg).collect(),
@@ -522,6 +576,7 @@ fn valor_to_arg(value: &Valor) -> Option<Arg> {
         Valor::Nihil => Some(Arg::Nil),
         Valor::Textus(text) => Some(Arg::Str(text.clone())),
         Valor::Numerus(n) => Some(Arg::Int(*n)),
+        Valor::Fractus(value) => Some(Arg::Float(*value)),
         Valor::Bivalens(value) => Some(Arg::Bool(*value)),
         Valor::Octeti(bytes) => Some(Arg::Bytes(bytes.clone())),
         Valor::Lista(items) if items.iter().all(|item| matches!(item, Valor::Textus(_))) => {
@@ -560,11 +615,8 @@ fn valor_to_arg(value: &Valor) -> Option<Arg> {
             .collect::<Option<Vec<Arg>>>()
             .map(Arg::List),
         Valor::Tabula(map) => Some(Arg::Map(
-            map.iter()
-                .filter_map(|(key, value)| match value {
-                    Valor::Textus(text) => Some((key.clone(), text.clone())),
-                    _ => None,
-                })
+            map.ordered_iter()
+                .filter_map(|(key, value)| valor_to_arg(value).map(|arg| (key.clone(), arg)))
                 .collect(),
         )),
         _ => None,
@@ -574,6 +626,10 @@ fn valor_to_arg(value: &Valor) -> Option<Arg> {
 #[cfg(test)]
 #[path = "leaf_test.rs"]
 mod leaf_test;
+
+#[cfg(test)]
+#[path = "leaf_fallback_test.rs"]
+mod leaf_fallback_test;
 
 #[cfg(test)]
 #[path = "db_leaf_test.rs"]

@@ -81,6 +81,8 @@ mod vector;
 pub(super) mod word_bit;
 
 use convert::RoundMode;
+#[cfg(test)]
+pub(super) use nested_reduce::inline_pure_term_expr;
 use ops::{compare_op, exact, int_const, uint_const};
 pub(super) use ops::{convert, convert_with};
 pub(super) use packed::{PackedExtent, PackedTensor, packed_tensor};

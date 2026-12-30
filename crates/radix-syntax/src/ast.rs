@@ -3572,6 +3572,8 @@ pub enum AnnotationKind {
     FaberDeprecated(FaberDeprecatedAnnotation),
     /// `@ faber allow(...)` / `warn(...)` / `deny(...)` (`la`: `permitte`/`mone`/`nega`)
     FaberDiagnostic(FaberDiagnosticAnnotation),
+    /// `@ faber kernel { suffix = "..." }` — unlocalized kernel codegen directive.
+    FaberKernel(FaberKernelAnnotation),
     /// `@ nucleum` — typed modifier data, not an untyped argument.
     Kernel(KernelAnnotation),
     /// `@ conversio` marker on a standalone function declaration. The ordered
@@ -3711,6 +3713,21 @@ pub struct FaberDeprecatedAnnotation {
     pub replace_span: Option<Span>,
     /// Source span of `retired` / `finis` when present.
     pub retired_span: Option<Span>,
+    /// Recorded structural defect (reason text, offending span) for strict semantic validation.
+    pub malformed: Option<(String, Span)>,
+}
+
+/// Parsed `@ faber kernel { suffix = "..." }` compiler kernel-codegen directive.
+///
+/// Both `kernel` and its `suffix` field key are unlocalized compiler vocabulary
+/// under `@ faber`. Semantic validation enforces kernel-declaration attachment
+/// and ASCII-identifier spelling.
+#[derive(Debug, Clone, Serialize)]
+pub struct FaberKernelAnnotation {
+    /// Emitted device-entry symbol suffix (`suffix = "..."`), when present.
+    pub suffix: Option<Symbol>,
+    /// Source span of the `suffix` literal when present.
+    pub suffix_span: Option<Span>,
     /// Recorded structural defect (reason text, offending span) for strict semantic validation.
     pub malformed: Option<(String, Span)>,
 }

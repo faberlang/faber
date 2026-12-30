@@ -274,6 +274,9 @@ impl Parser {
             {
                 return self.parse_faber_diagnostic_annotation(DiagnosticDirectiveLevel::Deny);
             }
+            Some(TokenKind::Faber | TokenKind::Radix) if self.next_exact_word_is("kernel") => {
+                return self.parse_faber_kernel_annotation();
+            }
             Some(TokenKind::Publica) => {
                 self.expect_annotation_end("unexpected token after @ publica")?;
                 return Ok(AnnotationKind::Public);

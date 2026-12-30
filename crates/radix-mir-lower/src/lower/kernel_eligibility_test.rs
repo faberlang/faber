@@ -65,6 +65,7 @@ fn root_metadata() -> MirDeviceFunctionMetadataMap {
             width_refusal: None,
             tier: KernelTier::Default,
             prelaunch: None,
+            symbol_suffix: None,
         },
     )])
 }
@@ -434,6 +435,7 @@ fn prepared_variant_is_removed_with_an_attributable_rejection() {
             width_refusal: None,
             tier: KernelTier::Default,
             prelaunch: None,
+            symbol_suffix: None,
         },
     );
     let mut program = MirProgram { functions: vec![parent.clone(), variant] };
@@ -486,6 +488,7 @@ fn prepared_variant_removal_preserves_each_dependency_reason_without_duplicates(
                 width_refusal: None,
                 tier: KernelTier::Default,
                 prelaunch: None,
+                symbol_suffix: None,
             },
         );
         program.functions.push(variant);

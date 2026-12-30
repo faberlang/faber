@@ -33,11 +33,13 @@ use std::path::Path;
 use std::process::Stdio;
 
 /// One stream section of a case's `.fab` input.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct Fixture {
     /// Human label naming the file and section, e.g. `<input path>: +++ text stdout`.
     pub(super) origin: String,
     /// How the payload compares and feeds.
+    #[serde(with = "fixture_format")]
     pub(super) format: SectionFormat,
     /// Payload bytes: decoded for `base64`, the exact section text otherwise. Normalization
     /// happens at use, never here.
@@ -163,7 +165,7 @@ pub(super) fn normalize_section_stdin(text: &str) -> String {
 }
 
 /// The streams a `.fab` input declares through its stream sections, and its raw file header.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(super) struct InputSections {
     /// `+++ <format> stdin`, fed to the child.
     pub(super) stdin: Option<Fixture>,
@@ -236,5 +238,29 @@ fn check_json_golden(format: SectionFormat, content: &str, origin: &str) -> Resu
             .map(drop)
             .map_err(|(line, error)| format!("{origin}: line {line} is not valid JSON: {error}")),
         SectionFormat::Text | SectionFormat::Base64 => Ok(()),
+    }
+}
+
+mod fixture_format {
+    use radix::module::driver::SectionFormat;
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub(super) fn serialize<S: Serializer>(
+        value: &SectionFormat,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(value.name())
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<SectionFormat, D::Error> {
+        match String::deserialize(deserializer)?.as_str() {
+            "text" => Ok(SectionFormat::Text),
+            "json" => Ok(SectionFormat::Json),
+            "jsonl" => Ok(SectionFormat::Jsonl),
+            "base64" => Ok(SectionFormat::Base64),
+            _ => Err(serde::de::Error::custom("invalid fixture format")),
+        }
     }
 }

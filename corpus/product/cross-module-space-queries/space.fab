@@ -1,0 +1,8 @@
++++ faber
+@ public
+space ChipSweep {
+    axis unsigned model_id ∈ [1, 2]
+    axis unsigned layer ∈ [0, 1]
+
+    without model_id ≡ 2 and layer ≡ 1
+}

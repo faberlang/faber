@@ -300,6 +300,73 @@ fn owned_binder_call_clones_only_when_reused() {
 }
 
 #[test]
+fn hir_function_index_preserves_first_function_only() {
+    let ids = Ids::new();
+    let mut interner = Interner::new();
+    let types = TypeTable::new();
+    let void = types.primitive(Primitive::Void);
+    let first = interner.intern("first");
+    let second = interner.intern("second");
+    let later = interner.intern("later");
+    let struct_name = interner.intern("Struct");
+    let method_name = interner.intern("method");
+    let duplicate = ids.def();
+    let shared = ids.def();
+    let method = ids.def();
+    let struct_only = ids.def();
+    let imported = ids.def();
+    let make_function = |def, name| func_item(&ids, def, name, vec![], void, block(vec![], None));
+    let make_struct = |def, methods| HirItem {
+        annotations: vec![],
+        id: ids.hir(),
+        def_id: def,
+        kind: HirItemKind::Struct(radix_hir::HirStruct {
+            name: struct_name,
+            type_params: vec![],
+            fields: vec![],
+            methods,
+            implements: vec![],
+        }),
+        span: span(),
+    };
+    let hir = module(vec![
+        make_function(duplicate, first),
+        make_function(duplicate, second),
+        make_struct(shared, vec![]),
+        make_function(shared, later),
+        make_struct(
+            struct_only,
+            vec![radix_hir::HirMethod {
+                def_id: method,
+                func: func(method_name, vec![], void, block(vec![], None)),
+                annotations: vec![],
+                receiver: radix_hir::HirReceiver::Ref,
+                span: span(),
+            }],
+        ),
+        HirItem {
+            annotations: vec![],
+            id: ids.hir(),
+            def_id: imported,
+            kind: HirItemKind::Import(radix_hir::HirImport {
+                path: interner.intern("./provider"),
+                visibility: radix_syntax::Visibility::Private,
+                items: vec![],
+                selective: true,
+                target: None,
+            }),
+            span: span(),
+        },
+    ]);
+    let codegen = RustCodegen::new_with_types(&hir, &interner, &types);
+    assert_eq!(codegen.hir_function(duplicate).unwrap().name, first);
+    assert_eq!(codegen.hir_function(shared).unwrap().name, later);
+    assert!(codegen.hir_function(struct_only).is_none());
+    assert!(codegen.hir_function(method).is_none());
+    assert!(codegen.hir_function(imported).is_none());
+}
+
+#[test]
 fn indexed_function_calls_match_linear_lookup_and_scale() {
     fn run(n: usize) -> (usize, usize) {
         let ids = Ids::new();
@@ -396,4 +463,117 @@ fn indexed_function_calls_match_linear_lookup_and_scale() {
     let (indexed_2n, linear_2n) = run(64);
     assert_eq!(indexed_2n - 1, 2 * (indexed_n - 1));
     assert!(linear_2n > 3 * linear_n, "{linear_n} -> {linear_2n}");
+}
+
+#[test]
+fn guarded_shaped_loop_sources_unwrap_option_carriers() {
+    use radix_hir::{HirBinOp, HirLiteral};
+    use radix_types::IndexExpr;
+
+    for shape in 0..3 {
+        let ids = Ids::new();
+        let mut interner = Interner::new();
+        let mut types = TypeTable::new();
+        let int = types.primitive(Primitive::Int);
+        let void = types.primitive(Primitive::Void);
+        let boolean = types.primitive(Primitive::Bool);
+        let nil = types.primitive(Primitive::None);
+        let extent = types.intern_index(IndexExpr::Literal(3));
+        let dims = types.intern_index(IndexExpr::Tuple(vec![extent]));
+        let source = match shape {
+            0 => types.tensor_with_shape(int, dims),
+            1 => types.cursor(int),
+            _ => types.bounded_textus(extent),
+        };
+        let optional = types.option(source);
+        let items = ids.def();
+        let binder = ids.def();
+        let condition = expr(
+            &ids,
+            HirExpressionKind::Binary(
+                HirBinOp::Eq,
+                Box::new(expr(&ids, HirExpressionKind::Path(items), optional)),
+                Box::new(expr(&ids, HirExpressionKind::Literal(HirLiteral::Nil), nil)),
+            ),
+            boolean,
+        );
+        let guard = expr(
+            &ids,
+            HirExpressionKind::If {
+                cond: Box::new(condition),
+                then_block: block(
+                    vec![HirStatement {
+                        id: ids.hir(),
+                        kind: HirStatementKind::Return(None),
+                        span: span(),
+                    }],
+                    None,
+                ),
+                then_catch: None,
+                else_block: None,
+            },
+            void,
+        );
+        let loop_expr = expr(
+            &ids,
+            HirExpressionKind::For {
+                mode: HirForMode::From,
+                coordinates: vec![],
+                filum: None,
+                binding: binder,
+                binding_name: interner.intern("item"),
+                binding_ty: Some(int),
+                iter: Box::new(expr(&ids, HirExpressionKind::Path(items), source)),
+                guard_prelude_len: 0,
+                guard: None,
+                filter: None,
+                body: block(vec![], None),
+                mutable: false,
+            },
+            void,
+        );
+        let name = interner.intern("guarded");
+        let items_name = interner.intern("items");
+        let outer = func_item(
+            &ids,
+            ids.def(),
+            name,
+            vec![param(items, items_name, optional, HirParamMode::Owned)],
+            void,
+            block(
+                vec![
+                    HirStatement {
+                        id: ids.hir(),
+                        kind: HirStatementKind::Expr(guard),
+                        span: span(),
+                    },
+                    HirStatement {
+                        id: ids.hir(),
+                        kind: HirStatementKind::Expr(loop_expr),
+                        span: span(),
+                    },
+                    HirStatement {
+                        id: ids.hir(),
+                        kind: HirStatementKind::Expr(expr(
+                            &ids,
+                            HirExpressionKind::Path(items),
+                            optional,
+                        )),
+                        span: span(),
+                    },
+                ],
+                None,
+            ),
+        );
+        let code = emit_module(&module(vec![outer]), &types, &interner);
+        assert!(
+            code.contains("p_items.clone().unwrap()"),
+            "shape {shape}: {code}"
+        );
+        match shape {
+            0 => assert!(code.contains(".index_get("), "{code}"),
+            1 => assert!(code.contains("in (p_items.clone().unwrap())"), "{code}"),
+            _ => assert!(code.contains(".as_scalars().iter().copied()"), "{code}"),
+        }
+    }
 }

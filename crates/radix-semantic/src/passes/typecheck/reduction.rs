@@ -931,15 +931,9 @@ pub(super) fn check_reduction_expr(
         return checker.error_type;
     }
     let has_filter = filter.is_some();
-    let space_source = if let HirExpressionKind::Path(id) = source.kind {
-        checker
-            .resolver
-            .get_symbol(id)
-            .is_some_and(|symbol| symbol.kind == crate::SymbolKind::Space)
-            .then(|| checker.types.intern(Type::Space(id)))
-    } else {
-        None
-    };
+    // Bare, selective-imported, and module-qualified space sources all denote their
+    // domain here, exactly as in `for` iteration sources.
+    let space_source = checker.space_iteration_source_type(source);
     let source_ty = if let Some(ty) = space_source {
         source.ty = Some(ty);
         ty
@@ -1300,8 +1294,8 @@ pub(super) fn check_reduction_expr(
         }
         if op == HirReductionOp::First
             || (matches!(op, HirReductionOp::ArgMax | HirReductionOp::ArgMin)
-                && (space_domain.is_some()
-                    || checker.body.posture.is_device_function()
+                && ((space_domain.is_some() && grouped_arg_axis.is_none())
+                    || (checker.body.posture.is_device_function() && space_domain.is_none())
                     || (rank > 1 && grouped_arg_axis.is_none())))
         {
             // First has no grouped meaning. Grouped arg-extrema need one source axis to name;
@@ -1337,6 +1331,9 @@ pub(super) fn check_reduction_expr(
                 })
             })
             .cloned();
+        if space_domain.is_some() && (prelude.is_empty() || pattern.is_some()) {
+            checker.flow.space_point_binders.insert(binding.0);
+        }
         if let Some(witness) = pattern {
             if let Some(domain) = &space_domain {
                 point_pattern_defs.extend(prelude_binder_defs(prelude));
@@ -1423,7 +1420,7 @@ pub(super) fn check_reduction_expr(
             body,
             false,
             &point_pattern_defs,
-            space_domain.is_some() && !checker.body.posture.is_device_function(),
+            space_domain.is_some(),
         );
         checker.resolve_inferred_type(term)
     } else {
@@ -1438,6 +1435,9 @@ pub(super) fn check_reduction_expr(
         }
         element
     };
+    if let Some(binding) = binding {
+        checker.flow.space_point_binders.remove(&binding.0);
+    }
     checker.release_range_binders(coordinates.iter().map(|(id, _)| *id));
     checker.pop_scope();
     if matches!(op, HirReductionOp::Param(_)) {
@@ -1459,10 +1459,17 @@ pub(super) fn check_reduction_expr(
         span,
     );
     let result = if space_domain.is_some()
-        && !grouped
         && matches!(op, HirReductionOp::ArgMax | HirReductionOp::ArgMin)
     {
-        element
+        if grouped {
+            if checker.body.posture.is_nucleum_entry() {
+                checker.width_type(radix_types::NumericWidth::I64)
+            } else {
+                checker.number_type()
+            }
+        } else {
+            element
+        }
     } else {
         reduction_result_type(
             checker,

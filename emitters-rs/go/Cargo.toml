@@ -25,6 +25,7 @@ tempfile = "3"
 unicode-ident = "1"
 
 [dev-dependencies]
+radix-semantic = { path = "../../crates/radix-semantic" }
 flate2 = "1"
 
 [lints]

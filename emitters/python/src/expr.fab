@@ -2153,6 +2153,7 @@ fn reduction_source(mut state.Emitter em, signed node) → string ⇥ string {
         let _ implied ← when em.atom(bounds[4]) ≡ "#true" then "True" else "False"
         let _ descending ← when em.atom(bounds[5]) ≡ "#true" then "True" else "False"
         let _ inclusive ← when em.atom(bounds[6]) ≡ "inclusive" then "True" else "False"
+        em.require_walk()
         return "_walk(§, §, §, §, §, §)"(start, end, step, inclusive, implied, descending)
     }
 
@@ -4378,6 +4379,7 @@ fn emit_expr(mut state.Emitter em, signed node) → string ⇥ string {
         let _ implied ← when em.atom(parts[4]) ≡ "#true" then "True" else "False"
         let _ descending ← when em.atom(parts[5]) ≡ "#true" then "True" else "False"
         let _ inclusive ← when em.atom(parts[6]) ≡ "inclusive" then "True" else "False"
+        em.require_walk()
 
         if descending ≡ "False" and implied ≡ "False" and end_expr ≢ "None" {
             return "(lambda _s, _e, _st: _trap('interval bounds must be monotonic (start ≼ end)', 70) if _s > _e else _walk(_s, _e, _st, §, False, False))(§, §, §)"(inclusive, start_expr, end_expr, step_expr)

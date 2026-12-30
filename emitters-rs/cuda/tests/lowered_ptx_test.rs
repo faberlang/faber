@@ -994,6 +994,7 @@ fn integer_arg_grid_reductions_print_on_ptx() {
             for combine in [GridCombine::TwoStage, GridCombine::LastWorkgroup] {
                 for op in [FoldOp::ArgMin, FoldOp::ArgMax] {
                     let spec = GridReduceSpec {
+                        virtual_domain: None,
                         ordered: false,
                         name: "int_arg".into(),
                         op,

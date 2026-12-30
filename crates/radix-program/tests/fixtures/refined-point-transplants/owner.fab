@@ -1,0 +1,20 @@
+import from "./base"
+
+@ public
+type PickRefinedOneValue = point<base.Grid { with x ≡ 1 }>
+
+@ public
+fn value(PickRefinedOneValue p coalesce PickRefinedOneValue { x ← 1 }) → signed {
+    return p.x
+}
+
+@ public
+const PickRefinedOneValue ONE = PickRefinedOneValue { x ← 1 }
+
+@ public
+const signed COUNT = 1
+
+@ public
+fn plain(signed value coalesce 1) → signed {
+    return value
+}

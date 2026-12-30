@@ -1,0 +1,14 @@
+[package]
+name = "faber-embedded-host-example"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# Keep the consumer independent of the repository workspace while using one
+# checkout for all three dependencies and therefore one process-wide registry.
+[workspace]
+
+[dependencies]
+faber = { path = "../../../faber", default-features = false, features = ["full-targets"] }
+faber-bundle = { path = "../.." }
+faber-emitter-api = { path = "../../../faber-emitter-api" }

@@ -1789,6 +1789,7 @@ fn synthetic_row(function_id: u32, parent: u32, ordinal: u32) -> (MirFunctionId,
             width_refusal: None,
             tier: radix_mir::device::KernelTier::Default,
             prelaunch: None,
+            symbol_suffix: None,
         },
     )
 }
@@ -2270,6 +2271,7 @@ fn kernel_helper_thread_declaration_follows_the_alpha_rename() {
         assign(MirPlace::local(MirLocalId(3)), 1, MirOperand::Temp(radix_mir::MirTempId(0))),
     ];
     let filum = MirFilumReduceOp {
+        virtual_domain: None,
         ordered: false,
         op: MirReduceOp::Sum,
         form: MirFilumForm::Declared,

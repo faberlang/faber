@@ -227,3 +227,116 @@ fn non_pure_leaf_route_still_spawns_and_answers() {
         Err("NotFound /nonexistent/radix-non-pure-spawn".to_owned())
     );
 }
+
+fn arg_to_reply(arg: &faber_leaf::Arg) -> faber_leaf::Reply {
+    use faber_leaf::{Arg, Reply};
+    match arg {
+        Arg::Nil => Reply::Nil,
+        Arg::Str(value) => Reply::Str(value.clone()),
+        Arg::Int(value) => Reply::Int(*value),
+        Arg::Float(value) => Reply::Float(*value),
+        Arg::Bool(value) => Reply::Bool(*value),
+        Arg::Bytes(value) => Reply::Bytes(value.clone()),
+        Arg::Strs(value) => Reply::Strs(value.clone()),
+        Arg::Map(rows) => Reply::Map(
+            rows.iter()
+                .map(|(k, v)| (k.clone(), arg_to_reply(v)))
+                .collect(),
+        ),
+        Arg::List(items) => Reply::List(items.iter().map(arg_to_reply).collect()),
+    }
+}
+
+fn mixed_tabula_fixture() -> Valor {
+    use crate::Tabula;
+    use std::collections::BTreeMap;
+
+    let nested_fields = BTreeMap::from([
+        ("count".to_owned(), Valor::Numerus(99)),
+        ("empty".to_owned(), Valor::Nihil),
+        ("label".to_owned(), Valor::Textus("inner".to_owned())),
+    ]);
+    let list_child_fields = BTreeMap::from([("ok".to_owned(), Valor::Bivalens(true))]);
+    let fields = BTreeMap::from([
+        ("str".to_owned(), Valor::Textus("hello".to_owned())),
+        ("int".to_owned(), Valor::Numerus(-42)),
+        ("float".to_owned(), Valor::Fractus(3.25)),
+        ("bool".to_owned(), Valor::Bivalens(true)),
+        ("nil".to_owned(), Valor::Nihil),
+        ("bytes".to_owned(), Valor::Octeti(vec![0x00, 0x7f, 0xff])),
+        (
+            "strs".to_owned(),
+            Valor::Lista(vec![
+                Valor::Textus("alpha".to_owned()),
+                Valor::Textus("beta".to_owned()),
+            ]),
+        ),
+        (
+            "list".to_owned(),
+            Valor::Lista(vec![
+                Valor::Numerus(1024),
+                Valor::Textus("elem".to_owned()),
+                Valor::Bivalens(false),
+                Valor::Nihil,
+                Valor::Tabula(list_child_fields.into()),
+            ]),
+        ),
+        ("nested".to_owned(), Valor::Tabula(nested_fields.into())),
+    ]);
+    let order = [
+        "str", "int", "float", "bool", "nil", "bytes", "strs", "list", "nested",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect();
+    Valor::Tabula(Tabula::ordered(fields, order))
+}
+
+#[test]
+fn tabula_valor_to_arg_and_reply_round_trip_recursive_mixed_values() {
+    use faber_leaf::Arg;
+
+    let tabula = mixed_tabula_fixture();
+    let expected_entries = vec![
+        ("str".to_owned(), Arg::Str("hello".to_owned())),
+        ("int".to_owned(), Arg::Int(-42)),
+        ("float".to_owned(), Arg::Float(3.25)),
+        ("bool".to_owned(), Arg::Bool(true)),
+        ("nil".to_owned(), Arg::Nil),
+        ("bytes".to_owned(), Arg::Bytes(vec![0x00, 0x7f, 0xff])),
+        (
+            "strs".to_owned(),
+            Arg::Strs(vec!["alpha".to_owned(), "beta".to_owned()]),
+        ),
+        (
+            "list".to_owned(),
+            Arg::List(vec![
+                Arg::Int(1024),
+                Arg::Str("elem".to_owned()),
+                Arg::Bool(false),
+                Arg::Nil,
+                Arg::Map(vec![("ok".to_owned(), Arg::Bool(true))]),
+            ]),
+        ),
+        (
+            "nested".to_owned(),
+            Arg::Map(vec![
+                ("count".to_owned(), Arg::Int(99)),
+                ("empty".to_owned(), Arg::Nil),
+                ("label".to_owned(), Arg::Str("inner".to_owned())),
+            ]),
+        ),
+    ];
+
+    let encoded = super::valor_to_arg(&tabula).expect("Tabula must convert to Arg::Map");
+    assert_eq!(encoded, Arg::Map(expected_entries.clone()));
+
+    // Round-trip via reply_to_valor -> valor_to_arg (BTreeMap key-sorted order).
+    let round_tripped_valor = super::reply_to_valor(arg_to_reply(&encoded));
+    assert_eq!(round_tripped_valor, tabula);
+    let round_tripped_arg =
+        super::valor_to_arg(&round_tripped_valor).expect("round-tripped Tabula converts");
+    let mut expected_sorted = expected_entries;
+    expected_sorted.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(round_tripped_arg, Arg::Map(expected_sorted));
+}

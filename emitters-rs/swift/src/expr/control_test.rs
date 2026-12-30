@@ -2726,3 +2726,137 @@ fn valor_inf_unbox_has_explicit_closure_result() {
         assert!(out.ends_with("return _fabval })()"), "{out}");
     }
 }
+
+#[test]
+fn lane_return_exits_nested_loop_not_the_function() {
+    let types = TypeTable::new();
+    let (codegen, syms) = codegen_with_names(&["lane", "inner"], &types);
+    let span = Span::new(0, 0);
+    let stmt = |id, expr| HirStatement {
+        id: HirId(id),
+        kind: HirStatementKind::Expr(expr),
+        span,
+    };
+    let walk = |id, name, filum, body| HirExpression {
+        id: HirId(id),
+        kind: HirExpressionKind::For {
+            mode: radix_hir::HirForMode::Range,
+            coordinates: vec![],
+            filum,
+            binding: DefId(id),
+            binding_name: name,
+            binding_ty: None,
+            iter: Box::new(HirExpression {
+                id: HirId(id + 10),
+                kind: HirExpressionKind::Range {
+                    start: Box::new(int_expr(0)),
+                    end: Box::new(int_expr(4)),
+                    step: None,
+                    step_fact: radix_hir::HirRangeStepFact::Unknown,
+                    kind: radix_hir::HirRangeKind::Inclusive,
+                    descending: false,
+                    implied_start: false,
+                },
+                ty: None,
+                span,
+            }),
+            guard_prelude_len: 0,
+            guard: None,
+            filter: None,
+            body,
+            mutable: false,
+        },
+        ty: None,
+        span,
+    };
+    let ret = HirStatement {
+        id: HirId(3),
+        kind: HirStatementKind::ReturnThread(None),
+        span,
+    };
+    let inner = walk(2, syms[1], None, HirBlock::simple(vec![ret], None, span));
+    let outer = walk(
+        1,
+        syms[0],
+        Some(radix_hir::HirFilum {
+            mode: radix_hir::HirFilumMode::Lane,
+            domain: 0,
+        }),
+        HirBlock::simple(vec![stmt(4, inner)], None, span),
+    );
+    let mut writer = CodeWriter::new();
+    crate::stmt::generate_block_stmts(
+        &codegen,
+        &HirBlock::simple(vec![stmt(5, outer)], None, span),
+        &mut writer,
+    )
+    .unwrap();
+    let out = writer.finish();
+    assert!(out.contains("_fab_lane_exit1: do {"), "{out}");
+    assert!(out.contains("break _fab_lane_exit1"), "{out}");
+}
+
+#[test]
+fn matrix_display_and_endian_words_use_simple_swift_expressions() {
+    use radix_types::{BitsWidth, IndexExpr, NumericWidth, Type};
+    let mut types = TypeTable::new();
+    let float = types.sized_numeric(Primitive::Float, NumericWidth::F64);
+    let shape = types.intern_index(IndexExpr::Tuple(vec![]));
+    let matrix = types.intern(Type::Matrix(float, shape));
+    let b8 = types.intern(Type::Bits(BitsWidth::B8));
+    let b64 = types.intern(Type::Bits(BitsWidth::B64));
+    let bytes = types.array(b8);
+    let words = types.array(b64);
+    let (codegen, hints) = codegen_with_names(&["be", "le"], &types);
+    let shown = crate::show::show_member(&codegen, "$0", matrix, false);
+    assert!(
+        shown.contains("(_fabmatrix: FaberMatrix<Double>) -> String"),
+        "{shown}"
+    );
+    assert!(shown.contains("for _fabrow"), "{shown}");
+    assert!(shown.ends_with("($0)"), "{shown}");
+    let source = HirExpression {
+        id: HirId(1),
+        kind: HirExpressionKind::Array(vec![]),
+        ty: Some(bytes),
+        span: Span::new(0, 0),
+    };
+    for (hint, first, last) in [(hints[0], 56, 0), (hints[1], 0, 56)] {
+        for target in [float, words] {
+            let mut writer = CodeWriter::new();
+            super::generate_conversio_expr(
+                &codegen,
+                &source,
+                &radix_hir::HirConversionTarget::Type(target),
+                &[hint],
+                None,
+                &mut writer,
+            )
+            .unwrap();
+            let out = writer.finish();
+            assert!(!out.contains("; ;"), "{out}");
+            assert!(out.contains("var _fabword: UInt64 = 0"), "{out}");
+            let prefix = if target == float { "" } else { "_faboffset + " };
+            assert!(
+                out.contains(&format!(
+                    "_fabword |= UInt64(_fabbytes[{prefix}0]) << {first}"
+                )),
+                "{out}"
+            );
+            assert!(
+                out.contains(&format!(
+                    "_fabword |= UInt64(_fabbytes[{prefix}7]) << {last}"
+                )),
+                "{out}"
+            );
+            assert!(
+                out.contains(if target == float {
+                    "Double(bitPattern: _fabword)"
+                } else {
+                    "UInt64(truncatingIfNeeded: _fabword)"
+                }),
+                "{out}"
+            );
+        }
+    }
+}

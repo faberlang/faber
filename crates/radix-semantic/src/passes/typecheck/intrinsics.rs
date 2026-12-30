@@ -1160,6 +1160,7 @@ pub(super) fn check_intrinsic_method_call(
         checker.typecheck_call_arg_exprs(args);
         return Some(checker.error_type);
     }
+    super::intrinsic_arg_markers::normalize_intrinsic_call_arg_markers(checker, args);
     if matches!(
         entry.mir_kind,
         IntrinsicMirKind::Collection(radix_types::MirCollectionOp::TensorTopk)
@@ -1770,9 +1771,9 @@ fn check_tensor_slice_view(
         if let IndexExpr::Tuple(dims) = checker.types.get_index(shape)
             && !dims.is_empty()
         {
-            if let Some(views) = &checker.config.view_requirements {
-                views.record(View::Tensor, span);
-            } else if let Some(id) = View::Tensor.refusal(checker.config.target) {
+            if checker.config.target != radix_target::Target::HirFhir
+                && let Some(id) = View::Tensor.refusal(checker.config.target)
+            {
                 checker.invalid_operand_types(id, span);
                 return checker.error_type;
             }
@@ -2239,9 +2240,8 @@ fn check_byte_slice_view(
     }
     // The receiver and size refusals above are language rules and hold on every
     // target; only a well-formed view is refused for its lowering.
-    if let Some(views) = &checker.config.view_requirements {
-        views.record(View::Bytes, span);
-    } else if checker.config.check_backend
+    if checker.config.check_backend
+        && checker.config.target != radix_target::Target::HirFhir
         && let Some(id) = View::Bytes.refusal(checker.config.target)
     {
         checker.typecheck_call_arg_exprs(args);
@@ -2523,6 +2523,7 @@ fn check_registered_intrinsic(
                     | HirExpressionKind::MethodCall(..)
                     | HirExpressionKind::Field(..)
                     | HirExpressionKind::Index(..)
+                    | HirExpressionKind::Marked { .. }
             )
             && checker.expr_handoff.last_synthesized_expr == Some(args[1].expr.id)
             && let Some(source) = checker.expr_handoff.last_synthesized_type
@@ -4222,11 +4223,17 @@ fn check_list_extend(
         return checker.error_type;
     }
     let source_ty = checker.types.array(inner);
-    // A list literal takes its element type from the receiver (`xs.extend([])`);
-    // any other source keeps its own type, so a bounded list is not coerced.
-    let expected = matches!(args[0].expr.kind, HirExpressionKind::Array(_)).then_some(source_ty);
+    // A list literal takes its element type from the receiver (`xs.extend([])`
+    // and `xs.extend(copy [])`); any other source keeps its own type, so a
+    // bounded list is not coerced.
+    let source_expr = match &args[0].expr.kind {
+        HirExpressionKind::Marked { expr, .. } => expr.as_ref(),
+        _ => &args[0].expr,
+    };
+    let expected = matches!(source_expr.kind, HirExpressionKind::Array(_)).then_some(source_ty);
     let arg_ty = checker.check_expr_with_expected(&mut args[0].expr, expected);
     let resolved = checker.resolve_inferred_type(arg_ty);
+    let (_, resolved) = checker.types.peel_access_marker(resolved);
     let source_element = match checker.types.get(resolved).clone() {
         Type::Array(element)
         | Type::BoundedArray { element, .. }

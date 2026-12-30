@@ -234,10 +234,20 @@ pub(super) fn grouped_key_tensor_reads_are_proven(
     let Some(source_ty) = source.ty.map(|ty| types.peel_access_marker(ty).1) else {
         return false;
     };
-    let Type::Tensor(_, source_shape) = types.get(source_ty) else {
-        return false;
+    let source_axes = match types.get(source_ty) {
+        Type::Tensor(_, source_shape) => shape_axes(types, *source_shape),
+        Type::Space(space_def) => {
+            let Some(domain) = types.space_domain(*space_def) else {
+                return false;
+            };
+            domain
+                .axes
+                .iter()
+                .map(|axis| types.get_index(axis.extent).clone())
+                .collect()
+        }
+        _ => return false,
     };
-    let source_axes = shape_axes(types, *source_shape);
     let mut reads = Reads { types, coordinates, source_axes: &source_axes, safe: true };
     reads.visit_expr(group);
     reads.safe
@@ -263,6 +273,10 @@ fn mir_reduce_op(op: radix_hir::HirReductionOp) -> Option<MirReduceOp> {
 /// `args` holds source/extents/optional identity; captures and the helper function
 /// are appended before `group_args`. All borrowed HIR and arena IDs share the caller's context.
 struct FilumTermFunction<'a> {
+    /// Concrete virtual source, absent for a tensor reduction.
+    virtual_domain: Option<&'a crate::lower::space::SpaceLoweringDescriptor>,
+    /// Optional source filter, evaluated only after virtual membership succeeds.
+    virtual_filter: Option<&'a HirExpression>,
     op: MirReduceOp,
     form: MirFilumForm,
     coordinates: &'a [(DefId, Symbol)],
@@ -1293,6 +1307,7 @@ impl FunctionBuilder<'_> {
             .and_then(|outer| outer.perge_target);
         let resource_depth = self.scopes.resource_scopes.len();
         let context = BreakableContext {
+            lane_exit: None,
             perge_target,
             rumpe_target: exit_id,
             rumpe_used: false,

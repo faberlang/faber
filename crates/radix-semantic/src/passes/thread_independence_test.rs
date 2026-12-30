@@ -39,6 +39,33 @@ fn intrinsic_argument_reads_keep_neighbor_check() {
 }
 
 #[test]
+fn word_bit_methods_in_thread_loops_keep_receiver_read_checks() {
+    use crate::test_support::analyze_source_la;
+    use radix_diagnostics::DiagnosticId;
+
+    let program = |word: &str, index: &str| {
+        format!(
+            "incipit {{\n    varia tensor<{word}, [4]> grid ← vacua\n    itera ex grid apud [i] filum lane sit value {{\n        grid[i] ← grid[{index}].ones()\n    }}\n}}"
+        )
+    };
+    for word in ["u32", "b32"] {
+        let own = analyze_source_la(&program(word, "i"));
+        assert!(own.success(), "{word}: {:?}", own.diagnostics);
+        let neighbor = analyze_source_la(&program(word, "i + 1"));
+        assert!(
+            neighbor.diagnostics.iter().any(|error| {
+                error.diagnostic_id == Some(DiagnosticId::LaneIndependenceUnproven)
+                    && error.args.iter().any(|arg| {
+                        arg.name == "reason" && arg.value == "written_storage_neighbor_read"
+                    })
+            }),
+            "{word}: {:?}",
+            neighbor.diagnostics
+        );
+    }
+}
+
+#[test]
 fn helper_root_substitution_keeps_unknown_and_view_order() {
     use super::{Facts, Root, Storage, Transform, substitute_roots};
     use handroll::FxHashMap;
@@ -82,5 +109,78 @@ fn helper_root_substitution_keeps_unknown_and_view_order() {
                 transforms: vec![]
             },
         ]
+    );
+}
+
+#[test]
+fn space_lane_positions_prove_permuted_shapes_and_reject_collisions() {
+    use crate::PassConfig;
+    use crate::locale::{LocalePack, workspace_locale_pack_path};
+    use crate::test_support::analyze_source_with_config;
+    use radix_diagnostics::DiagnosticId;
+    use radix_target::Target;
+
+    let analyze = |index: &str| {
+        let source = format!(
+            r#"space Pixels {{
+    axis u32 row ∈ [2, 4]
+    axis u32 col ∈ [1, 3, 4]
+}}
+@ public
+kernel pixels(mut tensor<u32, [3, 2]> out) → void {{
+    for from Pixels at [i, j] thread lane let [row, col] {{
+        out[[{index}]] ← row
+    }}
+}}
+"#
+        );
+        let mut config = PassConfig::for_target(Target::MirClif);
+        config.locale_pack =
+            Some(LocalePack::from_toml_path(workspace_locale_pack_path("en")).unwrap());
+        analyze_source_with_config(&source, config)
+    };
+    let independent = analyze("j, i");
+    assert!(independent.success(), "{:?}", independent.diagnostics);
+    let collision = analyze("j, 0");
+    assert!(
+        collision
+            .diagnostics
+            .iter()
+            .any(|e| e.diagnostic_id == Some(DiagnosticId::LaneIndependenceUnproven)),
+        "{:?}",
+        collision.diagnostics
+    );
+}
+
+#[test]
+fn authored_bare_unsigned_inside_space_lane_still_requires_width() {
+    use crate::PassConfig;
+    use crate::locale::{LocalePack, workspace_locale_pack_path};
+    use crate::test_support::analyze_source_with_config;
+    use radix_diagnostics::DiagnosticId;
+    use radix_target::Target;
+
+    let source = r#"space Points {
+    axis size edge ∈ [2, 4]
+}
+@ public
+kernel pixels(mut tensor<u32, [2]> out) → void {
+    for from Points at [i] thread lane let [edge] {
+        let unsigned unrelated ← 1
+        out[[i]] ← edge
+    }
+}
+"#;
+    let mut config = PassConfig::for_target(Target::MirClif);
+    config.locale_pack =
+        Some(LocalePack::from_toml_path(workspace_locale_pack_path("en")).unwrap());
+    let fixture = analyze_source_with_config(source, config);
+    assert!(
+        fixture
+            .diagnostics
+            .iter()
+            .any(|e| e.diagnostic_id == Some(DiagnosticId::KernelNumericWidthRequired)),
+        "{:?}",
+        fixture.diagnostics
     );
 }

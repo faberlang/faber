@@ -77,6 +77,8 @@ pub mod cpu_engine;
 
 pub mod amd;
 pub mod element;
+#[cfg(feature = "device-runtime")]
+pub mod handoff_trace;
 pub mod image;
 #[cfg(all(feature = "device", feature = "device-runtime"))]
 pub mod kir_attention;
@@ -97,6 +99,8 @@ pub mod kir_product;
 pub mod kir_target;
 #[cfg(all(feature = "device", feature = "device-runtime"))]
 pub mod kir_units;
+#[cfg(feature = "device-runtime")]
+pub mod metal_schedule;
 pub mod residency_machine;
 pub use kir_gemv::kir_gemv_units;
 #[cfg(all(feature = "device", feature = "device-runtime"))]
@@ -122,6 +126,8 @@ mod carried_record_resident_test;
 pub mod cpu_kir;
 #[cfg(all(feature = "device", feature = "device-runtime", feature = "mir-clif"))]
 pub mod cpu_kir_lane;
+#[cfg(feature = "device-runtime")]
+pub(super) mod grouped_result;
 #[cfg(all(
     test,
     feature = "device",
@@ -164,6 +170,10 @@ mod kir_tensor_test;
 pub mod native_clif;
 pub mod program;
 pub mod section;
+#[cfg(feature = "device-runtime")]
+pub(super) mod space_point_result;
+#[cfg(feature = "device-runtime")]
+pub use space_point_result::VirtualPointResult;
 #[cfg(feature = "device-runtime")]
 pub mod session_dispatch;
 #[cfg(feature = "device-runtime")]
@@ -271,8 +281,8 @@ pub use span_plan::{PlacementLimits, SlabRole};
 /// Placement plans, audits, and advice rendering; owned by `split_advice`.
 #[cfg(feature = "device-runtime")]
 pub use split_advice::{
-    AdviceDevice, advice_diagnostic, audit_diagnostic, placement_plan, placement_table, span_audit,
-    split_advice,
+    AdviceDevice, advice_diagnostic, audit_diagnostic, lane_advisories, placement_plan,
+    placement_table, span_audit, split_advice,
 };
 /// Training recognition for in-crate tests; owned by `training`.
 #[cfg(test)]

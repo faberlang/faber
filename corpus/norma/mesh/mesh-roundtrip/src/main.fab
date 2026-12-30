@@ -1,0 +1,457 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+import from "norma:fs"
+
+import from "norma:mesh"
+
+import from "norma:time"
+
+fn find_route(list<mesh.RouteEntry> rows, string target) → mesh.RouteEntry ∪ none {
+    for from rows let r {
+        if r.route ≡ target then return r
+    }
+
+    return null
+}
+
+fn wait_route_hop(mesh.Node node, string target, signed want_hops, signed want_nh) → bool {
+    for exclusive 200 {
+        let list<mesh.RouteEntry> rows ← node.routes() ⊥ empty
+        let mesh.RouteEntry ∪ none found ← find_route(rows, target)
+
+        if found ⊭ none {
+            let mesh.RouteEntry r ← found
+
+            if r.hops ≡ want_hops and r.next_hop ≡ want_nh {
+                return true
+            }
+        }
+
+        time.sleep(15)
+    }
+
+    return false
+}
+
+fn endpoint_matches(mesh.EndpointEntry row) → bool {
+    return row.node_id ≡ 3 and row.endpoint ≡ "tls://example.com:443"
+}
+
+fn endpoint_routed(mesh.EndpointEntry row) → bool {
+    return endpoint_matches(row) and row.hops ≡ 2 and row.next_hop ≡ 1
+}
+
+fn wait_endpoint(signed handle, bool present) arena → bool {
+    for exclusive 200 {
+        do {
+            let list<mesh.EndpointEntry> rows ← mesh.endpoints(handle)
+            let bool found ← rows.any(fn (mesh.EndpointEntry row) capture ∴ endpoint_matches(row))
+
+            if ¬ present and ¬ found {
+                return true
+            }
+
+            if present and rows.any(fn (mesh.EndpointEntry row) capture ∴ endpoint_routed(row)) {
+                return true
+            }
+        }
+        catch err {
+            let _ ? ← err
+            return false
+        }
+
+        time.sleep(15)
+    }
+
+    return false
+}
+
+fn check_endpoints(mesh.Node observer, mesh.Node origin) → bool {
+    if ¬ (origin.set_endpoints(["tls://example.com:443"]) ⊥ false) then return false
+
+    if ¬ wait_endpoint(observer.handle, true) then return false
+
+    let list<mesh.EndpointEntry> entries ← observer.endpoints() ⊥ empty
+
+    if ¬ entries.any(fn (mesh.EndpointEntry row) capture ∴ endpoint_routed(row)) then return false
+
+    if ¬ (mesh.set_endpoints(origin.handle, empty) ⊥ false) then return false
+
+    return wait_endpoint(observer.handle, false)
+}
+
+fn link_pair(mesh.Node a, signed a_id, string a_sock, mesh.Node b, signed b_id, string b_sock) → bool {
+    let bool ok_a ← a.add_link(b_id, b_sock) ⊥ false
+    let bool ok_b ← b.add_link(a_id, a_sock) ⊥ false
+    return ok_a and ok_b
+}
+
+fn serve_once(mesh.Node dst, bool fail_reply) → bool {
+    let list<mesh.Event> evs ← dst.next_events(25, 16) ⊥ empty
+
+    for from evs let ev {
+        if ev.kind ≡ "request" {
+            if fail_reply {
+                let void ? ← dst.reply_error(ev.in_id, "boom") ⊥ pass
+            }
+            else {
+                let void ? ← dst.reply(ev.in_id, "pong" ↦ value) ⊥ pass
+            }
+
+            return true
+        }
+    }
+
+    return false
+}
+
+fn wait_request_held(mesh.Node dst) → bool {
+    for exclusive 150 {
+        let list<mesh.Event> evs ← dst.next_events(25, 16) ⊥ empty
+
+        for from evs let ev {
+            if ev.kind ≡ "request" then return true
+        }
+    }
+
+    return false
+}
+
+fn wait_disconnect_reply(mesh.Node src, signed req_id) → bool {
+    for exclusive 150 {
+        let list<mesh.Event> evs ← src.next_events(25, 16) ⊥ empty
+
+        for from evs let ev {
+            if ev.kind ≡ "reply" and ev.req_id ≡ req_id {
+                return ¬ ev.ok and ev.error ≡ "peer_disconnected"
+            }
+        }
+    }
+
+    return false
+}
+
+fn probe_transit(mesh.Node src, mesh.Node dst, signed req_id, string route, signed want_hops, bool fail_reply) → bool {
+    let void ? ← src.call_async(req_id, route, "ping" ↦ value) ⊥ pass
+    mut bool served ← false
+
+    for exclusive 150 {
+        if ¬ served {
+            served ← serve_once(dst, fail_reply)
+        }
+
+        let list<mesh.Event> evs ← src.next_events(25, 16) ⊥ empty
+
+        for from evs let ev {
+            if ev.kind ≡ "reply" and ev.req_id ≡ req_id {
+                return ev.hops ≡ want_hops and ev.ok ≡ ¬ fail_reply
+            }
+        }
+    }
+
+    return false
+}
+
+fn probe_tcp_multihop_mesh() → bool {
+    let mesh.Node ∪ none ma ← mesh.start_node(10, "tcp://127.0.0.1:0", ["@tcp/n-10:compute"]) ⊥ null
+    let mesh.Node ∪ none mb ← mesh.start_node(11, "tcp://127.0.0.1:0", ["@tcp/n-11:compute"]) ⊥ null
+    let mesh.Node ∪ none mc ← mesh.start_node(12, "tcp://127.0.0.1:0", ["@tcp/n-12:compute"]) ⊥ null
+
+    if ma ⊨ none or mb ⊨ none or mc ⊨ none {
+        return false
+    }
+
+    let mesh.Node na ← ma
+    let mesh.Node nb ← mb
+    let mesh.Node nc ← mc
+    let string aa ← na.addr()
+    let string ab ← nb.addr()
+    let string ac ← nc.addr()
+
+    if ¬ aa.starts_with("tcp://127.0.0.1:") or aa ≢ mesh.addr(na.handle) {
+        return false
+    }
+
+    let bool linked ← link_pair(na, 10, aa, nb, 11, ab) and link_pair(nb, 11, ab, nc, 12, ac)
+    let bool rejected_tls_on_tcp ← ¬ (na.add_link_tls(99, ab, mesh.TlsConfig {}) ⊥ false)
+    let bool converged ← linked and wait_route_hop(na, "@tcp/n-12:compute", 2, 11)
+    let bool ok_rpc ← converged and probe_transit(na, nc, 99, "@tcp/n-12:compute", 2, false)
+    let mesh.NodeStats stb ← nb.stats() ⊥ mesh.NodeStats {}
+    let bool ? ← na.stop()
+    let bool ? ← nb.stop()
+    let bool ? ← nc.stop()
+    return ok_rpc and rejected_tls_on_tcp and stb.transit_forwarded ≽ 2 and stb.local_served ≡ 0
+}
+
+fn check_anycast_and_transit(mesh.Node n0, mesh.Node n1, mesh.Node n3) → bool {
+    if ¬ wait_route_hop(n0, "@mesh/n-3:compute", 2, 1) then return false
+
+    if ¬ wait_route_hop(n0, "@mesh/pool:work", 1, 1) then return false
+
+    if ¬ probe_transit(n0, n3, 1, "@mesh/n-3:compute", 2, false) then return false
+
+    let mesh.NodeStats st1 ← n1.stats() ⊥ mesh.NodeStats {}
+    return st1.transit_forwarded ≽ 2 and st1.local_served ≡ 0 and st1.active_splices ≡ 0
+}
+
+fn check_inflight_drop_and_healing(mesh.Node n0, mesh.Node n1, mesh.Node n2, mesh.Node n3) → bool {
+    let void ? ← n0.call_async(2, "@mesh/n-3:compute", "hold" ↦ value) ⊥ pass
+
+    if ¬ wait_request_held(n3) then return false
+
+    let mesh.NodeStats before ← n1.stats() ⊥ mesh.NodeStats {}
+
+    if before.active_splices ≢ 1 then return false
+
+    let bool ? ← n1.drop_link(3)
+    let bool ? ← n3.drop_link(1)
+
+    if ¬ wait_disconnect_reply(n0, 2) then return false
+
+    let mesh.NodeStats after ← n1.stats() ⊥ mesh.NodeStats {}
+
+    if after.active_splices ≢ 0 then return false
+
+    if ¬ wait_route_hop(n0, "@mesh/n-3:compute", 2, 2) then return false
+
+    if ¬ probe_transit(n0, n3, 3, "@mesh/n-3:compute", 2, true) then return false
+
+    let mesh.NodeStats st2 ← n2.stats() ⊥ mesh.NodeStats {}
+    return st2.active_splices ≡ 0
+}
+
+fn serve_handle_once(signed h_dst, bool fail_reply) arena → bool {
+    let list<mesh.Event> evs ← mesh.next_events(h_dst, 25, 16) ⊥ empty
+
+    for from evs let ev {
+        if ev.kind ≡ "request" {
+            if fail_reply {
+                let void ? ← mesh.reply_error(h_dst, ev.in_id, "arena-boom") ⊥ pass
+            }
+            else {
+                let void ? ← mesh.reply(h_dst, ev.in_id, "arena-pong" ↦ value) ⊥ pass
+            }
+
+            return true
+        }
+    }
+
+    return false
+}
+
+fn wait_handle_reply(signed h_src, signed req_id, bool want_ok) arena → bool {
+    let list<mesh.Event> evs ← mesh.next_events(h_src, 25, 16) ⊥ empty
+
+    for from evs let ev {
+        if ev.kind ≡ "reply" and ev.req_id ≡ req_id {
+            return ev.ok ≡ want_ok and ev.hops ≡ 2
+        }
+    }
+
+    return false
+}
+
+fn probe_handle_roundtrip(signed h_src, signed h_dst, signed req_id, bool fail_reply) arena → bool {
+    let void ? ← mesh.call_async(h_src, req_id, "@mesh/n-3:compute", "arena-ping" ↦ value) ⊥ pass
+    mut bool served ← false
+
+    for exclusive 150 {
+        if ¬ served {
+            served ← serve_handle_once(h_dst, fail_reply)
+        }
+
+        if wait_handle_reply(h_src, req_id, ¬ fail_reply) then return true
+    }
+
+    return false
+}
+
+fn check_arena_handle_helpers(signed h0, signed h3) arena → bool {
+    let list<mesh.RouteEntry> rows ← mesh.routes(h0) ⊥ empty
+
+    if find_route(rows, "@mesh/n-3:compute") ⊨ none then return false
+
+    if ¬ probe_handle_roundtrip(h0, h3, 10, false) then return false
+
+    if ¬ probe_handle_roundtrip(h0, h3, 11, true) then return false
+
+    let mesh.NodeStats st ← mesh.stats(h0) ⊥ mesh.NodeStats {}
+    return st.node_id ≡ 0 and st.routes_count ≻ 0
+}
+
+fn wait_stream_open(signed h_dst) arena → signed {
+    for exclusive 150 {
+        let list<mesh.Event> evs ← mesh.next_events(h_dst, 20, 1) ⊥ empty
+
+        for from evs let ev {
+            if ev.kind ≡ "request" and ¬ ev.single_reply {
+                return ev.in_id
+            }
+        }
+    }
+
+    return 0
+}
+
+fn wait_stream_send_and_done(signed h_dst, signed in_id) arena → bool {
+    mut signed sends ← 0
+
+    for exclusive 150 {
+        let list<mesh.Event> evs ← mesh.next_events(h_dst, 20, 16) ⊥ empty
+
+        for from evs let ev {
+            if ev.kind ≡ "inbound_send" and ev.in_id ≡ in_id {
+                sends ← sends + 1
+            }
+            elif ev.kind ≡ "inbound_done" and ev.in_id ≡ in_id {
+                return sends ≡ 1
+            }
+        }
+    }
+
+    return false
+}
+
+fn serve_stream_turn(signed h_dst) arena → bool {
+    let signed in_id ← wait_stream_open(h_dst)
+
+    if in_id ≼ 0 then return false
+
+    if ¬ wait_stream_send_and_done(h_dst, in_id) then return false
+
+    let bool p1 ← mesh.push_item(h_dst, in_id, "tok-1" ↦ value) ⊥ false
+    let bool p2 ← mesh.push_item(h_dst, in_id, "tok-2" ↦ value) ⊥ false
+    let void ? ← mesh.finish(h_dst, in_id) ⊥ pass
+    return p1 and p2
+}
+
+fn collect_stream_reply(signed h_src, signed sid) arena → bool {
+    mut signed items ← 0
+    mut bool got_done ← false
+
+    for exclusive 150 while ¬ got_done {
+        let list<mesh.Event> evs ← mesh.next_events(h_src, 20, 16) ⊥ empty
+
+        for from evs let ev {
+            if ev.kind ≡ "item" and ev.stream_id ≡ sid and ev.hops ≡ 2 {
+                items ← items + 1
+            }
+            elif ev.kind ≡ "done" and ev.stream_id ≡ sid and ev.hops ≡ 2 {
+                got_done ← true
+            }
+        }
+    }
+
+    return items ≡ 2 and got_done
+}
+
+fn probe_ws_relay_stream(signed h_src, signed h_dst) arena → bool {
+    let signed sid ← mesh.open_stream(h_src, "@ws/svc:stream", "open-0" ↦ value) ⊥ 0
+
+    if sid ≼ 0 then return false
+
+    let void ? ← mesh.send_frame(h_src, sid, "ctx-1" ↦ value) ⊥ pass
+    let void ? ← mesh.finish_send(h_src, sid) ⊥ pass
+
+    if ¬ serve_stream_turn(h_dst) then return false
+
+    let bool ok ← collect_stream_reply(h_src, sid)
+    mesh.close_stream(h_src, sid)
+    return ok
+}
+
+fn probe_node_stream_methods(mesh.Node caller, mesh.Node worker) → bool {
+    let signed sid ← caller.open_stream("@ws/svc:stream", "open-m" ↦ value) ⊥ 0
+
+    if sid ≼ 0 then return false
+
+    let void ? ← caller.send_frame(sid, "ctx-m" ↦ value) ⊥ pass
+    let void ? ← caller.finish_send(sid) ⊥ pass
+    let signed in_id ← wait_stream_open(worker.handle)
+
+    if in_id ≼ 0 or ¬ wait_stream_send_and_done(worker.handle, in_id) {
+        caller.close_stream(sid)
+        return false
+    }
+
+    let bool p1 ← worker.push_item(in_id, "m-1" ↦ value) ⊥ false
+    let bool p2 ← worker.push_item(in_id, "m-2" ↦ value) ⊥ false
+    let void ? ← worker.finish(in_id) ⊥ pass
+    let bool ok ← p1 and p2 and collect_stream_reply(caller.handle, sid)
+    caller.close_stream(sid)
+    return ok
+}
+
+fn probe_ws_relay_and_streaming() → bool {
+    mut map<string, string> auth ← empty
+    auth["Authorization"] ← "Bearer relay-tok"
+    let mesh.Node ∪ none mr ← mesh.start_node(0, "ws://127.0.0.1:0/v0/mesh", empty, null, auth, true) ⊥ null
+    let mesh.Node ∪ none mw ← mesh.start_node(21, "tcp://127.0.0.1:0", ["@ws/svc:stream"]) ⊥ null
+    let mesh.Node ∪ none mc ← mesh.start_node(22, "tcp://127.0.0.1:0") ⊥ null
+
+    if mr ⊨ none or mw ⊨ none or mc ⊨ none {
+        return false
+    }
+
+    let mesh.Node relay ← mr
+    let mesh.Node worker ← mw
+    let mesh.Node caller ← mc
+    let string r_addr ← relay.addr()
+
+    if ¬ r_addr.starts_with("ws://127.0.0.1:") or ¬ r_addr.ends_with("/v0/mesh") {
+        let bool ? ← relay.stop()
+        let bool ? ← worker.stop()
+        let bool ? ← caller.stop()
+        return false
+    }
+
+    let bool rejected_wss_on_ws ← ¬ (caller.add_link_wss(99, r_addr, mesh.TlsConfig {}, auth) ⊥ false)
+    let bool linked ← (worker.add_link_ws(0, r_addr, auth) ⊥ false) and (caller.add_link_ws(0, r_addr, auth) ⊥ false)
+    let bool converged ← rejected_wss_on_ws and linked and wait_route_hop(caller, "@ws/svc:stream", 2, 0)
+    let bool streamed ← converged and probe_ws_relay_stream(caller.handle, worker.handle) and probe_node_stream_methods(caller, worker)
+    let mesh.NodeStats st ← relay.stats() ⊥ mesh.NodeStats {}
+    let bool ? ← caller.stop()
+    let bool ? ← worker.stop()
+    let bool ? ← relay.stop()
+    return streamed and st.transit_forwarded ≽ 12 and st.local_served ≡ 0 and st.active_splices ≡ 0
+}
+
+main {
+    let string dir ← fs.create_temp_dir("", "fmesh-")
+    let string s0 ← fs.join([dir, "n-0.sock"])
+    let string s1 ← fs.join([dir, "n-1.sock"])
+    let string s2 ← fs.join([dir, "n-2.sock"])
+    let string s3 ← fs.join([dir, "n-3.sock"])
+    let mesh.Node n0 ← mesh.start_node(0, s0, ["@mesh/n-0:compute"])
+    let mesh.Node n1 ← mesh.start_node(1, s1, ["@mesh/n-1:compute", "@mesh/pool:work"])
+    let mesh.Node n2 ← mesh.start_node(2, s2, ["@mesh/n-2:compute", "@mesh/pool:work"])
+    let mesh.Node n3 ← mesh.start_node(3, s3, ["@mesh/n-3:compute"])
+    assert link_pair(n0, 0, s0, n1, 1, s1)
+    assert link_pair(n1, 1, s1, n3, 3, s3)
+    assert link_pair(n0, 0, s0, n2, 2, s2)
+    assert link_pair(n2, 2, s2, n3, 3, s3)
+    assert check_anycast_and_transit(n0, n1, n3)
+    assert check_endpoints(n0, n3)
+    assert check_arena_handle_helpers(n0.handle, n3.handle)
+    assert check_inflight_drop_and_healing(n0, n1, n2, n3)
+    assert probe_tcp_multihop_mesh()
+    n0.set_default()
+    mesh.clear_default_node()
+    assert n0.stop()
+    assert n1.stop()
+    assert n2.stop()
+    assert n3.stop()
+    assert probe_ws_relay_and_streaming()
+    let void ? ← fs.remove_tree(dir) ⊥ pass
+    console.out ⇇ "§\n"("mesh-roundtrip-ok")
+}
+
++++ text stdout
+mesh-roundtrip-ok

@@ -75,6 +75,7 @@ fn arg_extremum_jit(op: radix_mir::MirReduceOp) -> LaneKernelJit {
     );
     let term_id = MirFunctionId(1);
     let reduction = MirFilumReduceOp {
+        virtual_domain: None,
         ordered: false,
         op,
         form: MirFilumForm::Grid,
@@ -364,6 +365,7 @@ fn rank_two_arg_extremum_jit_with_branch(
     let optional_tuple = MirType::semantic(optional_tuple_ty);
     let term_id = MirFunctionId(1);
     let reduction = MirFilumReduceOp {
+        virtual_domain: None,
         ordered: false,
         op,
         form: MirFilumForm::Grid,

@@ -12,6 +12,9 @@ mod ad_serve_test;
 #[path = "byte_slice_view_emit_test.rs"]
 mod byte_slice_view_emit_test;
 #[cfg(test)]
+#[path = "narrowed_from_valor_test.rs"]
+mod narrowed_from_valor_test;
+#[cfg(test)]
 #[path = "not_yet_issue_test.rs"]
 mod not_yet_issue_test;
 #[cfg(test)]
@@ -199,7 +202,13 @@ pub const NORMA_INPUTS: &str = env!("FABER_NORMA_INPUTS");
 pub const STALE_NORMA: bool = option_env!("FABER_STALE_NORMA").is_some();
 
 #[cfg(test)]
+mod generic_valor_closure_test;
+
+#[cfg(test)]
 mod loop_owned_arg_test;
+
+#[cfg(test)]
+mod pascal_stage2_test;
 
 #[cfg(test)]
 mod size_param_index_test;

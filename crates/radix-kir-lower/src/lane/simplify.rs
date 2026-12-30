@@ -189,11 +189,9 @@ pub(super) fn after_unroll(body: Block) -> Block {
     body
 }
 
-/// Simplify a term before enforcing its fault policy, keeping all definitions
-/// because the result and inline metadata are consumed outside this block.
-/// Conversions of constants are left in place: the term result and inline
-/// metadata keep the conversion nodes the callers and printers observe.
-pub(super) fn simplify_term(body: Block, assumptions: &[Expr]) -> Block {
+/// Simplify a term before enforcing its fault policy, keeping definitions and
+/// constant conversions (consumed by callers and printers outside this block).
+pub(super) fn simplify_term(body: Block, params: &[Param], assumptions: &[Expr]) -> Block {
     let mut subst = Subst {
         defs: definitions(&body),
         keep_invariant: HashSet::new(),
@@ -203,7 +201,8 @@ pub(super) fn simplify_term(body: Block, assumptions: &[Expr]) -> Block {
         fold_const_converts: false,
     };
     let body = rewrite_block(body, &mut subst);
-    let mut facts = Facts::analyze_without_checks(&body, &[], None);
+    let mut facts =
+        Facts::analyze_without_checks_with_assumptions(&body, params, None, assumptions);
     for assumption in assumptions {
         facts.push_flow_guard(assumption, true);
     }

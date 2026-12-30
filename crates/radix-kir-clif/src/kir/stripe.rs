@@ -609,10 +609,32 @@ fn scale_term(term: StripeTerm, factor: i128) -> Option<StripeTerm> {
     })
 }
 
+/// Proven runtime-extent lane stripe for a mutable `Buffer` or `Scratch` row.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct RuntimeStripe {
+    pub stride: Size,
+    /// True when any store index on this row used 64-bit wrapping arithmetic
+    /// (`WrapAdd`/`WrapMul`, as emitted by `proven_index` for dynamic-extent
+    /// tensor indexing). At runtime, loads certify the stripe only when
+    /// `total_lanes * stride < 2^64`, so wrapping cannot alias another lane.
+    pub requires_no_wrap: bool,
+}
+
 /// Prove a runtime-extent `Size` stride for every `Buffer` or `Scratch` row whose stores all stay
-/// inside `[lane * S, (lane + 1) * S)` via a `0..S` unit-stride loop (for example, a staged nested
-/// reduction's `nested_terms` scratch partitioned across outer coordinates).
+/// inside `[lane * S, (lane + 1) * S)` across arbitrary rank-N row-major indexing (for example,
+/// `lane * S + i` or `((lane * D1) + i1) * D2 + i2`), honoring dominating extent equalities and
+/// positivity facts from `kernel.assumptions`.
+#[cfg(test)]
 pub(super) fn runtime_row_stripes(stage: &Stage) -> HashMap<(MemorySpace, String), Size> {
+    runtime_row_stripe_specs(stage)
+        .into_iter()
+        .map(|(key, stripe)| (key, stripe.stride))
+        .collect()
+}
+
+pub(super) fn runtime_row_stripe_specs(
+    stage: &Stage,
+) -> HashMap<(MemorySpace, String), RuntimeStripe> {
     let Some(kernel) = stage.kernel() else {
         return HashMap::new();
     };
@@ -627,15 +649,23 @@ pub(super) fn runtime_row_stripes(stage: &Stage) -> HashMap<(MemorySpace, String
         StageSpan::SplitLanes { range, .. } => Some(range.as_str()),
         _ => None,
     };
+    let equiv = ExtentEquiv::from_assumptions(&kernel.assumptions);
+    let mut var_types = HashMap::new();
+    collect_var_types(&kernel.body, &mut var_types);
+    let ctx = RuntimeStripeCtx {
+        stage,
+        window,
+        equiv: &equiv,
+        var_types: &var_types,
+    };
 
-    let mut rows: HashMap<(MemorySpace, String), Option<Size>> = HashMap::new();
+    let mut rows: HashMap<(MemorySpace, String), Option<RuntimeStripe>> = HashMap::new();
     let mut active_aliases = HashMap::new();
     let mut loop_bounds = HashMap::new();
     let mut nonneg_vars = HashSet::new();
     scan_runtime_block(
         &kernel.body,
-        stage,
-        window,
+        &ctx,
         &mut active_aliases,
         &mut loop_bounds,
         &mut nonneg_vars,
@@ -643,28 +673,365 @@ pub(super) fn runtime_row_stripes(stage: &Stage) -> HashMap<(MemorySpace, String
     );
 
     rows.into_iter()
-        .filter_map(|(key, stride)| stride.map(|size| (key, size)))
+        .filter_map(|(key, stripe)| stripe.map(|s| (key, s)))
         .collect()
+}
+
+struct RuntimeStripeCtx<'a> {
+    stage: &'a Stage,
+    window: Option<&'a str>,
+    equiv: &'a ExtentEquiv,
+    var_types: &'a HashMap<VarId, ScalarType>,
+}
+
+fn collect_var_types(block: &[Stmt], types: &mut HashMap<VarId, ScalarType>) {
+    for stmt in block {
+        match stmt {
+            Stmt::Var { var, ty } => {
+                if let radix_kir::Type::Scalar(scalar) = ty {
+                    types.insert(*var, *scalar);
+                }
+            }
+            Stmt::Let { var, value } => {
+                if let Some(scalar) = expr_scalar_type(value, types, 32) {
+                    types.insert(*var, scalar);
+                }
+            }
+            Stmt::For {
+                var, from, body, ..
+            } => {
+                if let Some(scalar) = expr_scalar_type(from, types, 32) {
+                    types.insert(*var, scalar);
+                }
+                collect_var_types(body, types);
+            }
+            Stmt::If {
+                then_block,
+                else_block,
+                ..
+            } => {
+                collect_var_types(then_block, types);
+                collect_var_types(else_block, types);
+            }
+            Stmt::Loop { body } => collect_var_types(body, types),
+            _ => {}
+        }
+    }
+}
+
+fn expr_scalar_type(
+    expr: &Expr,
+    types: &HashMap<VarId, ScalarType>,
+    depth: usize,
+) -> Option<ScalarType> {
+    if depth == 0 {
+        return None;
+    }
+    match expr {
+        Expr::Const(Constant::Int { ty, .. }) => Some(*ty),
+        Expr::Var(var) => types.get(var).copied(),
+        Expr::Convert { to, .. } => Some(*to),
+        Expr::Unary(_, inner) => expr_scalar_type(inner, types, depth - 1),
+        Expr::Arith(_, a, b) => {
+            let ta = expr_scalar_type(a, types, depth - 1)?;
+            let tb = expr_scalar_type(b, types, depth - 1)?;
+            (ta == tb).then_some(ta)
+        }
+        Expr::ExtentOf { .. } | Expr::ThreadId(_) | Expr::GroupId(_) | Expr::GroupSize(_) => {
+            Some(ScalarType::U32)
+        }
+        _ => None,
+    }
+}
+
+fn is_64bit_int_expr(expr: &Expr, types: &HashMap<VarId, ScalarType>) -> bool {
+    matches!(
+        expr_scalar_type(expr, types, 32),
+        Some(ScalarType::I64 | ScalarType::U64)
+    )
+}
+
+#[derive(PartialEq, Eq)]
+struct CanonSize {
+    factor: u128,
+    extents: Vec<(String, u8)>,
+}
+
+/// Equivalence classes and positivity facts for declared `(buffer, axis)` extents,
+/// derived from dominating `kernel.assumptions`.
+#[derive(Default)]
+struct ExtentEquiv {
+    parent: HashMap<(String, u8), (String, u8)>,
+    /// `Some(Some(k))`: uniquely proven `== k`; `Some(None)`: conflicting assumptions.
+    constant: HashMap<(String, u8), Option<u64>>,
+    positive: HashSet<(String, u8)>,
+}
+
+impl ExtentEquiv {
+    fn from_assumptions(assumptions: &[Expr]) -> Self {
+        let mut equiv = Self::default();
+        for assumption in assumptions {
+            let Expr::Compare(op, lhs, rhs) = assumption else {
+                continue;
+            };
+            match op {
+                CompareOp::Eq => {
+                    match (
+                        assumption_extent_key(lhs),
+                        assumption_extent_key(rhs),
+                        assumption_const(lhs),
+                        assumption_const(rhs),
+                    ) {
+                        (Some(a), Some(b), _, _) => equiv.union(&a, &b),
+                        (Some(key), None, _, Some(val)) | (None, Some(key), Some(val), _) => {
+                            equiv.bind_constant(&key, val);
+                        }
+                        _ => {}
+                    }
+                }
+                CompareOp::Ge => {
+                    if let (Some(key), Some(val)) =
+                        (assumption_extent_key(lhs), assumption_const(rhs))
+                        && val >= 1
+                    {
+                        equiv.mark_positive(&key);
+                    }
+                }
+                CompareOp::Gt => {
+                    if let (Some(key), Some(val)) =
+                        (assumption_extent_key(lhs), assumption_const(rhs))
+                        && val >= 0
+                    {
+                        equiv.mark_positive(&key);
+                    }
+                }
+                CompareOp::Le => {
+                    if let (Some(val), Some(key)) =
+                        (assumption_const(lhs), assumption_extent_key(rhs))
+                        && val >= 1
+                    {
+                        equiv.mark_positive(&key);
+                    }
+                }
+                CompareOp::Lt => {
+                    if let (Some(val), Some(key)) =
+                        (assumption_const(lhs), assumption_extent_key(rhs))
+                        && val >= 0
+                    {
+                        equiv.mark_positive(&key);
+                    }
+                }
+                CompareOp::Ne => {}
+            }
+        }
+        equiv
+    }
+
+    fn root(&self, key: &(String, u8)) -> (String, u8) {
+        let mut cur = key;
+        for _ in 0..=self.parent.len() {
+            if let Some(next) = self.parent.get(cur) {
+                cur = next;
+            } else {
+                break;
+            }
+        }
+        cur.clone()
+    }
+
+    fn union(&mut self, a: &(String, u8), b: &(String, u8)) {
+        let ra = self.root(a);
+        let rb = self.root(b);
+        if ra == rb {
+            return;
+        }
+        let (keep, drop) = if ra < rb { (ra, rb) } else { (rb, ra) };
+        if self.positive.remove(&drop) {
+            self.positive.insert(keep.clone());
+        }
+        if let Some(drop_const) = self.constant.remove(&drop) {
+            match (self.constant.get(&keep).copied(), drop_const) {
+                (None, val) => {
+                    self.constant.insert(keep.clone(), val);
+                }
+                (Some(Some(k1)), Some(k2)) if k1 == k2 => {}
+                _ => {
+                    self.constant.insert(keep.clone(), None);
+                }
+            }
+        }
+        self.parent.insert(drop, keep);
+    }
+
+    fn bind_constant(&mut self, key: &(String, u8), value: i128) {
+        let root = self.root(key);
+        let Ok(uval) = u64::try_from(value) else {
+            self.constant.insert(root, None);
+            return;
+        };
+        match self.constant.get(&root).copied() {
+            None => {
+                self.constant.insert(root.clone(), Some(uval));
+                if uval > 0 {
+                    self.positive.insert(root);
+                }
+            }
+            Some(Some(existing)) if existing == uval => {}
+            _ => {
+                self.constant.insert(root, None);
+            }
+        }
+    }
+
+    fn mark_positive(&mut self, key: &(String, u8)) {
+        let root = self.root(key);
+        self.positive.insert(root);
+    }
+
+    fn collect_factors(
+        &self,
+        size: &Size,
+        factor: &mut u128,
+        extents: &mut Vec<(String, u8)>,
+        depth: usize,
+    ) -> Option<()> {
+        if depth == 0 {
+            return None;
+        }
+        match size {
+            Size::Literal(n) => {
+                if *n == 0 {
+                    return None;
+                }
+                *factor = factor.checked_mul(u128::from(*n))?;
+                Some(())
+            }
+            Size::Extent { buffer, axis } => {
+                let root = self.root(&(buffer.clone(), *axis));
+                match self.constant.get(&root).copied() {
+                    Some(Some(0)) => None,
+                    Some(Some(k)) => {
+                        *factor = factor.checked_mul(u128::from(k))?;
+                        Some(())
+                    }
+                    Some(None) | None => {
+                        extents.push(root);
+                        Some(())
+                    }
+                }
+            }
+            Size::Mul(a, b) => {
+                self.collect_factors(a, factor, extents, depth - 1)?;
+                self.collect_factors(b, factor, extents, depth - 1)
+            }
+            Size::Add(_, _)
+            | Size::Sub(_, _)
+            | Size::DivCeil(_, _)
+            | Size::RoundDown { .. }
+            | Size::Min(_, _)
+            | Size::Max(_, _) => None,
+        }
+    }
+
+    fn canon_size(&self, size: &Size) -> Option<CanonSize> {
+        let mut factor = 1u128;
+        let mut extents = Vec::new();
+        self.collect_factors(size, &mut factor, &mut extents, 64)?;
+        extents.sort_unstable();
+        Some(CanonSize { factor, extents })
+    }
+
+    fn same_size(&self, a: &Size, b: &Size) -> bool {
+        match (self.canon_size(a), self.canon_size(b)) {
+            (Some(ca), Some(cb)) => ca == cb,
+            _ => a == b,
+        }
+    }
+
+    fn known_literal(&self, size: &Size) -> Option<u64> {
+        let canon = self.canon_size(size)?;
+        if !canon.extents.is_empty() {
+            return None;
+        }
+        let limit = u64::try_from(canon.factor).ok()?;
+        (limit <= i64::MAX.cast_unsigned()).then_some(limit)
+    }
+
+    fn is_proven_positive(&self, size: &Size) -> bool {
+        let Some(canon) = self.canon_size(size) else {
+            return false;
+        };
+        canon.factor > 0
+            && canon.extents.iter().all(|root| {
+                self.positive.contains(root)
+                    && !matches!(self.constant.get(root), Some(None | Some(0)))
+            })
+    }
+}
+
+fn assumption_extent_key(mut expr: &Expr) -> Option<(String, u8)> {
+    for _ in 0..8 {
+        if let Expr::Convert {
+            value,
+            to: ScalarType::U64 | ScalarType::I64,
+            policy: StorePolicy::Plain,
+            ..
+        } = expr
+        {
+            expr = value;
+        } else {
+            break;
+        }
+    }
+    match expr {
+        Expr::ExtentOf { buffer, axis } => Some((buffer.clone(), *axis)),
+        _ => None,
+    }
+}
+
+fn assumption_const(expr: &Expr) -> Option<i128> {
+    match expr {
+        Expr::Const(Constant::Int { value, .. }) => Some(*value),
+        Expr::Unary(UnaryOp::Neg, inner) => assumption_const(inner)?.checked_neg(),
+        Expr::Convert {
+            value,
+            to: ScalarType::I64,
+            policy: StorePolicy::Plain,
+            ..
+        } => {
+            let v = assumption_const(value)?;
+            (v >= i128::from(i64::MIN) && v <= i128::from(i64::MAX)).then_some(v)
+        }
+        Expr::Convert {
+            value,
+            to: ScalarType::U64,
+            policy: StorePolicy::Plain,
+            ..
+        } => {
+            let v = assumption_const(value)?;
+            (v >= 0 && v <= i128::from(u64::MAX)).then_some(v)
+        }
+        _ => None,
+    }
 }
 
 fn record_runtime_store(
     target: &Place,
     width: AccessWidth,
-    stage: &Stage,
-    window: Option<&str>,
+    ctx: &RuntimeStripeCtx<'_>,
     active_aliases: &HashMap<VarId, Expr>,
     loop_bounds: &HashMap<VarId, Size>,
-    rows: &mut HashMap<(MemorySpace, String), Option<Size>>,
+    rows: &mut HashMap<(MemorySpace, String), Option<RuntimeStripe>>,
 ) {
     let Some(key) = row_key(target) else {
         return;
     };
     let valid = (width == AccessWidth::W1)
-        .then(|| match_runtime_stripe(target.index(), stage, window, active_aliases, loop_bounds))
+        .then(|| match_runtime_stripe(target.index(), ctx, active_aliases, loop_bounds))
         .flatten();
     match (rows.get_mut(&key), valid) {
-        (None, Some(stride)) => {
-            rows.insert(key, Some(stride));
+        (None, Some(stripe)) => {
+            rows.insert(key, Some(stripe));
         }
         (None, None) => {
             rows.insert(key, None);
@@ -672,8 +1039,10 @@ fn record_runtime_store(
         (Some(slot @ Some(_)), None) => {
             *slot = None;
         }
-        (Some(Some(existing)), Some(stride)) => {
-            if *existing != stride {
+        (Some(Some(existing)), Some(stripe)) => {
+            if ctx.equiv.same_size(&existing.stride, &stripe.stride) {
+                existing.requires_no_wrap |= stripe.requires_no_wrap;
+            } else {
                 rows.insert(key, None);
             }
         }
@@ -683,12 +1052,11 @@ fn record_runtime_store(
 
 fn scan_runtime_block(
     block: &[Stmt],
-    stage: &Stage,
-    window: Option<&str>,
+    ctx: &RuntimeStripeCtx<'_>,
     active_aliases: &mut HashMap<VarId, Expr>,
     loop_bounds: &mut HashMap<VarId, Size>,
     nonneg_vars: &mut HashSet<VarId>,
-    rows: &mut HashMap<(MemorySpace, String), Option<Size>>,
+    rows: &mut HashMap<(MemorySpace, String), Option<RuntimeStripe>>,
 ) {
     for stmt in block {
         match stmt {
@@ -706,23 +1074,19 @@ fn scan_runtime_block(
                     nonneg_vars.remove(var);
                 }
                 evict_var(active_aliases, *var);
-                if stage.launch.workgroup[0].literal().ok().flatten().is_some()
+                if ctx.stage.launch.workgroup[0]
+                    .literal()
+                    .ok()
+                    .flatten()
+                    .is_some()
                     && !contains_var(value)
-                    && is_linear_lane(value, stage, window, active_aliases)
+                    && is_linear_lane(value, ctx.stage, ctx.window, active_aliases)
                 {
                     active_aliases.insert(*var, value.clone());
                 }
             }
             Stmt::Store { target, width, .. } => {
-                record_runtime_store(
-                    target,
-                    *width,
-                    stage,
-                    window,
-                    active_aliases,
-                    loop_bounds,
-                    rows,
-                );
+                record_runtime_store(target, *width, ctx, active_aliases, loop_bounds, rows);
             }
             Stmt::Atomic { target, result, .. } => {
                 if let Some(key) = row_key(target) {
@@ -760,8 +1124,7 @@ fn scan_runtime_block(
                 let mut then_nonneg = nonneg_vars.clone();
                 scan_runtime_block(
                     then_block,
-                    stage,
-                    window,
+                    ctx,
                     &mut then_aliases,
                     loop_bounds,
                     &mut then_nonneg,
@@ -771,8 +1134,7 @@ fn scan_runtime_block(
                 let mut else_nonneg = nonneg_vars.clone();
                 scan_runtime_block(
                     else_block,
-                    stage,
-                    window,
+                    ctx,
                     &mut else_aliases,
                     loop_bounds,
                     &mut else_nonneg,
@@ -805,8 +1167,7 @@ fn scan_runtime_block(
                 let mut body_nonneg = nonneg_vars.clone();
                 scan_runtime_block(
                     body,
-                    stage,
-                    window,
+                    ctx,
                     &mut body_aliases,
                     loop_bounds,
                     &mut body_nonneg,
@@ -830,8 +1191,7 @@ fn scan_runtime_block(
                     let mut body_nonneg = nonneg_vars.clone();
                     scan_runtime_block(
                         then_prefix,
-                        stage,
-                        window,
+                        ctx,
                         &mut then_aliases,
                         loop_bounds,
                         &mut body_nonneg,
@@ -851,8 +1211,7 @@ fn scan_runtime_block(
                     let mut body_nonneg = nonneg_vars.clone();
                     scan_runtime_block(
                         body,
-                        stage,
-                        window,
+                        ctx,
                         &mut body_aliases,
                         loop_bounds,
                         &mut body_nonneg,
@@ -1079,40 +1438,123 @@ fn is_linear_lane(
             && matches!(resolved, Expr::GroupId(radix_kir::ir::Axis::X)))
 }
 
-fn match_lane_times_size(
+fn combine_stride(outer: Size, dim: Size) -> Size {
+    match outer {
+        Size::Literal(1) => dim,
+        _ => Size::Mul(Box::new(outer), Box::new(dim)),
+    }
+}
+
+fn match_stripe_times_size(
     expr: &Expr,
-    stage: &Stage,
-    window: Option<&str>,
+    ctx: &RuntimeStripeCtx<'_>,
     aliases: &HashMap<VarId, Expr>,
-) -> Option<Size> {
-    let Expr::Arith(ArithOp::Mul, a, b) = lane_expr::resolve(expr, aliases) else {
+    loop_bounds: &HashMap<VarId, Size>,
+    depth: usize,
+) -> Option<(Size, Size, bool)> {
+    if depth == 0 {
+        return None;
+    }
+    let resolved = peel_plain_int_convert(expr, aliases);
+    let Expr::Arith(op @ (ArithOp::Mul | ArithOp::WrapMul), a, b) = resolved else {
         return None;
     };
-    if is_linear_lane(a, stage, window, aliases) {
-        size_expr(b, aliases, 64)
-    } else if is_linear_lane(b, stage, window, aliases) {
-        size_expr(a, aliases, 64)
-    } else {
-        None
+    let mul_wrapped = *op == ArithOp::WrapMul;
+    if mul_wrapped && !is_64bit_int_expr(resolved, ctx.var_types) {
+        return None;
+    }
+    let check = |base: &Expr, factor: &Expr| -> Option<(Size, Size, bool)> {
+        let dim = size_expr(factor, aliases, 64)?;
+        let (outer, _, base_wrapped) =
+            match_stripe_expr(base, ctx, aliases, loop_bounds, depth - 1)?;
+        Some((outer, dim, mul_wrapped || base_wrapped))
+    };
+    check(a, b).or_else(|| check(b, a))
+}
+
+fn is_bounded_offset(
+    offset: &Expr,
+    dim: &Size,
+    aliases: &HashMap<VarId, Expr>,
+    loop_bounds: &HashMap<VarId, Size>,
+    equiv: &ExtentEquiv,
+) -> bool {
+    match peel_plain_int_convert(offset, aliases) {
+        Expr::Var(var) => loop_bounds
+            .get(var)
+            .is_some_and(|bound| equiv.same_size(bound, dim)),
+        Expr::Const(Constant::Int { value, .. }) if *value == 0 => equiv.is_proven_positive(dim),
+        Expr::Const(Constant::Int { value, .. }) if *value > 0 => equiv
+            .known_literal(dim)
+            .is_some_and(|limit| u64::try_from(*value).is_ok_and(|c| c < limit)),
+        _ => false,
+    }
+}
+
+/// Inductive stripe proof returning `(S, scaled, wrapped)` where `expr` stays inside
+/// `[lane * S, (lane + 1) * S)`:
+/// - Base: `lane` -> `(Literal(1), false, false)`.
+/// - Step (`base * D + off`): if `base` is in `[lane * S_outer, (lane + 1) * S_outer)`,
+///   `D` is a valid dimension `Size`, and `off` is provably in `[0, D)`, then
+///   `base * D + off` is in `[lane * (S_outer * D), (lane + 1) * (S_outer * D))`.
+/// - Step (`base * D`, omitted `+ 0`): same when `D >= 1` is proven.
+/// - 64-bit `WrapAdd`/`WrapMul` (emitted by `proven_index` for dynamic-extent indexing)
+///   sets `wrapped = true` so `memory.rs` gates scratch reads on `total_lanes * S < 2^64`.
+fn match_stripe_expr(
+    expr: &Expr,
+    ctx: &RuntimeStripeCtx<'_>,
+    aliases: &HashMap<VarId, Expr>,
+    loop_bounds: &HashMap<VarId, Size>,
+    depth: usize,
+) -> Option<(Size, bool, bool)> {
+    if depth == 0 {
+        return None;
+    }
+    if is_linear_lane(expr, ctx.stage, ctx.window, aliases) {
+        return Some((Size::Literal(1), false, false));
+    }
+    let resolved = peel_plain_int_convert(expr, aliases);
+    match resolved {
+        Expr::Arith(op @ (ArithOp::Add | ArithOp::WrapAdd), a, b) => {
+            let add_wrapped = *op == ArithOp::WrapAdd;
+            if add_wrapped && !is_64bit_int_expr(resolved, ctx.var_types) {
+                return None;
+            }
+            let check = |scaled_part: &Expr, offset: &Expr| -> Option<(Size, bool, bool)> {
+                let (outer, dim, part_wrapped) =
+                    match_stripe_times_size(scaled_part, ctx, aliases, loop_bounds, depth - 1)?;
+                if !is_bounded_offset(offset, &dim, aliases, loop_bounds, ctx.equiv) {
+                    return None;
+                }
+                Some((
+                    combine_stride(outer, dim),
+                    true,
+                    add_wrapped || part_wrapped,
+                ))
+            };
+            check(a, b).or_else(|| check(b, a))
+        }
+        Expr::Arith(ArithOp::Mul | ArithOp::WrapMul, _, _) => {
+            let (outer, dim, part_wrapped) =
+                match_stripe_times_size(expr, ctx, aliases, loop_bounds, depth - 1)?;
+            ctx.equiv
+                .is_proven_positive(&dim)
+                .then(|| (combine_stride(outer, dim), true, part_wrapped))
+        }
+        _ => None,
     }
 }
 
 fn match_runtime_stripe(
     index: &Expr,
-    stage: &Stage,
-    window: Option<&str>,
+    ctx: &RuntimeStripeCtx<'_>,
     aliases: &HashMap<VarId, Expr>,
     loop_bounds: &HashMap<VarId, Size>,
-) -> Option<Size> {
-    let Expr::Arith(ArithOp::Add, a, b) = lane_expr::resolve(index, aliases) else {
-        return None;
-    };
-    let check = |partition: &Expr, offset: &Expr| -> Option<Size> {
-        let stride = match_lane_times_size(partition, stage, window, aliases)?;
-        let Expr::Var(var) = peel_plain_int_convert(offset, aliases) else {
-            return None;
-        };
-        (loop_bounds.get(var) == Some(&stride)).then_some(stride)
-    };
-    check(a, b).or_else(|| check(b, a))
+) -> Option<RuntimeStripe> {
+    let (stride, scaled, requires_no_wrap) =
+        match_stripe_expr(index, ctx, aliases, loop_bounds, 32)?;
+    scaled.then_some(RuntimeStripe {
+        stride,
+        requires_no_wrap,
+    })
 }

@@ -122,11 +122,13 @@ pub fn evaluate_praefixum_for_importers(
     name: &str,
     body: &str,
 ) -> Result<(), Vec<Diagnostic>> {
-    praefixum::evaluate(unit, name, body, config.defer_imported_praefixum).map_err(|errors| {
+    let result = praefixum::evaluate(unit, name, body, config.defer_imported_praefixum).map_err(|errors| {
         let mut diagnostics = std::mem::take(&mut unit.diagnostics);
         diagnostics.extend(errors);
         diagnostics
-    })
+    });
+    unit.invalidate_dependency_facts();
+    result
 }
 
 /// Qualify `unit` for the build target in `config`.
@@ -208,6 +210,17 @@ fn qualify_unit_pipeline(
                 .with_arg("found_mode", found.as_str())
             })
             .collect());
+    }
+    if !keeps_authored_form(target) {
+        let view_errors =
+            crate::semantic::view_qualification::ViewRequirements::collect(unit.hir, unit.types, unit.interner)
+                .refusal_errors(target);
+        if !view_errors.is_empty() {
+            return Err(view_errors
+                .iter()
+                .map(|error| Diagnostic::from_semantic_error(name, body, error))
+                .collect());
+        }
     }
     let original_params: handroll::FxHashMap<_, _> = unit
         .hir
@@ -626,6 +639,7 @@ pub(crate) fn widen_portable_host_floats(unit: &mut AnalyzedModule, config: &Con
         !has_root_entry,
         config,
     );
+    unit.invalidate_dependency_facts();
     for (key, shared) in units {
         let mut provider = shared
             .lock()
@@ -677,7 +691,7 @@ pub fn qualify_for_target_with_demand(
     body: &str,
     demand: &PackageFloatDemand,
 ) -> Result<device_helper_specialize::DeviceHelperSpecialization, Vec<Diagnostic>> {
-    let spec = qualify_unit_pipeline(
+    let spec = match qualify_unit_pipeline(
         &mut QualifyUnit {
             hir: &mut unit.hir,
             presentation: Some(&mut unit.presentation),
@@ -697,14 +711,22 @@ pub fn qualify_for_target_with_demand(
         name,
         body,
         demand,
-    )?;
+    ) {
+        Ok(spec) => spec,
+        Err(errors) => {
+            unit.invalidate_dependency_facts();
+            return Err(errors);
+        }
+    };
     // Numeric specialization can synthesize named callables after the
     // original proof pass. Their missing analysis is not a positive proof.
     unit.kernel_eligibility.cover_synthesized(&unit.hir);
     if keeps_authored_form(config.target) {
         return Ok(spec);
     }
+    unit.invalidate_dependency_facts();
     praefixum::evaluate(unit, name, body, config.defer_imported_praefixum)?;
+    unit.invalidate_dependency_facts();
     Ok(spec)
 }
 
@@ -810,3 +832,7 @@ fn qualify_provider_unit_for_target(
 #[cfg(test)]
 #[path = "qualify_test.rs"]
 mod tests;
+
+#[cfg(all(test, feature = "hir-fhir"))]
+#[path = "view_qualification_test.rs"]
+mod view_qualification_test;

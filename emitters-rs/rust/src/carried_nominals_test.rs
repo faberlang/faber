@@ -1111,6 +1111,53 @@ fn emit_loaded_unit_wires_transitive_provider_and_emits_partial_eq_and_eq_expr()
         provider_units,
     );
 
+    // Namespace construction must carry complete declarations, not just the
+    // potentially partial resolver snapshot, into the consumer type arena.
+    let mut types = unit.types.clone();
+    let info = crate::loaded_adapter::file_namespaces(
+        &unit.artifact.resolver,
+        &unit.interner,
+        &unit.artifact.hir,
+        &unit.provider_units,
+        &mut types,
+    );
+    assert_eq!(
+        info.imported_nominals.get(&c_origin_def),
+        Some(&ImportedNominalDeclaration::Struct {
+            fields: vec![c_int_ty]
+        })
+    );
+    assert_eq!(
+        info.imported_nominals.get(&c_scalar_def),
+        Some(&ImportedNominalDeclaration::Enum {
+            fields: vec![c_lane_ty]
+        })
+    );
+    for providers in [
+        BTreeMap::new(),
+        BTreeMap::from([(
+            "norma:isa/ir".to_owned(),
+            LoadedProviderEntry::Failed {
+                message: "unavailable".to_owned(),
+            },
+        )]),
+    ] {
+        let mut types = unit.types.clone();
+        let info = crate::loaded_adapter::file_namespaces(
+            &unit.artifact.resolver,
+            &unit.interner,
+            &unit.artifact.hir,
+            &providers,
+            &mut types,
+        );
+        assert!(!info.imported_nominals.contains_key(&c_origin_def));
+        assert!(!info.imported_nominals.contains_key(&c_scalar_def));
+        let mut codegen = RustCodegen::new_with_types(&unit.artifact.hir, &unit.interner, &types);
+        codegen.set_imported_namespace_info(info);
+        assert!(!type_supports_partial_eq(&codegen, c_origin_ty, &types));
+        assert!(!type_supports_partial_eq(&codegen, c_scalar_ty, &types));
+    }
+
     let out = emit_loaded_unit(&unit, &EmitOptions::default()).expect("emit loaded unit");
     assert!(
         out.code

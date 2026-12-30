@@ -1,0 +1,24 @@
++++ toml
+locale = "en"
+no_expected = "prints-nothing"
+
+[case.expect]
+check_only = true
+
++++ faber
+space Huge {
+    axis unsigned row ∈ 0 ‥ 1000000
+    axis unsigned col ∈ 0 ‥ 1000000
+}
+
+# Deliberately compile only: exhaustive execution would visit 10^12 points.
+@ public
+fn count_points() → unsigned {
+    mut unsigned count ← 0
+
+    for from Huge let p {
+        count ← count + 1
+    }
+
+    return count
+}

@@ -830,3 +830,180 @@ pub(super) fn generate_option_wrapped_expr(
     writer.write("; return &v }()");
     Ok(())
 }
+
+/// Emit a list or optional-list expression as its shared `*[]T` carrier
+/// pointer. Preserves existing pointers for shared list locals, optional list
+/// bindings, promoted forwarding calls, `coalesce`, `if`, and block tails;
+/// allocates a fresh header with `faberListRef(...)` for any other value.
+pub(crate) fn generate_list_ref_expr(
+    codegen: &GoCodegen<'_>,
+    expr: &HirExpression,
+    writer: &mut CodeWriter,
+) -> Result<(), CodegenError> {
+    match &expr.kind {
+        HirExpressionKind::Literal(HirLiteral::Nil) => {
+            writer.write("nil");
+            Ok(())
+        }
+        HirExpressionKind::Path(def_id)
+            if codegen.is_shared_list(*def_id) || path_binding_stores_option(codegen, *def_id) =>
+        {
+            writer.write(codegen.resolve_def(*def_id));
+            Ok(())
+        }
+        HirExpressionKind::Call(callee, type_args, args, None)
+            if matches!(
+                &callee.kind,
+                HirExpressionKind::Path(def_id) if codegen.is_shared_list_return_fn(*def_id)
+            ) =>
+        {
+            super::call::generate_call_expr(codegen, callee, type_args, args, expr.id, writer)
+        }
+        HirExpressionKind::Call(..) | HirExpressionKind::MethodCall(..)
+            if expr.ty.is_some_and(|ty| {
+                matches!(
+                    normalize_receiver_type(codegen.types.get(ty), codegen.types),
+                    Type::Option(_)
+                )
+            }) && call_emits_optional_pointer(codegen, expr) =>
+        {
+            generate_expr(codegen, expr, writer)
+        }
+        HirExpressionKind::NonNull(object, radix_hir::HirNonNullKind::Value)
+            if object.ty.is_some_and(|ty| {
+                matches!(
+                    normalize_receiver_type(codegen.types.get(ty), codegen.types),
+                    Type::Option(_)
+                )
+            }) =>
+        {
+            let ptr_go = list_ref_go_type(codegen, expr, Some(object))?;
+            writer.write("func() ");
+            writer.write(&ptr_go);
+            writer.write(" { p := ");
+            generate_list_ref_expr(codegen, object, writer)?;
+            writer.write("; if p == nil { ");
+            writer.write(&crate::trap_form::fail(codegen, "unwrap of none"));
+            writer.write(" }; return p }()");
+            Ok(())
+        }
+        HirExpressionKind::Binary(radix_hir::HirBinOp::Coalesce, lhs, rhs) => {
+            let lhs_is_none = lhs.ty.is_some_and(|ty| {
+                matches!(
+                    normalize_receiver_type(codegen.types.get(ty), codegen.types),
+                    Type::Primitive(Primitive::None)
+                )
+            });
+            if lhs_is_none {
+                return generate_list_ref_expr(codegen, rhs, writer);
+            }
+            let lhs_is_option = lhs.ty.is_some_and(|ty| {
+                matches!(
+                    normalize_receiver_type(codegen.types.get(ty), codegen.types),
+                    Type::Option(_)
+                )
+            }) || matches!(
+                lhs.kind,
+                HirExpressionKind::Path(def_id) if path_binding_stores_option(codegen, def_id)
+            );
+            if !lhs_is_option {
+                return generate_list_ref_expr(codegen, lhs, writer);
+            }
+            let ptr_go = list_ref_go_type(codegen, expr, Some(lhs))?;
+            writer.write("func() ");
+            writer.write(&ptr_go);
+            writer.write(" { v := ");
+            generate_list_ref_expr(codegen, lhs, writer)?;
+            writer.write("; if v != nil { return v }; return ");
+            generate_list_ref_expr(codegen, rhs, writer)?;
+            writer.write(" }()");
+            Ok(())
+        }
+        HirExpressionKind::If {
+            cond,
+            then_block,
+            then_catch: None,
+            else_block,
+        } if then_block.expr.is_some() && else_block.as_ref().is_none_or(|b| b.expr.is_some()) => {
+            let fallback_expr = then_block.expr.as_deref();
+            let ptr_go = list_ref_go_type(codegen, expr, fallback_expr)?;
+            writer.write("func() ");
+            writer.write(&ptr_go);
+            writer.write(" { if ");
+            generate_narrowed_use_expr(codegen, cond, writer)?;
+            writer.write(" ");
+            write_list_ref_block(codegen, then_block, writer)?;
+            if let Some(else_block) = else_block {
+                writer.write(" else ");
+                write_list_ref_block(codegen, else_block, writer)?;
+            } else {
+                writer.write(" else { return nil }");
+            }
+            writer.write(" }()");
+            Ok(())
+        }
+        HirExpressionKind::Block(block) if block.expr.is_some() => {
+            let ptr_go = list_ref_go_type(codegen, expr, block.expr.as_deref())?;
+            writer.write("func() ");
+            writer.write(&ptr_go);
+            writer.write(" ");
+            write_list_ref_block(codegen, block, writer)?;
+            writer.write("()");
+            Ok(())
+        }
+        _ => {
+            writer.write("faberListRef(");
+            generate_expr(codegen, expr, writer)?;
+            writer.write(")");
+            Ok(())
+        }
+    }
+}
+
+fn write_list_ref_block(
+    codegen: &GoCodegen<'_>,
+    block: &radix_hir::HirBlock,
+    writer: &mut CodeWriter,
+) -> Result<(), CodegenError> {
+    writer.writeln("{");
+    let mut result = Ok(());
+    writer.indented(|writer| {
+        for stmt in &block.statements {
+            if result.is_err() {
+                return;
+            }
+            result = crate::stmt::generate_stmt(codegen, stmt, writer, None);
+        }
+        if result.is_ok()
+            && let Some(tail) = &block.expr
+        {
+            writer.write("return ");
+            result = generate_list_ref_expr(codegen, tail, writer);
+            writer.newline();
+        }
+    });
+    result?;
+    writer.write("}");
+    Ok(())
+}
+
+fn list_ref_go_type(
+    codegen: &GoCodegen<'_>,
+    expr: &HirExpression,
+    fallback: Option<&HirExpression>,
+) -> Result<String, CodegenError> {
+    let ty = expr
+        .ty
+        .or_else(|| fallback.and_then(|item| item.ty))
+        .ok_or_else(|| CodegenError {
+            message: "shared list carrier type unresolved".to_owned(),
+            args: Vec::new(),
+        })?;
+    let (_, payload) = codegen.types.peel_access_marker(ty);
+    let inner = match normalize_receiver_type(codegen.types.get(payload), codegen.types) {
+        Type::Option(inner) => *inner,
+        _ => payload,
+    };
+    let inner_go = types::type_to_go(codegen, inner)?;
+    Ok(format!("*{inner_go}"))
+}

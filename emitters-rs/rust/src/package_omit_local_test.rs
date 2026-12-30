@@ -2109,3 +2109,38 @@ fn live_faber_package_omitted_local_providers_match_full_carriage() {
         .expect("omitted boot");
     assert_eq!(omitted_boot.code, full_boot.code);
 }
+
+#[test]
+fn nested_sink_provider_registers_mut_self_methods() {
+    let mut unit = build_left_unit(true);
+    let sink = unit.provider_units.remove("norma:sink").unwrap();
+    let mut parent = unit_into_provider(build_leaf_unit());
+    parent.nested.insert("faber:sink".to_owned(), sink);
+    unit.provider_units.insert(
+        "parent".to_owned(),
+        LoadedProviderEntry::Unit(Box::new(parent)),
+    );
+    let bucket = unit.interner.lookup("Bucket").unwrap();
+    let def = unit
+        .artifact
+        .resolver
+        .file_interfaces
+        .iter()
+        .flat_map(|(_, iface)| &iface.exports)
+        .find_map(|(name, export)| match export {
+            FileExportSnapshot::Struct { def_id, .. } if *name == bucket => Some(*def_id),
+            _ => None,
+        })
+        .unwrap();
+    let info = crate::loaded_adapter::file_namespaces(
+        &unit.artifact.resolver,
+        &unit.interner,
+        &unit.artifact.hir,
+        &unit.provider_units,
+        &mut unit.types,
+    );
+    assert!(
+        info.mut_self_method_defs
+            .contains(&(def, "push".to_owned()))
+    );
+}

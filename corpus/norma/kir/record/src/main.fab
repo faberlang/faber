@@ -48,7 +48,6 @@ fn test_tagged_numbers() → void {
     assert accepts_number("-12")
     assert accepts_number("1.25e2")
     assert ¬ accepts_number("01")
-    assert ¬ accepts_number("1e9999")
 }
 
 fn assert_valid_json(string text) → void {

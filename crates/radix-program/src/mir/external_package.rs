@@ -171,6 +171,7 @@ impl CapturedUnit {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn capture_units(
     entry: &mut AnalyzedProgramNode,
     siblings: &mut BTreeMap<ModuleId, AnalyzedProgramNode>,
@@ -186,16 +187,23 @@ pub(super) fn capture_units(
     entry_params: &ImportedParams,
     sibling_params: &HashMap<PathBuf, ImportedParams>,
     library_params: &HashMap<PathBuf, ImportedParams>,
+    entry_space_methods: &ImportedSpaceMethods,
+    sibling_space_methods: &HashMap<PathBuf, ImportedSpaceMethods>,
+    library_space_methods: &HashMap<PathBuf, ImportedSpaceMethods>,
     library_referenced_synthetics: &HashSet<DefId>,
 ) -> Result<ExternalMirPackage, Vec<Diagnostic>> {
     use super::super::air_backward;
 
     let empty_params = ImportedParams::default();
+    let empty_space_methods = ImportedSpaceMethods::default();
     let mut captured = BTreeMap::new();
-    for (unit, params) in
-        std::iter::once((entry, entry_params)).chain(siblings.values_mut().map(|unit| {
+    for (unit, params, space_methods) in std::iter::once((entry, entry_params, entry_space_methods))
+        .chain(siblings.values_mut().map(|unit| {
             let params = sibling_params.get(&unit.path).unwrap_or(&empty_params);
-            (unit, params)
+            let space_methods = sibling_space_methods
+                .get(&unit.path)
+                .unwrap_or(&empty_space_methods);
+            (unit, params, space_methods)
         }))
     {
         let path = unit.path.clone();
@@ -206,7 +214,8 @@ pub(super) fn capture_units(
             &mut unit.analysis,
             air_plan,
             source_rewrites,
-        );
+        )
+        .map_err(|message| vec![mir_lowering_diag(&path, message)])?;
         let lowered = lower_unit_with_air_imports(
             unit,
             &cli_plan.entry_records,
@@ -214,6 +223,7 @@ pub(super) fn capture_units(
             kernel_lowering,
             infer_kernel_helpers,
             params,
+            space_methods,
             &air,
             &air_backward::forward_roots(&path, air_plan),
             None,
@@ -229,13 +239,23 @@ pub(super) fn capture_units(
     for library in &links.libraries {
         let path = &library.path;
         let params = library_params.get(path).unwrap_or(&empty_params);
+        let space_methods = library_space_methods
+            .get(path)
+            .unwrap_or(&empty_space_methods);
         let document =
             with_library_cached_analysis_mut(&library.import, resolver, cache, |analysis, _| {
                 let nominals = NominalIdentities::capture(analysis);
                 let aliases =
                     imported_method_source_rewrites(analysis, path, &links.method_targets);
-                let air =
-                    air_backward::materialize_for_caller(path, analysis, air_plan, source_rewrites);
+                let air = match air_backward::materialize_for_caller(
+                    path,
+                    analysis,
+                    air_plan,
+                    source_rewrites,
+                ) {
+                    Ok(air) => air,
+                    Err(message) => return Ok(Err(vec![mir_lowering_diag(path, message)])),
+                };
                 let bundle = match air_backward::prepare_with_roots(
                     analysis,
                     &air,
@@ -258,6 +278,7 @@ pub(super) fn capture_units(
                         kernel_lowering,
                         infer_kernel_helpers,
                         params,
+                        space_methods,
                         bundle.as_ref(),
                     )?;
                     if let Some(bundle) = bundle {

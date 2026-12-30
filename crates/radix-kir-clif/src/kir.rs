@@ -160,6 +160,9 @@ mod slab_origin_tests;
 #[cfg(test)]
 #[path = "kir/statements_test.rs"]
 mod statements_tests;
+#[cfg(test)]
+#[path = "kir/stripe_test.rs"]
+mod stripe_tests;
 
 const PRINTER: &str = "clif";
 

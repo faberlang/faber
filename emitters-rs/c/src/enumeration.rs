@@ -35,6 +35,17 @@ use radix_hir::{DefId, HirEnum, HirEnumConversionMember, HirEnumConversionRow, H
 use radix_lexer::Symbol;
 use std::fmt::Write as _;
 
+/// Layout facts for the built-in `ConversioFault` enum (`Failed` / `OutOfRange`).
+pub(crate) struct ConversioFaultInfo {
+    pub(crate) c_name: String,
+    pub(crate) failed_tag: i64,
+    pub(crate) failed_from: String,
+    pub(crate) failed_to: String,
+    pub(crate) out_of_range_tag: i64,
+    pub(crate) out_of_range_from: String,
+    pub(crate) out_of_range_to: String,
+}
+
 impl Emitter<'_> {
     /// Collect one enum's target names, positional tags, and flattened payload layout.
     ///
@@ -308,7 +319,123 @@ impl Emitter<'_> {
     ///
     /// # Errors
     /// Rejects missing or non-enum definitions and propagates literal or field-display failures.
+    pub(crate) fn conversio_fault_info(&self, def_id: DefId) -> Option<ConversioFaultInfo> {
+        let genus = self.genera.get(&def_id)?;
+        if genus.name != "ConversioFault" {
+            return None;
+        }
+        let Shape::Enum { variants } = &genus.shape else {
+            return None;
+        };
+        if variants.len() != 2 {
+            return None;
+        }
+        let mut failed = None;
+        let mut out_of_range = None;
+        for variant in variants {
+            if variant.fields.len() != 2 {
+                continue;
+            }
+            let mut from_field = None;
+            let mut to_field = None;
+            for field in &variant.fields {
+                if field.ty != Ty::Text {
+                    from_field = None;
+                    to_field = None;
+                    break;
+                }
+                match field.name.as_str() {
+                    "from" => from_field = Some(field.c_name.clone()),
+                    "to" => to_field = Some(field.c_name.clone()),
+                    _ => {
+                        from_field = None;
+                        to_field = None;
+                        break;
+                    }
+                }
+            }
+            let (Some(from_field), Some(to_field)) = (from_field, to_field) else {
+                continue;
+            };
+            match variant.name.as_str() {
+                "Failed" => failed = Some((variant.tag, from_field, to_field)),
+                "OutOfRange" => out_of_range = Some((variant.tag, from_field, to_field)),
+                _ => {}
+            }
+        }
+        let (failed_tag, failed_from, failed_to) = failed?;
+        let (out_of_range_tag, out_of_range_from, out_of_range_to) = out_of_range?;
+        Some(ConversioFaultInfo {
+            c_name: genus.c_name.clone(),
+            failed_tag,
+            failed_from,
+            failed_to,
+            out_of_range_tag,
+            out_of_range_from,
+            out_of_range_to,
+        })
+    }
+
+    /// Intern a static `ConversioFault` payload carrying compile-time `from`/`to` labels.
+    ///
+    /// Returns the claimed C identifier of the file-scope `static const` object, which is
+    /// emitted right after the genus declarations and remains valid across error-channel jumps.
+    pub(crate) fn intern_conversio_fault(
+        &mut self,
+        def_id: DefId,
+        out_of_range: bool,
+        from: &'static str,
+        to: &'static str,
+    ) -> Result<String, CodegenError> {
+        let key = (def_id, out_of_range, from, to);
+        if let Some(existing) = self.conversio_fault_static_index.get(&key) {
+            return Ok(existing.clone());
+        }
+        let info = self
+            .conversio_fault_info(def_id)
+            .ok_or_else(|| unsupported("conversion fault enum outside the program"))?;
+        let from_lit = self.text_literal(from)?;
+        let to_lit = self.text_literal(to)?;
+        let (tag, from_field, to_field) = if out_of_range {
+            (
+                info.out_of_range_tag,
+                info.out_of_range_from,
+                info.out_of_range_to,
+            )
+        } else {
+            (info.failed_tag, info.failed_from, info.failed_to)
+        };
+        let index = self.conversio_fault_statics.len();
+        let name = self.items_scope.claim(&format!("faber_cf{index}"));
+        self.conversio_fault_statics.push(format!(
+            "static const __attribute__((unused)) {} {name} = {{ .tag = {tag}, .{from_field} = {from_lit}, .{to_field} = {to_lit} }};",
+            info.c_name
+        ));
+        self.conversio_fault_static_index.insert(key, name.clone());
+        Ok(name)
+    }
+
     pub(crate) fn enum_show(&mut self, def_id: DefId) -> Result<(String, String), CodegenError> {
+        if let Some(info) = self.conversio_fault_info(def_id) {
+            self.support.need(Helper::Arena);
+            self.support.need(Helper::Conv);
+            let signature = format!(
+                "static const char *{}_show(faber_arena *faber_a, const {} *value)",
+                info.c_name, info.c_name
+            );
+            let body = format!(
+                "    if (value->tag == {}) {{ return faber_conv_fault_show(faber_a, false, value->{}, value->{}); }}\n    return faber_conv_fault_show(faber_a, true, value->{}, value->{});\n",
+                info.failed_tag,
+                info.failed_from,
+                info.failed_to,
+                info.out_of_range_from,
+                info.out_of_range_to
+            );
+            return Ok((
+                format!("{signature};\n"),
+                format!("{signature} {{\n{body}}}\n\n"),
+            ));
+        }
         let (c_name, name, variants) = {
             let genus = self
                 .genera

@@ -20,12 +20,12 @@ use crate::module::RustCodegen;
 use handroll::{FxHashMap, FxHashSet};
 use radix_hir::visit::{HirVisitor, walk_expr};
 use radix_hir::{
-    DefId, HirBinOp, HirCallArg, HirExpression, HirExpressionKind, HirFunction, HirItemKind,
-    HirModule,
+    DefId, HirBinOp, HirCallArg, HirConversionTarget, HirExpression, HirExpressionKind,
+    HirFunction, HirItemKind, HirModule,
 };
 use radix_intrinsics::{IntrinsicId, IntrinsicMirKind, IntrinsicReceiver};
 use radix_lexer::Symbol;
-use radix_types::{AppliedArg, MirCollectionOp, Type, TypeId, TypeTable};
+use radix_types::{AppliedArg, MirCollectionOp, Primitive, Type, TypeId, TypeTable};
 use std::collections::BTreeSet;
 
 /// A trait a type parameter must implement, in the order bounds are spelled.
@@ -43,11 +43,24 @@ pub(crate) enum Bound {
     Eq,
     Hash,
     Ord,
+    FromValor,
+    /// `faber::Valor: From<T>` — emitted as a `where` clause predicate rather
+    /// than an inline parameter bound.
+    ValorFrom,
+    /// Required when a generic type parameter is captured in an `Rc<dyn Fn>`
+    /// closure value, whose trait object defaults to `+ 'static`.
+    Static,
     /// The zero-value carrier bound every plain generic function declares.
     Default,
 }
 
 impl Bound {
+    /// Whether this bound must be emitted in a `where` clause rather than
+    /// inline on the type parameter.
+    pub(crate) fn is_where_predicate(self) -> bool {
+        matches!(self, Self::ValorFrom)
+    }
+
     /// The Rust spelling of this bound on the parameter `param`.
     pub(crate) fn render(self, param: &str) -> String {
         match self {
@@ -63,6 +76,9 @@ impl Bound {
             Self::Eq => "Eq".to_owned(),
             Self::Hash => "std::hash::Hash".to_owned(),
             Self::Ord => "Ord".to_owned(),
+            Self::FromValor => "faber::FromValor".to_owned(),
+            Self::ValorFrom => format!("faber::Valor: From<{param}>"),
+            Self::Static => "'static".to_owned(),
             Self::Default => "Default".to_owned(),
         }
     }
@@ -238,6 +254,7 @@ fn scan_body(
         caller: callable,
         demands: Demands::default(),
         calls: Vec::new(),
+        in_capturing_closure: 0,
     };
     scan.visit_block(body);
     (scan.demands, scan.calls)
@@ -251,11 +268,40 @@ struct Scan<'a, 'h> {
     caller: &'a Callable<'h>,
     demands: Demands,
     calls: Vec<Call>,
+    in_capturing_closure: usize,
 }
 
 impl HirVisitor for Scan<'_, '_> {
     fn visit_expr(&mut self, expr: &HirExpression) {
+        if self.in_capturing_closure > 0
+            && let Some(ty) = expr.ty
+        {
+            self.demand_of_type(ty, &[Bound::Static]);
+        }
         match &expr.kind {
+            HirExpressionKind::Closure(params, ret, err, body) => {
+                let is_capturing = expr.ty.is_some_and(|ty| {
+                    matches!(
+                        self.types.get(peel_type(self.types, ty)),
+                        Type::Func(sig) if sig.is_capturing
+                    )
+                });
+                if is_capturing {
+                    for param in params {
+                        self.demand_of_type(param.ty, &[Bound::Static]);
+                    }
+                    if let Some(ret) = ret {
+                        self.demand_of_type(*ret, &[Bound::Static]);
+                    }
+                    if let Some(err) = err {
+                        self.demand_of_type(*err, &[Bound::Static]);
+                    }
+                    self.in_capturing_closure += 1;
+                    self.visit_expr(body);
+                    self.in_capturing_closure -= 1;
+                    return;
+                }
+            }
             HirExpressionKind::MethodCall(receiver, method, type_args, args, _) => {
                 self.method_use(receiver, *method, args.len());
                 if let Some(callee) = self.codegen.local_method_call_def(receiver, *method) {
@@ -275,6 +321,16 @@ impl HirVisitor for Scan<'_, '_> {
                 }
             }
             HirExpressionKind::Binary(op, lhs, rhs) => self.binary_use(*op, lhs, rhs),
+            HirExpressionKind::Conversion {
+                source,
+                target: HirConversionTarget::Type(target_ty),
+                ..
+            } => self.valor_conversion_use(source.ty, *target_ty),
+            HirExpressionKind::ConversionAssign { target, source, .. } => {
+                if let Some(target_ty) = expr.ty.or(target.ty) {
+                    self.valor_conversion_use(source.ty, target_ty);
+                }
+            }
             _ => {}
         }
         walk_expr(self, expr);
@@ -282,6 +338,23 @@ impl HirVisitor for Scan<'_, '_> {
 }
 
 impl Scan<'_, '_> {
+    fn valor_conversion_use(&mut self, source_ty: Option<TypeId>, target_ty: TypeId) {
+        let Some(source_ty) = source_ty else {
+            return;
+        };
+        let source = self.types.get(peel_type(self.types, source_ty));
+        let target = self.types.get(peel_type(self.types, target_ty));
+        match (source, target) {
+            (Type::Primitive(Primitive::Value), Type::Param(name)) => {
+                self.demand(*name, &[Bound::FromValor]);
+            }
+            (Type::Param(name), Type::Primitive(Primitive::Value)) => {
+                self.demand(*name, &[Bound::ValorFrom]);
+            }
+            _ => {}
+        }
+    }
+
     fn demand(&mut self, param: Symbol, bounds: &[Bound]) {
         self.demands.entry(param).or_default().extend(bounds);
     }
@@ -588,6 +661,15 @@ fn collect_params(types: &TypeTable, ty: TypeId, found: &mut Vec<Symbol>) {
                 if let AppliedArg::Type(arg) = arg {
                     collect_params(types, *arg, found);
                 }
+            }
+        }
+        Type::Func(sig) => {
+            for param in &sig.params {
+                collect_params(types, param.ty, found);
+            }
+            collect_params(types, sig.ret, found);
+            if let Some(err) = sig.err {
+                collect_params(types, err, found);
             }
         }
         _ => {}

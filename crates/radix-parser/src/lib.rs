@@ -172,6 +172,8 @@ pub struct Parser {
     non_trivia_cursor: usize,
     /// Buffered diagnostics; speculative rollback truncates only entries added since its mark.
     errors: Vec<ParseError>,
+    error_index: HashMap<(u32, u32, radix_diagnostics::DiagnosticId), usize>,
+    error_indexed_len: usize,
     /// Next syntax-local node ID; speculative allocations can be reused after rollback.
     next_node_id: NodeId,
     /// Symbol owner for tokens and generated syntax; moved to the result after parsing.
@@ -204,6 +206,7 @@ pub struct Parser {
     reader_deprecated_types: HashMap<String, DeprecatedSpellingEntry>,
     /// Deprecated keyword/type spelling uses claimed by committed grammar rules.
     deprecated_spellings: Vec<DeprecatedSpellingUse>,
+    deprecated_spelling_index: HashSet<(u32, u32, &'static str)>,
     /// Spans of `@ radix` annotation root names encountered during committed parsing.
     deprecated_radix_annotations: Vec<Span>,
     /// Non-fatal syntax advisories recorded during committed parsing.
@@ -560,6 +563,8 @@ impl Parser {
             non_trivia_indices,
             non_trivia_cursor: 0,
             errors: Vec::new(),
+            error_index: HashMap::new(),
+            error_indexed_len: 0,
             next_node_id: 0,
             interner,
             transpose_marker_glyph_method,
@@ -574,6 +579,7 @@ impl Parser {
             reader_deprecated_keywords: HashMap::new(),
             reader_deprecated_types: HashMap::new(),
             deprecated_spellings: Vec::new(),
+            deprecated_spelling_index: HashSet::new(),
             deprecated_radix_annotations: Vec::new(),
             syntax_deprecations: Vec::new(),
             shaped_operator_spans: Vec::new(),
@@ -906,7 +912,7 @@ impl Parser {
             program: Some(program),
             errors: std::mem::take(&mut self.errors),
             interner: std::mem::take(&mut self.interner),
-            deprecated_spellings: std::mem::take(&mut self.deprecated_spellings),
+            deprecated_spellings: self.take_deprecated_spellings(),
             deprecated_radix_annotations: std::mem::take(&mut self.deprecated_radix_annotations),
             syntax_deprecations: std::mem::take(&mut self.syntax_deprecations),
         }
@@ -1016,41 +1022,6 @@ impl Parser {
         let id = self.next_node_id;
         self.next_node_id += 1;
         id
-    }
-
-    /// Save raw position, the next syntax ID, and diagnostic length for local rollback.
-    ///
-    /// This is not a full state snapshot: interning, resource charges, and context flags are
-    /// not saved. A speculative caller must manage any context changes it introduces.
-    fn checkpoint(&self) -> Checkpoint {
-        (
-            self.pos,
-            self.next_node_id,
-            self.errors.len(),
-            self.deprecated_spellings.len(),
-            self.deprecated_radix_annotations.len(),
-            self.syntax_deprecations.len(),
-            self.shaped_operator_spans.len(),
-        )
-    }
-
-    /// Restore the saved cursor, syntax-ID frontier, and diagnostic buffer length.
-    ///
-    /// Diagnostics and shaped glyph spans from an abandoned alternative must not leak.
-    /// Conditional records at or beyond the saved ID are dropped, and the trivia cursor is
-    /// resynchronized. Interned strings, budget charges/exhaustion, and other context flags
-    /// deliberately remain outside this rollback.
-    fn restore(&mut self, checkpoint: Checkpoint) {
-        self.pos = checkpoint.0;
-        self.next_node_id = checkpoint.1;
-        self.errors.truncate(checkpoint.2);
-        self.deprecated_spellings.truncate(checkpoint.3);
-        self.deprecated_radix_annotations.truncate(checkpoint.4);
-        self.syntax_deprecations.truncate(checkpoint.5);
-        self.shaped_operator_spans.truncate(checkpoint.6);
-        self.conditionals.retain(|&(id, _)| id < checkpoint.1);
-        // pos may have moved backward; re-sync the non-trivia cursor.
-        self.sync_non_trivia_cursor();
     }
 
     /// Run `parse` as a speculative alternative and keep its `Some` result.
@@ -1858,10 +1829,9 @@ impl Parser {
         entry: DeprecatedSpellingEntry,
         span: Span,
     ) {
-        if self
-            .deprecated_spellings
-            .iter()
-            .any(|existing| existing.span == span && existing.kind == kind)
+        if !self
+            .deprecated_spelling_index
+            .insert((span.start, span.end, kind.as_str()))
         {
             return;
         }

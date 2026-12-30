@@ -461,7 +461,18 @@ pub fn exit_for_run_diagnostics(diagnostics: &[Diagnostic]) -> ! {
 /// the tool's class is 64. Reads process arguments and returns only a parsed value. Error/help
 /// printing failures are ignored; exit does not unwind or run destructors.
 pub fn parse_cli<T: clap::Parser>() -> T {
-    T::try_parse().unwrap_or_else(|err| {
+    parse_cli_from(std::env::args_os())
+}
+
+/// Parse an explicit OS argument vector with the same exit and printing policy as [`parse_cli`].
+/// The first element is the program name, following clap's `try_parse_from` convention.
+pub fn parse_cli_from<T, I, A>(args: I) -> T
+where
+    T: clap::Parser,
+    I: IntoIterator<Item = A>,
+    A: Into<std::ffi::OsString> + Clone,
+{
+    T::try_parse_from(args).unwrap_or_else(|err| {
         let usage_error = err.use_stderr();
         err.print().ok();
         std::process::exit(if usage_error { USAGE } else { 0 });

@@ -27,6 +27,7 @@ fn grouped_extrema_preserve_nan_ties_and_empty_buckets_across_chunks() {
         for target in [Target::cranelift(), Target::metal()] {
             let coord = VarId(1_000_000);
             let spec = GridReduceSpec {
+                virtual_domain: None,
                 ordered: false,
                 name: "extrema".into(),
                 op,
@@ -107,6 +108,7 @@ fn grouped_extrema_use_finite_fallback_only_for_empty_buckets() {
     ] {
         let coord = VarId(1_000_000);
         let spec = GridReduceSpec {
+            virtual_domain: None,
             ordered: false,
             name: "finite_fallback".into(),
             op,

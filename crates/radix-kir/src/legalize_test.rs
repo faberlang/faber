@@ -480,3 +480,63 @@ fn legalize_lowers_scaled_residual_epilogue_operands_with_var_scale() {
     );
     check_legal(legal.program()).expect("legal program");
 }
+
+#[test]
+fn legalize_fold_proves_select_coordinate_u64_product_without_overflow_checks() {
+    use crate::build::{KernelBuilder, ProgramBuilder, expr};
+    use crate::param::Access;
+    use crate::program::Launch;
+    use crate::size::Size;
+    use crate::target::Target;
+    use crate::{FoldOp, FoldOrder, FoldScope, KernelTier};
+
+    let target = Target::metal();
+    let mut k = KernelBuilder::new("virtual_select_product");
+    let out = k.buffer("out", S::U64, Access::Write);
+    let total = k.fold(
+        FoldOp::Sum,
+        S::U64,
+        FoldScope::Workgroup,
+        FoldOrder::defined(32),
+        Size::lit(32),
+        |j| {
+            let ordinal = expr::convert(j, S::U64);
+            let edge = expr::select(
+                expr::eq(
+                    expr::div(ordinal.clone(), expr::lit_u64(3)),
+                    expr::lit_u64(0),
+                ),
+                expr::lit_u64(2),
+                expr::select(
+                    expr::eq(
+                        expr::div(ordinal.clone(), expr::lit_u64(3)),
+                        expr::lit_u64(1),
+                    ),
+                    expr::lit_u64(4),
+                    expr::lit_u64(8),
+                ),
+            );
+            let channels = expr::select(
+                expr::eq(
+                    expr::rem(ordinal.clone(), expr::lit_u64(3)),
+                    expr::lit_u64(0),
+                ),
+                expr::lit_u64(1),
+                expr::select(
+                    expr::eq(expr::rem(ordinal, expr::lit_u64(3)), expr::lit_u64(1)),
+                    expr::lit_u64(3),
+                    expr::lit_u64(4),
+                ),
+            );
+            expr::mul(expr::mul(edge.clone(), edge), channels)
+        },
+    );
+    k.if_then(expr::eq(expr::thread_x(), expr::lit_u32(0)), |k| {
+        k.store(out.at(expr::lit_u32(0)), total);
+    });
+    let mut pb = ProgramBuilder::new("virtual_select_product", &target, KernelTier::Default);
+    pb.stage(k.finish(), Launch::linear(Size::lit(32), Size::lit(1)));
+    let legal = legalize(&pb.build(), &target)
+        .expect("select-bounded u64 product in fold element must legalize without overflow checks");
+    check_legal(legal.program()).expect("legalized fold program must validate");
+}

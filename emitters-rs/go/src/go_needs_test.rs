@@ -428,3 +428,384 @@ fn selective_provider_const_needs_no_import() {
         needs.imports()
     );
 }
+
+fn run_go_stdout(code: &str) -> Option<String> {
+    if std::process::Command::new("go")
+        .arg("version")
+        .output()
+        .is_err()
+    {
+        return None;
+    }
+    let runtime_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("runtime");
+    let temp = tempfile::tempdir().expect("temp go dir");
+    let replace = runtime_dir.to_string_lossy().replace('\\', "/");
+    std::fs::write(
+        temp.path().join("go.mod"),
+        format!(
+            "module testprog\n\ngo 1.24\n\nrequire faber/rt v0.0.0\n\nreplace faber/rt => \"{replace}\"\n"
+        ),
+    )
+    .expect("write go.mod");
+    std::fs::write(temp.path().join("main.go"), code).expect("write main.go");
+    let output = std::process::Command::new("go")
+        .arg("run")
+        .arg(".")
+        .current_dir(temp.path())
+        .output()
+        .expect("run go program");
+    assert!(
+        output.status.success(),
+        "go run failed:\nstdout:\n{}\nstderr:\n{}\ncode:\n{code}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+    Some(String::from_utf8(output.stdout).expect("utf8 stdout"))
+}
+
+fn build_sibling_recovery_module(use_conversion: bool) -> (HirModule, TypeTable, Interner, DefId) {
+    use radix_hir::{HirBinOp, HirCallArg, HirFunction, HirLiteral, HirParam, HirParamMode};
+    use radix_syntax::CallablePosture;
+
+    let mut interner = Interner::new();
+    let mut types = TypeTable::new();
+    let signed = types.primitive(Primitive::Signed);
+    let capacity = types.intern_index(radix_types::IndexExpr::Literal(4));
+    let bounded_text = types.intern(Type::BoundedString { capacity });
+
+    let console_def = DefId(100);
+    let out_sym = interner.intern("out");
+    let line_fmt = interner.intern("§\n");
+    let recover_def = DefId(1);
+    let sibling_def = DefId(2);
+    let combine_def = DefId(3);
+    let left_def = DefId(4);
+    let right_def = DefId(5);
+
+    let next_id = std::cell::Cell::new(10u32);
+    let alloc_id = || {
+        let id = next_id.get();
+        next_id.set(id + 1);
+        HirId(id)
+    };
+    let mk_expr = |kind: HirExpressionKind, ty: Option<TypeId>| HirExpression {
+        id: alloc_id(),
+        kind,
+        ty,
+        span: span(),
+    };
+    let sink_line = |value: HirExpression| {
+        let path = mk_expr(HirExpressionKind::Path(console_def), None);
+        let field = mk_expr(HirExpressionKind::Field(Box::new(path), out_sym), None);
+        let item = mk_expr(HirExpressionKind::FormatCall(line_fmt, vec![value]), None);
+        let sink_expr = mk_expr(
+            HirExpressionKind::SinkInto {
+                sink: Box::new(field),
+                item: Box::new(item),
+            },
+            None,
+        );
+        HirStatement {
+            id: alloc_id(),
+            kind: HirStatementKind::Expr(sink_expr),
+            span: span(),
+        }
+    };
+    let call0 = |def: DefId| {
+        let callee = mk_expr(HirExpressionKind::Path(def), None);
+        mk_expr(
+            HirExpressionKind::Call(Box::new(callee), Vec::new(), Vec::new(), None),
+            Some(signed),
+        )
+    };
+    let make_fn = |id: HirId,
+                   def_id: DefId,
+                   name: radix_lexer::Symbol,
+                   params: Vec<HirParam>,
+                   body: HirBlock| HirItem {
+        annotations: Vec::new(),
+        id,
+        def_id,
+        kind: HirItemKind::Function(Box::new(HirFunction {
+            name,
+            type_params: Vec::new(),
+            params,
+            cli_args: None,
+            ret_ty: Some(signed),
+            err_ty: None,
+            body: Some(body),
+            posture: CallablePosture::SyncFinite,
+            is_async: false,
+            is_generator: false,
+            is_kernel: false,
+            is_arena: false,
+            test: None,
+            field_walk_template: false,
+            field_walk_instance: false,
+            is_capturing: false,
+            is_pure: false,
+            is_readonly: false,
+            is_static: false,
+        })),
+        span: span(),
+    };
+    let recover_lit = mk_expr(
+        HirExpressionKind::Literal(HirLiteral::String(interner.intern("recovery"))),
+        Some(bounded_text),
+    );
+    let recover_stmt = sink_line(recover_lit);
+    let recover_ret = HirStatement {
+        id: alloc_id(),
+        kind: HirStatementKind::Return(Some(mk_expr(
+            HirExpressionKind::Literal(HirLiteral::Int(7)),
+            Some(signed),
+        ))),
+        span: span(),
+    };
+    let recover_fn = make_fn(
+        alloc_id(),
+        recover_def,
+        interner.intern("recover"),
+        Vec::new(),
+        HirBlock::simple(vec![recover_stmt, recover_ret], None, span()),
+    );
+
+    let sibling_lit = mk_expr(
+        HirExpressionKind::Literal(HirLiteral::String(interner.intern("sibling"))),
+        Some(bounded_text),
+    );
+    let sibling_stmt = sink_line(sibling_lit);
+    let sibling_ret = HirStatement {
+        id: alloc_id(),
+        kind: HirStatementKind::Return(Some(mk_expr(
+            HirExpressionKind::Literal(HirLiteral::Int(8)),
+            Some(signed),
+        ))),
+        span: span(),
+    };
+    let sibling_fn = make_fn(
+        alloc_id(),
+        sibling_def,
+        interner.intern("sibling"),
+        Vec::new(),
+        HirBlock::simple(vec![sibling_stmt, sibling_ret], None, span()),
+    );
+
+    let mul_expr = mk_expr(
+        HirExpressionKind::Binary(
+            HirBinOp::Mul,
+            Box::new(mk_expr(HirExpressionKind::Path(left_def), Some(signed))),
+            Box::new(mk_expr(
+                HirExpressionKind::Literal(HirLiteral::Int(10)),
+                Some(signed),
+            )),
+        ),
+        Some(signed),
+    );
+    let add_expr = mk_expr(
+        HirExpressionKind::Binary(
+            HirBinOp::Add,
+            Box::new(mul_expr),
+            Box::new(mk_expr(HirExpressionKind::Path(right_def), Some(signed))),
+        ),
+        Some(signed),
+    );
+    let combine_ret = HirStatement {
+        id: alloc_id(),
+        kind: HirStatementKind::Return(Some(add_expr)),
+        span: span(),
+    };
+    let combine_fn = make_fn(
+        alloc_id(),
+        combine_def,
+        interner.intern("combine"),
+        vec![
+            HirParam {
+                def_id: left_def,
+                name: interner.intern("left"),
+                ty: signed,
+                mode: HirParamMode::Owned,
+                optional: false,
+                sponte: false,
+                default: None,
+                span: span(),
+            },
+            HirParam {
+                def_id: right_def,
+                name: interner.intern("right"),
+                ty: signed,
+                mode: HirParamMode::Owned,
+                optional: false,
+                sponte: false,
+                default: None,
+                span: span(),
+            },
+        ],
+        HirBlock::simple(vec![combine_ret], None, span()),
+    );
+
+    let make_call_stmt = |text: &str, fallback_int: u64, interner: &mut Interner| {
+        let first_arg = if use_conversion {
+            let source = mk_expr(
+                HirExpressionKind::Literal(HirLiteral::String(interner.intern(text))),
+                Some(bounded_text),
+            );
+            let recovery = call0(recover_def);
+            mk_expr(
+                HirExpressionKind::Conversion {
+                    route: None,
+                    source: Box::new(source),
+                    target: HirConversionTarget::Type(signed),
+                    params: Vec::new(),
+                    recovery: Some(Box::new(recovery)),
+                    implicit: None,
+                },
+                Some(signed),
+            )
+        } else {
+            mk_expr(
+                HirExpressionKind::Literal(HirLiteral::Int(fallback_int)),
+                Some(signed),
+            )
+        };
+        let second_arg = call0(sibling_def);
+        let callee = mk_expr(HirExpressionKind::Path(combine_def), None);
+        mk_expr(
+            HirExpressionKind::Call(
+                Box::new(callee),
+                Vec::new(),
+                vec![
+                    HirCallArg {
+                        name: None,
+                        spread: false,
+                        marker: None,
+                        span: span(),
+                        expr: first_arg,
+                    },
+                    HirCallArg {
+                        name: None,
+                        spread: false,
+                        marker: None,
+                        span: span(),
+                        expr: second_arg,
+                    },
+                ],
+                None,
+            ),
+            Some(signed),
+        )
+    };
+
+    let first_combine = make_call_stmt("x", 7, &mut interner);
+    let second_combine = make_call_stmt("4", 4, &mut interner);
+    let main_stmts = vec![sink_line(first_combine), sink_line(second_combine)];
+
+    let hir = HirModule {
+        items: vec![recover_fn, sibling_fn, combine_fn],
+        entry: Some(HirBlock::simple(main_stmts, None, span())),
+        entry_annotations: Vec::new(),
+        entry_args_name: None,
+        entry_is_async: false,
+    };
+    (hir, types, interner, console_def)
+}
+
+#[test]
+fn sibling_recovery_bounded_string_to_signed_imports_strconv_and_runs() {
+    let (hir, types, mut interner, console_def) = build_sibling_recovery_module(true);
+    let out_sym = interner.intern("out");
+    let mut codegen = GoCodegen::new(&hir, &types, &interner);
+    codegen.set_console_sinks(FxHashMap::from_iter([(
+        (console_def, out_sym),
+        crate::ConsoleSink::Out,
+    )]));
+    let needs = collect_go_needs(&codegen, &hir);
+    assert!(
+        needs.imports().contains("strconv"),
+        "bounded-string ↦ signed ⊥ recover() must import strconv: {:?}",
+        needs.imports()
+    );
+    let code = codegen
+        .generate(&hir, &types, &interner)
+        .expect("emit Go")
+        .code;
+    assert!(code.contains("\"strconv\""), "{code}");
+    assert!(code.contains("strconv.ParseInt("), "{code}");
+    if let Some(stdout) = run_go_stdout(&code) {
+        assert_eq!(stdout, "recovery\nsibling\n78\nsibling\n48\n");
+    }
+}
+
+#[test]
+fn sibling_recovery_without_conversion_omits_strconv_and_runs() {
+    let (hir, types, mut interner, console_def) = build_sibling_recovery_module(false);
+    let out_sym = interner.intern("out");
+    let mut codegen = GoCodegen::new(&hir, &types, &interner);
+    codegen.set_console_sinks(FxHashMap::from_iter([(
+        (console_def, out_sym),
+        crate::ConsoleSink::Out,
+    )]));
+    let needs = collect_go_needs(&codegen, &hir);
+    assert!(
+        !needs.imports().contains("strconv"),
+        "no-conversion control must not import strconv: {:?}",
+        needs.imports()
+    );
+    let code = codegen
+        .generate(&hir, &types, &interner)
+        .expect("emit Go")
+        .code;
+    assert!(!code.contains("\"strconv\""), "{code}");
+    if let Some(stdout) = run_go_stdout(&code) {
+        assert_eq!(stdout, "sibling\n78\nsibling\n48\n");
+    }
+}
+
+#[test]
+fn signed_and_unsigned_conversion_import_needs() {
+    let bounded_to_unsigned = typed_conversion_needs(|types| {
+        let cap = types.intern_index(radix_types::IndexExpr::Literal(4));
+        let bounded = types.intern(Type::BoundedString { capacity: cap });
+        let unsigned = types.primitive(Primitive::Unsigned);
+        (bounded, unsigned)
+    });
+    assert!(
+        bounded_to_unsigned.imports().contains("strconv"),
+        "{bounded_to_unsigned:?}"
+    );
+    assert!(
+        bounded_to_unsigned.imports().contains("fmt"),
+        "{bounded_to_unsigned:?}"
+    );
+    assert!(
+        bounded_to_unsigned.imports().contains("strings"),
+        "unsigned parse probes negative prefix via strings: {bounded_to_unsigned:?}"
+    );
+
+    let bounded_to_signed = typed_conversion_needs(|types| {
+        let cap = types.intern_index(radix_types::IndexExpr::Literal(4));
+        let bounded = types.intern(Type::BoundedString { capacity: cap });
+        let signed = types.primitive(Primitive::Signed);
+        (bounded, signed)
+    });
+    assert!(
+        bounded_to_signed.imports().contains("strconv"),
+        "{bounded_to_signed:?}"
+    );
+    assert!(
+        bounded_to_signed.imports().contains("fmt"),
+        "{bounded_to_signed:?}"
+    );
+
+    for src in [Primitive::Signed, Primitive::Unsigned] {
+        let direct = typed_conversion_needs(|types| {
+            let source = types.primitive(src);
+            let target = types.primitive(Primitive::Int);
+            (source, target)
+        });
+        assert!(
+            !direct.imports().contains("strconv"),
+            "{src:?} ↦ int is a direct cast and needs no strconv: {direct:?}"
+        );
+    }
+}

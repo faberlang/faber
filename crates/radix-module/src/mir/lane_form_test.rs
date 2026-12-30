@@ -605,3 +605,51 @@ main {}
         "{rank_two_dump}"
     );
 }
+
+#[test]
+fn return_thread_nested_loop_exits_device_lane() {
+    let source = english(
+        r#"
+@ kernel
+fn copy(tensor<f32, [4]> src, mut tensor<f32, [4]> dst) → void {
+    for from src at [i] thread lane let v {
+        for inclusive 3 let j {
+            return thread
+        }
+        dst[[i]] ← v
+    }
+}
+main {}
+"#,
+    );
+    let session = Session::new(
+        Config::default()
+            .with_target(Target::MirClif)
+            .with_latin_locale()
+            .with_dev_locale_root(),
+    );
+    let unit =
+        crate::driver::analyze_source(&session, "lane-return.fab", &source, crate::driver::AnalyzeRequest::default())
+            .expect("source analyzes");
+    let options = MirLoweringOptions { kernel_lowering: KernelLowering::Device, ..Default::default() };
+    let lowered = lower_analyzed_unit(unit.application_view(), options).expect("MIR lowers");
+    let dump = dump_program(lowered.validated.program());
+    assert!(
+        dump.contains(
+            "  bb6:
+    goto bb3
+"
+        ),
+        "nested return must jump to lane exit:
+{dump}"
+    );
+    assert!(
+        dump.contains(
+            "    goto bb3
+}
+"
+        ),
+        "lane fallthrough must share the exit:
+{dump}"
+    );
+}

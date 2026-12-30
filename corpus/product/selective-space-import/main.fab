@@ -1,0 +1,27 @@
++++ toml
+[case]
+category = "package"
+
++++ faber
+import from "./space" let { ChipSweep }
+import from "faber:console"
+
+fn model_of(point<ChipSweep> p) → unsigned {
+    return p.model_id
+}
+
+main {
+    let unsigned cap ← ChipSweep.capacity()
+    let unsigned len ← ChipSweep.length()
+    mut unsigned total ← 0
+
+    for from ChipSweep let p {
+        total ← total + model_of(p)
+    }
+
+    let point<ChipSweep> first ← ChipSweep[0]
+    console.out ⇇ "§ § § §\n"(cap, len, total, ChipSweep.ordinal(first))
+}
+
++++ text stdout
+4 3 4 0

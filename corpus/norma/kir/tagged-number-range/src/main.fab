@@ -1,0 +1,42 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
+[case.targets.python]
+outcome = "not-applicable"
+reason = "_norma_json_parse uses json.loads, which accepts 1e9999 as infinity"
+
++++ faber
+import from "norma:kir"
+import from "norma:sexp"
+
+fn limits() → kir.KirLimits {
+    let _ wl ← sexp.Limits { bytes ← 65536, nodes ← 8192, children ← 8192, atom_bytes ← 8192, depth ← 128 }
+    return kir.KirLimits { wire ← wl, sections ← 4, target_bytes ← 8192, target_depth ← 16 }
+}
+
+fn wrap_program(string prog) → string {
+    let string desc ← «{"schema":1,"id":"metal","kind":"metal","subgroup_width":32,"max_workgroup":1024,"max_grid":[1,2,3],"shared_bytes":32768,"shared_banks":null,"shared_pad":0,"vector_width_bytes":16,"vector_align":"element","uniform_control_required":false,"fragments":[],"routines":[],"math_library":"metal-precise-fast","fill":{"grid_partial_cap":1024,"gemv_rows_per_workgroup":8},"max_private_bytes":null,"features":[]}»
+    let string quoted ← desc.replace("\\", "\\\\").replace(«"», «\"»)
+    return «(kir (object ("schema" (number 1)) ("program" §{prog}) ("target" (string "§{desc}"))))»(prog: prog, desc: quoted)
+}
+
+fn accepts_number(string number) → bool {
+    let string program ← «(object ("n" (number §)))»(number)
+
+    do {
+        let list<kir.Envelope> envelopes ← kir.decode(wrap_program(program) ↦ list<b8>, limits())
+        return envelopes.length() ≡ 1
+    }
+    catch err {
+        return false
+    }
+}
+
+main {
+    assert ¬ accepts_number("1e9999")
+}
+
++++ text stdout

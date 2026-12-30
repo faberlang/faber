@@ -157,6 +157,17 @@ pub(super) fn plan_span(
     lane_range: bool,
     partials: bool,
 ) -> PlanSpan {
+    // Virtual grid reductions carry value and seen partials in separate
+    // buffers. The packed-partial gather below cannot synchronize both.
+    if matches!(
+        plan,
+        CollectionKernelPlan::GridReduce {
+            virtual_extents: Some(_),
+            ..
+        }
+    ) {
+        return PlanSpan::First(SpanFallback::Staged);
+    }
     if matches!(plan, CollectionKernelPlan::Scan { .. }) && stages == 3 {
         return if lane_range && partials {
             PlanSpan::Scan

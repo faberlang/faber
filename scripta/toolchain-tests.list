@@ -195,6 +195,8 @@ faber-device-tests	--test integration	clif_jit_device_test::run_kernel_stats_inc
 faber-device-tests	--test integration	clif_jit_device_test::strict_jit_stats_report_metal_runtime_counters_without_per_launch_timing	macos
 faber-host-clif	--lib	sermo::sermo_test::a_map_reply_materializes_as_open_data
 faber-host-clif	--lib	tensor::gather_trap_test::gather_non_integer_id_traps_with_english_text
+faber-host-clif	--test restricted_startup_link	restricted_startup_dead_strips_unused_db_sqlite_and_leaves
+faber-host-clif	--test restricted_sermo_link	restricted_console_consumer_omits_websocket_and_db_symbols
 faber-leaf	--lib	process::tests::both_exec_routes_decode_invalid_and_mixed_utf8_like_go_leaf
 faber-leaf	--lib	process::tests::capture_accepts_flattened_argv
 faber-leaf	--lib	process::tests::capture_decodes_invalid_and_mixed_utf8_like_go_leaf
@@ -290,6 +292,7 @@ mir-emit-harness	--lib	unbounded_range_emit_test::unbounded_range_concept_case_r
 mir-emit-harness	--lib	unbounded_range_emit_test::norma_json_parse_and_stringify_runs_on_node
 mir-emit-harness	--lib	unbounded_range_emit_test::unbounded_range_value_position_runs_on_node
 mir-emit-harness	--lib	unbounded_range_emit_test::unbounded_range_dynamic_integer_binder_runs_on_node
+radix-mir-clif	--test link_and_run	retention_test::linked_runtime_retention
 radix-mir-clif	--test link_and_run	host_tensor_fill_row_broadcast_and_scalar_fill_modes
 radix-mir-clif	--test link_and_run	host_tensor_fill_row_broadcast_expands_distinct_rows
 radix-mir-clif	--test link_and_run	host_tensor_fill_row_broadcast_rank_one_and_empty_axis

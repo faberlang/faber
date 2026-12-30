@@ -1420,7 +1420,6 @@ pub(crate) struct CheckerConfig<'a> {
     pub(crate) target: Target,
     /// Whether backend-specific refusals apply, independently of rewrite policy.
     pub(crate) check_backend: bool,
-    pub(crate) view_requirements: Option<crate::view_qualification::ViewRequirements>,
     /// Whether `apud` coordinate binders erase their loop-proven `0 ‥ E` range.
     pub(crate) erase_coordinate_ranges: bool,
     /// Active Faber language edition for edition-gated semantic checks.
@@ -1444,7 +1443,6 @@ impl CheckerConfig<'_> {
         Self {
             target,
             check_backend: true,
-            view_requirements: None,
             erase_coordinate_ranges: false,
             edition: radix_diagnostics::Edition::DEFAULT,
             locale_pack: None,
@@ -1969,6 +1967,9 @@ pub(crate) struct FlowRefinementTables {
     /// versions of the sources their bounds name. Snapshotted,
     /// restored and joined with the type facts at every branch edge.
     pub(super) range_flow: flow_range::RangeFlow,
+
+    /// Immutable point binders whose values come directly from a space iteration.
+    pub(super) space_point_binders: FxHashSet<DefId>,
 
     /// Synchronized stack of per-block assertion-refinement undo frames.
     pub(super) assert_stack: CheckerAssertStack,

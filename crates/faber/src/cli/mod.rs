@@ -204,6 +204,7 @@ Package & Execution:
   run        Run Faber source (single file or package)
   shell      Run Faber scripts and inline snippets (`fsh`, `fsh -c`, `fsh -e`)
   test       Run test cases on the Cranelift JIT (no Cargo / rustc on the package)
+  agent      Run the agent loop with in-process compiler services (spike)
 
 Source & Reference:
   format     Format Faber source (HIR re-emit at the source's own locale)
@@ -399,6 +400,9 @@ pub enum Command {
 
     /// Run the official read-only Faber Model Context Protocol (MCP) server over stdio
     Mcp(crate::commands::mcp::McpArgs),
+
+    /// Run the Faber agent loop with in-process compiler services (spike; requires the `agent` feature)
+    Agent(crate::commands::agent::AgentArgs),
 }
 
 impl Command {
@@ -1038,6 +1042,31 @@ pub struct CorpusRunArgs {
     /// `faber perf` passes this automatically
     #[arg(long)]
     pub release: bool,
+
+    /// Opt-in unified multi-target coordinator: analyze each eligible entry once and share one
+    /// native MIR across ISA and CLIF while qualifying C and Go independently. Defaults to
+    /// `isa,clif-jit,c,go` unless `--targets` overrides the list.
+    #[arg(long)]
+    pub unified: bool,
+
+    /// Use the optional resident C/Go static checker before unified builds.
+    #[arg(long, requires = "unified")]
+    pub static_preflight: bool,
+
+    /// Path to the resident checker (defaults to `corpus-preflight` on PATH).
+    #[arg(long, value_name = "PATH", requires = "static_preflight")]
+    pub static_preflight_helper: Option<PathBuf>,
+
+    /// Comma-separated targets for `--unified` (defaults to `isa,clif-jit,c,go`). Rejected unless
+    /// `--unified` is also passed.
+    #[arg(long = "targets", value_name = "TARGET,...", value_delimiter = ',')]
+    pub targets: Vec<String>,
+
+    /// Opt-in incremental HIR cache directory for `--unified` (`#3006`). Skips redundant package
+    /// analysis on verified cache hits while executing every requested target independently.
+    /// Rejected unless `--unified` is also passed.
+    #[arg(long = "cache-dir", value_name = "DIR")]
+    pub cache_dir: Option<PathBuf>,
 }
 
 /// Library inspection and verification commands.

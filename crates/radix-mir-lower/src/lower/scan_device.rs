@@ -481,6 +481,7 @@ pub(in crate::lower) fn scan_closure_metadata(parent: MirFunctionId, id: MirFunc
         width_refusal: None,
         tier: radix_mir::device::KernelTier::Default,
         prelaunch: None,
+        symbol_suffix: None,
     }
 }
 

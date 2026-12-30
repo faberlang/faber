@@ -365,6 +365,13 @@ impl FunctionBuilder<'_> {
         else {
             return false;
         };
+        if source
+            .ty
+            .is_some_and(|source_ty| matches!(self.normalized_type(source_ty), Type::Space(_)))
+        {
+            let payload = self.types.nullable_inner(ty).unwrap_or(ty);
+            return matches!(self.normalized_type(payload), Type::Point(_));
+        }
         let Some(source_rank) = source.ty.and_then(|ty| tensor_rank(self.types, ty)) else {
             return false;
         };
@@ -431,6 +438,29 @@ impl FunctionBuilder<'_> {
             HirExpressionKind::Binary(HirBinOp::Coalesce, _, identity) => Some(identity.as_ref()),
             _ => identity.as_deref(),
         };
+        if tensor
+            .ty
+            .is_some_and(|ty| matches!(self.normalized_type(self.types.peel_access_marker(ty).1), Type::Space(_)))
+        {
+            let request = super::control::reduction::ReductionExpr {
+                op: *op,
+                source: tensor,
+                lockstep,
+                coordinates,
+                group: None,
+                filum: Some(*directive),
+                binding: binding.as_ref(),
+                filter: filter.as_deref(),
+                body: body.as_ref(),
+                identity,
+                conversion,
+                expr: narrowing,
+            };
+            return Some(
+                self.lower_virtual_space_reduction(request, true)
+                    .ok_or(LoweringFailure),
+            );
+        }
         Some(
             self.lower_filum_reduce_expr(
                 &super::control::FilumReduceLowering {
@@ -508,6 +538,31 @@ impl FunctionBuilder<'_> {
                 return None;
             }
         };
+        if source
+            .ty
+            .is_some_and(|ty| matches!(self.normalized_type(self.types.peel_access_marker(ty).1), Type::Space(_)))
+        {
+            if form != MirFilumForm::Grid {
+                self.errors
+                    .push(MirError::not_yet(expr.span, "nested virtual reduction coalesce"));
+                return None;
+            }
+            let request = super::control::reduction::ReductionExpr {
+                op: *op,
+                source,
+                lockstep,
+                coordinates,
+                group: None,
+                filum: Some(*directive),
+                binding: binding.as_ref(),
+                filter: filter.as_deref(),
+                body: body.as_ref(),
+                identity: Some(identity),
+                conversion,
+                expr,
+            };
+            return self.lower_virtual_space_reduction(request, true);
+        }
         self.lower_filum_reduce_expr(
             &super::control::FilumReduceLowering {
                 op: *op,
@@ -834,6 +889,9 @@ impl FunctionBuilder<'_> {
         self.with_lane_positive_size_params(extra_positive_params, |builder| {
             builder.with_lane_owner(filum, expr.id, |builder, target_id| {
                 builder.with_breakable(Some(done_id), done_id, None, target_id, |builder| {
+                    if matches!(target_id, Some(radix_hir::ControlTargetId::Lane(_))) {
+                        builder.scopes.breakables.last_mut().unwrap().lane_exit = Some(done_id);
+                    }
                     if builder
                         .lower_guarded_loop_body(body, guard_prelude_len, guard, filter)
                         .is_none()
@@ -1036,6 +1094,9 @@ impl FunctionBuilder<'_> {
         let filum = iteration_thread(expr);
         self.with_lane_owner(filum, expr.id, |builder, target_id| {
             builder.with_breakable(Some(latch_id), done_id, None, target_id, |builder| {
+                if matches!(target_id, Some(radix_hir::ControlTargetId::Lane(_))) {
+                    builder.scopes.breakables.last_mut().unwrap().lane_exit = Some(latch_id);
+                }
                 if builder
                     .lower_guarded_loop_body(body, guard_prelude_len, guard, filter)
                     .is_none()

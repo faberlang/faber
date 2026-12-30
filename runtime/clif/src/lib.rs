@@ -73,8 +73,10 @@ pub(crate) mod float_sum {
         pub use crate::magnus::Magnus;
     }
 }
+pub mod async_timer;
 mod producer;
 mod promote;
+pub mod restricted_startup;
 pub mod rt_v1;
 pub mod rt_v1_collections;
 pub mod rt_v1_containers;
@@ -85,10 +87,15 @@ pub mod rt_v1_pages;
 pub mod rt_v1_provider;
 pub mod rt_v1_tensor;
 pub mod rt_v1_wide;
+pub use restricted_startup::{
+    RestrictedRunHooks, run_program_restricted, with_run_arena_restricted,
+};
 // Public so the ABI layer (`crates/radix-mir-clif`) can reach it without an
 // export of its own: `-D warnings` treats an unreachable `pub` item in a
 // private module as dead code.
 pub mod sermo;
+pub mod sermo_static;
+pub mod services;
 
 pub use rt_v1::*;
 pub use symbols::runtime_symbols;
@@ -173,12 +180,17 @@ pub(crate) fn test_arena_ptr() -> *const Arena {
     crate::arena::test_arena_ptr()
 }
 
-/// Process-global runtime state, written once by [`__faber_clif_v1_main`].
-struct Context {
-    arguments: Vec<String>,
+/// Process-global fallback argument storage (never leaked or mutated per run).
+///
+/// Active runs install owned `Arc<[String]>` slices into thread-local
+/// `THREAD_ARGUMENTS`, restored unconditionally on [`ArgumentsGuard`] drop so
+/// repeated and nested in-process runs neither leak memory nor clobber other
+/// threads.
+static CONTEXT: OnceLock<Vec<String>> = OnceLock::new();
+thread_local! {
+    static THREAD_ARGUMENTS: std::cell::RefCell<Option<std::sync::Arc<[String]>>> =
+        const { std::cell::RefCell::new(None) };
 }
-
-static CONTEXT: OnceLock<Context> = OnceLock::new();
 static OUT: Mutex<Vec<u8>> = Mutex::new(Vec::new());
 struct CliHelpState {
     usage: Option<String>,
@@ -229,13 +241,46 @@ pub(crate) fn cli_command() -> Option<String> {
     CLI_HELP.with(|cell| cell.borrow().command.clone())
 }
 
-/// The runtime's argument list for `argumenta`, excluding the host's `argv[0]`.
+pub(crate) struct ArgumentsGuard {
+    previous: Option<std::sync::Arc<[String]>>,
+}
+
+impl Drop for ArgumentsGuard {
+    fn drop(&mut self) {
+        let previous = self.previous.take();
+        THREAD_ARGUMENTS.with(|cell| {
+            *cell.borrow_mut() = previous;
+        });
+    }
+}
+
+pub(crate) fn install_run_arguments(arguments: &[String]) -> ArgumentsGuard {
+    let owned: std::sync::Arc<[String]> = std::sync::Arc::from(arguments);
+    let previous = THREAD_ARGUMENTS.with(|cell| cell.borrow_mut().replace(owned));
+    ArgumentsGuard { previous }
+}
+
+/// Borrow the active run's argument list (excluding host `argv[0]`).
 ///
-/// Empty before [`__faber_clif_v1_main`] has run.
+/// Uses thread-local run arguments installed by [`with_run_arena_restricted`],
+/// falling back to process-global `CONTEXT` outside an active run.
+pub(crate) fn with_arguments<R>(body: impl FnOnce(&[String]) -> R) -> R {
+    THREAD_ARGUMENTS.with(|cell| {
+        let borrowed = cell.borrow();
+        if let Some(active) = borrowed.as_deref() {
+            body(active)
+        } else {
+            body(CONTEXT.get().map_or(&[], Vec::as_slice))
+        }
+    })
+}
+
+/// The process-global argument list for `argumenta`, excluding the host's `argv[0]`.
+///
+/// Empty unless `CONTEXT` was populated. Per-run isolation uses [`with_arguments`]
+/// and [`__faber_clif_v1_entry_args`] without leaking memory across repeated runs.
 pub fn arguments() -> &'static [String] {
-    CONTEXT
-        .get()
-        .map_or(&[], |context| context.arguments.as_slice())
+    CONTEXT.get().map_or(&[], Vec::as_slice)
 }
 
 pub(crate) fn default_tokens() -> &'static DisplayTokens {
@@ -380,36 +425,14 @@ pub unsafe fn with_run_arena_with_script_path<R>(
     script_path: Option<String>,
     body: impl FnOnce(*const std::ffi::c_void) -> R,
 ) -> R {
-    let _ = CONTEXT.set(Context {
-        arguments: arguments.clone(),
-    });
-    // One program, one run, one root arena: fresh conversations, fresh
-    // producers, fresh leaf execution state (a prior in-process run's entropy
-    // seed, argv, stream handles and parked producer threads never cross), a
-    // fresh arena installed for the incipit,
-    // and everything released when it hands back the status. A trap path
-    // exits the process, whose kernel reclaims the chunks — the same law the
-    // linked C route runs under. `processus:argumenta` reads the installed
-    // argv, the same crossing the runner's `install_argv` makes.
-    sermo::reset_conversations();
-    producer::reset_producers();
-    faber_leaf::reset_execution_state();
-    clear_cli_usage();
-    faber_leaf::process::install_argv(arguments);
-    faber_leaf::process::install_script_path(script_path);
-    let arena = Arena::new();
-    let arena_pointer = std::ptr::from_ref(&arena).cast::<std::ffi::c_void>();
-    let result = body(arena_pointer);
-    // The incipit may have installed handles whose slots live in the root
-    // arena. Remove every process-global reference before releasing it, and
-    // close stateful leaves at this same run boundary.
-    sermo::reset_conversations();
-    producer::reset_producers();
-    faber_leaf::reset_execution_state();
-    clear_cli_usage();
-    drop(arena);
-    flush();
-    result
+    // One program, one run, one root arena: full hosts (JIT, unbounded runs, and
+    // `__faber_clif_v1_main`) keep the full reference service binding and both
+    // conversation and producer resets. Restricted AOT entries call
+    // `with_run_arena_restricted` directly so unselected families stay unlinked.
+    let hooks = RestrictedRunHooks::from_binding(services::full_binding())
+        .with_conversations(sermo::reset_conversations)
+        .with_producers(producer::reset_producers);
+    unsafe { with_run_arena_restricted(hooks, arguments, script_path, body) }
 }
 
 /// The runtime entry the emitted `main` shim calls.
@@ -442,7 +465,7 @@ fn entry_argument_list(arena: *const Arena, values: &[String]) -> *mut List {
 /// text handles are owned by the current run arena.
 #[unsafe(no_mangle)]
 pub extern "C" fn __faber_clif_v1_entry_args(arena: *const Arena) -> *mut List {
-    entry_argument_list(arena, arguments())
+    with_arguments(|values| entry_argument_list(arena, values))
 }
 
 /// Install the executing entry's output tokens on `arena`: true, false, none, tuple.
@@ -507,10 +530,12 @@ pub unsafe extern "C" fn __faber_clif_v1_cli_help(
         String::from_utf8_lossy(bytes).into_owned()
     };
     set_cli_usage(&text);
-    let asked = arguments()
-        .iter()
-        .take_while(|argument| argument.as_str() != "--")
-        .any(|argument| argument == "--help" || argument == "-h");
+    let asked = with_arguments(|values| {
+        values
+            .iter()
+            .take_while(|argument| argument.as_str() != "--")
+            .any(|argument| argument == "--help" || argument == "-h")
+    });
     if !asked {
         return 0;
     }

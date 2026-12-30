@@ -201,13 +201,33 @@ fn prepare(
         Some(id) => display_tokens(validated, id),
         None => ["true", "false", "none", "tuple"].map(str::to_owned),
     };
-    let (table, structs) = prepare_metadata(validated);
+    let (table, mut structs) = prepare_metadata(validated);
+    exclude_uncapable_static_routes(validated, interner, device, object_runtime, &mut structs);
     Ok(Prepared {
         entry,
         tokens,
         table,
         structs,
     })
+}
+
+fn exclude_uncapable_static_routes(
+    validated: &ValidatedMir<'_>,
+    interner: &Interner,
+    device: Option<&DeviceRoute>,
+    object_runtime: bool,
+    structs: &mut StructMeta,
+) {
+    for &handler_id in structs.handler_targets.values() {
+        let lowerability = if object_runtime {
+            classify_clif_reachable_for_object(validated, Some(handler_id), interner, device)
+        } else {
+            classify_clif_reachable(validated, Some(handler_id), interner, device)
+        };
+        if matches!(lowerability, Lowerability::Rejected(_)) {
+            structs.excluded_static_routes.insert(handler_id);
+        }
+    }
 }
 
 fn prepare_metadata(validated: &ValidatedMir<'_>) -> (TypeTable, StructMeta) {
@@ -265,6 +285,7 @@ fn prepare_metadata(validated: &ValidatedMir<'_>) -> (TypeTable, StructMeta) {
         // Native direct calls implement local routes; unresolved entries remain fail-closed.
         handler_targets,
         handler_routes: validation.ad_routes.keys().cloned().collect(),
+        excluded_static_routes: handroll::FxHashSet::default(),
         environments: validation
             .closure_environments
             .iter()
@@ -573,7 +594,8 @@ pub fn emit_jit_functions(
     {
         return Err(ClifError::from_gaps(&gaps));
     }
-    let (table, structs) = prepare_metadata(validated);
+    let (table, mut structs) = prepare_metadata(validated);
+    exclude_uncapable_static_routes(validated, interner, device, false, &mut structs);
     let entries: Vec<(radix_mir::MirFunctionId, [String; 4])> = functions
         .iter()
         .copied()

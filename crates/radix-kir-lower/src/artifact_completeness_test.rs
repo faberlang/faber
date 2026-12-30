@@ -84,6 +84,7 @@ fn fixture_metadata(program: &MirProgram) -> MirDeviceFunctionMetadataMap {
                     width_refusal: None,
                     tier: radix_mir::device::KernelTier::Default,
                     prelaunch: None,
+                    symbol_suffix: None,
                 },
             )
         })

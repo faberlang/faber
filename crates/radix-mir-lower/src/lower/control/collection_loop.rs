@@ -260,6 +260,7 @@ impl FunctionBuilder<'_> {
         );
         self.assign(MirPlace::local(binding), item, frame_ty, span);
         self.scopes.breakables.push(BreakableContext {
+            lane_exit: None,
             perge_target: Some(increment_id),
             rumpe_target: after_id,
             rumpe_used: false,
@@ -945,6 +946,7 @@ impl FunctionBuilder<'_> {
             };
         self.assign(MirPlace::local(binding), value, binding_ty, iter.span);
         self.scopes.breakables.push(BreakableContext {
+            lane_exit: None,
             perge_target: Some(increment_id),
             rumpe_target: after_id,
             rumpe_used: false,
@@ -1387,6 +1389,7 @@ impl FunctionBuilder<'_> {
             );
         }
         self.scopes.breakables.push(BreakableContext {
+            lane_exit: matches!(target_id, Some(radix_hir::ControlTargetId::Lane(_))).then_some(increment_id),
             perge_target: Some(increment_id),
             rumpe_target: after_id,
             rumpe_used: false,
@@ -1694,6 +1697,7 @@ impl FunctionBuilder<'_> {
             self.assign(MirPlace::local(*binder), member, numerus, span);
         }
         self.scopes.breakables.push(BreakableContext {
+            lane_exit: matches!(target_id, Some(radix_hir::ControlTargetId::Lane(_))).then_some(increment_id),
             perge_target: Some(increment_id),
             rumpe_target: after_id,
             rumpe_used: false,
@@ -2097,6 +2101,7 @@ impl FunctionBuilder<'_> {
             self.assign(MirPlace::local(binder), value, ty, span);
         }
         self.scopes.breakables.push(BreakableContext {
+            lane_exit: matches!(target_id, Some(radix_hir::ControlTargetId::Lane(_))).then_some(increment),
             perge_target: Some(increment),
             rumpe_target: after,
             rumpe_used: false,
@@ -2431,6 +2436,7 @@ impl FunctionBuilder<'_> {
             );
         }
         self.scopes.breakables.push(BreakableContext {
+            lane_exit: matches!(target_id, Some(radix_hir::ControlTargetId::Lane(_))).then_some(increment),
             perge_target: Some(increment),
             rumpe_target: after,
             rumpe_used: false,
@@ -2642,6 +2648,7 @@ impl FunctionBuilder<'_> {
             field.projections.push(MirProjection::Field(step.name));
             self.assign(MirPlace::local(value_local), MirOperand::Place(field), value_ty, expr.span);
             self.scopes.breakables.push(BreakableContext {
+                lane_exit: None,
                 perge_target: Some(next),
                 rumpe_target: after,
                 rumpe_used: false,
@@ -3014,6 +3021,7 @@ impl FunctionBuilder<'_> {
                 }
                 let lane_end = self.fresh_block(iter.span);
                 self.scopes.breakables.push(BreakableContext {
+                    lane_exit: None,
                     perge_target: Some(lane_end),
                     rumpe_target: after_id,
                     rumpe_used: false,

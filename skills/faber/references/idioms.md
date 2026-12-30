@@ -24,7 +24,7 @@ compressed cleverness.
 
 ### Default Console Output (`console.out ⇇` vs `console.print`)
 
-Standardize program output on bare `import from "norma:console"` (which binds
+Standardize program output on bare `import from "faber:console"` (which binds
 `console` implicitly — no `let console` needed) and the raw sink operator
 `console.out ⇇ "§\n"(x)` (and `console.err ⇇ "§\n"(x)` for stderr):
 
@@ -71,7 +71,7 @@ Writing `console.out "text"` without `⇇` writes nothing and warns `W0066`
   right-associative and `⊥` binds to the nearest `↤`:
 
 ```fab
-import from "norma:console"
+import from "faber:console"
 
 main {
     let signed total ↤ "7"
@@ -155,8 +155,8 @@ flags; `--width N` opts into wrapping):
 | `W0049` | Leading `_` on a function name (`fn _helper`) | Drop `_` — declarations are private by default without `@ public`. |
 | `W0055` | Escaped `\"` inside `"…"` | Use guillemets `«she said "hi"»`. |
 | `W0056` | Mixing plain `§` and numbered `§0` template holes | Number every hole or use named holes `"§{k}"(k: v)`. |
-| `W0059` | Retired import binding form (e.g. `import from "norma:json" <mod> as <alias>`) | Use bare `import from "norma:json"`, or `let name` / `let { a as b }`. |
-| `W0064` | Deprecated bare `print x` statement | Use `console.out ⇇ "§\n"(x)` after `import from "norma:console"`. |
+| `W0059` | Retired import binding form (e.g. `import from "faber:json" <mod> as <alias>`) | Use bare `import from "faber:json"`, or `let name` / `let { a as b }`. |
+| `W0064` | Deprecated bare `print x` statement | Use `console.out ⇇ "§\n"(x)` after `import from "faber:console"`. |
 | `W0065` | Redundant `≅` when both operand types already match | Use strict `≡`. |
 | `W0066` | Discarded pure expression (e.g. `console.out "hi"`) | Bind, return, or use the sink operator (`console.out ⇇ "hi\n"`). |
 | `W0067` | Visually confusable identifier in the same scope | Rename to an unambiguous identifier. |
@@ -174,7 +174,7 @@ flags; `--width N` opts into wrapping):
 
 ## 3. Stdlib, Packages & Semantic Tone
 
-### Norma standard library (`norma:*` / `faber:*`)
+### Norma standard library (`faber:<module>` / `norma:<module>`)
 
 - Discover the live public module surface with **`faber doc norma`** (122
   modules across **26 user-facing namespaces** — including nested modules such
@@ -184,12 +184,12 @@ flags; `--width N` opts into wrapping):
   assume a flat `*.fab` glob is the module list.
 - `norma:math` is retired (`E1873`): use float/math glyphs and methods (`√ x`,
   `π`, `x.sin()`, `x.power(y)`, `x ⊔ lo ⊓ hi`).
-- `norma:crypto`: `crypto.digest<via sha256|sha384|sha512>(data)`,
+- `faber:crypto`: `crypto.digest<via sha256|sha384|sha512>(data)`,
   `crypto.hmac<via sha256>(key, data)` (`⇥ string`), and `crypto.verify_ed25519`.
-- `norma:db`: SQLite `Connection`, `Transaction`, `PreparedWrite`, and owned
+- `faber:db`: SQLite `Connection`, `Transaction`, `PreparedWrite`, and owned
   `RowCursor` (`⇥ DbFault`, where `DbFault` is a `class`). Reuse prepared writes
   with bound parameters; uncommitted transactions roll back on scope exit.
-- `norma:deque`: `Deque<T>` is constructed via `deque.empty<T>()` /
+- `faber:deque`: `Deque<T>` is constructed via `deque.empty<T>()` /
   `deque.from_list(xs)` and mutated via `.append(v)` / `.prepend(v)` /
   `.pop_front()` / `.pop_back()`.
 
@@ -252,7 +252,7 @@ Use glyphs instead of method-call twins (`a.matmul(b)`, `a.added(b)`,
 | `⊺` | postfix transpose | Swaps last two axes on rank ≥ 2 (`[M, N] → [N, M]`); rank-1 is `E1162`. |
 
 ```fab
-import from "norma:console"
+import from "faber:console"
 
 main {
     let vf32[3] a ↤ [1.0, 2.0, 3.0]
@@ -293,7 +293,7 @@ directly and put any triangular/causal filter in the body
 `apud-index-causal.fab`):
 
 ```fab
-import from "norma:console"
+import from "faber:console"
 
 @ public
 fn walk_upper(matrix<f32, [2, 3]> grid) → void {

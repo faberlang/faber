@@ -2959,6 +2959,14 @@ pub const SERMO_SET_HANDLER_PRODUCER: RuntimeSymbol = RuntimeSymbol {
     params: &[I64, Ptr, Ptr, I64, I64, I32],
     ret: Some(I64),
 };
+/// Attach a stackless callback with an arena-owned copy of its frame. The arena and
+/// handler remain on the installing thread. If error_offset is supplied, an error
+/// payload must be a valid text handle or zero for an empty message.
+pub const SERMO_SET_HANDLER_STACKLESS: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_conversation_set_handler_stackless",
+    params: &[I64, Ptr, Ptr, I64, I64, I32],
+    ret: Some(I64),
+};
 /// Store a Faber handler's textual alternate exit as the conversation's failure message.
 pub const SERMO_SET_HANDLER_ERROR: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_sermo_set_handler_error",
@@ -3100,6 +3108,12 @@ pub const SERMO_DRAIN: RuntimeSymbol = RuntimeSymbol {
     params: &[I64],
     ret: None,
 };
+/// Drain an async clock conversation, using a timer only in an admitted host job.
+pub const ASYNC_TIMER_DRAIN: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_async_timer_drain",
+    params: &[I64],
+    ret: None,
+};
 /// Whether a conversation is failed: (handle) -> 1 on fault or unknown handle, else 0.
 pub const SERMO_FAILED: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_sermo_failed",
@@ -3117,6 +3131,13 @@ pub const SERMO_RECEIVE: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_sermo_receive",
     params: &[I64],
     ret: Some(Ptr),
+};
+/// Register one compiled `answer` route trampoline in the process-global table:
+/// `(route_ptr, route_len, trampoline_fn_ptr) -> void`.
+pub const SERMO_REGISTER_STATIC_ROUTE: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_sermo_register_static_route",
+    params: &[Ptr, I64, Ptr],
+    ret: None,
 };
 /// The raw route of a conversation as a text handle; an unknown handle answers empty text.
 pub const SERMO_ROUTE: RuntimeSymbol = RuntimeSymbol {
@@ -3186,14 +3207,20 @@ pub const SERMO_FAULT_PATH: RuntimeSymbol = RuntimeSymbol {
     params: &[I64, Ptr],
     ret: Some(Ptr),
 };
-/// Start a resumable producer: (body, environment) -> one-based handle, or 0 for a null body or a
-/// thread the host cannot spawn. The body is an `(env) -> i64` function that runs once on the
-/// producer's own thread, parks until the consumer's first [`PRODUCER_NEXT`], and hands values back
-/// through [`PRODUCER_YIELD`]; it ends by returning `0` for normal completion or any other value as
-/// its error payload. Exactly one side runs at a time (a rendezvous hand-off), so producer and
-/// consumer effects interleave as lazy evaluation would order them.
+/// Register a dormant producer: (body, environment) -> handle, or 0 if registration fails.
+/// The worker starts on the first pull; an OS spawn failure traps. The body yields through
+/// [`PRODUCER_YIELD`] and returns zero for completion or a nonzero error payload.
 pub const PRODUCER_START: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_producer_start",
+    params: &[Ptr, Ptr],
+    ret: Some(I64),
+};
+/// Start a direct callback producer using a caller-owned frame. The callback is
+/// `(env, out, cancel) -> i8`: 1 yields, 0 completes, and -1 reports an error.
+/// Cancellation is delivered only to a previously yielded live frame. Callback execution
+/// and frame destruction must remain on the creating thread; foreign operations fail closed.
+pub const PRODUCER_START_STACKLESS: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_producer_start_stackless",
     params: &[Ptr, Ptr],
     ret: Some(I64),
 };
@@ -3222,9 +3249,8 @@ pub const PRODUCER_FAIL: RuntimeSymbol = RuntimeSymbol {
     params: &[I64],
     ret: None,
 };
-/// Cancel a producer the consumer abandons (an early `break` or closed conversation), free its
-/// handle, and join its OS thread: (handle) -> unit. Every later [`PRODUCER_NEXT`] on the handle
-/// answers 0.
+/// Cancel a producer and free its handle: (handle) -> unit. A yielded stackless frame receives
+/// cancellation; a running threaded producer is joined. Unread frames never execute.
 pub const PRODUCER_FINISH: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_producer_finish",
     params: &[I64],
@@ -4039,7 +4065,7 @@ pub mod device {
         params: &[I64, I32],
         ret: Some(Ptr),
     };
-    /// Encode a dense `u32` or `f32` tensor's logical cells directly into an exact-sized
+    /// Encode a dense `i32`, `u32` or `f32` tensor's logical cells directly into an exact-sized
     /// `list<b8>`: (handle, byte width, flags) -> list handle. Flags follow
     /// [`LIST_ENCODE_BYTES`] (bit 0 big-endian, bit 2 float). Contiguous row-major dense
     /// storage is read without intermediate value vectors, typed lists, or temporary
@@ -4991,10 +5017,12 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     FORMAT_INS,
     SERMO_OPEN,
     SERMO_OPEN_HANDLER,
+    SERMO_REGISTER_STATIC_ROUTE,
     SERMO_TEXT,
     SERMO_SET_HANDLER_REPLY,
     SERMO_SET_HANDLER_ERROR,
     SERMO_SET_HANDLER_PRODUCER,
+    SERMO_SET_HANDLER_STACKLESS,
     SERMO_SET_OPENER_NIL,
     SERMO_SET_OPENER_I64,
     SERMO_SET_OPENER_VALOR,
@@ -5013,6 +5041,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     SERMO_FAULT_RECORD,
     SERMO_FAULT_MESSAGE,
     SERMO_DRAIN,
+    ASYNC_TIMER_DRAIN,
     SERMO_FAILED,
     SERMO_SEND,
     SERMO_RECEIVE,
@@ -5027,6 +5056,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     SERMO_FAULT_KIND,
     SERMO_FAULT_PATH,
     PRODUCER_START,
+    PRODUCER_START_STACKLESS,
     PRODUCER_NEXT,
     PRODUCER_YIELD,
     PRODUCER_FAIL,

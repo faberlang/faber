@@ -166,7 +166,9 @@ fn intended_bucket(ty: &Type, types: &TypeTable) -> Bucket {
         | Type::Vector(_, _)
         | Type::Matrix(_, _)
         | Type::Atomic(_) => Bucket::Physical,
-        Type::Record(_) | Type::Struct(_) | Type::Tuple(_) | Type::Complex(_) => Bucket::Physical,
+        Type::Record(_) | Type::Struct(_) | Type::Tuple(_) | Type::Complex(_) | Type::Point(_) => {
+            Bucket::Physical
+        }
         Type::Applied(base, _) => match types.get(*base) {
             Type::Struct(_) => Bucket::Physical,
             _ => Bucket::OpaqueHandle,
@@ -218,7 +220,8 @@ fn intended_bucket(ty: &Type, types: &TypeTable) -> Bucket {
         | Type::SymbolicSigned { .. }
         | Type::SymbolicUnsigned { .. }
         | Type::SymbolicBits { .. }
-        | Type::SymbolicDecimal { .. } => Bucket::OpaqueHandle,
+        | Type::SymbolicDecimal { .. }
+        | Type::Space(_) => Bucket::OpaqueHandle,
     }
 }
 

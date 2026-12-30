@@ -1500,7 +1500,7 @@ fn generate_conversion_routes_unrounded(
         (
             Some(Type::Primitive(Primitive::Float) | Type::SizedNumeric(Primitive::Float, _)),
             tgt,
-        ) if is_number_target(tgt)
+        ) if (is_number_target(tgt) || matches!(tgt, Type::Primitive(Primitive::Signed)))
             && radix_types::numeric_width::numerus_integer_width(emitter.types, *target_id)
                 .is_some() =>
         {
@@ -1627,6 +1627,20 @@ fn generate_conversion_routes_unrounded(
                 target_resolved,
                 recovery,
             )? {
+                return Ok(());
+            }
+            if matches!(source_resolved, Type::Primitive(Primitive::Value))
+                && matches!(target_resolved, Type::Param(_))
+            {
+                let target_text = type_to_rust(emitter.codegen, *target_id, emitter.types);
+                generate_from_value_extract(
+                    emitter,
+                    source,
+                    &target_text,
+                    "value conversion failed",
+                    recovery,
+                    None,
+                )?;
                 return Ok(());
             }
             if matches!(target_resolved, Type::Primitive(Primitive::Value))

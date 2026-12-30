@@ -405,7 +405,63 @@ fn carry_function(function: &mut MirFunction, seeds: &FxHashSet<MirValueId>, typ
                         conversion.source_ty = carrier;
                     }
                 }
-                // A carried `min`/`max`/`abs` computes in the carrier from its carried inputs.
+                // The carrier pass runs after ordinary lowering, so an uncarried peer may
+                // still have the narrow storage type even though the call now returns i64.
+                MirStatementKind::RuntimeCall { destination: Some(place), call }
+                    if place.projections.is_empty()
+                        && matches!(place.base, MirPlaceBase::Temp(temp) if state.carried.get(&temp).is_some_and(|ty|
+                            matches!(types.get(types.peel_access_marker(ty.semantic_id()).1),
+                                Type::SizedNumeric(Primitive::Int, NumericWidth::I8 | NumericWidth::I16 | NumericWidth::I32))))
+                        && call.return_ty == carrier
+                        && matches!(
+                            call.intrinsic,
+                            MirIntrinsic::Collection(MirCollectionOp::Minimum | MirCollectionOp::Maximum)
+                        ) =>
+                {
+                    for arg in &mut call.args {
+                        if state.reads_carried(arg) {
+                            continue;
+                        }
+                        let source = match arg {
+                            MirOperand::Temp(temp) => function.temp_ty(*temp),
+                            MirOperand::Place(place) => place_type(function, types, place),
+                            _ => None,
+                        };
+                        let Some(source) = source else { continue };
+                        if !matches!(
+                            types.get(types.peel_access_marker(source.semantic_id()).1),
+                            Type::SizedNumeric(
+                                Primitive::Int,
+                                NumericWidth::I8 | NumericWidth::I16 | NumericWidth::I32
+                            )
+                        ) {
+                            continue;
+                        }
+                        let temp = state.fresh_temp(function, carrier, span);
+                        rebuilt.push(MirStatement {
+                            kind: MirStatementKind::RuntimeCall {
+                                destination: Some(MirPlace::temp(temp)),
+                                call: MirRuntimeCall {
+                                    intrinsic: MirIntrinsic::Convert(MirConversion {
+                                        store: None,
+                                        flavor: MirConversionFlavor::Runtime,
+                                        source_ty: source,
+                                        target_ty: carrier,
+                                        params: Vec::new(),
+                                        recovery: None,
+                                        recovery_block: None,
+                                        struct_defaults: Vec::new(),
+                                    }),
+                                    args: vec![arg.clone()],
+                                    return_ty: carrier,
+                                },
+                            },
+                            span,
+                        });
+                        *arg = MirOperand::Temp(temp);
+                    }
+                }
+                // Other carried calls already have their intended carrier.
                 MirStatementKind::RuntimeCall { call, .. } if call.return_ty == carrier => {}
                 // Any other consumer of a carried value (a call argument, another intrinsic)
                 // takes it back at its narrow type through a checked store first.

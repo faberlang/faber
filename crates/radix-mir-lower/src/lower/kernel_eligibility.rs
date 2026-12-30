@@ -108,6 +108,7 @@ pub(super) fn register_reference_candidates(
                 width_refusal: None,
                 tier: KernelTier::Default,
                 prelaunch: None,
+                symbol_suffix: None,
             },
         );
     }
@@ -351,6 +352,7 @@ fn materialize_proven_with_roots(
                 width_refusal: None,
                 tier: KernelTier::Default,
                 prelaunch: None,
+                symbol_suffix: None,
             },
         );
         program.functions.push(function);
@@ -828,6 +830,7 @@ impl MirLowerer<'_> {
                     width_refusal: None,
                     tier: KernelTier::Default,
                     prelaunch: None,
+                    symbol_suffix: None,
                 },
             );
             self.carried_seeds

@@ -11,6 +11,12 @@ fn extracts_a_whole_tree_once_and_reuses_it() {
     );
     assert!(runtime.join("../../crates/faber-leaf/src/lib.rs").is_file());
 
+    let leaf = runtime.join("../../crates/faber-leaf");
+    let leaf_manifest = fs::read_to_string(leaf.join("Cargo.toml")).unwrap();
+    assert!(leaf_manifest.contains("../faber-channel-wire"));
+    assert!(leaf.join("../faber-channel-wire/Cargo.toml").is_file());
+    assert!(leaf.join("../faber-channel-wire/src/lib.rs").is_file());
+
     let marker = runtime.join("../..").join(COMPLETE_MARKER);
     let written = marker
         .metadata()

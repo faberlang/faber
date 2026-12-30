@@ -999,6 +999,7 @@ struct StagedInstance {
 struct StagedHelpers {
     functions: Vec<MirFunction>,
     sources: Vec<MirFunctionId>,
+    closure_environments: Vec<MirClosureEnvironment>,
 }
 
 impl StagedHelpers {
@@ -1186,6 +1187,8 @@ enum RuntimeCarrierSource {
 
 #[path = "monomorphize_binding.rs"]
 mod monomorphize_binding;
+#[path = "monomorphize_closures.rs"]
+pub(super) mod monomorphize_closures;
 #[path = "monomorphize_discovery.rs"]
 mod monomorphize_discovery;
 #[path = "monomorphize_finalize.rs"]

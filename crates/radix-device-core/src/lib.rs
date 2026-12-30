@@ -41,6 +41,7 @@ pub mod dylib;
 pub mod error;
 pub mod gated_dispatch;
 pub mod mesh;
+pub mod owner_groups;
 pub mod partition;
 pub mod policy;
 pub(crate) mod range_set;

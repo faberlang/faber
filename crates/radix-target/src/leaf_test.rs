@@ -15,6 +15,8 @@ fn from_route_maps_each_declared_family() {
     assert_eq!(Leaf::from_route("http:get"), Some(Leaf::Http));
     assert_eq!(Leaf::from_route("websocket:connect"), Some(Leaf::Websocket));
     assert_eq!(Leaf::from_route("machina:specimen"), Some(Leaf::Machine));
+    assert_eq!(Leaf::from_route("channel:connect"), Some(Leaf::Channel));
+    assert_eq!(Leaf::from_route("mesh:start_node"), Some(Leaf::Mesh));
     assert_eq!(Leaf::from_route("faber:fs/lege"), Some(Leaf::Fs));
     assert_eq!(Leaf::from_route("faber:lock/acquire"), Some(Leaf::Fs));
     assert_eq!(Leaf::from_route("faber:console/dic"), Some(Leaf::Stdio));
@@ -35,6 +37,11 @@ fn from_route_maps_each_declared_family() {
         Leaf::from_route("faber:machine/specimen"),
         Some(Leaf::Machine)
     );
+    assert_eq!(
+        Leaf::from_route("faber:channel/connect"),
+        Some(Leaf::Channel)
+    );
+    assert_eq!(Leaf::from_route("faber:mesh/start_node"), Some(Leaf::Mesh));
 }
 
 #[test]
@@ -61,6 +68,8 @@ fn all_is_the_declared_set() {
             Leaf::Http,
             Leaf::Websocket,
             Leaf::Machine,
+            Leaf::Channel,
+            Leaf::Mesh,
         ]
     );
 }
@@ -86,7 +95,14 @@ fn supported_leaves_go_declares_only_implemented_effects() {
     ] {
         assert!(Target::HirGo.supports_leaf(leaf), "go serves {leaf:?}");
     }
-    for leaf in [Leaf::Tcp, Leaf::Http, Leaf::Websocket, Leaf::Machine] {
+    for leaf in [
+        Leaf::Tcp,
+        Leaf::Http,
+        Leaf::Websocket,
+        Leaf::Machine,
+        Leaf::Channel,
+        Leaf::Mesh,
+    ] {
         assert!(
             !Target::HirGo.supports_leaf(leaf),
             "go must refuse {leaf:?} until its target support is declared"
@@ -107,6 +123,8 @@ fn supported_leaves_wasm_is_stdio_only() {
         Leaf::Http,
         Leaf::Websocket,
         Leaf::Machine,
+        Leaf::Channel,
+        Leaf::Mesh,
     ] {
         assert!(
             !Target::MirWasm.supports_leaf(leaf),
@@ -127,6 +145,8 @@ fn supported_leaves_clif_serves_every_native_leaf() {
         Leaf::Http,
         Leaf::Websocket,
         Leaf::Machine,
+        Leaf::Channel,
+        Leaf::Mesh,
     ];
     assert_eq!(Target::MirClif.supported_leaves(), &served);
     for leaf in served {
@@ -150,6 +170,8 @@ fn supported_leaves_swift_is_clock_only() {
         Leaf::Http,
         Leaf::Websocket,
         Leaf::Machine,
+        Leaf::Channel,
+        Leaf::Mesh,
     ] {
         assert!(
             !Target::HirSwift.supports_leaf(leaf),
@@ -179,7 +201,7 @@ fn supported_leaves_typescript_is_fs_stdio_clock_entropy_process_tcp_http_and_we
     assert!(Target::HirTypeScript.supports_leaf(Leaf::Tcp));
     assert!(Target::HirTypeScript.supports_leaf(Leaf::Http));
     assert!(Target::HirTypeScript.supports_leaf(Leaf::Websocket));
-    for leaf in [Leaf::Machine] {
+    for leaf in [Leaf::Machine, Leaf::Channel, Leaf::Mesh] {
         assert!(
             !Target::HirTypeScript.supports_leaf(leaf),
             "typescript must refuse {leaf:?}: its runtime does not implement that family"

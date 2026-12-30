@@ -40,3 +40,24 @@ fn faber_leaf_routes_are_recognized_and_served() {
         .expect("uuid generated");
     assert!(matches!(reply, Reply::Str(s) if s.len() == 36));
 }
+
+#[test]
+fn non_unix_stub_leaves_resolve_owned_static_routes() {
+    let owned = String::from("channel:connect");
+    assert_eq!(
+        crate::channel::static_route(&owned),
+        Some("channel:connect")
+    );
+    assert_eq!(crate::channel::static_route("channel:unknown"), None);
+
+    let owned = String::from("mesh:start_node");
+    assert_eq!(crate::mesh::static_route(&owned), Some("mesh:start_node"));
+    assert_eq!(crate::mesh::static_route("mesh:unknown"), None);
+
+    let owned = String::from("processus:pool_spawn");
+    assert_eq!(
+        crate::process_pool::static_route(&owned),
+        Some("processus:pool_spawn")
+    );
+    assert_eq!(crate::process_pool::static_route("processus:unknown"), None);
+}

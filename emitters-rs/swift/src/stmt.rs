@@ -25,6 +25,15 @@ pub fn generate_block_stmts(
     block: &HirBlock,
     writer: &mut CodeWriter,
 ) -> Result<(), CodegenError> {
+    let lane_label = codegen
+        .lane_body
+        .borrow()
+        .as_ref()
+        .and_then(|(body, label)| std::ptr::eq(*body, block).then(|| label.clone()));
+    if let Some(label) = &lane_label {
+        writer.writeln(&format!("{label}: do {{"));
+        writer.indent();
+    }
     let carried = codegen.enter_carried_body(block.span);
     if let Some(next_label) = &carried.next_label {
         writer.writeln(&format!("{next_label}: do {{"));
@@ -51,6 +60,11 @@ pub fn generate_block_stmts(
         writer.writeln("}");
     }
     codegen.leave_carried_body(carried);
+    if lane_label.is_some() {
+        writer.ensure_line_start();
+        writer.dedent();
+        writer.writeln("}");
+    }
     result
 }
 
@@ -189,13 +203,16 @@ pub fn generate_stmt(
             writer.newline();
         }
         HirStatementKind::ReturnThread(_) => {
-            return Err(CodegenError::not_yet(
-                "return thread lowering is pending".to_owned(),
-                vec![DiagnosticArg::new(
-                    "issue",
-                    "return_thread_lowering_pending",
-                )],
-            ));
+            if codegen.lane_launch().is_some() {
+                writer.writeln("return");
+            } else if let Some((_, label)) = codegen.lane_body.borrow().as_ref() {
+                writer.writeln(&format!("break {label}"));
+            } else {
+                return Err(CodegenError::not_yet(
+                    "return thread outside a lane",
+                    vec![DiagnosticArg::new("issue", "return_thread_outside_lane")],
+                ));
+            }
         }
         HirStatementKind::ReduceNext(value) => {
             let Some(context) = codegen.carried_step_snapshot() else {
@@ -525,7 +542,10 @@ pub(crate) fn write_local_init(
         return Ok(());
     }
     if let HirExpressionKind::ConversionAssign {
-        source, recovery, ..
+        source,
+        params,
+        recovery,
+        ..
     } = &init.kind
     {
         let dest_ty = declared_ty.or(init.ty).ok_or_else(|| CodegenError {
@@ -536,7 +556,7 @@ pub(crate) fn write_local_init(
             codegen,
             source,
             &HirConversionTarget::Type(dest_ty),
-            &[],
+            params,
             recovery.as_deref(),
             writer,
         )
@@ -698,7 +718,8 @@ fn marked_local_type(codegen: &SwiftCodegen<'_>, ty: TypeId) -> Result<TypeId, C
         || is_genus_carrier(codegen, *inner)
         || is_value_collection(codegen, *inner)
         || (*marker == SemanticMutability::Copy
-            && crate::tensor_shape(codegen.types, *inner).is_some())
+            && (crate::tensor_shape(codegen.types, *inner).is_some()
+                || crate::expr::collection::type_holds_class_instance(codegen, *inner, 0)))
     {
         return Ok(*inner);
     }
@@ -886,22 +907,37 @@ fn write_boxed_collection_local(
     Ok(true)
 }
 
-/// The initializer of a `← copy` tensor declaration or `← copy` / `← own`
-/// genus declaration. Genus places are rewritten with a value-side marker since Swift
-/// would otherwise alias. Mirrors the Go backend's `copy_marked_local_init`,
-/// so the targets route the declaration shape through one duplicate recipe;
-/// `own` earns the same fresh instance because the marker only proves the
-/// source dead, and a fresh instance is still faithful.
+/// The initializer of a `← copy` tensor or class-holding container declaration,
+/// or a `← copy` / `← own` genus declaration. Genus places and class-holding
+/// containers are rewritten with a value-side `copy` marker since Swift would
+/// otherwise alias their class instances. Mirrors the Go backend's
+/// `copy_marked_local_init`, so the targets route the declaration shape through
+/// one duplicate recipe; `own` on a bare genus earns the same fresh instance
+/// because the marker only proves the source dead, whereas `own` on a container
+/// moves the outer container without cloning inner class elements.
 fn copy_marked_local_init(codegen: &SwiftCodegen<'_>, local: &HirLocal) -> Option<HirExpression> {
     let ty = local.ty?;
     let (marker, inner) = codegen.types.peel_access_marker(ty);
     let tensor_copy = marker == Some(radix_types::AccessMarker::Copy)
         && crate::tensor_shape(codegen.types, inner).is_some();
-    if !tensor_copy {
+    let container_class_copy = marker == Some(radix_types::AccessMarker::Copy)
+        && !is_genus_carrier(codegen, inner)
+        && crate::expr::collection::type_holds_class_instance(codegen, inner, 0);
+    if !tensor_copy && !container_class_copy {
         marked_genus_value(codegen, ty)?;
     }
     let init = local.init.as_ref()?;
+    if matches!(
+        init.kind,
+        HirExpressionKind::Marked {
+            marker: HirArgMarker::Copy,
+            ..
+        }
+    ) {
+        return None;
+    }
     if !tensor_copy
+        && !container_class_copy
         && !matches!(
             init.kind,
             HirExpressionKind::Path(_)
@@ -912,13 +948,17 @@ fn copy_marked_local_init(codegen: &SwiftCodegen<'_>, local: &HirLocal) -> Optio
     {
         return None;
     }
+    let mut inner_init = init.clone();
+    if inner_init.ty.is_none() {
+        inner_init.ty = Some(inner);
+    }
     Some(HirExpression {
         id: init.id,
         kind: HirExpressionKind::Marked {
             marker: HirArgMarker::Copy,
-            expr: Box::new(init.clone()),
+            expr: Box::new(inner_init),
         },
-        ty: init.ty,
+        ty: init.ty.or(Some(inner)),
         span: init.span,
     })
 }

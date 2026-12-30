@@ -52,12 +52,24 @@ mod external;
 #[path = "corpus/file_oracle_test.rs"]
 mod file_oracle_test;
 mod fixture;
+#[cfg(unix)]
+mod fork_control;
 #[cfg(test)]
 #[path = "corpus_go_target_diagnostics_test.rs"]
 mod go_target_diagnostics_test;
+mod isolation;
+mod manifest;
+#[cfg(target_os = "macos")]
+mod metal_dispatch;
+#[cfg(target_os = "macos")]
+mod metal_process;
+mod metal_scheduler;
+pub(crate) mod metal_worker;
 #[cfg(test)]
 #[path = "corpus/reference_discovery_test.rs"]
 mod reference_discovery_test;
+#[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "mir-clif"))]
+mod resident_isa;
 #[cfg(test)]
 #[path = "corpus_runner_test.rs"]
 mod runner_test;
@@ -72,6 +84,9 @@ mod standard_targets;
 #[cfg(test)]
 #[path = "corpus/standard_targets_test.rs"]
 mod standard_targets_test;
+mod static_preflight;
+mod stream_drain;
+mod supervisor;
 #[cfg(test)]
 #[path = "corpus/target_binding_test.rs"]
 mod target_binding_test;
@@ -79,6 +94,10 @@ mod target_binding_test;
 #[path = "corpus_target_diagnostics_test.rs"]
 mod target_diagnostics_test;
 mod test_section;
+mod unified;
+mod unified_cache;
+mod unified_targets;
+pub(crate) mod unified_worker;
 
 use crate::cli::{CorpusArgs, CorpusCommand, CorpusRunArgs};
 use faber_cli::embedded_corpus;
@@ -90,10 +109,10 @@ use serde_json::{Value, json};
 #[cfg(test)]
 use shared::{ChildError, DrainMessage, collect_drains};
 use shared::{directory_entries, parse_toml, run_bounded};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Output, Stdio};
 use std::time::{Duration, Instant};
 
 /// File name that marks a directory as a case.
@@ -351,6 +370,7 @@ struct CaseHeader {
 
 /// A case read from its manifest or file header but not yet resolved for a target: where it is,
 /// what it asked for, and the sections of its input.
+#[derive(Clone)]
 struct CaseSpec {
     /// Case id for rows and diagnostics.
     id: String,
@@ -415,7 +435,7 @@ struct RawExpected {
 }
 
 /// SHA-256 expectation for one output file produced by a case's run.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct FileOracle {
     /// Output path relative to the fresh per-run directory.
@@ -649,30 +669,35 @@ impl Case {
     /// This travels with each result so the comparator can distinguish a changed case from a
     /// regression against an older version of that case.
     fn fingerprint(&self) -> Option<String> {
-        fn append(path: &Path, root: &Path, bytes: &mut Vec<u8>) -> std::io::Result<()> {
-            let metadata = fs::symlink_metadata(path)?;
-            if metadata.is_dir() {
-                let mut entries = fs::read_dir(path)?
-                    .map(|entry| entry.map(|entry| entry.path()))
-                    .collect::<Result<Vec<_>, _>>()?;
-                entries.sort();
-                for entry in entries {
-                    append(&entry, root, bytes)?;
-                }
-            } else if metadata.is_file() {
-                let relative = path.strip_prefix(root).unwrap_or(path);
-                bytes.extend_from_slice(relative.to_string_lossy().as_bytes());
-                bytes.push(0);
-                bytes.extend_from_slice(&fs::read(path)?);
-                bytes.push(0);
-            }
-            Ok(())
-        }
-
-        let mut bytes = Vec::new();
-        append(&self.input, &self.input, &mut bytes).ok()?;
-        Some(handroll::sha256_hex(&bytes))
+        case_fingerprint(&self.input)
     }
+}
+
+/// SHA-256 of a case input file, or of a directory input's sorted file tree.
+fn case_fingerprint(input: &Path) -> Option<String> {
+    fn append(path: &Path, root: &Path, bytes: &mut Vec<u8>) -> std::io::Result<()> {
+        let metadata = fs::symlink_metadata(path)?;
+        if metadata.is_dir() {
+            let mut entries = fs::read_dir(path)?
+                .map(|entry| entry.map(|entry| entry.path()))
+                .collect::<Result<Vec<_>, _>>()?;
+            entries.sort();
+            for entry in entries {
+                append(&entry, root, bytes)?;
+            }
+        } else if metadata.is_file() {
+            let relative = path.strip_prefix(root).unwrap_or(path);
+            bytes.extend_from_slice(relative.to_string_lossy().as_bytes());
+            bytes.push(0);
+            bytes.extend_from_slice(&fs::read(path)?);
+            bytes.push(0);
+        }
+        Ok(())
+    }
+
+    let mut bytes = Vec::new();
+    append(input, input, &mut bytes).ok()?;
+    Some(handroll::sha256_hex(&bytes))
 }
 
 /// One summary status shared by every target: failures win, otherwise at least one judged result
@@ -806,6 +831,23 @@ fn resolve_corpus_run_input(input: Option<&Path>) -> ResolvedCorpusInput {
 }
 
 fn cmd_corpus_run(args: &CorpusRunArgs) {
+    if std::env::var_os("FABER_CORPUS_METAL_RESIDENT").is_some() {
+        #[cfg(target_os = "macos")]
+        metal_dispatch::execute(args);
+        #[cfg(not(target_os = "macos"))]
+        fail_unavailable("resident Metal corpus requires macOS");
+        return;
+    }
+    if args.unified {
+        unified::execute(args);
+        return;
+    }
+    if !args.targets.is_empty() {
+        fail_usage("--targets applies only with --unified");
+    }
+    if args.cache_dir.is_some() {
+        fail_usage("--cache-dir applies only with --unified");
+    }
     // Checked before anything else, ahead of every target's dispatch.
     if let Some(message) = device_misuse(&args.device, &args.target) {
         fail_config(&message);
@@ -862,7 +904,7 @@ fn run_multiple_embedded_suites(args: &CorpusRunArgs, suite_dirs: &[PathBuf]) {
             Err(selection::SelectionError::Usage(message)) => fail_usage(&message),
         }
         ran_any = true;
-        let mut child = Command::new(&faber);
+        let mut child = crate::cli_command_for(&faber);
         child.arg("corpus").arg("run").arg(suite_dir);
         child.args(["--target", &args.target]);
         child.args(["--device", &args.device]);
@@ -1091,6 +1133,12 @@ fn cmd_corpus_run_path(args: &CorpusRunArgs, input: &Path, pinned_case: Option<&
 /// with no parent is a configuration error. Only `interpreter` and `clif-jit` reach here, so the
 /// header's or manifest's target pins are read for `target` with the usual `clif-jit` fallback.
 fn single_case(input: &Path, target: &str) -> Result<Case, SuiteError> {
+    let spec = single_case_spec(input)?;
+    Ok(resolve_case(spec, target, &BTreeMap::new(), None)?)
+}
+
+/// Read a bare `.fab` file or package directory into a target-independent `CaseSpec`.
+fn single_case_spec(input: &Path) -> Result<CaseSpec, SuiteError> {
     let manifest_path = input.join(CASE_MANIFEST);
     if input.is_dir() && manifest_path.is_file() {
         let text = fs::read_to_string(&manifest_path).map_err(|error| {
@@ -1102,14 +1150,11 @@ fn single_case(input: &Path, target: &str) -> Result<Case, SuiteError> {
         let cases_root = input
             .parent()
             .ok_or_else(|| format!("input has no parent: {}", input.display()))?;
-        return Ok(parse_case(
+        return Ok(manifest_case_spec(
             &text,
             &manifest_path,
             cases_root,
-            target,
             &BTreeMap::new(),
-            &BTreeMap::new(),
-            None,
         )?);
     }
     let mut unit = if input.exists() {
@@ -1141,8 +1186,7 @@ fn single_case(input: &Path, target: &str) -> Result<Case, SuiteError> {
             .ok_or_else(|| format!("input has no parent: {}", input.display()))?
             .to_path_buf()
     };
-    let spec = single_file_spec(id, case_input, dir, sections)?;
-    Ok(resolve_case(spec, target, &BTreeMap::new(), None)?)
+    Ok(single_file_spec(id, case_input, dir, sections)?)
 }
 
 /// The only `.fab` file directly inside `dir`, when there is exactly one.
@@ -1381,7 +1425,18 @@ fn load_suite(root: &Path, target: &str) -> Result<LoadedSuite, SuiteError> {
 /// only through each case's resolved expectations, and resolves no recipe or runtime, so a
 /// missing tool or runtime directory cannot fail here. External command-template validation
 /// remains in the external executor. Unrooted input existence is deliberately not checked here.
-fn discover_suite(root: &Path, target: &str) -> Result<DiscoveredSuite, SuiteError> {
+/// A suite after discovery, before per-target case resolution.
+struct DiscoveredSpecs {
+    targets: BTreeMap<String, SuiteTarget>,
+    embedded_only: bool,
+    group: Option<String>,
+    expectations: BTreeMap<String, BTreeMap<String, GroupExpectation>>,
+    specs: Vec<CaseSpec>,
+    domains: Option<selection::DomainTable>,
+}
+
+/// Read and version-check `corpus.toml` at `root`.
+fn read_suite_manifest(root: &Path) -> Result<SuiteManifest, SuiteError> {
     let manifest_path = root.join("corpus.toml");
     let text = fs::read_to_string(&manifest_path).map_err(|error| {
         SuiteError::with_status(
@@ -1393,14 +1448,16 @@ fn discover_suite(root: &Path, target: &str) -> Result<DiscoveredSuite, SuiteErr
     if suite.version != 1 {
         return Err(format!("unsupported corpus.toml version {}", suite.version).into());
     }
-    // A target neither the suite nor the harness's standard set can serve is a
-    // bad invocation of a valid suite, found before any case is read. The
-    // built-in executors (`interpreter`, `clif-jit`) need no recipe; a standard
-    // target the suite declares no table for resolves to a harness default
-    // recipe later in this load (targets are invocation-scoped, not
-    // suite-scoped, so a suite need not pin the target list it runs on).
+    Ok(suite)
+}
+
+/// Ensure `target` is either a built-in executor, declared in `corpus.toml`, or a harness default.
+fn validate_suite_target_name(
+    suite_targets: &BTreeMap<String, SuiteTarget>,
+    target: &str,
+) -> Result<(), SuiteError> {
     if !matches!(target, "interpreter" | "clif-jit")
-        && !suite.targets.contains_key(target)
+        && !suite_targets.contains_key(target)
         && !standard_targets::has_default(target)
         && !standard_targets::has_opt_in(target)
     {
@@ -1409,7 +1466,13 @@ fn discover_suite(root: &Path, target: &str) -> Result<DiscoveredSuite, SuiteErr
             format!("suite has no [targets.{target}] recipe"),
         ));
     }
-    let suite_group = suite.group.as_deref();
+    Ok(())
+}
+
+/// Discover every case in `suite` once into target-independent `CaseSpec` records and validate
+/// domain/category tags.
+fn collect_suite_specs(root: &Path, suite: SuiteManifest) -> Result<DiscoveredSpecs, SuiteError> {
+    let manifest_path = root.join("corpus.toml");
     let expectations = suite.expectations;
     for (group, targets) in &expectations {
         for (name, expectation) in targets {
@@ -1448,7 +1511,10 @@ fn discover_suite(root: &Path, target: &str) -> Result<DiscoveredSuite, SuiteErr
     }
     // Directory order is filesystem order; sorting by path makes both the case
     // list and the JSONL stream deterministic across machines and runs.
-    case_paths.sort();
+    order_case_paths(
+        &mut case_paths,
+        std::env::var_os("FABER_CORPUS_REVERSE").as_deref() == Some(std::ffi::OsStr::new("1")),
+    );
     if case_paths.is_empty() {
         return Err(format!("no cases under {}", cases_root.display()).into());
     }
@@ -1456,19 +1522,9 @@ fn discover_suite(root: &Path, target: &str) -> Result<DiscoveredSuite, SuiteErr
         frontmatter_categories: !suite.domains.is_empty(),
         group: suite.group.clone(),
     };
-    let mut cases = case_paths
+    let mut specs = case_paths
         .iter()
-        .map(|path| {
-            load_case(
-                path,
-                &cases_root,
-                target,
-                &roots,
-                &expectations,
-                &overlay,
-                suite_group,
-            )
-        })
+        .map(|path| load_case_spec(path, &cases_root, &roots, &overlay))
         .collect::<Result<Vec<_>, _>>()?;
     let domains = selection::DomainTable::from_manifest(suite.domains)
         .map_err(|message| format!("invalid {}: {message}", manifest_path.display()))?;
@@ -1486,12 +1542,60 @@ fn discover_suite(root: &Path, target: &str) -> Result<DiscoveredSuite, SuiteErr
             .into());
         }
     }
-    selection::DomainTable::tag_cases(domains.as_ref(), &mut cases)?;
-    Ok(DiscoveredSuite {
+    for spec in &mut specs {
+        selection::DomainTable::tag_case_fields(
+            domains.as_ref(),
+            &spec.id,
+            spec.category.as_deref(),
+            &mut spec.domain,
+        )?;
+    }
+    Ok(DiscoveredSpecs {
         targets: suite.targets,
         embedded_only: suite.embedded_only,
-        cases,
+        group: suite.group,
+        expectations,
+        specs,
         domains,
+    })
+}
+
+// Opt-in ordering for paired corpus measurements; the default remains deterministic ascending.
+fn order_case_paths(paths: &mut [PathBuf], reverse: bool) {
+    paths.sort();
+    if reverse {
+        paths.reverse();
+    }
+}
+
+fn discover_suite(root: &Path, target: &str) -> Result<DiscoveredSuite, SuiteError> {
+    let suite = read_suite_manifest(root)?;
+    // A target neither the suite nor the harness's standard set can serve is a
+    // bad invocation of a valid suite, found before any case is read. The
+    // built-in executors (`interpreter`, `clif-jit`) need no recipe; a standard
+    // target the suite declares no table for resolves to a harness default
+    // recipe later in this load (targets are invocation-scoped, not
+    // suite-scoped, so a suite need not pin the target list it runs on).
+    validate_suite_target_name(&suite.targets, target)?;
+    let discovered = collect_suite_specs(root, suite)?;
+    let suite_group = discovered.group.as_deref();
+    let cases = discovered
+        .specs
+        .into_iter()
+        .map(|spec| {
+            Ok(resolve_case(
+                spec,
+                target,
+                &discovered.expectations,
+                suite_group,
+            )?)
+        })
+        .collect::<Result<Vec<_>, SuiteError>>()?;
+    Ok(DiscoveredSuite {
+        targets: discovered.targets,
+        embedded_only: discovered.embedded_only,
+        cases,
+        domains: discovered.domains,
     })
 }
 
@@ -1723,15 +1827,13 @@ fn find_cases(dir: &Path, cases: &mut Vec<PathBuf>) -> Result<(), SuiteError> {
 /// takes the suite's `overlay` before its pin is chosen. I/O errors on a manifest use `NO_INPUT`
 /// while parse errors become `CONFIG`. Named-root input resolution inside `parse_case` touches the
 /// filesystem.
-fn load_case(
+/// Load one case path into its target-independent `CaseSpec`.
+fn load_case_spec(
     path: &Path,
     cases_root: &Path,
-    target: &str,
     roots: &BTreeMap<String, PathBuf>,
-    expectations: &BTreeMap<String, BTreeMap<String, GroupExpectation>>,
     overlay: &CaseOverlay,
-    suite_group: Option<&str>,
-) -> Result<Case, SuiteError> {
+) -> Result<CaseSpec, SuiteError> {
     let mut spec = if path.is_dir() {
         package_case_spec(path, cases_root)?
     } else if path.file_name().is_none_or(|name| name != CASE_MANIFEST) {
@@ -1743,17 +1845,23 @@ fn load_case(
                 format!("cannot read {}: {error}", path.display()),
             )
         })?;
-        return Ok(parse_case(
-            &text,
-            path,
-            cases_root,
-            target,
-            roots,
-            expectations,
-            suite_group,
-        )?);
+        return Ok(manifest_case_spec(&text, path, cases_root, roots)?);
     };
     overlay.apply(&mut spec);
+    Ok(spec)
+}
+
+#[cfg(test)]
+fn load_case(
+    path: &Path,
+    cases_root: &Path,
+    target: &str,
+    roots: &BTreeMap<String, PathBuf>,
+    expectations: &BTreeMap<String, BTreeMap<String, GroupExpectation>>,
+    overlay: &CaseOverlay,
+    suite_group: Option<&str>,
+) -> Result<Case, SuiteError> {
+    let spec = load_case_spec(path, cases_root, roots, overlay)?;
     Ok(resolve_case(spec, target, expectations, suite_group)?)
 }
 
@@ -1880,15 +1988,13 @@ fn listed_case(cases_root: &Path, case: &Path) -> Result<PathBuf, String> {
 /// Most files need not exist yet; rooted inputs must resolve now. The completed `Case` carries one
 /// pin and its timeout; category/domain agreement is checked separately by
 /// `DomainTable::tag_cases`.
-fn parse_case(
+/// Parse one `case.toml` into a target-independent `CaseSpec`.
+fn manifest_case_spec(
     text: &str,
     manifest_path: &Path,
     cases_root: &Path,
-    target: &str,
     roots: &BTreeMap<String, PathBuf>,
-    expectations: &BTreeMap<String, BTreeMap<String, GroupExpectation>>,
-    suite_group: Option<&str>,
-) -> Result<Case, String> {
+) -> Result<CaseSpec, String> {
     let mut manifest: CaseManifest =
         parse_toml(text, &format!("invalid {}", manifest_path.display()))?;
     if manifest.version != 1 {
@@ -1966,33 +2072,42 @@ fn parse_case(
         } else {
             (Vec::new(), None, false)
         };
-    resolve_case(
-        CaseSpec {
-            id,
-            input,
-            dir,
-            rooted,
-            single_file: false,
-            group: manifest.group.take(),
-            category: manifest.category.take(),
-            domain: manifest.domain.take(),
-            args: manifest.args,
-            expect: manifest.expect.take(),
-            targets: manifest
-                .targets
-                .into_iter()
-                .map(|(name, options)| (name, options.into()))
-                .collect(),
-            diagnostics,
-            bound_target,
-            needs_device_only,
-            frontmatter_category: None,
-            sections,
-        },
-        target,
-        expectations,
-        suite_group,
-    )
+    Ok(CaseSpec {
+        id,
+        input,
+        dir,
+        rooted,
+        single_file: false,
+        group: manifest.group.take(),
+        category: manifest.category.take(),
+        domain: manifest.domain.take(),
+        args: manifest.args,
+        expect: manifest.expect.take(),
+        targets: manifest
+            .targets
+            .into_iter()
+            .map(|(name, options)| (name, options.into()))
+            .collect(),
+        diagnostics,
+        bound_target,
+        needs_device_only,
+        frontmatter_category: None,
+        sections,
+    })
+}
+
+#[cfg(test)]
+fn parse_case(
+    text: &str,
+    manifest_path: &Path,
+    cases_root: &Path,
+    target: &str,
+    roots: &BTreeMap<String, PathBuf>,
+    expectations: &BTreeMap<String, BTreeMap<String, GroupExpectation>>,
+    suite_group: Option<&str>,
+) -> Result<Case, String> {
+    let spec = manifest_case_spec(text, manifest_path, cases_root, roots)?;
+    resolve_case(spec, target, expectations, suite_group)
 }
 
 /// Resolve invocation options, then construct the applicable output or diagnostic oracle.
@@ -2257,9 +2372,9 @@ fn runs_program_in_memory(target: &str) -> bool {
     matches!(target, "interpreter" | "clif-jit")
 }
 
-/// Validate SHA-256 file expectations and their relative output paths.
+/// Validate SHA-256 file expectations and their relative output paths using membership indexing.
 fn validate_file_oracles(id: &str, oracles: &mut [FileOracle]) -> Result<(), String> {
-    let mut seen = Vec::new();
+    let mut seen = HashSet::with_capacity(oracles.len());
     for oracle in oracles {
         let path = &oracle.path;
         if path.as_os_str().is_empty()
@@ -2274,13 +2389,12 @@ fn validate_file_oracles(id: &str, oracles: &mut [FileOracle]) -> Result<(), Str
                 path.display()
             ));
         }
-        if seen.iter().any(|path| path == &oracle.path) {
+        if !seen.insert(oracle.path.clone()) {
             return Err(format!(
                 "{id}: duplicate file oracle path {}",
                 oracle.path.display()
             ));
         }
-        seen.push(oracle.path.clone());
         if oracle.sha256.len() != 64 || !oracle.sha256.bytes().all(|byte| byte.is_ascii_hexdigit())
         {
             return Err(format!(
@@ -2294,12 +2408,14 @@ fn validate_file_oracles(id: &str, oracles: &mut [FileOracle]) -> Result<(), Str
 }
 
 /// Ensure every file oracle is named by a complete `{file:path}` argument, and reject dangling
-/// or malformed file-argument placeholders before execution.
+/// or malformed file-argument placeholders before execution using membership indexing.
 fn validate_file_arguments(
     id: &str,
     args: &[String],
     oracles: &[FileOracle],
 ) -> Result<(), String> {
+    let oracle_paths: HashSet<&Path> = oracles.iter().map(|oracle| oracle.path.as_path()).collect();
+    let mut referenced_placeholders = HashSet::with_capacity(oracles.len());
     for arg in args {
         if arg.contains("{file:") {
             let Some(path) = arg
@@ -2308,16 +2424,17 @@ fn validate_file_arguments(
             else {
                 return Err(format!("{id}: malformed file argument placeholder {arg:?}"));
             };
-            if !oracles.iter().any(|oracle| oracle.path == Path::new(path)) {
+            if !oracle_paths.contains(Path::new(path)) {
                 return Err(format!(
                     "{id}: file argument {arg:?} has no matching [expect].files oracle"
                 ));
             }
+            referenced_placeholders.insert(arg.as_str());
         }
     }
     for oracle in oracles {
-        let placeholder = format!("{{file:{}}}", oracle.path.display());
-        if !args.iter().any(|arg| arg == &placeholder) {
+        let placeholder = file_argument(oracle);
+        if !referenced_placeholders.contains(placeholder.as_str()) {
             return Err(format!(
                 "{id}: file oracle {} needs matching argument {placeholder:?}",
                 oracle.path.display()
@@ -2437,16 +2554,30 @@ pub(in crate::commands::corpus) fn program_args(
     case: &Case,
     output_dir: Option<&Path>,
 ) -> Vec<String> {
-    case.args
+    resolve_program_args(&case.args, &case.file_oracles, output_dir)
+}
+
+/// Resolve `{file:<path>}` oracle placeholders inside `output_dir` using an indexed lookup map.
+fn resolve_program_args(
+    args: &[String],
+    oracles: &[FileOracle],
+    output_dir: Option<&Path>,
+) -> Vec<String> {
+    let Some(directory) = output_dir else {
+        return args.to_vec();
+    };
+    if oracles.is_empty() {
+        return args.to_vec();
+    }
+    let oracle_args: HashMap<String, &Path> = oracles
         .iter()
+        .map(|oracle| (file_argument(oracle), oracle.path.as_path()))
+        .collect();
+    args.iter()
         .map(|arg| {
-            let Some(directory) = output_dir else {
-                return arg.clone();
-            };
-            case.file_oracles
-                .iter()
-                .find(|oracle| file_argument(oracle) == *arg)
-                .map(|oracle| directory.join(&oracle.path).display().to_string())
+            oracle_args
+                .get(arg)
+                .map(|path| directory.join(path).display().to_string())
                 .unwrap_or_else(|| arg.clone())
         })
         .collect()
@@ -2597,7 +2728,7 @@ fn run_case_with_library_home(case: &Case, faber: &Path, library_home: Option<&P
         append_library_home_args(&mut run_args, library_home);
         let mut argv = vec![faber.display().to_string()];
         argv.extend(run_args.iter().cloned());
-        let mut command = Command::new(faber);
+        let mut command = crate::cli_command_for(faber);
         command.args(&run_args).current_dir(&case.dir);
         match run_bounded(&mut command, stdin, case.timeout) {
             Ok(output) => runs.push((threads, argv, output, file_output)),
@@ -2633,7 +2764,7 @@ fn run_case_with_library_home(case: &Case, faber: &Path, library_home: Option<&P
     let library = if is_library_shaped(case, &output) {
         let mut lower_args = runner_lower_args(case);
         append_library_home_args(&mut lower_args, library_home);
-        let mut lower = Command::new(faber);
+        let mut lower = crate::cli_command_for(faber);
         lower.args(&lower_args).current_dir(&case.dir);
         Some(match run_bounded(&mut lower, Stdio::null(), case.timeout) {
             Ok(lowered) => (lower_args, lowered),
@@ -2791,7 +2922,10 @@ pub(super) fn judge_lower_pass(lowered: &Output) -> (&'static str, Option<String
 
 /// Compare every file oracle against a completed run. The returned reason names the
 /// case-relative output path and expected/observed digest (or `<missing>`).
-fn compare_file_oracles(oracles: &[FileOracle], output_dir: &Path) -> Option<String> {
+pub(in crate::commands::corpus) fn compare_file_oracles(
+    oracles: &[FileOracle],
+    output_dir: &Path,
+) -> Option<String> {
     for oracle in oracles {
         let path = output_dir.join(&oracle.path);
         let bytes = match fs::read(&path) {
@@ -2869,7 +3003,7 @@ fn judge_output_expectations(
     }
 }
 
-fn without_engine_route_lines(stderr: &[u8]) -> Vec<u8> {
+pub(super) fn without_engine_route_lines(stderr: &[u8]) -> Vec<u8> {
     let mut filtered = Vec::with_capacity(stderr.len());
     for line in stderr.split_inclusive(|byte| *byte == b'\n') {
         if !line.starts_with(b"engine: ")
@@ -2971,7 +3105,7 @@ pub(super) fn diagnostic_tokens_match(expected: &str, observed: &str) -> bool {
             .is_some_and(|(a, b)| a == b)
 }
 
-fn diagnostics_contain_token(diagnostics: &str, token: &str) -> bool {
+pub(super) fn diagnostics_contain_token(diagnostics: &str, token: &str) -> bool {
     if !radix::module::diagnostics::is_flat_diagnostic_code(token) {
         return diagnostics.contains(token);
     }
@@ -3041,7 +3175,7 @@ fn judge_reject_diagnostics(
 }
 
 /// Why a `refused` row was refused, for the corpus summary.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub(super) enum RefusalClass {
     /// The case's own reject oracle expected this diagnostic.
     Designed,
@@ -3060,7 +3194,7 @@ impl RefusalClass {
         }
     }
 
-    fn from_diagnostic_id(id: radix::module::diagnostics::DiagnosticId) -> Option<Self> {
+    pub(super) fn from_diagnostic_id(id: radix::module::diagnostics::DiagnosticId) -> Option<Self> {
         use radix::module::diagnostics::DiagnosticId;
         let name = id.name();
         if name.ends_with("NotYet")
@@ -3468,7 +3602,7 @@ pub(in crate::commands::corpus) fn judge_run_timeout(
 /// Recognize common sanitizer markers as disqualifying output for a known run failure.
 /// This is a substring filter over stderr, not a parser or an exhaustive detector; it prevents a
 /// memory/undefined-behavior report from accidentally satisfying an unrelated failure pin.
-fn sanitizer_report(stderr: &str) -> bool {
+pub(super) fn sanitizer_report(stderr: &str) -> bool {
     [
         "runtime error:",
         "AddressSanitizer:",

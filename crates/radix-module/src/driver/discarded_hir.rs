@@ -94,5 +94,6 @@ impl AnalyzedModule {
             })
             .collect();
         self.resolved_uses = semantic::ResolvedUseIndex::from_snapshot(uses);
+        self.invalidate_dependency_facts();
     }
 }

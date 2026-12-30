@@ -4757,26 +4757,15 @@ pub(super) fn generate_assign_expr(
     if super::union_dispatch::try_generate_union_field_assign(codegen, lhs, rhs, writer)? {
         return Ok(());
     }
-    // A shared list carrier rebinds the header pointer: the name of another
-    // carrier copies the pointer (both names keep one shared header); any
-    // other value allocates a fresh header, so names still sharing the old
-    // list keep it — the rebinding name is a different list from here on.
+    // A shared list carrier rebinds the header pointer: paths, conditionals,
+    // coalesces, and forwarding calls keep the shared pointer; any other value
+    // allocates a fresh header, so names still sharing the old list keep it.
     if let HirExpressionKind::Path(def) = &lhs.kind
         && codegen.is_shared_list(*def)
     {
-        let pointer_copy = matches!(&rhs.kind, HirExpressionKind::Path(src)
-            if codegen.is_shared_list(*src));
         writer.write(codegen.resolve_def(*def));
         writer.write(" = ");
-        if pointer_copy {
-            if let HirExpressionKind::Path(src) = &rhs.kind {
-                writer.write(codegen.resolve_def(*src));
-            }
-        } else {
-            writer.write("faberListRef(");
-            generate_expr(codegen, rhs, writer)?;
-            writer.write(")");
-        }
+        super::generate_list_ref_expr(codegen, rhs, writer)?;
         return Ok(());
     }
     // Map index LHS: emit plain `obj[key] = value` without wrapping the

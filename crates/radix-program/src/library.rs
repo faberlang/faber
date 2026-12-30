@@ -1416,6 +1416,9 @@ struct LibraryInterfaceItem {
 /// succeed; `expanded_imports` is installed with them. Failed analysis leaves the parse reusable.
 /// The mutable-analysis callback can subsequently change analysis without rebuilding its peers.
 struct CachedLibraryInterface {
+    /// Identity of the exact source read for this entry.
+    source_path: PathBuf,
+    source_hash: String,
     /// Peeled Faber body (frontmatter removed): the source every cached
     /// fact derives from, and the mapping source for body-relative spans.
     peeled_body: String,
@@ -2262,6 +2265,8 @@ fn read_and_parse_library_interface(
     }
 
     Ok(CachedLibraryInterface {
+        source_path: module.interface_path.clone(),
+        source_hash: handroll::sha256_hex(raw_source.as_bytes()),
         peeled_body: peeled.body.to_owned(),
         program,
         interner: parse.interner,
@@ -2466,6 +2471,69 @@ pub fn library_cached_analysis<'a>(
             crate::package_diagnostic_error("library interface cache missing analyzed unit")
                 .with_file(import.module.interface_path.display().to_string())
         })
+}
+
+/// Coherent, read-only evidence for a cached provider analysis.
+pub struct CachedProviderEvidence<'a> {
+    /// The analyzed provider and its own identity.
+    pub analysis: &'a AnalyzedModule,
+    /// Reader actually used to parse and analyze the provider.
+    pub locale_pack: &'a radix_module::locale::LocalePack,
+    /// Exact source digest captured when the cache entry was parsed.
+    pub source_hash: &'a str,
+    /// Identity assigned to the analyzed provider.
+    pub identity: &'a radix_module::file_interface::InterfaceLibraryIdentity,
+}
+
+/// Borrow provider evidence after checking that the source mapping and bytes remain unchanged.
+///
+/// # Errors
+/// Returns analysis, source I/O, stale source or missing evidence diagnostics.
+pub fn library_cached_provider_evidence<'a>(
+    import: &LibraryImportBinding,
+    resolver: &LibraryResolver,
+    cache: &'a mut LibraryInterfaceCache,
+) -> Result<CachedProviderEvidence<'a>, Diagnostic> {
+    library_cached_analysis(import, resolver, cache)?;
+    let path = &import.module.interface_path;
+    let source = match crate::stdlib_bundle::embedded_norma_module(path) {
+        Some(unit) => unit.source.clone(),
+        None => fs::read_to_string(path).map_err(|err| Diagnostic::io_error(path, &err))?,
+    };
+    let key = library_identity_key(&library_identity(&import.module));
+    let fail =
+        |message| crate::package_diagnostic_error(message).with_file(path.display().to_string());
+    let entry = cache
+        .entries
+        .get(&key)
+        .ok_or_else(|| fail("library provider cache entry missing"))?;
+    if entry.source_path != *path || entry.source_hash != handroll::sha256_hex(source.as_bytes()) {
+        return Err(fail("library provider source changed since analysis"));
+    }
+    let analysis = entry
+        .analysis
+        .as_ref()
+        .ok_or_else(|| fail("library provider analysis missing"))?;
+    let identity = analysis
+        .module_identity
+        .as_ref()
+        .ok_or_else(|| fail("library provider identity missing"))?;
+    if identity.package.as_deref() != Some(import.module.package.as_str())
+        || identity.module_path != import.module.module_path
+    {
+        return Err(fail(
+            "library provider identity disagrees with resolved import",
+        ));
+    }
+    Ok(CachedProviderEvidence {
+        analysis,
+        locale_pack: entry
+            .locale_pack
+            .as_ref()
+            .ok_or_else(|| fail("library provider reader missing"))?,
+        source_hash: &entry.source_hash,
+        identity,
+    })
 }
 
 /// Run `f` once with unique access to an analyzed library and the remaining cache.

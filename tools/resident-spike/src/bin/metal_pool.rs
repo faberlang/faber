@@ -1,10 +1,10 @@
 //! Compare scheduling policies with identical resident Metal workers and per-case deadlines.
 use std::{
-    io::{Read, Write},
+    io::{ErrorKind, Read, Write},
     os::fd::AsRawFd,
     process::{Child, Command, Stdio},
     sync::atomic::{AtomicUsize, Ordering},
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 fn spawn(list: &str, reps: &str) -> Child {
@@ -19,23 +19,37 @@ fn spawn(list: &str, reps: &str) -> Child {
 fn request(child: &mut Child, index: usize, timeout_ms: i32) -> std::io::Result<bool> {
     writeln!(child.stdin.as_mut().unwrap(), "{index}")?;
     let replies = child.stdout.as_mut().unwrap();
-    let mut fd = libc::pollfd {
-        fd: replies.as_raw_fd(),
-        events: libc::POLLIN,
-        revents: 0,
-    };
-    // SAFETY: one live pipe descriptor, exclusively owned by this supervisor.
-    match unsafe { libc::poll(&mut fd, 1, timeout_ms) } {
-        0 => return Err(std::io::ErrorKind::TimedOut.into()),
-        -1 => return Err(std::io::Error::last_os_error()),
-        _ => {}
+    let deadline = Instant::now() + Duration::from_millis(timeout_ms as u64);
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(ErrorKind::TimedOut.into());
+        }
+        let mut fd = libc::pollfd {
+            fd: replies.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        let wait_ms = remaining.as_millis().clamp(1, i32::MAX as u128) as i32;
+        // SAFETY: one live pipe descriptor, exclusively owned by this supervisor.
+        match unsafe { libc::poll(&mut fd, 1, wait_ms) } {
+            0 => return Err(ErrorKind::TimedOut.into()),
+            -1 => {
+                let err = std::io::Error::last_os_error();
+                if err.kind() == ErrorKind::Interrupted {
+                    continue;
+                }
+                return Err(err);
+            }
+            _ => break,
+        }
     }
     let mut reply = [0];
     replies.read_exact(&mut reply)?;
     match reply[0] {
         0 => Ok(true),
         1 => Ok(false),
-        _ => Err(std::io::ErrorKind::InvalidData.into()),
+        _ => Err(ErrorKind::InvalidData.into()),
     }
 }
 
@@ -49,7 +63,7 @@ fn main() {
     assert!(matches!(mode.as_str(), "static" | "queue"));
     assert!(workers > 0 && timeout_ms > 0 && reps.parse::<usize>().unwrap() > 0);
     let input = std::fs::read_to_string(list).unwrap();
-    let paths: Vec<_> = input.lines().collect();
+    let paths: Vec<_> = input.lines().filter(|l| !l.is_empty()).collect();
     assert!(
         !paths.is_empty()
             && paths.iter().collect::<std::collections::HashSet<_>>().len() == paths.len()

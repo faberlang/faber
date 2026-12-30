@@ -1,0 +1,201 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+import from "norma:fs"
+
+import from "norma:mesh"
+
+import from "norma:time"
+
+class Pair {
+    let signed a = 0
+    let signed b = 0
+}
+
+fn has_route(mesh.Node node, string target) → bool {
+    let list<mesh.RouteEntry> rows ← node.routes() ⊥ empty
+
+    for from rows let r {
+        if r.route ≡ target then return true
+    }
+
+    return false
+}
+
+fn wait_route_state(mesh.Node node, string target, bool want_present) → bool {
+    for exclusive 200 {
+        if has_route(node, target) ≡ want_present then return true
+
+        time.sleep(15)
+    }
+
+    return false
+}
+
+fn link_pair(mesh.Node a, signed a_id, string a_sock, mesh.Node b, signed b_id, string b_sock) → bool {
+    let bool ok_a ← a.add_link(b_id, b_sock) ⊥ false
+    let bool ok_b ← b.add_link(a_id, a_sock) ⊥ false
+    return ok_a and ok_b
+}
+
+fn roundtrip_serving(mesh.Node src, mesh.Node dst, signed req_id, string route, value payload) → mesh.Event {
+    let void ? ← src.call_async(req_id, route, payload) ⊥ pass
+
+    for exclusive 150 {
+        let bool ? ← dst.serve_once(20, 16) ⊥ false
+        let list<mesh.Event> evs ← src.next_events(20, 16) ⊥ empty
+
+        for from evs let ev {
+            if ev.kind ≡ "reply" and ev.req_id ≡ req_id {
+                return ev
+            }
+        }
+    }
+
+    return mesh.Event {}
+}
+
+fn wait_reply(mesh.Node src, signed req_id) → mesh.Event {
+    for exclusive 150 {
+        let list<mesh.Event> evs ← src.next_events(25, 16) ⊥ empty
+
+        for from evs let ev {
+            if ev.kind ≡ "reply" and ev.req_id ≡ req_id {
+                return ev
+            }
+        }
+    }
+
+    return mesh.Event {}
+}
+
+fn check_typed_handlers(mesh.Node n0, mesh.Node n1, mesh.Node n2) → bool {
+    let mesh.Event ev1 ← roundtrip_serving(n0, n2, 1, "@acme/math:sum_pair", Pair { a ← 12, b ← 20 } ↦ value)
+    let signed sum_out ↤ ev1.data ⊥ -1
+
+    if ¬ ev1.ok or ev1.hops ≢ 2 or sum_out ≢ 42 {
+        return false
+    }
+
+    let mesh.Event ev2 ← roundtrip_serving(n0, n2, 2, "@acme/math:double", 21 ↦ value)
+    let signed dbl_out ↤ ev2.data ⊥ -1
+
+    if ¬ ev2.ok or ev2.hops ≢ 2 or dbl_out ≢ 42 {
+        return false
+    }
+
+    let mesh.Event bad ← roundtrip_serving(n0, n2, 3, "@acme/math:double", "wrong" ↦ value)
+
+    if bad.ok or bad.error ≢ "invalid_argument" {
+        return false
+    }
+
+    let mesh.NodeStats st1 ← n1.stats() ⊥ mesh.NodeStats {}
+    return st1.transit_forwarded ≽ 6 and st1.local_served ≡ 0
+}
+
+fn check_unregister_and_serve(mesh.Node n0, mesh.Node n2) → bool {
+    let bool added ← n2.add_route("@acme/math:temp") ⊥ false
+
+    if ¬ added then return false
+
+    if ¬ wait_route_state(n0, "@acme/math:temp", true) then return false
+
+    if ¬ n2.remove_route("@acme/math:temp") then return false
+
+    if ¬ wait_route_state(n0, "@acme/math:temp", false) then return false
+
+    if ¬ n2.unregister("@acme/math:double") then return false
+
+    if ¬ wait_route_state(n0, "@acme/math:double", false) then return false
+
+    let mesh.Event gone ← roundtrip_serving(n0, n2, 4, "@acme/math:double", 5 ↦ value)
+
+    if gone.ok or gone.error ≢ "no_route" {
+        return false
+    }
+
+    let void ? ← n2.register_fn<signed, string>("@acme/math:finish", fn (signed x) capture → string {
+        n2.stop_serving()
+        return "done-§"(x)
+    }) ⊥ pass
+
+    if ¬ wait_route_state(n0, "@acme/math:finish", true) then return false
+
+    let void ? ← n0.call_async(5, "@acme/math:finish", 7 ↦ value) ⊥ pass
+    let void ? ← n2.serve(25) ⊥ pass
+    let mesh.Event done_ev ← wait_reply(n0, 5)
+    let string done_text ↤ done_ev.data ⊥ ""
+    return done_ev.ok and done_text ≡ "done-7"
+}
+
+fn check_whitespace_and_reply_preservation(mesh.Node n0, mesh.Node n2) → bool {
+    let void ? ← n2.register_fn<signed, signed>("  @acme/math:spaced  ", fn (signed x) capture → signed ∴ x + 5) ⊥ pass
+
+    if ¬ wait_route_state(n0, "@acme/math:spaced", true) then return false
+
+    let mesh.Event sp ← roundtrip_serving(n0, n2, 10, "@acme/math:spaced", 37 ↦ value)
+    let signed sp_out ↤ sp.data ⊥ -1
+
+    if ¬ sp.ok or sp_out ≢ 42 {
+        return false
+    }
+
+    if ¬ n2.unregister("  @acme/math:spaced  ") then return false
+
+    if ¬ wait_route_state(n0, "@acme/math:spaced", false) then return false
+
+    let void ? ← n0.register_fn<signed, signed>("@acme/math:echo_back", fn (signed x) capture → signed ∴ x + 1) ⊥ pass
+
+    if ¬ wait_route_state(n2, "@acme/math:echo_back", true) then return false
+
+    # Queue an outbound reply into n2's inbox, then serve an inbound request on n2.
+    let void ? ← n2.call_async(99, "@acme/math:echo_back", 41 ↦ value) ⊥ pass
+    let bool ? ← n0.serve_once(200, 16) ⊥ false
+    time.sleep(30)
+    let mesh.Event served ← roundtrip_serving(n0, n2, 11, "@acme/math:sum_pair", Pair { a ← 10, b ← 22 } ↦ value)
+    let signed served_out ↤ served.data ⊥ -1
+
+    if ¬ served.ok or served_out ≢ 42 {
+        return false
+    }
+
+    let mesh.Event preserved ← wait_reply(n2, 99)
+    let signed back_out ↤ preserved.data ⊥ -1
+    return preserved.ok and back_out ≡ 42
+}
+
+main {
+    let string dir ← fs.create_temp_dir("", "fmesh-reg-")
+    let string s0 ← fs.join([dir, "n-0.sock"])
+    let string s1 ← fs.join([dir, "n-1.sock"])
+    let string s2 ← fs.join([dir, "n-2.sock"])
+    let mesh.Node n0 ← mesh.start_node(0, s0)
+    let mesh.Node n1 ← mesh.start_node(1, s1)
+    let mesh.Node n2 ← mesh.start_node(2, s2)
+    assert link_pair(n0, 0, s0, n1, 1, s1)
+    assert link_pair(n1, 1, s1, n2, 2, s2)
+
+    let signed bonus ← 10
+    n2.register_fn("@acme/math:sum_pair", fn (Pair p) capture → signed ∴ p.a + p.b + bonus)
+    n2.register_fn<signed, signed>("@acme/math:double", fn (signed x) capture → signed ∴ x * 2)
+    assert wait_route_state(n0, "@acme/math:sum_pair", true)
+    assert wait_route_state(n0, "@acme/math:double", true)
+    assert check_typed_handlers(n0, n1, n2)
+    assert check_whitespace_and_reply_preservation(n0, n2)
+    assert check_unregister_and_serve(n0, n2)
+    assert n0.stop()
+    assert n1.stop()
+    assert n2.stop()
+    let void ? ← fs.remove_tree(dir) ⊥ pass
+    console.out ⇇ "§\n"("mesh-register-fn-ok")
+}
+
++++ text stdout
+mesh-register-fn-ok

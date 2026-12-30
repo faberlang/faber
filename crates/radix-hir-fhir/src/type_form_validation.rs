@@ -463,10 +463,10 @@ fn register_discard_type_sites(
     }
 }
 
-/// Identify local and imported definitions eligible for a `Named` type-form head.
+/// Identify local, imported, and named saved-AD definitions eligible for a `Named` type-form head.
 ///
-/// Functions and exports lacking a nominal definition are not named type heads.
-/// This is narrower than ordinary definition membership.
+/// Functions, function companions, unnamed saves bundles, and exports lacking a nominal definition
+/// are not named type heads. This is narrower than ordinary definition membership.
 fn collect_named_type_defs(artifact: &HirArtifact) -> FxHashSet<radix_types::DefId> {
     let mut defs = FxHashSet::default();
     for item in &artifact.hir.items {
@@ -496,6 +496,17 @@ fn collect_named_type_defs(artifact: &HirArtifact) -> FxHashSet<radix_types::Def
                 crate::artifact::FileExportSnapshot::Function(_)
                 | crate::artifact::FileExportSnapshot::Type { def_id: None, .. } => {}
             }
+        }
+    }
+    for entry in &artifact.radix_lanes {
+        if let Some(backward) = &entry.backward
+            && let Some(saved) = &backward.forward_saved
+            && saved.saves_type.is_some()
+            && saved.saves_def_id.is_companion()
+            && saved.saves_def_id != backward.companion_def_id
+            && saved.saves_def_id != saved.companion_def_id
+        {
+            defs.insert(saved.saves_def_id);
         }
     }
     defs
@@ -2183,16 +2194,19 @@ fn validate_type_form(
             // A `_` hole is legal at a binding cell. An inferred constructor
             // or typed-constructor ascription (`_ { … }`, `{ … } ∷ T`) also
             // records its authored hole at the expression's materialized
-            // `AscriptionTarget` slot, and a closure parameter written `_ m`
-            // records its hole at the parameter's `ClosureParameter` slot; in
-            // both cases the root-witness check has already pinned that slot's
-            // type to the HIR node's resolved type, so the hole carries no
-            // further presentation fact there. Other slots still fail closed.
+            // `AscriptionTarget` slot, a closure parameter written `_ m`
+            // records its hole at the parameter's `ClosureParameter` slot, and
+            // a tuple constructor written `tuple<_, …>[…]` records its hole at
+            // the element's `TupleTypeArgument` slot; in each case the
+            // root-witness check has already pinned that slot's type to the
+            // HIR node's resolved type, so the hole carries no further
+            // presentation fact there. Other slots still fail closed.
             let legal = match root_slot {
                 radix_hir::HirTypeSlot::Declared | radix_hir::HirTypeSlot::DiscardBinding => true,
                 radix_hir::HirTypeSlot::Parameter(_)
                 | radix_hir::HirTypeSlot::AscriptionTarget
-                | radix_hir::HirTypeSlot::ClosureParameter(_) => {
+                | radix_hir::HirTypeSlot::ClosureParameter(_)
+                | radix_hir::HirTypeSlot::TupleTypeArgument(_) => {
                     matches!(form.head, radix_hir::HirTypeFormHead::Infer)
                 }
                 _ => false,

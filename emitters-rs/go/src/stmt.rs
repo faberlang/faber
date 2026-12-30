@@ -798,59 +798,46 @@ pub fn generate_stmt(
                 } else {
                     writer.write(name);
                     writer.write(" := ");
-                    // A shared list carrier binds the header pointer: the name
-                    // of another carrier copies the pointer (both names keep
-                    // one shared header); any other initializer allocates a
-                    // fresh header for the value.
-                    let pointer_copy = matches!(&init.kind, HirExpressionKind::Path(src)
-                        if codegen.is_shared_list(*src));
-                    if pointer_copy {
-                        if let HirExpressionKind::Path(src) = &init.kind {
-                            writer.write(codegen.resolve_def(*src));
-                        }
-                    } else {
-                        if shared_list {
-                            writer.write("faberListRef(");
-                        }
-                        if let Some(ty) = local.ty {
-                            if let HirExpressionKind::ConversionAssign {
-                                target,
-                                source,
-                                recovery,
-                                ..
-                            } = &init.kind
-                            {
-                                if matches!(
-                                    &target.kind,
-                                    HirExpressionKind::Path(def) if *def == local.def_id
-                                ) {
-                                    // `sit T x ↤ value`: the binding's store is the
-                                    // declaration itself, so the initializer value is
-                                    // `source ↦ T ⊥ recovery` (the conversion result) —
-                                    // not an assignment expression (`x := x = v` is
-                                    // invalid Go). A ConversioAssign initializer whose
-                                    // target is a *different* place (`sit T x ← (y ↤ v)`)
-                                    // falls through to ordinary expression emission.
-                                    generate_conversio_expr(
-                                        codegen,
-                                        source,
-                                        ty,
-                                        &[],
-                                        recovery.as_deref(),
-                                        writer,
-                                    )?;
-                                } else {
-                                    generate_expr_for_go_type(codegen, init, ty, writer)?;
-                                }
+                    if shared_list {
+                        // A shared list carrier binds the header pointer:
+                        // paths, conditionals, coalesces, and forwarding calls
+                        // keep the existing pointer; fresh values allocate one.
+                        crate::expr::generate_list_ref_expr(codegen, init, writer)?;
+                    } else if let Some(ty) = local.ty {
+                        if let HirExpressionKind::ConversionAssign {
+                            target,
+                            source,
+                            recovery,
+                            ..
+                        } = &init.kind
+                        {
+                            if matches!(
+                                &target.kind,
+                                HirExpressionKind::Path(def) if *def == local.def_id
+                            ) {
+                                // `sit T x ↤ value`: the binding's store is the
+                                // declaration itself, so the initializer value is
+                                // `source ↦ T ⊥ recovery` (the conversion result) —
+                                // not an assignment expression (`x := x = v` is
+                                // invalid Go). A ConversioAssign initializer whose
+                                // target is a *different* place (`sit T x ← (y ↤ v)`)
+                                // falls through to ordinary expression emission.
+                                generate_conversio_expr(
+                                    codegen,
+                                    source,
+                                    ty,
+                                    &[],
+                                    recovery.as_deref(),
+                                    writer,
+                                )?;
                             } else {
-                                generate_short_decl_initializer(codegen, init, ty, writer)?;
+                                generate_expr_for_go_type(codegen, init, ty, writer)?;
                             }
                         } else {
-                            generate_expr(codegen, init, writer)?;
+                            generate_short_decl_initializer(codegen, init, ty, writer)?;
                         }
-                        if shared_list {
-                            writer.write(")");
-                        }
+                    } else {
+                        generate_expr(codegen, init, writer)?;
                     }
                     writer.newline();
                 }
@@ -895,14 +882,18 @@ pub fn generate_stmt(
         HirStatementKind::Expr(expr) => {
             write_expr_stmt(codegen, expr, writer, current_return_ty)?;
         }
-        HirStatementKind::ReturnThread(_) => {
-            return Err(CodegenError::not_yet(
-                "return thread lowering is pending".to_owned(),
-                vec![DiagnosticArg::new(
-                    "issue",
-                    "return_thread_lowering_pending",
-                )],
-            ));
+        HirStatementKind::ReturnThread(value) => {
+            if value.is_some() || codegen.kernel_launch().is_none() {
+                return Err(CodegenError::not_yet(
+                    "return thread lowering is pending".to_owned(),
+                    vec![DiagnosticArg::new(
+                        "issue",
+                        "return_thread_lowering_pending",
+                    )],
+                ));
+            }
+            let launch = codegen.kernel_launch().expect("checked lane launch");
+            writer.writeln(&format!("continue {}", launch.return_label));
         }
         HirStatementKind::ReduceNext(value) => {
             let context = codegen.carried_step.borrow().clone();
@@ -1032,7 +1023,9 @@ pub fn generate_stmt(
                     }
                 } else {
                     let mut emit_returned = |writer: &mut CodeWriter| {
-                        if let Some(return_ty) =
+                        if codegen.current_shared_list_return() {
+                            crate::expr::generate_list_ref_expr(codegen, expr, writer)
+                        } else if let Some(return_ty) =
                             current_return_ty.or_else(|| codegen.current_return_ty())
                         {
                             generate_expr_for_go_type(codegen, expr, return_ty, writer)

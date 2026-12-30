@@ -562,18 +562,13 @@ impl FunctionBuilder<'_> {
             && let Ok(Some(domain)) = self.types.resolve_space_ref_domain_readonly(&space_ref)
             && let Some(spec) = domain.method(method)
         {
-            let Some(body) = self.context.frozen.space_methods.get(&spec.def_id).copied() else {
+            let frozen = Arc::clone(&self.context.frozen);
+            let Some(body) = frozen.space_method(spec.def_id) else {
                 self.errors
                     .push(MirError::not_yet(expr.span, "point method body"));
                 return None;
             };
-            let params = self
-                .context
-                .frozen
-                .space_method_params
-                .get(&spec.def_id)
-                .copied()
-                .unwrap_or_default();
+            let params = frozen.space_method_params(spec.def_id);
             let mut size_values = Vec::new();
             for (name, index) in &spec.size_bindings {
                 let Some(param) = params.iter().find(|param| param.name == *name) else {
@@ -614,9 +609,25 @@ impl FunctionBuilder<'_> {
             } else {
                 None
             };
-            let recv = self.lower_expr_value(receiver)?;
-            let recv_ty = MirType::semantic(ty);
-            let place = self.assign_temp_place(MirValueKind::Operand(recv), recv_ty, receiver.span);
+            let lane_point = match receiver.kind {
+                HirExpressionKind::Path(binding)
+                    if domain.axes.iter().all(|axis| {
+                        self.device
+                            .lane_point_fields
+                            .contains_key(&(binding, axis.name))
+                    }) =>
+                {
+                    Some(binding)
+                }
+                _ => None,
+            };
+            let place = if lane_point.is_none() {
+                let recv = self.lower_expr_value(receiver)?;
+                let recv_ty = MirType::semantic(ty);
+                Some(self.assign_temp_place(MirValueKind::Operand(recv), recv_ty, receiver.span))
+            } else {
+                None
+            };
             let mut saved = Vec::new();
             for (def, value) in size_values {
                 let size_ty = MirType::semantic(self.types.primitive(Primitive::Unsigned));
@@ -631,8 +642,13 @@ impl FunctionBuilder<'_> {
                 if !spec.axis_deps.contains(&axis.def_id) {
                     continue;
                 }
-                let mut field = place.clone();
-                field.projections.push(MirProjection::Field(axis.name));
+                let field = if let Some(binding) = lane_point {
+                    MirPlace::local(*self.device.lane_point_fields.get(&(binding, axis.name))?)
+                } else {
+                    let mut field = place.clone()?;
+                    field.projections.push(MirProjection::Field(axis.name));
+                    field
+                };
                 let axis_ty = MirType::semantic(axis.ty);
                 let local = self.alloc_point_coord_local(axis_ty, MirOperand::Place(field), expr.span);
                 saved.push((
@@ -641,7 +657,14 @@ impl FunctionBuilder<'_> {
                         .insert(axis.def_id, LocalBinding { local, ty: axis_ty }),
                 ));
             }
-            let result = self.lower_expr_value(&body.body);
+            let result = if lane_point.is_some()
+                && matches!(self.normalized_type(spec.return_ty), Type::Primitive(Primitive::Unsigned))
+            {
+                self.lower_proven_point_size_method(&body.body, &domain)
+                    .or_else(|| self.lower_expr_value(&body.body))
+            } else {
+                self.lower_expr_value(&body.body)
+            };
             for (def, previous) in saved {
                 if let Some(binding) = previous {
                     self.bindings.insert(def, binding);
@@ -1121,7 +1144,7 @@ impl FunctionBuilder<'_> {
         if let Some(entry) = receiver_entry
             && matches!(entry.mir_kind, radix_intrinsics::IntrinsicMirKind::ListExtend)
         {
-            return self.lower_extende(receiver, &args[0].expr, expr);
+            return self.lower_extende(receiver, &args[0], expr);
         }
 
         if let Some(entry) = receiver_entry
@@ -1143,12 +1166,10 @@ impl FunctionBuilder<'_> {
                 radix_intrinsics::IntrinsicMirKind::HigherOrderFilter => self.lower_filtrata(receiver, closure, expr),
                 radix_intrinsics::IntrinsicMirKind::HigherOrderMap => self.lower_mappata(receiver, closure, expr),
                 radix_intrinsics::IntrinsicMirKind::HigherOrderReduce => {
-                    let initial = &args[1].expr;
-                    self.lower_reducta(receiver, closure, initial, expr)
+                    self.lower_reducta(receiver, closure, &args[1], expr)
                 }
                 radix_intrinsics::IntrinsicMirKind::HigherOrderScan => {
-                    let initial = &args[1].expr;
-                    self.lower_cumulata(receiver, closure, initial, expr)
+                    self.lower_cumulata(receiver, closure, &args[1], expr)
                 }
                 radix_intrinsics::IntrinsicMirKind::HigherOrderSortBy => {
                     self.lower_sort_by_key(receiver, generic_args, closure, expr)
@@ -1532,7 +1553,7 @@ impl FunctionBuilder<'_> {
                 lowered_args.push(flat.clone());
                 continue;
             }
-            let mut lowered_arg = self.lower_collection_call_arg(op, index, &arg.expr)?;
+            let mut lowered_arg = self.lower_collection_call_arg(op, index, arg)?;
             if op == MirCollectionOp::Contains && index == 0 && self.is_text_receiver(receiver) {
                 lowered_arg = self.widen_text_argument(lowered_arg, &arg.expr)?;
             }
@@ -1891,10 +1912,11 @@ impl FunctionBuilder<'_> {
         conversion: Option<DefId>,
         expr: &HirExpression,
     ) -> Option<MirOperand> {
-        if let HirExpressionKind::Path(def) = callee.kind
-            && let Some(method) = self.context.frozen.space_methods.get(&def).copied()
-        {
-            return self.lower_expr_value(&method.body);
+        if let HirExpressionKind::Path(def) = callee.kind {
+            let frozen = Arc::clone(&self.context.frozen);
+            if let Some(method) = frozen.space_method(def) {
+                return self.lower_expr_value(&method.body);
+            }
         }
         if let HirExpressionKind::OptionalChain(object, HirOptionalChainKind::Member(method)) = &callee.kind
             && let Some(object_ty) = object.ty
@@ -2088,8 +2110,22 @@ impl FunctionBuilder<'_> {
         let receiver_ty = receiver_ty?;
         let result = self.types.nullable_inner(expr_ty.semantic_id())?;
         let checked = match op {
-            MirCollectionOp::Index => self.declared_literal_bound(receiver_ty),
-            MirCollectionOp::TensorGet => self.declared_literal_tensor_shape(receiver_ty),
+            MirCollectionOp::Index => {
+                if let Type::BoundedArray { element, .. } = self.normalized_type(receiver_ty)
+                    && self.types.equals(expr_ty.semantic_id(), *element)
+                {
+                    return None;
+                }
+                self.declared_literal_bound(receiver_ty)
+            }
+            MirCollectionOp::TensorGet => {
+                if let Type::Tensor(element, _) = self.normalized_type(receiver_ty)
+                    && self.types.equals(expr_ty.semantic_id(), *element)
+                {
+                    return None;
+                }
+                self.declared_literal_tensor_shape(receiver_ty)
+            }
             _ => false,
         };
         checked.then_some(MirType::semantic(result))
