@@ -2295,7 +2295,12 @@ impl TypeChecker<'_> {
         let Some(binding) = self.lookup_binding(local.def_id) else {
             return;
         };
-        if self.is_plain_integer(binding.ty) {
+        // A size witness seeded from a bare `unsigned` carrier is a natural
+        // even though `is_plain_integer` excludes `unsigned` for ordinary
+        // slots; the `N ≽ 0` meet below is exactly its declared meaning.
+        let unsigned_size_witness = local.size != radix_hir::HirLocalSize::None
+            && self.is_unsigned_integer_carrier(binding.ty);
+        if self.is_plain_integer(binding.ty) || unsigned_size_witness {
             let mut range = self.range_of_expr(init);
             // `let size N ← n` and `const size N = k` witness natural values (`N ≽ 0`).
             if local.size != radix_hir::HirLocalSize::None {

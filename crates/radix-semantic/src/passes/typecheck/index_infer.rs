@@ -1114,11 +1114,22 @@ impl TypeChecker<'_> {
     /// Whether a dimension uses a live immutable integer scalar binding.
     /// Single affine/division chains preserve that witness; tuples, parameters,
     /// and other runtime sources do not. No index substitutions are chased.
+    /// A declared size witness (`let size C ← unsigned`) also counts: its
+    /// dimension identity comes from the declaration, even though the bare
+    /// `unsigned` carrier is excluded from the `i64` index gate that governs
+    /// ordinary values. Without this admission the call boundary rebases the
+    /// dimension to the argument's runtime axis and the inferred generic
+    /// extent no longer matches the annotated `size C` on assignment.
     fn index_has_immutable_scalar_witness(&self, index: IndexId) -> bool {
         match self.types.get_index(index) {
             IndexExpr::Runtime(RuntimeExtentId::ScalarBinding(def_id)) => {
                 self.lookup_binding(*def_id).is_some_and(|binding| {
-                    !binding.mutable && self.is_index_scalar(self.resolve_inferred_type(binding.ty))
+                    !binding.mutable
+                        && (self.is_index_scalar(self.resolve_inferred_type(binding.ty))
+                            || self.is_unsigned_size_witness(
+                                *def_id,
+                                self.resolve_inferred_type(binding.ty),
+                            ))
                 })
             }
             IndexExpr::Affine { base, .. } | IndexExpr::Scale { base, .. } => {
