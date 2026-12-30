@@ -28,9 +28,11 @@ use serde_json::{Value, json};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
 
+pub mod agent_address;
 pub mod catalog;
 mod cli_tool;
 mod handles;
+
 pub mod history;
 
 pub mod hosted;
