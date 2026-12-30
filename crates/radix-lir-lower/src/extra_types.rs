@@ -1484,10 +1484,11 @@ impl FnLowerer<'_> {
                 members,
             } if self.is_message_sym(sym) => {
                 let base = self.emit_ptr_offset(&mut cursor.insts, addr, static_offset);
-                let msg = self.emit_direct_fault_union_message(
+                let msg = self.emit_fault_union_message(
                     base,
                     payload_offset,
                     &members,
+                    "place-projection-unknown-field",
                     cursor,
                     completed,
                 )?;
@@ -1530,130 +1531,6 @@ impl FnLowerer<'_> {
         Ok(ProjectedStep::Next {
             addr: slot_addr,
             repr: ValueRepr::Handle(kind),
-        })
-    }
-
-    fn emit_direct_fault_union_message(
-        &mut self,
-        addr: ValId,
-        payload_offset: u32,
-        members: &[crate::layout::UnionMemberLayout],
-        cursor: &mut BlockCursor,
-        completed: &mut Vec<Block>,
-    ) -> Result<LoweredValue, LowerError> {
-        let tag = self.load_i32_tag(&mut cursor.insts, addr, 0);
-        let done_bb = self.alloc_block();
-        let join_val = self.alloc_val();
-        let saved_vals = cursor.block_vals.clone();
-        let mut matched_any = false;
-        for m in members {
-            let member_msg_kind = match &m.repr {
-                ValueRepr::Handle(HandleKind::Text) => Some(0u8),
-                ValueRepr::Handle(HandleKind::Ascii) => Some(1u8),
-                ValueRepr::Physical(PhysicalLayout {
-                    kind: AggregateLayoutKind::Enum { variants, .. },
-                    ..
-                }) if self.is_fault_enum_variants(variants) => Some(2u8),
-                _ => None,
-            };
-            let Some(kind) = member_msg_kind else {
-                continue;
-            };
-            matched_any = true;
-            cursor.block_vals = saved_vals.clone();
-            let expected = self.emit_const(&mut cursor.insts, Constant::I32(m.tag));
-            let is_hit = self.emit_cmp(&mut cursor.insts, CmpOp::Eq, tag, expected);
-            let hit_bb = self.alloc_block();
-            let next_bb = self.alloc_block();
-            completed.push(Block {
-                id: cursor.cur_bb_id,
-                hint: BlockHint::Normal,
-                params: std::mem::take(&mut cursor.cur_bb_params),
-                insts: std::mem::take(&mut cursor.insts),
-                term: Term::Branch {
-                    cond: is_hit,
-                    then_bb: hit_bb,
-                    then_args: vec![],
-                    else_bb: next_bb,
-                    else_args: vec![],
-                },
-            });
-            let mut hit_cursor = BlockCursor {
-                cur_bb_id: hit_bb,
-                cur_bb_params: vec![],
-                insts: vec![],
-                block_vals: saved_vals.clone(),
-            };
-            let payload = self.read_option_payload(
-                addr,
-                crate::aggregate::PhysicalOrigin::Unknown,
-                &m.repr,
-                payload_offset,
-                &mut hit_cursor,
-            )?;
-            let text_ptr = match (kind, payload) {
-                (0, LoweredValue::Handle { ptr, .. }) => ptr,
-                (1, LoweredValue::Handle { ptr, .. }) => {
-                    let imp = self.imports.text_from_ascii();
-                    self.call_rt_import_val(&mut hit_cursor.insts, imp, &[ptr], Ty::Ptr)
-                }
-                (
-                    2,
-                    LoweredValue::Physical {
-                        addr: e_addr,
-                        layout:
-                            PhysicalLayout {
-                                kind: AggregateLayoutKind::Enum { def, variants, .. },
-                                ..
-                            },
-                        ..
-                    },
-                ) => {
-                    let LoweredValue::Handle { ptr, .. } = self.emit_fault_enum_message(
-                        e_addr,
-                        def,
-                        &variants,
-                        &mut hit_cursor,
-                        completed,
-                    )?
-                    else {
-                        return Err(refuse("place-projection-unknown-field", &self.name));
-                    };
-                    ptr
-                }
-                _ => return Err(refuse("place-projection-unknown-field", &self.name)),
-            };
-            completed.push(Block {
-                id: hit_cursor.cur_bb_id,
-                hint: BlockHint::Normal,
-                params: hit_cursor.cur_bb_params,
-                insts: hit_cursor.insts,
-                term: Term::Jump {
-                    target: done_bb,
-                    args: vec![text_ptr],
-                },
-            });
-            cursor.cur_bb_id = next_bb;
-            cursor.cur_bb_params = vec![];
-            cursor.insts = vec![];
-        }
-        if !matched_any {
-            return Err(refuse("place-projection-unknown-field", &self.name));
-        }
-        self.emit_unconditional_message_trap(
-            cursor,
-            completed,
-            "unknown fault carrier",
-            TRAP_KIND_PROGRAM_LOGIC,
-            TrapKind::ProgramLogic,
-        );
-        cursor.cur_bb_id = done_bb;
-        cursor.cur_bb_params = vec![(join_val, Ty::Ptr)];
-        cursor.insts = vec![];
-        cursor.block_vals = saved_vals;
-        Ok(LoweredValue::Handle {
-            ptr: join_val,
-            kind: HandleKind::Text,
         })
     }
 

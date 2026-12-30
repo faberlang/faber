@@ -433,6 +433,7 @@ impl FnLowerer<'_> {
                     addr,
                     payload_offset,
                     &members,
+                    "option-chain-field",
                     cursor,
                     completed,
                 );
@@ -443,11 +444,13 @@ impl FnLowerer<'_> {
         Ok(self.load_from_addr(&mut cursor.insts, field_addr, &field_repr))
     }
 
-    fn emit_fault_union_message(
+    /// Emit a tag-dispatch yielding the message text (`HandleKind::Text`) for a fault union.
+    pub(crate) fn emit_fault_union_message(
         &mut self,
         addr: ValId,
         payload_offset: u32,
         members: &[crate::layout::UnionMemberLayout],
+        payload_refusal: &'static str,
         cursor: &mut BlockCursor,
         completed: &mut Vec<Block>,
     ) -> Result<LoweredValue, LowerError> {
@@ -461,12 +464,9 @@ impl FnLowerer<'_> {
                 ValueRepr::Handle(HandleKind::Text) => Some(0u8),
                 ValueRepr::Handle(HandleKind::Ascii) => Some(1u8),
                 ValueRepr::Physical(PhysicalLayout {
-                    kind: AggregateLayoutKind::Enum { def, variants, .. },
+                    kind: AggregateLayoutKind::Enum { variants, .. },
                     ..
-                }) if self.is_fault_enum_variants(variants) => {
-                    let _ = def;
-                    Some(2u8)
-                }
+                }) if self.is_fault_enum_variants(variants) => Some(2u8),
                 _ => None,
             };
             let Some(kind) = member_msg_kind else {
@@ -530,11 +530,11 @@ impl FnLowerer<'_> {
                         completed,
                     )?
                     else {
-                        return Err(refuse("option-chain-field", &self.name));
+                        return Err(refuse(payload_refusal, &self.name));
                     };
                     ptr
                 }
-                _ => return Err(refuse("option-chain-field", &self.name)),
+                _ => return Err(refuse(payload_refusal, &self.name)),
             };
             completed.push(Block {
                 id: hit_cursor.cur_bb_id,
