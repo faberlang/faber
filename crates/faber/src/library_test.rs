@@ -20,6 +20,77 @@ fn builtin_norma_path_rejects_overrides() {
     ));
 }
 
+#[test]
+fn uses_builtin_norma_rejects_provider_overrides() {
+    let _guard = env_guard();
+    let _configured = ConfiguredHomeReset::clear();
+    install_stdlib_bundle();
+
+    let temp = tempfile::tempdir().expect("temporary workspace");
+    let empty_home = temp.path().join("empty-home");
+    let override_home = temp.path().join("override-home");
+    let override_console = override_home.join("norma/src/console.fab");
+    std::fs::create_dir_all(&empty_home).expect("create empty home");
+    std::fs::create_dir_all(override_console.parent().expect("override Norma src"))
+        .expect("create override Norma src");
+    std::fs::write(&override_console, "override\n").expect("write override console.fab");
+
+    let write_pkg = |name: &str, paths_extra: &str, manifest_extra: &str| -> PathBuf {
+        let pkg = temp.path().join(name);
+        let entry = pkg.join("src/main.fab");
+        std::fs::create_dir_all(entry.parent().expect("package src")).expect("create package src");
+        std::fs::write(&entry, "main {\n}\n").expect("write main.fab");
+        std::fs::write(
+            pkg.join("faber.toml"),
+            format!(
+                "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n[paths]\nentry = \"src/main.fab\"\n{paths_extra}{manifest_extra}"
+            ),
+        )
+        .expect("write faber.toml");
+        let discovered = crate::package::discover_package(&pkg);
+        assert!(
+            discovered.is_ok(),
+            "test package `{name}` must pass discovery and manifest validation: {:?}",
+            discovered.err()
+        );
+        pkg
+    };
+
+    let plain_pkg = write_pkg("plain", "", "");
+    let norma_dep_pkg = write_pkg("norma-dep", "", "[dependencies]\nnorma = \"1.0.0\"\n");
+    let faber_dep_pkg = write_pkg("faber-dep", "", "[dependencies]\nfaber = \"1.0.0\"\n");
+    let manifest_home_pkg = write_pkg("manifest-home", "library_home = \"vendor-libs\"\n", "");
+    let single_file = temp.path().join("standalone.fab");
+    std::fs::write(&single_file, "main {\n}\n").expect("write standalone.fab");
+    assert!(
+        crate::package::discover_package(&single_file).is_ok(),
+        "standalone file must pass discovery"
+    );
+
+    // Baseline: no override resolves from the bundled Norma distribution.
+    assert!(uses_builtin_norma(Some(&empty_home), &plain_pkg));
+    assert!(uses_builtin_norma(Some(&empty_home), &single_file));
+    radix::program::set_configured_library_home(Some(empty_home.clone()));
+    assert!(uses_builtin_norma(None, &plain_pkg));
+
+    // (a) Library home containing a `norma/` checkout overrides bundled Norma.
+    assert!(!uses_builtin_norma(Some(&override_home), &plain_pkg));
+    assert!(!uses_builtin_norma(Some(&override_home), &single_file));
+    radix::program::set_configured_library_home(Some(override_home));
+    assert!(!uses_builtin_norma(None, &plain_pkg));
+
+    // (b) Manifest `[dependencies]` naming `norma` or `faber` keeps inline emission.
+    radix::program::set_configured_library_home(Some(empty_home.clone()));
+    assert!(!uses_builtin_norma(Some(&empty_home), &norma_dep_pkg));
+    assert!(!uses_builtin_norma(Some(&empty_home), &faber_dep_pkg));
+    assert!(!uses_builtin_norma(None, &norma_dep_pkg));
+    assert!(!uses_builtin_norma(None, &faber_dep_pkg));
+
+    // (c) Manifest `[paths] library_home` keeps inline emission.
+    assert!(!uses_builtin_norma(Some(&empty_home), &manifest_home_pkg));
+    assert!(!uses_builtin_norma(None, &manifest_home_pkg));
+}
+
 static ENV_LOCK: Mutex<()> = Mutex::new(());
 
 fn env_guard() -> MutexGuard<'static, ()> {
