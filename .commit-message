@@ -1,8 +1,5 @@
-Classify observable MIR reachability dependencies
+Fix blank lines around device block in kernel corpus case
 
-Extend the read-only MIR reachability query with a deterministic ledger that
-separates retained code from materialized data and compile-time-only type
-facts, seeds effect-only roots, and keeps failure, implicit-default, and
-unresolved effect sites visible. The package prune scanner now also reads
-conversion recovery and struct-default operands so it no longer drops those
-observable dependencies.
+Add the canonical empty lines before the device block and after its
+closing brace in the ascribed-bounds corpus case so the Faber source
+layout gate passes. No program meaning changes.

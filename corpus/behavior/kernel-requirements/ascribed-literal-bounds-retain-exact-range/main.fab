@@ -32,10 +32,12 @@ main {
     mut tensor<i64, [4]> dst_mem ← empty
     mut tensor<i64, [4]> dst_cmp ← empty
     src[[0]] ← 2251799813685248
+
     do device {
         double_membership(src, mut dst_mem)
         double_comparison(src, mut dst_cmp)
     }
+
     console.out ⇇ "§\n"(dst_mem[[0]])
     console.out ⇇ "§\n"(dst_cmp[[0]])
 }
