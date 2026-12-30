@@ -3044,3 +3044,294 @@ fn scoped_ordinal(point<ScopedBound> f) → inf { return ScopedBound.ordinal(f) 
         );
     }
 }
+
+fn count_duplicate_coordinate_traps(func: &crate::lower::MirFunction, interner: &radix_lexer::Interner) -> usize {
+    func.blocks
+        .iter()
+        .flat_map(|b| b.statements.iter())
+        .filter(|stmt| {
+            matches!(
+                &stmt.kind,
+                MirStatementKind::RuntimeCall { call, .. }
+                    if call.intrinsic == MirIntrinsic::Panic
+                        && call.args.iter().any(|arg| matches!(
+                            arg,
+                            MirOperand::Constant(MirConstant::String(sym))
+                                if interner.resolve(*sym).contains("duplicate coordinate")
+                        ))
+            )
+        })
+        .count()
+}
+
+fn set_dyn_axis_symbolic_second_value(
+    analysis: &mut SemanticResult,
+    interner: &radix_lexer::Interner,
+    space_name: &str,
+    second_value: u64,
+    flagged: bool,
+) {
+    let id = space_def_id(analysis, interner, space_name);
+    let mut domain = analysis
+        .types
+        .space_domain(id)
+        .expect("space domain")
+        .clone();
+    let idx = analysis
+        .types
+        .intern_index(IndexExpr::Literal(second_value));
+    domain.axes[0].domain = SpaceAxisDomain::Values(vec![SpaceAxisValue::Int(4), SpaceAxisValue::SizeExpr(idx)]);
+    domain.axes[0].requires_runtime_uniqueness_check = flagged;
+    analysis.types.register_space_domain(id, domain);
+}
+
+#[test]
+fn runtime_uniqueness_check_emitted_when_flagged_and_omitted_when_concrete() {
+    let source = r#"
+space Dyn {
+    axis size edge ∈ [4, 8]
+}
+
+fn make_const() → point<Dyn> {
+    return point<Dyn> { edge ← 4 }
+}
+
+fn is_member(point<Dyn> p) → bool {
+    return p ∈ Dyn
+}
+
+fn lookup_at(signed i) → point<Dyn> {
+    return Dyn[i]
+}
+
+fn ordinal_of(point<Dyn> p) → signed {
+    return Dyn.ordinal(p)
+}
+
+fn indices_of(point<Dyn> p) → list<signed, [1]> {
+    return Dyn.indices(p)
+}
+
+fn iterate_sum() → unsigned {
+    mut unsigned total ← 0
+    for from Dyn let p {
+        total ← total + p.edge
+    }
+    return total
+}
+
+fn cap_of() → signed {
+    return Dyn.capacity()
+}
+
+fn shape_of() → list<signed, [1]> {
+    return Dyn.shape()
+}
+
+fn len_of() → signed {
+    return Dyn.length()
+}
+"#;
+    let fns = [
+        "make_const",
+        "is_member",
+        "lookup_at",
+        "ordinal_of",
+        "indices_of",
+        "iterate_sum",
+        "cap_of",
+        "shape_of",
+        "len_of",
+    ];
+
+    // 1. Concrete domain (requires_runtime_uniqueness_check == false): zero duplicate checks emitted.
+    let concrete =
+        try_lower_source_to_mir(source, crate::lower::MirLoweringOptions::default()).expect("concrete lowering");
+    for name in fns {
+        let func = find_mir_function(&concrete, name);
+        assert_eq!(
+            count_duplicate_coordinate_traps(func, &concrete.interner),
+            0,
+            "{name}: concrete list axis must not emit runtime duplicate-coordinate checks"
+        );
+    }
+
+    // 2. Flagged symbolic list domain (requires_runtime_uniqueness_check == true): check emitted everywhere.
+    let flagged = try_lower_source_to_mir_with_analysis_edit(
+        source,
+        crate::lower::MirLoweringOptions::default(),
+        |analysis, interner| set_dyn_axis_symbolic_second_value(analysis, interner, "Dyn", 8, true),
+    )
+    .expect("flagged lowering");
+    for name in fns {
+        let func = find_mir_function(&flagged, name);
+        assert_eq!(
+            count_duplicate_coordinate_traps(func, &flagged.interner),
+            1,
+            "{name}: flagged symbolic list axis must emit exactly one runtime duplicate-coordinate trap"
+        );
+    }
+}
+
+#[test]
+fn runtime_uniqueness_check_clif_executes_distinct_and_traps_on_duplicate() {
+    let source = r#"
+space Dyn {
+    axis size edge ∈ [4, 8]
+}
+
+fn verify_construct() {
+    let point<Dyn> p ← point<Dyn> { edge ← 4 }
+    assert p.edge ≡ 4
+}
+
+fn verify_member() {
+    let point<Dyn> p ← Dyn[0]
+    assert p ∈ Dyn
+}
+
+fn verify_lookup() {
+    let point<Dyn> p ← Dyn[1]
+    assert p.edge ≡ 8
+}
+
+fn verify_ordinal() {
+    let point<Dyn> p ← Dyn[1]
+    assert Dyn.ordinal(p) ≡ 1
+}
+
+fn verify_indices() {
+    let point<Dyn> p ← Dyn[1]
+    let list<signed, [1]> idx ← Dyn.indices(p)
+    assert idx[0] ≡ 1
+}
+
+fn verify_iterate() {
+    mut unsigned total ← 0
+    for from Dyn let p {
+        total ← total + p.edge
+    }
+    assert total ≡ 12
+}
+
+fn verify_introspect() {
+    assert Dyn.capacity() ≡ 2
+    assert Dyn.length() ≡ 2
+    let list<signed, [1]> s ← Dyn.shape()
+    assert s[0] ≡ 2
+}
+"#;
+    let entry_fns = [
+        "verify_construct",
+        "verify_member",
+        "verify_lookup",
+        "verify_ordinal",
+        "verify_indices",
+        "verify_iterate",
+        "verify_introspect",
+    ];
+
+    // Distinct runtime values ([4, 8] with uniqueness check enabled) must succeed on CLIF JIT.
+    let distinct = try_lower_source_to_mir_with_analysis_edit(
+        source,
+        crate::lower::MirLoweringOptions::default(),
+        |analysis, interner| set_dyn_axis_symbolic_second_value(analysis, interner, "Dyn", 8, true),
+    )
+    .expect("distinct flagged lowering");
+    for name in entry_fns {
+        let func = find_mir_function(&distinct, name);
+        let result =
+            crate::clif_jit_test::run_clif_jit_function_catch_abort(&distinct.validated, &distinct.interner, func.id);
+        assert!(result.is_ok(), "{name}: distinct values [4, 8] must succeed, got {result:?}");
+    }
+
+    // Colliding runtime values ([4, 4] with uniqueness check enabled) must trap on CLIF JIT.
+    let colliding = try_lower_source_to_mir_with_analysis_edit(
+        source,
+        crate::lower::MirLoweringOptions::default(),
+        |analysis, interner| set_dyn_axis_symbolic_second_value(analysis, interner, "Dyn", 4, true),
+    )
+    .expect("colliding flagged lowering");
+    for name in entry_fns {
+        let func = find_mir_function(&colliding, name);
+        let result =
+            crate::clif_jit_test::run_clif_jit_function_catch_abort(&colliding.validated, &colliding.interner, func.id);
+        let message = match result {
+            Err(message) => message,
+            Ok(_) => panic!("{name}: colliding values [4, 4] must trap"),
+        };
+        assert!(
+            message.contains("duplicate coordinate"),
+            "{name}: expected duplicate coordinate trap, got: {message}"
+        );
+    }
+}
+
+#[test]
+fn runtime_uniqueness_check_handles_runtime_scalar_parameter_size_expr() {
+    let source = r#"
+space Dyn {
+    axis size edge ∈ [4, 8]
+}
+
+fn build_with_runtime_side(unsigned side, unsigned coord) → unsigned {
+    let point<Dyn> p ← point<Dyn> { edge ← coord }
+    return p.edge
+}
+
+fn call_distinct() {
+    assert build_with_runtime_side(8, 4) ≡ 4
+}
+
+fn call_colliding() {
+    assert build_with_runtime_side(4, 4) ≡ 4
+}
+"#;
+    let lowered = try_lower_source_to_mir_with_analysis_edit(
+        source,
+        crate::lower::MirLoweringOptions::default(),
+        |analysis, interner| {
+            let id = space_def_id(analysis, interner, "Dyn");
+            let mut domain = analysis.types.space_domain(id).expect("Dyn domain").clone();
+            let runtime_side =
+                analysis
+                    .types
+                    .intern_index(IndexExpr::Runtime(radix_types::RuntimeExtentId::ScalarParameter {
+                        parameter: 0,
+                    }));
+            domain.axes[0].domain =
+                SpaceAxisDomain::Values(vec![SpaceAxisValue::Int(4), SpaceAxisValue::SizeExpr(runtime_side)]);
+            domain.axes[0].requires_runtime_uniqueness_check = true;
+            analysis.types.register_space_domain(id, domain);
+        },
+    )
+    .expect("runtime ScalarParameter size expression must lower cleanly");
+
+    let build = find_mir_function(&lowered, "build_with_runtime_side");
+    assert_eq!(
+        count_duplicate_coordinate_traps(build, &lowered.interner),
+        1,
+        "build_with_runtime_side must emit exactly one runtime duplicate-coordinate trap"
+    );
+
+    let distinct = find_mir_function(&lowered, "call_distinct");
+    assert!(
+        crate::clif_jit_test::run_clif_jit_function_catch_abort(&lowered.validated, &lowered.interner, distinct.id)
+            .is_ok(),
+        "runtime side = 8 for [4, Side] must succeed"
+    );
+
+    let colliding = find_mir_function(&lowered, "call_colliding");
+    let message = match crate::clif_jit_test::run_clif_jit_function_catch_abort(
+        &lowered.validated,
+        &lowered.interner,
+        colliding.id,
+    ) {
+        Err(msg) => msg,
+        Ok(_) => panic!("runtime side = 4 for [4, Side] must trap"),
+    };
+    assert!(
+        message.contains("duplicate coordinate"),
+        "expected duplicate coordinate trap for side = 4, got: {message}"
+    );
+}

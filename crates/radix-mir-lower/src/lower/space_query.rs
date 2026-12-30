@@ -112,6 +112,7 @@ impl FunctionBuilder<'_> {
             None
         };
         let place = self.assign_temp_place(MirValueKind::Operand(value), point_ty, span);
+        self.emit_space_axis_uniqueness_checks(&spec.axes, span)?;
         let int_ty = MirType::semantic(self.types.primitive(Primitive::Int));
         let mut positions = Vec::with_capacity(layout.extents.len());
         for (axis, extent) in spec.axes.iter().zip(&layout.extents) {
@@ -259,6 +260,7 @@ impl FunctionBuilder<'_> {
                 .push(MirError::not_yet(span, "space ordinal exceeds host index range"));
             return None;
         }
+        self.emit_space_axis_uniqueness_checks(&descriptor.spec.axes, span)?;
         if descriptor.is_empty() {
             let never = MirType::semantic(self.types.primitive(Primitive::Never));
             self.append_stmt(MirStatement {

@@ -1362,6 +1362,66 @@ pub(crate) fn clif_jit_symbols() -> Vec<(&'static str, *const u8)> {
     ]
 }
 
+#[repr(C, align(16))]
+struct JmpBuf([u64; 64]);
+
+unsafe extern "C" {
+    fn setjmp(env: *mut JmpBuf) -> i32;
+    fn longjmp(env: *mut JmpBuf, val: i32) -> !;
+}
+
+thread_local! {
+    static CAPTURED_ABORT: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+    static ABORT_JMP_BUF: std::cell::Cell<*mut JmpBuf> = const { std::cell::Cell::new(std::ptr::null_mut()) };
+}
+
+unsafe extern "C" fn capture_abort_text(_host: *mut ClifJitHost, ptr: *const u8) -> ! {
+    // SAFETY: JIT passes a live host and CLIF text handle.
+    let msg = unsafe { read_clif_text(ptr) };
+    CAPTURED_ABORT.with(|slot| *slot.borrow_mut() = Some(msg));
+    let buf = ABORT_JMP_BUF.with(std::cell::Cell::get);
+    assert!(!buf.is_null(), "capture_abort_text called without active jmp_buf");
+    // SAFETY: `buf` points to the live `JmpBuf` on the caller frame of `run_clif_jit_function_catch_abort`,
+    // and only Cranelift JIT frames (with no Rust destructors) sit between `setjmp` and here.
+    unsafe { longjmp(buf, 1) }
+}
+
+/// Compile and execute a parameterless function on CLIF JIT, returning stdout lines on success
+/// or the captured abort text when `MirIntrinsic::Panic` fires.
+pub(crate) fn run_clif_jit_function_catch_abort(
+    validated: &ValidatedMir<'_>,
+    interner: &Interner,
+    function: MirFunctionId,
+) -> Result<Vec<String>, String> {
+    let mut symbols = clif_jit_symbols();
+    for (name, ptr) in &mut symbols {
+        if *name == abi::ABORT_TEXT.name || *name == abi::TRAP_TEXT.name {
+            *ptr = capture_abort_text as *const u8;
+        }
+    }
+    let image = radix_mir_clif::emit_jit_function(validated, interner, &symbols, None, function)
+        .unwrap_or_else(|error| panic!("CLIF JIT compilation failed: {error:?}"));
+    CAPTURED_ABORT.with(|slot| *slot.borrow_mut() = None);
+    let mut host = ClifJitHost::default();
+    let mut jmp_buf = JmpBuf([0; 64]);
+    let prev_buf = ABORT_JMP_BUF.with(|slot| slot.replace(&raw mut jmp_buf));
+    // SAFETY: `setjmp` returns 0 on initial call and 1 if `capture_abort_text` calls `longjmp`.
+    let status = if unsafe { setjmp(&raw mut jmp_buf) } == 0 {
+        // SAFETY: entry takes `&mut ClifJitHost` as hidden arena and returns i32 status.
+        Ok(unsafe { (image.incipit())((&raw mut host).cast()) })
+    } else {
+        Err(CAPTURED_ABORT
+            .with(|slot| slot.borrow_mut().take())
+            .unwrap_or_else(|| "unknown CLIF JIT abort".to_owned()))
+    };
+    ABORT_JMP_BUF.with(|slot| slot.set(prev_buf));
+    match status {
+        Ok(0) => Ok(host.stdout_lines()),
+        Ok(code) => Err(format!("non-zero exit status: {code}")),
+        Err(message) => Err(message),
+    }
+}
+
 /// Compile and execute a specific parameterless function on CLIF JIT, returning stdout lines.
 pub(crate) fn run_clif_jit_function(
     validated: &ValidatedMir<'_>,

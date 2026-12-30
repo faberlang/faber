@@ -60,6 +60,7 @@ impl FunctionBuilder<'_> {
                 .push(MirError::validation(span, "space arg-extremum coordinate arity"));
             return None;
         }
+        self.emit_space_axis_uniqueness_checks(&domain.spec.axes, span)?;
         let mut fields = Vec::with_capacity(domain.rank());
         for (index, axis) in domain.spec.axes.iter().enumerate() {
             let extent = i64::try_from(domain.extents()[index]).ok()?;

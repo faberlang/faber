@@ -543,6 +543,7 @@ impl FunctionBuilder<'_> {
             builder
                 .bindings
                 .insert(raw.0, LocalBinding { local: point, ty: point_ty });
+            builder.emit_space_axis_uniqueness_checks(&descriptor.spec.axes, expr.span)?;
             let condition = builder.fresh_block(expr.span);
             let decode = builder.fresh_block(expr.span);
             let increment = builder.fresh_block(expr.span);
