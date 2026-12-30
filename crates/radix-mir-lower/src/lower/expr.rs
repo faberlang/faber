@@ -784,14 +784,28 @@ impl HirExpressionLoweringVisitor for FunctionBuilder<'_> {
     }
 
     fn lower_expr_value(&mut self, expr: &HirExpression) -> Option<MirOperand> {
-        if let Some(obligation) = self.context.shapes.point_membership_checks.get(&expr.id) {
+        let obligation = self
+            .context
+            .shapes
+            .point_membership_checks
+            .get(&expr.id)
+            .cloned();
+        if let Some(obligation) = &obligation
+            && self.is_device_lowering()
+        {
             self.errors.push(MirError::not_yet(
                 obligation.span,
-                "runtime checked point destination membership",
+                "device runtime checked point destination membership",
             ));
             return None;
         }
         let operand = self.dispatch_expr_value(expr);
+        let operand = match (operand, obligation) {
+            (Some(value), Some(obligation)) if self.current_is_open() => {
+                self.enforce_point_store_membership(value, expr, &obligation)
+            }
+            (operand, _) => operand,
+        };
         self.record_proven_expr_temp(expr, &operand);
         operand
     }

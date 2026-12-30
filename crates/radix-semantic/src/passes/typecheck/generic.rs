@@ -558,11 +558,13 @@ impl TypeChecker<'_> {
                 .err
                 .map(|err| self.substitute_type_params(err, &mut vars, Some(&mut sizes)));
         }
-        // A result that only needs a checked integer store to reach the slot
-        // (`int` into `u8`) is not a mismatch: the caller applies that store.
+        // A result that only needs a checked integer or point-membership store
+        // to reach the slot (`int` into `u8`, `point<Worker>` into
+        // `point<Senior>`) is not a mismatch: the caller applies that store.
         if let Some(expected) = expected
             && self.store_narrowing_target(sig.ret, expected).is_none()
             && self.optional_int_policy_store(sig.ret, expected).is_none()
+            && !self.is_compatible_point_store_candidate(sig.ret, expected)
         {
             // A return-only shape param leaves the return type's whole
             // shape as the callee's own unbound inference hole. Binding it

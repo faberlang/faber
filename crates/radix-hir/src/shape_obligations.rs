@@ -25,7 +25,7 @@ use crate::{DefId, HirId};
 use handroll::{FxHashMap, FxHashSet};
 use radix_lexer::Span;
 use radix_types::numeric_range::ExactRange;
-use radix_types::{IndexId, SpaceRef};
+use radix_types::{IndexId, SpaceRef, TypeId};
 
 /// Checked destination-membership obligation recorded for an individual point store
 /// whose source and destination spaces are compatible but whose membership could not
@@ -37,6 +37,8 @@ use radix_types::{IndexId, SpaceRef};
 pub struct PointStoreObligation {
     /// Destination space whose membership invariant must hold at runtime.
     pub destination: SpaceRef,
+    /// Semantic `Type::Point(destination)` type ID for the destination store boundary.
+    pub destination_ty: TypeId,
     /// Source span of the stored point expression.
     pub span: Span,
 }
