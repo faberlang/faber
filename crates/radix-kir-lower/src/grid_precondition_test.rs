@@ -998,3 +998,126 @@ fn checked_precondition_preserves_refusals() {
                 || recipe == "a grouped grid reduction precondition on WGSL"
     ));
 }
+
+#[test]
+fn prepend_preconditions_preserves_selection_extent_map_and_wide_buffers() {
+    use super::precondition::{GridPrecondExpr, GridPrecondition, prepend_preconditions};
+    use radix_kir::Launch;
+    use radix_kir::build::{KernelBuilder, ProgramBuilder, expr};
+    use radix_kir::ir::CompareOp;
+    use radix_kir::param::{Access, ExtentBinding};
+    use radix_kir::program::{ClassPredicate, INDEX_LIMIT, SpanReason, StageSpan};
+    use radix_kir::size::{NamedExtents, Size};
+
+    let target = Target::metal();
+    let selection = ClassPredicate::Compare {
+        lhs: Size::extent("b0", 0),
+        op: CompareOp::Ge,
+        rhs: Size::lit(1),
+    };
+
+    let mut builder = ProgramBuilder::new("meta_keep", &target, KernelTier::Default);
+    builder.determinism(Determinism::Deterministic);
+    builder.select(selection.clone());
+    // Seed a remapped extent for b0 axis 1 (same axis the precondition queries)
+    // and an unrelated entry that no precondition touches.
+    builder.extent_remapped(("b0", 1), ("b0", 0));
+    builder.extent_remapped(("b3", 0), ("b3", 1));
+
+    // Stage A declares b0, b1, and b2; marks b0 and b2 as wide.
+    let mut stage_a = KernelBuilder::new("meta_keep.stage_a");
+    stage_a.buffer("b0", ScalarType::F32, Access::Read);
+    let b1 = stage_a.buffer("b1", ScalarType::F32, Access::Write);
+    stage_a.buffer("b2", ScalarType::F32, Access::Read);
+    stage_a.extent("b0", 1);
+    stage_a.store(b1.at(expr::lit_u32(0)), expr::lit_f32(0.0));
+    builder.stage(stage_a.finish(), Launch::linear(Size::lit(1), Size::lit(1)));
+    builder.span(StageSpan::First {
+        reason: SpanReason::Staged,
+    });
+    builder.wide_buffer("b0");
+    builder.wide_buffer("b2");
+
+    // Stage B declares b0 (wide) and b2 (NOT wide) and b3 (for the remapped extent).
+    let mut stage_b = KernelBuilder::new("meta_keep.stage_b");
+    stage_b.buffer("b0", ScalarType::F32, Access::Read);
+    stage_b.buffer("b2", ScalarType::F32, Access::Read);
+    stage_b.buffer("b3", ScalarType::F32, Access::Read);
+    stage_b.extent("b3", 0);
+    builder.stage(stage_b.finish(), Launch::linear(Size::lit(1), Size::lit(1)));
+    builder.span(StageSpan::First {
+        reason: SpanReason::Staged,
+    });
+    builder.wide_buffer("b0");
+
+    let original = builder.build();
+    // Precondition references b0 axis 1 (already remapped!) and b2 axis 0 (new extent!).
+    let preconditions = vec![GridPrecondition {
+        cond: GridPrecondExpr::Compare {
+            op: CompareOp::Eq,
+            compare_ty: ScalarType::I64,
+            lhs: Box::new(GridPrecondExpr::Extent { buffer: 0, axis: 1 }),
+            rhs: Box::new(GridPrecondExpr::Extent { buffer: 2, axis: 0 }),
+        },
+    }];
+    let elems = BTreeMap::from([(0, ScalarType::F32), (2, ScalarType::F32)]);
+    let rebuilt = prepend_preconditions(original, &preconditions, &elems, &target)
+        .expect("rebuild preserves selection, extent_map, and wide_buffers");
+
+    // 1. Selection predicate preserved verbatim.
+    assert_eq!(rebuilt.selection, Some(selection));
+    // 2. Determinism preserved.
+    assert_eq!(rebuilt.determinism, Determinism::Deterministic);
+    // 3. Remapped extent_map entries preserved without clobbering, and new
+    //    precondition extent b2 axis 0 receives an identity entry.
+    assert_eq!(
+        rebuilt.extent_map.binding("b0", 1),
+        Some(&ExtentBinding {
+            logical: ("b0".to_owned(), 1),
+            physical: ("b0".to_owned(), 0),
+        })
+    );
+    assert_eq!(
+        rebuilt.extent_map.binding("b3", 0),
+        Some(&ExtentBinding {
+            logical: ("b3".to_owned(), 0),
+            physical: ("b3".to_owned(), 1),
+        })
+    );
+    assert_eq!(
+        rebuilt.extent_map.binding("b2", 0),
+        Some(&ExtentBinding {
+            logical: ("b2".to_owned(), 0),
+            physical: ("b2".to_owned(), 0),
+        })
+    );
+    // 4. Per-stage wide_buffers preserved verbatim on downstream stages, and
+    //    the precondition stage only inherits buffers wide in every declaring stage.
+    assert_eq!(rebuilt.stages.len(), 3);
+    assert_eq!(rebuilt.stages[0].name(), "meta_keep.precondition");
+    assert_eq!(rebuilt.stages[0].wide_buffers, vec!["b0".to_owned()]);
+    assert_eq!(
+        rebuilt.stages[1].wide_buffers,
+        vec!["b0".to_owned(), "b2".to_owned()]
+    );
+    assert_eq!(rebuilt.stages[2].wide_buffers, vec!["b0".to_owned()]);
+
+    // 5. Wide b0 (> INDEX_LIMIT elements, each axis <= INDEX_LIMIT) passes index domain.
+    let wide_extents = NamedExtents::new()
+        .with("b0", 0, 100_000)
+        .with("b0", 1, 100_000)
+        .with("b2", 0, 16);
+    assert!(100_000_u64 * 100_000 > INDEX_LIMIT);
+    rebuilt
+        .check_index_domain(&wide_extents)
+        .expect("b0 is wide in every stage including precondition");
+
+    // 6. Narrow b2 on stage_b is still rejected when > INDEX_LIMIT.
+    let narrow_b2_extents = wide_extents
+        .clone()
+        .with("b2", 0, 100_000)
+        .with("b2", 1, 100_000);
+    assert!(rebuilt.check_index_domain(&narrow_b2_extents).is_err());
+
+    radix_kir::validate(&rebuilt, &target).expect("rebuilt program validates");
+}
