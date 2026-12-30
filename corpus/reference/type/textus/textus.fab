@@ -32,7 +32,7 @@ import from "norma:console"
 #   • Counting UTF-8 bytes as `N` — capacity is scalars.
 #   • Assigning a bare `textus` into `textus[N]` without `↦`.
 #
-# See also: lista<numerus, [N]>, ascii[N], list<b8, [N]>
+# See also: lista<signatus, [N]>, ascii[N], list<b8, [N]>
 # =============================================================================
 
 main {
