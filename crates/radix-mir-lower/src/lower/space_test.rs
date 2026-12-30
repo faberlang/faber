@@ -3449,3 +3449,244 @@ fn runtime_uniqueness_check_resolves_hidden_and_source_scalar_parameters() {
         "source scalar parameter must add formal_parameter_offset and read MIR param 1"
     );
 }
+
+fn run_virtual_group_f32(
+    program: &radix_kir::Program,
+    input: Option<(&[f32], u32)>,
+    out_len: usize,
+) -> (Vec<f32>, bool) {
+    use radix_kir::{ConstantValue, NamedExtents, Type, printer::BindingSource};
+    use radix_kir_clif::{PackedArgRepr, kir::compile_lane_stage};
+    use std::collections::BTreeMap;
+
+    let extents = NamedExtents::new();
+    let output = if input.is_some() { "b1" } else { "b0" };
+    let mut buffers = BTreeMap::from([(output.to_owned(), vec![0u8; out_len * 4])]);
+    let mut widths = BTreeMap::from([(output.to_owned(), 4u32)]);
+    if let Some((values, _)) = input {
+        let bytes: Vec<u8> = values.iter().flat_map(|v| v.to_le_bytes()).collect();
+        buffers.insert("b0".to_owned(), bytes);
+        widths.insert("b0".to_owned(), 4);
+    }
+    for scratch in &program.scratch {
+        let Type::Scalar(ty) = scratch.elem else {
+            panic!("scalar scratch")
+        };
+        let bytes = scratch.len.eval(&extents).expect("scratch extent") as usize * ty.size_bytes() as usize;
+        widths.insert(scratch.name.clone(), ty.size_bytes());
+        buffers.insert(scratch.name.clone(), vec![0; bytes.max(4)]);
+    }
+    let mut faulted = false;
+    for stage in 0..program.stages.len() {
+        let compiled = compile_lane_stage(program, &radix_kir::Target::cranelift(), stage).expect("CPU KIR stage");
+        let snapshots = buffers.clone();
+        let mut inline: Vec<Vec<u8>> = compiled
+            .stage
+            .bindings
+            .iter()
+            .map(|binding| match &binding.source {
+                BindingSource::Constants(block) => block
+                    .pack(|value| match value {
+                        ConstantValue::Window(_) => {
+                            Ok::<_, String>([0u32.to_le_bytes(), u32::MAX.to_le_bytes()].concat())
+                        }
+                        ConstantValue::Extent { buffer, axis } if buffer == "b0" && *axis == 0 => {
+                            let (_, len) = input.expect("input extent");
+                            Ok(len.to_le_bytes().to_vec())
+                        }
+                        other => panic!("unexpected constant {other:?}"),
+                    })
+                    .expect("constants"),
+                BindingSource::FaultRecord => vec![0; 32],
+                _ => Vec::new(),
+            })
+            .collect();
+        let mut args = Vec::new();
+        for (i, binding) in compiled.stage.bindings.iter().enumerate() {
+            let name = match &binding.source {
+                BindingSource::Param(param) => Some(param.name()),
+                BindingSource::Scratch(name) => Some(name.as_str()),
+                _ => None,
+            };
+            if let Some(name) = name {
+                let read = &snapshots[name];
+                let write = buffers.get_mut(name).expect("writable buffer");
+                args.push(PackedArgRepr {
+                    read: read.as_ptr(),
+                    scratch: write.as_mut_ptr(),
+                    len: write.len(),
+                    element: widths[name],
+                });
+            } else {
+                let bytes = &mut inline[i];
+                args.push(PackedArgRepr {
+                    read: bytes.as_mut_ptr(),
+                    scratch: std::ptr::null_mut(),
+                    len: bytes.len(),
+                    element: 4,
+                });
+            }
+        }
+        let (workgroup, grid) = compiled.stage.launch.eval(&extents).expect("launch");
+        let mut status = [0; 4];
+        // SAFETY: all argument buffers remain alive and sized for the stage during the call.
+        unsafe { (compiled.entry())(0, workgroup[0] * grid[0], args.as_ptr(), args.len(), status.as_mut_ptr()) };
+        faulted |= status[0] != radix_kir_clif::abi::STATUS_OK;
+        for (binding, bytes) in compiled.stage.bindings.iter().zip(&inline) {
+            if matches!(binding.source, BindingSource::FaultRecord) {
+                faulted |= u32::from_le_bytes(bytes[..4].try_into().unwrap()) != 0;
+            }
+        }
+    }
+    let out = buffers[output]
+        .chunks_exact(4)
+        .map(|bytes| f32::from_le_bytes(bytes.try_into().unwrap()))
+        .collect();
+    (out, faulted)
+}
+
+#[test]
+fn virtual_space_grouped_sum_glyph_and_word_match_oracle_and_emit_clean_metal() {
+    let unit = lower_source_to_mir(
+        r#"
+space Samples {
+    axis i32 row ∈ [10, 20]
+    axis i32 col ∈ [1, 2]
+    axis i32 value ∈ [1, 2, 4]
+
+    without row ≡ 20 and col ≡ 1
+    without col ≡ 2 and value ≡ 2
+}
+
+space MaskedFault {
+    axis i32 row ∈ [10, 20]
+    axis i32 col ∈ [1, 2]
+    axis i32 value ∈ [1, 2, 4]
+
+    without row ≡ 20 and col ≡ 1
+    without value ≡ 4
+}
+
+space Wide {
+    axis i32 r ∈ [0, 1]
+    axis i32 c ∈ [0, 1]
+    axis i32 x ∈ 0 ‥ 25
+
+    without r ≡ 1 and c ≡ 0
+    without c ≡ 1 and x ≡ 24
+}
+
+@ public
+kernel totals() → tensor<f32, [2, 2]> {
+    return ∑ from Samples at [i, j, k] per [i, j] thread lane let p ∴ p.value ↦ f32
+}
+
+@ public
+kernel totals_word() → tensor<f32, [2, 2]> {
+    return reduce via sum from Samples at [i, j, k] per [i, j] thread lane let p ∴ p.value ↦ f32
+}
+
+@ public
+kernel row_totals() → tensor<f32, [2]> {
+    return ∑ from Samples at [i, j, k] per [i] thread lane let p ∴ p.value ↦ f32
+}
+
+@ public
+kernel indexed_totals(tensor<f32, [3]> table) → tensor<f32, [2, 2]> {
+    return ∑ from Samples at [i, j, k] per [i, j] thread lane let p ∴ table[k]
+}
+
+@ public
+kernel masked_fault_totals(tensor<f32, [2]> small) → tensor<f32, [2, 2]> {
+    return ∑ from MaskedFault at [i, j, k] per [i, j] thread lane let p ∴ small[k]
+}
+
+@ public
+kernel multi_chunk_totals() → tensor<f32, [2, 2]> {
+    return ∑ from Wide at [i, j, k] per [i, j] thread lane let p ∴ p.x ↦ f32
+}
+"#,
+    );
+    let (device, _, emissions) = radix_kir_lower::device_program::build_device_program_with_emissions(
+        &unit.validated,
+        &unit.interner,
+        &radix_mir::device::MirCompanionMap::default(),
+        None,
+        radix_kir_lower::device_program::DeviceProgramLifetime::SingleRun,
+        &unit.device_function_metadata,
+        &radix_kir_lower::device_program::DeviceProgramBuildOptions::default(),
+        None,
+    )
+    .expect("grouped sum device program");
+    assert_eq!(device.kernels.len(), 6);
+
+    let table = [10.0_f32, 20.0, 40.0];
+    let small = [10.0_f32, 20.0];
+    for (kernel, emission) in device.kernels.iter().zip(&emissions) {
+        let function = unit
+            .validated
+            .program()
+            .functions
+            .iter()
+            .find(|function| function.id == kernel.function)
+            .expect("function");
+        let name = unit.interner.resolve(function.name.expect("source name"));
+        let (expected, input, expect_staged): (Vec<f32>, Option<(&[f32], u32)>, bool) = match name {
+            "totals" | "totals_word" => (vec![7.0, 5.0, 0.0, 5.0], None, false),
+            "row_totals" => (vec![12.0, 5.0], None, false),
+            "indexed_totals" => (vec![70.0, 50.0, 0.0, 50.0], Some((&table, 3)), false),
+            "masked_fault_totals" => (vec![30.0, 30.0, 0.0, 30.0], Some((&small, 2)), true),
+            "multi_chunk_totals" => (vec![300.0, 276.0, 0.0, 276.0], None, false),
+            other => panic!("unexpected kernel {other}"),
+        };
+
+        let cpu = radix_kir_lower::profile::lower_kernel(
+            &unit.validated,
+            &unit.device_function_metadata,
+            kernel,
+            emission,
+            &radix_kir::Target::cranelift(),
+            radix_kir::Determinism::Deterministic,
+        )
+        .unwrap_or_else(|e| panic!("CPU KIR {name}: {e:?}"));
+        radix_kir::validate(&cpu[0], &radix_kir::Target::cranelift()).unwrap();
+        let (actual, faulted) = run_virtual_group_f32(&cpu[0], input, expected.len());
+        assert!(!faulted, "kernel {name} faulted unexpectedly");
+        assert_eq!(actual, expected, "kernel {name} mismatch");
+
+        let metal_kir = radix_kir_lower::profile::lower_kernel(
+            &unit.validated,
+            &unit.device_function_metadata,
+            kernel,
+            emission,
+            &radix_kir::Target::metal(),
+            radix_kir::Determinism::Deterministic,
+        )
+        .unwrap_or_else(|e| panic!("Metal KIR {name}: {e:?}"));
+        let program = &metal_kir[0];
+        radix_kir::validate(program, &radix_kir::Target::metal()).unwrap();
+        let staged = program
+            .scratch
+            .iter()
+            .any(|s| s.name == "virtual_terms" || s.name == "virtual_membership");
+        assert_eq!(staged, expect_staged, "kernel {name} scratch: {:?}", program.scratch);
+        let partials = program
+            .scratch
+            .iter()
+            .find(|s| s.name == "virtual_group_partials")
+            .unwrap_or_else(|| panic!("kernel {name} missing virtual_group_partials"));
+        let extents = radix_kir::NamedExtents::new();
+        if name == "totals" {
+            assert_eq!(partials.len.eval(&extents).unwrap(), 4);
+            use radix_kir::printer::Printer as _;
+            let printed = faber_emit_metal::kir::MetalPrinter
+                .print(program, &radix_kir::Target::metal())
+                .expect("Metal MSL print");
+            let msl = printed.artifact.text().expect("Metal MSL text");
+            assert!(!msl.contains("virtual_terms"), "{msl}");
+            assert!(!msl.contains("virtual_membership"), "{msl}");
+            assert!(msl.contains("virtual_group_partials"), "{msl}");
+            println!("=== EMITTED METAL FOR totals() ===\n{msl}");
+        }
+    }
+}

@@ -1269,3 +1269,277 @@ fn run_cpu_u64_buffer(program: &Program, output_name: &str) -> u64 {
     }
     u64::from_le_bytes(buffers[output_name].as_slice().try_into().unwrap())
 }
+
+fn run_cpu_f32_buffer(program: &Program, output_name: &str, count: usize) -> (Vec<f32>, bool) {
+    use radix_kir::{ConstantValue, NamedExtents, Type, printer::BindingSource};
+    use radix_kir_clif::{PackedArgRepr, kir::compile_lane_stage};
+    use std::collections::BTreeMap;
+
+    let extents = NamedExtents::new();
+    let mut buffers = BTreeMap::from([(output_name.to_owned(), vec![0u8; count * 4])]);
+    for scratch in &program.scratch {
+        let Type::Scalar(ty) = scratch.elem else {
+            panic!("scalar scratch")
+        };
+        let len = scratch.len.eval(&extents).unwrap() as usize * ty.size_bytes() as usize;
+        buffers.insert(scratch.name.clone(), vec![0; len.max(4)]);
+    }
+    let mut faulted = false;
+    for stage in 0..program.stages.len() {
+        let compiled = compile_lane_stage(program, &Target::cranelift(), stage)
+            .unwrap_or_else(|error| panic!("CPU stage {stage}: {error:?}"));
+        let snapshots = buffers.clone();
+        let mut inline: Vec<Vec<u8>> = compiled
+            .stage
+            .bindings
+            .iter()
+            .map(|binding| match &binding.source {
+                BindingSource::Constants(block) => block
+                    .pack(|value| match value {
+                        ConstantValue::Window(_) => {
+                            Ok::<_, String>([0u32.to_le_bytes(), u32::MAX.to_le_bytes()].concat())
+                        }
+                        other => panic!("unexpected constant {other:?}"),
+                    })
+                    .unwrap(),
+                BindingSource::FaultRecord => vec![0; 16],
+                _ => vec![],
+            })
+            .collect();
+        let mut args = Vec::new();
+        for (i, binding) in compiled.stage.bindings.iter().enumerate() {
+            let name = match &binding.source {
+                BindingSource::Param(param) => Some(param.name()),
+                BindingSource::Scratch(name) => Some(name.as_str()),
+                _ => None,
+            };
+            if let Some(name) = name {
+                let read = &snapshots[name];
+                let write = buffers.get_mut(name).unwrap();
+                args.push(PackedArgRepr {
+                    read: read.as_ptr(),
+                    scratch: write.as_mut_ptr(),
+                    len: write.len(),
+                    element: 4,
+                });
+            } else {
+                let bytes = &mut inline[i];
+                args.push(PackedArgRepr {
+                    read: bytes.as_mut_ptr(),
+                    scratch: std::ptr::null_mut(),
+                    len: bytes.len(),
+                    element: 4,
+                });
+            }
+        }
+        let (workgroup, grid) = compiled.stage.launch.eval(&extents).unwrap();
+        let mut status = [0; 4];
+        // SAFETY: arguments and backing buffers remain alive during this call.
+        unsafe {
+            (compiled.entry())(
+                0,
+                workgroup[0] * grid[0],
+                args.as_ptr(),
+                args.len(),
+                status.as_mut_ptr(),
+            );
+        }
+        faulted |= status[0] != 0;
+    }
+    let values = buffers[output_name]
+        .chunks_exact(4)
+        .map(|bytes| f32::from_le_bytes(bytes.try_into().unwrap()))
+        .collect();
+    (values, faulted)
+}
+
+#[test]
+fn virtual_grouped_sum_preserves_empty_buckets_fuses_and_guards_faults() {
+    use crate::scan::{KEY_VAR_BASE, KeyAxis, ScanGroup};
+    use radix_kir::build::expr::{eq, lit_f32, ne, not, select};
+
+    let make_samples = |axes: &[usize]| {
+        let mut spec = virtual_spec(FoldOp::Sum, 5, false);
+        spec.count = Size::lit(12);
+        spec.output_elem = ScalarType::F32;
+        let i = VarId(TERM_VAR_BASE);
+        let j = VarId(TERM_VAR_BASE + 1);
+        let k = VarId(TERM_VAR_BASE + 2);
+        let domain = spec.virtual_domain.as_mut().unwrap();
+        domain.result_presence = None;
+        domain.extents = vec![2, 2, 3];
+        domain.term.coords = vec![i, j, k];
+        domain.term.value = select(
+            eq(Expr::Var(k), lit_u64(0)),
+            lit_f32(1.0),
+            select(eq(Expr::Var(k), lit_u64(1)), lit_f32(2.0), lit_f32(4.0)),
+        );
+        domain.membership.as_mut().unwrap().value = and(
+            not(and(
+                eq(Expr::Var(i), lit_u64(1)),
+                eq(Expr::Var(j), lit_u64(0)),
+            )),
+            not(and(
+                eq(Expr::Var(j), lit_u64(1)),
+                eq(Expr::Var(k), lit_u64(1)),
+            )),
+        );
+        spec.group = Some(ScanGroup {
+            axes: axes
+                .iter()
+                .enumerate()
+                .map(|(axis_index, &axis)| {
+                    let base = KEY_VAR_BASE + (axis_index as u32) * crate::scan::KEY_VAR_SPAN;
+                    let coords = vec![VarId(base), VarId(base + 1), VarId(base + 2)];
+                    KeyAxis {
+                        min: 0,
+                        extent: domain.extents[axis],
+                        block: vec![],
+                        value: convert(Expr::Var(coords[axis]), ScalarType::I64),
+                        coords,
+                    }
+                })
+                .collect(),
+        });
+        spec
+    };
+
+    // Two-coordinate and single-coordinate grouped sums fuse without virtual_terms.
+    for (axes, expected) in [
+        (&[0, 1][..], vec![7.0, 5.0, 0.0, 5.0]),
+        (&[0][..], vec![12.0, 5.0]),
+        (&[1][..], vec![7.0, 10.0]),
+    ] {
+        let spec = make_samples(axes);
+        for target in [Target::cranelift(), Target::metal()] {
+            let program = build(&spec, &target, KernelTier::Default).unwrap();
+            radix_kir::validate(&program, &target).unwrap();
+            assert!(
+                program
+                    .scratch
+                    .iter()
+                    .all(|s| s.name != "virtual_terms" && s.name != "virtual_membership"),
+                "fused grouped sum must not allocate per-point terms scratch: {:?}",
+                program.scratch
+            );
+            assert!(
+                program
+                    .scratch
+                    .iter()
+                    .any(|s| s.name == "virtual_group_partials"),
+                "expected bounded virtual_group_partials scratch: {:?}",
+                program.scratch
+            );
+            if target.kind == TargetKind::Cranelift {
+                let (out, faulted) = run_cpu_f32_buffer(&program, "out", expected.len());
+                assert!(!faulted);
+                assert_eq!(out, expected);
+            } else {
+                let mut memory = Memory::new()
+                    .with_buffer("out", Buffer::zeroed(ScalarType::F32, expected.len()));
+                run(&program, &mut memory).unwrap();
+                assert_eq!(memory.buffer("out").unwrap().f32s(), expected);
+            }
+        }
+    }
+
+    // Masked faulting term stays staged and never evaluates excluded points.
+    let mut faulting = make_samples(&[0, 1]);
+    faulting.virtual_domain.as_mut().unwrap().term.block = vec![Stmt::If {
+        cond: and(
+            eq(Expr::Var(VarId(TERM_VAR_BASE)), lit_u64(1)),
+            eq(Expr::Var(VarId(TERM_VAR_BASE + 1)), lit_u64(0)),
+        ),
+        then_block: vec![Stmt::Fault(FaultRecord {
+            code: radix_kir::FAULT_FATAL_BOUNDS,
+            detail: None,
+        })],
+        else_block: vec![],
+    }];
+    let program = build(&faulting, &Target::cranelift(), KernelTier::Default).unwrap();
+    radix_kir::validate(&program, &Target::cranelift()).unwrap();
+    assert!(
+        program.scratch.iter().any(|s| s.name == "virtual_terms"),
+        "faulting term must remain staged"
+    );
+    let (out, faulted) = run_cpu_f32_buffer(&program, "out", 4);
+    assert!(!faulted);
+    assert_eq!(out, vec![7.0, 5.0, 0.0, 5.0]);
+
+    // Multi-chunk partial workgroup (100 elements -> 2 chunks of 64 and 36).
+    let mut multi = virtual_spec(FoldOp::Sum, 5, false);
+    multi.count = Size::lit(100);
+    multi.output_elem = ScalarType::F32;
+    let i = VarId(TERM_VAR_BASE);
+    let j = VarId(TERM_VAR_BASE + 1);
+    let k = VarId(TERM_VAR_BASE + 2);
+    let domain = multi.virtual_domain.as_mut().unwrap();
+    domain.result_presence = None;
+    domain.extents = vec![2, 2, 25];
+    domain.term.coords = vec![i, j, k];
+    domain.term.value = convert(Expr::Var(k), ScalarType::F32);
+    domain.membership.as_mut().unwrap().value = and(
+        not(and(
+            eq(Expr::Var(i), lit_u64(1)),
+            eq(Expr::Var(j), lit_u64(0)),
+        )),
+        not(and(
+            eq(Expr::Var(j), lit_u64(1)),
+            eq(Expr::Var(k), lit_u64(24)),
+        )),
+    );
+    multi.group = Some(ScanGroup {
+        axes: [0, 1]
+            .into_iter()
+            .enumerate()
+            .map(|(axis_index, axis)| {
+                let base = KEY_VAR_BASE + (axis_index as u32) * crate::scan::KEY_VAR_SPAN;
+                let coords = vec![VarId(base), VarId(base + 1), VarId(base + 2)];
+                KeyAxis {
+                    min: 0,
+                    extent: 2,
+                    block: vec![],
+                    value: convert(Expr::Var(coords[axis]), ScalarType::I64),
+                    coords,
+                }
+            })
+            .collect(),
+    });
+    for target in [Target::cranelift(), Target::metal()] {
+        let program = build(&multi, &target, KernelTier::Default).unwrap();
+        radix_kir::validate(&program, &target).unwrap();
+        let expected = vec![300.0, 276.0, 0.0, 276.0];
+        if target.kind == TargetKind::Cranelift {
+            let (out, faulted) = run_cpu_f32_buffer(&program, "out", 4);
+            assert!(!faulted);
+            assert_eq!(out, expected);
+        } else {
+            let mut memory = Memory::new().with_buffer("out", Buffer::zeroed(ScalarType::F32, 4));
+            run(&program, &mut memory).unwrap();
+            assert_eq!(memory.buffer("out").unwrap().f32s(), expected);
+        }
+    }
+
+    // Invalid keys remain refused.
+    let mut bad_expr = make_samples(&[0]);
+    bad_expr.group.as_mut().unwrap().axes[0].value =
+        add(Expr::Var(VarId(KEY_VAR_BASE)), lit_u64(1));
+    assert!(build(&bad_expr, &Target::cranelift(), KernelTier::Default).is_err());
+
+    let mut dup_axis = make_samples(&[0, 0]);
+    assert!(build(&dup_axis, &Target::cranelift(), KernelTier::Default).is_err());
+    dup_axis.group.as_mut().unwrap().axes[1].extent = 1;
+    assert!(build(&dup_axis, &Target::cranelift(), KernelTier::Default).is_err());
+
+    // Empty domain writes additive identity into every bucket.
+    let mut empty = make_samples(&[0, 1]);
+    empty.count = Size::lit(0);
+    empty.virtual_domain.as_mut().unwrap().extents = vec![0, 2, 3];
+    let program = build(&empty, &Target::cranelift(), KernelTier::Default).unwrap();
+    radix_kir::validate(&program, &Target::cranelift()).unwrap();
+    let (out, faulted) = run_cpu_f32_buffer(&program, "out", 4);
+    assert!(!faulted);
+    assert_eq!(out, vec![0.0, 0.0, 0.0, 0.0]);
+    // Also ensure ne is referenced for non-warning cleanliness if unused.
+    let _ = ne(lit_u64(0), lit_u64(0));
+}

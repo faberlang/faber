@@ -224,7 +224,12 @@ impl FunctionBuilder<'_> {
             reduction;
         if (!selected_grid && !self.is_lane_region(expr))
             || (reduction.group.is_some()
-                && !matches!(op, radix_hir::HirReductionOp::ArgMax | radix_hir::HirReductionOp::ArgMin))
+                && !matches!(
+                    op,
+                    radix_hir::HirReductionOp::ArgMax
+                        | radix_hir::HirReductionOp::ArgMin
+                        | radix_hir::HirReductionOp::Sum
+                ))
             || !reduction.lockstep.is_empty()
         {
             self.errors
