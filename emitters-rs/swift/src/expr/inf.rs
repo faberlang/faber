@@ -1194,6 +1194,28 @@ fn generate_into_inf(
 ) -> Result<bool, CodegenError> {
     if float_source(codegen, source) {
         let (rule, _) = rounding_rule(codegen, params);
+        // A `ConversioFault` channel (with no `⊥` recovery) throws the typed
+        // out-of-range member from a guard-let IIFE instead of trapping
+        // through `faberFailOr`; the `inf` target's fault name is `integer`,
+        // as in the trap message below. Off that channel the trap is kept.
+        if recovery.is_none()
+            && codegen.can_throw()
+            && let Some(fault_target) =
+                super::conversio_fault::enclosing_conversio_fault_target(codegen)
+        {
+            writer.write("try ({ guard let _fabconv = faberMFromDouble(Double(");
+            super::generate_expr(codegen, source, writer)?;
+            writer.write(&format!("), \"{rule}\") else {{ "));
+            super::conversio_fault::write_throw(
+                writer,
+                &fault_target,
+                super::conversio_fault::FaultVariant::OutOfRange,
+                "float",
+                "integer",
+            );
+            writer.write(" }; return _fabconv })()");
+            return Ok(true);
+        }
         writer.write("(faberMFromDouble(Double(");
         super::generate_expr(codegen, source, writer)?;
         writer.write(&format!("), \"{rule}\") ?? "));
@@ -1221,6 +1243,35 @@ fn generate_into_inf(
                 Type::Primitive(Primitive::Ascii) | Type::BoundedAscii { .. }
             )
         });
+        // `faberMParse` returns `nil` for a malformed token and for one over
+        // its size ceiling alike, so a `ConversioFault` channel (with no `⊥`
+        // recovery) throws `Failed` for every nil — the helper itself is not
+        // refactored to tell the two apart. Off that channel the trap below
+        // is kept.
+        if recovery.is_none()
+            && codegen.can_throw()
+            && let Some(fault_target) =
+                super::conversio_fault::enclosing_conversio_fault_target(codegen)
+        {
+            writer.write("try ({ guard let _fabconv = faberMParse(");
+            if source_is_ascii {
+                writer.write("String(decoding: ");
+                super::generate_expr(codegen, source, writer)?;
+                writer.write(", as: UTF8.self)");
+            } else {
+                super::generate_expr(codegen, source, writer)?;
+            }
+            writer.write(&format!(", {base}) else {{ "));
+            super::conversio_fault::write_throw(
+                writer,
+                &fault_target,
+                super::conversio_fault::FaultVariant::Failed,
+                "text",
+                "integer",
+            );
+            writer.write(" }; return _fabconv })()");
+            return Ok(true);
+        }
         writer.write("(faberMParse(");
         if source_is_ascii {
             writer.write("String(decoding: ");
