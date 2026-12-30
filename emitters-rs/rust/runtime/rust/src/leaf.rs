@@ -35,6 +35,14 @@ impl HostDispatch for LeafDispatch {
         if normalized_route == "tempus:dormiet" {
             return crate::timer::start(&opener_args(&request.opener), responses, cancellation);
         }
+        if crate::leaf_wait::is_wait_route(&normalized_route) {
+            return crate::leaf_wait::start(
+                &normalized_route,
+                &opener_args(&request.opener),
+                responses,
+                cancellation,
+            );
+        }
         // Runtime dispatch starts after releasing the conversation lock, so
         // responses may safely lock it. Keep ordinary leaf work on a worker:
         // several routes can block on I/O, and startup should remain
@@ -88,6 +96,35 @@ impl HostDispatch for LeafDispatch {
             }
         });
         Ok(())
+    }
+}
+
+pub(crate) fn deliver_leaf_result(
+    responses: &ResponseSender,
+    cancellation: &Cancellation,
+    result: Result<Reply, faber_leaf::LeafError>,
+) -> bool {
+    if cancellation.is_cancelled() {
+        drop(responses.cancel());
+        return false;
+    }
+    match result {
+        Ok(reply) => {
+            if send_reply(responses, reply).is_err() && cancellation.is_cancelled() {
+                drop(responses.cancel());
+                return false;
+            }
+            true
+        }
+        Err(error) => {
+            if error.kind() == faber_leaf::LeafErrorKind::Cancelled {
+                drop(responses.cancel());
+                false
+            } else {
+                drop(responses.error_with_facts(error.kind().variant_name(), error.path()));
+                true
+            }
+        }
     }
 }
 
