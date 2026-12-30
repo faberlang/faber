@@ -1,8 +1,6 @@
-Fix Python emitter d64 sqrt and store quantization
+Pin library export roots with characterization tests
 
-Decimal sqrt now roots at max(8, operand scale) instead of scale 0
-for integer-scale operands, preserving wider operand scales, and
-d64 stores (declarations, assignments, returns, int conversions,
-and literals) quantize half-even to 8 decimal places. The decimal
-sqrt expectation in the Python emitter verification suite is
-unchanged because it already matches the ruled corpus oracle.
+Record the declared-entry facade surface, the entryless three-root
+inventory, and the invalid-archive asymmetry as regression tests, plus a
+design note comparing root options for a future operator decision. No
+manifest syntax, default selection, or export semantics change.

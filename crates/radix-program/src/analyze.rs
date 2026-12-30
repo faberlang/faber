@@ -3900,6 +3900,10 @@ mod sinking_contract_collision_test;
 #[path = "source_closure_test.rs"]
 mod source_closure_test;
 
+#[cfg(test)]
+#[path = "library_export_compat_test.rs"]
+mod library_export_compat_test;
+
 #[cfg(all(test, feature = "hir-fhir"))]
 #[path = "sink_into_rust_tier_test.rs"]
 mod sink_into_rust_tier_test;
