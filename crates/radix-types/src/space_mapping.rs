@@ -47,6 +47,15 @@ pub fn numeric_count(
     }
 }
 
+/// Prove a concrete admitted-member count reaches a bounded threshold.
+/// Unknown predicates and unresolved size parameters never establish a bound.
+#[must_use]
+pub fn count_at_least(space: &SpaceRef, types: &mut TypeTable, bound: u128) -> bool {
+    let mut arena = SpaceExprArena::default();
+    matches!(member_count(space, types, &mut arena), Ok(Some(SpaceMemberCount::Exact(id)))
+        if arena.proves_at_least(id, bound))
+}
+
 /// Failure to resolve or count a mapping operand.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MappingCountError {

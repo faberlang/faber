@@ -3,14 +3,23 @@ use super::*;
 use radix_hir::HirCallArg;
 
 use radix_types::space_count::SpaceCount;
-use radix_types::space_mapping::{SpaceMappingOperands, mapping_operands, numeric_count};
+use radix_types::space_mapping::{SpaceMappingOperands, count_at_least, mapping_operands, numeric_count};
+
+// Indexed ordinals below this bound have only one possibly nonzero digit
+// whenever the exact output radix is known to be at least this large.
+const SMALL_ORDINAL_BOUND: u128 = 1_u128 << 64;
+
+enum MappingOutputs {
+    Exact(SpaceCount),
+    AtLeastSmallBound,
+}
 
 impl FunctionBuilder<'_> {
     fn mapping_info(
         &mut self,
         space: &radix_types::SpaceRef,
         span: Span,
-    ) -> Option<(SpaceMappingOperands, SpaceCount, SpaceCount)> {
+    ) -> Option<(SpaceMappingOperands, SpaceCount, MappingOutputs)> {
         let mut types = self.types.clone();
         let Ok(Some(info)) = mapping_operands(space, &mut types) else {
             self.errors
@@ -42,14 +51,22 @@ impl FunctionBuilder<'_> {
         // The empty domain has exactly one mapping even when the codomain is
         // too large to materialize; it has no observable output digits.
         if inputs == SpaceCount::ZERO {
-            return Some((info, inputs, SpaceCount::ZERO));
+            return Some((info, inputs, MappingOutputs::Exact(SpaceCount::ZERO)));
         }
-        let Ok(outputs) = numeric_count(&info.codomain, &mut types) else {
-            self.errors.push(MirError::not_yet(
-                span,
-                "mapping operation requires a materializable output count",
-            ));
-            return None;
+        let outputs = match numeric_count(&info.codomain, &mut types) {
+            Ok(outputs) => MappingOutputs::Exact(outputs),
+            Err(radix_types::space_mapping::MappingNumericError::BudgetExceeded)
+                if count_at_least(&info.codomain, &mut types, SMALL_ORDINAL_BOUND) =>
+            {
+                MappingOutputs::AtLeastSmallBound
+            }
+            Err(_) => {
+                self.errors.push(MirError::not_yet(
+                    span,
+                    "mapping operation requires a materializable or bounded output count",
+                ));
+                return None;
+            }
         };
         Some((info, inputs, outputs))
     }
@@ -66,35 +83,6 @@ impl FunctionBuilder<'_> {
             ty,
             span,
         )
-    }
-
-    fn mapping_payload(&mut self, value: MirOperand, point_ty: MirType, span: Span) -> MirOperand {
-        let place = self.assign_temp_place(MirValueKind::Operand(value), point_ty, span);
-        let mut tag = place.clone();
-        tag.projections
-            .push(MirProjection::Index(MirOperand::Constant(MirConstant::Int(0))));
-        let boolean = MirType::semantic(self.types.primitive(Primitive::Bool));
-        let indexed = self.binary_temp(
-            MirBinOp::Eq,
-            MirOperand::Place(tag),
-            MirOperand::Constant(MirConstant::Int(0)),
-            boolean,
-            span,
-        );
-        let valid = self.fresh_block(span);
-        let invalid = self.fresh_block(span);
-        self.terminate_current(
-            MirTerminatorKind::Branch { condition: indexed, then_block: valid, else_block: invalid },
-            span,
-        );
-        self.switch_to(invalid);
-        self.mapping_trap(span);
-        self.switch_to(valid);
-        let mut payload = place;
-        payload
-            .projections
-            .push(MirProjection::Index(MirOperand::Constant(MirConstant::Int(1))));
-        MirOperand::Place(payload)
     }
 
     pub(in crate::lower) fn mapping_construct(
@@ -264,6 +252,84 @@ impl FunctionBuilder<'_> {
         Some(())
     }
 
+    // Nonnegative ordinals below 2^64 are valid when the input is nonempty
+    // and the output count is proven at least 2^64. Larger values may be valid,
+    // but need the full radix and therefore receive an explicit budget refusal.
+    fn mapping_check_small_ordinal(&mut self, ordinal: MirOperand, span: Span) -> Option<()> {
+        let inf = self.mapping_inf()?;
+        let boolean = MirType::semantic(self.types.primitive(Primitive::Bool));
+        let zero = self.mapping_constant(&SpaceCount::ZERO, inf, span);
+        let cap = self.mapping_constant(&SpaceCount::from(SMALL_ORDINAL_BOUND), inf, span);
+        let check_bound = self.fresh_block(span);
+        let invalid = self.fresh_block(span);
+        let too_large = self.fresh_block(span);
+        let done = self.fresh_block(span);
+        let nonnegative = self.binary_temp(MirBinOp::GtEq, ordinal.clone(), zero, boolean, span);
+        self.terminate_current(
+            MirTerminatorKind::Branch { condition: nonnegative, then_block: check_bound, else_block: invalid },
+            span,
+        );
+        self.switch_to(invalid);
+        self.mapping_trap(span);
+        self.switch_to(check_bound);
+        let within = self.binary_temp(MirBinOp::Lt, ordinal, cap, boolean, span);
+        self.terminate_current(
+            MirTerminatorKind::Branch { condition: within, then_block: done, else_block: too_large },
+            span,
+        );
+        self.switch_to(too_large);
+        let never = MirType::semantic(self.types.primitive(Primitive::Never));
+        self.append_stmt(MirStatement {
+            kind: MirStatementKind::RuntimeCall {
+                destination: None,
+                call: MirRuntimeCall {
+                    intrinsic: MirIntrinsic::Panic,
+                    args: vec![MirOperand::Constant(MirConstant::String(
+                        self.context.diagnostics.mapping_small_ordinal_budget,
+                    ))],
+                    return_ty: never,
+                },
+            },
+            span,
+        });
+        self.terminate_current(MirTerminatorKind::Unreachable, span);
+        self.switch_to(done);
+        Some(())
+    }
+
+    fn mapping_small_digit(
+        &mut self,
+        ordinal: MirOperand,
+        key: MirOperand,
+        inputs: &SpaceCount,
+        span: Span,
+    ) -> Option<MirOperand> {
+        let inf = self.mapping_inf()?;
+        let boolean = MirType::semantic(self.types.primitive(Primitive::Bool));
+        let last = self.mapping_constant(&inputs.checked_sub(&SpaceCount::ONE)?, inf, span);
+        let is_last = self.binary_temp(MirBinOp::Eq, key, last, boolean, span);
+        let last_block = self.fresh_block(span);
+        let earlier = self.fresh_block(span);
+        let done = self.fresh_block(span);
+        let result = self.next_local_id();
+        self.storage
+            .locals
+            .push(MirLocalDecl { id: result, name: None, ty: inf, mutable: true, span });
+        self.terminate_current(
+            MirTerminatorKind::Branch { condition: is_last, then_block: last_block, else_block: earlier },
+            span,
+        );
+        self.switch_to(last_block);
+        self.assign(MirPlace::local(result), ordinal, inf, span);
+        self.terminate_current(MirTerminatorKind::Goto(done), span);
+        self.switch_to(earlier);
+        let zero = self.mapping_constant(&SpaceCount::ZERO, inf, span);
+        self.assign(MirPlace::local(result), zero, inf, span);
+        self.terminate_current(MirTerminatorKind::Goto(done), span);
+        self.switch_to(done);
+        Some(MirOperand::Place(MirPlace::local(result)))
+    }
+
     pub(super) fn lower_mapping_lookup(
         &mut self,
         space: &radix_types::SpaceRef,
@@ -282,7 +348,12 @@ impl FunctionBuilder<'_> {
         let value = self.assign_temp(MirValueKind::Operand(value), source_ty, index.span);
         let ordinal = self.convert_space_operand(value, source_ty.semantic_id(), inf, index.span)?;
         let ordinal = self.assign_temp(MirValueKind::Operand(ordinal), inf, expr.span);
-        self.mapping_check_ordinal(ordinal.clone(), &inputs, &outputs, expr.span)?;
+        match &outputs {
+            MappingOutputs::Exact(outputs) => {
+                self.mapping_check_ordinal(ordinal.clone(), &inputs, outputs, expr.span)?
+            }
+            MappingOutputs::AtLeastSmallBound => self.mapping_check_small_ordinal(ordinal.clone(), expr.span)?,
+        }
         let point_ty = self.expr_ty(expr)?;
         Some(self.mapping_construct(ordinal, point_ty, expr.span))
     }
@@ -295,10 +366,360 @@ impl FunctionBuilder<'_> {
         }
         let point_ty = self.expr_ty(point)?;
         let value = self.lower_expr_value(point)?;
-        let ordinal = self.mapping_payload(value, point_ty, expr.span);
+        let ordinal = self.mapping_ordinal_value(value, point_ty, expr)?;
         let inf = self.mapping_inf()?;
         let result_ty = self.expr_ty(expr)?;
         self.convert_space_operand(ordinal, inf.semantic_id(), result_ty, expr.span)
+    }
+
+    /// Recover the canonical ordinal of an already evaluated mapping point.
+    /// This is shared by explicit inverse queries and mapping-valued keys.
+    fn mapping_ordinal_value(
+        &mut self,
+        value: MirOperand,
+        point_ty: MirType,
+        expr: &HirExpression,
+    ) -> Option<MirOperand> {
+        let Type::Point(space) = self.normalized_type(point_ty.semantic_id()).clone() else {
+            return None;
+        };
+        let mut scratch = self.types.clone();
+        let info = mapping_operands(&space, &mut scratch).ok()??;
+        // Check the dense extent before asking for a member count: a constrained
+        // count itself can visit every dense position. Indexed points must remain
+        // available even when this preflight cannot resolve or afford the domain.
+        let descriptor = self
+            .types
+            .resolve_space_ref_domain_readonly(&info.domain)
+            .ok()
+            .flatten()
+            .and_then(|spec| super::space::SpaceLoweringDescriptor::from_spec(&spec, self.types).ok());
+        let inputs = descriptor.and_then(|descriptor| {
+            if descriptor.is_constantly_false || descriptor.capacity() == 0 {
+                Some(SpaceCount::ZERO)
+            } else if descriptor.capacity() <= 256 {
+                numeric_count(&info.domain, &mut scratch).ok()
+            } else {
+                None
+            }
+        });
+        let counts = inputs.and_then(|inputs| {
+            let outputs = if inputs == SpaceCount::ZERO {
+                Some(SpaceCount::ONE)
+            } else {
+                let affordable = self
+                    .types
+                    .resolve_space_ref_domain_readonly(&info.codomain)
+                    .ok()
+                    .flatten()
+                    .and_then(|spec| super::space::SpaceLoweringDescriptor::from_spec(&spec, self.types).ok())
+                    .is_some_and(|d| d.is_unconstrained || d.is_constantly_false || d.capacity() <= 256);
+                if affordable {
+                    numeric_count(&info.codomain, &mut scratch).ok()
+                } else {
+                    None
+                }
+            }?;
+            Some((inputs, outputs))
+        });
+        let place = self.assign_temp_place(MirValueKind::Operand(value), point_ty, expr.span);
+        let mut tag = place.clone();
+        tag.projections
+            .push(MirProjection::Index(MirOperand::Constant(MirConstant::Int(0))));
+        let mut payload = place;
+        payload
+            .projections
+            .push(MirProjection::Index(MirOperand::Constant(MirConstant::Int(1))));
+        let inf = self.mapping_inf()?;
+        let result = self.next_local_id();
+        self.storage
+            .locals
+            .push(MirLocalDecl { id: result, name: None, ty: inf, mutable: true, span: expr.span });
+        let boolean = MirType::semantic(self.types.primitive(Primitive::Bool));
+        let indexed = self.fresh_block(expr.span);
+        let closure = self.fresh_block(expr.span);
+        let done = self.fresh_block(expr.span);
+        let is_indexed = self.binary_temp(
+            MirBinOp::Eq,
+            MirOperand::Place(tag.clone()),
+            MirOperand::Constant(MirConstant::Int(0)),
+            boolean,
+            expr.span,
+        );
+        self.terminate_current(
+            MirTerminatorKind::Branch { condition: is_indexed, then_block: indexed, else_block: closure },
+            expr.span,
+        );
+        self.switch_to(indexed);
+        self.assign(MirPlace::local(result), MirOperand::Place(payload.clone()), inf, expr.span);
+        self.terminate_current(MirTerminatorKind::Goto(done), expr.span);
+        self.switch_to(closure);
+        if let Some((inputs, outputs)) = counts.filter(|_| info.refinements.is_empty()) {
+            self.mapping_inverse_closure(&info, &inputs, &outputs, tag, payload, result, done, expr)?;
+        } else {
+            self.mapping_inverse_refusal(expr.span);
+        }
+        self.switch_to(done);
+        Some(MirOperand::Place(MirPlace::local(result)))
+    }
+
+    fn mapping_inverse_refusal(&mut self, span: Span) {
+        let never = MirType::semantic(self.types.primitive(Primitive::Never));
+        self.append_stmt(MirStatement {
+            kind: MirStatementKind::RuntimeCall {
+                destination: None,
+                call: MirRuntimeCall {
+                    intrinsic: MirIntrinsic::Panic,
+                    args: vec![MirOperand::Constant(MirConstant::String(
+                        self.context.diagnostics.mapping_inverse_budget,
+                    ))],
+                    return_ty: never,
+                },
+            },
+            span,
+        });
+        self.terminate_current(MirTerminatorKind::Unreachable, span);
+    }
+
+    // Bound both the number of closure evaluations and the maximum accumulated
+    // ordinal width. Constrained lookup can scan the dense capacity, so it is
+    // bounded separately by the same 256-position limit.
+    fn mapping_inverse_closure(
+        &mut self,
+        info: &SpaceMappingOperands,
+        inputs: &SpaceCount,
+        outputs: &SpaceCount,
+        tag: MirPlace,
+        payload: MirPlace,
+        result: MirLocalId,
+        done: MirBlockId,
+        expr: &HirExpression,
+    ) -> Option<()> {
+        let span = expr.span;
+        let inf = self.mapping_inf()?;
+        let count = inputs.to_u128();
+        let spec = self
+            .types
+            .resolve_space_ref_domain_readonly(&info.domain)
+            .ok()
+            .flatten();
+        let descriptor = spec
+            .as_ref()
+            .and_then(|s| super::space::SpaceLoweringDescriptor::from_spec(s, self.types).ok());
+        let affordable = count.is_some_and(|n| n <= 256 && n.saturating_mul(u128::from(outputs.bit_len())) <= 4096)
+            && (inputs == &SpaceCount::ZERO || descriptor.as_ref().is_some_and(|d| d.capacity() <= 256));
+        if !affordable {
+            self.mapping_inverse_refusal(span);
+            return Some(());
+        }
+        let zero = self.mapping_constant(&SpaceCount::ZERO, inf, span);
+        self.assign(MirPlace::local(result), zero, inf, span);
+        if inputs == &SpaceCount::ZERO {
+            self.terminate_current(MirTerminatorKind::Goto(done), span);
+            return Some(());
+        }
+        let spec = spec?;
+        let Some(point_id) = self
+            .types
+            .types()
+            .iter()
+            .position(|ty| matches!(ty, Type::Point(space) if self.types.space_refs_equal(space, &info.domain)))
+        else {
+            self.mapping_inverse_refusal(span);
+            return Some(());
+        };
+        let point_ty = MirType::semantic(TypeId(u32::try_from(point_id).ok()?));
+        let index = self.next_local_id();
+        self.storage
+            .locals
+            .push(MirLocalDecl { id: index, name: None, ty: inf, mutable: true, span });
+        let zero = self.mapping_constant(&SpaceCount::ZERO, inf, span);
+        self.assign(MirPlace::local(index), zero, inf, span);
+        let condition = self.fresh_block(span);
+        let body = self.fresh_block(span);
+        let step = self.fresh_block(span);
+        self.terminate_current(MirTerminatorKind::Goto(condition), span);
+        self.switch_to(condition);
+        let limit = self.mapping_constant(inputs, inf, span);
+        let boolean = MirType::semantic(self.types.primitive(Primitive::Bool));
+        let more = self.binary_temp(MirBinOp::Lt, MirOperand::Place(MirPlace::local(index)), limit, boolean, span);
+        self.terminate_current(
+            MirTerminatorKind::Branch { condition: more, then_block: body, else_block: done },
+            span,
+        );
+        self.switch_to(body);
+        let key =
+            self.lower_space_lookup_operand(&spec, MirOperand::Place(MirPlace::local(index)), inf, point_ty, span)?;
+        let key = self.assign_temp_place(MirValueKind::Operand(key), point_ty, span);
+        let digit = self.next_local_id();
+        self.storage
+            .locals
+            .push(MirLocalDecl { id: digit, name: None, ty: inf, mutable: true, span });
+        let identity = self.fresh_block(span);
+        let next = self.fresh_block(span);
+        let is_identity = self.binary_temp(
+            MirBinOp::Eq,
+            MirOperand::Place(tag.clone()),
+            MirOperand::Constant(MirConstant::Int(1)),
+            boolean,
+            span,
+        );
+        self.terminate_current(
+            MirTerminatorKind::Branch { condition: is_identity, then_block: identity, else_block: next },
+            span,
+        );
+        self.switch_to(identity);
+        if let Some(value) = self.mapping_inverse_identity_digit(info, &key, index, expr) {
+            self.assign(MirPlace::local(digit), value, inf, span);
+            self.terminate_current(MirTerminatorKind::Goto(step), span);
+        } else {
+            self.mapping_inverse_refusal(span);
+        }
+        self.switch_to(next);
+        let constant = self.fresh_block(span);
+        let mut next = self.fresh_block(span);
+        let is_constant = self.binary_temp(
+            MirBinOp::Eq,
+            MirOperand::Place(tag.clone()),
+            MirOperand::Constant(MirConstant::Int(2)),
+            boolean,
+            span,
+        );
+        self.terminate_current(
+            MirTerminatorKind::Branch { condition: is_constant, then_block: constant, else_block: next },
+            span,
+        );
+        self.switch_to(constant);
+        self.assign(MirPlace::local(digit), MirOperand::Place(payload.clone()), inf, span);
+        self.terminate_current(MirTerminatorKind::Goto(step), span);
+        for (axis_index, axis) in spec.axes.iter().enumerate() {
+            if !matches!(self.types.get(axis.ty), Type::Primitive(Primitive::Bool)) {
+                continue;
+            }
+            self.switch_to(next);
+            let branch = self.fresh_block(span);
+            next = self.fresh_block(span);
+            let axis_tag = i64::try_from(axis_index).ok()?.checked_add(3)?;
+            let matches = self.binary_temp(
+                MirBinOp::Eq,
+                MirOperand::Place(tag.clone()),
+                MirOperand::Constant(MirConstant::Int(axis_tag)),
+                boolean,
+                span,
+            );
+            self.terminate_current(
+                MirTerminatorKind::Branch { condition: matches, then_block: branch, else_block: next },
+                span,
+            );
+            self.switch_to(branch);
+            let mut field = key.clone();
+            field.projections.push(MirProjection::Field(axis.name));
+            let yes = self.fresh_block(span);
+            let no = self.fresh_block(span);
+            let selected = self.next_local_id();
+            self.storage
+                .locals
+                .push(MirLocalDecl { id: selected, name: None, ty: inf, mutable: true, span });
+            let decode = self.fresh_block(span);
+            self.terminate_current(
+                MirTerminatorKind::Branch { condition: MirOperand::Place(field), then_block: yes, else_block: no },
+                span,
+            );
+            self.switch_to(yes);
+            let base = self.mapping_constant(&SpaceCount::from(1_u128 << 65), inf, span);
+            let code = self.binary_temp(MirBinOp::Div, MirOperand::Place(payload.clone()), base, inf, span);
+            self.assign(MirPlace::local(selected), code, inf, span);
+            self.terminate_current(MirTerminatorKind::Goto(decode), span);
+            self.switch_to(no);
+            let base = self.mapping_constant(&SpaceCount::from(1_u128 << 65), inf, span);
+            let code = self.binary_temp(MirBinOp::Mod, MirOperand::Place(payload.clone()), base, inf, span);
+            self.assign(MirPlace::local(selected), code, inf, span);
+            self.terminate_current(MirTerminatorKind::Goto(decode), span);
+            self.switch_to(decode);
+            let zero = self.mapping_constant(&SpaceCount::ZERO, inf, span);
+            let is_identity =
+                self.binary_temp(MirBinOp::Eq, MirOperand::Place(MirPlace::local(selected)), zero, boolean, span);
+            let identity = self.fresh_block(span);
+            let constant = self.fresh_block(span);
+            self.terminate_current(
+                MirTerminatorKind::Branch { condition: is_identity, then_block: identity, else_block: constant },
+                span,
+            );
+            self.switch_to(identity);
+            if let Some(value) = self.mapping_inverse_identity_digit(info, &key, index, expr) {
+                self.assign(MirPlace::local(digit), value, inf, span);
+                self.terminate_current(MirTerminatorKind::Goto(step), span);
+            } else {
+                self.mapping_inverse_refusal(span);
+            }
+            self.switch_to(constant);
+            let one = self.mapping_constant(&SpaceCount::ONE, inf, span);
+            let value = self.binary_temp(MirBinOp::Sub, MirOperand::Place(MirPlace::local(selected)), one, inf, span);
+            self.assign(MirPlace::local(digit), value, inf, span);
+            self.terminate_current(MirTerminatorKind::Goto(step), span);
+        }
+        self.switch_to(next);
+        self.mapping_trap(span);
+        self.switch_to(step);
+        let base = self.mapping_constant(outputs, inf, span);
+        let shifted = self.binary_temp(MirBinOp::Mul, MirOperand::Place(MirPlace::local(result)), base, inf, span);
+        let value = self.binary_temp(MirBinOp::Add, shifted, MirOperand::Place(MirPlace::local(digit)), inf, span);
+        self.assign(MirPlace::local(result), value, inf, span);
+        let one = self.mapping_constant(&SpaceCount::ONE, inf, span);
+        let value = self.binary_temp(MirBinOp::Add, MirOperand::Place(MirPlace::local(index)), one, inf, span);
+        self.assign(MirPlace::local(index), value, inf, span);
+        self.terminate_current(MirTerminatorKind::Goto(condition), span);
+        Some(())
+    }
+
+    fn mapping_inverse_identity_digit(
+        &mut self,
+        info: &SpaceMappingOperands,
+        key: &MirPlace,
+        index: MirLocalId,
+        expr: &HirExpression,
+    ) -> Option<MirOperand> {
+        if self.types.space_refs_equal(&info.domain, &info.codomain) {
+            return Some(MirOperand::Place(MirPlace::local(index)));
+        }
+        if self.types.space_ref_subset(&info.domain, &info.codomain) != Some(true) {
+            return None;
+        }
+        let source = self
+            .types
+            .resolve_space_ref_domain_readonly(&info.domain)
+            .ok()??;
+        let target = self
+            .types
+            .resolve_space_ref_domain_readonly(&info.codomain)
+            .ok()??;
+        let descriptor = super::space::SpaceLoweringDescriptor::from_spec(&target, self.types).ok()?;
+        if descriptor.capacity() > 256 || source.axes.len() != target.axes.len() {
+            return None;
+        }
+        let point_id =
+            self.types.types().iter().position(
+                |ty| matches!(ty, Type::Point(space) if self.types.space_refs_equal(space, &info.codomain)),
+            )?;
+        let point_ty = MirType::semantic(TypeId(u32::try_from(point_id).ok()?));
+        let mut fields = Vec::with_capacity(target.axes.len());
+        for (input, output) in source.axes.iter().zip(&target.axes) {
+            if input.name != output.name || !self.types.equals(input.ty, output.ty) {
+                return None;
+            }
+            let mut coordinate = key.clone();
+            coordinate
+                .projections
+                .push(MirProjection::Field(input.name));
+            fields.push(MirAggregateItem::Operand(MirOperand::Place(coordinate)));
+        }
+        let point = self.construct_temp(
+            MirAggregateKind::Point,
+            MirAggregateFields::Ordered(fields),
+            point_ty,
+            expr.span,
+        );
+        self.lower_space_member_ordinal_operand(&target, point, point_ty, expr.span)
     }
 
     pub(super) fn lower_mapping_application(
@@ -376,7 +797,7 @@ impl FunctionBuilder<'_> {
             }
         };
         let key_ordinal = if key_mapping {
-            self.mapping_payload(MirOperand::Place(key_place.clone()), key_ty, expr.span)
+            self.mapping_ordinal_value(MirOperand::Place(key_place.clone()), key_ty, expr)?
         } else {
             let spec = match self.types.resolve_space_ref_domain_readonly(&info.domain) {
                 Ok(Some(spec)) => spec,
@@ -388,15 +809,24 @@ impl FunctionBuilder<'_> {
             };
             self.lower_space_member_ordinal_operand(&spec, MirOperand::Place(key_place.clone()), key_ty, key.expr.span)?
         };
-        if inputs == SpaceCount::ZERO || outputs == SpaceCount::ZERO {
+        if inputs == SpaceCount::ZERO || matches!(&outputs, MappingOutputs::Exact(n) if n == &SpaceCount::ZERO) {
             self.errors
                 .push(MirError::not_yet(expr.span, "application of empty mapping domain"));
             return None;
         }
-        let digit = if outputs == SpaceCount::ONE {
-            self.mapping_constant(&SpaceCount::ZERO, inf, expr.span)
-        } else {
-            self.mapping_digit(payload.clone(), key_ordinal, &inputs, &outputs, expr.span)?
+        let digit = match &outputs {
+            MappingOutputs::Exact(outputs) if outputs == &SpaceCount::ONE => {
+                self.mapping_constant(&SpaceCount::ZERO, inf, expr.span)
+            }
+            MappingOutputs::Exact(outputs) => {
+                self.mapping_digit(payload.clone(), key_ordinal, &inputs, outputs, expr.span)?
+            }
+            MappingOutputs::AtLeastSmallBound => {
+                // Points can also arrive through arguments or traversal, so verify
+                // the shortcut's bound here as well as at indexed construction.
+                self.mapping_check_small_ordinal(payload.clone(), expr.span)?;
+                self.mapping_small_digit(payload.clone(), key_ordinal, &inputs, expr.span)?
+            }
         };
         let indexed_result = self.mapping_result(&info.codomain, digit, result_ty, expr.span)?;
         self.assign(MirPlace::local(result), indexed_result, result_ty, expr.span);

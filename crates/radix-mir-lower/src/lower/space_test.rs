@@ -2861,3 +2861,59 @@ fn apply() → bool {
     try_lower_source_to_mir(source, crate::lower::MirLoweringOptions::default())
         .expect("subset identity has a coordinate-preserving mapping");
 }
+
+#[test]
+fn mapping_closure_inverse_has_bounded_refusal() {
+    let lowered = lower_source_to_mir(
+        r#"
+space Bit { axis bool value ∈ [false, true] }
+space Logic = Bit → Bit
+space Holes { axis bool value ∈ [false, true] axis signed n ∈ [0, 1, 2] without n ≡ 1 }
+space HoleMap = Holes → Bit
+space Empty { axis bool value ∈ [false, true] without true }
+space EmptyMap = Empty → Bit
+space Large { axis signed value ∈ 0 … 299 }
+space LargeMap = Large → Bit
+fn refuse() → void {
+    let point<LargeMap> large ← fn (point<Large> x) ∴ Bit[1]
+    let _ ordinal ← LargeMap.ordinal(large)
+}
+fn verify() → void {
+    let point<Logic> f ← fn (point<Bit> x) ∴ Bit[0]
+    let point<Logic> i ← fn (point<Bit> x) ∴ x
+    let point<Logic> n ← fn (point<Bit> x) ∴ when x.value then Bit[0] else Bit[1]
+    let point<Logic> m ← fn (point<Bit> x) ∴ when ¬x.value then Bit[1] else Bit[0]
+    let point<Logic> t ← fn (point<Bit> x) ∴ Bit[1]
+    assert Logic.ordinal(f) ≡ 0
+    assert Logic.ordinal(i) ≡ 1
+    assert Logic.ordinal(n) ≡ 2
+    assert Logic.ordinal(m) ≡ 2
+    assert Logic.ordinal(t) ≡ 3
+    let point<Logic> recovered ← Logic[Logic.ordinal(n)]
+    assert recovered(Bit[0]).value ≡ n(Bit[0]).value
+    assert recovered(Bit[1]).value ≡ n(Bit[1]).value
+    let point<HoleMap> h ← fn (point<Holes> x) ∴ when x.value then Bit[1] else Bit[0]
+    assert HoleMap.ordinal(h) ≡ 3
+    let point<EmptyMap> e ← fn (point<Empty> x) ∴ Bit[1]
+    assert EmptyMap.ordinal(e) ≡ 0
+    let point<LargeMap> large ← fn (point<Large> x) ∴ Bit[1]
+    assert large(Large[299]).value
+    let point<LargeMap> indexed ← LargeMap[0]
+    assert LargeMap.ordinal(indexed) ≡ 0
+}
+"#,
+    );
+    let refuse = find_mir_function(&lowered, "refuse");
+    assert!(
+        refuse
+            .blocks
+            .iter()
+            .flat_map(|block| &block.statements)
+            .any(|statement| {
+                matches!(&statement.kind, MirStatementKind::RuntimeCall { call, .. }
+            if call.intrinsic == MirIntrinsic::Panic && call.args.iter().any(|arg| matches!(arg,
+                MirOperand::Constant(MirConstant::String(symbol))
+                    if lowered.interner.resolve(*symbol).contains("mapping ordinal: closure evaluation exceeds"))))
+            })
+    );
+}

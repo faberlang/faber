@@ -943,3 +943,206 @@ main {
         &["true", "96", "true", "true", "false", "true"]
     );
 }
+
+#[test]
+fn mapping_closure_inverse_canonical_and_bounded() {
+    let prefix = r#"
+space Bit { axis bool value ∈ [false, true] }
+space Logic = Bit → Bit
+space Meta = Logic → Bit
+space Holes { axis bool value ∈ [false, true] axis signed n ∈ [0, 1, 2] without n ≡ 1 }
+space HoleMap = Holes → Bit
+space Empty { axis bool value ∈ [false, true] without true }
+space EmptyMap = Empty → Bit
+space Large { axis signed value ∈ 0 … 299 }
+space LargeMap = Large → Bit
+space All { axis size value ∈ [0, 1, 2] }
+space Valid = All { without value ≡ 1 }
+space Widen = Valid → All
+space Wide96 {
+    axis unsigned a ∈ 0 ‥ 4294967296
+    axis unsigned b ∈ 0 ‥ 4294967296
+    axis unsigned c ∈ 0 ‥ 4294967296
+}
+space WideMap = Wide96 → Bit
+space Unit {}
+space UnitMap = Unit → Bit
+fn key96() → point<Wide96> {
+    print 96
+    return Wide96[0]
+}
+"#;
+    let source = format!(
+        r#"{prefix}
+main {{
+    let point<Logic> f ← fn (point<Bit> x) ∴ Bit[0]
+    let point<Logic> i ← fn (point<Bit> x) ∴ x
+    let point<Logic> n ← fn (point<Bit> x) ∴ when x.value then Bit[0] else Bit[1]
+    let point<Logic> m ← fn (point<Bit> x) ∴ when ¬x.value then Bit[1] else Bit[0]
+    let point<Logic> t ← fn (point<Bit> x) ∴ Bit[1]
+    print Logic.ordinal(f)
+    print Logic.ordinal(i)
+    print Logic.ordinal(n)
+    print Logic.ordinal(m)
+    print Logic.ordinal(t)
+    let point<Meta> meta ← Meta[2]
+    print meta(n).value
+    print meta(Logic[2]).value
+    let point<Logic> recovered ← Logic[Logic.ordinal(n)]
+    print recovered(Bit[0]).value ≡ n(Bit[0]).value
+    print recovered(Bit[1]).value ≡ n(Bit[1]).value
+    let point<HoleMap> h ← fn (point<Holes> x) ∴ when x.value then Bit[1] else Bit[0]
+    print HoleMap.ordinal(h)
+    let point<EmptyMap> e ← fn (point<Empty> x) ∴ Bit[1]
+    print EmptyMap.ordinal(e)
+    let point<LargeMap> large ← fn (point<Large> x) ∴ Bit[1]
+    print large(Large[299]).value
+    let point<LargeMap> indexed ← LargeMap[0]
+    print LargeMap.ordinal(indexed)
+    let point<Widen> identity ← fn (point<Valid> x) ∴ x
+    print Widen.ordinal(identity)
+    let point<WideMap> wide ← fn (point<Wide96> x) ∴ Bit[1]
+    let point<WideMap> wide_indexed ← WideMap[1]
+    let unsigned[96] last ← 79228162514264337593543950335
+    print wide(key96()).value
+    print wide_indexed(Wide96[0]).value
+    print wide_indexed(Wide96[last]).value
+    let point<UnitMap> unit ← UnitMap[1]
+    print unit(Unit[0]).value
+}}
+"#
+    );
+    let (_dir, entry) = package("mapping-closure-inverse", &source);
+    let out = run_package_clif_jit(&ClifPackageRequest::entry(&entry));
+    assert_eq!(
+        out.assert_ok(),
+        &[
+            "0", "1", "2", "2", "3", "true", "true", "true", "true", "3", "0", "true", "0", "2",
+            "96", "true", "false", "true", "true"
+        ]
+    );
+    let source = format!(
+        r#"{prefix}
+main {{
+    let point<LargeMap> large ← fn (point<Large> x) ∴ Bit[1]
+    print LargeMap.ordinal(large)
+}}
+"#
+    );
+    let (_dir, entry) = package("mapping-closure-inverse-budget", &source);
+    let out = run_package_clif_jit(&ClifPackageRequest::entry(&entry));
+    assert!(!out.prepare_failed && out.exit_code != Some(0), "{out:?}");
+    assert!(
+        out.stderr
+            .contains("mapping ordinal: closure evaluation exceeds"),
+        "{out:?}"
+    );
+    let source = format!(
+        r#"{prefix}
+space HugeMeta = LargeMap → Bit
+main {{
+    let point<HugeMeta> meta ← HugeMeta[0]
+    print meta(LargeMap[0]).value
+}}
+"#
+    );
+    let (_dir, entry) = package("mapping-key-large-indexed", &source);
+    let out = run_package_clif_jit(&ClifPackageRequest::entry(&entry));
+    assert_eq!(out.assert_ok(), &["false"]);
+    let source = format!(
+        r#"{prefix}
+space HugeMeta = LargeMap → Bit
+main {{
+    let point<LargeMap> large ← fn (point<Large> x) ∴ Bit[1]
+    let point<HugeMeta> meta ← HugeMeta[0]
+    print meta(large).value
+}}
+"#
+    );
+    let (_dir, entry) = package("mapping-key-inverse-budget", &source);
+    let out = run_package_clif_jit(&ClifPackageRequest::entry(&entry));
+    assert!(!out.prepare_failed && out.exit_code != Some(0), "{out:?}");
+    assert!(
+        out.stderr
+            .contains("mapping ordinal: closure evaluation exceeds"),
+        "{out:?}"
+    );
+}
+
+#[test]
+fn mapping_points_oversized_codomain_small_ordinals() {
+    let source = r#"
+space Bit { axis bool value ∈ [false, true] }
+space Address { axis size i ∈ 0 ‥ 131072 }
+space Image = Address → Bit
+space Outer = Bit → Image
+space Logic = Bit → Bit
+space ByLogic = Logic → Image
+fn read(point<Outer> value) {
+    print value(Bit[0])(Address[131071]).value
+    print value(Bit[1])(Address[131071]).value
+}
+main {
+    let point<Outer> zero ← Outer[0]
+    let point<Outer> one ← Outer[1]
+    read(zero)
+    read(one)
+    let unsigned[64] max ← 18446744073709551615
+    let point<Outer> edge ← Outer[max]
+    print edge(Bit[0])(Address[131071]).value
+    print edge(Bit[1])(Address[131071]).value
+    print edge(Bit[1])(Address[131008]).value
+    print edge(Bit[1])(Address[131007]).value
+    let point<ByLogic> keyed ← ByLogic[1]
+    let point<Logic> index ← Logic[3]
+    let point<Logic> closure ← fn (point<Bit> x) ∴ Bit[1]
+    print keyed(index)(Address[131071]).value
+    print keyed(closure)(Address[131071]).value
+    print keyed(Logic[0])(Address[131071]).value
+}
+"#;
+    let (_dir, entry) = package("mapping-oversized-codomain", source);
+    let out = run_package_clif_jit(&ClifPackageRequest::entry(&entry));
+    assert_eq!(
+        out.assert_ok(),
+        &[
+            "false", "false", "false", "true", "false", "true", "true", "false", "true", "true",
+            "false"
+        ]
+    );
+}
+
+#[test]
+fn mapping_points_oversized_codomain_rejects_unproven_ordinal() {
+    let source = r#"
+space Bit { axis bool value ∈ [false, true] }
+space Address { axis size i ∈ 0 ‥ 131072 }
+space Image = Address → Bit
+space Outer = Bit → Image
+main {
+    let unsigned[65] ordinal ← 18446744073709551616
+    let point<Outer> value ← Outer[ordinal]
+    print value(Bit[0])(Address[0]).value
+}
+"#;
+    let (_dir, entry) = package("mapping-oversized-codomain-budget", source);
+    let out = run_package_clif_jit(&ClifPackageRequest::entry(&entry));
+    assert!(!out.prepare_failed && out.exit_code != Some(0), "{out:?}");
+    assert!(
+        out.stderr
+            .contains("mapping ordinal: exceeds the 64-bit shortcut budget"),
+        "{out:?}"
+    );
+    let negative = source.replace(
+        "let unsigned[65] ordinal ← 18446744073709551616",
+        "let signed ordinal ← -1",
+    );
+    let (_dir, entry) = package("mapping-oversized-codomain-negative", &negative);
+    let out = run_package_clif_jit(&ClifPackageRequest::entry(&entry));
+    assert!(!out.prepare_failed && out.exit_code != Some(0), "{out:?}");
+    assert!(
+        out.stderr
+            .contains("point coordinate fails space membership"),
+        "{out:?}"
+    );
+}

@@ -264,6 +264,8 @@ fn monomorphization_runaway_local() {
             ranged_remove_below_minimum: s,
             bounded_push_past_capacity: s,
             point_membership_failed: s,
+            mapping_small_ordinal_budget: s,
+            mapping_inverse_budget: s,
             rounding_hints: [s; 4],
         };
         let mut lowerer = MirLowerer {
@@ -524,6 +526,8 @@ fn tensor_permute_axis_correspondence_survives_local_specialization() {
         ranged_remove_below_minimum: s,
         bounded_push_past_capacity: s,
         point_membership_failed: s,
+        mapping_small_ordinal_budget: s,
+        mapping_inverse_budget: s,
         rounding_hints: [s; 4],
     };
     let mut lowerer = MirLowerer {
@@ -825,6 +829,8 @@ fn helper_clone_inherits_its_source_carrier_seeds() {
         ranged_remove_below_minimum: s,
         bounded_push_past_capacity: s,
         point_membership_failed: s,
+        mapping_small_ordinal_budget: s,
+        mapping_inverse_budget: s,
         rounding_hints: [s; 4],
     };
 

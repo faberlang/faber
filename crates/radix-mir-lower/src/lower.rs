@@ -795,6 +795,8 @@ pub fn lower_analyzed_unit(
         bounded_push_past_capacity: interner
             .intern(radix_runtime_contract::trap::text::BOUNDED_COLLECTION_PUSH_AT_CAPACITY),
         point_membership_failed: interner.intern("point coordinate fails space membership"),
+        mapping_small_ordinal_budget: interner.intern("mapping ordinal: exceeds the 64-bit shortcut budget for an oversized output count"),
+        mapping_inverse_budget: interner.intern("mapping ordinal: closure evaluation exceeds the 256 input/dense-position or 4096 result-bit budget, or uses an unsupported domain"),
         rounding_hints: [
             interner.intern("floor"),
             interner.intern("ceil"),
@@ -2048,6 +2050,8 @@ struct DiagnosticSymbols {
     bounded_push_past_capacity: Symbol,
     /// A runtime coordinate violates space domain or membership predicate rules.
     point_membership_failed: Symbol,
+    mapping_small_ordinal_budget: Symbol,
+    mapping_inverse_budget: Symbol,
     /// Pre-interned rounding hints `[floor, ceil, half_even, trunc]` for failable float rounding.
     rounding_hints: [Symbol; 4],
 }
@@ -2081,6 +2085,8 @@ impl DiagnosticSymbols {
             ranged_remove_below_minimum: Symbol(0),
             bounded_push_past_capacity: Symbol(0),
             point_membership_failed: Symbol(0),
+            mapping_small_ordinal_budget: Symbol(0),
+            mapping_inverse_budget: Symbol(0),
             rounding_hints: [Symbol(0); 4],
         }
     }

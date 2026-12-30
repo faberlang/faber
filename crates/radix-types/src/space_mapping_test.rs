@@ -195,6 +195,7 @@ fn space_mapping_unknown_predicates_and_cycles() {
         member_count(&SpaceRef::Named(DefId(2)), &mut types, &mut arena).unwrap(),
         Some(SpaceMemberCount::UnknownPredicate)
     );
+    assert!(!count_at_least(&SpaceRef::Named(DefId(2)), &mut types, 1));
     let missing = SpaceRef::Refine {
         base: Box::new(a.clone()),
         span: (3, 8),
@@ -210,6 +211,7 @@ fn space_mapping_unknown_predicates_and_cycles() {
             .is_none()
     );
     assert!(types.resolve_space_ref_domain(&missing).unwrap().is_none());
+    assert!(!count_at_least(&missing, &mut types, 1));
     types.register_space_mapping(
         DefId(9),
         SpaceMappingSpec {
