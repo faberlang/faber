@@ -2859,6 +2859,11 @@ impl FunctionLower<'_, '_> {
                         .ok_or_else(|| Decline::new("valor empty list result"))?,
                     abi::TAG_LIST,
                 ),
+                Type::Array(_) if field_rep == Rep::PackedBytes => (
+                    self.call_runtime(&abi::PACKED_BYTE_LIST_NEW, &[])?
+                        .ok_or_else(|| Decline::new("valor empty packed byte list result"))?,
+                    abi::TAG_PACKED_BYTES,
+                ),
                 Type::Map(..) if field_rep == Rep::Map => {
                     let flag = self.builder.ins().iconst(types::I32, 0);
                     (
@@ -2917,21 +2922,28 @@ impl FunctionLower<'_, '_> {
             let field_value = self
                 .call_runtime(&abi::MAP_GET_OPEN, &[source_map, text_tag, key_bits])?
                 .ok_or_else(|| Decline::new("valor genus field result"))?;
-            let expected_tag = self.builder.ins().iconst(types::I32, wanted_tag);
-            let matching_tag = self
-                .call_runtime(&abi::UNION_HAS_TAG, &[field_value, expected_tag])?
-                .ok_or_else(|| Decline::new("valor genus field tag result"))?;
-            let field_bits = self
-                .call_runtime(&abi::OPT_BITS_OR, &[field_value, null])?
-                .ok_or_else(|| Decline::new("valor genus field payload result"))?;
-            let input_field = self.element_value(field_bits, field_rep);
+            let (tag_matches, input_field) = if field_rep == Rep::PackedBytes {
+                let decoded = self
+                    .call_runtime(&abi::DYN_PACKED_BYTES, &[field_value])?
+                    .ok_or_else(|| Decline::new("valor genus packed bytes result"))?;
+                let tag_matches = self.builder.ins().icmp(IntCC::NotEqual, decoded, null);
+                (tag_matches, self.element_value(decoded, field_rep))
+            } else {
+                let expected_tag = self.builder.ins().iconst(types::I32, wanted_tag);
+                let matching_tag = self
+                    .call_runtime(&abi::UNION_HAS_TAG, &[field_value, expected_tag])?
+                    .ok_or_else(|| Decline::new("valor genus field tag result"))?;
+                let field_bits = self
+                    .call_runtime(&abi::OPT_BITS_OR, &[field_value, null])?
+                    .ok_or_else(|| Decline::new("valor genus field payload result"))?;
+                let tag_matches = self
+                    .builder
+                    .ins()
+                    .icmp(IntCC::NotEqual, matching_tag, zero_i8);
+                (tag_matches, self.element_value(field_bits, field_rep))
+            };
 
-            // A wrong tag carries arbitrary bits, so keep the default there. A matching tag is
-            // already the collection representation; element policy is the same-type conversion.
-            let tag_matches = self
-                .builder
-                .ins()
-                .icmp(IntCC::NotEqual, matching_tag, zero_i8);
+            // A wrong tag or incompatible byte list keeps the default and marks failure.
             let present = self.builder.ins().icmp(IntCC::NotEqual, found, zero_i8);
             let not_matching_tag = self.builder.ins().bnot(tag_matches);
             let invalid_value = self.builder.ins().band(present, not_matching_tag);
@@ -3648,8 +3660,12 @@ impl FunctionLower<'_, '_> {
                 Ok((record_bits, tag, failure))
             }
             Type::Array(element) => {
-                let list = match resolve(self.state.input.types, *element) {
-                    Type::Bits(BitsWidth::B8) => self.call_runtime(&abi::DYN_BYTES, &[entry])?,
+                let element_ty = resolve(self.state.input.types, *element);
+                let is_packed_bytes = matches!(element_ty, Type::Bits(BitsWidth::B8));
+                let list = match element_ty {
+                    Type::Bits(BitsWidth::B8) => {
+                        self.call_runtime(&abi::DYN_PACKED_BYTES, &[entry])?
+                    }
                     Type::Struct(def) => {
                         let (name, schema) = if json_origin {
                             self.json_record_schema(*def)?
@@ -3704,7 +3720,14 @@ impl FunctionLower<'_, '_> {
                 // empty collection default for absence; json requires every declared field.
                 let null = self.builder.ins().icmp(IntCC::Equal, list, zero_bits);
                 let empty = self
-                    .call_runtime(&abi::LIST_NEW, &[])?
+                    .call_runtime(
+                        if is_packed_bytes {
+                            &abi::PACKED_BYTE_LIST_NEW
+                        } else {
+                            &abi::LIST_NEW
+                        },
+                        &[],
+                    )?
                     .ok_or_else(|| Decline::new("struct json empty list result"))?;
                 let bits = self.builder.ins().select(null, empty, list);
                 let failure = if json_origin {
@@ -3712,7 +3735,14 @@ impl FunctionLower<'_, '_> {
                 } else {
                     self.builder.ins().band(null, not_absent)
                 };
-                let tag = self.builder.ins().iconst(types::I32, abi::TAG_LIST);
+                let tag = self.builder.ins().iconst(
+                    types::I32,
+                    if is_packed_bytes {
+                        abi::TAG_PACKED_BYTES
+                    } else {
+                        abi::TAG_LIST
+                    },
+                );
                 Ok((bits, tag, failure))
             }
             Type::Map(key, value) if json_origin => {
