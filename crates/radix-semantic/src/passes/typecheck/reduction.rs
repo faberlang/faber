@@ -933,7 +933,7 @@ pub(super) fn check_reduction_expr(
     let has_filter = filter.is_some();
     // Bare, selective-imported, and module-qualified space sources all denote their
     // domain here, exactly as in `for` iteration sources.
-    let space_source = checker.space_iteration_source_type(source);
+    let space_source = checker.space_method_source_type(source);
     let source_ty = if let Some(ty) = space_source {
         source.ty = Some(ty);
         ty
@@ -1043,7 +1043,12 @@ pub(super) fn check_reduction_expr(
         Type::Space(def) => checker.types.space_domain(*def).cloned(),
         _ => None,
     };
-    if space_domain.is_some() && !lockstep.is_empty() {
+    let mapping_space = match checker.types.get(source_dispatch) {
+        Type::Space(def) if checker.types.space_mapping(*def).is_some() => Some(*def),
+        _ => None,
+    };
+    let is_space = space_domain.is_some() || mapping_space.is_some();
+    if is_space && !lockstep.is_empty() {
         for extra in lockstep.iter_mut() {
             checker.check_expr_as_direct_walk_source(&mut extra.source);
         }
@@ -1061,6 +1066,21 @@ pub(super) fn check_reduction_expr(
         let shape = checker
             .types
             .intern_index(radix_types::IndexExpr::Tuple(domain.extents()));
+        let dispatch = checker.types.intern(Type::Tensor(element, shape));
+        (element, shape, dispatch)
+    } else if let Some(space) = mapping_space {
+        let element = checker.types.point(radix_types::SpaceRef::Named(space));
+        checker
+            .types
+            .sized_numeric(Primitive::Int, radix_types::NumericWidth::Inf);
+        // This synthetic shape only supplies rank to the existing reduction checker;
+        // traversal uses the exact mapping count and checks its host limit in MIR.
+        let extent = checker
+            .types
+            .intern_index(radix_types::IndexExpr::Unspecified);
+        let shape = checker
+            .types
+            .intern_index(radix_types::IndexExpr::Tuple(vec![extent]));
         let dispatch = checker.types.intern(Type::Tensor(element, shape));
         (element, shape, dispatch)
     } else {
@@ -1129,7 +1149,7 @@ pub(super) fn check_reduction_expr(
         }
     }
     let mut suffix_bind = false;
-    let arity = if space_domain.is_some() && coordinates.is_empty() {
+    let arity = if is_space && coordinates.is_empty() {
         ApudArity::Admitted
     } else if !lockstep.is_empty() && coordinates.is_empty() {
         ApudArity::Admitted
@@ -1331,7 +1351,7 @@ pub(super) fn check_reduction_expr(
                 })
             })
             .cloned();
-        if space_domain.is_some() && (prelude.is_empty() || pattern.is_some()) {
+        if is_space && (prelude.is_empty() || pattern.is_some()) {
             checker.flow.space_point_binders.insert(binding.0);
         }
         if let Some(witness) = pattern {
@@ -1420,7 +1440,7 @@ pub(super) fn check_reduction_expr(
             body,
             false,
             &point_pattern_defs,
-            space_domain.is_some(),
+            is_space,
         );
         checker.resolve_inferred_type(term)
     } else {
@@ -1450,14 +1470,7 @@ pub(super) fn check_reduction_expr(
             span,
         );
     }
-    check_reduction_term_type(
-        checker,
-        op,
-        term_ty,
-        body_missing,
-        space_domain.is_some(),
-        span,
-    );
+    check_reduction_term_type(checker, op, term_ty, body_missing, is_space, span);
     let result = if space_domain.is_some()
         && matches!(op, HirReductionOp::ArgMax | HirReductionOp::ArgMin)
     {
@@ -3495,6 +3508,30 @@ impl ReductionBodyState {
         args: &[HirCallArg],
         span: Span,
     ) {
+        let mapping_point = self.space_term
+            && !checker.body.posture.is_device_function()
+            && !checker.body.posture.is_nucleum_entry()
+            && callee.ty.is_some_and(|ty| {
+                let ty = checker
+                    .types
+                    .peel_access_marker(checker.resolve_inferred_type(ty))
+                    .1;
+                let Type::Point(space) = checker.types.get(ty) else {
+                    return false;
+                };
+                let mut types = checker.types.clone();
+                matches!(
+                    radix_types::space_mapping::mapping_operands(space, &mut types),
+                    Ok(Some(_))
+                )
+            });
+        if mapping_point {
+            self.walk_expr(checker, callee);
+            for arg in args {
+                self.walk_expr(checker, &arg.expr);
+            }
+            return;
+        }
         match &callee.kind {
             HirExpressionKind::Path(def_id) if !self.machine.map_term => {
                 Self::classify_callee(checker, *def_id, callee.ty, span)

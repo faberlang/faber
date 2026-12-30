@@ -144,6 +144,130 @@ fn point_binder_is_scalar(
 }
 
 impl FunctionBuilder<'_> {
+    pub(in crate::lower) fn mapping_traversal_count(&mut self, space: DefId, span: Span) -> Option<i64> {
+        let mut types = self.types.clone();
+        let count = radix_types::space_mapping::numeric_count(&radix_types::SpaceRef::Named(space), &mut types);
+        match count
+            .ok()
+            .and_then(|count| count.to_u128())
+            .and_then(|count| i64::try_from(count).ok())
+        {
+            Some(count) => Some(count),
+            None => {
+                self.errors.push(MirError::not_yet(
+                    span,
+                    "mapping traversal requires an exact count within the host index limit",
+                ));
+                None
+            }
+        }
+    }
+
+    fn lower_mapping_itera(
+        &mut self,
+        coordinates: &[(DefId, Symbol)],
+        binding: DefId,
+        name: Symbol,
+        space: DefId,
+        body: &HirBlock,
+        expr: &HirExpression,
+        target_id: Option<radix_hir::ControlTargetId>,
+        map_output: Option<&SpaceMapOutput>,
+    ) -> Option<()> {
+        let (prelude_len, guard, filter) = loop_guards(expr);
+        if self.is_device_lowering() || !coordinates.is_empty() || prelude_len != 0 || map_output.is_some() {
+            self.errors.push(MirError::not_yet(
+                expr.span,
+                "mapping traversal requires a whole-point host binder",
+            ));
+            return None;
+        }
+        let count = self.mapping_traversal_count(space, expr.span)?;
+        if count == 0 {
+            return Some(());
+        }
+        let HirExpressionKind::For { binding_ty: Some(point), .. } = &expr.kind else {
+            self.errors
+                .push(MirError::missing_type(expr.span, "mapping iteration point binder"));
+            return None;
+        };
+        let point = MirType::semantic(*point);
+        let integer = MirType::semantic(self.types.primitive(Primitive::Int));
+        let inf = self.mapping_inf()?;
+        let boolean = MirType::semantic(self.types.primitive(Primitive::Bool));
+        let index = self.next_local_id();
+        self.storage
+            .locals
+            .push(MirLocalDecl { id: index, name: None, ty: integer, mutable: true, span: expr.span });
+        self.assign(
+            MirPlace::local(index),
+            MirOperand::Constant(MirConstant::Int(0)),
+            integer,
+            expr.span,
+        );
+        let local = self.next_local_id();
+        self.storage.locals.push(MirLocalDecl {
+            id: local,
+            name: Some(name),
+            ty: point,
+            mutable: true,
+            span: expr.span,
+        });
+        self.bindings
+            .insert(binding, LocalBinding { local, ty: point });
+        let condition = self.fresh_block(expr.span);
+        let visit = self.fresh_block(expr.span);
+        let increment = self.fresh_block(expr.span);
+        let after = self.fresh_block(expr.span);
+        self.terminate_current(MirTerminatorKind::Goto(condition), expr.span);
+        self.switch_to(condition);
+        let live = self.binary_temp(
+            MirBinOp::Lt,
+            MirOperand::Place(MirPlace::local(index)),
+            MirOperand::Constant(MirConstant::Int(count)),
+            boolean,
+            expr.span,
+        );
+        self.terminate_current(
+            MirTerminatorKind::Branch { condition: live, then_block: visit, else_block: after },
+            expr.span,
+        );
+        self.switch_to(visit);
+        let ordinal = self.convert_space_operand(
+            MirOperand::Place(MirPlace::local(index)),
+            integer.semantic_id(),
+            inf,
+            expr.span,
+        )?;
+        let value = self.mapping_construct(ordinal, point, expr.span);
+        self.assign(MirPlace::local(local), value, point, expr.span);
+        self.scopes.breakables.push(BreakableContext {
+            lane_exit: None,
+            perge_target: Some(increment),
+            rumpe_target: after,
+            rumpe_used: false,
+            resource_depth: self.scopes.resource_scopes.len(),
+            hir_id: Some(expr.id),
+            target_id,
+        });
+        let result = self.lower_guarded_loop_body(body, 0, guard, filter);
+        self.scopes.breakables.pop();
+        result?;
+        self.terminate_open_current(MirTerminatorKind::Goto(increment), expr.span);
+        self.switch_to(increment);
+        let next = self.binary_temp(
+            MirBinOp::Add,
+            MirOperand::Place(MirPlace::local(index)),
+            MirOperand::Constant(MirConstant::Int(1)),
+            integer,
+            expr.span,
+        );
+        self.assign(MirPlace::local(index), next, integer, expr.span);
+        self.terminate_current(MirTerminatorKind::Goto(condition), expr.span);
+        self.switch_to(after);
+        Some(())
+    }
+
     pub(in crate::lower) fn lower_space_cardinality(
         &mut self,
         descriptor: &SpaceLoweringDescriptor,
@@ -843,6 +967,9 @@ impl FunctionBuilder<'_> {
         let Type::Space(space) = self.normalized_type(iter.ty?).clone() else {
             return None;
         };
+        if self.types.space_mapping(space).is_some() {
+            return self.lower_mapping_itera(coordinates, binding, name, space, body, expr, target_id, map_output);
+        }
         if self
             .types
             .space_domain(space)
