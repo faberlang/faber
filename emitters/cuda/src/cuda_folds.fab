@@ -498,7 +498,7 @@ fn emit_bool_fold(mut cuda_context.KernelPrinter kp, body.FoldMeta fm, signed el
 
 @ public {}
 fn emit_fold(mut cuda_context.KernelPrinter kp, body.Node n) → void ⇥ protocol.EmitError {
-    let body.FoldMeta fm ← kp.decoded.folds[n.meta]
+    let body.FoldMeta fm ← copy kp.decoded.folds[n.meta]
     let signed elem_id ← n.children[0]
 
     if fm.op ≡ "All" or fm.op ≡ "Any" {

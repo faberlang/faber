@@ -459,8 +459,8 @@ fn emit_arith(mut cuda_context.KernelPrinter kp, string op, bool checked, cuda_t
         return emit_ring(mut kp, op, a_in, b_in)
     }
 
-    mut cuda_types.RegValue a ← a_in
-    mut cuda_types.RegValue b ← b_in
+    mut cuda_types.RegValue a ← copy a_in
+    mut cuda_types.RegValue b ← copy b_in
 
     if cuda_types.is_integer(a.ty) and cuda_types.is_integer(b.ty) {
         let bool leaves32 ← (op ≡ "Add" or op ≡ "Sub" or op ≡ "Mul") and (a.ty ≡ "i32" or a.ty ≡ "u32")
