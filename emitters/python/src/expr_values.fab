@@ -18,12 +18,16 @@ fn bounded_capacity(state.Emitter em, signed type_atom) → signed ⇥ string {
     let _ indices ← em.kids(hir.find_child_by_tag(em.tree, table, "indices"))
     let _ idx ← hir.parse_int_atom(em.tree, fields[fields.length() - 1])
 
-    if idx ≺ 0 or idx ≽ indices.length() - 1 then return -1
+    if idx ≺ 0 or idx ≽ indices.length() - 1 {
+        return -1
+    }
 
     let _ entry ← indices[idx + 1]
     let _ pair ← em.kids(entry)
 
-    if em.tag(entry) ≢ "literal" or pair.length() ≢ 2 then return -1
+    if em.tag(entry) ≢ "literal" or pair.length() ≢ 2 {
+        return -1
+    }
 
     return hir.parse_int_atom(em.tree, pair[1])
 }
@@ -69,37 +73,65 @@ fn byte_width_info(state.Emitter em, signed type_atom) → list<string> ⇥ stri
     let _ tag ← em.tag(node)
     let _ fields ← em.kids(node)
 
-    if tag ≡ "primitive" and fields.length() ≡ 2 and em.atom(fields[1]) ≡ "int" then return ["int", "8", "true"]
+    if tag ≡ "primitive" and fields.length() ≡ 2 and em.atom(fields[1]) ≡ "int" {
+        return ["int", "8", "true"]
+    }
 
-    if tag ≡ "primitive" and fields.length() ≡ 2 and em.atom(fields[1]) ≡ "float" then return ["f64", "8", "false"]
+    if tag ≡ "primitive" and fields.length() ≡ 2 and em.atom(fields[1]) ≡ "float" {
+        return ["f64", "8", "false"]
+    }
 
     if tag ≡ "sized-numeric" and fields.length() ≡ 3 {
         let _ fam ← em.atom(fields[1])
         let _ w ← em.atom(fields[2])
 
-        if fam ≡ "float" and w ≡ "f16" then return ["f16", "2", "false"]
+        if fam ≡ "float" and w ≡ "f16" {
+            return ["f16", "2", "false"]
+        }
 
-        if fam ≡ "float" and w ≡ "bf16" then return ["bf16", "2", "false"]
+        if fam ≡ "float" and w ≡ "bf16" {
+            return ["bf16", "2", "false"]
+        }
 
-        if fam ≡ "float" and w ≡ "f32" then return ["f32", "4", "false"]
+        if fam ≡ "float" and w ≡ "f32" {
+            return ["f32", "4", "false"]
+        }
 
-        if fam ≡ "float" and w ≡ "f64" then return ["f64", "8", "false"]
+        if fam ≡ "float" and w ≡ "f64" {
+            return ["f64", "8", "false"]
+        }
 
-        if fam ≡ "int" and w ≡ "i8" then return ["int", "1", "true"]
+        if fam ≡ "int" and w ≡ "i8" {
+            return ["int", "1", "true"]
+        }
 
-        if fam ≡ "int" and w ≡ "i16" then return ["int", "2", "true"]
+        if fam ≡ "int" and w ≡ "i16" {
+            return ["int", "2", "true"]
+        }
 
-        if fam ≡ "int" and w ≡ "i32" then return ["int", "4", "true"]
+        if fam ≡ "int" and w ≡ "i32" {
+            return ["int", "4", "true"]
+        }
 
-        if fam ≡ "int" and w ≡ "i64" then return ["int", "8", "true"]
+        if fam ≡ "int" and w ≡ "i64" {
+            return ["int", "8", "true"]
+        }
 
-        if fam ≡ "int" and w ≡ "u8" then return ["int", "1", "false"]
+        if fam ≡ "int" and w ≡ "u8" {
+            return ["int", "1", "false"]
+        }
 
-        if fam ≡ "int" and w ≡ "u16" then return ["int", "2", "false"]
+        if fam ≡ "int" and w ≡ "u16" {
+            return ["int", "2", "false"]
+        }
 
-        if fam ≡ "int" and w ≡ "u32" then return ["int", "4", "false"]
+        if fam ≡ "int" and w ≡ "u32" {
+            return ["int", "4", "false"]
+        }
 
-        if fam ≡ "int" and w ≡ "u64" then return ["int", "8", "false"]
+        if fam ≡ "int" and w ≡ "u64" {
+            return ["int", "8", "false"]
+        }
 
         let _ w_tag ← em.tag(fields[2])
         let _ w_kids ← em.kids(fields[2])
@@ -107,7 +139,9 @@ fn byte_width_info(state.Emitter em, signed type_atom) → list<string> ⇥ stri
         if fam ≡ "int" and ["signed-bits", "unsigned-bits"].contains(w_tag) and w_kids.length() ≡ 2 {
             let _ bits ← hir.parse_int_atom(em.tree, w_kids[1])
 
-            if bits ≻ 0 and bits % 8 ≡ 0 then return ["int", "§"(bits / 8), when w_tag ≡ "signed-bits" then "true" else "false"]
+            if bits ≻ 0 and bits % 8 ≡ 0 {
+                return ["int", "§"(bits / 8), when w_tag ≡ "signed-bits" then "true" else "false"]
+            }
         }
     }
 
@@ -129,14 +163,20 @@ fn decimal_word_store(state.Emitter em, signed target, string expr_code, string 
 
         if raw_w ≡ "inf" then return expr_code
 
-        if ["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64"].contains(raw_w) then width ← raw_w
+        if ["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64"].contains(raw_w) {
+            width ← raw_w
+        }
         else {
             let _ wk ← em.kids(fields[2])
             let _ wt ← em.tag(fields[2])
             let _ bc ← when wk.length() ≡ 2 then hir.parse_int_atom(em.tree, wk[1]) else 0
 
-            if wt ≡ "signed-bits" and bc ≻ 0 then width ← "i§"(bc)
-            elif wt ≡ "unsigned-bits" and bc ≻ 0 then width ← "u§"(bc)
+            if wt ≡ "signed-bits" and bc ≻ 0 {
+                width ← "i§"(bc)
+            }
+            elif wt ≡ "unsigned-bits" and bc ≻ 0 {
+                width ← "u§"(bc)
+            }
             else {
                 throw "unsupported integer width"
             }
@@ -153,7 +193,9 @@ fn bits_width(state.Emitter em, signed type_atom) → signed {
     let _ node ← em.type_node(type_atom)
     let _ fields ← em.kids(node)
 
-    if em.tag(node) ≢ "bits" or fields.length() ≢ 2 then return 0
+    if em.tag(node) ≢ "bits" or fields.length() ≢ 2 {
+        return 0
+    }
 
     let _ w ← em.atom(fields[1])
 
@@ -183,24 +225,32 @@ fn bits_text_encoding(signed width) → string {
 fn vec_mat_elem(state.Emitter em, signed type_atom) → string ⇥ string {
     mut signed ty ← em.type_node(type_atom)
 
-    if em.tag(ty) ≡ "ref" and em.kids(ty).length() ≡ 3 then ty ← em.type_node(em.kids(ty)[2])
+    if em.tag(ty) ≡ "ref" and em.kids(ty).length() ≡ 3 {
+        ty ← em.type_node(em.kids(ty)[2])
+    }
 
     let _ fields ← em.kids(ty)
 
-    if ¬ ["vector", "matrix"].contains(em.tag(ty)) or fields.length() ≢ 3 then throw "invalid register type"
+    if ¬ ["vector", "matrix"].contains(em.tag(ty)) or fields.length() ≢ 3 {
+        throw "invalid register type"
+    }
 
     let _ node ← em.type_node(fields[1])
     let _ nk ← em.kids(node)
     let _ ntag ← em.tag(node)
 
-    if ntag ≡ "primitive" and nk.length() ≡ 2 and ["bool", "int", "float"].contains(em.atom(nk[1])) then return em.atom(nk[1])
+    if ntag ≡ "primitive" and nk.length() ≡ 2 and ["bool", "int", "float"].contains(em.atom(nk[1])) {
+        return em.atom(nk[1])
+    }
 
     if ntag ≡ "sized-numeric" and nk.length() ≡ 3 {
         let _ w ← em.atom(nk[2])
 
         if ["f16", "bf16", "f32", "f64", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "d64"].contains(w) then return w
 
-        if em.atom(nk[1]) ≡ "int" and ["signed-bits", "unsigned-bits"].contains(em.tag(nk[2])) then return em.word_width(nk[2])
+        if em.atom(nk[1]) ≡ "int" and ["signed-bits", "unsigned-bits"].contains(em.tag(nk[2])) {
+            return em.word_width(nk[2])
+        }
     }
 
     if ["modular-word", "saturating-word"].contains(ntag) and nk.length() ≡ 2 {
@@ -218,22 +268,30 @@ fn vec_mat_elem(state.Emitter em, signed type_atom) → string ⇥ string {
 fn vec_dim(state.Emitter em, signed type_atom) → signed ⇥ string {
     mut signed ty ← em.type_node(type_atom)
 
-    if em.tag(ty) ≡ "ref" and em.kids(ty).length() ≡ 3 then ty ← em.type_node(em.kids(ty)[2])
+    if em.tag(ty) ≡ "ref" and em.kids(ty).length() ≡ 3 {
+        ty ← em.type_node(em.kids(ty)[2])
+    }
 
     let _ fields ← em.kids(ty)
 
-    if em.tag(ty) ≢ "vector" or fields.length() ≢ 3 then throw "invalid vector type"
+    if em.tag(ty) ≢ "vector" or fields.length() ≢ 3 {
+        throw "invalid vector type"
+    }
 
     let _ table ← hir.find_child_by_tag(em.tree, em.tree.root, "type-table")
     let _ indices ← em.kids(hir.find_child_by_tag(em.tree, table, "indices"))
     let _ idx ← hir.parse_int_atom(em.tree, fields[2])
 
-    if idx ≺ 0 or idx ≽ indices.length() - 1 then throw "invalid vector dimension index"
+    if idx ≺ 0 or idx ≽ indices.length() - 1 {
+        throw "invalid vector dimension index"
+    }
 
     let _ lit ← indices[idx + 1]
     let _ pair ← em.kids(lit)
 
-    if em.tag(lit) ≢ "literal" or pair.length() ≢ 2 then throw "dynamic vector dimension"
+    if em.tag(lit) ≢ "literal" or pair.length() ≢ 2 {
+        throw "dynamic vector dimension"
+    }
 
     let _ n ← hir.parse_int_atom(em.tree, pair[1])
 
@@ -246,34 +304,46 @@ fn vec_dim(state.Emitter em, signed type_atom) → signed ⇥ string {
 fn mat_dims(state.Emitter em, signed type_atom) → list<signed> ⇥ string {
     mut signed ty ← em.type_node(type_atom)
 
-    if em.tag(ty) ≡ "ref" and em.kids(ty).length() ≡ 3 then ty ← em.type_node(em.kids(ty)[2])
+    if em.tag(ty) ≡ "ref" and em.kids(ty).length() ≡ 3 {
+        ty ← em.type_node(em.kids(ty)[2])
+    }
 
     let _ fields ← em.kids(ty)
 
-    if em.tag(ty) ≢ "matrix" or fields.length() ≢ 3 then throw "invalid matrix type"
+    if em.tag(ty) ≢ "matrix" or fields.length() ≢ 3 {
+        throw "invalid matrix type"
+    }
 
     let _ table ← hir.find_child_by_tag(em.tree, em.tree.root, "type-table")
     let _ indices ← em.kids(hir.find_child_by_tag(em.tree, table, "indices"))
     let _ idx ← hir.parse_int_atom(em.tree, fields[2])
 
-    if idx ≺ 0 or idx ≽ indices.length() - 1 then throw "invalid matrix shape index"
+    if idx ≺ 0 or idx ≽ indices.length() - 1 {
+        throw "invalid matrix shape index"
+    }
 
     let _ tuple_node ← indices[idx + 1]
     let _ dims ← em.kids(tuple_node)
 
-    if em.tag(tuple_node) ≢ "tuple" or dims.length() ≢ 3 then throw "unsupported matrix shape"
+    if em.tag(tuple_node) ≢ "tuple" or dims.length() ≢ 3 {
+        throw "unsupported matrix shape"
+    }
 
     mut list<signed> out ← []
 
     for range 1 ‥ 3 let i {
         let _ d ← hir.parse_int_atom(em.tree, dims[i])
 
-        if d ≺ 0 or d ≽ indices.length() - 1 then throw "invalid matrix dimension index"
+        if d ≺ 0 or d ≽ indices.length() - 1 {
+            throw "invalid matrix dimension index"
+        }
 
         let _ lit ← indices[d + 1]
         let _ pair ← em.kids(lit)
 
-        if em.tag(lit) ≢ "literal" or pair.length() ≢ 2 then throw "dynamic matrix dimension"
+        if em.tag(lit) ≢ "literal" or pair.length() ≢ 2 {
+            throw "dynamic matrix dimension"
+        }
 
         let _ n ← hir.parse_int_atom(em.tree, pair[1])
 
@@ -331,7 +401,9 @@ fn elem_zero(string el) → string {
 
     if el ≡ "f32" then return "_f32(0.0)"
 
-    if el ≡ "f64" or el ≡ "float" then return "0.0"
+    if el ≡ "f64" or el ≡ "float" {
+        return "0.0"
+    }
 
     if el ≡ "bool" then return "False"
 
@@ -367,26 +439,40 @@ fn elem_bit_width(state.Emitter em, signed elem_atom) → signed {
 
         let _ wk ← em.kids(fields[1])
 
-        if em.tag(fields[1]) ≡ "bits-width" and wk.length() ≡ 2 then return hir.parse_int_atom(em.tree, wk[1])
+        if em.tag(fields[1]) ≡ "bits-width" and wk.length() ≡ 2 {
+            return hir.parse_int_atom(em.tree, wk[1])
+        }
     }
 
-    if tag ≡ "primitive" and fields.length() ≡ 2 and em.atom(fields[1]) ≡ "int" then return 64
+    if tag ≡ "primitive" and fields.length() ≡ 2 and em.atom(fields[1]) ≡ "int" {
+        return 64
+    }
 
     if tag ≡ "sized-numeric" and fields.length() ≡ 3 {
         let _ w ← em.atom(fields[2])
 
-        if w ≡ "i8" or w ≡ "u8" then return 8
+        if w ≡ "i8" or w ≡ "u8" {
+            return 8
+        }
 
-        if w ≡ "i16" or w ≡ "u16" or w ≡ "f16" or w ≡ "bf16" then return 16
+        if w ≡ "i16" or w ≡ "u16" or w ≡ "f16" or w ≡ "bf16" {
+            return 16
+        }
 
-        if w ≡ "i32" or w ≡ "u32" or w ≡ "f32" then return 32
+        if w ≡ "i32" or w ≡ "u32" or w ≡ "f32" {
+            return 32
+        }
 
-        if w ≡ "i64" or w ≡ "u64" or w ≡ "f64" then return 64
+        if w ≡ "i64" or w ≡ "u64" or w ≡ "f64" {
+            return 64
+        }
 
         let _ wt ← em.tag(fields[2])
         let _ wk ← em.kids(fields[2])
 
-        if ["signed-bits", "unsigned-bits"].contains(wt) and wk.length() ≡ 2 then return hir.parse_int_atom(em.tree, wk[1])
+        if ["signed-bits", "unsigned-bits"].contains(wt) and wk.length() ≡ 2 {
+            return hir.parse_int_atom(em.tree, wk[1])
+        }
     }
 
     return 0
@@ -398,7 +484,9 @@ fn elem_is_signed(state.Emitter em, signed elem_atom) → bool {
     let _ tag ← em.tag(node)
     let _ fields ← em.kids(node)
 
-    if tag ≡ "primitive" and fields.length() ≡ 2 and em.atom(fields[1]) ≡ "int" then return true
+    if tag ≡ "primitive" and fields.length() ≡ 2 and em.atom(fields[1]) ≡ "int" {
+        return true
+    }
 
     if tag ≡ "sized-numeric" and fields.length() ≡ 3 {
         let _ w ← em.atom(fields[2])
@@ -501,45 +589,73 @@ fn list_elem_expr(state.Emitter em, signed src_atom, signed dst_atom) → string
     }
 
     if src_ty ≡ "int" and dst_ty ≡ "int" {
-        if src_tag ≡ dst_tag and elem_bit_width(em, src_atom) ≡ elem_bit_width(em, dst_atom) and elem_is_signed(em, src_atom) ≡ elem_is_signed(em, dst_atom) then return "_x"
+        if src_tag ≡ dst_tag and elem_bit_width(em, src_atom) ≡ elem_bit_width(em, dst_atom) and elem_is_signed(em, src_atom) ≡ elem_is_signed(em, dst_atom) {
+            return "_x"
+        }
 
         return em.word(dst_atom, "_x", "")
     }
 
-    if src_ty ≡ "int" and dst_ty ≡ "f16" then return "_f16(_frac_to_f32(Fraction(_x)))"
+    if src_ty ≡ "int" and dst_ty ≡ "f16" {
+        return "_f16(_frac_to_f32(Fraction(_x)))"
+    }
 
-    if src_ty ≡ "int" and dst_ty ≡ "bf16" then return "_bf16(_frac_to_f32(Fraction(_x)))"
+    if src_ty ≡ "int" and dst_ty ≡ "bf16" {
+        return "_bf16(_frac_to_f32(Fraction(_x)))"
+    }
 
-    if src_ty ≡ "int" and dst_ty ≡ "f32" then return "_frac_to_f32(Fraction(_x))"
+    if src_ty ≡ "int" and dst_ty ≡ "f32" {
+        return "_frac_to_f32(Fraction(_x))"
+    }
 
-    if src_ty ≡ "int" and ["f64", "float"].contains(dst_ty) then return "float(_x)"
+    if src_ty ≡ "int" and ["f64", "float"].contains(dst_ty) {
+        return "float(_x)"
+    }
 
-    if ["f16", "bf16", "f32", "f64", "float"].contains(src_ty) and dst_ty ≡ "f16" then return "_f16(float(_x))"
+    if ["f16", "bf16", "f32", "f64", "float"].contains(src_ty) and dst_ty ≡ "f16" {
+        return "_f16(float(_x))"
+    }
 
-    if ["f16", "bf16", "f32", "f64", "float"].contains(src_ty) and dst_ty ≡ "bf16" then return "_bf16(float(_x))"
+    if ["f16", "bf16", "f32", "f64", "float"].contains(src_ty) and dst_ty ≡ "bf16" {
+        return "_bf16(float(_x))"
+    }
 
-    if ["f16", "bf16", "f32", "f64", "float"].contains(src_ty) and dst_ty ≡ "f32" then return "_f32(float(_x))"
+    if ["f16", "bf16", "f32", "f64", "float"].contains(src_ty) and dst_ty ≡ "f32" {
+        return "_f32(float(_x))"
+    }
 
-    if ["f16", "bf16", "f32", "f64", "float"].contains(src_ty) and ["f64", "float"].contains(dst_ty) then return "float(_x)"
+    if ["f16", "bf16", "f32", "f64", "float"].contains(src_ty) and ["f64", "float"].contains(dst_ty) {
+        return "float(_x)"
+    }
 
     if ["f16", "bf16", "f32", "f64", "float"].contains(src_ty) and dst_ty ≡ "int" {
         let _ checked ← em.word(dst_atom, "int(_x)", "")
         return "(§ if math.isfinite(_x) else (_ for _ in ()).throw(_Failure('float to integer conversion out of range', 65, 'ERR017')))"(checked)
     }
 
-    if src_ty ≡ "d64" and dst_ty ≡ "d64" then return "_x"
+    if src_ty ≡ "d64" and dst_ty ≡ "d64" {
+        return "_x"
+    }
 
-    if src_ty ≡ "int" and dst_ty ≡ "d64" then return "_decimal_store(Decimal(_x))"
+    if src_ty ≡ "int" and dst_ty ≡ "d64" {
+        return "_decimal_store(Decimal(_x))"
+    }
 
     if ["f16", "bf16", "f32", "f64", "float"].contains(src_ty) and dst_ty ≡ "d64" {
         return "_decimal_store(Decimal(str(_x)) if math.isfinite(_x) else (_ for _ in ()).throw(_Failure('text to integer conversion failed', 65, 'ERR016')))"
     }
 
-    if src_ty ≡ "bool" and dst_ty ≡ "int" then return "(1 if _x else 0)"
+    if src_ty ≡ "bool" and dst_ty ≡ "int" {
+        return "(1 if _x else 0)"
+    }
 
-    if src_ty ≡ "bool" and dst_ty ≡ "bool" then return "_x"
+    if src_ty ≡ "bool" and dst_ty ≡ "bool" {
+        return "_x"
+    }
 
-    if dst_ty ≡ "string" and ["string", "char", "ascii"].contains(src_ty) then return guard_bounded_text_from(em, src_tag, dst_atom, "_x")
+    if dst_ty ≡ "string" and ["string", "char", "ascii"].contains(src_ty) {
+        return guard_bounded_text_from(em, src_tag, dst_atom, "_x")
+    }
 
     if dst_ty ≡ "ascii" and ["string", "char", "ascii"].contains(src_ty) {
         let _ checked ← when src_ty ≡ "ascii" then "_x" else "(_x if _x.isascii() else (_ for _ in ()).throw(_Failure('text to ascii conversion failed', 65, 'ERR016')))"
@@ -555,22 +671,30 @@ fn list_elem_expr(state.Emitter em, signed src_atom, signed dst_atom) → string
 fn nonzero_float_literal(state.Emitter em, signed node) → bool {
     let _ ks ← em.kids(node)
 
-    if em.tag(node) ≢ "expression" or ks.length() ≺ 5 then return false
+    if em.tag(node) ≢ "expression" or ks.length() ≺ 5 {
+        return false
+    }
 
     let _ parts ← em.kids(ks[4])
 
-    if em.tag(ks[4]) ≢ "literal" or parts.length() ≺ 2 then return false
+    if em.tag(ks[4]) ≢ "literal" or parts.length() ≺ 2 {
+        return false
+    }
 
     let _ lit ← em.kids(parts[1])
 
-    if em.tag(parts[1]) ≢ "float-text" or lit.length() ≢ 3 then return false
+    if em.tag(parts[1]) ≢ "float-text" or lit.length() ≢ 3 {
+        return false
+    }
 
     for from em.atom(lit[2]) let c {
         let _ ch ← c ↦ string
 
         if "123456789".contains(ch) then return true
 
-        if ch ≡ "e" or ch ≡ "E" then return false
+        if ch ≡ "e" or ch ≡ "E" {
+            return false
+        }
     }
 
     return false
@@ -580,7 +704,9 @@ fn nonzero_float_literal(state.Emitter em, signed node) → bool {
 fn exact_float_expr(state.Emitter em, signed node) → string ⇥ string {
     let _ ks ← em.kids(node)
 
-    if em.tag(node) ≢ "expression" or ks.length() ≺ 5 then return ""
+    if em.tag(node) ≢ "expression" or ks.length() ≺ 5 {
+        return ""
+    }
 
     let _ tag ← em.tag(ks[4])
     let _ parts ← em.kids(ks[4])
@@ -596,7 +722,9 @@ fn exact_float_expr(state.Emitter em, signed node) → string ⇥ string {
     }
 
     if tag ≡ "unary" and parts.length() ≡ 3 and em.atom(parts[1]) ≡ "neg" {
-        if ¬ nonzero_float_literal(em, parts[2]) and em.tag(em.kids(parts[2])[4]) ≡ "literal" then return ""
+        if ¬ nonzero_float_literal(em, parts[2]) and em.tag(em.kids(parts[2])[4]) ≡ "literal" {
+            return ""
+        }
 
         let _ inner ← exact_float_expr(em, parts[2])
 
@@ -610,7 +738,9 @@ fn exact_float_expr(state.Emitter em, signed node) → string ⇥ string {
 
         if ¬ ["add", "sub", "mul", "div", "true-div"].contains(op) then return ""
 
-        if (op ≡ "div" or op ≡ "true-div") and ¬ nonzero_float_literal(em, parts[3]) then return ""
+        if (op ≡ "div" or op ≡ "true-div") and ¬ nonzero_float_literal(em, parts[3]) {
+            return ""
+        }
 
         let _ lhs ← exact_float_expr(em, parts[2])
 
@@ -644,7 +774,9 @@ fn expr_operand_type(state.Emitter em, signed node) → string {
 
     mut signed tn ← em.type_node(ks[3])
 
-    if em.tag(tn) ≡ "ref" and em.kids(tn).length() ≡ 3 then tn ← em.type_node(em.kids(tn)[2])
+    if em.tag(tn) ≡ "ref" and em.kids(tn).length() ≡ 3 {
+        tn ← em.type_node(em.kids(tn)[2])
+    }
 
     if ["ranged-int", "witness-ranged-int"].contains(em.tag(tn)) then return "int"
 
@@ -675,7 +807,9 @@ fn is_modular_operand(state.Emitter em, signed expr_node) → bool {
 
     mut signed ty ← em.type_node(ks[3])
 
-    if em.tag(ty) ≡ "ref" and em.kids(ty).length() ≡ 3 then ty ← em.type_node(em.kids(ty)[2])
+    if em.tag(ty) ≡ "ref" and em.kids(ty).length() ≡ 3 {
+        ty ← em.type_node(em.kids(ty)[2])
+    }
 
     return em.tag(ty) ≡ "modular-word"
 }
@@ -694,9 +828,7 @@ fn is_modular_expr(state.Emitter em, signed expr_node) → bool {
     if tag ≡ "binary" and inner.length() ≽ 4 {
         let _ op ← em.atom(inner[1])
 
-        if ["bit-xor", "bit-and", "bit-or", "shl", "shr", "add", "sub"].contains(op) {
-            return is_modular_expr(em, inner[2]) or is_modular_expr(em, inner[3])
-        }
+        if ["bit-xor", "bit-and", "bit-or", "shl", "shr", "add", "sub"].contains(op) then return is_modular_expr(em, inner[2]) or is_modular_expr(em, inner[3])
     }
 
     return false
@@ -718,7 +850,9 @@ fn integer_op(state.Emitter em, signed result, string op, string left, string ri
 
         if width ≡ "f32" then return "_f32(_divide(§, §, operator.truediv))"(left, right)
 
-        if width ≡ "float" or width ≡ "f64" then return "_divide(§, §, operator.truediv)"(left, right)
+        if width ≡ "float" or width ≡ "f64" {
+            return "_divide(§, §, operator.truediv)"(left, right)
+        }
 
         throw "unsupported division result"
     }
@@ -727,31 +861,53 @@ fn integer_op(state.Emitter em, signed result, string op, string left, string ri
 
     mut string code ← ""
 
-    if op ≡ "add" then code ← "(§ + §)"(left, right)
-    elif op ≡ "sub" then code ← "(§ - §)"(left, right)
-    elif op ≡ "mul" then code ← "(§ * §)"(left, right)
+    if op ≡ "add" {
+        code ← "(§ + §)"(left, right)
+    }
+    elif op ≡ "sub" {
+        code ← "(§ - §)"(left, right)
+    }
+    elif op ≡ "mul" {
+        code ← "(§ * §)"(left, right)
+    }
     elif op ≡ "mod" {
-        if modular_div then code ← "(lambda _l, _r: _trap('modular division failed', 70, 'ERR034') if not _r else _divide(_l, _r, operator.mod))(§, §)"(left, right)
+        if modular_div {
+            code ← "(lambda _l, _r: _trap('modular division failed', 70, 'ERR034') if not _r else _divide(_l, _r, operator.mod))(§, §)"(left, right)
+        }
         else {
             code ← "_divide(§, §, operator.mod)"(left, right)
         }
     }
     elif op ≡ "div" {
-        if modular_div then code ← "(lambda _l, _r: _trap('modular division failed', 70, 'ERR034') if not _r else _divide(_l, _r, operator.floordiv))(§, §)"(left, right)
+        if modular_div {
+            code ← "(lambda _l, _r: _trap('modular division failed', 70, 'ERR034') if not _r else _divide(_l, _r, operator.floordiv))(§, §)"(left, right)
+        }
         else {
             code ← "_divide(§, §, operator.floordiv)"(left, right)
         }
     }
-    elif op ≡ "bit-or" then code ← "(§ | §)"(left, right)
-    elif op ≡ "bit-and" then code ← "(§ & §)"(left, right)
-    elif op ≡ "bit-xor" then code ← "(§ ^ §)"(left, right)
-    elif op ≡ "shl" then code ← "_shift(§, §, True)"(left, right)
-    elif op ≡ "shr" then code ← "_shift(§, §, False)"(left, right)
+    elif op ≡ "bit-or" {
+        code ← "(§ | §)"(left, right)
+    }
+    elif op ≡ "bit-and" {
+        code ← "(§ & §)"(left, right)
+    }
+    elif op ≡ "bit-xor" {
+        code ← "(§ ^ §)"(left, right)
+    }
+    elif op ≡ "shl" {
+        code ← "_shift(§, §, True)"(left, right)
+    }
+    elif op ≡ "shr" {
+        code ← "_shift(§, §, False)"(left, right)
+    }
     else {
         throw "unsupported integer operation"
     }
 
-    if kind ≡ "modular-word" or kind ≡ "saturating-word" then return em.word(result, code, "")
+    if kind ≡ "modular-word" or kind ≡ "saturating-word" {
+        return em.word(result, code, "")
+    }
 
     return code
 }
@@ -760,7 +916,9 @@ fn integer_op(state.Emitter em, signed result, string op, string left, string ri
 fn register_cast_elem(string dst_el, string var_name) → string ⇥ string {
     if dst_el ≡ "f32" then return "_f32(float(§))"(var_name)
 
-    if dst_el ≡ "f64" or dst_el ≡ "float" then return "float(§)"(var_name)
+    if dst_el ≡ "f64" or dst_el ≡ "float" {
+        return "float(§)"(var_name)
+    }
 
     if dst_el ≡ "bool" then return "bool(§)"(var_name)
 
@@ -803,7 +961,9 @@ fn wrap_reg_elem(string element, string code) → string {
         mut bool all_digits ← element.length() ≻ 1
 
         for range 1 ‥ element.length() let idx {
-            if ¬ "0123456789".contains(element[idx]) then all_digits ← false
+            if ¬ "0123456789".contains(element[idx]) {
+                all_digits ← false
+            }
         }
 
         if all_digits then return "_store(§, '§', 'checked', ' (collection element)')"(code, element)
@@ -826,7 +986,9 @@ fn text_lit(string raw) → string ⇥ string {
     for from raw let ch {
         let _ code ← ch ↦ u32 via code
 
-        if code ≡ 8629 then parts_out.append("\\n")
+        if code ≡ 8629 {
+            parts_out.append("\\n")
+        }
         else {
             parts_out.append(ch ↦ string)
         }
@@ -842,12 +1004,16 @@ fn find_struct_fields(state.Emitter em, signed target_atom) → list<signed> {
     if em.tag(ty) ≡ "applied" {
         let _ applied ← em.kids(ty)
 
-        if applied.length() ≽ 3 then ty ← em.type_node(applied[1])
+        if applied.length() ≽ 3 {
+            ty ← em.type_node(applied[1])
+        }
     }
 
     let _ tk ← em.kids(ty)
 
-    if em.tag(ty) ≢ "struct" or tk.length() ≢ 2 then return []
+    if em.tag(ty) ≢ "struct" or tk.length() ≢ 2 {
+        return []
+    }
 
     let _ target_def ← hir.decode_def_id(em.tree, tk[1])
 
@@ -866,7 +1032,9 @@ fn find_struct_fields(state.Emitter em, signed target_atom) → list<signed> {
     for range 1 ‥ items.length() let i {
         let _ item ← em.kids(items[i])
 
-        if item.length() ≺ 5 or em.tag(item[4]) ≢ "struct" then continue
+        if item.length() ≺ 5 or em.tag(item[4]) ≢ "struct" {
+            continue
+        }
 
         if hir.decode_def_id(em.tree, item[2]) ≡ target_def {
             let _ decl ← em.kids(item[4])
@@ -892,7 +1060,9 @@ fn natural_default_expr(state.Emitter em, signed type_atom, string ctx, signed d
 
     if ty ≡ "f32" then return "_f32(0.0)"
 
-    if ty ≡ "f64" or ty ≡ "float" then return "0.0"
+    if ty ≡ "f64" or ty ≡ "float" {
+        return "0.0"
+    }
 
     if ty ≡ "d64" then return "Decimal(0)"
 
@@ -904,11 +1074,15 @@ fn natural_default_expr(state.Emitter em, signed type_atom, string ctx, signed d
 
     if ty ≡ "set" then return "set()"
 
-    if ty ≡ "option" or ty ≡ "none" then return "None"
+    if ty ≡ "option" or ty ≡ "none" {
+        return "None"
+    }
 
     if ty ≡ "b8" then return "_Byte(0)"
 
-    if ty ≡ "struct" and depth ≺ 6 then return unbox_value_expr(em, type_atom, "{}", ctx, depth + 1)
+    if ty ≡ "struct" and depth ≺ 6 {
+        return unbox_value_expr(em, type_atom, "{}", ctx, depth + 1)
+    }
 
     return "None"
 }
@@ -928,7 +1102,9 @@ fn contains_value_type(state.Emitter em, signed type_atom, signed depth coalesce
         return contains_value_type(em, ks[1], depth + 1)
     }
 
-    if ty ≡ "map" and ks.length() ≡ 3 then return contains_value_type(em, ks[2], depth + 1)
+    if ty ≡ "map" and ks.length() ≡ 3 {
+        return contains_value_type(em, ks[2], depth + 1)
+    }
 
     return false
 }
@@ -948,11 +1124,15 @@ fn find_trapped_variants(state.Emitter em) → list<string> ⇥ string {
     for range 1 ‥ items.length() let i {
         let _ item ← em.kids(items[i])
 
-        if item.length() ≺ 5 or em.tag(item[4]) ≢ "enum" then continue
+        if item.length() ≺ 5 or em.tag(item[4]) ≢ "enum" {
+            continue
+        }
 
         let _ decl ← em.kids(item[4])
 
-        if decl.length() ≺ 5 or em.atom(decl[1]) ≢ "trapped" then continue
+        if decl.length() ≺ 5 or em.atom(decl[1]) ≢ "trapped" {
+            continue
+        }
 
         let _ vars ← em.kids(decl[4])
         mut string ret_kind ← ""
@@ -965,11 +1145,17 @@ fn find_trapped_variants(state.Emitter em) → list<string> ⇥ string {
 
             let _ vname ← em.atom(vrow[2])
 
-            if vname ≡ "returned" then ret_kind ← em.name(vrow[1])
-            elif vname ≡ "thrown" then thr_kind ← em.name(vrow[1])
+            if vname ≡ "returned" {
+                ret_kind ← em.name(vrow[1])
+            }
+            elif vname ≡ "thrown" {
+                thr_kind ← em.name(vrow[1])
+            }
         }
 
-        if ret_kind ≢ "" and thr_kind ≢ "" then return [ret_kind, thr_kind]
+        if ret_kind ≢ "" and thr_kind ≢ "" {
+            return [ret_kind, thr_kind]
+        }
     }
 
     throw "missing trapped enum variants"
@@ -1092,7 +1278,7 @@ fn unbox_value_expr(state.Emitter em, signed target_atom, string var_expr, strin
 
 @ public
 fn value_show_expr(string expr, string words) → string {
-    return "(lambda _sv: _sv(_sv, §))(lambda _r, _v: (('{' + ', '.join('\"' + str(_k) + '\": ' + _r(_r, _x) for _k, _x in sorted(_v.items(), key=lambda _kv: str(_kv[0]))) + '}') if isinstance(_v, dict) else (('[' + ', '.join(_r(_r, _x) for _x in _v) + ']') if isinstance(_v, (list, set)) else _show(_v, §))))"(expr, words)
+    return «(lambda _sv: _sv(_sv, §))(lambda _r, _v: (('{' + ', '.join('"' + str(_k) + '": ' + _r(_r, _x) for _k, _x in sorted(_v.items(), key=lambda _kv: str(_kv[0]))) + '}') if isinstance(_v, dict) else (('[' + ', '.join(_r(_r, _x) for _x in _v) + ']') if isinstance(_v, (list, set)) else _show(_v, §))))»(expr, words)
 }
 
 @ public
@@ -1134,7 +1320,9 @@ fn json_value(state.Emitter em, signed node) → string ⇥ string {
         throw "invalid json float"
     }
 
-    if tag ≡ "string" and kids.length() ≡ 2 then return text_lit(em.atom(kids[1]))
+    if tag ≡ "string" and kids.length() ≡ 2 {
+        return text_lit(em.atom(kids[1]))
+    }
 
     if tag ≡ "array" {
         mut list<string> items ← []
@@ -1194,23 +1382,31 @@ fn find_struct_decl(state.Emitter em, signed type_atom) → signed {
     for range 1 ‥ items.length() let i {
         let _ ik ← em.kids(items[i])
 
-        if ik.length() ≺ 5 or em.tag(items[i]) ≢ "item" then continue
+        if ik.length() ≺ 5 or em.tag(items[i]) ≢ "item" {
+            continue
+        }
 
-        if em.tag(ik[4]) ≡ "struct" and hir.decode_def_id(em.tree, ik[2]) ≡ target_def then return ik[4]
+        if em.tag(ik[4]) ≡ "struct" and hir.decode_def_id(em.tree, ik[2]) ≡ target_def {
+            return ik[4]
+        }
     }
 
     return -1
 }
 
 fn json_field_wire_name(state.Emitter em, signed anns_node, string default_name) → string {
-    if hir.is_nil(em.tree, anns_node) or em.tag(anns_node) ≢ "annotations" then return default_name
+    if hir.is_nil(em.tree, anns_node) or em.tag(anns_node) ≢ "annotations" {
+        return default_name
+    }
 
     let _ anns ← em.kids(anns_node)
 
     for range 1 ‥ anns.length() let i {
         let _ ak ← em.kids(anns[i])
 
-        if ak.length() ≺ 3 or em.tag(anns[i]) ≢ "annotation" then continue
+        if ak.length() ≺ 3 or em.tag(anns[i]) ≢ "annotation" {
+            continue
+        }
 
         if em.atom(ak[1]) ≢ "json" then continue
 
@@ -1219,11 +1415,15 @@ fn json_field_wire_name(state.Emitter em, signed anns_node, string default_name)
         for range 1 ‥ flds.length() let j {
             let _ fk ← em.kids(flds[j])
 
-            if fk.length() ≺ 3 or em.tag(flds[j]) ≢ "field" then continue
+            if fk.length() ≺ 3 or em.tag(flds[j]) ≢ "field" {
+                continue
+            }
 
             let _ kname ← em.atom(fk[1])
 
-            if kname ≢ "nomen" and kname ≢ "name" then continue
+            if kname ≢ "nomen" and kname ≢ "name" {
+                continue
+            }
 
             if em.tag(fk[2]) ≡ "expr" and em.kids(fk[2]).length() ≽ 2 {
                 let _ ek ← em.kids(em.kids(fk[2])[1])
@@ -1231,7 +1431,9 @@ fn json_field_wire_name(state.Emitter em, signed anns_node, string default_name)
                 if ek.length() ≽ 5 and em.tag(ek[4]) ≡ "literal" {
                     let _ lk ← em.kids(ek[4])
 
-                    if lk.length() ≽ 2 and em.tag(lk[1]) ≡ "string" and em.kids(lk[1]).length() ≽ 2 then return em.atom(em.kids(lk[1])[1])
+                    if lk.length() ≽ 2 and em.tag(lk[1]) ≡ "string" and em.kids(lk[1]).length() ≽ 2 {
+                        return em.atom(em.kids(lk[1])[1])
+                    }
                 }
             }
         }
@@ -1274,7 +1476,9 @@ fn json_encode_field_expr(state.Emitter em, signed type_atom, string var_expr, s
 
     if tname ≡ "d64" then return "float(§)"(var_expr)
 
-    if tname ≡ "b8" or tname ≡ "bits" then return "int(§)"(var_expr)
+    if tname ≡ "b8" or tname ≡ "bits" {
+        return "int(§)"(var_expr)
+    }
 
     return var_expr
 }
@@ -1287,7 +1491,9 @@ fn json_encode_struct(state.Emitter em, signed type_atom, string src_expr, signe
 
     let _ sks ← em.kids(sdecl)
 
-    if sks.length() ≺ 4 or em.tag(sks[3]) ≢ "fields" then return ""
+    if sks.length() ≺ 4 or em.tag(sks[3]) ≢ "fields" {
+        return ""
+    }
 
     let _ flds ← em.kids(sks[3])
     mut list<string> pairs ← []
@@ -1295,7 +1501,9 @@ fn json_encode_struct(state.Emitter em, signed type_atom, string src_expr, signe
     for range 1 ‥ flds.length() let i {
         let _ fk ← em.kids(flds[i])
 
-        if fk.length() ≺ 7 or em.tag(flds[i]) ≢ "field" then continue
+        if fk.length() ≺ 7 or em.tag(flds[i]) ≢ "field" {
+            continue
+        }
 
         let _ fname ← em.atom(fk[2])
         let _ wname ← json_field_wire_name(em, fk[6], fname)
@@ -1380,7 +1588,9 @@ fn json_decode_struct(state.Emitter em, signed type_atom, string src_expr, strin
 
     let _ sks ← em.kids(sdecl)
 
-    if sks.length() ≺ 4 or em.tag(sks[3]) ≢ "fields" then return ""
+    if sks.length() ≺ 4 or em.tag(sks[3]) ≢ "fields" {
+        return ""
+    }
 
     let _ owner ← em.object_kind(type_atom)
     let _ label ← when em.classes.has(owner) then em.classes[owner] else owner
@@ -1390,7 +1600,9 @@ fn json_decode_struct(state.Emitter em, signed type_atom, string src_expr, strin
     for range 1 ‥ flds.length() let i {
         let _ fk ← em.kids(flds[i])
 
-        if fk.length() ≺ 7 or em.tag(flds[i]) ≢ "field" then continue
+        if fk.length() ≺ 7 or em.tag(flds[i]) ≢ "field" {
+            continue
+        }
 
         let _ fname ← em.atom(fk[2])
         let _ wname ← json_field_wire_name(em, fk[6], fname)
@@ -1408,7 +1620,9 @@ fn json_decode_struct(state.Emitter em, signed type_atom, string src_expr, strin
 }
 
 fn find_binding_name_in(state.Emitter em, signed node, signed target_def) → string {
-    if target_def ≺ 0 or hir.is_nil(em.tree, node) then return ""
+    if target_def ≺ 0 or hir.is_nil(em.tree, node) {
+        return ""
+    }
 
     let _ tag ← em.tag(node)
     let _ ks ← em.kids(node)
@@ -1447,7 +1661,9 @@ fn find_shadowed_namespace(state.Emitter em, signed target_def, string operation
     for range 1 ‥ items.length() let i {
         let _ item ← em.kids(items[i])
 
-        if item.length() ≺ 5 or em.tag(item[4]) ≢ "import" then continue
+        if item.length() ≺ 5 or em.tag(item[4]) ≢ "import" {
+            continue
+        }
 
         let _ imp ← em.kids(item[4])
 
@@ -1458,7 +1674,9 @@ fn find_shadowed_namespace(state.Emitter em, signed target_def, string operation
         for range 1 ‥ imp_items.length() let j {
             let _ entry ← em.kids(imp_items[j])
 
-            if entry.length() ≺ 4 or em.tag(imp_items[j]) ≢ "import-item" then continue
+            if entry.length() ≺ 4 or em.tag(imp_items[j]) ≢ "import-item" {
+                continue
+            }
 
             let _ local_name ← when hir.is_nil(em.tree, entry[3]) then em.atom(entry[2]) else em.atom(entry[3])
 
@@ -1493,7 +1711,9 @@ fn find_enum_ordering(state.Emitter em, signed expr_id) → string ⇥ string {
     for range 1 ‥ rows.length() let i {
         let _ row ← em.kids(rows[i])
 
-        if row.length() ≺ 3 or em.tag(rows[i]) ≢ "comparison" then continue
+        if row.length() ≺ 3 or em.tag(rows[i]) ≢ "comparison" {
+            continue
+        }
 
         if hir.parse_int_atom(em.tree, row[1]) ≢ expr_id then continue
 
@@ -1506,7 +1726,9 @@ fn find_enum_ordering(state.Emitter em, signed expr_id) → string ⇥ string {
         for range 1 ‥ vars.length() let j {
             let _ v ← em.kids(vars[j])
 
-            if v.length() ≢ 3 or em.tag(vars[j]) ≢ "variant" then continue
+            if v.length() ≢ 3 or em.tag(vars[j]) ≢ "variant" {
+                continue
+            }
 
             let _ vname ← em.name(v[1])
             let _ raw ← em.atom(v[2])
@@ -1538,11 +1760,15 @@ fn float_round_custom(signed exp_bits, signed mant_bits, string expr) → string
 fn complex_elem(state.Emitter em, signed type_atom) → string ⇥ string {
     mut signed ty ← em.type_node(type_atom)
 
-    if em.tag(ty) ≡ "ref" and em.kids(ty).length() ≡ 3 then ty ← em.type_node(em.kids(ty)[2])
+    if em.tag(ty) ≡ "ref" and em.kids(ty).length() ≡ 3 {
+        ty ← em.type_node(em.kids(ty)[2])
+    }
 
     let _ ks ← em.kids(ty)
 
-    if em.tag(ty) ≢ "complex" or ks.length() ≢ 2 then throw "invalid complex type"
+    if em.tag(ty) ≢ "complex" or ks.length() ≢ 2 {
+        throw "invalid complex type"
+    }
 
     let _ elem_id ← hir.parse_int_atom(em.tree, ks[1])
     let _ name ← em.type_name(elem_id)
@@ -1571,11 +1797,15 @@ fn complex_elem(state.Emitter em, signed type_atom) → string ⇥ string {
 fn complex_is_narrow(state.Emitter em, signed type_atom) → bool {
     mut signed ty ← em.type_node(type_atom)
 
-    if em.tag(ty) ≡ "ref" and em.kids(ty).length() ≡ 3 then ty ← em.type_node(em.kids(ty)[2])
+    if em.tag(ty) ≡ "ref" and em.kids(ty).length() ≡ 3 {
+        ty ← em.type_node(em.kids(ty)[2])
+    }
 
     let _ ks ← em.kids(ty)
 
-    if em.tag(ty) ≢ "complex" or ks.length() ≢ 2 then return false
+    if em.tag(ty) ≢ "complex" or ks.length() ≢ 2 {
+        return false
+    }
 
     let _ name ← em.type_name(hir.parse_int_atom(em.tree, ks[1]))
 
@@ -1596,7 +1826,7 @@ fn complex_is_narrow(state.Emitter em, signed type_atom) → bool {
 @ public
 fn complex_show_expr(string val, string words, bool narrow) → string {
     let _ flag ← when narrow then "True" else "False"
-    return "(lambda _z: f'{_float_text(_z.real, §)}{\" - \" if math.copysign(1.0, _z.imag) < 0 else \" + \"}{_float_text(abs(_z.imag), §)}i')(§)"(flag, flag, val)
+    return «(lambda _z: f'{_float_text(_z.real, §)}{" - " if math.copysign(1.0, _z.imag) < 0 else " + "}{_float_text(abs(_z.imag), §)}i')(§)»(flag, flag, val)
 }
 
 @ public
@@ -1620,7 +1850,9 @@ fn complex_wrap(string el, string expr) → string {
             let _ eb ← sp[1] ↦ signed ⊥ 0
             let _ mb ← sp[2] ↦ signed ⊥ 0
 
-            if eb ≻ 0 and mb ≽ 0 then return "(lambda _z: complex(§, §))(§)"(float_round_custom(eb, mb, "_z.real"), float_round_custom(eb, mb, "_z.imag"), expr)
+            if eb ≻ 0 and mb ≽ 0 {
+                return "(lambda _z: complex(§, §))(§)"(float_round_custom(eb, mb, "_z.real"), float_round_custom(eb, mb, "_z.imag"), expr)
+            }
         }
     }
 

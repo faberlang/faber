@@ -19,9 +19,7 @@ fn read_all_stdin() → string {
     for ∞ {
         let string ∪ none next ← console.read_line()
 
-        if next ⊨ none {
-            break
-        }
+        if next ⊨ none then break
 
         let string line ↤ next
         lines.append(line + "\n")
