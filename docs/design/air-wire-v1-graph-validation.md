@@ -171,6 +171,7 @@ Rules:
 - Every `(fn …)` carries `(origin oN)`.
 - Every `(bind …)` carries `(origin oN)`.
 - Origin rows are emitted in ascending `oN` order with no gaps.
+- **Strict `(def, span)` ownership equality (all roles).** Every `(origin oN)` reference must resolve to an origin row whose `(def D)` and `(span START END)` exactly equal the referencing node’s owning function `source` `(def D)` and the node’s own `(span START END)` — for `(fn …)` its own `source` and `span`, and for `(bind …)` its enclosing function’s `source` and the binding’s own `span`. This applies to **all** roles (`primal`, `unroll`, `lifted`, `vjp`) with no exception, matching both the Rust codec (`crates/radix-air-nodes/src/sexp_functions.rs`, `origin_role`) and the Norma codec/validator (`native/norma/src/air/decode.fab`, `origin_role_checked`; `native/norma/src/air/validate.fab`, `validate_function_origin` / `validate_binding_origin`). Distinct bind spans cannot share an origin handle.
 - Unknown role heads are rejected.
 - `(vjp …)` must reference an `fN` present in `functions` and a `vM` that exists as a binding (not merely a parameter) in that primal’s body **or** a nested block of that primal; unresolved references fail validation after decode.
 
@@ -445,7 +446,7 @@ Fail closed on any of the following (illustrative issue tags for later diagnosti
 | Names / spans | Missing required name/span (including param/`AirBlock`/`AirMatchArm` spans); `span` with `start > end`; `field` encoded as a numeric symbol or `field-index` encoded as text |
 | Parameters | Missing `(source (def …))`; unknown param mode |
 | Expressions | Unknown expr/op/literal/pattern/tensor head; wrong arity; invalid permutation; unknown attention/scatter policy; collapsing distinct tensor variants onto one wire symbol |
-| Origins / companions | Unknown role; `vjp` pointing at missing primal/bind; companion primal=backward; `wrt` ID that is not a primal parameter; `wrt` that cannot resolve a param `source` DefId; duplicate companion for one primal; origin `(def …)` that disagrees with the referencing function’s live `source` when the role is `primal` and no transform metadata overrides it |
+| Origins / companions | Unknown role; `vjp` pointing at missing primal/bind; companion primal=backward; `wrt` ID that is not a primal parameter; `wrt` that cannot resolve a param `source` DefId; duplicate companion for one primal; origin `(def …)` or `(span …)` that disagrees with the referencing node’s owning function `source` and the node’s own `(span …)` (enforced for all roles: `primal`, `unroll`, `lifted`, `vjp`) |
 | Semantics preservation | Any transform that flattens `Block`/`If`/`Match` away, drops block/arm spans, drops `ScaledContraction` evidence/`AxisSize`/`GroupWidth`, or invents `AirValueId`s for pattern bindings |
 
 Type well-formedness beyond handle existence (range bounds, dtype policies, materialize forms) is validated under the numeric contract after the graph layer accepts the shape.
@@ -465,10 +466,13 @@ Illustrative **graph** shape only. Float/range payloads are placeholders; see pr
     (t2 (bivalens)))
   (origins
     (o0 (def 12) (span 100 240) (role primal))
-    (o1 (def 12) (span 140 180) (role primal))
-    (o2 (def 12) (span 190 230) (role primal))
-    (o3 (def 13) (span 300 420) (role primal))
-    (o4 (def 13) (span 360 400) (role primal)))
+    (o1 (def 12) (span 130 145) (role primal))
+    (o2 (def 12) (span 146 165) (role primal))
+    (o3 (def 12) (span 170 230) (role primal))
+    (o4 (def 12) (span 180 200) (role primal))
+    (o5 (def 12) (span 210 225) (role primal))
+    (o6 (def 13) (span 300 420) (role primal))
+    (o7 (def 13) (span 360 400) (role primal)))
   (functions
     (fn f0
       (name "abs_if_positive")
@@ -485,23 +489,23 @@ Illustrative **graph** shape only. Float/range payloads are placeholders; see pr
           ;; `(literal …)` float atoms are owned by the numeric contract.
           (bind v1 (ty t0) (origin o1) (span 130 145)
             (literal (float-atom "0")))
-          (bind v2 (ty t2) (origin o1) (span 146 165)
+          (bind v2 (ty t2) (origin o2) (span 146 165)
             (binary gt v0 v1))
-          (bind v3 (ty t0) (origin o2) (span 170 230)
+          (bind v3 (ty t0) (origin o3) (span 170 230)
             (if v2
               (block
                 (span 180 200)
-                (bind v4 (ty t0) (origin o2) (span 180 200) (copy v0))
+                (bind v4 (ty t0) (origin o4) (span 180 200) (copy v0))
                 (result v4))
               (block
                 (span 210 225)
-                (bind v5 (ty t0) (origin o2) (span 210 225) (unary neg v0))
+                (bind v5 (ty t0) (origin o5) (span 210 225) (unary neg v0))
                 (result v5))))
           (result v3))))
     (fn f1
       (name "abs_if_positive_grad")
       (source (def 13))
-      (origin o3)
+      (origin o6)
       (span 300 420)
       (device false)
       (params
@@ -511,7 +515,7 @@ Illustrative **graph** shape only. Float/range payloads are placeholders; see pr
       (body
         (block
           (span 340 420)
-          (bind v2 (ty t0) (origin o4) (span 360 400) (copy v1))
+          (bind v2 (ty t0) (origin o7) (span 360 400) (copy v1))
           (result v2)))))
   (companions
     (companion
@@ -526,7 +530,7 @@ Illustrative **graph** shape only. Float/range payloads are placeholders; see pr
 Notes on the example:
 
 - Value IDs are unified (`v0` is a parameter in both functions; nested then/else allocate `v4`/`v5` without rewinding the function allocator).
-- Each function’s `(origin …)` / binding origins use rows whose `(def …)` matches that function’s live `source` DefId (`f0`→`def 12`, `f1`→`def 13`).
+- Each function’s and binding’s `(origin …)` cites a row whose `(def …)` and `(span …)` exactly match that node’s owning function `source` DefId (`f0`→`def 12`, `f1`→`def 13`) and the node’s own `(span …)` (`o0`–`o7`).
 - Nested then/else blocks carry their own `(span …)`; a flattened binding list would be a different program.
 - Param rows carry `(source (def …))` so companion `(wrt v0)` recovers `AirBackwardPrimal::selected_param_sources` as `(def 20)`.
 - `types` entries and `(float-atom …)` are schematic; authoritative numeric/type encoding is prior work.
