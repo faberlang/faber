@@ -680,7 +680,7 @@ fn write_warning_diamond_package(root: &Path, complexity_budget: u32, extra_shar
     std::fs::write(
         src.join("shared.fab"),
         format!(
-            "{extra_shared_lead}+++\nlocale = \"en\"\n+++\n\n@ public\nfn base(signed n) → signed {{\n  if n ≻ 0 {{ return n + 1 }}\n  if n ≺ 0 {{ return n - 1 }}\n  return 2\n}}\n"
+            "{extra_shared_lead}+++\nlocale = \"en\"\n+++\n\n@ public\nfn base(signed n) → signed {{\n  mut signed out ← 2\n  if n ≻ 0 {{ out ← n + 1 }}\n  if n ≺ 0 {{ out ← n - 1 }}\n  return out\n}}\n"
         ),
     )
     .unwrap();
@@ -709,7 +709,7 @@ fn warning_bearing_driver_differential_locales_deny_warnings_and_fail_closed() {
 
     let dir = tempfile::tempdir().unwrap();
     let pkg = dir.path().join("pkg");
-    write_warning_diamond_package(&pkg, 0, "");
+    write_warning_diamond_package(&pkg, 1, "");
     let pkg_str = pkg.to_str().unwrap();
 
     let en_pack = faber_cli::package::embedded_conversion_locale_pack("en").unwrap();
@@ -899,14 +899,14 @@ fn warning_bearing_driver_differential_locales_deny_warnings_and_fail_closed() {
     );
 
     // 5. Coordinate shift (leading blank line) misses fail-closed.
-    write_warning_diamond_package(&pkg, 0, "\n");
+    write_warning_diamond_package(&pkg, 1, "\n");
     assert!(matches!(
         try_serve_exact_hit(&ctx),
         ExactHitLookup::Miss { .. }
     ));
 
     // Restore original source, then corrupt the diagnostic replay blob -> fail-closed miss.
-    write_warning_diamond_package(&pkg, 0, "");
+    write_warning_diamond_package(&pkg, 1, "");
     assert!(matches!(try_serve_exact_hit(&ctx), ExactHitLookup::Hit(_)));
     let store = GenerationStore::for_v2_route(
         cache_store_root(&pkg),
