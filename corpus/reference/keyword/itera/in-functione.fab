@@ -65,15 +65,15 @@ fn maximum(list<signed> numeri) → signed {
 }
 
 fn supra(list<signed> numeri, signed limen) → signed {
-    mut signed int ← 0
+    mut signed count ← 0
 
     for from numeri let n {
         if n ≻ limen {
-            int ← int + 1
+            count ← count + 1
         }
     }
 
-    return int
+    return count
 }
 
 main {
