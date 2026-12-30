@@ -36,14 +36,14 @@ import from "norma:console"
 # WHY: `lista ↦ tensor` uses a literal target shape when the target witnesses
 # `Figura`; otherwise it falls back to default 1-d construction. `tensor ↦ lista`
 # flattens.
-# `tensor<numerus, [N]> ↠ fractus` widens element-wise; `tensor<fractus, [N]> ↠ numerus via
+# `tensor<signed, [N]> ↠ fractus` widens element-wise; `tensor<fractus, [N]> ↠ signed via
 # trunc` truncates toward zero. The scalar arrow `↦` refuses a same-shape
 # tensor pair and names `↠`. Sized integer / float width-marker
 # pairs mirror the scalar lattice element-wise on each chain:
 #   signed integer: i8 → i16 → i32 → i64
 #   unsigned integer: u8 → u16 → u32 → u64
 #   float: f32 → f64; signed integer may widen to f64 (bare `fractus`)
-#   fractus → numerus is an explicit narrow (any width) that names its rounding rule
+#   fractus → signed is an explicit narrow (any width) that names its rounding rule
 # Exhaustive pair regression lives in radix lattice matrix tests (100 cells).
 # Scalar extraction, reshape, and broadcast construction reject at typecheck —
 # use `accipe`, `forma`, and `crea` instead.

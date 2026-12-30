@@ -22,11 +22,11 @@ check_only = true
 #
 # What this teaches:
 #   • Integer return values — `redde 42` returns an integer literal from a
-#     `numerus`-typed function
+#     `signed`-typed function
 #   • Verifies the backend emits the correct primitive type for integer returns
 #
 # Common mistakes:
-#   • Confusing a scalar (single-value) return with a collection return — this function returns one `numerus`, not a list.
+#   • Confusing a scalar (single-value) return with a collection return — this function returns one `signed`, not a list.
 #
 # See also: vacuum, functio
 # =============================================================================

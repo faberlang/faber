@@ -27,7 +27,7 @@ importa ex "norma:console"
 #     `elige … { … } cape err { … }` wrap the complete construct: any caught
 #     `iace` inside exits to the recovery arm, which resolves to the
 #     construct's outer type
-#   • recovery-arm conversion — `s ↦ numerus ⊥ 0` resolves a failed
+#   • recovery-arm conversion — `s ↦ signatus ⊥ 0` resolves a failed
 #     conversion in its own expression: the fallback rides the same
 #     recovery contract without a handler
 #

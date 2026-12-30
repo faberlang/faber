@@ -25,7 +25,7 @@ import from "norma:console"
 # =============================================================================
 #
 # N is one, so the inclusive high end is N - 2: below the low end 1. The peeled
-# witness end crosses the shape bridge as numerus, and the inverted range traps
+# witness end crosses the shape bridge as signed, and the inverted range traps
 # at the store instead of failing in the bridge.
 # =============================================================================
 

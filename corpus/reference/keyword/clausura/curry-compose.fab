@@ -28,7 +28,7 @@ import from "norma:console"
 #     `both(5)` is `dbl(inc(5))`.
 #   • `curry` returns a closure that returns a closure; the innermost body
 #     still reads the outermost parameter.
-#   • A `list<(int) → int>` holds closures and is folded in a `for from` loop;
+#   • A `list<(signed) → signed>` holds closures and is folded in a `for from` loop;
 #     indexing the list yields a callable.
 # =============================================================================
 

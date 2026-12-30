@@ -47,7 +47,7 @@ import from "norma:console"
 #   clausa.expected
 
 main {
-    # Single-parameter closure: fn (int x) ∴ x * 2
+    # Single-parameter closure: fn (signed x) ∴ x * 2
     let (signed) → signed duplica ← fn (signed x) ∴ x * 2
     console.out ⇇ "§\n"(duplica(5))
 

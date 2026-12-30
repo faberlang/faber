@@ -21,9 +21,9 @@ import from "norma:console"
 # =============================================================================
 #
 # What this teaches:
-#   • Stacked aliases — `C = B` and `B = A` name the same type as `A = int`
+#   • Stacked aliases — `C = B` and `B = A` name the same type as `A = signed`
 #   • Transparency — an alias is not a new type: a local, a parameter and a
-#     field declared with any link in the chain all take the same `int`
+#     field declared with any link in the chain all take the same `signed`
 #   • The chain resolves because each alias names another alias, and the last
 #     link names a concrete type
 #

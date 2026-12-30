@@ -32,7 +32,7 @@ import from "norma:console"
 #   • `b ← [spread b, spread b]` reads `b` before the assignment stores into
 #     it, so the self-alias doubles `[1, 2]` instead of losing it.
 #   • A list literal takes a copy of the elements it spreads: after
-#     `b.append(9)`, the earlier `let list<int> c ← [spread b]` still has four
+#     `b.append(9)`, the earlier `let list<signed> c ← [spread b]` still has four
 #     elements and `c.length()` is `4`.
 #   • A spread at the argument list expands the whole list into the
 #     positional parameters — `sum3(spread d)` passes `1, 2, 3`.

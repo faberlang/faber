@@ -26,7 +26,7 @@ import from "norma:console"
 #   • combining `§` template application with regex conversion for dynamic patterns
 #
 # Common mistakes:
-#   • Forgetting that ↦ regex requires a textus or ascii source — numerus and other types must convert to textus first.
+#   • Forgetting that ↦ regex requires a textus or ascii source — signed and other types must convert to textus first.
 #
 # See also: lege, conversio, scriptum
 # =============================================================================

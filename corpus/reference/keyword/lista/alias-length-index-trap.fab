@@ -25,7 +25,7 @@ import from "norma:console"
 # =============================================================================
 #
 # What this teaches:
-#   • `let list<int> xs ← ys` shares the list: `xs` cannot be written, but
+#   • `let list<signed> xs ← ys` shares the list: `xs` cannot be written, but
 #     `ys` can, and the change is visible through both names.
 #   • `0‥xs.length()` takes the length once, at loop entry. The call that
 #     shrinks `ys` in the body makes the later `xs[i]` read past the end, and

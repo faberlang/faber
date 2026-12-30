@@ -30,8 +30,8 @@ check_only = true
 
 # intervallum — range algebra (intersect, union, longitudo)
 #
-# `intersect` / `union` return `range<numerus> ∪ nihil` (nihil when disjoint
-# or non-adjacent). `longitudo` returns discrete bound-count for numerus v1.
+# `intersect` / `union` return `range<signed> ∪ nihil` (nihil when disjoint
+# or non-adjacent). `longitudo` returns discrete bound-count for signed v1.
 #
 # EXPECTED OUTPUT:
 #   none — stdout not pinned for this exemplum.

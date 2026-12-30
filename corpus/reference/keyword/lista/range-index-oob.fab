@@ -28,7 +28,7 @@ import from "norma:console"
 #   • Range index on a list — `xs[0‥n]` copies the elements from `0` up to
 #     but not including `n` into a new list; both bounds may be computed at
 #     run time.
-#   • The bounds are checked at run time — `xs[0‥n]` with `mut int n ← 9`
+#   • The bounds are checked at run time — `xs[0‥n]` with `mut signed n ← 9`
 #     is not a compile error: the bounds are values. The run prints its
 #     earlier output, then aborts when the index is evaluated with
 #     "list range 0‥9 outside 0‥3"; the program exits non-zero and the

@@ -29,7 +29,7 @@ import from "norma:console"
 #     call stored
 #
 # Common mistakes:
-#   • expecting a captured `int` to stay unchanged outside — read it into a
+#   • expecting a captured `signed` to stay unchanged outside — read it into a
 #     `let` first if a snapshot is wanted
 #
 # See also: capture-field-write, shared-capture, clausura

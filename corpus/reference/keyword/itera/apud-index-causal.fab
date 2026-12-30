@@ -21,7 +21,7 @@ import from "norma:console"
 # =============================================================================
 #
 # What this teaches:
-#   • coordinates are plain immutable `numerus` locals: `if r ≼ c` is an
+#   • coordinates are plain immutable `signed` locals: `if r ≼ c` is an
 #     ordinary pure condition, no new index-space operators
 #   • index-dependent bodies keep the single statement — the causal filter
 #     lives inside the loop body, not in a hand-built index walk

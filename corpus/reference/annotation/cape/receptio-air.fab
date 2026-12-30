@@ -36,7 +36,7 @@ check_only = true
 #     (see receptio-decline.fab)
 #   • throwing from inside the catch arm — that is a rethrow, Tier 2, and
 #     declines with rethrow_in_recovery (see receptio-decline.fab)
-#   • a bare conversion (`s ↦ numerus` with no ⊥ fallback) inside a
+#   • a bare conversion (`s ↦ signatus` with no ⊥ fallback) inside a
 #     handler region — it keeps the runtime_conversion decline everywhere
 #     in v1, even inside an admitted region
 #

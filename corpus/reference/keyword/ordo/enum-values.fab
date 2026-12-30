@@ -26,7 +26,7 @@ import from "norma:console"
 #     numbers a 5, b 6, c 1, d 2.
 #   • Member values accept every integer literal form: hex, binary and
 #     underscore-separated: `a = 0x10, b = 0b11, c = 1_000`.
-#   • `member ↦ int` reads the number, whether it was written or inferred.
+#   • `member ↦ signed` reads the number, whether it was written or inferred.
 #
 # Common mistakes:
 #   • Expecting the members to be renumbered to stay ascending — the numbers

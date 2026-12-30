@@ -24,7 +24,7 @@ import from "norma:console"
 # What this teaches:
 #   • Own channel — `⇥ string` after the return clause gives the closure its
 #     own recoverable error channel; the body throws into it with `throw`
-#   • The normal result can be declared with `→ int`; the error channel
+#   • The normal result can be declared with `→ signed`; the error channel
 #     follows it as `⇥ string`
 #   • Fail-closed call sites — invoking a failable closure outside a
 #     `do { } catch { }` handler is rejected (failable_call_requires_handler)

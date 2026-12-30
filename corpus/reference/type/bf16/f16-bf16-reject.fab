@@ -23,7 +23,7 @@ check_only = true
 #   • Related keywords: fractus, matrix
 #
 # Common mistakes:
-#   • Using `bf16` / `f16` / `f32` / `f64` with `numerus` — float widths belong to `fractus`; write the bare marker, never the wrapped `numerus<...>` form.
+#   • Using `bf16` / `f16` / `f32` / `f64` with `signed` — float widths belong to `fractus`; write the bare marker, never the wrapped `signed<...>` form.
 #
 # See also: fractus, matrix
 # =============================================================================

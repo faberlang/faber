@@ -65,7 +65,7 @@ main {
         console.out ⇇ "§\n"("index: § valor: §"(index, numeri[index]))
     }
 
-    # With numerus-valued tabula
+    # With signed-valued tabula
     let map<string, signed> forma ← { "alpha": 1, "beta": 2 }
 
     for ref forma let k {
