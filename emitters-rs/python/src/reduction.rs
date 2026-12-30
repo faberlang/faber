@@ -513,19 +513,18 @@ fn generate_range_sum_expr(
         writer.write(", unbounded=True");
     }
     if *op == HirReductionOp::Product
-        && let Some(width) = expr
+        && let Some((bits, is_signed)) = expr
             .ty
             .and_then(|ty| radix_types::numeric_width::numerus_integer_width(codegen.types, ty))
-            .filter(|width| width.is_wide_int())
+            .and_then(|width| {
+                width
+                    .int_bit_width()
+                    .map(|bits| (bits, width.is_signed_int()))
+            })
     {
         writer.write(&format!(
-            ", bits={}, signed={}",
-            width.int_bit_width().unwrap_or_default(),
-            if width.is_signed_int() {
-                "True"
-            } else {
-                "False"
-            }
+            ", bits={bits}, signed={}",
+            if is_signed { "True" } else { "False" }
         ));
     }
     if matches!(op, HirReductionOp::Sum | HirReductionOp::Product) && is_float(codegen, term_ty) {
@@ -770,7 +769,7 @@ pub(crate) fn write_helpers(writer: &mut CodeWriter, used: bool) {
             .writeln("return best != best or (candidate > best if want_max else candidate < best)");
     });
     writer.newline();
-    writer.writeln("def _faber_grid_reduce(source, term, op, coordinate_rank=0, floating=False, narrow=False, empty=None, has_empty=False, group_axes=None, group_store=None):");
+    writer.writeln("def _faber_grid_reduce(source, term, op, coordinate_rank=0, floating=False, narrow=False, empty=None, has_empty=False, group_axes=None, group_store=None, bits=0, signed=False):");
     writer.indented(|writer| {
         writer.writeln("if coordinate_rank and hasattr(source, \"_coordinate_items\"):");
         writer.indented(|writer| writer.writeln("items = source._coordinate_items()"));
@@ -790,7 +789,7 @@ pub(crate) fn write_helpers(writer: &mut CodeWriter, used: bool) {
             writer.indented(|writer| writer.writeln("raise TypeError(\"grouped reduction requires a tensor source\")"));
             writer.writeln("group_shape = [source.shape[axis] for axis in group_axes]");
             writer.writeln("bucket_count = _FaberTensor._element_count(group_shape)");
-            writer.writeln("initial = empty if has_empty else (0.0 if floating else 0)");
+            writer.writeln("initial = empty if has_empty else ((1.0 if floating else 1) if op == \"product\" else (0.0 if floating else 0))");
             writer.writeln("values = [initial for _ in range(bucket_count)]");
             writer.writeln("seen = [False for _ in range(bucket_count)]");
             writer.writeln("for coordinate, source_value in items:");
@@ -810,6 +809,16 @@ pub(crate) fn write_helpers(writer: &mut CodeWriter, used: bool) {
                     writer.indented(|writer| writer.writeln("values[bucket] = _faber_reduce_f32(values[bucket])"));
                     writer.writeln("elif not floating:");
                     writer.indented(|writer| writer.writeln("values[bucket] = _faber_reduce_int(values[bucket])"));
+                });
+                writer.writeln("elif op == \"product\":");
+                writer.indented(|writer| {
+                    writer.writeln("if narrow:");
+                    writer.indented(|writer| writer.writeln("value = _faber_reduce_f32(value)"));
+                    writer.writeln("values[bucket] = values[bucket] * value");
+                    writer.writeln("if narrow:");
+                    writer.indented(|writer| writer.writeln("values[bucket] = _faber_reduce_f32(values[bucket])"));
+                    writer.writeln("elif not floating:");
+                    writer.indented(|writer| writer.writeln("values[bucket] = _faber_reduce_int(values[bucket], bits, signed)"));
                 });
                 writer.writeln("elif op == \"max\" or op == \"min\":");
                 writer.indented(|writer| {
@@ -899,7 +908,7 @@ pub(crate) fn write_helpers(writer: &mut CodeWriter, used: bool) {
                 writer.writeln("if op == \"sum\":");
                 writer.indented(|writer| writer.writeln("total = _faber_reduce_int(total + value)"));
                 writer.writeln("else:");
-                writer.indented(|writer| writer.writeln("total = _faber_reduce_int(total * value)"));
+                writer.indented(|writer| writer.writeln("total = _faber_reduce_int(total * value, bits, signed)"));
             });
             writer.writeln("return total");
         });
@@ -1009,7 +1018,10 @@ fn generate_grid_reduction_expr(
     let group_axes = if let Some(group) = group {
         if !matches!(
             op,
-            HirReductionOp::Sum | HirReductionOp::Max | HirReductionOp::Min
+            HirReductionOp::Sum
+                | HirReductionOp::Product
+                | HirReductionOp::Max
+                | HirReductionOp::Min
         ) {
             return Err(not_yet("reduction", "grouped grid reduction operator"));
         }
@@ -1140,6 +1152,22 @@ fn generate_grid_reduction_expr(
         });
         if narrow {
             writer.write(", narrow=True");
+        }
+        if *op == HirReductionOp::Product
+            && !floating
+            && let Some((bits, is_signed)) = result_element
+                .or(expr.ty)
+                .and_then(|ty| radix_types::numeric_width::numerus_integer_width(codegen.types, ty))
+                .and_then(|width| {
+                    width
+                        .int_bit_width()
+                        .map(|bits| (bits, width.is_signed_int()))
+                })
+        {
+            writer.write(&format!(
+                ", bits={bits}, signed={}",
+                if is_signed { "True" } else { "False" }
+            ));
         }
     }
     if let Some(identity) = identity {

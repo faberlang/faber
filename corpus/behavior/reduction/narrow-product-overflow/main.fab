@@ -1,0 +1,21 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit = 70
+
++++ faber
+@ public
+kernel u8_prod(tensor<u8, [2]> a, mut tensor<u8, [1]> out) → void {
+    out[0] ← ∏ from a let x ∴ x
+}
+
+main {
+    let tensor<u8, [2]> a ← [20, 20] ↦ tensor<u8, [2]>
+    mut tensor<u8, [1]> out ← [0] ↦ tensor<u8, [1]>
+    u8_prod(a, mut out)
+
+    if out[0] ≢ 0 {
+        panic "unexpected"
+    }
+}
