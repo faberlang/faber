@@ -208,10 +208,15 @@ pub(super) fn generate_call_expr(
             },
             _ => None,
         });
+    let is_async_call = callee_def.is_some_and(|def| codegen.async_functions.contains(&def))
+        || callee.ty.is_some_and(
+            |ty| matches!(codegen.ty(ty), radix_types::Type::Func(sig) if sig.is_async),
+        );
     write_with_boxed_inout_temps(
         codegen,
         &temp_args,
         needs_try,
+        is_async_call,
         try_prefix,
         |writer| {
             // A narrowed union still has union storage; extract its callable payload

@@ -132,16 +132,16 @@ impl Builder {
         ret_ty: TypeId,
     ) -> HirExpression {
         let callee = self.path(callee_def, callee_ty);
-        let call_args = args
-            .into_iter()
-            .map(|(marker, expr)| HirCallArg {
+        let mut call_args = vec![];
+        for (marker, expr) in args {
+            call_args.push(HirCallArg {
                 name: None,
                 expr,
                 marker,
                 spread: false,
                 span: self.span,
-            })
-            .collect();
+            });
+        }
         self.expr(
             HirExpressionKind::Call(Box::new(callee), vec![], call_args, None),
             ret_ty,
@@ -494,6 +494,164 @@ fn mut_list_param_rebind_emits_and_runs_swift6() {
     let sym_q = interner.intern("q");
     let sym_q_y = interner.intern("q_y");
     let sym_grid = interner.intern("grid");
+    let sym_rebind_and_check = interner.intern("rebind_and_check");
+    let sym_v = interner.intern("v");
+    let sym_id_int = interner.intern("id_int");
+    let sym_next_idx = interner.intern("next_idx");
+    let sym_mats = interner.intern("mats");
+    let sym_calls = interner.intern("calls");
+    let fn_int_to_int = types.intern(Type::Func(radix_types::FuncSig {
+        type_params: vec![],
+        params: vec![radix_types::ParamType {
+            ty: int_ty,
+            mode: radix_types::SemanticParamMode::Owned,
+            optional: false,
+            sponte: false,
+        }],
+        ret: int_ty,
+        err: None,
+        is_async: false,
+        is_generator: false,
+        is_capturing: false,
+        is_pure: false,
+        is_readonly: false,
+        is_static: false,
+    }));
+    let fn_unit_to_int = types.intern(Type::Func(radix_types::FuncSig {
+        type_params: vec![],
+        params: vec![],
+        ret: int_ty,
+        err: None,
+        is_async: false,
+        is_generator: false,
+        is_capturing: false,
+        is_pure: false,
+        is_readonly: false,
+        is_static: false,
+    }));
+    let fn_mut_int_ret_int = types.intern(Type::Func(radix_types::FuncSig {
+        type_params: vec![],
+        params: vec![
+            radix_types::ParamType {
+                ty: mut_list_ty,
+                mode: radix_types::SemanticParamMode::MutRef,
+                optional: false,
+                sponte: false,
+            },
+            radix_types::ParamType {
+                ty: int_ty,
+                mode: radix_types::SemanticParamMode::Owned,
+                optional: false,
+                sponte: false,
+            },
+        ],
+        ret: int_ty,
+        err: None,
+        is_async: false,
+        is_generator: false,
+        is_capturing: false,
+        is_pure: false,
+        is_readonly: false,
+        is_static: false,
+    }));
+    let cube_ty = types.intern(Type::Array(grid_ty));
+    let id_int = b.func_item(
+        DefId(90),
+        sym_id_int,
+        vec![HirParam {
+            def_id: DefId(91),
+            name: sym_v,
+            ty: int_ty,
+            mode: HirParamMode::Owned,
+            sponte: false,
+            default: None,
+            optional: false,
+            span: b.span,
+        }],
+        int_ty,
+        vec![b.return_stmt(b.path(DefId(91), int_ty))],
+        vec![],
+    );
+    let rebind_and_check = b.func_item(
+        DefId(92),
+        sym_rebind_and_check,
+        vec![
+            b.mut_param(DefId(93), sym_xs, mut_list_ty),
+            HirParam {
+                def_id: DefId(94),
+                name: sym_v,
+                ty: int_ty,
+                mode: HirParamMode::Owned,
+                sponte: false,
+                default: None,
+                optional: false,
+                span: b.span,
+            },
+        ],
+        int_ty,
+        vec![
+            b.append_stmt(b.path(DefId(93), list_ty), 1, sym_append, int_ty, void_ty),
+            b.assign_stmt(
+                b.path(DefId(93), list_ty),
+                b.int_list(&[30, 40], list_ty, int_ty),
+            ),
+            b.return_stmt(b.path(DefId(94), int_ty)),
+        ],
+        vec![],
+    );
+    let next_idx = b.func_item(
+        DefId(95),
+        sym_next_idx,
+        vec![],
+        int_ty,
+        vec![b.return_stmt(b.int_lit(0, int_ty))],
+        vec![],
+    );
+    let sym_nested_res = interner.intern("nested_res");
+    let nested_grid_elem = b.expr(
+        HirExpressionKind::Index(
+            Box::new(b.path(DefId(116), grid_ty)),
+            Box::new(b.int_lit(1, int_ty)),
+        ),
+        list_ty,
+    );
+    let mats_row0 = b.expr(
+        HirExpressionKind::Array(vec![radix_hir::HirArrayElement::Expr(b.int_list(
+            &[1, 2],
+            list_ty,
+            int_ty,
+        ))]),
+        grid_ty,
+    );
+    let mats_row1 = b.expr(
+        HirExpressionKind::Array(vec![radix_hir::HirArrayElement::Expr(b.int_list(
+            &[9, 9],
+            list_ty,
+            int_ty,
+        ))]),
+        grid_ty,
+    );
+    let mats_init = b.expr(
+        HirExpressionKind::Array(vec![
+            radix_hir::HirArrayElement::Expr(mats_row0),
+            radix_hir::HirArrayElement::Expr(mats_row1),
+        ]),
+        cube_ty,
+    );
+    let mats_effectful_elem = b.expr(
+        HirExpressionKind::Index(
+            Box::new(b.expr(
+                HirExpressionKind::Index(
+                    Box::new(b.path(DefId(119), cube_ty)),
+                    Box::new(b.call_expr(DefId(95), fn_unit_to_int, vec![], int_ty)),
+                ),
+                grid_ty,
+            )),
+            Box::new(b.int_lit(0, int_ty)),
+        ),
+        list_ty,
+    );
+
     let sym_marker = interner.intern("marker");
 
     let empty_list = b.int_list(&[], list_ty, int_ty);
@@ -668,6 +826,37 @@ fn mut_list_param_rebind_emits_and_runs_swift6() {
                 vec![(Some(HirArgMarker::Mut), grid_elem)],
                 void_ty,
             )),
+            b.local(
+                DefId(118),
+                sym_nested_res,
+                int_ty,
+                b.call_expr(
+                    DefId(92),
+                    fn_mut_int_ret_int,
+                    vec![
+                        (Some(HirArgMarker::Mut), nested_grid_elem),
+                        (
+                            None,
+                            b.call_expr(
+                                DefId(90),
+                                fn_int_to_int,
+                                vec![(None, b.int_lit(41, int_ty))],
+                                int_ty,
+                            ),
+                        ),
+                    ],
+                    int_ty,
+                ),
+                false,
+            ),
+            b.local(DefId(119), sym_mats, cube_ty, mats_init, true),
+            b.local(DefId(120), sym_calls, int_ty, b.int_lit(0, int_ty), true),
+            b.stmt_expr(b.call_expr(
+                DefId(40),
+                fn_mut_void,
+                vec![(Some(HirArgMarker::Mut), mats_effectful_elem)],
+                void_ty,
+            )),
             b.local(DefId(117), sym_marker, int_ty, b.int_lit(0, int_ty), false),
         ],
         None,
@@ -685,6 +874,9 @@ fn mut_list_param_rebind_emits_and_runs_swift6() {
             rebind_via_field,
             public_mutate_then_rebind,
             public_alias_only,
+            id_int,
+            rebind_and_check,
+            next_idx,
         ],
         entry: Some(entry_block),
         entry_annotations: vec![],
@@ -724,6 +916,34 @@ fn mut_list_param_rebind_emits_and_runs_swift6() {
         .generate(&hir, &types, &interner)
         .expect("executable swift emit");
     let code = output.code;
+    // Verify effectful nested index `mats[next_idx()][0]` evaluates `next_idx()` once
+    // (one `func next_idx()` declaration plus one call site in the temp preamble).
+    assert_eq!(
+        code.matches("next_idx()").count(),
+        2,
+        "effectful nested index must evaluate next_idx() exactly once:\n{code}"
+    );
+    // Verify nested call argument `id_int(41)` does not inherit outer temp arg.
+    assert!(
+        code.contains("id_int(v: 41)"),
+        "nested call must not inherit outer boxed-inout temp:\n{code}"
+    );
+    // Verify `async` callee receiving an unboxed non-local place refuses cleanly.
+    let mut async_hir = hir.clone();
+    if let HirItemKind::Function(func) = &mut async_hir.items[4].kind {
+        func.is_async = true;
+    }
+    let async_codegen = SwiftCodegen::new(&async_hir, &types, &interner);
+    let async_err = async_codegen
+        .generate(&async_hir, &types, &interner)
+        .expect_err("async rebind with unboxed grid[0] must refuse cleanly");
+    assert!(
+        async_err
+            .args
+            .iter()
+            .any(|arg| arg.value == "swift_async_unboxed_mut_rebind_arg_unsupported_not_yet"),
+        "unexpected async refusal: {async_err:?}"
+    );
     let needle = "let l_marker: Int = 0";
     assert!(code.contains(needle), "missing marker local:\n{code}");
     let checks = concat!(
@@ -746,7 +966,9 @@ fn mut_list_param_rebind_emits_and_runs_swift6() {
         "var l_pub_plain: [Int] = [1, 2]\n",
         "public_mutate_then_rebind(xs: &l_pub_plain)\n",
         "precondition(l_pub_plain == [10, 20], \"public wrapper plain: \\(l_pub_plain)\")\n",
-        "precondition(l_grid == [[50, 60], [3, 4]], \"grid element rebind: \\(l_grid)\")\n",
+        "precondition(l_grid == [[50, 60], [30, 40]], \"grid element rebind: \\(l_grid)\")\n",
+        "precondition(l_nested_res == 41, \"nested call arg leaked temp: \\(l_nested_res)\")\n",
+        "precondition(l_mats == [[[50, 60]], [[9, 9]]], \"effectful nested index: \\(l_mats)\")\n",
     );
     let instrumented = code.replacen(needle, checks, 1);
     match crate::build::build(instrumented.clone()) {

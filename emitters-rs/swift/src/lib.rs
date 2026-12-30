@@ -575,9 +575,11 @@ pub struct SwiftCodegen<'a> {
     /// for callers that pass boxed collections.
     public_boxed_rebind_shims: FxHashSet<DefId>,
 
-    /// Active temporary `FaberRef<T>` variable names keyed by argument index
-    /// while emitting a call wrapped in an IIFE for unboxed non-local places.
-    active_boxed_inout_temp_args: RefCell<FxHashMap<usize, String>>,
+    /// Active temporary `FaberRef<T>` variable names keyed by the argument
+    /// expression's `HirId` while emitting a call wrapped in an IIFE for
+    /// unboxed non-local places. Taken immediately by the callee's argument
+    /// loop so nested calls never inherit outer temps.
+    active_boxed_inout_temp_args: RefCell<FxHashMap<HirId, String>>,
 
     /// Whether the call currently being emitted targets the internal
     /// `_fabboxfn_` twin of a `public_boxed_rebind_shims` function.
@@ -796,9 +798,17 @@ impl<'a> SwiftCodegen<'a> {
             carried_step: RefCell::new(None),
             carried_counter: Cell::new(0),
             product_frames: RefCell::new(Vec::new()),
-            async_functions: hir.items.iter().filter_map(|item| {
-                matches!(&item.kind, HirItemKind::Function(func) if func.is_async && !func.is_generator)
-                    .then_some(item.def_id)
+            async_functions: hir.items.iter().flat_map(|item| match &item.kind {
+                HirItemKind::Function(func) if func.is_async && !func.is_generator => {
+                    vec![item.def_id]
+                }
+                HirItemKind::Struct(strukt) => strukt
+                    .methods
+                    .iter()
+                    .filter(|method| method.func.is_async && !method.func.is_generator)
+                    .map(|method| method.def_id)
+                    .collect(),
+                _ => Vec::new(),
             }).collect(),
             async_value_params: hir.items.iter().filter_map(|item| match &item.kind {
                 HirItemKind::Function(func) if func.params.iter().all(|param| matches!(param.mode, radix_hir::HirParamMode::Owned) && (matches!(types.get(param.ty), Type::Primitive(radix_types::Primitive::Bool | radix_types::Primitive::Int | radix_types::Primitive::Float | radix_types::Primitive::String | radix_types::Primitive::Ascii)) || matches!(types.get(param.ty), Type::Array(element) if matches!(types.get(*element), Type::Primitive(radix_types::Primitive::Int))))) => Some((item.def_id, func.params.iter().map(|param| param.default.as_ref().is_some_and(|expr| matches!(expr.kind, HirExpressionKind::Literal(_)))).collect())),

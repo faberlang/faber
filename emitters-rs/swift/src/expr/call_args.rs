@@ -265,12 +265,112 @@ pub(super) fn collect_unboxed_inout_rebind_args<'a>(
         .collect()
 }
 
+/// Build an eval-once Swift place expression for an unboxed `inout FaberRef`
+/// argument, binding any effectful index expressions (at any nesting depth)
+/// and class receivers once into `preamble`.
+fn build_boxed_inout_place(
+    codegen: &SwiftCodegen<'_>,
+    raw_expr: &HirExpression,
+    counter: &mut usize,
+    preamble: &mut Vec<String>,
+) -> Result<String, CodegenError> {
+    let expr = peel_mut_marks(raw_expr);
+    match &expr.kind {
+        HirExpressionKind::Path(_) => {
+            let mut w = CodeWriter::new();
+            super::generate_place_expr(codegen, expr, &mut w)?;
+            Ok(w.finish())
+        }
+        HirExpressionKind::Index(object, index) => {
+            let obj_place = build_boxed_inout_place(codegen, object, counter, preamble)?;
+            let idx_place = if super::is_effectful(index) {
+                let idx_temp = format!("_fabarg_idx_{}_{}", expr.id.0, *counter);
+                *counter += 1;
+                let mut w = CodeWriter::new();
+                super::exact::generate_index_operand(codegen, object, index, &mut w)?;
+                preamble.push(format!("let {idx_temp} = {}; ", w.finish()));
+                idx_temp
+            } else {
+                let mut w = CodeWriter::new();
+                super::exact::generate_index_operand(codegen, object, index, &mut w)?;
+                w.finish()
+            };
+            Ok(format!("{obj_place}[{idx_place}]"))
+        }
+        HirExpressionKind::Field(object, field_name) => {
+            let field = codegen.resolve_ident(*field_name);
+            if !super::is_effectful(object) {
+                let mut w = CodeWriter::new();
+                super::generate_place_expr(codegen, object, &mut w)?;
+                return Ok(format!("{}.{field}", w.finish()));
+            }
+            // An index chain rooted at a plain place (e.g. `holders[next()].items`)
+            // binds each effectful index once and writes through the original place
+            // for both reference types and value types.
+            let mut sub_preamble = Vec::new();
+            let mut sub_counter = *counter;
+            if matches!(
+                peel_mut_marks(object).kind,
+                HirExpressionKind::Index(..) | HirExpressionKind::Field(..)
+            ) && let Ok(obj_place) =
+                build_boxed_inout_place(codegen, object, &mut sub_counter, &mut sub_preamble)
+            {
+                *counter = sub_counter;
+                preamble.extend(sub_preamble);
+                return Ok(format!("{obj_place}.{field}"));
+            }
+            // An arbitrary effectful receiver can only be `let`-bound once when
+            // it is a Swift class (reference type); a value-type copy would lose
+            // the `defer` writeback.
+            if codegen.struct_def_of_expr(object).is_some() {
+                let recv_temp = format!("_fabarg_recv_{}_{}", expr.id.0, *counter);
+                *counter += 1;
+                let mut w = CodeWriter::new();
+                generate_expr(codegen, object, &mut w)?;
+                preamble.push(format!("let {recv_temp} = {}; ", w.finish()));
+                return Ok(format!("{recv_temp}.{field}"));
+            }
+            Err(CodegenError::not_yet(
+                "passing a field of an effectful value expression to a mut parameter that may rebind it is not supported in Swift"
+                    .to_owned(),
+                vec![DiagnosticArg::new(
+                    "issue",
+                    "swift_collection_aliased_mut_arg_rebind_unsupported",
+                )],
+            ))
+        }
+        _ => {
+            if super::is_effectful(expr) {
+                return Err(CodegenError::not_yet(
+                    "passing an effectful expression to a mut parameter that may rebind it is not supported in Swift"
+                        .to_owned(),
+                    vec![DiagnosticArg::new(
+                        "issue",
+                        "swift_collection_aliased_mut_arg_rebind_unsupported",
+                    )],
+                ));
+            }
+            let mut w = CodeWriter::new();
+            super::generate_place_expr(codegen, expr, &mut w)?;
+            Ok(w.finish())
+        }
+    }
+}
+
+fn peel_mut_marks(mut expr: &HirExpression) -> &HirExpression {
+    while let HirExpressionKind::Marked { expr: inner, .. } = &expr.kind {
+        expr = inner;
+    }
+    expr
+}
+
 /// Wrap a call expression in an IIFE that boxes any unboxed non-local places
 /// targeting `inout FaberRef<T>` parameters and writes them back via `defer`.
 pub(super) fn write_with_boxed_inout_temps<F>(
     codegen: &SwiftCodegen<'_>,
     temp_args: &[(usize, &HirExpression)],
     needs_try: bool,
+    is_async: bool,
     try_prefix: &str,
     emit_call: F,
     writer: &mut CodeWriter,
@@ -282,69 +382,43 @@ where
         writer.write(try_prefix);
         return emit_call(writer);
     }
+    if is_async {
+        return Err(CodegenError::not_yet(
+            "passing an unboxed non-local place to an async mut parameter that may rebind it is not supported in Swift"
+                .to_owned(),
+            vec![DiagnosticArg::new(
+                "issue",
+                "swift_async_unboxed_mut_rebind_arg_unsupported",
+            )],
+        ));
+    }
+    // Pre-build all places so any unsupported effectful place fails cleanly
+    // before emitting partial wrapper syntax.
+    let mut preamble = Vec::new();
+    let mut bindings = Vec::with_capacity(temp_args.len());
+    let mut counter = 0usize;
+    for &(arg_idx, raw_expr) in temp_args {
+        let place = build_boxed_inout_place(codegen, raw_expr, &mut counter, &mut preamble)?;
+        let temp_name = format!("_fabarg_{}_{arg_idx}", raw_expr.id.0);
+        bindings.push((raw_expr.id, temp_name, place));
+    }
     codegen.uses_ref_box.set(true);
-    let inner_throws = needs_try && !try_prefix.is_empty();
+    let inner_throws = needs_try;
     writer.write(try_prefix);
     writer.write(if inner_throws {
         "({ () throws in "
     } else {
         "({ "
     });
-    let mut temp_map = codegen.active_boxed_inout_temp_args.borrow().clone();
-    let mut defer_writes = Vec::with_capacity(temp_args.len());
-    for &(arg_idx, raw_expr) in temp_args {
-        let mut expr = raw_expr;
-        while let HirExpressionKind::Marked { expr: inner, .. } = &expr.kind {
-            expr = inner;
-        }
-        let temp_name = format!("_fabarg_{}_{arg_idx}", raw_expr.id.0);
-        let mut place_writer = CodeWriter::new();
-        match &expr.kind {
-            HirExpressionKind::Index(object, index) => {
-                let idx_str = if super::is_effectful(index) {
-                    let idx_temp = format!("_fabarg_idx_{}_{arg_idx}", raw_expr.id.0);
-                    writer.write(&format!("let {idx_temp} = "));
-                    super::exact::generate_index_operand(codegen, object, index, writer)?;
-                    writer.write("; ");
-                    Some(idx_temp)
-                } else {
-                    None
-                };
-                super::generate_place_expr(codegen, object, &mut place_writer)?;
-                place_writer.write("[");
-                if let Some(idx) = idx_str {
-                    place_writer.write(&idx);
-                } else {
-                    super::exact::generate_index_operand(
-                        codegen,
-                        object,
-                        index,
-                        &mut place_writer,
-                    )?;
-                }
-                place_writer.write("]");
-            }
-            HirExpressionKind::Field(object, field_name) => {
-                if super::is_effectful(object) {
-                    let recv_temp = format!("_fabarg_recv_{}_{arg_idx}", raw_expr.id.0);
-                    writer.write(&format!("let {recv_temp} = "));
-                    generate_expr(codegen, object, writer)?;
-                    writer.write("; ");
-                    place_writer.write(&recv_temp);
-                } else {
-                    super::generate_place_expr(codegen, object, &mut place_writer)?;
-                }
-                place_writer.write(".");
-                place_writer.write(&codegen.resolve_ident(*field_name));
-            }
-            _ => {
-                super::generate_place_expr(codegen, expr, &mut place_writer)?;
-            }
-        }
-        let place = place_writer.finish();
+    for line in &preamble {
+        writer.write(line);
+    }
+    let mut temp_map = handroll::FxHashMap::default();
+    let mut defer_writes = Vec::with_capacity(bindings.len());
+    for (expr_id, temp_name, place) in bindings {
         writer.write(&format!("var {temp_name} = FaberRef({place}); "));
         defer_writes.push(format!("defer {{ {place} = {temp_name}.value }}; "));
-        temp_map.insert(arg_idx, temp_name);
+        temp_map.insert(expr_id, temp_name);
     }
     for d in &defer_writes {
         writer.write(d);
@@ -663,6 +737,7 @@ fn write_call_arguments_inner_scoped(
     trailing: &[String],
     writer: &mut CodeWriter,
 ) -> Result<(), CodegenError> {
+    let active_boxed_temps = codegen.active_boxed_inout_temp_args.take();
     writer.write("(");
     for (i, arg) in args.iter().enumerate() {
         if i > 0 {
@@ -784,14 +859,9 @@ fn write_call_arguments_inner_scoped(
             HirExpressionKind::Literal(_) => false,
             _ => arg_optional,
         };
-        if let Some(temp_name) = codegen
-            .active_boxed_inout_temp_args
-            .borrow()
-            .get(&i)
-            .cloned()
-        {
+        if let Some(temp_name) = active_boxed_temps.get(&arg.expr.id) {
             writer.write("&");
-            writer.write(&temp_name);
+            writer.write(temp_name);
             continue;
         }
         let use_boxed_inout = match callee_def {
