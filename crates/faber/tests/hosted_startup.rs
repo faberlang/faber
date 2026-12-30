@@ -864,3 +864,269 @@ fn hosted_reclaims_confirmed_child_slots_and_holds_pending_backend() {
     assert!(output.tasks_confirmed);
     assert!(output.shutdown_errors.is_empty());
 }
+
+struct BlockingTool {
+    entered: mpsc::Sender<()>,
+    release: Mutex<mpsc::Receiver<()>>,
+    finished: mpsc::Sender<()>,
+    runs: Arc<AtomicUsize>,
+}
+impl AgentTool for BlockingTool {
+    fn definition(&self) -> ToolDefinition {
+        ToolDefinition {
+            name: "blocking_gate".into(),
+            description: "blocking gate fixture".into(),
+            input_schema: json!({"type":"object"}),
+            annotations: ToolAnnotations::read_only("blocking gate"),
+        }
+    }
+    fn call(&self, _: &ToolCtx, _: &Value) -> Result<String, String> {
+        self.runs.fetch_add(1, Ordering::SeqCst);
+        let _ = self.entered.send(());
+        let received = self
+            .release
+            .lock()
+            .unwrap()
+            .recv_timeout(Duration::from_secs(10));
+        let _ = self.finished.send(());
+        received
+            .map(|()| "late-tool-result".into())
+            .map_err(|_| "blocking gate timed out".into())
+    }
+}
+
+#[test]
+fn hosted_cancel_reports_unconfirmed_active_tool_and_child_without_leaking() {
+    let dir = tempfile::tempdir().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    listener.set_nonblocking(true).unwrap();
+
+    let (entered_tx, entered_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let (finished_tx, finished_rx) = mpsc::channel();
+    let (child_id_tx, child_id_rx) = mpsc::channel();
+    let (root_parked_tx, root_parked_rx) = mpsc::channel();
+    let runs = Arc::new(AtomicUsize::new(0));
+
+    let server = std::thread::spawn(move || {
+        let deadline = Instant::now() + Duration::from_secs(15);
+        let mut root_turns = 0usize;
+        let mut followup_turns = 0usize;
+        let mut followup_body = Value::Null;
+        while followup_turns < 2 {
+            let stream = match listener.accept() {
+                Ok((stream, _)) => stream,
+                Err(error)
+                    if error.kind() == std::io::ErrorKind::WouldBlock
+                        && Instant::now() < deadline =>
+                {
+                    std::thread::sleep(Duration::from_millis(1));
+                    continue;
+                }
+                Err(error) => panic!("gateway accept: {error}"),
+            };
+            let (stream, body) = request(stream);
+            let prompt = body["messages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|m| m["role"] == "user")
+                .and_then(|m| m["content"].as_str())
+                .unwrap_or_default()
+                .to_owned();
+            match prompt.as_str() {
+                "cancel-during-active-tool" => {
+                    root_turns += 1;
+                    if root_turns == 1 {
+                        reply(
+                            stream,
+                            json!({"role":"assistant","content":null,"tool_calls":[
+                                call("spawn-blocked", "spawn_agent", json!({
+                                    "task_instructions": "blocked-child",
+                                    "allowed_tools": ["blocking_gate"],
+                                    "read_only": true,
+                                    "notify_on_completion": true,
+                                    "max_agent_turns": 4
+                                }))
+                            ]}),
+                        );
+                    } else {
+                        if let Some(tid) = task_id_for_call(&body, "spawn-blocked") {
+                            let _ = child_id_tx.send(tid);
+                        }
+                        reply(
+                            stream,
+                            json!({"role":"assistant","content":"waiting for child"}),
+                        );
+                        let _ = root_parked_tx.send(());
+                    }
+                }
+                "blocked-child" => {
+                    reply(
+                        stream,
+                        json!({"role":"assistant","content":null,"tool_calls":[
+                            call("call-blocked", "blocking_gate", json!({}))
+                        ]}),
+                    );
+                }
+                "followup-root" => {
+                    followup_turns += 1;
+                    if followup_turns == 1 {
+                        reply(
+                            stream,
+                            json!({"role":"assistant","content":null,"tool_calls":[
+                                call("followup-echo", "host_echo", json!({}))
+                            ]}),
+                        );
+                    } else {
+                        followup_body = body;
+                        reply(
+                            stream,
+                            json!({"role":"assistant","content":"followup complete"}),
+                        );
+                    }
+                }
+                other => panic!("unexpected prompt: {other}"),
+            }
+        }
+        followup_body
+    });
+
+    let agent = prepare_hosted(AgentOptions {
+        roots: vec![dir.path().to_path_buf()],
+        argv: vec![
+            format!("--gateway=http://{address}/v1"),
+            "--model=fixture".into(),
+            "--api-key=fixture-secret".into(),
+            "--read-only".into(),
+            "cancel-during-active-tool".into(),
+        ],
+        ..AgentOptions::default()
+    })
+    .unwrap();
+    let root_dispatch = agent.dispatch().clone();
+    agent.dispatch().register_tool(Arc::new(BlockingTool {
+        entered: entered_tx,
+        release: Mutex::new(release_rx),
+        finished: finished_tx,
+        runs: Arc::clone(&runs),
+    }));
+
+    let cancel = Arc::new(AtomicBool::new(false));
+    let runner_cancel = Arc::clone(&cancel);
+    let (done_tx, done_rx) = mpsc::channel();
+    let runner = std::thread::spawn(move || {
+        let _ = done_tx.send(agent.run_with_cancel(runner_cancel));
+    });
+
+    let child_task_id = child_id_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("spawn_agent receipt not observed");
+    root_parked_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("root never parked");
+    entered_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("blocking tool never started");
+
+    let cancel_started = Instant::now();
+    cancel.store(true, Ordering::Release);
+    let output = done_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("run_with_cancel stalled on active blocking tool")
+        .unwrap();
+    let elapsed = cancel_started.elapsed();
+    runner.join().unwrap();
+
+    assert!(
+        elapsed < Duration::from_secs(3),
+        "run_with_cancel took too long to return after cancel: {elapsed:?}"
+    );
+    assert_eq!(
+        output.session.result,
+        Err("hosted session cancelled".into())
+    );
+    assert!(
+        output.unconfirmed_plugins > 0,
+        "expected unconfirmed_plugins > 0 while blocking tool is still running"
+    );
+    assert_eq!(output.unconfirmed_plugins, 1);
+    assert_eq!(
+        output.unconfirmed_children,
+        vec![child_task_id.parse().unwrap()]
+    );
+    assert_eq!(output.unconfirmed_http, 0);
+    assert!(!output.tasks_confirmed);
+    assert!(output.shutdown_errors.is_empty());
+    assert!(
+        finished_rx.try_recv().is_err(),
+        "blocking tool finished before test released it"
+    );
+
+    // Note: prepared.dispatch.with_hosted_inbox() creates a child Inner dropped at
+    // the end of run(), so spawn_agent fails with "error: parent session closed".
+    // Direct HostedChildQueue / HostedPluginPool post-close admission denial is
+    // covered in faber-compiler-host::hosted::{children,plugins}::tests.
+    let denied_child =
+        root_dispatch.call_tool("spawn_agent", &json!({"task_instructions": "after-close"}));
+    assert!(
+        denied_child.starts_with("error:"),
+        "expected post-close child admission to fail, got: {denied_child}"
+    );
+
+    // Release the still-running tool and confirm it settles cleanly without rerunning.
+    release_tx.send(()).unwrap();
+    finished_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("blocking tool did not settle after release");
+    assert_eq!(runs.load(Ordering::SeqCst), 1);
+
+    // Subsequent session starts clean and observes no leaked tool result or child ID.
+    let followup = prepare_hosted(AgentOptions {
+        roots: vec![dir.path().to_path_buf()],
+        argv: vec![
+            format!("--gateway=http://{address}/v1"),
+            "--model=fixture".into(),
+            "--api-key=fixture-secret".into(),
+            "--read-only".into(),
+            "followup-root".into(),
+        ],
+        ..AgentOptions::default()
+    })
+    .unwrap();
+    let echo_count = Arc::new(AtomicUsize::new(0));
+    followup
+        .dispatch()
+        .register_tool(Arc::new(Echo(Arc::clone(&echo_count))));
+    let followup_cancel = Arc::new(AtomicBool::new(false));
+    let followup_cancel_after = Arc::clone(&followup_cancel);
+    let (followup_tx, followup_rx) = mpsc::channel();
+    let watchdog = std::thread::spawn(move || {
+        if followup_rx.recv_timeout(Duration::from_secs(6)).is_err() {
+            followup_cancel_after.store(true, Ordering::Release);
+        }
+    });
+    let followup_output = followup.run_with_cancel(followup_cancel).unwrap();
+    let _ = followup_tx.send(());
+    watchdog.join().unwrap();
+    let followup_body = server.join().unwrap();
+
+    assert_eq!(
+        followup_output.session.result,
+        Ok(0),
+        "{}",
+        followup_output.session.stderr
+    );
+    assert_eq!(followup_output.session.stdout.trim(), "followup complete");
+    assert!(followup_output.unconfirmed_children.is_empty());
+    assert_eq!(followup_output.unconfirmed_plugins, 0);
+    assert_eq!(followup_output.unconfirmed_http, 0);
+    assert!(followup_output.tasks_confirmed);
+    assert!(followup_output.shutdown_errors.is_empty());
+    assert_eq!(echo_count.load(Ordering::SeqCst), 1);
+    let followup_text = followup_body.to_string();
+    assert!(followup_text.contains("fixture echo"));
+    assert!(!followup_text.contains("late-tool-result"));
+    assert!(!followup_text.contains(&child_task_id));
+}
