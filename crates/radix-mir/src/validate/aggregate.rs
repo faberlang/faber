@@ -248,6 +248,14 @@ impl Validator<'_, '_> {
             self.error(span, "point aggregate type is not point");
             return;
         };
+        let mut scratch = self.context.types.as_table().clone();
+        if matches!(
+            radix_types::space_mapping::mapping_operands(&space_ref, &mut scratch),
+            Ok(Some(_))
+        ) {
+            self.validate_mapping_point_aggregate(scope, items, span);
+            return;
+        }
         let Some(domain) = self
             .context
             .types
@@ -282,6 +290,46 @@ impl Validator<'_, '_> {
                     "point aggregate coordinate type mismatch",
                 );
             }
+        }
+    }
+
+    fn validate_mapping_point_aggregate(
+        &mut self,
+        scope: &FunctionScope<'_, '_>,
+        items: &[MirAggregateItem],
+        span: Span,
+    ) {
+        if items.len() != 2 {
+            self.error(span, "mapping point aggregate expects tag and ordinal");
+        }
+        let inf = self
+            .context
+            .types
+            .as_table()
+            .find_sized_numeric(Primitive::Int, radix_types::NumericWidth::Inf);
+        for (index, item) in items.iter().enumerate() {
+            let (operand, spread) = unpack_aggregate_item(item);
+            let found = self.validate_operand(scope, operand, span);
+            if spread {
+                self.error(span, "mapping point aggregate spread is unsupported");
+            }
+            let expected = match index {
+                0 => Some(self.primitive(Primitive::Int)),
+                1 => inf.map(MirType::semantic),
+                _ => None,
+            };
+            if let (Some(found), Some(expected)) = (found, expected) {
+                self.require_assignable_or_fitting_constant(
+                    operand,
+                    found,
+                    expected,
+                    span,
+                    "mapping point aggregate field type mismatch",
+                );
+            }
+        }
+        if inf.is_none() {
+            self.error(span, "mapping point aggregate inf type is missing");
         }
     }
 

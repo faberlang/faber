@@ -434,3 +434,188 @@ fn wide_space_negative_ordinal_traps() {
         "a negative ordinal must trap at execution: {out:?}"
     );
 }
+
+#[test]
+fn mapping_points_execute_selection_application_and_inverse() {
+    let source = r#"
+space Bit { axis bool value ∈ [false, true] }
+space Logic = Bit → Bit
+fn probe(point<Logic> f) {
+    print Logic.ordinal(f)
+    print f(Bit[0]).value
+    print f(Bit[1]).value
+}
+main {
+    probe(Logic[0])
+    probe(Logic[1])
+    probe(Logic[2])
+    probe(Logic[3])
+}
+"#;
+    let (_dir, entry) = package("mapping-point-application", source);
+    let out = run_package_clif_jit(&ClifPackageRequest::entry(&entry));
+    assert_eq!(
+        out.assert_ok(),
+        &[
+            "0", "false", "false", "1", "false", "true", "2", "true", "false", "3", "true", "true"
+        ]
+    );
+}
+
+#[test]
+fn mapping_points_wide_nested_refined_and_empty() {
+    let high = (0..1023).fold(handroll::Magnus::from_u128(1), |n, _| {
+        n * handroll::Magnus::from_u128(2)
+    }) + handroll::Magnus::from_u128(1);
+    let source = format!(
+        r#"
+space Bit {{ axis bool value ∈ [false, true] }}
+space Logic = Bit → Bit
+space Nested = Bit → Logic
+space Inputs {{ axis size x ∈ [0, 1, 2] }}
+space Valid = Inputs {{ without x ≡ 1 }}
+space Mask = Valid → Bit
+space Empty {{ axis size x ∈ 0 ‥ 0 }}
+space EmptyMap = Empty → Bit
+space HugeAddress {{ axis size i ∈ 0 ‥ 131072 }}
+space Huge = HugeAddress → Bit
+space EmptyHuge = Empty → Huge
+space Address {{ axis size i ∈ 0 ‥ 1024 }}
+space Register = Address → Bit
+main {{
+    let point<Nested> nested ← Nested[9]
+    print nested(Bit[0])(Bit[1]).value
+    print nested(Bit[1])(Bit[1]).value
+    let point<Mask> mask ← Mask[2]
+    print mask(Valid[0]).value
+    print mask(Valid[1]).value
+    let point<EmptyMap> empty ← EmptyMap[0]
+    print EmptyMap.ordinal(empty)
+    let point<EmptyHuge> empty_huge ← EmptyHuge[0]
+    print EmptyHuge.ordinal(empty_huge)
+    let point<Huge> huge_small ← Huge[1]
+    print Huge.ordinal(huge_small)
+    let point<Register> small ← Register[1]
+    print small(Address[0]).value
+    print small(Address[1023]).value
+    let unsigned[1024] n ← {high}
+    let point<Register> wide ← Register[n]
+    print wide(Address[0]).value
+    print wide(Address[1023]).value
+    print Register.ordinal(wide)
+}}
+"#
+    );
+    let (_dir, entry) = package("mapping-points-wide-nested", &source);
+    let out = run_package_clif_jit(&ClifPackageRequest::entry(&entry));
+    assert_eq!(
+        out.assert_ok(),
+        &[
+            "false",
+            "true",
+            "true",
+            "false",
+            "0",
+            "0",
+            "1",
+            "false",
+            "true",
+            "true",
+            "true",
+            high.to_string().as_str()
+        ]
+    );
+}
+
+#[test]
+fn mapping_points_three_inputs_and_bounds() {
+    let prefix = r#"
+space Bit { axis bool value ∈ [false, true] }
+space Pixel { axis size index ∈ 0 ‥ 3 }
+space Picture = Pixel → Bit
+fn probe(point<Picture> p) {
+    print Picture.ordinal(p)
+    print p(Pixel[0]).value
+    print p(Pixel[1]).value
+    print p(Pixel[2]).value
+}
+"#;
+    let calls = (0..8)
+        .map(|n| format!("probe(Picture[{n}])\n"))
+        .collect::<String>();
+    let source = format!("{prefix}\nmain {{\n{calls}}}\n");
+    let (_dir, entry) = package("mapping-points-three-inputs", &source);
+    let out = run_package_clif_jit(&ClifPackageRequest::entry(&entry));
+    let expected = (0..8)
+        .flat_map(|n| {
+            [
+                n.to_string(),
+                (n & 4 != 0).to_string(),
+                (n & 2 != 0).to_string(),
+                (n & 1 != 0).to_string(),
+            ]
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(out.assert_ok(), expected.as_slice());
+
+    for bad in [-1, 8] {
+        let source =
+            format!("{prefix}\nfn bad(signed n) {{ probe(Picture[n]) }}\nmain {{ bad({bad}) }}\n");
+        let (_dir, entry) = package("mapping-points-bounds", &source);
+        let out = run_package_clif_jit(&ClifPackageRequest::entry(&entry));
+        assert!(
+            !out.prepare_failed && out.exit_code != Some(0),
+            "out-of-bounds must trap at execution: {out:?}"
+        );
+    }
+}
+
+#[test]
+fn mapping_points_wide_domain_and_codomain() {
+    let source = r#"
+space Bit { axis bool value ∈ [false, true] }
+space Wide96 {
+    axis unsigned a ∈ 0 ‥ 4294967296
+    axis unsigned b ∈ 0 ‥ 4294967296
+    axis unsigned c ∈ 0 ‥ 4294967296
+}
+
+space Wide128 {
+    axis unsigned a ∈ 0 ‥ 4294967296
+    axis unsigned b ∈ 0 ‥ 4294967296
+    axis unsigned c ∈ 0 ‥ 4294967296
+    axis unsigned d ∈ 0 ‥ 4294967296
+}
+space Map96 = Wide96 → Bit
+space Map128 = Wide128 → Bit
+space Reverse = Bit → Wide128
+main {
+    let unsigned[96] last96 ← 79228162514264337593543950335
+    let unsigned[128] last128 ← 340282366920938463463374607431768211455
+    let point<Map96> f96 ← Map96[1]
+    let point<Map128> f128 ← Map128[1]
+    print f96(Wide96[0]).value
+    print f96(Wide96[last96]).value
+    print f128(Wide128[0]).value
+    print f128(Wide128[last128]).value
+    let point<Reverse> reverse ← Reverse[last128]
+    print reverse(Bit[0]).d
+    print reverse(Bit[1]).a
+    print reverse(Bit[1]).d
+}
+"#;
+    let (_dir, entry) = package("mapping-points-wide-input-output", source);
+    let out = run_package_clif_jit(&ClifPackageRequest::entry(&entry));
+    assert_eq!(
+        out.assert_ok(),
+        &[
+            "false",
+            "true",
+            "false",
+            "true",
+            "0",
+            "4294967295",
+            "4294967295"
+        ]
+    );
+}

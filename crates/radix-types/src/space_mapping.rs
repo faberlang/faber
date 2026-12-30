@@ -62,6 +62,130 @@ pub enum MappingCountError {
     ExpressionLimit,
 }
 
+/// The two point domains of a mapping after resolving named aliases and size arguments.
+/// Refinements are scoped to this resolution and must accompany their source spans.
+#[derive(Debug, Clone)]
+pub struct SpaceMappingOperands {
+    /// Admitted input points.
+    pub domain: SpaceRef,
+    /// Admitted output points.
+    pub codomain: SpaceRef,
+    /// Specialized predicates keyed by their original refinement spans.
+    pub refinements: FxHashMap<(u32, u32), SpacePredicateExpr>,
+}
+
+/// Resolve a mapping without expanding its input points.
+///
+/// `None` means the reference is not a known mapping. Any specialized predicate
+/// overlay must be used when interpreting the returned operand references.
+pub fn mapping_operands(
+    space: &SpaceRef,
+    types: &mut TypeTable,
+) -> Result<Option<SpaceMappingOperands>, MappingCountError> {
+    fn resolve(
+        space: &SpaceRef,
+        types: &mut TypeTable,
+        active: &mut FxHashSet<DefId>,
+        overlay: &mut FxHashMap<(u32, u32), SpacePredicateExpr>,
+        depth: usize,
+    ) -> Result<Option<(SpaceRef, SpaceRef)>, MappingCountError> {
+        if depth >= 128 {
+            return Err(MappingCountError::Recursion);
+        }
+        match space {
+            SpaceRef::Mapping { domain, codomain } => {
+                Ok(Some(((**domain).clone(), (**codomain).clone())))
+            }
+            SpaceRef::Named(id) => {
+                let Some(spec) = types.space_mapping(*id).cloned() else {
+                    return Ok(None);
+                };
+                if !active.insert(*id) {
+                    return Err(MappingCountError::Recursion);
+                }
+                let result = if let Some(alias) = spec.alias {
+                    resolve(&alias, types, active, overlay, depth + 1)
+                } else {
+                    Ok(Some((spec.domain, spec.codomain)))
+                };
+                active.remove(id);
+                result
+            }
+            SpaceRef::Specialize { base, args } => {
+                let SpaceRef::Named(id) = base.as_ref() else {
+                    return Ok(None);
+                };
+                let Some(spec) = types.space_mapping(*id).cloned() else {
+                    return Ok(None);
+                };
+                if spec.type_param_names.len() != args.len() {
+                    return Err(MappingCountError::Specialize(
+                        SpaceSpecializeError::ArityMismatch,
+                    ));
+                }
+                let mut subst = FxHashMap::default();
+                for (&name, arg) in spec.type_param_names.iter().zip(args) {
+                    let AppliedArg::Size(index) = arg else {
+                        return Err(MappingCountError::Specialize(
+                            SpaceSpecializeError::SortMismatch,
+                        ));
+                    };
+                    subst.insert(name, *index);
+                }
+                if !active.insert(*id) {
+                    return Err(MappingCountError::Recursion);
+                }
+                let result = (|| {
+                    let mut visited = FxHashSet::default();
+                    if let Some(alias) = spec.alias {
+                        let alias = substitute_ref(
+                            &alias,
+                            types,
+                            &subst,
+                            overlay,
+                            &mut visited,
+                            depth + 1,
+                        )?;
+                        resolve(&alias, types, active, overlay, depth + 1)
+                    } else {
+                        let domain = substitute_ref(
+                            &spec.domain,
+                            types,
+                            &subst,
+                            overlay,
+                            &mut visited,
+                            depth + 1,
+                        )?;
+                        let codomain = substitute_ref(
+                            &spec.codomain,
+                            types,
+                            &subst,
+                            overlay,
+                            &mut visited,
+                            depth + 1,
+                        )?;
+                        Ok(Some((domain, codomain)))
+                    }
+                })();
+                active.remove(id);
+                result
+            }
+            SpaceRef::Refine { .. } | SpaceRef::Binary { .. } => Ok(None),
+        }
+    }
+    let mut refinements = FxHashMap::default();
+    let Some((domain, codomain)) =
+        resolve(space, types, &mut FxHashSet::default(), &mut refinements, 0)?
+    else {
+        return Ok(None);
+    };
+    Ok(Some(SpaceMappingOperands {
+        domain,
+        codomain,
+        refinements,
+    }))
+}
+
 impl From<SpaceExprLimit> for MappingCountError {
     fn from(_: SpaceExprLimit) -> Self {
         Self::ExpressionLimit

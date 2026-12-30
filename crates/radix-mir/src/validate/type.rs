@@ -593,6 +593,34 @@ impl Validator<'_, '_> {
                     .map(MirType::semantic)
             }
             Type::Tuple(_) => self.project_index_tuple(base_ty, index, span),
+            Type::Point(space_ref) => {
+                let mut scratch = self.context.types.as_table().clone();
+                if !matches!(
+                    radix_types::space_mapping::mapping_operands(&space_ref, &mut scratch),
+                    Ok(Some(_))
+                ) {
+                    self.error(span, "index projection on non-mapping point");
+                    return None;
+                }
+                match index.map(|(operand, _)| operand) {
+                    Some(MirOperand::Constant(MirConstant::Int(0))) => {
+                        Some(self.primitive(Primitive::Int))
+                    }
+                    Some(MirOperand::Constant(MirConstant::Int(1))) => self
+                        .context
+                        .types
+                        .as_table()
+                        .find_sized_numeric(Primitive::Int, NumericWidth::Inf)
+                        .map(MirType::semantic),
+                    _ => {
+                        self.error(
+                            span,
+                            "mapping point projection requires constant tag or payload index",
+                        );
+                        None
+                    }
+                }
+            }
             // A checked byte view indexes through its window: the scalar element is the
             // payload's byte cell, read through the view record rather than the source list,
             // whose trailing bytes the window deliberately excludes.
@@ -1025,6 +1053,17 @@ impl Validator<'_, '_> {
                     projection,
                     MirProjection::Index(_) | MirProjection::ProvenIndex(_)
                 ) {
+                    if let Type::Point(space) = self.type_kind(base_ty).clone() {
+                        let mut scratch = self.context.types.as_table().clone();
+                        if matches!(
+                            radix_types::space_mapping::mapping_operands(&space, &mut scratch),
+                            Ok(Some(_))
+                        ) {
+                            // The semantic projection contract above admits only the
+                            // mapping tag and ordinal at literal indices 0 and 1.
+                            return;
+                        }
+                    }
                     self.error(
                         span,
                         "physical aggregate representation has no index projection contract",

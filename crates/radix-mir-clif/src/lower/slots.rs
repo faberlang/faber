@@ -700,6 +700,15 @@ impl FunctionLower<'_, '_> {
                 match resolve(self.state.input.types, ty.semantic_id()) {
                     Type::Map(_, value) | Type::Ledger(_, value) => Ok(MirType::semantic(*value)),
                     Type::Tensor(element, _) => Ok(MirType::semantic(*element)),
+                    Type::Point(space_ref)
+                        if super::is_mapping_space_ref(self.state.input.types, space_ref) =>
+                    {
+                        let fields = super::mapping_point_fields(self.state.input.types)
+                            .ok_or_else(|| Decline::new("mapping point payload type"))?;
+                        let index = super::mapping_point_index(index)
+                            .ok_or_else(|| Decline::new("mapping point index"))?;
+                        Ok(MirType::semantic(fields[index]))
+                    }
                     Type::Tuple(_) => match radix_mir::ty::tuple_index_projection(
                         index,
                         ty,

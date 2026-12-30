@@ -1100,13 +1100,21 @@ pub(super) fn check_intrinsic_method_call(
         } => (entry, canonical, deprecated),
     };
     if matches!(checker.types.get(payload_ty), Type::Space(id) if checker.types.space_mapping(*id).is_some())
-        && !matches!(entry.faber_name, "capacitas" | "longitudo")
+        && !matches!(entry.faber_name, "capacitas" | "longitudo" | "ordinalis")
     {
         checker.error_id(
             SemanticErrorKind::TypeMismatch,
             radix_diagnostics::DiagnosticId::SpaceMappingNotImplemented,
             span,
         );
+        return Some(checker.error_type);
+    }
+    if entry.faber_name == "ordinalis"
+        && let Type::Space(id) = checker.types.get(payload_ty).clone()
+        && checker.types.space_mapping(id).is_some()
+        && !checker.require_mapping_operation(id, span)
+    {
+        checker.typecheck_call_arg_exprs(args);
         return Some(checker.error_type);
     }
     if let Some((alias, replacement, retired)) = deprecated_match {
@@ -3566,6 +3574,46 @@ fn resolve_return_type(
             }
         }
         IntrinsicReturnKind::Int => {
+            if entry.receiver == IntrinsicReceiver::Space
+                && entry.faber_name == "ordinalis"
+                && let Some(Type::Space(id)) = ctx.receiver_ty.map(|ty| checker.types.get(ty))
+                && checker.types.space_mapping(*id).is_some()
+            {
+                let id = *id;
+                checker
+                    .types
+                    .sized_numeric(Primitive::Int, NumericWidth::Inf);
+                let mut arena = radix_types::space_expr::SpaceExprArena::default();
+                let max = match radix_types::space_mapping::member_count(
+                    &radix_types::SpaceRef::Named(id),
+                    checker.types,
+                    &mut arena,
+                ) {
+                    Ok(Some(radix_types::space_expr::SpaceMemberCount::Exact(count))) => {
+                        arena.materialize(count, 65_536).map(|n| {
+                            n.checked_sub(&radix_types::space_count::SpaceCount::ONE)
+                                .unwrap_or(radix_types::space_count::SpaceCount::ZERO)
+                        })
+                    }
+                    _ => None,
+                };
+                if let Some(max) = max {
+                    if max.to_u128().is_some_and(|n| n <= i64::MAX as u128) {
+                        return checker.number_type();
+                    }
+                    if let Ok(bits) = u16::try_from(max.bit_len()) {
+                        let width = if bits == 64 {
+                            NumericWidth::U64
+                        } else {
+                            NumericWidth::UnsignedBits(bits)
+                        };
+                        return checker.types.sized_numeric(Primitive::Int, width);
+                    }
+                }
+                return checker
+                    .types
+                    .sized_numeric(Primitive::Int, NumericWidth::Inf);
+            }
             if entry.receiver == IntrinsicReceiver::Space
                 && matches!(entry.faber_name, "capacitas" | "longitudo")
                 && let Some(Type::Space(id)) = ctx.receiver_ty.map(|ty| checker.types.get(ty))

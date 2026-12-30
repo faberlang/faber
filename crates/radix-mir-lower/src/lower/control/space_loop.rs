@@ -165,7 +165,7 @@ impl FunctionBuilder<'_> {
         if capacity == 0 {
             return Some(MirOperand::Constant(MirConstant::Int(0)));
         }
-        self.lower_space_count_before(descriptor, MirOperand::Constant(MirConstant::Int(capacity)), expr)
+        self.lower_space_count_before(descriptor, MirOperand::Constant(MirConstant::Int(capacity)), expr.span)
     }
 
     fn space_prefers_unsigned_index(&self, descriptor: &SpaceLoweringDescriptor) -> bool {
@@ -204,7 +204,7 @@ impl FunctionBuilder<'_> {
         &mut self,
         descriptor: &SpaceLoweringDescriptor,
         end: MirOperand,
-        expr: &HirExpression,
+        span: Span,
     ) -> Option<MirOperand> {
         let int_ty = MirType::semantic(self.types.primitive(Primitive::Int));
         let unsigned_dense = self.space_prefers_unsigned_index(descriptor);
@@ -218,7 +218,7 @@ impl FunctionBuilder<'_> {
                 MirOperand::Constant(MirConstant::Int(value)) => {
                     MirOperand::Constant(MirConstant::UInt(u64::try_from(value).ok()?))
                 }
-                other => self.convert_space_operand(other, int_ty.semantic_id(), index_ty, expr.span)?,
+                other => self.convert_space_operand(other, int_ty.semantic_id(), index_ty, span)?,
             }
         } else {
             end
@@ -227,32 +227,27 @@ impl FunctionBuilder<'_> {
         let dense = self.next_local_id();
         self.storage
             .locals
-            .push(MirLocalDecl { id: dense, name: None, ty: index_ty, mutable: true, span: expr.span });
+            .push(MirLocalDecl { id: dense, name: None, ty: index_ty, mutable: true, span });
         self.assign(
             MirPlace::local(dense),
             Self::space_index_constant(unsigned_dense, 0)?,
             index_ty,
-            expr.span,
+            span,
         );
         let count = self.next_local_id();
         self.storage
             .locals
-            .push(MirLocalDecl { id: count, name: None, ty: int_ty, mutable: true, span: expr.span });
-        self.assign(
-            MirPlace::local(count),
-            MirOperand::Constant(MirConstant::Int(0)),
-            int_ty,
-            expr.span,
-        );
-        let condition = self.fresh_block(expr.span);
-        let decode = self.fresh_block(expr.span);
-        let after = self.fresh_block(expr.span);
-        self.terminate_current(MirTerminatorKind::Goto(condition), expr.span);
+            .push(MirLocalDecl { id: count, name: None, ty: int_ty, mutable: true, span });
+        self.assign(MirPlace::local(count), MirOperand::Constant(MirConstant::Int(0)), int_ty, span);
+        let condition = self.fresh_block(span);
+        let decode = self.fresh_block(span);
+        let after = self.fresh_block(span);
+        self.terminate_current(MirTerminatorKind::Goto(condition), span);
         self.switch_to(condition);
-        let live = self.binary_temp(MirBinOp::Lt, MirOperand::Place(MirPlace::local(dense)), end, bool_ty, expr.span);
+        let live = self.binary_temp(MirBinOp::Lt, MirOperand::Place(MirPlace::local(dense)), end, bool_ty, span);
         self.terminate_current(
             MirTerminatorKind::Branch { condition: live, then_block: decode, else_block: after },
-            expr.span,
+            span,
         );
         self.switch_to(decode);
         let mut axis_places = Vec::with_capacity(descriptor.rank());
@@ -266,7 +261,7 @@ impl FunctionBuilder<'_> {
                     position,
                     Self::space_index_constant(unsigned_dense, stride)?,
                     index_ty,
-                    expr.span,
+                    span,
                 );
             }
             if axis_index != 0 {
@@ -275,20 +270,20 @@ impl FunctionBuilder<'_> {
                     position,
                     Self::space_index_constant(unsigned_dense, extent)?,
                     index_ty,
-                    expr.span,
+                    span,
                 );
             }
-            let value = self.lower_space_axis_from(axis, position, index_ty.semantic_id(), extent, expr.span)?;
-            let local = self.alloc_point_coord_local(MirType::semantic(axis.ty), value, expr.span);
+            let value = self.lower_space_axis_from(axis, position, index_ty.semantic_id(), extent, span)?;
+            let local = self.alloc_point_coord_local(MirType::semantic(axis.ty), value, span);
             axis_places.push(MirPlace::local(local));
         }
         let member =
-            self.lower_space_predicate_bool(&descriptor.spec.predicate, &descriptor.spec, &axis_places, expr.span)?;
-        let admitted = self.fresh_block(expr.span);
-        let advance = self.fresh_block(expr.span);
+            self.lower_space_predicate_bool(&descriptor.spec.predicate, &descriptor.spec, &axis_places, span)?;
+        let admitted = self.fresh_block(span);
+        let advance = self.fresh_block(span);
         self.terminate_current(
             MirTerminatorKind::Branch { condition: member, then_block: admitted, else_block: advance },
-            expr.span,
+            span,
         );
         self.switch_to(admitted);
         let next = self.binary_temp(
@@ -296,20 +291,20 @@ impl FunctionBuilder<'_> {
             MirOperand::Place(MirPlace::local(count)),
             MirOperand::Constant(MirConstant::Int(1)),
             int_ty,
-            expr.span,
+            span,
         );
-        self.assign(MirPlace::local(count), next, int_ty, expr.span);
-        self.terminate_current(MirTerminatorKind::Goto(advance), expr.span);
+        self.assign(MirPlace::local(count), next, int_ty, span);
+        self.terminate_current(MirTerminatorKind::Goto(advance), span);
         self.switch_to(advance);
         let next = self.binary_temp(
             MirBinOp::Add,
             MirOperand::Place(MirPlace::local(dense)),
             Self::space_index_constant(unsigned_dense, 1)?,
             index_ty,
-            expr.span,
+            span,
         );
-        self.assign(MirPlace::local(dense), next, index_ty, expr.span);
-        self.terminate_current(MirTerminatorKind::Goto(condition), expr.span);
+        self.assign(MirPlace::local(dense), next, index_ty, span);
+        self.terminate_current(MirTerminatorKind::Goto(condition), span);
         self.switch_to(after);
         Some(MirOperand::Place(MirPlace::local(count)))
     }
@@ -338,27 +333,41 @@ impl FunctionBuilder<'_> {
         let Type::Space(space) = self.normalized_type(object.ty?).clone() else {
             return None;
         };
+        if self.types.space_mapping(space).is_some() {
+            return self.lower_mapping_lookup(&radix_types::SpaceRef::Named(space), index, expr);
+        }
         let Some(spec) = self.types.space_domain(space).cloned() else {
             self.errors
                 .push(MirError::not_yet(expr.span, "space lookup requires a concrete domain"));
             return None;
         };
-        let wide_layout = match radix_types::space::SpaceWideDenseLayout::from_spec(&spec, self.types) {
-            Ok(layout) => layout,
-            Err(_) => {
-                self.errors
-                    .push(MirError::not_yet(expr.span, "space lookup requires a concrete domain"));
-                return None;
-            }
+        let source_ty = self.expr_ty(index)?;
+        let value = self.lower_expr_value(index)?;
+        let point_ty = self.expr_ty(expr)?;
+        self.lower_space_lookup_operand(&spec, value, source_ty, point_ty, expr.span)
+    }
+
+    pub(in crate::lower) fn lower_space_lookup_operand(
+        &mut self,
+        spec: &radix_types::SpaceDomainSpec,
+        value: MirOperand,
+        source_ty: MirType,
+        point_ty: MirType,
+        span: Span,
+    ) -> Option<MirOperand> {
+        let Ok(wide_layout) = radix_types::space::SpaceWideDenseLayout::from_spec(spec, self.types) else {
+            self.errors
+                .push(MirError::not_yet(span, "space lookup requires a concrete domain"));
+            return None;
         };
         if wide_layout.capacity > radix_types::space_count::SpaceCount::from(i64::MAX as u128) {
-            return self.lower_wide_space_lookup(&spec, &wide_layout, index, expr);
+            return self.lower_wide_space_lookup(spec, &wide_layout, value, source_ty, point_ty, span);
         }
-        let descriptor = match SpaceLoweringDescriptor::from_space_def(space, self.types) {
-            Some(Ok(value)) => value,
+        let descriptor = match SpaceLoweringDescriptor::from_spec(spec, self.types) {
+            Ok(value) => value,
             _ => {
                 self.errors
-                    .push(MirError::not_yet(expr.span, "space lookup requires a concrete domain"));
+                    .push(MirError::not_yet(span, "space lookup requires a concrete domain"));
                 return None;
             }
         };
@@ -366,14 +375,12 @@ impl FunctionBuilder<'_> {
             Ok(value) => value,
             Err(_) => {
                 self.errors
-                    .push(MirError::not_yet(expr.span, "space lookup capacity exceeds host index range"));
+                    .push(MirError::not_yet(span, "space lookup capacity exceeds host index range"));
                 return None;
             }
         };
         if capacity == 0 {
-            // Evaluate the ordinal before the guaranteed trap. Keep subsequent lowering
-            // in the same block: a detached continuation fails MIR reachability validation.
-            self.lower_expr_value(index)?;
+            // The ordinal has already been evaluated. Keep the trap in the reachable block.
             let never = MirType::semantic(self.types.primitive(Primitive::Never));
             self.append_stmt(MirStatement {
                 kind: MirStatementKind::RuntimeCall {
@@ -386,40 +393,29 @@ impl FunctionBuilder<'_> {
                         return_ty: never,
                     },
                 },
-                span: expr.span,
+                span,
             });
-            let point_ty = self.expr_ty(expr)?;
             let local = self.next_local_id();
-            self.storage.locals.push(MirLocalDecl {
-                id: local,
-                name: None,
-                ty: point_ty,
-                mutable: false,
-                span: expr.span,
-            });
+            self.storage
+                .locals
+                .push(MirLocalDecl { id: local, name: None, ty: point_ty, mutable: false, span });
             return Some(MirOperand::Place(MirPlace::local(local)));
         }
         let int_ty = MirType::semantic(self.types.primitive(Primitive::Int));
         let bool_ty = MirType::semantic(self.types.primitive(Primitive::Bool));
-        let source_ty = self.expr_ty(index)?;
-        let value = self.lower_expr_value(index)?;
         let value = if self
             .types
             .is_assignable(source_ty.semantic_id(), int_ty.semantic_id())
         {
             value
         } else {
-            self.convert_operand_to(value, source_ty, int_ty.semantic_id(), index.span)
+            self.convert_operand_to(value, source_ty, int_ty.semantic_id(), span)
         };
         let remaining = self.next_local_id();
-        self.storage.locals.push(MirLocalDecl {
-            id: remaining,
-            name: None,
-            ty: int_ty,
-            mutable: true,
-            span: expr.span,
-        });
-        self.assign(MirPlace::local(remaining), value, int_ty, expr.span);
+        self.storage
+            .locals
+            .push(MirLocalDecl { id: remaining, name: None, ty: int_ty, mutable: true, span });
+        self.assign(MirPlace::local(remaining), value, int_ty, span);
         let unsigned_dense = !descriptor.is_unconstrained && self.space_prefers_unsigned_index(&descriptor);
         let index_ty = if unsigned_dense {
             MirType::semantic(self.types.primitive(Primitive::Unsigned))
@@ -429,26 +425,26 @@ impl FunctionBuilder<'_> {
         let dense = self.next_local_id();
         self.storage
             .locals
-            .push(MirLocalDecl { id: dense, name: None, ty: index_ty, mutable: true, span: expr.span });
+            .push(MirLocalDecl { id: dense, name: None, ty: index_ty, mutable: true, span });
         let start = if descriptor.is_unconstrained {
             MirOperand::Place(MirPlace::local(remaining))
         } else {
             Self::space_index_constant(unsigned_dense, 0)?
         };
-        self.assign(MirPlace::local(dense), start, index_ty, expr.span);
-        let condition = self.fresh_block(expr.span);
-        let decode = self.fresh_block(expr.span);
-        let trap = self.fresh_block(expr.span);
+        self.assign(MirPlace::local(dense), start, index_ty, span);
+        let condition = self.fresh_block(span);
+        let decode = self.fresh_block(span);
+        let trap = self.fresh_block(span);
         let nonnegative = self.binary_temp(
             MirBinOp::GtEq,
             MirOperand::Place(MirPlace::local(remaining)),
             MirOperand::Constant(MirConstant::Int(0)),
             bool_ty,
-            expr.span,
+            span,
         );
         self.terminate_current(
             MirTerminatorKind::Branch { condition: nonnegative, then_block: condition, else_block: trap },
-            expr.span,
+            span,
         );
         self.switch_to(condition);
         let in_bounds = self.binary_temp(
@@ -456,11 +452,11 @@ impl FunctionBuilder<'_> {
             MirOperand::Place(MirPlace::local(dense)),
             Self::space_index_constant(unsigned_dense, capacity)?,
             bool_ty,
-            expr.span,
+            span,
         );
         self.terminate_current(
             MirTerminatorKind::Branch { condition: in_bounds, then_block: decode, else_block: trap },
-            expr.span,
+            span,
         );
         self.switch_to(trap);
         let never = MirType::semantic(self.types.primitive(Primitive::Never));
@@ -475,9 +471,9 @@ impl FunctionBuilder<'_> {
                     return_ty: never,
                 },
             },
-            span: expr.span,
+            span,
         });
-        self.terminate_current(MirTerminatorKind::Unreachable, expr.span);
+        self.terminate_current(MirTerminatorKind::Unreachable, span);
         self.switch_to(decode);
         let mut axis_places = Vec::with_capacity(descriptor.rank());
         for (axis_index, axis) in descriptor.spec.axes.iter().enumerate() {
@@ -490,7 +486,7 @@ impl FunctionBuilder<'_> {
                     position,
                     Self::space_index_constant(unsigned_dense, stride)?,
                     index_ty,
-                    expr.span,
+                    span,
                 );
             }
             if axis_index != 0 {
@@ -499,23 +495,23 @@ impl FunctionBuilder<'_> {
                     position,
                     Self::space_index_constant(unsigned_dense, extent)?,
                     index_ty,
-                    expr.span,
+                    span,
                 );
             }
-            let value = self.lower_space_axis_from(axis, position, index_ty.semantic_id(), extent, expr.span)?;
-            let local = self.alloc_point_coord_local(MirType::semantic(axis.ty), value, expr.span);
+            let value = self.lower_space_axis_from(axis, position, index_ty.semantic_id(), extent, span)?;
+            let local = self.alloc_point_coord_local(MirType::semantic(axis.ty), value, span);
             axis_places.push(MirPlace::local(local));
         }
         if !descriptor.is_unconstrained {
             let member =
-                self.lower_space_predicate_bool(&descriptor.spec.predicate, &descriptor.spec, &axis_places, expr.span)?;
-            let admitted = self.fresh_block(expr.span);
-            let advance = self.fresh_block(expr.span);
-            let found = self.fresh_block(expr.span);
-            let count = self.fresh_block(expr.span);
+                self.lower_space_predicate_bool(&descriptor.spec.predicate, &descriptor.spec, &axis_places, span)?;
+            let admitted = self.fresh_block(span);
+            let advance = self.fresh_block(span);
+            let found = self.fresh_block(span);
+            let count = self.fresh_block(span);
             self.terminate_current(
                 MirTerminatorKind::Branch { condition: member, then_block: admitted, else_block: advance },
-                expr.span,
+                span,
             );
             self.switch_to(admitted);
             let is_target = self.binary_temp(
@@ -523,11 +519,11 @@ impl FunctionBuilder<'_> {
                 MirOperand::Place(MirPlace::local(remaining)),
                 MirOperand::Constant(MirConstant::Int(0)),
                 bool_ty,
-                expr.span,
+                span,
             );
             self.terminate_current(
                 MirTerminatorKind::Branch { condition: is_target, then_block: found, else_block: count },
-                expr.span,
+                span,
             );
             self.switch_to(count);
             let next = self.binary_temp(
@@ -535,45 +531,41 @@ impl FunctionBuilder<'_> {
                 MirOperand::Place(MirPlace::local(remaining)),
                 MirOperand::Constant(MirConstant::Int(1)),
                 int_ty,
-                expr.span,
+                span,
             );
-            self.assign(MirPlace::local(remaining), next, int_ty, expr.span);
-            self.terminate_current(MirTerminatorKind::Goto(advance), expr.span);
+            self.assign(MirPlace::local(remaining), next, int_ty, span);
+            self.terminate_current(MirTerminatorKind::Goto(advance), span);
             self.switch_to(advance);
             let next = self.binary_temp(
                 MirBinOp::Add,
                 MirOperand::Place(MirPlace::local(dense)),
                 Self::space_index_constant(unsigned_dense, 1)?,
                 index_ty,
-                expr.span,
+                span,
             );
-            self.assign(MirPlace::local(dense), next, index_ty, expr.span);
-            self.terminate_current(MirTerminatorKind::Goto(condition), expr.span);
+            self.assign(MirPlace::local(dense), next, index_ty, span);
+            self.terminate_current(MirTerminatorKind::Goto(condition), span);
             self.switch_to(found);
         }
         let fields = axis_places
             .into_iter()
             .map(|place| MirAggregateItem::Operand(MirOperand::Place(place)))
             .collect();
-        let point_ty = self.expr_ty(expr)?;
-        Some(self.construct_temp(
-            MirAggregateKind::Point,
-            MirAggregateFields::Ordered(fields),
-            point_ty,
-            expr.span,
-        ))
+        Some(self.construct_temp(MirAggregateKind::Point, MirAggregateFields::Ordered(fields), point_ty, span))
     }
 
     fn lower_wide_space_lookup(
         &mut self,
         spec: &radix_types::SpaceDomainSpec,
         layout: &radix_types::space::SpaceWideDenseLayout,
-        index: &HirExpression,
-        expr: &HirExpression,
+        source: MirOperand,
+        source_ty: MirType,
+        point_ty: MirType,
+        span: Span,
     ) -> Option<MirOperand> {
         if spec.predicate.constant_bool(Some(self.types)) != Some(true) {
             self.errors
-                .push(MirError::not_yet(expr.span, "wide filtered space ordinal lookup"));
+                .push(MirError::not_yet(span, "wide filtered space ordinal lookup"));
             return None;
         }
         let inf_id = self
@@ -582,35 +574,33 @@ impl FunctionBuilder<'_> {
         let inf_ty = MirType::semantic(inf_id);
         let int_ty = MirType::semantic(self.types.primitive(Primitive::Int));
         let bool_ty = MirType::semantic(self.types.primitive(Primitive::Bool));
-        let source_ty = self.expr_ty(index)?;
-        let source = self.lower_expr_value(index)?;
-        let ordinal = self.convert_space_operand(source, source_ty.semantic_id(), inf_ty, index.span)?;
-        let ordinal = self.assign_temp(MirValueKind::Operand(ordinal), inf_ty, index.span);
+        let ordinal = self.convert_space_operand(source, source_ty.semantic_id(), inf_ty, span)?;
+        let ordinal = self.assign_temp(MirValueKind::Operand(ordinal), inf_ty, span);
         let zero = self.assign_temp(
             MirValueKind::Operand(MirOperand::Constant(crate::lower::inf_literal_constant("0"))),
             inf_ty,
-            expr.span,
+            span,
         );
         let limit = self.assign_temp(
             MirValueKind::Operand(MirOperand::Constant(crate::lower::inf_literal_constant(
                 &layout.capacity.to_string(),
             ))),
             inf_ty,
-            expr.span,
+            span,
         );
-        let nonnegative = self.binary_temp(MirBinOp::GtEq, ordinal.clone(), zero, bool_ty, expr.span);
-        let check_upper = self.fresh_block(expr.span);
-        let decode = self.fresh_block(expr.span);
-        let trap = self.fresh_block(expr.span);
+        let nonnegative = self.binary_temp(MirBinOp::GtEq, ordinal.clone(), zero, bool_ty, span);
+        let check_upper = self.fresh_block(span);
+        let decode = self.fresh_block(span);
+        let trap = self.fresh_block(span);
         self.terminate_current(
             MirTerminatorKind::Branch { condition: nonnegative, then_block: check_upper, else_block: trap },
-            expr.span,
+            span,
         );
         self.switch_to(check_upper);
-        let in_bounds = self.binary_temp(MirBinOp::Lt, ordinal.clone(), limit, bool_ty, expr.span);
+        let in_bounds = self.binary_temp(MirBinOp::Lt, ordinal.clone(), limit, bool_ty, span);
         self.terminate_current(
             MirTerminatorKind::Branch { condition: in_bounds, then_block: decode, else_block: trap },
-            expr.span,
+            span,
         );
         self.switch_to(trap);
         let never = MirType::semantic(self.types.primitive(Primitive::Never));
@@ -625,9 +615,9 @@ impl FunctionBuilder<'_> {
                     return_ty: never,
                 },
             },
-            span: expr.span,
+            span,
         });
-        self.terminate_current(MirTerminatorKind::Unreachable, expr.span);
+        self.terminate_current(MirTerminatorKind::Unreachable, span);
         self.switch_to(decode);
         let mut axis_places = Vec::with_capacity(layout.extents.len());
         for (axis_index, ((axis, &extent), stride)) in spec
@@ -639,7 +629,7 @@ impl FunctionBuilder<'_> {
         {
             let Ok(extent) = i64::try_from(extent) else {
                 self.errors
-                    .push(MirError::not_yet(expr.span, "space axis extent exceeds host index range"));
+                    .push(MirError::not_yet(span, "space axis extent exceeds host index range"));
                 return None;
             };
             let mut position = ordinal.clone();
@@ -649,9 +639,9 @@ impl FunctionBuilder<'_> {
                         &stride.to_string(),
                     ))),
                     inf_ty,
-                    expr.span,
+                    span,
                 );
-                position = self.binary_temp(MirBinOp::Div, position, divisor, inf_ty, expr.span);
+                position = self.binary_temp(MirBinOp::Div, position, divisor, inf_ty, span);
             }
             if axis_index != 0 {
                 let modulus = self.assign_temp(
@@ -659,26 +649,20 @@ impl FunctionBuilder<'_> {
                         &extent.to_string(),
                     ))),
                     inf_ty,
-                    expr.span,
+                    span,
                 );
-                position = self.binary_temp(MirBinOp::Mod, position, modulus, inf_ty, expr.span);
+                position = self.binary_temp(MirBinOp::Mod, position, modulus, inf_ty, span);
             }
-            let position = self.convert_space_operand(position, inf_id, int_ty, expr.span)?;
-            let value = self.lower_space_axis_from(axis, position, int_ty.semantic_id(), extent, expr.span)?;
-            let local = self.alloc_point_coord_local(MirType::semantic(axis.ty), value, expr.span);
+            let position = self.convert_space_operand(position, inf_id, int_ty, span)?;
+            let value = self.lower_space_axis_from(axis, position, int_ty.semantic_id(), extent, span)?;
+            let local = self.alloc_point_coord_local(MirType::semantic(axis.ty), value, span);
             axis_places.push(MirPlace::local(local));
         }
         let fields = axis_places
             .into_iter()
             .map(|place| MirAggregateItem::Operand(MirOperand::Place(place)))
             .collect();
-        let point_ty = self.expr_ty(expr)?;
-        Some(self.construct_temp(
-            MirAggregateKind::Point,
-            MirAggregateFields::Ordered(fields),
-            point_ty,
-            expr.span,
-        ))
+        Some(self.construct_temp(MirAggregateKind::Point, MirAggregateFields::Ordered(fields), point_ty, span))
     }
     pub(in crate::lower) fn lower_space_map_expr(
         &mut self,

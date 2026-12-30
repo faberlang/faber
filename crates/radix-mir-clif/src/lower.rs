@@ -43,8 +43,35 @@ use radix_mir::{
 use radix_runtime_contract::trap::text as trap_text;
 use radix_types::{
     BitsWidth, MirBinaryMathFunction, MirMathFunction, NumericWidth, Primitive, SemanticMutability,
-    Type, TypeId, TypeTable,
+    SpaceRef, Type, TypeId, TypeTable,
 };
+
+/// Mapping points carry an internal tag and arbitrary-precision ordinal, not axes.
+pub(crate) fn is_mapping_space_ref(types: &TypeTable, space: &SpaceRef) -> bool {
+    match space {
+        SpaceRef::Mapping { .. } => true,
+        SpaceRef::Named(id) => types.space_mapping(*id).is_some(),
+        SpaceRef::Specialize { base, .. } | SpaceRef::Refine { base, .. } => {
+            is_mapping_space_ref(types, base)
+        }
+        SpaceRef::Binary { .. } => false,
+    }
+}
+
+pub(crate) fn mapping_point_fields(types: &TypeTable) -> Option<[TypeId; 2]> {
+    Some([
+        types.primitive(Primitive::Int),
+        types.find_sized_numeric(Primitive::Int, NumericWidth::Inf)?,
+    ])
+}
+
+fn mapping_point_index(index: &MirOperand) -> Option<usize> {
+    match index {
+        MirOperand::Constant(MirConstant::Int(0) | MirConstant::UInt(0)) => Some(0),
+        MirOperand::Constant(MirConstant::Int(1) | MirConstant::UInt(1)) => Some(1),
+        _ => None,
+    }
+}
 
 use crate::abi::{self, AbiTy, RuntimeSymbol};
 pub(crate) use stepped::{STEPPED_SHAPE_GAP, stepped_producer_refusal, stepped_walk_temps};
@@ -81,6 +108,9 @@ mod continuation_plan;
 mod continuation_plan_test;
 mod conversation;
 mod lift;
+#[cfg(test)]
+#[path = "lower/mapping_point_test.rs"]
+mod mapping_point_test;
 pub(crate) mod matrix;
 mod operand;
 mod option;
@@ -806,10 +836,15 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
             Ok(Rep::Tuple)
         }
         Type::Point(space_ref) => {
-            if let Some(domain) = table.space_ref_base_domain(space_ref) {
+            if is_mapping_space_ref(table, space_ref) {
+                mapping_point_fields(table)
+                    .ok_or_else(|| Decline::new("mapping point payload type"))?;
+            } else if let Some(domain) = table.space_ref_base_domain(space_ref) {
                 for axis in &domain.axes {
                     rep_of(table, MirType::semantic(axis.ty))?;
                 }
+            } else {
+                return Err(Decline::new("point space domain"));
             }
             Ok(Rep::Tuple)
         }

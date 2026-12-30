@@ -292,6 +292,9 @@ fn space_mapping_generic_inline_refinement_has_scoped_substitution() {
             ),
             Some(SpaceCount::from(expected))
         );
+        let operands = mapping_operands(&alias, &mut types).unwrap().unwrap();
+        assert!(matches!(operands.domain, SpaceRef::Refine { .. }));
+        assert!(operands.refinements.contains_key(&span));
         assert_eq!(types.space_refinement(span), Some(&predicate));
     }
 }

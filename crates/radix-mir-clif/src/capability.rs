@@ -83,6 +83,60 @@ pub struct DeviceRoute {
     pub declined: FxHashMap<MirFunctionId, String>,
 }
 
+fn contains_mapping_point(types: &TypeTable, ty: TypeId, seen: &mut FxHashSet<TypeId>) -> bool {
+    if !seen.insert(ty) {
+        return false;
+    }
+    let contains = |id, seen: &mut FxHashSet<TypeId>| contains_mapping_point(types, id, seen);
+    match types.get(ty) {
+        Type::Point(space) => crate::lower::is_mapping_space_ref(types, space),
+        Type::Alias(_, inner)
+        | Type::Ref(_, inner)
+        | Type::Option(inner)
+        | Type::Array(inner)
+        | Type::Queue(inner)
+        | Type::Stack(inner)
+        | Type::Set(inner)
+        | Type::Cursor(inner)
+        | Type::Promise(inner)
+        | Type::Atomic(inner)
+        | Type::BoundedArray { element: inner, .. }
+        | Type::RangedArray { element: inner, .. }
+        | Type::BoundedQueue { element: inner, .. }
+        | Type::BoundedStack { element: inner, .. }
+        | Type::Heap { element: inner, .. }
+        | Type::Tensor(inner, _)
+        | Type::Vector(inner, _)
+        | Type::Matrix(inner, _)
+        | Type::Sparse(inner, _)
+        | Type::Range(inner, _) => contains(*inner, seen),
+        Type::Map(key, value)
+        | Type::Ledger(key, value)
+        | Type::PromiseFailable(key, value)
+        | Type::AsyncCursor(key, value) => contains(*key, seen) || contains(*value, seen),
+        Type::Tuple(fields) | Type::Union(fields) | Type::Intersection(fields) => {
+            fields.iter().any(|id| contains(*id, seen))
+        }
+        Type::Record(fields) => fields.values().any(|id| contains(*id, seen)),
+        Type::Func(signature) => {
+            signature
+                .params
+                .iter()
+                .any(|param| contains(param.ty, seen))
+                || contains(signature.ret, seen)
+                || signature.err.is_some_and(|id| contains(id, seen))
+        }
+        Type::Applied(base, args) => {
+            contains(*base, seen)
+                || args.iter().any(|arg| match arg {
+                    radix_types::AppliedArg::Type(id) => contains(*id, seen),
+                    _ => false,
+                })
+        }
+        _ => false,
+    }
+}
+
 /// Name a not-yet construct by its `clif_<construct>_not_yet` slug.
 ///
 /// The construct is a literal so the slug stays `&'static str`; the shape remains owned
@@ -977,6 +1031,11 @@ impl<'a> ClifCapability<'a> {
             Type::Tuple(elements) => elements
                 .iter()
                 .find_map(|element| self.type_gap(MirType::semantic(*element))),
+            Type::Point(space_ref) if crate::lower::is_mapping_space_ref(self.types, space_ref) => {
+                crate::lower::mapping_point_fields(self.types)
+                    .is_none()
+                    .then(|| gap_not_yet!("point_mapping_payload", "mapping point payload type"))
+            }
             Type::Point(space_ref) => self.types.space_ref_base_domain(space_ref).map_or_else(
                 || Some(gap_not_yet!("point_domain", "point space domain")),
                 |domain| {
@@ -2061,6 +2120,17 @@ impl MirVisitor for ClifCapability<'_> {
             .device
             .is_some_and(|device| device.dispatch_targets.contains(&function.id))
         {
+            // A host tuple handle is not a device mapping-point ABI. The device
+            // session must not gain support merely because CLIF can store one.
+            let mapping_point = |ty: MirType| {
+                contains_mapping_point(self.types, ty.semantic_id(), &mut FxHashSet::default())
+            };
+            if mapping_point(function.return_ty)
+                || function.error_ty.is_some_and(mapping_point)
+                || function.params.iter().any(|param| mapping_point(param.ty))
+            {
+                self.record(Gap::Policy("device mapping point ABI".to_owned()));
+            }
             if let Some(source) = function.source
                 && let Some(signature) = self.signatures.get(&source)
                 && signature.params.iter().any(|param| param.optional)

@@ -82,6 +82,8 @@ pub mod space_count;
 pub mod space_expr;
 /// Finite mapping member-count resolution.
 pub mod space_mapping;
+pub mod space_mapping_point;
+
 /// Strongly connected components of declaration graphs keyed by definition identity.
 pub mod type_graph;
 mod types;

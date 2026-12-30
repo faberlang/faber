@@ -33,6 +33,25 @@ enum StaticValueError {
 }
 
 impl TypeChecker<'_> {
+    /// Refuse mapping operations when their specialized predicates cannot yet
+    /// be carried by a point identity and its lowering.
+    pub(in crate::passes::typecheck) fn require_mapping_operation(
+        &mut self,
+        id: DefId,
+        span: Span,
+    ) -> bool {
+        match radix_types::space_mapping::mapping_operands(&SpaceRef::Named(id), self.types) {
+            Ok(Some(operands)) if operands.refinements.is_empty() => true,
+            _ => {
+                self.error_id(
+                    SemanticErrorKind::TypeMismatch,
+                    DiagnosticId::SpaceMappingNotImplemented,
+                    span,
+                );
+                false
+            }
+        }
+    }
     /// Type two named space operands without treating a space as an ordinary value.
     pub(in crate::passes::typecheck) fn check_space_relation_operands(
         &mut self,
@@ -393,6 +412,10 @@ impl TypeChecker<'_> {
                     contains_mapping(left, types) || contains_mapping(right, types)
                 }
             }
+        }
+        if contains_mapping(space_ref, self.types) {
+            self.types
+                .sized_numeric(Primitive::Int, radix_types::NumericWidth::Inf);
         }
         if matches!(space_ref, SpaceRef::Binary { .. } | SpaceRef::Refine { .. })
             && contains_mapping(space_ref, self.types)
